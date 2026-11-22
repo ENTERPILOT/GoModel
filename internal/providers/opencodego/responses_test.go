@@ -209,6 +209,43 @@ func TestStreamChatCompletion_ResponsesModel_UsesResponses(t *testing.T) {
 	assert.Equal(t, true, req.JSON(t)["stream"])
 }
 
+// TestStreamChatCompletion_ResponsesModel_NarrowsAllowedTools covers the
+// streaming half of the same bypass: StreamChatCompletion reaches the translation
+// through the same helper, so a narrowed allowed_tools choice and the plain
+// choice that replaces it must reach upstream on this path too.
+func TestStreamChatCompletion_ResponsesModel_NarrowsAllowedTools(t *testing.T) {
+	url, capture := routedServer(t)
+
+	stream, err := newTestProvider(url, nil).StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "grok-4.7",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+		Stream:   true,
+		Tools: []map[string]any{
+			{"type": "function", "function": map[string]any{"name": "read", "parameters": map[string]any{"type": "object"}}},
+			{"type": "function", "function": map[string]any{"name": "write", "parameters": map[string]any{"type": "object"}}},
+		},
+		ToolChoice: map[string]any{
+			"type":          "allowed_tools",
+			"allowed_tools": map[string]any{"mode": "auto", "tools": []any{map[string]any{"type": "function", "function": map[string]any{"name": "read"}}}},
+		},
+	})
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	body, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	assert.NotEmpty(t, body, "the stream must carry the translated chat chunks")
+
+	req := capture.Last(t)
+	assert.Equal(t, "/responses", req.Path)
+	sent := req.JSON(t)
+	tools, ok := sent["tools"].([]any)
+	require.True(t, ok, "missing tools in %v", sent)
+	require.Len(t, tools, 1, "only the allowed function may reach upstream")
+	tool, _ := tools[0].(map[string]any)
+	assert.Equal(t, "read", tool["name"])
+	assert.Equal(t, "auto", sent["tool_choice"])
+}
+
 // TestResponses_ResponsesModel_UsesNativeEndpoint pins the mirror rule: a client
 // that already speaks Responses must not be translated down to chat and back.
 func TestResponses_ResponsesModel_UsesNativeEndpoint(t *testing.T) {
