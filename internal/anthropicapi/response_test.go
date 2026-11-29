@@ -116,9 +116,9 @@ func TestFromChatResponseStopReasons(t *testing.T) {
 		{name: "tool_calls", finish: "tool_calls", want: "tool_use"},
 		{name: "content_filter", finish: "content_filter", want: "refusal"},
 		{name: "empty", finish: "", want: "end_turn"},
-		// A response carrying tool calls always reports "tool_use". OpenAI-family
-		// providers report finish_reason "stop" alongside tool calls when a tool
-		// is forced via tool_choice.
+		// Tool calls report "tool_use" unless the finish reason is "length" or
+		// "content_filter". OpenAI-family providers can report finish_reason
+		// "stop" when a tool is forced via tool_choice.
 		{name: "stop_with_tool_calls", finish: "stop", toolCalls: true, want: "tool_use"},
 		{name: "empty_with_tool_calls", finish: "", toolCalls: true, want: "tool_use"},
 		// A truncated or filtered reply keeps its own reason: the tool call may
