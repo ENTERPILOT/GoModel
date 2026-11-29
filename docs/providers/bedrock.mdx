@@ -213,8 +213,13 @@ otherwise. A subset that names no declared function is rejected with a 400.
 ## Images and other content
 
 In user and tool messages, `image_url` parts with a base64 `data:` URL (PNG,
-JPEG, GIF or WebP) are sent as Converse image blocks. Remote image URLs and
-`file`, `input_audio` and `video_url` parts are rejected with a 400.
+JPEG (including `image/jpg`), GIF or WebP) are sent as Converse image blocks.
+The `;base64` marker is case-insensitive and the payload may contain percent escapes.
+For those roles, remote image URLs, malformed or non-base64 data URLs,
+unsupported image media types, and other non-text parts such as `file`,
+`input_audio` and `video_url` return HTTP 400. The adapter extracts text from
+assistant, system and developer message content and drops non-text parts in
+those roles.
 
 ## Not yet integrated
 

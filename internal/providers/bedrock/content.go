@@ -3,6 +3,7 @@ package bedrock
 import (
 	"encoding/base64"
 	"mime"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -59,10 +60,11 @@ func convertImage(image *core.ImageURLContent) (brtypes.ImageBlock, error) {
 		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image_url must be a base64 data: URL", nil)
 	}
 	header, data, ok := strings.Cut(strings.TrimPrefix(image.URL, "data:"), ",")
-	meta, isBase64 := strings.CutSuffix(header, ";base64")
-	if !ok || !isBase64 || data == "" {
+	const marker = ";base64"
+	if !ok || len(header) < len(marker) || !strings.EqualFold(header[len(header)-len(marker):], marker) || data == "" {
 		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image_url must be a base64 data: URL", nil)
 	}
+	meta := header[:len(header)-len(marker)]
 	if meta == "" {
 		meta = image.MediaType
 	}
@@ -83,7 +85,12 @@ func convertImage(image *core.ImageURLContent) (brtypes.ImageBlock, error) {
 	default:
 		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image media type is not supported: "+mediaType, nil)
 	}
-	raw, err := base64.StdEncoding.DecodeString(data)
+	// PathUnescape decodes percent escapes and preserves literal base64 plus signs.
+	payload, err := url.PathUnescape(data)
+	if err != nil {
+		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image data URL contains invalid percent escapes", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
 		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image data URL is not valid base64", err)
 	}

@@ -38,12 +38,34 @@ func TestConvertMessages_ForwardsDataURLImages(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []byte("hello"), source.Value)
 
+	require.Len(t, messages[2].Content, 1)
 	result, ok := messages[2].Content[0].(*brtypes.ContentBlockMemberToolResult)
 	require.True(t, ok)
 	require.Len(t, result.Value.Content, 1)
 	toolImage, ok := result.Value.Content[0].(*brtypes.ToolResultContentBlockMemberImage)
 	require.True(t, ok)
 	assert.Equal(t, brtypes.ImageFormatJpeg, toolImage.Value.Format)
+}
+
+func TestConvertMessages_DecodesDataURLImagePayload(t *testing.T) {
+	tests := map[string]string{
+		"uppercase marker": "data:image/png;charset=utf-8;BASE64,+w==",
+		"escaped padding":  "data:image/png;base64,+w%3D%3D",
+		"escaped plus":     "data:image/png;base64,%2Bw==",
+	}
+	for name, url := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, messages, err := convertMessages([]core.Message{{Role: "user", Content: []core.ContentPart{imagePart(url)}}})
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			require.Len(t, messages[0].Content, 1)
+			image, ok := messages[0].Content[0].(*brtypes.ContentBlockMemberImage)
+			require.True(t, ok)
+			source, ok := image.Value.Source.(*brtypes.ImageSourceMemberBytes)
+			require.True(t, ok)
+			assert.Equal(t, []byte{0xfb}, source.Value)
+		})
+	}
 }
 
 func TestConvertMessages_ImageOnlyUserMessageIsKept(t *testing.T) {
@@ -72,7 +94,9 @@ func TestConvertMessages_RejectsContentItCannotForward(t *testing.T) {
 		"remote image url": imagePart("https://example.com/cat.png"),
 		"unsupported type": imagePart("data:image/tiff;base64,aGVsbG8="),
 		"not base64":       imagePart("data:image/png,hello"),
-		"bad base64":       imagePart("data:image/png;base64,%%%"),
+		"bad base64":       imagePart("data:image/png;base64,!!!!"),
+		"bad URL escape":   imagePart("data:image/png;base64,+w%ZZ"),
+		"marker parameter": imagePart("data:image/png;base64=true,+w=="),
 		"empty data":       imagePart("data:image/png;base64,"),
 		"file":             {Type: "file", File: &core.FileContent{FileData: "data:application/pdf;base64,aGVsbG8="}},
 		"input_audio":      {Type: "input_audio", InputAudio: &core.InputAudioContent{Data: "aGVsbG8=", Format: "wav"}},
