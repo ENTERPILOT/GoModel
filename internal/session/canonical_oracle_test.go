@@ -39,6 +39,10 @@ func TestCanonicalSegmentMatchesOracle(t *testing.T) {
 		` 42 `,
 		`{"k" : "v" , "n" : [ 1 , 2 ] }`,
 		`{"é":"ü","😀":"x"}`,
+		`{"cache_control":{"type":"ephemeral"}}`,
+		`{"a":[{"cache_control":1,"b":{"cache_control":null,"c":2}}],"cache\u005fcontrol":3}`,
+		`{"a":1,"cache_control":"\ud800 lone surrogate"}`,
+		"{\"a\":1,\"cache_control\":\"invalid \xff utf8\"}",
 		`{"a":1}{"b":2}`,
 		`1]`,
 		`{"unterminated":`,
@@ -91,7 +95,7 @@ func randomJSON(rng *rand.Rand, depth int) string {
 	default:
 		n := rng.Intn(4)
 		parts := make([]string, n)
-		keys := []string{`"a"`, `"b"`, `"a"`, `"b"`, `""`, `"z z"`}
+		keys := []string{`"a"`, `"b"`, `"a"`, `"b"`, `""`, `"z z"`, `"cache_control"`}
 		for i := range parts {
 			parts[i] = keys[rng.Intn(len(keys))] + randomSpace(rng) + ":" + randomSpace(rng) + randomJSON(rng, depth+1)
 		}

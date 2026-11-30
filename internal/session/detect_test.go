@@ -289,3 +289,67 @@ func TestDetectNilReceiverAndSnapshot(t *testing.T) {
 	got = newBuiltinDetector(true).Detect(nil, "")
 	require.Empty(t, got)
 }
+
+func messagesSnapshot(body []byte) *core.RequestSnapshot {
+	return core.NewRequestSnapshotWithOwnedMaps(
+		"POST", "/v1/messages", nil, nil, nil,
+		"application/json", body, false, "req-1", nil,
+	)
+}
+
+// Clients move the prompt cache marker to the newest message every turn, so
+// the opening carries it on the first request only.
+func TestDetectAutoIgnoresCacheControl(t *testing.T) {
+	tests := []struct {
+		name     string
+		first    string
+		followUp string
+	}{
+		{
+			name:     "marker leaves the first user turn",
+			first:    `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+			followUp: `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":"yo"},{"role":"user","content":[{"type":"text","text":"more","cache_control":{"type":"ephemeral"}}]}]}`,
+		},
+		{
+			name:     "marker ttl changes",
+			first:    `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+			followUp: `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+		},
+		{
+			name:     "marker moves between system blocks and tools",
+			first:    `{"model":"claude","system":[{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"read"}],"messages":[{"role":"user","content":"hi"}]}`,
+			followUp: `{"model":"claude","system":[{"type":"text","text":"be brief"}],"tools":[{"name":"read","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"hi"}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			detector := newBuiltinDetector(true)
+			first := detector.Detect(messagesSnapshot([]byte(tt.first)), "team")
+			require.True(t, strings.HasPrefix(first, "auto-"), "Detect() = %q, want auto- prefix", first)
+			assert.Equal(t, first, detector.Detect(messagesSnapshot([]byte(tt.followUp)), "team"))
+		})
+	}
+}
+
+func TestCanonicalSegmentDropsCacheControl(t *testing.T) {
+	raw := `{"role":"user","cache_control":{"type":"ephemeral"},"content":[{"text":"hi","cache_control":{"type":"ephemeral"},"type":"text"}]}`
+	want := `{"content":[{"text":"hi","type":"text"}],"role":"user"}`
+	assert.Equal(t, want, string(canonicalSegment(gjson.Parse(raw))))
+	assert.Equal(t, want, string(canonicalSegmentDecoded([]byte(raw))))
+}
+
+// Detection only reads the request: the bytes forwarded upstream keep their
+// cache markers whether the id comes from a body rule or from the content.
+func TestDetectLeavesBodyUnchanged(t *testing.T) {
+	bodies := []string{
+		`{"model":"claude","metadata":{"user_id":"user_abc_account__session_11111111-2222-3333-4444-555555555555"},"system":[{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+		`{ "model": "claude", "tools": [{"name":"read","cache_control":{"type":"ephemeral"}}], "messages": [{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}] }`,
+	}
+	for _, body := range bodies {
+		sent := []byte(body)
+		snapshot := messagesSnapshot(sent)
+		require.NotEmpty(t, newBuiltinDetector(true).Detect(snapshot, "team"))
+		assert.Equal(t, body, string(sent))
+		assert.Equal(t, body, string(snapshot.CapturedBodyView()))
+	}
+}

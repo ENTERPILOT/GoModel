@@ -18,8 +18,14 @@ import (
 // auto-detected sessions. Number spelling/precision is preserved while arrays
 // retain their original order.
 //
+// cache_control members are dropped at every depth. Clients move that prompt
+// cache marker to the newest message on each turn, so it is not part of the
+// conversation: hashing it would give the first request of a conversation a
+// different id from its follow-ups. Only the anchor loses it; the request
+// body is never modified.
+//
 // The output is byte-identical to Marshal of the segment decoded into `any`
-// with UseNumber (pinned by TestCanonicalSegmentMatchesStdlib and the
+// with UseNumber and stripped of cache_control (pinned by TestCanonicalSegmentMatchesStdlib and the
 // randomized TestCanonicalSegmentMatchesOracle), so auto-detected ids stay
 // stable across implementations. The common path walks the already
 // tokenized gjson tree and appends straight into one buffer instead of
@@ -67,11 +73,29 @@ func canonicalSegmentDecoded(raw json.RawMessage) json.RawMessage {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return raw
 	}
+	dropCacheControl(value)
 	canonical, err := json.Marshal(value)
 	if err != nil {
 		return raw
 	}
 	return canonical
+}
+
+// cacheControlKey is the prompt cache marker left out of every anchor.
+const cacheControlKey = "cache_control"
+
+func dropCacheControl(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		delete(typed, cacheControlKey)
+		for _, member := range typed {
+			dropCacheControl(member)
+		}
+	case []any:
+		for _, element := range typed {
+			dropCacheControl(element)
+		}
+	}
 }
 
 // appendCanonical appends the canonical encoding of a valid gjson value. It
@@ -138,6 +162,9 @@ func appendCanonicalObject(buf []byte, r gjson.Result, scratch *[]canonicalMembe
 		if !canonicalStringOK(key) {
 			ok = false
 			return false
+		}
+		if key.Str == cacheControlKey {
+			return true
 		}
 		*scratch = append(*scratch, canonicalMember{key: key.Str, value: value})
 		return true
