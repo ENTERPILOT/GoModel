@@ -33,6 +33,23 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
+// ListModels marks the models served by CoreWeave's chat completions endpoint.
+func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
+	list, err := p.ChatCompatible.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Data {
+		model := &list.Data[i]
+		if model.Metadata == nil {
+			model.Metadata = &core.ModelMetadata{}
+		}
+		model.Metadata.Modes = []string{"chat"}
+		model.Metadata.Categories = core.CategoriesForModes(model.Metadata.Modes)
+	}
+	return list, nil
+}
+
 // Embeddings fails locally because CoreWeave Serverless Inference has no embeddings endpoint.
 func (p *Provider) Embeddings(_ context.Context, _ *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	return nil, core.NewInvalidRequestError("coreweave does not support embeddings", nil)

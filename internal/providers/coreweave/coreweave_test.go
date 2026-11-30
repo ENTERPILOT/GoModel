@@ -28,6 +28,23 @@ func TestChatCompatibleContract(t *testing.T) {
 	providertest.AssertNoNativeSurfaces(t, New(providers.ProviderConfig{APIKey: "test-key"}, providers.ProviderOptions{}))
 }
 
+func TestListModelsMarksChatModels(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"data":[
+		{"id":"org/chat-model"},
+		{"id":"org/vision-model","metadata":{"description":"Accepts image inputs"}}
+	]}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+	models, err := provider.ListModels(t.Context())
+	require.NoError(t, err)
+	require.Len(t, models.Data, 2)
+	for _, model := range models.Data {
+		require.NotNil(t, model.Metadata)
+		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
+		assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, model.Metadata.Categories)
+	}
+	assert.Equal(t, "Accepts image inputs", models.Data[1].Metadata.Description)
+}
+
 func TestPassthroughProjectAttribution(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
 	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
