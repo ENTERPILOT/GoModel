@@ -11,15 +11,15 @@
     "test": "npm run i18n:compile && node --test \"tests/*.test.js\""
   },
   "dependencies": {
-    "chart.js": "^4.6.1",
-    "lucide": "^1.74.0",
-    "svelte": "^5.57.3"
+    "chart.js": "^4.6.2",
+    "lucide": "^1.78.0",
+    "svelte": "^5.59.1"
   },
   "devDependencies": {
     "@inlang/paraglide-js": "^3.2.2",
-    "@inlang/plugin-m-function-matcher": "^2.4.3",
-    "@inlang/plugin-message-format": "^4.6.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@inlang/plugin-m-function-matcher": "^2.4.4",
+    "@inlang/plugin-message-format": "^4.6.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "svelte-check": "^4.7.8",
     "typescript": "^6.0.3",
     "vite": "^8.3.8"
