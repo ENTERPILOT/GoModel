@@ -97,6 +97,10 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   auch die Modellerkennung.
 - Ein Request, dessen Schlüssel unterwegs ersetzt wurde, schlägt fehl, statt
   über den Proxy eines anderen Kontos auszugehen.
+- Der Aufbau von Realtime-WebRTC-Sitzungen, Embeddings für den Semantic Cache
+  und die integrierten MCP-Server eines Providers laufen außerhalb der eigenen
+  Verbindungen des Providers: Sie verwenden die Gateway-weiten
+  Proxy-Einstellungen, nicht `proxy_url` oder den Proxy eines Schlüssels.
 - Eine ungültige Proxy-URL führt dazu, dass der Provider beim Start
   übersprungen wird, wie bei einer ungültigen `proxy_url`.
 - Mehr Proxys als Schlüssel, eine `<PROVIDER>_PROXY_URL_<n>` ohne Schlüssel in

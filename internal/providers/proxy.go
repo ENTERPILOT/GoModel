@@ -22,7 +22,7 @@ func (f *ProviderFactory) SetProxySelector(selector ext.ProxySelector) {
 	f.proxySelector = selector
 }
 
-// providerHTTPClient builds the transport a provider's clients share when a
+// providerHTTPClient builds the client a provider's adapters share when a
 // proxy applies to it: the provider's own proxy_url, the extension selector
 // consulted per request, or a proxy of one of its API keys. It returns nil
 // when none applies, so providers keep constructing their own default client
@@ -47,13 +47,12 @@ func providerHTTPClient(cfg ProviderConfig, selector ext.ProxySelector, keys *Ke
 		clientCfg.Proxy = selectedProxy(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, http.ProxyFromEnvironment)
 	case keyProxies == nil:
 		return nil, nil
-	default:
-		clientCfg.Proxy = http.ProxyFromEnvironment
 	}
+	client := httpclient.NewHTTPClient(&clientCfg)
 	if keyProxies != nil {
-		clientCfg.Proxy = keyProxy(keys, keyProxies, clientCfg.Proxy)
+		client.Transport = newKeyProxyTransport(keys, keyProxies, client.Transport)
 	}
-	return httpclient.NewHTTPClient(&clientCfg), nil
+	return client, nil
 }
 
 // parseKeyProxies validates the proxies of a provider's API keys, keeping nil
@@ -80,27 +79,81 @@ func parseKeyProxies(raw []string) ([]*url.URL, error) {
 // the provider's keys. It never names the credential.
 var errUnplacedKey = errors.New("the request's credential is not one of the provider's current API keys, so its proxy is unknown")
 
-// keyProxy routes a request through the proxy of the API key it carries (see
-// Keyring.Position). proxies is aligned with the key list; a key without a
-// proxy of its own, and a request that carries no credential at all, use
-// fallback, the provider's route.
+// keyProxyTransport sends each request through the proxy of the API key it
+// carries (see Keyring.Position). A key without a proxy of its own, and a
+// request that carries no credential at all, use route, the provider's
+// transport.
 //
-// A request whose credential cannot be placed fails instead: its key was
-// rotated out while it was in flight, or it carries two of the provider's
-// keys. Sending it through the provider's route could show one account's
-// traffic at another account's address.
-func keyProxy(keys *Keyring, proxies []*url.URL, fallback func(*http.Request) (*url.URL, error)) func(*http.Request) (*url.URL, error) {
-	return func(req *http.Request) (*url.URL, error) {
-		position := keys.Position(req.Header)
-		switch {
-		case position == 0 && !hasCredentialHeader(req.Header):
-			return fallback(req)
-		case position == 0 || position > len(proxies):
-			return nil, errUnplacedKey
-		case proxies[position-1] != nil:
-			return proxies[position-1], nil
+// Every proxy has a transport, and so a connection pool, of its own. One
+// transport choosing the proxy per request would not do: HTTP/2 reuses a
+// connection to the upstream host without asking for a proxy again, so the
+// first key to connect would carry every other key's requests through its
+// proxy.
+//
+// A request whose credential cannot be placed fails instead of being sent:
+// its key was rotated out while it was in flight, or it carries two of the
+// provider's keys. Sending it through the provider's route could show one
+// account's traffic at another account's address.
+type keyProxyTransport struct {
+	keys  *Keyring
+	route http.RoundTripper
+	// proxied is aligned with the key list; nil for a key without a proxy.
+	// Keys sharing a proxy share its transport.
+	proxied []http.RoundTripper
+}
+
+func newKeyProxyTransport(keys *Keyring, proxies []*url.URL, route http.RoundTripper) *keyProxyTransport {
+	t := &keyProxyTransport{keys: keys, route: route, proxied: make([]http.RoundTripper, len(proxies))}
+	byProxy := make(map[string]http.RoundTripper, len(proxies))
+	for i, proxy := range proxies {
+		if proxy == nil {
+			continue
 		}
-		return fallback(req)
+		id := proxy.String()
+		if byProxy[id] == nil {
+			cfg := httpclient.DefaultConfig()
+			cfg.Proxy = http.ProxyURL(proxy)
+			byProxy[id] = httpclient.NewHTTPClient(&cfg).Transport
+		}
+		t.proxied[i] = byProxy[id]
+	}
+	return t
+}
+
+func (t *keyProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt, err := t.transportFor(req.Header)
+	if err != nil {
+		return nil, err
+	}
+	return rt.RoundTrip(req)
+}
+
+func (t *keyProxyTransport) transportFor(header http.Header) (http.RoundTripper, error) {
+	position := t.keys.Position(header)
+	switch {
+	case position == 0 && !hasCredentialHeader(header):
+		return t.route, nil
+	case position == 0 || position > len(t.proxied):
+		return nil, errUnplacedKey
+	case t.proxied[position-1] != nil:
+		return t.proxied[position-1], nil
+	}
+	return t.route, nil
+}
+
+// CloseIdleConnections lets http.Client.CloseIdleConnections reach every pool.
+func (t *keyProxyTransport) CloseIdleConnections() {
+	closeIdle(t.route)
+	for _, rt := range t.proxied {
+		if rt != nil {
+			closeIdle(rt)
+		}
+	}
+}
+
+func closeIdle(rt http.RoundTripper) {
+	if closer, ok := rt.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
 	}
 }
 

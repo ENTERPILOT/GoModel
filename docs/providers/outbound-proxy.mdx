@@ -91,6 +91,9 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   discovery included.
 - A request whose key was replaced while it was on its way fails rather than
   leave through another account's proxy.
+- Realtime WebRTC session setup, semantic-cache embeddings, and a provider's
+  built-in MCP servers are sent outside the provider's own connections: they
+  use the gateway-wide proxy settings, not `proxy_url` or a key's proxy.
 - An invalid proxy URL skips the provider at startup, like an invalid
   `proxy_url`.
 - More proxies than keys, a `<PROVIDER>_PROXY_URL_<n>` with no key in slot

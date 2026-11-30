@@ -1,7 +1,12 @@
 package providers
 
 import (
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -178,120 +183,178 @@ func TestApplyProviderEnvVars_SuffixedProviderKeyProxy(t *testing.T) {
 	assert.Nil(t, got["openai-region-2"].APIKeyProxyURLs)
 }
 
-// keyProxyOf asks the transport which proxy it would use for a request
-// carrying header.
-func keyProxyOf(t *testing.T, client *http.Client, header http.Header) (string, error) {
-	t.Helper()
-	require.NotNil(t, client)
-	transport, ok := httpclient.CurrentTransport(client)
-	require.True(t, ok)
-	req, err := http.NewRequest(http.MethodGet, "https://api.example.com/v1/models", nil)
-	require.NoError(t, err)
-	req.Header = header
-	proxy, err := transport.Proxy(req)
-	if err != nil || proxy == nil {
-		return "", err
-	}
-	return proxy.String(), nil
+// connectProxy is a local HTTP CONNECT proxy that counts the tunnels it opens.
+type connectProxy struct {
+	url      string
+	connects atomic.Int32
 }
 
-func TestProviderFactory_KeyProxy(t *testing.T) {
-	bearer := func(key string) http.Header { return http.Header{"Authorization": {"Bearer " + key}} }
-	tests := []struct {
-		name      string
-		cfg       ProviderConfig
-		header    http.Header
-		want      string
-		wantErrIs error
-	}{
-		{
-			name:   "a key leaves through its own proxy",
-			cfg:    ProviderConfig{APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", "http://egress-b:3128"}},
-			header: bearer("sk-b"),
-			want:   "http://egress-b:3128",
-		},
-		{
-			name:   "a key's proxy wins over the provider proxy",
-			cfg:    ProviderConfig{ProxyURL: "http://provider:3128", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", ""}},
-			header: http.Header{"X-Api-Key": {"sk-a"}},
-			want:   "http://egress-a:3128",
-		},
-		{
-			name:   "a key without a proxy uses the provider proxy",
-			cfg:    ProviderConfig{ProxyURL: "http://provider:3128", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", ""}},
-			header: bearer("sk-b"),
-			want:   "http://provider:3128",
-		},
-		{
-			name:   "a request without a credential uses the provider proxy",
-			cfg:    ProviderConfig{ProxyURL: "http://provider:3128", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"http://egress-a:3128"}},
-			header: http.Header{"Accept": {"application/json"}},
-			want:   "http://provider:3128",
-		},
-		{
-			name:      "a credential that is not a current key fails",
-			cfg:       ProviderConfig{ProxyURL: "http://provider:3128", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"http://egress-a:3128"}},
-			header:    bearer("sk-rotated-out"),
-			wantErrIs: errUnplacedKey,
-		},
-		{
-			name:      "two keys of the provider in one request fail",
-			cfg:       ProviderConfig{APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", ""}},
-			header:    http.Header{"Authorization": {"Bearer sk-a"}, "X-Goog-Api-Key": {"sk-b"}},
-			wantErrIs: errUnplacedKey,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			factory, captured := captureOptionsFactory(t)
-			tt.cfg.Name, tt.cfg.Type = "groq", "capture"
-			_, err := factory.Create(tt.cfg)
-			require.NoError(t, err)
+func newConnectProxy(t *testing.T) *connectProxy {
+	t.Helper()
+	proxy := &connectProxy{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
+			return
+		}
+		upstream, err := net.Dial("tcp", r.Host)
+		if err != nil {
+			http.Error(w, "dial failed", http.StatusBadGateway)
+			return
+		}
+		client, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			_ = upstream.Close()
+			return
+		}
+		proxy.connects.Add(1)
+		_, _ = client.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+		go func() { _, _ = io.Copy(upstream, client); _ = upstream.Close() }()
+		go func() { _, _ = io.Copy(client, upstream); _ = client.Close() }()
+	}))
+	t.Cleanup(server.Close)
+	proxy.url = server.URL
+	return proxy
+}
 
-			got, err := keyProxyOf(t, captured.HTTPClient, tt.header)
-			if tt.wantErrIs != nil {
-				require.ErrorIs(t, err, tt.wantErrIs)
-				assert.NotContains(t, err.Error(), "sk-")
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
+// newHTTP2Upstream starts a TLS upstream that speaks HTTP/2, as real providers
+// do, and makes the gateway's clients trust it for the test.
+func newHTTP2Upstream(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Proto", r.Proto)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	require.NoError(t, httpclient.SetConfiguredTLS(httpclient.TLSSettings{InsecureSkipVerify: true}))
+	t.Cleanup(func() { _ = httpclient.SetConfiguredTLS(httpclient.TLSSettings{}) })
+	return server.URL
+}
+
+// sendWith sends one request carrying header through client and returns the
+// transport error, if any.
+func sendWith(t *testing.T, client *http.Client, target string, header http.Header) error {
+	t.Helper()
+	require.NotNil(t, client)
+	req, err := http.NewRequest(http.MethodGet, target+"/v1/models", nil)
+	require.NoError(t, err)
+	req.Header = header
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, "HTTP/2.0", resp.Header.Get("X-Proto"), "the upstream must be reached over HTTP/2 for the test to mean anything")
+	return nil
+}
+
+func bearer(key string) http.Header { return http.Header{"Authorization": {"Bearer " + key}} }
+
+// Each key's requests leave through that key's proxy even though every request
+// goes to one upstream host over HTTP/2, where a single transport would reuse
+// the first key's connection for all of them.
+func TestProviderFactory_KeyProxyRoutesEachRequestOverHTTP2(t *testing.T) {
+	upstream := newHTTP2Upstream(t)
+	proxyA, proxyB, provider := newConnectProxy(t), newConnectProxy(t), newConnectProxy(t)
+	factory, captured := captureOptionsFactory(t)
+	_, err := factory.Create(ProviderConfig{
+		Name: "groq", Type: "capture", ProxyURL: provider.url,
+		APIKeys:         []string{"sk-a", "sk-b", "sk-plain"},
+		APIKeyProxyURLs: []string{proxyA.url, proxyB.url, ""},
+	})
+	require.NoError(t, err)
+	client := captured.HTTPClient
+
+	for _, key := range []string{"sk-a", "sk-b", "sk-a", "sk-b"} {
+		require.NoError(t, sendWith(t, client, upstream, bearer(key)))
+	}
+	assert.EqualValues(t, 1, proxyA.connects.Load(), "sk-a tunnels through its own proxy, once")
+	assert.EqualValues(t, 1, proxyB.connects.Load(), "sk-b tunnels through its own proxy, once")
+	assert.Zero(t, provider.connects.Load(), "a key with its own proxy does not use the provider proxy")
+
+	// A key without a proxy, and a request without a credential, use the
+	// provider proxy, also now that connections through the key proxies exist.
+	require.NoError(t, sendWith(t, client, upstream, http.Header{"X-Api-Key": {"sk-plain"}}))
+	require.NoError(t, sendWith(t, client, upstream, http.Header{"Accept": {"application/json"}}))
+	assert.EqualValues(t, 1, provider.connects.Load())
+	assert.EqualValues(t, 1, proxyA.connects.Load())
+	assert.EqualValues(t, 1, proxyB.connects.Load())
+
+	// A credential that cannot be placed fails although open connections to
+	// the upstream exist; it never rides one of them.
+	for name, header := range map[string]http.Header{
+		"not a current key":            bearer("sk-rotated-out"),
+		"two keys of the provider":     {"Authorization": {"Bearer sk-a"}, "X-Goog-Api-Key": {"sk-b"}},
+		"an unrelated credential only": {"Helicone-Auth": {"Bearer other"}},
+	} {
+		err := sendWith(t, client, upstream, header)
+		require.ErrorIs(t, err, errUnplacedKey, name)
+		assert.NotContains(t, err.Error(), "sk-", name)
+	}
+}
+
+// Without a provider proxy, a key that has no proxy of its own goes direct and
+// a key that has one never reuses that direct connection.
+func TestProviderFactory_KeyProxyIsNotBypassedByADirectConnection(t *testing.T) {
+	upstream := newHTTP2Upstream(t)
+	proxyA := newConnectProxy(t)
+	factory, captured := captureOptionsFactory(t)
+	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-direct", "sk-a"}, APIKeyProxyURLs: []string{"", proxyA.url}})
+	require.NoError(t, err)
+
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-direct")))
+	assert.Zero(t, proxyA.connects.Load())
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-a")))
+	assert.EqualValues(t, 1, proxyA.connects.Load())
 }
 
 // A key swapped in place keeps the proxy of the position it took.
 func TestProviderFactory_KeyProxyFollowsARotatedKey(t *testing.T) {
+	upstream := newHTTP2Upstream(t)
+	proxyA, proxyB := newConnectProxy(t), newConnectProxy(t)
 	factory, captured := captureOptionsFactory(t)
-	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", "http://egress-b:3128"}})
+	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{proxyA.url, proxyB.url}})
 	require.NoError(t, err)
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b")))
 	require.True(t, captured.Keys.Replace("sk-a", "sk-b-new"))
 
-	got, err := keyProxyOf(t, captured.HTTPClient, http.Header{"Authorization": {"Bearer sk-b-new"}})
-	require.NoError(t, err)
-	assert.Equal(t, "http://egress-b:3128", got)
-
-	_, err = keyProxyOf(t, captured.HTTPClient, http.Header{"Authorization": {"Bearer sk-b"}})
-	require.ErrorIs(t, err, errUnplacedKey)
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b-new")))
+	assert.EqualValues(t, 1, proxyB.connects.Load(), "the new key rides the proxy of its position")
+	assert.Zero(t, proxyA.connects.Load())
+	require.ErrorIs(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b")), errUnplacedKey)
 }
 
 func TestProviderFactory_KeyProxyDefersToTheSelector(t *testing.T) {
+	upstream := newHTTP2Upstream(t)
+	proxyA, selected := newConnectProxy(t), newConnectProxy(t)
+	selectedURL, err := url.Parse(selected.url)
+	require.NoError(t, err)
 	factory, captured := captureOptionsFactory(t)
-	selector := &fakeProxySelector{}
+	selector := &fakeProxySelector{proxy: selectedURL}
 	factory.SetProxySelector(selector)
-	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"http://egress-a:3128", ""}})
+	_, err = factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{proxyA.url, ""}})
 	require.NoError(t, err)
 
-	got, err := keyProxyOf(t, captured.HTTPClient, http.Header{"Authorization": {"Bearer sk-a"}})
-	require.NoError(t, err)
-	assert.Equal(t, "http://egress-a:3128", got)
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-a")))
+	assert.EqualValues(t, 1, proxyA.connects.Load())
 	assert.Zero(t, selector.calls.Load(), "a key with its own proxy does not consult the selector")
 
-	_, err = keyProxyOf(t, captured.HTTPClient, http.Header{"Authorization": {"Bearer sk-b"}})
-	require.NoError(t, err)
+	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b")))
+	assert.EqualValues(t, 1, selected.connects.Load())
 	last := selector.last.Load()
 	require.NotNil(t, last)
 	assert.Equal(t, 2, last.KeyPosition)
+}
+
+// Keys that name the same proxy share its connections.
+func TestNewKeyProxyTransport_SharesATransportPerProxy(t *testing.T) {
+	proxyA := &url.URL{Scheme: "http", Host: "egress-a:3128"}
+	transport := newKeyProxyTransport(NewKeyring("sk-a", "sk-b", "sk-c"), []*url.URL{proxyA, nil, {Scheme: "http", Host: "egress-a:3128"}}, http.DefaultTransport)
+
+	require.Len(t, transport.proxied, 3)
+	assert.Same(t, transport.proxied[0], transport.proxied[2])
+	assert.Nil(t, transport.proxied[1])
 }
 
 func TestProviderFactory_InvalidKeyProxyIsRejected(t *testing.T) {
