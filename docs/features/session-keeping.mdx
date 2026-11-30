@@ -53,7 +53,8 @@ The first matching signal wins:
    context, tools, and the messages through the first user turn. Follow-up
    requests resend that prefix unchanged, so an agent that simply replays its
    history (Aider, Cline, Continue, …) still gets a stable session id
-   (`auto-…`) with no client changes.
+   (`auto-…`) with no client changes. Prompt cache markers (`cache_control`)
+   are ignored, because clients move them to the newest message on every turn.
 
 Body-based signals and automatic detection read the complete JSON body of
 chat, responses, and messages requests (chunked requests included), so a long
