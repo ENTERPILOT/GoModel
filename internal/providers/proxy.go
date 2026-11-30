@@ -1,12 +1,14 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
@@ -21,11 +23,18 @@ func (f *ProviderFactory) SetProxySelector(selector ext.ProxySelector) {
 }
 
 // providerHTTPClient builds the transport a provider's clients share when a
-// proxy applies to it: the provider's own proxy_url, or the extension
-// selector consulted per request. It returns nil when neither applies, so
-// providers keep constructing their own default client and behaviour is
-// unchanged for deployments without proxies.
+// proxy applies to it: the provider's own proxy_url, the extension selector
+// consulted per request, or a proxy of one of its API keys. It returns nil
+// when none applies, so providers keep constructing their own default client
+// and behaviour is unchanged for deployments without proxies.
+//
+// A key's own proxy wins over all of them for the requests that key
+// authenticates; the rest of the provider's traffic is routed as before.
 func providerHTTPClient(cfg ProviderConfig, selector ext.ProxySelector, keys *Keyring) (*http.Client, error) {
+	keyProxies, err := parseKeyProxies(cfg.APIKeyProxyURLs)
+	if err != nil {
+		return nil, err
+	}
 	clientCfg := httpclient.DefaultConfig()
 	switch {
 	case cfg.ProxyURL != "":
@@ -36,10 +45,72 @@ func providerHTTPClient(cfg ProviderConfig, selector ext.ProxySelector, keys *Ke
 		clientCfg.Proxy = http.ProxyURL(proxy)
 	case selector != nil:
 		clientCfg.Proxy = selectedProxy(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, http.ProxyFromEnvironment)
-	default:
+	case keyProxies == nil:
 		return nil, nil
+	default:
+		clientCfg.Proxy = http.ProxyFromEnvironment
+	}
+	if keyProxies != nil {
+		clientCfg.Proxy = keyProxy(keys, keyProxies, clientCfg.Proxy)
 	}
 	return httpclient.NewHTTPClient(&clientCfg), nil
+}
+
+// parseKeyProxies validates the proxies of a provider's API keys, keeping nil
+// for a key without one. It returns nil when no key has its own proxy.
+func parseKeyProxies(raw []string) ([]*url.URL, error) {
+	var proxies []*url.URL
+	for i, value := range raw {
+		if value == "" {
+			continue
+		}
+		proxy, err := httpclient.ParseProxyURL(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy of API key %d: %w", i+1, err)
+		}
+		if proxies == nil {
+			proxies = make([]*url.URL, len(raw))
+		}
+		proxies[i] = proxy
+	}
+	return proxies, nil
+}
+
+// errUnplacedKey fails a request whose credential cannot be matched to one of
+// the provider's keys. It never names the credential.
+var errUnplacedKey = errors.New("the request's credential is not one of the provider's current API keys, so its proxy is unknown")
+
+// keyProxy routes a request through the proxy of the API key it carries (see
+// Keyring.Position). proxies is aligned with the key list; a key without a
+// proxy of its own, and a request that carries no credential at all, use
+// fallback, the provider's route.
+//
+// A request whose credential cannot be placed fails instead: its key was
+// rotated out while it was in flight, or it carries two of the provider's
+// keys. Sending it through the provider's route could show one account's
+// traffic at another account's address.
+func keyProxy(keys *Keyring, proxies []*url.URL, fallback func(*http.Request) (*url.URL, error)) func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		position := keys.Position(req.Header)
+		switch {
+		case position == 0 && !hasCredentialHeader(req.Header):
+			return fallback(req)
+		case position == 0 || position > len(proxies):
+			return nil, errUnplacedKey
+		case proxies[position-1] != nil:
+			return proxies[position-1], nil
+		}
+		return fallback(req)
+	}
+}
+
+func hasCredentialHeader(header http.Header) bool {
+	for name := range header {
+		if core.IsCredentialHeader(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // selectedProxy adapts the extension selector to Transport.Proxy for one

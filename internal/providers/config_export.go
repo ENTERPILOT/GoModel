@@ -75,16 +75,24 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 		sources := providerMap[name].APIKeySources
 		keys := slices.Clone(p.APIKeys)
 		exported.Secrets = append(exported.Secrets, keys...)
+		// Proxies pair with api_keys by position, so a provider that sets
+		// any keeps every key there.
+		listed := len(p.APIKeyProxyURLs) > 0
 		for i := range keys {
 			if i >= len(sources) {
 				continue
 			}
 			if configured, ok := configuredKey(secrets, sources[i]); ok {
 				keys[i] = configured
-				exported.References = append(exported.References, apiKeyPath(name, i))
+				exported.References = append(exported.References, apiKeyPath(name, i, listed))
 			}
 		}
-		p.APIKey, p.APIKeys = splitKeys(keys)
+		if listed {
+			p.APIKey, p.APIKeys = "", keys
+			p.APIKeyProxyURLs = slices.Clone(p.APIKeyProxyURLs)
+		} else {
+			p.APIKey, p.APIKeys = splitKeys(keys)
+		}
 		p.Models = slices.Clone(p.Models)
 		exported.Providers[name] = p
 	}
@@ -108,9 +116,12 @@ func configuredKey(secrets *config.Secrets, sources []string) (string, bool) {
 	return "", false
 }
 
-// apiKeyPath returns the path of the i-th key of a provider as splitKeys
-// lays the keys out.
-func apiKeyPath(name string, i int) string {
+// apiKeyPath returns the path of the i-th key of a provider: as splitKeys
+// lays the keys out, or under api_keys alone when listed.
+func apiKeyPath(name string, i int, listed bool) string {
+	if listed {
+		return "providers." + name + ".api_keys[" + strconv.Itoa(i) + "]"
+	}
 	if i == 0 {
 		return "providers." + name + ".api_key"
 	}
@@ -138,7 +149,7 @@ func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []s
 	raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
 	var references []string
 	for i := range m.APIKeys {
-		references = append(references, apiKeyPath(m.Name, i))
+		references = append(references, apiKeyPath(m.Name, i, false))
 	}
 	prefix := "providers." + m.Name + "."
 	for field, value := range map[string]string{

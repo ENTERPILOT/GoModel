@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -60,7 +61,11 @@ type ProviderConfig struct {
 	// ProxyURL routes this provider's upstream traffic through one HTTP(S)
 	// or SOCKS5 proxy. Empty defers to the extension proxy selector, if any,
 	// and then to the process environment.
-	ProxyURL             string
+	ProxyURL string
+	// APIKeyProxyURLs[i] is the proxy of APIKeys[i] alone, "" for a key that
+	// uses ProxyURL. Nil when no key has its own proxy; otherwise as long as
+	// APIKeys.
+	APIKeyProxyURLs      []string
 	InferenceObjective   string
 	FairnessFromUserPath bool
 	Models               []string
@@ -138,8 +143,16 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 	}
 	keys := make(map[string][]sourcedKey, len(merged))
 	for name, p := range merged {
+		declared := raw[name]
+		if len(declared.APIKeyProxyURLs) > len(declared.APIKeys) {
+			return providerSources{}, fmt.Errorf("providers.%s.api_key_proxy_urls: %d proxies for %d api_keys; each entry is the proxy of the api_keys entry at the same position", name, len(declared.APIKeyProxyURLs), len(declared.APIKeys))
+		}
 		sourced, fromEnv := envKeys[name]
-		if !fromEnv {
+		if fromEnv {
+			if err := adoptDeclaredKeyProxies(name, declared, sourced); err != nil {
+				return providerSources{}, err
+			}
+		} else {
 			sourced = usableKeys(yamlAPIKeys(name, p))
 		}
 		keys[name] = sourced
@@ -149,8 +162,8 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 
 	candidates := filterProviders(merged, discovery, providerValueSet)
 	for name, p := range candidates {
-		// Keys are resolved below, under their own sources.
-		p.APIKey, p.APIKeys = "", nil
+		// Keys and their proxies are resolved below, under their own sources.
+		p.APIKey, p.APIKeys, p.APIKeyProxyURLs = "", nil, nil
 		candidates[name] = p
 	}
 	if err := secrets.ResolveFields(ctx, "providers", &candidates); err != nil {
@@ -176,6 +189,7 @@ func finishProviders(sources providerSources, global config.ResilienceConfig, di
 	for name, p := range sources.providers {
 		keys[name] = dedupeKeys(sources.keys[name], resolvedValueSet)
 		p.APIKey, p.APIKeys = keyValues(keys[name])
+		p.APIKeyProxyURLs = keyProxyURLs(keys[name])
 		candidates[name] = p
 	}
 	filtered := filterProviders(candidates, discovery, resolvedValueSet)
@@ -336,6 +350,7 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		GCPScope:                 raw.GCPScope,
 		VertexLabels:             raw.VertexLabels,
 		ProxyURL:                 strings.TrimSpace(raw.ProxyURL),
+		APIKeyProxyURLs:          raw.APIKeyProxyURLs,
 		Models:                   config.ProviderModelIDs(raw.Models),
 		ModelsMode:               config.NormalizeConfiguredProviderModelsMode(raw.ModelsMode),
 		ModelMetadataOverrides:   config.ProviderModelMetadataOverrides(raw.Models),

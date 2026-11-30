@@ -143,8 +143,13 @@ type providerEnvValues struct {
 	APIKeysByIndex map[int]string
 	// APIKeyVar and APIKeyVarsByIndex name the variables APIKey and
 	// APIKeysByIndex came from, so errors and request log records can name them.
-	APIKeyVar                string
-	APIKeyVarsByIndex        map[int]string
+	APIKeyVar         string
+	APIKeyVarsByIndex map[int]string
+	// ProxyURLsByIndex holds `<PROVIDER>_PROXY_URL_<n>` values keyed by n: the
+	// proxy of the key in slot n alone. ProxyURLVarsByIndex names the
+	// variables they came from.
+	ProxyURLsByIndex         map[int]string
+	ProxyURLVarsByIndex      map[int]string
 	BaseURL                  string
 	APIVersion               string
 	Backend                  string
@@ -211,10 +216,15 @@ func (v providerEnvValues) sourcedAPIKeys() []sourcedKey {
 	// The unsuffixed key sorts ahead of every numbered slot, which are 1-based.
 	byIndex := make(map[int]sourcedKey, len(v.APIKeysByIndex)+1)
 	for index, key := range v.APIKeysByIndex {
-		byIndex[index] = sourcedKey{Value: key, Sources: []string{v.APIKeyVarsByIndex[index]}}
+		byIndex[index] = v.withSlotProxy(sourcedKey{Value: key, Sources: []string{v.APIKeyVarsByIndex[index]}}, index)
 	}
 	if strings.TrimSpace(v.APIKey) != "" {
-		byIndex[0] = sourcedKey{Value: v.APIKey, Sources: []string{v.APIKeyVar}}
+		key := sourcedKey{Value: v.APIKey, Sources: []string{v.APIKeyVar}}
+		// The unsuffixed key is slot 1 unless `_API_KEY_1` is set as well.
+		if _, taken := v.APIKeysByIndex[1]; !taken {
+			key = v.withSlotProxy(key, 1)
+		}
+		byIndex[0] = key
 	}
 
 	indexes := make([]int, 0, len(byIndex))
@@ -228,6 +238,15 @@ func (v providerEnvValues) sourcedAPIKeys() []sourcedKey {
 		keys = append(keys, byIndex[index])
 	}
 	return usableKeys(keys)
+}
+
+// withSlotProxy returns key with the proxy `<PROVIDER>_PROXY_URL_<slot>` sets
+// for it, if any. An unresolved ${VAR} placeholder counts as unset.
+func (v providerEnvValues) withSlotProxy(key sourcedKey, slot int) sourcedKey {
+	if proxy := v.ProxyURLsByIndex[slot]; providerValueSet(proxy) {
+		key.ProxyURL, key.ProxySource = strings.TrimSpace(proxy), v.ProxyURLVarsByIndex[slot]
+	}
+	return key
 }
 
 // hasAPIKey reports whether this env group carries any credential, numbered or
@@ -335,7 +354,8 @@ func collectProviderEnvValues(prefix string, spec DiscoveryConfig, environ []str
 }
 
 // setField parses value, read from variable key, into field. index is the
-// rotation slot of an API key (0 for the unsuffixed one).
+// rotation slot of an API key or of a key's own proxy (0 for the unsuffixed
+// variable).
 func (v *providerEnvValues) setField(field providerEnvField, index int, key, value string) {
 	switch field {
 	case providerEnvFieldAPIKey:
@@ -402,7 +422,16 @@ func (v *providerEnvValues) setField(field providerEnvField, index int, key, val
 	case providerEnvFieldGCPScope:
 		v.GCPScope = value
 	case providerEnvFieldProxyURL:
-		v.ProxyURL = value
+		if index == 0 {
+			v.ProxyURL = value
+			break
+		}
+		if v.ProxyURLsByIndex == nil {
+			v.ProxyURLsByIndex = make(map[int]string)
+			v.ProxyURLVarsByIndex = make(map[int]string)
+		}
+		v.ProxyURLsByIndex[index] = value
+		v.ProxyURLVarsByIndex[index] = key
 	case providerEnvFieldSessionStickyKeys:
 		if parsed, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil {
 			v.SessionStickyKeys = &parsed
@@ -444,8 +473,9 @@ func (v providerEnvValues) resolveSettings(resolve func(name, value string) (str
 }
 
 // parseProviderEnvKey splits a provider env var into the provider-name suffix,
-// the field it sets, and (for API keys) the 1-based rotation index. An index of
-// 0 means the unsuffixed `<PREFIX>_API_KEY`.
+// the field it sets, and (for API keys and their proxies) the 1-based rotation
+// index. An index of 0 means the unsuffixed `<PREFIX>_API_KEY` or
+// `<PREFIX>_PROXY_URL`.
 func parseProviderEnvKey(prefix, key string, spec DiscoveryConfig) (string, providerEnvField, int, bool) {
 	rest, ok := strings.CutPrefix(key, prefix+"_")
 	if !ok {
@@ -458,12 +488,24 @@ func parseProviderEnvKey(prefix, key string, spec DiscoveryConfig) (string, prov
 	// merely ends in a number is unambiguous the other way -- in
 	// `OPENAI_REGION_2_API_KEY` the digits do not trail the key, so it stays
 	// provider `openai-region-2`.
-	if base, index, isIndexed := cutAPIKeyIndex(rest); isIndexed {
-		if base == "API_KEY" {
-			return "", providerEnvFieldAPIKey, index, true
+	//
+	// `OPENAI_PROXY_URL_2` is read the same way: the proxy of key 2.
+	for _, indexed := range []struct {
+		name  string
+		field providerEnvField
+	}{
+		{"API_KEY", providerEnvFieldAPIKey},
+		{"PROXY_URL", providerEnvFieldProxyURL},
+	} {
+		base, index, isIndexed := cutSlotIndex(rest, indexed.name)
+		if !isIndexed {
+			continue
 		}
-		if suffix, found := strings.CutSuffix(base, "_API_KEY"); found && validProviderEnvSuffix(suffix) {
-			return suffix, providerEnvFieldAPIKey, index, true
+		if base == indexed.name {
+			return "", indexed.field, index, true
+		}
+		if suffix, found := strings.CutSuffix(base, "_"+indexed.name); found && validProviderEnvSuffix(suffix) {
+			return suffix, indexed.field, index, true
 		}
 		return "", 0, 0, false
 	}
@@ -533,13 +575,14 @@ func parseProviderEnvKey(prefix, key string, spec DiscoveryConfig) (string, prov
 	return "", 0, 0, false
 }
 
-// cutAPIKeyIndex splits a trailing rotation index off an API-key env var,
-// reporting the remaining base and the 1-based index. `_1` is accepted as well
-// as `_2` and up: operators who spell every slot out (`_1`, `_2`, `_3`) get
-// the keys they configured rather than a silently dropped first one.
-func cutAPIKeyIndex(rest string) (string, int, bool) {
+// cutSlotIndex splits a trailing rotation index off an env var of the given
+// field (API_KEY or PROXY_URL), reporting the remaining base and the 1-based
+// index. `_1` is accepted as well as `_2` and up: operators who spell every
+// slot out (`_1`, `_2`, `_3`) get the keys they configured rather than a
+// silently dropped first one.
+func cutSlotIndex(rest, field string) (string, int, bool) {
 	base, digits, found := lastCut(rest, "_")
-	if !found || !strings.HasSuffix(base, "API_KEY") {
+	if !found || !strings.HasSuffix(base, field) {
 		return "", 0, false
 	}
 	index, err := strconv.Atoi(digits)
@@ -812,6 +855,7 @@ func (v providerEnvValues) withoutFieldsSetBy(existing config.RawProviderConfig)
 	drop("api_key", providerEnvFieldAPIKey, v.hasAPIKey(), hasCredential, func() {
 		v.APIKey, v.APIKeyVar = "", ""
 		v.APIKeysByIndex, v.APIKeyVarsByIndex = nil, nil
+		v.ProxyURLsByIndex, v.ProxyURLVarsByIndex = nil, nil
 	})
 
 	stringFields := []struct {

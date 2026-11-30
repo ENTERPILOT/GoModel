@@ -41,6 +41,42 @@ providers:
 
 同一设置对应控制台提供商编辑器中高级字段下的 **Outbound proxy URL** 字段。保存后密码会被掩码；编辑其他字段时会重新发送掩码值，网关会保留已存储的值。
 
+## 每个 API 密钥使用各自的代理
+
+配置了[多个 API 密钥](/zh/providers/key-rotation)的提供商会让所有密钥走同一个代理。当这些密钥属于不同账号，且每个账号必须从各自的地址发出请求时（例如两个账号有各自的 IP 白名单），可以为密钥单独设置代理。这样一个提供商就能覆盖所有账号，共用一份模型列表和一组预算。
+
+在 `config.yaml` 中，`api_key_proxy_urls` 按 `api_keys` 的顺序列出代理：
+
+```yaml
+providers:
+  groq:
+    type: groq
+    api_keys:
+      - "${GROQ_ACCOUNT_A_KEY}"
+      - "${GROQ_ACCOUNT_B_KEY}"
+    api_key_proxy_urls:
+      - "socks5://user:pass@10.0.0.1:1080"
+      - "socks5://user:pass@10.0.0.2:1080"
+```
+
+使用环境变量时，`<PROVIDER>_PROXY_URL_<n>` 是 `<PROVIDER>_API_KEY_<n>` 的代理。槽位 1 同时对应不带编号的 `<PROVIDER>_API_KEY`：
+
+```bash
+GROQ_API_KEY_1=gsk-account-a
+GROQ_PROXY_URL_1=socks5://user:pass@10.0.0.1:1080
+GROQ_API_KEY_2=gsk-account-b
+GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
+```
+
+- 没有单独代理的密钥使用提供商的 `proxy_url`，其次是网关级的代理设置。将条目留空（`""`）即可跳过某个密钥；`api_key` 不能有单独的代理，因此请把所有密钥都写在 `api_keys` 下。
+- 每个请求都通过其所用密钥的代理发出，包括模型发现。
+- 如果请求在发送途中其密钥被替换，该请求会失败，而不会通过另一个账号的代理发出。
+- 无效的代理 URL 会使该提供商在启动时被跳过，与无效的 `proxy_url` 相同。
+- 代理数量多于密钥数量，或同一个密钥出现两次且代理不同，都会中止启动。
+- 环境变量中的密钥会替换 `config.yaml` 中的密钥。当环境变量提供的是同一个密钥时，`config.yaml` 中设置的代理仍然跟随该密钥；否则启动会中止。
+
+按密钥设置的代理只能在 `config.yaml` 或环境变量中配置；控制台中每个提供商只显示一个代理。
+
 ## 支持的代理
 
 | 方案 | 代理类型 |
