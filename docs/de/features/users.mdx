@@ -115,12 +115,14 @@ Jeder Eintrag in einer Allowlist ist ein Selektor:
 | `team-model`       | Requests für das [virtuelle Modell](/de/features/virtual-models) dieses Namens, egal zu welchen Modellen es routet |
 
 Provider-Namen müssen einem konfigurierten Provider entsprechen; unbekannte
-Namen werden beim Speichern der Richtlinie abgelehnt.
+Namen werden beim Speichern der Richtlinie abgelehnt. Der Name eines virtuellen
+Modells wird auch dann akzeptiert, wenn er einen Schrägstrich enthält, etwa
+`team/cheap`.
 
 ### Virtuelle Modelle
 
-Ein Request für ein virtuelles Modell besteht eine Liste auf eine von zwei
-Arten:
+Ein Request für ein virtuelles Modell wird von einer Allowlist auf eine von
+zwei Arten zugelassen:
 
 - die Liste passt auf das Modell, das das virtuelle Modell für den Request
   gewählt hat, oder
@@ -160,9 +162,9 @@ anfragt. Ändern Sie später die Ziele, muss die Liste nicht angepasst werden.
   Richtlinien seiner Ziele gelten weiterhin (Regel 4).
 - Ein reiner Eintrag wie `gpt-4o` nennt auch ein virtuelles Modell namens
   `gpt-4o`.
-- Ein auf eine Allowlist beschränkter Zugang kann einem anderen Key ein
-  virtuelles Modell nur geben, wenn seine eigene Liste dieses virtuelle Modell
-  nennt oder `*` ist.
+- Ein Key, der selbst durch eine Allowlist beschränkt ist, kann ein virtuelles
+  Modell nur dann in die Allowlist eines anderen Keys aufnehmen, wenn seine
+  eigene Liste dieses virtuelle Modell nennt oder `*` ist.
 
 ## Beispiel
 

@@ -108,7 +108,8 @@ Each entry in an allowlist is one selector:
 | `team-model`       | requests for the [virtual model](/features/virtual-models) of that name, whichever models it routes to |
 
 Provider names must match a configured provider; unknown names are rejected
-when the policy is saved.
+when the policy is saved. A virtual model's name is accepted even when it
+contains a slash, such as `team/cheap`.
 
 ### Virtual models
 

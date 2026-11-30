@@ -494,22 +494,37 @@ func TestAuthKeyVirtualModelGrantMustStayWithinCaller(t *testing.T) {
 		{name: "caller allows the target's provider", callerModels: []string{"openai/"}, grant: "smart", wantStatus: http.StatusForbidden},
 		{name: "a bare model name is not the slash-named virtual model", callerModels: []string{"cheap"}, grant: "team/cheap", wantStatus: http.StatusForbidden},
 	}
+	newHandler := func(t *testing.T) *Handler {
+		t.Helper()
+		keyService, err := authkeys.NewService(newAuthKeyTestStore())
+		require.NoError(t, err)
+		require.NoError(t, keyService.Refresh(context.Background()))
+		target := []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o"}}
+		vmService := newVMServiceForRegistry(t, newVMModelRegistry(t), true,
+			virtualmodels.VirtualModel{Source: "smart", Targets: target, Enabled: true},
+			virtualmodels.VirtualModel{Source: "team/cheap", Targets: target, Enabled: true},
+		)
+		return NewHandler(nil, nil, WithAuthKeys(keyService), WithVirtualModels(vmService))
+	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			keyService, err := authkeys.NewService(newAuthKeyTestStore())
-			require.NoError(t, err)
-			require.NoError(t, keyService.Refresh(context.Background()))
-			target := []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o"}}
-			vmService := newVMServiceForRegistry(t, newVMModelRegistry(t), true,
-				virtualmodels.VirtualModel{Source: "smart", Targets: target, Enabled: true},
-				virtualmodels.VirtualModel{Source: "team/cheap", Targets: target, Enabled: true},
-			)
-			h := NewHandler(nil, nil, WithAuthKeys(keyService), WithVirtualModels(vmService))
-
+		t.Run(tt.name+"/create", func(t *testing.T) {
+			h := newHandler(t)
 			c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"child","allowed_models":["`+tt.grant+`"]}`)
 			asManagedKey(c, "caller", "/team/a", tt.callerModels...)
 			require.NoError(t, h.CreateAuthKey(c))
 			assert.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+		})
+		t.Run(tt.name+"/update", func(t *testing.T) {
+			h := newHandler(t)
+			child := createAuthKey(t, h, `{"name":"child","user_path":"/team/a/svc","allowed_models":["openai/gpt-4o"]}`)
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+child.ID+"/allowed-models", `{"allowed_models":["`+tt.grant+`"]}`, echotest.WithPathValue("id", child.ID))
+			asManagedKey(c, "caller", "/team/a", tt.callerModels...)
+			require.NoError(t, h.UpdateAuthKeyAllowedModels(c))
+			wantStatus := tt.wantStatus
+			if wantStatus == http.StatusCreated {
+				wantStatus = http.StatusOK
+			}
+			assert.Equal(t, wantStatus, rec.Code, rec.Body.String())
 		})
 	}
 }

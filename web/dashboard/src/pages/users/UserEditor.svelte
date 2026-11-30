@@ -13,23 +13,20 @@
   import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { usersStore as store } from "./users.svelte.js";
   import { parseModelSelectors } from "$lib/utils/modelSelectors.js";
-  import { parentEffectiveModels, previewEffectiveModels, userSelectorOptions } from "./usersLogic.js";
+  import { parentEffectiveModels, previewLeavesNoModels, userSelectorOptions } from "./usersLogic.js";
   import { REASONING_EFFORT_LEVELS } from "$pages/models/vmForm.js";
   import * as m from "$lib/paraglide/messages.js";
 
-  // Virtual models are listed only for a global credential; see UsersPage.
-  const virtualModelList = $derived(access.loaded && !access.scoped ? virtualModels.aliases : []);
-  const selectorOptions = $derived(userSelectorOptions(modelsStore.models, virtualModelList));
+  // Virtual models are listed only for a global credential (see UsersPage);
+  // null means they are unknown here.
+  const virtualModelList = $derived(access.loaded && !access.scoped ? virtualModels.aliases : null);
+  const selectorOptions = $derived(userSelectorOptions(modelsStore.models, virtualModelList || []));
 
   // Warn while typing when the list would leave no model available under the
   // parents' effective access; unknown parents (no catalog) stay silent.
   const typedSelectors = $derived(parseModelSelectors(store.form.allowed_models));
   const parentModels = $derived(parentEffectiveModels(store.nodes, store.form.user_path));
-  const noModelsRemain = $derived(
-    typedSelectors.length > 0 &&
-      parentModels !== null &&
-      previewEffectiveModels(parentModels, typedSelectors, virtualModelList).length === 0,
-  );
+  const noModelsRemain = $derived(previewLeavesNoModels(parentModels, typedSelectors, virtualModelList));
 </script>
 
 <EditorDialog

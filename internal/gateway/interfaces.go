@@ -62,7 +62,9 @@ type FailoverResolver interface {
 // ModelAuthorizer validates request-scoped access to concrete models.
 // requested is the model the request names, so an allowlist that names a
 // virtual model grants the models that virtual model routes to; it is the
-// zero value when selector is not reached through a request's model name.
+// zero value when selector is not reached through a request's model name. A
+// request that names its provider explicitly bypasses virtual models, so its
+// name grants nothing.
 type ModelAuthorizer interface {
 	ValidateModelAccess(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error
 	// ValidateProviderAccess checks a request that names a provider but no

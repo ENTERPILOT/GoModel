@@ -63,38 +63,59 @@ func TestAllowlistNamingVirtualModel(t *testing.T) {
 }
 
 // GET /v1/models lists a virtual model the caller's allowlist names, without
-// the model behind it.
+// the model behind it, whether the list is the key's or the user path's.
 func TestListModels_AllowlistNamingVirtualModel(t *testing.T) {
-	ctx := context.Background()
-	catalog := &aliasesTestCatalog{
-		supported:     map[string]bool{"openai/gpt-4o": true},
-		providerTypes: map[string]string{"openai/gpt-4o": "openai"},
-		models:        map[string]core.Model{"openai/gpt-4o": {ID: "gpt-4o", Object: "model", OwnedBy: "openai"}},
+	named := []string{"smart"}
+	tests := []struct {
+		name string
+		rows []users.User
+		ctx  func(context.Context) context.Context
+	}{
+		{
+			name: "key allowlist",
+			ctx:  func(ctx context.Context) context.Context { return core.WithCredentialAllowedModels(ctx, named) },
+		},
+		{
+			name: "user path allowlist",
+			rows: []users.User{{UserPath: "/eng", AllowedModels: named}},
+			ctx:  func(ctx context.Context) context.Context { return core.WithEffectiveUserPath(ctx, "/eng/alice") },
+		},
 	}
-	service, err := virtualmodels.NewService(newAliasesTestStore(
-		redirectVM("smart", "gpt-4o", "openai", true),
-		redirectVM("other", "gpt-4o", "openai", true),
-	), catalog, true)
-	require.NoError(t, err)
-	require.NoError(t, service.Refresh(ctx))
-	userService, err := users.NewService(&policyTestUserStore{}, catalog)
-	require.NoError(t, err)
-	service.SetAccessPolicy(userService)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			catalog := &aliasesTestCatalog{
+				supported:     map[string]bool{"openai/gpt-4o": true},
+				providerTypes: map[string]string{"openai/gpt-4o": "openai"},
+				models:        map[string]core.Model{"openai/gpt-4o": {ID: "gpt-4o", Object: "model", OwnedBy: "openai"}},
+			}
+			service, err := virtualmodels.NewService(newAliasesTestStore(
+				redirectVM("smart", "gpt-4o", "openai", true),
+				redirectVM("other", "gpt-4o", "openai", true),
+			), catalog, true)
+			require.NoError(t, err)
+			require.NoError(t, service.Refresh(ctx))
+			userService, err := users.NewService(&policyTestUserStore{rows: tt.rows}, catalog)
+			require.NoError(t, err)
+			require.NoError(t, userService.Refresh(ctx))
+			service.SetAccessPolicy(userService)
 
-	handler := NewHandler(&mockProvider{modelsResponse: &core.ModelsResponse{
-		Object: "list",
-		Data:   []core.Model{{ID: "gpt-4o", Object: "model", OwnedBy: "openai"}},
-	}}, nil, nil, nil)
-	handler.exposedModelLister = service
-	handler.modelAuthorizer = service
+			handler := NewHandler(&mockProvider{modelsResponse: &core.ModelsResponse{
+				Object: "list",
+				Data:   []core.Model{{ID: "gpt-4o", Object: "model", OwnedBy: "openai"}},
+			}}, nil, nil, nil)
+			handler.exposedModelLister = service
+			handler.modelAuthorizer = service
 
-	c, rec := echotest.Get(t, "/v1/models")
-	c.SetRequest(c.Request().WithContext(core.WithCredentialAllowedModels(c.Request().Context(), []string{"smart"})))
-	require.NoError(t, handler.ListModels(c))
+			c, rec := echotest.Get(t, "/v1/models")
+			c.SetRequest(c.Request().WithContext(tt.ctx(c.Request().Context())))
+			require.NoError(t, handler.ListModels(c))
 
-	ids := []string{}
-	for _, model := range echotest.Decode[core.ModelsResponse](t, rec).Data {
-		ids = append(ids, model.ID)
+			ids := []string{}
+			for _, model := range echotest.Decode[core.ModelsResponse](t, rec).Data {
+				ids = append(ids, model.ID)
+			}
+			assert.Equal(t, []string{"smart"}, ids)
+		})
 	}
-	assert.Equal(t, []string{"smart"}, ids)
 }

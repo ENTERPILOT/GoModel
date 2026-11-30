@@ -106,6 +106,10 @@ func (b *bootstrap) initModelCatalog() error {
 		})
 	}
 
+	// A target is compared with the selector its request runs on, so the
+	// access checks resolve target names the way the router does.
+	vm.SetTargetRouter(providerResult.Router.ResolveModel)
+
 	// Redirects with the adaptive strategy delegate target choice to the
 	// extension route selector; without one they fall back to round robin
 	// inside the balancer, so the strategy stays valid in plain core builds.

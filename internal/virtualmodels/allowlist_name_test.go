@@ -51,9 +51,8 @@ func TestNameGrant(t *testing.T) {
 		{"a chained name does not cover the outer request", allowlist{"smart"}, named("outer"), claude, false},
 	}
 	for _, tt := range tests {
-		// Not parallel: the test database is named after a prefix of the
-		// test name, which these cases share.
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			svc := newBalancingService(t)
 			upsertRedirect(t, svc, "smart", StrategyFailover, "groq/llama", "anthropic/claude")
 			upsertRedirect(t, svc, "other", "", "groq/llama")
@@ -155,4 +154,88 @@ func TestIsVirtualModel(t *testing.T) {
 	assert.True(t, svc.IsVirtualModel(" team/cheap "))
 	assert.False(t, svc.IsVirtualModel("openai/gpt-4o"), "a model policy is not a virtual model to request")
 	assert.False(t, svc.IsVirtualModel("missing"))
+}
+
+// routerStub resolves model names the way the provider router would for the
+// balancing catalog: a bare ID gains its provider, a slash-shaped ID that is
+// not a provider prefix belongs to groq, and the "oai" provider type is the
+// provider named openai.
+func routerStub(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	routes := map[string]core.ModelSelector{
+		"gpt-4o":           {Provider: "openai", Model: "gpt-4o"},
+		"meta-llama/Llama": {Provider: "groq", Model: "meta-llama/Llama"},
+		"oai/gpt-4o":       {Provider: "openai", Model: "gpt-4o"},
+	}
+	if selector, ok := routes[requested.Model]; ok {
+		return selector, true, nil
+	}
+	selector, err := requested.Normalize()
+	return selector, false, err
+}
+
+// The router may run a target on a selector spelled differently from its
+// declaration. A name on an allowlist covers the target either way.
+func TestNameGrantFollowsRouterResolution(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		target string
+		routed core.ModelSelector
+	}{
+		{"bare model", "gpt-4o", core.ModelSelector{Provider: "openai", Model: "gpt-4o"}},
+		{"slash-shaped model id", "meta-llama/Llama", core.ModelSelector{Provider: "groq", Model: "meta-llama/Llama"}},
+		{"provider type", "oai/gpt-4o", core.ModelSelector{Provider: "openai", Model: "gpt-4o"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			catalog := balancingCatalog()
+			catalog.supported[tt.target] = core.Model{ID: tt.target, Object: "model"}
+			svc, err := NewService(newSQLVMStore(t), catalog, true)
+			require.NoError(t, err)
+			svc.SetTargetRouter(routerStub)
+			upsertRedirect(t, svc, "smart", "", tt.target)
+			svc.SetAccessPolicy(allowlist{"smart"})
+			ctx := context.Background()
+
+			require.NoError(t, svc.ValidateModelAccess(ctx, named("smart"), tt.routed))
+			require.Error(t, svc.ValidateModelAccess(ctx, named("smart"), core.ModelSelector{Provider: "anthropic", Model: "claude"}))
+		})
+	}
+}
+
+// Listings ask about a target as the router names it, so a virtual model with
+// a bare target is listed under a list that allows the target's provider.
+func TestNameGrantListsBareTargetByRoutedProvider(t *testing.T) {
+	t.Parallel()
+	catalog := balancingCatalog()
+	catalog.supported["gpt-4o"] = catalog.supported["openai/gpt-4o"]
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+	svc.SetTargetRouter(routerStub)
+	upsertRedirect(t, svc, "smart", "", "gpt-4o")
+	ctx := context.Background()
+
+	// The key names the virtual model; its user path allows the provider.
+	svc.SetAccessPolicy(allowlistChain{{"smart"}, {"openai/"}})
+
+	assert.Equal(t, []string{"smart"}, svc.GrantedByName(ctx))
+	listed := svc.ExposedModelsForUserPath("", func(source string, target core.ModelSelector) bool {
+		return svc.AllowsModel(ctx, named(source), target)
+	})
+	require.Len(t, listed, 1)
+	assert.Equal(t, "smart", listed[0].ID)
+}
+
+// allowlistChain is several lists that must each pass, like a key's list and
+// the lists of its user path.
+type allowlistChain []allowlist
+
+func (c allowlistChain) AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool {
+	for _, list := range c {
+		if !list.AllowsModel(ctx, selector, virtualModel) {
+			return false
+		}
+	}
+	return true
 }

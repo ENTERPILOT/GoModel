@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -210,7 +211,12 @@ func (h *Handler) effectiveModels(ctx context.Context, catalog []core.ModelSelec
 		}
 	}
 	if h.virtualModels != nil {
-		result = append(result, h.virtualModels.GrantedByName(ctx)...)
+		// A virtual model named like a catalog model is already listed.
+		for _, name := range h.virtualModels.GrantedByName(ctx) {
+			if !slices.Contains(result, name) {
+				result = append(result, name)
+			}
+		}
 	}
 	return result
 }

@@ -123,8 +123,9 @@ func (s *Service) ExposedModels() []core.Model {
 }
 
 // ExposedModelsFiltered returns enabled redirects projected as model-list
-// entries, filtered by allow, which is asked about each redirect's source and
-// one concrete target behind it.
+// entries, filtered by allow. It is asked about a redirect's source with each
+// concrete target behind it, as the provider router names the target, until
+// one is permitted.
 func (s *Service) ExposedModelsFiltered(allow func(source string, target core.ModelSelector) bool) []core.Model {
 	return s.exposedModels("", false, allow)
 }
@@ -151,7 +152,7 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 		// Expose a load-balanced redirect when at least one concrete model behind
 		// it (descending chains) is both catalog-supported and permitted, listing
 		// it with that model's metadata.
-		chosen, ok := representativeExposedTarget(entry.vm.Source, snap.leafTargets(entry, s.catalog), allow)
+		chosen, ok := s.representativeExposedTarget(entry.vm.Source, snap.leafTargets(entry, s.catalog), allow)
 		if !ok {
 			continue
 		}
@@ -169,9 +170,9 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 
 // representativeExposedTarget returns the first supported target the allow filter
 // permits, used to project a redirect into a single model-list entry.
-func representativeExposedTarget(source string, supported []resolvedTarget, allow func(source string, target core.ModelSelector) bool) (resolvedTarget, bool) {
+func (s *Service) representativeExposedTarget(source string, supported []resolvedTarget, allow func(source string, target core.ModelSelector) bool) (resolvedTarget, bool) {
 	for _, target := range supported {
-		if allow == nil || allow(source, target.selector) {
+		if allow == nil || allow(source, s.routed(target)) {
 			return target, true
 		}
 	}

@@ -34,6 +34,13 @@ type Service struct {
 	// redirects stay valid. Set once during startup, before serving.
 	targetCapacity func(qualifiedModel string) bool
 
+	// targetRouter optionally resolves a model name the way the provider
+	// router does, so a target is compared with the selector a request runs
+	// on: a bare or slash-shaped target gains its provider there, and a
+	// provider type becomes the configured provider's name. Set once during
+	// startup, before serving.
+	targetRouter func(core.RequestedModelSelector) (core.ModelSelector, bool, error)
+
 	// routeSelector optionally delegates target choice for redirects using
 	// the adaptive strategy. Set once during startup, before serving.
 	// routeSelectorName is captured panic-safe at install time so failure
@@ -103,6 +110,30 @@ func (s *Service) SetTargetCapacity(capacity func(qualifiedModel string) bool) {
 		return
 	}
 	s.targetCapacity = capacity
+}
+
+// SetTargetRouter installs the provider router's model resolution, used to
+// tell which selector a virtual model's target runs on. Must be called before
+// the service starts resolving requests.
+func (s *Service) SetTargetRouter(resolve func(core.RequestedModelSelector) (core.ModelSelector, bool, error)) {
+	if s == nil {
+		return
+	}
+	s.targetRouter = resolve
+}
+
+// routed returns the selector a concrete target runs on: the provider
+// router's resolution of its name, or the declared selector without a router
+// or when the router cannot resolve it.
+func (s *Service) routed(target resolvedTarget) core.ModelSelector {
+	if s.targetRouter == nil {
+		return target.selector
+	}
+	selector, _, err := s.targetRouter(core.NewRequestedModelSelector(target.qualified, ""))
+	if err != nil || selector == (core.ModelSelector{}) {
+		return target.selector
+	}
+	return selector
 }
 
 // SetRouteSelector installs the extension route selector consulted by

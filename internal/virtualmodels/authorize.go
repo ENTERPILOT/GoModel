@@ -28,7 +28,7 @@ func (s *Service) EffectiveState(selector core.ModelSelector) EffectiveState {
 // value when selector is not reached through a request's model name.
 func (s *Service) AllowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool {
 	snap := s.snapshot()
-	return s.allowsIn(ctx, snap, selector, snap.requestedThrough(ctx, requested, selector))
+	return s.allowsIn(ctx, snap, selector, s.requestedThrough(ctx, snap, requested, selector))
 }
 
 // allowsIn is AllowsModel against one snapshot, so a resolution checks every
@@ -59,12 +59,12 @@ func (s *Service) subjectAllows(ctx context.Context, selector core.ModelSelector
 // caller or selector is not one of its targets. An allowlist that names the
 // virtual model grants exactly those targets, so a name never widens access
 // to a model the virtual model does not route to.
-func (s *snapshot) requestedThrough(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) string {
+func (s *Service) requestedThrough(ctx context.Context, snap *snapshot, requested core.RequestedModelSelector, selector core.ModelSelector) string {
 	if requested.ExplicitProvider {
 		return ""
 	}
-	entry, ok := s.findRedirect(requested.Model, core.UserPathFromContext(ctx), true)
-	if !ok || !s.reaches(entry, selector) {
+	entry, ok := snap.findRedirect(requested.Model, core.UserPathFromContext(ctx), true)
+	if !ok || !snap.reaches(entry, selector, s.routed) {
 		return ""
 	}
 	return entry.vm.Source
@@ -83,7 +83,8 @@ func (s *Service) GrantedByName(ctx context.Context) []string {
 			continue
 		}
 		for _, leaf := range snap.leafTargets(entry, s.catalog) {
-			if !s.allowsIn(ctx, snap, leaf.selector, "") && s.allowsIn(ctx, snap, leaf.selector, source) {
+			selector := s.routed(leaf)
+			if !s.allowsIn(ctx, snap, selector, "") && s.allowsIn(ctx, snap, selector, source) {
 				granted = append(granted, source)
 				break
 			}
@@ -105,7 +106,7 @@ func (s *Service) ValidateModelAccess(ctx context.Context, requested core.Reques
 		).WithCode("model_access_denied")
 	}
 	if len(userPaths) == 0 || userPathAllowed(core.UserPathFromContext(ctx), userPaths) {
-		if s.subjectAllows(ctx, selector, snap.requestedThrough(ctx, requested, selector)) {
+		if s.subjectAllows(ctx, selector, s.requestedThrough(ctx, snap, requested, selector)) {
 			return nil
 		}
 	}

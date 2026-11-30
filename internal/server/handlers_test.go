@@ -530,13 +530,15 @@ type fileListCall struct {
 }
 
 type recordingModelAuthorizer struct {
-	lastSelector core.ModelSelector
-	lastProvider string
-	err          error
-	allow        func(core.ModelSelector) bool
+	lastRequested core.RequestedModelSelector
+	lastSelector  core.ModelSelector
+	lastProvider  string
+	err           error
+	allow         func(core.ModelSelector) bool
 }
 
-func (a *recordingModelAuthorizer) ValidateModelAccess(_ context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) error {
+func (a *recordingModelAuthorizer) ValidateModelAccess(_ context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error {
+	a.lastRequested = requested
 	a.lastSelector = selector
 	return a.err
 }

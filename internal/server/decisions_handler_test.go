@@ -494,6 +494,43 @@ func TestDecisions_ImagesSkipTargetsTheCallerMayNotUse(t *testing.T) {
 	assert.Equal(t, []string{"openai-b openai gpt-6-luna"}, provider.calls)
 }
 
+// requestedNameAuthorizer allows every model and records, per checked model,
+// the model name the request was said to ask for.
+type requestedNameAuthorizer map[string]string
+
+func (a requestedNameAuthorizer) ValidateModelAccess(_ context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error {
+	a[selector.QualifiedModel()] = requested.Model
+	return nil
+}
+
+func (requestedNameAuthorizer) ValidateProviderAccess(context.Context, string) error { return nil }
+
+func (a requestedNameAuthorizer) AllowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool {
+	return a.ValidateModelAccess(ctx, requested, selector) == nil
+}
+
+func (requestedNameAuthorizer) FilterPublicModels(_ context.Context, models []core.Model) []core.Model {
+	return models
+}
+
+// Every access check of a Decisions request carries the model the request
+// named, so an allowlist that names a virtual model covers the resolved model
+// and the failover target an image request starts at.
+func TestDecisions_AccessChecksCarryTheRequestedModel(t *testing.T) {
+	provider := newVisionDecisionsProvider()
+	failovers := failoverResolverStub{selectors: []core.ModelSelector{{Provider: "openai", Model: "gpt-6-luna"}}}
+	authorizer := requestedNameAuthorizer{}
+	handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, authorizer, nil, failovers, nil)
+
+	c, rec := echotest.Post(t, "/v1/decisions", fmt.Sprintf(decisionImageBody, "kev/kev-latest"))
+	require.NoError(t, handler.Decisions(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, requestedNameAuthorizer{
+		"kev/kev-latest":    "kev/kev-latest",
+		"openai/gpt-6-luna": "kev/kev-latest",
+	}, authorizer)
+}
+
 // A Kev provider whose models carry no capabilities, as with models_mode:
 // allowlist, still says it reads no images, so an image request skips it
 // before dispatch instead of failing there with a 400 that stops failover.

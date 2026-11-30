@@ -12,14 +12,15 @@ type ExposedModelLister interface {
 }
 
 // FilteredExposedModelLister optionally filters exposed models: allow is asked
-// about each exposed model's name and one concrete target behind it.
+// about an exposed model's name with each concrete target behind it, until
+// one is permitted.
 type FilteredExposedModelLister interface {
 	ExposedModelsFiltered(allow func(source string, target core.ModelSelector) bool) []core.Model
 }
 
 // UserPathExposedModelLister optionally filters exposed models by the effective
-// request user path in addition to their concrete targets, so a redirect scoped
-// to user_paths is not listed to callers outside its scope.
+// request user path in addition to their names and concrete targets, so a
+// redirect scoped to user_paths is not listed to callers outside its scope.
 type UserPathExposedModelLister interface {
 	ExposedModelsForUserPath(userPath string, allow func(source string, target core.ModelSelector) bool) []core.Model
 }
