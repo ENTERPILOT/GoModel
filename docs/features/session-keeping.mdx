@@ -48,7 +48,8 @@ The first matching signal wins:
    clients that reuse a cache key per conversation), and `/v1/responses`
    `conversation` references. A `/v1/responses` request that continues a
    stored response with `previous_response_id` and sends no other signal
-   inherits that response's session.
+   inherits the session GoModel recorded for that response; without one,
+   automatic detection applies.
 
 3. **Automatic detection** — chat and responses requests with no explicit
    signal are grouped by their conversation opening: the model, system

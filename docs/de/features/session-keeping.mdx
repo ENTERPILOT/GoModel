@@ -51,7 +51,8 @@ Das erste zutreffende Signal gewinnt:
    einen Cache-Key wiederverwenden) sowie `conversation`-Referenzen in
    `/v1/responses`. Ein `/v1/responses`-Request, der eine gespeicherte
    Response per `previous_response_id` fortsetzt und kein anderes Signal
-   sendet, übernimmt die Session dieser Response.
+   sendet, übernimmt die Session, die GoModel für diese Response gespeichert
+   hat; ohne eine solche greift die automatische Erkennung.
 
 3. **Automatische Erkennung** – Chat- und Responses-Requests ohne explizites
    Signal werden anhand ihres Unterhaltungsbeginns gruppiert: Modell,

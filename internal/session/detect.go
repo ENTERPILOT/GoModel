@@ -137,10 +137,12 @@ func (d *Detector) detectFromBody(raw string, members []bodyMember, isObject boo
 
 // previousSessionID asks previous for the session behind a Responses request's
 // previous_response_id. The stored id is already scoped, so it is returned as
-// is.
+// is. A repeated field is ambiguous about which response the request
+// continues, so it inherits nothing.
 func previousSessionID(ctx context.Context, snapshot *core.RequestSnapshot, members []bodyMember, previous PreviousSession) string {
-	responseID := members[fieldPreviousResponse].value
-	if responseID.Type != gjson.String || strings.TrimSpace(responseID.Str) == "" {
+	member := members[fieldPreviousResponse]
+	responseID := member.value
+	if member.dup || responseID.Type != gjson.String || strings.TrimSpace(responseID.Str) == "" {
 		return ""
 	}
 	if core.DescribeEndpoint(snapshot.Method, snapshot.Path).Operation != core.OperationResponses {

@@ -355,7 +355,13 @@ func TestDetectChainedSkipsLookupWithoutPreviousResponse(t *testing.T) {
 		t.Error("lookup called for a request that continues nothing")
 		return "scoped-stored"
 	}
-	for _, body := range []string{`{"model":"gpt-4o","input":"hello"}`, `{"model":"gpt-4o","previous_response_id":null,"input":"hello"}`, `{"model":"gpt-4o","previous_response_id":" ","input":"hello"}`} {
+	bodies := []string{
+		`{"model":"gpt-4o","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":null,"input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":" ","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":"resp_1","previous_response_id":"resp_2","input":"hello"}`,
+	}
+	for _, body := range bodies {
 		got := newBuiltinDetector(true).DetectChained(context.Background(), responsesSnapshot(nil, body), "", previous)
 		assert.True(t, strings.HasPrefix(got, "auto-"), "DetectChained(%s) = %q, want auto- prefix", body, got)
 	}
