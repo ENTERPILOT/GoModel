@@ -1,10 +1,21 @@
 name: CodeQL
 
+# Pull requests that change only docs/ or Markdown skip the scan; the Go and
+# JavaScript examples under docs/ stay in (later patterns win). Pushes to main
+# are never filtered: code scanning compares a pull request with the analysis
+# of its base commit, and a skipped push leaves that commit without one.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "docs/example_plugins/**"
+      - "docs/examples/**"
+      - "!**/*.md"
+      - "!**/*.mdx"
   schedule:
     - cron: "31 3 * * 1"
 
@@ -36,13 +47,13 @@ jobs:
 
       - name: Set up Go
         if: matrix.language == 'go'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -53,4 +64,4 @@ jobs:
         run: go build ./...
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4

@@ -55,6 +55,7 @@ func converseInput(parts converseParts) *bedrockruntime.ConverseInput {
 	return &bedrockruntime.ConverseInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
+		OutputConfig: parts.outputCfg,
 	}
 }
 
@@ -121,11 +122,12 @@ func isCachePointValidationError(err error) bool {
 // converseParts holds the shared pieces of a Converse / ConverseStream request
 // so the two API entry points can stay otherwise independent.
 type converseParts struct {
-	modelID  *string
-	system   []brtypes.SystemContentBlock
-	messages []brtypes.Message
-	infCfg   *brtypes.InferenceConfiguration
-	toolCfg  *brtypes.ToolConfiguration
+	modelID   *string
+	system    []brtypes.SystemContentBlock
+	messages  []brtypes.Message
+	infCfg    *brtypes.InferenceConfiguration
+	toolCfg   *brtypes.ToolConfiguration
+	outputCfg *brtypes.OutputConfig
 }
 
 // buildConverseParts translates a core.ChatRequest into the Bedrock Converse
@@ -168,6 +170,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 		infCfg.TopP = awssdk.Float32(float32(topP))
 		hasInfCfg = true
 	}
+	if stop := stopSequencesFromExtra(req.ExtraFields); len(stop) > 0 {
+		infCfg.StopSequences = stop
+		hasInfCfg = true
+	}
 	if hasInfCfg {
 		parts.infCfg = infCfg
 	}
@@ -177,6 +183,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 		return converseParts{}, err
 	}
 	parts.toolCfg = toolCfg
+
+	if err := applyResponseFormat(&parts, req.ExtraFields); err != nil {
+		return converseParts{}, err
+	}
 
 	return parts, nil
 }
@@ -560,6 +570,8 @@ func mapStopReason(sr brtypes.StopReason, hasToolCalls bool) string {
 			return "tool_calls"
 		}
 		return string(sr)
+	case brtypes.StopReasonGuardrailIntervened, brtypes.StopReasonContentFiltered:
+		return "content_filter"
 	case "":
 		return "stop"
 	default:
@@ -586,4 +598,36 @@ func bedrockUsageExtras(u *brtypes.TokenUsage) map[string]any {
 		return nil
 	}
 	return out
+}
+
+// stopSequencesFromExtra maps the OpenAI-compatible stop field (a string or an
+// array of strings, carried in the request's extra fields) to Converse
+// inferenceConfig.stopSequences. Empty or malformed values yield no sequences.
+func stopSequencesFromExtra(extraFields core.UnknownJSONFields) []string {
+	raw := strings.TrimSpace(string(extraFields.Lookup("stop")))
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	switch raw[0] {
+	case '"':
+		var single string
+		if err := json.Unmarshal([]byte(raw), &single); err != nil || single == "" {
+			return nil
+		}
+		return []string{single}
+	case '[':
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return nil
+		}
+		sequences := make([]string, 0, len(list))
+		for _, item := range list {
+			if item != "" {
+				sequences = append(sequences, item)
+			}
+		}
+		return sequences
+	default:
+		return nil
+	}
 }

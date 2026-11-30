@@ -96,6 +96,8 @@ models:
 #   - source: regular # a plain alias
 #     target: anthropic/claude-sonnet-4-6
 #     slowdown: 0.5 # add 50%; use 0 to disable inherited slowdown (active range: 0.1-10)
+#     # timeout: 120 # per-attempt upstream timeout in seconds (1-86400); overrides http.timeout for this redirect
+#     # response_header_timeout: 60 # per-attempt wait for response headers in seconds (1-86400); empty inherits
 #     # reasoning_effort: medium # force this effort upstream (none | minimal | low | medium | high | xhigh | max); empty keeps the client's value
 #   - source: qwen-thinking-low # one of several aliases of a self-hosted model with its own sampling settings
 #     target: vllm/Qwen3.8-27B
@@ -147,11 +149,31 @@ models:
 # limited to that list and to the lists of every parent. These shadow dashboard
 # rows with the same path and are read-only in the dashboard. The USERS env var
 # (a JSON array) merges over this list and wins per path.
+# A node may also set a request policy that everything below it inherits; all
+# three are unset by default:
+#   default_model         serves chat, Responses, and Messages requests that
+#                         name neither a model nor a provider; the default is
+#                         a model or a virtual model, and the nearest path that
+#                         sets one wins
+#   max_reasoning_effort  lowers a higher reasoning effort to this level (none,
+#                         minimal, low, medium, high, xhigh, max); a model that
+#                         cannot reason below a minimum level keeps that minimum
+#   max_output_tokens     lowers a higher output token limit (max_tokens,
+#                         max_completion_tokens, max_output_tokens) to this
+#                         number and sets it on a request that sends none
+# The lowest ceiling between a path and the root applies, so a child can
+# tighten its group's ceiling but not loosen it; a policy on / binds every
+# request, with or without a user path. The effort ceiling adds nothing to a
+# request that sets no effort, so it never switches reasoning on. Batches and
+# /p/ passthrough are not capped.
 # users:
 #   - path: /acme
 #     allowed_models: [openai/*, anthropic/*]
+#     max_output_tokens: 8192
 #   - path: /acme/eng
 #     allowed_models: [anthropic/*] # provider wildcard, provider/model, or bare model id; virtual models resolve to their targets first, so list the targets, not the virtual model
+#     default_model: anthropic/claude-sonnet-4-6
+#     max_reasoning_effort: medium
 #     description: Engineering only ships on Claude
 
 # MCP gateway: aggregate upstream MCP (Model Context Protocol) servers behind the
@@ -300,6 +322,7 @@ usage:
   enabled: true
   pricing_recalculation_enabled: true
   enforce_returning_usage_data: true
+  # response_cost_enabled: false # env: USAGE_RESPONSE_COST_ENABLED; true returns the cost calculated for a request to its caller, when it is known, as usage.cost (OpenRouter's shape) and in the X-GoModel-Cost and X-GoModel-Cost-Currency headers on buffered responses: billed cost with markups enabled, provider cost otherwise; requires enabled: true
   buffer_size: 1000
   flush_interval: 5
   retention_days: 90
@@ -329,6 +352,25 @@ budgets:
   # GoModel Pro: provider budgets with cost_basis "billed" count billed
   # response-cache hits; false limits only requests the provider served.
   provider_billed_cache_hits: true # env: BUDGETS_PROVIDER_BILLED_CACHE_HITS
+  # Soft alerts: raised once per budget, period, and threshold, before requests
+  # are rejected. They need budgets and usage tracking enabled (budgets.enabled,
+  # usage.enabled); otherwise this block is ignored. Nothing is evaluated until a
+  # webhook is declared here (or a distribution registers an alert sink).
+  # Delivery is at-most-once: an alert is recorded before it is sent, so one that
+  # still fails after its retries is dropped, not sent later. Replicas that do
+  # not share a database (SQLite) each alert on their own.
+  alerts:
+    thresholds: [80, 100] # percent of the budget amount, each 1-100; env: BUDGETS_ALERTS_THRESHOLDS="80,100"
+    interval: 60 # seconds between evaluations; env: BUDGETS_ALERTS_INTERVAL
+    webhook_timeout: 10 # seconds per delivery attempt; env: BUDGETS_ALERTS_WEBHOOK_TIMEOUT
+    webhook_max_retries: 3 # retries with exponential backoff, 0 = none, 10 at most; env: BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES
+    # Each alert is POSTed as JSON to every webhook. url and secret accept secret
+    # references. With a secret, X-GoModel-Signature carries "t=<unix>,v1=<hex>",
+    # the HMAC-SHA256 of "<t>.<body>". Env equivalent for one webhook (replaces this list):
+    # BUDGETS_ALERTS_WEBHOOK_URL and BUDGETS_ALERTS_WEBHOOK_SECRET.
+    webhooks: []
+    #   - url: "https://alerts.example.com/gomodel"
+    #     secret: "${env:ALERT_HOOK_SECRET}"
   user_paths:
     # Env equivalent:
     # SET_BUDGET_USER__PATH__EXAMPLE="daily=10,weekly=50"
@@ -337,6 +379,7 @@ budgets:
       limits:
         - period: "daily" # hourly, daily, weekly, monthly; stored in DB as period_seconds
           amount: 10.00
+          alert_thresholds: [50, 90] # optional: overrides budgets.alerts.thresholds for this limit
         - period: "weekly"
           amount: 50.00
   labels:
@@ -396,6 +439,7 @@ rate_limits:
 metrics:
   enabled: false
   endpoint: "/metrics"
+  require_auth: false # env: METRICS_REQUIRE_AUTH; true keeps the endpoint behind bearer auth (master key or a managed key); give Prometheus an authorization credential. No effect when the gateway has no authentication configured
   # Who made the request, on the token and cost metrics (Prometheus and
   # OpenTelemetry alike) and on the Prometheus per-caller request counter. All
   # off by default: each dimension multiplies the exported series by its
@@ -684,6 +728,8 @@ providers:
     # service_account_json: "${VERTEX_SERVICE_ACCOUNT_JSON}"
     # service_account_json_base64: "${VERTEX_SERVICE_ACCOUNT_JSON_BASE64}"
     # api_mode: native # or openai_compatible, or anthropic for Claude models
+    # vertex_labels: # Cloud Billing request labels on Gemini calls; native mode only; or VERTEX_LABELS=team=search
+    #   team: "search"
     # models:
     #   - id: "google/gemini-2.5-flash"
 
