@@ -223,8 +223,9 @@ func (v providerEnvValues) sourcedAPIKeys() []sourcedKey {
 	}
 	if strings.TrimSpace(v.APIKey) != "" {
 		key := sourcedKey{Value: v.APIKey, Sources: []string{v.APIKeyVar}}
-		// The unsuffixed key is slot 1 unless `_API_KEY_1` is set as well.
-		if _, taken := v.APIKeysByIndex[1]; !taken {
+		// The unsuffixed key is slot 1 unless `_API_KEY_1` holds a key as
+		// well; a blank one is dropped and leaves the slot to this key.
+		if !providerValueSet(v.APIKeysByIndex[1]) {
 			key = v.withSlotProxy(key, 1)
 		}
 		byIndex[0] = key

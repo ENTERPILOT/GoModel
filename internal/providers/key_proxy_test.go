@@ -84,6 +84,12 @@ func TestResolveProviders_APIKeyProxyURLs(t *testing.T) {
 			wantProxies: []string{proxyA, proxyB},
 		},
 		{
+			name:        "a blank numbered key leaves slot 1 to the unsuffixed env key",
+			env:         map[string]string{"OPENAI_API_KEY": "sk-a", "OPENAI_API_KEY_1": "  ", "OPENAI_PROXY_URL_1": proxyA},
+			wantKeys:    []string{"sk-a"},
+			wantProxies: []string{proxyA},
+		},
+		{
 			name:        "env keys keep the proxies config.yaml sets for the same keys",
 			env:         map[string]string{"OPENAI_API_KEY": "sk-a", "OPENAI_API_KEY_2": "sk-b"},
 			raw:         config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-b", "sk-a"}, APIKeyProxyURLs: []string{proxyB, proxyA}},
