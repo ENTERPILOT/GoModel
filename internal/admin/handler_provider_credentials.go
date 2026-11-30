@@ -456,8 +456,9 @@ func mergeRedactedProxyURL(field, incoming, stored string) (string, error) {
 
 // mergeRedactedAPIKeyProxyURLs is mergeRedactedProxyURL for the proxies of
 // single API keys, and also returns the stored proxies it restored. A masked
-// password is restored only from the proxy stored for the same key, so one
-// account's proxy password is never sent to another account's proxy:
+// password is restored from the proxy stored for the same key or, for a key
+// that is not stored, from the one stored proxy its masked form names, so a
+// proxy password only reaches the user and host it was stored for:
 //
 //   - a masked key ("sk-pr***********7Qa#2") names its stored key, wherever
 //     it now sits;

@@ -110,23 +110,25 @@ func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *tes
 }
 
 // A key the save keeps may not move to another proxy unnoticed, whatever
-// position it is saved at; removing or reordering keys moves none.
+// position it is saved at; removing keys, or reordering them with their
+// proxies, moves none.
 func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 	const proxyA, proxyB = "http://egress-a:3128", "http://egress-b:3128"
-	previous := &ManagedProviderCredential{Type: "groq", APIKeys: []string{"gsk-a", "gsk-b"}, APIKeyProxyURLs: []string{proxyA, proxyB}}
+	previous := &ManagedProviderCredential{Type: "groq", APIKeys: []string{"gsk-n", "gsk-a", "gsk-b"}, APIKeyProxyURLs: []string{"", proxyA, proxyB}}
 	tests := []struct {
 		name        string
 		keys        []string
 		proxies     []string
 		wantChanged bool
 	}{
-		{name: "unchanged", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, proxyB}},
-		{name: "a key removed", keys: []string{"gsk-b"}, proxies: []string{proxyB}},
+		{name: "unchanged", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA, proxyB}},
+		{name: "a key removed", keys: []string{"gsk-n", "gsk-b"}, proxies: []string{"", proxyB}},
 		{name: "keys reordered with their proxies", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyB, proxyA}},
 		{name: "a new key with its own proxy", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, "http://elsewhere:3128"}},
 		{name: "keys reordered under the same proxy list", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyA, proxyB}, wantChanged: true},
 		{name: "a kept key gets another proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, "http://elsewhere:3128"}, wantChanged: true},
-		{name: "a kept key loses its proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA}, wantChanged: true},
+		{name: "a proxy moves to the kept key that had none", keys: []string{"gsk-n", "gsk-a"}, proxies: []string{proxyA}, wantChanged: true},
+		{name: "a kept key loses its proxy", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA}, wantChanged: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

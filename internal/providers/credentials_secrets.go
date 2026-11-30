@@ -86,8 +86,10 @@ func keyProxyDestination(previous, cred *ManagedProviderCredential) config.Secre
 		if !kept {
 			continue
 		}
-		stored = append(stored, before[key])
-		saved = append(saved, proxy)
+		// Quoted, so a key without a proxy still takes its place in the
+		// comparison, which trims blank ends.
+		stored = append(stored, strconv.Quote(before[key]))
+		saved = append(saved, strconv.Quote(proxy))
 	}
 	return config.SecretDestination{
 		Field:  CredentialFieldAPIKeyProxyURLs,
