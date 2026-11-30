@@ -15,6 +15,9 @@ type ProxyRequest struct {
 	// each account through its own proxy. It is the key's 1-based position in
 	// the provider's key list: 1 for `api_key` or `<PROVIDER>_API_KEY`, 2 for
 	// the next one, counted after empty and duplicate entries are dropped.
+	// Replacing a key's secret keeps its position; adding, removing or
+	// reordering keys moves the ones after the change, so a mapping by
+	// position has to change with the list.
 	//
 	// It is 0 when the request cannot be placed: the provider is keyless or
 	// authenticates with cloud credentials or workload identity, the request
