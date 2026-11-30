@@ -32,7 +32,21 @@ const modelsFixture = `{
 			"pricing": {
 				"prompt": "0.000003165",
 				"completion": "0.000015825",
-				"input_cache_read": "0.0000003165"
+				"input_cache_read": "0.0000003165",
+				"tiers": [
+					{
+						"max_prompt_tokens": 200000,
+						"prompt": "0.000003165",
+						"completion": "0.000015825",
+						"input_cache_read": "0.0000003165"
+					},
+					{
+						"max_prompt_tokens": null,
+						"prompt": "0.00000633",
+						"completion": "0.0000237375",
+						"input_cache_read": "0.000000633"
+					}
+				]
 			},
 			"trustedrouter": {
 				"supports_chat": true,
@@ -119,7 +133,8 @@ const modelsFixture = `{
 		},
 		{
 			"id": "fallback/modality-chat",
-			"architecture": {"output_modalities": ["text"]}
+			"architecture": {"output_modalities": ["text"]},
+			"trustedrouter": {}
 		},
 		{
 			"id": "fallback/modality-video",
@@ -207,6 +222,20 @@ func TestListModels_NormalizesMetadataAndPricing(t *testing.T) {
 	assert.Equal(t, 0.3165, *claude.Metadata.Pricing.CachedInputPerMtok)
 	assert.Nil(t, claude.Metadata.Pricing.CacheWritePerMtok)
 
+	require.Len(t, claude.Metadata.Pricing.Tiers, 2)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[0].UpToTokens)
+	assert.Equal(t, 200000.0, *claude.Metadata.Pricing.Tiers[0].UpToTokens)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[0].InputPerMtok)
+	assert.Equal(t, 3.165, *claude.Metadata.Pricing.Tiers[0].InputPerMtok)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[1].UpToTokens)
+	assert.Equal(t, 1000000.0, *claude.Metadata.Pricing.Tiers[1].UpToTokens)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[1].InputPerMtok)
+	assert.Equal(t, 6.33, *claude.Metadata.Pricing.Tiers[1].InputPerMtok)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[1].OutputPerMtok)
+	assert.Equal(t, 23.7375, *claude.Metadata.Pricing.Tiers[1].OutputPerMtok)
+	require.NotNil(t, claude.Metadata.Pricing.Tiers[1].CachedInputPerMtok)
+	assert.Equal(t, 0.633, *claude.Metadata.Pricing.Tiers[1].CachedInputPerMtok)
+
 	freeModel := models["trustedrouter/free"]
 	require.NotNil(t, freeModel.Metadata)
 	require.NotNil(t, freeModel.Metadata.Pricing)
@@ -238,22 +267,39 @@ func TestListModels_NormalizesMetadataAndPricing(t *testing.T) {
 	assert.Nil(t, minimal.Metadata)
 }
 
-func TestListModels_MarksMissingEndpointUnsupported(t *testing.T) {
-	server, _ := providertest.JSONServer(t, http.StatusNotFound, `{"error":{"message":"not found"}}`)
+func TestListModels_ReturnsUpstreamError(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusServiceUnavailable, `{"error":{"message":"catalog unavailable"}}`)
 	provider := newTestProvider("tr-test-key", server.URL, server.Client(), llmclient.Hooks{})
 
 	_, err := provider.ListModels(t.Context())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, core.ErrModelListingUnsupported)
+
+	var gatewayErr *core.GatewayError
+	require.ErrorAs(t, err, &gatewayErr)
+	assert.Equal(t, http.StatusServiceUnavailable, gatewayErr.StatusCode)
 }
 
 func TestModelPricing_HandlesInvalidAndPartialRates(t *testing.T) {
 	var absent *modelPricing
-	assert.Nil(t, absent.toCore())
-	assert.Nil(t, (&modelPricing{Prompt: "-1", Completion: "NaN"}).toCore())
-	assert.Nil(t, (&modelPricing{Prompt: "Inf", Completion: ""}).toCore())
+	assert.Nil(t, absent.toCore(0))
+	assert.Nil(t, (&modelPricing{Prompt: "-1", Completion: "NaN"}).toCore(0))
+	assert.Nil(t, (&modelPricing{Prompt: "Inf", Completion: ""}).toCore(0))
 
-	got := (&modelPricing{Prompt: "0.000001", InputCacheWrite: "0.00000125"}).toCore()
+	cacheOnly := (&modelPricing{InputCacheRead: "0.0000005"}).toCore(0)
+	require.NotNil(t, cacheOnly)
+	assert.Nil(t, cacheOnly.InputPerMtok)
+	assert.Nil(t, cacheOnly.OutputPerMtok)
+	require.NotNil(t, cacheOnly.CachedInputPerMtok)
+	assert.Equal(t, 0.5, *cacheOnly.CachedInputPerMtok)
+
+	got := (&modelPricing{
+		Prompt:          "0.000001",
+		InputCacheWrite: "0.00000125",
+		Tiers: []modelPricingTier{
+			{MaxPromptTokens: new(199999), Prompt: "0.000001"},
+			{Prompt: "0.000002"},
+		},
+	}).toCore(0)
 	require.NotNil(t, got)
 	require.NotNil(t, got.InputPerMtok)
 	assert.Equal(t, 1.0, *got.InputPerMtok)
@@ -261,4 +307,9 @@ func TestModelPricing_HandlesInvalidAndPartialRates(t *testing.T) {
 	assert.Nil(t, got.CachedInputPerMtok)
 	require.NotNil(t, got.CacheWritePerMtok)
 	assert.Equal(t, 1.25, *got.CacheWritePerMtok)
+	require.Len(t, got.Tiers, 2)
+	require.NotNil(t, got.Tiers[0].UpToTokens)
+	assert.Equal(t, 199999.0, *got.Tiers[0].UpToTokens)
+	require.NotNil(t, got.Tiers[1].UpToTokens)
+	assert.Equal(t, 200000.0, *got.Tiers[1].UpToTokens)
 }
