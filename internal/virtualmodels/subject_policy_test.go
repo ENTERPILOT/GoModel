@@ -20,7 +20,7 @@ type pathPolicyStub struct {
 	defaultModel string
 }
 
-func (p pathPolicyStub) AllowsModel(context.Context, core.ModelSelector) bool { return true }
+func (p pathPolicyStub) AllowsModel(context.Context, core.ModelSelector, string) bool { return true }
 
 func (p pathPolicyStub) RequestCeilings(ctx context.Context) requestparams.Ceilings {
 	if core.UserPathFromContext(ctx) != p.userPath {

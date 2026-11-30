@@ -105,15 +105,54 @@ Każdy wpis na liście dozwolonych modeli to jeden selektor:
 | `openai/gpt-4o`    | jeden model u jednego providera                     |
 | `gpt-4o`           | ten identyfikator modelu u dowolnego providera      |
 | `*`                | każdy model; zbędny, chyba że chcesz mieć jawny wiersz, i nigdy nie poszerza listy rodzica (reguła 3) |
+| `team-model`       | requesty o [model wirtualny](/pl/features/virtual-models) o tej nazwie, niezależnie od modeli, do których kieruje |
 
 Nazwy providerów muszą odpowiadać skonfigurowanemu providerowi; nieznane nazwy są odrzucane
-przy zapisie polityki. Modele wirtualne nie są selektorami: alias lub load
-balancer jest rozwiązywany do konkretnego modelu providera przed sprawdzeniem, więc zezwalaj
-na modele docelowe, a nie na model wirtualny. Nazwa modelu wirtualnego na liście jest
-akceptowana jako zwykły identyfikator modelu, ale nigdy niczego nie dopasowuje; load balancer, którego
-cele obejmują różnych providerów, jest użyteczny tylko wtedy, gdy dozwolony jest każdy cel, który może wybrać,
-w przeciwnym razie requesty kończą się błędem `400` za każdym razem, gdy wybierze niedozwolony cel.
-Drzewo użytkowników pokazuje taki węzeł z pustą listą efektywną.
+przy zapisie polityki.
+
+### Modele wirtualne
+
+Request o model wirtualny przechodzi listę na jeden z dwóch sposobów:
+
+- lista pasuje do modelu, który model wirtualny wybrał dla tego requestu, albo
+- lista wymienia model wirtualny z nazwy.
+
+Wymień model wirtualny, żeby dać wywołującemu alias lub load balancer bez
+modeli, które za nim stoją:
+
+```yaml
+virtual_models:
+  - source: team-model
+    targets:
+      - { model: openai/gpt-4o }
+      - { model: anthropic/claude-sonnet-4-6 }
+
+users:
+  - path: /acme/support
+    allowed_models: [team-model]
+```
+
+| Request z `/acme/support`     | Wynik                                              |
+| ----------------------------- | -------------------------------------------------- |
+| `team-model`                  | dozwolony na obu celach, także przy failoverze     |
+| `openai/gpt-4o`               | odrzucony                                          |
+| `anthropic/claude-sonnet-4-6` | odrzucony                                          |
+
+Nazwa obejmuje modele, do których kieruje model wirtualny, także przez
+połączone w łańcuch modele wirtualne, i tylko dla requestu, który prosi o tę
+nazwę. Gdy później zmienisz cele, listy nie trzeba edytować.
+
+- Każda lista w łańcuchu nadal musi przejść osobno (reguła 3). Klucz, który
+  wymienia `team-model`, jest odrzucany pod ścieżką, której lista nie zawiera
+  ani `team-model`, ani wybranego modelu.
+- Lista, która pasuje tylko do części celów i nie wymienia modelu wirtualnego,
+  pozostawia go użytecznym na tych celach; pozostałe są pomijane.
+- Własne `user_paths` i `enabled` modelu wirtualnego oraz polityki jego celów
+  nadal obowiązują (reguła 4).
+- Sam wpis taki jak `gpt-4o` wymienia też model wirtualny o nazwie `gpt-4o`.
+- Dostęp ograniczony listą dozwolonych modeli może nadać innemu kluczowi model
+  wirtualny tylko wtedy, gdy jego własna lista wymienia ten model wirtualny
+  albo jest równa `*`.
 
 ## Przykład
 
@@ -306,6 +345,9 @@ modelu z `/`, jeśli jest ustawiony; ścieżki bez domyślnego modelu nadal dost
 wynikiem na poziomie ścieżki po zastosowaniu jego własnej listy, list wszystkich rodziców i
 polityk modeli wirtualnych po stronie modeli (czerwone **None** oznacza węzeł,
 którego listy przecinają się do zbioru pustego) – oraz liczbą przypisanych do niego kluczy API.
+Model wirtualny pojawia się wśród modeli efektywnych, gdy węzeł może go używać tylko po nazwie.
+Lista wyboru modeli pokazuje modele wirtualne po providerach z gwiazdką, z oznaczeniem
+**Model wirtualny**; z kluczem dashboardu przypisanym do User Path wpisz nazwę ręcznie.
 Własne `allowed_models` zarządzanego klucza API może zawęzić request bardziej, niż
 pokazuje ścieżka. Edytor ostrzega już w trakcie pisania, gdy
 lista nie pozostawiłaby żadnego dostępnego modelu. Dodaj lub edytuj węzeł, żeby

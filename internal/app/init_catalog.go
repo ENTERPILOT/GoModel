@@ -115,7 +115,7 @@ func (b *bootstrap) initModelCatalog() error {
 
 	// Subject-side model access: auth key and user-path allowlists narrow what
 	// the model-side policy rows expose, so one authorizer answers both.
-	usersResult, err := users.New(b.ctx, b.appCfg, app.storage, providerResult.Registry, managedProviderNames)
+	usersResult, err := users.New(b.ctx, b.appCfg, app.storage, usersCatalog{Catalog: providerResult.Registry, virtualModels: vm}, managedProviderNames)
 	if err != nil {
 		return fmt.Errorf("failed to initialize users: %w", err)
 	}
@@ -123,6 +123,17 @@ func (b *bootstrap) initModelCatalog() error {
 	app.register(subsystemUsers, ownedByShutdown, app.users.Close)
 	vm.SetAccessPolicy(usersResult.Service)
 	return nil
+}
+
+// usersCatalog lets an allowlist name a slash-named virtual model: the
+// provider registry alone would reject it as an unknown provider.
+type usersCatalog struct {
+	users.Catalog
+	virtualModels *virtualmodels.Service
+}
+
+func (c usersCatalog) IsVirtualModel(name string) bool {
+	return c.virtualModels.IsVirtualModel(name)
 }
 
 // guardrailInstanceConfig returns the instance-scoped config source for

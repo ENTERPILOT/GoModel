@@ -123,6 +123,8 @@ console.log(authKey);
 Zeilen von `GET /admin/auth-keys` enthalten `restricted` und `effective_models` – die
 Katalogmodelle, die ein Request mit diesem Key tatsächlich aufrufen kann, nach Anwendung der
 User-Path-Richtlinien, der eigenen Allowlist des Keys und der modellseitigen Richtlinien.
+Ein virtuelles Modell wird ebenfalls aufgeführt, wenn der Key es nur nutzen kann, weil eine
+Allowlist [es nennt](/de/features/users#virtuelle-modelle).
 
 Beschränken Sie einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
 `POST /admin/auth-keys` (fehlt es, gibt es wie bei jedem anderen optionalen Erstellungsfeld

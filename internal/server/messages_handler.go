@@ -252,7 +252,7 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 	// The count sends the prompt to the model's provider, so the caller must
 	// be allowed to use the model, exactly as for inference.
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(ctx, selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.NewRequestedModelSelector(req.Model, ""), selector); err != nil {
 			return 0, false, err
 		}
 	}

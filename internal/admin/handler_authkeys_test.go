@@ -16,6 +16,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/requestlog"
+	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
 
 type authKeyTestStore struct {
@@ -472,6 +473,42 @@ func TestAuthKeyAllowedModelsMustStayWithinCaller(t *testing.T) {
 			c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+child.ID+"/allowed-models", `{"allowed_models":`+tt.body+`}`, echotest.WithPathValue("id", child.ID))
 			asManagedKey(c, "caller", "/team/a", tt.callerModels...)
 			require.NoError(t, h.UpdateAuthKeyAllowedModels(c))
+			assert.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+// A virtual model may be retargeted to any model, so a limited key grants one
+// only when its own list names that virtual model or allows every model.
+func TestAuthKeyVirtualModelGrantMustStayWithinCaller(t *testing.T) {
+	tests := []struct {
+		name         string
+		callerModels []string
+		grant        string
+		wantStatus   int
+	}{
+		{name: "caller names it", callerModels: []string{"smart"}, grant: "smart", wantStatus: http.StatusCreated},
+		{name: "caller names the slash-named one", callerModels: []string{"team/cheap"}, grant: "team/cheap", wantStatus: http.StatusCreated},
+		{name: "caller allows every model", callerModels: []string{"/"}, grant: "team/cheap", wantStatus: http.StatusCreated},
+		{name: "caller allows only its target", callerModels: []string{"openai/gpt-4o"}, grant: "smart", wantStatus: http.StatusForbidden},
+		{name: "caller allows the target's provider", callerModels: []string{"openai/"}, grant: "smart", wantStatus: http.StatusForbidden},
+		{name: "a bare model name is not the slash-named virtual model", callerModels: []string{"cheap"}, grant: "team/cheap", wantStatus: http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keyService, err := authkeys.NewService(newAuthKeyTestStore())
+			require.NoError(t, err)
+			require.NoError(t, keyService.Refresh(context.Background()))
+			target := []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o"}}
+			vmService := newVMServiceForRegistry(t, newVMModelRegistry(t), true,
+				virtualmodels.VirtualModel{Source: "smart", Targets: target, Enabled: true},
+				virtualmodels.VirtualModel{Source: "team/cheap", Targets: target, Enabled: true},
+			)
+			h := NewHandler(nil, nil, WithAuthKeys(keyService), WithVirtualModels(vmService))
+
+			c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"child","allowed_models":["`+tt.grant+`"]}`)
+			asManagedKey(c, "caller", "/team/a", tt.callerModels...)
+			require.NoError(t, h.CreateAuthKey(c))
 			assert.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
 		})
 	}

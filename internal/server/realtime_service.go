@@ -220,7 +220,7 @@ func (s *realtimeService) prepare(c *echo.Context, model, providerHint string) (
 		return nil, realtimeRoute{}, err
 	}
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), core.NewRequestedModelSelector(model, providerHint), selector); err != nil {
 			return nil, realtimeRoute{}, err
 		}
 	}

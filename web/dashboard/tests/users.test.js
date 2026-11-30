@@ -279,6 +279,46 @@ test("parentEffectiveModels finds the nearest ancestor with a computed list", ()
   assert.equal(parentEffectiveModels([], "/sales/john"), null);
 });
 
+test("userSelectorOptions lists virtual models between the wildcards and the concrete selectors", () => {
+  const options = userSelectorOptions(
+    [
+      { provider_name: "openai", selector: "openai/gpt-4o" },
+      { provider_name: "openai", selector: "openai/smart" },
+    ],
+    [{ name: "team/cheap" }, { name: "smart" }, { name: "openai/smart" }, { name: " " }, { name: "smart" }],
+  );
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ["openai/*", "openai/smart", "smart", "team/cheap", "openai/gpt-4o"],
+  );
+  // The description tags the virtual models, including one named like a concrete selector.
+  const tagged = options.filter((option) => option.description && !option.value.endsWith("/*"));
+  assert.deepEqual(
+    tagged.map((option) => option.value),
+    ["openai/smart", "smart", "team/cheap"],
+  );
+});
+
+test("previewEffectiveModels keeps a named virtual model the parent can reach", () => {
+  const parent = ["anthropic/opus", "anthropic/sonnet"];
+  const virtual = [
+    { name: "smart", targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "bare", targets: [{ model: "sonnet" }] },
+    { name: "elsewhere", targets: [{ provider: "openai", model: "gpt-4o" }] },
+    { name: "outer", targets: [{ model: "elsewhere" }] },
+  ];
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], virtual), ["smart"]);
+  assert.deepEqual(previewEffectiveModels(parent, ["bare", "anthropic/opus"], virtual), ["anthropic/opus", "bare"]);
+  // No target the parent allows: the name would never be usable.
+  assert.deepEqual(previewEffectiveModels(parent, ["elsewhere"], virtual), []);
+  // A parent that names the virtual model passes it on.
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["elsewhere"], virtual), ["elsewhere"]);
+  // A chained virtual model is not followed.
+  assert.deepEqual(previewEffectiveModels(parent, ["outer"], virtual), ["outer"]);
+  // A name that is not a virtual model is an ordinary selector.
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], []), []);
+});
+
 test("previewEffectiveModels intersects the parent's models with the typed selectors", () => {
   const parent = ["anthropic/claude", "anthropic/opus"];
   assert.deepEqual(previewEffectiveModels(parent, ["openai/*"]), []);

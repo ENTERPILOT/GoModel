@@ -77,7 +77,11 @@ func (s *Service) SetChangeNotifier(fn func(context.Context)) {
 
 // AccessPolicy narrows model access per request from the subject side.
 type AccessPolicy interface {
-	AllowsModel(ctx context.Context, selector core.ModelSelector) bool
+	// AllowsModel reports whether the request may use selector. virtualModel
+	// is the virtual model the request names and reaches selector through,
+	// or "": an allowlist may grant the request by that name instead of by
+	// the model it resolves to.
+	AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool
 }
 
 // SetAccessPolicy installs the subject-side access policy consulted by
@@ -897,9 +901,9 @@ var _ interface {
 	ResolveModelForUserPath(context.Context, core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ResolveRefreshTarget(core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ExposedModels() []core.Model
-	ExposedModelsFiltered(func(core.ModelSelector) bool) []core.Model
-	ExposedModelsForUserPath(string, func(core.ModelSelector) bool) []core.Model
-	ValidateModelAccess(context.Context, core.ModelSelector) error
-	AllowsModel(context.Context, core.ModelSelector) bool
+	ExposedModelsFiltered(func(string, core.ModelSelector) bool) []core.Model
+	ExposedModelsForUserPath(string, func(string, core.ModelSelector) bool) []core.Model
+	ValidateModelAccess(context.Context, core.RequestedModelSelector, core.ModelSelector) error
+	AllowsModel(context.Context, core.RequestedModelSelector, core.ModelSelector) bool
 	FilterPublicModels(context.Context, []core.Model) []core.Model
 } = (*Service)(nil)

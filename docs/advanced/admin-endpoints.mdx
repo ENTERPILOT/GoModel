@@ -122,7 +122,9 @@ console.log(authKey);
 
 `GET /admin/auth-keys` rows carry `restricted` and `effective_models` — the
 catalog models a request with that key can actually call, with its user path
-policies, its own allowlist, and model-side policies applied.
+policies, its own allowlist, and model-side policies applied. A virtual model
+is listed too when the key can use it only because an allowlist
+[names it](/features/users#virtual-models).
 
 Restrict a key to specific models with the optional `allowed_models` on
 `POST /admin/auth-keys` (omitted means no key-level restriction, like every

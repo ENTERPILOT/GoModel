@@ -27,7 +27,7 @@ func (s *Service) resolveRequested(ctx context.Context, requested core.Requested
 		if snap.recordRoute {
 			path = new([]string)
 		}
-		if resolved, ok := s.balancedResolution(ctx, snap, entry, sessionID, path); ok {
+		if resolved, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
 			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source}
 			if path != nil {
 				resolution.Path = *path
@@ -110,14 +110,22 @@ func (s *Service) TargetModels(source string) (models []string, ok bool) {
 	return models, true
 }
 
+// IsVirtualModel reports whether name is the source of a redirecting virtual
+// model, enabled or not.
+func (s *Service) IsVirtualModel(name string) bool {
+	_, ok := s.snapshot().redirects[strings.TrimSpace(name)]
+	return ok
+}
+
 // ExposedModels returns enabled redirects projected as model-list entries.
 func (s *Service) ExposedModels() []core.Model {
 	return s.exposedModels("", false, nil)
 }
 
 // ExposedModelsFiltered returns enabled redirects projected as model-list
-// entries, filtered by the concrete target selector.
-func (s *Service) ExposedModelsFiltered(allow func(core.ModelSelector) bool) []core.Model {
+// entries, filtered by allow, which is asked about each redirect's source and
+// one concrete target behind it.
+func (s *Service) ExposedModelsFiltered(allow func(source string, target core.ModelSelector) bool) []core.Model {
 	return s.exposedModels("", false, allow)
 }
 
@@ -125,11 +133,11 @@ func (s *Service) ExposedModelsFiltered(allow func(core.ModelSelector) bool) []c
 // scoping: a redirect carrying user_paths is hidden from callers it would not
 // apply to, so a scoped alias is not listed (its name exposed) to callers
 // outside its scope even though resolution would fall through for them.
-func (s *Service) ExposedModelsForUserPath(userPath string, allow func(core.ModelSelector) bool) []core.Model {
+func (s *Service) ExposedModelsForUserPath(userPath string, allow func(source string, target core.ModelSelector) bool) []core.Model {
 	return s.exposedModels(userPath, true, allow)
 }
 
-func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow func(core.ModelSelector) bool) []core.Model {
+func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow func(source string, target core.ModelSelector) bool) []core.Model {
 	snap := s.snapshot()
 	result := make([]core.Model, 0, len(snap.order))
 	for _, source := range snap.order {
@@ -143,7 +151,7 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 		// Expose a load-balanced redirect when at least one concrete model behind
 		// it (descending chains) is both catalog-supported and permitted, listing
 		// it with that model's metadata.
-		chosen, ok := representativeExposedTarget(snap.leafTargets(entry, s.catalog), allow)
+		chosen, ok := representativeExposedTarget(entry.vm.Source, snap.leafTargets(entry, s.catalog), allow)
 		if !ok {
 			continue
 		}
@@ -161,9 +169,9 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 
 // representativeExposedTarget returns the first supported target the allow filter
 // permits, used to project a redirect into a single model-list entry.
-func representativeExposedTarget(supported []resolvedTarget, allow func(core.ModelSelector) bool) (resolvedTarget, bool) {
+func representativeExposedTarget(source string, supported []resolvedTarget, allow func(source string, target core.ModelSelector) bool) (resolvedTarget, bool) {
 	for _, target := range supported {
-		if allow == nil || allow(target.selector) {
+		if allow == nil || allow(source, target.selector) {
 			return target, true
 		}
 	}

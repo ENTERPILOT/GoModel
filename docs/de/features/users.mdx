@@ -112,17 +112,57 @@ Jeder Eintrag in einer Allowlist ist ein Selektor:
 | `openai/gpt-4o`    | ein Modell bei einem Provider                           |
 | `gpt-4o`           | diese Modell-ID bei jedem Provider                       |
 | `*`                | jedes Modell; überflüssig, sofern Sie keine explizite Zeile wünschen, und erweitert niemals die Liste eines übergeordneten Knotens (Regel 3) |
+| `team-model`       | Requests für das [virtuelle Modell](/de/features/virtual-models) dieses Namens, egal zu welchen Modellen es routet |
 
 Provider-Namen müssen einem konfigurierten Provider entsprechen; unbekannte
-Namen werden beim Speichern der Richtlinie abgelehnt. Virtuelle Modelle sind
-keine Selektoren: Ein Alias oder ein Load Balancer wird vor der Prüfung in das
-konkrete Provider-Modell aufgelöst. Erlauben Sie daher die Zielmodelle, nicht
-das virtuelle Modell. Ein Name eines virtuellen Modells in einer Liste wird als
-reine Modell-ID akzeptiert, passt aber nie auf etwas. Ein Load Balancer, dessen
-Ziele sich über mehrere Provider erstrecken, ist nur nutzbar, wenn jedes Ziel,
-das er wählen kann, erlaubt ist; andernfalls schlagen Requests mit `400` fehl,
-sobald er ein nicht erlaubtes Ziel wählt. Der Benutzerbaum zeigt einen solchen
-Knoten mit einer leeren effektiven Liste.
+Namen werden beim Speichern der Richtlinie abgelehnt.
+
+### Virtuelle Modelle
+
+Ein Request für ein virtuelles Modell besteht eine Liste auf eine von zwei
+Arten:
+
+- die Liste passt auf das Modell, das das virtuelle Modell für den Request
+  gewählt hat, oder
+- die Liste nennt das virtuelle Modell.
+
+Nennen Sie das virtuelle Modell, um einem Aufrufer einen Alias oder einen Load
+Balancer zu geben, ohne die Modelle dahinter:
+
+```yaml
+virtual_models:
+  - source: team-model
+    targets:
+      - { model: openai/gpt-4o }
+      - { model: anthropic/claude-sonnet-4-6 }
+
+users:
+  - path: /acme/support
+    allowed_models: [team-model]
+```
+
+| Request von `/acme/support`   | Ergebnis                                        |
+| ----------------------------- | ----------------------------------------------- |
+| `team-model`                  | erlaubt auf beiden Zielen, auch beim Failover   |
+| `openai/gpt-4o`               | abgelehnt                                       |
+| `anthropic/claude-sonnet-4-6` | abgelehnt                                       |
+
+Der Name deckt die Modelle ab, zu denen das virtuelle Modell routet, auch über
+verkettete virtuelle Modelle, und nur für einen Request, der diesen Namen
+anfragt. Ändern Sie später die Ziele, muss die Liste nicht angepasst werden.
+
+- Jede Liste der Kette muss weiterhin für sich bestehen (Regel 3). Ein Key, der
+  `team-model` nennt, wird unter einem Pfad abgelehnt, dessen Liste weder
+  `team-model` noch das gewählte Modell enthält.
+- Eine Liste, die nur auf einige Ziele passt, ohne das virtuelle Modell zu
+  nennen, hält es auf diesen Zielen nutzbar; die anderen werden übersprungen.
+- Die eigenen `user_paths` und `enabled` des virtuellen Modells sowie die
+  Richtlinien seiner Ziele gelten weiterhin (Regel 4).
+- Ein reiner Eintrag wie `gpt-4o` nennt auch ein virtuelles Modell namens
+  `gpt-4o`.
+- Ein auf eine Allowlist beschränkter Zugang kann einem anderen Key ein
+  virtuelles Modell nur geben, wenn seine eigene Liste dieses virtuelle Modell
+  nennt oder `*` ist.
 
 ## Beispiel
 
@@ -324,7 +364,11 @@ models** – dem Ergebnis auf Pfadebene, nachdem seine eigene Liste, die Listen
 aller übergeordneten Knoten und die modellseitigen Richtlinien virtueller
 Modelle angewendet wurden (ein rotes **None** kennzeichnet einen Knoten, dessen
 Listen keine gemeinsame Schnittmenge haben) – und der Anzahl der daran
-gebundenen API-Keys. Die eigenen `allowed_models` eines verwalteten API-Keys
+gebundenen API-Keys. Ein virtuelles Modell erscheint unter den effective
+models, wenn der Knoten es nur über den Namen nutzen kann. Die Modellauswahl
+listet Ihre virtuellen Modelle nach den Provider-Wildcards, markiert als
+**Virtuelles Modell**; mit einem an einen User Path gebundenen Dashboard-Key
+tippen Sie den Namen stattdessen ein. Die eigenen `allowed_models` eines verwalteten API-Keys
 können einen Request weiter einschränken, als der Pfad anzeigt. Der Editor
 warnt bereits während der Eingabe, wenn die Liste kein Modell mehr übrig
 lassen würde. Fügen Sie einen Knoten hinzu oder bearbeiten Sie ihn, um seine

@@ -455,7 +455,7 @@ func TestDecisions_ImageLinksToJevAskForInlineData(t *testing.T) {
 // denyingAuthorizer denies the listed models and allows the rest.
 type denyingAuthorizer map[string]bool
 
-func (a denyingAuthorizer) ValidateModelAccess(_ context.Context, selector core.ModelSelector) error {
+func (a denyingAuthorizer) ValidateModelAccess(_ context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) error {
 	if a[selector.QualifiedModel()] {
 		return core.NewAuthenticationError("", "model "+selector.QualifiedModel()+" is not allowed")
 	}
@@ -466,7 +466,7 @@ func (denyingAuthorizer) ValidateProviderAccess(context.Context, string) error {
 	return nil
 }
 
-func (a denyingAuthorizer) AllowsModel(_ context.Context, selector core.ModelSelector) bool {
+func (a denyingAuthorizer) AllowsModel(_ context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) bool {
 	return !a[selector.QualifiedModel()]
 }
 

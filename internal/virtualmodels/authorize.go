@@ -23,14 +23,18 @@ func (s *Service) EffectiveState(selector core.ModelSelector) EffectiveState {
 	return s.snapshot().effectiveState(selector)
 }
 
-// AllowsModel reports whether selector is available for the effective request user path.
-func (s *Service) AllowsModel(ctx context.Context, selector core.ModelSelector) bool {
-	return s.allowsIn(ctx, s.snapshot(), selector)
+// AllowsModel reports whether a request for requested may use selector, the
+// model it resolved to or one of its failover targets. requested is the zero
+// value when selector is not reached through a request's model name.
+func (s *Service) AllowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool {
+	snap := s.snapshot()
+	return s.allowsIn(ctx, snap, selector, snap.requestedThrough(ctx, requested, selector))
 }
 
 // allowsIn is AllowsModel against one snapshot, so a resolution checks every
-// target against the same access rows it routes with.
-func (s *Service) allowsIn(ctx context.Context, snap *snapshot, selector core.ModelSelector) bool {
+// target against the same access rows it routes with. virtualModel is the
+// virtual model the request names and reaches selector through, or "".
+func (s *Service) allowsIn(ctx context.Context, snap *snapshot, selector core.ModelSelector, virtualModel string) bool {
 	enabled, userPaths := snap.access(selector)
 	if !enabled {
 		return false
@@ -38,30 +42,70 @@ func (s *Service) allowsIn(ctx context.Context, snap *snapshot, selector core.Mo
 	if len(userPaths) > 0 && !userPathAllowed(core.UserPathFromContext(ctx), userPaths) {
 		return false
 	}
-	return s.subjectAllows(ctx, selector)
+	return s.subjectAllows(ctx, selector, virtualModel)
 }
 
 // subjectAllows applies the optional subject-side policy (auth key and
 // user-path allowlists) after the model-side rows have passed.
-func (s *Service) subjectAllows(ctx context.Context, selector core.ModelSelector) bool {
+func (s *Service) subjectAllows(ctx context.Context, selector core.ModelSelector, virtualModel string) bool {
 	if s == nil || s.accessPolicy == nil {
 		return true
 	}
-	return s.accessPolicy.AllowsModel(ctx, selector)
+	return s.accessPolicy.AllowsModel(ctx, selector, virtualModel)
 }
 
-// ValidateModelAccess returns a typed request error when selector is not available.
-func (s *Service) ValidateModelAccess(ctx context.Context, selector core.ModelSelector) error {
-	state := s.EffectiveState(selector)
-	if !state.Enabled {
+// requestedThrough returns the virtual model a request for requested reaches
+// selector through, or "" when the request names none that applies to the
+// caller or selector is not one of its targets. An allowlist that names the
+// virtual model grants exactly those targets, so a name never widens access
+// to a model the virtual model does not route to.
+func (s *snapshot) requestedThrough(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) string {
+	if requested.ExplicitProvider {
+		return ""
+	}
+	entry, ok := s.findRedirect(requested.Model, core.UserPathFromContext(ctx), true)
+	if !ok || !s.reaches(entry, selector) {
+		return ""
+	}
+	return entry.vm.Source
+}
+
+// GrantedByName lists the virtual models a request carrying ctx may use only
+// because an allowlist names them: a target is available that the request
+// could not use by naming it directly. Sorted by name.
+func (s *Service) GrantedByName(ctx context.Context) []string {
+	snap := s.snapshot()
+	userPath := core.UserPathFromContext(ctx)
+	var granted []string
+	for _, source := range snap.order {
+		entry, ok := snap.findRedirect(source, userPath, true)
+		if !ok {
+			continue
+		}
+		for _, leaf := range snap.leafTargets(entry, s.catalog) {
+			if !s.allowsIn(ctx, snap, leaf.selector, "") && s.allowsIn(ctx, snap, leaf.selector, source) {
+				granted = append(granted, source)
+				break
+			}
+		}
+	}
+	return granted
+}
+
+// ValidateModelAccess returns a typed request error when a request for
+// requested may not use selector. See AllowsModel for requested.
+func (s *Service) ValidateModelAccess(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error {
+	snap := s.snapshot()
+	enabled, userPaths := snap.access(selector)
+	if !enabled {
 		return core.NewInvalidRequestErrorWithStatus(
 			http.StatusBadRequest,
 			"requested model is not available",
 			nil,
 		).WithCode("model_access_denied")
 	}
-	if len(state.UserPaths) == 0 || userPathAllowed(core.UserPathFromContext(ctx), state.UserPaths) {
-		if s.subjectAllows(ctx, selector) {
+	if len(userPaths) == 0 || userPathAllowed(core.UserPathFromContext(ctx), userPaths) {
+		if s.subjectAllows(ctx, selector, snap.requestedThrough(ctx, requested, selector)) {
 			return nil
 		}
 	}
@@ -79,7 +123,7 @@ func (s *Service) ValidateModelAccess(ctx context.Context, selector core.ModelSe
 // Model-side rows describe single models, so they do not apply here.
 func (s *Service) ValidateProviderAccess(ctx context.Context, provider string) error {
 	provider = strings.TrimSpace(provider)
-	if s.subjectAllows(ctx, core.ModelSelector{Provider: provider}) {
+	if s.subjectAllows(ctx, core.ModelSelector{Provider: provider}, "") {
 		return nil
 	}
 	return core.NewInvalidRequestErrorWithStatus(
@@ -100,7 +144,7 @@ func (s *Service) FilterPublicModels(ctx context.Context, models []core.Model) [
 		if err != nil {
 			continue
 		}
-		if !s.AllowsModel(ctx, selector) {
+		if !s.AllowsModel(ctx, core.RequestedModelSelector{}, selector) {
 			continue
 		}
 		result = append(result, model)
