@@ -98,6 +98,7 @@ func TestConvertMessages_RejectsContentItCannotForward(t *testing.T) {
 		"bad URL escape":   imagePart("data:image/png;base64,+w%ZZ"),
 		"marker parameter": imagePart("data:image/png;base64=true,+w=="),
 		"empty data":       imagePart("data:image/png;base64,"),
+		"line breaks only": imagePart("data:image/png;base64,%0D%0A"),
 		"file":             {Type: "file", File: &core.FileContent{FileData: "data:application/pdf;base64,aGVsbG8="}},
 		"input_audio":      {Type: "input_audio", InputAudio: &core.InputAudioContent{Data: "aGVsbG8=", Format: "wav"}},
 		"video_url":        {Type: "video_url", VideoURL: &core.VideoURLContent{URL: "https://example.com/a.mp4"}},

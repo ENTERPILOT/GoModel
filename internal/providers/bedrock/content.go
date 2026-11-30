@@ -94,5 +94,9 @@ func convertImage(image *core.ImageURLContent) (brtypes.ImageBlock, error) {
 	if err != nil {
 		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image data URL is not valid base64", err)
 	}
+	// DecodeString skips CR and LF, so a payload of only those decodes to nothing.
+	if len(raw) == 0 {
+		return brtypes.ImageBlock{}, core.NewInvalidRequestError("bedrock chat image data URL has no image data", nil)
+	}
 	return brtypes.ImageBlock{Format: format, Source: &brtypes.ImageSourceMemberBytes{Value: raw}}, nil
 }
