@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -48,11 +49,24 @@ func NewDetector(rules []Rule, autoDetect bool) *Detector {
 	return d
 }
 
+// PreviousSession returns the session of the stored response a Responses
+// request continues, or "" when the caller may not inherit one.
+type PreviousSession func(ctx context.Context, previousResponseID string) string
+
 // Detect returns the stable session id for the captured request, or "" when
 // the request carries no session signal. Explicit client-provided ids are
 // scoped by user path so no caller-controlled value can collide across
 // tenants.
 func (d *Detector) Detect(snapshot *core.RequestSnapshot, userPath string) string {
+	return d.DetectChained(context.Background(), snapshot, userPath, nil)
+}
+
+// DetectChained is Detect for a caller that can resolve previous_response_id.
+// A Responses follow-up resends only its new input, so nothing in it is
+// stable across turns: without an explicit signal it takes the session of the
+// response it continues, and falls back to content detection when previous
+// knows none.
+func (d *Detector) DetectChained(ctx context.Context, snapshot *core.RequestSnapshot, userPath string, previous PreviousSession) string {
 	if d == nil || snapshot == nil {
 		return ""
 	}
@@ -63,7 +77,7 @@ func (d *Detector) Detect(snapshot *core.RequestSnapshot, userPath string) strin
 	if snapshot.BodyNotCaptured || len(body) == 0 || !gjson.ValidBytes(body) {
 		return ""
 	}
-	if len(d.bodyRules) == 0 && !d.autoDetect {
+	if len(d.bodyRules) == 0 && !d.autoDetect && previous == nil {
 		return ""
 	}
 	// The body is viewed as a string without copying, so every gjson result
@@ -76,6 +90,11 @@ func (d *Detector) Detect(snapshot *core.RequestSnapshot, userPath string) strin
 	isObject := d.collectMembers(raw, members)
 	if id := d.detectFromBody(raw, members, isObject); id != "" {
 		return scopeSessionID(id, userPath)
+	}
+	if previous != nil && isObject {
+		if id := previousSessionID(ctx, snapshot, members, previous); id != "" {
+			return id
+		}
 	}
 	if d.autoDetect && isObject {
 		return d.contentSessionID(snapshot, members, userPath)
@@ -114,6 +133,20 @@ func (d *Detector) detectFromBody(raw string, members []bodyMember, isObject boo
 		}
 	}
 	return ""
+}
+
+// previousSessionID asks previous for the session behind a Responses request's
+// previous_response_id. The stored id is already scoped, so it is returned as
+// is.
+func previousSessionID(ctx context.Context, snapshot *core.RequestSnapshot, members []bodyMember, previous PreviousSession) string {
+	responseID := members[fieldPreviousResponse].value
+	if responseID.Type != gjson.String || strings.TrimSpace(responseID.Str) == "" {
+		return ""
+	}
+	if core.DescribeEndpoint(snapshot.Method, snapshot.Path).Operation != core.OperationResponses {
+		return ""
+	}
+	return cleanSessionID(previous(ctx, strings.Clone(strings.TrimSpace(responseID.Str))))
 }
 
 // scopeSessionID namespaces every client-provided id by user path. UUID syntax
