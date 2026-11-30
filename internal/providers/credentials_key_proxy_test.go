@@ -2,6 +2,7 @@ package providers
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -135,7 +136,8 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 			saved := &ManagedProviderCredential{Type: "groq", APIKeys: tt.keys, APIKeyProxyURLs: tt.proxies}
 			var changed []string
 			for _, destination := range credentialDestinations(previous, saved) {
-				if destination.Stored != destination.Saved {
+				// As config.CheckSecretDestinations compares them.
+				if strings.TrimSpace(destination.Stored) != strings.TrimSpace(destination.Saved) {
 					changed = append(changed, destination.Field)
 				}
 			}
