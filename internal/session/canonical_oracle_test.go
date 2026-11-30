@@ -40,9 +40,13 @@ func TestCanonicalSegmentMatchesOracle(t *testing.T) {
 		`{"k" : "v" , "n" : [ 1 , 2 ] }`,
 		`{"é":"ü","😀":"x"}`,
 		`{"cache_control":{"type":"ephemeral"}}`,
-		`{"a":[{"cache_control":1,"b":{"cache_control":null,"c":2}}],"cache\u005fcontrol":3}`,
-		`{"a":1,"cache_control":"\ud800 lone surrogate"}`,
-		"{\"a\":1,\"cache_control\":\"invalid \xff utf8\"}",
+		`{"a":[{"cache_control":{"type":"ephemeral","ttl":"1h"},"b":{"cache_control":null,"c":2}}],"cache\u005fcontrol":{"ty\u0070e":"\u0065phemeral"}}`,
+		`{"cache_control":{"type":"string"},"a":{"cache_control":"ephemeral"}}`,
+		`{"cache_control":{"type":"ephemeral"},"cache_control":{"type":"string"}}`,
+		`{"cache_control":{"type":"string","type":"ephemeral"}}`,
+		`{"cache_control":{"type":"ephemeral","type":1}}`,
+		`{"a":1,"cache_control":{"type":"ephemeral","x":"\ud800 lone surrogate"}}`,
+		"{\"a\":1,\"cache_control\":{\"type\":\"ephemeral\",\"x\":\"invalid \xff utf8\"}}",
 		`{"a":1}{"b":2}`,
 		`1]`,
 		`{"unterminated":`,
@@ -69,7 +73,7 @@ func assertCanonicalMatchesOracle(t *testing.T, raw string) {
 }
 
 var randomStringPieces = []string{
-	"a", "Z", " ", "é", "😀", `\n`, `\t`, `\"`, `\\`, `\/`, `A`, `é`,
+	"ephemeral", "a", "Z", " ", "é", "😀", `\n`, `\t`, `\"`, `\\`, `\/`, `A`, `é`,
 	`😀`, ` `, "<", ">", "&", `<`, " ", "\x01",
 }
 
@@ -95,7 +99,7 @@ func randomJSON(rng *rand.Rand, depth int) string {
 	default:
 		n := rng.Intn(4)
 		parts := make([]string, n)
-		keys := []string{`"a"`, `"b"`, `"a"`, `"b"`, `""`, `"z z"`, `"cache_control"`}
+		keys := []string{`"a"`, `"b"`, `"a"`, `"b"`, `""`, `"z z"`, `"cache_control"`, `"cache_control"`, `"type"`, `"type"`}
 		for i := range parts {
 			parts[i] = keys[rng.Intn(len(keys))] + randomSpace(rng) + ":" + randomSpace(rng) + randomJSON(rng, depth+1)
 		}

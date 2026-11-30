@@ -18,16 +18,20 @@ import (
 // auto-detected sessions. Number spelling/precision is preserved while arrays
 // retain their original order.
 //
-// cache_control members are dropped at every depth. Clients move that prompt
-// cache marker to the newest message on each turn, so it is not part of the
-// conversation: hashing it would give the first request of a conversation a
-// different id from its follow-ups. Only the anchor loses it; the request
-// body is never modified.
+// Prompt cache markers (a cache_control member holding {"type":"ephemeral"})
+// are dropped at every depth. Clients move the marker to the newest message
+// on each turn, so it is not part of the conversation: hashing it would give
+// the first request of a conversation a different id from its follow-ups.
+// Only the anchor loses it; the request body is never modified. A
+// cache_control member of any other shape, such as a tool schema property of
+// that name, is conversation content and stays.
 //
 // The output is byte-identical to Marshal of the segment decoded into `any`
-// with UseNumber and stripped of cache_control (pinned by TestCanonicalSegmentMatchesStdlib and the
-// randomized TestCanonicalSegmentMatchesOracle), so auto-detected ids stay
-// stable across implementations. The common path walks the already
+// with UseNumber and stripped of cache markers, so auto-detected ids stay
+// stable across implementations: the randomized
+// TestCanonicalSegmentMatchesOracle pins the walker to that reference path,
+// and TestCanonicalSegmentMatchesStdlib pins marker-free segments to
+// encoding/json. The common path walks the already
 // tokenized gjson tree and appends straight into one buffer instead of
 // decoding into maps and re-encoding; inputs the walker cannot reproduce
 // exactly fall back to that decode/encode path.
@@ -81,13 +85,19 @@ func canonicalSegmentDecoded(raw json.RawMessage) json.RawMessage {
 	return canonical
 }
 
-// cacheControlKey is the prompt cache marker left out of every anchor.
-const cacheControlKey = "cache_control"
+// A prompt cache marker is a cacheControlKey member whose object value has
+// the type cacheMarkerType.
+const (
+	cacheControlKey = "cache_control"
+	cacheMarkerType = "ephemeral"
+)
 
 func dropCacheControl(value any) {
 	switch typed := value.(type) {
 	case map[string]any:
-		delete(typed, cacheControlKey)
+		if marker, ok := typed[cacheControlKey].(map[string]any); ok && marker["type"] == cacheMarkerType {
+			delete(typed, cacheControlKey)
+		}
 		for _, member := range typed {
 			dropCacheControl(member)
 		}
@@ -163,9 +173,6 @@ func appendCanonicalObject(buf []byte, r gjson.Result, scratch *[]canonicalMembe
 			ok = false
 			return false
 		}
-		if key.Str == cacheControlKey {
-			return true
-		}
 		*scratch = append(*scratch, canonicalMember{key: key.Str, value: value})
 		return true
 	})
@@ -183,6 +190,9 @@ func appendCanonicalObject(buf []byte, r gjson.Result, scratch *[]canonicalMembe
 		if i+1 < n && (*scratch)[base+i+1].key == member.key {
 			continue
 		}
+		if member.key == cacheControlKey && isCacheMarker(member.value) {
+			continue
+		}
 		if written > 0 {
 			buf = append(buf, ',')
 		}
@@ -195,6 +205,22 @@ func appendCanonicalObject(buf []byte, r gjson.Result, scratch *[]canonicalMembe
 		}
 	}
 	return append(buf, '}'), true
+}
+
+// isCacheMarker reports whether a cache_control value is a prompt cache
+// marker. Like map decoding, a duplicated type key counts by its last value.
+func isCacheMarker(value gjson.Result) bool {
+	if !value.IsObject() {
+		return false
+	}
+	marker := false
+	value.ForEach(func(key, member gjson.Result) bool {
+		if key.Str == "type" {
+			marker = member.Type == gjson.String && member.Str == cacheMarkerType
+		}
+		return true
+	})
+	return marker
 }
 
 // canonicalStringOK reports whether gjson's decoded form of a string token is

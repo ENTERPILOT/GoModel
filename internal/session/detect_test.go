@@ -331,6 +331,20 @@ func TestDetectAutoIgnoresCacheControl(t *testing.T) {
 	}
 }
 
+// A member named cache_control that is not a marker is conversation content:
+// here it is a tool argument, and its definition tells two tool sets apart.
+func TestDetectAutoKeepsCacheControlThatIsNotAMarker(t *testing.T) {
+	body := func(propertyType string) []byte {
+		return []byte(`{"model":"claude","tools":[{"name":"configure","input_schema":{"type":"object","properties":{"cache_control":{"type":"` + propertyType + `"}}}}],"messages":[{"role":"user","content":"hi"}]}`)
+	}
+	detector := newBuiltinDetector(true)
+	assert.NotEqual(t, detector.Detect(messagesSnapshot(body("string")), "team"), detector.Detect(messagesSnapshot(body("boolean")), "team"))
+
+	raw := `{"cache_control":{"type":"string"},"nested":{"cache_control":"ephemeral"}}`
+	assert.Equal(t, raw, string(canonicalSegment(gjson.Parse(raw))))
+	assert.Equal(t, raw, string(canonicalSegmentDecoded([]byte(raw))))
+}
+
 func TestCanonicalSegmentDropsCacheControl(t *testing.T) {
 	raw := `{"role":"user","cache_control":{"type":"ephemeral"},"content":[{"text":"hi","cache_control":{"type":"ephemeral"},"type":"text"}]}`
 	want := `{"content":[{"text":"hi","type":"text"}],"role":"user"}`
