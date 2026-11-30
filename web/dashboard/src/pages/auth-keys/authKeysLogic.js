@@ -25,9 +25,15 @@ export function parseAuthKeyAllowedModels(value) {
   return parseModelSelectors(value);
 }
 
-// authKeySelectorOptions builds the allowed-models picker from the inventory.
-export function authKeySelectorOptions(models) {
-  return modelSelectorOptions(models, (name) => m.model_selectors_provider_all({ name }));
+// authKeySelectorOptions builds the allowed-models picker from the inventory
+// and the virtual models.
+export function authKeySelectorOptions(models, virtualModels = []) {
+  return modelSelectorOptions(
+    models,
+    (name) => m.model_selectors_provider_all({ name }),
+    virtualModels,
+    m.models_virtual_model(),
+  );
 }
 
 // parseAuthKeyLabels splits a comma-separated label string into a trimmed,

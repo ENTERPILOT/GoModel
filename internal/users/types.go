@@ -79,3 +79,10 @@ type Store interface {
 type Catalog interface {
 	ProviderNames() []string
 }
+
+// VirtualModelCatalog is an optional Catalog capability. It tells an entry
+// that names a slash-named virtual model, such as "team/cheap", from one that
+// misspells a provider.
+type VirtualModelCatalog interface {
+	IsVirtualModel(name string) bool
+}

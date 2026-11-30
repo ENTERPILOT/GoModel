@@ -8,6 +8,7 @@ import {
   filterUserNodes,
   parentEffectiveModels,
   previewEffectiveModels,
+  previewLeavesNoModels,
   selectorMatchesModel,
   sortUserNodes,
   userNodeInactive,
@@ -277,6 +278,70 @@ test("parentEffectiveModels finds the nearest ancestor with a computed list", ()
   assert.deepEqual(parentEffectiveModels(nodes, "sales/new"), ["anthropic/claude"]);
   assert.deepEqual(parentEffectiveModels(nodes, "/eng/alice"), ["openai/gpt-4o", "anthropic/claude"]);
   assert.equal(parentEffectiveModels([], "/sales/john"), null);
+});
+
+test("userSelectorOptions lists virtual models between the wildcards and the concrete selectors", () => {
+  const options = userSelectorOptions(
+    [
+      { provider_name: "openai", selector: "openai/gpt-4o" },
+      { provider_name: "openai", selector: "openai/smart" },
+    ],
+    [{ name: "team/cheap" }, { name: "smart" }, { name: "openai/smart" }, { name: " " }, { name: "smart" }],
+  );
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ["openai/*", "openai/smart", "smart", "team/cheap", "openai/gpt-4o"],
+  );
+  // The description tags the virtual models, including one named like a concrete selector.
+  const tagged = options.filter((option) => option.description && !option.value.endsWith("/*"));
+  assert.deepEqual(
+    tagged.map((option) => option.value),
+    ["openai/smart", "smart", "team/cheap"],
+  );
+});
+
+test("previewEffectiveModels keeps a virtual model both lists pass", () => {
+  const parent = ["anthropic/opus", "anthropic/sonnet"];
+  const virtual = [
+    { name: "smart", targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "bare", targets: [{ model: "sonnet" }] },
+    { name: "elsewhere", targets: [{ provider: "openai", model: "gpt-4o" }] },
+    { name: "outer", targets: [{ model: "elsewhere" }] },
+    { name: "chained", targets: [{ model: "smart" }] },
+    { name: "off", enabled: false, targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "broken", valid: false, targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "through-off", targets: [{ model: "off" }] },
+  ];
+  // The edited list names it; the parent allows a target.
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], virtual), ["smart"]);
+  assert.deepEqual(previewEffectiveModels(parent, ["bare", "anthropic/opus"], virtual), ["anthropic/opus", "bare"]);
+  // No target the parent allows: the name would never be usable.
+  assert.deepEqual(previewEffectiveModels(parent, ["elsewhere"], virtual), []);
+  // A chained virtual model is followed to its concrete targets.
+  assert.deepEqual(previewEffectiveModels(parent, ["chained"], virtual), ["chained"]);
+  assert.deepEqual(previewEffectiveModels(parent, ["outer"], virtual), []);
+  // The parent names it; the edited list names it or matches a target.
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["elsewhere"], virtual), ["elsewhere"]);
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["openai/*"], virtual), ["elsewhere"]);
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["anthropic/*"], virtual), []);
+  // A disabled or invalid virtual model serves nothing, also inside a chain.
+  assert.deepEqual(previewEffectiveModels(parent, ["off", "broken", "through-off"], virtual), []);
+  // A name that is not a virtual model is an ordinary selector.
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], []), []);
+});
+
+test("previewLeavesNoModels warns only when the outcome is known to be empty", () => {
+  const parent = ["anthropic/opus"];
+  const virtual = [{ name: "smart", targets: [{ provider: "anthropic", model: "opus" }] }];
+  assert.equal(previewLeavesNoModels(parent, ["openai/*"], virtual), true);
+  assert.equal(previewLeavesNoModels(parent, ["smart"], virtual), false);
+  assert.equal(previewLeavesNoModels(parent, ["anthropic/*"], virtual), false);
+  assert.equal(previewLeavesNoModels(parent, [], virtual), false);
+  assert.equal(previewLeavesNoModels(null, ["openai/*"], virtual), false);
+  // Virtual models unknown: a typed name may be one, a wildcard cannot.
+  assert.equal(previewLeavesNoModels(parent, ["smart"], null), false);
+  assert.equal(previewLeavesNoModels(parent, ["openai/*", "*x"], null), false);
+  assert.equal(previewLeavesNoModels(parent, ["openai/*", "groq/"], null), true);
 });
 
 test("previewEffectiveModels intersects the parent's models with the typed selectors", () => {

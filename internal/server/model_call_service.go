@@ -77,7 +77,7 @@ func (s *modelCallService) authorizedSelector(c *echo.Context, model, providerHi
 		return core.ModelSelector{}, nil, err
 	}
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), core.NewRequestedModelSelector(model, providerHint), selector); err != nil {
 			return core.ModelSelector{}, nil, err
 		}
 	}

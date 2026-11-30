@@ -123,6 +123,8 @@ console.log(authKey);
 Wiersze z `GET /admin/auth-keys` zawierają `restricted` i `effective_models` – modele
 z katalogu, które request z tym kluczem faktycznie może wywołać, po uwzględnieniu
 polityk ścieżki użytkownika, własnej listy dozwolonych modeli klucza oraz polityk po stronie modeli.
+Model wirtualny też jest na liście, gdy klucz może go używać tylko dlatego, że lista dozwolonych modeli
+[wymienia go z nazwy](/pl/features/users#modele-wirtualne).
 
 Ogranicz klucz do konkretnych modeli opcjonalnym polem `allowed_models` w
 `POST /admin/auth-keys` (pominięcie oznacza brak ograniczenia na poziomie klucza, tak jak w przypadku

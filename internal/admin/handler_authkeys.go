@@ -119,7 +119,7 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
-	if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
@@ -184,7 +184,7 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	// must stay within the caller's models, and since importing a token again
 	// updates the key stored under its hash, that key must not be the caller.
 	if req.Enabled == nil || *req.Enabled {
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
 		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
@@ -289,7 +289,7 @@ func (h *Handler) UpdateAuthKeyAllowedModels(c *echo.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return nil, err
 		}
 		return h.authKeys.UpdateAllowedModels(ctx, id, allowedModels)
@@ -362,8 +362,10 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited
 // to a model allowlist from issuing broader keys: every selector in the
 // target allowlist must permit only models the caller's own allowlist
-// permits, and an empty target allowlist counts as every model.
-func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
+// permits, and an empty target allowlist counts as every model. A virtual
+// model may route anywhere, now or after an edit, so only a caller whose own
+// list names it, or allows every model, may grant it.
+func (h *Handler) requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
 	callerModels := core.GetCredentialAllowedModels(c.Request().Context())
 	if len(callerModels) == 0 {
 		return nil
@@ -374,7 +376,11 @@ func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) e
 		allowedModels = []string{"/"}
 	}
 	for _, model := range allowedModels {
-		if !users.Covers(callerModels, model) {
+		covered := users.Covers(callerModels, model)
+		if h.virtualModels != nil && h.virtualModels.IsVirtualModel(model) {
+			covered = users.Covers(callerModels, "/") || users.Names(callerModels, model)
+		}
+		if !covered {
 			return allowedModelsOutOfScopeError()
 		}
 	}

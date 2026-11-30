@@ -3,6 +3,7 @@
 
 import * as m from "../../lib/paraglide/messages.js";
 import { modelSelectorOptions, parseModelSelectors } from "../../lib/utils/modelSelectors.js";
+import { qualifyTarget } from "../models/modelIdentity.js";
 import { filterFields, normalizeQuery } from "../../lib/utils/textMatch.js";
 
 export function defaultUserForm() {
@@ -150,22 +151,87 @@ export function parentEffectiveModels(nodes, userPath) {
   return null;
 }
 
+// virtualModelLeaves returns the concrete target selectors behind a virtual
+// model, following targets that name another usable virtual model. A disabled
+// or invalid virtual model serves nothing.
+function virtualModelLeaves(name, byName, seen = new Set()) {
+  const entry = byName.get(name);
+  if (!entry || seen.has(name)) {
+    return [];
+  }
+  seen.add(name);
+  return (Array.isArray(entry.targets) ? entry.targets : []).flatMap((target) => {
+    const selector = qualifyTarget(target);
+    const chained = !String(target?.provider || "").trim() && selector !== name && byName.has(selector);
+    return chained ? virtualModelLeaves(selector, byName, seen) : [selector];
+  });
+}
+
 // previewEffectiveModels intersects a parent's effective models with the
 // selectors being edited. An empty selector list leaves the parent's set.
-export function previewEffectiveModels(parentModels, selectors) {
+//
+// A virtual model stays when both lists pass a request for it, each by naming
+// it or by matching a model it routes to: the edited list names it or matches
+// a target, and the parent's effective models hold its name (the parent
+// grants it by name) or a target. Its name is returned, not the models behind
+// it, which the name alone does not grant.
+export function previewEffectiveModels(parentModels, selectors, virtualModels = []) {
   const models = Array.isArray(parentModels) ? parentModels : [];
   const list = Array.isArray(selectors) ? selectors : [];
   if (!list.length) {
     return models;
   }
-  return models.filter((id) => list.some((selector) => selectorMatchesModel(selector, id)));
+  const byName = new Map();
+  for (const entry of Array.isArray(virtualModels) ? virtualModels : []) {
+    const name = String(entry?.name || "").trim();
+    if (name && entry.enabled !== false && entry.valid !== false) {
+      byName.set(name, entry);
+    }
+  }
+  const named = [...byName.keys()].filter((name) => {
+    const leaves = virtualModelLeaves(name, byName);
+    const parentPasses =
+      models.includes(name) || leaves.some((leaf) => models.some((id) => selectorMatchesModel(leaf, id)));
+    const listPasses =
+      list.includes(name) || leaves.some((leaf) => list.some((selector) => selectorMatchesModel(selector, leaf)));
+    // With both lists passing by target, the targets themselves are in the
+    // result and the name adds nothing to it.
+    return parentPasses && listPasses && (models.includes(name) || list.includes(name));
+  });
+  return [
+    ...models.filter((id) => !named.includes(id) && list.some((selector) => selectorMatchesModel(selector, id))),
+    ...named,
+  ];
+}
+
+// previewLeavesNoModels reports whether the selectors being edited would leave
+// nothing available under the parent's effective models, for the editor's
+// warning. `virtualModels` is null when they cannot be listed (a dashboard key
+// bound to a user path): a typed entry that is not a wildcard may then name a
+// virtual model, so the preview does not warn about it.
+export function previewLeavesNoModels(parentModels, selectors, virtualModels) {
+  const list = Array.isArray(selectors) ? selectors : [];
+  if (!list.length || !Array.isArray(parentModels)) {
+    return false;
+  }
+  if (previewEffectiveModels(parentModels, list, virtualModels || []).length > 0) {
+    return false;
+  }
+  const wildcard = (selector) => selector === "*" || selector === "/" || /\/\*?$/.test(selector);
+  return Array.isArray(virtualModels) || list.every(wildcard);
 }
 
 // userSelectorOptions builds the quick-add picker from the shared model
-// inventory: one provider-wide wildcard per provider, then every concrete
-// model selector, both sorted. Options carry the SearchSelect shape.
-export function userSelectorOptions(models) {
-  return modelSelectorOptions(models, (name) => m.model_selectors_provider_all({ name }));
+// inventory and the virtual models: one provider-wide wildcard per provider,
+// then the virtual models, then every concrete model selector, each sorted.
+// Options carry the SearchSelect shape.
+export function userSelectorOptions(models, virtualModels = []) {
+  return modelSelectorOptions(
+    models,
+    (name) => m.model_selectors_provider_all({ name }),
+    virtualModels,
+    m.models_virtual_model(),
+  );
 }
 
 // userNodeInactive reports whether every key bound to a node is inactive

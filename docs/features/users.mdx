@@ -105,15 +105,54 @@ Each entry in an allowlist is one selector:
 | `openai/gpt-4o`    | one model on one provider                           |
 | `gpt-4o`           | that model ID on any provider                       |
 | `*`                | every model; redundant unless you want an explicit row, and it never widens a parent's list (rule 3) |
+| `team-model`       | requests for the [virtual model](/features/virtual-models) of that name, whichever models it routes to |
 
 Provider names must match a configured provider; unknown names are rejected
-when the policy is saved. Virtual models are not selectors: an alias or a load
-balancer resolves to the concrete provider model before the check runs, so allow
-the target models, not the virtual model. A virtual model name in a list is
-accepted as a bare model ID but never matches anything; a load balancer whose
-targets span providers is only usable when every target it can pick is allowed,
-otherwise requests fail with `400` whenever it picks a disallowed target. The
-user tree shows such a node with an empty effective list.
+when the policy is saved. A virtual model's name is accepted even when it
+contains a slash, such as `team/cheap`.
+
+### Virtual models
+
+A request for a virtual model passes a list in one of two ways:
+
+- the list matches the model the virtual model picked for the request, or
+- the list names the virtual model.
+
+Name the virtual model to give a caller an alias or a load balancer without
+the models behind it:
+
+```yaml
+virtual_models:
+  - source: team-model
+    targets:
+      - { model: openai/gpt-4o }
+      - { model: anthropic/claude-sonnet-4-6 }
+
+users:
+  - path: /acme/support
+    allowed_models: [team-model]
+```
+
+| Request from `/acme/support`  | Result                                         |
+| ----------------------------- | ---------------------------------------------- |
+| `team-model`                  | allowed on either target, failover included    |
+| `openai/gpt-4o`               | denied                                         |
+| `anthropic/claude-sonnet-4-6` | denied                                         |
+
+The name covers the models the virtual model routes to, through chained
+virtual models too, and only for a request that asks for that name. Change the
+targets later and the list needs no edit.
+
+- Every list on the chain still has to pass on its own (rule 3). A key that
+  names `team-model` is denied under a path whose list has neither
+  `team-model` nor the model picked.
+- A list that matches only some targets, without naming the virtual model,
+  keeps it usable on those targets; the others are skipped.
+- The virtual model's own `user_paths` and `enabled`, and the policies on its
+  targets, still apply (rule 4).
+- A bare entry such as `gpt-4o` also names a virtual model called `gpt-4o`.
+- A credential limited to an allowlist can give another key a virtual model
+  only when its own list names that virtual model or is `*`.
 
 ## Example
 
@@ -303,8 +342,12 @@ force on it (with the path each value comes from), its **effective models** —
 the path-level result once its own list, every parent's list, and the
 model-side virtual-model policies are applied (a red **None** flags a node
 whose lists intersect to nothing) — and how many API keys are bound to it. A
+virtual model appears among the effective models when the node can use it only
+by name. A
 managed API key's own `allowed_models` can narrow a request further than the
-path shows. The editor warns while you type when the
+path shows. The model picker lists your virtual models after the provider
+wildcards, tagged **Virtual model**; with a dashboard key bound to a user path,
+type the name instead. The editor warns while you type when the
 list would leave no model available. Add or edit a node to
 set its models, default model, and ceilings; remove the policy to fall back to
 the parents' limits.
