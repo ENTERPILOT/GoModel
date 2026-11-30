@@ -221,8 +221,7 @@ func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
 		return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "%d proxies for %d API keys; each proxy belongs to the API key at the same position", len(cred.APIKeyProxyURLs), len(cred.APIKeys))
 	}
 	for i, proxy := range cred.APIKeyProxyURLs {
-		// An unset legacy ${VAR} placeholder is no proxy, as in config.yaml.
-		if !providerValueSet(proxy) {
+		if strings.TrimSpace(proxy) == "" {
 			continue
 		}
 		if _, err := httpclient.ParseProxyURL(proxy); err != nil {
@@ -232,7 +231,7 @@ func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
 	keys := make([]sourcedKey, len(cred.APIKeys))
 	for i, key := range cred.APIKeys {
 		keys[i] = sourcedKey{Value: key}
-		if i < len(cred.APIKeyProxyURLs) && providerValueSet(cred.APIKeyProxyURLs[i]) {
+		if i < len(cred.APIKeyProxyURLs) && strings.TrimSpace(cred.APIKeyProxyURLs[i]) != "" {
 			keys[i].ProxyURL = strings.TrimSpace(cred.APIKeyProxyURLs[i])
 			keys[i].ProxySource = "the proxy of API key " + strconv.Itoa(i+1)
 		}

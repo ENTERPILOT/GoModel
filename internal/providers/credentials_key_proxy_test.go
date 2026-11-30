@@ -109,15 +109,39 @@ func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *tes
 	}, references)
 }
 
-func TestCredentialDestinationsCoverKeyProxies(t *testing.T) {
-	previous := &ManagedProviderCredential{Type: "groq", APIKeyProxyURLs: []string{"http://egress-a:3128"}}
-	saved := &ManagedProviderCredential{Type: "groq", APIKeyProxyURLs: []string{"http://elsewhere:3128"}}
-
-	var changed []string
-	for _, destination := range credentialDestinations(previous, saved) {
-		if destination.Stored != destination.Saved {
-			changed = append(changed, destination.Field)
-		}
+// A key the save keeps may not move to another proxy unnoticed, whatever
+// position it is saved at; removing or reordering keys moves none.
+func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
+	const proxyA, proxyB = "http://egress-a:3128", "http://egress-b:3128"
+	previous := &ManagedProviderCredential{Type: "groq", APIKeys: []string{"gsk-a", "gsk-b"}, APIKeyProxyURLs: []string{proxyA, proxyB}}
+	tests := []struct {
+		name        string
+		keys        []string
+		proxies     []string
+		wantChanged bool
+	}{
+		{name: "unchanged", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, proxyB}},
+		{name: "a key removed", keys: []string{"gsk-b"}, proxies: []string{proxyB}},
+		{name: "keys reordered with their proxies", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyB, proxyA}},
+		{name: "a new key with its own proxy", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, "http://elsewhere:3128"}},
+		{name: "keys reordered under the same proxy list", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyA, proxyB}, wantChanged: true},
+		{name: "a kept key gets another proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, "http://elsewhere:3128"}, wantChanged: true},
+		{name: "a kept key loses its proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA}, wantChanged: true},
 	}
-	assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saved := &ManagedProviderCredential{Type: "groq", APIKeys: tt.keys, APIKeyProxyURLs: tt.proxies}
+			var changed []string
+			for _, destination := range credentialDestinations(previous, saved) {
+				if destination.Stored != destination.Saved {
+					changed = append(changed, destination.Field)
+				}
+			}
+			if tt.wantChanged {
+				assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+			} else {
+				assert.Empty(t, changed)
+			}
+		})
+	}
 }

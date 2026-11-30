@@ -456,26 +456,30 @@ func mergeRedactedProxyURL(field, incoming, stored string) (string, error) {
 
 // mergeRedactedAPIKeyProxyURLs is mergeRedactedProxyURL for the proxies of
 // single API keys, and also returns the stored proxies it restored. A masked
-// password is restored from the proxy stored for the same key: the one the
-// key's mask names ("sk-pr***********7Qa#2"), wherever the key now sits, or
-// the one at the same position for a key sent in full. Trailing empty entries
-// are dropped, so a provider without key proxies stores none.
+// password is restored only from the proxy stored for the same key, so one
+// account's proxy password is never sent to another account's proxy:
+//
+//   - a masked key ("sk-pr***********7Qa#2") names its stored key, wherever
+//     it now sits;
+//   - a key sent in full is matched to the stored key of the same value;
+//   - a key that is new or was typed in again has no stored proxy, and keeps
+//     a password only when its proxy is the unedited masked form of exactly
+//     one stored proxy, which then goes back to the host it was stored for.
+//
+// Trailing empty entries are dropped, so a provider without key proxies
+// stores none.
 func mergeRedactedAPIKeyProxyURLs(incoming, incomingKeys []string, current *providers.ManagedProviderCredential) (merged, kept []string, err error) {
-	var stored []string
+	var storedKeys, stored []string
 	if current != nil {
-		stored = current.APIKeyProxyURLs
+		storedKeys, stored = current.APIKeys, current.APIKeyProxyURLs
 	}
 	merged = make([]string, len(incoming))
 	for i, value := range incoming {
-		slot := i
-		if i < len(incomingKeys) {
-			if named, masked := maskedAPIKeySlot(incomingKeys[i], i); masked {
-				slot = named
-			}
-		}
 		storedProxy := ""
-		if slot >= 0 && slot < len(stored) {
+		if slot := storedAPIKeySlot(incomingKeys, i, storedKeys); slot >= 0 && slot < len(stored) {
 			storedProxy = stored[slot]
+		} else if slot < 0 {
+			storedProxy = uniqueMaskedProxy(value, stored)
 		}
 		if merged[i], err = mergeRedactedProxyURL(providers.CredentialFieldAPIKeyProxyURLs, value, storedProxy); err != nil {
 			return nil, nil, err
@@ -491,6 +495,39 @@ func mergeRedactedAPIKeyProxyURLs(incoming, incomingKeys []string, current *prov
 		return nil, kept, nil
 	}
 	return merged, kept, nil
+}
+
+// storedAPIKeySlot returns the index of the stored key that incoming key i
+// stands for: the one its mask names, or the one of the same value. It
+// returns -1 for a key that is not stored.
+func storedAPIKeySlot(incomingKeys []string, i int, storedKeys []string) int {
+	if i >= len(incomingKeys) {
+		return -1
+	}
+	if slot, masked := maskedAPIKeySlot(incomingKeys[i], i); masked {
+		if slot >= len(storedKeys) {
+			return -1
+		}
+		return slot
+	}
+	return slices.Index(storedKeys, incomingKeys[i])
+}
+
+// uniqueMaskedProxy returns the stored proxy whose masked form is incoming,
+// or "" when none or more than one different proxy is.
+func uniqueMaskedProxy(incoming string, stored []string) string {
+	incoming = strings.TrimSpace(incoming)
+	match := ""
+	for _, proxy := range stored {
+		if proxy == "" || proxy == match || redactProxyURL(proxy) != incoming {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = proxy
+	}
+	return match
 }
 
 // proxyPasswordMask is what url.URL.Redacted replaces a password with, and

@@ -69,8 +69,47 @@ func credentialDestinations(previous, cred *ManagedProviderCredential) []config.
 		{Field: CredentialFieldBaseURL, Stored: previous.BaseURL, Saved: cred.BaseURL},
 		{Field: CredentialFieldBackend, Stored: previous.Backend, Saved: cred.Backend},
 		{Field: CredentialFieldProxyURL, Stored: previous.ProxyURL, Saved: cred.ProxyURL},
-		{Field: CredentialFieldAPIKeyProxyURLs, Stored: strings.Join(previous.APIKeyProxyURLs, "\n"), Saved: strings.Join(cred.APIKeyProxyURLs, "\n")},
+		keyProxyDestination(previous, cred),
 	}
+}
+
+// keyProxyDestination compares, for every API key the save keeps, the proxy
+// that key had with the one it gets. Keys are matched by value, so removing
+// or reordering keys changes nothing, and moving a kept key to another proxy
+// does, whatever position it is saved at. A key the save adds is the
+// caller's own and has no stored destination.
+func keyProxyDestination(previous, cred *ManagedProviderCredential) config.SecretDestination {
+	before, after := proxiesByKey(previous), proxiesByKey(cred)
+	var stored, saved []string
+	for _, key := range previous.APIKeys {
+		proxy, kept := after[key]
+		if !kept {
+			continue
+		}
+		stored = append(stored, before[key])
+		saved = append(saved, proxy)
+	}
+	return config.SecretDestination{
+		Field:  CredentialFieldAPIKeyProxyURLs,
+		Stored: strings.Join(stored, "\n"),
+		Saved:  strings.Join(saved, "\n"),
+	}
+}
+
+// proxiesByKey maps each API key of cred to its own proxy, "" for none. A key
+// listed twice has the first proxy named for it, as when the provider is built.
+func proxiesByKey(cred *ManagedProviderCredential) map[string]string {
+	proxies := make(map[string]string, len(cred.APIKeys))
+	for i, key := range cred.APIKeys {
+		proxy := ""
+		if i < len(cred.APIKeyProxyURLs) {
+			proxy = strings.TrimSpace(cred.APIKeyProxyURLs[i])
+		}
+		if existing, seen := proxies[key]; !seen || existing == "" {
+			proxies[key] = proxy
+		}
+	}
+	return proxies
 }
 
 // credentialSecretValues lists the non-empty secret values of cred, for

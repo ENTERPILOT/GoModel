@@ -909,6 +909,21 @@ func TestUpsertProviderCredential_APIKeyProxyURLs(t *testing.T) {
 			want: []string{proxyA, proxyB},
 		},
 		{
+			name: "keys sent in full and reordered keep their own proxy passwords",
+			body: `{"name":"accounts","type":"openai","api_keys":["sk-two","sk-one"],"api_key_proxy_urls":["` + maskedB + `","` + maskedA + `"]}`,
+			want: []string{proxyB, proxyA},
+		},
+		{
+			name: "a rotated key keeps its proxy after the key before it is removed",
+			body: `{"name":"accounts","type":"openai","api_keys":["sk-two-rotated"],"api_key_proxy_urls":["` + maskedB + `"]}`,
+			want: []string{proxyB},
+		},
+		{
+			name:      "a rotated key's edited proxy never takes another key's password",
+			body:      `{"name":"accounts","type":"openai","api_keys":["sk-two-rotated"],"api_key_proxy_urls":["socks5://egress:xxxxx@10.9.9.9:1080"]}`,
+			wantParam: providers.CredentialFieldAPIKeyProxyURLs,
+		},
+		{
 			name: "new values replace the stored ones",
 			body: `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"api_key_proxy_urls":["","http://other:3128"]}`,
 			want: []string{"", "http://other:3128"},
