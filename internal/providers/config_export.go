@@ -90,6 +90,18 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 		if listed {
 			p.APIKey, p.APIKeys = "", keys
 			p.APIKeyProxyURLs = slices.Clone(p.APIKeyProxyURLs)
+			// A proxy written as a reference goes back as one, at the
+			// position its key now has.
+			proxySources := providerMap[name].APIKeyProxySources
+			for i := range p.APIKeyProxyURLs {
+				if i >= len(proxySources) || proxySources[i] == "" {
+					continue
+				}
+				if configured, ok := configuredKey(secrets, proxySources[i:i+1]); ok {
+					p.APIKeyProxyURLs[i] = configured
+					exported.References = append(exported.References, "providers."+name+".api_key_proxy_urls["+strconv.Itoa(i)+"]")
+				}
+			}
 		} else {
 			p.APIKey, p.APIKeys = splitKeys(keys)
 		}

@@ -82,6 +82,9 @@ func (o *providerOverlay) apply(name string, values providerEnvValues, build fun
 	if values.invalid != nil {
 		return values.invalid
 	}
+	if err := values.checkSlotProxies(); err != nil {
+		return err
+	}
 	if values.empty() {
 		return nil
 	}
@@ -249,6 +252,24 @@ func (v providerEnvValues) withSlotProxy(key sourcedKey, slot int) sourcedKey {
 	return key
 }
 
+// checkSlotProxies rejects a `<PROVIDER>_PROXY_URL_<n>` with no API key in
+// slot n to route: it would be ignored, and the account it was meant for
+// would leave through another address without notice. The unsuffixed key
+// fills slot 1.
+func (v providerEnvValues) checkSlotProxies() error {
+	for _, slot := range slices.Sorted(maps.Keys(v.ProxyURLsByIndex)) {
+		if !providerValueSet(v.ProxyURLsByIndex[slot]) || providerValueSet(v.APIKeysByIndex[slot]) {
+			continue
+		}
+		if slot == 1 && providerValueSet(v.APIKey) {
+			continue
+		}
+		name := v.ProxyURLVarsByIndex[slot]
+		return fmt.Errorf("%s: no API key is set in slot %d; it is the proxy of %s alone", name, slot, strings.Replace(name, "PROXY_URL", "API_KEY", 1))
+	}
+	return nil
+}
+
 // hasAPIKey reports whether this env group carries any credential, numbered or
 // not. Base-URL defaulting keys off it, so a provider configured only through
 // `<PROVIDER>_API_KEY_2` still resolves its default endpoint.
@@ -298,6 +319,7 @@ func (v providerEnvValues) empty() bool {
 		len(v.Models) == 0 &&
 		strings.TrimSpace(v.ModelsMode) == "" &&
 		v.modelFilter().Empty() &&
+		len(v.ProxyURLsByIndex) == 0 &&
 		len(v.pending) == 0 &&
 		// A malformed value counts as set so the group is not dropped
 		// before apply can fail on it.

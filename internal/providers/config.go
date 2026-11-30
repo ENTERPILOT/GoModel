@@ -65,7 +65,10 @@ type ProviderConfig struct {
 	// APIKeyProxyURLs[i] is the proxy of APIKeys[i] alone, "" for a key that
 	// uses ProxyURL. Nil when no key has its own proxy; otherwise as long as
 	// APIKeys.
-	APIKeyProxyURLs      []string
+	APIKeyProxyURLs []string
+	// APIKeyProxySources[i] names where APIKeyProxyURLs[i] was configured, as
+	// APIKeySources names a key. Set by configuration resolution.
+	APIKeyProxySources   []string
 	InferenceObjective   string
 	FairnessFromUserPath bool
 	Models               []string
@@ -148,11 +151,7 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 			return providerSources{}, fmt.Errorf("providers.%s.api_key_proxy_urls: %d proxies for %d api_keys; each entry is the proxy of the api_keys entry at the same position", name, len(declared.APIKeyProxyURLs), len(declared.APIKeys))
 		}
 		sourced, fromEnv := envKeys[name]
-		if fromEnv {
-			if err := adoptDeclaredKeyProxies(name, declared, sourced); err != nil {
-				return providerSources{}, err
-			}
-		} else {
+		if !fromEnv {
 			sourced = usableKeys(yamlAPIKeys(name, p))
 		}
 		keys[name] = sourced
@@ -173,6 +172,20 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 	for name := range candidates {
 		resolved, err := resolveKeySources(ctx, secrets, keys[name])
 		if err != nil {
+			return providerSources{}, err
+		}
+		// Environment keys replaced the ones config.yaml lists: the proxies
+		// it sets for those follow them by resolved value.
+		if _, fromEnv := envKeys[name]; fromEnv {
+			declared, err := resolveKeySources(ctx, secrets, declaredProxiedKeys(name, raw[name]))
+			if err != nil {
+				return providerSources{}, err
+			}
+			if err := adoptDeclaredKeyProxies(resolved, declared); err != nil {
+				return providerSources{}, err
+			}
+		}
+		if err := checkKeyProxies(resolved); err != nil {
 			return providerSources{}, err
 		}
 		resolvedKeys[name] = resolved
@@ -196,6 +209,7 @@ func finishProviders(sources providerSources, global config.ResilienceConfig, di
 	providers := buildProviderConfigs(filtered, global)
 	for name, p := range providers {
 		p.APIKeySources = keySources(keys[name])
+		p.APIKeyProxySources = keyProxySources(keys[name])
 		providers[name] = p
 	}
 	return providers, filtered

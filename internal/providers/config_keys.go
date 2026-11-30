@@ -49,19 +49,25 @@ func yamlAPIKeys(name string, p config.RawProviderConfig) []sourcedKey {
 // adoptDeclaredKeyProxies gives environment-supplied keys the proxies
 // config.yaml declares. Env replaces a provider's whole key set, so a proxy
 // follows its key by value rather than by position: `api_keys:
-// ["${GROQ_API_KEY_2}"]` and GROQ_API_KEY_2 are one key written twice. A proxy
-// set for the key itself (`<PROVIDER>_PROXY_URL_<n>`) wins.
+// ["${env:GROQ_API_KEY_2}"]` and GROQ_API_KEY_2 are one key written twice.
+// Both key sets are resolved, so a key written as a secret reference matches
+// the key it resolves to. A proxy set for the key itself
+// (`<PROVIDER>_PROXY_URL_<n>`) wins.
 //
 // A declared proxy whose key the environment did not supply is an error: the
-// account would otherwise leave through another egress without notice.
-func adoptDeclaredKeyProxies(name string, declared config.RawProviderConfig, keys []sourcedKey) error {
-	for _, yamlKey := range usableKeys(yamlAPIKeys(name, declared)) {
-		if yamlKey.ProxyURL == "" {
+// account would otherwise leave through another egress without notice. So is
+// one key declared with two different proxies.
+func adoptDeclaredKeyProxies(keys, declared []sourcedKey) error {
+	if err := checkKeyProxies(declared); err != nil {
+		return err
+	}
+	for _, yamlKey := range declared {
+		if yamlKey.ProxyURL == "" || !resolvedValueSet(yamlKey.Value) {
 			continue
 		}
 		matched := false
 		for i := range keys {
-			if keys[i].Value != yamlKey.Value {
+			if strings.TrimSpace(keys[i].Value) != strings.TrimSpace(yamlKey.Value) {
 				continue
 			}
 			matched = true
@@ -74,6 +80,18 @@ func adoptDeclaredKeyProxies(name string, declared config.RawProviderConfig, key
 		}
 	}
 	return nil
+}
+
+// declaredProxiedKeys lists the config.yaml keys of a provider that name a
+// proxy of their own.
+func declaredProxiedKeys(name string, declared config.RawProviderConfig) []sourcedKey {
+	var keys []sourcedKey
+	for _, key := range usableKeys(yamlAPIKeys(name, declared)) {
+		if key.ProxyURL != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // checkKeyProxies rejects a key that is configured twice with two different
@@ -162,9 +180,6 @@ func resolveKeySources(ctx context.Context, secrets *config.Secrets, keys []sour
 		}
 		resolved[i] = key
 	}
-	if err := checkKeyProxies(resolved); err != nil {
-		return nil, err
-	}
 	return resolved, nil
 }
 
@@ -191,6 +206,19 @@ func keyProxyURLs(keys []sourcedKey) []string {
 		proxies[i] = key.ProxyURL
 	}
 	return proxies
+}
+
+// keyProxySources returns where each key's proxy was configured, aligned with
+// keyProxyURLs.
+func keyProxySources(keys []sourcedKey) []string {
+	if keyProxyURLs(keys) == nil {
+		return nil
+	}
+	sources := make([]string, len(keys))
+	for i, key := range keys {
+		sources[i] = key.ProxySource
+	}
+	return sources
 }
 
 // keySources returns the sources of each key, aligned with keyValues.

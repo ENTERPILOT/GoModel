@@ -74,7 +74,8 @@ providers:
 ```
 
 With environment variables, `<PROVIDER>_PROXY_URL_<n>` is the proxy of
-`<PROVIDER>_API_KEY_<n>`. Slot 1 is also the unnumbered `<PROVIDER>_API_KEY`:
+`<PROVIDER>_API_KEY_<n>`. Slot 1 is also the unnumbered `<PROVIDER>_API_KEY`,
+unless `<PROVIDER>_API_KEY_1` is set as well:
 
 ```bash
 GROQ_API_KEY_1=gsk-account-a
@@ -84,7 +85,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
 - A key with no proxy of its own uses the provider's `proxy_url`, then the
-  gateway-wide proxy settings. Leave an entry empty (`""`) to skip a key;
+  gateway-wide proxy settings. Leave an entry empty (`""`) for such a key;
   `api_key` never has its own proxy, so list every key under `api_keys`.
 - Each request leaves through the proxy of the key it is sent with, model
   discovery included.
@@ -92,8 +93,8 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   leave through another account's proxy.
 - An invalid proxy URL skips the provider at startup, like an invalid
   `proxy_url`.
-- More proxies than keys, or one key listed twice with two different proxies,
-  stops startup.
+- More proxies than keys, a `<PROVIDER>_PROXY_URL_<n>` with no key in slot
+  `<n>`, or one key listed twice with two different proxies stops startup.
 - Environment keys replace the keys of `config.yaml`. A proxy set in
   `config.yaml` stays with its key when the environment supplies that same key,
   and startup stops when it does not.

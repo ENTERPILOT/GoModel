@@ -98,6 +98,30 @@ func TestResolveProviders_APIKeyProxyURLs(t *testing.T) {
 			wantProxies: []string{proxyB},
 		},
 		{
+			name:        "an env key matches the config.yaml key written as a secret reference",
+			env:         map[string]string{"OPENAI_API_KEY": "sk-a"},
+			raw:         config.RawProviderConfig{Type: "openai", APIKeys: []string{"${vault:key}"}, APIKeyProxyURLs: []string{"${vault:proxy}"}},
+			wantKeys:    []string{"sk-a"},
+			wantProxies: []string{proxyA},
+		},
+		{
+			name:    "config.yaml sets two proxies for the key the environment supplies",
+			env:     map[string]string{"OPENAI_API_KEY": "sk-a"},
+			raw:     config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a", "sk-a"}, APIKeyProxyURLs: []string{proxyA, proxyB}},
+			wantErr: "providers.openai.api_key_proxy_urls[0] and providers.openai.api_key_proxy_urls[1] set different proxies for the same API key",
+		},
+		{
+			name:    "a numbered env proxy without a key in its slot",
+			env:     map[string]string{"OPENAI_API_KEY": "sk-a", "OPENAI_PROXY_URL_2": proxyB},
+			wantErr: "OPENAI_PROXY_URL_2: no API key is set in slot 2; it is the proxy of OPENAI_API_KEY_2 alone",
+		},
+		{
+			name:    "a numbered env proxy for a provider whose keys are in config.yaml",
+			env:     map[string]string{"OPENAI_PROXY_URL_1": proxyA},
+			raw:     config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}},
+			wantErr: "OPENAI_PROXY_URL_1: no API key is set in slot 1; it is the proxy of OPENAI_API_KEY_1 alone",
+		},
+		{
 			name:    "a config.yaml proxy whose key the environment replaced",
 			env:     map[string]string{"OPENAI_API_KEY": "sk-other"},
 			raw:     config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{proxyA}},
@@ -109,7 +133,7 @@ func TestResolveProviders_APIKeyProxyURLs(t *testing.T) {
 			for key, value := range tt.env {
 				t.Setenv(key, value)
 			}
-			secrets, _ := countingVault(t, map[string]string{"proxy": proxyA})
+			secrets, _ := countingVault(t, map[string]string{"proxy": proxyA, "key": "sk-a"})
 			raw := map[string]config.RawProviderConfig{}
 			if tt.raw.Type != "" {
 				raw["openai"] = tt.raw
@@ -270,6 +294,30 @@ func TestProviderFactory_InvalidKeyProxyIsRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid proxy of API key 2")
 	assert.NotContains(t, err.Error(), "pass")
+}
+
+// A proxy written as a reference is exported as that reference at the position
+// its key ends up at, which is not where config.yaml had it once api_key and
+// api_keys are listed together.
+func TestExportProvidersRestoresProxyReferencesAtTheirKey(t *testing.T) {
+	secrets, _ := countingVault(t, map[string]string{"proxy": "socks5://user:pass@10.0.0.2:1080"})
+	t.Setenv("GROQ_API_KEY_1", "gsk-env")
+	t.Setenv("GROQ_PROXY_URL_1", "http://egress-env:3128")
+	raw := map[string]config.RawProviderConfig{
+		"openai": {Type: "openai", APIKey: "sk-a", APIKeys: []string{"sk-b"}, APIKeyProxyURLs: []string{"${vault:proxy}"}},
+	}
+	sources, err := mergeProviderSources(t.Context(), secrets, raw, testDiscoveryConfigs)
+	require.NoError(t, err)
+	providerMap, resolved := finishProviders(sources, globalResilience, testDiscoveryConfigs)
+
+	exported := exportProviders(secrets, providerMap, resolved)
+
+	openai := exported.Providers["openai"]
+	assert.Equal(t, []string{"sk-a", "sk-b"}, openai.APIKeys)
+	assert.Equal(t, []string{"", "${vault:proxy}"}, openai.APIKeyProxyURLs)
+	assert.Contains(t, exported.References, "providers.openai.api_key_proxy_urls[1]")
+	assert.Equal(t, []string{"${env:GROQ_PROXY_URL_1}"}, exported.Providers["groq"].APIKeyProxyURLs)
+	assert.Contains(t, exported.References, "providers.groq.api_key_proxy_urls[0]")
 }
 
 func TestExportProvidersKeepsKeysBesideTheirProxies(t *testing.T) {

@@ -90,7 +90,7 @@ func TestExportYAMLProviders(t *testing.T) {
 		},
 		"accounts": {
 			Type:            "groq",
-			APIKeys:         []string{"${vault:openai}", "${vault:openai}"},
+			APIKeys:         []string{"${vault:openai}", "sk-second-account"},
 			APIKeyProxyURLs: []string{"http://egress-a:3128", "socks5://user:key-proxy-pass@10.0.0.2:1080"},
 		},
 	}
@@ -104,7 +104,7 @@ func TestExportYAMLProviders(t *testing.T) {
 	assert.Equal(t, "${env:GOMODEL_PROVIDERS_PROXIED_PROXY_URL}", exportedValue(t, out, "providers", "proxied", "proxy_url"))
 	assert.Contains(t, out, "- http://egress-a:3128")
 	assert.Contains(t, out, `- "${env:GOMODEL_PROVIDERS_ACCOUNTS_API_KEY_PROXY_URLS_1}"`)
-	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass"} {
+	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass", "sk-second-account"} {
 		assert.NotContains(t, out, secret)
 	}
 }
