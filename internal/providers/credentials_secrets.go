@@ -81,11 +81,14 @@ func credentialDestinations(previous, cred *ManagedProviderCredential) []config.
 func keyProxyDestination(previous, cred *ManagedProviderCredential) config.SecretDestination {
 	before, after := proxiesByKey(previous), proxiesByKey(cred)
 	var stored, saved []string
+	seen := make(map[string]bool, len(previous.APIKeys))
 	for _, key := range previous.APIKeys {
+		key = strings.TrimSpace(key)
 		proxy, kept := after[key]
-		if !kept {
+		if !kept || seen[key] {
 			continue
 		}
+		seen[key] = true
 		// Quoted, so a key without a proxy still takes its place in the
 		// comparison, which trims blank ends.
 		stored = append(stored, strconv.Quote(before[key]))
@@ -98,11 +101,14 @@ func keyProxyDestination(previous, cred *ManagedProviderCredential) config.Secre
 	}
 }
 
-// proxiesByKey maps each API key of cred to its own proxy, "" for none. A key
-// listed twice has the first proxy named for it, as when the provider is built.
+// proxiesByKey maps each API key of cred to its own proxy, "" for none. Keys
+// are trimmed, as they are when the provider is built, so a key resubmitted
+// with stray whitespace is still the stored key. A key listed twice has the
+// first proxy named for it, also as when the provider is built.
 func proxiesByKey(cred *ManagedProviderCredential) map[string]string {
 	proxies := make(map[string]string, len(cred.APIKeys))
 	for i, key := range cred.APIKeys {
+		key = strings.TrimSpace(key)
 		proxy := ""
 		if i < len(cred.APIKeyProxyURLs) {
 			proxy = strings.TrimSpace(cred.APIKeyProxyURLs[i])

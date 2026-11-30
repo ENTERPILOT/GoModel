@@ -129,6 +129,7 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 		{name: "keys reordered under the same proxy list", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyA, proxyB}, wantChanged: true},
 		{name: "a kept key gets another proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, "http://elsewhere:3128"}, wantChanged: true},
 		{name: "a proxy moves to the kept key that had none", keys: []string{"gsk-n", "gsk-a"}, proxies: []string{proxyA}, wantChanged: true},
+		{name: "a kept key resubmitted with stray whitespace gets another proxy", keys: []string{"gsk-n", " gsk-a", "gsk-b"}, proxies: []string{"", "http://elsewhere:3128", proxyB}, wantChanged: true},
 		{name: "a kept key loses its proxy", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA}, wantChanged: true},
 	}
 	for _, tt := range tests {

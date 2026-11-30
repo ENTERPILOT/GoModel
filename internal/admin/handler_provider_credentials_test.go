@@ -879,6 +879,21 @@ func TestListProviderCredentials_MasksAPIKeyProxyPasswords(t *testing.T) {
 	assert.Equal(t, []string{"", "socks5://egress:xxxxx@10.0.0.2:1080"}, views[0].APIKeyProxyURLs)
 }
 
+// A key stored twice uses the proxy either entry names, so that is the proxy
+// a masked password is restored from when the key is sent in full.
+func TestUpsertProviderCredential_APIKeyProxyOfAKeyStoredTwice(t *testing.T) {
+	const proxy = "socks5://egress:pw-aaaa1111@10.0.0.1:1080"
+	fake := newProviderCredentialsAdminFake()
+	fake.rows["accounts"] = providers.ManagedProviderCredential{Name: "accounts", Type: "openai", APIKeys: []string{"sk-one", "sk-one"}, APIKeyProxyURLs: []string{"", proxy}, Enabled: true}
+	h := newProviderCredentialsHandler(fake)
+
+	body := `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"api_key_proxy_urls":["","socks5://egress:xxxxx@10.0.0.1:1080"]}`
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", body)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"", proxy}, fake.rows["accounts"].APIKeyProxyURLs)
+}
+
 func TestUpsertProviderCredential_APIKeyProxyURLs(t *testing.T) {
 	const proxyA, proxyB = "socks5://egress:pw-aaaa1111@10.0.0.1:1080", "socks5://egress:pw-bbbb2222@10.0.0.2:1080"
 	const maskedA, maskedB = "socks5://egress:xxxxx@10.0.0.1:1080", "socks5://egress:xxxxx@10.0.0.2:1080"

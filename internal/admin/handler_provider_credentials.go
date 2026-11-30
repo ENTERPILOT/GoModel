@@ -477,7 +477,7 @@ func mergeRedactedAPIKeyProxyURLs(incoming, incomingKeys []string, current *prov
 	merged = make([]string, len(incoming))
 	for i, value := range incoming {
 		storedProxy := ""
-		if slot := storedAPIKeySlot(incomingKeys, i, storedKeys); slot >= 0 && slot < len(stored) {
+		if slot := storedAPIKeySlot(incomingKeys, i, storedKeys, stored); slot >= 0 && slot < len(stored) {
 			storedProxy = stored[slot]
 		} else if slot < 0 {
 			storedProxy = uniqueMaskedProxy(value, stored)
@@ -499,9 +499,10 @@ func mergeRedactedAPIKeyProxyURLs(incoming, incomingKeys []string, current *prov
 }
 
 // storedAPIKeySlot returns the index of the stored key that incoming key i
-// stands for: the one its mask names, or the one of the same value. It
-// returns -1 for a key that is not stored.
-func storedAPIKeySlot(incomingKeys []string, i int, storedKeys []string) int {
+// stands for: the one its mask names, or the one of the same value. A key
+// stored twice is the entry that names its proxy, the proxy the provider uses
+// for it. It returns -1 for a key that is not stored.
+func storedAPIKeySlot(incomingKeys []string, i int, storedKeys, storedProxies []string) int {
 	if i >= len(incomingKeys) {
 		return -1
 	}
@@ -511,7 +512,19 @@ func storedAPIKeySlot(incomingKeys []string, i int, storedKeys []string) int {
 		}
 		return slot
 	}
-	return slices.Index(storedKeys, incomingKeys[i])
+	first := -1
+	for slot, key := range storedKeys {
+		if key != incomingKeys[i] {
+			continue
+		}
+		if slot < len(storedProxies) && storedProxies[slot] != "" {
+			return slot
+		}
+		if first < 0 {
+			first = slot
+		}
+	}
+	return first
 }
 
 // uniqueMaskedProxy returns the stored proxy whose masked form is incoming,

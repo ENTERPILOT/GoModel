@@ -753,9 +753,7 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 		if providerValueSet(key) && i < len(resolved.APIKeys) {
 			storedKeys = append(storedKeys, key)
 			resolvedKey := sourcedKey{Value: resolved.APIKeys[i]}
-			// A proxy holding a legacy ${VAR} placeholder is no proxy, as in
-			// config.yaml; resolveCredential left it unresolved.
-			if i < len(resolved.APIKeyProxyURLs) && providerValueSet(stored.APIKeyProxyURLs[i]) {
+			if i < len(resolved.APIKeyProxyURLs) && strings.TrimSpace(resolved.APIKeyProxyURLs[i]) != "" {
 				resolvedKey.ProxyURL = strings.TrimSpace(resolved.APIKeyProxyURLs[i])
 				resolvedKey.ProxySource = CredentialFieldAPIKeyProxyURLs + "[" + strconv.Itoa(i) + "]"
 			}
