@@ -514,7 +514,8 @@ func storedAPIKeySlot(incomingKeys []string, i int, storedKeys, storedProxies []
 	}
 	first := -1
 	for slot, key := range storedKeys {
-		if key != incomingKeys[i] {
+		// Trimmed, as the provider compares keys when it is built.
+		if strings.TrimSpace(key) != strings.TrimSpace(incomingKeys[i]) {
 			continue
 		}
 		if slot < len(storedProxies) && storedProxies[slot] != "" {

@@ -929,6 +929,11 @@ func TestUpsertProviderCredential_APIKeyProxyURLs(t *testing.T) {
 			want: []string{proxyB, proxyA},
 		},
 		{
+			name: "a key sent in full with stray whitespace is still its stored key",
+			body: `{"name":"accounts","type":"openai","api_keys":[" sk-two "],"api_key_proxy_urls":["socks5://egress:xxxxx@10.9.9.9:1080"]}`,
+			want: []string{"socks5://egress:pw-bbbb2222@10.9.9.9:1080"},
+		},
+		{
 			name: "a rotated key keeps its proxy after the key before it is removed",
 			body: `{"name":"accounts","type":"openai","api_keys":["sk-two-rotated"],"api_key_proxy_urls":["` + maskedB + `"]}`,
 			want: []string{proxyB},
