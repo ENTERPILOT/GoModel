@@ -48,15 +48,16 @@ The first matching signal wins:
    clients that reuse a cache key per conversation), and `/v1/responses`
    `conversation` references. A `/v1/responses` request that continues a
    stored response with `previous_response_id` and sends no other signal
-   inherits the session GoModel recorded for that response; without one,
-   automatic detection applies.
+   inherits the session GoModel recorded for that response under the same
+   user path; without one, automatic detection applies.
 
 3. **Automatic detection** — chat and responses requests with no explicit
    signal are grouped by their conversation opening: the model, system
    context, tools, and the messages through the first user turn. Follow-up
    requests resend that prefix unchanged, so an agent that simply replays its
    history (Aider, Cline, Continue, …) still gets a stable session id
-   (`auto-…`) with no client changes.
+   (`auto-…`) with no client changes. Prompt cache markers (`cache_control`)
+   are ignored, because clients move them to the newest message on every turn.
 
 Body-based signals and automatic detection read the complete JSON body of
 chat, responses, and messages requests (chunked requests included), so a long

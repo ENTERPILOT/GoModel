@@ -50,15 +50,17 @@ Wygrywa pierwszy pasujący sygnał:
    OpenAI, które używają jednego klucza cache na rozmowę) oraz referencje
    `conversation` w `/v1/responses`. Request `/v1/responses`, który kontynuuje
    zapisaną odpowiedź przez `previous_response_id` i nie wysyła innego
-   sygnału, dziedziczy sesję zapisaną przez GoModel dla tej odpowiedzi; gdy
-   jej brak, działa automatyczne wykrywanie.
+   sygnału, dziedziczy sesję zapisaną przez GoModel dla tej odpowiedzi pod tą
+   samą ścieżką użytkownika; gdy jej brak, działa automatyczne wykrywanie.
 
 3. **Automatyczne wykrywanie** – requesty chat i responses bez jawnego sygnału
    są grupowane według początku rozmowy: modelu, kontekstu systemowego,
    narzędzi i wiadomości aż do pierwszej tury użytkownika. Kolejne requesty
    wysyłają ten prefiks ponownie bez zmian, więc agent, który po prostu
    odtwarza swoją historię (Aider, Cline, Continue, …), nadal dostaje stabilne
-   ID sesji (`auto-…`) bez żadnych zmian po stronie klienta.
+   ID sesji (`auto-…`) bez żadnych zmian po stronie klienta. Znaczniki cache
+   promptu (`cache_control`) są pomijane, bo klienci przenoszą je w każdej
+   turze na najnowszą wiadomość.
 
 Sygnały z body i automatyczne wykrywanie odczytują kompletne body JSON
 requestów chat, responses i messages (także requestów chunked), więc długa
