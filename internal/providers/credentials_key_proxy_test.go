@@ -1,0 +1,123 @@
+package providers
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/config"
+)
+
+func TestCredentialsService_APIKeyProxyURLs(t *testing.T) {
+	const proxyA, proxyB = "socks5://10.0.0.1:1080", "socks5://user:pass@10.0.0.2:1080"
+	tests := []struct {
+		name        string
+		keys        []string
+		proxies     []string
+		wantKeys    []string
+		wantProxies []string
+		wantErr     string
+	}{
+		{
+			name:        "each key takes the proxy at its position",
+			keys:        []string{"sk-a", "sk-b", "sk-c"},
+			proxies:     []string{proxyA, "", proxyB},
+			wantKeys:    []string{"sk-a", "sk-b", "sk-c"},
+			wantProxies: []string{proxyA, "", proxyB},
+		},
+		{
+			name:     "no proxy leaves the list unset",
+			keys:     []string{"sk-a", "sk-b"},
+			wantKeys: []string{"sk-a", "sk-b"},
+		},
+		{
+			name:        "a repeated key keeps its proxy once",
+			keys:        []string{"sk-a", "sk-a", "sk-b"},
+			proxies:     []string{"", proxyA},
+			wantKeys:    []string{"sk-a", "sk-b"},
+			wantProxies: []string{proxyA, ""},
+		},
+		{
+			name:    "one key with two proxies",
+			keys:    []string{"sk-a", "sk-a"},
+			proxies: []string{proxyA, proxyB},
+			wantErr: "the proxy of API key 1 and the proxy of API key 2 set different proxies for the same API key",
+		},
+		{
+			name:    "more proxies than keys",
+			keys:    []string{"sk-a"},
+			proxies: []string{proxyA, proxyB},
+			wantErr: "2 proxies for 1 API keys; each proxy belongs to the API key at the same position",
+		},
+		{
+			name:    "an invalid proxy names its key, not its value",
+			keys:    []string{"sk-a", "sk-b"},
+			proxies: []string{"", "ftp://user:hunter2@proxy:21"},
+			wantErr: "proxy of API key 2: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := newFakeCredentialStore()
+			svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+			require.NoError(t, err)
+
+			err = svc.Upsert(ctx, ManagedProviderCredential{Name: "accounts", Type: "test", APIKeys: tt.keys, APIKeyProxyURLs: tt.proxies, Enabled: true})
+			if tt.wantErr != "" {
+				fieldErr, ok := errors.AsType[*CredentialFieldError](err)
+				require.True(t, ok, "error = %v", err)
+				assert.Equal(t, CredentialFieldAPIKeyProxyURLs, fieldErr.Field)
+				assert.Contains(t, fieldErr.Message, tt.wantErr)
+				assert.NotContains(t, err.Error(), "hunter2")
+				_, getErr := store.Get(ctx, "accounts")
+				require.ErrorIs(t, getErr, ErrCredentialNotFound, "a rejected save stores nothing")
+				return
+			}
+			require.NoError(t, err)
+
+			svc.mu.Lock()
+			cfg := svc.configs["accounts"]
+			svc.mu.Unlock()
+			assert.Equal(t, tt.wantKeys, cfg.APIKeys)
+			assert.Equal(t, tt.wantProxies, cfg.APIKeyProxyURLs)
+
+			stored, err := store.Get(ctx, "accounts")
+			require.NoError(t, err)
+			assert.Equal(t, tt.proxies, stored.APIKeyProxyURLs, "the row keeps the proxies as saved")
+		})
+	}
+}
+
+func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *testing.T) {
+	raw, references := ManagedProviderCredential{
+		Name:            "accounts",
+		Type:            "groq",
+		APIKeys:         []string{"gsk-a", "gsk-b"},
+		APIKeyProxyURLs: []string{"", "http://egress-b:3128"},
+	}.ExportConfig()
+
+	assert.Empty(t, raw.APIKey)
+	assert.Equal(t, []string{"gsk-a", "gsk-b"}, raw.APIKeys)
+	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.APIKeyProxyURLs)
+	assert.Equal(t, []string{
+		"providers.accounts.api_key_proxy_urls[1]",
+		"providers.accounts.api_keys[0]",
+		"providers.accounts.api_keys[1]",
+	}, references)
+}
+
+func TestCredentialDestinationsCoverKeyProxies(t *testing.T) {
+	previous := &ManagedProviderCredential{Type: "groq", APIKeyProxyURLs: []string{"http://egress-a:3128"}}
+	saved := &ManagedProviderCredential{Type: "groq", APIKeyProxyURLs: []string{"http://elsewhere:3128"}}
+
+	var changed []string
+	for _, destination := range credentialDestinations(previous, saved) {
+		if destination.Stored != destination.Saved {
+			changed = append(changed, destination.Field)
+		}
+	}
+	assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+}

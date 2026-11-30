@@ -107,6 +107,25 @@
         <span>{m.providers_add_key()}</span>
       </button>
     </div>
+  {:else if field.control === "key-proxies"}
+    <div class="vm-target-list">
+      {#each providersConfig.form.api_keys as key, index (index)}
+        <div class="vm-target-row">
+          <input
+            id={index === 0 ? id : id + "-" + index}
+            type="text"
+            class="mono vm-target-model"
+            placeholder={field.placeholder || ""}
+            aria-label={m.providers_api_key_proxy_url({ number: index + 1 })}
+            title={m.providers_api_key_proxy_url({ number: index + 1 })}
+            aria-invalid={error ? "true" : undefined}
+            aria-describedby={index === 0 ? describedBy : undefined}
+            bind:value={key.proxy}
+            oninput={onInput}
+          />
+        </div>
+      {/each}
+    </div>
   {:else if field.control === "models"}
     <ProviderModelsControl {id} invalid={Boolean(error)} {describedBy} />
   {:else if field.control === "select"}

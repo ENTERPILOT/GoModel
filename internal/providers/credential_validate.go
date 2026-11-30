@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/enterpilot/gomodel/config"
@@ -38,6 +39,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 		return err
 	}
 	if err := validateCredentialProxyURL(cred); err != nil {
+		return err
+	}
+	if err := validateCredentialAPIKeyProxyURLs(cred); err != nil {
 		return err
 	}
 	if err := validateModelsMode(CredentialFieldModelsMode, config.ConfiguredProviderModelsMode(cred.ModelsMode)); err != nil {
@@ -204,6 +208,37 @@ func validateCredentialProxyURL(cred ManagedProviderCredential) error {
 	}
 	if _, err := httpclient.ParseProxyURL(cred.ProxyURL); err != nil {
 		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
+	}
+	return nil
+}
+
+// validateCredentialAPIKeyProxyURLs checks the proxies of single API keys:
+// none without a key to pair with, each one a valid proxy URL, and no key
+// listed twice with two different proxies. Messages name the entry by
+// position, never its value, which may carry credentials.
+func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
+	if len(cred.APIKeyProxyURLs) > len(cred.APIKeys) {
+		return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "%d proxies for %d API keys; each proxy belongs to the API key at the same position", len(cred.APIKeyProxyURLs), len(cred.APIKeys))
+	}
+	for i, proxy := range cred.APIKeyProxyURLs {
+		// An unset legacy ${VAR} placeholder is no proxy, as in config.yaml.
+		if !providerValueSet(proxy) {
+			continue
+		}
+		if _, err := httpclient.ParseProxyURL(proxy); err != nil {
+			return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "proxy of API key %d: %s", i+1, err.Error())
+		}
+	}
+	keys := make([]sourcedKey, len(cred.APIKeys))
+	for i, key := range cred.APIKeys {
+		keys[i] = sourcedKey{Value: key}
+		if i < len(cred.APIKeyProxyURLs) && providerValueSet(cred.APIKeyProxyURLs[i]) {
+			keys[i].ProxyURL = strings.TrimSpace(cred.APIKeyProxyURLs[i])
+			keys[i].ProxySource = "the proxy of API key " + strconv.Itoa(i+1)
+		}
+	}
+	if err := checkKeyProxies(keys); err != nil {
+		return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "%s", err.Error())
 	}
 	return nil
 }

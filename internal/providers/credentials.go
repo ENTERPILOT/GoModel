@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,11 @@ type ManagedProviderCredential struct {
 	// the gateway-wide default. It may carry credentials, so the admin API
 	// masks it on the way out.
 	ProxyURL string
-	Models   []string
+	// APIKeyProxyURLs[i] is the proxy of APIKeys[i] alone; an empty or
+	// missing entry leaves that key on ProxyURL. Like ProxyURL an entry may
+	// carry credentials.
+	APIKeyProxyURLs []string
+	Models          []string
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: "fallback", "allowlist", or "merge". Empty uses the
 	// global mode.
@@ -653,6 +658,9 @@ func comparableCredential(c ManagedProviderCredential) ManagedProviderCredential
 	if len(c.Models) == 0 {
 		c.Models = nil
 	}
+	if len(c.APIKeyProxyURLs) == 0 {
+		c.APIKeyProxyURLs = nil
+	}
 	return c
 }
 
@@ -739,13 +747,24 @@ func (s *CredentialsService) buildProvider(stored, resolved ManagedProviderCrede
 func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCredential) (ProviderConfig, error) {
 	name := strings.TrimSpace(resolved.Name)
 	discovery := s.factory.discoveryConfigsSnapshot()
-	var storedKeys, resolvedKeys []string
+	var storedKeys []string
+	var resolvedKeys []sourcedKey
 	for i, key := range stored.APIKeys {
 		if providerValueSet(key) && i < len(resolved.APIKeys) {
 			storedKeys = append(storedKeys, key)
-			resolvedKeys = append(resolvedKeys, resolved.APIKeys[i])
+			resolvedKey := sourcedKey{Value: resolved.APIKeys[i]}
+			// A proxy holding a legacy ${VAR} placeholder is no proxy, as in
+			// config.yaml; resolveCredential left it unresolved.
+			if i < len(resolved.APIKeyProxyURLs) && providerValueSet(stored.APIKeyProxyURLs[i]) {
+				resolvedKey.ProxyURL = strings.TrimSpace(resolved.APIKeyProxyURLs[i])
+				resolvedKey.ProxySource = CredentialFieldAPIKeyProxyURLs + "[" + strconv.Itoa(i) + "]"
+			}
+			resolvedKeys = append(resolvedKeys, resolvedKey)
 		}
 	}
+	// A save rejects one key listed with two proxies
+	// (validateCredentialAPIKeyProxyURLs); here the first one named wins.
+	resolvedKeys = dedupeKeys(resolvedKeys, resolvedValueSet)
 
 	before := stored.toRawProviderConfig()
 	before.APIKey, before.APIKeys = firstAndAll(storedKeys)
@@ -753,7 +772,9 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 		return ProviderConfig{}, errCredentialsDidNotResolve
 	}
 	after := resolved.toRawProviderConfig()
-	after.APIKey, after.APIKeys = firstAndAll(dedupeResolvedKeys(resolvedKeys))
+	_, after.APIKeys = keyValues(resolvedKeys)
+	after.APIKey, after.APIKeys = firstAndAll(after.APIKeys)
+	after.APIKeyProxyURLs = keyProxyURLs(resolvedKeys)
 	rawCfg, ok := filterProviders(map[string]config.RawProviderConfig{name: after}, discovery, resolvedValueSet)[name]
 	if !ok {
 		return ProviderConfig{}, errCredentialsDidNotResolve
@@ -765,17 +786,6 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 }
 
 var errCredentialsDidNotResolve = errors.New("credentials did not resolve (missing API key or required fields)")
-
-// dedupeResolvedKeys trims resolved API keys, drops empty ones, and collapses
-// repeats into the first occurrence. A "${" in a resolved key is kept.
-func dedupeResolvedKeys(keys []string) []string {
-	sourced := make([]sourcedKey, len(keys))
-	for i, key := range keys {
-		sourced[i] = sourcedKey{Value: key}
-	}
-	_, values := keyValues(dedupeKeys(sourced, resolvedValueSet))
-	return values
-}
 
 // firstAndAll returns keys as RawProviderConfig holds them: the first in
 // APIKey, every one in APIKeys.

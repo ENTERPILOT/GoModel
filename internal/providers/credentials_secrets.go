@@ -19,12 +19,12 @@ const CredentialSecretEntity = "provider_credentials"
 
 // credentialReferenceField is one field of a credential row that accepts a
 // secret reference: API keys, the service-account JSON forms, and the proxy
-// URL.
+// URLs.
 type credentialReferenceField struct {
 	name  string // within the entity: "api_keys[0]", "proxy_url"
 	value *string
-	// unused marks an API key that holds a legacy ${VAR} placeholder. Such a
-	// key is dropped before resolution, as providers.Init drops it from
+	// unused marks an API key, or the proxy of one, that holds a legacy ${VAR}
+	// placeholder. Such a value is dropped before resolution, as providers.Init drops it from
 	// config.yaml, so it is neither resolved nor written to a SecretWriter.
 	unused bool
 }
@@ -32,12 +32,19 @@ type credentialReferenceField struct {
 // credentialReferenceFields returns the secret fields of cred, pointing into it.
 // The caller owns cred, APIKeys included.
 func credentialReferenceFields(cred *ManagedProviderCredential) []credentialReferenceField {
-	fields := make([]credentialReferenceField, 0, len(cred.APIKeys)+3)
+	fields := make([]credentialReferenceField, 0, len(cred.APIKeys)+len(cred.APIKeyProxyURLs)+3)
 	for i := range cred.APIKeys {
 		fields = append(fields, credentialReferenceField{
 			name:   CredentialFieldAPIKeys + "[" + strconv.Itoa(i) + "]",
 			value:  &cred.APIKeys[i],
 			unused: config.HasUnresolvedPlaceholder(cred.APIKeys[i]),
+		})
+	}
+	for i := range cred.APIKeyProxyURLs {
+		fields = append(fields, credentialReferenceField{
+			name:   CredentialFieldAPIKeyProxyURLs + "[" + strconv.Itoa(i) + "]",
+			value:  &cred.APIKeyProxyURLs[i],
+			unused: config.HasUnresolvedPlaceholder(cred.APIKeyProxyURLs[i]),
 		})
 	}
 	return append(fields,
@@ -62,6 +69,7 @@ func credentialDestinations(previous, cred *ManagedProviderCredential) []config.
 		{Field: CredentialFieldBaseURL, Stored: previous.BaseURL, Saved: cred.BaseURL},
 		{Field: CredentialFieldBackend, Stored: previous.Backend, Saved: cred.Backend},
 		{Field: CredentialFieldProxyURL, Stored: previous.ProxyURL, Saved: cred.ProxyURL},
+		{Field: CredentialFieldAPIKeyProxyURLs, Stored: strings.Join(previous.APIKeyProxyURLs, "\n"), Saved: strings.Join(cred.APIKeyProxyURLs, "\n")},
 	}
 }
 
@@ -83,6 +91,7 @@ func credentialSecretValues(cred *ManagedProviderCredential) []string {
 
 func cloneCredential(cred ManagedProviderCredential) ManagedProviderCredential {
 	cred.APIKeys = slices.Clone(cred.APIKeys)
+	cred.APIKeyProxyURLs = slices.Clone(cred.APIKeyProxyURLs)
 	return cred
 }
 
@@ -139,6 +148,7 @@ func credentialSecretError(entity string, err error) error {
 // keep, which a writer that reuses a reference may have returned again.
 func (s *CredentialsService) storeCredentialSecrets(ctx context.Context, cred *ManagedProviderCredential, keep []string) ([]string, error) {
 	cred.APIKeys = slices.Clone(cred.APIKeys)
+	cred.APIKeyProxyURLs = slices.Clone(cred.APIKeyProxyURLs)
 	var written []string
 	for _, field := range credentialReferenceFields(cred) {
 		if field.unused {

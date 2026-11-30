@@ -214,6 +214,46 @@ test("payload keeps each remaining stored key's mask after a middle key is remov
   assert.deepEqual(body.api_keys, ["***********#1", "***********#3"]);
 });
 
+test("each key row carries its own proxy, which follows the key when a row is removed", () => {
+  const schema = {
+    type: "groq",
+    fields: [
+      { name: "api_keys", required: true, advanced: false },
+      { name: "api_key_proxy_urls", required: false, advanced: true },
+    ],
+  };
+  const form = providerCredentialRowToForm({
+    name: "groq",
+    type: "groq",
+    api_keys: ["***********#1", "***********#2", "***********#3"],
+    api_key_proxy_urls: ["", "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
+  });
+  assert.equal(form.api_keys[1].proxy, "socks5://user:xxxxx@10.0.0.2:1080");
+
+  form.api_keys.splice(0, 1);
+  form.api_keys[1].proxy = "  ";
+  const body = buildProviderCredentialPayload(form, schema);
+
+  assert.deepEqual(body.api_keys, ["***********#2", "***********#3"]);
+  assert.deepEqual(body.api_key_proxy_urls, ["socks5://user:xxxxx@10.0.0.2:1080"]);
+});
+
+test("key proxies the form does not render are sent back, and none are sent as an empty list", () => {
+  const form = providerCredentialRowToForm({
+    name: "my-openai",
+    type: "openai",
+    api_keys: ["***********#1", "***********#2"],
+    api_key_proxy_urls: ["", "http://egress-b:3128"],
+  });
+  assert.deepEqual(buildProviderCredentialPayload(form, OPENAI_SCHEMA).api_key_proxy_urls, [
+    "",
+    "http://egress-b:3128",
+  ]);
+
+  const plain = providerCredentialRowToForm({ name: "p", type: "openai", api_keys: ["sk-a"] });
+  assert.equal("api_key_proxy_urls" in buildProviderCredentialPayload(plain, OPENAI_SCHEMA), false);
+});
+
 test("service_account_json is sent verbatim while other fields are trimmed", () => {
   const form = {
     ...defaultProviderCredentialForm(),
@@ -533,14 +573,17 @@ test("providerCredentialRowToForm prefills the form from a view row", () => {
 
   assert.equal(form.name, "my-openai");
   assert.equal(form.type, "openai");
-  assert.deepEqual(form.api_keys, [{ value: "***********" }]);
+  assert.deepEqual(form.api_keys, [{ value: "***********", proxy: "" }]);
   assert.deepEqual(form.models, [{ value: "gpt-4o" }, { value: "gpt-4o-mini" }]);
   assert.equal(form.enabled, false);
 });
 
 test("providerCredentialKeysToRows and back round-trip without trimming", () => {
   const rows = providerCredentialKeysToRows(["***********", " sk-raw "]);
-  assert.deepEqual(rows, [{ value: "***********" }, { value: " sk-raw " }]);
+  assert.deepEqual(rows, [
+    { value: "***********", proxy: "" },
+    { value: " sk-raw ", proxy: "" },
+  ]);
   assert.deepEqual(providerCredentialKeyRowsToArray(rows), [
     "***********",
     " sk-raw ",

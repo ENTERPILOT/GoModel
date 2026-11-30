@@ -51,8 +51,11 @@ type SanitizedProviderConfig struct {
 	// operator; see config.RawProviderConfig.Billable.
 	Billable bool `json:"billable"`
 	// ProxyURL is the provider's outbound proxy with any password masked.
-	ProxyURL   string                    `json:"proxy_url,omitempty"`
-	Resilience SanitizedResilienceConfig `json:"resilience"`
+	ProxyURL string `json:"proxy_url,omitempty"`
+	// APIKeyProxyURLs are the proxies of single API keys, passwords masked:
+	// entry i belongs to the provider's key i+1, empty for a key without one.
+	APIKeyProxyURLs []string                  `json:"api_key_proxy_urls,omitempty"`
+	Resilience      SanitizedResilienceConfig `json:"resilience"`
 }
 
 // ProviderRuntimeSnapshot describes runtime diagnostics for a configured provider.
@@ -137,6 +140,7 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 			SessionStickyKeys: cfg.SessionStickyKeys,
 			Billable:          cfg.Billable,
 			ProxyURL:          httpclient.RedactProxyURL(cfg.ProxyURL),
+			APIKeyProxyURLs:   redactedProxyURLs(cfg.APIKeyProxyURLs),
 			Resilience: SanitizedResilienceConfig{
 				Retry: SanitizedRetryConfig{
 					RetryOnStatuses: cfg.Resilience.Retry.RetryOnStatuses,
@@ -168,4 +172,16 @@ func timePtrUTC(t time.Time) *time.Time {
 	}
 	value := t.UTC()
 	return &value
+}
+
+// redactedProxyURLs masks the password of every proxy in proxies.
+func redactedProxyURLs(proxies []string) []string {
+	if len(proxies) == 0 {
+		return nil
+	}
+	redacted := make([]string, len(proxies))
+	for i, proxy := range proxies {
+		redacted[i] = httpclient.RedactProxyURL(proxy)
+	}
+	return redacted
 }

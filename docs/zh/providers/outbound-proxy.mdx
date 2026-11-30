@@ -76,7 +76,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 - 代理数量多于密钥数量、`<PROVIDER>_PROXY_URL_<n>` 对应的槽位 `<n>` 没有密钥，或同一个密钥出现两次且代理不同，都会中止启动。
 - 环境变量中的密钥会替换 `config.yaml` 中的密钥。当环境变量提供的是同一个密钥时，`config.yaml` 中设置的代理仍然跟随该密钥；否则启动会中止。
 
-按密钥设置的代理只能在 `config.yaml` 或环境变量中配置；控制台中每个提供商只显示一个代理。
+对于在控制台中保存的提供商，请在提供商编辑器高级字段下的**每个 API 密钥的代理**中设置：每个 API 密钥一行，顺序相同。
 
 ## 支持的代理
 
@@ -103,7 +103,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 
 ```bash
 curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \
-  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url}'
+  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url, api_key_proxy_urls: .config.api_key_proxy_urls}'
 ```
 
 然后发送一个请求，确认它出现在代理的访问日志中，并且没有任何流量从网关自身的 IP 直接到达该提供商。
