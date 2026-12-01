@@ -40,7 +40,9 @@ Skonfigurowany klucz ma pierwszeństwo przed danymi uwierzytelniającymi AWS i p
 `AWS_BEARER_TOKEN_BEDROCK`. W dashboardzie dodaj providera typu `bedrock`, ustaw
 **Region lub endpoint** i wklej klucz w **Klucze API**. Gdy pole jest puste, gateway
 używa `AWS_BEARER_TOKEN_BEDROCK` ze swojego hosta, jeśli jest ustawiony, a w
-przeciwnym razie łańcucha danych uwierzytelniających AWS hosta.
+przeciwnym razie łańcucha danych uwierzytelniających AWS hosta. Provider dodany w
+dashboardzie bez własnego klucza musi używać regionu lub adresu endpointu AWS
+Bedrock: dane uwierzytelniające AWS hosta nie są wysyłane do żadnego innego endpointu.
 
 ## Uruchomienie GoModel
 

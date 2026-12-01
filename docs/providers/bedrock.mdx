@@ -40,7 +40,9 @@ A configured key takes precedence over AWS credentials and over
 `AWS_BEARER_TOKEN_BEDROCK`. In the dashboard, add a provider of type `bedrock`,
 set **Region or endpoint**, and paste the key into **API Keys**. Left empty, the
 gateway uses `AWS_BEARER_TOKEN_BEDROCK` from its host when set, and the host's
-AWS credential chain otherwise.
+AWS credential chain otherwise. A provider added in the dashboard without its
+own key must use a region or an AWS Bedrock endpoint URL: the host's AWS
+credentials are not sent to any other endpoint.
 
 ## Run GoModel
 
