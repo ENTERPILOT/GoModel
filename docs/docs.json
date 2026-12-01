@@ -161,6 +161,46 @@
         {
             "source": "/pl/api-reference/:slug*",
             "destination": "/api-reference/:slug*"
+        },
+        {
+            "source": "/guides/deepseek",
+            "destination": "/providers/deepseek"
+        },
+        {
+            "source": "/guides/oracle",
+            "destination": "/providers/oracle"
+        },
+        {
+            "source": "/guides/vllm",
+            "destination": "/providers/vllm"
+        },
+        {
+            "source": "/guides/multiple-ollama",
+            "destination": "/providers/multiple-ollama"
+        },
+        {
+            "source": "/guides/gemini",
+            "destination": "/providers/gemini"
+        },
+        {
+            "source": "/providers/llm-d",
+            "destination": "/providers/llmd"
+        },
+        {
+            "source": "/features/caching",
+            "destination": "/features/cache"
+        },
+        {
+            "source": "/features/model-aliases",
+            "destination": "/features/virtual-models"
+        },
+        {
+            "source": "/reference/config-yaml",
+            "destination": "/advanced/config-yaml"
+        },
+        {
+            "source": "/configuration",
+            "destination": "/advanced/configuration"
         }
     ],
     "navbar": {
