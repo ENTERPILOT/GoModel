@@ -388,7 +388,19 @@ func EnrichEntryWithUserPath(c *echo.Context, userPath string) {
 	if userPath == "" {
 		return
 	}
-	entry.UserPath = userPath
+	entry.UserPath = boundedIndexedText(userPath)
+	publishLiveRequestLogUpdate(c, entry)
+}
+
+// ClearEntryLabels removes the labels from the live request log entry. A
+// request that fails authentication keeps none: until its caller is
+// identified they are only what its headers claimed.
+func ClearEntryLabels(c *echo.Context) {
+	entry := entryFromContext(c)
+	if entry == nil || entry.Data == nil || len(entry.Data.Labels) == 0 {
+		return
+	}
+	entry.Data.Labels = nil
 	publishLiveRequestLogUpdate(c, entry)
 }
 
@@ -406,10 +418,10 @@ func EnrichEntryWithError(c *echo.Context, errorType, errorMessage string, error
 	}
 	entry.ErrorType = errorType
 	data := ensureLogData(entry)
-	data.ErrorMessage = errorMessage
+	data.ErrorMessage = boundedHeaderValue(errorMessage)
 	if len(errorCode) > 0 {
 		if code := strings.TrimSpace(errorCode[0]); code != "" {
-			data.ErrorCode = code
+			data.ErrorCode = boundedHeaderValue(code)
 		}
 	}
 	publishLiveRequestLogUpdate(c, entry)
@@ -440,9 +452,9 @@ func EnrichEntryWithGatewayError(c *echo.Context, gatewayErr *core.GatewayError)
 	}
 	entry.ErrorType = string(gatewayErr.Type)
 	data := ensureLogData(entry)
-	data.ErrorMessage = gatewayErr.Message
+	data.ErrorMessage = boundedHeaderValue(gatewayErr.Message)
 	if code = strings.TrimSpace(code); code != "" {
-		data.ErrorCode = code
+		data.ErrorCode = boundedHeaderValue(code)
 	}
 	data.ErrorProvider = strings.TrimSpace(gatewayErr.Provider)
 	publishLiveRequestLogUpdate(c, entry)

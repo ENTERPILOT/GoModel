@@ -48,6 +48,9 @@ Jeśli klucz API ma własny `user_path`, wygrywa klucz. GoModel nadpisuje
 wartość nagłówka ścieżką przypisaną do klucza, zanim zostaną uruchomione dopasowanie workflow, logowanie requestów,
 śledzenie użycia i kontrole dostępu do modeli.
 
+Request, który nie przeszedł uwierzytelnienia, jest zapisywany w logu requestów pod ścieżką `/`
+i bez etykiet, niezależnie od ścieżki i etykiet podanych w nagłówkach.
+
 ## Zakres dostępu
 
 Przypisany do klucza `user_path` jest też **zakresem dostępu** klucza: poddrzewem, które

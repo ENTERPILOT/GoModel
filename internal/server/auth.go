@@ -322,6 +322,7 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 		message = "authentication failed"
 		code    = "extension_authentication_failed"
 	)
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message, code)
 	return core.NewAuthenticationError("", message).WithCode(code)
 }
@@ -437,6 +438,24 @@ func setAuthenticationUserHeader(c *echo.Context, userPath string) {
 	header.Set(ext.AuthenticationUserHeader, trimmed)
 }
 
+// unauthenticatedUserPath is the user path of a request whose caller was not
+// identified.
+const unauthenticatedUserPath = "/"
+
+// disownCallerClaims resets the user path and drops the labels of a request
+// that failed authentication. Until a caller is identified both are only
+// what its headers claimed, and a rejected request must not be recorded
+// under a path or with labels its caller merely named. A deployment without
+// authentication never rejects a request, so the headers stay their source
+// there.
+func disownCallerClaims(c *echo.Context) {
+	ctx := core.WithEffectiveUserPath(c.Request().Context(), unauthenticatedUserPath)
+	ctx = core.WithoutRequestLabels(ctx)
+	c.SetRequest(c.Request().WithContext(ctx))
+	requestlog.EnrichEntryWithUserPath(c, unauthenticatedUserPath)
+	requestlog.ClearEntryLabels(c)
+}
+
 func authFailureMessage(err error) string {
 	if err == nil {
 		return "invalid API key"
@@ -452,11 +471,13 @@ func authFailureMessage(err error) string {
 }
 
 func authenticationError(c *echo.Context, message string) *core.GatewayError {
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
 	return core.NewAuthenticationError("", message)
 }
 
 func authenticationErrorWithRequestLog(c *echo.Context, requestLogMessage, responseMessage string) *core.GatewayError {
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), requestLogMessage)
 	return core.NewAuthenticationError("", responseMessage)
 }
