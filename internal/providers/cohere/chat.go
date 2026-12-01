@@ -33,6 +33,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 		return nil, err
 	}
 	if err := cohereGenerationError(upstream.FinishReason, ""); err != nil {
+		err.Provider = p.providerName
 		return nil, err
 	}
 	return fromCohereChatResponse(&upstream, req.Model), nil

@@ -28,7 +28,7 @@ func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (
 	}, &upstream); err != nil {
 		return nil, err
 	}
-	return fromCohereEmbedResponse(&upstream, req, len(upstreamReq.Texts))
+	return fromCohereEmbedResponse(&upstream, req, len(upstreamReq.Texts), p.providerName)
 }
 
 func toCohereEmbedRequest(req *core.EmbeddingRequest) (*embedRequest, error) {
@@ -84,14 +84,14 @@ func embeddingTexts(input any) ([]string, error) {
 	}
 }
 
-func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest, inputCount int) (*core.EmbeddingResponse, error) {
+func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest, inputCount int, providerName string) (*core.EmbeddingResponse, error) {
 	base64Format := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
 	count := len(resp.Embeddings.Float)
 	if base64Format {
 		count = len(resp.Embeddings.Base64)
 	}
 	if count != inputCount {
-		return nil, core.NewProviderError("cohere", http.StatusBadGateway,
+		return nil, core.NewProviderError(providerName, http.StatusBadGateway,
 			fmt.Sprintf("Cohere returned %d embeddings for %d inputs", count, inputCount), nil)
 	}
 	data := make([]core.EmbeddingData, 0, count)

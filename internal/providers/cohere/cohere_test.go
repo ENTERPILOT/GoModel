@@ -627,3 +627,39 @@ func TestToCohereTools_AllowedToolsNarrowsDeclaredTools(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_choice.allowed_tools.tools")
 }
+
+func TestProviderErrorsReportConfiguredInstanceName(t *testing.T) {
+	newNamedProvider := func(t *testing.T, body string) *Provider {
+		server, _ := providertest.JSONServer(t, http.StatusOK, body)
+		opts := providertest.Options(llmclient.Hooks{})
+		opts.HTTPClient = server.Client()
+		opts.Name = "cohere-eu"
+		return New(providers.ProviderConfig{APIKey: "key", BaseURL: server.URL}, opts).(*Provider)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		call func(*Provider) error
+	}{
+		{"chat generation failure", `{"finish_reason":"ERROR"}`, func(p *Provider) error {
+			_, err := p.ChatCompletion(context.Background(), &core.ChatRequest{
+				Model:    "command-a-03-2025",
+				Messages: []core.Message{{Role: "user", Content: "hi"}},
+			})
+			return err
+		}},
+		{"embedding count mismatch", `{"embeddings":{"float":[[0.1]]}}`, func(p *Provider) error {
+			_, err := p.Embeddings(context.Background(), &core.EmbeddingRequest{
+				Model: "embed-v4.0",
+				Input: []string{"one", "two"},
+			})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, tc.call(newNamedProvider(t, tc.body)), &gatewayErr)
+			assert.Equal(t, "cohere-eu", gatewayErr.Provider)
+		})
+	}
+}
