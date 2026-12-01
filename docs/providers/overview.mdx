@@ -66,6 +66,7 @@ support, not every individual model capability exposed by an upstream provider.
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + GCP credentials | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
+| CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` optional) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -164,6 +165,12 @@ support, not every individual model capability exposed by an upstream provider.
   embeddings are not (the ❌s above reflect that, not a gateway limitation). The OpenAI `voice` field must be an ElevenLabs
   voice_id. See the [ElevenLabs guide](/providers/elevenlabs) for supported
   audio formats and speech-to-text models.
+- **CoreWeave** — set `COREWEAVE_API_KEY` to a CoreWeave Forge API key. GoModel
+  discovers models at `https://api.inference.wandb.ai/v1/models` and uses their
+  full IDs for chat and streaming. GoModel translates Responses requests through
+  chat. For per-request project attribution, add `coreweave` to
+  `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
+  to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
 - **Chutes AI** — defaults to `https://llm.chutes.ai/v1` and discovers its
   current model IDs, context limits, capabilities, and pricing from the live
   catalog. GoModel translates `/v1/responses` requests to chat completions;
