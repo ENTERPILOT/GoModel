@@ -50,33 +50,52 @@ func yamlAPIKeys(name string, p config.RawProviderConfig) []sourcedKey {
 // config.yaml declares. Env replaces a provider's whole key set, so a proxy
 // follows its key by value rather than by position: `api_keys:
 // ["${env:GROQ_API_KEY_2}"]` and GROQ_API_KEY_2 are one key written twice.
-// Both key sets are resolved, so a key written as a secret reference matches
-// the key it resolves to. A proxy set for the key itself
-// (`<PROVIDER>_PROXY_URL_<n>`) wins.
+// The declared keys are resolved here, so a key written as a secret reference
+// matches the key it resolves to. A proxy set for the key itself
+// (`<PROVIDER>_PROXY_URL_<n>`) wins, and the declared proxy it replaces is
+// not resolved: a secret nothing uses must not stop startup.
 //
 // A declared proxy whose key the environment did not supply is an error: the
 // account would otherwise leave through another egress without notice. So is
 // one key declared with two different proxies.
-func adoptDeclaredKeyProxies(keys, declared []sourcedKey) error {
-	if err := checkKeyProxies(declared); err != nil {
-		return err
-	}
+func adoptDeclaredKeyProxies(ctx context.Context, secrets *config.Secrets, keys, declared []sourcedKey) error {
+	var adopted []sourcedKey
 	for _, yamlKey := range declared {
-		if yamlKey.ProxyURL == "" || !resolvedValueSet(yamlKey.Value) {
+		if err := secrets.ResolveFields(ctx, yamlKey.Sources[0], &yamlKey.Value); err != nil {
+			return err
+		}
+		if !resolvedValueSet(yamlKey.Value) {
 			continue
 		}
-		matched := false
-		for i := range keys {
-			if strings.TrimSpace(keys[i].Value) != strings.TrimSpace(yamlKey.Value) {
-				continue
+		matched, needed := false, false
+		for _, key := range keys {
+			if strings.TrimSpace(key.Value) == strings.TrimSpace(yamlKey.Value) {
+				matched = true
+				needed = needed || key.ProxyURL == ""
 			}
-			matched = true
-			if keys[i].ProxyURL == "" {
-				keys[i].ProxyURL, keys[i].ProxySource = yamlKey.ProxyURL, yamlKey.ProxySource
-			}
+		}
+		if matched && !needed {
+			continue
+		}
+		if err := resolveKeyProxy(ctx, secrets, &yamlKey); err != nil {
+			return err
+		}
+		if yamlKey.ProxyURL == "" {
+			continue
 		}
 		if !matched {
 			return fmt.Errorf("%s: environment variables replace this provider's API keys and none of them is the key this proxy is set for; set the proxy with <PROVIDER>_PROXY_URL_<n> or remove the keys from the environment", yamlKey.ProxySource)
+		}
+		adopted = append(adopted, yamlKey)
+	}
+	if err := checkKeyProxies(adopted); err != nil {
+		return err
+	}
+	for _, yamlKey := range adopted {
+		for i := range keys {
+			if keys[i].ProxyURL == "" && strings.TrimSpace(keys[i].Value) == strings.TrimSpace(yamlKey.Value) {
+				keys[i].ProxyURL, keys[i].ProxySource = yamlKey.ProxyURL, yamlKey.ProxySource
+			}
 		}
 	}
 	return nil
@@ -172,15 +191,25 @@ func resolveKeySources(ctx context.Context, secrets *config.Secrets, keys []sour
 			return nil, err
 		}
 		key.Value = value
-		if key.ProxyURL != "" {
-			if err := secrets.ResolveFields(ctx, key.ProxySource, &key.ProxyURL); err != nil {
-				return nil, err
-			}
-			key.ProxyURL = strings.TrimSpace(key.ProxyURL)
+		if err := resolveKeyProxy(ctx, secrets, &key); err != nil {
+			return nil, err
 		}
 		resolved[i] = key
 	}
 	return resolved, nil
+}
+
+// resolveKeyProxy resolves the secret references in a key's proxy, under the
+// proxy's own source.
+func resolveKeyProxy(ctx context.Context, secrets *config.Secrets, key *sourcedKey) error {
+	if key.ProxyURL == "" {
+		return nil
+	}
+	if err := secrets.ResolveFields(ctx, key.ProxySource, &key.ProxyURL); err != nil {
+		return err
+	}
+	key.ProxyURL = strings.TrimSpace(key.ProxyURL)
+	return nil
 }
 
 // keyValues returns the primary key and the full ordered key set.

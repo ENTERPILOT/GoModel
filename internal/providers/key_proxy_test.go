@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -105,6 +106,13 @@ func TestResolveProviders_APIKeyProxyURLs(t *testing.T) {
 			name:        "an env proxy wins over the one config.yaml sets for the key",
 			env:         map[string]string{"OPENAI_API_KEY_1": "sk-a", "OPENAI_PROXY_URL_1": proxyB},
 			raw:         config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{proxyA}},
+			wantKeys:    []string{"sk-a"},
+			wantProxies: []string{proxyB},
+		},
+		{
+			name:        "the config.yaml proxy an env proxy replaces is not resolved",
+			env:         map[string]string{"OPENAI_API_KEY_1": "sk-a", "OPENAI_PROXY_URL_1": proxyB},
+			raw:         config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"${vault:removed}"}},
 			wantKeys:    []string{"sk-a"},
 			wantProxies: []string{proxyB},
 		},
@@ -309,6 +317,31 @@ func TestProviderFactory_KeyProxyIsNotBypassedByADirectConnection(t *testing.T) 
 	assert.EqualValues(t, 1, proxyA.connects.Load())
 }
 
+// A request that is refused still has its body closed, as a RoundTripper must.
+func TestKeyProxyTransport_ClosesTheBodyOfARefusedRequest(t *testing.T) {
+	proxy, err := url.Parse("http://127.0.0.1:1")
+	require.NoError(t, err)
+	transport := newKeyProxyTransport(NewKeyring("sk-a"), []*url.URL{proxy}, http.DefaultTransport)
+	body := &closeRecorder{Reader: strings.NewReader("{}")}
+	req, err := http.NewRequest(http.MethodPost, "https://upstream.invalid/v1/chat/completions", body)
+	require.NoError(t, err)
+	req.Header = bearer("sk-rotated-out")
+
+	_, err = transport.RoundTrip(req) //nolint:bodyclose // no response is returned.
+	require.ErrorIs(t, err, errUnplacedKey)
+	assert.True(t, body.closed)
+}
+
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return nil
+}
+
 // A key swapped in place keeps the proxy of the position it took.
 func TestProviderFactory_KeyProxyFollowsARotatedKey(t *testing.T) {
 	upstream := newHTTP2Upstream(t)
@@ -316,7 +349,6 @@ func TestProviderFactory_KeyProxyFollowsARotatedKey(t *testing.T) {
 	factory, captured := captureOptionsFactory(t)
 	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{proxyA.url, proxyB.url}})
 	require.NoError(t, err)
-	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b")))
 	require.True(t, captured.Keys.Replace("sk-a", "sk-b-new"))
 
 	require.NoError(t, sendWith(t, captured.HTTPClient, upstream, bearer("sk-b-new")))

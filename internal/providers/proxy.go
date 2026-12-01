@@ -123,6 +123,10 @@ func newKeyProxyTransport(keys *Keyring, proxies []*url.URL, route http.RoundTri
 func (t *keyProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	rt, err := t.transportFor(req.Header)
 	if err != nil {
+		// A RoundTripper closes the body even when it does not send it.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, err
 	}
 	return rt.RoundTrip(req)

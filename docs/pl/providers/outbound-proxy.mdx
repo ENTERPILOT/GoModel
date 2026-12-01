@@ -121,8 +121,10 @@ query lub fragment są odrzucane przy starcie i w dashboardzie.
 
 ## Zasady
 
-- `proxy_url` providera dotyczy wszystkiego, co ten provider wysyła: wykrywania
-  modeli, inferencji, streamingu, plików i batchy.
+- `proxy_url` providera dotyczy tego, co ten provider wysyła własnymi
+  połączeniami: wykrywania modeli, inferencji, streamingu, plików i batchy.
+  Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
+  serwery MCP używają zamiast tego ustawień proxy całego gatewaya.
 - Provider z `proxy_url` ignoruje `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY`.
   Provider bez niego zachowuje zachowanie obowiązujące dla całego procesu.
 - Nieprawidłowy `proxy_url` to błąd konfiguracji: provider jest pomijany przy

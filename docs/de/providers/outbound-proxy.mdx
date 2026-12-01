@@ -130,8 +130,11 @@ abgelehnt.
 
 ## Regeln
 
-- Die `proxy_url` eines Providers gilt für alles, was dieser Provider sendet:
-  Modell-Discovery, Inferenz, Streaming, Files und Batches.
+- Die `proxy_url` eines Providers gilt für das, was dieser Provider über seine
+  eigenen Verbindungen sendet: Modell-Discovery, Inferenz, Streaming, Files und
+  Batches. Der Aufbau von Realtime-WebRTC-Sitzungen, Embeddings für den
+  Semantic Cache und integrierte MCP-Server verwenden stattdessen die
+  Gateway-weiten Proxy-Einstellungen.
 - Ein Provider mit `proxy_url` ignoriert `HTTP_PROXY`, `HTTPS_PROXY` und
   `NO_PROXY`. Ein Provider ohne `proxy_url` behält das prozessweite Verhalten bei.
 - Eine ungültige `proxy_url` ist ein Konfigurationsfehler: Der Provider wird beim

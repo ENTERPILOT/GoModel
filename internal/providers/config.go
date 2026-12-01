@@ -177,11 +177,7 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 		// Environment keys replaced the ones config.yaml lists: the proxies
 		// it sets for those follow them by resolved value.
 		if _, fromEnv := envKeys[name]; fromEnv {
-			declared, err := resolveKeySources(ctx, secrets, declaredProxiedKeys(name, raw[name]))
-			if err != nil {
-				return providerSources{}, err
-			}
-			if err := adoptDeclaredKeyProxies(resolved, declared); err != nil {
+			if err := adoptDeclaredKeyProxies(ctx, secrets, resolved, declaredProxiedKeys(name, raw[name])); err != nil {
 				return providerSources{}, err
 			}
 		}

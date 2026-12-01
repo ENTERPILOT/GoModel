@@ -121,8 +121,10 @@ rejected at startup and in the dashboard.
 
 ## Rules
 
-- A provider's `proxy_url` applies to everything that provider sends: model
-  discovery, inference, streaming, files, and batches.
+- A provider's `proxy_url` applies to what that provider sends over its own
+  connections: model discovery, inference, streaming, files, and batches.
+  Realtime WebRTC session setup, semantic-cache embeddings, and built-in MCP
+  servers use the gateway-wide proxy settings instead.
 - A provider with `proxy_url` ignores `HTTP_PROXY`, `HTTPS_PROXY`, and
   `NO_PROXY`. A provider without one keeps the process-wide behaviour.
 - An invalid `proxy_url` is a configuration error: the provider is skipped at
