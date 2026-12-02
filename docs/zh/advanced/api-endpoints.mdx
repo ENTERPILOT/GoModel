@@ -40,7 +40,7 @@ GoModel 提供兼容 OpenAI 和兼容 Anthropic 的 API、提供商原生透传�
 | `/v1/models/{model}`              | GET    | 按 ID 获取单个模型（`openai/gpt-4.1-mini`；斜杠可以原样发送，也可以进行百分号编码）。可用于推理的 ID（例如不带前缀的 `gpt-4.1-mini`）会返回其解析到的模型 |
 | `/v1/audio/speech`                | POST   | 文本转语音，返回二进制音频 |
 | `/v1/audio/transcriptions`        | POST   | 基于 multipart 上传的语音转文本 |
-| `/v1/images/generations`          | POST   | 根据文本提示词生成图像（DALL·E、gpt-image-1、grok-2-image、Imagen、Gemini 图像模型） |
+| `/v1/images/generations`          | POST   | 根据文本提示词生成图像（DALL·E、gpt-image-2、grok-2-image、Imagen、Gemini 图像模型） |
 | `/v1/images/edits`                | POST   | 基于 multipart 上传的图像编辑 / 局部重绘（图像、可选蒙版、提示词） |
 | `/v1/realtime`                    | GET    | 实时语音对语音 WebSocket 升级；`?call_id=` 可作为旁路通道连接到现有的 WebRTC/SIP 通话（需启用 `REALTIME_ENABLED`） |
 | `/v1/realtime/calls`              | POST   | 实时 WebRTC SDP 交换：带 `?model=` 的 `application/sdp` offer，或包含 `sdp` + `session` 字段的 multipart 请求（需启用 `REALTIME_ENABLED`） |

@@ -7868,13 +7868,13 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "file",
-                        "description": "Source image to edit (single-image form; gpt-image-1 and DALL·E 2). At least one of image or image[] is required",
+                        "description": "Source image to edit (single-image form). At least one of image or image[] is required",
                         "name": "image",
                         "in": "formData"
                     },
                     {
                         "type": "file",
-                        "description": "Repeatable field carrying several source images (gpt-image-1, up to 16). At least one of image or image[] is required",
+                        "description": "Repeatable field carrying several source images, for models that accept more than one. At least one of image or image[] is required",
                         "name": "image[]",
                         "in": "formData"
                     },
@@ -7919,7 +7919,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "url or b64_json (DALL·E 2 only; gpt-image-1 always returns b64_json)",
+                        "description": "url or b64_json (DALL·E 2 only; GPT Image models return b64_json)",
                         "name": "response_format",
                         "in": "formData"
                     },
@@ -12803,7 +12803,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "output_image_per_mtok": {
-                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (OpenAI gpt-image-1: $40/Mtok image output\nand no text output rate at all; Gemini 3 Pro Image: $120/Mtok image output\nversus $12/Mtok text). It is the output rate on the image endpoints.",
+                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (Gemini 3 Pro Image: $120/Mtok image\noutput versus $12/Mtok text). It is the output rate on the image endpoints.",
                     "type": "number"
                 },
                 "output_per_mtok": {
