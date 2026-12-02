@@ -38,6 +38,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/oracle"
 	"github.com/enterpilot/gomodel/internal/providers/sglang"
 	"github.com/enterpilot/gomodel/internal/providers/together"
+	"github.com/enterpilot/gomodel/internal/providers/trustedrouter"
 	"github.com/enterpilot/gomodel/internal/providers/vertex"
 	"github.com/enterpilot/gomodel/internal/providers/vllm"
 	"github.com/enterpilot/gomodel/internal/providers/xai"
@@ -89,6 +90,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(opencodego.Registration)
 	factory.Add(sglang.Registration)
 	factory.Add(together.Registration)
+	factory.Add(trustedrouter.Registration)
 	factory.Add(vllm.Registration)
 	factory.Add(xai.Registration)
 	factory.Add(xiaomi.Registration)

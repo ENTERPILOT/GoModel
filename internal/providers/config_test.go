@@ -47,6 +47,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"together": {
 		DefaultBaseURL: "https://api.together.ai/v1",
 	},
+	"trustedrouter": {
+		DefaultBaseURL: "https://api.trustedrouter.com/v1",
+	},
 	"deepinfra": {
 		DefaultBaseURL: "https://api.deepinfra.com/v1/openai",
 	},
@@ -779,6 +782,7 @@ func TestApplyProviderEnvVars_DiscoversTypeFromAPIKeyWithDefaultBaseURL(t *testi
 		{providerType: "chutes", envVar: "CHUTES_API_KEY", apiKey: "cpk_test"},
 		{providerType: "deepinfra", envVar: "DEEPINFRA_API_KEY", apiKey: "deepinfra-key"},
 		{providerType: "together", envVar: "TOGETHER_API_KEY", apiKey: "together-key"},
+		{providerType: "trustedrouter", envVar: "TRUSTEDROUTER_API_KEY", apiKey: "tr-test-key"},
 		{providerType: "zai", envVar: "ZAI_API_KEY", apiKey: "zai-key"},
 	}
 
