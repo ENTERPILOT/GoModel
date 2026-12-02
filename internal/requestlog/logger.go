@@ -2,6 +2,7 @@ package requestlog
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -234,19 +235,38 @@ func (l *Logger) flushBatch(batch []*LogEntry) {
 		entry.Stamp = stamp
 	}
 
-	if err := l.store.WriteBatch(ctx, batch); err != nil {
-		slog.Error("failed to write request log batch",
-			"error", err,
-			"count", len(batch),
-		)
+	err := l.store.WriteBatch(ctx, batch)
+	if err == nil {
+		for _, entry := range batch {
+			l.PublishLiveEvent(LiveEventRequestLogFlushed, entry)
+		}
+		return
+	}
+
+	// A store that names the entries it could not write stored the rest.
+	var failedEntries *FailedEntriesError
+	if !errors.As(err, &failedEntries) {
+		slog.Error("failed to write request log batch", "error", err, "count", len(batch))
 		for _, entry := range batch {
 			l.PublishLiveEvent(LiveEventRequestLogFailed, entry)
 		}
 		return
 	}
-
+	slog.Error("failed to write some request log entries",
+		"error", err,
+		"failed", len(failedEntries.FailedIDs),
+		"count", len(batch),
+	)
+	failedIDs := make(map[string]struct{}, len(failedEntries.FailedIDs))
+	for _, id := range failedEntries.FailedIDs {
+		failedIDs[id] = struct{}{}
+	}
 	for _, entry := range batch {
-		l.PublishLiveEvent(LiveEventRequestLogFlushed, entry)
+		event := LiveEventRequestLogFlushed
+		if _, ok := failedIDs[entry.ID]; ok {
+			event = LiveEventRequestLogFailed
+		}
+		l.PublishLiveEvent(event, entry)
 	}
 }
 
