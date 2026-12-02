@@ -28,8 +28,10 @@ type GenerateContentRequest struct {
 	// equivalent, and a provider's own defaults apply.
 	SafetySettings    json.RawMessage `json:"safetySettings,omitempty" swaggertype:"array,object"`
 	SafetySettingsAlt json.RawMessage `json:"safety_settings,omitempty" swaggerignore:"true"`
-	CachedContent     string          `json:"cachedContent,omitempty"`
-	CachedContentAlt  string          `json:"cached_content,omitempty" swaggerignore:"true"`
+	// CachedContent is not supported: a request that sets it is refused
+	// with a 400.
+	CachedContent    string `json:"cachedContent,omitempty"`
+	CachedContentAlt string `json:"cached_content,omitempty" swaggerignore:"true"`
 }
 
 func (r *GenerateContentRequest) systemInstruction() *Content {
@@ -256,13 +258,14 @@ func (c *FunctionCallingConfig) allowedFunctionNames() []string {
 
 // GenerationConfig holds the sampling and output options.
 type GenerationConfig struct {
-	Temperature           *float64        `json:"temperature,omitempty"`
-	TopP                  *float64        `json:"topP,omitempty"`
-	TopPAlt               *float64        `json:"top_p,omitempty" swaggerignore:"true"`
-	MaxOutputTokens       *int            `json:"maxOutputTokens,omitempty"`
-	MaxOutputTokensAlt    *int            `json:"max_output_tokens,omitempty" swaggerignore:"true"`
-	StopSequences         []string        `json:"stopSequences,omitempty"`
-	StopSequencesAlt      []string        `json:"stop_sequences,omitempty" swaggerignore:"true"`
+	Temperature        *float64 `json:"temperature,omitempty"`
+	TopP               *float64 `json:"topP,omitempty"`
+	TopPAlt            *float64 `json:"top_p,omitempty" swaggerignore:"true"`
+	MaxOutputTokens    *int     `json:"maxOutputTokens,omitempty"`
+	MaxOutputTokensAlt *int     `json:"max_output_tokens,omitempty" swaggerignore:"true"`
+	StopSequences      []string `json:"stopSequences,omitempty"`
+	StopSequencesAlt   []string `json:"stop_sequences,omitempty" swaggerignore:"true"`
+	// CandidateCount above 1 is refused with a 400.
 	CandidateCount        *int            `json:"candidateCount,omitempty"`
 	CandidateCountAlt     *int            `json:"candidate_count,omitempty" swaggerignore:"true"`
 	Seed                  *int64          `json:"seed,omitempty"`
@@ -276,6 +279,7 @@ type GenerationConfig struct {
 	ResponseSchemaAlt     json.RawMessage `json:"response_schema,omitempty" swaggerignore:"true"`
 	ResponseJSONSchema    json.RawMessage `json:"responseJsonSchema,omitempty" swaggertype:"object"`
 	ResponseJSONSchemaAlt json.RawMessage `json:"response_json_schema,omitempty" swaggerignore:"true"`
+	// ResponseModalities other than TEXT are refused with a 400.
 	ResponseModalities    []string        `json:"responseModalities,omitempty"`
 	ResponseModalitiesAlt []string        `json:"response_modalities,omitempty" swaggerignore:"true"`
 	ThinkingConfig        *ThinkingConfig `json:"thinkingConfig,omitempty"`

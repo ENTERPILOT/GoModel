@@ -9904,6 +9904,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
                     }
                 ]
             }
@@ -9955,6 +9958,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
                     }
                 ]
             }
@@ -10024,6 +10030,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
                     }
                 ]
             }
@@ -10101,6 +10110,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
                     }
                 ]
             }
@@ -14008,6 +14020,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "cachedContent": {
+                    "description": "CachedContent is not supported: a request that sets it is refused\nwith a 400.",
                     "type": "string"
                 },
                 "contents": {
@@ -14064,6 +14077,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "candidateCount": {
+                    "description": "CandidateCount above 1 is refused with a 400.",
                     "type": "integer"
                 },
                 "frequencyPenalty": {
@@ -14082,6 +14096,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "responseModalities": {
+                    "description": "ResponseModalities other than TEXT are refused with a 400.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -16561,6 +16576,12 @@ const docTemplate = `{
         "BearerAuth": {
             "type": "apiKey",
             "name": "Authorization",
+            "in": "header"
+        },
+        "GeminiApiKey": {
+            "description": "A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only, where plain REST calls may send it as the key query parameter instead.",
+            "type": "apiKey",
+            "name": "x-goog-api-key",
             "in": "header"
         }
     }
