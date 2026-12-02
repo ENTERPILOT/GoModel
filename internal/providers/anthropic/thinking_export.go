@@ -49,11 +49,12 @@ func RejectsSamplingParameters(model string) bool {
 	return rejectsSamplingParameters(model)
 }
 
-// Thinking limits Claude enforces on every API that serves it.
+// Thinking budget values the Messages translation uses, for adapters that
+// fit a budget under an output limit the same way.
 const (
-	// MinThinkingBudget is the smallest thinking budget_tokens.
+	// MinThinkingBudget is the smallest thinking budget_tokens Claude accepts.
 	MinThinkingBudget = minThinkingBudget
-	// ThinkingAnswerRoom is the room kept for the answer when max_tokens is
-	// raised above a thinking budget.
+	// ThinkingAnswerRoom is the room GoModel keeps for the answer when it
+	// raises max_tokens above a thinking budget.
 	ThinkingAnswerRoom = thinkingAnswerRoom
 )

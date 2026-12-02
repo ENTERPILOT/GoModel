@@ -146,9 +146,14 @@ curl -s http://localhost:8080/v1/chat/completions \
 
 - Reasoning is off unless the request asks for it, except on models that think
   by default. `reasoning_effort: "none"` turns it off where the model allows.
-- Signed thinking blocks come back as `extra_content.anthropic.thinking_blocks`.
-  Send assistant messages back unchanged so tool-use turns can continue;
-  `/v1/messages` and Responses clients do this already.
+- Signed thinking blocks come back as `extra_content.anthropic.thinking_blocks`
+  on the assistant message in Chat Completions and on the reasoning item in
+  Responses; `/v1/messages` returns native `thinking` blocks. Send assistant
+  turns back unchanged so tool-use turns can continue.
+- A thinking budget has to be below the output limit. On models that take a
+  budget, GoModel raises `max_tokens` above it when the limit is unset or too
+  low. Under an output token ceiling it shrinks the budget instead, and leaves
+  thinking out when no budget fits.
 - While Claude thinks it accepts no `temperature` other than 1 and no `top_p`
   below 0.95, so GoModel drops those values. A forced `tool_choice` cannot be
   combined with thinking either; the tool call is kept and thinking is left out.

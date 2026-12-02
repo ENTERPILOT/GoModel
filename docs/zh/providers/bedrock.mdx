@@ -130,8 +130,11 @@ curl -s http://localhost:8080/v1/chat/completions \
 
 - 除默认思考的模型外，只有请求要求时才会开启推理。在模型允许的情况下，
   `reasoning_effort: "none"` 会将其关闭。
-- 带签名的 thinking 块以 `extra_content.anthropic.thinking_blocks` 返回。请原样回传
-  assistant 消息，以便工具调用轮次可以继续；`/v1/messages` 和 Responses 客户端已经这样做。
+- 带签名的 thinking 块以 `extra_content.anthropic.thinking_blocks` 返回：在 Chat Completions
+  中位于 assistant 消息上，在 Responses 中位于推理项上；`/v1/messages` 返回原生的 `thinking` 块。
+  请原样回传 assistant 轮次，以便工具调用轮次可以继续。
+- thinking 预算必须低于输出上限。对于使用预算的模型，当上限未设置或过低时，GoModel 会将
+  `max_tokens` 提高到预算之上。存在输出 token 上限时则缩小预算；若没有可容纳的预算，则省略 thinking。
 - Claude 思考时不接受 1 以外的 `temperature`，也不接受低于 0.95 的 `top_p`，因此 GoModel
   会丢弃这些值。强制的 `tool_choice` 也不能与 thinking 同时使用；此时保留工具调用，省略 thinking。
 - GoModel 通过模型 ID 识别 Claude。应用推理配置文件的 ARN 不包含模型名称，因此通过它发送的
