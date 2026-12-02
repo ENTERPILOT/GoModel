@@ -338,8 +338,8 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
 
 - **Die Zielsprache ist standardmäßig `en`.** Legen Sie sie per `session.update` fest, bevor Sie
-  Audio senden. Gemini fixiert sie beim Start der Session, daher führt eine Änderung nach dem ersten
-  Audio zu einem `error`-Event; öffnen Sie stattdessen eine neue Session. Die gesprochene Sprache
+  Audio senden. Sie wird beim Senden des ersten Audios fixiert, daher führt eine spätere Änderung
+  zu einem `error`-Event; öffnen Sie stattdessen eine neue Session. Die gesprochene Sprache
   wird automatisch erkannt.
 - **Audio ist PCM16 mono mit 24 kHz** in beide Richtungen, wie bei OpenAI. Ein `session.update`,
   das ein anderes Format verlangt, erhält ein `error`-Event.

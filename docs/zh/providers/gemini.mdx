@@ -189,8 +189,8 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 默认值，以及与 OpenAI 翻译会话的差异：
 
-- **目标语言默认为 `en`。** 请在发送音频之前通过 `session.update` 设置。Gemini 在会话开始时固定目标语言，
-  因此在第一段音频之后修改会收到 `error` 事件；请改为打开新的会话。源语言会被自动检测。
+- **目标语言默认为 `en`。** 请在发送音频之前通过 `session.update` 设置。目标语言在发送第一段音频时固定，
+  因此之后再修改会收到 `error` 事件；请改为打开新的会话。源语言会被自动检测。
 - **音频为 24 kHz 单声道 PCM16**，双向均如此，与 OpenAI 相同。请求其他格式的 `session.update` 会收到 `error` 事件。
 - **源语言转录需要主动开启**，与 OpenAI 相同：将 `session.audio.input.transcription` 设置为一个对象，
   即可收到 `session.input_transcript.delta`。Gemini 使用翻译模型本身进行转录，因此其中指定的 `model` 不会被使用。

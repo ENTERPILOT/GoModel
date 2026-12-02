@@ -310,7 +310,7 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 Ustawienia domyślne i różnice względem sesji tłumaczenia OpenAI:
 
 - **Domyślny język docelowy to `en`.** Ustaw go przez `session.update` przed wysłaniem
-  audio. Gemini ustala go przy starcie sesji, więc zmiana po pierwszym audio kończy się
+  audio. Język jest blokowany przy wysłaniu pierwszego audio, więc późniejsza zmiana kończy się
   zdarzeniem `error`; otwórz wtedy nową sesję. Język mówiony jest wykrywany automatycznie.
 - **Audio to PCM16 mono 24 kHz** w obu kierunkach, tak jak w OpenAI. `session.update`
   z innym formatem kończy się zdarzeniem `error`.
