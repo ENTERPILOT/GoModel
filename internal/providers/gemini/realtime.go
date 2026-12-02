@@ -54,11 +54,12 @@ func (p *Provider) RealtimeTarget(ctx context.Context, req *core.RealtimeRequest
 		URL:        endpoint,
 		Headers:    headers,
 		HTTPClient: p.nativeClient.HTTPClient(),
-		// Gemini reports token usage, which the translator adds up and the
-		// gateway records when the session ends. The relayed audio is the
-		// fallback for a session that reported none.
-		MeterInputAudio: true,
-		Translator:      newLiveTranslator(model),
+		// Gemini reports token usage about once a second, which the translator
+		// adds up and the gateway records when the session ends. The relayed
+		// audio is not metered as a fallback: the meter counts every append the
+		// client sends, including ones the translator refuses, and Gemini's
+		// own report is what it bills.
+		Translator: newLiveTranslator(model),
 	}, nil
 }
 

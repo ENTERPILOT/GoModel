@@ -59,8 +59,11 @@ func TestRealtimeTarget(t *testing.T) {
 			// The key travels in a header, never in the URL, which is logged.
 			assert.Equal(t, apiKey, target.Headers.Get("x-goog-api-key"))
 			assert.NotContains(t, target.URL, apiKey)
-			// The relayed audio backs a session whose usage Gemini did not report.
-			assert.True(t, target.MeterInputAudio)
+			// Gemini's own usage reports bill the session; audio the translator
+			// may refuse is not metered on the side.
+			assert.False(t, target.MeterInputAudio)
+			_, reportsUsage := target.Translator.(core.RealtimeUsageReporter)
+			assert.True(t, reportsUsage)
 			assert.Empty(t, target.PinSessionModel)
 			assert.NotNil(t, target.HTTPClient)
 			require.NotNil(t, target.Translator)
