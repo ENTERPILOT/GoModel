@@ -308,9 +308,8 @@ type ModelPricing struct {
 	AudioInputPerMtok      *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
 	AudioOutputPerMtok     *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
 	// OutputImagePerMtok prices generated image tokens, which providers bill at a
-	// different rate from text output (OpenAI gpt-image-1: $40/Mtok image output
-	// and no text output rate at all; Gemini 3 Pro Image: $120/Mtok image output
-	// versus $12/Mtok text). It is the output rate on the image endpoints.
+	// different rate from text output (Gemini 3 Pro Image: $120/Mtok image
+	// output versus $12/Mtok text). It is the output rate on the image endpoints.
 	OutputImagePerMtok *float64 `json:"output_image_per_mtok,omitempty" yaml:"output_image_per_mtok,omitempty"`
 	// PerImage prices a returned image as a flat unit, for models that report no
 	// token usage at all (DALL·E, Imagen, grok-imagine). It is an alternative
