@@ -352,7 +352,7 @@ func TestNativeStreamRequiresFinishReason(t *testing.T) {
 		defer stream.Close()
 
 		body, err := io.ReadAll(stream)
-		assert.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+		require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
 		assert.Contains(t, string(body), `"content":"hello"`)
 		assert.NotContains(t, string(body), "data: [DONE]")
 	})
