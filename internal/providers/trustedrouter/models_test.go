@@ -132,15 +132,6 @@ const modelsFixture = `{
 			}
 		},
 		{
-			"id": "fallback/modality-chat",
-			"architecture": {"output_modalities": ["text"]},
-			"trustedrouter": {}
-		},
-		{
-			"id": "fallback/modality-video",
-			"architecture": {"output_modalities": ["video"]}
-		},
-		{
 			"id": "   "
 		},
 		{
@@ -183,7 +174,6 @@ func TestListModels_FiltersUnservableEntries(t *testing.T) {
 		"trustedrouter/free",
 		"trustedrouter/polyphemus-1.0",
 		"openai/text-embedding-3-small",
-		"fallback/modality-chat",
 		"minimal/model",
 	}, ids)
 }
@@ -257,10 +247,6 @@ func TestListModels_NormalizesMetadataAndPricing(t *testing.T) {
 	require.NotNil(t, embedding.Metadata.Pricing)
 	require.NotNil(t, embedding.Metadata.Pricing.InputPerMtok)
 	assert.Equal(t, 0.0211, *embedding.Metadata.Pricing.InputPerMtok)
-
-	fallbackChat := models["fallback/modality-chat"]
-	require.NotNil(t, fallbackChat.Metadata)
-	assert.Equal(t, []string{"chat", "responses"}, fallbackChat.Metadata.Modes)
 
 	minimal := models["minimal/model"]
 	assert.Equal(t, "custom-owner", minimal.OwnedBy)

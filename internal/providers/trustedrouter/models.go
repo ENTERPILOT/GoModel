@@ -23,8 +23,7 @@ type modelInfo struct {
 	Created       int64  `json:"created"`
 	ContextLength int    `json:"context_length"`
 	Architecture  struct {
-		InputModalities  []string `json:"input_modalities"`
-		OutputModalities []string `json:"output_modalities"`
+		InputModalities []string `json:"input_modalities"`
 	} `json:"architecture"`
 	TopProvider struct {
 		ContextLength       int `json:"context_length"`
@@ -130,49 +129,24 @@ func (m modelInfo) metadata() (*core.ModelMetadata, bool) {
 	return meta, true
 }
 
-// modes maps TrustedRouter's per-endpoint support flags (or architecture output
-// modalities when those flags are absent) onto GoModel modes. Returning false
-// drops entries whose endpoints are outside this adapter.
+// modes maps TrustedRouter's per-endpoint support flags onto GoModel modes.
+// Returning false drops entries whose endpoints are outside this adapter. An
+// entry without the flags is kept with no modes rather than guessed at.
 func (m modelInfo) modes() ([]string, bool) {
-	if m.TrustedRouter.hasEndpointFlags() {
-		var modes []string
-		if m.TrustedRouter.SupportsChat != nil && *m.TrustedRouter.SupportsChat {
-			modes = append(modes, "chat")
-		}
-		if m.TrustedRouter.SupportsResponses != nil && *m.TrustedRouter.SupportsResponses {
-			modes = append(modes, "responses")
-		}
-		if m.TrustedRouter.SupportsEmbeddings != nil && *m.TrustedRouter.SupportsEmbeddings {
-			modes = append(modes, "embedding")
-		}
-		if len(modes) == 0 {
-			return nil, false
-		}
-		return modes, true
-	}
-	if len(m.Architecture.OutputModalities) == 0 {
+	if !m.TrustedRouter.hasEndpointFlags() {
 		return nil, true
 	}
-	var hasText, hasEmbeddings bool
-	for _, modality := range m.Architecture.OutputModalities {
-		switch strings.ToLower(strings.TrimSpace(modality)) {
-		case "text":
-			hasText = true
-		case "embeddings":
-			hasEmbeddings = true
-		}
-	}
 	var modes []string
-	if hasText {
-		modes = append(modes, "chat", "responses")
+	if m.TrustedRouter.SupportsChat != nil && *m.TrustedRouter.SupportsChat {
+		modes = append(modes, "chat")
 	}
-	if hasEmbeddings {
+	if m.TrustedRouter.SupportsResponses != nil && *m.TrustedRouter.SupportsResponses {
+		modes = append(modes, "responses")
+	}
+	if m.TrustedRouter.SupportsEmbeddings != nil && *m.TrustedRouter.SupportsEmbeddings {
 		modes = append(modes, "embedding")
 	}
-	if len(modes) == 0 {
-		return nil, false
-	}
-	return modes, true
+	return modes, len(modes) > 0
 }
 
 func (m modelInfo) capabilities() map[string]bool {
