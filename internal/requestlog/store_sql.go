@@ -388,6 +388,11 @@ func (e *FailedEntriesError) add(entries []*LogEntry, err error) {
 	e.errs = append(e.errs, err)
 }
 
+// FailedEntryIDs names the entries that were not stored.
+func (e *FailedEntriesError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, true
+}
+
 func (e *FailedEntriesError) Error() string {
 	if len(e.errs) == 0 {
 		return ErrPartialWrite.Error()

@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/labstack/echo/v5"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 func TestTruncateAttemptErrorMessage(t *testing.T) {
@@ -417,6 +418,40 @@ func TestLoggerFlushBatchPublishesFailedOnlyForNamedEntries(t *testing.T) {
 	assert.Same(t, good, events[0].entry)
 	assert.Equal(t, LiveEventRequestLogFailed, events[1].eventType)
 	assert.Same(t, bad, events[1].entry)
+}
+
+func TestLoggerFlushBatchEventsForMongoPartialWrite(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *PartialWriteError
+		want []string
+	}{
+		{
+			name: "named rejections",
+			err:  &PartialWriteError{FailedIDs: []string{"bad"}},
+			want: []string{LiveEventRequestLogFlushed, LiveEventRequestLogFailed},
+		},
+		{
+			name: "write concern error leaves every entry unknown",
+			err:  &PartialWriteError{Cause: mongo.BulkWriteException{WriteConcernError: &mongo.WriteConcernError{}}},
+			want: []string{LiveEventRequestLogFailed, LiveEventRequestLogFailed},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &capturingRequestLogLivePublisher{}
+			logger := &Logger{store: failingStore{err: tt.err}}
+			logger.SetLivePublisher(publisher)
+
+			logger.flushBatch([]*LogEntry{{ID: "good", Timestamp: time.Now()}, {ID: "bad", Timestamp: time.Now()}})
+
+			events := publisher.snapshot()
+			require.Len(t, events, len(tt.want))
+			for i, want := range tt.want {
+				assert.Equal(t, want, events[i].eventType)
+			}
+		})
+	}
 }
 
 func TestMiddleware_UsesIngressFrameRequestBodyWithoutReadingStream(t *testing.T) {

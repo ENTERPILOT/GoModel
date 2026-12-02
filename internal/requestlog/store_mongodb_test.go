@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/enterpilot/gomodel/internal/storage/mongotest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,4 +44,35 @@ func TestIsIndexNotFound(t *testing.T) {
 	require.True(t, isIndexNotFound(mongo.CommandError{Code: 27, Name: "IndexNotFound"}))
 	require.False(t, isIndexNotFound(mongo.CommandError{Code: 26, Name: "NamespaceNotFound"}))
 	require.False(t, isIndexNotFound(errors.New("connection reset")))
+}
+
+// An unordered insert stores what it can; the error names only the entries
+// the server rejected, and a replayed ID counts as stored.
+func TestMongoDBStoreWriteBatchNamesRejectedEntries(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		ctx := context.Background()
+		store, err := NewMongoDBStore(db, 0)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{Key: "collMod", Value: "request_logs"},
+			{Key: "validator", Value: bson.D{{Key: "_id", Value: bson.D{{Key: "$ne", Value: "rejected"}}}}},
+		}).Err())
+
+		now := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
+		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{{ID: "replayed", Timestamp: now}}))
+
+		err = store.WriteBatch(ctx, []*LogEntry{
+			{ID: "replayed", Timestamp: now},
+			{ID: "rejected", Timestamp: now},
+			{ID: "stored", Timestamp: now},
+		})
+
+		var partial *PartialWriteError
+		require.ErrorAs(t, err, &partial)
+		assert.Equal(t, 2, partial.FailedCount)
+		ids, known := partial.FailedEntryIDs()
+		assert.True(t, known)
+		assert.Equal(t, []string{"rejected"}, ids)
+	})
 }

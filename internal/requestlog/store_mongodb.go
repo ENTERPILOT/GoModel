@@ -25,7 +25,17 @@ var ErrPartialWrite = errors.New("partial write failure")
 type PartialWriteError struct {
 	TotalEntries int
 	FailedCount  int
-	Cause        mongo.BulkWriteException
+	// FailedIDs names the entries the server rejected. A replayed ID is not
+	// among them: the entry is already stored, as the SQL stores treat it.
+	FailedIDs []string
+	Cause     mongo.BulkWriteException
+}
+
+// FailedEntryIDs names the entries that were not stored. It knows them only
+// when every failure is a per-document write error; a write concern error
+// leaves the fate of the whole batch unknown.
+func (e *PartialWriteError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, e.Cause.WriteConcernError == nil
 }
 
 func (e *PartialWriteError) Error() string {
@@ -249,6 +259,7 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) erro
 			return &PartialWriteError{
 				TotalEntries: len(entries),
 				FailedCount:  failedCount,
+				FailedIDs:    rejectedEntryIDs(entries, bulkErr.WriteErrors),
 				Cause:        bulkErr,
 			}
 		}
@@ -256,6 +267,21 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) erro
 	}
 
 	return nil
+}
+
+// duplicateKeyCode is the server error for an _id that is already stored.
+const duplicateKeyCode = 11000
+
+// rejectedEntryIDs maps the server's write errors back to entry IDs.
+func rejectedEntryIDs(entries []*LogEntry, writeErrors []mongo.BulkWriteError) []string {
+	var ids []string
+	for _, we := range writeErrors {
+		if we.Code == duplicateKeyCode || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
+			continue
+		}
+		ids = append(ids, entries[we.Index].ID)
+	}
+	return ids
 }
 
 // Flush is a no-op for MongoDB as writes are synchronous.
