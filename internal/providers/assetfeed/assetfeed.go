@@ -3,6 +3,7 @@ package assetfeed
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -32,6 +33,16 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ProviderName: "assetfeed",
 		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
 	})}
+}
+
+// StreamChatCompletion fails locally because AssetFeed chat (OCR) is non-streaming only.
+func (p *Provider) StreamChatCompletion(_ context.Context, _ *core.ChatRequest) (io.ReadCloser, error) {
+	return nil, core.NewInvalidRequestError("assetfeed does not support streaming chat completions; send stream=false", nil)
+}
+
+// StreamResponses fails locally for the same reason: Responses are translated to streaming chat.
+func (p *Provider) StreamResponses(_ context.Context, _ *core.ResponsesRequest) (io.ReadCloser, error) {
+	return nil, core.NewInvalidRequestError("assetfeed does not support streaming responses; send stream=false", nil)
 }
 
 // ListModels sets each model's mode and drops the reranker: GoModel has no rerank route.

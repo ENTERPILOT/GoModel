@@ -177,7 +177,8 @@ support, not every individual model capability exposed by an upstream provider.
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
   serves `/v1/embeddings` (1024, 512 or 256 dimensions, up to 64 inputs per
   request) and `assetfeed/assetfeed-ocr-v1` reads the text in images sent as
-  `image_url` parts to `/v1/chat/completions`. GoModel has no rerank route, so
+  `image_url` parts to `/v1/chat/completions`; it does not stream, so
+  requests with `stream: true` are rejected by GoModel. GoModel has no rerank route, so
   `assetfeed/assetfeed-rerank-v1` is not listed. See the
   [embeddings](https://assetfeed.com/models/embeddings) and
   [OCR](https://assetfeed.com/models/ocr) pages.
