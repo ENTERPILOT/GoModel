@@ -125,6 +125,39 @@ console.log(completion.choices[0].message.content);
 vendor (e.g. `anthropic`, `amazon`). Streaming (`stream: true`) and the
 Responses API are bridged onto Converse internally.
 
+## Reasoning
+
+Claude models on Bedrock take the same reasoning controls as on the Anthropic
+provider: `reasoning_effort` on Chat Completions, `reasoning.effort` on the
+Responses API, and `thinking` on `/v1/messages`. GoModel sends them to Converse
+as Claude's thinking configuration and returns the reasoning as
+`reasoning_content`, Responses reasoning items, or `thinking` blocks.
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "messages": [{"role": "user", "content": "What is 17 * 23?"}],
+    "reasoning_effort": "medium"
+  }'
+```
+
+- Reasoning is off unless the request asks for it, except on models that think
+  by default. `reasoning_effort: "none"` turns it off where the model allows.
+- Signed thinking blocks come back as `extra_content.anthropic.thinking_blocks`.
+  Send assistant messages back unchanged so tool-use turns can continue;
+  `/v1/messages` and Responses clients do this already.
+- While Claude thinks it accepts no `temperature` other than 1 and no `top_p`
+  below 0.95, so GoModel drops those values. A forced `tool_choice` cannot be
+  combined with thinking either; the tool call is kept and thinking is left out.
+- GoModel recognizes Claude by the model ID. An application inference profile
+  ARN does not name its model, so requests through one carry no thinking
+  configuration.
+- Other model families return their reasoning as `reasoning_content` when
+  Converse reports it; their reasoning controls are not mapped.
+
 ## Restrict or extend the model list
 
 Without a configured list, GoModel queries Bedrock's control plane and lists
