@@ -126,7 +126,7 @@ typowane błędy.
 | `thoughtSignature` | Zwracany przy wywołaniach funkcji Gemini 3 i odsyłany do Gemini, gdy rozmowa jest kontynuowana. |
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | Output JSON, ze schematem, jeśli został podany. |
-| `thinkingConfig` | Staje się reasoning effort: `thinkingLevel` według nazwy, `thinkingBudget` według wielkości (`0` wyłącza, do 1024 `low`, do 8192 `medium`, powyżej `high`). Z `includeThoughts` reasoning zwrócony przez providera wraca jako części `thought`. |
+| `thinkingConfig` | Staje się reasoning effort: `thinkingLevel` według nazwy, `thinkingBudget` według wielkości (`0` wyłącza, od 1 do 1024 `low`, do 8192 `medium`, powyżej `high`; ujemny budżet zostawia ustawienie domyślne modelu). Z `includeThoughts` reasoning zwrócony przez providera wraca jako części `thought`. |
 | `usageMetadata` | `promptTokenCount` (cały prompt, łącznie z tokenami z cache'u), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, dla każdego providera. |
 
 ## Śledzenie kosztów i logi requestów
@@ -146,8 +146,8 @@ jeszcze dostępne:
 
 - **Odrzucane z `400`:** `cachedContent`, wbudowane narzędzia (`googleSearch`,
   `codeExecution`, `urlContext` i inne), części `fileData` (URI Files API
-  i YouTube), części `executableCode` i `codeExecutionResult`, media w odpowiedzi
-  funkcji (`functionResponse.parts`), w turze modelu lub w instrukcji systemowej,
+  i YouTube), części `executableCode` i `codeExecutionResult`, niepuste
+  `functionResponse.parts`, media w turze modelu lub w instrukcji systemowej,
   `candidateCount`
   powyżej 1, `responseModalities` inne niż `TEXT` oraz wartości `responseMimeType`
   inne niż `text/plain` i `application/json`.

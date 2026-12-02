@@ -396,7 +396,7 @@ func TestToChatRequest_ResponseJSONSchemaIsSentVerbatim(t *testing.T) {
 // An empty parts array of a function response is no attachment.
 func TestToChatRequest_FunctionResponseWithEmptyPartsIsAccepted(t *testing.T) {
 	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"shot"}}]},
-		{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true},"parts":[]}}]}]}`)
+		{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true},"parts":[ ]}}]}]}`)
 
 	require.Len(t, chat.Messages, 3)
 	assert.Equal(t, "tool", chat.Messages[2].Role)
@@ -418,6 +418,7 @@ func TestToChatRequest_ThinkingConfig(t *testing.T) {
 		{name: "medium budget", config: `{"thinkingConfig":{"thinkingBudget":8192}}`, wantEffort: "medium"},
 		{name: "high budget", config: `{"thinking_config":{"thinkingBudget":24576}}`, wantEffort: "high"},
 		{name: "level", config: `{"thinkingConfig":{"thinkingLevel":"HIGH"}}`, wantEffort: "high"},
+		{name: "highest level", config: `{"thinkingConfig":{"thinkingLevel":"XHIGH"}}`, wantEffort: "xhigh"},
 		{name: "level wins over budget", config: `{"thinkingConfig":{"thinking_level":"minimal","thinkingBudget":24576}}`, wantEffort: "minimal"},
 		{name: "include thoughts", config: `{"thinkingConfig":{"include_thoughts":true}}`, includeThoughts: true},
 	}
@@ -559,6 +560,22 @@ func TestToChatRequest_Rejects(t *testing.T) {
 			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"shot"}}]},
 				{"parts":[{"text":"Never mind."}]},{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true}}}]}]}`,
 			message: `contents[3]: functionResponse "shot" does not answer a functionCall of the preceding model turn`, param: "contents",
+		},
+		{
+			name: "function response with an ID of another call",
+			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"id":"A","name":"lookup"}}]},
+				{"parts":[{"functionResponse":{"id":"Z","name":"lookup","response":{"ok":true}}}]}]}`,
+			message: `contents[2]: functionResponse "lookup" does not answer a functionCall of the preceding model turn`, param: "contents",
+		},
+		{
+			name:    "function call arguments that are no object",
+			body:    `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"lookup","args":[1]}}]}]}`,
+			message: "contents[1]: functionCall.args must be an object", param: "contents",
+		},
+		{
+			name:    "JSON schema that is no object",
+			body:    `{"contents":[{"parts":[{"text":"Hi"}]}],"generationConfig":{"responseJsonSchema":42}}`,
+			message: "generationConfig.responseJsonSchema must be a schema object", param: "generationConfig.responseJsonSchema",
 		},
 		{
 			name:    "system instruction media",

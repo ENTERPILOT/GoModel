@@ -80,7 +80,7 @@ Members without a portable equivalent follow the ADR-0011 ladder:
 - rejected with a `400` naming the member, because dropping them would change
   the answer: `cachedContent`, built-in tools (`googleSearch`, `codeExecution`,
   `urlContext`, ...), `fileData`, `executableCode` and `codeExecutionResult`
-  parts, media in a function response (`functionResponse.parts`), a model turn
+  parts, a non-empty `functionResponse.parts`, media in a model turn
   or the system instruction, `candidateCount` above 1, and
   `responseModalities` other than text.
 

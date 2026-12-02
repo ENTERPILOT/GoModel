@@ -127,7 +127,7 @@ their own typed errors.
 | `thoughtSignature` | Returned on Gemini 3 function calls and replayed to Gemini when the conversation continues. |
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | JSON output, with the schema when one is given. |
-| `thinkingConfig` | Becomes a reasoning effort: `thinkingLevel` by name, `thinkingBudget` by size (`0` off, up to 1024 `low`, up to 8192 `medium`, above that `high`). With `includeThoughts`, reasoning a provider returns comes back as `thought` parts. |
+| `thinkingConfig` | Becomes a reasoning effort: `thinkingLevel` by name, `thinkingBudget` by size (`0` off, 1 to 1024 `low`, up to 8192 `medium`, above that `high`; a negative budget keeps the model's default). With `includeThoughts`, reasoning a provider returns comes back as `thought` parts. |
 | `usageMetadata` | `promptTokenCount` (the whole prompt, cached tokens included), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, for every provider. |
 
 ## Cost tracking and request logs
@@ -147,9 +147,9 @@ equivalent are therefore not available yet:
 
 - **Rejected with a `400`:** `cachedContent`, built-in tools (`googleSearch`,
   `codeExecution`, `urlContext`, and others), `fileData` parts (Files API and
-  YouTube URIs), `executableCode` and `codeExecutionResult` parts, media in a
-  function response (`functionResponse.parts`), in a model turn, or in the
-  system instruction, `candidateCount` above 1, `responseModalities` other than `TEXT`, and
+  YouTube URIs), `executableCode` and `codeExecutionResult` parts, a non-empty
+  `functionResponse.parts`, media in a model turn or in the system
+  instruction, `candidateCount` above 1, `responseModalities` other than `TEXT`, and
   `responseMimeType` values other than `text/plain` and `application/json`.
 - **Ignored:** `topK`, `safetySettings` (the serving provider's own safety
   defaults apply), and other tuning members without a portable equivalent, such

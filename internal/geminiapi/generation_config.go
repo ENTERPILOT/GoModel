@@ -72,8 +72,8 @@ func responseFormat(cfg *GenerationConfig) (json.RawMessage, error) {
 		if firstRaw(cfg.responseSchema()) != nil {
 			return nil, core.NewInvalidRequestError("generationConfig.responseSchema and responseJsonSchema are mutually exclusive", nil).WithParam("generationConfig.responseJsonSchema")
 		}
-		if !json.Valid(raw) {
-			return nil, core.NewInvalidRequestError("generationConfig.responseJsonSchema must be valid JSON", nil).WithParam("generationConfig.responseJsonSchema")
+		if raw[0] != '{' || !json.Valid(raw) {
+			return nil, core.NewInvalidRequestError("generationConfig.responseJsonSchema must be a schema object", nil).WithParam("generationConfig.responseJsonSchema")
 		}
 		// Sent on as written: decoding it would round large integer bounds
 		// and reorder its properties.
@@ -114,7 +114,7 @@ func thinkingToReasoning(cfg *ThinkingConfig) *core.Reasoning {
 		return nil
 	}
 	switch level := strings.ToLower(strings.TrimSpace(cfg.thinkingLevel())); level {
-	case "minimal", "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh":
 		return &core.Reasoning{Effort: level}
 	}
 	budget := cfg.thinkingBudget()

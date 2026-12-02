@@ -105,7 +105,7 @@ console.log(response.text);
 | `thoughtSignature` | 在 Gemini 3 的函数调用上返回，并在对话继续时回传给 Gemini。 |
 | `generationConfig` | `temperature`、`topP`、`maxOutputTokens`、`stopSequences`、`seed`、`presencePenalty`、`frequencyPenalty`。 |
 | `responseMimeType`、`responseSchema`、`responseJsonSchema` | JSON 输出，给出 schema 时一并使用。 |
-| `thinkingConfig` | 转换为推理强度：`thinkingLevel` 按名称，`thinkingBudget` 按大小（`0` 关闭，不超过 1024 为 `low`，不超过 8192 为 `medium`，更高为 `high`）。设置 `includeThoughts` 时，提供商返回的推理内容会以 `thought` 部分返回。 |
+| `thinkingConfig` | 转换为推理强度：`thinkingLevel` 按名称，`thinkingBudget` 按大小（`0` 关闭，1 至 1024 为 `low`，不超过 8192 为 `medium`，更高为 `high`；负数预算保留模型默认值）。设置 `includeThoughts` 时，提供商返回的推理内容会以 `thought` 部分返回。 |
 | `usageMetadata` | `promptTokenCount`（整个提示词，包含缓存的 Token）、`cachedContentTokenCount`、`candidatesTokenCount`、`thoughtsTokenCount`、`totalTokenCount`，适用于所有提供商。 |
 
 ## 成本追踪与请求日志
@@ -116,7 +116,7 @@ console.log(response.text);
 
 每个请求都会经由 GoModel 的规范聊天类型进行转换，路由到 Gemini 模型的请求也不例外。因此，没有规范对应项的 Gemini 功能目前尚不可用：
 
-- **以 `400` 拒绝：** `cachedContent`、内置工具（`googleSearch`、`codeExecution`、`urlContext` 等）、`fileData` 部分（Files API 和 YouTube URI）、`executableCode` 和 `codeExecutionResult` 部分、函数响应（`functionResponse.parts`）、模型轮次或系统指令中的媒体、大于 1 的 `candidateCount`、`TEXT` 以外的 `responseModalities`，以及 `text/plain` 和 `application/json` 以外的 `responseMimeType` 值。
+- **以 `400` 拒绝：** `cachedContent`、内置工具（`googleSearch`、`codeExecution`、`urlContext` 等）、`fileData` 部分（Files API 和 YouTube URI）、`executableCode` 和 `codeExecutionResult` 部分、非空的 `functionResponse.parts`、模型轮次或系统指令中的媒体、大于 1 的 `candidateCount`、`TEXT` 以外的 `responseModalities`，以及 `text/plain` 和 `application/json` 以外的 `responseMimeType` 值。
 - **忽略：** `topK`、`safetySettings`（处理请求的提供商自身的安全默认设置生效），以及其他没有可移植对应项的调优参数，例如 `logprobs`、`mediaResolution` 和 `videoMetadata`。
 - **Gemini 模型的思考摘要**不会返回，精确的 `thinkingBudget` 会变为上述推理强度级别之一。
 - **生成的图片**不会返回；图片模型请使用 [`/v1/images/generations`](/zh/advanced/images-api)。

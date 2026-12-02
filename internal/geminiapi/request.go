@@ -112,8 +112,10 @@ func unsupported(member, param string) *core.GatewayError {
 // pendingCall is a function call of the latest model turn that still waits
 // for its functionResponse.
 type pendingCall struct {
-	id       string
-	name     string
+	id   string
+	name string
+	// supplied marks an ID the client sent, as opposed to a generated one.
+	supplied bool
 	answered bool
 }
 
@@ -205,8 +207,11 @@ func (c *contentConverter) modelTurn(parts []Part) error {
 			if strings.TrimSpace(call.Name) == "" {
 				return fmt.Errorf("functionCall.name is required")
 			}
+			if args := firstRaw(call.Args); args != nil && args[0] != '{' {
+				return fmt.Errorf("functionCall.args must be an object")
+			}
 			id := c.callID(call.ID)
-			c.pending = append(c.pending, pendingCall{id: id, name: call.Name})
+			c.pending = append(c.pending, pendingCall{id: id, name: call.Name, supplied: strings.TrimSpace(call.ID) != ""})
 			toolCalls = append(toolCalls, core.ToolCall{
 				ID:          id,
 				Type:        "function",
@@ -256,8 +261,11 @@ func (c *contentConverter) userTurn(parts []Part) error {
 			return fmt.Errorf("functionCall belongs in a model turn")
 		}
 		if response := part.functionResponse(); response != nil {
-			if parts := firstRaw(response.Parts); parts != nil && !bytes.Equal(parts, []byte("[]")) {
-				return unsupported("functionResponse.parts", "contents")
+			if parts := firstRaw(response.Parts); parts != nil {
+				var attached []json.RawMessage
+				if err := json.Unmarshal(parts, &attached); err != nil || len(attached) > 0 {
+					return unsupported("functionResponse.parts", "contents")
+				}
 			}
 			id, err := c.answer(response)
 			if err != nil {
@@ -322,14 +330,19 @@ func (c *contentConverter) callID(id string) string {
 }
 
 // answer finds the pending call a function response belongs to: the one with
-// its ID, or else the first unanswered call of the same name.
+// its ID, or else the first unanswered call of the same name. A response that
+// names an ID never answers a call the client gave another ID: that would
+// hand one call the result of another.
 func (c *contentConverter) answer(response *FunctionResponse) (string, error) {
-	if id := strings.TrimSpace(response.ID); id != "" {
+	id := strings.TrimSpace(response.ID)
+	if id != "" {
 		if call := c.unanswered(func(call pendingCall) bool { return call.id == id }); call != nil {
 			return call.id, nil
 		}
 	}
-	if call := c.unanswered(func(call pendingCall) bool { return call.name == response.Name }); call != nil {
+	if call := c.unanswered(func(call pendingCall) bool {
+		return call.name == response.Name && (id == "" || !call.supplied)
+	}); call != nil {
 		return call.id, nil
 	}
 	return "", fmt.Errorf("functionResponse %q does not answer a functionCall of the preceding model turn", response.Name)
