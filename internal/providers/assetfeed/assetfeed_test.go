@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,22 @@ import (
 
 func newProvider(baseURL string) core.Provider {
 	return New(providers.ProviderConfig{APIKey: "test-key", BaseURL: baseURL}, providers.ProviderOptions{})
+}
+
+// AssetFeed chat (OCR) is non-streaming only, and its models list sits under /models.
+func TestChatCompatibleContract(t *testing.T) {
+	providertest.AssertChatCompatible(t, providertest.ChatCompatible{
+		Registration:   Registration,
+		Type:           "assetfeed",
+		DefaultBaseURL: "https://api.assetfeed.com/api/v1/models",
+		New: func(apiKey, baseURL string, client *http.Client, hooks llmclient.Hooks) core.Provider {
+			opts := providertest.Options(hooks)
+			opts.HTTPClient = client
+			return New(providers.ProviderConfig{APIKey: apiKey, BaseURL: baseURL}, opts)
+		},
+		Embeddings:  true,
+		NoStreaming: true,
+	})
 }
 
 func TestRegistration(t *testing.T) {
