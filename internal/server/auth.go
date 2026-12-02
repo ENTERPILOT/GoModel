@@ -98,6 +98,9 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			if !cfg.RequireCredential && masterKey == "" && (authenticator == nil || !authenticator.Enabled()) && !hasRequestAuthenticator {
 				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 				setInteractionContinuationAllowed(c, true)
+				// A Gemini client sends its key whether or not the gateway
+				// checks one, and it still must not travel on in the URL.
+				stripGeminiQueryKey(c.Request())
 				return next(c)
 			}
 

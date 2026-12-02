@@ -72,9 +72,12 @@ func responseFormat(cfg *GenerationConfig) (json.RawMessage, error) {
 		if firstRaw(cfg.responseSchema()) != nil {
 			return nil, core.NewInvalidRequestError("generationConfig.responseSchema and responseJsonSchema are mutually exclusive", nil).WithParam("generationConfig.responseJsonSchema")
 		}
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			return nil, core.NewInvalidRequestError("generationConfig.responseJsonSchema: "+err.Error(), err).WithParam("generationConfig.responseJsonSchema")
+		if !json.Valid(raw) {
+			return nil, core.NewInvalidRequestError("generationConfig.responseJsonSchema must be valid JSON", nil).WithParam("generationConfig.responseJsonSchema")
 		}
+		// Sent on as written: decoding it would round large integer bounds
+		// and reorder its properties.
+		schema = raw
 	} else if raw := firstRaw(cfg.responseSchema()); raw != nil {
 		converted, err := jsonSchemaFromGemini(raw)
 		if err != nil {

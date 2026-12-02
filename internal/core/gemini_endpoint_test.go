@@ -18,6 +18,7 @@ func TestParseGeminiModelMethodPath(t *testing.T) {
 		// A model ID may contain colons itself; the method follows the last one.
 		{path: "/v1beta/models/ollama/llama3:8b:generateContent", model: "ollama/llama3:8b", method: "generateContent", ok: true},
 		{path: "/v1beta/models/gemini-2.5-flash:countTokens", model: "gemini-2.5-flash", method: "countTokens", ok: true},
+		{path: "/v1beta/models/gemini-2.5-flash:generateContent/", model: "gemini-2.5-flash", method: "generateContent", ok: true},
 		{path: "/v1beta/models/gemini-2.5-flash"},
 		{path: "/v1beta/models/:generateContent"},
 		{path: "/v1beta/models/gemini-2.5-flash:"},
@@ -40,8 +41,10 @@ func TestRecordedEndpoint(t *testing.T) {
 		"/v1/responses/resp_1":                               "/v1/responses/resp_1",
 		"/v1beta/models/gemini-2.5-flash:generateContent":    "/v1beta/models/{model}:generateContent",
 		"/v1beta/models/openai/gpt-4o:streamGenerateContent": "/v1beta/models/{model}:streamGenerateContent",
-		"/v1beta/models/gemini-2.5-flash:countTokens":        "/v1beta/models/gemini-2.5-flash:countTokens",
-		"/v1beta/models/gemini-2.5-flash":                    "/v1beta/models/gemini-2.5-flash",
+		// A trailing slash is classified as the same route, so it is recorded as it.
+		"/v1beta/models/gemini-2.5-flash:generateContent/": "/v1beta/models/{model}:generateContent",
+		"/v1beta/models/gemini-2.5-flash:countTokens":      "/v1beta/models/gemini-2.5-flash:countTokens",
+		"/v1beta/models/gemini-2.5-flash":                  "/v1beta/models/gemini-2.5-flash",
 	}
 	for path, want := range tests {
 		assert.Equal(t, want, RecordedEndpoint(path), path)

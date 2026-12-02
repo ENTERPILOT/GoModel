@@ -7,10 +7,9 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/gateway"
 	"github.com/enterpilot/gomodel/internal/geminiapi"
-	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
 // GeminiModelMethod handles POST /v1beta/models/{model}:{method}. The Gemini
@@ -197,62 +196,12 @@ func (s *translatedInferenceService) GenerateContent(c *echo.Context, stream boo
 }
 
 func (s *translatedInferenceService) dispatchGenerateContent(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow, opts geminiapi.ResponseOptions) error {
-	s.observeLiveProviderAttempts(c, workflow)
-	ctx := c.Request().Context()
-	requestID := requestIDFromContextOrHeader(c.Request())
-	endpoint := core.RecordedEndpoint(c.Request().URL.Path)
-
-	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
-	if err != nil {
-		return handleError(c, err)
-	}
-	defer adm.release()
-	ctx = adm.dispatchContext(ctx)
-
-	if req.Stream {
-		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
-		if err != nil {
-			return handleStreamingDispatchError(c, err)
-		}
-		if result.Meta.UsedFailover {
-			markRequestFailoverUsed(c)
-		}
-		stream := s.wrapPluginStream(ctx, workflow, chatStreamDialect(false), chatPromptOf(req), result.Stream)
-		return s.handleStreamingReadCloser(c, workflow, result.Meta, stream, result.GenerationObserver(), func(stream io.ReadCloser) io.ReadCloser {
-			converted := geminiapi.NewStreamConverter(stream, result.Meta.Model, opts)
-			return result.WrapDeliveryStream(ctx, converted)
-		})
-	}
-
-	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, endpoint)
-	if err != nil {
-		return handleError(c, err)
-	}
-	enrichRequestLogEntryWithProviderAttempts(c)
-	result.Response, err = chatResponsePhase.run(s, c, workflow, req, result.Response)
-	if err != nil {
-		return handleError(c, err)
-	}
-	if result.Meta.UsedFailover {
-		markRequestFailoverUsed(c)
-		requestlog.EnrichEntryWithFailover(c, result.Meta.FailoverModel)
-	}
-	requestlog.EnrichEntryWithResolvedRoute(
-		c,
-		qualifyExecutedModel(workflow, result.Response.Model, result.Meta.ProviderName),
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-	notifyChatResponseFeedback(
-		c,
-		ext.Endpoint(endpoint),
-		result.Response,
-		result.Meta.Model,
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-
-	applyPluginResponseHeaders(c)
-	return c.JSON(http.StatusOK, geminiapi.FromChatResponse(result.Response, opts))
+	return s.dispatchTranslatedChat(c, req, workflow, translatedChatDialect{
+		endpoint:     core.RecordedEndpoint(c.Request().URL.Path),
+		pluginStream: func(gateway.ExecutionMeta) streamDialect { return chatStreamDialect(false) },
+		convertStream: func(stream io.ReadCloser, model string) io.ReadCloser {
+			return geminiapi.NewStreamConverter(stream, model, opts)
+		},
+		render: func(resp *core.ChatResponse) any { return geminiapi.FromChatResponse(resp, opts) },
+	})
 }

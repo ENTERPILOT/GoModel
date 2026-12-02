@@ -163,6 +163,9 @@ type FunctionResponse struct {
 	ID       string          `json:"id,omitempty"`
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response,omitempty" swaggertype:"object"`
+	// Parts holds media a function returned (Gemini 3). A tool message
+	// carries text only, so a response with parts is refused.
+	Parts json.RawMessage `json:"parts,omitempty" swaggerignore:"true"`
 }
 
 // Tool is a set of tools the model may use. Only function declarations

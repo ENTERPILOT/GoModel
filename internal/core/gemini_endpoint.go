@@ -30,9 +30,10 @@ func IsGeminiAPIPath(path string) bool {
 // ParseGeminiModelMethodPath splits /v1beta/models/{model}:{method} into its
 // model and method. The model is everything up to the last colon, so
 // provider-qualified IDs (openai/gpt-4o) and IDs that contain colons
-// themselves (ollama/llama3:8b) both parse.
+// themselves (ollama/llama3:8b) both parse. One trailing slash is ignored, as
+// it is when a path is classified (see DescribeEndpointPath).
 func ParseGeminiModelMethodPath(path string) (model, method string, ok bool) {
-	rest, found := strings.CutPrefix(path, geminiModelsPathPrefix)
+	rest, found := strings.CutPrefix(strings.TrimSuffix(path, "/"), geminiModelsPathPrefix)
 	if !found {
 		return "", "", false
 	}

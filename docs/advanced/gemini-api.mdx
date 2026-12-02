@@ -53,7 +53,8 @@ A GoModel key is accepted the way the Gemini API takes its own:
 - `Authorization: Bearer <key>`: GoModel's primary scheme, which takes
   precedence when present.
 
-`x-goog-api-key` and `?key=` are read on `/v1beta` routes only.
+`x-goog-api-key` and `?key=` are read on `/v1beta` routes only. `x-api-key` is
+accepted too, as on every route.
 
 ## Example
 
@@ -146,8 +147,9 @@ equivalent are therefore not available yet:
 
 - **Rejected with a `400`:** `cachedContent`, built-in tools (`googleSearch`,
   `codeExecution`, `urlContext`, and others), `fileData` parts (Files API and
-  YouTube URIs), `executableCode` and `codeExecutionResult` parts,
-  `candidateCount` above 1, `responseModalities` other than `TEXT`, and
+  YouTube URIs), `executableCode` and `codeExecutionResult` parts, media in a
+  function response (`functionResponse.parts`), in a model turn, or in the
+  system instruction, `candidateCount` above 1, `responseModalities` other than `TEXT`, and
   `responseMimeType` values other than `text/plain` and `application/json`.
 - **Ignored:** `topK`, `safetySettings` (the serving provider's own safety
   defaults apply), and other tuning members without a portable equivalent, such

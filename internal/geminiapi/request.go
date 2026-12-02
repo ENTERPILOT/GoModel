@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +57,11 @@ func ToChatRequest(req *GenerateContentRequest, model string, stream bool) (*cor
 	messages, err := convertContents(req)
 	if err != nil {
 		return nil, err
+	}
+	// Contents whose parts are all empty (or thoughts) would reach the
+	// provider as a request with nothing to answer.
+	if !slices.ContainsFunc(messages, func(msg core.Message) bool { return msg.Role != "system" }) {
+		return nil, core.NewInvalidRequestError("contents must hold at least one part with text, inlineData, a functionCall or a functionResponse", nil).WithParam("contents")
 	}
 	chat := &core.ChatRequest{
 		Model:    model,
@@ -250,6 +256,9 @@ func (c *contentConverter) userTurn(parts []Part) error {
 			return fmt.Errorf("functionCall belongs in a model turn")
 		}
 		if response := part.functionResponse(); response != nil {
+			if parts := firstRaw(response.Parts); parts != nil && !bytes.Equal(parts, []byte("[]")) {
+				return unsupported("functionResponse.parts", "contents")
+			}
 			id, err := c.answer(response)
 			if err != nil {
 				return err
@@ -275,6 +284,9 @@ func (c *contentConverter) userTurn(parts []Part) error {
 	}
 	if collapsed := collapseParts(content); collapsed != nil {
 		c.messages = append(c.messages, core.Message{Role: "user", Content: collapsed})
+		// Tool results directly follow their calls, so a call left unanswered
+		// once the user said something else can no longer be answered.
+		c.pending = c.pending[:0]
 	}
 	return nil
 }

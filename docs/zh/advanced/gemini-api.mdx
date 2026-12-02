@@ -36,7 +36,7 @@ GoModel 密钥的传递方式与 Gemini API 接收自身密钥的方式相同：
 - `?key=<key>`：普通 REST 调用使用的查询参数。建议优先使用请求头：URL 中的密钥可能出现在网关前方代理的日志中。GoModel 会在自身的访问日志中将其脱敏，并在认证后将其从请求 URL 中移除。
 - `Authorization: Bearer <key>`：GoModel 的主要方式，存在时优先。
 
-`x-goog-api-key` 和 `?key=` 仅在 `/v1beta` 路由上读取。
+`x-goog-api-key` 和 `?key=` 仅在 `/v1beta` 路由上读取。与其他路由一样，也接受 `x-api-key`。
 
 ## 示例
 
@@ -116,7 +116,7 @@ console.log(response.text);
 
 每个请求都会经由 GoModel 的规范聊天类型进行转换，路由到 Gemini 模型的请求也不例外。因此，没有规范对应项的 Gemini 功能目前尚不可用：
 
-- **以 `400` 拒绝：** `cachedContent`、内置工具（`googleSearch`、`codeExecution`、`urlContext` 等）、`fileData` 部分（Files API 和 YouTube URI）、`executableCode` 和 `codeExecutionResult` 部分、大于 1 的 `candidateCount`、`TEXT` 以外的 `responseModalities`，以及 `text/plain` 和 `application/json` 以外的 `responseMimeType` 值。
+- **以 `400` 拒绝：** `cachedContent`、内置工具（`googleSearch`、`codeExecution`、`urlContext` 等）、`fileData` 部分（Files API 和 YouTube URI）、`executableCode` 和 `codeExecutionResult` 部分、函数响应（`functionResponse.parts`）、模型轮次或系统指令中的媒体、大于 1 的 `candidateCount`、`TEXT` 以外的 `responseModalities`，以及 `text/plain` 和 `application/json` 以外的 `responseMimeType` 值。
 - **忽略：** `topK`、`safetySettings`（处理请求的提供商自身的安全默认设置生效），以及其他没有可移植对应项的调优参数，例如 `logprobs`、`mediaResolution` 和 `videoMetadata`。
 - **Gemini 模型的思考摘要**不会返回，精确的 `thinkingBudget` 会变为上述推理强度级别之一。
 - **生成的图片**不会返回；图片模型请使用 [`/v1/images/generations`](/zh/advanced/images-api)。

@@ -10,10 +10,9 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
-	"github.com/enterpilot/gomodel/internal/requestlog"
+	"github.com/enterpilot/gomodel/internal/gateway"
 )
 
 // Messages handles POST /v1/messages.
@@ -299,66 +298,18 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 }
 
 func (s *translatedInferenceService) dispatchMessages(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow) error {
-	s.observeLiveProviderAttempts(c, workflow)
-	ctx := c.Request().Context()
-	requestID := requestIDFromContextOrHeader(c.Request())
-
-	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
-	if err != nil {
-		return handleError(c, err)
-	}
-	defer adm.release()
-	ctx = adm.dispatchContext(ctx)
-
-	if req.Stream {
-		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
-		if err != nil {
-			return handleStreamingDispatchError(c, err)
-		}
-		if result.Meta.UsedFailover {
-			markRequestFailoverUsed(c)
-		}
-		// Anthropic signs its thinking, and the client sends each block back
-		// with the signature, so the thinking it receives must stay as signed.
-		signed := strings.TrimSpace(result.Meta.ProviderType) == anthropicProviderType
-		stream := s.wrapPluginStream(ctx, workflow, messagesStreamDialect(signed), chatPromptOf(req), result.Stream)
-		return s.handleStreamingReadCloser(c, workflow, result.Meta, stream, result.GenerationObserver(), func(stream io.ReadCloser) io.ReadCloser {
-			converted := anthropicapi.NewStreamConverter(stream, result.Meta.Model, anthropicapi.EstimateChatInputTokens(req))
-			return result.WrapDeliveryStream(ctx, converted)
-		})
-	}
-
-	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, "/v1/messages")
-	if err != nil {
-		return handleError(c, err)
-	}
-	enrichRequestLogEntryWithProviderAttempts(c)
-	result.Response, err = chatResponsePhase.run(s, c, workflow, req, result.Response)
-	if err != nil {
-		return handleError(c, err)
-	}
-	if result.Meta.UsedFailover {
-		markRequestFailoverUsed(c)
-		requestlog.EnrichEntryWithFailover(c, result.Meta.FailoverModel)
-	}
-	requestlog.EnrichEntryWithResolvedRoute(
-		c,
-		qualifyExecutedModel(workflow, result.Response.Model, result.Meta.ProviderName),
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-	notifyChatResponseFeedback(
-		c,
-		ext.Endpoint(c.Request().URL.Path),
-		result.Response,
-		result.Meta.Model,
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-
-	applyPluginResponseHeaders(c)
-	return c.JSON(http.StatusOK, anthropicapi.FromChatResponse(result.Response))
+	return s.dispatchTranslatedChat(c, req, workflow, translatedChatDialect{
+		endpoint: "/v1/messages",
+		pluginStream: func(meta gateway.ExecutionMeta) streamDialect {
+			// Anthropic signs its thinking, and the client sends each block back
+			// with the signature, so the thinking it receives must stay as signed.
+			return messagesStreamDialect(strings.TrimSpace(meta.ProviderType) == anthropicProviderType)
+		},
+		convertStream: func(stream io.ReadCloser, model string) io.ReadCloser {
+			return anthropicapi.NewStreamConverter(stream, model, anthropicapi.EstimateChatInputTokens(req))
+		},
+		render: func(resp *core.ChatResponse) any { return anthropicapi.FromChatResponse(resp) },
+	})
 }
 
 // decodeMessagesRequest reads and decodes the Anthropic Messages request body

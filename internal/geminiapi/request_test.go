@@ -147,7 +147,8 @@ func TestToChatRequest_FunctionDeclarations(t *testing.T) {
 	}`)
 
 	require.Len(t, chat.Tools, 3)
-	weather := chat.Tools[0]["function"].(map[string]any)
+	weather, ok := chat.Tools[0]["function"].(map[string]any)
+	require.True(t, ok, "function = %T", chat.Tools[0]["function"])
 	assert.Equal(t, "function", chat.Tools[0]["type"])
 	assert.Equal(t, "get_weather", weather["name"])
 	assert.Equal(t, "Get the weather", weather["description"])
@@ -165,10 +166,12 @@ func TestToChatRequest_FunctionDeclarations(t *testing.T) {
 		},
 	}, weather["parameters"])
 
-	now := chat.Tools[1]["function"].(map[string]any)
+	now, ok := chat.Tools[1]["function"].(map[string]any)
+	require.True(t, ok, "function = %T", chat.Tools[1]["function"])
 	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{"tz": map[string]any{"type": "string"}}}, now["parameters"])
 
-	ping := chat.Tools[2]["function"].(map[string]any)
+	ping, ok := chat.Tools[2]["function"].(map[string]any)
+	require.True(t, ok, "function = %T", chat.Tools[2]["function"])
 	assert.NotContains(t, ping, "parameters")
 }
 
@@ -320,6 +323,7 @@ func TestToChatRequest_ResponseIDWithoutMatchingCallFallsBackToName(t *testing.T
 	]}`)
 
 	require.Len(t, chat.Messages, 3)
+	require.Len(t, chat.Messages[1].ToolCalls, 1)
 	assert.Equal(t, "call_0", chat.Messages[1].ToolCalls[0].ID)
 	assert.Equal(t, core.Message{Role: "tool", ToolCallID: "call_0", Content: `{"ok":true}`}, chat.Messages[2])
 }
@@ -374,6 +378,29 @@ func TestToChatRequest_ResponseFormat(t *testing.T) {
 			assert.JSONEq(t, tt.want, string(raw))
 		})
 	}
+}
+
+// A JSON Schema is sent on as the client wrote it: decoding it would round an
+// integer bound above 2^53 and sort its properties, and Gemini answers in the
+// order the schema lists them.
+func TestToChatRequest_ResponseJSONSchemaIsSentVerbatim(t *testing.T) {
+	const schema = `{"type":"object","properties":{"zeta":{"type":"integer","maximum":9007199254740993},"alpha":{"type":"string"}}}`
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"generationConfig":{"responseJsonSchema":`+schema+`}}`)
+
+	assert.Contains(t, string(chat.ExtraFields.Lookup("response_format")), `"schema":`+schema)
+
+	_, err := translate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"generationConfig":{"responseJsonSchema":{"type":"object"},"responseSchema":{"type":"OBJECT"}}}`, false)
+	require.Error(t, err)
+}
+
+// An empty parts array of a function response is no attachment.
+func TestToChatRequest_FunctionResponseWithEmptyPartsIsAccepted(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"shot"}}]},
+		{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true},"parts":[]}}]}]}`)
+
+	require.Len(t, chat.Messages, 3)
+	assert.Equal(t, "tool", chat.Messages[2].Role)
+	assert.Equal(t, `{"ok":true}`, chat.Messages[2].Content)
 }
 
 func TestToChatRequest_ThinkingConfig(t *testing.T) {
@@ -515,6 +542,23 @@ func TestToChatRequest_Rejects(t *testing.T) {
 			name:    "system instruction function call",
 			body:    `{"contents":[{"parts":[{"text":"Hi"}]}],"systemInstruction":{"parts":[{"text":"x"},{"functionCall":{"name":"a"}}]}}`,
 			message: "systemInstruction supports text parts only", param: "systemInstruction",
+		},
+		{
+			name:    "parts without content",
+			body:    `{"contents":[{"role":"user","parts":[{"text":""}]},{"role":"model","parts":[{"text":"hm","thought":true}]}],"systemInstruction":{"parts":[{"text":"Be brief."}]}}`,
+			message: "contents must hold at least one part with text, inlineData, a functionCall or a functionResponse", param: "contents",
+		},
+		{
+			name: "function response with media parts",
+			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"shot"}}]},
+				{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true},"parts":[{"inlineData":{"mimeType":"image/png","data":"aW1n"}}]}}]}]}`,
+			message: "functionResponse.parts is not supported on this endpoint", param: "contents",
+		},
+		{
+			name: "function response after another user turn",
+			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"name":"shot"}}]},
+				{"parts":[{"text":"Never mind."}]},{"parts":[{"functionResponse":{"name":"shot","response":{"ok":true}}}]}]}`,
+			message: `contents[3]: functionResponse "shot" does not answer a functionCall of the preceding model turn`, param: "contents",
 		},
 		{
 			name:    "system instruction media",

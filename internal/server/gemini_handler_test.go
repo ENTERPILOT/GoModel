@@ -261,6 +261,18 @@ func TestGeminiAPI_ThroughServer(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	})
 
+	t.Run("x-api-key header", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodPost, generate, http.Header{"X-Api-Key": {masterKey}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+
+	t.Run("trailing slash", func(t *testing.T) {
+		rec, provider := serve(t, http.MethodPost, generate+"/", http.Header{"X-Goog-Api-Key": {masterKey}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.NotNil(t, provider.capturedChatReq)
+		assert.Equal(t, "gemini-test", provider.capturedChatReq.Model)
+	})
+
 	t.Run("model list", func(t *testing.T) {
 		rec, _ := serve(t, http.MethodGet, "/v1beta/models?key="+masterKey, http.Header{})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -364,6 +376,14 @@ func TestAuthMiddleware_StripsGeminiQueryKey(t *testing.T) {
 		require.NoError(t, handler(c))
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
 		assert.Empty(t, c.Request().URL.RawQuery)
+	})
+
+	t.Run("a key sent to a gateway without authentication is removed", func(t *testing.T) {
+		c, rec := echotest.Get(t, "/v1beta/models?pageSize=5&key=whatever")
+		handler := AuthMiddleware("", nil)(func(c *echo.Context) error { return c.String(http.StatusOK, "ok") })
+		require.NoError(t, handler(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "pageSize=5", c.Request().URL.RawQuery)
 	})
 
 	t.Run("other routes keep their query", func(t *testing.T) {
