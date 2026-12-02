@@ -69,10 +69,14 @@ func TestMongoDBStoreWriteBatchNamesRejectedEntries(t *testing.T) {
 		require.NoError(t, err)
 
 		now := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
-		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{{ID: "replayed", RequestID: "req-1", Timestamp: now}}))
+		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{
+			{ID: "replayed", RequestID: "req-replay", Timestamp: now},
+			{ID: "original", RequestID: "req-1", Timestamp: now},
+		}))
 
+		// The replay conflicts only on _id, same-request only on request_id.
 		err = store.WriteBatch(ctx, []*LogEntry{
-			{ID: "replayed", RequestID: "req-1", Timestamp: now},
+			{ID: "replayed", RequestID: "req-replay", Timestamp: now},
 			{ID: "rejected", Timestamp: now},
 			{ID: "same-request", RequestID: "req-1", Timestamp: now},
 			{ID: "stored", Timestamp: now},
