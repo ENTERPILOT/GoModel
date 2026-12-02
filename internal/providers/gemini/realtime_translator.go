@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/realtime"
 )
 
 // OpenAI realtime translation events the translator reads and writes.
@@ -63,7 +64,7 @@ func newLiveTranslator(model string) *liveTranslator {
 	}
 }
 
-// Open implements core.RealtimeSessionOpener. Gemini is silent until it gets
+// Open implements realtime.SessionOpener. Gemini is silent until it gets
 // its setup message, so the session.created a client waits for comes from here.
 func (t *liveTranslator) Open() [][]byte {
 	t.mu.Lock()
@@ -183,6 +184,9 @@ func (t *liveTranslator) updateSession(session json.RawMessage, eventID string) 
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return liveErrorEvent("session_closed", "the session is closed", "", eventID)
+	}
 	if language != "" && !strings.EqualFold(language, t.language) {
 		if t.started {
 			return liveErrorEvent("language_locked",
@@ -391,6 +395,6 @@ func liveFrames(f ...[]byte) [][]byte {
 
 var (
 	_ core.RealtimeTranslator    = (*liveTranslator)(nil)
-	_ core.RealtimeSessionOpener = (*liveTranslator)(nil)
+	_ realtime.SessionOpener     = (*liveTranslator)(nil)
 	_ core.RealtimeUsageReporter = (*liveTranslator)(nil)
 )

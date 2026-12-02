@@ -101,14 +101,6 @@ type RealtimeTranslator interface {
 	ProviderEvent(frame []byte) [][]byte
 }
 
-// RealtimeSessionOpener is an optional RealtimeTranslator capability for a
-// provider whose websocket says nothing when a session opens. Open returns the
-// events the client receives before any frame is relayed, such as the
-// session.created an OpenAI realtime client expects first.
-type RealtimeSessionOpener interface {
-	Open() [][]byte
-}
-
 // RealtimeUsage is the token usage of one translated realtime session. The
 // audio counts are the part of each total that was audio, which is priced at
 // the model's audio rates.

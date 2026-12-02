@@ -324,8 +324,9 @@ Ustawienia domyślne i różnice względem sesji tłumaczenia OpenAI:
 - **Delty nie zawierają `elapsed_ms`**, a ustawienia redukcji szumu nie są stosowane.
 - **Nieudana sesja zamyka websocket.** Gemini zgłasza błędy, np. nieobsługiwany kod
   języka, jako powód zamknięcia, który GoModel przekazuje dalej.
-- **Użycie jest zapisywane raz, po zakończeniu sesji**, na podstawie tokenów audio
-  raportowanych przez Gemini dla każdego kierunku.
+- **Użycie jest zapisywane raz, po zakończeniu sesji**, na podstawie tokenów
+  raportowanych przez Gemini dla każdego kierunku. Część audio jest wyceniana według
+  stawek audio modelu.
 
 W ten sposób obsługiwane są tylko modele Live Translate, na backendzie AI Studio. Inne
 modele Gemini Live, połączenia WebRTC i sekrety klienta nie są obsługiwane.

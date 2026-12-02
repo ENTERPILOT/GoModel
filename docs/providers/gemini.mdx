@@ -326,8 +326,9 @@ Defaults, and what differs from an OpenAI translation session:
 - **Deltas carry no `elapsed_ms`**, and noise reduction settings are not applied.
 - **A failed session closes the websocket.** Gemini reports errors, such as an
   unsupported language code, as a close reason, which GoModel passes on.
-- **Usage is recorded once, when the session ends**, from the audio tokens
-  Gemini reports for each direction.
+- **Usage is recorded once, when the session ends**, from the tokens Gemini
+  reports for each direction. The audio share is priced at the model's audio
+  rates.
 
 Only Live Translate models are served this way, on the AI Studio backend. Other
 Gemini Live models, WebRTC calls, and client secrets are not supported.

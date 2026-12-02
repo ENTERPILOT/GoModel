@@ -355,6 +355,12 @@ func TestLiveTranslatorCloses(t *testing.T) {
 		assert.Equal(t, "session_closed", decodeFrames(t, replies)[0]["error"].(map[string]any)["code"])
 		upstream, _ = tr.ClientEvent([]byte(`{"type":"session.close"}`))
 		assert.Empty(t, upstream)
+
+		// Nor does it take new settings.
+		upstream, replies = tr.ClientEvent([]byte(`{"type":"session.update","session":{"audio":{"output":{"language":"pl"}}}}`))
+		assert.Empty(t, upstream)
+		require.Len(t, replies, 1)
+		assert.Equal(t, "session_closed", decodeFrames(t, replies)[0]["error"].(map[string]any)["code"])
 	})
 
 	t.Run("before any audio", func(t *testing.T) {
@@ -446,6 +452,13 @@ func TestListModels_ListsLiveTranslateModels(t *testing.T) {
 	require.NotNil(t, resp.Data[0].Metadata)
 	assert.Equal(t, "Gemini 3.5 Live Translate Preview", resp.Data[0].Metadata.DisplayName)
 	assert.Empty(t, resp.Data[0].Metadata.Modes)
+
+	// Realtime sessions need the AI Studio backend, so a Vertex listing does
+	// not advertise a model it would refuse.
+	provider.backend = geminiBackendVertex
+	resp, err = provider.ListModels(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, resp.Data)
 }
 
 func TestLiveTranslatorAddsUpUsage(t *testing.T) {
