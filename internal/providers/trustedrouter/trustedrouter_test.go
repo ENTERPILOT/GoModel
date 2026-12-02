@@ -1,10 +1,12 @@
 package trustedrouter
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
@@ -28,6 +30,19 @@ func TestChatCompatibleContract(t *testing.T) {
 	providertest.AssertNoNativeSurfaces(t, provider)
 	_, ok := any(provider).(core.NativeResponseLifecycleProvider)
 	assert.False(t, ok, "provider should not implement core.NativeResponseLifecycleProvider")
+}
+
+func TestPassthrough_IsRefused(t *testing.T) {
+	provider := New(providers.ProviderConfig{APIKey: "tr-test-key"}, providers.ProviderOptions{})
+	passthrough, ok := provider.(core.PassthroughProvider)
+	require.True(t, ok)
+
+	resp, err := passthrough.Passthrough(t.Context(), &core.PassthroughRequest{Method: http.MethodGet, Endpoint: "models"})
+
+	assert.Nil(t, resp)
+	gatewayErr, ok := errors.AsType[*core.GatewayError](err)
+	require.True(t, ok, "err = %T", err)
+	assert.Equal(t, http.StatusBadRequest, gatewayErr.HTTPStatusCode())
 }
 
 func newTestProvider(apiKey, baseURL string, httpClient *http.Client, hooks llmclient.Hooks) *Provider {

@@ -42,6 +42,12 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
+// Passthrough returns an error: TrustedRouter rejects the chunked request
+// bodies the gateway forwards on passthrough routes.
+func (p *Provider) Passthrough(_ context.Context, _ *core.PassthroughRequest) (*core.PassthroughResponse, error) {
+	return nil, core.NewInvalidRequestError("trustedrouter does not support passthrough", nil)
+}
+
 // Responses forwards a Responses API request to TrustedRouter's native /responses endpoint.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	return p.Compatible().Responses(ctx, req)
