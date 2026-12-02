@@ -79,7 +79,7 @@ func responseFormat(cfg *GenerationConfig) (json.RawMessage, error) {
 		// and reorder its properties.
 		schema = raw
 	} else if raw := firstRaw(cfg.responseSchema()); raw != nil {
-		converted, err := jsonSchemaFromGemini(raw)
+		converted, err := orderedJSONSchemaFromGemini(raw)
 		if err != nil {
 			return nil, core.NewInvalidRequestError("generationConfig.responseSchema: "+err.Error(), err).WithParam("generationConfig.responseSchema")
 		}

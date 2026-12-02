@@ -201,6 +201,31 @@ func TestToChatRequest_GeneratedCallIDNeedsTheSameName(t *testing.T) {
 	assert.Equal(t, `{"v":"b"}`, chat.Messages[3].Content)
 }
 
+// The SDKs send a pydantic model's field order as propertyOrdering. JSON
+// Schema has no such keyword, so the properties are written in that order,
+// which is the order a model answers in; a property the list leaves out
+// follows, and a nested object keeps an order of its own.
+func TestToChatRequest_ResponseSchemaFollowsPropertyOrdering(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"generationConfig":{"responseMimeType":"application/json","responseSchema":{
+		"type":"OBJECT","property_ordering":["zulu","nested","alpha","ghost","zulu"],
+		"properties":{"alpha":{"type":"STRING"},"extra":{"type":"STRING"},"zulu":{"type":"INTEGER"},
+			"nested":{"type":"OBJECT","propertyOrdering":["b","a"],"properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}}}}}}}`)
+
+	assert.Contains(t, string(chat.ExtraFields.Lookup("response_format")),
+		`"schema":{"properties":{"zulu":{"type":"integer"},"nested":{"properties":{"b":{"type":"string"},"a":{"type":"string"}},"type":"object"},"alpha":{"type":"string"},"extra":{"type":"string"}},"type":"object"}`)
+}
+
+// Function parameters lose propertyOrdering, as before: it is no JSON Schema
+// keyword and strict providers reject it.
+func TestJSONSchemaFromGemini_DropsPropertyOrdering(t *testing.T) {
+	schema, err := jsonSchemaFromGemini([]byte(`{"type":"OBJECT","propertyOrdering":["b","a"],"properties":{"a":{"type":"STRING"},"b":{"type":"OBJECT","property_ordering":["x"],"properties":{"x":{"type":"STRING"}}}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{
+		"a": map[string]any{"type": "string"},
+		"b": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}},
+	}}, schema)
+}
+
 func TestJSONSchemaFromGemini_NullableAnyOf(t *testing.T) {
 	schema, err := jsonSchemaFromGemini([]byte(`{"nullable":true,"anyOf":[{"type":"STRING"},{"type":"INTEGER"}]}`))
 	require.NoError(t, err)
