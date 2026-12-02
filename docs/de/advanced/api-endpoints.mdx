@@ -46,7 +46,7 @@ und [Usage API](/de/advanced/usage-api).
 | `/v1/realtime`                    | GET    | Websocket-Upgrade für Realtime-Speech-to-Speech; `?call_id=` verbindet sich als Sideband-Kanal mit einem bestehenden WebRTC/SIP-Call (wenn `REALTIME_ENABLED`) |
 | `/v1/realtime/calls`              | POST   | Realtime-WebRTC-SDP-Austausch: `application/sdp`-Offer mit `?model=` oder Multipart-Felder `sdp` + `session` (wenn `REALTIME_ENABLED`)            |
 | `/v1/realtime/client_secrets`     | POST   | Ein kurzlebiges Realtime-Client-Secret für Browser-Clients ausstellen, geroutet über `session.model` (wenn `REALTIME_ENABLED`)                                |
-| `/v1/realtime/translations`       | GET    | Websocket-Upgrade für Realtime-Sprachübersetzung (z. B. `gpt-realtime-translate`); identisch mit `/v1/realtime?intent=translation` (wenn `REALTIME_ENABLED`) |
+| `/v1/realtime/translations`       | GET    | Websocket-Upgrade für Realtime-Sprachübersetzung (z. B. `gpt-realtime-translate`, `gemini-3.5-live-translate-preview`); identisch mit `/v1/realtime?intent=translation` (wenn `REALTIME_ENABLED`) |
 | `/v1/realtime/translations/calls` | POST   | WebRTC-SDP-Austausch für eine Übersetzungs-Session (wenn `REALTIME_ENABLED`)                                                                          |
 | `/v1/realtime/translations/client_secrets` | POST | Ein kurzlebiges Client-Secret für eine Übersetzungs-Session ausstellen (wenn `REALTIME_ENABLED`)                                                     |
 | `/v1/files`                       | POST   | Eine Datei hochladen (OpenAI-kompatibles Multipart)                                                                  |
@@ -62,7 +62,8 @@ und [Usage API](/de/advanced/usage-api).
 
 ### Realtime-Übersetzungs-Sessions
 
-Sprachübersetzungsmodelle (OpenAI `gpt-realtime-translate`) laufen auf einer eigenen
+Sprachübersetzungsmodelle (OpenAI `gpt-realtime-translate`, Gemini
+`gemini-3.5-live-translate-preview`) laufen auf einer eigenen
 Session-Schnittstelle, die das Gateway entsprechend abbildet. Verbinden Sie sich mit
 `/v1/realtime/translations` – oder mit `/v1/realtime?intent=translation`, was dieselbe Session ist –
 und legen Sie die Zielsprache fest, nachdem der Socket geöffnet wurde:
@@ -78,16 +79,22 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 Übersetzungs-Sessions verwenden eigene Event-Namen (`session.input_audio_buffer.append` eingehend,
 `session.output_audio.delta` und `session.output_transcript.delta` ausgehend) und akzeptieren
-PCM16-Audio mit 24 kHz. Frames werden unverändert weitergeleitet, sodass jeder Client, der gegen die
-Übersetzungs-API des Providers geschrieben wurde, ohne Änderungen funktioniert.
+PCM16-Audio mit 24 kHz. OpenAI-Frames werden unverändert weitergeleitet, sodass jeder Client, der
+gegen die Übersetzungs-API von OpenAI geschrieben wurde, ohne Änderungen funktioniert.
 
-Übersetzung ist derzeit eine OpenAI-Schnittstelle. Wird eine Übersetzungs-Session an einen Provider
-geroutet, der keine anbietet, schlägt sie mit 400 fehl, statt stillschweigend eine gewöhnliche
-Konversations-Session an ihrer Stelle zu öffnen.
+Gemini Live Translate hat ein eigenes Websocket-Protokoll. Das Gateway übersetzt es in diese Events
+und zurück, sodass derselbe Client mit
+`/v1/realtime/translations?model=gemini-3.5-live-translate-preview` funktioniert; das Event-Mapping
+und seine Grenzen beschreibt die Seite [Gemini](/de/providers/gemini#realtime-übersetzung).
 
-Diese Sessions melden keine Nutzungs-Events, daher berechnet das Gateway ihre Kosten anhand des
-weitergeleiteten Input-Audios zum sekundengenauen Input-Preis des Modells. WebRTC-Übersetzungs-Calls
-sind die Ausnahme: Ihre Medien laufen nie durch das Gateway, daher werden sie nicht erfasst.
+Wird eine Übersetzungs-Session an einen Provider oder ein Modell geroutet, das keine anbietet,
+schlägt sie mit 400 fehl, statt stillschweigend eine gewöhnliche Konversations-Session an ihrer
+Stelle zu öffnen.
+
+OpenAI-Übersetzungs-Sessions melden keine Nutzungs-Events, daher berechnet das Gateway ihre Kosten
+anhand des weitergeleiteten Input-Audios zum sekundengenauen Input-Preis des Modells.
+WebRTC-Übersetzungs-Calls sind die Ausnahme: Ihre Medien laufen nie durch das Gateway, daher werden
+sie nicht erfasst. Gemini-Sessions melden Token-Nutzung, die einmal am Ende der Session erfasst wird.
 
 ### Realtime-Transkriptions-Sessions
 
