@@ -443,12 +443,14 @@ func TestLoggerFlushBatchEventsForMongoPartialWrite(t *testing.T) {
 			logger := &Logger{store: failingStore{err: tt.err}}
 			logger.SetLivePublisher(publisher)
 
-			logger.flushBatch([]*LogEntry{{ID: "good", Timestamp: time.Now()}, {ID: "bad", Timestamp: time.Now()}})
+			batch := []*LogEntry{{ID: "good", Timestamp: time.Now()}, {ID: "bad", Timestamp: time.Now()}}
+			logger.flushBatch(batch)
 
 			events := publisher.snapshot()
 			require.Len(t, events, len(tt.want))
 			for i, want := range tt.want {
 				assert.Equal(t, want, events[i].eventType)
+				assert.Same(t, batch[i], events[i].entry)
 			}
 		})
 	}

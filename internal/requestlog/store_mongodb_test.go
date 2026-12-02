@@ -8,6 +8,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/enterpilot/gomodel/internal/storage/mongotest"
 	"github.com/stretchr/testify/assert"
@@ -59,20 +60,29 @@ func TestMongoDBStoreWriteBatchNamesRejectedEntries(t *testing.T) {
 			{Key: "validator", Value: bson.D{{Key: "_id", Value: bson.D{{Key: "$ne", Value: "rejected"}}}}},
 		}).Err())
 
+		// A duplicate on any other unique index is a rejection, not a replay.
+		_, err = db.Collection("request_logs").Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{Key: "request_id", Value: 1}},
+			Options: options.Index().SetName("test_unique_request_id").SetUnique(true).
+				SetPartialFilterExpression(bson.D{{Key: "request_id", Value: bson.D{{Key: "$type", Value: "string"}}}}),
+		})
+		require.NoError(t, err)
+
 		now := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
-		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{{ID: "replayed", Timestamp: now}}))
+		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{{ID: "replayed", RequestID: "req-1", Timestamp: now}}))
 
 		err = store.WriteBatch(ctx, []*LogEntry{
-			{ID: "replayed", Timestamp: now},
+			{ID: "replayed", RequestID: "req-1", Timestamp: now},
 			{ID: "rejected", Timestamp: now},
+			{ID: "same-request", RequestID: "req-1", Timestamp: now},
 			{ID: "stored", Timestamp: now},
 		})
 
 		var partial *PartialWriteError
 		require.ErrorAs(t, err, &partial)
-		assert.Equal(t, 2, partial.FailedCount)
+		assert.Equal(t, 3, partial.FailedCount)
 		ids, known := partial.FailedEntryIDs()
 		assert.True(t, known)
-		assert.Equal(t, []string{"rejected"}, ids)
+		assert.Equal(t, []string{"rejected", "same-request"}, ids)
 	})
 }
