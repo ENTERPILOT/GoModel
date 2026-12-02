@@ -44,6 +44,7 @@ func (h *Handler) GeminiModelMethod(c *echo.Context) error {
 // @Produce      json
 // @Security     BearerAuth
 // @Security     GeminiApiKey
+// @Security     GeminiQueryKey
 // @Param        model    path      string                            true  "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini"
 // @Param        request  body      geminiapi.GenerateContentRequest  true  "Gemini generateContent request"
 // @Success      200      {object}  geminiapi.GenerateContentResponse
@@ -66,6 +67,7 @@ func (h *Handler) GeminiGenerateContent(c *echo.Context) error {
 // @Produce      text/event-stream
 // @Security     BearerAuth
 // @Security     GeminiApiKey
+// @Security     GeminiQueryKey
 // @Param        model    path      string                            true  "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini"
 // @Param        alt      query     string                            true  "Must be sse"
 // @Param        request  body      geminiapi.GenerateContentRequest  true  "Gemini generateContent request"
@@ -87,6 +89,7 @@ func (h *Handler) GeminiStreamGenerateContent(c *echo.Context) error {
 // @Produce      json
 // @Security     BearerAuth
 // @Security     GeminiApiKey
+// @Security     GeminiQueryKey
 // @Success      200  {object}  geminiapi.ModelsList
 // @Failure      401  {object}  geminiapi.ErrorResponse
 // @Failure      502  {object}  geminiapi.ErrorResponse
@@ -115,6 +118,7 @@ func (h *Handler) ListGeminiModels(c *echo.Context) error {
 // @Produce      json
 // @Security     BearerAuth
 // @Security     GeminiApiKey
+// @Security     GeminiQueryKey
 // @Param        model  path      string  true  "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini"
 // @Success      200    {object}  geminiapi.ModelInfo
 // @Failure      401    {object}  geminiapi.ErrorResponse

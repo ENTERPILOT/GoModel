@@ -19,7 +19,11 @@ import (
 // @securityDefinitions.apikey GeminiApiKey
 // @in             header
 // @name           x-goog-api-key
-// @description    A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only, where plain REST calls may send it as the key query parameter instead.
+// @description    A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only.
+// @securityDefinitions.apikey GeminiQueryKey
+// @in             query
+// @name           key
+// @description    A GoModel key in the query, as plain Gemini REST calls send theirs. Accepted on /v1beta routes only; prefer the header, since a URL can end up in the logs of a proxy.
 func main() {
 	err := run.Run(context.Background(), run.Options{
 		ProductName:          "gomodel",

@@ -86,7 +86,8 @@ func finishReasonFromChat(finish string) string {
 
 // usageFromCore renders canonical usage in the Gemini shape.
 func usageFromCore(usage core.Usage) *UsageMetadata {
-	reasoning := 0
+	// The Anthropic provider reports thinking tokens in the raw usage only.
+	reasoning := intFromRaw(usage.RawUsage["completion_reasoning_tokens"])
 	if usage.CompletionTokensDetails != nil {
 		reasoning = usage.CompletionTokensDetails.ReasoningTokens
 	}

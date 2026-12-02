@@ -155,6 +155,14 @@ func TestUsageFromCore(t *testing.T) {
 			want: UsageMetadata{PromptTokenCount: 100, CachedContentTokenCount: 70, CandidatesTokenCount: 5, TotalTokenCount: 105},
 		},
 		{
+			name: "anthropic thinking tokens",
+			usage: core.Usage{
+				PromptTokens: 10, CompletionTokens: 50, TotalTokens: 60,
+				RawUsage: map[string]any{"completion_reasoning_tokens": 30},
+			},
+			want: UsageMetadata{PromptTokenCount: 10, CandidatesTokenCount: 20, ThoughtsTokenCount: 30, TotalTokenCount: 60},
+		},
+		{
 			name: "reasoning never exceeds the completion",
 			usage: core.Usage{
 				PromptTokens: 1, CompletionTokens: 5,

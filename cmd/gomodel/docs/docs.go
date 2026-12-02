@@ -9907,6 +9907,9 @@ const docTemplate = `{
                     },
                     {
                         "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }
@@ -9961,6 +9964,9 @@ const docTemplate = `{
                     },
                     {
                         "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }
@@ -10033,6 +10039,9 @@ const docTemplate = `{
                     },
                     {
                         "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }
@@ -10113,6 +10122,9 @@ const docTemplate = `{
                     },
                     {
                         "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }
@@ -16579,10 +16591,16 @@ const docTemplate = `{
             "in": "header"
         },
         "GeminiApiKey": {
-            "description": "A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only, where plain REST calls may send it as the key query parameter instead.",
+            "description": "A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only.",
             "type": "apiKey",
             "name": "x-goog-api-key",
             "in": "header"
+        },
+        "GeminiQueryKey": {
+            "description": "A GoModel key in the query, as plain Gemini REST calls send theirs. Accepted on /v1beta routes only; prefer the header, since a URL can end up in the logs of a proxy.",
+            "type": "apiKey",
+            "name": "key",
+            "in": "query"
         }
     }
 }`

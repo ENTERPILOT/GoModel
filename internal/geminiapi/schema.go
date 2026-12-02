@@ -3,6 +3,7 @@ package geminiapi
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -41,6 +42,9 @@ var snakeSchemaKeywords = map[string]string{
 	"property_ordering": "propertyOrdering",
 }
 
+// countSchemaKeywords are the Schema keywords Gemini types as int64.
+var countSchemaKeywords = []string{"maxItems", "minItems", "maxLength", "minLength", "maxProperties", "minProperties"}
+
 func convertSchema(schema map[string]any) {
 	for snake, camel := range snakeSchemaKeywords {
 		if value, ok := schema[snake]; ok {
@@ -51,6 +55,15 @@ func convertSchema(schema map[string]any) {
 		}
 	}
 	delete(schema, "propertyOrdering")
+	// Gemini's REST shape carries these int64 limits as strings, which the
+	// Go SDK sends; JSON Schema wants numbers.
+	for _, limit := range countSchemaKeywords {
+		if quoted, ok := schema[limit].(string); ok {
+			if n, err := strconv.ParseInt(strings.TrimSpace(quoted), 10, 64); err == nil {
+				schema[limit] = n
+			}
+		}
+	}
 	nullable, _ := schema["nullable"].(bool)
 	delete(schema, "nullable")
 	anyOf, hasAnyOf := schema["anyOf"].([]any)

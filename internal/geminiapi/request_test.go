@@ -176,6 +176,31 @@ func TestToChatRequest_FunctionDeclarations(t *testing.T) {
 }
 
 // A nullable schema without a type of its own is nullable through anyOf.
+// The Go SDK sends Gemini's int64 limits as strings, as the REST shape types
+// them; a JSON Schema validator rejects a quoted limit.
+func TestJSONSchemaFromGemini_QuotedLimitsBecomeNumbers(t *testing.T) {
+	schema, err := jsonSchemaFromGemini([]byte(`{"type":"ARRAY","max_items":"7","minItems":"1","items":{"type":"STRING","maxLength":"12","minLength":2}}`))
+	require.NoError(t, err)
+
+	encoded, err := json.Marshal(schema)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"array","maxItems":7,"minItems":1,"items":{"type":"string","maxLength":12,"minLength":2}}`, string(encoded))
+}
+
+// A generated ID is the gateway's own: a response that names one answers the
+// call only when it names that call's function too.
+func TestToChatRequest_GeneratedCallIDNeedsTheSameName(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]},
+		{"role":"model","parts":[{"functionCall":{"name":"alpha"}},{"functionCall":{"name":"beta"}}]},
+		{"parts":[{"functionResponse":{"id":"call_1","name":"alpha","response":{"v":"a"}}},{"functionResponse":{"id":"call_0","name":"beta","response":{"v":"b"}}}]}]}`)
+
+	require.Len(t, chat.Messages, 4)
+	assert.Equal(t, "call_0", chat.Messages[2].ToolCallID)
+	assert.Equal(t, `{"v":"a"}`, chat.Messages[2].Content)
+	assert.Equal(t, "call_1", chat.Messages[3].ToolCallID)
+	assert.Equal(t, `{"v":"b"}`, chat.Messages[3].Content)
+}
+
 func TestJSONSchemaFromGemini_NullableAnyOf(t *testing.T) {
 	schema, err := jsonSchemaFromGemini([]byte(`{"nullable":true,"anyOf":[{"type":"STRING"},{"type":"INTEGER"}]}`))
 	require.NoError(t, err)

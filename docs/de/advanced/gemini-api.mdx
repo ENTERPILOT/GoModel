@@ -128,7 +128,7 @@ eigenen typisierten Fehler auslösen.
 | `thoughtSignature` | Wird bei Function Calls von Gemini 3 zurückgegeben und an Gemini erneut gesendet, wenn die Unterhaltung weitergeht. |
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | JSON-Ausgabe, mit dem Schema, wenn eines angegeben ist. |
-| `thinkingConfig` | Wird zu einem Reasoning-Effort: `thinkingLevel` nach Namen, `thinkingBudget` nach Größe (`0` aus, 1 bis 1024 `low`, bis 8192 `medium`, darüber `high`; ein negatives Budget behält den Standard des Modells). Mit `includeThoughts` kommt das Reasoning, das ein Provider zurückgibt, als `thought`-Parts zurück. |
+| `thinkingConfig` | Wird zu einem Reasoning-Effort: `thinkingLevel` nach Namen, `thinkingBudget` nach Größe (`0` aus, 1 bis 1024 `low`, bis 8192 `medium`, darüber `high`; ein negatives Budget behält den Standard des Modells; ein `thinkingLevel` hat Vorrang vor einem Budget). Mit `includeThoughts` kommt das Reasoning, das ein Provider zurückgibt, als `thought`-Parts zurück. |
 | `usageMetadata` | `promptTokenCount` (der gesamte Prompt, einschließlich gecachter Tokens), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, für jeden Provider. |
 
 ## Kostenerfassung und Request-Logs

@@ -336,7 +336,9 @@ func (c *contentConverter) callID(id string) string {
 func (c *contentConverter) answer(response *FunctionResponse) (string, error) {
 	id := strings.TrimSpace(response.ID)
 	if id != "" {
-		if call := c.unanswered(func(call pendingCall) bool { return call.id == id }); call != nil {
+		if call := c.unanswered(func(call pendingCall) bool {
+			return call.id == id && (call.supplied || call.name == response.Name)
+		}); call != nil {
 			return call.id, nil
 		}
 	}
