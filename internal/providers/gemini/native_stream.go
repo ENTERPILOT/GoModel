@@ -12,6 +12,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 // maxNativeStreamLineBytes caps one SSE line of a native stream. A generated
@@ -246,6 +247,11 @@ func (s *geminiStreamState) writeChoiceChunk(out io.Writer, choice map[string]an
 func (s *geminiStreamState) writeStreamEnd(out io.Writer) error {
 	if s.stopped {
 		return nil
+	}
+	for _, choice := range s.choices {
+		if choice.finishReason == "" {
+			return streaming.IncompleteStreamError(io.EOF)
+		}
 	}
 	if turnErr := unusableTurnError(s.turnEndings(), s.outputTokens, s.providerName); turnErr != nil {
 		if err := s.writeFinalUsage(out); err != nil {
