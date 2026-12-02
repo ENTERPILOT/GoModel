@@ -281,6 +281,57 @@ matters, handle or reject the extra calls in your client.
 An `allowed_tools` choice with an empty `tools` list is rejected with a 400, as
 OpenAI does.
 
+## Realtime translation
+
+`gemini-3.5-live-translate-preview` translates a live audio stream into another
+language over the [realtime translation websocket](/advanced/api-endpoints#realtime-translation-sessions).
+The Gemini Live API has its own websocket protocol, so GoModel translates it:
+clients send and receive OpenAI Realtime translation events and need no
+Gemini-specific code.
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gemini-3.5-live-translate-preview"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+| OpenAI Realtime translation event   | Client   | Gemini Live message                              |
+| ----------------------------------- | -------- | ------------------------------------------------ |
+| `session.update`                    | sends    | sets the `setup` message sent with the first audio |
+| `session.input_audio_buffer.append` | sends    | `realtimeInput.audio`                            |
+| `session.close`                     | sends    | `realtimeInput.audioStreamEnd`                   |
+| `session.created`, `session.updated`, `session.closed` | receives | answered by GoModel           |
+| `session.output_audio.delta`        | receives | `serverContent.modelTurn` audio                  |
+| `session.output_transcript.delta`   | receives | `serverContent.outputTranscription`              |
+| `session.input_transcript.delta`    | receives | `serverContent.inputTranscription`               |
+
+Defaults, and what differs from an OpenAI translation session:
+
+- **The target language defaults to `en`.** Set it with `session.update` before
+  sending audio. Gemini fixes it when the session starts, so changing it after
+  the first audio gets an `error` event; open a new session instead. The spoken
+  language is detected automatically.
+- **Audio is PCM16 mono at 24 kHz** in both directions, as with OpenAI. A
+  `session.update` that asks for another format gets an `error` event.
+- **The source transcript is opt-in**, as with OpenAI: set
+  `session.audio.input.transcription` to an object to receive
+  `session.input_transcript.delta`. Gemini transcribes with the translation
+  model itself, so the `model` you name there is not used.
+- **`session.close` does not wait for the remaining translation.** Gemini does
+  not signal when it has finished, so `session.closed` is sent at once. Send a
+  second or two of silence before closing to receive the end of the translation.
+- **Deltas carry no `elapsed_ms`**, and noise reduction settings are not applied.
+- **A failed session closes the websocket.** Gemini reports errors, such as an
+  unsupported language code, as a close reason, which GoModel passes on.
+- **Usage is recorded once, when the session ends**, from the audio tokens
+  Gemini reports for each direction.
+
+Only Live Translate models are served this way, on the AI Studio backend. Other
+Gemini Live models, WebRTC calls, and client secrets are not supported.
+
 ## Not yet integrated
 
 - Automatic fetching of remote `image_url` values in native mode.

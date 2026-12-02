@@ -191,8 +191,25 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 	}
 
 	err = s.proxy(c, ctx, target, route, hooks)
-	s.recordMeteredUsage(route, meter, reported.Load())
+	billed := reported.Load()
+	if tap != nil && s.recordTranslatorUsage(route, target.Translator) {
+		billed = true
+	}
+	s.recordMeteredUsage(route, meter, billed)
 	return err
+}
+
+// recordTranslatorUsage writes the usage a translator added up from its
+// provider's own reports, which never pass the usage tap, and reports whether
+// there was any. Such a session is then billed and must not be metered on top.
+func (s *realtimeService) recordTranslatorUsage(route realtimeRoute, translator core.RealtimeTranslator) bool {
+	reporter, ok := translator.(core.RealtimeUsageReporter)
+	if !ok {
+		return false
+	}
+	entry := usage.NewRealtimeTokenEntry(reporter.Usage(), route.requestID, route.model, route.providerType, s.pricingFor(route))
+	s.writeUsage(entry, route)
+	return entry != nil
 }
 
 // recordMeteredUsage writes the single usage entry for a metered session once it

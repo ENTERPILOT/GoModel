@@ -196,3 +196,30 @@ func TestHasBillableUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRealtimeTokenEntry(t *testing.T) {
+	// Gemini Live Translate reports audio tokens in both directions, priced at
+	// the model's audio rates: 250*3.50/1e6 in, 250*21/1e6 out.
+	ptr := func(f float64) *float64 { return &f }
+	pricing := &core.ModelPricing{
+		InputPerMtok:       ptr(3.50),
+		OutputPerMtok:      ptr(21.0),
+		AudioInputPerMtok:  ptr(3.50),
+		AudioOutputPerMtok: ptr(21.0),
+	}
+	entry := NewRealtimeTokenEntry(core.RealtimeUsage{
+		InputTokens: 250, OutputTokens: 250, InputAudioTokens: 250, OutputAudioTokens: 250,
+	}, "r", "gemini-3.5-live-translate-preview", "gemini", pricing)
+	require.NotNil(t, entry)
+
+	assert.Equal(t, "/v1/realtime", entry.Endpoint)
+	assert.Equal(t, 250, entry.InputTokens)
+	assert.Equal(t, 250, entry.OutputTokens)
+	assert.Equal(t, 500, entry.TotalTokens)
+	assert.Equal(t, map[string]any{"prompt_audio_tokens": 250, "completion_audio_tokens": 250}, entry.RawData)
+	require.NotNil(t, entry.TotalCost)
+	assert.InDelta(t, 0.000875+0.00525, *entry.TotalCost, 1e-12)
+
+	// A session that used nothing has nothing to record.
+	assert.Nil(t, NewRealtimeTokenEntry(core.RealtimeUsage{}, "r", "m", "gemini", pricing))
+}
