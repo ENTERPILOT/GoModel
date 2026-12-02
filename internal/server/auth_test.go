@@ -126,7 +126,7 @@ func TestAuthMiddleware(t *testing.T) {
 			masterKey:      "secret-key-123",
 			authHeader:     "",
 			expectedStatus: http.StatusUnauthorized,
-			expectedBody:   `{"error":{"message":"missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'","type":"authentication_error","param":null,"code":null}}`,
+			expectedBody:   `{"error":{"message":"missing credentials: send 'Authorization: Bearer <token>', 'x-api-key: <token>', or 'x-goog-api-key: <token>'","type":"authentication_error","param":null,"code":null}}`,
 		},
 		{
 			name:           "valid x-api-key - allows request",
@@ -811,4 +811,102 @@ func TestAuthMiddleware_SkipPathEnrichesNoKeyRequestLogMethod(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "ok", rec.Body.String())
+}
+
+func TestAuthMiddleware_XGoogAPIKeyAndQueryRejection(t *testing.T) {
+	tests := []struct {
+		name           string
+		target         string
+		headers        map[string]string
+		authenticator  BearerTokenAuthenticator
+		requestAuths   []ext.RequestAuthenticator
+		expectedStatus int
+		wantAuthCalls  int
+	}{
+		{
+			name:           "valid x-goog-api-key with master key succeeds",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			headers:        map[string]string{"x-goog-api-key": "  secret-key-123  "},
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:   "valid x-goog-api-key with managed key succeeds",
+			target: "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			headers: map[string]string{
+				"x-goog-api-key": "sk_gom_gemini",
+			},
+			authenticator: mockAuthenticator{
+				enabled:   true,
+				tokenToID: map[string]string{"sk_gom_gemini": "key-gemini"},
+			},
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "empty x-goog-api-key fails 401",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			headers:        map[string]string{"x-goog-api-key": ""},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "whitespace x-goog-api-key fails 401 without ambient fallback",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			headers:        map[string]string{"x-goog-api-key": "   "},
+			requestAuths:   []ext.RequestAuthenticator{&mockRequestAuthenticator{result: &ext.Authentication{PrincipalID: "oidc:1", UserPath: "/users/1"}}},
+			expectedStatus: http.StatusUnauthorized,
+			wantAuthCalls:  0,
+		},
+		{
+			name:           "missing auth header fails 401",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "query key alone is rejected with 401",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent?key=secret-key-123",
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "query api_key alone is rejected with 401",
+			target:         "/v1beta/models/deepseek-v4.1-flash-1017:generateContent?api_key=secret-key-123",
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:   "x-api-key takes precedence over x-goog-api-key",
+			target: "/v1beta/models/deepseek-v4.1-flash-1017:generateContent",
+			headers: map[string]string{
+				"x-api-key":      "wrong-key",
+				"x-goog-api-key": "secret-key-123",
+			},
+			expectedStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := echo.New()
+			var trackedAuth *mockRequestAuthenticator
+			if len(tt.requestAuths) > 0 {
+				trackedAuth, _ = tt.requestAuths[0].(*mockRequestAuthenticator)
+			}
+			handler := AuthMiddlewareWithRequestAuthenticators(
+				"secret-key-123",
+				tt.authenticator,
+				tt.requestAuths,
+				nil,
+			)(func(c *echo.Context) error {
+				return c.String(http.StatusOK, "ok")
+			})
+
+			req := httptest.NewRequest(http.MethodPost, tt.target, nil)
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			require.NoError(t, handler(e.NewContext(req, rec)))
+			assert.Equal(t, tt.expectedStatus, rec.Code)
+			if trackedAuth != nil {
+				assert.Equal(t, tt.wantAuthCalls, trackedAuth.calls)
+			}
+		})
+	}
 }

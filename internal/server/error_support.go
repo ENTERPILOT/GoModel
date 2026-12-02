@@ -5,12 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
@@ -77,6 +79,10 @@ func recordClientClosedRequest(c *echo.Context, err error) *core.GatewayError {
 // writeGatewayError renders a gateway error in the request's wire dialect
 // without logging or request log enrichment, for callers that already recorded it.
 func writeGatewayError(c *echo.Context, gatewayErr *core.GatewayError) error {
+	if isGeminiErrorRequest(c) {
+		status, body := geminiapi.ErrorFromGateway(gatewayErr)
+		return c.JSON(status, body)
+	}
 	if requestDialect(c) == "anthropic" {
 		status, body := anthropicapi.ErrorFromGateway(gatewayErr)
 		return c.JSON(status, body)
@@ -220,11 +226,34 @@ func echoErrorMessage(err error, status int) string {
 func handleRouteNotFound(c *echo.Context) error {
 	r := c.Request()
 	notFound := core.NewNotFoundError("unknown API endpoint: " + r.Method + " " + r.URL.Path)
+	if isGeminiErrorRequest(c) {
+		status, body := geminiapi.ErrorFromGateway(notFound)
+		return c.JSON(status, body)
+	}
 	if requestDialect(c) == "anthropic" || r.Header.Get("anthropic-version") != "" {
 		status, body := anthropicapi.ErrorFromGateway(notFound)
 		return c.JSON(status, body)
 	}
 	return c.JSON(notFound.HTTPStatusCode(), notFound.ToJSON())
+}
+
+// isGeminiErrorRequest reports whether an unclassified request should render
+// errors in the Google Gemini JSON error envelope.
+func isGeminiErrorRequest(c *echo.Context) bool {
+	if c == nil || c.Request() == nil {
+		return false
+	}
+	dialect := requestDialect(c)
+	if dialect == "gemini" {
+		return true
+	}
+	if dialect != "" {
+		return false
+	}
+	r := c.Request()
+	return r.Header.Get("x-goog-api-key") != "" ||
+		r.URL.Path == "/v1beta" ||
+		strings.HasPrefix(r.URL.Path, "/v1beta/")
 }
 
 // requestDialect reports the ingress wire dialect classified for the request

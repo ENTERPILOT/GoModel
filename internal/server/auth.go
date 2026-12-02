@@ -123,8 +123,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				}
 			}
 
-			token, tokenErr := requestAuthToken(c.Request())
-			hasExplicitCredential := c.Request().Header.Get("Authorization") != "" || c.Request().Header.Get("x-api-key") != ""
+			hasExplicitCredential, token, tokenErr := extractExplicitAuthToken(c.Request())
 			if hasExplicitCredential {
 				// Explicit credentials take precedence over ambient extension
 				// sessions. Hide every identity value installed by outer extension
@@ -332,18 +331,41 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 // "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
 // clients work without switching their auth configuration. A non-empty
 // errMessage describes why no token could be extracted.
+const missingCredentialsErrorMessage = "missing credentials: send 'Authorization: Bearer <token>', 'x-api-key: <token>', or 'x-goog-api-key: <token>'"
+
+// requestAuthToken extracts the caller's credential from the request. The
+// primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
+// "x-api-key: <token>" and Gemini-native "x-goog-api-key: <token>" headers are
+// accepted as fallbacks so native SDK clients work without switching their auth
+// configuration. A non-empty errMessage describes why no token could be
+// extracted.
 func requestAuthToken(r *http.Request) (token, errMessage string) {
+	_, token, errMessage = extractExplicitAuthToken(r)
+	return token, errMessage
+}
+
+func extractExplicitAuthToken(r *http.Request) (hasCred bool, token string, errMessage string) {
+	if r == nil {
+		return false, "", missingCredentialsErrorMessage
+	}
 	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 		const prefix = "Bearer "
 		if !strings.HasPrefix(authHeader, prefix) {
-			return "", "invalid authorization header format, expected 'Bearer <token>'"
+			return true, "", "invalid authorization header format, expected 'Bearer <token>'"
 		}
-		return strings.TrimPrefix(authHeader, prefix), ""
+		return true, strings.TrimPrefix(authHeader, prefix), ""
 	}
 	if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
-		return apiKey, ""
+		return true, apiKey, ""
 	}
-	return "", "missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'"
+	if rawGoogKey := r.Header.Get("x-goog-api-key"); rawGoogKey != "" {
+		googKey := strings.TrimSpace(rawGoogKey)
+		if googKey == "" {
+			return true, "", missingCredentialsErrorMessage
+		}
+		return true, googKey, ""
+	}
+	return false, "", missingCredentialsErrorMessage
 }
 
 // managedDashboardAccessKey marks requests authenticated with a managed key.

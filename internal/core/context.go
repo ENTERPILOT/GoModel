@@ -94,6 +94,7 @@ const (
 	RequestOriginPlugin RequestOrigin = "plugin"
 
 	RequestDialectAnthropicMessages RequestDialect = "anthropic_messages"
+	RequestDialectGemini            RequestDialect = "gemini"
 )
 
 // WithRequestID returns a new context with the request ID attached.

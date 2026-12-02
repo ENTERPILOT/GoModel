@@ -248,6 +248,12 @@ func DeriveWhiteBoxPrompt(snapshot *RequestSnapshot) *WhiteBoxPrompt {
 	if env.RouteType == "provider_passthrough" {
 		CachePassthroughRouteInfo(env, derivePassthroughRouteInfoFromTransport(snapshot))
 	}
+	if env.RouteType == "gemini" {
+		if model, action, ok := ParseGeminiModelActionPath(snapshot.Path); ok {
+			env.RouteHints.Model = model
+			env.StreamRequested = action == "streamGenerateContent"
+		}
+	}
 
 	ApplyCapturedBodySelectorHints(env, snapshot.capturedBody)
 	return env
@@ -306,11 +312,15 @@ func ApplyBodySelectorHints(env *WhiteBoxPrompt, model, provider string, stream 
 		return
 	}
 	env.JSONBodyParsed = true
-	env.RouteHints.Model = model
+	// Gemini carries model and streaming intent in the URL path rather than
+	// JSON body fields; retain path-derived hints when already seeded.
+	if !(env.RouteType == "gemini" && env.RouteHints.Model != "") {
+		env.RouteHints.Model = model
+		env.StreamRequested = stream
+	}
 	if env.RouteHints.Provider == "" {
 		env.RouteHints.Provider = provider
 	}
-	env.StreamRequested = stream
 	if passthrough := env.CachedPassthroughRouteInfo(); passthrough != nil {
 		cloned := *passthrough
 		if cloned.Provider == "" {

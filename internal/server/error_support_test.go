@@ -573,3 +573,132 @@ func TestGatewayErrorHandler_KeepsTheOriginalLoggedError(t *testing.T) {
 	assert.Equal(t, string(core.ErrorTypeNotFound), entry.ErrorType)
 	assert.Equal(t, "no such model", entry.Data.ErrorMessage)
 }
+
+func TestHandleError_GeminiDialectEnvelope(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		headers    map[string]string
+		err        *core.GatewayError
+		wantCode   int
+		wantStatus string
+	}{
+		{
+			name:       "400 INVALID_ARGUMENT",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:generateContent",
+			err:        core.NewInvalidRequestError("bad gemini payload", nil),
+			wantCode:   http.StatusBadRequest,
+			wantStatus: "INVALID_ARGUMENT",
+		},
+		{
+			name:       "401 UNAUTHENTICATED",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:generateContent",
+			err:        core.NewAuthenticationError("", "invalid credentials"),
+			wantCode:   http.StatusUnauthorized,
+			wantStatus: "UNAUTHENTICATED",
+		},
+		{
+			name:       "403 PERMISSION_DENIED",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:countTokens",
+			err:        core.NewPermissionError("model not allowed"),
+			wantCode:   http.StatusForbidden,
+			wantStatus: "PERMISSION_DENIED",
+		},
+		{
+			name:       "404 NOT_FOUND",
+			path:       "/v1beta/models/missing:generateContent",
+			err:        core.NewModelNotFoundError("missing"),
+			wantCode:   http.StatusNotFound,
+			wantStatus: "NOT_FOUND",
+		},
+		{
+			name:       "429 RESOURCE_EXHAUSTED",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:generateContent",
+			err:        core.NewRateLimitError("openrouter", "quota exceeded"),
+			wantCode:   http.StatusTooManyRequests,
+			wantStatus: "RESOURCE_EXHAUSTED",
+		},
+		{
+			name:       "unclassified v1beta action path renders Gemini 404",
+			path:       "/v1beta/models/deepseek-v4.1-flash:unknown",
+			err:        core.NewNotFoundError("unknown Gemini endpoint"),
+			wantCode:   http.StatusNotFound,
+			wantStatus: "NOT_FOUND",
+		},
+		{
+			name:       "x-goog-api-key on unclassified path renders Gemini 401",
+			path:       "/custom/unclassified",
+			headers:    map[string]string{"x-goog-api-key": "bad-key"},
+			err:        core.NewAuthenticationError("", "invalid key"),
+			wantCode:   http.StatusUnauthorized,
+			wantStatus: "UNAUTHENTICATED",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+
+			require.NoError(t, handleError(c, tc.err))
+			require.Equal(t, tc.wantCode, rec.Code, rec.Body.String())
+
+			var body struct {
+				Type  string `json:"type"`
+				Error struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+					Status  string `json:"status"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Empty(t, body.Type, "unexpected top-level type in Gemini error envelope: %s", rec.Body.String())
+			assert.Equal(t, tc.wantCode, body.Error.Code)
+			assert.Equal(t, tc.wantStatus, body.Error.Status)
+			assert.Equal(t, tc.err.Message, body.Error.Message)
+		})
+	}
+}
+
+func TestHandleRouteNotFound_GeminiDialect(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		headers    map[string]string
+		wantGemini bool
+	}{
+		{name: "unknown /v1beta/ path without headers", path: "/v1beta/unknown", wantGemini: true},
+		{name: "unknown /v1beta/models action", path: "/v1beta/models/m:unknown", wantGemini: true},
+		{name: "unknown path with x-goog-api-key", path: "/unknown", headers: map[string]string{"x-goog-api-key": "test"}, wantGemini: true},
+		{name: "passthrough path with x-goog-api-key stays OpenAI", path: "/p/gemini/unknown", headers: map[string]string{"x-goog-api-key": "test"}, wantGemini: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+
+			require.NoError(t, handleRouteNotFound(c))
+			require.Equal(t, http.StatusNotFound, rec.Code)
+
+			body := echotest.Decode[map[string]any](t, rec)
+			errObj, _ := body["error"].(map[string]any)
+			if tc.wantGemini {
+				assert.Equal(t, "NOT_FOUND", errObj["status"])
+				assert.Equal(t, float64(http.StatusNotFound), errObj["code"])
+			} else {
+				assert.Equal(t, "not_found_error", errObj["type"])
+			}
+		})
+	}
+}

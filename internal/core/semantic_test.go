@@ -336,3 +336,80 @@ func TestMarkPassthroughModelAmbiguous_DropsModelAndSurvivesRefresh(t *testing.T
 
 	MarkPassthroughModelAmbiguous(nil) // a missing envelope is ignored
 }
+
+func TestDeriveWhiteBoxPrompt_GeminiPathHints(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		body       []byte
+		notCap     bool
+		wantModel  string
+		wantStream bool
+		wantParsed bool
+	}{
+		{
+			name:       "small generateContent body without model",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:generateContent",
+			body:       []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`),
+			wantModel:  "deepseek-v4.1-flash:free",
+			wantStream: false,
+			wantParsed: true,
+		},
+		{
+			name:       "small streamGenerateContent keeps path stream and model",
+			path:       "/v1beta/models/tokenharbor/deepseek-v4.1-flash-1017:streamGenerateContent?alt=sse",
+			body:       []byte(`{"model":"ignored","stream":false,"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`),
+			wantModel:  "tokenharbor/deepseek-v4.1-flash-1017",
+			wantStream: true,
+			wantParsed: true,
+		},
+		{
+			name:       "oversized uncaptured streamGenerateContent retains path hints",
+			path:       "/v1beta/models/deepseek-v4.1-flash:free:streamGenerateContent?alt=sse",
+			body:       nil,
+			notCap:     true,
+			wantModel:  "deepseek-v4.1-flash:free",
+			wantStream: true,
+			wantParsed: false,
+		},
+		{
+			name:       "countTokens retains path model without streaming",
+			path:       "/v1beta/models/deepseek-v4.1-flash-1017:countTokens",
+			body:       []byte(`{"contents":[{"parts":[{"text":"count me"}]}]}`),
+			wantModel:  "deepseek-v4.1-flash-1017",
+			wantStream: false,
+			wantParsed: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := NewRequestSnapshot(http.MethodPost, tc.path, nil, nil, nil, "application/json", tc.body, tc.notCap, "", nil)
+			env := DeriveWhiteBoxPrompt(frame)
+			require.NotNil(t, env)
+			require.Equal(t, "gemini", env.RouteType)
+			require.Equal(t, string(OperationChatCompletions), env.OperationType)
+			require.Equal(t, tc.wantModel, env.RouteHints.Model)
+			require.Equal(t, tc.wantStream, env.StreamRequested)
+			require.Equal(t, tc.wantParsed, env.JSONBodyParsed)
+		})
+	}
+}
+
+func TestApplyBodySelectorHints_PreservesGeminiPathHints(t *testing.T) {
+	env := &WhiteBoxPrompt{
+		RouteType:       "gemini",
+		OperationType:   string(OperationChatCompletions),
+		StreamRequested: true,
+		RouteHints: RouteHints{
+			Model: "deepseek-v4.1-flash:free",
+		},
+	}
+
+	ApplyBodySelectorHints(env, "", "google", false)
+
+	require.True(t, env.JSONBodyParsed)
+	require.Equal(t, "deepseek-v4.1-flash:free", env.RouteHints.Model)
+	require.Equal(t, "google", env.RouteHints.Provider)
+	require.True(t, env.StreamRequested)
+}

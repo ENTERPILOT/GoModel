@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -115,6 +116,21 @@ func describeEndpointPath(path string) EndpointDescriptor {
 			IngressManaged:   true,
 			Dialect:          "anthropic",
 			Operation:        OperationChatCompletions,
+		}
+	case isGeminiModelActionPath(path):
+		// Gemini native ingress dialect (ADR-0017). Translated to the canonical
+		// chat type at ingress and dispatched through the chat-completions pipeline.
+		return EndpointDescriptor{
+			ModelInteraction: true,
+			IngressManaged:   true,
+			Dialect:          "gemini",
+			Operation:        OperationChatCompletions,
+		}
+	case path == "/v1beta/models" || isGeminiModelPath(path):
+		return EndpointDescriptor{
+			ModelInteraction: false,
+			IngressManaged:   false,
+			Dialect:          "gemini",
 		}
 	case path == "/v1/batches" || strings.HasPrefix(path, "/v1/batches/"):
 		return EndpointDescriptor{
@@ -233,7 +249,12 @@ func bodyModeForEndpoint(method, path string, operation Operation) BodyMode {
 	path = normalizeEndpointPath(path)
 
 	switch operation {
-	case OperationChatCompletions, OperationEmbeddings:
+	case OperationChatCompletions:
+		if isGeminiModelActionPath(path) && method != "" && method != http.MethodPost {
+			return BodyModeNone
+		}
+		return BodyModeJSON
+	case OperationEmbeddings:
 		return BodyModeJSON
 	case OperationResponses:
 		if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/input_tokens" || path == "/v1/responses/compact") {
@@ -346,4 +367,91 @@ func ParseProviderPassthroughPath(path string) (provider string, endpoint string
 		endpoint = strings.TrimSpace(parts[1])
 	}
 	return provider, endpoint, true
+}
+
+const geminiModelsPrefix = "/v1beta/models/"
+
+// ParseGeminiModelActionPath extracts model and action from
+// /v1beta/models/<model>:<action>. Model IDs may contain slashes and colons,
+// so splitting uses strings.LastIndex after single-pass URL path unescaping.
+func ParseGeminiModelActionPath(path string) (model string, action string, ok bool) {
+	rest, ok := extractGeminiModelsRest(path)
+	if !ok {
+		return "", "", false
+	}
+	idx := strings.LastIndex(rest, ":")
+	if idx <= 0 {
+		return "", "", false
+	}
+	model = strings.TrimSpace(rest[:idx])
+	action = strings.TrimSpace(rest[idx+1:])
+	if !isSafeGeminiModelID(model) || !isValidGeminiModelAction(action) {
+		return "", "", false
+	}
+	return model, action, true
+}
+
+// ParseGeminiModelPath extracts <model> from /v1beta/models/<model>, rejecting
+// empty/unsafe paths and :<action> action suffixes.
+func ParseGeminiModelPath(path string) (model string, ok bool) {
+	rest, ok := extractGeminiModelsRest(path)
+	if !ok {
+		return "", false
+	}
+	model = strings.TrimSpace(rest)
+	if !isSafeGeminiModelID(model) {
+		return "", false
+	}
+	if idx := strings.LastIndex(model, ":"); idx >= 0 && isValidGeminiModelAction(strings.TrimSpace(model[idx+1:])) {
+		return "", false
+	}
+	return model, true
+}
+
+func extractGeminiModelsRest(path string) (string, bool) {
+	normalized := normalizeEndpointPath(path)
+	if !strings.HasPrefix(normalized, geminiModelsPrefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(normalized, geminiModelsPrefix)
+	if strings.IndexByte(rest, '%') >= 0 {
+		unescaped, err := url.PathUnescape(rest)
+		if err != nil {
+			return "", false
+		}
+		rest = unescaped
+	}
+	if strings.ContainsAny(rest, "?#\\") {
+		return "", false
+	}
+	return rest, true
+}
+
+func isValidGeminiModelAction(action string) bool {
+	switch action {
+	case "generateContent", "streamGenerateContent", "countTokens":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeGeminiModelID(model string) bool {
+	return model != "" &&
+		!strings.Contains(model, "..") &&
+		!strings.HasPrefix(model, "/") &&
+		!strings.HasSuffix(model, "/") &&
+		!strings.HasPrefix(model, ":") &&
+		!strings.HasSuffix(model, ":") &&
+		!strings.ContainsAny(model, "?#\\")
+}
+
+func isGeminiModelActionPath(path string) bool {
+	_, _, ok := ParseGeminiModelActionPath(path)
+	return ok
+}
+
+func isGeminiModelPath(path string) bool {
+	_, ok := ParseGeminiModelPath(path)
+	return ok
 }

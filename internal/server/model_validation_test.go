@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -871,4 +872,142 @@ func TestWorkflowResolutionWithResolver_UsesExplicitAliasResolverWithoutProvider
 		assert.Equal(t, "anthropic/claude-opus-4-6", capturedWorkflow.RequestedQualifiedModel())
 		assert.Equal(t, "openai/gpt-5-nano", capturedWorkflow.ResolvedQualifiedModel())
 	}
+}
+
+func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
+	provider := &mockProvider{
+		supportedModels: []string{
+			"deepseek-v4.1-flash:free",
+			"deepseek-v4.1-flash-1017",
+		},
+		providerTypes: map[string]string{
+			"deepseek-v4.1-flash:free":             "openrouter",
+			"tokenharbor/deepseek-v4.1-flash-1017": "tokenharbor",
+		},
+	}
+
+	t.Run("small <64KB body retains path model and stream hint", func(t *testing.T) {
+		e := echo.New()
+		var capturedWorkflow *core.Workflow
+		var capturedEnv *core.WhiteBoxPrompt
+
+		handler := RequestSnapshotCapture()(RequestBodyCapture()(WorkflowResolution(provider)(func(c *echo.Context) error {
+			capturedWorkflow = core.GetWorkflow(c.Request().Context())
+			capturedEnv = core.GetWhiteBoxPrompt(c.Request().Context())
+			return c.String(http.StatusOK, "ok")
+		})))
+
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/v1beta/models/deepseek-v4.1-flash:free:streamGenerateContent?alt=sse",
+			strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		require.NoError(t, handler(e.NewContext(req, rec)))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		require.NotNil(t, capturedEnv)
+		assert.True(t, capturedEnv.JSONBodyParsed)
+		assert.True(t, capturedEnv.StreamRequested)
+		assert.Equal(t, "deepseek-v4.1-flash:free", capturedEnv.RouteHints.Model)
+		require.NotNil(t, capturedWorkflow)
+		require.NotNil(t, capturedWorkflow.Resolution)
+		assert.Equal(t, "deepseek-v4.1-flash:free", capturedWorkflow.Resolution.Requested.Model)
+	})
+
+	t.Run("oversized >100KB body bypasses inline snapshot and resolves path model", func(t *testing.T) {
+		e := echo.New()
+		var preResolutionModel string
+		var preResolutionParsed bool
+		var postValidationParsed bool
+		var capturedWorkflow *core.Workflow
+		var capturedEnv *core.WhiteBoxPrompt
+		var capturedLen int
+
+		capturePreResolution := func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c *echo.Context) error {
+				if env := core.GetWhiteBoxPrompt(c.Request().Context()); env != nil {
+					preResolutionModel = env.RouteHints.Model
+					preResolutionParsed = env.JSONBodyParsed
+				}
+				return next(c)
+			}
+		}
+
+		handler := RequestSnapshotCapture()(capturePreResolution(RequestBodyCapture()(WorkflowResolution(provider)(func(c *echo.Context) error {
+			capturedWorkflow = core.GetWorkflow(c.Request().Context())
+			capturedEnv = core.GetWhiteBoxPrompt(c.Request().Context())
+			postValidationParsed = capturedEnv != nil && capturedEnv.JSONBodyParsed
+			body, err := requestBodyBytes(c)
+			if err != nil {
+				return err
+			}
+			capturedLen = len(body)
+			return c.String(http.StatusOK, "ok")
+		}))))
+
+		largeText := strings.Repeat("a", 110*1024)
+		rawBody := `{"contents":[{"role":"user","parts":[{"text":"` + largeText + `"}]}]}`
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/v1beta/models/tokenharbor/deepseek-v4.1-flash-1017:generateContent",
+			strings.NewReader(rawBody),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		require.NoError(t, handler(e.NewContext(req, rec)))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, len(rawBody), capturedLen)
+		assert.Equal(t, "tokenharbor/deepseek-v4.1-flash-1017", preResolutionModel)
+		assert.False(t, preResolutionParsed)
+		assert.False(t, postValidationParsed)
+		require.NotNil(t, capturedEnv)
+		assert.False(t, capturedEnv.StreamRequested)
+		assert.Equal(t, "deepseek-v4.1-flash-1017", capturedEnv.RouteHints.Model)
+		assert.Equal(t, "tokenharbor", capturedEnv.RouteHints.Provider)
+		require.NotNil(t, capturedWorkflow)
+		assert.Equal(t, "tokenharbor", capturedWorkflow.ProviderType)
+		require.NotNil(t, capturedWorkflow.Resolution)
+		assert.Equal(t, "tokenharbor/deepseek-v4.1-flash-1017", capturedWorkflow.Resolution.Requested.Model)
+		assert.Equal(t, "tokenharbor/deepseek-v4.1-flash-1017", capturedWorkflow.ResolvedQualifiedModel())
+	})
+}
+
+func TestSelectorHintsForValidation_GeminiPathFallbackWithoutReadingBody(t *testing.T) {
+	t.Run("without WhiteBoxPrompt uses path model without reading body", func(t *testing.T) {
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/deepseek-v4.1-flash:free:generateContent", nil)
+		req.Body = explodingValidationReadCloser{}
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		model, provider, parsed, err := selectorHintsForValidation(c)
+		require.NoError(t, err)
+		assert.True(t, parsed)
+		assert.Equal(t, "deepseek-v4.1-flash:free", model)
+		assert.Equal(t, "", provider)
+	})
+
+	t.Run("with parsed WhiteBoxPrompt missing model falls back to path model", func(t *testing.T) {
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/deepseek-v4.1-flash-1017:streamGenerateContent?alt=sse", nil)
+		req.Body = explodingValidationReadCloser{}
+		ctx := core.WithWhiteBoxPrompt(req.Context(), &core.WhiteBoxPrompt{
+			RouteType:      "gemini",
+			OperationType:  string(core.OperationChatCompletions),
+			JSONBodyParsed: true,
+			RouteHints:     core.RouteHints{Provider: "google"},
+		})
+		req = req.WithContext(ctx)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		model, provider, parsed, err := selectorHintsForValidation(c)
+		require.NoError(t, err)
+		assert.True(t, parsed)
+		assert.Equal(t, "deepseek-v4.1-flash-1017", model)
+		assert.Equal(t, "google", provider)
+	})
 }

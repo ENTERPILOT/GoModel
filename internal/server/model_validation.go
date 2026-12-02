@@ -162,8 +162,20 @@ func selectorHintsForValidation(c *echo.Context) (model, provider string, parsed
 		if model, provider, ok := cachedCanonicalSelectorHints(env); ok {
 			return model, provider, true, nil
 		}
-		if env.JSONBodyParsed || env.RouteHints.Provider != "" {
-			return env.RouteHints.Model, env.RouteHints.Provider, true, nil
+		if env.JSONBodyParsed || env.RouteHints.Provider != "" || (env.RouteType == "gemini" && env.RouteHints.Model != "") {
+			model := env.RouteHints.Model
+			if model == "" && c.Request() != nil {
+				if pathModel, _, ok := core.ParseGeminiModelActionPath(c.Request().URL.Path); ok {
+					model = pathModel
+				}
+			}
+			return model, env.RouteHints.Provider, true, nil
+		}
+	}
+
+	if c.Request() != nil {
+		if pathModel, _, ok := core.ParseGeminiModelActionPath(c.Request().URL.Path); ok {
+			return pathModel, "", true, nil
 		}
 	}
 
