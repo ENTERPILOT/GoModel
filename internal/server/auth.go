@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -53,6 +54,7 @@ type AuthMiddlewareConfig struct {
 	Authenticator         BearerTokenAuthenticator   // Optional: managed API key authenticator
 	RequestAuthenticators []ext.RequestAuthenticator // Optional: extension authenticators such as OIDC sessions
 	SkipPaths             []string                   // Paths that bypass authentication; a "/*" suffix matches by prefix
+	RequiredPaths         []string                   // Paths that always need a credential, even when SkipPaths covers them
 	UserPathHeader        string                     // Header carrying the request user path
 	// RequireCredential rejects requests that carry no valid credential even
 	// when no auth mechanism is configured, instead of allowing them. It is
@@ -86,6 +88,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 	authenticator := cfg.Authenticator
 	requestAuthenticators := cfg.RequestAuthenticators
 	skipPaths := escapedSkipPaths(cfg.SkipPaths)
+	requiredPaths := escapedSkipPaths(cfg.RequiredPaths)
 	userPathHeaderName := configuredUserPathHeaderName(cfg.UserPathHeader)
 	hasRequestAuthenticator := hasRequestAuthenticators(requestAuthenticators)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -103,7 +106,11 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			// path is the one the router matches, so /%68ealth cannot reach a
 			// catch-all route as /health.
 			requestPath := c.Request().URL.EscapedPath()
-			for _, skipPath := range skipPaths {
+			skippable := skipPaths
+			if slices.Contains(requiredPaths, requestPath) {
+				skippable = nil
+			}
+			for _, skipPath := range skippable {
 				if strings.HasSuffix(skipPath, "/*") {
 					prefix := strings.TrimSuffix(skipPath, "*")
 					if strings.HasPrefix(requestPath, prefix) {
@@ -319,6 +326,7 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 		message = "authentication failed"
 		code    = "extension_authentication_failed"
 	)
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message, code)
 	return core.NewAuthenticationError("", message).WithCode(code)
 }
@@ -479,6 +487,24 @@ func setAuthenticationUserHeader(c *echo.Context, userPath string) {
 	header.Set(ext.AuthenticationUserHeader, trimmed)
 }
 
+// unauthenticatedUserPath is the user path of a request whose caller was not
+// identified.
+const unauthenticatedUserPath = "/"
+
+// disownCallerClaims resets the user path and drops the labels of a request
+// that failed authentication. Until a caller is identified both are only
+// what its headers claimed, and a rejected request must not be recorded
+// under a path or with labels its caller merely named. A deployment without
+// authentication never rejects a request, so the headers stay their source
+// there.
+func disownCallerClaims(c *echo.Context) {
+	ctx := core.WithEffectiveUserPath(c.Request().Context(), unauthenticatedUserPath)
+	ctx = core.WithoutRequestLabels(ctx)
+	c.SetRequest(c.Request().WithContext(ctx))
+	requestlog.EnrichEntryWithUserPath(c, unauthenticatedUserPath)
+	requestlog.ClearEntryLabels(c)
+}
+
 func authFailureMessage(err error) string {
 	if err == nil {
 		return "invalid API key"
@@ -494,11 +520,13 @@ func authFailureMessage(err error) string {
 }
 
 func authenticationError(c *echo.Context, message string) *core.GatewayError {
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
 	return core.NewAuthenticationError("", message)
 }
 
 func authenticationErrorWithRequestLog(c *echo.Context, requestLogMessage, responseMessage string) *core.GatewayError {
+	disownCallerClaims(c)
 	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), requestLogMessage)
 	return core.NewAuthenticationError("", responseMessage)
 }

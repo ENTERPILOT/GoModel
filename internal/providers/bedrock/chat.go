@@ -55,6 +55,7 @@ func converseInput(parts converseParts) *bedrockruntime.ConverseInput {
 	return &bedrockruntime.ConverseInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
+		OutputConfig: parts.outputCfg,
 	}
 }
 
@@ -121,11 +122,12 @@ func isCachePointValidationError(err error) bool {
 // converseParts holds the shared pieces of a Converse / ConverseStream request
 // so the two API entry points can stay otherwise independent.
 type converseParts struct {
-	modelID  *string
-	system   []brtypes.SystemContentBlock
-	messages []brtypes.Message
-	infCfg   *brtypes.InferenceConfiguration
-	toolCfg  *brtypes.ToolConfiguration
+	modelID   *string
+	system    []brtypes.SystemContentBlock
+	messages  []brtypes.Message
+	infCfg    *brtypes.InferenceConfiguration
+	toolCfg   *brtypes.ToolConfiguration
+	outputCfg *brtypes.OutputConfig
 }
 
 // buildConverseParts translates a core.ChatRequest into the Bedrock Converse
@@ -168,6 +170,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 		infCfg.TopP = awssdk.Float32(float32(topP))
 		hasInfCfg = true
 	}
+	if stop := stopSequencesFromExtra(req.ExtraFields); len(stop) > 0 {
+		infCfg.StopSequences = stop
+		hasInfCfg = true
+	}
 	if hasInfCfg {
 		parts.infCfg = infCfg
 	}
@@ -177,6 +183,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 		return converseParts{}, err
 	}
 	parts.toolCfg = toolCfg
+
+	if err := applyResponseFormat(&parts, req.ExtraFields); err != nil {
+		return converseParts{}, err
+	}
 
 	return parts, nil
 }
@@ -235,11 +245,13 @@ func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []b
 			}
 			pendingToolResults = append(pendingToolResults, block)
 		case "user":
-			text := core.ExtractTextContent(msg.Content)
-			if text == "" {
+			blocks, err := convertContent(msg.Content)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(blocks) == 0 {
 				continue
 			}
-			blocks := []brtypes.ContentBlock{&brtypes.ContentBlockMemberText{Value: text}}
 			if isGatewayCachePoint(msg.ExtraFields) {
 				blocks = append(blocks, &brtypes.ContentBlockMemberCachePoint{Value: brtypes.CachePointBlock{Type: brtypes.CachePointTypeDefault}})
 			}
@@ -303,9 +315,22 @@ func convertToolResultMessage(msg core.Message) (brtypes.ContentBlock, error) {
 	if toolID == "" {
 		return nil, core.NewInvalidRequestError("tool message is missing tool_call_id", nil)
 	}
-	text := core.ExtractTextContent(msg.Content)
-	content := []brtypes.ToolResultContentBlock{
-		&brtypes.ToolResultContentBlockMemberText{Value: text},
+	blocks, err := convertContent(msg.Content)
+	if err != nil {
+		return nil, err
+	}
+	content := make([]brtypes.ToolResultContentBlock, 0, len(blocks))
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case *brtypes.ContentBlockMemberText:
+			content = append(content, &brtypes.ToolResultContentBlockMemberText{Value: b.Value})
+		case *brtypes.ContentBlockMemberImage:
+			content = append(content, &brtypes.ToolResultContentBlockMemberImage{Value: b.Value})
+		}
+	}
+	// An empty tool output is still sent as an (empty) text result.
+	if len(content) == 0 {
+		content = append(content, &brtypes.ToolResultContentBlockMemberText{})
 	}
 	return &brtypes.ContentBlockMemberToolResult{
 		Value: brtypes.ToolResultBlock{
@@ -560,6 +585,8 @@ func mapStopReason(sr brtypes.StopReason, hasToolCalls bool) string {
 			return "tool_calls"
 		}
 		return string(sr)
+	case brtypes.StopReasonGuardrailIntervened, brtypes.StopReasonContentFiltered:
+		return "content_filter"
 	case "":
 		return "stop"
 	default:
@@ -586,4 +613,36 @@ func bedrockUsageExtras(u *brtypes.TokenUsage) map[string]any {
 		return nil
 	}
 	return out
+}
+
+// stopSequencesFromExtra maps the OpenAI-compatible stop field (a string or an
+// array of strings, carried in the request's extra fields) to Converse
+// inferenceConfig.stopSequences. Empty or malformed values yield no sequences.
+func stopSequencesFromExtra(extraFields core.UnknownJSONFields) []string {
+	raw := strings.TrimSpace(string(extraFields.Lookup("stop")))
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	switch raw[0] {
+	case '"':
+		var single string
+		if err := json.Unmarshal([]byte(raw), &single); err != nil || single == "" {
+			return nil
+		}
+		return []string{single}
+	case '[':
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return nil
+		}
+		sequences := make([]string, 0, len(list))
+		for _, item := range list {
+			if item != "" {
+				sequences = append(sequences, item)
+			}
+		}
+		return sequences
+	default:
+		return nil
+	}
 }

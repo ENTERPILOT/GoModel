@@ -123,6 +123,8 @@ console.log(authKey);
 Zeilen von `GET /admin/auth-keys` enthalten `restricted` und `effective_models` – die
 Katalogmodelle, die ein Request mit diesem Key tatsächlich aufrufen kann, nach Anwendung der
 User-Path-Richtlinien, der eigenen Allowlist des Keys und der modellseitigen Richtlinien.
+Ein virtuelles Modell wird ebenfalls aufgeführt, wenn der Key es nur nutzen kann, weil eine
+Allowlist [es nennt](/de/features/users#virtuelle-modelle).
 
 Beschränken Sie einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
 `POST /admin/auth-keys` (fehlt es, gibt es wie bei jedem anderen optionalen Erstellungsfeld
@@ -813,7 +815,16 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   und maskieren ein Passwort in `proxy_url`. Wird ein Wert aus drei oder mehr
   Sternchen zurückgesendet, bleibt der gespeicherte Wert erhalten, sodass eine
   Bearbeitung ein Secret nie wiederholen muss; ein maskierter Eintrag, hinter
-  dem kein gespeicherter Wert steht, liefert `400`. Ein Wert, der nur aus
+  dem kein gespeicherter Wert steht, liefert `400`. Ein maskierter API-Key
+  zeigt seine ersten 5 und letzten 3 Zeichen (Keys ab 20 Zeichen) und nennt
+  den gespeicherten Key, für den er steht (`sk-pr***********7Qa#2` ist der
+  zweite), sodass Einträge entfernt oder umsortiert werden können. Die Nummern
+  beziehen sich auf die beim Speichern gespeicherte Liste: Eine Maske, deren
+  Zeichen nicht mehr zu ihrem Key passen, liefert `400`. Diese Prüfung
+  erfasst weder vollständig maskierte kurze Keys noch Keys mit denselben
+  sichtbaren Zeichen, daher nach gleichzeitigen Änderungen vor dem Speichern
+  neu laden. Eine Maske ohne Nummer behält den gespeicherten Key an ihrer
+  Position. Ein Wert, der nur aus
   Secret-Referenzen besteht, wird unverändert angezeigt.
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe
@@ -839,6 +850,15 @@ verfügbar, wenn die Budgetverwaltung aktiviert ist.
 Schlüssel `(user_path, period)` bzw. `(user_path, period_seconds)` für benutzerdefinierte Zeiträume.
 Diese Operationen wirken nicht global pro Zeitraum. Für die pfadbezogenen Routen `PUT` und
 `DELETE` muss `user_path` URL-kodiert werden; die Form des Requests finden Sie unter [Budgets](/de/features/budgets).
+
+`GET /admin/budgets` liefert jedes Budget mit seinem Status und, sobald 5 % seines
+Zeitraums vergangen sind, `projected_spend`. `projected_exhaustion_at` kommt nur
+hinzu, solange das Budget laut Prognose vor dem Ende des Zeitraums aufgebraucht
+wird und es noch nicht ist; die Vorlage eines Budgets pro Kind hat keines der
+beiden Felder. Das Objekt `alerts` auf oberster Ebene meldet, ob
+[Budget-Warnungen](/de/features/budgets#warnungen) aktiv sind (`enabled`), und
+ihre `default_thresholds`; ein Budget mit eigenen Schwellen trägt
+`alert_thresholds`, die `PUT` akzeptiert.
 
 Unter [Budgets](/de/features/budgets) finden Sie Request-Beispiele und das Durchsetzungsverhalten.
 
@@ -891,8 +911,15 @@ des Knotens leer ist. `configured` ist `false` für Knoten, die sich nur aus Key
 oder Nachfahren ergeben; `managed: true` kennzeichnet in der Konfiguration deklarierte Richtlinien,
 die hier schreibgeschützt sind (`409`, Code `user_managed`).
 
-`PUT /admin/users` akzeptiert `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "description": "..."}`
-und gibt den aktualisierten Baum zurück. Selektoren werden gegen die konfigurierten
+`PUT /admin/users` akzeptiert `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "default_model": "anthropic/claude-sonnet-4-6", "max_reasoning_effort": "medium", "max_output_tokens": 8000, "description": "..."}`
+und gibt den aktualisierten Baum zurück. Der Aufruf ersetzt `allowed_models` und `description` des Knotens: Ein
+ausgelassenes davon wird geleert. `default_model`,
+`max_reasoning_effort` und `max_output_tokens` sind die Request-Policy des Knotens, und ein ausgelassenes dieser Felder
+(oder `null`) behält seinen Wert; ein Client, der sie nicht sendet, kann so beim Speichern des Knotens keine Obergrenze
+aufheben. Senden Sie `""` oder `0`, um eines zu leeren. Ein Knoten in
+`GET /admin/users` trägt in diesen Feldern seine eigenen Werte und in `request_policy` die Werte, die nach dem
+Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie stammen (zum Beispiel
+`max_output_tokens_from`). Selektoren werden gegen die konfigurierten
 Provider validiert. Die Abgleichsregeln finden Sie unter [Benutzer](/de/features/users).
 
 ### GET /admin/models
@@ -1089,6 +1116,20 @@ Netzwerkunterbrechungen aufholen können.
 Die persistierten Request-Log- und Nutzungstabellen bleiben die maßgebliche Datenquelle. Fällt der
 Cursor des Browsers aus dem Wiederholungspuffer heraus, sendet der Stream ein Reset-Event,
 und das Dashboard lädt die Daten neu über die normalen REST-Endpunkte.
+
+Request-Log-Events heißen `request_log.started`, `request_log.updated`,
+`request_log.stream`, `request_log.completed`, `request_log.failed`,
+`request_log.flushed` und `request_log.removed`, Nutzungs-Events `usage.*`.
+Der Query-Parameter `types` wählt die Arten aus, die ein Stream erhält:
+`types=request_log,usage`.
+
+Vor der Umbenennung des Request-Logs hießen diese Events `audit.*`. Diese Namen
+sind veraltet, werden aber weiterhin ausgeliefert. Ein Stream, der `request_log`
+in `types` nennt, erhält die neuen Namen. Ein Stream, der nur den alten Alias
+`audit` nennt oder kein `types` übergibt, erhält weiterhin `audit.*` (als
+SSE-Eventname, im Feld `type` und im `_live_state` der Nutzlast), bis die
+veralteten Namen entfernt werden; ein Entfernungsdatum steht noch nicht fest.
+Mit `types=request_log,usage` wechseln Sie zu den neuen Namen.
 
 ## Admin-Features deaktivieren
 

@@ -428,10 +428,47 @@ func TestEmbeddingsTranslatesOpenAIShape(t *testing.T) {
 	assert.Equal(t, 7, resp.Usage.TotalTokens)
 }
 
+func TestEmbeddingsRejectsMismatchedVectorCount(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		encoding string
+		body     string
+		message  string
+	}{
+		{"fewer float vectors", "", `{"embeddings":{"float":[[0.1]]}}`, "Cohere returned 1 embeddings for 2 inputs"},
+		{"extra base64 vectors", "base64", `{"embeddings":{"base64":["AAAA","BBBB","CCCC"]}}`, "Cohere returned 3 embeddings for 2 inputs"},
+		{"missing base64 vectors", "base64", `{"embeddings":{"float":[[0.1],[0.2]]}}`, "Cohere returned 0 embeddings for 2 inputs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := providertest.JSONServer(t, http.StatusOK, tc.body)
+			provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+
+			resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+				Model:          "embed-v4.0",
+				Input:          []string{"one", "two"},
+				EncodingFormat: tc.encoding,
+			})
+
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, err, &gatewayErr)
+			assert.Equal(t, http.StatusBadGateway, gatewayErr.HTTPStatusCode())
+			assert.Equal(t, tc.message, gatewayErr.Message)
+			assert.Nil(t, resp)
+		})
+	}
+}
+
 func TestEmbeddingsSupportsBase64(t *testing.T) {
-	resp := fromCohereEmbedResponse(&embedResponse{
-		Embeddings: embedVectors{Base64: []string{"AAAA", "BBBB"}},
-	}, &core.EmbeddingRequest{Model: "embed-v4.0", EncodingFormat: "base64"})
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"embeddings":{"base64":["AAAA","BBBB"]}}`)
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model:          "embed-v4.0",
+		Input:          []string{"one", "two"},
+		EncodingFormat: "base64",
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 2)
 	assert.Equal(t, `"BBBB"`, string(resp.Data[1].Embedding))
 }
 
@@ -589,4 +626,40 @@ func TestToCohereTools_AllowedToolsNarrowsDeclaredTools(t *testing.T) {
 	_, _, err = toCohereTools(tools, allowed("required", "unknown"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_choice.allowed_tools.tools")
+}
+
+func TestProviderErrorsReportConfiguredInstanceName(t *testing.T) {
+	newNamedProvider := func(t *testing.T, body string) *Provider {
+		server, _ := providertest.JSONServer(t, http.StatusOK, body)
+		opts := providertest.Options(llmclient.Hooks{})
+		opts.HTTPClient = server.Client()
+		opts.Name = "cohere-eu"
+		return New(providers.ProviderConfig{APIKey: "key", BaseURL: server.URL}, opts).(*Provider)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		call func(*Provider) error
+	}{
+		{"chat generation failure", `{"finish_reason":"ERROR"}`, func(p *Provider) error {
+			_, err := p.ChatCompletion(context.Background(), &core.ChatRequest{
+				Model:    "command-a-03-2025",
+				Messages: []core.Message{{Role: "user", Content: "hi"}},
+			})
+			return err
+		}},
+		{"embedding count mismatch", `{"embeddings":{"float":[[0.1]]}}`, func(p *Provider) error {
+			_, err := p.Embeddings(context.Background(), &core.EmbeddingRequest{
+				Model: "embed-v4.0",
+				Input: []string{"one", "two"},
+			})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, tc.call(newNamedProvider(t, tc.body)), &gatewayErr)
+			assert.Equal(t, "cohere-eu", gatewayErr.Provider)
+		})
+	}
 }

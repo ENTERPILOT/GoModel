@@ -7,13 +7,18 @@
   import FormField from "$lib/components/molecules/FormField.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import SearchSelect from "$lib/components/molecules/SearchSelect.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
   import { authKeySelectorOptions } from "./authKeysLogic.js";
   import { Check, Plus } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  const selectorOptions = $derived(authKeySelectorOptions(modelsStore.models));
+  // Virtual models are listed only for a global credential; see AuthKeysPage.
+  const selectorOptions = $derived(
+    authKeySelectorOptions(modelsStore.models, access.loaded && !access.scoped ? virtualModels.aliases : []),
+  );
 </script>
 
 <EditorDialog

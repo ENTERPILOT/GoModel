@@ -8,14 +8,17 @@ import {
   filterUserNodes,
   parentEffectiveModels,
   previewEffectiveModels,
+  previewLeavesNoModels,
   selectorMatchesModel,
   sortUserNodes,
   userNodeInactive,
   userNodeKind,
+  userFormFromNode,
   userNodeRestricted,
   userPathDepth,
   userPathLeaf,
   userPathValidationError,
+  userRequestPolicyItems,
   userSelectorOptions,
 } from "../src/pages/users/usersLogic.js";
 import {
@@ -162,9 +165,79 @@ test("buildUpsertUserPayload prefixes the slash, parses selectors, and drops an 
   assert.deepEqual(payload, {
     user_path: "/acme/eng",
     allowed_models: ["anthropic/*", "openai/gpt-4o"],
+    default_model: "",
+    max_reasoning_effort: "",
+    max_output_tokens: 0,
     description: undefined,
   });
   assert.ok(buildUpsertUserPayload({ ...defaultUserForm(), user_path: "" }).error);
+});
+
+test("buildUpsertUserPayload carries the request policy and rejects a bad token ceiling", () => {
+  const { payload } = buildUpsertUserPayload({
+    ...defaultUserForm(),
+    user_path: "/acme",
+    default_model: " team-model ",
+    max_reasoning_effort: "medium",
+    max_output_tokens: "4096",
+  });
+  assert.equal(payload.default_model, "team-model");
+  assert.equal(payload.max_reasoning_effort, "medium");
+  assert.equal(payload.max_output_tokens, 4096);
+  // A number input hands back a number, not a string.
+  assert.equal(buildUpsertUserPayload({ ...defaultUserForm(), user_path: "/acme", max_output_tokens: 512 }).payload.max_output_tokens, 512);
+  assert.equal(buildUpsertUserPayload({ ...defaultUserForm(), user_path: "/acme", max_output_tokens: " " }).payload.max_output_tokens, 0, "an empty field clears the ceiling, which the endpoint needs spelled out");
+  for (const bad of ["-1", "1.5", "many", "0", 0, "1e20", "9007199254740992"]) {
+    assert.ok(buildUpsertUserPayload({ ...defaultUserForm(), user_path: "/acme", max_output_tokens: bad }).error, bad);
+  }
+});
+
+// The PUT replaces the whole row, so editing a node must round-trip every
+// field it has, or saving an unrelated change would clear its policy.
+test("userFormFromNode round-trips the node's own policy through the payload", () => {
+  const stored = node({
+    user_path: "/acme/eng",
+    allowed_models: ["anthropic/"],
+    default_model: "team-model",
+    max_reasoning_effort: "low",
+    max_output_tokens: 2048,
+    description: "eng",
+    request_policy: { max_output_tokens: 1024, max_output_tokens_from: "/acme" },
+  });
+  const form = userFormFromNode(stored, displayModelSelector);
+  assert.equal(form.max_output_tokens, "2048", "the form shows the node's own ceiling, not the inherited one");
+  assert.deepEqual(buildUpsertUserPayload(form).payload, {
+    user_path: "/acme/eng",
+    allowed_models: ["anthropic/*"],
+    default_model: "team-model",
+    max_reasoning_effort: "low",
+    max_output_tokens: 2048,
+    description: "eng",
+  });
+  assert.deepEqual(userFormFromNode(null), defaultUserForm());
+});
+
+test("userRequestPolicyItems lists the policy in force with where each value comes from", () => {
+  assert.deepEqual(userRequestPolicyItems(node({})), []);
+  const items = userRequestPolicyItems(node({
+    user_path: "/acme/eng/alice",
+    request_policy: {
+      default_model: "team-model",
+      default_model_from: "/acme/eng",
+      max_reasoning_effort: "medium",
+      max_reasoning_effort_from: "/acme",
+      max_output_tokens: 4096,
+      max_output_tokens_from: "/acme/eng/alice",
+    },
+  }));
+  assert.deepEqual(items.map((item) => [item.key, item.from]), [
+    ["default_model", "/acme/eng"],
+    ["max_reasoning_effort", "/acme"],
+    ["max_output_tokens", "/acme/eng/alice"],
+  ]);
+  assert.match(items[0].label, /team-model/);
+  assert.match(items[1].label, /medium/);
+  assert.match(items[2].label, /4096/);
 });
 
 test("userSelectorOptions lists provider wildcards first, then concrete selectors, de-duplicated", () => {
@@ -205,6 +278,70 @@ test("parentEffectiveModels finds the nearest ancestor with a computed list", ()
   assert.deepEqual(parentEffectiveModels(nodes, "sales/new"), ["anthropic/claude"]);
   assert.deepEqual(parentEffectiveModels(nodes, "/eng/alice"), ["openai/gpt-4o", "anthropic/claude"]);
   assert.equal(parentEffectiveModels([], "/sales/john"), null);
+});
+
+test("userSelectorOptions lists virtual models between the wildcards and the concrete selectors", () => {
+  const options = userSelectorOptions(
+    [
+      { provider_name: "openai", selector: "openai/gpt-4o" },
+      { provider_name: "openai", selector: "openai/smart" },
+    ],
+    [{ name: "team/cheap" }, { name: "smart" }, { name: "openai/smart" }, { name: " " }, { name: "smart" }],
+  );
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ["openai/*", "openai/smart", "smart", "team/cheap", "openai/gpt-4o"],
+  );
+  // The description tags the virtual models, including one named like a concrete selector.
+  const tagged = options.filter((option) => option.description && !option.value.endsWith("/*"));
+  assert.deepEqual(
+    tagged.map((option) => option.value),
+    ["openai/smart", "smart", "team/cheap"],
+  );
+});
+
+test("previewEffectiveModels keeps a virtual model both lists pass", () => {
+  const parent = ["anthropic/opus", "anthropic/sonnet"];
+  const virtual = [
+    { name: "smart", targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "bare", targets: [{ model: "sonnet" }] },
+    { name: "elsewhere", targets: [{ provider: "openai", model: "gpt-4o" }] },
+    { name: "outer", targets: [{ model: "elsewhere" }] },
+    { name: "chained", targets: [{ model: "smart" }] },
+    { name: "off", enabled: false, targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "broken", valid: false, targets: [{ provider: "anthropic", model: "opus" }] },
+    { name: "through-off", targets: [{ model: "off" }] },
+  ];
+  // The edited list names it; the parent allows a target.
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], virtual), ["smart"]);
+  assert.deepEqual(previewEffectiveModels(parent, ["bare", "anthropic/opus"], virtual), ["anthropic/opus", "bare"]);
+  // No target the parent allows: the name would never be usable.
+  assert.deepEqual(previewEffectiveModels(parent, ["elsewhere"], virtual), []);
+  // A chained virtual model is followed to its concrete targets.
+  assert.deepEqual(previewEffectiveModels(parent, ["chained"], virtual), ["chained"]);
+  assert.deepEqual(previewEffectiveModels(parent, ["outer"], virtual), []);
+  // The parent names it; the edited list names it or matches a target.
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["elsewhere"], virtual), ["elsewhere"]);
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["openai/*"], virtual), ["elsewhere"]);
+  assert.deepEqual(previewEffectiveModels(["elsewhere"], ["anthropic/*"], virtual), []);
+  // A disabled or invalid virtual model serves nothing, also inside a chain.
+  assert.deepEqual(previewEffectiveModels(parent, ["off", "broken", "through-off"], virtual), []);
+  // A name that is not a virtual model is an ordinary selector.
+  assert.deepEqual(previewEffectiveModels(parent, ["smart"], []), []);
+});
+
+test("previewLeavesNoModels warns only when the outcome is known to be empty", () => {
+  const parent = ["anthropic/opus"];
+  const virtual = [{ name: "smart", targets: [{ provider: "anthropic", model: "opus" }] }];
+  assert.equal(previewLeavesNoModels(parent, ["openai/*"], virtual), true);
+  assert.equal(previewLeavesNoModels(parent, ["smart"], virtual), false);
+  assert.equal(previewLeavesNoModels(parent, ["anthropic/*"], virtual), false);
+  assert.equal(previewLeavesNoModels(parent, [], virtual), false);
+  assert.equal(previewLeavesNoModels(null, ["openai/*"], virtual), false);
+  // Virtual models unknown: a typed name may be one, a wildcard cannot.
+  assert.equal(previewLeavesNoModels(parent, ["smart"], null), false);
+  assert.equal(previewLeavesNoModels(parent, ["openai/*", "*x"], null), false);
+  assert.equal(previewLeavesNoModels(parent, ["openai/*", "groq/"], null), true);
 });
 
 test("previewEffectiveModels intersects the parent's models with the typed selectors", () => {

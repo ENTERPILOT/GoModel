@@ -57,7 +57,8 @@ Das erste zutreffende Signal gewinnt:
    User-Turns. Folge-Requests senden dieses Präfix unverändert erneut, daher
    erhält ein Agent, der einfach seinen Verlauf wiederholt (Aider, Cline,
    Continue, …), ohne Änderungen am Client trotzdem eine stabile Session-ID
-   (`auto-…`).
+   (`auto-…`). Prompt-Cache-Marker (`cache_control`) werden ignoriert, weil
+   Clients sie bei jedem Turn auf die neueste Nachricht verschieben.
 
 Body-basierte Signale und die automatische Erkennung lesen den vollständigen
 JSON-Body von Chat-, Responses- und Messages-Requests (auch bei Chunked

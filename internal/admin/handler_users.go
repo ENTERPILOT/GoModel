@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +22,16 @@ type userNodeResponse struct {
 	// AllowedModels is the node's own allowlist; empty means it does not
 	// restrict models itself.
 	AllowedModels []string `json:"allowed_models"`
-	Description   string   `json:"description,omitempty"`
+	// DefaultModel, MaxReasoningEffort, and MaxOutputTokens are the node's
+	// own request policy; empty and zero mean the node sets none.
+	DefaultModel       string `json:"default_model,omitempty"`
+	MaxReasoningEffort string `json:"max_reasoning_effort,omitempty"`
+	MaxOutputTokens    int    `json:"max_output_tokens,omitempty"`
+	// RequestPolicy is the request policy in force on this path once its
+	// own and every ancestor's are combined, with the path each value comes
+	// from. Nil when no path sets any.
+	RequestPolicy *users.RequestPolicy `json:"request_policy,omitempty"`
+	Description   string               `json:"description,omitempty"`
 	// Configured reports whether a policy row exists for this exact path.
 	Configured bool `json:"configured"`
 	// Managed reports whether the policy is declared in config and read-only.
@@ -51,7 +61,28 @@ type userListResponse struct {
 type upsertUserRequest struct {
 	UserPath      string   `json:"user_path"`
 	AllowedModels []string `json:"allowed_models"`
-	Description   string   `json:"description,omitempty"`
+	// DefaultModel serves chat, Responses and Messages requests under the
+	// path that name neither a model nor a provider.
+	DefaultModel *string `json:"default_model,omitempty"`
+	// MaxReasoningEffort and MaxOutputTokens cap what requests under the
+	// path may send upstream, batches and /p/ passthrough excepted.
+	//
+	// These three are the node's request policy. A PUT replaces the
+	// allowlist and the description, but keeps a request policy field the
+	// body leaves out or sets to null: a client that does not know the
+	// field, such as a script written before it existed, must not lift a
+	// ceiling by saving the node. An empty string or 0 clears the field.
+	MaxReasoningEffort *string `json:"max_reasoning_effort,omitempty"`
+	MaxOutputTokens    *int    `json:"max_output_tokens,omitempty"`
+	Description        string  `json:"description,omitempty"`
+}
+
+// sentOr returns the value a request carries, or kept when it carries none.
+func sentOr[T any](sent *T, kept T) T {
+	if sent == nil {
+		return kept
+	}
+	return *sent
 }
 
 // ListUsers handles GET /admin/users. It returns the user-path tree derived
@@ -78,10 +109,16 @@ func (h *Handler) UpsertUser(c *echo.Context) error {
 	}
 	h.mutationMu.Lock()
 	defer h.mutationMu.Unlock()
+	// Read under the lock, so the request policy kept is the one the write
+	// replaces. A path without a row keeps nothing.
+	stored, _ := h.users.Get(req.UserPath)
 	if _, err := h.users.Upsert(c.Request().Context(), users.User{
-		UserPath:      req.UserPath,
-		AllowedModels: req.AllowedModels,
-		Description:   req.Description,
+		UserPath:           req.UserPath,
+		AllowedModels:      req.AllowedModels,
+		DefaultModel:       sentOr(req.DefaultModel, stored.DefaultModel),
+		MaxReasoningEffort: sentOr(req.MaxReasoningEffort, stored.MaxReasoningEffort),
+		MaxOutputTokens:    sentOr(req.MaxOutputTokens, stored.MaxOutputTokens),
+		Description:        req.Description,
 	}); err != nil {
 		return handleError(c, userWriteError(err))
 	}
@@ -112,9 +149,10 @@ func (h *Handler) DeleteUser(c *echo.Context) error {
 }
 
 // requireUserPathInScope rejects writes to user nodes outside the caller's
-// scope, and to the scope root itself: the model policy on the root is what
-// the tenant was granted, so only a global credential changes it. Unparseable
-// paths pass through so the service reports the usual validation error.
+// scope, and to the scope root itself: the policy on the root (its models,
+// its default model, its ceilings) is what the tenant was granted, so only a
+// global credential changes it. Unparseable paths pass through so the service
+// reports the usual validation error.
 func requireUserPathInScope(c *echo.Context, raw string) error {
 	scope := requestScope(c)
 	if scope.Global() {
@@ -149,24 +187,35 @@ func (h *Handler) userCatalog() []core.ModelSelector {
 // effectiveModels evaluates the catalog for a request carrying ctx (user path
 // and, for a key, its allowlist) through the virtual-models authorizer when
 // wired (model-side rows plus user policies), falling back to the user
-// policies alone. Nil without a catalog or any authorizer.
+// policies alone. The virtual models an allowlist grants by name follow the
+// catalog models. Nil without a catalog or any authorizer.
 func (h *Handler) effectiveModels(ctx context.Context, catalog []core.ModelSelector) []string {
 	if catalog == nil {
 		return nil
 	}
-	var allows func(context.Context, core.ModelSelector) bool
+	var allows func(core.ModelSelector) bool
 	switch {
 	case h.virtualModels != nil:
-		allows = h.virtualModels.AllowsModel
+		allows = func(selector core.ModelSelector) bool {
+			return h.virtualModels.AllowsModel(ctx, core.RequestedModelSelector{}, selector)
+		}
 	case h.users != nil:
-		allows = h.users.AllowsModel
+		allows = func(selector core.ModelSelector) bool { return h.users.AllowsModel(ctx, selector, "") }
 	default:
 		return nil
 	}
 	result := make([]string, 0, len(catalog))
 	for _, selector := range catalog {
-		if allows(ctx, selector) {
+		if allows(selector) {
 			result = append(result, selector.QualifiedModel())
+		}
+	}
+	if h.virtualModels != nil {
+		// A virtual model named like a catalog model is already listed.
+		for _, name := range h.virtualModels.GrantedByName(ctx) {
+			if !slices.Contains(result, name) {
+				result = append(result, name)
+			}
 		}
 	}
 	return result
@@ -204,6 +253,9 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 		node.Configured = true
 		node.Managed = user.Managed
 		node.Description = user.Description
+		node.DefaultModel = user.DefaultModel
+		node.MaxReasoningEffort = user.MaxReasoningEffort
+		node.MaxOutputTokens = user.MaxOutputTokens
 		if len(user.AllowedModels) > 0 {
 			node.AllowedModels = user.AllowedModels
 		}
@@ -242,6 +294,11 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 			if constraint.UserPath != userPath {
 				node.InheritedFrom = append(node.InheritedFrom, constraint.UserPath)
 			}
+		}
+		// Ancestors above a scoped caller's root still bound it, so the
+		// policy in force is reported whole, like the effective models.
+		if policy := h.users.RequestPolicy(userPath); !policy.IsZero() {
+			node.RequestPolicy = &policy
 		}
 		node.EffectiveModels = h.effectiveModels(core.WithEffectiveUserPath(context.Background(), userPath), catalog)
 		result = append(result, *node)

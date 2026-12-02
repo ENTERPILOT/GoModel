@@ -81,12 +81,15 @@ type Config struct {
 	Authenticator                   BearerTokenAuthenticator               // Optional: managed API key authenticator
 	MetricsEnabled                  bool                                   // Whether to expose Prometheus metrics endpoint
 	MetricsEndpoint                 string                                 // HTTP path for metrics endpoint (default: /metrics)
+	MetricsRequireAuth              bool                                   // Stop exempting the metrics endpoint from authentication; no effect when the gateway has none configured
 	BodySizeLimit                   string                                 // Max request body size (e.g., "10M", "1024K")
 	StreamStallTimeout              time.Duration                          // Max time one response write on a model route waits for the client to read; 0 disables
 	PprofEnabled                    bool                                   // Whether to expose debug profiling routes at /debug/pprof/*
 	RequestLogger                   requestlog.LoggerInterface             // Optional: Request logger for request/response logging
 	RequestLogReader                requestlog.Reader                      // Optional: request log lookup used for dashboard interaction continuations
 	UsageLogger                     usage.LoggerInterface                  // Optional: Usage logger for token tracking
+	ResponseCostEnabled             bool                                   // Return each model request's calculated cost to its caller (usage.cost in the body, and X-GoModel-Cost headers on buffered responses)
+	ResponseCostBilled              bool                                   // With ResponseCostEnabled: return the billed cost instead of the provider cost (markups enabled)
 	BudgetChecker                   BudgetChecker                          // Optional: per-user-path budget checker
 	RateLimiter                     RateLimiter                            // Optional: per-user-path rate limiter
 	UsageSummarizer                 UsageSummarizer                        // Optional: usage aggregates for the self-service GET /v1/usage endpoint
@@ -287,6 +290,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 
 	// Build list of paths that skip authentication
 	authSkipPaths := []string{"/health", "/health/ready", "/version"}
+	var authRequiredPaths []string
 
 	// Determine metrics path
 	metricsPath := config.ResolveMetricsEndpoint("")
@@ -295,11 +299,17 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		metricsPath = config.ResolveMetricsEndpointWithPprof(cfg.MetricsEndpoint, cfg.PprofEnabled)
 		// Prevent metrics endpoint from shadowing API routes (security: auth bypass)
 		if metricsPath != configuredPath && cfg.MetricsEndpoint != "" {
-			slog.Warn("metrics endpoint conflicts with API routes, using /metrics instead",
+			slog.Warn("metrics endpoint conflicts with API routes or is a route pattern, using /metrics instead",
 				"configured", cfg.MetricsEndpoint,
 				"normalized", configuredPath)
 		}
-		authSkipPaths = append(authSkipPaths, metricsPath)
+		if cfg.MetricsRequireAuth {
+			// Named explicitly so a custom path under another exemption, such
+			// as /swagger/* or an extension's public path, stays protected.
+			authRequiredPaths = append(authRequiredPaths, metricsPath)
+		} else {
+			authSkipPaths = append(authSkipPaths, metricsPath)
+		}
 	}
 
 	// Admin dashboard pages and static assets skip auth (/* enables prefix matching)
@@ -415,9 +425,16 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// Request logging runs before workflow resolution so early workflow resolution/validation
 	// failures are still logged. The middleware defers request capture and
 	// dynamically gates response capture on the final resolved workflow, so
-	// Audit=false still suppresses per-request capture work.
+	// RequestLogs=false still suppresses per-request capture work.
 	if cfg != nil && cfg.RequestLogger != nil && cfg.RequestLogger.Config().Enabled {
 		e.Use(requestlog.Middleware(cfg.RequestLogger))
+	}
+
+	// Registered after the request log middleware, so the request log capture
+	// sees the response as the client receives it, cost included. Not
+	// registered while off, so responses stay exactly as they are.
+	if cfg != nil && cfg.ResponseCostEnabled {
+		e.Use(responseCostMiddleware(cfg.ResponseCostBilled))
 	}
 
 	// Extension middleware runs after request log capture and before gateway auth so
@@ -437,6 +454,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 			Authenticator:         cfg.Authenticator,
 			RequestAuthenticators: cfg.RequestAuthenticators,
 			SkipPaths:             authSkipPaths,
+			RequiredPaths:         authRequiredPaths,
 			UserPathHeader:        userPathHeaderName,
 			RequireCredential:     cfg.MasterKeyDisabled,
 		}))

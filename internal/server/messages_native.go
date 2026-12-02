@@ -10,12 +10,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/streaming"
@@ -52,8 +54,12 @@ func (s *translatedInferenceService) canForwardMessagesNatively(ctx context.Cont
 		return false
 	}
 	// A forced reasoning effort or request parameters rewrite the request,
-	// which the verbatim body cannot carry.
-	if !s.inference().RequestOverrides(ctx, workflow).IsZero() {
+	// which the verbatim body cannot carry. Ceilings do not take a request off
+	// the native path: dispatchMessagesNative lowers max_tokens, the thinking
+	// config and output_config.effort where they stand in the body, so one
+	// above them keeps its anthropic-beta headers and every member the
+	// translation does not model (metadata, context_management).
+	if s.inference().RequestOverrides(ctx, workflow).Forces() {
 		return false
 	}
 	_, ok := s.provider.(core.RoutablePassthrough)
@@ -63,7 +69,8 @@ func (s *translatedInferenceService) canForwardMessagesNatively(ctx context.Cont
 // dispatchMessagesNative forwards the original Anthropic Messages body to the
 // resolved Anthropic provider and relays the provider-native response (JSON or
 // SSE) unchanged, with admission, request logging, and streaming usage accounting.
-func (s *translatedInferenceService) dispatchMessagesNative(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow) error {
+// decoded is the body as the gateway read it.
+func (s *translatedInferenceService) dispatchMessagesNative(c *echo.Context, req *core.ChatRequest, decoded *anthropicapi.MessagesRequest, workflow *core.Workflow) error {
 	passthroughProvider, ok := s.provider.(core.RoutablePassthrough)
 	if !ok {
 		return handleError(c, core.NewInvalidRequestError("provider passthrough is not supported by the current provider router", nil))
@@ -73,9 +80,16 @@ func (s *translatedInferenceService) dispatchMessagesNative(c *echo.Context, req
 	if err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
-	body, err = rewriteMessagesModel(body, req.Model)
+	// A request served by its user path's default model may name no model
+	// at all, so the resolved one is added where there is none to replace.
+	body, err = setMessagesModel(body, req.Model)
 	if err != nil {
 		return handleError(c, invalidRequestBodyError(c, err))
+	}
+	ceilings := nativeMessagesCeilings(workflow, s.inference().RequestOverrides(c.Request().Context(), workflow).Ceilings)
+	body, err = messagesBodyWithinCeilings(body, decoded, ceilings, modelAlwaysThinks(workflow))
+	if err != nil {
+		return handleError(c, err)
 	}
 
 	s.observeLiveProviderAttempts(c, workflow)
@@ -157,10 +171,35 @@ func rewriteMessagesModel(body []byte, model string) ([]byte, error) {
 	return replaceTopLevelMember(body, "model", encoded)
 }
 
+// setMessagesModel is rewriteMessagesModel for a body that may have no model
+// member: the member is then added at the start of the object.
+func setMessagesModel(body []byte, model string) ([]byte, error) {
+	if strings.TrimSpace(model) == "" {
+		return body, nil
+	}
+	encoded, err := json.Marshal(model)
+	if err != nil {
+		return nil, err
+	}
+	return spliceTopLevelMember(body, "model", encoded, true)
+}
+
 // replaceTopLevelMember returns body with the value of its top-level key
 // member replaced by value, splicing only those bytes. The body is returned
 // unchanged when the member is absent or already holds value.
 func replaceTopLevelMember(body []byte, key string, value []byte) ([]byte, error) {
+	return spliceTopLevelMember(body, key, value, false)
+}
+
+// spliceTopLevelMember is replaceTopLevelMember that, when add is set, puts
+// an absent member first in the object instead of leaving the body as it is.
+func spliceTopLevelMember(body []byte, key string, value []byte, add bool) ([]byte, error) {
+	return editTopLevelMember(body, key, add, func(json.RawMessage) ([]byte, error) { return value, nil })
+}
+
+// editTopLevelMember is spliceTopLevelMember whose value comes from edit,
+// which is given the member's current value, nil when it is absent.
+func editTopLevelMember(body []byte, key string, add bool, edit func(found json.RawMessage) ([]byte, error)) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.Token()
 	if err != nil {
@@ -174,6 +213,7 @@ func replaceTopLevelMember(body []byte, key string, value []byte) ([]byte, error
 	// gateway read and the one to rewrite.
 	var found json.RawMessage
 	var foundEnd int64
+	open, empty := dec.InputOffset(), !dec.More()
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -190,7 +230,25 @@ func replaceTopLevelMember(body []byte, key string, value []byte) ([]byte, error
 		found = raw
 		foundEnd = dec.InputOffset()
 	}
-	if found == nil || bytes.Equal(found, value) {
+	if found == nil && !add {
+		return body, nil
+	}
+	value, err := edit(found)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		member, err := json.Marshal(key)
+		if err != nil {
+			return nil, err
+		}
+		member = append(append(member, ':'), value...)
+		if !empty {
+			member = append(member, ',')
+		}
+		return slices.Concat(body[:open], member, body[open:]), nil
+	}
+	if bytes.Equal(found, value) {
 		return body, nil
 	}
 	// The decoder hands back the value's exact source bytes, and foundEnd

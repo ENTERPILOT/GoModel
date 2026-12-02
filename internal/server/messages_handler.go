@@ -159,6 +159,7 @@ func (s *translatedInferenceService) Messages(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	fillMessagesDefaultModel(c, decoded)
 	req, translateErr := anthropicapi.ToChatRequest(decoded)
 	if translateErr != nil {
 		// Content the canonical translation cannot represent (server-tool
@@ -198,7 +199,7 @@ func (s *translatedInferenceService) Messages(c *echo.Context) error {
 	// represent (server-tool history, …) still belongs upstream verbatim.
 	unsignedThinking := translateErr == nil && anthropicapi.HasUnsignedThinking(decoded)
 	if s.canForwardMessagesNatively(ctx, workflow, unsignedThinking) {
-		return s.dispatchMessagesNative(c, prepared, workflow)
+		return s.dispatchMessagesNative(c, prepared, decoded, workflow)
 	}
 	if translateErr != nil {
 		return handleError(c, translateErr)
@@ -221,6 +222,7 @@ func (s *translatedInferenceService) CountMessageTokens(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, invalidRequestBodyError(c, err))
 	}
+	fillMessagesDefaultModel(c, req)
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
@@ -250,7 +252,7 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 	// The count sends the prompt to the model's provider, so the caller must
 	// be allowed to use the model, exactly as for inference.
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(ctx, selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.NewRequestedModelSelector(req.Model, ""), selector); err != nil {
 			return 0, false, err
 		}
 	}

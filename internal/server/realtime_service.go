@@ -29,8 +29,9 @@ var (
 // realtimeService adapts Echo requests to the realtime websocket reverse proxy.
 // It stays a thin transport layer: validate, authorize, enforce budget, resolve
 // the upstream target (credential injection lives in the provider), then relay
-// frames verbatim. The realtime event schema is the wire format, so no request
-// or response translation happens here.
+// frames. The realtime event schema is the wire format, so no request or
+// response translation happens here; a provider with its own protocol brings a
+// translator in its target.
 type realtimeService struct {
 	provider        core.RoutableProvider
 	modelResolver   RequestModelResolver
@@ -105,6 +106,9 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 		return handleError(c, core.NewInvalidRequestError("model query parameter is required", nil))
 	}
 	registered := false
+	// requested is the model the caller named, which an allowlist may grant
+	// as a virtual model. A registered call keeps the name it was created by.
+	requested := core.NewRequestedModelSelector(model, providerHint)
 	if callID != "" {
 		callRoute, ok := s.calls.Lookup(callID)
 		switch {
@@ -118,12 +122,16 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 			if callRoute.Provider != "" {
 				providerHint = callRoute.Provider
 			}
+			requested = core.NewRequestedModelSelector(model, providerHint)
+			if callRoute.RequestedModel != "" {
+				requested = core.NewRequestedModelSelector(callRoute.RequestedModel, callRoute.RequestedProvider)
+			}
 		case model == "":
 			return handleError(c, core.NewNotFoundError("unknown call_id; pass model (and provider) query parameters to attach to a call created elsewhere"))
 		}
 	}
 
-	ctx, route, err := s.prepare(c, model, providerHint)
+	ctx, route, err := s.prepare(c, requested, model, providerHint)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -161,7 +169,10 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 		// usage; tapping the attach session too would double-count every response.
 		tap = nil
 	}
-	hooks := realtime.Hooks{OnServerFrame: tap}
+	// A provider with its own websocket protocol brings a translator that
+	// converts the session to and from the OpenAI event schema; without one the
+	// frames relay verbatim.
+	hooks := realtime.Hooks{OnServerFrame: tap, Translator: target.Translator}
 	// A provider that leaves the model out of the upstream URL (OpenAI
 	// transcription sessions) asks the gateway to pin the client's in-session
 	// model selection to the routed model the caller was authorized for.
@@ -210,13 +221,16 @@ func (s *realtimeService) recordMeteredUsage(route realtimeRoute, meter *usage.R
 // prepare resolves and authorizes the model, enforces budget, and stamps the
 // request id. It mirrors audioService.prepare so realtime sessions are gated by
 // the same model-access and budget rules as the other model endpoints.
-func (s *realtimeService) prepare(c *echo.Context, model, providerHint string) (context.Context, realtimeRoute, error) {
+// requested is the model the caller named, for the access check; it differs
+// from model only on an attach to a registered call, which runs on the
+// registered route.
+func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModelSelector, model, providerHint string) (context.Context, realtimeRoute, error) {
 	selector, err := resolveServiceModel(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
 	if err != nil {
 		return nil, realtimeRoute{}, err
 	}
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), requested, selector); err != nil {
 			return nil, realtimeRoute{}, err
 		}
 	}
