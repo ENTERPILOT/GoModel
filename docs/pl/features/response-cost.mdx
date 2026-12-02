@@ -162,8 +162,9 @@ Upstream może raportować własny `usage.cost`: robi to OpenRouter, a także in
   | ---- | ----- | ------- |
   | `cost_details` | obiekt usage | OpenRouter (na przykład `upstream_inference_cost`) |
   | `cost_in_usd_ticks` | obiekt usage | xAI |
+  | `cost_microdollars` | obiekt usage | TrustedRouter |
   | `cost` | korzeń odpowiedzi lub eventu, obok `usage` | Eden AI |
-  | `cost`, `cost_details`, `cost_in_usd_ticks` | `usage.raw_usage`, w którym odpowiedź embeddings i niektóre streamy niosą pola usage providera | providerzy wymienieni wyżej |
+  | `cost`, `cost_details`, `cost_in_usd_ticks`, `cost_microdollars` | `usage.raw_usage`, w którym odpowiedź embeddings i niektóre streamy niosą pola usage providera | providerzy wymienieni wyżej |
 
   To dokładnie te pola, z których GoModel odczytuje koszt providera do logu użycia: oba miejsca korzystają z jednej listy, więc pole, które GoModel zacznie czytać, będzie też usuwane. Przy wyłączonych narzutach przechodzą dokładnie tak, jak przyszły. GoModel nigdy żadnego z nich nie dodaje.
 - **Pola kosztu, którego GoModel nie zna, nie da się usunąć.** Provider, który zgłasza koszt requestu pod inną nazwą lub w innym miejscu, jest przekazywany razem z nim, z narzutami lub bez. Zanim zaczniesz odsprzedawać providera spoza tabeli, sprawdź, co zawierają jego odpowiedzi.

@@ -120,6 +120,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Together AI
 - Meta (Muse Spark)
 - OpenRouter
+- TrustedRouter
 - Z.ai
 - Alibaba Cloud Model Studio (Bailian)
 - Kilo AI

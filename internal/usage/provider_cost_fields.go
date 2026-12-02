@@ -7,6 +7,7 @@ const (
 	providerCostMember        = "cost"              // OpenRouter credits; Eden AI, at the response root
 	providerCostTicksMember   = "cost_in_usd_ticks" // xAI
 	providerCostDetailsMember = "cost_details"      // OpenRouter's breakdown of its cost
+	providerCostMicrosMember  = "cost_microdollars" // TrustedRouter
 )
 
 // RawUsageMember is the member of a usage object that holds the provider's
@@ -41,6 +42,7 @@ type ProviderCostField struct {
 var providerCostFields = []ProviderCostField{
 	{Name: providerCostMember},
 	{Name: providerCostTicksMember},
+	{Name: providerCostMicrosMember},
 	{Name: providerCostDetailsMember, Object: true},
 	{Name: providerCostMember, Root: true},
 }

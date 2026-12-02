@@ -762,6 +762,11 @@ providers:
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
 
+  trustedrouter:
+    type: trustedrouter
+    api_key: "${TRUSTEDROUTER_API_KEY}"
+    # base_url defaults to "https://api.trustedrouter.com/v1".
+
   chutes:
     type: chutes
     api_key: "${CHUTES_API_KEY}"
