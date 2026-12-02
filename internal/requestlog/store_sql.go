@@ -338,7 +338,11 @@ func (s *SQLStore) WriteBatch(ctx context.Context, entries []*LogEntry) error {
 			failed.add(chunk, err)
 			continue
 		}
-		for _, entry := range chunk {
+		for j, entry := range chunk {
+			if ctx.Err() != nil {
+				failed.add(entries[i+j:], fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, ctx.Err()))
+				return &failed
+			}
 			if entryErr := s.writeChunk(ctx, dialect, []*LogEntry{entry}); entryErr != nil {
 				failed.add([]*LogEntry{entry}, fmt.Errorf("failed to insert request log %s: %w", entry.ID, entryErr))
 			}
@@ -385,6 +389,9 @@ func (e *FailedEntriesError) add(entries []*LogEntry, err error) {
 }
 
 func (e *FailedEntriesError) Error() string {
+	if len(e.errs) == 0 {
+		return ErrPartialWrite.Error()
+	}
 	return errors.Join(e.errs...).Error()
 }
 

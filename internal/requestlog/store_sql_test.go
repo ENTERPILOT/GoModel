@@ -563,3 +563,22 @@ func TestRebuildingInterruptedIndexKeepsRequestLogsWritable(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLStoreWriteBatchNamesEveryEntryWhenCanceled(t *testing.T) {
+	runSQLStoreTest(t, 0, func(t *testing.T, store *SQLStore, _ sqlx.DB) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		now := time.Unix(1700000000, 0).UTC()
+
+		err := store.WriteBatch(ctx, []*LogEntry{testLogEntry("a", now), testLogEntry("b", now)})
+
+		var failed *FailedEntriesError
+		require.ErrorAs(t, err, &failed)
+		assert.Equal(t, []string{"a", "b"}, failed.FailedIDs)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestFailedEntriesErrorWithoutCauses(t *testing.T) {
+	assert.Equal(t, ErrPartialWrite.Error(), (&FailedEntriesError{}).Error())
+}

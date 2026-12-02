@@ -414,7 +414,9 @@ func TestLoggerFlushBatchPublishesFailedOnlyForNamedEntries(t *testing.T) {
 	events := publisher.snapshot()
 	require.Len(t, events, 2)
 	assert.Equal(t, LiveEventRequestLogFlushed, events[0].eventType)
+	assert.Same(t, good, events[0].entry)
 	assert.Equal(t, LiveEventRequestLogFailed, events[1].eventType)
+	assert.Same(t, bad, events[1].entry)
 }
 
 func TestMiddleware_UsesIngressFrameRequestBodyWithoutReadingStream(t *testing.T) {
