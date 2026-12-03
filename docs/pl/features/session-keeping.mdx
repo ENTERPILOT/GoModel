@@ -48,7 +48,10 @@ Wygrywa pierwszy pasujący sygnał:
    parsowane są zarówno obecny, jak i starszy format), `session_id` (konwencja
    OpenRouter), `litellm_session_id`, `prompt_cache_key` (Zed i inne klienty
    OpenAI, które używają jednego klucza cache na rozmowę) oraz referencje
-   `conversation` w `/v1/responses`.
+   `conversation` w `/v1/responses`. Request `/v1/responses`, który kontynuuje
+   zapisaną odpowiedź przez `previous_response_id` i nie wysyła innego
+   sygnału, dziedziczy sesję zapisaną przez GoModel dla tej odpowiedzi pod tą
+   samą ścieżką użytkownika; gdy jej brak, działa automatyczne wykrywanie.
 
 3. **Automatyczne wykrywanie** – requesty chat i responses bez jawnego sygnału
    są grupowane według początku rozmowy: modelu, kontekstu systemowego,

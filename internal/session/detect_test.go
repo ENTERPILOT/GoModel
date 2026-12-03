@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -288,6 +289,82 @@ func TestDetectNilReceiverAndSnapshot(t *testing.T) {
 	require.Empty(t, got)
 	got = newBuiltinDetector(true).Detect(nil, "")
 	require.Empty(t, got)
+}
+
+func responsesSnapshot(headers map[string][]string, body string) *core.RequestSnapshot {
+	return core.NewRequestSnapshot(
+		"POST", "/v1/responses", nil, nil, headers,
+		"application/json", []byte(body), false, "req-1", nil,
+	)
+}
+
+func TestDetectChainedInheritsPreviousResponseSession(t *testing.T) {
+	const followUp = `{"model":"gpt-4o","previous_response_id":" resp_1 ","input":"and then?"}`
+	stored := func(_ context.Context, id string) string {
+		if id == "resp_1" {
+			return "scoped-stored"
+		}
+		return ""
+	}
+	tests := []struct {
+		name       string
+		snapshot   *core.RequestSnapshot
+		autoDetect bool
+		previous   PreviousSession
+		want       string
+		wantAuto   bool
+	}{
+		{name: "follow-up takes the stored session", snapshot: responsesSnapshot(nil, followUp), autoDetect: true, previous: stored, want: "scoped-stored"},
+		{name: "inherits with content detection off", snapshot: responsesSnapshot(nil, followUp), previous: stored, want: "scoped-stored"},
+		{
+			name:       "header rule wins",
+			snapshot:   responsesSnapshot(map[string][]string{"X-Session-Id": {"explicit"}}, followUp),
+			autoDetect: true, previous: stored, want: "explicit",
+		},
+		{
+			name:       "body rule wins",
+			snapshot:   responsesSnapshot(nil, `{"model":"gpt-4o","prompt_cache_key":"cache-key","previous_response_id":"resp_1","input":"x"}`),
+			autoDetect: true, previous: stored, want: "cache-key",
+		},
+		{
+			name:       "unknown response falls back to content",
+			snapshot:   responsesSnapshot(nil, `{"model":"gpt-4o","previous_response_id":"resp_other","input":"x"}`),
+			autoDetect: true, previous: stored, wantAuto: true,
+		},
+		{
+			name:       "chat completions do not chain",
+			snapshot:   chatSnapshot(nil, `{"model":"gpt-4o","previous_response_id":"resp_1","messages":[{"role":"user","content":"x"}]}`),
+			autoDetect: true, previous: stored, wantAuto: true,
+		},
+		{name: "no lookup configured", snapshot: responsesSnapshot(nil, followUp), autoDetect: true, wantAuto: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newBuiltinDetector(tt.autoDetect).DetectChained(context.Background(), tt.snapshot, "", tt.previous)
+			if tt.wantAuto {
+				assert.True(t, strings.HasPrefix(got, "auto-"), "DetectChained() = %q, want auto- prefix", got)
+				return
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDetectChainedSkipsLookupWithoutPreviousResponse(t *testing.T) {
+	previous := func(context.Context, string) string {
+		t.Error("lookup called for a request that continues nothing")
+		return "scoped-stored"
+	}
+	bodies := []string{
+		`{"model":"gpt-4o","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":null,"input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":" ","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":"resp_1","previous_response_id":"resp_2","input":"hello"}`,
+	}
+	for _, body := range bodies {
+		got := newBuiltinDetector(true).DetectChained(context.Background(), responsesSnapshot(nil, body), "", previous)
+		assert.True(t, strings.HasPrefix(got, "auto-"), "DetectChained(%s) = %q, want auto- prefix", body, got)
+	}
 }
 
 func messagesSnapshot(body []byte) *core.RequestSnapshot {
