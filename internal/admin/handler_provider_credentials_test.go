@@ -1041,6 +1041,12 @@ func TestUpsertProviderCredential_ProxyURLChangesForm(t *testing.T) {
 			wantKeyProxy: []string{"", "socks5://egress:pw-aaaa1111@10.0.0.9:1080"},
 		},
 		{
+			name:         "a key stored twice keeps the password at its position in an edited proxy",
+			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-one"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:         `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"proxy_url":["socks5://egress:xxxxx@10.0.0.8:1080","` + masked + `"]}`,
+			wantKeyProxy: []string{"socks5://egress:pw-bbbb2222@10.0.0.8:1080", proxy},
+		},
+		{
 			name:      "a key's own proxy becomes the one proxy beside the provider's",
 			stored:    providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
 			body:      `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":"` + masked + `"}`,

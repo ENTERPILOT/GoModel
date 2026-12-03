@@ -536,20 +536,25 @@ func storedAPIKeySlots(incomingKeys []string, i int, storedKeys []string) []int 
 // storedKeyProxy returns the proxy stored for a key held at slots, from
 // proxies, the proxy each stored key uses, and own, the ones the keys name
 // themselves. A key stored twice has the proxy whose masked form incoming is,
-// the one at position i before the others, or, for an edited proxy, the first
-// it names itself, the proxy the provider uses for it.
+// the one at position i before the others. An edited proxy has the one at
+// position i or, moved to another position, the first the key names itself,
+// the proxy the provider uses for it.
 func storedKeyProxy(incoming string, i int, slots []int, proxies, own []string) string {
 	incoming = strings.TrimSpace(incoming)
 	named := func(slot int) bool {
 		return proxies[slot] != "" && redactProxyURL(proxies[slot]) == incoming
 	}
-	if slices.Contains(slots, i) && named(i) {
+	inPlace := slices.Contains(slots, i)
+	if inPlace && named(i) {
 		return proxies[i]
 	}
 	for _, slot := range slots {
 		if named(slot) {
 			return proxies[slot]
 		}
+	}
+	if inPlace && proxies[i] != "" {
+		return proxies[i]
 	}
 	for _, slot := range slots {
 		if slot < len(own) && own[slot] != "" {
