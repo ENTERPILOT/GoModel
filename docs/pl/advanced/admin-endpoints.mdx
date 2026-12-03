@@ -244,7 +244,7 @@ i bez nagłówka) są widoczne tylko dla globalnych administratorów.
 Ten sam zakres dotyczy obiektów cyklu życia `/v1`; zobacz
 [User Path → Własność obiektów](/pl/features/user-path#własność-obiektów).
 
-Strony Dashboard UI (`/admin/dashboard`) i zasoby statyczne (`/admin/static/*`) **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
+Strony Dashboard UI (`/admin/dashboard`), zasoby statyczne (`/admin/static/*`) oraz przekierowania do dashboardu z `/`, `/admin` i `/admin/` **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
 
 <Warning>
   Jeśli Twoja instancja GoModel jest publicznie dostępna, pamiętaj, że Dashboard
@@ -1101,6 +1101,11 @@ Dashboard to renderowana po stronie serwera strona HTML wbudowana w plik binarny
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+Gdy Dashboard UI jest włączony, otwarcie `http://localhost:8080/` lub `/admin`
+przekierowuje tutaj (`302`, więc wyłączenie UI lub zmiana `BASE_PATH` działa w
+przeglądarkach od razu). Przekierowywane są tylko `GET` i `HEAD`; requesty API
+do tych ścieżek działają jak dotąd.
 
 Zapewnia wizualny przegląd statystyk użycia i zarejestrowanych modeli na podstawie tych samych danych co powyższe endpointy REST API.
 

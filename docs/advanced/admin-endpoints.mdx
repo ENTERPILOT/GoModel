@@ -246,7 +246,7 @@ key and no header) are visible to global admins only.
 The same scope applies to `/v1` lifecycle objects; see
 [User Path → Object ownership](/features/user-path#object-ownership).
 
-The dashboard UI pages (`/admin/dashboard`) and static assets (`/admin/static/*`) **skip authentication** so the dashboard shell is accessible without configuring API keys in the browser — the data it loads still requires a key with dashboard access.
+The dashboard UI pages (`/admin/dashboard`), static assets (`/admin/static/*`), and the redirects to the dashboard from `/`, `/admin`, and `/admin/` **skip authentication** so the dashboard shell is accessible without configuring API keys in the browser — the data it loads still requires a key with dashboard access.
 
 <Warning>
   If your GoModel instance is publicly accessible, be aware that the dashboard
@@ -1128,6 +1128,11 @@ The dashboard is a server-rendered HTML page embedded in the GoModel binary. Acc
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+While the dashboard UI is enabled, opening `http://localhost:8080/` or
+`/admin` redirects there (`302`, so turning the UI off or changing `BASE_PATH`
+takes effect immediately in browsers). Only `GET` and `HEAD` are redirected; API
+requests to these paths are unaffected.
 
 It provides a visual overview of usage statistics and registered models using the same data as the REST API endpoints above.
 

@@ -315,6 +315,8 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// Admin dashboard pages and static assets skip auth (/* enables prefix matching)
 	if cfg != nil && cfg.AdminUIEnabled && cfg.DashboardHandler != nil {
 		authSkipPaths = append(authSkipPaths, "/admin/dashboard", "/admin/dashboard/*", "/admin/static/*")
+		// The redirects to the dashboard below; each matches exactly.
+		authSkipPaths = append(authSkipPaths, dashboardRedirectPaths...)
 	}
 	// When no bootstrap master key is configured, keep admin APIs reachable so
 	// the dashboard can recover managed-key access instead of locking itself
@@ -655,6 +657,16 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		e.HEAD("/admin/dashboard", cfg.DashboardHandler.Index)
 		e.HEAD("/admin/dashboard/*", cfg.DashboardHandler.Index)
 		e.HEAD("/admin/static/*", cfg.DashboardHandler.Static)
+
+		// A browser opening the gateway's root or /admin lands on the
+		// dashboard. The redirect is temporary (302): a permanent one is cached
+		// by browsers and would outlive turning the UI off or moving BASE_PATH.
+		// Extension routes register later and may still claim these paths.
+		redirectToDashboard := dashboardRedirect(config.JoinBasePath(basePath, "/admin/dashboard"))
+		for _, path := range dashboardRedirectPaths {
+			e.GET(path, redirectToDashboard)
+			e.HEAD(path, redirectToDashboard)
+		}
 	}
 
 	// Extension routes register after all core routes.
@@ -904,4 +916,15 @@ func parseBodySizeLimitBytes(limit string) int64 {
 	}
 
 	return value
+}
+
+// dashboardRedirectPaths are the paths a browser is sent from to the dashboard.
+var dashboardRedirectPaths = []string{"/", "/admin", "/admin/"}
+
+// dashboardRedirect answers with a temporary redirect to target, the
+// dashboard's public URL (BASE_PATH included).
+func dashboardRedirect(target string) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		return c.Redirect(http.StatusFound, target)
+	}
 }

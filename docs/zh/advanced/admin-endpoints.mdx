@@ -195,7 +195,7 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 相同的作用域也适用于 `/v1` 生命周期对象；参见
 [用户路径 → 对象归属](/zh/features/user-path#对象归属)。
 
-控制台 UI 页面（`/admin/dashboard`）和静态资源（`/admin/static/*`）**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
+控制台 UI 页面（`/admin/dashboard`）、静态资源（`/admin/static/*`）以及从 `/`、`/admin` 和 `/admin/` 到控制台的重定向**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
 
 <Warning>
   如果您的 GoModel 实例可公开访问，请注意控制台
@@ -889,6 +889,8 @@ curl "http://localhost:8080/admin/mcp-servers/catalog?user_path=/team/x" \
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+启用控制台 UI 时，打开 `http://localhost:8080/` 或 `/admin` 会重定向到这里（`302`，因此关闭 UI 或更改 `BASE_PATH` 会立即在浏览器中生效）。只有 `GET` 和 `HEAD` 会被重定向；发往这些路径的 API 请求不受影响。
 
 它使用与上述 REST API 端点相同的数据，以可视化方式概览用量统计和已注册的模型。
 
