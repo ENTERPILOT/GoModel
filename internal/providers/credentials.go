@@ -761,7 +761,13 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 		}
 	}
 	// A save rejects one key listed with two proxies
-	// (validateCredentialAPIKeyProxyURLs); here the first one named wins.
+	// (validateCredentialAPIKeyProxyURLs), but two references can resolve to
+	// one key later, at startup or on rotation. That fails too, so rotation
+	// keeps the running provider rather than send a key through the other
+	// key's proxy.
+	if err := checkKeyProxies(resolvedKeys); err != nil {
+		return ProviderConfig{}, err
+	}
 	resolvedKeys = dedupeKeys(resolvedKeys, resolvedValueSet)
 
 	before := stored.toRawProviderConfig()

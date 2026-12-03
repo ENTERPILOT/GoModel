@@ -77,7 +77,10 @@ func credentialDestinations(previous, cred *ManagedProviderCredential) []config.
 // that key had with the one it gets. Keys are matched by value, so removing
 // or reordering keys changes nothing, and moving a kept key to another proxy
 // does, whatever position it is saved at. A key the save adds is the
-// caller's own and has no stored destination.
+// caller's own and has no stored destination, but its proxy can still carry a
+// held secret, as in `http://user:${env:OPENAI_API_KEY}@elsewhere:3128`: a
+// new key's proxy that holds a secret reference counts as a new destination
+// unless the row already used that proxy.
 func keyProxyDestination(previous, cred *ManagedProviderCredential) config.SecretDestination {
 	before, after := proxiesByKey(previous), proxiesByKey(cred)
 	var stored, saved []string
@@ -92,6 +95,18 @@ func keyProxyDestination(previous, cred *ManagedProviderCredential) config.Secre
 		// Quoted, so a key without a proxy still takes its place in the
 		// comparison, which trims blank ends.
 		stored = append(stored, strconv.Quote(before[key]))
+		saved = append(saved, strconv.Quote(proxy))
+	}
+	used := make(map[string]bool, len(before)+1)
+	used[strings.TrimSpace(previous.ProxyURL)] = true
+	for _, proxy := range before {
+		used[proxy] = true
+	}
+	for key, proxy := range after {
+		if _, kept := before[key]; kept || used[proxy] || !config.HasSecretReference(proxy) {
+			continue
+		}
+		stored = append(stored, strconv.Quote(""))
 		saved = append(saved, strconv.Quote(proxy))
 	}
 	return config.SecretDestination{

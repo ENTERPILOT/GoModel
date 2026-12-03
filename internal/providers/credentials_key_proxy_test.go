@@ -125,6 +125,8 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 		{name: "unchanged", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA, proxyB}},
 		{name: "a key removed", keys: []string{"gsk-n", "gsk-b"}, proxies: []string{"", proxyB}},
 		{name: "keys reordered with their proxies", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyB, proxyA}},
+		{name: "a new key's proxy reuses a reference the row already used", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, proxyA}},
+		{name: "a new key's proxy holds a secret reference", keys: []string{"gsk-n", "gsk-c"}, proxies: []string{"", "http://user:${env:OPENAI_API_KEY}@elsewhere:3128"}, wantChanged: true},
 		{name: "a new key with its own proxy", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, "http://elsewhere:3128"}},
 		{name: "keys reordered under the same proxy list", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyA, proxyB}, wantChanged: true},
 		{name: "a kept key gets another proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, "http://elsewhere:3128"}, wantChanged: true},
@@ -149,4 +151,18 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Two stored references that come to resolve to one key with two different
+// proxies fail to build, as at startup, instead of keeping the first proxy.
+func TestCredentialsProviderConfigRejectsOneKeyWithTwoProxies(t *testing.T) {
+	ctx := t.Context()
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	stored := ManagedProviderCredential{Name: "accounts", Type: "test", APIKeys: []string{"${vault:a}", "${vault:b}"}, APIKeyProxyURLs: []string{"http://egress-a:3128", "http://egress-b:3128"}, Enabled: true}
+	resolved := cloneCredential(stored)
+	resolved.APIKeys = []string{"sk-same", "sk-same"}
+
+	_, err = svc.providerConfig(stored, resolved)
+	require.EqualError(t, err, "api_key_proxy_urls[0] and api_key_proxy_urls[1] set different proxies for the same API key")
 }
