@@ -96,7 +96,7 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 			if configured, ok := secrets.ConfiguredValue("providers." + name + ".proxy_url"); ok {
 				providerProxy, providerProxyConfigured = configured, true
 			}
-			proxies := KeyProxyList(providerProxy, p.Proxy.KeyURLs, len(keys))
+			proxies := keyProxyList(providerProxy, p.Proxy.KeyURLs, len(keys))
 			for i := range proxies {
 				own := i < len(p.Proxy.KeyURLs) && p.Proxy.KeyURLs[i] != ""
 				written := !own && providerProxyConfigured
@@ -120,11 +120,11 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 	return exported
 }
 
-// KeyProxyList returns a provider's proxies as a `proxy_url` list writes
+// keyProxyList returns a provider's proxies as a `proxy_url` list writes
 // them, one entry per key: the key's own proxy, or the provider's for a key
 // without one. A list has no entry for the whole provider, so its proxy is
 // written out for each key that uses it.
-func KeyProxyList(providerProxy string, keyProxies []string, keys int) []string {
+func keyProxyList(providerProxy string, keyProxies []string, keys int) []string {
 	list := make([]string, keys)
 	for i := range list {
 		list[i] = providerProxy
@@ -186,7 +186,7 @@ func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []s
 	listed := slices.ContainsFunc(m.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" })
 	if listed {
 		raw.APIKey, raw.APIKeys = "", slices.Clone(m.APIKeys)
-		raw.Proxy = config.ProviderProxy{KeyURLs: KeyProxyList(m.ProxyURL, m.APIKeyProxyURLs, len(m.APIKeys))}
+		raw.Proxy = config.ProviderProxy{KeyURLs: m.KeyProxies()}
 	} else {
 		raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
 	}

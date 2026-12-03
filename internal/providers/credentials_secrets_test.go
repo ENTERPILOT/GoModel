@@ -450,3 +450,57 @@ func TestCredentialsService_UnconfirmedSaveKeepsWhatItWrote(t *testing.T) {
 	cfg, _ = built.last()
 	assert.Equal(t, []string{"sk-2"}, cfg.APIKeys)
 }
+
+// A caller limited to its own secret references may save the two forms of
+// proxy_url in place of each other, and may not send a stored secret through
+// another proxy by saving its reference under a new key value.
+func TestCredentialsService_RestrictedSaveKeepsStoredSecretsOnTheirProxies(t *testing.T) {
+	const proxy = "http://egress:3128"
+	tests := []struct {
+		name        string
+		stored      ManagedProviderCredential
+		saved       ManagedProviderCredential
+		wantRefused bool
+	}{
+		{
+			name:   "one proxy saved as a list of it",
+			stored: ManagedProviderCredential{APIKeys: []string{"${vault:groq}"}, ProxyURL: proxy},
+			saved:  ManagedProviderCredential{APIKeys: []string{"${vault:groq}"}, APIKeyProxyURLs: []string{proxy}},
+		},
+		{
+			name:        "a stored reference under a new key value through a new proxy",
+			stored:      ManagedProviderCredential{APIKeys: []string{"${vault:groq}"}},
+			saved:       ManagedProviderCredential{APIKeys: []string{"x${vault:groq}"}, APIKeyProxyURLs: []string{"http://elsewhere:3128"}},
+			wantRefused: true,
+		},
+		{
+			name:        "a stored reference under a new key value through a new provider proxy",
+			stored:      ManagedProviderCredential{APIKeys: []string{"${vault:groq}"}},
+			saved:       ManagedProviderCredential{APIKeys: []string{"x${vault:groq}"}, ProxyURL: "http://elsewhere:3128"},
+			wantRefused: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vault := &secretVault{values: map[string]string{"groq": "gsk-resolved"}}
+			store := newFakeCredentialStore()
+			svc, _, _ := newSecretsTestService(t, store, vault)
+			for _, cred := range []*ManagedProviderCredential{&tt.stored, &tt.saved} {
+				cred.Name, cred.Type, cred.Enabled = "accounts", "test", true
+			}
+			require.NoError(t, svc.Upsert(t.Context(), tt.stored))
+
+			err := svc.Upsert(config.RestrictSecretReferences(t.Context()), tt.saved)
+			row, getErr := store.Get(t.Context(), "accounts")
+			require.NoError(t, getErr)
+			if tt.wantRefused {
+				require.ErrorIs(t, err, config.ErrSecretDestinationRestricted)
+				assert.Equal(t, tt.stored.APIKeys, row.APIKeys, "a refused save stores nothing")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.saved.APIKeyProxyURLs, row.APIKeyProxyURLs)
+			assert.Empty(t, row.ProxyURL)
+		})
+	}
+}

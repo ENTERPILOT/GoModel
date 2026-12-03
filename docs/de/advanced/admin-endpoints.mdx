@@ -833,11 +833,11 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 - `proxy_url` ist eine einzelne Proxy-URL oder ein Array, das einzelnen
   API-Keys einen eigenen Proxy gibt: Eintrag *n* ist der Proxy des Eintrags
   *n* in `api_keys`, und ein Key mit leerem Eintrag nutzt die gatewayweiten
-  Proxy-Einstellungen. Passwörter in einem Array werden genauso maskiert; ein maskiertes
-  behält das Passwort des für denselben Key gespeicherten Proxys. Für einen
-  nicht gespeicherten Key behält es das Passwort des einzigen gespeicherten
-  Proxys mit dieser maskierten URL; passen mehrere, wird das Speichern
-  abgelehnt. Siehe
+  Proxy-Einstellungen. Passwörter in einem Array werden genauso maskiert. Eine
+  unverändert zurückgesendete maskierte URL behält das Passwort, mit dem sie
+  gespeichert wurde, auch wenn sie zu einem anderen Key verschoben wird; eine
+  geänderte behält das Passwort des für denselben Key gespeicherten Proxys.
+  Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe

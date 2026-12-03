@@ -643,6 +643,28 @@ func sameStoredCredential(a, b *ManagedProviderCredential) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+// KeyProxies returns the proxy each API key leaves through, one entry per
+// key: the first proxy named for that key or, for a key without one, the
+// provider's. A key listed twice has one proxy, as it has when the provider
+// is built.
+func (m ManagedProviderCredential) KeyProxies() []string {
+	own := make(map[string]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		key = strings.TrimSpace(key)
+		if own[key] == "" && i < len(m.APIKeyProxyURLs) {
+			own[key] = strings.TrimSpace(m.APIKeyProxyURLs[i])
+		}
+	}
+	proxies := make([]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		proxies[i] = own[strings.TrimSpace(key)]
+		if proxies[i] == "" {
+			proxies[i] = strings.TrimSpace(m.ProxyURL)
+		}
+	}
+	return proxies
+}
+
 // comparableCredential clears what a store round trip may change without
 // changing the credential: the timestamps, an unset session stickiness read
 // back as its enabled default, and an empty list read back as nil or empty.

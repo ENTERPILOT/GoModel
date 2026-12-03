@@ -72,7 +72,12 @@ type upsertProviderCredentialRequest struct {
 	// stored password, also when the rest of the URL is edited; in an array it
 	// is kept from the proxy stored for the same key.
 	ProxyURL config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
-	Models   []string             `json:"models,omitempty"`
+	// RemovedAPIKeyProxyURLs catches api_key_proxy_urls, which proxy_url
+	// replaced before any release. A request still sending proxies there is
+	// refused: ignoring them would clear the stored ones and send those keys
+	// out without a proxy.
+	RemovedAPIKeyProxyURLs []any    `json:"api_key_proxy_urls,omitempty" swaggerignore:"true"`
+	Models                 []string `json:"models,omitempty"`
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
@@ -315,6 +320,10 @@ func (h *Handler) DeleteProviderCredential(c *echo.Context) error {
 // caller did not supply them, so the save may not repoint the credential
 // (config.WithKeptSecrets).
 func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string, req upsertProviderCredentialRequest) (providers.ManagedProviderCredential, []string, error) {
+	if len(req.RemovedAPIKeyProxyURLs) > 0 {
+		return providers.ManagedProviderCredential{}, nil, core.NewInvalidRequestError("api_key_proxy_urls was replaced by proxy_url; send the proxy of each API key as an array there", nil).
+			WithParam("api_key_proxy_urls")
+	}
 	current, err := h.providerCredentials.Get(ctx, name)
 	if err != nil && !errors.Is(err, providers.ErrCredentialNotFound) {
 		return providers.ManagedProviderCredential{}, nil, providerCredentialWriteError(err)
@@ -447,58 +456,54 @@ func mergeRedactedProxyURL(incoming, stored string) (string, error) {
 // and also returns the stored proxies it restored. A list with no proxy in it
 // is no proxy at all.
 //
-// The provider's proxy is restored from the one stored proxy its masked form
-// names, else from the provider's stored one. In a list, a masked password
-// is restored from the proxy stored for the same key or, for a key
-// that is not stored, from the one stored proxy its masked form names, so a
-// proxy password only reaches the user and host it was stored for:
+// A masked password is restored so that it only reaches the user and host it
+// was stored for:
 //
-//   - a masked key ("sk-pr***********7Qa#2") names its stored key, wherever
-//     it now sits;
-//   - a key sent in full is matched to the stored key of the same value;
-//   - a key that is new or was typed in again has no stored proxy, and keeps
-//     a password only when its proxy is the unedited masked form of exactly
-//     one stored proxy, which then goes back to the host it was stored for.
+//   - a proxy sent back as the view masked it keeps the password of the one
+//     stored proxy of that masked form, whichever key or form it is saved
+//     under;
+//   - an edited proxy keeps the password of the proxy stored for the same
+//     key, which a masked key ("sk-pr***********7Qa#2") names by its number
+//     and a key sent in full by its value, or of the provider's proxy when
+//     proxy_url is one proxy;
+//   - an edited proxy of a key that is new or was typed in again has no
+//     stored password to keep.
 //
-// The proxy stored for a key is its own or, without one, the provider's, so
-// the two forms can be saved in place of each other.
+// The proxy stored for a key is the one it leaves through
+// (ManagedProviderCredential.KeyProxies), so the two forms can be saved in
+// place of each other.
 func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, current *providers.ManagedProviderCredential) (merged config.ProviderProxy, kept []string, err error) {
 	var stored providers.ManagedProviderCredential
 	if current != nil {
 		stored = *current
 	}
-	storedProxies := providers.KeyProxyList(stored.ProxyURL, stored.APIKeyProxyURLs, len(stored.APIKeys))
+	keyProxies := stored.KeyProxies()
+	storedProxies := append(slices.Clone(keyProxies), stored.ProxyURL)
+	restore := func(value, fallback string) (string, error) {
+		storedProxy := uniqueMaskedProxy(value, storedProxies)
+		if storedProxy == "" {
+			storedProxy = fallback
+		}
+		restored, err := mergeRedactedProxyURL(value, storedProxy)
+		if err == nil && restored != strings.TrimSpace(value) {
+			kept = append(kept, restored)
+		}
+		return restored, err
+	}
 	if len(incoming.KeyURLs) == 0 {
-		// An unedited masked proxy keeps the password of the proxy it
-		// names, so a key's own proxy saved for every key is not given the
-		// provider's password.
-		storedProxy := stored.ProxyURL
-		if strings.TrimSpace(incoming.URL) != redactProxyURL(storedProxy) {
-			if named := uniqueMaskedProxy(incoming.URL, storedProxies); named != "" {
-				storedProxy = named
-			}
-		}
-		if merged.URL, err = mergeRedactedProxyURL(incoming.URL, storedProxy); err != nil {
+		if merged.URL, err = restore(incoming.URL, stored.ProxyURL); err != nil {
 			return config.ProviderProxy{}, nil, err
-		}
-		if merged.URL != strings.TrimSpace(incoming.URL) {
-			kept = append(kept, merged.URL)
 		}
 		return merged, kept, nil
 	}
 	merged.KeyURLs = make([]string, len(incoming.KeyURLs))
 	for i, value := range incoming.KeyURLs {
-		storedProxy := ""
-		if slots := storedAPIKeySlots(incomingKeys, i, stored.APIKeys); len(slots) > 0 {
-			storedProxy = storedKeyProxy(value, i, slots, storedProxies, stored.APIKeyProxyURLs)
-		} else {
-			storedProxy = uniqueMaskedProxy(value, append(storedProxies, stored.ProxyURL))
+		ofKey := ""
+		if slot := storedAPIKeySlot(incomingKeys, i, stored.APIKeys); slot >= 0 {
+			ofKey = keyProxies[slot]
 		}
-		if merged.KeyURLs[i], err = mergeRedactedProxyURL(value, storedProxy); err != nil {
+		if merged.KeyURLs[i], err = restore(value, ofKey); err != nil {
 			return config.ProviderProxy{}, nil, err
-		}
-		if merged.KeyURLs[i] != strings.TrimSpace(value) {
-			kept = append(kept, merged.KeyURLs[i])
 		}
 	}
 	for len(merged.KeyURLs) > 0 && merged.KeyURLs[len(merged.KeyURLs)-1] == "" {
@@ -510,58 +515,23 @@ func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, cu
 	return merged, kept, nil
 }
 
-// storedAPIKeySlots returns the indexes of the stored keys that incoming key
-// i stands for: the one its mask names, or each one of the same value. It
-// returns none for a key that is not stored.
-func storedAPIKeySlots(incomingKeys []string, i int, storedKeys []string) []int {
+// storedAPIKeySlot returns the index of the stored key that incoming key i
+// stands for: the one its mask names, or the first of the same value. It
+// returns -1 for a key that is not stored.
+func storedAPIKeySlot(incomingKeys []string, i int, storedKeys []string) int {
 	if i >= len(incomingKeys) {
-		return nil
+		return -1
 	}
 	if slot, masked := maskedAPIKeySlot(incomingKeys[i], i); masked {
 		if slot >= len(storedKeys) {
-			return nil
+			return -1
 		}
-		return []int{slot}
+		return slot
 	}
-	var slots []int
-	for slot, key := range storedKeys {
-		// Trimmed, as the provider compares keys when it is built.
-		if strings.TrimSpace(key) == strings.TrimSpace(incomingKeys[i]) {
-			slots = append(slots, slot)
-		}
-	}
-	return slots
-}
-
-// storedKeyProxy returns the proxy stored for a key held at slots, from
-// proxies, the proxy each stored key uses, and own, the ones the keys name
-// themselves. A key stored twice has the proxy whose masked form incoming is,
-// the one at position i before the others. An edited proxy has the one at
-// position i or, moved to another position, the first the key names itself,
-// the proxy the provider uses for it.
-func storedKeyProxy(incoming string, i int, slots []int, proxies, own []string) string {
-	incoming = strings.TrimSpace(incoming)
-	named := func(slot int) bool {
-		return proxies[slot] != "" && redactProxyURL(proxies[slot]) == incoming
-	}
-	inPlace := slices.Contains(slots, i)
-	if inPlace && named(i) {
-		return proxies[i]
-	}
-	for _, slot := range slots {
-		if named(slot) {
-			return proxies[slot]
-		}
-	}
-	if inPlace && proxies[i] != "" {
-		return proxies[i]
-	}
-	for _, slot := range slots {
-		if slot < len(own) && own[slot] != "" {
-			return own[slot]
-		}
-	}
-	return proxies[slots[0]]
+	// Trimmed, as the provider compares keys when it is built.
+	return slices.IndexFunc(storedKeys, func(key string) bool {
+		return strings.TrimSpace(key) == strings.TrimSpace(incomingKeys[i])
+	})
 }
 
 // uniqueMaskedProxy returns the stored proxy whose masked form is incoming,

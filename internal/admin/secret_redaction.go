@@ -52,13 +52,13 @@ func redactProxyURL(value string) string {
 }
 
 // redactProxy returns the proxies of cred as the view shows them, each as
-// redactProxyURL masks it: the provider's proxy, or one per API key when any
-// key has its own.
+// redactProxyURL masks it: the provider's proxy, or the proxy each API key
+// leaves through when any key has its own.
 func redactProxy(cred providers.ManagedProviderCredential) config.ProviderProxy {
 	if !slices.ContainsFunc(cred.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" }) {
 		return config.ProviderProxy{URL: redactProxyURL(cred.ProxyURL)}
 	}
-	proxies := providers.KeyProxyList(cred.ProxyURL, cred.APIKeyProxyURLs, len(cred.APIKeys))
+	proxies := cred.KeyProxies()
 	for i, proxy := range proxies {
 		proxies[i] = redactProxyURL(proxy)
 	}

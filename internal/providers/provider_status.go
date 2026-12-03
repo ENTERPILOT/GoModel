@@ -178,7 +178,7 @@ func sanitizedProxy(cfg ProviderConfig) config.ProviderProxy {
 	if len(cfg.APIKeyProxyURLs) == 0 {
 		return config.ProviderProxy{URL: httpclient.RedactProxyURL(cfg.ProxyURL)}
 	}
-	proxies := KeyProxyList(cfg.ProxyURL, cfg.APIKeyProxyURLs, len(cfg.APIKeys))
+	proxies := keyProxyList(cfg.ProxyURL, cfg.APIKeyProxyURLs, len(cfg.APIKeys))
 	for i, proxy := range proxies {
 		proxies[i] = httpclient.RedactProxyURL(proxy)
 	}

@@ -829,10 +829,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 - `proxy_url` to jeden URL proxy albo tablica, która nadaje pojedynczym
   kluczom API własne proxy: wpis *n* to proxy wpisu *n* z `api_keys`, a klucz
   z pustym wpisem używa ustawień proxy całego gatewaya. Hasła w tablicy są
-  maskowane tak samo; zamaskowane hasło zachowuje hasło proxy zapisanego dla tego
-  samego klucza. Dla klucza, który nie jest zapisany, zachowuje hasło
-  jedynego zapisanego proxy o tym zamaskowanym URL-u; gdy pasuje kilka, zapis
-  jest odrzucany. Zobacz
+  maskowane tak samo. Zamaskowany URL odesłany bez zmian zachowuje hasło, z
+  którym został zapisany, także po przeniesieniu do innego klucza; zmieniony
+  zachowuje hasło proxy zapisanego dla tego samego klucza. Zobacz
   [Proxy wychodzące](/pl/providers/outbound-proxy).
 - `billable: false` oznacza providera, za którego koszt wywołujący nie jest
   ci winien; zobacz [Budżety](/pl/features/budgets#providerzy-nierozliczani).
