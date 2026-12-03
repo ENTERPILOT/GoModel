@@ -830,7 +830,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   *n* ist der Proxy des Eintrags *n* in `api_keys`, und ein leerer Eintrag
   belässt diesen Key bei `proxy_url`. Passwörter werden wie in `proxy_url`
   maskiert; ein maskiertes behält das Passwort des für denselben Key
-  gespeicherten Proxys. Siehe
+  gespeicherten Proxys. Für einen nicht gespeicherten Key behält es das
+  Passwort des einzigen gespeicherten Proxys mit dieser maskierten URL; passen
+  mehrere, wird das Speichern abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe

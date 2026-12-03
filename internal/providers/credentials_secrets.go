@@ -58,8 +58,9 @@ func credentialReferenceFields(cred *ManagedProviderCredential) []credentialRefe
 // its secrets, against previous, the row it replaces, for
 // config.CheckSecretDestinations: the type, whose adapter has its own default
 // host; the base URL, which also carries the host-forming region or endpoint
-// of Azure and Bedrock; the backend, which switches Gemini between hosts; and
-// the outbound proxy. A new credential has none.
+// of Azure and Bedrock; the backend, which switches Gemini between hosts; the
+// outbound proxy; and the proxies of the API keys (keyProxyDestination). A new
+// credential has none.
 func credentialDestinations(previous, cred *ManagedProviderCredential) []config.SecretDestination {
 	if previous == nil {
 		return nil

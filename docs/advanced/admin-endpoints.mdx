@@ -856,7 +856,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 - `api_key_proxy_urls` gives single API keys their own proxy: entry *n* is
   the proxy of `api_keys` entry *n*, and an empty entry keeps `proxy_url` for
   that key. Passwords are masked like the one in `proxy_url`; a masked one
-  keeps the password of the proxy stored for the same key. See
+  keeps the password of the proxy stored for the same key. For a key that is
+  not stored, it keeps the password of the one stored proxy with that masked
+  URL; when several match, the save is rejected. See
   [Outbound Proxies](/providers/outbound-proxy#one-proxy-per-api-key).
 - `billable: false` marks a provider whose cost the caller does not owe you;
   see [Budgets](/features/budgets#non-billable-providers).
