@@ -53,7 +53,7 @@ import {
   vmFormIsRedirect,
   vmFormParamsValid,
   vmFormSelfOnly,
-  vmFormShowBalancingOptions,
+  vmFormShowFailoverOption,
   vmFormShowTargetEffort,
   vmFormShowWeights,
   vmFormTargetColumns,
@@ -1042,7 +1042,7 @@ test("removePrimaryTarget clears the primary when it is the only target", () => 
   assert.equal(vmFormIsRedirect(form), false);
 });
 
-test("strategy is always shown; weights and balancing options follow targets and strategy", () => {
+test("strategy is always shown; weights and the failover option follow targets and strategy", () => {
   // Single target: nothing balances yet, so the strategy carries a hint.
   let form = { target_model: "openai/gpt-4o", targets: [], strategy: "round_robin" };
   assert.equal(vmFormStrategyPending(form), true);
@@ -1056,18 +1056,19 @@ test("strategy is always shown; weights and balancing options follow targets and
   };
   assert.equal(vmFormStrategyPending(form), false);
   assert.equal(vmFormShowWeights(form), true);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Cost: weights disappear, the balancing options stay.
+  // Cost: weights disappear, the failover option stays.
   form.strategy = "cost";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Failover is a priority list: no weights, no session keeping (the primary
-  // is always retried first) and no failover opt-out (it always fails over).
+  // Failover is a priority list: no weights and no failover opt-out (it
+  // always fails over). Session keeping stays: it holds a session on the
+  // fallback that served it.
   form.strategy = "failover";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), false);
+  assert.equal(vmFormShowFailoverOption(form), false);
 
   // A blank second row already counts as a second target for the hint.
   const blank = defaultVirtualModelForm();

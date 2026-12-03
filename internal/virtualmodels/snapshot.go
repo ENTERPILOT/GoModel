@@ -43,6 +43,21 @@ func (e redirectEntry) sessionAffinity() bool {
 	return e.vm.SessionAffinity == nil || *e.vm.SessionAffinity
 }
 
+// followsFailover reports whether a session that a failover target served is
+// re-pinned to it: core keeps the redirect's session pins (session affinity
+// on, more than one target) and no route selector owns them.
+func (e *redirectEntry) followsFailover() bool {
+	if !e.sessionAffinity() || len(e.targets) < 2 {
+		return false
+	}
+	switch normalizeStrategy(e.strategy) {
+	case StrategyAdaptive, StrategyPlugin:
+		return false
+	default:
+		return true
+	}
+}
+
 // failover reports whether a request that fails on the chosen target is
 // retried on the redirect's other targets. Enabled unless explicitly disabled;
 // the failover strategy is a priority list and always fails over.
