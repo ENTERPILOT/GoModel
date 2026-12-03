@@ -147,11 +147,16 @@ type RealtimeRouter interface {
 
 // RealtimeHTTPTarget describes an upstream HTTPS endpoint for realtime call
 // signaling (WebRTC SDP exchange, ephemeral client secrets). Like the websocket
-// target, it carries only the dial URL and the credential headers to inject;
-// headers must never be logged.
+// target, it carries the URL, the credential headers to inject, and the
+// provider's outbound client; headers must never be logged.
 type RealtimeHTTPTarget struct {
 	URL     string
 	Headers http.Header
+	// HTTPClient is the provider's outbound client, so signaling leaves
+	// through the provider's proxy_url, its API keys' proxies, and an
+	// extension's proxy selection like its other HTTP calls. Nil uses the
+	// gateway's default client.
+	HTTPClient *http.Client
 }
 
 // RealtimeCallProvider is implemented by providers that expose OpenAI-compatible

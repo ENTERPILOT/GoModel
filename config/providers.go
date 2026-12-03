@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // RawProviderConfig is the YAML-sourced provider configuration before env var
 // overrides, credential filtering, or resilience merging. Exported so the
 // providers package can resolve it into a fully-configured ProviderConfig.
@@ -68,6 +70,20 @@ type RawProviderConfig struct {
 	// Supported by the openai and anthropic types. An API key, when also set,
 	// wins, matching the official SDKs.
 	WorkloadIdentity WorkloadIdentityConfig `yaml:"workload_identity"`
+}
+
+// HasProxy reports whether the provider sets proxy_url or a proxy for any of
+// its API keys. Blank values do not count, as provider resolution trims them.
+func (p RawProviderConfig) HasProxy() bool {
+	if strings.TrimSpace(p.ProxyURL) != "" {
+		return true
+	}
+	for _, proxy := range p.APIKeyProxyURLs {
+		if strings.TrimSpace(proxy) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // WorkloadIdentityConfig configures workload identity federation: the gateway
