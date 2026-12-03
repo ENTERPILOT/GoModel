@@ -70,6 +70,20 @@ type RawProviderConfig struct {
 	WorkloadIdentity WorkloadIdentityConfig `yaml:"workload_identity"`
 }
 
+// HasProxy reports whether the provider sets proxy_url or a proxy for any of
+// its API keys.
+func (p RawProviderConfig) HasProxy() bool {
+	if p.ProxyURL != "" {
+		return true
+	}
+	for _, proxy := range p.APIKeyProxyURLs {
+		if proxy != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // WorkloadIdentityConfig configures workload identity federation: the gateway
 // reads an identity token issued by its platform (Kubernetes, AWS, GCP,
 // Azure, GitHub Actions, SPIFFE) and exchanges it for a short-lived provider

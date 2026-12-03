@@ -91,9 +91,10 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   discovery included.
 - A request whose key was replaced while it was on its way fails rather than
   leave through another account's proxy.
-- Realtime WebRTC session setup, semantic-cache embeddings, and a provider's
-  built-in MCP servers are sent outside the provider's own connections: they
-  use the gateway-wide proxy settings, not `proxy_url` or a key's proxy.
+- Semantic-cache embeddings and a provider's built-in MCP servers are sent
+  outside the provider's own connections: they use the gateway-wide proxy
+  settings, not `proxy_url` or a key's proxy. GoModel logs a warning at
+  startup when such a provider has a proxy.
 - An invalid proxy URL skips the provider at startup, like an invalid
   `proxy_url`. So does a proxy written as `${VAR}` when `VAR` is unset: the
   key never goes out without its proxy.
@@ -123,9 +124,10 @@ rejected at startup and in the dashboard.
 ## Rules
 
 - A provider's `proxy_url` applies to what that provider sends over its own
-  connections: model discovery, inference, streaming, files, and batches.
-  Realtime WebRTC session setup, semantic-cache embeddings, and built-in MCP
-  servers use the gateway-wide proxy settings instead.
+  connections: model discovery, inference, streaming, realtime (WebRTC
+  included), files, and batches. Semantic-cache embeddings and built-in MCP
+  servers use the gateway-wide proxy settings instead, with a startup warning
+  when the provider has a proxy.
 - A provider with `proxy_url` ignores `HTTP_PROXY`, `HTTPS_PROXY`, and
   `NO_PROXY`. A provider without one keeps the process-wide behaviour.
 - An invalid `proxy_url` is a configuration error: the provider is skipped at

@@ -232,10 +232,14 @@ func (s *realtimeService) forwardRealtimeHTTP(ctx context.Context, target *core.
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	// The fallback keeps hand-constructed services (tests, embedded wiring)
+	// The provider's client carries its proxies. The fallbacks keep providers
+	// without one and hand-constructed services (tests, embedded wiring)
 	// working, but never with an unbounded client: signaling requests must
 	// honor the configured HTTP timeouts.
-	client := s.httpClient
+	client := target.HTTPClient
+	if client == nil {
+		client = s.httpClient
+	}
 	if client == nil {
 		client = httpclient.NewDefaultHTTPClient()
 	}

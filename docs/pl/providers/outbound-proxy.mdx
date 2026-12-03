@@ -90,9 +90,10 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   wykrywanie modeli.
 - Request, którego klucz został wymieniony w trakcie wysyłania, kończy się
   błędem, zamiast wyjść przez proxy innego konta.
-- Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
-  serwery MCP providera są wysyłane poza własnymi połączeniami providera:
-  używają ustawień proxy całego gatewaya, a nie `proxy_url` ani proxy klucza.
+- Embeddingi semantic cache i wbudowane serwery MCP providera są wysyłane poza
+  własnymi połączeniami providera: używają ustawień proxy całego gatewaya, a nie
+  `proxy_url` ani proxy klucza. GoModel loguje ostrzeżenie przy starcie, gdy
+  taki provider ma proxy.
 - Nieprawidłowy URL proxy powoduje pominięcie providera przy starcie, tak jak
   nieprawidłowy `proxy_url`. Tak samo działa proxy zapisane jako `${VAR}`, gdy
   `VAR` nie jest ustawiona: klucz nigdy nie wychodzi bez swojego proxy.
@@ -123,9 +124,10 @@ query lub fragment są odrzucane przy starcie i w dashboardzie.
 ## Zasady
 
 - `proxy_url` providera dotyczy tego, co ten provider wysyła własnymi
-  połączeniami: wykrywania modeli, inferencji, streamingu, plików i batchy.
-  Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
-  serwery MCP używają zamiast tego ustawień proxy całego gatewaya.
+  połączeniami: wykrywania modeli, inferencji, streamingu, realtime (również
+  WebRTC), plików i batchy. Embeddingi semantic cache i wbudowane serwery MCP
+  używają zamiast tego ustawień proxy całego gatewaya, z ostrzeżeniem przy
+  starcie, gdy provider ma proxy.
 - Provider z `proxy_url` ignoruje `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY`.
   Provider bez niego zachowuje zachowanie obowiązujące dla całego procesu.
 - Nieprawidłowy `proxy_url` to błąd konfiguracji: provider jest pomijany przy
