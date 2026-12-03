@@ -62,7 +62,8 @@ removed from the request URL once the auth middleware has read it.
 
 ### API version v1
 
-Recent Google Gen AI SDK releases default to API version `v1`, so a client
+The Google Gen AI SDKs default to API version `v1` (verified with `google-genai`
+and `@google/genai` 3.7.0; the JS SDK switched before that), so a client
 configured with only the gateway's base URL calls `/v1/models/...`, the
 OpenAI-compatible namespace. The generation methods are served there too, as an
 alias recorded under the same `/v1beta` templates: the OpenAI-compatible API has

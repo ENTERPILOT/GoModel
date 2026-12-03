@@ -66,7 +66,8 @@ func (h *Handler) ListModels(c *echo.Context) error {
 
 	resp, err := h.visibleModels(c)
 	if err != nil {
-		return handleError(c, err)
+		// In the caller's dialect, like the list itself.
+		return respondModelError(c, err)
 	}
 
 	// The models route is shared by both wire dialects. Anthropic SDK clients

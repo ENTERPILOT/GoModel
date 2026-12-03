@@ -404,6 +404,29 @@ func TestGeminiAPI_V1Alias(t *testing.T) {
 		assert.Contains(t, got.Message, "x-goog-api-key")
 	})
 
+	// A failing list answers each client in its own error envelope.
+	t.Run("list failure in the caller's envelope", func(t *testing.T) {
+		provider := &mockProvider{err: core.NewProviderError("openai", http.StatusBadGateway, "upstream down", nil)}
+		handler := NewHandler(provider, nil, nil, nil)
+		for name, tt := range map[string]struct {
+			header string
+			value  string
+			check  func(t *testing.T, rec *httptest.ResponseRecorder)
+		}{
+			"anthropic": {header: "anthropic-version", value: "2023-06-01", check: func(t *testing.T, rec *httptest.ResponseRecorder) {
+				assert.Equal(t, "error", echotest.Decode[map[string]any](t, rec)["type"])
+			}},
+			"gemini": {header: "x-goog-api-client", value: "google-genai-sdk/3.7.0", check: func(t *testing.T, rec *httptest.ResponseRecorder) {
+				assert.NotEmpty(t, geminiError(t, rec).Status)
+			}},
+		} {
+			c, rec := echotest.Get(t, "/v1/models", echotest.WithHeader(tt.header, tt.value))
+			require.NoError(t, handler.ListModels(c), name)
+			assert.GreaterOrEqual(t, rec.Code, http.StatusBadRequest, name)
+			tt.check(t, rec)
+		}
+	})
+
 	t.Run("OpenAI clients keep the OpenAI shape", func(t *testing.T) {
 		rec, _ := serve(t, http.MethodGet, "/v1/models", http.Header{"Authorization": {"Bearer " + masterKey}})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
