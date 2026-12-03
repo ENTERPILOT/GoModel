@@ -4,7 +4,14 @@
 // streams back in that format, independent of which provider serves the turn.
 package geminiapi
 
-import "github.com/goccy/go-json"
+import (
+	"bytes"
+	"strings"
+
+	"github.com/goccy/go-json"
+
+	"github.com/enterpilot/gomodel/internal/core"
+)
 
 // GenerateContentRequest is the incoming Gemini generateContent /
 // streamGenerateContent / countTokens request payload. Both camelCase and
@@ -60,11 +67,8 @@ func (r *GenerateContentRequest) EffectiveGenerationConfig() *GenerationConfig {
 	return r.GenerationConfigSnake
 }
 
-// EffectiveCachedContent returns cachedContent or its snake_case fallback.
-func (r *GenerateContentRequest) EffectiveCachedContent() string {
-	if r == nil {
-		return ""
-	}
+// effectiveCachedContent returns cachedContent or its snake_case fallback.
+func (r *GenerateContentRequest) effectiveCachedContent() string {
 	if r.CachedContent != "" {
 		return r.CachedContent
 	}
@@ -221,22 +225,23 @@ type FunctionResponse struct {
 
 // GenerationConfig captures Gemini sampling, output format, and thinking knobs.
 type GenerationConfig struct {
-	Temperature           *float64        `json:"temperature,omitempty"`
-	TopP                  *float64        `json:"topP,omitempty"`
-	TopPSnake             *float64        `json:"top_p,omitempty"`
-	TopK                  *int            `json:"topK,omitempty"`
-	TopKSnake             *int            `json:"top_k,omitempty"`
-	MaxOutputTokens       *int            `json:"maxOutputTokens,omitempty"`
-	MaxOutputTokensSnake  *int            `json:"max_output_tokens,omitempty"`
-	StopSequences         []string        `json:"stopSequences,omitempty"`
-	StopSequencesSnake    []string        `json:"stop_sequences,omitempty"`
-	ResponseMimeType      string          `json:"responseMimeType,omitempty"`
-	ResponseMimeTypeSnake string          `json:"response_mime_type,omitempty"`
-	ResponseSchema        json.RawMessage `json:"responseSchema,omitempty" swaggertype:"object"`
-	ResponseSchemaSnake   json.RawMessage `json:"response_schema,omitempty" swaggertype:"object"`
-	ResponseJSONSchema    json.RawMessage `json:"responseJsonSchema,omitempty" swaggertype:"object"`
-	ThinkingConfig        *ThinkingConfig `json:"thinkingConfig,omitempty"`
-	ThinkingConfigSnake   *ThinkingConfig `json:"thinking_config,omitempty"`
+	Temperature             *float64        `json:"temperature,omitempty"`
+	TopP                    *float64        `json:"topP,omitempty"`
+	TopPSnake               *float64        `json:"top_p,omitempty"`
+	TopK                    *int            `json:"topK,omitempty"`
+	TopKSnake               *int            `json:"top_k,omitempty"`
+	MaxOutputTokens         *int            `json:"maxOutputTokens,omitempty"`
+	MaxOutputTokensSnake    *int            `json:"max_output_tokens,omitempty"`
+	StopSequences           []string        `json:"stopSequences,omitempty"`
+	StopSequencesSnake      []string        `json:"stop_sequences,omitempty"`
+	ResponseMimeType        string          `json:"responseMimeType,omitempty"`
+	ResponseMimeTypeSnake   string          `json:"response_mime_type,omitempty"`
+	ResponseSchema          json.RawMessage `json:"responseSchema,omitempty" swaggertype:"object"`
+	ResponseSchemaSnake     json.RawMessage `json:"response_schema,omitempty" swaggertype:"object"`
+	ResponseJSONSchema      json.RawMessage `json:"responseJsonSchema,omitempty" swaggertype:"object"`
+	ResponseJSONSchemaSnake json.RawMessage `json:"response_json_schema,omitempty" swaggertype:"object"`
+	ThinkingConfig          *ThinkingConfig `json:"thinkingConfig,omitempty"`
+	ThinkingConfigSnake     *ThinkingConfig `json:"thinking_config,omitempty"`
 }
 
 func (g *GenerationConfig) effectiveTopP() *float64 {
@@ -267,14 +272,14 @@ func (g *GenerationConfig) effectiveResponseMimeType() string {
 	return g.ResponseMimeTypeSnake
 }
 
+// effectiveResponseSchema returns the Gemini (OpenAPI-style) response schema.
 func (g *GenerationConfig) effectiveResponseSchema() json.RawMessage {
-	if len(g.ResponseJSONSchema) > 0 {
-		return g.ResponseJSONSchema
-	}
-	if len(g.ResponseSchema) > 0 {
-		return g.ResponseSchema
-	}
-	return g.ResponseSchemaSnake
+	return firstRaw(g.ResponseSchema, g.ResponseSchemaSnake)
+}
+
+// effectiveResponseJSONSchema returns the JSON Schema form of the response schema.
+func (g *GenerationConfig) effectiveResponseJSONSchema() json.RawMessage {
+	return firstRaw(g.ResponseJSONSchema, g.ResponseJSONSchemaSnake)
 }
 
 func (g *GenerationConfig) effectiveThinkingConfig() *ThinkingConfig {
@@ -332,14 +337,25 @@ type FunctionDeclaration struct {
 	ParametersJSONSchemaSnake json.RawMessage `json:"parameters_json_schema,omitempty" swaggertype:"object"`
 }
 
+// effectiveParametersJSONSchema returns the JSON Schema form of the parameters.
+func (d FunctionDeclaration) effectiveParametersJSONSchema() json.RawMessage {
+	return firstRaw(d.ParametersJSONSchema, d.ParametersJSONSchemaSnake)
+}
+
+// effectiveParameters returns the declaration's parameter schema in whichever
+// form it was sent.
 func (d FunctionDeclaration) effectiveParameters() json.RawMessage {
-	if len(d.ParametersJSONSchema) > 0 {
-		return d.ParametersJSONSchema
+	return firstRaw(d.ParametersJSONSchema, d.ParametersJSONSchemaSnake, d.Parameters)
+}
+
+// firstRaw returns the first value that is present and not JSON null.
+func firstRaw(values ...json.RawMessage) json.RawMessage {
+	for _, raw := range values {
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !core.IsJSONNull(trimmed) {
+			return trimmed
+		}
 	}
-	if len(d.ParametersJSONSchemaSnake) > 0 {
-		return d.ParametersJSONSchemaSnake
-	}
-	return d.Parameters
+	return nil
 }
 
 // ToolConfig constrains how the model selects declared tools.
@@ -365,11 +381,19 @@ type FunctionCallingConfig struct {
 	AllowedFunctionNamesSnake []string `json:"allowed_function_names,omitempty"`
 }
 
+// effectiveAllowedFunctionNames returns the non-blank allowed function names.
 func (fc *FunctionCallingConfig) effectiveAllowedFunctionNames() []string {
-	if len(fc.AllowedFunctionNames) > 0 {
-		return fc.AllowedFunctionNames
+	names := fc.AllowedFunctionNames
+	if len(names) == 0 {
+		names = fc.AllowedFunctionNamesSnake
 	}
-	return fc.AllowedFunctionNamesSnake
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // GenerateContentResponse is the Gemini generateContent / streamGenerateContent

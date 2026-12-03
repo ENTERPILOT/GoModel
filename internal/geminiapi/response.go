@@ -1,18 +1,13 @@
 package geminiapi
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
-
-var defaultSupportedGenerationMethods = []string{
-	"generateContent",
-	"streamGenerateContent",
-	"countTokens",
-}
 
 // FromChatResponse converts a canonical *core.ChatResponse into a Gemini
 // *GenerateContentResponse.
@@ -40,7 +35,8 @@ func FromChatResponse(resp *core.ChatResponse) *GenerateContentResponse {
 		}
 		if text := core.ExtractTextContent(choice.Message.Content); text != "" {
 			parts = append(parts, Part{
-				Text: text,
+				Text:             text,
+				ThoughtSignature: thoughtSignatureFromFields(choice.Message.ExtraFields),
 			})
 		}
 		for _, tc := range choice.Message.ToolCalls {
@@ -75,7 +71,14 @@ func ModelInfoFromCore(model core.Model) ModelInfo {
 	info := ModelInfo{
 		Name:                       "models/" + model.ID,
 		DisplayName:                model.ID,
-		SupportedGenerationMethods: append([]string(nil), defaultSupportedGenerationMethods...),
+		SupportedGenerationMethods: []string{},
+	}
+	if generatesContent(model.Metadata) {
+		info.SupportedGenerationMethods = []string{
+			core.GeminiActionGenerateContent,
+			core.GeminiActionStreamGenerateContent,
+			core.GeminiActionCountTokens,
+		}
 	}
 	if model.Metadata != nil {
 		if model.Metadata.DisplayName != "" {
@@ -90,6 +93,22 @@ func ModelInfoFromCore(model core.Model) ModelInfo {
 		}
 	}
 	return info
+}
+
+// generatesContent reports whether a model serves chat, which is what
+// generateContent is translated to: its modes name chat or responses. A model
+// with no recorded mode is assumed to, unless it is catalogued as a utility
+// model (moderation, OCR, search).
+func generatesContent(metadata *core.ModelMetadata) bool {
+	if metadata == nil {
+		return true
+	}
+	if len(metadata.Modes) == 0 {
+		return !slices.Contains(metadata.Categories, core.CategoryUtility)
+	}
+	return slices.ContainsFunc(metadata.Modes, func(mode string) bool {
+		return mode == "chat" || mode == "responses"
+	})
 }
 
 // FromModels formats GoModel's catalog as a Gemini ListModelsResponse.
@@ -139,26 +158,16 @@ func thoughtSignatureFromFields(fields core.UnknownJSONFields) string {
 	return ""
 }
 
+// parseToolArgs decodes a tool call's arguments string into the JSON object
+// functionCall.args holds. Anything else (empty, null, an array, a scalar,
+// invalid JSON) becomes {}: Gemini SDKs decode args as an object only, and
+// wrapping the value in a made-up field would change the tool's input.
 func parseToolArgs(rawArgs string) map[string]any {
-	trimmed := strings.TrimSpace(rawArgs)
-	if trimmed == "" || trimmed == "null" {
+	var args map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(rawArgs)), &args); err != nil || args == nil {
 		return map[string]any{}
 	}
-	var decoded any
-	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
-		return map[string]any{"_raw": trimmed}
-	}
-	switch v := decoded.(type) {
-	case nil:
-		return map[string]any{}
-	case map[string]any:
-		if v == nil {
-			return map[string]any{}
-		}
-		return v
-	default:
-		return map[string]any{"value": v}
-	}
+	return args
 }
 
 func mapFinishReason(finishReason string) string {
@@ -173,9 +182,6 @@ func mapFinishReason(finishReason string) string {
 }
 
 func usageMetadataFromCore(usage core.Usage) *UsageMetadata {
-	prompt := usage.PromptTokens
-	candidates := usage.CompletionTokens
-
 	thoughts := 0
 	if usage.CompletionTokensDetails != nil && usage.CompletionTokensDetails.ReasoningTokens > 0 {
 		thoughts = usage.CompletionTokensDetails.ReasoningTokens
@@ -191,15 +197,22 @@ func usageMetadataFromCore(usage core.Usage) *UsageMetadata {
 	} else if c := intFromRaw(usage.RawUsage["cache_read_input_tokens"]); c > 0 {
 		cached = c
 	}
+	return newUsageMetadata(usage.PromptTokens, usage.CompletionTokens, thoughts, cached, usage.TotalTokens)
+}
 
-	total := usage.TotalTokens
-	if total == 0 && (prompt > 0 || candidates > 0) {
-		total = prompt + candidates
+// newUsageMetadata renders chat token counts in the Gemini shape. Chat
+// completion tokens include reasoning, while Gemini reports thoughts apart
+// from candidatesTokenCount (total = prompt + candidates + thoughts), so the
+// reasoning tokens are taken out of the candidates. The response and the
+// stream converter both render through here so the two agree.
+func newUsageMetadata(prompt, completion, thoughts, cached, total int) *UsageMetadata {
+	thoughts = min(max(thoughts, 0), completion)
+	if total == 0 {
+		total = prompt + completion
 	}
-
 	return &UsageMetadata{
 		PromptTokenCount:        prompt,
-		CandidatesTokenCount:    candidates,
+		CandidatesTokenCount:    completion - thoughts,
 		ThoughtsTokenCount:      thoughts,
 		CachedContentTokenCount: cached,
 		TotalTokenCount:         total,

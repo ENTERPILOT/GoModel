@@ -326,28 +326,30 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 	return core.NewAuthenticationError("", message).WithCode(code)
 }
 
-// requestAuthToken extracts the caller's credential from the request. The
-// primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
-// "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
-// clients work without switching their auth configuration. A non-empty
-// errMessage describes why no token could be extracted.
-const missingCredentialsErrorMessage = "missing credentials: send 'Authorization: Bearer <token>', 'x-api-key: <token>', or 'x-goog-api-key: <token>'"
+const (
+	missingCredentialsErrorMessage       = "missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'"
+	missingGeminiCredentialsErrorMessage = "missing credentials: send 'x-goog-api-key: <token>' or 'Authorization: Bearer <token>'"
+)
 
 // requestAuthToken extracts the caller's credential from the request. The
 // primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
-// "x-api-key: <token>" and Gemini-native "x-goog-api-key: <token>" headers are
-// accepted as fallbacks so native SDK clients work without switching their auth
-// configuration. A non-empty errMessage describes why no token could be
-// extracted.
+// "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
+// clients work without switching their auth configuration, and so is the
+// Gemini-native "x-goog-api-key: <token>" header on the Gemini routes. A
+// non-empty errMessage describes why no token could be extracted.
 func requestAuthToken(r *http.Request) (token, errMessage string) {
 	_, token, errMessage = extractExplicitAuthToken(r)
 	return token, errMessage
 }
 
+// extractExplicitAuthToken is requestAuthToken that also reports whether the
+// request carried a credential header at all, valid or not.
+//
+// x-goog-api-key is read on /v1beta routes only. Elsewhere it is not the
+// gateway's credential: on provider passthrough (/p/gemini/...) it is forwarded
+// upstream, so accepting a gateway key in it there would send that key to the
+// provider.
 func extractExplicitAuthToken(r *http.Request) (hasCred bool, token string, errMessage string) {
-	if r == nil {
-		return false, "", missingCredentialsErrorMessage
-	}
 	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 		const prefix = "Bearer "
 		if !strings.HasPrefix(authHeader, prefix) {
@@ -358,14 +360,17 @@ func extractExplicitAuthToken(r *http.Request) (hasCred bool, token string, errM
 	if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
 		return true, apiKey, ""
 	}
+	if !core.IsGeminiAPIPath(r.URL.Path) {
+		return false, "", missingCredentialsErrorMessage
+	}
 	if rawGoogKey := r.Header.Get("x-goog-api-key"); rawGoogKey != "" {
 		googKey := strings.TrimSpace(rawGoogKey)
 		if googKey == "" {
-			return true, "", missingCredentialsErrorMessage
+			return true, "", missingGeminiCredentialsErrorMessage
 		}
 		return true, googKey, ""
 	}
-	return false, "", missingCredentialsErrorMessage
+	return false, "", missingGeminiCredentialsErrorMessage
 }
 
 // managedDashboardAccessKey marks requests authenticated with a managed key.

@@ -126,7 +126,7 @@ func TestAuthMiddleware(t *testing.T) {
 			masterKey:      "secret-key-123",
 			authHeader:     "",
 			expectedStatus: http.StatusUnauthorized,
-			expectedBody:   `{"error":{"message":"missing credentials: send 'Authorization: Bearer <token>', 'x-api-key: <token>', or 'x-goog-api-key: <token>'","type":"authentication_error","param":null,"code":null}}`,
+			expectedBody:   `{"error":{"message":"missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'","type":"authentication_error","param":null,"code":null}}`,
 		},
 		{
 			name:           "valid x-api-key - allows request",
@@ -879,11 +879,24 @@ func TestAuthMiddleware_XGoogAPIKeyAndQueryRejection(t *testing.T) {
 			},
 			expectedStatus: http.StatusUnauthorized,
 		},
+		// Outside /v1beta the header is not the gateway's credential: on
+		// provider passthrough it is forwarded upstream.
+		{
+			name:           "x-goog-api-key is not a credential on OpenAI routes",
+			target:         "/v1/chat/completions",
+			headers:        map[string]string{"x-goog-api-key": "secret-key-123"},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "x-goog-api-key is not a credential on passthrough routes",
+			target:         "/p/gemini/v1beta/models/gemini-2.5-flash:generateContent",
+			headers:        map[string]string{"x-goog-api-key": "secret-key-123"},
+			expectedStatus: http.StatusUnauthorized,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := echo.New()
 			var trackedAuth *mockRequestAuthenticator
 			if len(tt.requestAuths) > 0 {
 				trackedAuth, _ = tt.requestAuths[0].(*mockRequestAuthenticator)
@@ -897,12 +910,12 @@ func TestAuthMiddleware_XGoogAPIKeyAndQueryRejection(t *testing.T) {
 				return c.String(http.StatusOK, "ok")
 			})
 
-			req := httptest.NewRequest(http.MethodPost, tt.target, nil)
+			opts := make([]echotest.Option, 0, len(tt.headers))
 			for k, v := range tt.headers {
-				req.Header.Set(k, v)
+				opts = append(opts, echotest.WithHeader(k, v))
 			}
-			rec := httptest.NewRecorder()
-			require.NoError(t, handler(e.NewContext(req, rec)))
+			c, rec := echotest.Post(t, tt.target, nil, opts...)
+			require.NoError(t, handler(c))
 			assert.Equal(t, tt.expectedStatus, rec.Code)
 			if trackedAuth != nil {
 				assert.Equal(t, tt.wantAuthCalls, trackedAuth.calls)

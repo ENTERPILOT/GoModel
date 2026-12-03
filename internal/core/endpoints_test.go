@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -168,32 +169,25 @@ func TestParseGeminiModelActionPath(t *testing.T) {
 			wantOK:     true,
 		},
 		{
-			name:       "url encoded colon before action",
-			path:       "/v1beta/models/deepseek-v4.1-flash%3AgenerateContent",
-			wantModel:  "deepseek-v4.1-flash",
+			// The path is already decoded (URL.Path): a literal "%3A" is part
+			// of the model ID ("%253A" on the wire), never an action separator.
+			name:       "literal percent sequence stays in the model",
+			path:       "/v1beta/models/odd%3Aname:generateContent",
+			wantModel:  "odd%3Aname",
 			wantAction: "generateContent",
 			wantOK:     true,
 		},
-		{
-			name:       "url encoded slash and colon in model",
-			path:       "/v1beta/models/tokenharbor%2Fdeepseek-v4.1-flash%3Afree%3AgenerateContent",
-			wantModel:  "tokenharbor/deepseek-v4.1-flash:free",
-			wantAction: "generateContent",
-			wantOK:     true,
-		},
+		{name: "literal percent-encoded colon is not an action separator", path: "/v1beta/models/m%3AgenerateContent", wantOK: false},
 		{name: "unknown action rejected", path: "/v1beta/models/deepseek-v4.1-flash-1017:unknown", wantOK: false},
 		{name: "missing action rejected", path: "/v1beta/models/deepseek-v4.1-flash-1017", wantOK: false},
 		{name: "empty model rejected", path: "/v1beta/models/:generateContent", wantOK: false},
 		{name: "whitespace model rejected", path: "/v1beta/models/   :generateContent", wantOK: false},
 		{name: "path traversal rejected", path: "/v1beta/models/../secret:generateContent", wantOK: false},
-		{name: "encoded path traversal rejected", path: "/v1beta/models/..%2Fsecret:generateContent", wantOK: false},
 		{name: "leading slash in model rejected", path: "/v1beta/models//secret:generateContent", wantOK: false},
 		{name: "trailing slash in model rejected", path: "/v1beta/models/secret/:generateContent", wantOK: false},
 		{name: "trailing colon in model rejected", path: "/v1beta/models/secret::generateContent", wantOK: false},
-		{name: "encoded question mark rejected", path: "/v1beta/models/secret%3Ffoo:generateContent", wantOK: false},
 		{name: "hash in model rejected", path: "/v1beta/models/secret#frag:generateContent", wantOK: false},
 		{name: "backslash in model rejected", path: "/v1beta/models/secret\\foo:generateContent", wantOK: false},
-		{name: "invalid escape rejected", path: "/v1beta/models/bad%ZZ:generateContent", wantOK: false},
 		{name: "wrong prefix rejected", path: "/v1/models/deepseek-v4.1-flash:generateContent", wantOK: false},
 	}
 
@@ -222,10 +216,9 @@ func TestParseGeminiModelPath(t *testing.T) {
 		{name: "generateContent action rejected", path: "/v1beta/models/m:generateContent", wantOK: false},
 		{name: "streamGenerateContent action rejected", path: "/v1beta/models/m:streamGenerateContent", wantOK: false},
 		{name: "countTokens action rejected", path: "/v1beta/models/m:countTokens", wantOK: false},
-		{name: "encoded action rejected", path: "/v1beta/models/m%3AgenerateContent", wantOK: false},
+		{name: "literal percent sequence is not decoded again", path: "/v1beta/models/m%3AgenerateContent", wantModel: "m%3AgenerateContent", wantOK: true},
 		{name: "path traversal rejected", path: "/v1beta/models/../secret", wantOK: false},
-		{name: "encoded path traversal rejected", path: "/v1beta/models/..%2Fsecret", wantOK: false},
-		{name: "empty whitespace rejected", path: "/v1beta/models/%20", wantOK: false},
+		{name: "empty whitespace rejected", path: "/v1beta/models/ ", wantOK: false},
 	}
 
 	for _, tt := range tests {
@@ -234,6 +227,28 @@ func TestParseGeminiModelPath(t *testing.T) {
 			require.Equal(t, tt.wantOK, ok, "ParseGeminiModelPath(%q)", tt.path)
 			require.Equal(t, tt.wantModel, model)
 		})
+	}
+}
+
+func TestRecordedEndpoint(t *testing.T) {
+	tests := map[string]string{
+		"/v1/chat/completions":                                           "/v1/chat/completions",
+		"/v1beta/models":                                                 "/v1beta/models",
+		"/v1beta/models/gpt-4o":                                          "/v1beta/models/gpt-4o",
+		"/v1beta/models/gpt-4o:generateContent":                          "/v1beta/models/{model}:generateContent",
+		"/v1beta/models/openai/gpt-4o:streamGenerateContent":             "/v1beta/models/{model}:streamGenerateContent",
+		"/v1beta/models/openrouter/deepseek-v4.1-flash:free:countTokens": "/v1beta/models/{model}:countTokens",
+		"/v1beta/models/gpt-4o:unknownAction":                            "/v1beta/models/gpt-4o:unknownAction",
+	}
+	for path, want := range tests {
+		got := RecordedEndpoint(path)
+		assert.Equal(t, want, got, path)
+		// A recorded template is what operation filters match.
+		if got != path {
+			paths, ok := PathsForOperation(OperationChatCompletions)
+			require.True(t, ok)
+			assert.Contains(t, paths.Exact, got)
+		}
 	}
 }
 

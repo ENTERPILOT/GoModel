@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
@@ -17,8 +16,8 @@ import (
 )
 
 // handleError converts gateway errors to an HTTP response, rendered in the wire
-// dialect of the request path (Anthropic envelope for /v1/messages, otherwise
-// the OpenAI-compatible envelope).
+// dialect of the request path (Anthropic envelope for /v1/messages, Gemini
+// envelope for /v1beta, otherwise the OpenAI-compatible envelope).
 func handleError(c *echo.Context, err error) error {
 	return writeGatewayError(c, recordHandledError(c, err))
 }
@@ -79,12 +78,12 @@ func recordClientClosedRequest(c *echo.Context, err error) *core.GatewayError {
 // writeGatewayError renders a gateway error in the request's wire dialect
 // without logging or request log enrichment, for callers that already recorded it.
 func writeGatewayError(c *echo.Context, gatewayErr *core.GatewayError) error {
-	if isGeminiErrorRequest(c) {
-		status, body := geminiapi.ErrorFromGateway(gatewayErr)
-		return c.JSON(status, body)
-	}
-	if requestDialect(c) == "anthropic" {
+	switch requestDialect(c) {
+	case "anthropic":
 		status, body := anthropicapi.ErrorFromGateway(gatewayErr)
+		return c.JSON(status, body)
+	case "gemini":
+		status, body := geminiapi.ErrorFromGateway(gatewayErr)
 		return c.JSON(status, body)
 	}
 	return c.JSON(gatewayErr.HTTPStatusCode(), gatewayErr.ToJSON())
@@ -226,43 +225,28 @@ func echoErrorMessage(err error, status int) string {
 func handleRouteNotFound(c *echo.Context) error {
 	r := c.Request()
 	notFound := core.NewNotFoundError("unknown API endpoint: " + r.Method + " " + r.URL.Path)
-	if isGeminiErrorRequest(c) {
-		status, body := geminiapi.ErrorFromGateway(notFound)
-		return c.JSON(status, body)
-	}
 	if requestDialect(c) == "anthropic" || r.Header.Get("anthropic-version") != "" {
 		status, body := anthropicapi.ErrorFromGateway(notFound)
 		return c.JSON(status, body)
 	}
-	return c.JSON(notFound.HTTPStatusCode(), notFound.ToJSON())
-}
-
-// isGeminiErrorRequest reports whether an unclassified request should render
-// errors in the Google Gemini JSON error envelope.
-func isGeminiErrorRequest(c *echo.Context) bool {
-	if c == nil || c.Request() == nil {
-		return false
-	}
-	dialect := requestDialect(c)
-	if dialect == "gemini" {
-		return true
-	}
-	if dialect != "" {
-		return false
-	}
-	r := c.Request()
-	return r.Header.Get("x-goog-api-key") != "" ||
-		r.URL.Path == "/v1beta" ||
-		strings.HasPrefix(r.URL.Path, "/v1beta/")
+	return writeGatewayError(c, notFound)
 }
 
 // requestDialect reports the ingress wire dialect classified for the request
-// path (e.g. "anthropic", "openai_compat"), or "" when unclassified.
+// path (e.g. "anthropic", "openai_compat"), or "" when unclassified. Every
+// /v1beta path is the Gemini dialect, classified or not, so an unknown model
+// action still answers a Gemini SDK in its own envelope. The path alone
+// decides: an x-goog-api-key header on another route (/v1/models) must not
+// turn that route's OpenAI error envelope into a Gemini one.
 func requestDialect(c *echo.Context) string {
 	if c == nil || c.Request() == nil {
 		return ""
 	}
-	return core.DescribeEndpointPath(c.Request().URL.Path).Dialect
+	path := c.Request().URL.Path
+	if core.IsGeminiAPIPath(path) {
+		return "gemini"
+	}
+	return core.DescribeEndpointPath(path).Dialect
 }
 
 // invalidRequestBodyError renders a request-body decode failure for the client.

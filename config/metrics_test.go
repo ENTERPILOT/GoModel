@@ -15,6 +15,8 @@ func TestResolveMetricsEndpoint(t *testing.T) {
 		"v1/models":              "/metrics",
 		"../v1/models":           "/metrics",
 		"/v1/models":             "/metrics",
+		"/v1beta":                "/metrics",
+		"/v1beta/models":         "/metrics",
 		"/p/internal":            "/metrics",
 		"/admin":                 "/metrics",
 		"/admin/auth-keys":       "/metrics",

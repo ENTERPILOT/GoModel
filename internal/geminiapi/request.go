@@ -16,23 +16,56 @@ import (
 // JSON object, returning a 400 *core.GatewayError on empty, malformed, or
 // multi-value payloads.
 func DecodeGenerateContentRequest(body []byte) (*GenerateContentRequest, error) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return nil, core.NewInvalidRequestError("request body is empty", nil)
-	}
-	if trimmed[0] != '{' {
-		return nil, core.NewInvalidRequestError("request body must be a JSON object", nil)
-	}
-
 	var req GenerateContentRequest
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	if err := dec.Decode(&req); err != nil {
-		return nil, core.NewInvalidRequestError("invalid request body: "+err.Error(), err)
-	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		return nil, core.NewInvalidRequestError("request body must contain a single JSON object", nil)
+	if err := decodeSingleObject(body, &req); err != nil {
+		return nil, err
 	}
 	return &req, nil
+}
+
+// DecodeCountTokensRequest parses a countTokens body into the request whose
+// input is counted. The Gemini API takes that input either as bare contents or
+// wrapped as {"generateContentRequest": {...}}, which is how the SDKs send a
+// count that includes the system instruction and the tools.
+func DecodeCountTokensRequest(body []byte) (*GenerateContentRequest, error) {
+	var req struct {
+		GenerateContentRequest
+		Wrapped      *GenerateContentRequest `json:"generateContentRequest"`
+		WrappedSnake *GenerateContentRequest `json:"generate_content_request"`
+	}
+	if err := decodeSingleObject(body, &req); err != nil {
+		return nil, err
+	}
+	wrapped := req.Wrapped
+	if wrapped == nil {
+		wrapped = req.WrappedSnake
+	}
+	if wrapped == nil {
+		return &req.GenerateContentRequest, nil
+	}
+	if len(req.Contents) > 0 {
+		return nil, core.NewInvalidRequestError("contents and generateContentRequest are mutually exclusive", nil).
+			WithParam("generateContentRequest")
+	}
+	return wrapped, nil
+}
+
+func decodeSingleObject(body []byte, v any) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return core.NewInvalidRequestError("request body is empty", nil)
+	}
+	if trimmed[0] != '{' {
+		return core.NewInvalidRequestError("request body must be a JSON object", nil)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := dec.Decode(v); err != nil {
+		return core.NewInvalidRequestError("invalid request body: "+err.Error(), err)
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return core.NewInvalidRequestError("request body must contain a single JSON object", nil)
+	}
+	return nil
 }
 
 // ToChatRequest translates a Gemini GenerateContentRequest into GoModel's
@@ -47,6 +80,13 @@ func ToChatRequest(model string, req *GenerateContentRequest, stream bool) (*cor
 	}
 	if len(req.Contents) == 0 {
 		return nil, core.NewInvalidRequestError("contents must not be empty", nil).WithParam("contents")
+	}
+
+	if strings.TrimSpace(req.effectiveCachedContent()) != "" {
+		// A cached content resource lives at Google and cannot be resolved for
+		// the provider serving this turn; dropping it would answer without the
+		// context the caller relies on.
+		return nil, core.NewInvalidRequestError("cachedContent is not supported on this endpoint", nil).WithParam("cachedContent")
 	}
 
 	messages, err := convertContents(req)
@@ -170,9 +210,7 @@ func convertContents(req *GenerateContentRequest) ([]core.Message, error) {
 		}
 	}
 
-	// Track open function call IDs per function name in FIFO order so
-	// subsequent functionResponse parts without explicit IDs correlate cleanly.
-	pendingToolCalls := make(map[string][]string)
+	pendingToolCalls := newToolCallIDs(req.Contents)
 
 	for msgIdx, content := range req.Contents {
 		role := strings.ToLower(strings.TrimSpace(content.Role))
@@ -233,7 +271,46 @@ func extractSystemText(sys *Content) (string, error) {
 	return strings.Join(texts, "\n"), nil
 }
 
-func convertTurnParts(msgIdx int, fallbackRole string, parts []Part, pendingToolCalls map[string][]string) ([]core.Message, error) {
+// toolCallIDs gives every function call an ID. Chat matches a tool result to
+// its call by ID, while Gemini function calls may carry none and are matched
+// by name and order.
+type toolCallIDs struct {
+	// pending holds the open call IDs per function name in FIFO order, so a
+	// functionResponse without an ID answers the oldest open call of its name.
+	pending map[string][]string
+	// used holds the function call IDs of the request, the client's and the
+	// generated ones, so a generated ID never repeats one of them.
+	used map[string]struct{}
+}
+
+func newToolCallIDs(contents []Content) *toolCallIDs {
+	ids := &toolCallIDs{pending: make(map[string][]string), used: make(map[string]struct{})}
+	for _, content := range contents {
+		for _, part := range content.Parts {
+			if fc := part.GetFunctionCall(); fc != nil {
+				if id := strings.TrimSpace(fc.ID); id != "" {
+					ids.used[id] = struct{}{}
+				}
+			}
+		}
+	}
+	return ids
+}
+
+// generate returns an ID for the part at the given position that no other
+// call of the request uses.
+func (ids *toolCallIDs) generate(msgIdx, partIdx int) string {
+	id := fmt.Sprintf("call_gemini_%d_%d", msgIdx, partIdx)
+	for n := 1; ; n++ {
+		if _, taken := ids.used[id]; !taken {
+			ids.used[id] = struct{}{}
+			return id
+		}
+		id = fmt.Sprintf("call_gemini_%d_%d_%d", msgIdx, partIdx, n)
+	}
+}
+
+func convertTurnParts(msgIdx int, fallbackRole string, parts []Part, pendingToolCalls *toolCallIDs) ([]core.Message, error) {
 	var (
 		out            []core.Message
 		toolMessages   []core.Message
@@ -278,6 +355,14 @@ func convertTurnParts(msgIdx int, fallbackRole string, parts []Part, pendingTool
 			continue
 		}
 		if fr := part.GetFunctionResponse(); fr != nil {
+			if fallbackRole == "assistant" {
+				// A tool result is the caller's answer to the model; in a model
+				// turn it would become a tool message the model wrote itself.
+				return nil, core.NewInvalidRequestError(
+					fmt.Sprintf("contents[%d].parts[%d].functionResponse belongs in a user turn, not a model turn", msgIdx, partIdx),
+					nil,
+				).WithParam("contents")
+			}
 			// Emit an earlier in-turn assistant tool_calls turn before recording its tool output.
 			if len(toolCalls) > 0 {
 				flushTools()
@@ -304,11 +389,11 @@ func convertTurnParts(msgIdx int, fallbackRole string, parts []Part, pendingTool
 				flushTools()
 				flushUser()
 			}
-			tc, callID, name, err := buildToolCall(msgIdx, partIdx, part, fc)
+			tc, callID, name, err := buildToolCall(msgIdx, partIdx, part, fc, pendingToolCalls)
 			if err != nil {
 				return nil, err
 			}
-			pendingToolCalls[name] = append(pendingToolCalls[name], callID)
+			pendingToolCalls.pending[name] = append(pendingToolCalls.pending[name], callID)
 			toolCalls = append(toolCalls, tc)
 			continue
 		}
@@ -336,7 +421,7 @@ func convertTurnParts(msgIdx int, fallbackRole string, parts []Part, pendingTool
 	return out, nil
 }
 
-func buildToolCall(msgIdx, partIdx int, part Part, fc *FunctionCall) (core.ToolCall, string, string, error) {
+func buildToolCall(msgIdx, partIdx int, part Part, fc *FunctionCall, ids *toolCallIDs) (core.ToolCall, string, string, error) {
 	name := strings.TrimSpace(fc.Name)
 	if name == "" {
 		return core.ToolCall{}, "", "", core.NewInvalidRequestError(
@@ -346,7 +431,7 @@ func buildToolCall(msgIdx, partIdx int, part Part, fc *FunctionCall) (core.ToolC
 	}
 	callID := strings.TrimSpace(fc.ID)
 	if callID == "" {
-		callID = fmt.Sprintf("call_gemini_%d_%d", msgIdx, partIdx)
+		callID = ids.generate(msgIdx, partIdx)
 	}
 	tc := core.ToolCall{
 		ID:   callID,
@@ -366,7 +451,8 @@ func buildToolCall(msgIdx, partIdx int, part Part, fc *FunctionCall) (core.ToolC
 	return tc, callID, name, nil
 }
 
-func resolveToolCallID(msgIdx, partIdx int, fr *FunctionResponse, pending map[string][]string) string {
+func resolveToolCallID(msgIdx, partIdx int, fr *FunctionResponse, ids *toolCallIDs) string {
+	pending := ids.pending
 	explicitID := strings.TrimSpace(fr.ID)
 	name := strings.TrimSpace(fr.Name)
 	if explicitID != "" {
@@ -380,7 +466,7 @@ func resolveToolCallID(msgIdx, partIdx int, fr *FunctionResponse, pending map[st
 			return callID
 		}
 	}
-	return fmt.Sprintf("call_gemini_%d_%d", msgIdx, partIdx)
+	return ids.generate(msgIdx, partIdx)
 }
 
 func removePendingID(pending map[string][]string, name, id string) {
@@ -535,273 +621,4 @@ func formatFunctionResponse(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return compact.String(), nil
-}
-
-func convertTools(tools []Tool) ([]map[string]any, error) {
-	if len(tools) == 0 {
-		return nil, nil
-	}
-	out := make([]map[string]any, 0, len(tools))
-	for tIdx, tool := range tools {
-		for dIdx, decl := range tool.EffectiveFunctionDeclarations() {
-			name := strings.TrimSpace(decl.Name)
-			if name == "" {
-				return nil, core.NewInvalidRequestError(
-					fmt.Sprintf("tools[%d].functionDeclarations[%d].name is required", tIdx, dIdx),
-					nil,
-				).WithParam("tools")
-			}
-			fn := map[string]any{"name": name}
-			if decl.Description != "" {
-				fn["description"] = decl.Description
-			}
-			if rawParams := bytes.TrimSpace(decl.effectiveParameters()); len(rawParams) > 0 && !core.IsJSONNull(rawParams) {
-				var parsed any
-				if err := json.Unmarshal(rawParams, &parsed); err != nil {
-					return nil, core.NewInvalidRequestError(
-						fmt.Sprintf("tools[%d].functionDeclarations[%d].parameters: %v", tIdx, dIdx, err),
-						err,
-					).WithParam("tools")
-				}
-				schemaMap, ok := parsed.(map[string]any)
-				if !ok {
-					return nil, core.NewInvalidRequestError(
-						fmt.Sprintf("tools[%d].functionDeclarations[%d].parameters must be a JSON object", tIdx, dIdx),
-						nil,
-					).WithParam("tools")
-				}
-				fn["parameters"] = normalizeSchemaObject(schemaMap)
-			}
-			out = append(out, map[string]any{
-				"type":     "function",
-				"function": fn,
-			})
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
-// normalizeSchemaObject lowers Gemini OpenAPI 3.0 schemas to standard
-// lowercase JSON Schema accepted by OpenAI/DeepSeek/Anthropic providers.
-func normalizeSchemaObject(schema map[string]any) map[string]any {
-	if schema == nil {
-		return nil
-	}
-	out := make(map[string]any, len(schema))
-	for key, val := range schema {
-		switch key {
-		case "nullable", "propertyOrdering":
-			// Gemini/OpenAPI-only metadata unsupported by OpenAI/DeepSeek JSON Schema.
-			continue
-		case "type":
-			switch t := val.(type) {
-			case string:
-				if lower, ok := normalizeSchemaTypeName(t); ok {
-					out["type"] = lower
-				}
-			case []any:
-				lowered := make([]any, 0, len(t))
-				for _, elem := range t {
-					if s, ok := elem.(string); ok {
-						if lower, ok := normalizeSchemaTypeName(s); ok {
-							lowered = append(lowered, lower)
-						}
-					} else {
-						lowered = append(lowered, elem)
-					}
-				}
-				if len(lowered) > 0 {
-					out["type"] = lowered
-				}
-			default:
-				out["type"] = val
-			}
-		case "required":
-			if reqSlice, ok := val.([]any); ok && len(reqSlice) == 0 {
-				continue
-			}
-			if val == nil {
-				continue
-			}
-			out["required"] = val
-		case "properties", "$defs", "definitions", "patternProperties":
-			if childMap, ok := val.(map[string]any); ok {
-				out[key] = normalizeSchemaMap(childMap)
-			} else {
-				out[key] = val
-			}
-		case "items", "additionalProperties", "not", "if", "then", "else":
-			out[key] = normalizeSchemaNode(val)
-		case "anyOf", "oneOf", "allOf", "prefixItems":
-			if slice, ok := val.([]any); ok {
-				normalized := make([]any, len(slice))
-				for i, item := range slice {
-					normalized[i] = normalizeSchemaNode(item)
-				}
-				out[key] = normalized
-			} else {
-				out[key] = val
-			}
-		default:
-			out[key] = val
-		}
-	}
-
-	if t, ok := out["type"].(string); ok && t == "object" {
-		if props, exists := out["properties"]; !exists || props == nil {
-			out["properties"] = map[string]any{}
-		}
-	}
-	return out
-}
-
-func normalizeSchemaTypeName(raw string) (string, bool) {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	return lower, lower != "" && lower != "type_unspecified"
-}
-
-func normalizeSchemaMap(m map[string]any) map[string]any {
-	out := make(map[string]any, len(m))
-	for name, val := range m {
-		// Property names are caller-defined parameter names (e.g. "type",
-		// "nullable") and must not be treated as schema keywords.
-		out[name] = normalizeSchemaNode(val)
-	}
-	return out
-}
-
-func normalizeSchemaNode(v any) any {
-	switch node := v.(type) {
-	case map[string]any:
-		return normalizeSchemaObject(node)
-	case []any:
-		out := make([]any, len(node))
-		for i, item := range node {
-			out[i] = normalizeSchemaNode(item)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func convertToolChoice(tc *ToolConfig) any {
-	fc := tc.effectiveFunctionCallingConfig()
-	if fc == nil {
-		return nil
-	}
-	switch strings.ToUpper(strings.TrimSpace(fc.Mode)) {
-	case "AUTO":
-		return "auto"
-	case "NONE":
-		return "none"
-	case "ANY":
-		allowed := fc.effectiveAllowedFunctionNames()
-		if len(allowed) == 1 {
-			if name := strings.TrimSpace(allowed[0]); name != "" {
-				return map[string]any{
-					"type":     "function",
-					"function": map[string]any{"name": name},
-				}
-			}
-		}
-		return "required"
-	default:
-		return nil
-	}
-}
-
-func applyGenerationConfig(chat *core.ChatRequest, cfg *GenerationConfig) error {
-	if cfg == nil {
-		return nil
-	}
-	chat.Temperature = cfg.Temperature
-	chat.TopP = cfg.effectiveTopP()
-	if maxTokens := cfg.effectiveMaxOutputTokens(); maxTokens != nil {
-		if *maxTokens <= 0 {
-			return core.NewInvalidRequestError("maxOutputTokens must be positive", nil).
-				WithParam("generationConfig.maxOutputTokens")
-		}
-		val := *maxTokens
-		chat.MaxTokens = &val
-	}
-	chat.Reasoning = convertThinkingConfig(cfg.effectiveThinkingConfig())
-
-	extra := make(map[string]json.RawMessage)
-	if stops := cfg.effectiveStopSequences(); len(stops) > 0 {
-		if raw, err := json.Marshal(stops); err == nil {
-			extra["stop"] = raw
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.effectiveResponseMimeType()), "application/json") {
-		rf, err := buildResponseFormat(cfg.effectiveResponseSchema())
-		if err != nil {
-			return err
-		}
-		if raw, err := json.Marshal(rf); err == nil {
-			extra["response_format"] = raw
-		}
-	}
-	if len(extra) > 0 {
-		chat.ExtraFields = core.UnknownJSONFieldsFromMap(extra)
-	}
-	return nil
-}
-
-func buildResponseFormat(rawSchema json.RawMessage) (map[string]any, error) {
-	trimmed := bytes.TrimSpace(rawSchema)
-	if len(trimmed) == 0 || core.IsJSONNull(trimmed) {
-		return map[string]any{"type": "json_object"}, nil
-	}
-	var parsed any
-	if err := json.Unmarshal(trimmed, &parsed); err != nil {
-		return nil, core.NewInvalidRequestError("generationConfig.responseSchema: "+err.Error(), err).
-			WithParam("generationConfig.responseSchema")
-	}
-	schemaMap, ok := parsed.(map[string]any)
-	if !ok {
-		return nil, core.NewInvalidRequestError("generationConfig.responseSchema must be a JSON object", nil).
-			WithParam("generationConfig.responseSchema")
-	}
-	return map[string]any{
-		"type": "json_schema",
-		"json_schema": map[string]any{
-			"name":   "response",
-			"schema": normalizeSchemaObject(schemaMap),
-		},
-	}, nil
-}
-
-func convertThinkingConfig(tc *ThinkingConfig) *core.Reasoning {
-	if tc == nil {
-		return nil
-	}
-	if level := strings.ToLower(strings.TrimSpace(tc.effectiveThinkingLevel())); level != "" {
-		switch level {
-		case "none", "off", "disabled":
-			return nil
-		case "minimal":
-			return &core.Reasoning{Effort: "low"}
-		case "low", "medium", "high", "xhigh", "max":
-			return &core.Reasoning{Effort: level}
-		}
-	}
-	if budget := tc.effectiveThinkingBudget(); budget != nil {
-		switch {
-		case *budget == 0:
-			return nil
-		case *budget == -1:
-			return &core.Reasoning{Effort: "medium"}
-		case *budget >= 20000:
-			return &core.Reasoning{Effort: "high"}
-		case *budget >= 10000:
-			return &core.Reasoning{Effort: "medium"}
-		case *budget > 0:
-			return &core.Reasoning{Effort: "low"}
-		}
-	}
-	return nil
 }

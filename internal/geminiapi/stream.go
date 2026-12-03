@@ -3,7 +3,9 @@ package geminiapi
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -35,7 +37,9 @@ type chatDelta struct {
 	ReasoningContent string              `json:"reasoning_content"`
 	Reasoning        string              `json:"reasoning"`
 	ToolCalls        []chatToolCallDelta `json:"tool_calls"`
-	ExtraContent     json.RawMessage     `json:"extra_content"`
+	// ExtraContent is provider replay state for the turn so far; a Gemini
+	// text turn's thought signature arrives here.
+	ExtraContent json.RawMessage `json:"extra_content"`
 }
 
 type chatToolCallDelta struct {
@@ -70,20 +74,10 @@ func (u *chatUsage) toUsageMetadata() *UsageMetadata {
 		cached = u.PromptTokensDetails.CachedTokens
 	}
 	thoughts := 0
-	if u.CompletionTokensDetails != nil && u.CompletionTokensDetails.ReasoningTokens > 0 {
+	if u.CompletionTokensDetails != nil {
 		thoughts = u.CompletionTokensDetails.ReasoningTokens
 	}
-	total := u.TotalTokens
-	if total == 0 && (u.PromptTokens > 0 || u.CompletionTokens > 0) {
-		total = u.PromptTokens + u.CompletionTokens
-	}
-	return &UsageMetadata{
-		PromptTokenCount:        u.PromptTokens,
-		CandidatesTokenCount:    u.CompletionTokens,
-		ThoughtsTokenCount:      thoughts,
-		CachedContentTokenCount: cached,
-		TotalTokenCount:         total,
-	}
+	return newUsageMetadata(u.PromptTokens, u.CompletionTokens, thoughts, cached, u.TotalTokens)
 }
 
 type pendingToolCall struct {
@@ -129,10 +123,17 @@ type streamConverter struct {
 	nextToolSlot    int
 	usage           *chatUsage
 	finishReason    string
+	// thoughtSignature is the latest thought signature of a text turn.
+	thoughtSignature string
+	// finished reports that the upstream signalled completion: a finish
+	// reason or the [DONE] sentinel.
+	finished bool
 
-	finalized  bool
-	closed     bool
-	pendingErr error
+	finalized bool
+	closed    bool
+	// endErr is what Read returns, in place of io.EOF, once a stream that
+	// failed or stopped early has emitted its error event.
+	endErr error
 }
 
 func (sc *streamConverter) Read(p []byte) (int, error) {
@@ -142,44 +143,33 @@ func (sc *streamConverter) Read(p []byte) (int, error) {
 	if sc.buffer.Len() > 0 {
 		return sc.buffer.Read(p), nil
 	}
-	if sc.pendingErr != nil {
-		err := sc.pendingErr
-		sc.pendingErr = nil
-		return 0, err
-	}
 	if sc.finalized || sc.closed || sc.reader == nil {
-		return 0, io.EOF
+		return 0, sc.endOfStream()
 	}
 
 	for {
 		line, err := sc.reader.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			if done := sc.consumeLine(line); done {
-				sc.finalize()
-			}
+		if len(bytes.TrimSpace(line)) > 0 && sc.consumeLine(line) {
+			sc.finished = true
+			sc.end(nil)
 		}
 		if err != nil {
-			if err == io.EOF {
-				sc.finalize()
-				if sc.buffer.Len() > 0 {
-					return sc.buffer.Read(p), nil
-				}
-				return 0, io.EOF
-			}
-			sc.finalizeTruncated()
-			if sc.buffer.Len() > 0 {
-				sc.pendingErr = err
-				return sc.buffer.Read(p), nil
-			}
-			return 0, err
+			sc.end(err)
 		}
 		if sc.buffer.Len() > 0 {
 			return sc.buffer.Read(p), nil
 		}
 		if sc.finalized {
-			return 0, io.EOF
+			return 0, sc.endOfStream()
 		}
 	}
+}
+
+func (sc *streamConverter) endOfStream() error {
+	if sc.endErr != nil {
+		return sc.endErr
+	}
+	return io.EOF
 }
 
 func (sc *streamConverter) Close() error {
@@ -222,7 +212,11 @@ func (sc *streamConverter) consumeLine(line []byte) bool {
 
 func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 	if trimmedErr := bytes.TrimSpace(chunk.Error); len(trimmedErr) > 0 && !core.IsJSONNull(trimmedErr) {
-		sc.buffer.AppendBytes(marshalSSEError(errorResponseFromUpstreamRaw(trimmedErr)))
+		// An error the upstream reports mid-stream fails the turn, even after
+		// a finish reason: it is relayed and the stream ends as incomplete.
+		payload := errorResponseFromUpstreamRaw(trimmedErr)
+		sc.buffer.AppendBytes(marshalSSEError(payload))
+		sc.endErr = streaming.IncompleteStreamError(fmt.Errorf("upstream error: %s", payload.Error.Message))
 		sc.finalized = true
 		return
 	}
@@ -257,6 +251,9 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 			Thought: true,
 		})
 	}
+	if sig := extractThoughtSignatureFromRaw(choice.Delta.ExtraContent); sig != "" {
+		sc.thoughtSignature = sig
+	}
 	if choice.Delta.Content != "" {
 		parts = append(parts, Part{
 			Text: choice.Delta.Content,
@@ -269,6 +266,7 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 
 	if choice.FinishReason != "" {
 		sc.finishReason = mapFinishReason(choice.FinishReason)
+		sc.finished = true
 	}
 
 	if len(parts) > 0 {
@@ -312,42 +310,47 @@ func (sc *streamConverter) accumulateToolCall(tc chatToolCallDelta) {
 	}
 }
 
-func (sc *streamConverter) finalize() {
+// end closes the converted stream once the upstream stops. An upstream that
+// signalled completion (a finish reason or [DONE]) ends with the final event:
+// the function calls, the finish reason and the usage. One that stopped early
+// ends with an error event instead, and Read then fails with
+// streaming.ErrStreamIncomplete, so a truncated answer is neither presented to
+// the client as a finished turn nor recorded as one. The message stays
+// generic: the underlying read error can name upstream hosts.
+func (sc *streamConverter) end(err error) {
 	if sc.finalized {
 		return
 	}
 	sc.finalized = true
+	if !sc.finished {
+		sc.endErr = streaming.IncompleteStreamError(err)
+		sc.buffer.AppendBytes(marshalSSEError(newErrorResponse(
+			http.StatusBadGateway, streaming.ErrStreamIncomplete.Error(), "UNAVAILABLE",
+		)))
+		return
+	}
 
 	parts := sc.flushToolCallParts()
+	if len(parts) == 0 && sc.thoughtSignature != "" {
+		// A text turn's signature rides on a closing empty text part.
+		parts = append(parts, Part{ThoughtSignature: sc.thoughtSignature})
+	}
 	finishReason := sc.finishReason
 	if finishReason == "" {
 		finishReason = "STOP"
 	}
-
-	resp := &GenerateContentResponse{
+	sc.emitResponse(&GenerateContentResponse{
 		Candidates: []Candidate{{
 			Content: Content{
 				Role:  "model",
 				Parts: parts,
 			},
 			FinishReason: finishReason,
-			Index:        0,
 		}},
 		UsageMetadata: sc.usage.toUsageMetadata(),
 		ModelVersion:  sc.effectiveModelVersion(),
 		ResponseID:    sc.responseID,
-	}
-	sc.emitResponse(resp)
-}
-
-func (sc *streamConverter) finalizeTruncated() {
-	if sc.finalized {
-		return
-	}
-	if sc.finishReason == "" {
-		sc.finishReason = "MAX_TOKENS"
-	}
-	sc.finalize()
+	})
 }
 
 func (sc *streamConverter) flushToolCallParts() []Part {

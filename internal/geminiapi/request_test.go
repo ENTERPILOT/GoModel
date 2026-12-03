@@ -152,7 +152,7 @@ func TestToChatRequestBasicAndSnakeCase(t *testing.T) {
 	assert.Equal(t, "object", schema["type"])
 	props := schema["properties"].(map[string]any)
 	summary := props["summary"].(map[string]any)
-	assert.Equal(t, "string", summary["type"])
+	assert.Equal(t, []any{"string", "null"}, summary["type"])
 	_, hasNullable := summary["nullable"]
 	assert.False(t, hasNullable)
 
@@ -179,7 +179,197 @@ func TestToChatRequestResponseJSONObjectWithoutSchema(t *testing.T) {
 	require.NoError(t, json.Unmarshal(chat.ExtraFields.Lookup("response_format"), &rf))
 	assert.Equal(t, "json_object", rf["type"])
 	require.NotNil(t, chat.Reasoning)
-	assert.Equal(t, "medium", chat.Reasoning.Effort)
+	assert.Equal(t, "high", chat.Reasoning.Effort)
+}
+
+func TestToChatRequestThinkingConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		thinking string
+		want     string // "" means no reasoning setting is sent
+	}{
+		{name: "omitted", thinking: `{}`, want: ""},
+		{name: "dynamic budget keeps the model default", thinking: `{"thinkingBudget": -1}`, want: ""},
+		{name: "zero budget turns thinking off", thinking: `{"thinkingBudget": 0}`, want: "none"},
+		{name: "snake_case zero budget", thinking: `{"thinking_budget": 0}`, want: "none"},
+		{name: "small budget", thinking: `{"thinkingBudget": 1024}`, want: "low"},
+		{name: "medium budget", thinking: `{"thinkingBudget": 8192}`, want: "medium"},
+		{name: "large budget", thinking: `{"thinkingBudget": 24576}`, want: "high"},
+		{name: "level wins over budget", thinking: `{"thinkingLevel": "LOW", "thinkingBudget": 0}`, want: "low"},
+		{name: "minimal level", thinking: `{"thinkingLevel": "minimal"}`, want: "minimal"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := mustDecodeGemini(t, `{
+				"contents": [{"parts": [{"text": "hi"}]}],
+				"generationConfig": {"thinkingConfig": `+tt.thinking+`}
+			}`)
+			chat, err := ToChatRequest("m", req, false)
+			require.NoError(t, err)
+			if tt.want == "" {
+				assert.Nil(t, chat.Reasoning)
+				return
+			}
+			require.NotNil(t, chat.Reasoning)
+			assert.Equal(t, tt.want, chat.Reasoning.Effort)
+		})
+	}
+}
+
+func TestToChatRequestRejectsUnsupportedOrAmbiguousInput(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantInMsg string
+	}{
+		{
+			name:      "cachedContent",
+			body:      `{"contents": [{"parts": [{"text": "hi"}]}], "cachedContent": "cachedContents/abc"}`,
+			wantInMsg: "cachedContent is not supported",
+		},
+		{
+			name: "both declaration schema forms",
+			body: `{"contents": [{"parts": [{"text": "hi"}]}], "tools": [{"functionDeclarations": [{
+				"name": "f", "parameters": {"type": "OBJECT"}, "parametersJsonSchema": {"type": "object"}}]}]}`,
+			wantInMsg: "parameters and parametersJsonSchema are mutually exclusive",
+		},
+		{
+			name: "both response schema forms",
+			body: `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {
+				"responseMimeType": "application/json",
+				"responseSchema": {"type": "OBJECT"}, "response_json_schema": {"type": "object"}}}`,
+			wantInMsg: "responseSchema and responseJsonSchema are mutually exclusive",
+		},
+		{
+			name: "functionResponse in a model turn",
+			body: `{"contents": [
+				{"role": "user", "parts": [{"text": "Read smoke.txt"}]},
+				{"role": "model", "parts": [{"functionCall": {"id": "call_1", "name": "read_file"}}]},
+				{"role": "model", "parts": [{"functionResponse": {"id": "call_1", "name": "read_file", "response": {"output": "x"}}}]}
+			]}`,
+			wantInMsg: "contents[2].parts[0].functionResponse belongs in a user turn",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ToChatRequest("m", mustDecodeGemini(t, tt.body), false)
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, err, &gatewayErr)
+			assert.Equal(t, http.StatusBadRequest, gatewayErr.HTTPStatusCode())
+			assert.Contains(t, gatewayErr.Message, tt.wantInMsg)
+		})
+	}
+}
+
+func TestToChatRequestResponseJSONSchemaSpellings(t *testing.T) {
+	for _, field := range []string{"responseJsonSchema", "response_json_schema"} {
+		t.Run(field, func(t *testing.T) {
+			req := mustDecodeGemini(t, `{
+				"contents": [{"parts": [{"text": "emit json"}]}],
+				"generationConfig": {"responseMimeType": "application/json", "`+field+`": {"type": "object", "properties": {"a": {"type": "string"}}}}
+			}`)
+			chat, err := ToChatRequest("m", req, false)
+			require.NoError(t, err)
+
+			var rf map[string]any
+			require.NoError(t, json.Unmarshal(chat.ExtraFields.Lookup("response_format"), &rf))
+			require.Equal(t, "json_schema", rf["type"])
+			schema := rf["json_schema"].(map[string]any)["schema"].(map[string]any)
+			assert.Equal(t, "object", schema["type"])
+		})
+	}
+}
+
+func TestNormalizeSchemaKeepsNullability(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		want   string
+	}{
+		{name: "typed", schema: `{"type": "STRING", "nullable": true}`, want: `{"type": ["string", "null"]}`},
+		{name: "not nullable", schema: `{"type": "STRING", "nullable": false}`, want: `{"type": "string"}`},
+		{name: "type list", schema: `{"type": ["STRING", "INTEGER"], "nullable": true}`, want: `{"type": ["string", "integer", "null"]}`},
+		{name: "already null", schema: `{"type": ["STRING", "NULL"], "nullable": true}`, want: `{"type": ["string", "null"]}`},
+		{
+			name:   "anyOf without a type",
+			schema: `{"anyOf": [{"type": "STRING"}, {"type": "INTEGER"}], "nullable": true}`,
+			want:   `{"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]}`,
+		},
+		{
+			name:   "enum lists null",
+			schema: `{"type": "STRING", "enum": ["a", "b"], "nullable": true}`,
+			want:   `{"type": ["string", "null"], "enum": ["a", "b", null]}`,
+		},
+		{
+			name:   "nested property",
+			schema: `{"type": "OBJECT", "properties": {"nullable": {"type": "BOOLEAN"}, "n": {"type": "NUMBER", "nullable": true}}}`,
+			want:   `{"type": "object", "properties": {"nullable": {"type": "boolean"}, "n": {"type": ["number", "null"]}}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var schema map[string]any
+			require.NoError(t, json.Unmarshal([]byte(tt.schema), &schema))
+			got, err := json.Marshal(normalizeSchemaObject(schema))
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
+
+func TestToChatRequestAllowedFunctionSubset(t *testing.T) {
+	body := func(mode string) string {
+		return `{
+			"contents": [{"parts": [{"text": "run"}]}],
+			"tools": [{"functionDeclarations": [{"name": "read_x"}, {"name": "list_x"}, {"name": "delete_x"}]}],
+			"toolConfig": {"functionCallingConfig": {"mode": "` + mode + `", "allowedFunctionNames": ["read_x", " ", "list_x"]}}
+		}`
+	}
+	for mode, wantMode := range map[string]string{"ANY": "required", "AUTO": "auto", "VALIDATED": "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			chat, err := ToChatRequest("m", mustDecodeGemini(t, body(mode)), false)
+			require.NoError(t, err)
+
+			names, required, ok := core.AllowedToolsChoice(chat.ToolChoice)
+			require.True(t, ok, "ToolChoice = %#v", chat.ToolChoice)
+			assert.Equal(t, []string{"read_x", "list_x"}, names)
+			assert.Equal(t, wantMode == "required", required)
+
+			// Providers without allowed_tools narrow the declarations with
+			// this helper, so the excluded function is never offered.
+			tools, choice, err := core.NarrowToAllowedTools(chat.Tools, chat.ToolChoice)
+			require.NoError(t, err)
+			require.Len(t, tools, 2)
+			assert.Equal(t, wantMode, choice)
+		})
+	}
+}
+
+func TestToChatRequestGeneratedCallIDsNeverRepeatSuppliedOnes(t *testing.T) {
+	req := mustDecodeGemini(t, `{
+		"contents": [
+			{"role": "model", "parts": [
+				{"functionCall": {"name": "first"}},
+				{"functionCall": {"id": "call_gemini_0_0", "name": "second"}}
+			]},
+			{"role": "user", "parts": [
+				{"functionResponse": {"name": "first", "response": {"n": 1}}},
+				{"functionResponse": {"id": "call_gemini_0_0", "name": "second", "response": {"n": 2}}}
+			]}
+		]
+	}`)
+	chat, err := ToChatRequest("m", req, false)
+	require.NoError(t, err)
+	require.Len(t, chat.Messages, 3)
+
+	calls := chat.Messages[0].ToolCalls
+	require.Len(t, calls, 2)
+	assert.Equal(t, "call_gemini_0_0", calls[1].ID)
+	assert.NotEqual(t, calls[0].ID, calls[1].ID)
+	assert.Equal(t, calls[0].ID, chat.Messages[1].ToolCallID)
+	assert.JSONEq(t, `{"n":1}`, chat.Messages[1].Content.(string))
+	assert.Equal(t, "call_gemini_0_0", chat.Messages[2].ToolCallID)
+	assert.JSONEq(t, `{"n":2}`, chat.Messages[2].Content.(string))
 }
 
 func TestToChatRequestMultimodal(t *testing.T) {
@@ -336,7 +526,7 @@ func TestToChatRequestToolSchemaNormalization(t *testing.T) {
 
 	// Property literally named "type" and "nullable" must survive.
 	typeProp := props["type"].(map[string]any)
-	assert.Equal(t, "string", typeProp["type"])
+	assert.Equal(t, []any{"string", "null"}, typeProp["type"])
 	_, hasNullable := typeProp["nullable"]
 	assert.False(t, hasNullable)
 	nullableProp := props["nullable"].(map[string]any)
@@ -361,24 +551,10 @@ func TestToChatRequestToolSchemaNormalization(t *testing.T) {
 	require.Equal(t, "function", tc["type"])
 	assert.Equal(t, "complex_tool", tc["function"].(map[string]any)["name"])
 
-	// Verify AUTO, NONE, and ANY with multiple allowed functions.
-	for _, tcCase := range []struct {
-		mode    string
-		allowed []string
-		want    string
-	}{
-		{"AUTO", nil, "auto"},
-		{"NONE", nil, "none"},
-		{"ANY", nil, "required"},
-		{"ANY", []string{"a", "b"}, "required"},
-	} {
-		got := convertToolChoice(&ToolConfig{
-			FunctionCallingConfig: &FunctionCallingConfig{
-				Mode:                 tcCase.mode,
-				AllowedFunctionNames: tcCase.allowed,
-			},
-		})
-		assert.Equal(t, tcCase.want, got)
+	// Modes without an allowed subset map onto the plain choices.
+	for mode, want := range map[string]any{"AUTO": "auto", "VALIDATED": "auto", "NONE": "none", "ANY": "required", "": nil} {
+		got := convertToolChoice(&ToolConfig{FunctionCallingConfig: &FunctionCallingConfig{Mode: mode}})
+		assert.Equal(t, want, got, mode)
 	}
 }
 
@@ -407,46 +583,28 @@ func TestEstimateTokens(t *testing.T) {
 }
 
 func TestToChatRequestNormalizesFunctionPartsAcrossRoles(t *testing.T) {
-	t.Run("model role functionResponse turn with explicit call ID", func(t *testing.T) {
-		req := mustDecodeGemini(t, `{
-			"contents": [
-				{"role": "user", "parts": [{"text": "Read smoke.txt"}]},
-				{"role": "model", "parts": [{"functionCall": {"id": "call_00_c0vh1wgn2m4o9word6hfj01e", "name": "read_file", "args": {"Path": "/tmp/smoke.txt"}}, "thoughtSignature": "c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I="}]},
-				{"role": "model", "parts": [{"functionResponse": {"id": "call_00_c0vh1wgn2m4o9word6hfj01e", "name": "read_file", "response": {"output": "FILE_READ_SMOKE_42"}}}]}
-			]
-		}`)
+	req := mustDecodeGemini(t, `{
+		"contents": [
+			{"role": "assistant", "parts": [{"thought": true, "text": "hidden"}, {"functionCall": {"name": "step_one", "args": {"a": 1}}}]},
+			{"parts": [
+				{"functionResponse": {"name": "step_one", "response": {"ok": true}}},
+				{"text": "Start"},
+				{"functionCall": {"name": "inline_tool"}},
+				{"functionResponse": {"name": "inline_tool", "response": {"n": 2}}},
+				{"text": "End"}
+			]}
+		]
+	}`)
 
-		chat, err := ToChatRequest("m", req, false)
-		require.NoError(t, err)
-		require.Len(t, chat.Messages, 3)
-		require.Equal(t, "assistant", chat.Messages[1].Role)
-		require.Len(t, chat.Messages[1].ToolCalls, 1)
-		require.Equal(t, "tool", chat.Messages[2].Role)
-		require.Equal(t, "call_00_c0vh1wgn2m4o9word6hfj01e", chat.Messages[2].ToolCallID)
-		require.Equal(t, `{"output":"FILE_READ_SMOKE_42"}`, chat.Messages[2].Content)
-	})
-
-	t.Run("mixed parts and omitted role normalize in causal order", func(t *testing.T) {
-		req := mustDecodeGemini(t, `{
-			"contents": [
-				{"role": "assistant", "parts": [{"functionCall": {"name": "step_one", "args": {"a": 1}}}, {"functionResponse": {"name": "step_one", "response": {"ok": true}}}]},
-				{"role": "model", "parts": [{"thought": true, "text": "hidden"}, {"functionResponse": {"id": "prior_call", "name": "prior_tool", "response": {"done": 1}}}, {"text": "Ready."}]},
-				{"parts": [{"text": "Start"}, {"functionCall": {"name": "inline_tool"}}, {"functionResponse": {"name": "inline_tool", "response": {"n": 2}}}, {"text": "End"}]}
-			]
-		}`)
-
-		chat, err := ToChatRequest("m", req, false)
-		require.NoError(t, err)
-		require.Len(t, chat.Messages, 8)
-		wantRoles := []string{"assistant", "tool", "tool", "assistant", "user", "assistant", "tool", "user"}
-		for i, wantRole := range wantRoles {
-			assert.Equal(t, wantRole, chat.Messages[i].Role)
-		}
-		assert.Equal(t, "call_gemini_0_0", chat.Messages[1].ToolCallID)
-		assert.Equal(t, "prior_call", chat.Messages[2].ToolCallID)
-		assert.Equal(t, "call_gemini_2_1", chat.Messages[6].ToolCallID)
-		assert.Equal(t, "Ready.", chat.Messages[3].Content)
-		assert.Equal(t, "Start", chat.Messages[4].Content)
-		assert.Equal(t, "End", chat.Messages[7].Content)
-	})
+	chat, err := ToChatRequest("m", req, false)
+	require.NoError(t, err)
+	wantRoles := []string{"assistant", "tool", "user", "assistant", "tool", "user"}
+	require.Len(t, chat.Messages, len(wantRoles))
+	for i, wantRole := range wantRoles {
+		assert.Equal(t, wantRole, chat.Messages[i].Role)
+	}
+	assert.Equal(t, "call_gemini_0_1", chat.Messages[1].ToolCallID)
+	assert.Equal(t, "Start", chat.Messages[2].Content)
+	assert.Equal(t, "call_gemini_1_2", chat.Messages[4].ToolCallID)
+	assert.Equal(t, "End", chat.Messages[5].Content)
 }

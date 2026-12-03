@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -887,7 +886,6 @@ func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
 	}
 
 	t.Run("small <64KB body retains path model and stream hint", func(t *testing.T) {
-		e := echo.New()
 		var capturedWorkflow *core.Workflow
 		var capturedEnv *core.WhiteBoxPrompt
 
@@ -897,14 +895,11 @@ func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
 			return c.String(http.StatusOK, "ok")
 		})))
 
-		req := httptest.NewRequest(
-			http.MethodPost,
+		c, rec := echotest.Post(t,
 			"/v1beta/models/deepseek-v4.1-flash:free:streamGenerateContent?alt=sse",
-			strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`),
+			`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
 		)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		require.NoError(t, handler(e.NewContext(req, rec)))
+		require.NoError(t, handler(c))
 
 		assert.Equal(t, http.StatusOK, rec.Code)
 		require.NotNil(t, capturedEnv)
@@ -917,7 +912,6 @@ func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
 	})
 
 	t.Run("oversized >100KB body bypasses inline snapshot and resolves path model", func(t *testing.T) {
-		e := echo.New()
 		var preResolutionModel string
 		var preResolutionParsed bool
 		var postValidationParsed bool
@@ -949,14 +943,8 @@ func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
 
 		largeText := strings.Repeat("a", 110*1024)
 		rawBody := `{"contents":[{"role":"user","parts":[{"text":"` + largeText + `"}]}]}`
-		req := httptest.NewRequest(
-			http.MethodPost,
-			"/v1beta/models/tokenharbor/deepseek-v4.1-flash-1017:generateContent",
-			strings.NewReader(rawBody),
-		)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		require.NoError(t, handler(e.NewContext(req, rec)))
+		c, rec := echotest.Post(t, "/v1beta/models/tokenharbor/deepseek-v4.1-flash-1017:generateContent", rawBody)
+		require.NoError(t, handler(c))
 
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, len(rawBody), capturedLen)
@@ -977,32 +965,23 @@ func TestModelValidation_GeminiSmallAndOversizedPayloads(t *testing.T) {
 
 func TestSelectorHintsForValidation_GeminiPathFallbackWithoutReadingBody(t *testing.T) {
 	t.Run("without WhiteBoxPrompt uses path model without reading body", func(t *testing.T) {
-		e := echo.New()
-		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/deepseek-v4.1-flash:free:generateContent", nil)
-		req.Body = explodingValidationReadCloser{}
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c, _ := echotest.Post(t, "/v1beta/models/deepseek-v4.1-flash:free:generateContent", explodingValidationReadCloser{})
 
 		model, provider, parsed, err := selectorHintsForValidation(c)
 		require.NoError(t, err)
 		assert.True(t, parsed)
 		assert.Equal(t, "deepseek-v4.1-flash:free", model)
-		assert.Equal(t, "", provider)
+		assert.Empty(t, provider)
 	})
 
 	t.Run("with parsed WhiteBoxPrompt missing model falls back to path model", func(t *testing.T) {
-		e := echo.New()
-		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/deepseek-v4.1-flash-1017:streamGenerateContent?alt=sse", nil)
-		req.Body = explodingValidationReadCloser{}
-		ctx := core.WithWhiteBoxPrompt(req.Context(), &core.WhiteBoxPrompt{
+		c, _ := echotest.Post(t, "/v1beta/models/deepseek-v4.1-flash-1017:streamGenerateContent?alt=sse", explodingValidationReadCloser{})
+		c.SetRequest(c.Request().WithContext(core.WithWhiteBoxPrompt(c.Request().Context(), &core.WhiteBoxPrompt{
 			RouteType:      "gemini",
 			OperationType:  string(core.OperationChatCompletions),
 			JSONBodyParsed: true,
 			RouteHints:     core.RouteHints{Provider: "google"},
-		})
-		req = req.WithContext(ctx)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		})))
 
 		model, provider, parsed, err := selectorHintsForValidation(c)
 		require.NoError(t, err)

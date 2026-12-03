@@ -251,7 +251,7 @@ func DeriveWhiteBoxPrompt(snapshot *RequestSnapshot) *WhiteBoxPrompt {
 	if env.RouteType == "gemini" {
 		if model, action, ok := ParseGeminiModelActionPath(snapshot.Path); ok {
 			env.RouteHints.Model = model
-			env.StreamRequested = action == "streamGenerateContent"
+			env.StreamRequested = action == GeminiActionStreamGenerateContent
 		}
 	}
 
@@ -314,7 +314,7 @@ func ApplyBodySelectorHints(env *WhiteBoxPrompt, model, provider string, stream 
 	env.JSONBodyParsed = true
 	// Gemini carries model and streaming intent in the URL path rather than
 	// JSON body fields; retain path-derived hints when already seeded.
-	if !(env.RouteType == "gemini" && env.RouteHints.Model != "") {
+	if env.RouteType != "gemini" || env.RouteHints.Model == "" {
 		env.RouteHints.Model = model
 		env.StreamRequested = stream
 	}

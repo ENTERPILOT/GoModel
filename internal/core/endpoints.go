@@ -2,7 +2,6 @@ package core
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -369,11 +368,27 @@ func ParseProviderPassthroughPath(path string) (provider string, endpoint string
 	return provider, endpoint, true
 }
 
-const geminiModelsPrefix = "/v1beta/models/"
+const (
+	geminiModelsPrefix = "/v1beta/models/"
+
+	// GeminiActionGenerateContent, GeminiActionStreamGenerateContent and
+	// GeminiActionCountTokens are the model actions the Gemini ingress serves.
+	GeminiActionGenerateContent       = "generateContent"
+	GeminiActionStreamGenerateContent = "streamGenerateContent"
+	GeminiActionCountTokens           = "countTokens"
+)
+
+// IsGeminiAPIPath reports whether path belongs to the Gemini-dialect surface
+// (/v1beta), whether or not it names a route the gateway serves.
+func IsGeminiAPIPath(path string) bool {
+	return path == "/v1beta" || strings.HasPrefix(path, "/v1beta/")
+}
 
 // ParseGeminiModelActionPath extracts model and action from
 // /v1beta/models/<model>:<action>. Model IDs may contain slashes and colons,
-// so splitting uses strings.LastIndex after single-pass URL path unescaping.
+// so the action is whatever follows the last colon. path must already be
+// decoded (http.Request.URL.Path): decoding it again would turn a literal
+// "%3A" inside a model ID into an action separator.
 func ParseGeminiModelActionPath(path string) (model string, action string, ok bool) {
 	rest, ok := extractGeminiModelsRest(path)
 	if !ok {
@@ -408,20 +423,24 @@ func ParseGeminiModelPath(path string) (model string, ok bool) {
 	return model, true
 }
 
+// RecordedEndpoint returns the endpoint a request path is recorded under in
+// the request log and usage data. Gemini action paths carry the model, so
+// recording them verbatim would split one endpoint into one per model that no
+// operation filter could match; they are recorded under their route template
+// instead. Every other path is recorded as it is.
+func RecordedEndpoint(path string) string {
+	if !strings.HasPrefix(path, geminiModelsPrefix) {
+		return path
+	}
+	if _, action, ok := ParseGeminiModelActionPath(path); ok {
+		return geminiModelsPrefix + "{model}:" + action
+	}
+	return path
+}
+
 func extractGeminiModelsRest(path string) (string, bool) {
-	normalized := normalizeEndpointPath(path)
-	if !strings.HasPrefix(normalized, geminiModelsPrefix) {
-		return "", false
-	}
-	rest := strings.TrimPrefix(normalized, geminiModelsPrefix)
-	if strings.IndexByte(rest, '%') >= 0 {
-		unescaped, err := url.PathUnescape(rest)
-		if err != nil {
-			return "", false
-		}
-		rest = unescaped
-	}
-	if strings.ContainsAny(rest, "?#\\") {
+	rest, ok := strings.CutPrefix(normalizeEndpointPath(path), geminiModelsPrefix)
+	if !ok || strings.ContainsAny(rest, "?#\\") {
 		return "", false
 	}
 	return rest, true
@@ -429,7 +448,7 @@ func extractGeminiModelsRest(path string) (string, bool) {
 
 func isValidGeminiModelAction(action string) bool {
 	switch action {
-	case "generateContent", "streamGenerateContent", "countTokens":
+	case GeminiActionGenerateContent, GeminiActionStreamGenerateContent, GeminiActionCountTokens:
 		return true
 	default:
 		return false

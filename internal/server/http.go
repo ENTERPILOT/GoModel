@@ -546,6 +546,9 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	e.POST("/v1/messages/batches/:id/cancel", handler.CancelMessagesBatch)
 	e.DELETE("/v1/messages/batches/:id", handler.DeleteMessagesBatch)
 	e.GET("/v1/messages/batches/:id/results", handler.MessagesBatchResults)
+	// Gemini API dialect. The model, which may contain slashes, and the action
+	// share the last path segment ({model}:generateContent), so both verbs are
+	// wildcard routes.
 	e.GET("/v1beta/models", handler.GeminiListModels)
 	e.GET("/v1beta/models/", handler.GeminiListModels)
 	e.GET("/v1beta/models/*", handler.GeminiGetModel)

@@ -13,7 +13,13 @@ type OperationPaths struct {
 // operationPaths mirrors describeEndpointPath. TestOperationPathsMatchDescribeEndpoint
 // keeps the two in sync.
 var operationPaths = map[Operation]OperationPaths{
-	OperationChatCompletions:     {Exact: []string{"/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens"}},
+	OperationChatCompletions: {Exact: []string{
+		"/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens",
+		// Gemini action paths are recorded under their route template (see RecordedEndpoint).
+		geminiModelsPrefix + "{model}:" + GeminiActionGenerateContent,
+		geminiModelsPrefix + "{model}:" + GeminiActionStreamGenerateContent,
+		geminiModelsPrefix + "{model}:" + GeminiActionCountTokens,
+	}},
 	OperationResponses:           {Prefixes: []string{"/v1/responses"}},
 	OperationConversations:       {Prefixes: []string{"/v1/conversations"}},
 	OperationEmbeddings:          {Exact: []string{"/v1/embeddings"}},

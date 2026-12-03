@@ -578,7 +578,6 @@ func TestHandleError_GeminiDialectEnvelope(t *testing.T) {
 	tests := []struct {
 		name       string
 		path       string
-		headers    map[string]string
 		err        *core.GatewayError
 		wantCode   int
 		wantStatus string
@@ -625,25 +624,11 @@ func TestHandleError_GeminiDialectEnvelope(t *testing.T) {
 			wantCode:   http.StatusNotFound,
 			wantStatus: "NOT_FOUND",
 		},
-		{
-			name:       "x-goog-api-key on unclassified path renders Gemini 401",
-			path:       "/custom/unclassified",
-			headers:    map[string]string{"x-goog-api-key": "bad-key"},
-			err:        core.NewAuthenticationError("", "invalid key"),
-			wantCode:   http.StatusUnauthorized,
-			wantStatus: "UNAUTHENTICATED",
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			e := echo.New()
-			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
-			}
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
+			c, rec := echotest.Post(t, tc.path, nil)
 
 			require.NoError(t, handleError(c, tc.err))
 			require.Equal(t, tc.wantCode, rec.Code, rec.Body.String())
@@ -665,39 +650,43 @@ func TestHandleError_GeminiDialectEnvelope(t *testing.T) {
 	}
 }
 
-func TestHandleRouteNotFound_GeminiDialect(t *testing.T) {
+// The path alone selects the Gemini envelope: an x-goog-api-key header on
+// another route must not turn its OpenAI error into a Gemini one.
+func TestGeminiErrorEnvelopeIsSelectedByPath(t *testing.T) {
 	tests := []struct {
 		name       string
 		path       string
-		headers    map[string]string
 		wantGemini bool
 	}{
-		{name: "unknown /v1beta/ path without headers", path: "/v1beta/unknown", wantGemini: true},
+		{name: "unknown /v1beta/ path", path: "/v1beta/unknown", wantGemini: true},
 		{name: "unknown /v1beta/models action", path: "/v1beta/models/m:unknown", wantGemini: true},
-		{name: "unknown path with x-goog-api-key", path: "/unknown", headers: map[string]string{"x-goog-api-key": "test"}, wantGemini: true},
-		{name: "passthrough path with x-goog-api-key stays OpenAI", path: "/p/gemini/unknown", headers: map[string]string{"x-goog-api-key": "test"}, wantGemini: false},
+		{name: "OpenAI models route", path: "/v1/models"},
+		{name: "unknown path", path: "/unknown"},
+		{name: "passthrough path", path: "/p/gemini/unknown"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			e := echo.New()
-			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
+			render := map[string]func(*echo.Context) error{
+				"route not found": handleRouteNotFound,
+				"handled error": func(c *echo.Context) error {
+					return handleError(c, core.NewNotFoundError("missing"))
+				},
 			}
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
+			for name, write := range render {
+				c, rec := echotest.Post(t, tc.path, nil, echotest.WithHeader("x-goog-api-key", "test"))
 
-			require.NoError(t, handleRouteNotFound(c))
-			require.Equal(t, http.StatusNotFound, rec.Code)
+				require.NoError(t, write(c), name)
+				require.Equal(t, http.StatusNotFound, rec.Code, name)
 
-			body := echotest.Decode[map[string]any](t, rec)
-			errObj, _ := body["error"].(map[string]any)
-			if tc.wantGemini {
-				assert.Equal(t, "NOT_FOUND", errObj["status"])
-				assert.Equal(t, float64(http.StatusNotFound), errObj["code"])
-			} else {
-				assert.Equal(t, "not_found_error", errObj["type"])
+				body := echotest.Decode[map[string]map[string]any](t, rec)
+				if tc.wantGemini {
+					assert.Equal(t, "NOT_FOUND", body["error"]["status"], name)
+					assert.InDelta(t, http.StatusNotFound, body["error"]["code"], 0, name)
+				} else {
+					assert.Equal(t, "not_found_error", body["error"]["type"], name)
+					assert.NotContains(t, body["error"], "status", name)
+				}
 			}
 		})
 	}

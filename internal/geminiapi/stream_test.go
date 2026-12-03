@@ -10,6 +10,8 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 type trackingReadCloser struct {
@@ -214,6 +216,30 @@ func TestStreamConverterSplitReadBoundaries(t *testing.T) {
 	require.Len(t, events, 3)
 }
 
+// readGeminiStream drains a converter and returns what it wrote before the
+// error that ended it (io.EOF for a completed stream).
+func readGeminiStream(t *testing.T, conv io.Reader) ([]map[string]any, error) {
+	t.Helper()
+	var out strings.Builder
+	buf := make([]byte, 4096)
+	for {
+		n, err := conv.Read(buf)
+		out.Write(buf[:n])
+		if err != nil {
+			_, events := parseGeminiSSE(t, out.String())
+			return events, err
+		}
+	}
+}
+
+func requireStreamErrorEvent(t *testing.T, event map[string]any) map[string]any {
+	t.Helper()
+	require.NotContains(t, event, "candidates", "a failed stream must not end with a finished candidate")
+	errObj, ok := event["error"].(map[string]any)
+	require.True(t, ok, "expected an error event, got %#v", event)
+	return errObj
+}
+
 func TestStreamConverterMidStreamError(t *testing.T) {
 	chatSSE := strings.Join([]string{
 		`data: {"id":"c-err","model":"m","choices":[{"index":0,"delta":{"content":"partial"}}]}`,
@@ -222,40 +248,116 @@ func TestStreamConverterMidStreamError(t *testing.T) {
 		"",
 	}, "\n\n")
 
-	_, events := drainGeminiStream(t, chatSSE)
+	conv := NewStreamConverter(io.NopCloser(strings.NewReader(chatSSE)), "m")
+	defer conv.Close() //nolint:errcheck
+	events, err := readGeminiStream(t, conv)
+
+	// The failure is recorded as a provider stream error, not a completion.
+	require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
 	require.Len(t, events, 2)
-	errObj, ok := events[1]["error"].(map[string]any)
-	require.True(t, ok, "expected error object in event[1], got %#v", events[1])
+	errObj := requireStreamErrorEvent(t, events[1])
 	require.Equal(t, float64(429), errObj["code"])
 	require.Equal(t, "RESOURCE_EXHAUSTED", errObj["status"])
 	require.Equal(t, "Rate limit exceeded", errObj["message"])
 }
 
-func TestStreamConverterTruncatedStream(t *testing.T) {
-	wantErr := errors.New("upstream reset")
-	conv := NewStreamConverter(&errAfterReader{
-		data: []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half\"}}]}\n\n"),
-		err:  wantErr,
-	}, "m")
-	defer conv.Close() //nolint:errcheck
+func TestStreamConverterIncompleteStreamEndsWithError(t *testing.T) {
+	partial := `data: {"choices":[{"index":0,"delta":{"content":"half"}}]}` + "\n\n"
+	readErr := errors.New("read tcp 10.0.0.7:443: connection reset by peer")
 
-	var out strings.Builder
-	buf := make([]byte, 4096)
-	var gotErr error
-	for {
-		n, err := conv.Read(buf)
-		if n > 0 {
-			out.Write(buf[:n])
-		}
-		if err != nil {
-			gotErr = err
-			break
-		}
+	tests := []struct {
+		name    string
+		body    io.ReadCloser
+		wantErr error
+	}{
+		{
+			name:    "upstream read failure",
+			body:    &errAfterReader{data: []byte(partial), err: readErr},
+			wantErr: readErr,
+		},
+		{
+			name:    "closed without a finish reason or [DONE]",
+			body:    io.NopCloser(strings.NewReader(partial)),
+			wantErr: io.ErrUnexpectedEOF,
+		},
 	}
-	require.ErrorIs(t, gotErr, wantErr)
-	_, events := parseGeminiSSE(t, out.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := NewStreamConverter(tt.body, "m")
+			defer conv.Close() //nolint:errcheck
+			events, err := readGeminiStream(t, conv)
+
+			require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Len(t, events, 2)
+			errObj := requireStreamErrorEvent(t, events[1])
+			assert.Equal(t, "UNAVAILABLE", errObj["status"])
+			// The message stays generic: a read error can name upstream hosts.
+			assert.Equal(t, streaming.ErrStreamIncomplete.Error(), errObj["message"])
+		})
+	}
+}
+
+func TestStreamConverterCompletesWithoutDoneSentinel(t *testing.T) {
+	tests := []struct {
+		name       string
+		chatSSE    string
+		wantFinish string
+	}{
+		{
+			name:       "finish reason then read failure",
+			chatSSE:    `data: {"choices":[{"index":0,"delta":{"content":"all"},"finish_reason":"length"}]}` + "\n\n",
+			wantFinish: "MAX_TOKENS",
+		},
+		{
+			name: "[DONE] without a finish reason",
+			chatSSE: `data: {"choices":[{"index":0,"delta":{"content":"all"}}]}` + "\n\n" +
+				"data: [DONE]\n\n",
+			wantFinish: "STOP",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := NewStreamConverter(&errAfterReader{data: []byte(tt.chatSSE), err: errors.New("reset")}, "m")
+			defer conv.Close() //nolint:errcheck
+			events, err := readGeminiStream(t, conv)
+
+			require.ErrorIs(t, err, io.EOF)
+			require.Len(t, events, 2)
+			assert.Equal(t, tt.wantFinish, events[1]["candidates"].([]any)[0].(map[string]any)["finishReason"])
+		})
+	}
+}
+
+func TestStreamConverterTextThoughtSignature(t *testing.T) {
+	chatSSE := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"content":"hi","extra_content":{"google":{"thought_signature":"sig-text"}}}}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	_, events := drainGeminiStream(t, chatSSE)
 	require.Len(t, events, 2)
-	require.Equal(t, "MAX_TOKENS", events[1]["candidates"].([]any)[0].(map[string]any)["finishReason"])
+	parts := events[1]["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)
+	require.Len(t, parts, 1)
+	assert.Equal(t, "sig-text", parts[0].(map[string]any)["thoughtSignature"])
+}
+
+func TestStreamConverterUsageExcludesThoughtsFromCandidates(t *testing.T) {
+	chatSSE := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`,
+		`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30,"completion_tokens_details":{"reasoning_tokens":5}}}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	_, events := drainGeminiStream(t, chatSSE)
+	usage := events[len(events)-1]["usageMetadata"].(map[string]any)
+	assert.Equal(t, float64(10), usage["promptTokenCount"])
+	assert.Equal(t, float64(15), usage["candidatesTokenCount"])
+	assert.Equal(t, float64(5), usage["thoughtsTokenCount"])
+	assert.Equal(t, float64(30), usage["totalTokenCount"])
 }
 
 func TestStreamConverterClosePropagatesAndIdempotent(t *testing.T) {

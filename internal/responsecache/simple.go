@@ -40,8 +40,16 @@ var cacheablePaths = map[string]bool{
 // layer. Embeddings are excluded on purpose: an embedding must represent the
 // exact text it was requested for, so replaying the vector of a merely similar
 // input would return a wrong answer rather than an equivalent one.
+//
+// Gemini generateContent qualifies as well: like /v1/messages it reaches the
+// cache as its chat translation. Its path names the model, so it cannot be
+// listed in cacheablePaths.
 func semanticCacheablePath(path string) bool {
-	return cacheablePaths[path] && path != embeddingsPath
+	if cacheablePaths[path] {
+		return path != embeddingsPath
+	}
+	_, action, ok := core.ParseGeminiModelActionPath(path)
+	return ok && action == core.GeminiActionGenerateContent
 }
 
 const (

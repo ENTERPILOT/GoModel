@@ -3,7 +3,6 @@ package server
 import (
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/labstack/echo/v5"
 
@@ -15,6 +14,16 @@ import (
 )
 
 // GeminiListModels handles GET /v1beta/models and GET /v1beta/models/.
+//
+// @Summary      List models (Gemini API)
+// @Description  Lists the models the caller may use in the Gemini models-list shape. The whole catalog is one page.
+// @Tags         gemini
+// @Produce      json
+// @Security     BearerAuth
+// @Security     GeminiApiKey
+// @Success      200  {object}  geminiapi.ListModelsResponse
+// @Failure      401  {object}  geminiapi.ErrorResponse
+// @Router       /v1beta/models [get]
 func (h *Handler) GeminiListModels(c *echo.Context) error {
 	if ok, err := applyUserPathHeaderToContext(c); !ok {
 		return err
@@ -30,16 +39,21 @@ func (h *Handler) GeminiListModels(c *echo.Context) error {
 	return c.JSON(http.StatusOK, geminiapi.FromModels(models))
 }
 
-// GeminiGetModel handles GET /v1beta/models/*.
+// GeminiGetModel handles GET /v1beta/models/*. The model ID may contain
+// slashes (openai/gpt-4o), so it is a wildcard route.
+//
+// @Summary      Get a model (Gemini API)
+// @Tags         gemini
+// @Produce      json
+// @Security     BearerAuth
+// @Security     GeminiApiKey
+// @Param        model  path      string  true  "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini"
+// @Success      200    {object}  geminiapi.ModelInfo
+// @Failure      401    {object}  geminiapi.ErrorResponse
+// @Failure      404    {object}  geminiapi.ErrorResponse
+// @Router       /v1beta/models/{model} [get]
 func (h *Handler) GeminiGetModel(c *echo.Context) error {
-	path := ""
-	if c != nil && c.Request() != nil && c.Request().URL != nil {
-		path = c.Request().URL.Path
-	}
-	trimmed := strings.TrimSpace(strings.TrimSuffix(path, "/"))
-	if trimmed == "/v1beta/models" {
-		return h.GeminiListModels(c)
-	}
+	path := c.Request().URL.Path
 	if _, _, isAction := core.ParseGeminiModelActionPath(path); isAction {
 		return echo.NewHTTPError(http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -55,36 +69,62 @@ func (h *Handler) GeminiGetModel(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	var models []core.Model
 	if resp != nil {
-		for _, item := range resp.Data {
-			if item.ID == model {
-				return c.JSON(http.StatusOK, geminiapi.ModelInfoFromCore(item))
-			}
-		}
+		models = resp.Data
 	}
-	return handleError(c, core.NewModelNotFoundError(model))
+	// As on /v1/models/{model}: an ID that works for inference, such as a
+	// bare gpt-4o, retrieves the listed model it resolves to.
+	item, ok, err := h.listedModel(c.Request().Context(), models, model)
+	if err != nil {
+		return handleError(c, err)
+	}
+	if !ok {
+		return handleError(c, core.NewModelNotFoundError(model))
+	}
+	return c.JSON(http.StatusOK, geminiapi.ModelInfoFromCore(item))
 }
 
-// GeminiModelAction handles POST /v1beta/models/*.
+// GeminiModelAction handles POST /v1beta/models/{model}:{action}.
+//
+// It accepts the Gemini API request dialect, translates it to the canonical
+// chat request, and runs it through the standard chat-completions pipeline so
+// it routes to any configured provider with workflow, guardrail, budget,
+// failover, cache, usage, and request log support. The model ID may contain
+// slashes, so one wildcard route serves every action. See ADR-0017.
+//
+// @Summary      Generate content, stream it, or count tokens (Gemini API)
+// @Description  generateContent returns one GenerateContentResponse. streamGenerateContent requires alt=sse and streams one GenerateContentResponse per server-sent event. countTokens returns an estimated CountTokensResponse.
+// @Tags         gemini
+// @Accept       json
+// @Produce      json
+// @Produce      text/event-stream
+// @Security     BearerAuth
+// @Security     GeminiApiKey
+// @Param        model    path      string                            true   "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini"
+// @Param        alt      query     string                            false  "Must be sse for streamGenerateContent"
+// @Param        request  body      geminiapi.GenerateContentRequest  true   "Gemini generateContent request"
+// @Success      200      {object}  geminiapi.GenerateContentResponse
+// @Failure      400      {object}  geminiapi.ErrorResponse
+// @Failure      401      {object}  geminiapi.ErrorResponse
+// @Failure      429      {object}  geminiapi.ErrorResponse
+// @Failure      502      {object}  geminiapi.ErrorResponse
+// @Router       /v1beta/models/{model}:generateContent [post]
+// @Router       /v1beta/models/{model}:streamGenerateContent [post]
+// @Router       /v1beta/models/{model}:countTokens [post]
 func (h *Handler) GeminiModelAction(c *echo.Context) error {
 	return h.translatedInference().GeminiModelAction(c)
 }
 
 // GeminiModelAction dispatches :generateContent, :streamGenerateContent, and :countTokens.
 func (s *translatedInferenceService) GeminiModelAction(c *echo.Context) error {
-	path, method := "", http.MethodPost
-	if c != nil && c.Request() != nil {
-		method = c.Request().Method
-		if c.Request().URL != nil {
-			path = c.Request().URL.Path
-		}
-	}
+	path := c.Request().URL.Path
 	model, action, ok := core.ParseGeminiModelActionPath(path)
 	if !ok {
-		return handleError(c, core.NewNotFoundError("unknown API endpoint: "+method+" "+path))
+		return handleError(c, core.NewNotFoundError("unknown API endpoint: "+c.Request().Method+" "+path))
 	}
 
-	if action == "streamGenerateContent" && c.QueryParam("alt") != "sse" {
+	if action == core.GeminiActionStreamGenerateContent && c.QueryParam("alt") != "sse" {
 		return handleError(c, core.NewInvalidRequestError("alt=sse query parameter is required", nil).WithParam("alt"))
 	}
 
@@ -92,16 +132,20 @@ func (s *translatedInferenceService) GeminiModelAction(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
+
+	if action == core.GeminiActionCountTokens {
+		counted, err := geminiapi.DecodeCountTokensRequest(body)
+		if err != nil {
+			return handleError(c, err)
+		}
+		return s.countGeminiTokens(c, model, counted)
+	}
+
 	decoded, err := geminiapi.DecodeGenerateContentRequest(body)
 	if err != nil {
 		return handleError(c, err)
 	}
-
-	if action == "countTokens" {
-		return s.countGeminiTokens(c, model, decoded)
-	}
-
-	stream := action == "streamGenerateContent"
+	stream := action == core.GeminiActionStreamGenerateContent
 	req, err := geminiapi.ToChatRequest(model, decoded, stream)
 	if err != nil {
 		return handleError(c, err)
@@ -169,6 +213,8 @@ func (s *translatedInferenceService) dispatchGemini(c *echo.Context, req *core.C
 	s.observeLiveProviderAttempts(c, workflow)
 	ctx := c.Request().Context()
 	requestID := requestIDFromContextOrHeader(c.Request())
+	// The path names the model, so usage and feedback record its template.
+	endpoint := core.RecordedEndpoint(c.Request().URL.Path)
 
 	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
 		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
@@ -200,7 +246,7 @@ func (s *translatedInferenceService) dispatchGemini(c *echo.Context, req *core.C
 		})
 	}
 
-	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, c.Request().URL.Path)
+	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, endpoint)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -221,7 +267,7 @@ func (s *translatedInferenceService) dispatchGemini(c *echo.Context, req *core.C
 	)
 	notifyChatResponseFeedback(
 		c,
-		ext.Endpoint(c.Request().URL.Path),
+		ext.Endpoint(endpoint),
 		result.Response,
 		result.Meta.Model,
 		result.Meta.ProviderType,

@@ -153,11 +153,13 @@ func TestFromChatResponseToolCalls(t *testing.T) {
 	assert.NotNil(t, parts[1].FunctionCall.Args)
 	assert.Empty(t, parts[1].FunctionCall.Args)
 
-	require.NotNil(t, parts[2].FunctionCall)
-	assert.Equal(t, "{not-json", parts[2].FunctionCall.Args["_raw"])
-
-	require.NotNil(t, parts[3].FunctionCall)
-	assert.NotNil(t, parts[3].FunctionCall.Args["value"])
+	// args is an object on the Gemini wire: anything else becomes {} instead
+	// of being wrapped in a field the tool never declared.
+	for _, part := range parts[2:] {
+		require.NotNil(t, part.FunctionCall)
+		assert.NotNil(t, part.FunctionCall.Args)
+		assert.Empty(t, part.FunctionCall.Args)
+	}
 
 	// Ensure empty Args marshals explicitly as "args":{} in JSON.
 	rawJSON, err := json.Marshal(resp)
@@ -189,10 +191,53 @@ func TestFromChatResponseUsageMetadata(t *testing.T) {
 	u := resp.UsageMetadata
 	require.NotNil(t, u)
 	require.Equal(t, 120, u.PromptTokenCount)
-	require.Equal(t, 45, u.CandidatesTokenCount)
+	// Gemini reports thoughts apart from candidates:
+	// total = prompt + candidates + thoughts.
+	require.Equal(t, 30, u.CandidatesTokenCount)
 	require.Equal(t, 15, u.ThoughtsTokenCount)
 	require.Equal(t, 80, u.CachedContentTokenCount)
 	require.Equal(t, 165, u.TotalTokenCount)
+	require.Equal(t, u.TotalTokenCount, u.PromptTokenCount+u.CandidatesTokenCount+u.ThoughtsTokenCount)
+}
+
+func TestFromChatResponseTextThoughtSignature(t *testing.T) {
+	sigFields, err := (core.UnknownJSONFields{}).WithExtraContent(
+		core.ExtraContentVendorGoogle,
+		json.RawMessage(`{"thought_signature":"sig-text"}`),
+	)
+	require.NoError(t, err)
+
+	resp := FromChatResponse(&core.ChatResponse{Choices: []core.Choice{{
+		FinishReason: "stop",
+		Message:      core.ResponseMessage{Role: "assistant", Content: "ok", ExtraFields: sigFields},
+	}}})
+	parts := resp.Candidates[0].Content.Parts
+	require.Len(t, parts, 1)
+	assert.Equal(t, "ok", parts[0].Text)
+	assert.Equal(t, "sig-text", parts[0].ThoughtSignature)
+}
+
+func TestModelInfoSupportedGenerationMethods(t *testing.T) {
+	generation := []string{"generateContent", "streamGenerateContent", "countTokens"}
+	tests := []struct {
+		name     string
+		metadata *core.ModelMetadata
+		want     []string
+	}{
+		{name: "no metadata", metadata: nil, want: generation},
+		{name: "no modes", metadata: &core.ModelMetadata{}, want: generation},
+		{name: "chat", metadata: &core.ModelMetadata{Modes: []string{"chat"}}, want: generation},
+		{name: "responses", metadata: &core.ModelMetadata{Modes: []string{"responses"}}, want: generation},
+		{name: "embedding only", metadata: &core.ModelMetadata{Modes: []string{"embedding"}}, want: []string{}},
+		{name: "completion only", metadata: &core.ModelMetadata{Modes: []string{"completion"}}, want: []string{}},
+		{name: "utility without modes", metadata: &core.ModelMetadata{Categories: []core.ModelCategory{core.CategoryUtility}}, want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := ModelInfoFromCore(core.Model{ID: "m", Metadata: tt.metadata})
+			assert.Equal(t, tt.want, info.SupportedGenerationMethods)
+		})
+	}
 }
 
 func TestFromModels(t *testing.T) {
@@ -227,7 +272,13 @@ func TestErrorFromGateway(t *testing.T) {
 		wantStatus string
 	}{
 		{"nil", nil, http.StatusInternalServerError, "INTERNAL"},
-		{"generic", errors.New("boom"), http.StatusInternalServerError, "INTERNAL"},
+		{"generic", errors.New("dial tcp 10.0.0.7:443: boom"), http.StatusInternalServerError, "INTERNAL"},
+		{"request timeout", core.NewInvalidRequestErrorWithStatus(http.StatusRequestTimeout, "slow body", nil), http.StatusRequestTimeout, "DEADLINE_EXCEEDED"},
+		{"conflict", core.NewInvalidRequestErrorWithStatus(http.StatusConflict, "busy", nil), http.StatusConflict, "ABORTED"},
+		{"too large", core.NewInvalidRequestErrorWithStatus(http.StatusRequestEntityTooLarge, "big", nil), http.StatusRequestEntityTooLarge, "INVALID_ARGUMENT"},
+		{"client closed", core.NewInvalidRequestErrorWithStatus(499, "request canceled", nil), 499, "CANCELLED"},
+		{"not implemented", core.NewProviderError("p", http.StatusNotImplemented, "nope", nil), http.StatusNotImplemented, "UNIMPLEMENTED"},
+		{"forbidden authentication error", &core.GatewayError{Type: core.ErrorTypeAuthentication, Message: "forbidden", StatusCode: http.StatusForbidden}, http.StatusForbidden, "PERMISSION_DENIED"},
 		{"bad request", core.NewInvalidRequestError("bad arg", nil), http.StatusBadRequest, "INVALID_ARGUMENT"},
 		{"unauthorized", core.NewAuthenticationError("", "no key"), http.StatusUnauthorized, "UNAUTHENTICATED"},
 		{"forbidden", core.NewPermissionError("denied"), http.StatusForbidden, "PERMISSION_DENIED"},
@@ -247,10 +298,10 @@ func TestErrorFromGateway(t *testing.T) {
 		})
 	}
 
-	sse := string(FormatSSEError(core.NewInvalidRequestError("alt=sse required", nil)))
-	require.True(t, len(sse) > 0)
-	require.Contains(t, sse, `"INVALID_ARGUMENT"`)
-	require.NotContains(t, sse, "[DONE]")
-	require.Equal(t, "data: ", sse[:6])
-	require.Equal(t, "\n\n", sse[len(sse)-2:])
+	// The text of an error that is not a gateway error may name internals
+	// and never reaches the client.
+	_, generic := ErrorFromGateway(errors.New("dial tcp 10.0.0.7:443: boom"))
+	assert.Equal(t, "an unexpected error occurred", generic.Error.Message)
+	_, blank := ErrorFromGateway(core.NewInvalidRequestError("", nil))
+	assert.Equal(t, http.StatusText(http.StatusBadRequest), blank.Error.Message)
 }

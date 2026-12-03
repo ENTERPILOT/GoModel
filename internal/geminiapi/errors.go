@@ -12,36 +12,73 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
-// ErrorFromGateway maps any gateway or generic error into an HTTP status code
-// and the Google Gemini JSON error envelope.
+const internalErrorMessage = "an unexpected error occurred"
+
+// ErrorFromGateway maps a gateway error into an HTTP status code and the
+// Google Gemini JSON error envelope. Anything that is not a gateway error is
+// reported as a generic INTERNAL error: its text may name internals and is
+// never sent to the client.
 func ErrorFromGateway(err error) (int, ErrorResponse) {
-	if err == nil {
-		return http.StatusInternalServerError, newErrorResponse(
-			http.StatusInternalServerError,
-			"an unexpected error occurred",
-			"INTERNAL",
-		)
-	}
 	var gatewayErr *core.GatewayError
-	if errors.As(err, &gatewayErr) && gatewayErr != nil {
-		status, envelope := core.GeminiErrorEnvelope(gatewayErr)
-		detail, _ := envelope["error"].(map[string]any)
-		msg, _ := detail["message"].(string)
-		grpcStatus, _ := detail["status"].(string)
-		return status, newErrorResponse(status, msg, grpcStatus)
+	if !errors.As(err, &gatewayErr) || gatewayErr == nil {
+		return http.StatusInternalServerError, newErrorResponse(http.StatusInternalServerError, internalErrorMessage, "INTERNAL")
 	}
-	return http.StatusInternalServerError, newErrorResponse(
-		http.StatusInternalServerError,
-		err.Error(),
-		"INTERNAL",
-	)
+	status := gatewayErr.HTTPStatusCode()
+	msg := gatewayErr.Message
+	if strings.TrimSpace(msg) == "" {
+		msg = http.StatusText(status)
+		if msg == "" {
+			msg = "request failed"
+		}
+	}
+	return status, newErrorResponse(status, msg, grpcStatus(status, gatewayErr.Type))
 }
 
-// FormatSSEError encodes err as a single Gemini SSE data event without any
-// trailing [DONE] sentinel.
-func FormatSSEError(err error) []byte {
-	_, payload := ErrorFromGateway(err)
-	return marshalSSEError(payload)
+// grpcStatus names the google.rpc.Code a Gemini error envelope reports for an
+// HTTP status, falling back to the gateway error type for unmapped codes.
+func grpcStatus(httpStatus int, errType core.ErrorType) string {
+	switch httpStatus {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return "INVALID_ARGUMENT"
+	case http.StatusUnauthorized:
+		return "UNAUTHENTICATED"
+	case http.StatusForbidden:
+		return "PERMISSION_DENIED"
+	case http.StatusNotFound:
+		return "NOT_FOUND"
+	case http.StatusConflict:
+		return "ABORTED"
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return "DEADLINE_EXCEEDED"
+	case http.StatusTooManyRequests:
+		return "RESOURCE_EXHAUSTED"
+	case 499:
+		return "CANCELLED"
+	case http.StatusNotImplemented:
+		return "UNIMPLEMENTED"
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		return "UNAVAILABLE"
+	case http.StatusInternalServerError:
+		return "INTERNAL"
+	}
+	switch errType {
+	case core.ErrorTypeInvalidRequest:
+		return "INVALID_ARGUMENT"
+	case core.ErrorTypeAuthentication:
+		return "UNAUTHENTICATED"
+	case core.ErrorTypePermission:
+		return "PERMISSION_DENIED"
+	case core.ErrorTypeNotFound:
+		return "NOT_FOUND"
+	case core.ErrorTypeRateLimit:
+		return "RESOURCE_EXHAUSTED"
+	case core.ErrorTypeProvider:
+		return "UNAVAILABLE"
+	}
+	if httpStatus >= 400 && httpStatus < 500 {
+		return "INVALID_ARGUMENT"
+	}
+	return "INTERNAL"
 }
 
 func newErrorResponse(code int, message, status string) ErrorResponse {
@@ -100,11 +137,11 @@ func errorResponseFromUpstreamRaw(raw json.RawMessage) ErrorResponse {
 	if httpCode == 0 {
 		httpCode = httpCodeFromTypeOrStatus(parsed.Type, parsed.Status, string(bytes.TrimSpace(parsed.Code)))
 	}
-	grpcStatus := strings.TrimSpace(parsed.Status)
-	if !isUpperGRPCStatus(grpcStatus) {
-		grpcStatus = core.GeminiGRPCStatus(httpCode)
+	status := strings.TrimSpace(parsed.Status)
+	if !isUpperGRPCStatus(status) {
+		status = grpcStatus(httpCode, "")
 	}
-	return newErrorResponse(httpCode, msg, grpcStatus)
+	return newErrorResponse(httpCode, msg, status)
 }
 
 func isUpperGRPCStatus(s string) bool {
@@ -113,7 +150,7 @@ func isUpperGRPCStatus(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
 			return false
 		}
 	}

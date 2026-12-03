@@ -57,7 +57,7 @@ func newUsageHitRecorder(logger usage.LoggerInterface, pricingResolver usage.Pri
 			return nil
 		}
 
-		endpoint := ex.Path()
+		endpoint := core.RecordedEndpoint(ex.Path())
 		requestID := core.GetRequestID(ctx)
 		if requestID == "" {
 			requestID = ex.RequestHeader(core.RequestIDHeader)

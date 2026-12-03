@@ -266,6 +266,34 @@ func TestSemanticCacheMiddleware_MessagesPath(t *testing.T) {
 	}
 }
 
+// Gemini generateContent reaches the cache as its chat translation, like
+// /v1/messages, but its path names the model, so no fixed path lists it. The
+// model is part of the cache parameters: the same prompt for another model
+// must miss.
+func TestSemanticCacheMiddleware_GeminiGenerateContentPath(t *testing.T) {
+	m, store, emb := newTestSemanticMiddleware(0.90, 10, false)
+	serve := func(path, userText string) string {
+		body := []byte(`{"model":"gpt-test","messages":[{"role":"user","content":"` + userText + `"}]}`)
+		c, rec := echotest.Post(t, path, body)
+		require.NoError(t, m.Handle(&echoExchange{c: c}, body, func() error {
+			return c.JSON(http.StatusOK, map[string]any{"candidates": []any{}})
+		}))
+		m.wg.Wait()
+		return rec.Header().Get("X-Cache")
+	}
+
+	// Token counting is not a generation and is never looked up or stored.
+	require.Empty(t, serve("/v1beta/models/openai/gpt-test:countTokens", "What is the capital of France?"))
+	require.Zero(t, emb.calls)
+	require.Zero(t, store.Len())
+
+	const generate = "/v1beta/models/openai/gpt-test:generateContent"
+	require.Empty(t, serve(generate, "What is the capital of France?"))
+	require.Equal(t, 1, store.Len())
+	assert.Equal(t, "HIT (semantic)", serve(generate, "Which city is the capital of France?"))
+	assert.Empty(t, serve("/v1beta/models/openai/gpt-other:generateContent", "What is the capital of France?"))
+}
+
 // A streamed Messages reply cannot be stored yet, so its lookup is skipped
 // rather than spending an embedding call that can never hit.
 func TestSemanticCacheMiddleware_StreamedMessagesSkipLookup(t *testing.T) {
