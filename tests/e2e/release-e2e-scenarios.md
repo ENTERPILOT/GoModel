@@ -8853,7 +8853,7 @@ jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BOD
 
 Checks the Gemini API dialect on the auth gateway with the key in
 `x-goog-api-key`, as the SDKs send it: `generateContent` under `/v1beta` and,
-since SDK 3.7 defaults to API version `v1`, under `/v1/models` too, a streamed
+since recent SDKs default to API version `v1`, under `/v1/models` too, a streamed
 answer, and the shared `GET /v1/models` answering a Gemini SDK in the Gemini
 shape while a Bearer client keeps the OpenAI one. Errors a Gemini client gets
 under `/v1/models` use the Gemini envelope, and `?key=` does not authenticate

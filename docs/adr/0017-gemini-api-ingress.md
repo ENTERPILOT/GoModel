@@ -52,15 +52,17 @@ or prefix, could not classify it. The model is recorded in its own field.
 
 ### Gemini credentials map onto gateway keys
 
-On `/v1beta` routes the gateway key may arrive as `x-goog-api-key` or as the
-`?key=` query parameter, after `Authorization` and `x-api-key`. Both are read on
-those routes only, so no other route starts accepting a credential in its URL.
+On the Gemini routes the gateway key may arrive as `x-goog-api-key` or as the
+`?key=` query parameter, after `Authorization` and `x-api-key`. The header is
+also read on the shared `/v1/models` list and retrieve routes (see API version
+v1); the query parameter is read on the Gemini routes only, so no other route
+starts accepting a credential in its URL.
 The query key is redacted from the access log by the existing URI redaction and
 removed from the request URL once the auth middleware has read it.
 
 ### API version v1
 
-The Google Gen AI SDKs default to API version `v1` since release 3.7, so a client
+Recent Google Gen AI SDK releases default to API version `v1`, so a client
 configured with only the gateway's base URL calls `/v1/models/...`, the
 OpenAI-compatible namespace. The generation methods are served there too, as an
 alias recorded under the same `/v1beta` templates: the OpenAI-compatible API has
@@ -76,9 +78,11 @@ accepting a credential in its URL.
 
 ### Errors
 
-Every failure on a `/v1beta` path, including authentication and unknown routes,
-uses the Gemini envelope (`{"error": {"code", "message", "status"}}`), with the
-HTTP status mapped to the canonical `google.rpc.Code` name.
+Every failure on a `/v1beta` path or a `/v1` generation route, including
+authentication and unknown routes, and every failure a Gemini SDK client gets on
+the shared `/v1/models` routes, uses the Gemini envelope
+(`{"error": {"code", "message", "status"}}`), with the HTTP status mapped to the
+canonical `google.rpc.Code` name.
 
 ### Provider-agnostic translation
 

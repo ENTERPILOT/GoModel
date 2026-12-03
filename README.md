@@ -100,7 +100,7 @@ GoModel accepts requests in three compatible formats:
 
 - OpenAI-compatible at `/v1`
 - Anthropic-compatible at `/v1/messages`
-- Gemini-compatible at `/v1beta/models/{model}:generateContent` (beta)
+- Gemini-compatible at `/v1beta/models/{model}:generateContent` and `/v1/models/{model}:generateContent` (beta)
 
 The official SDKs therefore work unchanged. Configure their base URLs as follows:
 

@@ -9,7 +9,9 @@ import (
 // name the model and the method in the path instead of the body:
 // /v1beta/models/{model}:{method}.
 const (
-	// GeminiAPIPathPrefix is the root of every Gemini-dialect route.
+	// GeminiAPIPathPrefix is the root of the Gemini-dialect routes at API
+	// version v1beta. The generation methods are also served under /v1/models
+	// (see IsGeminiAPIPath).
 	GeminiAPIPathPrefix = "/v1beta/"
 
 	GeminiMethodGenerateContent       = "generateContent"

@@ -36,13 +36,14 @@ Anthropic, Bedrock, and others), not only Gemini.
 | `GET /v1beta/models` | Returns the same catalog as `GET /v1/models` in the Gemini list shape, in one page. |
 | `GET /v1beta/models/{model}` | Retrieves one model in the Gemini model shape. |
 
-The Google Gen AI SDKs default to API version `v1` since release 3.7 and to
-`v1beta` before it, so GoModel serves both. Under `/v1`, the generation methods
-are served at `POST /v1/models/{model}:generateContent` and
-`:streamGenerateContent`. `GET /v1/models` and `GET /v1/models/{model}` are
-shared with the OpenAI-compatible API: a request from a Gemini SDK, recognized
-by its `x-goog-api-key` or `x-goog-api-client` header, gets the Gemini shape,
-and every other client gets the OpenAI one. Set no API version in the SDK.
+Recent Google Gen AI SDK releases default to API version `v1` and older ones to
+`v1beta`, so GoModel serves both. Under `/v1`, the generation methods are served
+at `POST /v1/models/{model}:generateContent` and `:streamGenerateContent`.
+`GET /v1/models` and `GET /v1/models/{model}` are shared with the other APIs and
+answer in the caller's dialect: a Gemini SDK, recognized by its `x-goog-api-key`
+header or a `google-genai-sdk/` value in its `x-goog-api-client` header, gets
+the Gemini shape; an Anthropic SDK (`anthropic-version`) the Anthropic shape;
+every other client the OpenAI one. Set no API version in the SDK.
 
 `{model}` is any model ID GoModel serves: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, a virtual model name. A model list returns resource names
@@ -61,8 +62,8 @@ A GoModel key is accepted the way the Gemini API takes its own:
 - `Authorization: Bearer <key>`: GoModel's primary scheme, which takes
   precedence when present.
 
-`x-goog-api-key` is read on the Gemini routes and on `/v1/models`, and `?key=`
-on the Gemini routes only. `x-api-key` is accepted too, as on every route.
+`x-goog-api-key` is read on the Gemini routes and on `/v1/models` and
+`/v1/models/{model}`; `?key=` is read on the Gemini routes only. `x-api-key` is accepted too, as on every route.
 
 ## Example
 

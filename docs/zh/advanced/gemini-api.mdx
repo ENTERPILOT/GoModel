@@ -26,7 +26,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 | `GET /v1beta/models` | 以 Gemini 列表格式返回与 `GET /v1/models` 相同的目录，一页返回全部。 |
 | `GET /v1beta/models/{model}` | 以 Gemini 模型格式返回单个模型。 |
 
-Google Gen AI SDK 自 3.7 版起默认使用 API 版本 `v1`，此前为 `v1beta`，因此 GoModel 同时提供两者。在 `/v1` 下，生成方法位于 `POST /v1/models/{model}:generateContent` 和 `:streamGenerateContent`。`GET /v1/models` 和 `GET /v1/models/{model}` 与兼容 OpenAI 的 API 共用：来自 Gemini SDK 的请求（通过其 `x-goog-api-key` 或 `x-goog-api-client` 请求头识别）会收到 Gemini 格式，其他客户端收到 OpenAI 格式。无需在 SDK 中设置 API 版本。
+较新的 Google Gen AI SDK 版本默认使用 API 版本 `v1`，较旧的版本使用 `v1beta`，因此 GoModel 同时提供两者。在 `/v1` 下，生成方法位于 `POST /v1/models/{model}:generateContent` 和 `:streamGenerateContent`。`GET /v1/models` 和 `GET /v1/models/{model}` 由各 API 共用，并按调用方的格式响应：Gemini SDK（通过其 `x-goog-api-key` 请求头，或 `x-goog-api-client` 请求头中的 `google-genai-sdk/` 值识别）收到 Gemini 格式，Anthropic SDK（`anthropic-version`）收到 Anthropic 格式，其他客户端收到 OpenAI 格式。无需在 SDK 中设置 API 版本。
 
 `{model}` 是 GoModel 提供的任意模型 ID：`gemini-2.5-flash`、`openai/gpt-4o-mini`、虚拟模型名称。模型列表返回的是资源名称（`models/openai/gpt-4o-mini`）：可以原样传给 SDK，在 REST 路径中则将其接在 `/v1beta/` 之后。
 
@@ -38,7 +38,7 @@ GoModel 密钥的传递方式与 Gemini API 接收自身密钥的方式相同：
 - `?key=<key>`：普通 REST 调用使用的查询参数。建议优先使用请求头：URL 中的密钥可能出现在网关前方代理的日志中。GoModel 会在自身的访问日志中将其脱敏，并在认证后将其从请求 URL 中移除。
 - `Authorization: Bearer <key>`：GoModel 的主要方式，存在时优先。
 
-`x-goog-api-key` 在 Gemini 路由和 `/v1/models` 上读取，`?key=` 仅在 Gemini 路由上读取。与其他路由一样，也接受 `x-api-key`。
+`x-goog-api-key` 在 Gemini 路由以及 `/v1/models` 和 `/v1/models/{model}` 上读取，`?key=` 仅在 Gemini 路由上读取。与其他路由一样，也接受 `x-api-key`。
 
 ## 示例
 

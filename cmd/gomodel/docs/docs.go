@@ -8460,6 +8460,20 @@ const docTemplate = `{
                     "models"
                 ],
                 "summary": "List available models",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Anthropic API version, e.g. 2023-06-01. When present, the list and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
+                        "name": "anthropic-version",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+                        "name": "x-goog-api-client",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -8508,6 +8522,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Anthropic API version, e.g. 2023-06-01. When present, the model and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
                         "name": "anthropic-version",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+                        "name": "x-goog-api-client",
                         "in": "header"
                     }
                 ],

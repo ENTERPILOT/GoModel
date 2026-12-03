@@ -36,13 +36,14 @@ i innych), nie tylko do Gemini.
 | `GET /v1beta/models` | Zwraca ten sam katalog co `GET /v1/models` w kształcie listy Gemini, na jednej stronie. |
 | `GET /v1beta/models/{model}` | Pobiera jeden model w kształcie modelu Gemini. |
 
-Google Gen AI SDK od wydania 3.7 domyślnie używają wersji API `v1`, a wcześniej
+Nowsze wydania Google Gen AI SDK domyślnie używają wersji API `v1`, a starsze
 `v1beta`, więc GoModel obsługuje obie. Pod `/v1` metody generowania są dostępne
 jako `POST /v1/models/{model}:generateContent` i `:streamGenerateContent`.
-`GET /v1/models` i `GET /v1/models/{model}` są wspólne z API zgodnym z OpenAI:
-request z Gemini SDK, rozpoznany po nagłówku `x-goog-api-key` lub
-`x-goog-api-client`, dostaje kształt Gemini, a każdy inny klient kształt OpenAI.
-Nie ustawiaj wersji API w SDK.
+`GET /v1/models` i `GET /v1/models/{model}` są wspólne dla wszystkich API i
+odpowiadają w dialekcie klienta: Gemini SDK, rozpoznany po nagłówku
+`x-goog-api-key` lub wartości `google-genai-sdk/` w nagłówku `x-goog-api-client`,
+dostaje kształt Gemini, Anthropic SDK (`anthropic-version`) kształt Anthropic, a
+każdy inny klient kształt OpenAI. Nie ustawiaj wersji API w SDK.
 
 `{model}` to dowolne ID modelu obsługiwane przez GoModel: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, nazwa modelu wirtualnego. Lista modeli zwraca nazwy zasobów
@@ -60,8 +61,8 @@ Klucz GoModel jest przyjmowany tak, jak Gemini API przyjmuje własny:
 - `Authorization: Bearer <key>`: podstawowy schemat GoModel, który ma
   pierwszeństwo, gdy jest obecny.
 
-`x-goog-api-key` jest odczytywany na trasach Gemini i na `/v1/models`, a `?key=`
-tylko na trasach Gemini. `x-api-key` też jest akceptowany, jak na każdej trasie.
+`x-goog-api-key` jest odczytywany na trasach Gemini oraz na `/v1/models` i
+`/v1/models/{model}`, a `?key=` tylko na trasach Gemini. `x-api-key` też jest akceptowany, jak na każdej trasie.
 
 ## Przykład
 

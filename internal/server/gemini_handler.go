@@ -13,7 +13,7 @@ import (
 )
 
 // GeminiModelMethod handles POST /v1beta/models/{model}:{method}, and the same
-// methods under /v1/models, where Gemini SDKs send them since 3.7. The Gemini
+// methods under /v1/models, where recent Gemini SDKs send them. The Gemini
 // API names the model and the method in the last path segment, and a model ID
 // may itself contain slashes (openai/gpt-4o), so one wildcard route serves
 // every method and dispatches here.

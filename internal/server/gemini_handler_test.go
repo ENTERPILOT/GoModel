@@ -329,7 +329,7 @@ func TestGeminiAPI_ThroughServer(t *testing.T) {
 	}
 }
 
-// Google Gen AI SDKs default to API version v1 since 3.7: the generation
+// Recent Google Gen AI SDKs default to API version v1: the generation
 // methods are served under /v1/models too, and the model list and retrieve
 // routes shared with the OpenAI-compatible API answer a Gemini SDK client in
 // the Gemini dialect.
@@ -383,6 +383,25 @@ func TestGeminiAPI_V1Alias(t *testing.T) {
 		rec, _ := serve(t, http.MethodGet, "/v1/models/gemini-test", sdk())
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Equal(t, "models/gemini-test", echotest.Decode[geminiapi.ModelInfo](t, rec).Name)
+	})
+
+	// The SDK marker alone selects the Gemini shape, whatever the credential.
+	t.Run("x-goog-api-client with a bearer key", func(t *testing.T) {
+		header := http.Header{"Authorization": {"Bearer " + masterKey}, "X-Goog-Api-Client": {"google-genai-sdk/3.7.0 gl-node/26.0.0"}}
+		rec, _ := serve(t, http.MethodGet, "/v1/models", header)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, "models/gemini-test", echotest.Decode[geminiapi.ModelsList](t, rec).Models[0].Name)
+		rec, _ = serve(t, http.MethodGet, "/v1/models/gemini-test", header)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, "models/gemini-test", echotest.Decode[geminiapi.ModelInfo](t, rec).Name)
+	})
+
+	t.Run("a Gemini SDK without a key is pointed at x-goog-api-key", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodGet, "/v1/models", http.Header{"X-Goog-Api-Client": {"google-genai-sdk/3.7.0 gl-python/3.11.12"}})
+		require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+		got := geminiError(t, rec)
+		assert.Equal(t, "UNAUTHENTICATED", got.Status)
+		assert.Contains(t, got.Message, "x-goog-api-key")
 	})
 
 	t.Run("OpenAI clients keep the OpenAI shape", func(t *testing.T) {
