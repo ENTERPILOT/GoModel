@@ -1,0 +1,19 @@
+name: PR Size Trigger
+
+# Runs with no permissions so fork PRs can trigger sizing. The PR Size workflow
+# picks this up through workflow_run and applies the label with a write token.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  trigger:
+    name: Request PR size label
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record PR
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: echo "Sizing PR #${PR_NUMBER}"

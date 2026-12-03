@@ -1,8 +1,12 @@
 name: PR Size
 
+# GitHub blocks pull_request_target in public repositories by default. PR Size
+# Trigger runs on pull_request without permissions, and this workflow labels the
+# PR from workflow_run, which runs this file from the default branch.
 on:
-  pull_request_target:
-    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [PR Size Trigger]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -58,7 +62,7 @@ jobs:
   sync-label-definitions:
     name: Sync PR size label definitions
     needs: prepare-config
-    if: github.event_name != 'pull_request_target'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -115,19 +119,19 @@ jobs:
   label:
     name: Label PR size
     needs: prepare-config
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'workflow_run'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       issues: read
       pull-requests: write
     concurrency:
-      group: pr-size-${{ github.event.pull_request.number }}
+      group: pr-size-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: true
     steps:
-      # This pull_request_target job may fetch untrusted PR commits only as passive
-      # git data. Do not add dependency installs, build/test scripts, or cache
-      # actions here; use pull_request plus workflow_run for that pattern instead.
+      # This workflow_run job has a write token and may fetch untrusted PR commits
+      # only as passive git data. Do not add dependency installs, build/test
+      # scripts, or cache actions here; run those in a pull_request workflow.
       - name: Checkout base repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,9 +145,26 @@ jobs:
           script: |
             const { execFileSync } = require("node:child_process");
 
-            const issueNumber = context.payload.pull_request.number;
-            const baseSha = context.payload.pull_request.base.sha;
-            const headSha = context.payload.pull_request.head.sha;
+            // Find the PR from the triggering run's head instead of trusting anything
+            // the unprivileged run produced. Fork PRs leave workflow_run.pull_requests
+            // empty, so list open PRs by head owner and branch.
+            const run = context.payload.workflow_run;
+            const { data: pulls } = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              per_page: 100,
+            });
+            const pull = pulls.find((candidate) => candidate.head.sha === run.head_sha);
+            if (!pull) {
+              core.info(`No open PR has head ${run.head_sha}; a newer run will label it.`);
+              return;
+            }
+
+            const issueNumber = pull.number;
+            const baseSha = pull.base.sha;
+            const headSha = pull.head.sha;
             const headTrackingRef = `refs/remotes/pr-size/${issueNumber}`;
             const managedLabels = JSON.parse(process.env.PR_SIZE_LABELS_JSON ?? "[]");
             const managedLabelNames = new Set(managedLabels.map((label) => label.name));
