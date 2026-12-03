@@ -1106,7 +1106,8 @@ http://localhost:8080/admin/dashboard
 
 Solange die Dashboard-UI aktiviert ist, leiten die Wurzel des Gateways, `/admin`
 und `/admin/` dorthin weiter, zum Beispiel `http://localhost:8080/`. Mit
-`BASE_PATH` gelten die Pfade mit Präfix (`/g/`, `/g/admin`). Die Weiterleitung ist
+`BASE_PATH=/g` erhält jeder Pfad das Präfix: Das Dashboard liegt unter
+`/g/admin/dashboard`, und `/g/` sowie `/g/admin` leiten dorthin weiter. Die Weiterleitung ist
 ein `302`, damit das Deaktivieren der UI oder ein geänderter `BASE_PATH` in
 Browsern sofort wirkt. Nur `GET` und `HEAD` werden weitergeleitet: Andere Methoden
 auf diesen Pfaden nicht, und `POST /` antwortet mit `405`.
