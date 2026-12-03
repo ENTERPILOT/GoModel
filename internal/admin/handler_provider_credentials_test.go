@@ -1068,6 +1068,20 @@ func TestUpsertProviderCredential_ProxyURLChangesForm(t *testing.T) {
 			wantProxy: "socks5://egress:pw-bbbb2222@10.0.0.9:1080",
 		},
 		{
+			// Two stored proxies share one masked form: each key keeps its
+			// own, and a key without one has no password to take.
+			name:         "a masked form of several proxies keeps the proxy of the same key",
+			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, APIKeyProxyURLs: []string{proxy, "socks5://egress:pw-bbbb2222@10.0.0.1:1080"}},
+			body:         `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":["` + masked + `","` + masked + `"]}`,
+			wantKeyProxy: []string{proxy, "socks5://egress:pw-bbbb2222@10.0.0.1:1080"},
+		},
+		{
+			name:          "a masked form of several proxies is refused for a new key",
+			stored:        providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, APIKeyProxyURLs: []string{proxy, "socks5://egress:pw-bbbb2222@10.0.0.1:1080"}},
+			body:          `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2","sk-new"],"proxy_url":["` + masked + `","` + masked + `","` + masked + `"]}`,
+			wantErrorCode: http.StatusBadRequest,
+		},
+		{
 			name:   "a list without a proxy clears them",
 			stored: providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, APIKeyProxyURLs: []string{proxy, proxy}},
 			body:   `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":["",""]}`,

@@ -496,6 +496,8 @@ func TestCredentialsService_RestrictedSaveKeepsStoredSecretsOnTheirProxies(t *te
 			if tt.wantRefused {
 				require.ErrorIs(t, err, config.ErrSecretDestinationRestricted)
 				assert.Equal(t, tt.stored.APIKeys, row.APIKeys, "a refused save stores nothing")
+				assert.Equal(t, tt.stored.ProxyURL, row.ProxyURL)
+				assert.Equal(t, tt.stored.APIKeyProxyURLs, row.APIKeyProxyURLs)
 				return
 			}
 			require.NoError(t, err)

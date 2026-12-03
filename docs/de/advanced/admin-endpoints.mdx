@@ -837,7 +837,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   unverändert zurückgesendete maskierte URL behält das Passwort, mit dem sie
   gespeichert wurde, auch wenn sie zu einem anderen Key verschoben wird; eine
   geänderte behält das Passwort des für denselben Key gespeicherten Proxys.
-  Siehe
+  Eine maskierte URL, auf die mehrere gespeicherte Proxys passen, behält das
+  Passwort des Proxys desselben Keys; für einen Key ohne gespeicherten Proxy
+  wird das Speichern abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe

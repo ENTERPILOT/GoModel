@@ -862,7 +862,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   with an empty entry uses the gateway-wide proxy settings. Passwords in an
   array are masked the same way. A masked URL sent back unchanged keeps the
   password it was stored with, also when it is moved to another key; an
-  edited one keeps the password of the proxy stored for the same key. See
+  edited one keeps the password of the proxy stored for the same key. A
+  masked URL that several stored proxies share keeps the password of the same
+  key's proxy, and the save is rejected for a key that has none. See
   [Outbound Proxies](/providers/outbound-proxy#one-proxy-per-api-key).
 - `billable: false` marks a provider whose cost the caller does not owe you;
   see [Budgets](/features/budgets#non-billable-providers).
