@@ -380,3 +380,64 @@ func TestKeyRotationParsedEnvSettingNeedsReload(t *testing.T) {
 	assert.Len(t, recheck.Fields(), 1)
 	assert.Nil(t, plan)
 }
+
+func TestKeyRotationAdoptedKeyProxyNeedsReload(t *testing.T) {
+	declared := map[string]config.RawProviderConfig{"openai": {
+		Type:            "openai",
+		APIKeys:         []string{"sk-a", "sk-b"},
+		APIKeyProxyURLs: []string{"http://proxy-a.test:3128"},
+	}}
+	tests := []struct {
+		name       string
+		env        map[string]string
+		from, to   string
+		wantReload bool
+	}{
+		{
+			name:       "env key that adopted a config.yaml proxy",
+			env:        map[string]string{"OPENAI_API_KEY": "${vault:a}"},
+			from:       "sk-a",
+			to:         "sk-a2",
+			wantReload: true,
+		},
+		{
+			name:       "env key that adopted a config.yaml proxy rotates onto another declared key",
+			env:        map[string]string{"OPENAI_API_KEY": "${vault:a}"},
+			from:       "sk-a",
+			to:         "sk-b",
+			wantReload: true,
+		},
+		{
+			name: "env key with its own env proxy",
+			env: map[string]string{
+				"OPENAI_API_KEY":     "sk-a",
+				"OPENAI_API_KEY_2":   "${vault:a}",
+				"OPENAI_PROXY_URL_2": "http://proxy-env.test:3128",
+			},
+			from: "sk-c",
+			to:   "sk-c2",
+		},
+		{
+			name: "env key without a proxy beside one that adopted",
+			env:  map[string]string{"OPENAI_API_KEY": "sk-a", "OPENAI_API_KEY_2": "${vault:a}"},
+			from: "sk-c",
+			to:   "sk-c2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRotationFixture(t, map[string]string{"a": tt.from}, declared, tt.env)
+			f.vault.set("a", tt.to)
+
+			_, plan := f.plan(t)
+			if tt.wantReload {
+				assert.Nil(t, plan, "a restart re-checks which key the proxy is set for; rotation must too")
+				_, err := mergeProviderSources(t.Context(), f.secrets, declared, testDiscoveryConfigs)
+				assert.ErrorContains(t, err, "none of them is the key this proxy is set for", "the reload fails as a restart would")
+				return
+			}
+			require.NotNil(t, plan)
+			assert.Equal(t, []string{"openai"}, plan.Providers())
+		})
+	}
+}
