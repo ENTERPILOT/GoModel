@@ -257,6 +257,34 @@ func TestStreamChatCompletionConvertsCohereEvents(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletionKeepsLengthFinishAfterToolCall(t *testing.T) {
+	server, _ := providertest.SSEServer(t, sseBody(
+		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
+		``,
+		`data: {"type":"tool-call-start","index":0,"delta":{"message":{"tool_calls":{"id":"call-1","type":"function","function":{"name":"lookup","arguments":""}}}}}`,
+		``,
+		`data: {"type":"tool-call-delta","index":0,"delta":{"message":{"tool_calls":{"function":{"arguments":"{\"q\":"}}}}}`,
+		``,
+		`data: {"type":"message-end","delta":{"finish_reason":"MAX_TOKENS"}}`,
+		``,
+	))
+
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+	stream, err := provider.StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "command-a",
+		Messages: []core.Message{{Role: "user", Content: "hello"}},
+	})
+	require.NoError(t, err)
+	defer stream.Close()
+
+	body, err := io.ReadAll(stream)
+	require.NoError(t, err)
+
+	output := string(body)
+	assert.Contains(t, output, `"finish_reason":"length"`)
+	assert.NotContains(t, output, `"finish_reason":"tool_calls"`, "truncated tool call reported as complete")
+}
+
 func TestStreamChatCompletionReturnsGenerationFailure(t *testing.T) {
 	server, _ := providertest.SSEServer(t, sseBody(
 		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
