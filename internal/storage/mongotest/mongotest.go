@@ -88,8 +88,11 @@ func New(t *testing.T) *mongo.Database {
 	return db
 }
 
+// connectTimeout is generous because CI runs every package at once under the
+// race detector, and a loaded runner has made a reachable server miss a 5s
+// ping. It still fails an unreachable DSN well inside the test timeout.
 const (
-	connectTimeout = 5 * time.Second
+	connectTimeout = 30 * time.Second
 	cleanupTimeout = 10 * time.Second
 )
 
