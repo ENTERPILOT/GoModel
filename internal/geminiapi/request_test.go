@@ -155,6 +155,8 @@ func TestStandardBase64(t *testing.T) {
 		{in: "ab-_cd==", want: "ab+/cd=="},
 		{in: "aW8=", want: "aW8="},
 		{in: "abcde", want: "abcde"},
+		{in: "aQ==\r\n", want: "aQ=="},
+		{in: "aW\r\n8", want: "aW8="},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, standardBase64(tt.in), tt.in)

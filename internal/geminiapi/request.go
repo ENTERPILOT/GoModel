@@ -397,6 +397,11 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 // sends, and data without padding; the providers decode data URLs with the
 // padded standard alphabet only.
 func standardBase64(data string) string {
+	// Line breaks are not data; a padding check that counted them would pad
+	// after them.
+	if strings.ContainsAny(data, "\r\n") {
+		data = strings.NewReplacer("\r", "", "\n", "").Replace(data)
+	}
 	if strings.ContainsAny(data, "-_") {
 		data = strings.NewReplacer("-", "+", "_", "/").Replace(data)
 	}
