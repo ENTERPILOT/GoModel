@@ -1107,8 +1107,7 @@ Gdy Dashboard UI jest włączony, otwarcie głównej ścieżki gatewaya, `/admin
 `BASE_PATH=/g` każda ścieżka ma prefiks: dashboard jest pod
 `/g/admin/dashboard`, a `/g/` i `/g/admin` do niego przekierowują. Przekierowanie to `302`,
 więc wyłączenie UI lub zmiana `BASE_PATH` działa w przeglądarkach od razu.
-Przekierowywane są tylko `GET` i `HEAD`: inne metody na tych ścieżkach nie są,
-a `POST /` odpowiada `405`.
+Przekierowywane są tylko `GET` i `HEAD`; inne metody na tych ścieżkach nie są.
 
 Zapewnia wizualny przegląd statystyk użycia i zarejestrowanych modeli na podstawie tych samych danych co powyższe endpointy REST API.
 
