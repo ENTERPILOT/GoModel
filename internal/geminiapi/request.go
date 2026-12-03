@@ -88,6 +88,13 @@ func ToChatRequest(req *GenerateContentRequest, model string, stream bool) (*cor
 	if err := applyGenerationConfig(chat, req.generationConfig()); err != nil {
 		return nil, err
 	}
+	// A storage opt-out must not be lost on the way to the provider.
+	if req.Store != nil {
+		store := json.RawMessage(strconv.FormatBool(*req.Store))
+		if chat.ExtraFields, err = core.MergeUnknownJSONFields(chat.ExtraFields, map[string]json.RawMessage{"store": store}); err != nil {
+			return nil, err
+		}
+	}
 	return chat, nil
 }
 

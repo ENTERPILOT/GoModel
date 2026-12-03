@@ -32,6 +32,9 @@ type GenerateContentRequest struct {
 	// with a 400.
 	CachedContent    string `json:"cachedContent,omitempty"`
 	CachedContentAlt string `json:"cached_content,omitempty" swaggerignore:"true"`
+	// Store is whether the provider may retain the request. It is carried
+	// as the Chat Completions store flag, which means the same.
+	Store *bool `json:"store,omitempty"`
 }
 
 func (r *GenerateContentRequest) systemInstruction() *Content {

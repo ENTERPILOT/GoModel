@@ -106,6 +106,7 @@ console.log(response.text);
 | `generationConfig` | `temperature`、`topP`、`maxOutputTokens`、`stopSequences`、`seed`、`presencePenalty`、`frequencyPenalty`。 |
 | `responseMimeType`、`responseSchema`、`responseJsonSchema` | JSON 输出，给出 schema 时一并使用。 |
 | `thinkingConfig` | 转换为推理强度：`thinkingLevel` 按名称，`thinkingBudget` 按大小（`0` 关闭，1 至 1024 为 `low`，不超过 8192 为 `medium`，更高为 `high`；负数预算保留模型默认值；`thinkingLevel` 优先于预算）。设置 `includeThoughts` 时，提供商返回的推理内容会以 `thought` 部分返回；Gemini 模型目前不返回这些部分，只返回 `thoughtsTokenCount`。 |
+| `store` | 作为 Chat Completions 的 `store` 标志转发，含义相同：提供商是否可以保留该请求。 |
 | `usageMetadata` | `promptTokenCount`（整个提示词，包含缓存的 Token）、`cachedContentTokenCount`、`candidatesTokenCount`、`thoughtsTokenCount`、`totalTokenCount`，适用于所有提供商。 |
 
 ## 成本追踪与请求日志

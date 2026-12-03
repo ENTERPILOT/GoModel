@@ -14054,6 +14054,10 @@ const docTemplate = `{
                         "type": "object"
                     }
                 },
+                "store": {
+                    "description": "Store is whether the provider may retain the request. It is carried\nas the Chat Completions store flag, which means the same.",
+                    "type": "boolean"
+                },
                 "systemInstruction": {
                     "$ref": "#/definitions/geminiapi.Content"
                 },

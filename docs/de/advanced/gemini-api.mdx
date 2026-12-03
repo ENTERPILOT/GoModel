@@ -129,6 +129,7 @@ eigenen typisierten Fehler auslösen.
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | JSON-Ausgabe, mit dem Schema, wenn eines angegeben ist. |
 | `thinkingConfig` | Wird zu einem Reasoning-Effort: `thinkingLevel` nach Namen, `thinkingBudget` nach Größe (`0` aus, 1 bis 1024 `low`, bis 8192 `medium`, darüber `high`; ein negatives Budget behält den Standard des Modells; ein `thinkingLevel` hat Vorrang vor einem Budget). Mit `includeThoughts` kommt das Reasoning, das ein Provider zurückgibt, als `thought`-Parts zurück; Gemini-Modelle liefern bisher keine, nur ihren `thoughtsTokenCount`. |
+| `store` | Wird als `store`-Flag von Chat Completions weitergegeben, das dasselbe bedeutet: ob der Provider die Anfrage aufbewahren darf. |
 | `usageMetadata` | `promptTokenCount` (der gesamte Prompt, einschließlich gecachter Tokens), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, für jeden Provider. |
 
 ## Kostenerfassung und Request-Logs

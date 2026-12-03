@@ -693,3 +693,21 @@ func TestToChatRequest_RequiresModel(t *testing.T) {
 	require.NotNil(t, gatewayErr.Param)
 	assert.Equal(t, "model", *gatewayErr.Param)
 }
+
+// store is the caller's say on whether the provider may retain the request:
+// it travels as the Chat Completions flag of the same meaning, next to the
+// other members, and is left out when the caller did not set it.
+func TestToChatRequest_Store(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"store":false,"generationConfig":{"seed":7}}`)
+	assert.Equal(t, "false", string(chat.ExtraFields.Lookup("store")))
+	assert.Equal(t, "7", string(chat.ExtraFields.Lookup("seed")))
+
+	chat = mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"store":true}`)
+	assert.Equal(t, "true", string(chat.ExtraFields.Lookup("store")))
+
+	chat = mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}]}`)
+	assert.Empty(t, chat.ExtraFields.Lookup("store"))
+
+	_, err := DecodeGenerateContentRequest([]byte(`{"contents":[{"parts":[{"text":"Hi"}]}],"store":"no"}`))
+	require.Error(t, err)
+}
