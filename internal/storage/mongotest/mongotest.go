@@ -36,11 +36,14 @@ const DSNEnv = "MONGO_TEST_DSN"
 // Tests must not depend on wall-clock time or randomness for naming.
 var databaseCounter atomic.Uint64
 
-// unreachable records the first failed ping in this process, so the remaining
-// subtests fail at once instead of each waiting out connectTimeout.
+// unreachable records the last failed ping in this process, so the subtests
+// that follow fail at once instead of each waiting out connectTimeout. The
+// record expires after connectTimeout, so a server that was only slow gets
+// probed again rather than failing the rest of the run.
 var unreachable struct {
 	sync.Mutex
 	err error
+	at  time.Time
 }
 
 // Run executes fn against an empty MongoDB database that is dropped
@@ -71,6 +74,9 @@ func New(t *testing.T) *mongo.Database {
 
 	unreachable.Lock()
 	pingErr := unreachable.err
+	if pingErr != nil && time.Since(unreachable.at) >= connectTimeout {
+		pingErr = nil
+	}
 	unreachable.Unlock()
 	if pingErr != nil {
 		t.Fatalf("ping %s (failed earlier in this process): %v", DSNEnv, pingErr)
@@ -92,6 +98,7 @@ func New(t *testing.T) *mongo.Database {
 		disconnect(client)
 		unreachable.Lock()
 		unreachable.err = err
+		unreachable.at = time.Now()
 		unreachable.Unlock()
 		t.Fatalf("ping %s: %v", DSNEnv, err)
 		return nil
@@ -109,8 +116,8 @@ func New(t *testing.T) *mongo.Database {
 
 // connectTimeout is generous because CI runs every package at once under the
 // race detector, and a loaded runner has made a reachable server miss a 5s
-// ping. Only the first subtest waits it out on an unreachable DSN; the rest
-// fail at once through unreachable.
+// ping. On an unreachable DSN, unreachable keeps most subtests from waiting
+// it out.
 const (
 	connectTimeout = 30 * time.Second
 	cleanupTimeout = 10 * time.Second
