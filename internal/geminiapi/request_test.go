@@ -143,6 +143,24 @@ func TestToChatRequest_InlineMediaURLSafeBase64(t *testing.T) {
 	assert.Equal(t, "data:application/pdf;base64,x+y/", parts[1].File.FileData)
 }
 
+// Padding the Gemini API lets clients omit is restored; padded data and
+// malformed lengths are left for the provider to judge.
+func TestStandardBase64(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{in: "aW1n", want: "aW1n"},
+		{in: "aQ", want: "aQ=="},
+		{in: "aW8", want: "aW8="},
+		{in: "-w", want: "+w=="},
+		{in: "-_8", want: "+/8="},
+		{in: "ab-_cd==", want: "ab+/cd=="},
+		{in: "aW8=", want: "aW8="},
+		{in: "abcde", want: "abcde"},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, standardBase64(tt.in), tt.in)
+	}
+}
+
 func TestToChatRequest_FunctionDeclarations(t *testing.T) {
 	chat := mustTranslate(t, `{
 		"contents":[{"parts":[{"text":"Weather?"}]}],

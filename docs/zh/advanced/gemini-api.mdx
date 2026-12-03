@@ -93,7 +93,7 @@ console.log(response.text);
 
 </CodeGroup>
 
-请按示例将 API 版本设为 `v1beta`：较新的 SDK 版本默认使用 `v1`，而 GoModel 只在 `/v1beta` 下提供 Gemini API。否则 SDK 会请求 `/v1/models/...` 并收到 `405`。
+请按示例将 API 版本设为 `v1beta`：较新的 SDK 版本默认使用 `v1`，而 GoModel 只在 `/v1beta` 下提供 Gemini API。否则生成请求会收到 `405`，而模型列表会改为读取兼容 OpenAI 的 `/v1/models`。
 
 响应使用 Gemini 格式（`candidates`、`usageMetadata`、`modelVersion`、`responseId`）。错误使用 Gemini 错误结构（`{"error": {"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}}`），认证错误和未知的 `/v1beta` 路由也是如此，因此 SDK 会抛出它们自己的类型化错误。
 

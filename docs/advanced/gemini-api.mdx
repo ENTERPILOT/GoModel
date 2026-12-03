@@ -112,8 +112,9 @@ console.log(response.text);
 </CodeGroup>
 
 Set the API version to `v1beta` as shown: recent SDK releases default to
-`v1`, and GoModel serves the Gemini API under `/v1beta` only. Without it the
-SDK calls `/v1/models/...` and gets a `405`.
+`v1`, and GoModel serves the Gemini API under `/v1beta` only. Without it,
+generation calls get a `405`, and model listing reads the OpenAI-compatible
+`/v1/models` instead.
 
 The response uses the Gemini shape (`candidates`, `usageMetadata`,
 `modelVersion`, `responseId`). Errors use the Gemini error envelope

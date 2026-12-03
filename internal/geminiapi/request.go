@@ -392,15 +392,23 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 	}, nil
 }
 
-// standardBase64 rewrites URL-safe base64 in the standard alphabet. The
-// Gemini API accepts both, and the Python SDK sends bytes URL-safe, while a
-// data URL and every provider expect the standard one. Padding is left as it
-// is: the decoders downstream accept data with or without it.
+// standardBase64 rewrites base64 in the standard, padded form a data URL
+// carries. The Gemini API accepts URL-safe base64 too, which the Python SDK
+// sends, and data without padding; the providers decode data URLs with the
+// padded standard alphabet only.
 func standardBase64(data string) string {
-	if !strings.ContainsAny(data, "-_") {
-		return data
+	if strings.ContainsAny(data, "-_") {
+		data = strings.NewReplacer("-", "+", "_", "/").Replace(data)
 	}
-	return strings.NewReplacer("-", "+", "_", "/").Replace(data)
+	if !strings.HasSuffix(data, "=") {
+		switch len(data) % 4 {
+		case 2:
+			data += "=="
+		case 3:
+			data += "="
+		}
+	}
+	return data
 }
 
 // collapseParts reduces content parts to a plain string when they are all

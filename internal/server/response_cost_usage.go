@@ -19,7 +19,7 @@ const usageCostMember = "cost"
 // With billed (markups enabled) every other cost the provider reported is
 // removed as well, so a reseller's customer learns neither the provider cost
 // nor the markup: the members of usage.ProviderCostFields, in the usage object
-// and in its raw_usage. Those are the members the usage log reads a provider's
+// and in its raw_usage and provider_usage objects. Those are the members the usage log reads a provider's
 // cost from; a cost a provider reports under another name is not known to be
 // one and stays.
 type usageCostEdit struct {
