@@ -14030,6 +14030,9 @@ const docTemplate = `{
         },
         "geminiapi.GenerateContentRequest": {
             "type": "object",
+            "required": [
+                "contents"
+            ],
             "properties": {
                 "cachedContent": {
                     "description": "CachedContent is not supported: a request that sets it is refused\nwith a 400.",

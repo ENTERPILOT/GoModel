@@ -126,7 +126,7 @@ typowane błędy.
 | `thoughtSignature` | Zwracany przy wywołaniach funkcji Gemini 3 i odsyłany do Gemini, gdy rozmowa jest kontynuowana. |
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | Output JSON, ze schematem, jeśli został podany. |
-| `thinkingConfig` | Staje się reasoning effort: `thinkingLevel` według nazwy, `thinkingBudget` według wielkości (`0` wyłącza, od 1 do 1024 `low`, do 8192 `medium`, powyżej `high`; ujemny budżet zostawia ustawienie domyślne modelu; `thinkingLevel` ma pierwszeństwo przed budżetem). Z `includeThoughts` reasoning zwrócony przez providera wraca jako części `thought`. |
+| `thinkingConfig` | Staje się reasoning effort: `thinkingLevel` według nazwy, `thinkingBudget` według wielkości (`0` wyłącza, od 1 do 1024 `low`, do 8192 `medium`, powyżej `high`; ujemny budżet zostawia ustawienie domyślne modelu; `thinkingLevel` ma pierwszeństwo przed budżetem). Z `includeThoughts` reasoning zwrócony przez providera wraca jako części `thought`; modele Gemini na razie ich nie zwracają, tylko `thoughtsTokenCount`. |
 | `usageMetadata` | `promptTokenCount` (cały prompt, łącznie z tokenami z cache'u), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, dla każdego providera. |
 
 ## Śledzenie kosztów i logi requestów

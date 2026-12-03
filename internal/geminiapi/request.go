@@ -211,6 +211,11 @@ func (c *contentConverter) modelTurn(parts []Part) error {
 				return fmt.Errorf("functionCall.args must be an object")
 			}
 			id := c.callID(call.ID)
+			// Two calls of one turn under one ID could not be told apart
+			// when their results come back.
+			if slices.ContainsFunc(toolCalls, func(other core.ToolCall) bool { return other.ID == id }) {
+				return fmt.Errorf("functionCall.id %q is used by more than one call of a turn", id)
+			}
 			c.pending = append(c.pending, pendingCall{id: id, name: call.Name, supplied: strings.TrimSpace(call.ID) != ""})
 			toolCalls = append(toolCalls, core.ToolCall{
 				ID:          id,

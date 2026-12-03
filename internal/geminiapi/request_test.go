@@ -215,6 +215,35 @@ func TestToChatRequest_ResponseSchemaFollowsPropertyOrdering(t *testing.T) {
 		`"schema":{"properties":{"zulu":{"type":"integer"},"nested":{"properties":{"b":{"type":"string"},"a":{"type":"string"}},"type":"object"},"alpha":{"type":"string"},"extra":{"type":"string"}},"type":"object"}`)
 }
 
+// A default or an example is data, not a schema: a member named like a schema
+// keyword stays in it, and its keys are not reordered.
+func TestToChatRequest_ResponseSchemaLeavesLiteralValuesAlone(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[{"text":"Hi"}]}],"generationConfig":{"responseMimeType":"application/json","responseSchema":{
+		"type":"OBJECT","propertyOrdering":["b","a"],"properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}},
+		"default":{"propertyOrdering":"priority","nullable":true,"type":"OBJECT"},
+		"example":{"properties":{"z":1,"y":2},"propertyOrdering":["y","z"]}}}}`)
+
+	assert.Contains(t, string(chat.ExtraFields.Lookup("response_format")),
+		`"schema":{"default":{"nullable":true,"propertyOrdering":"priority","type":"OBJECT"},"example":{"properties":{"y":2,"z":1},"propertyOrdering":["y","z"]},"properties":{"b":{"type":"string"},"a":{"type":"string"}},"type":"object"}`)
+}
+
+// An integer bound above 2^53 does not fit a float64 and is kept exact, as a
+// number or quoted, in a response schema and in function parameters.
+func TestJSONSchemaFromGemini_KeepsLargeIntegerBounds(t *testing.T) {
+	const raw = `{"type":"ARRAY","maxItems":9007199254740993,"minItems":"9007199254740995","items":{"type":"NUMBER","maximum":1.5,"minimum":2}}`
+
+	ordered, err := orderedJSONSchemaFromGemini([]byte(raw))
+	require.NoError(t, err)
+	assert.Equal(t, `{"items":{"maximum":1.5,"minimum":2,"type":"number"},"maxItems":9007199254740993,"minItems":9007199254740995,"type":"array"}`, string(ordered))
+
+	schema, err := jsonSchemaFromGemini([]byte(raw))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"type": "array", "maxItems": int64(9007199254740993), "minItems": int64(9007199254740995),
+		"items": map[string]any{"type": "number", "maximum": 1.5, "minimum": float64(2)},
+	}, schema)
+}
+
 // Function parameters lose propertyOrdering, as before: it is no JSON Schema
 // keyword and strict providers reject it.
 func TestJSONSchemaFromGemini_DropsPropertyOrdering(t *testing.T) {
@@ -616,6 +645,12 @@ func TestToChatRequest_Rejects(t *testing.T) {
 			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[{"functionCall":{"id":"A","name":"lookup"}}]},
 				{"parts":[{"functionResponse":{"id":"Z","name":"lookup","response":{"ok":true}}}]}]}`,
 			message: `contents[2]: functionResponse "lookup" does not answer a functionCall of the preceding model turn`, param: "contents",
+		},
+		{
+			name: "two calls of a turn under one ID",
+			body: `{"contents":[{"parts":[{"text":"Hi"}]},{"role":"model","parts":[
+				{"functionCall":{"id":"A","name":"alpha"}},{"functionCall":{"id":"A","name":"beta"}}]}]}`,
+			message: `contents[1]: functionCall.id "A" is used by more than one call of a turn`, param: "contents",
 		},
 		{
 			name:    "function call arguments that are no object",

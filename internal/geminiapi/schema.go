@@ -27,8 +27,8 @@ import (
 // of a JSON Schema's properties, and the SDKs send a pydantic model's fields
 // through propertyOrdering).
 func orderedJSONSchemaFromGemini(raw json.RawMessage) (json.RawMessage, error) {
-	var schema map[string]any
-	if err := json.Unmarshal(raw, &schema); err != nil || schema == nil {
+	schema, err := decodeSchemaObject(raw)
+	if err != nil || schema == nil {
 		return nil, fmt.Errorf("must be a schema object")
 	}
 	convertSchema(schema)
@@ -46,89 +46,164 @@ func jsonSchemaFromGemini(raw json.RawMessage) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	schema, err := decodeSchemaObject(ordered)
+	if err != nil {
+		return nil, err
+	}
+	return plainNumbers(schema).(map[string]any), nil
+}
+
+// decodeSchemaObject decodes a schema with its numbers kept as written, so an
+// integer bound above 2^53 is not rounded.
+func decodeSchemaObject(raw []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	var schema map[string]any
-	if err := json.Unmarshal(ordered, &schema); err != nil {
+	if err := decoder.Decode(&schema); err != nil {
 		return nil, err
 	}
 	return schema, nil
 }
 
-// writeOrderedSchema encodes a converted schema value. An object's keys are
-// sorted, as encoding a map sorts them, except for the members of
-// "properties", which follow the schema's propertyOrdering; the
-// propertyOrdering keyword itself is left out.
-func writeOrderedSchema(out *bytes.Buffer, value any) error {
+// maxExactFloatInt is the largest integer below which a float64 holds every
+// integer exactly.
+const maxExactFloatInt = 1 << 53
+
+// plainNumbers replaces the json.Number values of a decoded schema with the
+// float64 a plain decode yields, which is what code reading a schema expects,
+// except for an integer a float64 cannot hold: that one stays an int64.
+func plainNumbers(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
-		order, _ := v["propertyOrdering"].([]any)
-		first := true
-		out.WriteByte('{')
-		for _, key := range slices.Sorted(maps.Keys(v)) {
-			if key == "propertyOrdering" {
-				continue
-			}
-			member := v[key]
-			if properties, ok := member.(map[string]any); ok && key == "properties" {
-				member = orderedProperties{properties: properties, order: order}
-			}
-			if err := writeSchemaMember(out, &first, key, member); err != nil {
-				return err
-			}
+		for key, member := range v {
+			v[key] = plainNumbers(member)
 		}
-		out.WriteByte('}')
-	case orderedProperties:
-		first := true
-		written := make(map[string]struct{}, len(v.properties))
-		out.WriteByte('{')
-		for _, name := range v.order {
-			key, _ := name.(string)
-			property, listed := v.properties[key]
-			if _, repeated := written[key]; !listed || repeated {
-				continue
-			}
-			written[key] = struct{}{}
-			if err := writeSchemaMember(out, &first, key, property); err != nil {
-				return err
-			}
-		}
-		for _, key := range slices.Sorted(maps.Keys(v.properties)) {
-			if _, done := written[key]; done {
-				continue
-			}
-			if err := writeSchemaMember(out, &first, key, v.properties[key]); err != nil {
-				return err
-			}
-		}
-		out.WriteByte('}')
 	case []any:
-		out.WriteByte('[')
 		for i, item := range v {
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			if err := writeOrderedSchema(out, item); err != nil {
-				return err
-			}
+			v[i] = plainNumbers(item)
 		}
-		out.WriteByte(']')
-	default:
-		encoded, err := json.Marshal(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil && (n > maxExactFloatInt || n < -maxExactFloatInt) {
+			return n
+		}
+		if f, err := v.Float64(); err == nil {
+			return f
+		}
+	}
+	return value
+}
+
+// writeOrderedSchema encodes a converted schema. Its keys are sorted, as
+// encoding a map sorts them, except for the members of "properties", which
+// follow the schema's propertyOrdering; the propertyOrdering keyword itself is
+// left out. Only the keywords that hold schemas (properties, items, anyOf) are
+// written this way: any other value, such as a default or an example, is data
+// and is encoded as it is.
+func writeOrderedSchema(out *bytes.Buffer, schema map[string]any) error {
+	order, _ := schema["propertyOrdering"].([]any)
+	first := true
+	out.WriteByte('{')
+	for _, key := range slices.Sorted(maps.Keys(schema)) {
+		if key == "propertyOrdering" {
+			continue
+		}
+		if err := writeMemberName(out, &first, key); err != nil {
+			return err
+		}
+		var err error
+		switch member := schema[key].(type) {
+		case map[string]any:
+			switch key {
+			case "properties":
+				err = writeOrderedProperties(out, member, order)
+			case "items":
+				err = writeOrderedSchema(out, member)
+			default:
+				err = writeJSON(out, member)
+			}
+		case []any:
+			if key == "anyOf" {
+				err = writeSchemaList(out, member)
+			} else {
+				err = writeJSON(out, member)
+			}
+		default:
+			err = writeJSON(out, member)
+		}
 		if err != nil {
 			return err
 		}
-		out.Write(encoded)
 	}
+	out.WriteByte('}')
 	return nil
 }
 
-// orderedProperties is a schema's "properties" object with the order its
-// members are written in.
-type orderedProperties struct {
-	properties map[string]any
-	order      []any
+// writeOrderedProperties writes a "properties" object: the properties order
+// lists first, in that order, then the rest sorted.
+func writeOrderedProperties(out *bytes.Buffer, properties map[string]any, order []any) error {
+	names := make([]string, 0, len(properties))
+	written := make(map[string]struct{}, len(properties))
+	for _, name := range order {
+		key, _ := name.(string)
+		if _, listed := properties[key]; !listed {
+			continue
+		}
+		if _, repeated := written[key]; repeated {
+			continue
+		}
+		written[key] = struct{}{}
+		names = append(names, key)
+	}
+	for _, key := range slices.Sorted(maps.Keys(properties)) {
+		if _, done := written[key]; !done {
+			names = append(names, key)
+		}
+	}
+	first := true
+	out.WriteByte('{')
+	for _, key := range names {
+		if err := writeMemberName(out, &first, key); err != nil {
+			return err
+		}
+		if err := writeSubschema(out, properties[key]); err != nil {
+			return err
+		}
+	}
+	out.WriteByte('}')
+	return nil
 }
 
-func writeSchemaMember(out *bytes.Buffer, first *bool, key string, value any) error {
+func writeSchemaList(out *bytes.Buffer, schemas []any) error {
+	out.WriteByte('[')
+	for i, schema := range schemas {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		if err := writeSubschema(out, schema); err != nil {
+			return err
+		}
+	}
+	out.WriteByte(']')
+	return nil
+}
+
+func writeSubschema(out *bytes.Buffer, value any) error {
+	if schema, ok := value.(map[string]any); ok {
+		return writeOrderedSchema(out, schema)
+	}
+	return writeJSON(out, value)
+}
+
+func writeJSON(out *bytes.Buffer, value any) error {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	out.Write(encoded)
+	return nil
+}
+
+func writeMemberName(out *bytes.Buffer, first *bool, key string) error {
 	name, err := json.Marshal(key)
 	if err != nil {
 		return err
@@ -139,7 +214,7 @@ func writeSchemaMember(out *bytes.Buffer, first *bool, key string, value any) er
 	*first = false
 	out.Write(name)
 	out.WriteByte(':')
-	return writeOrderedSchema(out, value)
+	return nil
 }
 
 // snakeSchemaKeywords maps the snake_case spelling of a Schema keyword onto

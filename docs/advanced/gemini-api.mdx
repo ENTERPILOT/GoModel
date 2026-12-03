@@ -127,7 +127,7 @@ their own typed errors.
 | `thoughtSignature` | Returned on Gemini 3 function calls and replayed to Gemini when the conversation continues. |
 | `generationConfig` | `temperature`, `topP`, `maxOutputTokens`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`. |
 | `responseMimeType`, `responseSchema`, `responseJsonSchema` | JSON output, with the schema when one is given. |
-| `thinkingConfig` | Becomes a reasoning effort: `thinkingLevel` by name, `thinkingBudget` by size (`0` off, 1 to 1024 `low`, up to 8192 `medium`, above that `high`; a negative budget keeps the model's default; a `thinkingLevel` wins over a budget). With `includeThoughts`, reasoning a provider returns comes back as `thought` parts. |
+| `thinkingConfig` | Becomes a reasoning effort: `thinkingLevel` by name, `thinkingBudget` by size (`0` off, 1 to 1024 `low`, up to 8192 `medium`, above that `high`; a negative budget keeps the model's default; a `thinkingLevel` wins over a budget). With `includeThoughts`, reasoning a provider returns comes back as `thought` parts; Gemini models return none yet, only their `thoughtsTokenCount`. |
 | `usageMetadata` | `promptTokenCount` (the whole prompt, cached tokens included), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, for every provider. |
 
 ## Cost tracking and request logs

@@ -16,7 +16,7 @@ import "github.com/goccy/go-json"
 // GenerateContentRequest is the body of generateContent and
 // streamGenerateContent.
 type GenerateContentRequest struct {
-	Contents             []Content         `json:"contents"`
+	Contents             []Content         `json:"contents" binding:"required"`
 	SystemInstruction    *Content          `json:"systemInstruction,omitempty"`
 	SystemInstructionAlt *Content          `json:"system_instruction,omitempty" swaggerignore:"true"`
 	Tools                []Tool            `json:"tools,omitempty"`
