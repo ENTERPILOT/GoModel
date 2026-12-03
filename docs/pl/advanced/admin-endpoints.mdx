@@ -1102,10 +1102,12 @@ Dashboard to renderowana po stronie serwera strona HTML wbudowana w plik binarny
 http://localhost:8080/admin/dashboard
 ```
 
-Gdy Dashboard UI jest włączony, otwarcie `http://localhost:8080/` lub `/admin`
-przekierowuje tutaj (`302`, więc wyłączenie UI lub zmiana `BASE_PATH` działa w
-przeglądarkach od razu). Przekierowywane są tylko `GET` i `HEAD`; requesty API
-do tych ścieżek działają jak dotąd.
+Gdy Dashboard UI jest włączony, otwarcie głównej ścieżki gatewaya, `/admin` lub
+`/admin/` przekierowuje tutaj, na przykład `http://localhost:8080/`. Przy
+`BASE_PATH` użyj ścieżek z prefiksem (`/g/`, `/g/admin`). Przekierowanie to `302`,
+więc wyłączenie UI lub zmiana `BASE_PATH` działa w przeglądarkach od razu.
+Przekierowywane są tylko `GET` i `HEAD`: inne metody na tych ścieżkach nie są,
+a `POST /` odpowiada `405`.
 
 Zapewnia wizualny przegląd statystyk użycia i zarejestrowanych modeli na podstawie tych samych danych co powyższe endpointy REST API.
 

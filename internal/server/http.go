@@ -315,8 +315,6 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// Admin dashboard pages and static assets skip auth (/* enables prefix matching)
 	if cfg != nil && cfg.AdminUIEnabled && cfg.DashboardHandler != nil {
 		authSkipPaths = append(authSkipPaths, "/admin/dashboard", "/admin/dashboard/*", "/admin/static/*")
-		// The redirects to the dashboard below; each matches exactly.
-		authSkipPaths = append(authSkipPaths, dashboardRedirectPaths...)
 	}
 	// When no bootstrap master key is configured, keep admin APIs reachable so
 	// the dashboard can recover managed-key access instead of locking itself
@@ -457,6 +455,9 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 			RequestAuthenticators: cfg.RequestAuthenticators,
 			SkipPaths:             authSkipPaths,
 			RequiredPaths:         authRequiredPaths,
+			// The dashboard redirects skip auth by route, not by path, so a
+			// handler an extension registers at the same path stays protected.
+			SkipRouteNames: []string{dashboardRedirectRouteName},
 			UserPathHeader:        userPathHeaderName,
 			RequireCredential:     cfg.MasterKeyDisabled,
 		}))
@@ -661,12 +662,9 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		// A browser opening the gateway's root or /admin lands on the
 		// dashboard. The redirect is temporary (302): a permanent one is cached
 		// by browsers and would outlive turning the UI off or moving BASE_PATH.
-		// Extension routes register later and may still claim these paths.
-		redirectToDashboard := dashboardRedirect(config.JoinBasePath(basePath, "/admin/dashboard"))
-		for _, path := range dashboardRedirectPaths {
-			e.GET(path, redirectToDashboard)
-			e.HEAD(path, redirectToDashboard)
-		}
+		// A path something else already serves (METRICS_ENDPOINT=/) keeps it,
+		// and extension routes register later and may still claim these paths.
+		registerDashboardRedirects(e, config.JoinBasePath(basePath, "/admin/dashboard"))
 	}
 
 	// Extension routes register after all core routes.
@@ -921,10 +919,26 @@ func parseBodySizeLimitBytes(limit string) int64 {
 // dashboardRedirectPaths are the paths a browser is sent from to the dashboard.
 var dashboardRedirectPaths = []string{"/", "/admin", "/admin/"}
 
-// dashboardRedirect answers with a temporary redirect to target, the
-// dashboard's public URL (BASE_PATH included).
-func dashboardRedirect(target string) echo.HandlerFunc {
-	return func(c *echo.Context) error {
+// dashboardRedirectRouteName names the redirect routes, which the auth
+// middleware lets through without a credential (see SkipRouteNames).
+const dashboardRedirectRouteName = "gomodel.dashboard-redirect"
+
+// registerDashboardRedirects answers GET and HEAD on dashboardRedirectPaths
+// with a temporary redirect to target, the dashboard's public URL (BASE_PATH
+// included). A method and path that already have a route keep it.
+func registerDashboardRedirects(e *echo.Echo, target string) {
+	redirect := func(c *echo.Context) error {
 		return c.Redirect(http.StatusFound, target)
+	}
+	routes := e.Router().Routes()
+	for _, path := range dashboardRedirectPaths {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			if _, err := routes.FindByMethodPath(method, path); err == nil {
+				continue
+			}
+			if _, err := e.AddRoute(echo.Route{Method: method, Path: path, Name: dashboardRedirectRouteName, Handler: redirect}); err != nil {
+				slog.Warn("dashboard redirect not registered", "method", method, "path", path, "error", err)
+			}
+		}
 	}
 }

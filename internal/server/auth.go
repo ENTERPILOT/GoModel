@@ -55,6 +55,7 @@ type AuthMiddlewareConfig struct {
 	RequestAuthenticators []ext.RequestAuthenticator // Optional: extension authenticators such as OIDC sessions
 	SkipPaths             []string                   // Paths that bypass authentication; a "/*" suffix matches by prefix
 	RequiredPaths         []string                   // Paths that always need a credential, even when SkipPaths covers them
+	SkipRouteNames        []string                   // Names of routes that bypass authentication, whatever their path
 	UserPathHeader        string                     // Header carrying the request user path
 	// RequireCredential rejects requests that carry no valid credential even
 	// when no auth mechanism is configured, instead of allowing them. It is
@@ -89,6 +90,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 	requestAuthenticators := cfg.RequestAuthenticators
 	skipPaths := escapedSkipPaths(cfg.SkipPaths)
 	requiredPaths := escapedSkipPaths(cfg.RequiredPaths)
+	skipRouteNames := cfg.SkipRouteNames
 	userPathHeaderName := configuredUserPathHeaderName(cfg.UserPathHeader)
 	hasRequestAuthenticator := hasRequestAuthenticators(requestAuthenticators)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -101,6 +103,14 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				// A Gemini client sends its key whether or not the gateway
 				// checks one, and it still must not travel on in the URL.
 				stripGeminiQueryKey(c.Request())
+				return next(c)
+			}
+
+			// A route named to skip authentication is matched by the router,
+			// so a handler registered at the same path under another name, or
+			// for another method, is not exempt.
+			if name := c.RouteInfo().Name; name != "" && slices.Contains(skipRouteNames, name) {
+				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 				return next(c)
 			}
 

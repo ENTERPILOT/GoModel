@@ -1129,10 +1129,12 @@ The dashboard is a server-rendered HTML page embedded in the GoModel binary. Acc
 http://localhost:8080/admin/dashboard
 ```
 
-While the dashboard UI is enabled, opening `http://localhost:8080/` or
-`/admin` redirects there (`302`, so turning the UI off or changing `BASE_PATH`
-takes effect immediately in browsers). Only `GET` and `HEAD` are redirected; API
-requests to these paths are unaffected.
+While the dashboard UI is enabled, opening the gateway's root, `/admin`, or
+`/admin/` redirects there, for example `http://localhost:8080/`. With
+`BASE_PATH`, use the prefixed paths (`/g/`, `/g/admin`). The redirect is a `302`,
+so turning the UI off or changing `BASE_PATH` takes effect immediately in
+browsers. Only `GET` and `HEAD` are redirected: other methods on these paths are
+not, and `POST /` answers `405`.
 
 It provides a visual overview of usage statistics and registered models using the same data as the REST API endpoints above.
 

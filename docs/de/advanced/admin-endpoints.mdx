@@ -1104,10 +1104,12 @@ Das Dashboard ist eine serverseitig gerenderte HTML-Seite, die in das GoModel-Bi
 http://localhost:8080/admin/dashboard
 ```
 
-Solange die Dashboard-UI aktiviert ist, leitet `http://localhost:8080/` oder
-`/admin` dorthin weiter (`302`, damit das Deaktivieren der UI oder ein geänderter
-`BASE_PATH` in Browsern sofort wirkt). Nur `GET` und `HEAD` werden weitergeleitet;
-API-Requests an diese Pfade sind nicht betroffen.
+Solange die Dashboard-UI aktiviert ist, leiten die Wurzel des Gateways, `/admin`
+und `/admin/` dorthin weiter, zum Beispiel `http://localhost:8080/`. Mit
+`BASE_PATH` gelten die Pfade mit Präfix (`/g/`, `/g/admin`). Die Weiterleitung ist
+ein `302`, damit das Deaktivieren der UI oder ein geänderter `BASE_PATH` in
+Browsern sofort wirkt. Nur `GET` und `HEAD` werden weitergeleitet: Andere Methoden
+auf diesen Pfaden nicht, und `POST /` antwortet mit `405`.
 
 Es bietet einen visuellen Überblick über Nutzungsstatistiken und registrierte Modelle und verwendet dieselben Daten wie die oben beschriebenen REST-API-Endpunkte.
 

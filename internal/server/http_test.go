@@ -913,15 +913,41 @@ func TestDashboardRedirects(t *testing.T) {
 		assert.Empty(t, rec.Header().Get("Location"))
 	})
 
-	t.Run("an extension route still claims the root", func(t *testing.T) {
+	// The redirects skip auth by route: a handler an extension registers at the
+	// same path, for the redirect's method or another, keeps requiring a key.
+	t.Run("an extension route at the root stays behind auth", func(t *testing.T) {
 		cfg := enabled(t, "")
 		cfg.ExtraRoutes = []func(*echo.Echo){func(e *echo.Echo) {
 			e.GET("/", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
+			e.POST("/admin", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
 		}}
-		cfg.ExtraAuthSkipPaths = []string{"/"}
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			target := "/"
+			if method == http.MethodPost {
+				target = "/admin"
+			}
+			rec := serve(t, cfg, method, target)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s %s: %s", method, target, rec.Body.String())
+
+			srv := New(&mockProvider{}, cfg)
+			req := httptest.NewRequest(method, target, nil)
+			req.Header.Set("Authorization", "Bearer test-secret-key")
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusOK, rec.Code, "%s %s with a key", method, target)
+			assert.Equal(t, "extension", rec.Body.String())
+		}
+	})
+
+	t.Run("a metrics endpoint at the root keeps it", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.MetricsEnabled = true
+		cfg.MetricsEndpoint = "/"
 		rec := serve(t, cfg, http.MethodGet, "/")
 		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, "extension", rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "go_goroutines")
+		rec = serve(t, cfg, http.MethodGet, "/admin")
+		assert.Equal(t, http.StatusFound, rec.Code, "the other paths still redirect")
 	})
 }
 
