@@ -1281,7 +1281,7 @@ providers:
     api_key: "sk-yaml-key"
     base_url: "https://custom.openai.com"
     api_keys: ["sk-a", "sk-b"]
-    api_key_proxy_urls: ["", "socks5://10.0.0.2:1080"]
+    proxy_url: ["", "socks5://10.0.0.2:1080"]
 `
 		result := loadConfigYAML(t, dir, yaml)
 
@@ -1289,7 +1289,7 @@ providers:
 		require.True(t, exists)
 		assert.Equal(t, "sk-yaml-key", provider.APIKey)
 		assert.Equal(t, "https://custom.openai.com", provider.BaseURL)
-		assert.Equal(t, []string{"", "socks5://10.0.0.2:1080"}, provider.APIKeyProxyURLs)
+		assert.Equal(t, []string{"", "socks5://10.0.0.2:1080"}, provider.Proxy.KeyURLs)
 	})
 }
 

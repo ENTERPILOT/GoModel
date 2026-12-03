@@ -105,6 +105,26 @@ function applySpeechVoiceOneOf() {
   properties.voice = voice;
 }
 
+// proxy_url is one proxy URL or an array with one per API key. It is written
+// by a custom marshaler (config.ProviderProxy), which swag cannot see.
+function applyProxyURLOneOf() {
+  for (const name of [
+    "admin.upsertProviderCredentialRequest",
+    "admin.providerCredentialViewResponse",
+  ]) {
+    const properties = schema(name).properties;
+    if (!properties?.proxy_url) {
+      throw new Error(`missing proxy_url property on definition: ${name}`);
+    }
+    const proxy = {};
+    if (properties.proxy_url.description) {
+      proxy.description = properties.proxy_url.description;
+    }
+    proxy.oneOf = [{ type: "string" }, { type: "array", items: { type: "string" } }];
+    properties.proxy_url = proxy;
+  }
+}
+
 function ensureRequiredProperty(schemaName, propertyName) {
   const target = schema(schemaName);
   if (!target.properties?.[propertyName]) {
@@ -244,6 +264,7 @@ applyResponsesReplayStateSchema();
 applyRetrieveModelDialects();
 applyDeprecatedAuditFeatureAlias();
 applySpeechVoiceOneOf();
+applyProxyURLOneOf();
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
 
 // Virtual-models admin contract: mirror the required field and array bounds the

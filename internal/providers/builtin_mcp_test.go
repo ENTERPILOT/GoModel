@@ -71,8 +71,8 @@ func TestProviderMCPServersWarnsWhenTheProviderHasAProxy(t *testing.T) {
 	const proxy = "http://user:proxy-pass@proxy:3128"
 	resolved := map[string]config.RawProviderConfig{
 		"direct":    {Type: "hosted", APIKey: "sk-direct", BaseURL: "https://direct.example.com"},
-		"proxied":   {Type: "hosted", APIKey: "sk-proxied", BaseURL: "https://proxied.example.com", ProxyURL: proxy},
-		"key-proxy": {Type: "hosted", APIKey: "sk-a", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{proxy}, BaseURL: "https://keys.example.com"},
+		"proxied":   {Type: "hosted", APIKey: "sk-proxied", BaseURL: "https://proxied.example.com", Proxy: config.ProviderProxy{URL: proxy}},
+		"key-proxy": {Type: "hosted", APIKey: "sk-a", APIKeys: []string{"sk-a"}, Proxy: config.ProviderProxy{KeyURLs: []string{proxy}}, BaseURL: "https://keys.example.com"},
 	}
 
 	logs := captureSlog(t)

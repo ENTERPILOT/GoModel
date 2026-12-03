@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"slices"
 	"sort"
 
 	"github.com/enterpilot/gomodel/config"
@@ -26,7 +25,6 @@ const (
 	CredentialFieldServiceAccountJSONBase64 = "service_account_json_base64"
 	CredentialFieldGCPScope                 = "gcp_scope"
 	CredentialFieldProxyURL                 = "proxy_url"
-	CredentialFieldAPIKeyProxyURLs          = "api_key_proxy_urls" //nolint:gosec // G101: field name, not a credential.
 	CredentialFieldModels                   = "models"
 	CredentialFieldModelsMode               = "models_mode"
 )
@@ -105,17 +103,16 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 		fields = defaultCredentialFields(spec)
 	}
 	schema := CredentialSchema{Type: providerType, DefaultBaseURL: spec.DefaultBaseURL,
-		Fields: make([]CredentialField, 0, len(fields)+6)}
+		Fields: make([]CredentialField, 0, len(fields)+5)}
 	schema.Fields = append(schema.Fields, fields...)
-	keyed := slices.ContainsFunc(fields, func(field CredentialField) bool { return field.Name == CredentialFieldAPIKeys })
-	if keyed {
-		schema.Fields = append(schema.Fields, CredentialField{Name: CredentialFieldSessionStickyKeys, Advanced: true})
-	}
-	schema.Fields = append(schema.Fields, CredentialField{Name: CredentialFieldProxyURL, Advanced: true})
-	if keyed {
-		schema.Fields = append(schema.Fields, CredentialField{Name: CredentialFieldAPIKeyProxyURLs, Advanced: true})
+	for _, field := range fields {
+		if field.Name == CredentialFieldAPIKeys {
+			schema.Fields = append(schema.Fields, CredentialField{Name: CredentialFieldSessionStickyKeys, Advanced: true})
+			break
+		}
 	}
 	schema.Fields = append(schema.Fields,
+		CredentialField{Name: CredentialFieldProxyURL, Advanced: true},
 		CredentialField{Name: CredentialFieldModels, Advanced: true},
 		CredentialField{Name: CredentialFieldModelsMode, Advanced: true, Options: []string{
 			string(config.ConfiguredProviderModelsModeFallback),
@@ -176,9 +173,8 @@ func credentialFieldValue(cred ManagedProviderCredential, name string) string {
 	case CredentialFieldGCPScope:
 		return cred.GCPScope
 	case CredentialFieldProxyURL:
-		return cred.ProxyURL
-	case CredentialFieldAPIKeyProxyURLs:
-		for _, proxy := range cred.APIKeyProxyURLs {
+		// The provider's proxy, or the first one a key has of its own.
+		for _, proxy := range append([]string{cred.ProxyURL}, cred.APIKeyProxyURLs...) {
 			if proxy != "" {
 				return proxy
 			}

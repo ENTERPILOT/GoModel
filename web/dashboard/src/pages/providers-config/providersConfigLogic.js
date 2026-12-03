@@ -16,7 +16,7 @@ import { modelRowsToList, modelsToRows } from "./providerModels.js";
 
 // Field names, mirroring internal/providers/credential_schema.go.
 export const FIELD_API_KEYS = "api_keys";
-export const FIELD_API_KEY_PROXY_URLS = "api_key_proxy_urls";
+export const FIELD_PROXY_URL = "proxy_url";
 export const FIELD_SESSION_STICKY_KEYS = "session_sticky_keys";
 export const FIELD_BILLABLE = "billable";
 export const FIELD_BASE_URL = "base_url";
@@ -53,8 +53,7 @@ const PROVIDER_CREDENTIAL_FIELD_NAMES = [
   FIELD_SERVICE_ACCOUNT_JSON,
   "service_account_json_base64",
   "gcp_scope",
-  "proxy_url",
-  FIELD_API_KEY_PROXY_URLS,
+  FIELD_PROXY_URL,
   FIELD_MODELS,
   FIELD_MODELS_MODE,
   FIELD_BILLABLE,
@@ -135,17 +134,11 @@ function providerCredentialFields() {
       control: "text",
       placeholder: "https://www.googleapis.com/auth/cloud-platform",
     },
-    proxy_url: {
+    [FIELD_PROXY_URL]: {
       label: m.providers_proxy_url(),
-      control: "text",
+      control: "proxy",
       placeholder: "socks5://user:pass@proxy.internal:1080",
       hint: m.providers_proxy_url_hint(),
-    },
-    [FIELD_API_KEY_PROXY_URLS]: {
-      label: m.providers_api_key_proxy_urls(),
-      control: "key-proxies",
-      placeholder: "socks5://user:pass@proxy.internal:1080",
-      hint: m.providers_api_key_proxy_urls_hint(),
     },
     [FIELD_MODELS]: {
       label: m.providers_models_field(),
@@ -205,6 +198,9 @@ export function defaultProviderCredentialForm() {
     service_account_json_base64: "",
     gcp_scope: "",
     proxy_url: "",
+    // Which form proxy_url is edited and sent in: one proxy for the provider,
+    // or one per API key, held on the key rows.
+    proxy_per_key: false,
     models: [],
     models_mode: "",
     billable: true,
@@ -343,7 +339,9 @@ export function resetProviderCredentialFields(form, fields) {
   const blank = defaultProviderCredentialForm();
   const next = { ...form };
   for (const name of Object.keys(blank)) {
-    if (!IDENTITY_FIELDS.has(name) && !rendered.has(name)) {
+    // The proxy mode is part of the proxy field.
+    const field = name === "proxy_per_key" ? FIELD_PROXY_URL : name;
+    if (!IDENTITY_FIELDS.has(name) && !rendered.has(field)) {
       next[name] = blank[name];
     }
   }
@@ -382,8 +380,8 @@ export function providerCredentialModelsLabel(row) {
 
 // providerCredentialKeysToRows converts a stored api_keys array (usually masks
 // like "sk-pr***********7Qa#N", N naming the stored key) into editable rows.
-// Each row carries the proxy of its own key (api_key_proxy_urls, by
-// position), so the two stay together when a row is removed.
+// Each row carries the proxy of its own key (a proxy_url list, by position),
+// so the two stay together when a row is removed.
 export function providerCredentialKeysToRows(apiKeys, proxyUrls) {
   const proxies = Array.isArray(proxyUrls) ? proxyUrls : [];
   return (Array.isArray(apiKeys) ? apiKeys : []).map((value, index) => ({
@@ -394,7 +392,7 @@ export function providerCredentialKeysToRows(apiKeys, proxyUrls) {
 
 // providerCredentialKeyRowsToProxies lists the proxy of each key row, aligned
 // with providerCredentialKeyRowsToArray. Trailing rows without a proxy are
-// left out, so a provider without key proxies sends an empty list.
+// left out, so key rows without any proxy give an empty list.
 export function providerCredentialKeyRowsToProxies(rows) {
   const proxies = (Array.isArray(rows) ? rows : []).map((row) =>
     String((row && row.proxy) || "").trim(),
@@ -403,6 +401,45 @@ export function providerCredentialKeyRowsToProxies(rows) {
     proxies.pop();
   }
   return proxies;
+}
+
+// providerCredentialProxyPerKey reports whether the form edits one proxy per
+// API key. Without key rows there is nothing to hold them, so the provider's
+// one proxy is edited instead.
+export function providerCredentialProxyPerKey(form) {
+  return (
+    Boolean(form && form.proxy_per_key) && Array.isArray(form.api_keys) && form.api_keys.length > 0
+  );
+}
+
+// providerCredentialProxyValue is proxy_url on the wire: the provider's
+// proxy, or a list with the proxy of each key row. Key rows without any proxy
+// send "", which clears the proxy like an empty field does.
+function providerCredentialProxyValue(form) {
+  if (!providerCredentialProxyPerKey(form)) {
+    return String((form && form.proxy_url) || "").trim();
+  }
+  const proxies = providerCredentialKeyRowsToProxies(form.api_keys);
+  return proxies.length > 0 ? proxies : "";
+}
+
+// switchProviderCredentialProxyMode returns form switched between one proxy
+// for the provider and one per API key. The side switched to starts from the
+// other when it is still empty, so the proxy already entered carries over:
+// every key row takes the provider's proxy, or the provider takes the first
+// proxy a key row has.
+export function switchProviderCredentialProxyMode(form, perKey) {
+  const rows = (Array.isArray(form.api_keys) ? form.api_keys : []).map((row) => ({ ...row }));
+  const proxies = rows.map((row) => String(row.proxy || "").trim());
+  let proxyURL = String(form.proxy_url || "");
+  if (perKey && proxies.every((proxy) => proxy === "")) {
+    for (const row of rows) {
+      row.proxy = proxyURL.trim();
+    }
+  } else if (!perKey && proxyURL.trim() === "") {
+    proxyURL = proxies.find((proxy) => proxy !== "") || "";
+  }
+  return { ...form, api_keys: rows, proxy_url: proxyURL, proxy_per_key: Boolean(perKey) };
 }
 
 // providerCredentialKeyRowsToArray flattens editor rows back into the wire
@@ -440,13 +477,13 @@ export function suggestProviderCredentialName(rows, type) {
 
 // providerCredentialRowToForm prefills the editor form from a fetched row.
 export function providerCredentialRowToForm(row) {
+  // proxy_url is one proxy, or a list with one per API key.
+  const proxy = row && row.proxy_url;
+  const perKey = Array.isArray(proxy);
   return {
     name: String((row && row.name) || "").trim(),
     type: String((row && row.type) || "").trim(),
-    api_keys: providerCredentialKeysToRows(
-      row && row.api_keys,
-      row && row.api_key_proxy_urls,
-    ),
+    api_keys: providerCredentialKeysToRows(row && row.api_keys, perKey ? proxy : []),
     session_sticky_keys: !row || row.session_sticky_keys !== false,
     base_url: String((row && row.base_url) || ""),
     api_version: String((row && row.api_version) || ""),
@@ -461,7 +498,8 @@ export function providerCredentialRowToForm(row) {
       (row && row.service_account_json_base64) || "",
     ),
     gcp_scope: String((row && row.gcp_scope) || ""),
-    proxy_url: String((row && row.proxy_url) || ""),
+    proxy_url: perKey ? "" : String(proxy || ""),
+    proxy_per_key: perKey,
     models: modelsToRows(row && row.models),
     models_mode: String((row && row.models_mode) || ""),
     billable: !row || row.billable !== false,
@@ -533,8 +571,8 @@ function validateProviderCredentialField(form, field) {
     }
     return "";
   }
-  // Lives on the key rows; the gateway validates each proxy URL.
-  if (field.name === FIELD_API_KEY_PROXY_URLS) {
+  // One proxy or one per key row; the gateway validates each proxy URL.
+  if (field.name === FIELD_PROXY_URL) {
     return "";
   }
 
@@ -618,8 +656,8 @@ function providerCredentialPayloadValue(form, name) {
   switch (name) {
     case FIELD_API_KEYS:
       return providerCredentialKeyRowsToArray(form && form.api_keys);
-    case FIELD_API_KEY_PROXY_URLS:
-      return providerCredentialKeyRowsToProxies(form && form.api_keys);
+    case FIELD_PROXY_URL:
+      return providerCredentialProxyValue(form);
     case FIELD_MODELS:
       return modelRowsToList(form && form.models);
     case FIELD_SESSION_STICKY_KEYS:

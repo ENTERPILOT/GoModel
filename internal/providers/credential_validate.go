@@ -238,14 +238,14 @@ func validateCredentialProxyURL(cred ManagedProviderCredential) error {
 // position, never its value, which may carry credentials.
 func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
 	if len(cred.APIKeyProxyURLs) > len(cred.APIKeys) {
-		return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "%d proxies for %d API keys; each proxy belongs to the API key at the same position", len(cred.APIKeyProxyURLs), len(cred.APIKeys))
+		return credentialFieldError(CredentialFieldProxyURL, "%d proxies for %d API keys; each proxy belongs to the API key at the same position", len(cred.APIKeyProxyURLs), len(cred.APIKeys))
 	}
 	for i, proxy := range cred.APIKeyProxyURLs {
 		if strings.TrimSpace(proxy) == "" {
 			continue
 		}
 		if _, err := httpclient.ParseProxyURL(proxy); err != nil {
-			return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "proxy of API key %d: %s", i+1, err.Error())
+			return credentialFieldError(CredentialFieldProxyURL, "proxy of API key %d: %s", i+1, err.Error())
 		}
 	}
 	keys := make([]sourcedKey, len(cred.APIKeys))
@@ -257,7 +257,7 @@ func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
 		}
 	}
 	if err := checkKeyProxies(keys); err != nil {
-		return credentialFieldError(CredentialFieldAPIKeyProxyURLs, "%s", err.Error())
+		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
 	}
 	return nil
 }

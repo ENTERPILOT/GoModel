@@ -754,7 +754,7 @@ func (v providerEnvValues) rawConfig(providerType string, spec DiscoveryConfig) 
 		ServiceAccountJSON:       v.ServiceAccountJSON,
 		ServiceAccountJSONBase64: v.ServiceAccountJSONBase64,
 		GCPScope:                 v.GCPScope,
-		ProxyURL:                 v.ProxyURL,
+		Proxy:                    config.ProviderProxy{URL: v.ProxyURL},
 		InferenceObjective:       v.InferenceObjective,
 		FairnessFromUserPath:     v.FairnessFromUserPath,
 		Models:                   rawProviderModelsFromIDs(v.Models),
@@ -821,7 +821,7 @@ func overlayProviderEnvValues(existing config.RawProviderConfig, values provider
 		existing.GCPScope = values.GCPScope
 	}
 	if values.ProxyURL != "" {
-		existing.ProxyURL = values.ProxyURL
+		existing.Proxy.URL = values.ProxyURL
 	}
 	if values.InferenceObjective != "" {
 		existing.InferenceObjective = values.InferenceObjective
@@ -899,7 +899,7 @@ func (v providerEnvValues) withoutFieldsSetBy(existing config.RawProviderConfig)
 		{"service_account_json", providerEnvFieldServiceAccountJSON, &v.ServiceAccountJSON, existing.ServiceAccountJSON},
 		{"service_account_json_base64", providerEnvFieldServiceAccountJSONBase64, &v.ServiceAccountJSONBase64, existing.ServiceAccountJSONBase64},
 		{"gcp_scope", providerEnvFieldGCPScope, &v.GCPScope, existing.GCPScope},
-		{"proxy_url", providerEnvFieldProxyURL, &v.ProxyURL, existing.ProxyURL},
+		{"proxy_url", providerEnvFieldProxyURL, &v.ProxyURL, existing.Proxy.URL},
 		{"inference_objective", providerEnvFieldInferenceObjective, &v.InferenceObjective, existing.InferenceObjective},
 		{"models_mode", providerEnvFieldModelsMode, &v.ModelsMode, string(existing.ModelsMode)},
 	}

@@ -2,11 +2,13 @@ package admin
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/httpclient"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // A secret reference names where a secret lives and is not secret, so the
@@ -49,16 +51,18 @@ func redactProxyURL(value string) string {
 	return redactedCredentialValue
 }
 
-// redactProxyURLs is redactProxyURL for a list, nil for an empty one.
-func redactProxyURLs(values []string) []string {
-	if len(values) == 0 {
-		return nil
+// redactProxy returns the proxies of cred as the view shows them, each as
+// redactProxyURL masks it: the provider's proxy, or the proxy each API key
+// leaves through when any key has its own.
+func redactProxy(cred providers.ManagedProviderCredential) config.ProviderProxy {
+	if !slices.ContainsFunc(cred.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" }) {
+		return config.ProviderProxy{URL: redactProxyURL(cred.ProxyURL)}
 	}
-	redacted := make([]string, len(values))
-	for i, value := range values {
-		redacted[i] = redactProxyURL(value)
+	proxies := cred.KeyProxies()
+	for i, proxy := range proxies {
+		proxies[i] = redactProxyURL(proxy)
 	}
-	return redacted
+	return config.ProviderProxy{KeyURLs: proxies}
 }
 
 // proxyPasswordIsReference reports whether the password of a proxy URL that

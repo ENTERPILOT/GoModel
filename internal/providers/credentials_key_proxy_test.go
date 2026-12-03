@@ -70,7 +70,7 @@ func TestCredentialsService_APIKeyProxyURLs(t *testing.T) {
 			if tt.wantErr != "" {
 				fieldErr, ok := errors.AsType[*CredentialFieldError](err)
 				require.True(t, ok, "error = %v", err)
-				assert.Equal(t, CredentialFieldAPIKeyProxyURLs, fieldErr.Field)
+				assert.Equal(t, CredentialFieldProxyURL, fieldErr.Field)
 				assert.Contains(t, fieldErr.Message, tt.wantErr)
 				assert.NotContains(t, err.Error(), "hunter2")
 				_, getErr := store.Get(ctx, "accounts")
@@ -102,11 +102,33 @@ func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *tes
 
 	assert.Empty(t, raw.APIKey)
 	assert.Equal(t, []string{"gsk-a", "gsk-b"}, raw.APIKeys)
-	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.APIKeyProxyURLs)
+	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.Proxy.KeyURLs)
 	assert.Equal(t, []string{
-		"providers.accounts.api_key_proxy_urls[1]",
 		"providers.accounts.api_keys[0]",
 		"providers.accounts.api_keys[1]",
+		"providers.accounts.proxy_url[1]",
+	}, references)
+}
+
+// A proxy_url list has no entry for the whole provider, so a credential that
+// holds both writes the provider's proxy out for each key that uses it.
+func TestManagedProviderCredentialExportConfigListsTheProviderProxyPerKey(t *testing.T) {
+	raw, references := ManagedProviderCredential{
+		Name:            "accounts",
+		Type:            "groq",
+		APIKeys:         []string{"gsk-a", "gsk-b", "gsk-c"},
+		ProxyURL:        "http://egress:3128",
+		APIKeyProxyURLs: []string{"", "http://egress-b:3128"},
+	}.ExportConfig()
+
+	assert.Equal(t, config.ProviderProxy{KeyURLs: []string{"http://egress:3128", "http://egress-b:3128", "http://egress:3128"}}, raw.Proxy)
+	assert.Equal(t, []string{
+		"providers.accounts.api_keys[0]",
+		"providers.accounts.api_keys[1]",
+		"providers.accounts.api_keys[2]",
+		"providers.accounts.proxy_url[0]",
+		"providers.accounts.proxy_url[1]",
+		"providers.accounts.proxy_url[2]",
 	}, references)
 }
 
@@ -145,10 +167,109 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 				}
 			}
 			if tt.wantChanged {
-				assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+				assert.Equal(t, []string{CredentialFieldProxyURL}, changed)
 			} else {
 				assert.Empty(t, changed)
 			}
+		})
+	}
+}
+
+// The two forms of proxy_url may be saved in place of each other when every
+// secret still leaves through the proxy it did, and a stored secret may not
+// reach another proxy under either form.
+func TestCredentialDestinationsCompareTheProxyEachSecretLeavesThrough(t *testing.T) {
+	const proxy, other, elsewhere = "http://egress:3128", "http://egress-b:3128", "http://elsewhere:3128"
+	keys := []string{"gsk-a", "gsk-b"}
+	tests := []struct {
+		name        string
+		previous    ManagedProviderCredential
+		saved       ManagedProviderCredential
+		wantChanged bool
+	}{
+		{
+			name:     "one proxy saved as a list of it",
+			previous: ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy},
+			saved:    ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy, proxy}},
+		},
+		{
+			name:     "a list of one proxy saved as that proxy",
+			previous: ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy, proxy}},
+			saved:    ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy},
+		},
+		{
+			name:     "the provider's proxy and a key's own saved as the list of both",
+			previous: ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy, APIKeyProxyURLs: []string{"", other}},
+			saved:    ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy, other}},
+		},
+		{
+			name:        "one proxy saved as a list that leaves a key without it",
+			previous:    ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy},
+			saved:       ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy}},
+			wantChanged: true,
+		},
+		{
+			name:        "a list saved as the proxy of one of its keys",
+			previous:    ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy, other}},
+			saved:       ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy},
+			wantChanged: true,
+		},
+		{
+			name:        "one proxy saved as a list beside a service-account secret",
+			previous:    ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy, ServiceAccountJSON: "${env:SERVICE_ACCOUNT}"},
+			saved:       ManagedProviderCredential{APIKeys: keys, APIKeyProxyURLs: []string{proxy, proxy}, ServiceAccountJSON: "${env:SERVICE_ACCOUNT}"},
+			wantChanged: true,
+		},
+		{
+			name:        "the provider's proxy moves to another host under new keys",
+			previous:    ManagedProviderCredential{APIKeys: keys, ProxyURL: proxy},
+			saved:       ManagedProviderCredential{APIKeys: []string{"gsk-new"}, ProxyURL: elsewhere},
+			wantChanged: true,
+		},
+		{
+			name:        "a stored reference under a new key value gets a new proxy",
+			previous:    ManagedProviderCredential{APIKeys: []string{"${env:GROQ_API_KEY}"}},
+			saved:       ManagedProviderCredential{APIKeys: []string{"x${env:GROQ_API_KEY}"}, APIKeyProxyURLs: []string{elsewhere}},
+			wantChanged: true,
+		},
+		{
+			name:     "a stored reference under a new key value keeps a proxy the row used",
+			previous: ManagedProviderCredential{APIKeys: []string{"${env:GROQ_API_KEY}"}, APIKeyProxyURLs: []string{proxy}},
+			saved:    ManagedProviderCredential{APIKeys: []string{"x${env:GROQ_API_KEY}"}, APIKeyProxyURLs: []string{proxy}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.previous.Type, tt.saved.Type = "groq", "groq"
+			changed := false
+			for _, destination := range credentialDestinations(&tt.previous, &tt.saved) {
+				// As config.CheckSecretDestinations compares them.
+				changed = changed || strings.TrimSpace(destination.Stored) != strings.TrimSpace(destination.Saved)
+			}
+			assert.Equal(t, tt.wantChanged, changed)
+		})
+	}
+}
+
+// A key leaves through the first proxy named for it or, without one, the
+// provider's; a key listed twice has one proxy, as when the provider is built.
+func TestManagedProviderCredentialKeyProxies(t *testing.T) {
+	const proxy, own = "http://egress:3128", "http://egress-b:3128"
+	tests := []struct {
+		name string
+		cred ManagedProviderCredential
+		want []string
+	}{
+		{name: "no keys", cred: ManagedProviderCredential{ProxyURL: proxy}, want: []string{}},
+		{name: "no proxy", cred: ManagedProviderCredential{APIKeys: []string{"a", "b"}}, want: []string{"", ""}},
+		{name: "the provider's proxy", cred: ManagedProviderCredential{APIKeys: []string{"a", "b"}, ProxyURL: proxy}, want: []string{proxy, proxy}},
+		{name: "a short list", cred: ManagedProviderCredential{APIKeys: []string{"a", "b"}, APIKeyProxyURLs: []string{own}}, want: []string{own, ""}},
+		{name: "a key's own beside the provider's", cred: ManagedProviderCredential{APIKeys: []string{"a", "b"}, ProxyURL: proxy, APIKeyProxyURLs: []string{"", own}}, want: []string{proxy, own}},
+		{name: "a key listed twice", cred: ManagedProviderCredential{APIKeys: []string{"a", " a", "b"}, ProxyURL: proxy, APIKeyProxyURLs: []string{"", own}}, want: []string{own, own, proxy}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.cred.KeyProxies())
 		})
 	}
 }
@@ -164,5 +285,5 @@ func TestCredentialsProviderConfigRejectsOneKeyWithTwoProxies(t *testing.T) {
 	resolved.APIKeys = []string{"sk-same", "sk-same"}
 
 	_, err = svc.providerConfig(stored, resolved)
-	require.EqualError(t, err, "api_key_proxy_urls[0] and api_key_proxy_urls[1] set different proxies for the same API key")
+	require.EqualError(t, err, "proxy_url[0] and proxy_url[1] set different proxies for the same API key")
 }

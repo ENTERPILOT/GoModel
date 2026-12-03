@@ -20,6 +20,7 @@ import {
   providerCredentialRowToForm,
   providerCredentialSchema,
   resetProviderCredentialFields,
+  switchProviderCredentialProxyMode,
   validateProviderCredentialForm,
   buildProviderCredentialPayload,
 } from "./providersConfigLogic.js";
@@ -213,7 +214,19 @@ class ProvidersConfigState {
 
   removeApiKeyRow(index) {
     this.form.api_keys.splice(index, 1);
+    // Without key rows the proxy is the provider's one again, and stays so
+    // when a key is added back.
+    if (this.form.api_keys.length === 0) {
+      this.form.proxy_per_key = false;
+    }
     this.clearFieldError("api_keys");
+  }
+
+  // setProxyPerKey switches the proxy field between one proxy for the
+  // provider and one per API key.
+  setProxyPerKey(perKey) {
+    this.form = switchProviderCredentialProxyMode(this.form, perKey);
+    this.clearFieldError("proxy_url");
   }
 
   // addModelRow inserts a blank model row at the given position (the end by
