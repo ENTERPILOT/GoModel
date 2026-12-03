@@ -1,7 +1,9 @@
 package embedding
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,6 +47,44 @@ func TestNewEmbedder_APIEmbedder(t *testing.T) {
 	a, ok := emb.(*apiEmbedder)
 	require.True(t, ok, "expected *apiEmbedder, got %T", emb)
 	require.Equal(t, "https://api.openai.com/v1/embeddings", a.endpointURL)
+}
+
+// Embeddings do not route through the provider's proxies, so a provider that
+// has any gets a startup warning that names the provider but no proxy or key.
+func TestNewEmbedder_WarnsWhenTheProviderHasAProxy(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider config.RawProviderConfig
+		warn     bool
+	}{
+		{"no proxy", config.RawProviderConfig{}, false},
+		{"provider proxy_url", config.RawProviderConfig{ProxyURL: "http://user:proxy-pass@proxy:3128"}, true},
+		{"API key proxy", config.RawProviderConfig{APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"", "http://user:proxy-pass@proxy:3128"}}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			raw := tt.provider
+			raw.Type, raw.APIKey, raw.BaseURL = "openai", "sk-secret", "https://api.openai.com"
+			emb, err := NewEmbedder(config.EmbedderConfig{Provider: "openai-eu", Model: "text-embedding-3-small"}, map[string]config.RawProviderConfig{"openai-eu": raw})
+			require.NoError(t, err)
+			defer emb.Close()
+
+			if !tt.warn {
+				assert.Empty(t, logs.String())
+				return
+			}
+			assert.Contains(t, logs.String(), "do not use the provider's proxy_url or API-key proxies")
+			assert.Contains(t, logs.String(), "provider=openai-eu")
+			assert.NotContains(t, logs.String(), "proxy-pass")
+			assert.NotContains(t, logs.String(), "proxy:3128")
+			assert.NotContains(t, logs.String(), "sk-")
+		})
+	}
 }
 
 func TestAPIEmbedder_SessionStickyKeys(t *testing.T) {

@@ -105,23 +105,34 @@ func TestProviderFactory_InvalidProxyURLIsRejected(t *testing.T) {
 	assert.NotContains(t, err.Error(), "pass")
 }
 
-func TestProviderFactory_SelectorIsConsultedPerRequest(t *testing.T) {
+func TestProviderFactory_SelectorSeesTheProviderAndURL(t *testing.T) {
 	factory, captured := captureOptionsFactory(t)
-	selector := &fakeProxySelector{proxy: &url.URL{Scheme: "http", Host: "selected:3128"}}
+	selector := &fakeProxySelector{err: errors.New("stop before dialing")}
 	factory.SetProxySelector(selector)
 
 	_, err := factory.Create(ProviderConfig{Name: " openai-eu ", Type: "capture", APIKey: "k"})
 	require.NoError(t, err)
 
-	proxy := transportProxy(t, captured.HTTPClient, "https://api.openai.com/v1/models")
-	require.NotNil(t, proxy)
-	assert.Equal(t, "http://selected:3128", proxy.String())
-
+	selectorCall(t, captured.HTTPClient, "https://api.openai.com/v1/models", nil)
 	last := selector.last.Load()
 	require.NotNil(t, last)
 	assert.Equal(t, "openai-eu", last.Provider)
 	assert.Equal(t, "capture", last.ProviderType)
 	assert.Equal(t, "api.openai.com", last.URL.Host)
+}
+
+// selectorCall sends one request through client, whose selector must fail it,
+// so the selector's view of it can be inspected without a network.
+func selectorCall(t *testing.T, client *http.Client, target string, header http.Header) {
+	t.Helper()
+	require.NotNil(t, client)
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	require.NoError(t, err)
+	if header != nil {
+		req.Header = header
+	}
+	_, err = client.Do(req) //nolint:bodyclose // the selector fails the request.
+	require.ErrorContains(t, err, "stop before dialing")
 }
 
 // The selector learns which key a request carries from the request the
@@ -154,18 +165,12 @@ func TestProviderFactory_SelectorSeesTheKeyOfEachRequest(t *testing.T) {
 // falls back to it, and so must the transport.
 func TestProviderFactory_SelectorSeesTheKeyOfASingleKeyConfig(t *testing.T) {
 	factory, captured := captureOptionsFactory(t)
-	selector := &fakeProxySelector{}
+	selector := &fakeProxySelector{err: errors.New("stop before dialing")}
 	factory.SetProxySelector(selector)
 	_, err := factory.Create(ProviderConfig{Name: "p", Type: "capture", APIKey: "sk-only"})
 	require.NoError(t, err)
 
-	transport, ok := httpclient.CurrentTransport(captured.HTTPClient)
-	require.True(t, ok)
-	req, err := http.NewRequest(http.MethodGet, "https://api.example.com/v1/models", nil)
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer sk-only")
-	_, err = transport.Proxy(req)
-	require.NoError(t, err)
+	selectorCall(t, captured.HTTPClient, "https://api.example.com/v1/models", bearer("sk-only"))
 
 	last := selector.last.Load()
 	require.NotNil(t, last)
@@ -174,32 +179,16 @@ func TestProviderFactory_SelectorSeesTheKeyOfASingleKeyConfig(t *testing.T) {
 
 func TestProviderFactory_SelectorSeesNoKeyOnAnUnauthenticatedRequest(t *testing.T) {
 	factory, captured := captureOptionsFactory(t)
-	selector := &fakeProxySelector{}
+	selector := &fakeProxySelector{err: errors.New("stop before dialing")}
 	factory.SetProxySelector(selector)
 	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-account-a", "sk-account-b"}})
 	require.NoError(t, err)
 
-	transportProxy(t, captured.HTTPClient, "https://api.groq.com/openai/v1/models")
+	selectorCall(t, captured.HTTPClient, "https://api.groq.com/openai/v1/models", nil)
 
 	last := selector.last.Load()
 	require.NotNil(t, last)
 	assert.Zero(t, last.KeyPosition)
-}
-
-// http.ProxyFromEnvironment reads the environment once per process, so the
-// fallback is exercised through the seam rather than by setting HTTPS_PROXY.
-func TestSelectedProxy_WithoutOpinionUsesTheFallback(t *testing.T) {
-	selector := &fakeProxySelector{}
-	fallback := func(*http.Request) (*url.URL, error) { return &url.URL{Scheme: "http", Host: "env-proxy:3128"}, nil }
-	proxyFunc := selectedProxy(selector, "openai-eu", "openai", nil, fallback)
-
-	req, err := http.NewRequest(http.MethodGet, "https://api.example.com/v1/models", nil)
-	require.NoError(t, err)
-	proxy, err := proxyFunc(req)
-	require.NoError(t, err)
-	require.NotNil(t, proxy)
-	assert.Equal(t, "http://env-proxy:3128", proxy.String())
-	assert.Equal(t, int32(1), selector.calls.Load())
 }
 
 func TestProviderFactory_SelectorInstalledBuildsAProxiedTransport(t *testing.T) {
@@ -214,22 +203,6 @@ func TestProviderFactory_SelectorInstalledBuildsAProxiedTransport(t *testing.T) 
 	_, err = factory.Create(ProviderConfig{Name: "p", Type: "capture", APIKey: "k"})
 	require.NoError(t, err)
 	assert.Nil(t, captured.HTTPClient)
-}
-
-func TestProviderFactory_SelectorErrorFailsTheRequest(t *testing.T) {
-	factory, captured := captureOptionsFactory(t)
-	factory.SetProxySelector(&fakeProxySelector{err: errors.New("no healthy egress")})
-
-	_, err := factory.Create(ProviderConfig{Name: "p", Type: "capture", APIKey: "k"})
-	require.NoError(t, err)
-
-	transport, ok := httpclient.CurrentTransport(captured.HTTPClient)
-	require.True(t, ok)
-	req, err := http.NewRequest(http.MethodGet, "https://api.example.com/v1/models", nil)
-	require.NoError(t, err)
-	_, err = transport.Proxy(req)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `proxy selector "fake": no healthy egress`)
 }
 
 // A real forward proxy: the provider's request must arrive at the proxy with

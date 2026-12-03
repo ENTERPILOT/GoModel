@@ -170,10 +170,14 @@ Der Endpunkt akzeptiert dieselben optionalen Felder wie `POST /admin/auth-keys` 
 `user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) und
 antwortet mit `201` und dem Key, der dann `"imported_from": "litellm"` anzeigt.
 `redacted_value` ist der `key_name` von LiteLLM, etwa `sk-...k6Hd`, und lautet standardmäßig
-`sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, wird durch die
-Modelle ersetzt, an die es routet, da die Modelllisten von LiteLLM-Keys Modellgruppen benennen und
-[Allowlists](/de/features/users#selektoren) das aufgelöste Modell abgleichen. Die Liste wird
-einmalig aufgelöst: Wird das virtuelle Modell später auf ein anderes Ziel umgestellt, ändert sich der Key nicht.
+`sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, bleibt unverändert,
+sodass der Key [das virtuelle Modell aufrufen](/de/features/users#virtuelle-modelle) kann, aber nicht
+die Modelle dahinter, wie ein LiteLLM-Key, der eine Modellgruppe nennt. Ein Eintrag, der auch einem
+Katalogmodell entspricht, etwa ein virtuelles Modell namens `gpt-4o`, wird durch die Modelle ersetzt,
+an die das virtuelle Modell routet, da der bloße Name dieses Modell auch bei jedem Provider erlauben
+würde. Nur ein solcher Eintrag wird einmalig aufgelöst; ein beibehaltener Name folgt dem
+virtuellen Modell, wenn sich dessen Ziele ändern. Routet dieses virtuelle Modell nirgendwohin,
+wird der Import mit `400` abgelehnt.
 Der Import eines bereits früher importierten Tokens aktualisiert stattdessen diesen Key und
 antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashboard-Zugriff
 und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
@@ -245,7 +249,7 @@ und ohne Header gesendet wurde) sind nur für globale Admins sichtbar.
 Derselbe Bereich gilt für `/v1`-Lebenszyklusobjekte; siehe
 [User Path → Objekteigentum](/de/features/user-path#objekteigentum).
 
-Die Seiten der Dashboard-UI (`/admin/dashboard`) und die statischen Assets (`/admin/static/*`) **überspringen die Authentifizierung**, damit die Dashboard-Oberfläche erreichbar ist, ohne API-Keys im Browser zu konfigurieren – die Daten, die sie lädt, erfordern weiterhin einen Key mit Dashboard-Zugriff.
+Die Seiten der Dashboard-UI (`/admin/dashboard`), die statischen Assets (`/admin/static/*`) und die Weiterleitungen von `/`, `/admin` und `/admin/` zum Dashboard **überspringen die Authentifizierung**, damit die Dashboard-Oberfläche erreichbar ist, ohne API-Keys im Browser zu konfigurieren – die Daten, die sie lädt, erfordern weiterhin einen Key mit Dashboard-Zugriff.
 
 <Warning>
   Wenn Ihre GoModel-Instanz öffentlich erreichbar ist, beachten Sie, dass die Dashboard-UI
@@ -1103,6 +1107,16 @@ Das Dashboard ist eine serverseitig gerenderte HTML-Seite, die in das GoModel-Bi
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+Solange die Dashboard-UI aktiviert ist, leiten die Wurzel des Gateways, `/admin`
+und `/admin/` dorthin weiter, zum Beispiel `http://localhost:8080/`. Mit
+`BASE_PATH=/g` erhält jeder Pfad das Präfix: Das Dashboard liegt unter
+`/g/admin/dashboard`, und `/g/` sowie `/g/admin` leiten dorthin weiter. Die Weiterleitung ist
+ein `302`, damit das Deaktivieren der UI oder ein geänderter `BASE_PATH` in
+Browsern sofort wirkt. Nur `GET` und `HEAD` werden weitergeleitet, andere Methoden
+auf diesen Pfaden nicht. Ein Pfad, den bereits eine andere Route bedient, etwa
+`METRICS_ENDPOINT=/` oder die Route einer Extension, behält diese Route und
+leitet nicht weiter.
 
 Es bietet einen visuellen Überblick über Nutzungsstatistiken und registrierte Modelle und verwendet dieselben Daten wie die oben beschriebenen REST-API-Endpunkte.
 

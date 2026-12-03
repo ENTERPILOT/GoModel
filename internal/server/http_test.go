@@ -854,6 +854,108 @@ func TestAdminDashboard_SkipsAuth(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
+// A browser opening the root or /admin lands on the dashboard, without a key
+// and behind a temporary redirect that BASE_PATH prefixes.
+func TestDashboardRedirects(t *testing.T) {
+	serve := func(t *testing.T, cfg *Config, method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		srv := New(&mockProvider{}, cfg)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
+	}
+	enabled := func(t *testing.T, basePath string) *Config {
+		return &Config{
+			MasterKey:             "test-secret-key",
+			BasePath:              basePath,
+			AdminEndpointsEnabled: true,
+			AdminUIEnabled:        true,
+			AdminHandler:          admin.NewHandler(nil, nil),
+			DashboardHandler:      newDashboardHandler(t),
+		}
+	}
+
+	tests := []struct {
+		name, basePath, method, target, location string
+	}{
+		{name: "root", method: http.MethodGet, target: "/", location: "/admin/dashboard"},
+		{name: "admin", method: http.MethodGet, target: "/admin", location: "/admin/dashboard"},
+		{name: "admin with slash", method: http.MethodGet, target: "/admin/", location: "/admin/dashboard"},
+		{name: "head", method: http.MethodHead, target: "/", location: "/admin/dashboard"},
+		{name: "base path root", basePath: "/g", method: http.MethodGet, target: "/g/", location: "/g/admin/dashboard"},
+		{name: "base path without slash", basePath: "/g", method: http.MethodGet, target: "/g", location: "/g/admin/dashboard"},
+		{name: "base path admin", basePath: "/g", method: http.MethodGet, target: "/g/admin", location: "/g/admin/dashboard"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serve(t, enabled(t, tt.basePath), tt.method, tt.target)
+			assert.Equal(t, http.StatusFound, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.location, rec.Header().Get("Location"))
+		})
+	}
+
+	t.Run("API calls to the root are not redirected", func(t *testing.T) {
+		rec := serve(t, enabled(t, ""), http.MethodPost, "/")
+		assert.NotEqual(t, http.StatusFound, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+	})
+
+	t.Run("the admin API stays behind auth", func(t *testing.T) {
+		rec := serve(t, enabled(t, ""), http.MethodGet, "/admin/models")
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("no redirect without the dashboard", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.AdminUIEnabled = false
+		rec := serve(t, cfg, http.MethodGet, "/")
+		assert.NotEqual(t, http.StatusFound, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+	})
+
+	// The redirects skip auth by route: a handler an extension registers at the
+	// same path, for the redirect's method or another, keeps requiring a key.
+	t.Run("an extension route at the root stays behind auth", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.ExtraRoutes = []func(*echo.Echo){func(e *echo.Echo) {
+			e.GET("/", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
+			e.POST("/admin", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
+		}}
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			target := "/"
+			if method == http.MethodPost {
+				target = "/admin"
+			}
+			rec := serve(t, cfg, method, target)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s %s: %s", method, target, rec.Body.String())
+
+			srv := New(&mockProvider{}, cfg)
+			req := httptest.NewRequest(method, target, nil)
+			req.Header.Set("Authorization", "Bearer test-secret-key")
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusOK, rec.Code, "%s %s with a key", method, target)
+			assert.Equal(t, "extension", rec.Body.String())
+		}
+	})
+
+	t.Run("a metrics endpoint at the root keeps it", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.MetricsEnabled = true
+		cfg.MetricsEndpoint = "/"
+		rec := serve(t, cfg, http.MethodGet, "/")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Body.String(), "go_goroutines")
+		// The metrics route registers GET only, so HEAD answers 405 as it does
+		// on any metrics path; it is not redirected away from what GET serves.
+		rec = serve(t, cfg, http.MethodHead, "/")
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+		rec = serve(t, cfg, http.MethodGet, "/admin")
+		assert.Equal(t, http.StatusFound, rec.Code, "the other paths still redirect")
+	})
+}
+
 func TestAdminAPI_RequiresAuth(t *testing.T) {
 	mock := &mockProvider{}
 	adminHandler := admin.NewHandler(nil, nil)

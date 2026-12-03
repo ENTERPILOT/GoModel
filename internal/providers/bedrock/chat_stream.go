@@ -25,7 +25,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	if req == nil {
 		return nil, core.NewInvalidRequestError("bedrock chat request is required", nil)
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,8 @@ func converseStreamInput(parts converseParts) *bedrockruntime.ConverseStreamInpu
 	return &bedrockruntime.ConverseStreamInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
-		OutputConfig: parts.outputCfg,
+		OutputConfig:                 parts.outputCfg,
+		AdditionalModelRequestFields: parts.additional,
 	}
 }
 
@@ -77,6 +78,10 @@ type streamConverter struct {
 
 	// per-block tool-use accumulators keyed by content_block index.
 	toolByIndex map[int32]*toolStreamState
+
+	// reasoning accumulates the turn's reasoning blocks so the stream hands
+	// the client the same replay state a buffered response carries.
+	reasoning reasoningState
 
 	usage *brtypes.TokenUsage
 
@@ -202,6 +207,11 @@ func (s *streamConverter) handleEvent(ev brtypes.ConverseStreamOutput) {
 			if d.Value != "" {
 				s.append(s.formatChunk(map[string]any{"content": d.Value}, nil, nil))
 			}
+		case *brtypes.ContentBlockDeltaMemberReasoningContent:
+			idx := int(awssdk.ToInt32(e.Value.ContentBlockIndex))
+			if text := s.reasoning.addDelta(idx, d.Value); text != "" {
+				s.append(s.formatChunk(map[string]any{"reasoning_content": text}, nil, nil))
+			}
 		case *brtypes.ContentBlockDeltaMemberToolUse:
 			idx := awssdk.ToInt32(e.Value.ContentBlockIndex)
 			state := s.toolByIndex[idx]
@@ -223,7 +233,15 @@ func (s *streamConverter) handleEvent(ev brtypes.ConverseStreamOutput) {
 		}
 
 	case *brtypes.ConverseStreamOutputMemberContentBlockStop:
-		// nothing to emit; the closing chunk is sent at message_stop.
+		// A completed reasoning block is published before any text follows,
+		// so a client that closes it on the first text delta still sees the
+		// signature. Nothing else is emitted here; the closing chunk is sent
+		// at message_stop.
+		if s.reasoning.tracked(int(awssdk.ToInt32(e.Value.ContentBlockIndex))) {
+			if extra := s.reasoning.extraContent(); extra != nil {
+				s.append(s.formatChunk(map[string]any{core.ExtraContentField: extra}, nil, nil))
+			}
+		}
 
 	case *brtypes.ConverseStreamOutputMemberMessageStop:
 		// Defer the terminal chunk; we want to include usage from metadata.

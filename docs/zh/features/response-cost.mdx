@@ -162,8 +162,9 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":
   | ---- | ---- | ------ |
   | `cost_details` | usage 对象 | OpenRouter（例如 `upstream_inference_cost`） |
   | `cost_in_usd_ticks` | usage 对象 | xAI |
+  | `cost_microdollars` | usage 对象 | TrustedRouter |
   | `cost` | 响应或事件的根级，与 `usage` 并列 | Eden AI |
-  | `cost`、`cost_details`、`cost_in_usd_ticks` | `usage.raw_usage`，embeddings 响应和部分流在其中携带供应商的 usage 字段 | 上述供应商 |
+  | `cost`、`cost_details`、`cost_in_usd_ticks`、`cost_microdollars` | `usage.raw_usage`，embeddings 响应和部分流在其中携带供应商的 usage 字段 | 上述供应商 |
 
   这些正是 GoModel 为用量日志读取供应商成本的字段：两处使用同一份列表，因此 GoModel 新增读取的字段也会被移除。未启用加价时，它们按收到的原样透传。GoModel 从不自行添加其中任何一个。
 - **GoModel 不认识的成本字段无法移除。** 如果供应商用其他名称或在其他位置报告请求成本，无论是否启用加价，该字段都会随响应一起转发。在转售表中未列出的供应商之前，请先检查它的响应内容。

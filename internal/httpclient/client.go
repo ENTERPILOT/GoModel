@@ -255,7 +255,8 @@ func (b *boundTransport) closeIdleConnections() {
 
 // CurrentTransport returns the *http.Transport a client created by this
 // package currently sends through, so callers can inspect its settings such
-// as the proxy function. It reports false for any other client.
+// as the proxy function. It reports false for any other client, including one
+// whose transport a caller wrapped.
 func CurrentTransport(client *http.Client) (*http.Transport, bool) {
 	if client == nil {
 		return nil, false

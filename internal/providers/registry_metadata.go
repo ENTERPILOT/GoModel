@@ -182,10 +182,11 @@ func (r *ModelRegistry) getProviderModelMetadata(providerSelector, model string)
 	if providerSelector == "" {
 		return nil
 	}
-	if meta := metadataFromProviderModel(r.modelsByProvider[providerSelector], model); meta != nil {
-		return meta
-	}
-	return nil
+	// A provider may prefix its own model IDs with its name, as TrustedRouter
+	// does with "trustedrouter/auto". A caller that stripped the provider name
+	// from the selector then asks for "auto", so the provider's entry is tried
+	// under the qualified ID too before another catalog's "auto" is used.
+	return metadataFromProviderModel(r.modelsByProvider[providerSelector], model, providerSelector+"/"+model)
 }
 
 func metadataFromProviderModel(providerModels map[string]*ModelInfo, model string, alternates ...string) *core.ModelMetadata {

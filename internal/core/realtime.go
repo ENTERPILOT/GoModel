@@ -101,6 +101,24 @@ type RealtimeTranslator interface {
 	ProviderEvent(frame []byte) [][]byte
 }
 
+// RealtimeUsage is the token usage of one translated realtime session. The
+// audio counts are the part of each total that was audio, which is priced at
+// the model's audio rates.
+type RealtimeUsage struct {
+	InputTokens       int
+	OutputTokens      int
+	InputAudioTokens  int
+	OutputAudioTokens int
+}
+
+// RealtimeUsageReporter is an optional RealtimeTranslator capability for a
+// provider that reports usage in its own protocol, where the gateway's usage
+// tap, which reads OpenAI realtime events, cannot see it. The translator adds
+// the usage up and the gateway records it once, when the session ends.
+type RealtimeUsageReporter interface {
+	Usage() RealtimeUsage
+}
+
 // RealtimeProvider is implemented by providers that expose a realtime websocket
 // endpoint: an OpenAI-compatible one, or a native one behind a Translator. It is
 // optional, like AudioProvider, so providers without realtime support simply
@@ -129,11 +147,16 @@ type RealtimeRouter interface {
 
 // RealtimeHTTPTarget describes an upstream HTTPS endpoint for realtime call
 // signaling (WebRTC SDP exchange, ephemeral client secrets). Like the websocket
-// target, it carries only the dial URL and the credential headers to inject;
-// headers must never be logged.
+// target, it carries the URL, the credential headers to inject, and the
+// provider's outbound client; headers must never be logged.
 type RealtimeHTTPTarget struct {
 	URL     string
 	Headers http.Header
+	// HTTPClient is the provider's outbound client, so signaling leaves
+	// through the provider's proxy_url, its API keys' proxies, and an
+	// extension's proxy selection like its other HTTP calls. Nil uses the
+	// gateway's default client.
+	HTTPClient *http.Client
 }
 
 // RealtimeCallProvider is implemented by providers that expose OpenAI-compatible

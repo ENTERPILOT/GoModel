@@ -29,7 +29,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 		return nil, core.NewInvalidRequestError("bedrock chat request is required", nil)
 	}
 
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,8 @@ func converseInput(parts converseParts) *bedrockruntime.ConverseInput {
 	return &bedrockruntime.ConverseInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
-		OutputConfig: parts.outputCfg,
+		OutputConfig:                 parts.outputCfg,
+		AdditionalModelRequestFields: parts.additional,
 	}
 }
 
@@ -128,18 +129,23 @@ type converseParts struct {
 	infCfg    *brtypes.InferenceConfiguration
 	toolCfg   *brtypes.ToolConfiguration
 	outputCfg *brtypes.OutputConfig
+	// additional carries the model-specific request members Converse has no
+	// field for, such as Claude's thinking configuration.
+	additional brdoc.Interface
 }
 
 // buildConverseParts translates a core.ChatRequest into the Bedrock Converse
 // shape. Tool definitions and tool_choice are forwarded only for models that
 // accept them; unsupported families will surface their own validation errors.
-func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
+// ctx carries the request ceilings a thinking budget has to stay within.
+func buildConverseParts(ctx context.Context, req *core.ChatRequest) (converseParts, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		return converseParts{}, core.NewInvalidRequestError("bedrock chat request requires a model", nil)
 	}
 
-	system, messages, err := convertMessages(req.Messages)
+	claude, isClaude := claudeModel(model)
+	system, messages, err := convertMessages(req.Messages, isClaude)
 	if err != nil {
 		return converseParts{}, err
 	}
@@ -184,6 +190,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 	}
 	parts.toolCfg = toolCfg
 
+	if isClaude {
+		applyClaudeRequest(ctx, &parts, claude, req)
+	}
+
 	if err := applyResponseFormat(&parts, req.ExtraFields); err != nil {
 		return converseParts{}, err
 	}
@@ -191,7 +201,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 	return parts, nil
 }
 
-func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []brtypes.Message, error) {
+// convertMessages maps the conversation onto Converse turns. replayThinking
+// restores the signed thinking blocks of assistant turns, which only Claude
+// models take back.
+func convertMessages(messages []core.Message, replayThinking bool) ([]brtypes.SystemContentBlock, []brtypes.Message, error) {
 	system := make([]brtypes.SystemContentBlock, 0)
 	out := make([]brtypes.Message, 0, len(messages))
 
@@ -260,6 +273,9 @@ func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []b
 			blocks, err := convertAssistantMessage(msg)
 			if err != nil {
 				return nil, nil, err
+			}
+			if replayThinking && len(blocks) > 0 {
+				blocks = append(thinkingReplayBlocks(msg.ExtraFields), blocks...)
 			}
 			// A cache point is a boundary after real content, never content by
 			// itself. Bedrock rejects cache-point-only messages.
@@ -512,10 +528,11 @@ func convertConverseOutput(model string, out *bedrockruntime.ConverseOutput) *co
 
 	msg := core.ResponseMessage{Role: "assistant"}
 	var textParts []string
+	var reasoning reasoningState
 
 	if out.Output != nil {
 		if mem, ok := out.Output.(*brtypes.ConverseOutputMemberMessage); ok {
-			for _, block := range mem.Value.Content {
+			for i, block := range mem.Value.Content {
 				switch b := block.(type) {
 				case *brtypes.ContentBlockMemberText:
 					if b.Value != "" {
@@ -526,11 +543,14 @@ func convertConverseOutput(model string, out *bedrockruntime.ConverseOutput) *co
 					if err == nil {
 						msg.ToolCalls = append(msg.ToolCalls, call)
 					}
+				case *brtypes.ContentBlockMemberReasoningContent:
+					reasoning.addBlock(i, b.Value)
 				}
 			}
 		}
 	}
 	msg.Content = strings.Join(textParts, "\n\n")
+	msg.ExtraFields = reasoning.messageFields()
 
 	resp.Choices = []core.Choice{{
 		Index:        0,

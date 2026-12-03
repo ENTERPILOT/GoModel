@@ -5764,13 +5764,13 @@ another's output.
 
 Checks `POST /v1/images/generations`: a JSON request returns the OpenAI images
 envelope with inline base64 pixels, the `provider` field GoModel adds, and the
-token usage `gpt-image-1`-family models report.
+token usage `gpt-image`-family models report.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s208.images.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
+  -d '{"model":"gpt-image-2","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
 jq '{created,provider,size,quality,usage,data_count:(.data|length)}' "$RESP_FILE"
 [ "$HTTP" = "200" ]
 jq -e '
@@ -5824,7 +5824,7 @@ providers serve.
 SRC="qa-img-alias-$QA_SUFFIX"
 curl -fsS -X PUT "$BASE_URL/admin/virtual-models" \
   -H 'Content-Type: application/json' \
-  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-1-mini\",\"description\":\"qa images alias\"}" \
+  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-2\",\"description\":\"qa images alias\"}" \
   | jq -e --arg s "$SRC" '.source == $s and .kind == "redirect"' >/dev/null
 
 RESP_FILE="$QA_RUN_DIR/s210.alias.json"
@@ -5846,12 +5846,12 @@ jq -e '.provider == "gemini" and (.data[0].b64_json | type == "string" and lengt
 ### S211 Edit an uploaded image on OpenAI
 
 Checks `POST /v1/images/edits`: a multipart upload returns the same envelope,
-and `gpt-image-1`-family usage counts the uploaded pixels as input image tokens.
+and `gpt-image`-family usage counts the uploaded pixels as input image tokens.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s211.edits.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/edits" \
-  -F model=gpt-image-1-mini \
+  -F model=gpt-image-2 \
   -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=Paint the whole canvas solid blue' \
   -F size=1024x1024 \
@@ -5915,13 +5915,13 @@ img_gen_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_gen_error stream '{"model":"gpt-image-1-mini","prompt":"a circle","stream":true}' 400
+img_gen_error stream '{"model":"gpt-image-2","prompt":"a circle","stream":true}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unknown '{"model":"this-model-does-not-exist","prompt":"a circle"}' 404
 jq -e '.error.type == "not_found_error"' "$IMG_BODY" >/dev/null
 
-img_gen_error noprompt '{"model":"gpt-image-1-mini"}' 400
+img_gen_error noprompt '{"model":"gpt-image-2"}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("prompt"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unsupported '{"model":"anthropic/claude-sonnet-5","prompt":"a circle"}' 400
@@ -5946,11 +5946,11 @@ img_edit_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_edit_error noimage 400 -F model=gpt-image-1-mini -F 'prompt=a circle'
+img_edit_error noimage 400 -F model=gpt-image-2 -F 'prompt=a circle'
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("image"))' "$IMG_BODY" >/dev/null
 
 img_edit_error stream 400 \
-  -F model=gpt-image-1-mini -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
+  -F model=gpt-image-2 -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=a circle' -F stream=true
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
@@ -5986,7 +5986,7 @@ curl -fsS -o "$RESP_FILE" "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
   -H "X-Request-ID: $REQUEST_ID" \
   -H "X-GoModel-User-Path: $USER_PATH" \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
+  -d '{"model":"gpt-image-2","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
 jq -e '(.data[0].b64_json | length) > 0' "$RESP_FILE" >/dev/null
 
 USAGE_FILE="$QA_RUN_DIR/s215.usage.json"
@@ -5996,7 +5996,7 @@ jq -e --arg request_id "$REQUEST_ID" '
     .request_id == $request_id
     and .endpoint == "/v1/images/generations"
     and .provider == "openai"
-    and (.model | test("gpt-image-1-mini")))
+    and (.model | test("gpt-image-2")))
 ' "$USAGE_FILE" >/dev/null
 
 REQUEST_LOG_FILE="$QA_RUN_DIR/s215.request-log.json"

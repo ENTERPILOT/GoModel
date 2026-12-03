@@ -477,6 +477,7 @@ func (s *translatedInferenceService) storeResponseSnapshotAsync(ctx context.Cont
 		ProviderResponseID: resp.ID,
 		RequestID:          requestID,
 		UserPath:           core.UserPathFromContext(ctx),
+		SessionID:          core.SessionIDFromContext(ctx),
 		WorkflowVersionID:  workflow.WorkflowVersionID(),
 	})
 	if err != nil {
@@ -698,7 +699,7 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 	}
 
 	requestID := requestIDFromContextOrHeader(c.Request())
-	endpoint := c.Request().URL.Path
+	endpoint := core.RecordedEndpoint(c.Request().URL.Path)
 	observers := make([]streaming.Observer, 0, 4+len(extra))
 	observers = append(observers, extra...)
 	if generation != nil {

@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // RawProviderConfig is the YAML-sourced provider configuration before env var
 // overrides, credential filtering, or resilience merging. Exported so the
 // providers package can resolve it into a fully-configured ProviderConfig.
@@ -40,6 +42,12 @@ type RawProviderConfig struct {
 	// Empty keeps the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY
 	// behaviour. Set it via `proxy_url:` or `<PROVIDER>_PROXY_URL`.
 	ProxyURL string `yaml:"proxy_url" export:"url"`
+	// APIKeyProxyURLs gives API keys their own proxy, for a provider holding
+	// the keys of several accounts that must each leave through their own
+	// egress. Entry i is the proxy of `api_keys[i]`; an empty entry, a missing
+	// one, and `api_key` use ProxyURL. Set it via `api_key_proxy_urls:` or
+	// `<PROVIDER>_PROXY_URL_<n>` for `<PROVIDER>_API_KEY_<n>`.
+	APIKeyProxyURLs []string `yaml:"api_key_proxy_urls" export:"url"`
 	// InferenceObjective is the trusted llm-d InferenceObjective name injected
 	// into outbound requests. It is ignored by provider types other than llmd.
 	InferenceObjective string `yaml:"inference_objective"`
@@ -62,6 +70,20 @@ type RawProviderConfig struct {
 	// Supported by the openai and anthropic types. An API key, when also set,
 	// wins, matching the official SDKs.
 	WorkloadIdentity WorkloadIdentityConfig `yaml:"workload_identity"`
+}
+
+// HasProxy reports whether the provider sets proxy_url or a proxy for any of
+// its API keys. Blank values do not count, as provider resolution trims them.
+func (p RawProviderConfig) HasProxy() bool {
+	if strings.TrimSpace(p.ProxyURL) != "" {
+		return true
+	}
+	for _, proxy := range p.APIKeyProxyURLs {
+		if strings.TrimSpace(proxy) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // WorkloadIdentityConfig configures workload identity federation: the gateway

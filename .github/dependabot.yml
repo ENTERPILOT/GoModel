@@ -47,6 +47,11 @@ updates:
       default-days: 3
     labels:
       - "dependencies"
+    ignore:
+      # A new PostgreSQL major cannot open the previous major's data volume
+      # without pg_upgrade, so existing stacks would stop starting.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-compose:
         patterns:

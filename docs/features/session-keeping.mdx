@@ -46,7 +46,10 @@ The first matching signal wins:
    both current and legacy formats are parsed), `session_id` (OpenRouter
    convention), `litellm_session_id`, `prompt_cache_key` (Zed and other OpenAI
    clients that reuse a cache key per conversation), and `/v1/responses`
-   `conversation` references.
+   `conversation` references. A `/v1/responses` request that continues a
+   stored response with `previous_response_id` and sends no other signal
+   inherits the session GoModel recorded for that response under the same
+   user path; without one, automatic detection applies.
 
 3. **Automatic detection** — chat and responses requests with no explicit
    signal are grouped by their conversation opening: the model, system

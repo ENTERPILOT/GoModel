@@ -68,7 +68,7 @@ func Middleware(logger LoggerInterface) echo.MiddlewareFunc {
 				RequestID: boundedIndexedText(requestID),
 				ClientIP:  boundedIndexedText(c.RealIP()),
 				Method:    boundedText(req.Method, MaxMethodCapture),
-				Path:      boundedIndexedText(req.URL.Path),
+				Path:      boundedIndexedText(core.RecordedEndpoint(req.URL.Path)),
 				UserPath:  userPath,
 				Data: &LogData{
 					UserAgent: boundedHeaderValue(req.UserAgent()),

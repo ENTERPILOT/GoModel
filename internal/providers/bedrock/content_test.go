@@ -23,7 +23,7 @@ func TestConvertMessages_ForwardsDataURLImages(t *testing.T) {
 		{Role: "user", Content: content},
 		{Role: "assistant", ToolCalls: []core.ToolCall{{ID: "call_1", Type: "function", Function: core.FunctionCall{Name: "shot", Arguments: "{}"}}}},
 		{Role: "tool", ToolCallID: "call_1", Content: []core.ContentPart{imagePart("data:image/jpeg;base64,aGVsbG8=")}},
-	})
+	}, false)
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 
@@ -55,7 +55,7 @@ func TestConvertMessages_DecodesDataURLImagePayload(t *testing.T) {
 	}
 	for name, url := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, messages, err := convertMessages([]core.Message{{Role: "user", Content: []core.ContentPart{imagePart(url)}}})
+			_, messages, err := convertMessages([]core.Message{{Role: "user", Content: []core.ContentPart{imagePart(url)}}}, false)
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
 			require.Len(t, messages[0].Content, 1)
@@ -72,7 +72,7 @@ func TestConvertMessages_ImageOnlyUserMessageIsKept(t *testing.T) {
 	// The []any form is what dynamically decoded requests carry.
 	_, messages, err := convertMessages([]core.Message{{Role: "user", Content: []any{
 		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/webp;base64,aGVsbG8="}},
-	}}})
+	}}}, false)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	require.Len(t, messages[0].Content, 1)
@@ -83,7 +83,7 @@ func TestConvertMessages_ImageOnlyUserMessageIsKept(t *testing.T) {
 func TestConvertMessages_TextPartsStayOneBlock(t *testing.T) {
 	_, messages, err := convertMessages([]core.Message{{Role: "user", Content: []core.ContentPart{
 		{Type: "text", Text: "a"}, {Type: "text", Text: "b"},
-	}}})
+	}}}, false)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	require.Len(t, messages[0].Content, 1)
@@ -106,7 +106,7 @@ func TestConvertMessages_RejectsContentItCannotForward(t *testing.T) {
 	for name, part := range tests {
 		for _, role := range []string{"user", "tool"} {
 			t.Run(role+" "+name, func(t *testing.T) {
-				_, _, err := convertMessages([]core.Message{{Role: role, ToolCallID: "call_1", Content: []core.ContentPart{{Type: "text", Text: "look"}, part}}})
+				_, _, err := convertMessages([]core.Message{{Role: role, ToolCallID: "call_1", Content: []core.ContentPart{{Type: "text", Text: "look"}, part}}}, false)
 				var gatewayErr *core.GatewayError
 				require.ErrorAs(t, err, &gatewayErr)
 				assert.Equal(t, 400, gatewayErr.HTTPStatusCode())

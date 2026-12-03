@@ -57,6 +57,40 @@ func TestProviderMCPServers(t *testing.T) {
 	}
 }
 
+// Built-in MCP traffic does not route through the provider's proxies, so a
+// provider that has any gets a warning that names it but no proxy or key.
+func TestProviderMCPServersWarnsWhenTheProviderHasAProxy(t *testing.T) {
+	factory := NewProviderFactory()
+	factory.Add(Registration{
+		Type: "hosted",
+		New:  func(ProviderConfig, ProviderOptions) core.Provider { return &registryMockProvider{} },
+		MCPServers: func(baseURL string) []BuiltinMCPServer {
+			return []BuiltinMCPServer{{Suffix: "search", URL: baseURL + "/mcp"}}
+		},
+	})
+	const proxy = "http://user:proxy-pass@proxy:3128"
+	resolved := map[string]config.RawProviderConfig{
+		"direct":    {Type: "hosted", APIKey: "sk-direct", BaseURL: "https://direct.example.com"},
+		"proxied":   {Type: "hosted", APIKey: "sk-proxied", BaseURL: "https://proxied.example.com", ProxyURL: proxy},
+		"key-proxy": {Type: "hosted", APIKey: "sk-a", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{proxy}, BaseURL: "https://keys.example.com"},
+	}
+
+	logs := captureSlog(t)
+	providerMCPServers(factory, resolved, []string{"direct"})
+	assert.Empty(t, logs.String())
+
+	for _, name := range []string{"proxied", "key-proxy"} {
+		logs.Reset()
+		servers := providerMCPServers(factory, resolved, []string{name})
+		assert.Len(t, servers, 1, "the server is still exposed")
+		assert.Contains(t, logs.String(), "does not use the provider's proxy_url or API-key proxies", name)
+		assert.Contains(t, logs.String(), `"provider":"`+name+`"`, name)
+		assert.NotContains(t, logs.String(), "proxy-pass", name)
+		assert.NotContains(t, logs.String(), "proxy:3128", name)
+		assert.NotContains(t, logs.String(), "sk-", name)
+	}
+}
+
 func TestInitResultProviderMCPServersWithoutProviders(t *testing.T) {
 	var result *InitResult
 	assert.Nil(t, result.ProviderMCPServers([]string{"zai"}))
