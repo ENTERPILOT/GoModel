@@ -126,6 +126,43 @@ func TestToChatRequest_InlineMedia(t *testing.T) {
 	assert.Equal(t, "document.pdf", parts[2].File.Filename)
 }
 
+// The Python SDK sends bytes as URL-safe base64, which the Gemini API accepts;
+// providers decode data URLs with the standard alphabet only.
+func TestToChatRequest_InlineMediaURLSafeBase64(t *testing.T) {
+	chat := mustTranslate(t, `{"contents":[{"parts":[
+		{"inline_data":{"mime_type":"image/png","data":"ab-_cd=="}},
+		{"inlineData":{"mimeType":"application/pdf","data":"x-y_"}}
+	]}]}`)
+
+	parts, ok := chat.Messages[0].Content.([]core.ContentPart)
+	require.True(t, ok, "content = %#v", chat.Messages[0].Content)
+	require.Len(t, parts, 2)
+	require.NotNil(t, parts[0].ImageURL)
+	assert.Equal(t, "data:image/png;base64,ab+/cd==", parts[0].ImageURL.URL)
+	require.NotNil(t, parts[1].File)
+	assert.Equal(t, "data:application/pdf;base64,x+y/", parts[1].File.FileData)
+}
+
+// Padding the Gemini API lets clients omit is restored; padded data and
+// malformed lengths are left for the provider to judge.
+func TestStandardBase64(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{in: "aW1n", want: "aW1n"},
+		{in: "aQ", want: "aQ=="},
+		{in: "aW8", want: "aW8="},
+		{in: "-w", want: "+w=="},
+		{in: "-_8", want: "+/8="},
+		{in: "ab-_cd==", want: "ab+/cd=="},
+		{in: "aW8=", want: "aW8="},
+		{in: "abcde", want: "abcde"},
+		{in: "aQ==\r\n", want: "aQ=="},
+		{in: "aW\r\n8", want: "aW8="},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, standardBase64(tt.in), tt.in)
+	}
+}
+
 func TestToChatRequest_FunctionDeclarations(t *testing.T) {
 	chat := mustTranslate(t, `{
 		"contents":[{"parts":[{"text":"Weather?"}]}],

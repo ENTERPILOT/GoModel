@@ -382,7 +382,7 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 	if mimeType == "" || blob.Data == "" {
 		return core.ContentPart{}, fmt.Errorf("inlineData requires mimeType and data")
 	}
-	dataURL := "data:" + mimeType + ";base64," + blob.Data
+	dataURL := "data:" + mimeType + ";base64," + standardBase64(blob.Data)
 	if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
 		return core.ContentPart{Type: "image_url", ImageURL: &core.ImageURLContent{URL: dataURL}}, nil
 	}
@@ -390,6 +390,30 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 		Type: "file",
 		File: &core.FileContent{FileData: dataURL, Filename: core.DefaultFilename(dataURL)},
 	}, nil
+}
+
+// standardBase64 rewrites base64 in the standard, padded form a data URL
+// carries. The Gemini API accepts URL-safe base64 too, which the Python SDK
+// sends, and data without padding; the providers decode data URLs with the
+// padded standard alphabet only.
+func standardBase64(data string) string {
+	// Line breaks are not data; a padding check that counted them would pad
+	// after them.
+	if strings.ContainsAny(data, "\r\n") {
+		data = strings.NewReplacer("\r", "", "\n", "").Replace(data)
+	}
+	if strings.ContainsAny(data, "-_") {
+		data = strings.NewReplacer("-", "+", "_", "/").Replace(data)
+	}
+	if !strings.HasSuffix(data, "=") {
+		switch len(data) % 4 {
+		case 2:
+			data += "=="
+		case 3:
+			data += "="
+		}
+	}
+	return data
 }
 
 // collapseParts reduces content parts to a plain string when they are all
