@@ -1019,6 +1019,14 @@ func TestUpsertProviderCredential_ProxyURLChangesForm(t *testing.T) {
 			wantErrorCode: http.StatusBadRequest,
 		},
 		{
+			// The entry naming the key's own proxy is the stored one, not
+			// the entry the provider's proxy stands in for.
+			name:         "a key stored twice keeps its own proxy beside the provider's",
+			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-one"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.1:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:         `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"proxy_url":["` + masked + `","` + masked + `"]}`,
+			wantKeyProxy: []string{proxy, proxy},
+		},
+		{
 			name:   "a list without a proxy clears them",
 			stored: providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, APIKeyProxyURLs: []string{proxy, proxy}},
 			body:   `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":["",""]}`,
@@ -1033,7 +1041,9 @@ func TestUpsertProviderCredential_ProxyURLChangesForm(t *testing.T) {
 
 			c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", tt.body)
 			require.NoError(t, h.UpsertProviderCredential(c))
-			assert.NotContains(t, rec.Body.String(), "pw-aaaa1111")
+			for _, secret := range []string{"pw-aaaa1111", "pw-bbbb2222"} {
+				assert.NotContains(t, rec.Body.String(), secret)
+			}
 			if tt.wantErrorCode != 0 {
 				require.Equal(t, tt.wantErrorCode, rec.Code, rec.Body.String())
 				assert.Equal(t, providers.CredentialFieldProxyURL, errorParam(t, rec))

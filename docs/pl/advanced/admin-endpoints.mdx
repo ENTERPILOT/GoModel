@@ -827,9 +827,9 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   host, port lub nazwa użytkownika. Wartość złożona wyłącznie z referencji do
   sekretów jest pokazywana bez zmian.
 - `proxy_url` to jeden URL proxy albo tablica, która nadaje pojedynczym
-  kluczom API własne proxy: wpis *n* to proxy wpisu *n* z `api_keys`, a pusty
-  wpis zostawia ten klucz bez własnego proxy. Hasła w tablicy są maskowane
-  tak samo; zamaskowane hasło zachowuje hasło proxy zapisanego dla tego
+  kluczom API własne proxy: wpis *n* to proxy wpisu *n* z `api_keys`, a klucz
+  z pustym wpisem używa ustawień proxy całego gatewaya. Hasła w tablicy są
+  maskowane tak samo; zamaskowane hasło zachowuje hasło proxy zapisanego dla tego
   samego klucza. Dla klucza, który nie jest zapisany, zachowuje hasło
   jedynego zapisanego proxy o tym zamaskowanym URL-u; gdy pasuje kilka, zapis
   jest odrzucany. Zobacz

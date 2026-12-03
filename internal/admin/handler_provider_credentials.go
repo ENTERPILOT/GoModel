@@ -483,7 +483,9 @@ func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, cu
 	merged.KeyURLs = make([]string, len(incoming.KeyURLs))
 	for i, value := range incoming.KeyURLs {
 		storedProxy := ""
-		if slot := storedAPIKeySlot(incomingKeys, i, stored.APIKeys, storedProxies); slot >= 0 {
+		// A key stored twice is found by the proxy it names itself, before
+		// the provider's proxy stands in for the entry without one.
+		if slot := storedAPIKeySlot(incomingKeys, i, stored.APIKeys, stored.APIKeyProxyURLs); slot >= 0 {
 			storedProxy = storedProxies[slot]
 		} else {
 			storedProxy = uniqueMaskedProxy(value, append(storedProxies, stored.ProxyURL))

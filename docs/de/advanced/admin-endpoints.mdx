@@ -832,8 +832,8 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   Secret-Referenzen besteht, wird unverändert angezeigt.
 - `proxy_url` ist eine einzelne Proxy-URL oder ein Array, das einzelnen
   API-Keys einen eigenen Proxy gibt: Eintrag *n* ist der Proxy des Eintrags
-  *n* in `api_keys`, und ein leerer Eintrag lässt diesen Key ohne eigenen
-  Proxy. Passwörter in einem Array werden genauso maskiert; ein maskiertes
+  *n* in `api_keys`, und ein Key mit leerem Eintrag nutzt die gatewayweiten
+  Proxy-Einstellungen. Passwörter in einem Array werden genauso maskiert; ein maskiertes
   behält das Passwort des für denselben Key gespeicherten Proxys. Für einen
   nicht gespeicherten Key behält es das Passwort des einzigen gespeicherten
   Proxys mit dieser maskierten URL; passen mehrere, wird das Speichern

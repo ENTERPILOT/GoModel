@@ -214,6 +214,11 @@ class ProvidersConfigState {
 
   removeApiKeyRow(index) {
     this.form.api_keys.splice(index, 1);
+    // Without key rows the proxy is the provider's one again, and stays so
+    // when a key is added back.
+    if (this.form.api_keys.length === 0) {
+      this.form.proxy_per_key = false;
+    }
     this.clearFieldError("api_keys");
   }
 

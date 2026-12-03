@@ -8,8 +8,8 @@ import (
 )
 
 // ProviderProxy is a provider's `proxy_url`: one outbound proxy
-// ("http://proxy:3128", "socks5://user:pass@host:1080") for everything the
-// provider sends, or a list that gives API keys their own, for a provider
+// ("http://proxy:3128", "socks5://user:pass@host:1080") for the provider's own
+// connections, or a list that gives API keys their own, for a provider
 // holding the keys of several accounts that must each leave through their own
 // egress. It reads and writes as a string or as a list of strings, so its
 // fields are inlined: a secret reference in one is named by the path it was

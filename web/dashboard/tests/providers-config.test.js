@@ -228,7 +228,7 @@ test("a proxy_url list puts each proxy on its key row, where it follows the key 
     name: "groq",
     type: "groq",
     api_keys: ["***********#1", "***********#2", "***********#3"],
-    proxy_url: ["", "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
+    proxy_url: [null, "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
   });
   assert.equal(form.proxy_per_key, true);
   assert.equal(form.proxy_url, "");

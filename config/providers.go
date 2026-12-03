@@ -37,9 +37,10 @@ type RawProviderConfig struct {
 	// Vertex AI backend uses them; nil sends none. VERTEX_LABELS
 	// ("key=value,key=value") replaces them.
 	VertexLabels map[string]string `yaml:"vertex_labels"`
-	// Proxy is `proxy_url`: the outbound proxy of the provider, or one per
-	// API key. Empty keeps the process-wide HTTP_PROXY / HTTPS_PROXY /
-	// NO_PROXY behaviour.
+	// Proxy is `proxy_url`: the outbound proxy of the provider's own
+	// connections, or one per API key. Empty keeps the process-wide
+	// HTTP_PROXY / HTTPS_PROXY / NO_PROXY behaviour. Semantic-cache embeddings
+	// and built-in MCP servers always use the process-wide settings.
 	Proxy ProviderProxy `yaml:"proxy_url" export:"url"`
 	// InferenceObjective is the trusted llm-d InferenceObjective name injected
 	// into outbound requests. It is ignored by provider types other than llmd.
