@@ -16,4 +16,4 @@ jobs:
       - name: Record PR
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: echo "Sizing PR #${PR_NUMBER}"
+        run: echo "Sizing PR ${PR_NUMBER}"
