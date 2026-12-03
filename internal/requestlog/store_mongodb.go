@@ -222,7 +222,10 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 	return store, nil
 }
 
-// WriteBatch writes multiple log entries to MongoDB using InsertMany.
+// WriteBatch writes multiple log entries to MongoDB using InsertMany. When the
+// insert fails as a whole rather than per document, the entries are retried
+// one by one; the entries that still fail are reported in a
+// *FailedEntriesError.
 func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -263,10 +266,62 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) erro
 				Cause:        bulkErr,
 			}
 		}
-		return fmt.Errorf("failed to insert request logs: %w", err)
+		err = fmt.Errorf("failed to insert request logs: %w", err)
+		if len(entries) == 1 {
+			return err
+		}
+		// A marshal error or a rejected insert command fails every entry;
+		// retry them one by one so a single unstorable entry fails alone.
+		return s.insertEach(ctx, entries, docs, err)
 	}
 
 	return nil
+}
+
+// insertEach inserts entries one at a time after the batch insert failed as
+// a whole with batchErr. It returns a *FailedEntriesError naming the entries
+// that were not stored, or nil when all were. Once ctx is done, every entry
+// not yet stored is named.
+func (s *MongoDBStore) insertEach(ctx context.Context, entries []*LogEntry, docs []any, batchErr error) error {
+	var failed FailedEntriesError
+	for i, entry := range entries {
+		if ctx.Err() != nil {
+			failed.add(nonNilEntries(entries[i:]), errors.Join(batchErr, ctx.Err()))
+			break
+		}
+		if entry == nil {
+			continue
+		}
+		if err := s.insertEntry(ctx, docs[i]); err != nil {
+			failed.add([]*LogEntry{entry}, fmt.Errorf("failed to insert request log %s: %w", entry.ID, err))
+		}
+	}
+	if len(failed.FailedIDs) == 0 {
+		return nil
+	}
+	countPartialWriteFailure()
+	return &failed
+}
+
+// insertEntry inserts one document; a replay of an already stored _id counts
+// as stored, as it does in a batch.
+func (s *MongoDBStore) insertEntry(ctx context.Context, doc any) error {
+	_, err := s.collection.InsertOne(ctx, doc)
+	if writeErr, ok := errors.AsType[mongo.WriteException](err); ok && writeErr.WriteConcernError == nil &&
+		len(writeErr.WriteErrors) == 1 && isReplayedID(writeErr.WriteErrors[0]) {
+		return nil
+	}
+	return err
+}
+
+func nonNilEntries(entries []*LogEntry) []*LogEntry {
+	kept := make([]*LogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry != nil {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // rejectedEntryIDs maps the server's write errors back to entry IDs.

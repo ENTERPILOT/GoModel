@@ -110,6 +110,40 @@ func TestExtractStringFieldReadsRawBodies(t *testing.T) {
 	require.Equal(t, "resp_1", extractResponseID(entry))
 }
 
+// BSON rejects a NUL byte in a key, so such keys lose it; values keep theirs,
+// and an escaped backslash before "u0000" is not a NUL.
+func TestBSONBodyDocumentDropsNULFromKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		body any
+		want any
+	}{
+		{
+			name: "nested keys",
+			body: json.RawMessage(`{"metadata":{"a\u0000b":"v\u0000"},"list":[{"\u0000":1}]}`),
+			want: map[string]any{
+				"metadata": map[string]any{"ab": "v\x00"},
+				"list":     []any{map[string]any{"": float64(1)}},
+			},
+		},
+		{
+			name: "escaped backslash",
+			body: json.RawMessage(`{"a\\u0000b":1}`),
+			want: map[string]any{`a\u0000b`: float64(1)},
+		},
+		{
+			name: "not json",
+			body: "a\x00b",
+			want: "a\x00b",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, bsonBodyDocument(tt.body))
+		})
+	}
+}
+
 func TestMarshalLogDataEmbedsRawBodiesAsJSON(t *testing.T) {
 	data := &LogData{
 		RequestBody:  json.RawMessage(`{ "model" : "gpt-4o", "big": 9007199254740993 }`),
