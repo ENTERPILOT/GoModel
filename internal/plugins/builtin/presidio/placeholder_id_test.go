@@ -165,6 +165,72 @@ func TestHashedIDsAcrossTurns(t *testing.T) {
 	require.Equal(t, placeholderIn(first), placeholderIn(y.Prompt.Message("a1").Text()), "the replayed reply gets the ID of turn one")
 }
 
+// The scope decides who shares IDs: with user_path every client's key is
+// derived from the salt and its path, so the same value has different IDs
+// for different clients and the same ID within one; a request without a
+// path (the master key) is its own client. With instance nothing changes.
+func TestPlaceholderIDSaltScope(t *testing.T) {
+	for _, tt := range []struct{ name, cfg, want string }{
+		{"unknown scope", `{"id_salt_scope": "tenant"}`, "id_salt_scope must be instance or user_path"},
+		{"wrong type", `{"id_salt_scope": 1}`, "id_salt_scope"},
+		{"numbered format needs no salt, whatever the scope", `{"placeholder_format": "<{entity}_{n}>", "id_salt_scope": "user_path"}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := New().Init(context.Background(), json.RawMessage(tt.cfg), plugintest.NewHost())
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+
+	hashed := `{"placeholder_format":"<{entity}_{id}>","id_salt":"0123456789abcdef0123","id_salt_scope":"user_path"}`
+	s, err := decodeConfig(json.RawMessage(hashed))
+	require.NoError(t, err)
+	a, b, root := s.idSaltFor("/kunde-a"), s.idSaltFor("/kunde-b"), s.idSaltFor("")
+	require.NotEqual(t, s.idSalt, a, "the salt itself is never a client's key")
+	require.Equal(t, a, s.idSaltFor("/kunde-a"), "same path, same key")
+	require.NotEqual(t, a, b, "other client, other key")
+	require.NotEqual(t, a, root, "no path is a client of its own")
+	require.NotEqual(t, b, root)
+	instance, err := decodeConfig(json.RawMessage(`{"placeholder_format":"<{entity}_{id}>","id_salt":"0123456789abcdef0123","id_salt_scope":"instance"}`))
+	require.NoError(t, err)
+	require.Equal(t, instance.idSalt, instance.idSaltFor("/kunde-a"), "instance scope ignores the path")
+	require.Equal(t, instance.idSalt, instance.idSaltFor("/kunde-b"))
+}
+
+// Two clients on one instance, keyed per user path: each restores its own
+// placeholders and never the other's.
+func TestHashedIDsPerUserPath(t *testing.T) {
+	analyzer := newAnalyzer(t, "Ann")
+	cfg := `{"placeholder_format":"<{entity}_{id}>","id_salt":"0123456789abcdef0123","id_salt_scope":"user_path","restore":true}`
+	p := newPlugin(t, analyzer, cfg)
+
+	ask := func(path string) (*pluginapi.Exchange, string) {
+		t.Helper()
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = path
+		_, err := p.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		return x, placeholderIn(x.Prompt.Message("m1").Text())
+	}
+	xa, ida := ask("/kunde-a")
+	xb, idb := ask("/kunde-b")
+	require.Regexp(t, idPattern, ida)
+	require.NotEqual(t, ida, idb, "the same person is a different placeholder for the other client")
+
+	xa.Response = plugintest.Completion("Hi " + ida + "!")
+	_, err := p.OnResponse(context.Background(), xa)
+	require.NoError(t, err)
+	require.Equal(t, "Hi Ann!", xa.Response.Text(0), "the client gets its value")
+
+	xb.Response = plugintest.Completion("Hi " + ida + "!")
+	_, err = p.OnResponse(context.Background(), xb)
+	require.NoError(t, err)
+	require.Equal(t, "Hi "+ida+"!", xb.Response.Text(0), "the other client's placeholder is not this client's and stays")
+}
+
 func placeholderIn(text string) string {
 	i, j := strings.Index(text, "<PERSON_"), strings.Index(text, ">")
 	if i < 0 || j < i {

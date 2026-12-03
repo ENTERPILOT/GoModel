@@ -415,15 +415,16 @@ func (r *report) add(replacements, restored int) {
 // use. Without a Values bag (a host that runs hooks bare) a throwaway
 // table is used.
 func (p *Plugin) mapping(x *pluginapi.Exchange) *mapping {
+	salt := p.idSaltFor(x.Meta.UserPath)
 	if x.Values == nil {
-		return newMapping(p.placeholders, p.idSalt)
+		return newMapping(p.placeholders, salt)
 	}
 	if v, ok := x.Values.Get(mappingKey); ok {
 		if m, ok := v.(*mapping); ok {
 			return m
 		}
 	}
-	m := newMapping(p.placeholders, p.idSalt)
+	m := newMapping(p.placeholders, salt)
 	x.Values.Set(mappingKey, m)
 	return m
 }

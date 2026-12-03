@@ -640,6 +640,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | No | `replace` | How `anonymize` rewrites a value: `replace` with a numbered placeholder (`<PERSON_1>`, the same one for every occurrence of that value in the request), `mask` with `*` per character, `redact` (removed), `hash` (SHA-256). |
 | `placeholder_format` | No | `<{entity}_{n}>` | How `replace` writes a placeholder. `{entity}` is the entity type, `{n}` its number, or `{id}` a keyed hash of the value (see `id_salt`); it must start and end with a punctuation character and put something between the two. |
 | `id_salt` | No | | Secret of at least 16 characters that keys `{id}` placeholders. Required when the placeholder format uses `{id}`; instances that handle one request must share it. |
+| `id_salt_scope` | No | `instance` | Who shares IDs. `instance`: one key for every client. `user_path`: each client's key is derived from `id_salt` and its user path, so the same value has different IDs for different clients and the same ID within one. |
 | `restore` | No | `false` | Put the original values back where the model repeats a placeholder. Needs `operator: replace`; see below. |
 | `restore_roles` | No | `["user", "assistant", "tool"]` | Prompt roles whose values are put back. Honored on whichever instance (prompt or response phase) sets it; set on both, a role must be in both lists. |
 | `restore_tools` | No | all | Tools (function names) whose call arguments get the values back. The others keep the placeholders. |
@@ -769,6 +770,15 @@ and the same value has different IDs under different entity types. IDs are
 60 bits; two distinct values colliding needs about 1.26 billion of them for
 an even chance. Each placeholder costs about four more tokens than a
 numbered one. Whitespace around `id_salt` is not part of the key.
+
+To keep clients apart on one installation, set `id_salt_scope: user_path`:
+each request's key is derived from `id_salt` and the request's user path (the
+path of its API key; see [User Path](/features/user-path)), so the same value
+has different IDs for different clients and the same ID within one, and a
+placeholder only ever restores for the client it was made for. A request
+without a user path — the master key — is a client of its own. Switching the
+scope changes every ID, so placeholders from earlier requests no longer
+resolve; do it in a quiet moment.
 
 #### Example
 

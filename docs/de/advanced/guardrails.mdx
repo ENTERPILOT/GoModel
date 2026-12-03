@@ -675,6 +675,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | Nein | `replace` | Wie `anonymize` einen Wert umschreibt: `replace` durch einen nummerierten Platzhalter (`<PERSON_1>`, derselbe für jedes Vorkommen dieses Werts im Request), `mask` mit `*` pro Zeichen, `redact` (entfernt), `hash` (SHA-256). |
 | `placeholder_format` | Nein | `<{entity}_{n}>` | Wie `replace` einen Platzhalter schreibt. `{entity}` ist der Entitätstyp, `{n}` seine Nummer oder `{id}` ein gehashter Schlüssel des Werts (siehe `id_salt`); das Format muss mit einem Satzzeichen beginnen und enden und zwischen den beiden etwas enthalten. |
 | `id_salt` | Nein | | Geheimnis mit mindestens 16 Zeichen, das `{id}`-Platzhalter schlüsselt. Erforderlich, wenn das Platzhalterformat `{id}` verwendet; die Instanzen, die an einem Request arbeiten, müssen dasselbe teilen. |
+| `id_salt_scope` | Nein | `instance` | Wer IDs teilt. `instance`: ein Schlüssel für alle Clients. `user_path`: der Schlüssel jedes Clients wird aus `id_salt` und seinem User-Pfad abgeleitet, derselbe Wert hat also für verschiedene Clients verschiedene IDs und innerhalb eines Clients dieselbe. |
 | `restore` | Nein | `false` | Setzt die Originalwerte dort wieder ein, wo das Modell einen Platzhalter wiederholt. Erfordert `operator: replace`; siehe unten. |
 | `restore_roles` | Nein | `["user", "assistant", "tool"]` | Prompt-Rollen, deren Werte wieder eingesetzt werden. Wird von der Instanz berücksichtigt (Prompt- oder Response-Phase), die es setzt; ist es bei beiden gesetzt, muss eine Rolle in beiden Listen stehen. |
 | `restore_tools` | Nein | alle | Tools (Funktionsnamen), deren Aufrufargumente die Werte zurückerhalten. Die übrigen behalten die Platzhalter. |
@@ -819,6 +820,16 @@ haben 60 Bit; damit zwei verschiedene Werte kollidieren, braucht es etwa
 1,26 Milliarden davon für eine Chance von eins zu zwei. Jeder Platzhalter
 kostet etwa vier Tokens mehr als ein nummerierter. Leerraum um `id_salt`
 gehört nicht zum Schlüssel.
+
+Um Clients auf einer Installation zu trennen, setzen Sie
+`id_salt_scope: user_path`: Der Schlüssel jedes Requests wird aus `id_salt`
+und dem User-Pfad des Requests abgeleitet (dem Pfad seines API-Keys, siehe
+[User Path](/features/user-path)), derselbe Wert hat also für verschiedene
+Clients verschiedene IDs und innerhalb eines Clients dieselbe, und ein
+Platzhalter löst nur für den Client auf, für den er gemacht wurde. Ein Request
+ohne User-Pfad — der Master-Key — ist ein eigener Client. Ein Wechsel des
+Scopes ändert jede ID, Platzhalter aus früheren Requests lösen dann nicht
+mehr auf; tun Sie das in einem ruhigen Moment.
 
 #### Beispiel
 

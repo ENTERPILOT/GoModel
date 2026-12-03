@@ -122,6 +122,43 @@ func TestPlugins_Presidio_E2E(t *testing.T) {
 		assert.Equal(t, "I am "+ids[0]+", mail "+ids[1]+", greet me", core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content), "history placeholders pass through unchanged")
 	})
 
+	t.Run("user_path scope keys each client's IDs separately", func(t *testing.T) {
+		t.Cleanup(func() { fx.reset(t) })
+		perClient := map[string]any{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "id_salt_scope": "user_path"}
+		fx.mustPutGuardrail(t, guardrailDef("pii-in", "presidio", presidioConfig(analyzer.URL, perClient), nil))
+		fx.mustPutGuardrail(t, guardrailDef("pii-out", "presidio", presidioConfig(analyzer.URL, perClient), nil))
+		fx.activate(t, workflowStep{Ref: "pii-in", Phase: "prompt", Step: 1}, workflowStep{Ref: "pii-out", Phase: "response", Step: 1})
+		as := func(client string) string {
+			t.Helper()
+			req := defaultChatReq(userText)
+			resp := fx.do(t, http.MethodPost, chatCompletionsPath, req, map[string]string{"X-GoModel-User-Path": client})
+			defer closeBody(resp)
+			_, text := readChat(t, resp)
+			assert.Equal(t, "Mock response to: "+userText, text, "the client sees its own values")
+			return core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content)
+		}
+		a, b := as("/kunde-a"), as("/kunde-b")
+		idA, idB := hashedPlaceholder.FindString(a), hashedPlaceholder.FindString(b)
+		require.Regexp(t, `^<[A-Z_]+_[a-z2-7]{12}>$`, idA)
+		require.NotEqual(t, idA, idB, "the same person is a different placeholder for the other client")
+
+		// The model repeats client A's placeholder; only client A gets the value.
+		scriptMockChat(t, "", []string{"Hi " + idA})
+		req := defaultChatReq(userText)
+		req.Stream = true
+		resp := fx.do(t, http.MethodPost, chatCompletionsPath, req, map[string]string{"X-GoModel-User-Path": "/kunde-a"})
+		defer closeBody(resp)
+		chunks := readStreamingResponse(t, resp.Body)
+		require.NotEmpty(t, chunks)
+		assert.Equal(t, "Hi Ann Lee", extractStreamContent(chunks))
+
+		resp = fx.do(t, http.MethodPost, chatCompletionsPath, req, map[string]string{"X-GoModel-User-Path": "/kunde-b"})
+		defer closeBody(resp)
+		chunks = readStreamingResponse(t, resp.Body)
+		require.NotEmpty(t, chunks)
+		assert.Equal(t, "Hi "+idA, extractStreamContent(chunks), "not this client's placeholder")
+	})
+
 	t.Run("stream is restored in flight across chunk boundaries", func(t *testing.T) {
 		t.Cleanup(func() { fx.reset(t) })
 		scriptMockChat(t, "", []string{"Hi <PERS", "ON_1>, I will write to ", "<EMAIL_ADDRESS_1> and to bob@example.com", " now"})

@@ -118,6 +118,14 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 				Help: "Secret of at least 16 characters that keys the {id} of the placeholder format. The same value gets the same ID in every request, and an ID cannot be computed back without the secret. Required when the format uses {id}; instances that handle one request must share it.",
 			},
 			{
+				Key: "id_salt_scope", Label: "ID salt scope", Input: pluginapi.InputSelect, Default: IDSaltScopeInstance,
+				Help: "Who shares IDs. Instance: one key for every client, so the same value has the same ID everywhere. User path: each client's key is derived from the salt and its user path, so the same value has different IDs for different clients and the same ID within one.",
+				Options: []pluginapi.Option{
+					{Value: IDSaltScopeInstance, Label: "Instance — one key for all clients"},
+					{Value: IDSaltScopeUserPath, Label: "User path — one key per client"},
+				},
+			},
+			{
 				Key: "restore", Label: "Restore values in the response", Input: pluginapi.InputBool, Default: false,
 				Help: "Put the original values back where the model repeats a placeholder, in the answer, the reasoning, and tool-call arguments, so the client sees its own data while the provider never does. Placeholders are found in any letter case and when Markdown- or HTML-escaped. Needs operator replace, and an instance with restore in the response or stream phase as well as in the prompt phase. Such responses are kept out of the response cache.",
 			},

@@ -235,3 +235,21 @@ func placeholderID(salt []byte, entity, value string) string {
 	sum := mac.Sum(nil)
 	return strings.ToLower(base32.StdEncoding.EncodeToString(sum[:8])[:idLength])
 }
+
+// idSaltFor returns the key of one request. With the instance scope it is
+// the configured salt. With the user_path scope it is derived from the salt
+// and the request's user path — HKDF-Expand (RFC 5869), one block: PRK is
+// id_salt, info is a label and the path — so the same value has different
+// IDs for different clients and the same ID within one. A request without
+// a user path (the master key) is its own client.
+func (s *settings) idSaltFor(userPath string) []byte {
+	if s.idSaltScope != IDSaltScopeUserPath {
+		return s.idSalt
+	}
+	mac := hmac.New(sha256.New, s.idSalt)
+	mac.Write([]byte("gomodel/presidio/id_salt/v1"))
+	mac.Write([]byte{0})
+	mac.Write([]byte(userPath))
+	mac.Write([]byte{1})
+	return mac.Sum(nil)
+}
