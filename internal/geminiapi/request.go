@@ -382,7 +382,7 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 	if mimeType == "" || blob.Data == "" {
 		return core.ContentPart{}, fmt.Errorf("inlineData requires mimeType and data")
 	}
-	dataURL := "data:" + mimeType + ";base64," + blob.Data
+	dataURL := "data:" + mimeType + ";base64," + standardBase64(blob.Data)
 	if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
 		return core.ContentPart{Type: "image_url", ImageURL: &core.ImageURLContent{URL: dataURL}}, nil
 	}
@@ -390,6 +390,17 @@ func mediaPart(blob *Blob) (core.ContentPart, error) {
 		Type: "file",
 		File: &core.FileContent{FileData: dataURL, Filename: core.DefaultFilename(dataURL)},
 	}, nil
+}
+
+// standardBase64 rewrites URL-safe base64 in the standard alphabet. The
+// Gemini API accepts both, and the Python SDK sends bytes URL-safe, while a
+// data URL and every provider expect the standard one. Padding is left as it
+// is: the decoders downstream accept data with or without it.
+func standardBase64(data string) string {
+	if !strings.ContainsAny(data, "-_") {
+		return data
+	}
+	return strings.NewReplacer("-", "+", "_", "/").Replace(data)
 }
 
 // collapseParts reduces content parts to a plain string when they are all

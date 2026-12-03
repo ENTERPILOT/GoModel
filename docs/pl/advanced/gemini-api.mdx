@@ -11,7 +11,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 Oprócz API kompatybilnego z OpenAI GoModel przyjmuje requesty w dialekcie
 **Gemini API** pod `POST /v1beta/models/{model}:generateContent`. Klienty zbudowane
 na Google Gen AI SDK (`google-genai`, `@google/genai`) działają po zmianie bazowego
-URL-a i klucza API.
+URL-a, wersji API i klucza API.
 
 Request jest tłumaczony na kanoniczny typ czatu GoModel już na wejściu i przechodzi przez
 ten sam pipeline co `/v1/chat/completions` – działają więc modele wirtualne, polityka
@@ -77,7 +77,9 @@ from google.genai import types
 
 client = genai.Client(
     api_key=os.environ["GOMODEL_KEY"],
-    http_options=types.HttpOptions(base_url="https://your-gateway"),
+    http_options=types.HttpOptions(
+        base_url="https://your-gateway", api_version="v1beta"
+    ),
 )
 
 response = client.models.generate_content(
@@ -94,7 +96,7 @@ import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GOMODEL_KEY,
-  httpOptions: { baseUrl: "https://your-gateway" },
+  httpOptions: { baseUrl: "https://your-gateway", apiVersion: "v1beta" },
 });
 
 const response = await ai.models.generateContent({
@@ -107,6 +109,10 @@ console.log(response.text);
 ```
 
 </CodeGroup>
+
+Ustaw wersję API na `v1beta`, jak w przykładzie: nowsze wydania SDK domyślnie
+używają `v1`, a GoModel obsługuje Gemini API tylko pod `/v1beta`. Bez tego SDK
+wywołuje `/v1/models/...` i dostaje `405`.
 
 Odpowiedź ma kształt Gemini (`candidates`, `usageMetadata`, `modelVersion`,
 `responseId`). Błędy używają koperty błędu Gemini

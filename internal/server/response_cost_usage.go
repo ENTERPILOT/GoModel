@@ -61,9 +61,11 @@ func (e usageCostEdit) dropsRootMember(name string) bool {
 }
 
 // cleansRawUsage reports whether the value of a usage member named name is a
-// raw_usage object that loses the provider's costs too.
+// nested usage object (raw_usage, or TrustedRouter's provider_usage) that
+// loses the provider's costs too.
 func (e usageCostEdit) cleansRawUsage(name string, value gjson.Result) bool {
-	return e.billed && strings.EqualFold(name, usage.RawUsageMember) && value.IsObject()
+	return e.billed && value.IsObject() &&
+		(strings.EqualFold(name, usage.RawUsageMember) || strings.EqualFold(name, usage.ProviderUsageMember))
 }
 
 // apply returns the usage object raw rewritten by the edit, or false when it
