@@ -1,0 +1,157 @@
+---
+title: "Gemini API"
+description: "让 Google Gen AI SDK 客户端指向 GoModel：generateContent、streamGenerateContent 和 countTokens 请求可路由到任何已配置的提供商，并应用预算、故障转移、缓存和用量跟踪。"
+icon: "sparkles"
+tag: "Beta"
+keywords: ["Gemini API", "generateContent", "streamGenerateContent", "countTokens", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API 转换", "API translation"]
+---
+
+## 概览
+
+除了 OpenAI 兼容 API，GoModel 还在
+`POST /v1beta/models/{model}:generateContent` 接受 **Gemini API** 请求方言。
+基于 Google Gen AI SDK（`google-genai`、`@google/genai`）构建的客户端只需更改
+base URL 和 API 密钥即可使用。
+
+请求在入口处被转换为 GoModel 的规范 chat 类型，并经过与
+`/v1/chat/completions` 相同的管线，因此虚拟模型、工作流策略、护栏、速率限制、
+预算、故障转移、响应缓存、用量与成本跟踪以及请求日志全部生效。由于每个提供商
+都实现了 chat completion，Gemini 格式的请求可以路由到**任何**已配置的提供商
+（OpenAI、Anthropic、Bedrock 等），而不仅限于 Gemini。
+
+这与[透传 API](/zh/features/passthrough-api) 不同：`/p/gemini/...` 只把字节原样
+转发给 Gemini 上游，而托管的 `/v1beta` 端点可以路由到任何地方。
+
+## 支持的端点
+
+| 端点 | 行为 |
+| --- | --- |
+| `POST /v1beta/models/{model}:generateContent` | 通过转换后的模型路由生成响应。 |
+| `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | 以 server-sent events 流式返回响应，每个事件一个 `GenerateContentResponse`。必须带 `alt=sse`；SDK 会发送它。 |
+| `POST /v1beta/models/{model}:countTokens` | 返回输入 token 数的**估算值**。接受裸 `contents`，也接受 SDK 发送的包装形式 `generateContentRequest`。 |
+| `GET /v1beta/models` | 以 Gemini 列表格式一页返回调用方可用的模型。 |
+| `GET /v1beta/models/{model}` | 以 Gemini 模型格式返回单个模型。 |
+
+`{model}` 是 GoModel 提供的任意模型 ID：`gemini-2.5-flash`、
+`openai/gpt-4o-mini`、虚拟模型名称。模型列表返回资源名称
+（`models/openai/gpt-4o-mini`）：可以原样传给 SDK，或在 REST 路径中拼接到
+`/v1beta/` 之后。对于无法提供 chat 的模型（例如 embedding 模型），
+`supportedGenerationMethods` 为空。
+
+## 身份验证
+
+在以下任一请求头中发送 GoModel 密钥：
+
+- `x-goog-api-key: <key>`：Gemini SDK 发送的请求头。仅在 `/v1beta` 路由上读取。
+- `Authorization: Bearer <key>`：GoModel 的主要方式，存在时优先。
+- `x-api-key: <key>`：与其他所有路由一样被接受。
+
+<Warning>
+  **不**接受普通 Gemini REST 调用使用的 `?key=<key>` 查询参数：URL 中的密钥可能
+  出现在代理日志和访问日志中。请改用 `x-goog-api-key` 请求头发送密钥。启用身份
+  验证时，只带查询参数密钥的请求会得到 `401`。
+</Warning>
+
+## 示例
+
+<CodeGroup>
+
+```bash curl
+curl "http://localhost:8080/v1beta/models/gemini-2.5-flash:generateContent" \
+  -H "x-goog-api-key: $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "systemInstruction": {"parts": [{"text": "Be concise."}]},
+    "contents": [{"role": "user", "parts": [{"text": "Hello"}]}]
+  }'
+```
+
+```python Python
+from google import genai
+from google.genai import types
+
+client = genai.Client(
+    api_key="your-gomodel-key",
+    http_options=types.HttpOptions(base_url="http://localhost:8080"),
+)
+
+response = client.models.generate_content(
+    model="openai/gpt-4o-mini",  # any model GoModel serves
+    contents="Hello",
+)
+print(response.text)
+```
+
+```typescript TypeScript
+import { GoogleGenAI } from "@google/genai";
+
+const ai = new GoogleGenAI({
+  apiKey: "your-gomodel-key",
+  httpOptions: { baseUrl: "http://localhost:8080" },
+});
+
+const response = await ai.models.generateContent({
+  model: "openai/gpt-4o-mini", // any model GoModel serves
+  contents: "Hello",
+});
+console.log(response.text);
+```
+
+</CodeGroup>
+
+## 转换内容
+
+| Gemini | 规范 chat |
+| --- | --- |
+| `systemInstruction` | `system` 消息 |
+| `contents`（`user` / `model` 轮次）、文本 part | `user` / `assistant` 消息 |
+| `inlineData`（图片、音频、PDF、文本）和图片 URL 形式的 `fileData` | 图片、音频和文件内容 part |
+| `functionCall` / `functionResponse` | `tool_calls` / `tool` 消息。没有 `id` 的调用按名称和顺序与其响应匹配。 |
+| `tools[].functionDeclarations` | function 工具。`parameters` 或 `parametersJsonSchema` 成为工具的 JSON Schema：大写的 Gemini 类型会转为小写，`nullable: true` 保留为 `null` 备选。 |
+| `toolConfig.functionCallingConfig` | `tool_choice`。`allowedFunctionNames` 把模型限制在该子集内。 |
+| `generationConfig`（`temperature`、`topP`、`maxOutputTokens`、`stopSequences`） | 对应的 chat 参数 |
+| `responseMimeType: "application/json"` 搭配 `responseSchema` 或 `responseJsonSchema` | `response_format` |
+| `thinkingConfig` | reasoning effort。`thinkingBudget: 0` 关闭思考；`-1` 或不设置预算则保留模型默认值。 |
+
+在响应中，推理内容以 `thought: true` 的 part 返回，
+`usageMetadata.candidatesTokenCount` 不包含 `thoughtsTokenCount` 中报告的推理
+token。函数调用上的 thought signature 会跨轮次保留；参见
+[提供商回放状态](/zh/advanced/extra-content)。
+
+## 流式传输
+
+只有在提供商完成回答时，流才会以 `finishReason` 结束。如果与提供商的连接失败或
+提前关闭，流会改为以错误事件结束，因此被截断的回答绝不会看起来已完成：
+
+```text
+data: {"error":{"code":502,"message":"provider stream ended before completion","status":"UNAVAILABLE"}}
+```
+
+流式响应不会从响应缓存中返回；`generateContent` 响应会，包括语义缓存。
+
+## 错误
+
+`/v1beta` 路径上的所有错误都使用 Gemini 错误信封：
+
+```json
+{"error": {"code": 400, "message": "contents must not be empty", "status": "INVALID_ARGUMENT"}}
+```
+
+`status` 与 HTTP 状态对应：`400` `INVALID_ARGUMENT`、`401` `UNAUTHENTICATED`、
+`403` `PERMISSION_DENIED`、`404` `NOT_FOUND`、`429` `RESOURCE_EXHAUSTED`、
+`500` `INTERNAL`、`502`/`503` `UNAVAILABLE`、`504` `DEADLINE_EXCEEDED`。
+
+## 限制
+
+- `countTokens` 是启发式估算，不是提供商 tokenizer 的计数。
+- 不带 `alt=sse` 的 `streamGenerateContent`（JSON 数组流式）返回 `400`。
+- 以下内容会被拒绝，并返回指明字段的 `400`：`cachedContent`、`model` 轮次中的
+  `functionResponse`、同时提供 `parameters` 和 `parametersJsonSchema`、同时提供
+  `responseSchema` 和 `responseJsonSchema`，以及不是图片 URL 的 `fileData`。
+- 以下内容会被忽略：`topK`、`safetySettings`，以及 `googleSearch`、
+  `codeExecution` 等内置工具。需要它们时请使用
+  [透传 API](/zh/features/passthrough-api)。
+- Gemini 的批处理、文件、微调模型和 Live（WebSocket）端点不属于此接口。
+
+请求日志和用量数据按路由模板记录这些路由，例如
+`/v1beta/models/{model}:generateContent`，模型记录在单独的字段中。

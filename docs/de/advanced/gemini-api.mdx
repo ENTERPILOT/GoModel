@@ -1,0 +1,173 @@
+---
+title: "Gemini API"
+description: "Richte Google-Gen-AI-SDK-Clients auf GoModel aus: generateContent-, streamGenerateContent- und countTokens-Requests werden an jeden konfigurierten Provider geroutet – mit Budgets, Failover, Caching und Usage-Tracking."
+icon: "sparkles"
+tag: "Beta"
+keywords: ["Gemini API", "generateContent", "streamGenerateContent", "countTokens", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API-Übersetzung", "API translation"]
+---
+
+## Überblick
+
+Zusätzlich zur OpenAI-kompatiblen API nimmt GoModel Requests im Dialekt der
+**Gemini API** unter `POST /v1beta/models/{model}:generateContent` an.
+Clients auf Basis der Google Gen AI SDKs (`google-genai`, `@google/genai`)
+funktionieren, sobald Basis-URL und API-Key geändert sind.
+
+Der Request wird am Ingress in den kanonischen Chat-Typ von GoModel übersetzt
+und durchläuft dieselbe Pipeline wie `/v1/chat/completions`. Virtuelle Modelle,
+Workflow-Richtlinien, Guardrails, Rate Limits, Budgets, Failover, der
+Response-Cache, Usage- und Kosten-Tracking sowie Request-Logging gelten daher
+alle. Da jeder Provider Chat Completion implementiert, kann ein Request im
+Gemini-Format an **jeden** konfigurierten Provider gehen (OpenAI, Anthropic,
+Bedrock und weitere), nicht nur an Gemini.
+
+Das unterscheidet sich von der [Passthrough API](/de/features/passthrough-api):
+`/p/gemini/...` leitet Bytes unverändert nur an den Gemini-Upstream weiter,
+während die verwalteten `/v1beta`-Endpunkte überallhin routen.
+
+## Unterstützte Endpunkte
+
+| Endpunkt | Verhalten |
+| --- | --- |
+| `POST /v1beta/models/{model}:generateContent` | Erzeugt eine Antwort über das übersetzte Modell-Routing. |
+| `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | Streamt die Antwort als Server-Sent Events, ein `GenerateContentResponse` pro Event. `alt=sse` ist erforderlich; die SDKs senden es. |
+| `POST /v1beta/models/{model}:countTokens` | Liefert eine **geschätzte** Anzahl der Input-Tokens. Akzeptiert reines `contents` oder den umschlossenen `generateContentRequest`-Body, den die SDKs senden. |
+| `GET /v1beta/models` | Liefert die Modelle, die der Aufrufer nutzen darf, in der Gemini-Listenform auf einer Seite. |
+| `GET /v1beta/models/{model}` | Ruft ein Modell in der Gemini-Modellform ab. |
+
+`{model}` ist jede Modell-ID, die GoModel bedient: `gemini-2.5-flash`,
+`openai/gpt-4o-mini`, der Name eines virtuellen Modells. Eine Modellliste
+liefert Ressourcennamen (`models/openai/gpt-4o-mini`): Übergib einen solchen
+Namen unverändert an ein SDK oder hänge ihn in einem REST-Pfad an `/v1beta/`
+an. `supportedGenerationMethods` ist leer für Modelle, die keinen Chat
+bedienen, etwa Embedding-Modelle.
+
+## Authentifizierung
+
+Sende einen GoModel-Key in einem dieser Header:
+
+- `x-goog-api-key: <key>`: der Header, den die Gemini-SDKs senden. Er wird nur
+  auf `/v1beta`-Routen gelesen.
+- `Authorization: Bearer <key>`: das primäre Schema von GoModel; es hat
+  Vorrang, wenn es vorhanden ist.
+- `x-api-key: <key>`: wie auf jeder Route akzeptiert.
+
+<Warning>
+  Der Query-Parameter `?key=<key>` einfacher Gemini-REST-Aufrufe wird **nicht**
+  akzeptiert: Ein Key in einer URL kann in Proxy- und Access-Logs landen. Sende
+  den Key stattdessen im Header `x-goog-api-key`. Ist die Authentifizierung
+  aktiv, erhält ein Request nur mit Query-Key `401`.
+</Warning>
+
+## Beispiel
+
+<CodeGroup>
+
+```bash curl
+curl "http://localhost:8080/v1beta/models/gemini-2.5-flash:generateContent" \
+  -H "x-goog-api-key: $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "systemInstruction": {"parts": [{"text": "Be concise."}]},
+    "contents": [{"role": "user", "parts": [{"text": "Hello"}]}]
+  }'
+```
+
+```python Python
+from google import genai
+from google.genai import types
+
+client = genai.Client(
+    api_key="your-gomodel-key",
+    http_options=types.HttpOptions(base_url="http://localhost:8080"),
+)
+
+response = client.models.generate_content(
+    model="openai/gpt-4o-mini",  # any model GoModel serves
+    contents="Hello",
+)
+print(response.text)
+```
+
+```typescript TypeScript
+import { GoogleGenAI } from "@google/genai";
+
+const ai = new GoogleGenAI({
+  apiKey: "your-gomodel-key",
+  httpOptions: { baseUrl: "http://localhost:8080" },
+});
+
+const response = await ai.models.generateContent({
+  model: "openai/gpt-4o-mini", // any model GoModel serves
+  contents: "Hello",
+});
+console.log(response.text);
+```
+
+</CodeGroup>
+
+## Was übersetzt wird
+
+| Gemini | Kanonischer Chat |
+| --- | --- |
+| `systemInstruction` | `system`-Nachricht |
+| `contents` (`user`- / `model`-Turns), Text-Parts | `user`- / `assistant`-Nachrichten |
+| `inlineData` (Bilder, Audio, PDF, Text) und `fileData` mit Bild-URLs | Bild-, Audio- und Datei-Content-Parts |
+| `functionCall` / `functionResponse` | `tool_calls` / `tool`-Nachrichten. Ein Call ohne `id` wird seiner Response über Name und Reihenfolge zugeordnet. |
+| `tools[].functionDeclarations` | Function-Tools. `parameters` oder `parametersJsonSchema` wird zum JSON Schema des Tools: großgeschriebene Gemini-Typen werden kleingeschrieben, und `nullable: true` bleibt als `null`-Alternative erhalten. |
+| `toolConfig.functionCallingConfig` | `tool_choice`. `allowedFunctionNames` beschränkt das Modell auf diese Teilmenge. |
+| `generationConfig` (`temperature`, `topP`, `maxOutputTokens`, `stopSequences`) | die entsprechenden Chat-Parameter |
+| `responseMimeType: "application/json"` mit `responseSchema` oder `responseJsonSchema` | `response_format` |
+| `thinkingConfig` | Reasoning Effort. `thinkingBudget: 0` schaltet Thinking ab; `-1` oder kein Budget behält den Standard des Modells. |
+
+In Antworten kommt Reasoning als Parts mit `thought: true` zurück, und
+`usageMetadata.candidatesTokenCount` enthält die in `thoughtsTokenCount`
+gemeldeten Reasoning-Tokens nicht. Thought-Signaturen an Function Calls bleiben
+über Turns hinweg erhalten; siehe
+[Provider-Replay-State](/de/advanced/extra-content).
+
+## Streaming
+
+Ein Stream endet nur dann mit einem `finishReason`, wenn der Provider die
+Antwort abgeschlossen hat. Schlägt die Verbindung zum Provider fehl oder
+schließt sie vorzeitig, endet der Stream stattdessen mit einem Fehler-Event,
+sodass eine abgeschnittene Antwort nie fertig aussieht:
+
+```text
+data: {"error":{"code":502,"message":"provider stream ended before completion","status":"UNAVAILABLE"}}
+```
+
+Gestreamte Antworten werden nicht aus dem Response-Cache bedient;
+`generateContent`-Antworten schon, auch aus dem semantischen Cache.
+
+## Fehler
+
+Jeder Fehler auf einem `/v1beta`-Pfad nutzt den Gemini-Fehlerumschlag:
+
+```json
+{"error": {"code": 400, "message": "contents must not be empty", "status": "INVALID_ARGUMENT"}}
+```
+
+`status` folgt dem HTTP-Status: `400` `INVALID_ARGUMENT`, `401`
+`UNAUTHENTICATED`, `403` `PERMISSION_DENIED`, `404` `NOT_FOUND`, `429`
+`RESOURCE_EXHAUSTED`, `500` `INTERNAL`, `502`/`503` `UNAVAILABLE`, `504`
+`DEADLINE_EXCEEDED`.
+
+## Einschränkungen
+
+- `countTokens` ist eine heuristische Schätzung, nicht die Zählung des
+  Provider-Tokenizers.
+- `streamGenerateContent` ohne `alt=sse` (JSON-Array-Streaming) liefert `400`.
+- Mit einem `400`, das das Feld nennt, abgelehnt werden: `cachedContent`, ein
+  `functionResponse` in einem `model`-Turn, `parameters` zusammen mit
+  `parametersJsonSchema`, `responseSchema` zusammen mit `responseJsonSchema`
+  und `fileData`, das keine Bild-URL ist.
+- Ignoriert werden: `topK`, `safetySettings` und eingebaute Tools wie
+  `googleSearch` und `codeExecution`. Nutze die
+  [Passthrough API](/de/features/passthrough-api), wenn du sie brauchst.
+- Batch-, Datei-, Tuned-Model- und Live-(WebSocket-)Endpunkte von Gemini
+  gehören nicht zu dieser Oberfläche.
+
+Request-Logs und Usage zeichnen diese Routen unter ihrem Template auf, zum
+Beispiel `/v1beta/models/{model}:generateContent`, mit dem Modell in einem
+eigenen Feld.
