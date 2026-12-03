@@ -1135,7 +1135,8 @@ While the dashboard UI is enabled, opening the gateway's root, `/admin`, or
 `/g/admin/dashboard`, and `/g/` and `/g/admin` redirect to it. The redirect is a `302`,
 so turning the UI off or changing `BASE_PATH` takes effect immediately in
 browsers. Only `GET` and `HEAD` are redirected; other methods on these paths are
-not.
+not. A path another route already serves, such as `METRICS_ENDPOINT=/` or an
+extension's route, keeps that route instead of redirecting.
 
 It provides a visual overview of usage statistics and registered models using the same data as the REST API endpoints above.
 

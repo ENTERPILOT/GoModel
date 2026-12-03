@@ -890,7 +890,7 @@ curl "http://localhost:8080/admin/mcp-servers/catalog?user_path=/team/x" \
 http://localhost:8080/admin/dashboard
 ```
 
-启用控制台 UI 时，打开网关根路径、`/admin` 或 `/admin/` 会重定向到这里，例如 `http://localhost:8080/`。设置 `BASE_PATH=/g` 时，所有路径都带前缀：控制台位于 `/g/admin/dashboard`，`/g/` 和 `/g/admin` 会重定向到它。重定向为 `302`，因此关闭 UI 或更改 `BASE_PATH` 会立即在浏览器中生效。只有 `GET` 和 `HEAD` 会被重定向，这些路径上的其他方法不会。
+启用控制台 UI 时，打开网关根路径、`/admin` 或 `/admin/` 会重定向到这里，例如 `http://localhost:8080/`。设置 `BASE_PATH=/g` 时，所有路径都带前缀：控制台位于 `/g/admin/dashboard`，`/g/` 和 `/g/admin` 会重定向到它。重定向为 `302`，因此关闭 UI 或更改 `BASE_PATH` 会立即在浏览器中生效。只有 `GET` 和 `HEAD` 会被重定向，这些路径上的其他方法不会。已由其他路由（例如 `METRICS_ENDPOINT=/` 或扩展的路由）处理的路径保留该路由，不会重定向。
 
 它使用与上述 REST API 端点相同的数据，以可视化方式概览用量统计和已注册的模型。
 

@@ -1110,7 +1110,9 @@ und `/admin/` dorthin weiter, zum Beispiel `http://localhost:8080/`. Mit
 `/g/admin/dashboard`, und `/g/` sowie `/g/admin` leiten dorthin weiter. Die Weiterleitung ist
 ein `302`, damit das Deaktivieren der UI oder ein geänderter `BASE_PATH` in
 Browsern sofort wirkt. Nur `GET` und `HEAD` werden weitergeleitet, andere Methoden
-auf diesen Pfaden nicht.
+auf diesen Pfaden nicht. Ein Pfad, den bereits eine andere Route bedient, etwa
+`METRICS_ENDPOINT=/` oder die Route einer Extension, behält diese Route und
+leitet nicht weiter.
 
 Es bietet einen visuellen Überblick über Nutzungsstatistiken und registrierte Modelle und verwendet dieselben Daten wie die oben beschriebenen REST-API-Endpunkte.
 
