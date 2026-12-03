@@ -102,7 +102,9 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   Verbindungen des Providers: Sie verwenden die Gateway-weiten
   Proxy-Einstellungen, nicht `proxy_url` oder den Proxy eines Schlüssels.
 - Eine ungültige Proxy-URL führt dazu, dass der Provider beim Start
-  übersprungen wird, wie bei einer ungültigen `proxy_url`.
+  übersprungen wird, wie bei einer ungültigen `proxy_url`. Dasselbe gilt für
+  einen als `${VAR}` geschriebenen Proxy, wenn `VAR` nicht gesetzt ist: Der
+  Schlüssel geht nie ohne seinen Proxy hinaus.
 - Mehr Proxys als Schlüssel, eine `<PROVIDER>_PROXY_URL_<n>` ohne Schlüssel in
   Slot `<n>` oder ein Schlüssel, der zweimal mit zwei verschiedenen Proxys
   eingetragen ist, stoppen den Start.

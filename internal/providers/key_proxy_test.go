@@ -45,9 +45,19 @@ func TestResolveProviders_APIKeyProxyURLs(t *testing.T) {
 			wantKeys: []string{"sk-a", "sk-b"},
 		},
 		{
-			name:     "an unset placeholder is no proxy",
-			raw:      config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"${GOMODEL_TEST_UNSET}"}},
-			wantKeys: []string{"sk-a"},
+			// Kept as written, so the factory rejects it as an invalid proxy
+			// rather than sending the key without one.
+			name:        "an unset placeholder is kept for the factory to reject",
+			raw:         config.RawProviderConfig{Type: "openai", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"${GOMODEL_TEST_UNSET}"}},
+			wantKeys:    []string{"sk-a"},
+			wantProxies: []string{"${GOMODEL_TEST_UNSET}"},
+		},
+		{
+			name:        "an unset placeholder in a numbered env proxy is kept for the factory to reject",
+			env:         map[string]string{"OPENAI_API_KEY_1": "sk-a", "OPENAI_PROXY_URL_1": "${GOMODEL_TEST_UNSET}"},
+			raw:         config.RawProviderConfig{Type: "openai"},
+			wantKeys:    []string{"sk-a"},
+			wantProxies: []string{"${GOMODEL_TEST_UNSET}"},
 		},
 		{
 			name:        "a proxy follows its key when an earlier key is dropped",
@@ -395,6 +405,14 @@ func TestProviderFactory_InvalidKeyProxyIsRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid proxy of API key 2")
 	assert.NotContains(t, err.Error(), "pass")
+}
+
+// A key proxy left as an unset ${VAR} fails closed, like proxy_url.
+func TestProviderFactory_UnsetKeyProxyPlaceholderIsRejected(t *testing.T) {
+	factory, _ := captureOptionsFactory(t)
+	_, err := factory.Create(ProviderConfig{Name: "groq", Type: "capture", APIKeys: []string{"sk-a"}, APIKeyProxyURLs: []string{"${GROQ_A_PROXY}"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid proxy of API key 1")
 }
 
 // A proxy written as a reference is exported as that reference at the position

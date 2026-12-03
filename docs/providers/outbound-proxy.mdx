@@ -95,7 +95,8 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   built-in MCP servers are sent outside the provider's own connections: they
   use the gateway-wide proxy settings, not `proxy_url` or a key's proxy.
 - An invalid proxy URL skips the provider at startup, like an invalid
-  `proxy_url`.
+  `proxy_url`. So does a proxy written as `${VAR}` when `VAR` is unset: the
+  key never goes out without its proxy.
 - More proxies than keys, a `<PROVIDER>_PROXY_URL_<n>` with no key in slot
   `<n>`, or one key listed twice with two different proxies stops startup.
 - Environment keys replace the keys of `config.yaml`. A proxy set in

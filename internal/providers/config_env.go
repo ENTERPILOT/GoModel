@@ -245,9 +245,10 @@ func (v providerEnvValues) sourcedAPIKeys() []sourcedKey {
 }
 
 // withSlotProxy returns key with the proxy `<PROVIDER>_PROXY_URL_<slot>` sets
-// for it, if any. An unresolved ${VAR} placeholder counts as unset.
+// for it, if any. An unresolved ${VAR} placeholder is kept, so it fails as an
+// invalid proxy instead of leaving the key without one.
 func (v providerEnvValues) withSlotProxy(key sourcedKey, slot int) sourcedKey {
-	if proxy := v.ProxyURLsByIndex[slot]; providerValueSet(proxy) {
+	if proxy := v.ProxyURLsByIndex[slot]; strings.TrimSpace(proxy) != "" {
 		key.ProxyURL, key.ProxySource = strings.TrimSpace(proxy), v.ProxyURLVarsByIndex[slot]
 	}
 	return key
@@ -259,7 +260,7 @@ func (v providerEnvValues) withSlotProxy(key sourcedKey, slot int) sourcedKey {
 // fills slot 1.
 func (v providerEnvValues) checkSlotProxies() error {
 	for _, slot := range slices.Sorted(maps.Keys(v.ProxyURLsByIndex)) {
-		if !providerValueSet(v.ProxyURLsByIndex[slot]) || providerValueSet(v.APIKeysByIndex[slot]) {
+		if strings.TrimSpace(v.ProxyURLsByIndex[slot]) == "" || providerValueSet(v.APIKeysByIndex[slot]) {
 			continue
 		}
 		if slot == 1 && providerValueSet(v.APIKey) {

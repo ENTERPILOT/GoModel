@@ -37,7 +37,10 @@ func yamlAPIKeys(name string, p config.RawProviderConfig) []sourcedKey {
 	keys = append(keys, sourcedKey{Value: p.APIKey, Sources: []string{prefix + ".api_key"}})
 	for i, key := range p.APIKeys {
 		sourced := sourcedKey{Value: key, Sources: []string{prefix + ".api_keys[" + strconv.Itoa(i) + "]"}}
-		if i < len(p.APIKeyProxyURLs) && providerValueSet(p.APIKeyProxyURLs[i]) {
+		// An unresolved ${VAR} is kept, so it fails as an invalid proxy and
+		// the provider is skipped, as with proxy_url, rather than sending
+		// the key's traffic without its proxy.
+		if i < len(p.APIKeyProxyURLs) && strings.TrimSpace(p.APIKeyProxyURLs[i]) != "" {
 			sourced.ProxyURL = strings.TrimSpace(p.APIKeyProxyURLs[i])
 			sourced.ProxySource = prefix + ".api_key_proxy_urls[" + strconv.Itoa(i) + "]"
 		}

@@ -94,7 +94,8 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   serwery MCP providera są wysyłane poza własnymi połączeniami providera:
   używają ustawień proxy całego gatewaya, a nie `proxy_url` ani proxy klucza.
 - Nieprawidłowy URL proxy powoduje pominięcie providera przy starcie, tak jak
-  nieprawidłowy `proxy_url`.
+  nieprawidłowy `proxy_url`. Tak samo działa proxy zapisane jako `${VAR}`, gdy
+  `VAR` nie jest ustawiona: klucz nigdy nie wychodzi bez swojego proxy.
 - Więcej proxy niż kluczy, `<PROVIDER>_PROXY_URL_<n>` bez klucza w slocie
   `<n>` albo jeden klucz podany dwa razy z dwoma różnymi proxy zatrzymuje
   start.
