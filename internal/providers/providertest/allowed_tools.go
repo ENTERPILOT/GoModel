@@ -36,11 +36,18 @@ func allowedToolsRequest() *core.ChatRequest {
 // upstream unchanged; otherwise the declared tools must be narrowed to the
 // allowed subset, so an upstream that ignores the choice cannot call a tool
 // outside it. newProvider builds the provider on the test server's URL and
-// client. noStreaming skips the streaming case for providers that reject it.
-func AssertAllowedTools(t *testing.T, forwards bool, newProvider func(baseURL string, client *http.Client) core.Provider, noStreaming ...bool) {
+// client.
+func AssertAllowedTools(t *testing.T, forwards bool, newProvider func(baseURL string, client *http.Client) core.Provider) {
+	t.Helper()
+	assertAllowedTools(t, forwards, false, newProvider)
+}
+
+// assertAllowedTools is AssertAllowedTools with the streaming case skipped
+// when noStreaming is set, for providers that reject streaming.
+func assertAllowedTools(t *testing.T, forwards, noStreaming bool, newProvider func(baseURL string, client *http.Client) core.Provider) {
 	t.Helper()
 	modes := []bool{false, true}
-	if len(noStreaming) > 0 && noStreaming[0] {
+	if noStreaming {
 		modes = modes[:1]
 	}
 	for _, stream := range modes {

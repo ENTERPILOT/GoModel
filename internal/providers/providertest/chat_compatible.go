@@ -352,9 +352,9 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 	})
 
 	t.Run("allowed_tools tool_choice", func(t *testing.T) {
-		AssertAllowedTools(t, p.ForwardsAllowedTools, func(baseURL string, client *http.Client) core.Provider {
+		assertAllowedTools(t, p.ForwardsAllowedTools, p.NoStreaming, func(baseURL string, client *http.Client) core.Provider {
 			return p.New(apiKey, baseURL, client, llmclient.Hooks{})
-		}, p.NoStreaming)
+		})
 	})
 
 	if p.SkipEmbeddings {
