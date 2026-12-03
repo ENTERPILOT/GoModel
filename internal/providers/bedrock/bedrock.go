@@ -223,13 +223,27 @@ func (p *Provider) CheckAvailability(ctx context.Context) error {
 	if err := p.ready(); err != nil {
 		return err
 	}
-	_, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
+	_, err := p.listFoundationModels(ctx)
+	return err
+}
+
+// listFoundationModels lists the on-demand foundation models. A principal
+// that is authenticated but lacks the bedrock:ListFoundationModels grant gets
+// an error marked core.ErrModelListingUnsupported: AWS answered and accepted
+// the credentials, so a provider with configured models is reachable and
+// serves that list, as for an upstream without a /models endpoint. Rejected
+// credentials are other error codes and stay plain failures.
+func (p *Provider) listFoundationModels(ctx context.Context) (*bedrock.ListFoundationModelsOutput, error) {
+	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
 		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
 	})
-	if err != nil {
-		return mapAWSError(err)
+	if err == nil {
+		return out, nil
 	}
-	return nil
+	if _, denied := errors.AsType[*bedrocktypes.AccessDeniedException](err); denied {
+		return nil, fmt.Errorf("%w: %w", core.ErrModelListingUnsupported, mapAWSError(err))
+	}
+	return nil, mapAWSError(err)
 }
 
 // ListModels returns Bedrock foundation models that support on-demand text
@@ -240,11 +254,9 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
-		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
-	})
+	out, err := p.listFoundationModels(ctx)
 	if err != nil {
-		return nil, mapAWSError(err)
+		return nil, err
 	}
 	models := make([]core.Model, 0, len(out.ModelSummaries))
 	for _, m := range out.ModelSummaries {
