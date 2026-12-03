@@ -6,11 +6,13 @@
   // is at fault. `collapsed` (the Advanced section) folds the hint and docs
   // link behind a "?" toggle beside the label so the section stays scannable.
   import EnabledToggle from "$lib/components/atoms/EnabledToggle.svelte";
+  import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import ProviderModelsControl from "./ProviderModelsControl.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
+  import { providerCredentialProxyPerKey } from "./providersConfigLogic.js";
   import { Plus, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -38,6 +40,14 @@
     }
     return [...field.options, stored];
   });
+
+  // The proxy field is one proxy for the provider, or one per API key once
+  // there are several keys to tell apart.
+  const proxyPerKey = $derived(providerCredentialProxyPerKey(providersConfig.form));
+  const proxyModeOptions = $derived([
+    { value: "all", label: m.providers_proxy_url_mode_all() },
+    { value: "keys", label: m.providers_proxy_url_mode_keys() },
+  ]);
 
   function onInput() {
     providersConfig.clearFieldError(field.name);
@@ -107,25 +117,50 @@
         <span>{m.providers_add_key()}</span>
       </button>
     </div>
-  {:else if field.control === "key-proxies"}
-    <div class="vm-target-list">
-      {#each providersConfig.form.api_keys as key, index (index)}
-        <div class="vm-target-row">
-          <input
-            id={index === 0 ? id : id + "-" + index}
-            type="text"
-            class="mono vm-target-model"
-            placeholder={field.placeholder || ""}
-            aria-label={m.providers_api_key_proxy_url({ number: index + 1 })}
-            title={m.providers_api_key_proxy_url({ number: index + 1 })}
-            aria-invalid={error ? "true" : undefined}
-            aria-describedby={index === 0 ? describedBy : undefined}
-            bind:value={key.proxy}
-            oninput={onInput}
-          />
-        </div>
-      {/each}
-    </div>
+  {:else if field.control === "proxy"}
+    {#if proxyPerKey}
+      <div class="vm-target-list">
+        {#each providersConfig.form.api_keys as key, index (index)}
+          <div class="vm-target-row">
+            <span class="mono provider-proxy-key" title={key.value.trim()}>
+              {key.value.trim() || m.providers_api_key({ number: index + 1 })}
+            </span>
+            <input
+              id={index === 0 ? id : id + "-" + index}
+              type="text"
+              class="mono vm-target-model"
+              placeholder={field.placeholder || ""}
+              aria-label={m.providers_proxy_url_for_key({ number: index + 1 })}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={index === 0 ? describedBy : undefined}
+              bind:value={key.proxy}
+              oninput={onInput}
+            />
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <input
+        {id}
+        type="text"
+        class="mono"
+        placeholder={field.placeholder || ""}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={describedBy}
+        bind:value={providersConfig.form.proxy_url}
+        oninput={onInput}
+      />
+    {/if}
+    {#if proxyPerKey || providersConfig.form.api_keys.length > 1}
+      <div class="failover-target-actions">
+        <SegmentedControl
+          options={proxyModeOptions}
+          value={proxyPerKey ? "keys" : "all"}
+          ariaLabel={m.providers_proxy_url_mode()}
+          onchange={(mode) => providersConfig.setProxyPerKey(mode === "keys")}
+        />
+      </div>
+    {/if}
   {:else if field.control === "models"}
     <ProviderModelsControl {id} invalid={Boolean(error)} {describedBy} />
   {:else if field.control === "select"}
@@ -210,5 +245,15 @@
 
   .form-field-docs-help {
     text-decoration: none;
+  }
+
+  /* Names the key a proxy row belongs to; a long key is cut, not wrapped. */
+  .provider-proxy-key {
+    flex: 0 0 11rem;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

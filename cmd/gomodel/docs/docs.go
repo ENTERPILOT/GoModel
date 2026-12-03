@@ -10699,13 +10699,6 @@ const docTemplate = `{
         "admin.providerCredentialViewResponse": {
             "type": "object",
             "properties": {
-                "api_key_proxy_urls": {
-                    "description": "APIKeyProxyURLs are the proxies of single API keys, passwords masked:\nentry i belongs to api_keys entry i, empty for a key without one.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "api_keys": {
                     "type": "array",
                     "items": {
@@ -10755,7 +10748,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL is the provider's outbound proxy with any password masked.",
+                    "description": "ProxyURL is the provider's outbound proxy, or an array with the proxy\nof each API key, entry i for api_keys entry i. Passwords are masked.",
                     "type": "string"
                 },
                 "service_account_file": {
@@ -11354,13 +11347,6 @@ const docTemplate = `{
         "admin.upsertProviderCredentialRequest": {
             "type": "object",
             "properties": {
-                "api_key_proxy_urls": {
-                    "description": "APIKeyProxyURLs gives single API keys their own outbound proxy: entry i\nis the proxy of api_keys entry i, and an empty or missing entry leaves\nthat key on proxy_url. A masked password is kept as for proxy_url, from\nthe proxy stored for the same key.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "api_keys": {
                     "type": "array",
                     "items": {
@@ -11406,7 +11392,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL may be sent back with the password masked, as the view rendered\nit, to keep the stored proxy password, also when the rest of the URL is\nedited.",
+                    "description": "ProxyURL is the outbound proxy of the provider, or an array that gives\nAPI keys their own: entry i is the proxy of api_keys entry i, and an\nempty or missing entry leaves that key without one. A proxy may be sent\nback with the password masked, as the view rendered it, to keep the\nstored password, also when the rest of the URL is edited; in an array it\nis kept from the proxy stored for the same key.",
                     "type": "string"
                 },
                 "service_account_file": {

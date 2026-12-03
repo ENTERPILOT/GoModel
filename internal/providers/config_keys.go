@@ -24,7 +24,7 @@ type sourcedKey struct {
 	Sources []string
 	// ProxyURL is the key's own outbound proxy; empty uses the provider's.
 	// ProxySource names where it was configured, as a source names a key:
-	// "providers.openai.api_key_proxy_urls[1]" or "OPENAI_PROXY_URL_2".
+	// "providers.openai.proxy_url[1]" or "OPENAI_PROXY_URL_2".
 	ProxyURL    string
 	ProxySource string
 }
@@ -40,9 +40,9 @@ func yamlAPIKeys(name string, p config.RawProviderConfig) []sourcedKey {
 		// An unresolved ${VAR} is kept, so it fails as an invalid proxy and
 		// the provider is skipped, as with proxy_url, rather than sending
 		// the key's traffic without its proxy.
-		if i < len(p.APIKeyProxyURLs) && strings.TrimSpace(p.APIKeyProxyURLs[i]) != "" {
-			sourced.ProxyURL = strings.TrimSpace(p.APIKeyProxyURLs[i])
-			sourced.ProxySource = prefix + ".api_key_proxy_urls[" + strconv.Itoa(i) + "]"
+		if i < len(p.Proxy.KeyURLs) && strings.TrimSpace(p.Proxy.KeyURLs[i]) != "" {
+			sourced.ProxyURL = strings.TrimSpace(p.Proxy.KeyURLs[i])
+			sourced.ProxySource = prefix + ".proxy_url[" + strconv.Itoa(i) + "]"
 		}
 		keys = append(keys, sourced)
 	}

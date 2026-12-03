@@ -19,6 +19,8 @@ import {
   providerCredentialKeyRowsToArray,
   suggestProviderCredentialName,
   providerCredentialRowToForm,
+  providerCredentialProxyPerKey,
+  switchProviderCredentialProxyMode,
   resetProviderCredentialFields,
   validateProviderCredentialForm,
   buildProviderCredentialPayload,
@@ -214,20 +216,22 @@ test("payload keeps each remaining stored key's mask after a middle key is remov
   assert.deepEqual(body.api_keys, ["***********#1", "***********#3"]);
 });
 
-test("each key row carries its own proxy, which follows the key when a row is removed", () => {
+test("a proxy_url list puts each proxy on its key row, where it follows the key when a row is removed", () => {
   const schema = {
     type: "groq",
     fields: [
       { name: "api_keys", required: true, advanced: false },
-      { name: "api_key_proxy_urls", required: false, advanced: true },
+      { name: "proxy_url", required: false, advanced: true },
     ],
   };
   const form = providerCredentialRowToForm({
     name: "groq",
     type: "groq",
     api_keys: ["***********#1", "***********#2", "***********#3"],
-    api_key_proxy_urls: ["", "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
+    proxy_url: ["", "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
   });
+  assert.equal(form.proxy_per_key, true);
+  assert.equal(form.proxy_url, "");
   assert.equal(form.api_keys[1].proxy, "socks5://user:xxxxx@10.0.0.2:1080");
 
   form.api_keys.splice(0, 1);
@@ -235,23 +239,53 @@ test("each key row carries its own proxy, which follows the key when a row is re
   const body = buildProviderCredentialPayload(form, schema);
 
   assert.deepEqual(body.api_keys, ["***********#2", "***********#3"]);
-  assert.deepEqual(body.api_key_proxy_urls, ["socks5://user:xxxxx@10.0.0.2:1080"]);
+  assert.deepEqual(body.proxy_url, ["socks5://user:xxxxx@10.0.0.2:1080"]);
+
+  // Key rows without any proxy clear it, as an empty field does.
+  form.api_keys[0].proxy = "";
+  assert.equal(buildProviderCredentialPayload(form, schema).proxy_url, "");
 });
 
-test("key proxies the form does not render are sent back, and none are sent as an empty list", () => {
+test("one proxy_url is sent as a string, also for a provider with several keys", () => {
   const form = providerCredentialRowToForm({
     name: "my-openai",
     type: "openai",
     api_keys: ["***********#1", "***********#2"],
-    api_key_proxy_urls: ["", "http://egress-b:3128"],
+    proxy_url: "http://user:xxxxx@egress:3128",
   });
-  assert.deepEqual(buildProviderCredentialPayload(form, OPENAI_SCHEMA).api_key_proxy_urls, [
-    "",
-    "http://egress-b:3128",
-  ]);
+  assert.equal(form.proxy_per_key, false);
+  assert.equal(buildProviderCredentialPayload(form, OPENAI_SCHEMA).proxy_url, "http://user:xxxxx@egress:3128");
 
-  const plain = providerCredentialRowToForm({ name: "p", type: "openai", api_keys: ["sk-a"] });
-  assert.equal("api_key_proxy_urls" in buildProviderCredentialPayload(plain, OPENAI_SCHEMA), false);
+  // A provider without key rows has no rows to hold a proxy per key.
+  const keyless = { ...defaultProviderCredentialForm(), proxy_url: "http://egress:3128", proxy_per_key: true };
+  assert.equal(providerCredentialProxyPerKey(keyless), false);
+  assert.equal(buildProviderCredentialPayload(keyless, OPENAI_SCHEMA).proxy_url, "http://egress:3128");
+});
+
+test("switching the proxy between one and one per key carries the entered proxy over", () => {
+  const one = providerCredentialRowToForm({
+    name: "my-openai",
+    type: "openai",
+    api_keys: ["***********#1", "***********#2"],
+    proxy_url: "http://user:xxxxx@egress:3128",
+  });
+
+  const perKey = switchProviderCredentialProxyMode(one, true);
+  assert.deepEqual(buildProviderCredentialPayload(perKey, OPENAI_SCHEMA).proxy_url, [
+    "http://user:xxxxx@egress:3128",
+    "http://user:xxxxx@egress:3128",
+  ]);
+  assert.equal(one.api_keys[0].proxy, "", "the form switched from is left as it was");
+
+  // Proxies already on the rows are kept rather than overwritten.
+  perKey.api_keys[1].proxy = "socks5://10.0.0.2:1080";
+  const back = switchProviderCredentialProxyMode(perKey, false);
+  assert.equal(buildProviderCredentialPayload(back, OPENAI_SCHEMA).proxy_url, "http://user:xxxxx@egress:3128");
+  assert.equal(switchProviderCredentialProxyMode(back, true).api_keys[1].proxy, "socks5://10.0.0.2:1080");
+
+  // With no proxy for the provider yet, it takes the first a key row has.
+  const fromRows = switchProviderCredentialProxyMode({ ...perKey, proxy_url: "" }, false);
+  assert.equal(fromRows.proxy_url, "http://user:xxxxx@egress:3128");
 });
 
 test("service_account_json is sent verbatim while other fields are trimmed", () => {
@@ -666,7 +700,7 @@ test("proxy_url round-trips through the form and is trimmed in the payload", () 
     proxy_url: "socks5://user:xxxxx@proxy:1080",
   });
   assert.equal(form.proxy_url, "socks5://user:xxxxx@proxy:1080");
-  assert.equal(providerCredentialFieldMeta("proxy_url").control, "text");
+  assert.equal(providerCredentialFieldMeta("proxy_url").control, "proxy");
 
   form.proxy_url = "  http://proxy.internal:3128  ";
   const body = buildProviderCredentialPayload(form, schema);

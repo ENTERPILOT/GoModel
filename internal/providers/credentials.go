@@ -98,7 +98,7 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		ServiceAccountJSON:       m.ServiceAccountJSON,
 		ServiceAccountJSONBase64: m.ServiceAccountJSONBase64,
 		GCPScope:                 m.GCPScope,
-		ProxyURL:                 m.ProxyURL,
+		Proxy:                    config.ProviderProxy{URL: m.ProxyURL},
 		Models:                   rawProviderModelsFromIDs(m.Models),
 		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
 	}
@@ -755,7 +755,7 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 			resolvedKey := sourcedKey{Value: resolved.APIKeys[i]}
 			if i < len(resolved.APIKeyProxyURLs) && strings.TrimSpace(resolved.APIKeyProxyURLs[i]) != "" {
 				resolvedKey.ProxyURL = strings.TrimSpace(resolved.APIKeyProxyURLs[i])
-				resolvedKey.ProxySource = CredentialFieldAPIKeyProxyURLs + "[" + strconv.Itoa(i) + "]"
+				resolvedKey.ProxySource = CredentialFieldProxyURL + "[" + strconv.Itoa(i) + "]"
 			}
 			resolvedKeys = append(resolvedKeys, resolvedKey)
 		}
@@ -778,7 +778,7 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 	after := resolved.toRawProviderConfig()
 	_, after.APIKeys = keyValues(resolvedKeys)
 	after.APIKey, after.APIKeys = firstAndAll(after.APIKeys)
-	after.APIKeyProxyURLs = keyProxyURLs(resolvedKeys)
+	after.Proxy.KeyURLs = keyProxyURLs(resolvedKeys)
 	rawCfg, ok := filterProviders(map[string]config.RawProviderConfig{name: after}, discovery, resolvedValueSet)[name]
 	if !ok {
 		return ProviderConfig{}, errCredentialsDidNotResolve

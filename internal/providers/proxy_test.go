@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/httpclient"
@@ -268,7 +269,10 @@ func TestValidateCredential_RejectsAMalformedProxyURLByField(t *testing.T) {
 func TestSanitizeProviderConfigs_MasksProxyPassword(t *testing.T) {
 	got := SanitizeProviderConfigs(map[string]ProviderConfig{
 		"p": {Type: "openai", ProxyURL: "socks5://user:s3cret@proxy:1080"},
+		"q": {Type: "openai", APIKeys: []string{"sk-a", "sk-b"}, ProxyURL: "http://user:s3cret@proxy:3128", APIKeyProxyURLs: []string{"", "socks5://user:s3cret@proxy-b:1080"}},
 	})
-	require.Len(t, got, 1)
-	assert.Equal(t, "socks5://user:xxxxx@proxy:1080", got[0].ProxyURL)
+	require.Len(t, got, 2)
+	assert.Equal(t, config.ProviderProxy{URL: "socks5://user:xxxxx@proxy:1080"}, got[0].ProxyURL)
+	// One entry per key: its own proxy, or the provider's.
+	assert.Equal(t, config.ProviderProxy{KeyURLs: []string{"http://user:xxxxx@proxy:3128", "socks5://user:xxxxx@proxy-b:1080"}}, got[1].ProxyURL)
 }

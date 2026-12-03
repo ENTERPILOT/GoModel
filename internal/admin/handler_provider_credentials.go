@@ -65,16 +65,14 @@ type upsertProviderCredentialRequest struct {
 	ServiceAccountJSON       string `json:"service_account_json,omitempty"`
 	ServiceAccountJSONBase64 string `json:"service_account_json_base64,omitempty"`
 	GCPScope                 string `json:"gcp_scope,omitempty"`
-	// ProxyURL may be sent back with the password masked, as the view rendered
-	// it, to keep the stored proxy password, also when the rest of the URL is
-	// edited.
-	ProxyURL string `json:"proxy_url,omitempty"`
-	// APIKeyProxyURLs gives single API keys their own outbound proxy: entry i
-	// is the proxy of api_keys entry i, and an empty or missing entry leaves
-	// that key on proxy_url. A masked password is kept as for proxy_url, from
-	// the proxy stored for the same key.
-	APIKeyProxyURLs []string `json:"api_key_proxy_urls,omitempty"`
-	Models          []string `json:"models,omitempty"`
+	// ProxyURL is the outbound proxy of the provider, or an array that gives
+	// API keys their own: entry i is the proxy of api_keys entry i, and an
+	// empty or missing entry leaves that key without one. A proxy may be sent
+	// back with the password masked, as the view rendered it, to keep the
+	// stored password, also when the rest of the URL is edited; in an array it
+	// is kept from the proxy stored for the same key.
+	ProxyURL config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
+	Models   []string             `json:"models,omitempty"`
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
@@ -125,17 +123,15 @@ type providerCredentialViewResponse struct {
 	ServiceAccountJSON       string   `json:"service_account_json,omitempty"`
 	ServiceAccountJSONBase64 string   `json:"service_account_json_base64,omitempty"`
 	GCPScope                 string   `json:"gcp_scope,omitempty"`
-	// ProxyURL is the provider's outbound proxy with any password masked.
-	ProxyURL string `json:"proxy_url,omitempty"`
-	// APIKeyProxyURLs are the proxies of single API keys, passwords masked:
-	// entry i belongs to api_keys entry i, empty for a key without one.
-	APIKeyProxyURLs []string   `json:"api_key_proxy_urls,omitempty"`
-	Models          []string   `json:"models,omitempty"`
-	ModelsMode      string     `json:"models_mode,omitempty"`
-	Enabled         bool       `json:"enabled"`
-	Managed         bool       `json:"managed"`
-	CreatedAt       *time.Time `json:"created_at,omitempty"`
-	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
+	// ProxyURL is the provider's outbound proxy, or an array with the proxy
+	// of each API key, entry i for api_keys entry i. Passwords are masked.
+	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
+	Models     []string             `json:"models,omitempty"`
+	ModelsMode string               `json:"models_mode,omitempty"`
+	Enabled    bool                 `json:"enabled"`
+	Managed    bool                 `json:"managed"`
+	CreatedAt  *time.Time           `json:"created_at,omitempty"`
+	UpdatedAt  *time.Time           `json:"updated_at,omitempty"`
 }
 
 // ListProviderCredentials handles GET /admin/provider-credentials.
@@ -342,14 +338,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 	if isRedactedCredentialValue(req.ServiceAccountJSONBase64) {
 		kept = append(kept, serviceAccountJSONBase64)
 	}
-	proxyURL, err := mergeRedactedProxyURL(providers.CredentialFieldProxyURL, req.ProxyURL, currentField(current, func(c providers.ManagedProviderCredential) string { return c.ProxyURL }))
-	if err != nil {
-		return providers.ManagedProviderCredential{}, nil, err
-	}
-	if proxyURL != strings.TrimSpace(req.ProxyURL) {
-		kept = append(kept, proxyURL)
-	}
-	keyProxyURLs, keptProxies, err := mergeRedactedAPIKeyProxyURLs(req.APIKeyProxyURLs, req.APIKeys, current)
+	proxy, keptProxies, err := mergeRedactedProxy(req.ProxyURL, req.APIKeys, current)
 	if err != nil {
 		return providers.ManagedProviderCredential{}, nil, err
 	}
@@ -379,8 +368,8 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		ServiceAccountJSON:       serviceAccountJSON,
 		ServiceAccountJSONBase64: serviceAccountJSONBase64,
 		GCPScope:                 strings.TrimSpace(req.GCPScope),
-		ProxyURL:                 proxyURL,
-		APIKeyProxyURLs:          keyProxyURLs,
+		ProxyURL:                 proxy.URL,
+		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
 		ModelsMode:               string(config.NormalizeConfiguredProviderModelsMode(config.ConfiguredProviderModelsMode(req.ModelsMode))),
 		Enabled:                  enabled,
@@ -430,7 +419,7 @@ func mergeRedactedValue(field, incoming, stored string) (string, error) {
 // username. A masked password with no stored one behind it is rejected, so the
 // mask is never saved as the password. Any other value replaces the stored URL
 // as sent.
-func mergeRedactedProxyURL(field, incoming, stored string) (string, error) {
+func mergeRedactedProxyURL(incoming, stored string) (string, error) {
 	incoming = strings.TrimSpace(incoming)
 	if incoming != "" && stored != "" && incoming == redactProxyURL(stored) {
 		return stored, nil
@@ -447,15 +436,18 @@ func mergeRedactedProxyURL(field, incoming, stored string) (string, error) {
 		password, ok = storedURL.User.Password()
 	}
 	if !ok {
-		return "", core.NewInvalidRequestError(field+" password is redacted but has no stored value to preserve; provide the real value", nil).
-			WithParam(field)
+		return "", core.NewInvalidRequestError(providers.CredentialFieldProxyURL+" password is redacted but has no stored value to preserve; provide the real value", nil).
+			WithParam(providers.CredentialFieldProxyURL)
 	}
 	inURL.User = url.UserPassword(inURL.User.Username(), password)
 	return inURL.String(), nil
 }
 
-// mergeRedactedAPIKeyProxyURLs is mergeRedactedProxyURL for the proxies of
-// single API keys, and also returns the stored proxies it restored. A masked
+// mergeRedactedProxy is mergeRedactedProxyURL for proxy_url in either form,
+// and also returns the stored proxies it restored. A list with no proxy in it
+// is no proxy at all.
+//
+// The provider's proxy is restored from the stored one. In a list, a masked
 // password is restored from the proxy stored for the same key or, for a key
 // that is not stored, from the one stored proxy its masked form names, so a
 // proxy password only reaches the user and host it was stored for:
@@ -467,33 +459,47 @@ func mergeRedactedProxyURL(field, incoming, stored string) (string, error) {
 //     a password only when its proxy is the unedited masked form of exactly
 //     one stored proxy, which then goes back to the host it was stored for.
 //
-// Trailing empty entries are dropped, so a provider without key proxies
-// stores none.
-func mergeRedactedAPIKeyProxyURLs(incoming, incomingKeys []string, current *providers.ManagedProviderCredential) (merged, kept []string, err error) {
-	var storedKeys, stored []string
+// The proxy stored for a key is its own or, without one, the provider's, so
+// the two forms can be saved in place of each other.
+func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, current *providers.ManagedProviderCredential) (merged config.ProviderProxy, kept []string, err error) {
+	var stored providers.ManagedProviderCredential
 	if current != nil {
-		storedKeys, stored = current.APIKeys, current.APIKeyProxyURLs
+		stored = *current
 	}
-	merged = make([]string, len(incoming))
-	for i, value := range incoming {
+	storedProxies := providers.KeyProxyList(stored.ProxyURL, stored.APIKeyProxyURLs, len(stored.APIKeys))
+	if len(incoming.KeyURLs) == 0 {
+		storedProxy := stored.ProxyURL
+		if storedProxy == "" {
+			storedProxy = uniqueMaskedProxy(incoming.URL, storedProxies)
+		}
+		if merged.URL, err = mergeRedactedProxyURL(incoming.URL, storedProxy); err != nil {
+			return config.ProviderProxy{}, nil, err
+		}
+		if merged.URL != strings.TrimSpace(incoming.URL) {
+			kept = append(kept, merged.URL)
+		}
+		return merged, kept, nil
+	}
+	merged.KeyURLs = make([]string, len(incoming.KeyURLs))
+	for i, value := range incoming.KeyURLs {
 		storedProxy := ""
-		if slot := storedAPIKeySlot(incomingKeys, i, storedKeys, stored); slot >= 0 && slot < len(stored) {
-			storedProxy = stored[slot]
-		} else if slot < 0 {
-			storedProxy = uniqueMaskedProxy(value, stored)
+		if slot := storedAPIKeySlot(incomingKeys, i, stored.APIKeys, storedProxies); slot >= 0 {
+			storedProxy = storedProxies[slot]
+		} else {
+			storedProxy = uniqueMaskedProxy(value, append(storedProxies, stored.ProxyURL))
 		}
-		if merged[i], err = mergeRedactedProxyURL(providers.CredentialFieldAPIKeyProxyURLs, value, storedProxy); err != nil {
-			return nil, nil, err
+		if merged.KeyURLs[i], err = mergeRedactedProxyURL(value, storedProxy); err != nil {
+			return config.ProviderProxy{}, nil, err
 		}
-		if merged[i] != strings.TrimSpace(value) {
-			kept = append(kept, merged[i])
+		if merged.KeyURLs[i] != strings.TrimSpace(value) {
+			kept = append(kept, merged.KeyURLs[i])
 		}
 	}
-	for len(merged) > 0 && merged[len(merged)-1] == "" {
-		merged = merged[:len(merged)-1]
+	for len(merged.KeyURLs) > 0 && merged.KeyURLs[len(merged.KeyURLs)-1] == "" {
+		merged.KeyURLs = merged.KeyURLs[:len(merged.KeyURLs)-1]
 	}
-	if len(merged) == 0 {
-		return nil, kept, nil
+	if len(merged.KeyURLs) == 0 {
+		merged.KeyURLs = nil
 	}
 	return merged, kept, nil
 }
@@ -588,8 +594,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		VertexLocation:     cred.VertexLocation,
 		ServiceAccountFile: cred.ServiceAccountFile,
 		GCPScope:           cred.GCPScope,
-		ProxyURL:           redactProxyURL(cred.ProxyURL),
-		APIKeyProxyURLs:    redactProxyURLs(cred.APIKeyProxyURLs),
+		ProxyURL:           redactProxy(cred),
 		Models:             cred.Models,
 		ModelsMode:         cred.ModelsMode,
 		Enabled:            cred.Enabled,

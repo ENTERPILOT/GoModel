@@ -77,7 +77,7 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 		exported.Secrets = append(exported.Secrets, keys...)
 		// Proxies pair with api_keys by position, so a provider that sets
 		// any keeps every key there.
-		listed := len(p.APIKeyProxyURLs) > 0
+		listed := len(p.Proxy.KeyURLs) > 0
 		for i := range keys {
 			if i >= len(sources) {
 				continue
@@ -89,19 +89,27 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 		}
 		if listed {
 			p.APIKey, p.APIKeys = "", keys
-			p.APIKeyProxyURLs = slices.Clone(p.APIKeyProxyURLs)
 			// A proxy written as a reference goes back as one, at the
 			// position its key now has.
 			proxySources := providerMap[name].APIKeyProxySources
-			for i := range p.APIKeyProxyURLs {
-				if i >= len(proxySources) || proxySources[i] == "" {
-					continue
+			providerProxy, providerProxyConfigured := p.Proxy.URL, false
+			if configured, ok := secrets.ConfiguredValue("providers." + name + ".proxy_url"); ok {
+				providerProxy, providerProxyConfigured = configured, true
+			}
+			proxies := KeyProxyList(providerProxy, p.Proxy.KeyURLs, len(keys))
+			for i := range proxies {
+				own := i < len(p.Proxy.KeyURLs) && p.Proxy.KeyURLs[i] != ""
+				written := !own && providerProxyConfigured
+				if own && i < len(proxySources) && proxySources[i] != "" {
+					if configured, ok := configuredKey(secrets, proxySources[i:i+1]); ok {
+						proxies[i], written = configured, true
+					}
 				}
-				if configured, ok := configuredKey(secrets, proxySources[i:i+1]); ok {
-					p.APIKeyProxyURLs[i] = configured
-					exported.References = append(exported.References, "providers."+name+".api_key_proxy_urls["+strconv.Itoa(i)+"]")
+				if written {
+					exported.References = append(exported.References, "providers."+name+".proxy_url["+strconv.Itoa(i)+"]")
 				}
 			}
+			p.Proxy = config.ProviderProxy{KeyURLs: proxies}
 		} else {
 			p.APIKey, p.APIKeys = splitKeys(keys)
 		}
@@ -110,6 +118,21 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 	}
 	slices.Sort(exported.References)
 	return exported
+}
+
+// KeyProxyList returns a provider's proxies as a `proxy_url` list writes
+// them, one entry per key: the key's own proxy, or the provider's for a key
+// without one. A list has no entry for the whole provider, so its proxy is
+// written out for each key that uses it.
+func KeyProxyList(providerProxy string, keyProxies []string, keys int) []string {
+	list := make([]string, keys)
+	for i := range list {
+		list[i] = providerProxy
+		if i < len(keyProxies) && keyProxies[i] != "" {
+			list[i] = keyProxies[i]
+		}
+	}
+	return list
 }
 
 // configuredKey returns a key as its first source configured it: the secret
@@ -163,7 +186,7 @@ func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []s
 	listed := slices.ContainsFunc(m.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" })
 	if listed {
 		raw.APIKey, raw.APIKeys = "", slices.Clone(m.APIKeys)
-		raw.APIKeyProxyURLs = slices.Clone(m.APIKeyProxyURLs)
+		raw.Proxy = config.ProviderProxy{KeyURLs: KeyProxyList(m.ProxyURL, m.APIKeyProxyURLs, len(m.APIKeys))}
 	} else {
 		raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
 	}
@@ -172,15 +195,15 @@ func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []s
 		references = append(references, apiKeyPath(m.Name, i, listed))
 	}
 	prefix := "providers." + m.Name + "."
-	for i, proxy := range raw.APIKeyProxyURLs {
+	for i, proxy := range raw.Proxy.KeyURLs {
 		if proxy != "" {
-			references = append(references, prefix+"api_key_proxy_urls["+strconv.Itoa(i)+"]")
+			references = append(references, prefix+"proxy_url["+strconv.Itoa(i)+"]")
 		}
 	}
 	for field, value := range map[string]string{
 		"service_account_json":        m.ServiceAccountJSON,
 		"service_account_json_base64": m.ServiceAccountJSONBase64,
-		"proxy_url":                   m.ProxyURL,
+		"proxy_url":                   raw.Proxy.URL,
 	} {
 		if value != "" {
 			references = append(references, prefix+field)

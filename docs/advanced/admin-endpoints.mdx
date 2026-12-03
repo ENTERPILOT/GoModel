@@ -824,7 +824,7 @@ without a restart.
 rotation set), `base_url`, `api_version`, `backend`, `auth_type`, `api_mode`,
 `vertex_project`, `vertex_location`, `service_account_file`,
 `service_account_json`, `service_account_json_base64`, `gcp_scope`,
-`proxy_url`, `api_key_proxy_urls`, `models`, `session_sticky_keys`, `billable`, and `enabled`.
+`proxy_url`, `models`, `session_sticky_keys`, `billable`, and `enabled`.
 `session_sticky_keys`, `billable`, and `enabled` default to `true` for a new
 provider; when omitted on an update they keep their stored value. A disabled
 provider stays on file but is unregistered from routing.
@@ -857,12 +857,12 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   sent back with its password still masked (`xxxxx`) keeps the stored
   password, also when the scheme, host, port, or username changes. A value
   made only of secret references is shown as is.
-- `api_key_proxy_urls` gives single API keys their own proxy: entry *n* is
-  the proxy of `api_keys` entry *n*, and an empty entry keeps `proxy_url` for
-  that key. Passwords are masked like the one in `proxy_url`; a masked one
-  keeps the password of the proxy stored for the same key. For a key that is
-  not stored, it keeps the password of the one stored proxy with that masked
-  URL; when several match, the save is rejected. See
+- `proxy_url` is one proxy URL, or an array that gives single API keys their
+  own proxy: entry *n* is the proxy of `api_keys` entry *n*, and an empty
+  entry leaves that key without one. Passwords in an array are masked the
+  same way; a masked one keeps the password of the proxy stored for the same
+  key. For a key that is not stored, it keeps the password of the one stored
+  proxy with that masked URL; when several match, the save is rejected. See
   [Outbound Proxies](/providers/outbound-proxy#one-proxy-per-api-key).
 - `billable: false` marks a provider whose cost the caller does not owe you;
   see [Budgets](/features/budgets#non-billable-providers).

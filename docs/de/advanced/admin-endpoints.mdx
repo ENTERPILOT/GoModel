@@ -794,7 +794,7 @@ aufgeführten Typen sein) sowie die Felder, die dieser Typ akzeptiert: `api_keys
 (geordnete Rotationsliste), `base_url`, `api_version`, `backend`, `auth_type`,
 `api_mode`, `vertex_project`, `vertex_location`, `service_account_file`,
 `service_account_json`, `service_account_json_base64`, `gcp_scope`,
-`proxy_url`, `api_key_proxy_urls`, `models`, `session_sticky_keys`, `billable` und `enabled`.
+`proxy_url`, `models`, `session_sticky_keys`, `billable` und `enabled`.
 `session_sticky_keys`, `billable` und `enabled` sind bei einem neuen Provider
 standardmäßig `true`; werden sie bei einer Aktualisierung weggelassen, behalten
 sie ihren gespeicherten Wert. Ein deaktivierter Provider bleibt gespeichert,
@@ -830,13 +830,14 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   neu laden. Eine Maske ohne Nummer behält den gespeicherten Key an ihrer
   Position. Ein Wert, der nur aus
   Secret-Referenzen besteht, wird unverändert angezeigt.
-- `api_key_proxy_urls` gibt einzelnen API-Keys einen eigenen Proxy: Eintrag
-  *n* ist der Proxy des Eintrags *n* in `api_keys`, und ein leerer Eintrag
-  belässt diesen Key bei `proxy_url`. Passwörter werden wie in `proxy_url`
-  maskiert; ein maskiertes behält das Passwort des für denselben Key
-  gespeicherten Proxys. Für einen nicht gespeicherten Key behält es das
-  Passwort des einzigen gespeicherten Proxys mit dieser maskierten URL; passen
-  mehrere, wird das Speichern abgelehnt. Siehe
+- `proxy_url` ist eine einzelne Proxy-URL oder ein Array, das einzelnen
+  API-Keys einen eigenen Proxy gibt: Eintrag *n* ist der Proxy des Eintrags
+  *n* in `api_keys`, und ein leerer Eintrag lässt diesen Key ohne eigenen
+  Proxy. Passwörter in einem Array werden genauso maskiert; ein maskiertes
+  behält das Passwort des für denselben Key gespeicherten Proxys. Für einen
+  nicht gespeicherten Key behält es das Passwort des einzigen gespeicherten
+  Proxys mit dieser maskierten URL; passen mehrere, wird das Speichern
+  abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe

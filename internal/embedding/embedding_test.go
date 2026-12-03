@@ -58,8 +58,8 @@ func TestNewEmbedder_WarnsWhenTheProviderHasAProxy(t *testing.T) {
 		warn     bool
 	}{
 		{"no proxy", config.RawProviderConfig{}, false},
-		{"provider proxy_url", config.RawProviderConfig{ProxyURL: "http://user:proxy-pass@proxy:3128"}, true},
-		{"API key proxy", config.RawProviderConfig{APIKeys: []string{"sk-a", "sk-b"}, APIKeyProxyURLs: []string{"", "http://user:proxy-pass@proxy:3128"}}, true},
+		{"provider proxy_url", config.RawProviderConfig{Proxy: config.ProviderProxy{URL: "http://user:proxy-pass@proxy:3128"}}, true},
+		{"API key proxy", config.RawProviderConfig{APIKeys: []string{"sk-a", "sk-b"}, Proxy: config.ProviderProxy{KeyURLs: []string{"", "http://user:proxy-pass@proxy:3128"}}}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

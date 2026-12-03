@@ -70,7 +70,7 @@ func TestCredentialsService_APIKeyProxyURLs(t *testing.T) {
 			if tt.wantErr != "" {
 				fieldErr, ok := errors.AsType[*CredentialFieldError](err)
 				require.True(t, ok, "error = %v", err)
-				assert.Equal(t, CredentialFieldAPIKeyProxyURLs, fieldErr.Field)
+				assert.Equal(t, CredentialFieldProxyURL, fieldErr.Field)
 				assert.Contains(t, fieldErr.Message, tt.wantErr)
 				assert.NotContains(t, err.Error(), "hunter2")
 				_, getErr := store.Get(ctx, "accounts")
@@ -102,11 +102,33 @@ func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *tes
 
 	assert.Empty(t, raw.APIKey)
 	assert.Equal(t, []string{"gsk-a", "gsk-b"}, raw.APIKeys)
-	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.APIKeyProxyURLs)
+	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.Proxy.KeyURLs)
 	assert.Equal(t, []string{
-		"providers.accounts.api_key_proxy_urls[1]",
 		"providers.accounts.api_keys[0]",
 		"providers.accounts.api_keys[1]",
+		"providers.accounts.proxy_url[1]",
+	}, references)
+}
+
+// A proxy_url list has no entry for the whole provider, so a credential that
+// holds both writes the provider's proxy out for each key that uses it.
+func TestManagedProviderCredentialExportConfigListsTheProviderProxyPerKey(t *testing.T) {
+	raw, references := ManagedProviderCredential{
+		Name:            "accounts",
+		Type:            "groq",
+		APIKeys:         []string{"gsk-a", "gsk-b", "gsk-c"},
+		ProxyURL:        "http://egress:3128",
+		APIKeyProxyURLs: []string{"", "http://egress-b:3128"},
+	}.ExportConfig()
+
+	assert.Equal(t, config.ProviderProxy{KeyURLs: []string{"http://egress:3128", "http://egress-b:3128", "http://egress:3128"}}, raw.Proxy)
+	assert.Equal(t, []string{
+		"providers.accounts.api_keys[0]",
+		"providers.accounts.api_keys[1]",
+		"providers.accounts.api_keys[2]",
+		"providers.accounts.proxy_url[0]",
+		"providers.accounts.proxy_url[1]",
+		"providers.accounts.proxy_url[2]",
 	}, references)
 }
 
@@ -145,7 +167,7 @@ func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
 				}
 			}
 			if tt.wantChanged {
-				assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+				assert.Equal(t, []string{CredentialFieldProxyURL}, changed)
 			} else {
 				assert.Empty(t, changed)
 			}
@@ -164,5 +186,5 @@ func TestCredentialsProviderConfigRejectsOneKeyWithTwoProxies(t *testing.T) {
 	resolved.APIKeys = []string{"sk-same", "sk-same"}
 
 	_, err = svc.providerConfig(stored, resolved)
-	require.EqualError(t, err, "api_key_proxy_urls[0] and api_key_proxy_urls[1] set different proxies for the same API key")
+	require.EqualError(t, err, "proxy_url[0] and proxy_url[1] set different proxies for the same API key")
 }

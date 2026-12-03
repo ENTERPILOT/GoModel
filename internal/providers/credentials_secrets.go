@@ -21,7 +21,7 @@ const CredentialSecretEntity = "provider_credentials"
 // secret reference: API keys, the service-account JSON forms, and the proxy
 // URLs.
 type credentialReferenceField struct {
-	name  string // within the entity: "api_keys[0]", "proxy_url"
+	name  string // within the entity: "api_keys[0]", "proxy_url", "proxy_url[0]"
 	value *string
 	// unused marks an API key, or the proxy of one, that holds a legacy ${VAR}
 	// placeholder. Such a value is dropped before resolution, as providers.Init drops it from
@@ -42,7 +42,7 @@ func credentialReferenceFields(cred *ManagedProviderCredential) []credentialRefe
 	}
 	for i := range cred.APIKeyProxyURLs {
 		fields = append(fields, credentialReferenceField{
-			name:   CredentialFieldAPIKeyProxyURLs + "[" + strconv.Itoa(i) + "]",
+			name:   CredentialFieldProxyURL + "[" + strconv.Itoa(i) + "]",
 			value:  &cred.APIKeyProxyURLs[i],
 			unused: config.HasUnresolvedPlaceholder(cred.APIKeyProxyURLs[i]),
 		})
@@ -111,7 +111,7 @@ func keyProxyDestination(previous, cred *ManagedProviderCredential) config.Secre
 		saved = append(saved, strconv.Quote(proxy))
 	}
 	return config.SecretDestination{
-		Field:  CredentialFieldAPIKeyProxyURLs,
+		Field:  CredentialFieldProxyURL,
 		Stored: strings.Join(stored, "\n"),
 		Saved:  strings.Join(saved, "\n"),
 	}

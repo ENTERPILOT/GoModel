@@ -45,7 +45,7 @@ providers:
 
 配置了[多个 API 密钥](/zh/providers/key-rotation)的提供商会让所有密钥走同一个代理。当这些密钥属于不同账号，且每个账号必须从各自的地址发出请求时（例如两个账号有各自的 IP 白名单），可以为密钥单独设置代理。这样一个提供商就能覆盖所有账号，共用一份模型列表和一组预算。
 
-在 `config.yaml` 中，`api_key_proxy_urls` 按 `api_keys` 的顺序列出代理：
+在 `config.yaml` 中，将 `proxy_url` 写成列表而不是单个 URL。它按 `api_keys` 的顺序列出代理：
 
 ```yaml
 providers:
@@ -54,7 +54,7 @@ providers:
     api_keys:
       - "${GROQ_ACCOUNT_A_KEY}"
       - "${GROQ_ACCOUNT_B_KEY}"
-    api_key_proxy_urls:
+    proxy_url:
       - "socks5://user:pass@10.0.0.1:1080"
       - "socks5://user:pass@10.0.0.2:1080"
 ```
@@ -68,7 +68,8 @@ GROQ_API_KEY_2=gsk-account-b
 GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
-- 没有单独代理的密钥使用提供商的 `proxy_url`，其次是网关级的代理设置。这样的密钥对应的条目留空（`""`）即可；`api_key` 不能有单独的代理，因此请把所有密钥都写在 `api_keys` 下。
+- 单个 URL 是所有密钥共用的代理；列表则是每个密钥一个代理，即使只包含一项也是如此。没有单独代理的密钥，对应的条目留空（`""`）即可。列表与 `api_keys` 逐项对应，因此请把所有密钥都写在 `api_keys` 下，而不是 `api_key` 下。
+- 没有单独代理的密钥在设置了 `<PROVIDER>_PROXY_URL` 时使用它，其次是网关级的代理设置。
 - 每个请求都通过其所用密钥的代理发出，包括模型发现。
 - 如果请求在发送途中其密钥被替换，该请求会失败，而不会通过另一个账号的代理发出。
 - 语义缓存的嵌入请求以及提供商内置的 MCP 服务器不走提供商自己的连接：它们使用网关级的代理设置，而不是 `proxy_url` 或密钥的代理。当这样的提供商配置了代理时，GoModel 会在启动时记录一条警告。
@@ -76,7 +77,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 - 代理数量多于密钥数量、`<PROVIDER>_PROXY_URL_<n>` 对应的槽位 `<n>` 没有密钥，或同一个密钥出现两次且代理不同，都会中止启动。
 - 环境变量中的密钥会替换 `config.yaml` 中的密钥。当环境变量提供的是同一个密钥时，`config.yaml` 中设置的代理仍然跟随该密钥；否则启动会中止。
 
-对于在控制台中保存的提供商，请在提供商编辑器高级字段下的**每个 API 密钥的代理**中设置：每个 API 密钥一行，顺序相同。
+对于在控制台中保存的提供商，请将提供商编辑器高级字段下的**出站代理 URL** 切换为**按 API 密钥**：此时它会为每个 API 密钥显示一行。提供商有多个密钥后，该切换开关才会出现。
 
 ## 支持的代理
 
@@ -99,11 +100,11 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 
 ## 验证
 
-提供商状态端点会报告每个提供商经过掩码处理的代理：
+提供商状态端点会报告每个提供商经过掩码处理的代理；只要有密钥设置了单独的代理，就以列表形式给出，每个 API 密钥一项：
 
 ```bash
 curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \
-  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url, api_key_proxy_urls: .config.api_key_proxy_urls}'
+  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url}'
 ```
 
 然后发送一个请求，确认它出现在代理的访问日志中，并且没有任何流量从网关自身的 IP 直接到达该提供商。
