@@ -757,6 +757,11 @@ providers:
     api_key: "${COREWEAVE_API_KEY}"
     # base_url defaults to "https://api.inference.wandb.ai/v1".
 
+  assetfeed:
+    type: assetfeed
+    api_key: "${ASSETFEED_API_KEY}"
+    # base_url defaults to "https://api.assetfeed.com/api/v1/models".
+
   together:
     type: together
     api_key: "${TOGETHER_API_KEY}"
