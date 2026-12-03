@@ -1019,12 +1019,38 @@ func TestUpsertProviderCredential_ProxyURLChangesForm(t *testing.T) {
 			wantErrorCode: http.StatusBadRequest,
 		},
 		{
-			// The entry naming the key's own proxy is the stored one, not
-			// the entry the provider's proxy stands in for.
-			name:         "a key stored twice keeps its own proxy beside the provider's",
+			// Echoed unchanged, each entry keeps the proxy stored at its
+			// position, though both keys and both masked forms are the same.
+			name:         "a key stored twice keeps each proxy at its position",
 			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-one"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.1:1080", APIKeyProxyURLs: []string{"", proxy}},
 			body:         `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"proxy_url":["` + masked + `","` + masked + `"]}`,
-			wantKeyProxy: []string{proxy, proxy},
+			wantKeyProxy: []string{"socks5://egress:pw-bbbb2222@10.0.0.1:1080", proxy},
+		},
+		{
+			name:         "a key stored twice keeps the proxy each entry names",
+			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-one"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:         `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"proxy_url":["` + masked + `","socks5://egress:xxxxx@10.0.0.2:1080"]}`,
+			wantKeyProxy: []string{proxy, "socks5://egress:pw-bbbb2222@10.0.0.2:1080"},
+		},
+		{
+			// The entry naming the key's own proxy is the stored one, not
+			// the entry the provider's proxy stands in for.
+			name:         "a key stored twice keeps its own password in an edited proxy",
+			stored:       providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-one"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:         `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"proxy_url":["","socks5://egress:xxxxx@10.0.0.9:1080"]}`,
+			wantKeyProxy: []string{"", "socks5://egress:pw-aaaa1111@10.0.0.9:1080"},
+		},
+		{
+			name:      "a key's own proxy becomes the one proxy beside the provider's",
+			stored:    providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:      `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":"` + masked + `"}`,
+			wantProxy: proxy,
+		},
+		{
+			name:      "an edited proxy keeps the provider's password",
+			stored:    providers.ManagedProviderCredential{APIKeys: []string{"sk-one", "sk-two"}, ProxyURL: "socks5://egress:pw-bbbb2222@10.0.0.2:1080", APIKeyProxyURLs: []string{"", proxy}},
+			body:      `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"proxy_url":"socks5://egress:xxxxx@10.0.0.9:1080"}`,
+			wantProxy: "socks5://egress:pw-bbbb2222@10.0.0.9:1080",
 		},
 		{
 			name:   "a list without a proxy clears them",

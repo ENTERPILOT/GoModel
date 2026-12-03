@@ -447,8 +447,9 @@ func mergeRedactedProxyURL(incoming, stored string) (string, error) {
 // and also returns the stored proxies it restored. A list with no proxy in it
 // is no proxy at all.
 //
-// The provider's proxy is restored from the stored one. In a list, a masked
-// password is restored from the proxy stored for the same key or, for a key
+// The provider's proxy is restored from the one stored proxy its masked form
+// names, else from the provider's stored one. In a list, a masked password
+// is restored from the proxy stored for the same key or, for a key
 // that is not stored, from the one stored proxy its masked form names, so a
 // proxy password only reaches the user and host it was stored for:
 //
@@ -468,9 +469,14 @@ func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, cu
 	}
 	storedProxies := providers.KeyProxyList(stored.ProxyURL, stored.APIKeyProxyURLs, len(stored.APIKeys))
 	if len(incoming.KeyURLs) == 0 {
+		// An unedited masked proxy keeps the password of the proxy it
+		// names, so a key's own proxy saved for every key is not given the
+		// provider's password.
 		storedProxy := stored.ProxyURL
-		if storedProxy == "" {
-			storedProxy = uniqueMaskedProxy(incoming.URL, storedProxies)
+		if strings.TrimSpace(incoming.URL) != redactProxyURL(storedProxy) {
+			if named := uniqueMaskedProxy(incoming.URL, storedProxies); named != "" {
+				storedProxy = named
+			}
 		}
 		if merged.URL, err = mergeRedactedProxyURL(incoming.URL, storedProxy); err != nil {
 			return config.ProviderProxy{}, nil, err
@@ -483,10 +489,8 @@ func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, cu
 	merged.KeyURLs = make([]string, len(incoming.KeyURLs))
 	for i, value := range incoming.KeyURLs {
 		storedProxy := ""
-		// A key stored twice is found by the proxy it names itself, before
-		// the provider's proxy stands in for the entry without one.
-		if slot := storedAPIKeySlot(incomingKeys, i, stored.APIKeys, stored.APIKeyProxyURLs); slot >= 0 {
-			storedProxy = storedProxies[slot]
+		if slots := storedAPIKeySlots(incomingKeys, i, stored.APIKeys); len(slots) > 0 {
+			storedProxy = storedKeyProxy(value, i, slots, storedProxies, stored.APIKeyProxyURLs)
 		} else {
 			storedProxy = uniqueMaskedProxy(value, append(storedProxies, stored.ProxyURL))
 		}
@@ -506,34 +510,53 @@ func mergeRedactedProxy(incoming config.ProviderProxy, incomingKeys []string, cu
 	return merged, kept, nil
 }
 
-// storedAPIKeySlot returns the index of the stored key that incoming key i
-// stands for: the one its mask names, or the one of the same value. A key
-// stored twice is the entry that names its proxy, the proxy the provider uses
-// for it. It returns -1 for a key that is not stored.
-func storedAPIKeySlot(incomingKeys []string, i int, storedKeys, storedProxies []string) int {
+// storedAPIKeySlots returns the indexes of the stored keys that incoming key
+// i stands for: the one its mask names, or each one of the same value. It
+// returns none for a key that is not stored.
+func storedAPIKeySlots(incomingKeys []string, i int, storedKeys []string) []int {
 	if i >= len(incomingKeys) {
-		return -1
+		return nil
 	}
 	if slot, masked := maskedAPIKeySlot(incomingKeys[i], i); masked {
 		if slot >= len(storedKeys) {
-			return -1
+			return nil
 		}
-		return slot
+		return []int{slot}
 	}
-	first := -1
+	var slots []int
 	for slot, key := range storedKeys {
 		// Trimmed, as the provider compares keys when it is built.
-		if strings.TrimSpace(key) != strings.TrimSpace(incomingKeys[i]) {
-			continue
-		}
-		if slot < len(storedProxies) && storedProxies[slot] != "" {
-			return slot
-		}
-		if first < 0 {
-			first = slot
+		if strings.TrimSpace(key) == strings.TrimSpace(incomingKeys[i]) {
+			slots = append(slots, slot)
 		}
 	}
-	return first
+	return slots
+}
+
+// storedKeyProxy returns the proxy stored for a key held at slots, from
+// proxies, the proxy each stored key uses, and own, the ones the keys name
+// themselves. A key stored twice has the proxy whose masked form incoming is,
+// the one at position i before the others, or, for an edited proxy, the first
+// it names itself, the proxy the provider uses for it.
+func storedKeyProxy(incoming string, i int, slots []int, proxies, own []string) string {
+	incoming = strings.TrimSpace(incoming)
+	named := func(slot int) bool {
+		return proxies[slot] != "" && redactProxyURL(proxies[slot]) == incoming
+	}
+	if slices.Contains(slots, i) && named(i) {
+		return proxies[i]
+	}
+	for _, slot := range slots {
+		if named(slot) {
+			return proxies[slot]
+		}
+	}
+	for _, slot := range slots {
+		if slot < len(own) && own[slot] != "" {
+			return own[slot]
+		}
+	}
+	return proxies[slots[0]]
 }
 
 // uniqueMaskedProxy returns the stored proxy whose masked form is incoming,
