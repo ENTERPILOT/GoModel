@@ -123,6 +123,16 @@ func toCohereMessage(message core.Message) (chatMessage, error) {
 		if strings.TrimSpace(message.ToolCallID) == "" {
 			return chatMessage{}, fmt.Errorf("tool_call_id is required for tool messages")
 		}
+		content, err := core.NormalizeMessageContent(message.Content)
+		if err != nil {
+			return chatMessage{}, err
+		}
+		parts, _ := content.([]core.ContentPart)
+		for _, part := range parts {
+			if part.Type != "text" {
+				return chatMessage{}, fmt.Errorf("tool messages only support text content with Cohere")
+			}
+		}
 		out.ToolCallID = message.ToolCallID
 		out.Content = cohereToolResult(core.ExtractTextContent(message.Content))
 		return out, nil
