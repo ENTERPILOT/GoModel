@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // RawProviderConfig is the YAML-sourced provider configuration before env var
 // overrides, credential filtering, or resilience merging. Exported so the
 // providers package can resolve it into a fully-configured ProviderConfig.
@@ -71,13 +73,13 @@ type RawProviderConfig struct {
 }
 
 // HasProxy reports whether the provider sets proxy_url or a proxy for any of
-// its API keys.
+// its API keys. Blank values do not count, as provider resolution trims them.
 func (p RawProviderConfig) HasProxy() bool {
-	if p.ProxyURL != "" {
+	if strings.TrimSpace(p.ProxyURL) != "" {
 		return true
 	}
 	for _, proxy := range p.APIKeyProxyURLs {
-		if proxy != "" {
+		if strings.TrimSpace(proxy) != "" {
 			return true
 		}
 	}

@@ -147,8 +147,8 @@ type RealtimeRouter interface {
 
 // RealtimeHTTPTarget describes an upstream HTTPS endpoint for realtime call
 // signaling (WebRTC SDP exchange, ephemeral client secrets). Like the websocket
-// target, it carries only the dial URL and the credential headers to inject;
-// headers must never be logged.
+// target, it carries the URL, the credential headers to inject, and the
+// provider's outbound client; headers must never be logged.
 type RealtimeHTTPTarget struct {
 	URL     string
 	Headers http.Header
