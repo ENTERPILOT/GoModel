@@ -1,7 +1,6 @@
 package virtualmodels
 
 import (
-	"context"
 	"log/slog"
 	"sort"
 	"strings"
@@ -40,58 +39,6 @@ func (s *Service) ResolveFailovers(resolution *core.RequestModelResolution, _ co
 		chain = append(chain, leaf.selector)
 	}
 	return chain
-}
-
-// RecordFailover moves the session a request belongs to onto the failover
-// target that served it, after the target the request was routed to failed.
-// The session's next requests then go there first and stay there, even once
-// the original target recovers: a session that bounced back would find a
-// cold prompt cache and abandon the one it just warmed. Every redirect on the
-// route to served is re-pinned to the leg leading there, so a chain keeps the
-// session on the subtree that answered. A redirect without session affinity,
-// or whose route selector owns affinity (adaptive, plugin), is left alone.
-//
-// Each pin is committed against the leg the request was routed through: a
-// session that another request re-pinned meanwhile keeps that pin, so two
-// concurrent requests failing over to different targets do not split it.
-func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestModelResolution, served core.ModelSelector) {
-	if s == nil || resolution == nil || !resolution.AliasApplied || resolution.Requested.ExplicitProvider {
-		return
-	}
-	session := core.SessionIDFromContext(ctx)
-	if session == "" {
-		return
-	}
-	snap := s.snapshot()
-	entry, ok := snap.failoverEntry(resolution)
-	if !ok {
-		return
-	}
-	servedModel := served.QualifiedModel()
-	route := snap.routeTo(entry, func(target resolvedTarget) bool { return target.qualified == servedModel })
-	if route == nil {
-		return
-	}
-	primary := resolution.ResolvedSelector
-	routed := snap.routeTo(entry, func(target resolvedTarget) bool {
-		return targetMatches(target, primary) || s.routed(target) == primary
-	})
-	for i, hop := range route {
-		if !hop.entry.followsFailover() {
-			continue
-		}
-		// observed is the leg this request took at this level. A level off
-		// the routed path was not consulted, so it is pinned only when it
-		// holds no live pin.
-		observed := ""
-		if i < len(routed) && routed[i].entry == hop.entry {
-			observed = routed[i].leg
-		}
-		if observed == hop.leg {
-			continue
-		}
-		s.sticky.repin(hop.entry.vm.Source, session, observed, hop.leg)
-	}
 }
 
 // failoverEntry returns the enabled redirect whose targets back a request's

@@ -181,7 +181,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		choice := pick()
 		qualified := s.sticky.resolve(entry.vm.Source, sessionID,
 			viable,
-			pinCandidate(entry, choice),
+			pinCandidate(entry, choice.qualified),
 		)
 		if target, ok := poolTarget(pool, qualified); ok {
 			return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
@@ -201,11 +201,11 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 // primary is unavailable or saturated, or one that served the session after
 // the primary failed (see RecordFailover) — so the session stays on the cache
 // it warmed there instead of returning to a cold primary once it recovers.
-func pinCandidate(entry *redirectEntry, choice resolvedTarget) string {
-	if normalizeStrategy(entry.strategy) == StrategyFailover && choice.qualified == entry.targets[0].qualified {
+func pinCandidate(entry *redirectEntry, choice string) string {
+	if normalizeStrategy(entry.strategy) == StrategyFailover && choice == entry.targets[0].qualified {
 		return ""
 	}
-	return choice.qualified
+	return choice
 }
 
 // concreteTarget turns a chosen target of entry into the concrete model to

@@ -4,6 +4,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   aliasRowCanRemove,
@@ -1074,6 +1076,21 @@ test("strategy is always shown; weights and the failover option follow targets a
   const blank = defaultVirtualModelForm();
   blank.targets = [{ model: "", weight: 1 }];
   assert.equal(vmFormStrategyPending(blank), false);
+});
+
+test("session keeping is offered for every strategy, failover included", () => {
+  // Under failover it keeps a session on the fallback that served it, so the
+  // checkbox must not sit inside any conditional block of the editor.
+  const source = readFileSync(
+    fileURLToPath(new URL("../src/pages/models/VirtualModelEditor.svelte", import.meta.url)),
+    "utf8",
+  );
+  const at = source.indexOf("bind:checked={vm.vmForm.session_affinity}");
+  assert.ok(at > 0, "editor renders the session keeping checkbox");
+  const before = source.slice(0, at);
+  const opened = (before.match(/\{#if /g) || []).length;
+  const closed = (before.match(/\{\/if\}/g) || []).length;
+  assert.equal(opened, closed, "session keeping checkbox is not conditional");
 });
 
 test("vmRoutingSummary spells out the effect on the source, warning when a real model is replaced", () => {

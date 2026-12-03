@@ -88,6 +88,7 @@ func TestExecuteWithFailoverResponseRecordsNothingWhenPrimaryServes(t *testing.T
 
 func TestTryFailoverStreamRecordsServingTarget(t *testing.T) {
 	o, workflow, recorder := recordingFixture()
+	ctx := core.WithSessionID(context.Background(), "sess-a")
 
 	primaryErr := core.NewProviderError("openai", http.StatusInternalServerError, "primary boom", nil)
 	call := func(selector core.ModelSelector, _, _ string) (io.ReadCloser, string, string, error) {
@@ -97,10 +98,11 @@ func TestTryFailoverStreamRecordsServingTarget(t *testing.T) {
 		return io.NopCloser(strings.NewReader("data")), "anthropic", "claude", nil
 	}
 
-	stream, _, err := tryFailoverStream(context.Background(), o, workflow, "openai/gpt-4o", "openai", primaryErr, call)
+	stream, _, err := tryFailoverStream(ctx, o, workflow, "openai/gpt-4o", "openai", primaryErr, call)
 
 	require.NoError(t, err)
 	require.NotNil(t, stream)
 	require.Equal(t, []string{"anthropic/claude"}, recorder.served)
+	require.Equal(t, []string{"sess-a"}, recorder.sessions)
 	stream.Close()
 }

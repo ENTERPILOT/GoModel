@@ -139,9 +139,11 @@ on it even after the original target recovers. Returning would find a cold
 provider prompt cache and abandon the one the fallback just warmed, and a
 flapping target would bounce the session between two cold caches.
 
-- **Failover strategy:** a session with no history still starts at the first
-  available target. Only a session that a lower entry has served — because
-  the entries above it failed or were unavailable — stays on that entry.
+- **Failover strategy:** a session with no pin still starts at the first
+  available target, and the first target is never pinned. A session is pinned
+  to a lower entry when that entry answers after the entries above it failed,
+  or when it is selected because the entries above it are unavailable or
+  rate-limited by GoModel. The session then stays on that entry.
 - **Round-robin and lowest cost:** the session's pin moves from the target
   that failed to the one that answered.
 - The session leaves the fallback when it becomes unavailable, disabled, or
@@ -150,16 +152,18 @@ flapping target would bounce the session between two cold caches.
   without a session are routed as before.
 
 Set `session_affinity: false` on the virtual model (untick **Session keeping**
-in the editor) to send every request to the first target again. The
-`adaptive` and `plugin` strategies leave this decision to their route
-selector. Pins are kept in memory per instance; see
+in the editor) to turn session pinning off: every request is routed by the
+strategy alone. For `strategy: failover` that means the first available
+target again; round-robin keeps rotating and lowest cost keeps choosing the
+cheapest target. The `adaptive` and `plugin` strategies leave this decision
+to their route selector. Pins are kept in memory per instance; see
 [Session Keeping](/features/session-keeping).
 
 ```yaml
 virtual_models:
   - source: resilient-chat
     strategy: failover
-    session_affinity: false   # default: true — sessions stay on the fallback
+    session_affinity: false   # default: true; false always starts at kimi-k2
     targets:
       - { model: kimicode/kimi-k2 }
       - { model: openai/gpt-4o }

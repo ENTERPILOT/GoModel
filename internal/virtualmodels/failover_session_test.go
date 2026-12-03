@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,7 @@ func sessionRequest(t *testing.T, svc *Service, source, session string) (context
 		Requested:        requested,
 		ResolvedSelector: resolution.Resolved,
 		AliasApplied:     applied,
+		VirtualModelPath: resolution.Path,
 	}
 }
 
@@ -161,18 +163,41 @@ func TestRecordFailover_IgnoresExplicitProviderRequests(t *testing.T) {
 	require.Empty(t, svc.sticky.entries, "a request that bypassed the redirect is not routed by its pins")
 }
 
-// Two requests of one session fail over concurrently to different targets:
-// the session must end up on one of them, not move with whichever wrote last.
+// Two requests of one session, both routed to the primary, fail over
+// concurrently to different targets and reach the commit together: the
+// first committed pin must stand rather than the last written one.
 func TestRecordFailover_ConcurrentFailoversKeepFirstPin(t *testing.T) {
 	t.Parallel()
-	svc := newBalancingService(t)
-	upsertBalancedVM(t, svc, StrategyFailover, nil)
+	for range 50 {
+		svc := newBalancingService(t)
+		upsertBalancedVM(t, svc, StrategyFailover, nil)
+		ctx, resolution := sessionRequest(t, svc, "smart", "sess-a")
 
-	ctx, resolution := sessionRequest(t, svc, "smart", "sess-a")
-	svc.RecordFailover(ctx, resolution, core.ModelSelector{Provider: "anthropic", Model: "claude"})
-	// The second was routed to the primary before the first re-pinned.
-	svc.RecordFailover(ctx, resolution, core.ModelSelector{Provider: "groq", Model: "llama"})
-	require.Equal(t, "anthropic/claude", resolveSession(t, svc, "smart", "sess-a"))
+		// The clock is read under the pin lock once per commit, so what the
+		// pin holds at the second read is what the first commit left.
+		key := stickyKey{source: "smart", session: "sess-a"}
+		var seen []string
+		svc.sticky.now = func() time.Time {
+			seen = append(seen, svc.sticky.entries[key].qualified)
+			return time.Now()
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, served := range []core.ModelSelector{{Provider: "anthropic", Model: "claude"}, {Provider: "groq", Model: "llama"}} {
+			wg.Go(func() {
+				<-start
+				svc.RecordFailover(ctx, resolution, served)
+			})
+		}
+		close(start)
+		wg.Wait()
+		svc.sticky.now = nil
+
+		require.Len(t, seen, 2)
+		require.Empty(t, seen[0])
+		require.NotEmpty(t, seen[1])
+		require.Equal(t, seen[1], svc.sticky.entries[key].qualified, "the first committed pin wins")
+	}
 }
 
 func TestRecordFailover_RacingFailoversSettleOnOneTarget(t *testing.T) {
@@ -249,4 +274,83 @@ func TestRedirectEntry_FollowsFailover(t *testing.T) {
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, tt.entry.followsFailover(), tt.name)
 	}
+}
+
+func TestRecordFailover_ProviderlessTargets(t *testing.T) {
+	t.Parallel()
+	catalog := fakeCatalog{supported: map[string]core.Model{
+		"gpt-4o": {ID: "gpt-4o"},
+		"llama":  {ID: "llama"},
+	}}
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+	upsertRedirect(t, svc, "resilient", StrategyFailover, "gpt-4o", "llama")
+
+	ctx, resolution := sessionRequest(t, svc, "resilient", "sess-a")
+	require.Equal(t, "gpt-4o", resolution.ResolvedQualifiedModel())
+	// The provider router names the provider each attempt ran on.
+	resolution.ResolvedSelector = core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
+	svc.RecordFailover(ctx, resolution, core.ModelSelector{Provider: "groq", Model: "llama"})
+
+	require.Equal(t, "llama", resolveSession(t, svc, "resilient", "sess-a"))
+}
+
+// Two branches reach the same concrete model. The session was routed through
+// the second; the pin must move off it even though the first declared branch
+// also leads to the model that failed.
+func TestRecordFailover_SharedLeafUsesTheRoutedBranch(t *testing.T) {
+	t.Parallel()
+	svc := newBalancingService(t)
+	upsertRedirect(t, svc, "left", StrategyFailover, "openai/gpt-4o", "local/mistral")
+	upsertRedirect(t, svc, "right", StrategyFailover, "openai/gpt-4o", "anthropic/claude")
+	upsertRedirect(t, svc, "root", StrategyRoundRobin, "left", "right", "groq/llama")
+
+	require.Equal(t, "openai/gpt-4o", resolveSession(t, svc, "root", "sess-x")) // left
+	require.Equal(t, "openai/gpt-4o", resolveSession(t, svc, "root", "sess-a")) // right
+	rootKey := stickyKey{source: "root", session: "sess-a"}
+	require.Equal(t, "right", svc.sticky.entries[rootKey].qualified)
+
+	failOver(t, svc, "root", "sess-a", "groq/llama")
+	require.Equal(t, "groq/llama", svc.sticky.entries[rootKey].qualified)
+	require.Equal(t, "groq/llama", resolveSession(t, svc, "root", "sess-a"))
+}
+
+// A session failed over into an inner redirect, came back to the primary,
+// and later failed over into the inner redirect again. The inner pin left
+// from the first visit must follow the target that answered this time.
+func TestRecordFailover_MovesStaleInnerPin(t *testing.T) {
+	t.Parallel()
+	svc := newBalancingService(t)
+	upsertRedirect(t, svc, "inner", StrategyRoundRobin, "groq/llama", "local/mistral")
+	upsertRedirect(t, svc, "outer", StrategyFailover, "openai/gpt-4o", "inner")
+	innerKey := stickyKey{source: "inner", session: "sess-a"}
+	outerKey := stickyKey{source: "outer", session: "sess-a"}
+
+	failOver(t, svc, "outer", "sess-a", "groq/llama")
+	require.Equal(t, "groq/llama", resolveSession(t, svc, "outer", "sess-a"))
+
+	failOver(t, svc, "outer", "sess-a", "openai/gpt-4o")
+	require.NotContains(t, svc.sticky.entries, outerKey, "failing back to the primary releases the pin")
+	require.Equal(t, "groq/llama", svc.sticky.entries[innerKey].qualified)
+	require.Equal(t, "openai/gpt-4o", resolveSession(t, svc, "outer", "sess-a"))
+
+	failOver(t, svc, "outer", "sess-a", "local/mistral")
+	require.Equal(t, "local/mistral", svc.sticky.entries[innerKey].qualified)
+	require.Equal(t, "local/mistral", resolveSession(t, svc, "outer", "sess-a"))
+}
+
+// Failing back to a failover-strategy redirect's primary releases the pin
+// instead of pinning the primary, so a later reorder takes effect.
+func TestRecordFailover_FailoverStrategyNeverPinsPrimary(t *testing.T) {
+	t.Parallel()
+	svc := newBalancingService(t)
+	upsertRedirect(t, svc, "smart", StrategyFailover, "openai/gpt-4o", "groq/llama")
+
+	failOver(t, svc, "smart", "sess-a", "groq/llama")
+	require.Equal(t, "groq/llama", resolveSession(t, svc, "smart", "sess-a"))
+	failOver(t, svc, "smart", "sess-a", "openai/gpt-4o")
+	require.Empty(t, svc.sticky.entries)
+
+	upsertRedirect(t, svc, "smart", StrategyFailover, "anthropic/claude", "openai/gpt-4o")
+	require.Equal(t, "anthropic/claude", resolveSession(t, svc, "smart", "sess-a"))
 }
