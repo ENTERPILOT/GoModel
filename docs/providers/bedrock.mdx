@@ -191,6 +191,10 @@ combines with it follows the [models mode](/advanced/config-yaml#models-modes)
 (by default only the configured models are served). To change the mode for
 Bedrock only, set `BEDROCK_MODELS_MODE` (YAML: `providers.<name>.models_mode`).
 
+`bedrock:ListFoundationModels` is optional when models are configured: without
+that grant GoModel serves the configured list and only skips the upstream
+metadata. The `fallback` and `merge` modes still need it to add upstream models.
+
 ## Multiple Bedrock providers
 
 Use suffixed env vars to register separate Bedrock instances:
