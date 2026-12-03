@@ -25,7 +25,17 @@ var ErrPartialWrite = errors.New("partial write failure")
 type PartialWriteError struct {
 	TotalEntries int
 	FailedCount  int
-	Cause        mongo.BulkWriteException
+	// FailedIDs names the entries the server rejected. A replayed ID is not
+	// among them: the entry is already stored, as the SQL stores treat it.
+	FailedIDs []string
+	Cause     mongo.BulkWriteException
+}
+
+// FailedEntryIDs names the entries that were not stored. It knows them only
+// when every failure is a per-document write error; a write concern error
+// leaves the fate of the whole batch unknown.
+func (e *PartialWriteError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, e.Cause.WriteConcernError == nil
 }
 
 func (e *PartialWriteError) Error() string {
@@ -249,6 +259,7 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) erro
 			return &PartialWriteError{
 				TotalEntries: len(entries),
 				FailedCount:  failedCount,
+				FailedIDs:    rejectedEntryIDs(entries, bulkErr.WriteErrors),
 				Cause:        bulkErr,
 			}
 		}
@@ -256,6 +267,32 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*LogEntry) erro
 	}
 
 	return nil
+}
+
+// rejectedEntryIDs maps the server's write errors back to entry IDs.
+func rejectedEntryIDs(entries []*LogEntry, writeErrors []mongo.BulkWriteError) []string {
+	var ids []string
+	for _, we := range writeErrors {
+		if isReplayedID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
+			continue
+		}
+		ids = append(ids, entries[we.Index].ID)
+	}
+	return ids
+}
+
+// isReplayedID reports whether a write error is a duplicate of an _id that is
+// already stored. A conflict on any other unique index rejected the entry.
+func isReplayedID(we mongo.WriteError) bool {
+	if !mongo.IsDuplicateKeyError(we) {
+		return false
+	}
+	keyPattern, ok := we.Raw.Lookup("keyPattern").DocumentOK()
+	if !ok {
+		return false
+	}
+	keys, err := keyPattern.Elements()
+	return err == nil && len(keys) == 1 && keys[0].Key() == "_id"
 }
 
 // Flush is a no-op for MongoDB as writes are synchronous.
