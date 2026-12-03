@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 
 	"github.com/google/uuid"
 
@@ -1001,32 +1002,44 @@ func copyStopSequences(model string, raw json.RawMessage, cfg map[string]any) {
 }
 
 func copyResponseFormat(raw json.RawMessage, cfg map[string]any) {
-	if len(raw) == 0 {
+	if !json.Valid(raw) {
 		return
 	}
-	var responseFormat map[string]any
-	if err := json.Unmarshal(raw, &responseFormat); err != nil {
-		return
-	}
-	formatType, _ := responseFormat["type"].(string)
-	switch formatType {
+	switch gjson.GetBytes(raw, "type").String() {
 	case "json_object":
 		cfg["responseMimeType"] = "application/json"
 	case "json_schema":
 		cfg["responseMimeType"] = "application/json"
-		if schemaObj, ok := responseFormat["json_schema"].(map[string]any); ok {
-			if schema, ok := schemaObj["schema"]; ok {
-				// responseJsonSchema accepts standard JSON Schema (like the
-				// tools' parametersJsonSchema), while responseSchema is an
-				// OpenAPI subset that rejects common keywords such as
-				// additionalProperties, which OpenAI strict schemas require.
-				if schemaMap, isMap := schema.(map[string]any); isMap {
-					delete(schemaMap, "$schema")
-				}
-				cfg["responseJsonSchema"] = schema
-			}
+		// responseJsonSchema accepts standard JSON Schema (like the tools'
+		// parametersJsonSchema), while responseSchema is an OpenAPI subset
+		// that rejects common keywords such as additionalProperties, which
+		// OpenAI strict schemas require.
+		if schema := gjson.GetBytes(raw, "json_schema.schema"); schema.Exists() {
+			cfg["responseJsonSchema"] = responseJSONSchema(schema)
 		}
 	}
+}
+
+// responseJSONSchema returns a response schema as the client wrote it, without
+// the $schema keyword Gemini rejects. The schema is not decoded: Gemini writes
+// the properties of its answer in the order the schema lists them, and a map
+// would sort them and round integer bounds above 2^53.
+func responseJSONSchema(schema gjson.Result) json.RawMessage {
+	if !schema.IsObject() {
+		return json.RawMessage(schema.Raw)
+	}
+	out := []byte{'{'}
+	schema.ForEach(func(key, value gjson.Result) bool {
+		if key.String() == "$schema" {
+			return true
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		out = append(append(append(out, key.Raw...), ':'), value.Raw...)
+		return true
+	})
+	return append(out, '}')
 }
 
 func copyGoogleThinkingConfig(raw json.RawMessage, cfg map[string]any) {
