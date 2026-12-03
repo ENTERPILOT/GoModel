@@ -401,6 +401,24 @@ func TestLoggerFlushBatchPublishesFailedLiveEvent(t *testing.T) {
 	require.Same(t, entry, events[0].entry)
 }
 
+func TestLoggerFlushBatchPublishesFailedOnlyForNamedEntries(t *testing.T) {
+	publisher := &capturingRequestLogLivePublisher{}
+	err := &FailedEntriesError{FailedIDs: []string{"bad"}, errs: []error{errors.New("write failed")}}
+	logger := &Logger{store: failingStore{err: err}}
+	logger.SetLivePublisher(publisher)
+
+	good := &LogEntry{ID: "good", Timestamp: time.Now()}
+	bad := &LogEntry{ID: "bad", Timestamp: time.Now()}
+	logger.flushBatch([]*LogEntry{good, bad})
+
+	events := publisher.snapshot()
+	require.Len(t, events, 2)
+	assert.Equal(t, LiveEventRequestLogFlushed, events[0].eventType)
+	assert.Same(t, good, events[0].entry)
+	assert.Equal(t, LiveEventRequestLogFailed, events[1].eventType)
+	assert.Same(t, bad, events[1].entry)
+}
+
 func TestMiddleware_UsesIngressFrameRequestBodyWithoutReadingStream(t *testing.T) {
 	logger := &capturingLogger{
 		cfg: Config{Enabled: true, LogBodies: true},

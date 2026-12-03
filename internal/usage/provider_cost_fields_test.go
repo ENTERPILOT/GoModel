@@ -65,6 +65,7 @@ func TestProviderCostFields_CoverEveryProviderReportedCost(t *testing.T) {
 		{provider: "openrouter", rawData: map[string]any{providerCostMember: 0.5}, source: CostSourceOpenRouterCredits},
 		{provider: "xai", rawData: map[string]any{providerCostTicksMember: 5e9}, source: CostSourceXAITicks},
 		{provider: "edenai", rawData: map[string]any{providerCostMember: 0.5}, source: CostSourceEdenAICost},
+		{provider: "trustedrouter", rawData: map[string]any{providerCostMicrosMember: 32.0}, source: CostSourceTrustedRouterCost},
 	}
 	for _, tt := range tests {
 		result := CalculateUsageCost(10, 5, tt.rawData, tt.provider, nil)
@@ -87,6 +88,7 @@ func TestIsProviderCostField(t *testing.T) {
 		{name: "COST", want: true},
 		{name: "coſt", want: true},
 		{name: "cost_in_usd_ticks", want: true},
+		{name: "cost_microdollars", want: true},
 		{name: "Cost_Details", want: true},
 		{name: "cost", root: true, want: true},
 		{name: "cost_details", root: true},

@@ -1490,15 +1490,15 @@ type geminiModalityTokenCount struct {
 	TokenCount int    `json:"tokenCount"`
 }
 
+// finishReasonFromGemini maps a Gemini finish reason to an OpenAI finish_reason.
+//
+// MAX_TOKENS, CONTINUATION, and the safety reasons keep their mapping even when
+// the candidate also produced tool calls. Those turns were cut off or filtered,
+// so a tool call may hold incomplete arguments and must not look ready to run.
+// Any other reason with tool calls is "tool_calls".
 func finishReasonFromGemini(reason string, hasToolCalls bool) string {
-	if hasToolCalls {
-		return "tool_calls"
-	}
-	switch strings.ToUpper(strings.TrimSpace(reason)) {
-	case "", "FINISH_REASON_UNSPECIFIED":
-		return ""
-	case "STOP":
-		return "stop"
+	normalized := strings.ToUpper(strings.TrimSpace(reason))
+	switch normalized {
 	case "MAX_TOKENS", "CONTINUATION":
 		// CONTINUATION is Gemini 4's long-decode cut: the per-request output
 		// cap was hit and the candidate carries a continuationToken to resume
@@ -1506,6 +1506,15 @@ func finishReasonFromGemini(reason string, hasToolCalls bool) string {
 		return "length"
 	case "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return "content_filter"
+	}
+	if hasToolCalls {
+		return "tool_calls"
+	}
+	switch normalized {
+	case "", "FINISH_REASON_UNSPECIFIED":
+		return ""
+	case "STOP":
+		return "stop"
 	default:
 		return strings.ToLower(reason)
 	}

@@ -156,7 +156,7 @@ func TestBuildConverseParts_BasicRequest(t *testing.T) {
 		},
 	}
 
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, req.Model, awssdk.ToString(parts.modelID))
 	require.Len(t, parts.system, 1)
@@ -177,7 +177,7 @@ func TestBuildConverseParts_MaxCompletionTokensFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("256"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
@@ -194,14 +194,14 @@ func TestBuildConverseParts_MaxTokensWinsOverFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("999"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
 	assert.Equal(t, int32(128), got)
 }
 
 func TestBuildConverseParts_RejectsEmptyModel(t *testing.T) {
-	_, err := buildConverseParts(&core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
+	_, err := buildConverseParts(t.Context(), &core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -229,7 +229,7 @@ func TestBuildConverseParts_MergesParallelToolResults(t *testing.T) {
 			{Role: "tool", ToolCallID: "call_2", Content: "Tokyo 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	// Expect: user(text), assistant(2 tool_use), user(2 tool_result) — three messages.
@@ -255,7 +255,7 @@ func TestBuildConverseParts_TopPFromExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.7"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -270,7 +270,7 @@ func TestBuildConverseParts_TopPFromTypedField(t *testing.T) {
 		Messages: []core.Message{{Role: "user", Content: "hi"}},
 		TopP:     &topP,
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -288,7 +288,7 @@ func TestBuildConverseParts_TypedTopPWinsOverExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.2"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -303,7 +303,7 @@ func TestBuildConverseParts_RejectsMaxTokensOverflow(t *testing.T) {
 		MaxTokens: &overflow,
 		Messages:  []core.Message{{Role: "user", Content: "hi"}},
 	}
-	_, err := buildConverseParts(req)
+	_, err := buildConverseParts(t.Context(), req)
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -332,7 +332,7 @@ func TestBuildConverseParts_ToolResultBatchesDoNotAliasAcrossTurns(t *testing.T)
 			{Role: "tool", ToolCallID: "c3", Content: "C: snowy"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	collectIDs := func(content []brtypes.ContentBlock) []string {
@@ -379,7 +379,7 @@ func TestBuildConverseParts_MergesUserTextAfterToolResult(t *testing.T) {
 			{Role: "user", Content: "thanks!"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -415,7 +415,7 @@ func TestBuildConverseParts_AssistantToolCallsRoundtrip(t *testing.T) {
 			{Role: "tool", ToolCallID: "tool_call_1", Content: "Sunny, 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -797,7 +797,7 @@ func TestGatewayCachePointUsesJSONBooleanAndNeverCreatesEmptyMessage(t *testing.
 	})
 	require.False(t, isGatewayCachePoint(falseFields))
 
-	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}})
+	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}}, false)
 	require.NoError(t, err)
 	require.Empty(t, messages)
 }
@@ -988,7 +988,7 @@ func TestBuildConverseParts_StopSequences(t *testing.T) {
 					"stop": json.RawMessage(tt.stop),
 				}),
 			}
-			parts, err := buildConverseParts(req)
+			parts, err := buildConverseParts(t.Context(), req)
 			require.NoError(t, err)
 			if tt.want == nil {
 				assert.Nil(t, parts.infCfg)
