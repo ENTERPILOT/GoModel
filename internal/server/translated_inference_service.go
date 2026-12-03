@@ -477,6 +477,7 @@ func (s *translatedInferenceService) storeResponseSnapshotAsync(ctx context.Cont
 		ProviderResponseID: resp.ID,
 		RequestID:          requestID,
 		UserPath:           core.UserPathFromContext(ctx),
+		SessionID:          core.SessionIDFromContext(ctx),
 		WorkflowVersionID:  workflow.WorkflowVersionID(),
 	})
 	if err != nil {

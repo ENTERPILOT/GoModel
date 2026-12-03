@@ -476,7 +476,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// handler returns, so persisted entries carry it even though they are
 	// created earlier in the chain.
 	if cfg != nil && cfg.SessionDetector != nil {
-		e.Use(sessionCapture(cfg.SessionDetector, cfg.RequestLogReader, !authMiddlewareRegistered))
+		e.Use(sessionCapture(cfg.SessionDetector, cfg.RequestLogReader, handler.previousResponseSession, !authMiddlewareRegistered))
 	}
 
 	// LiteLLM tags become labels post-auth (only authenticated bodies are

@@ -160,7 +160,9 @@ support, not every individual model capability exposed by an upstream provider.
   AWS and selects the required `/openai/v1/responses` upstream path.
 - **Fireworks AI** — model IDs are account-scoped paths such as
   `accounts/fireworks/models/gpt-oss-120b`; use them verbatim in requests and
-  in `FIREWORKS_MODELS`.
+  in `FIREWORKS_MODELS`. Chat completion requests include the detected
+  [session id](/features/session-keeping) in the `x-session-affinity` header;
+  requests without a detected session omit the header.
 - **ElevenLabs** — a voice-only provider: `/v1/audio/speech` (text-to-speech),
   `/v1/audio/transcriptions` (speech-to-text), and `/v1/realtime` (Scribe
   Realtime transcription) are supported, but chat, `/v1/responses`, and
