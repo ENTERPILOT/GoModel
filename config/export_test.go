@@ -88,6 +88,11 @@ func TestExportYAMLProviders(t *testing.T) {
 			APIKey:   "sk-ant-env",
 			ProxyURL: "socks5://user:proxy-pass@10.0.0.1:1080",
 		},
+		"accounts": {
+			Type:            "groq",
+			APIKeys:         []string{"${vault:openai}", "sk-second-account"},
+			APIKeyProxyURLs: []string{"http://egress-a:3128", "socks5://user:key-proxy-pass@10.0.0.2:1080"},
+		},
 	}
 
 	out := exportYAML(t, secrets, buildDefaultConfig(), providers, []string{"ANTHROPIC_API_KEY=sk-ant-env"})
@@ -97,7 +102,9 @@ func TestExportYAMLProviders(t *testing.T) {
 	assert.Equal(t, "https://api.openai.com/v1", exportedValue(t, out, "providers", "openai", "base_url"))
 	assert.Equal(t, "${env:ANTHROPIC_API_KEY}", exportedValue(t, out, "providers", "proxied", "api_key"))
 	assert.Equal(t, "${env:GOMODEL_PROVIDERS_PROXIED_PROXY_URL}", exportedValue(t, out, "providers", "proxied", "proxy_url"))
-	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass"} {
+	assert.Contains(t, out, "- http://egress-a:3128")
+	assert.Contains(t, out, `- "${env:GOMODEL_PROVIDERS_ACCOUNTS_API_KEY_PROXY_URLS_1}"`)
+	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass", "sk-second-account"} {
 		assert.NotContains(t, out, secret)
 	}
 }

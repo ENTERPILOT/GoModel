@@ -40,6 +40,12 @@ type RawProviderConfig struct {
 	// Empty keeps the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY
 	// behaviour. Set it via `proxy_url:` or `<PROVIDER>_PROXY_URL`.
 	ProxyURL string `yaml:"proxy_url" export:"url"`
+	// APIKeyProxyURLs gives API keys their own proxy, for a provider holding
+	// the keys of several accounts that must each leave through their own
+	// egress. Entry i is the proxy of `api_keys[i]`; an empty entry, a missing
+	// one, and `api_key` use ProxyURL. Set it via `api_key_proxy_urls:` or
+	// `<PROVIDER>_PROXY_URL_<n>` for `<PROVIDER>_API_KEY_<n>`.
+	APIKeyProxyURLs []string `yaml:"api_key_proxy_urls" export:"url"`
 	// InferenceObjective is the trusted llm-d InferenceObjective name injected
 	// into outbound requests. It is ignored by provider types other than llmd.
 	InferenceObjective string `yaml:"inference_objective"`

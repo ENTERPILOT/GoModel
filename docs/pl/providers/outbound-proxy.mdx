@@ -50,6 +50,62 @@ To samo ustawienie to pole **Outbound proxy URL** w edytorze providera w dashboa
 wśród pól zaawansowanych. Po zapisaniu hasło jest maskowane; edycja innego pola
 ponownie wysyła zamaskowaną wartość, a gateway zachowuje zapisaną.
 
+## Osobne proxy dla każdego klucza API
+
+Provider z [kilkoma kluczami API](/pl/providers/key-rotation) wysyła każdy klucz
+przez to samo proxy. Nadaj kluczowi własne proxy, gdy klucze należą do różnych
+kont, z których każde musi wychodzić z własnego adresu, na przykład dwa konta
+z osobnymi allowlistami IP. Jeden provider obsługuje wtedy wszystkie konta,
+z jedną listą modeli i jednym zestawem budżetów.
+
+W `config.yaml` pole `api_key_proxy_urls` podaje proxy w kolejności `api_keys`:
+
+```yaml
+providers:
+  groq:
+    type: groq
+    api_keys:
+      - "${GROQ_ACCOUNT_A_KEY}"
+      - "${GROQ_ACCOUNT_B_KEY}"
+    api_key_proxy_urls:
+      - "socks5://user:pass@10.0.0.1:1080"
+      - "socks5://user:pass@10.0.0.2:1080"
+```
+
+W zmiennych środowiskowych `<PROVIDER>_PROXY_URL_<n>` to proxy klucza
+`<PROVIDER>_API_KEY_<n>`. Slot 1 to także nienumerowany `<PROVIDER>_API_KEY`,
+chyba że ustawiono również `<PROVIDER>_API_KEY_1`:
+
+```bash
+GROQ_API_KEY_1=gsk-account-a
+GROQ_PROXY_URL_1=socks5://user:pass@10.0.0.1:1080
+GROQ_API_KEY_2=gsk-account-b
+GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
+```
+
+- Klucz bez własnego proxy używa `proxy_url` providera, a potem ustawień proxy
+  całego gatewaya. Zostaw wpis pusty (`""`) dla takiego klucza; `api_key` nigdy
+  nie ma własnego proxy, więc wpisz wszystkie klucze w `api_keys`.
+- Każdy request wychodzi przez proxy klucza, z którym jest wysyłany, także
+  wykrywanie modeli.
+- Request, którego klucz został wymieniony w trakcie wysyłania, kończy się
+  błędem, zamiast wyjść przez proxy innego konta.
+- Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
+  serwery MCP providera są wysyłane poza własnymi połączeniami providera:
+  używają ustawień proxy całego gatewaya, a nie `proxy_url` ani proxy klucza.
+- Nieprawidłowy URL proxy powoduje pominięcie providera przy starcie, tak jak
+  nieprawidłowy `proxy_url`. Tak samo działa proxy zapisane jako `${VAR}`, gdy
+  `VAR` nie jest ustawiona: klucz nigdy nie wychodzi bez swojego proxy.
+- Więcej proxy niż kluczy, `<PROVIDER>_PROXY_URL_<n>` bez klucza w slocie
+  `<n>` albo jeden klucz podany dwa razy z dwoma różnymi proxy zatrzymuje
+  start.
+- Klucze ze środowiska zastępują klucze z `config.yaml`. Proxy ustawione
+  w `config.yaml` zostaje przy swoim kluczu, gdy środowisko dostarcza ten sam
+  klucz, a start zatrzymuje się, gdy go nie dostarcza.
+
+Proxy per klucz ustawia się w `config.yaml` lub w środowisku; dashboard
+pokazuje jedno proxy na providera.
+
 ## Obsługiwane proxy
 
 | Schemat | Typ proxy |
@@ -66,8 +122,10 @@ query lub fragment są odrzucane przy starcie i w dashboardzie.
 
 ## Zasady
 
-- `proxy_url` providera dotyczy wszystkiego, co ten provider wysyła: wykrywania
-  modeli, inferencji, streamingu, plików i batchy.
+- `proxy_url` providera dotyczy tego, co ten provider wysyła własnymi
+  połączeniami: wykrywania modeli, inferencji, streamingu, plików i batchy.
+  Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
+  serwery MCP używają zamiast tego ustawień proxy całego gatewaya.
 - Provider z `proxy_url` ignoruje `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY`.
   Provider bez niego zachowuje zachowanie obowiązujące dla całego procesu.
 - Nieprawidłowy `proxy_url` to błąd konfiguracji: provider jest pomijany przy
