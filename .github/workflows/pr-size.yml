@@ -145,27 +145,26 @@ jobs:
           script: |
             const { execFileSync } = require("node:child_process");
 
-            // Find the PR from the triggering run's head instead of trusting anything
+            // Find the PRs from the triggering run's head instead of trusting anything
             // the unprivileged run produced. Fork PRs leave workflow_run.pull_requests
-            // empty, so list open PRs by head owner and branch.
+            // empty, so list open PRs by head owner and branch. One branch can back PRs
+            // against several bases, so size each one. Each PR is sized at its current
+            // head, not run.head_sha, so whichever run survives the concurrency group
+            // leaves the right label even if an older run started last.
             const run = context.payload.workflow_run;
+            const headLabel = `${run.head_repository.owner.login}:${run.head_branch}`;
             const { data: pulls } = await github.rest.pulls.list({
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: "open",
-              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              head: headLabel,
               per_page: 100,
             });
-            const pull = pulls.find((candidate) => candidate.head.sha === run.head_sha);
-            if (!pull) {
-              core.info(`No open PR has head ${run.head_sha}; a newer run will label it.`);
+            if (pulls.length === 0) {
+              core.info(`No open PR has head ${headLabel}.`);
               return;
             }
 
-            const issueNumber = pull.number;
-            const baseSha = pull.base.sha;
-            const headSha = pull.head.sha;
-            const headTrackingRef = `refs/remotes/pr-size/${issueNumber}`;
             const managedLabels = JSON.parse(process.env.PR_SIZE_LABELS_JSON ?? "[]");
             const managedLabelNames = new Set(managedLabels.map((label) => label.name));
             // Keep this aligned with the repo's Go test entrypoints and test-only support files.
@@ -222,101 +221,108 @@ jobs:
               return "size:XXL";
             };
 
-            execFileSync("git", ["fetch", "--no-tags", "origin", baseSha], {
-              stdio: "inherit",
-            });
+            for (const pull of pulls) {
+              const issueNumber = pull.number;
+              const baseSha = pull.base.sha;
+              const headSha = pull.head.sha;
+              const headTrackingRef = `refs/remotes/pr-size/${issueNumber}`;
 
-            execFileSync(
-              "git",
-              ["fetch", "--no-tags", "origin", `+refs/pull/${issueNumber}/head:${headTrackingRef}`],
-              {
+              execFileSync("git", ["fetch", "--no-tags", "origin", baseSha], {
                 stdio: "inherit",
-              },
-            );
+              });
 
-            const resolvedHeadSha = execFileSync("git", ["rev-parse", headTrackingRef], {
-              encoding: "utf8",
-            }).trim();
-
-            if (resolvedHeadSha !== headSha) {
-              core.warning(
-                `Fetched head SHA ${resolvedHeadSha} does not match pull request head SHA ${headSha}; using fetched ref for sizing.`,
-              );
-            }
-
-            execFileSync("git", ["cat-file", "-e", `${baseSha}^{commit}`], {
-              stdio: "inherit",
-            });
-
-            const diffArgs = [
-              "diff",
-              "--numstat",
-              "--ignore-all-space",
-              "--ignore-blank-lines",
-              `${baseSha}...${resolvedHeadSha}`,
-            ];
-
-            const totalChangedLines = sumNumstat(
               execFileSync(
                 "git",
-                diffArgs,
-                { encoding: "utf8" },
-              ),
-            );
-            const nonTestChangedLines = sumNumstat(
-              execFileSync("git", [...diffArgs, "--", ".", ...testExcludePathspecs], {
+                ["fetch", "--no-tags", "origin", `+refs/pull/${issueNumber}/head:${headTrackingRef}`],
+                {
+                  stdio: "inherit",
+                },
+              );
+
+              const resolvedHeadSha = execFileSync("git", ["rev-parse", headTrackingRef], {
                 encoding: "utf8",
-              }),
-            );
-            const testChangedLines = Math.max(0, totalChangedLines - nonTestChangedLines);
+              }).trim();
 
-            const changedLines = nonTestChangedLines === 0 ? testChangedLines : nonTestChangedLines;
-            const nextLabelName = resolveSizeLabel(changedLines);
-
-            const { data: currentLabels } = await github.rest.issues.listLabelsOnIssue({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: issueNumber,
-              per_page: 100,
-            });
-
-            for (const label of currentLabels) {
-              if (!managedLabelNames.has(label.name) || label.name === nextLabelName) {
-                continue;
+              if (resolvedHeadSha !== headSha) {
+                core.warning(
+                  `Fetched head SHA ${resolvedHeadSha} does not match pull request head SHA ${headSha}; using fetched ref for sizing.`,
+                );
               }
 
-              try {
-                await github.rest.issues.removeLabel({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: issueNumber,
-                  name: label.name,
-                });
-              } catch (removeError) {
-                if (removeError.status !== 404) {
-                  throw removeError;
-                }
-              }
-            }
+              execFileSync("git", ["cat-file", "-e", `${baseSha}^{commit}`], {
+                stdio: "inherit",
+              });
 
-            if (!currentLabels.some((label) => label.name === nextLabelName)) {
-              await github.rest.issues.addLabels({
+              const diffArgs = [
+                "diff",
+                "--numstat",
+                "--ignore-all-space",
+                "--ignore-blank-lines",
+                `${baseSha}...${resolvedHeadSha}`,
+              ];
+
+              const totalChangedLines = sumNumstat(
+                execFileSync(
+                  "git",
+                  diffArgs,
+                  { encoding: "utf8" },
+                ),
+              );
+              const nonTestChangedLines = sumNumstat(
+                execFileSync("git", [...diffArgs, "--", ".", ...testExcludePathspecs], {
+                  encoding: "utf8",
+                }),
+              );
+              const testChangedLines = Math.max(0, totalChangedLines - nonTestChangedLines);
+
+              const changedLines = nonTestChangedLines === 0 ? testChangedLines : nonTestChangedLines;
+              const nextLabelName = resolveSizeLabel(changedLines);
+
+              const { data: currentLabels } = await github.rest.issues.listLabelsOnIssue({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: issueNumber,
-                labels: [nextLabelName],
+                per_page: 100,
               });
+
+              for (const label of currentLabels) {
+                if (!managedLabelNames.has(label.name) || label.name === nextLabelName) {
+                  continue;
+                }
+
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issueNumber,
+                    name: label.name,
+                  });
+                } catch (removeError) {
+                  if (removeError.status !== 404) {
+                    throw removeError;
+                  }
+                }
+              }
+
+              if (!currentLabels.some((label) => label.name === nextLabelName)) {
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  labels: [nextLabelName],
+                });
+              }
+
+              const classification =
+                nonTestChangedLines === 0
+                  ? testChangedLines > 0
+                    ? "test-only PR"
+                    : "no line changes"
+                  : testChangedLines > 0
+                    ? "test lines excluded"
+                    : "all non-test changes";
+
+              core.info(
+                `PR #${issueNumber}: ${nonTestChangedLines} non-test lines, ${testChangedLines} test lines, ${changedLines} effective lines -> ${nextLabelName} (${classification})`,
+              );
             }
-
-            const classification =
-              nonTestChangedLines === 0
-                ? testChangedLines > 0
-                  ? "test-only PR"
-                  : "no line changes"
-                : testChangedLines > 0
-                  ? "test lines excluded"
-                  : "all non-test changes";
-
-            core.info(
-              `PR #${issueNumber}: ${nonTestChangedLines} non-test lines, ${testChangedLines} test lines, ${changedLines} effective lines -> ${nextLabelName} (${classification})`,
-            );
