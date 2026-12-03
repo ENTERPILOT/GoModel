@@ -158,12 +158,25 @@ func splitKeys(keys []string) (string, []string) {
 // the export.
 func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []string) {
 	raw := m.toRawProviderConfig()
-	raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
+	// Proxies pair with api_keys by position, so a credential that sets any
+	// keeps every key there.
+	listed := slices.ContainsFunc(m.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" })
+	if listed {
+		raw.APIKey, raw.APIKeys = "", slices.Clone(m.APIKeys)
+		raw.APIKeyProxyURLs = slices.Clone(m.APIKeyProxyURLs)
+	} else {
+		raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
+	}
 	var references []string
 	for i := range m.APIKeys {
-		references = append(references, apiKeyPath(m.Name, i, false))
+		references = append(references, apiKeyPath(m.Name, i, listed))
 	}
 	prefix := "providers." + m.Name + "."
+	for i, proxy := range raw.APIKeyProxyURLs {
+		if proxy != "" {
+			references = append(references, prefix+"api_key_proxy_urls["+strconv.Itoa(i)+"]")
+		}
+	}
 	for field, value := range map[string]string{
 		"service_account_json":        m.ServiceAccountJSON,
 		"service_account_json_base64": m.ServiceAccountJSONBase64,

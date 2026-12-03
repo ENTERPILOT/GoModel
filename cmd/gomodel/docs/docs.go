@@ -10699,6 +10699,13 @@ const docTemplate = `{
         "admin.providerCredentialViewResponse": {
             "type": "object",
             "properties": {
+                "api_key_proxy_urls": {
+                    "description": "APIKeyProxyURLs are the proxies of single API keys, passwords masked:\nentry i belongs to api_keys entry i, empty for a key without one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_keys": {
                     "type": "array",
                     "items": {
@@ -11347,6 +11354,13 @@ const docTemplate = `{
         "admin.upsertProviderCredentialRequest": {
             "type": "object",
             "properties": {
+                "api_key_proxy_urls": {
+                    "description": "APIKeyProxyURLs gives single API keys their own outbound proxy: entry i\nis the proxy of api_keys entry i, and an empty or missing entry leaves\nthat key on proxy_url. A masked password is kept as for proxy_url, from\nthe proxy stored for the same key.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_keys": {
                     "type": "array",
                     "items": {

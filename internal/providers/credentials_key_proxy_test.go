@@ -1,0 +1,168 @@
+package providers
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/config"
+)
+
+func TestCredentialsService_APIKeyProxyURLs(t *testing.T) {
+	const proxyA, proxyB = "socks5://10.0.0.1:1080", "socks5://user:pass@10.0.0.2:1080"
+	tests := []struct {
+		name        string
+		keys        []string
+		proxies     []string
+		wantKeys    []string
+		wantProxies []string
+		wantErr     string
+	}{
+		{
+			name:        "each key takes the proxy at its position",
+			keys:        []string{"sk-a", "sk-b", "sk-c"},
+			proxies:     []string{proxyA, "", proxyB},
+			wantKeys:    []string{"sk-a", "sk-b", "sk-c"},
+			wantProxies: []string{proxyA, "", proxyB},
+		},
+		{
+			name:     "no proxy leaves the list unset",
+			keys:     []string{"sk-a", "sk-b"},
+			wantKeys: []string{"sk-a", "sk-b"},
+		},
+		{
+			name:        "a repeated key keeps its proxy once",
+			keys:        []string{"sk-a", "sk-a", "sk-b"},
+			proxies:     []string{"", proxyA},
+			wantKeys:    []string{"sk-a", "sk-b"},
+			wantProxies: []string{proxyA, ""},
+		},
+		{
+			name:    "one key with two proxies",
+			keys:    []string{"sk-a", "sk-a"},
+			proxies: []string{proxyA, proxyB},
+			wantErr: "the proxy of API key 1 and the proxy of API key 2 set different proxies for the same API key",
+		},
+		{
+			name:    "more proxies than keys",
+			keys:    []string{"sk-a"},
+			proxies: []string{proxyA, proxyB},
+			wantErr: "2 proxies for 1 API keys; each proxy belongs to the API key at the same position",
+		},
+		{
+			name:    "an invalid proxy names its key, not its value",
+			keys:    []string{"sk-a", "sk-b"},
+			proxies: []string{"", "ftp://user:hunter2@proxy:21"},
+			wantErr: "proxy of API key 2: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := newFakeCredentialStore()
+			svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+			require.NoError(t, err)
+
+			err = svc.Upsert(ctx, ManagedProviderCredential{Name: "accounts", Type: "test", APIKeys: tt.keys, APIKeyProxyURLs: tt.proxies, Enabled: true})
+			if tt.wantErr != "" {
+				fieldErr, ok := errors.AsType[*CredentialFieldError](err)
+				require.True(t, ok, "error = %v", err)
+				assert.Equal(t, CredentialFieldAPIKeyProxyURLs, fieldErr.Field)
+				assert.Contains(t, fieldErr.Message, tt.wantErr)
+				assert.NotContains(t, err.Error(), "hunter2")
+				_, getErr := store.Get(ctx, "accounts")
+				require.ErrorIs(t, getErr, ErrCredentialNotFound, "a rejected save stores nothing")
+				return
+			}
+			require.NoError(t, err)
+
+			svc.mu.Lock()
+			cfg := svc.configs["accounts"]
+			svc.mu.Unlock()
+			assert.Equal(t, tt.wantKeys, cfg.APIKeys)
+			assert.Equal(t, tt.wantProxies, cfg.APIKeyProxyURLs)
+
+			stored, err := store.Get(ctx, "accounts")
+			require.NoError(t, err)
+			assert.Equal(t, tt.proxies, stored.APIKeyProxyURLs, "the row keeps the proxies as saved")
+		})
+	}
+}
+
+func TestManagedProviderCredentialExportConfigKeepsKeysBesideTheirProxies(t *testing.T) {
+	raw, references := ManagedProviderCredential{
+		Name:            "accounts",
+		Type:            "groq",
+		APIKeys:         []string{"gsk-a", "gsk-b"},
+		APIKeyProxyURLs: []string{"", "http://egress-b:3128"},
+	}.ExportConfig()
+
+	assert.Empty(t, raw.APIKey)
+	assert.Equal(t, []string{"gsk-a", "gsk-b"}, raw.APIKeys)
+	assert.Equal(t, []string{"", "http://egress-b:3128"}, raw.APIKeyProxyURLs)
+	assert.Equal(t, []string{
+		"providers.accounts.api_key_proxy_urls[1]",
+		"providers.accounts.api_keys[0]",
+		"providers.accounts.api_keys[1]",
+	}, references)
+}
+
+// A key the save keeps may not move to another proxy unnoticed, whatever
+// position it is saved at; removing keys, or reordering them with their
+// proxies, moves none.
+func TestCredentialDestinationsCompareEachKeptKeysProxy(t *testing.T) {
+	const proxyA, proxyB = "http://egress-a:3128", "http://egress-b:3128"
+	previous := &ManagedProviderCredential{Type: "groq", APIKeys: []string{"gsk-n", "gsk-a", "gsk-b"}, APIKeyProxyURLs: []string{"", proxyA, proxyB}}
+	tests := []struct {
+		name        string
+		keys        []string
+		proxies     []string
+		wantChanged bool
+	}{
+		{name: "unchanged", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA, proxyB}},
+		{name: "a key removed", keys: []string{"gsk-n", "gsk-b"}, proxies: []string{"", proxyB}},
+		{name: "keys reordered with their proxies", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyB, proxyA}},
+		{name: "a new key's proxy reuses a reference the row already used", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, proxyA}},
+		{name: "a new key's proxy holds a secret reference", keys: []string{"gsk-n", "gsk-c"}, proxies: []string{"", "http://user:${env:OPENAI_API_KEY}@elsewhere:3128"}, wantChanged: true},
+		{name: "a new key with its own proxy", keys: []string{"gsk-a", "gsk-b", "gsk-c"}, proxies: []string{proxyA, proxyB, "http://elsewhere:3128"}},
+		{name: "keys reordered under the same proxy list", keys: []string{"gsk-b", "gsk-a"}, proxies: []string{proxyA, proxyB}, wantChanged: true},
+		{name: "a kept key gets another proxy", keys: []string{"gsk-a", "gsk-b"}, proxies: []string{proxyA, "http://elsewhere:3128"}, wantChanged: true},
+		{name: "a proxy moves to the kept key that had none", keys: []string{"gsk-n", "gsk-a"}, proxies: []string{proxyA}, wantChanged: true},
+		{name: "a kept key resubmitted with stray whitespace gets another proxy", keys: []string{"gsk-n", " gsk-a", "gsk-b"}, proxies: []string{"", "http://elsewhere:3128", proxyB}, wantChanged: true},
+		{name: "a kept key loses its proxy", keys: []string{"gsk-n", "gsk-a", "gsk-b"}, proxies: []string{"", proxyA}, wantChanged: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saved := &ManagedProviderCredential{Type: "groq", APIKeys: tt.keys, APIKeyProxyURLs: tt.proxies}
+			var changed []string
+			for _, destination := range credentialDestinations(previous, saved) {
+				// As config.CheckSecretDestinations compares them.
+				if strings.TrimSpace(destination.Stored) != strings.TrimSpace(destination.Saved) {
+					changed = append(changed, destination.Field)
+				}
+			}
+			if tt.wantChanged {
+				assert.Equal(t, []string{CredentialFieldAPIKeyProxyURLs}, changed)
+			} else {
+				assert.Empty(t, changed)
+			}
+		})
+	}
+}
+
+// Two stored references that come to resolve to one key with two different
+// proxies fail to build, as at startup, instead of keeping the first proxy.
+func TestCredentialsProviderConfigRejectsOneKeyWithTwoProxies(t *testing.T) {
+	ctx := t.Context()
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	stored := ManagedProviderCredential{Name: "accounts", Type: "test", APIKeys: []string{"${vault:a}", "${vault:b}"}, APIKeyProxyURLs: []string{"http://egress-a:3128", "http://egress-b:3128"}, Enabled: true}
+	resolved := cloneCredential(stored)
+	resolved.APIKeys = []string{"sk-same", "sk-same"}
+
+	_, err = svc.providerConfig(stored, resolved)
+	require.EqualError(t, err, "api_key_proxy_urls[0] and api_key_proxy_urls[1] set different proxies for the same API key")
+}

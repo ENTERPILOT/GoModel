@@ -192,7 +192,7 @@ class ProvidersConfigState {
     }
     const apiKeys = fields.primary.find((field) => field.name === "api_keys");
     if (apiKeys && apiKeys.required && this.form.api_keys.length === 0) {
-      this.form.api_keys = [{ value: "" }];
+      this.form.api_keys = [{ value: "", proxy: "" }];
     }
   }
 
@@ -207,7 +207,7 @@ class ProvidersConfigState {
   }
 
   addApiKeyRow() {
-    this.form.api_keys.push({ value: "" });
+    this.form.api_keys.push({ value: "", proxy: "" });
     this.clearFieldError("api_keys");
   }
 

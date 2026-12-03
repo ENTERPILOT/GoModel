@@ -49,6 +49,18 @@ func redactProxyURL(value string) string {
 	return redactedCredentialValue
 }
 
+// redactProxyURLs is redactProxyURL for a list, nil for an empty one.
+func redactProxyURLs(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	redacted := make([]string, len(values))
+	for i, value := range values {
+		redacted[i] = redactProxyURL(value)
+	}
+	return redacted
+}
+
 // proxyPasswordIsReference reports whether the password of a proxy URL that
 // holds references is absent or made of references alone. References are
 // swapped for placeholders first, since their braces are not valid in a URL;

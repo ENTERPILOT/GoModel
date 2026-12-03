@@ -113,8 +113,9 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   der `config.yaml` gesetzter Proxy bleibt bei seinem Schlüssel, wenn die
   Umgebung denselben Schlüssel liefert, und der Start stoppt, wenn nicht.
 
-Proxys pro Schlüssel werden in der `config.yaml` oder der Umgebung gesetzt; das
-Dashboard zeigt einen Proxy pro Provider.
+Für einen im Dashboard gespeicherten Provider setzen Sie sie unter **Proxy pro
+API-Schlüssel** in den erweiterten Feldern des Provider-Editors: eine Zeile pro
+API-Schlüssel, in derselben Reihenfolge.
 
 ## Unterstützte Proxys
 
@@ -155,7 +156,7 @@ Der Endpunkt für den Provider-Status meldet für jeden Provider den maskierten 
 
 ```bash
 curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \
-  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url}'
+  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url, api_key_proxy_urls: .config.api_key_proxy_urls}'
 ```
 
 Senden Sie anschließend einen Request und prüfen Sie, ob er im Access-Log des Proxys

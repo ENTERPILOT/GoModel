@@ -857,3 +857,126 @@ func TestUpsertProviderCredential_MaskedProxyPasswordWithoutStoredOneIs400(t *te
 		})
 	}
 }
+
+func TestListProviderCredentials_MasksAPIKeyProxyPasswords(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.rows["accounts"] = providers.ManagedProviderCredential{
+		Name:            "accounts",
+		Type:            "openai",
+		APIKeys:         []string{"sk-one", "sk-two"},
+		APIKeyProxyURLs: []string{"", "socks5://egress:proxy-s3cret@10.0.0.2:1080"},
+		Enabled:         true,
+	}
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Get(t, "/admin/provider-credentials")
+	require.NoError(t, h.ListProviderCredentials(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "proxy-s3cret")
+
+	views := echotest.Decode[[]providerCredentialViewResponse](t, rec)
+	require.Len(t, views, 1)
+	assert.Equal(t, []string{"", "socks5://egress:xxxxx@10.0.0.2:1080"}, views[0].APIKeyProxyURLs)
+}
+
+// A key stored twice uses the proxy either entry names, so that is the proxy
+// a masked password is restored from when the key is sent in full.
+func TestUpsertProviderCredential_APIKeyProxyOfAKeyStoredTwice(t *testing.T) {
+	const proxy = "socks5://egress:pw-aaaa1111@10.0.0.1:1080"
+	fake := newProviderCredentialsAdminFake()
+	fake.rows["accounts"] = providers.ManagedProviderCredential{Name: "accounts", Type: "openai", APIKeys: []string{"sk-one", "sk-one"}, APIKeyProxyURLs: []string{"", proxy}, Enabled: true}
+	h := newProviderCredentialsHandler(fake)
+
+	body := `{"name":"accounts","type":"openai","api_keys":["sk-one","sk-one"],"api_key_proxy_urls":["","socks5://egress:xxxxx@10.0.0.1:1080"]}`
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", body)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"", proxy}, fake.rows["accounts"].APIKeyProxyURLs)
+}
+
+func TestUpsertProviderCredential_APIKeyProxyURLs(t *testing.T) {
+	const proxyA, proxyB = "socks5://egress:pw-aaaa1111@10.0.0.1:1080", "socks5://egress:pw-bbbb2222@10.0.0.2:1080"
+	const maskedA, maskedB = "socks5://egress:xxxxx@10.0.0.1:1080", "socks5://egress:xxxxx@10.0.0.2:1080"
+	tests := []struct {
+		name      string
+		body      string
+		want      []string
+		wantParam string
+	}{
+		{
+			name: "masked echoes keep the stored proxies",
+			body: `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"api_key_proxy_urls":["` + maskedA + `","` + maskedB + `"]}`,
+			want: []string{proxyA, proxyB},
+		},
+		{
+			name: "a proxy follows its key when an earlier key is removed",
+			body: `{"name":"accounts","type":"openai","api_keys":["***********#2"],"api_key_proxy_urls":["` + maskedB + `"]}`,
+			want: []string{proxyB},
+		},
+		{
+			name: "an edited host keeps the password of the same key's proxy",
+			body: `{"name":"accounts","type":"openai","api_keys":["***********#2","***********#1"],"api_key_proxy_urls":["socks5://egress:xxxxx@10.9.9.9:1080",""]}`,
+			want: []string{"socks5://egress:pw-bbbb2222@10.9.9.9:1080"},
+		},
+		{
+			name: "a key typed in again keeps the proxy of its row",
+			body: `{"name":"accounts","type":"openai","api_keys":["sk-one-rotated","***********#2"],"api_key_proxy_urls":["` + maskedA + `","` + maskedB + `"]}`,
+			want: []string{proxyA, proxyB},
+		},
+		{
+			name: "keys sent in full and reordered keep their own proxy passwords",
+			body: `{"name":"accounts","type":"openai","api_keys":["sk-two","sk-one"],"api_key_proxy_urls":["` + maskedB + `","` + maskedA + `"]}`,
+			want: []string{proxyB, proxyA},
+		},
+		{
+			name: "a key sent in full with stray whitespace is still its stored key",
+			body: `{"name":"accounts","type":"openai","api_keys":[" sk-two "],"api_key_proxy_urls":["socks5://egress:xxxxx@10.9.9.9:1080"]}`,
+			want: []string{"socks5://egress:pw-bbbb2222@10.9.9.9:1080"},
+		},
+		{
+			name: "a rotated key keeps its proxy after the key before it is removed",
+			body: `{"name":"accounts","type":"openai","api_keys":["sk-two-rotated"],"api_key_proxy_urls":["` + maskedB + `"]}`,
+			want: []string{proxyB},
+		},
+		{
+			name:      "a rotated key's edited proxy never takes another key's password",
+			body:      `{"name":"accounts","type":"openai","api_keys":["sk-two-rotated"],"api_key_proxy_urls":["socks5://egress:xxxxx@10.9.9.9:1080"]}`,
+			wantParam: providers.CredentialFieldAPIKeyProxyURLs,
+		},
+		{
+			name: "new values replace the stored ones",
+			body: `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"],"api_key_proxy_urls":["","http://other:3128"]}`,
+			want: []string{"", "http://other:3128"},
+		},
+		{
+			name: "leaving the field out clears every key proxy",
+			body: `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2"]}`,
+		},
+		{
+			name:      "a masked password with no stored proxy behind it is rejected",
+			body:      `{"name":"accounts","type":"openai","api_keys":["***********#1","***********#2","sk-three"],"api_key_proxy_urls":["","","socks5://egress:xxxxx@10.0.0.3:1080"]}`,
+			wantParam: providers.CredentialFieldAPIKeyProxyURLs,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newProviderCredentialsAdminFake()
+			fake.rows["accounts"] = providers.ManagedProviderCredential{Name: "accounts", Type: "openai", APIKeys: []string{"sk-one", "sk-two"}, APIKeyProxyURLs: []string{proxyA, proxyB}, Enabled: true}
+			h := newProviderCredentialsHandler(fake)
+
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", tt.body)
+			require.NoError(t, h.UpsertProviderCredential(c))
+			for _, secret := range []string{"pw-aaaa1111", "pw-bbbb2222"} {
+				assert.NotContains(t, rec.Body.String(), secret)
+			}
+			if tt.wantParam != "" {
+				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Equal(t, tt.wantParam, errorParam(t, rec))
+				assert.Equal(t, []string{proxyA, proxyB}, fake.rows["accounts"].APIKeyProxyURLs)
+				return
+			}
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.want, fake.rows["accounts"].APIKeyProxyURLs)
+		})
+	}
+}
