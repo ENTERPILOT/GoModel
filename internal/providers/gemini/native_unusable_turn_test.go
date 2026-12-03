@@ -357,6 +357,17 @@ func TestNativeStreamRequiresFinishReason(t *testing.T) {
 		assert.NotContains(t, string(body), "data: [DONE]")
 	})
 
+	t.Run("EOF before finish reason keeps usage", func(t *testing.T) {
+		const usageEvent = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":7,\"candidatesTokenCount\":2,\"totalTokenCount\":9}}\n\n"
+		stream := newGeminiNativeStream(io.NopCloser(strings.NewReader(usageEvent)), "gemini", true, "gemini")
+		defer stream.Close()
+
+		body, err := io.ReadAll(stream)
+		require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+		assert.Contains(t, string(body), `"prompt_tokens":7`)
+		assert.NotContains(t, string(body), "data: [DONE]")
+	})
+
 	t.Run("STOP before EOF", func(t *testing.T) {
 		stream := newGeminiNativeStream(io.NopCloser(strings.NewReader(textEvent+stopEvent)), "gemini", false, "gemini")
 		defer stream.Close()
