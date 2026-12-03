@@ -2,7 +2,7 @@
 title: "Images API"
 description: "OpenAI-kompatible Bildgenerierung und -bearbeitung über GoModel, nach Modell geroutet und mit denselben Zugriffsregeln, Budgets, Rate-Limits und derselben Kostenerfassung wie Chat."
 icon: "image"
-keywords: ["Images API", "images API", "Bildgenerierung", "image generation", "Bildbearbeitung", "image edit", "Inpainting", "inpainting", "dall-e", "gpt-image-1", "grok-2-image"]
+keywords: ["Images API", "images API", "Bildgenerierung", "image generation", "Bildbearbeitung", "image edit", "Inpainting", "inpainting", "dall-e", "gpt-image-2", "grok-2-image"]
 ---
 
 ## Übersicht
@@ -45,7 +45,7 @@ curl https://your-gateway/v1/images/generations \
   -H "Authorization: Bearer $GOMODEL_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-image-1",
+    "model": "gpt-image-2",
     "prompt": "A watercolor painting of a lighthouse at dawn",
     "n": 1,
     "size": "1024x1024",
@@ -65,7 +65,7 @@ client = OpenAI(
 )
 
 result = client.images.generate(
-    model="gpt-image-1",
+    model="gpt-image-2",
     prompt="A watercolor painting of a lighthouse at dawn",
     size="1024x1024",
     quality="medium",
@@ -85,7 +85,7 @@ const client = new OpenAI({
 });
 
 const result = await client.images.generate({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   prompt: "A watercolor painting of a lighthouse at dawn",
   size: "1024x1024",
   quality: "medium",
@@ -107,10 +107,10 @@ nativen Entsprechungen übersetzt – siehe [Google Gemini](/de/advanced/images-
 
 Die Response ist die OpenAI-Bild-Hülle. Einträge in `data[]` enthalten
 entweder eine gehostete `url` (DALL·E, `response_format: "url"`) oder
-eingebettetes `b64_json` (`gpt-image-1` liefert immer Base64). GoModel ergänzt
+eingebettetes `b64_json` (GPT-Image-Modelle liefern Base64). GoModel ergänzt
 ein Feld `provider`, das den Provider-Typ nennt, der den Request bedient hat;
 alles andere wird durchgereicht, einschließlich des `usage`-Blocks und der
-zurückgegebenen Ausgabeparameter, die `gpt-image-1` meldet.
+Ausgabeparameter, die GPT-Image-Modelle zurückgeben.
 
 <Tip>
   Verwenden Sie einen `provider/model`-Selektor (zum Beispiel
@@ -123,7 +123,7 @@ zurückgegebenen Ausgabeparameter, die `gpt-image-1` meldet.
 Bei Bearbeitungen werden das oder die Quellbilder und eine optionale Maske als
 `multipart/form-data` hochgeladen, genau wie es der Endpunkt von OpenAI
 erwartet. `image`, `prompt` und `model` sind erforderlich; senden Sie mehrere
-Quellbilder als `image[]` (gpt-image-1 akzeptiert bis zu 16). Eine `mask` ist
+Quellbilder als `image[]` an Modelle, die mehr als eines annehmen. Eine `mask` ist
 ein PNG, dessen transparente Pixel den zu ändernden Bereich markieren.
 
 <CodeGroup>
@@ -131,7 +131,7 @@ ein PNG, dessen transparente Pixel den zu ändernden Bereich markieren.
 ```bash curl
 curl https://your-gateway/v1/images/edits \
   -H "Authorization: Bearer $GOMODEL_KEY" \
-  -F model="gpt-image-1" \
+  -F model="gpt-image-2" \
   -F image="@lighthouse.png" \
   -F mask="@mask.png" \
   -F prompt="Add a sailboat on the horizon" \
@@ -140,7 +140,7 @@ curl https://your-gateway/v1/images/edits \
 
 ```python Python
 result = client.images.edit(
-    model="gpt-image-1",
+    model="gpt-image-2",
     image=open("lighthouse.png", "rb"),
     mask=open("mask.png", "rb"),
     prompt="Add a sailboat on the horizon",
@@ -155,7 +155,7 @@ with open("lighthouse-edited.png", "wb") as f:
 import fs from "node:fs";
 
 const result = await client.images.edit({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   image: fs.createReadStream("lighthouse.png"),
   mask: fs.createReadStream("mask.png"),
   prompt: "Add a sailboat on the horizon",
@@ -182,12 +182,11 @@ Der Prompt wird immer mit `input_per_mtok` bepreist, wenn der Provider
 Eingabe-Tokens meldet. Die **generierten Bilder** werden auf eine von zwei
 Arten abgerechnet, niemals auf beide – die gemeldete Nutzung entscheidet:
 
-- **Tokenbasiert abgerechnete Modelle** (`gpt-image-1`, Gemini-Bildmodelle)
+- **Tokenbasiert abgerechnete Modelle** (GPT Image, Gemini-Bildmodelle)
   melden `usage`. GoModel speichert die Token-Zahlen und bepreist die
   generierten Tokens mit dem Satz `output_image_per_mtok` des Modells (mit
   Rückfall auf `output_per_mtok`). Der Satz für Bildausgaben ist derjenige, den
-  Provider hier berechnen: `gpt-image-1` hat überhaupt keinen Preis für
-  Textausgaben, und Gemini 3 Pro Image berechnet Bildausgaben mit $120/Mtok
+  Provider hier berechnen: Gemini 3 Pro Image berechnet etwa Bildausgaben mit $120/Mtok
   gegenüber $12/Mtok für Text. Diese Bepreisung ist für jede Größe und
   Qualität exakt.
 - **Pro Bild abgerechnete Modelle** (DALL·E, `grok-imagine-image`, Imagen)

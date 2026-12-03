@@ -23,6 +23,12 @@ const (
 type CallRoute struct {
 	Model    string
 	Provider string
+	// RequestedModel and RequestedProvider are the model and provider the
+	// creating request named, before resolution. Model access for an attach
+	// is checked as for that request, so a key whose allowlist names a
+	// virtual model can attach to a call it created through it.
+	RequestedModel    string
+	RequestedProvider string
 }
 
 type callEntry struct {

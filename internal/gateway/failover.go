@@ -83,7 +83,7 @@ func tryFailoverResponse[T any](
 		if ctx.Err() != nil || o.failoverPolicy.attemptsExhausted(attempts) {
 			break
 		}
-		if o.modelAuthorizer != nil && !o.modelAuthorizer.AllowsModel(ctx, selector) {
+		if o.modelAuthorizer != nil && !o.modelAuthorizer.AllowsModel(ctx, workflow.Resolution.Requested, selector) {
 			continue
 		}
 		qualified := selector.QualifiedModel()
@@ -243,7 +243,7 @@ func tryFailoverStream(
 		if ctx.Err() != nil || o.failoverPolicy.attemptsExhausted(attempts) {
 			break
 		}
-		if o.modelAuthorizer != nil && !o.modelAuthorizer.AllowsModel(ctx, selector) {
+		if o.modelAuthorizer != nil && !o.modelAuthorizer.AllowsModel(ctx, workflow.Resolution.Requested, selector) {
 			continue
 		}
 		qualified := selector.QualifiedModel()

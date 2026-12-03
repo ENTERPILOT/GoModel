@@ -61,7 +61,7 @@ func (s *realtimeService) realtimeCalls(c *echo.Context, intent string) error {
 	}
 
 	providerHint := strings.TrimSpace(c.QueryParam("provider"))
-	ctx, route, err := s.prepare(c, offer.model, providerHint)
+	ctx, route, err := s.prepare(c, core.NewRequestedModelSelector(offer.model, providerHint), offer.model, providerHint)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -105,7 +105,10 @@ func (s *realtimeService) realtimeCalls(c *echo.Context, intent string) error {
 		if callProvider == "" {
 			callProvider = route.providerType
 		}
-		s.calls.Register(callID, realtime.CallRoute{Model: route.model, Provider: callProvider})
+		s.calls.Register(callID, realtime.CallRoute{
+			Model: route.model, Provider: callProvider,
+			RequestedModel: offer.model, RequestedProvider: providerHint,
+		})
 		c.Response().Header().Set("Location", callsPath+"/"+callID)
 		slog.Info("realtime call created", "request_id", route.requestID, "model", route.model, "provider", route.providerType, "call_id", callID)
 		s.observeCall(ctx, route, callID)
@@ -148,7 +151,7 @@ func (s *realtimeService) realtimeClientSecrets(c *echo.Context, intent string) 
 	}
 
 	providerHint := strings.TrimSpace(c.QueryParam("provider"))
-	ctx, route, err := s.prepare(c, model, providerHint)
+	ctx, route, err := s.prepare(c, core.NewRequestedModelSelector(model, providerHint), model, providerHint)
 	if err != nil {
 		return handleError(c, err)
 	}

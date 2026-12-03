@@ -182,6 +182,13 @@ wolumen, ograniczaj dostęp i odpowiednio klasyfikuj kopie zapasowe.
   wygląda na dane uwierzytelniające: kończy się na `token`, `-key` lub `-auth` albo zawiera
   `authorization`, `api-key`, `apikey`, `secret`, `password`, `signature` lub `jwt`.
   `Idempotency-Key` i `Sec-WebSocket-Key` pozostają bez zmian.
+- **Zapisywane metadane requestu mają limit rozmiaru.** Wpis w logu requestów przechowuje najwyżej 8 KiB
+  każdej wartości nagłówka i 32 KiB nagłówków na request lub odpowiedź. Dłuższa wartość kończy się
+  znacznikiem `... [truncated]`, a wpis `[truncated]` podaje liczbę pominiętych nagłówków. Ten sam
+  limit 8 KiB dotyczy nagłówka User-Agent i komunikatu błędu, limit 2 KiB ścieżki i ścieżki
+  użytkownika, a limit 32 bajtów metody. Bajty NUL są usuwane, a niepoprawny UTF-8 zastępowany.
+  Request, który nie przeszedł uwierzytelnienia, zapisuje najwyżej około 90 KB i żadnej z etykiet
+  ani ścieżki użytkownika podanych w jego nagłówkach.
 - **Ustaw `GOMODEL_MASTER_KEY`.** Jeśli jest pusty i nie istnieją żadne zarządzane klucze, każdy
   request jest przepuszczany bez uwierzytelnienia, a `/admin/*` zostaje dodane do
   listy ścieżek pomijających uwierzytelnianie jako ścieżka odzyskiwania dostępu. Gateway dostępny z internetu w

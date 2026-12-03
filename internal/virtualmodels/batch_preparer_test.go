@@ -72,7 +72,7 @@ func TestRewriteBatchItem_ValidateRejectsUnauthorized(t *testing.T) {
 	denied := errors.New("denied")
 	var validated core.ModelSelector
 	_, err := rewriteBatchItem(context.Background(), newRedirectService(t), testCatalog(), "", decodedChatItem("fast", ""),
-		func(_ context.Context, resolved core.ModelSelector) error {
+		func(_ context.Context, _ core.RequestedModelSelector, resolved core.ModelSelector) error {
 			validated = resolved
 			return denied
 		})
@@ -112,17 +112,17 @@ func TestBatchPreparerValidateAccess(t *testing.T) {
 	enabledSvc := newTestService(t)
 	err := enabledSvc.Upsert(ctx, VirtualModel{Source: "openai/gpt-4o", Enabled: true})
 	require.NoError(t, err)
-	err = NewBatchPreparer(nil, enabledSvc).validateAccess(ctx, selector)
+	err = NewBatchPreparer(nil, enabledSvc).validateAccess(ctx, core.RequestedModelSelector{}, selector)
 	require.NoError(t, err)
 
 	svc := newTestService(t)
 	err = svc.Upsert(ctx, VirtualModel{Source: "openai/gpt-4o", Enabled: false})
 	require.NoError(t, err)
 
-	err = NewBatchPreparer(nil, svc).validateAccess(ctx, selector)
+	err = NewBatchPreparer(nil, svc).validateAccess(ctx, core.RequestedModelSelector{}, selector)
 	require.Error(t, err)
 
 	_ = requireGatewayError(t, err, core.ErrorTypeInvalidRequest, "model_access_denied")
-	err = (&BatchPreparer{}).validateAccess(ctx, selector)
+	err = (&BatchPreparer{}).validateAccess(ctx, core.RequestedModelSelector{}, selector)
 	require.NoError(t, err)
 }

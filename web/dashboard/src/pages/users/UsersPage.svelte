@@ -7,7 +7,9 @@
   import InactiveToggle from "$lib/components/molecules/InactiveToggle.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import { router } from "$lib/stores/router.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { usersStore as store } from "./users.svelte.js";
   import UserEditor from "./UserEditor.svelte";
   import UserList from "./UserList.svelte";
@@ -20,6 +22,15 @@
   $effect(() => {
     void auth.refreshTick;
     if (router.page === PAGE) store.fetchUsers();
+  });
+
+  // The allowed-models picker offers the virtual models. Their endpoint is
+  // global-only, so wait for the access scope and skip the request under a
+  // scoped key.
+  $effect(() => {
+    void auth.refreshTick;
+    if (router.page !== PAGE || !access.loaded || access.scoped) return;
+    virtualModels.fetchVirtualModels();
   });
 </script>
 

@@ -48,6 +48,9 @@ If the API key has its own `user_path`, the key wins. GoModel overwrites the
 header value with the key-bound path before workflow matching, request logging,
 usage tracking, and model access checks run.
 
+A request that fails authentication is recorded in the request log under `/`
+and without labels, whatever path and labels its headers named.
+
 ## Access scope
 
 The key-bound `user_path` is also the key's **access scope**: the subtree it

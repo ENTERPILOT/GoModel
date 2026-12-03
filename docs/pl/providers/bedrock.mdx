@@ -40,7 +40,9 @@ Skonfigurowany klucz ma pierwszeństwo przed danymi uwierzytelniającymi AWS i p
 `AWS_BEARER_TOKEN_BEDROCK`. W dashboardzie dodaj providera typu `bedrock`, ustaw
 **Region lub endpoint** i wklej klucz w **Klucze API**. Gdy pole jest puste, gateway
 używa `AWS_BEARER_TOKEN_BEDROCK` ze swojego hosta, jeśli jest ustawiony, a w
-przeciwnym razie łańcucha danych uwierzytelniających AWS hosta.
+przeciwnym razie łańcucha danych uwierzytelniających AWS hosta. Provider dodany w
+dashboardzie bez własnego klucza musi używać regionu lub adresu endpointu AWS
+Bedrock: dane uwierzytelniające AWS hosta nie są wysyłane do żadnego innego endpointu.
 
 ## Uruchomienie GoModel
 
@@ -122,6 +124,45 @@ console.log(completion.choices[0].message.content);
 `GET /v1/models` zwraca modele Bedrocka z `owned_by` ustawionym na
 dostawcę modelu (np. `anthropic`, `amazon`). Streaming (`stream: true`) i
 Responses API są wewnętrznie mapowane na Converse.
+
+## Reasoning
+
+Modele Claude w Bedrock przyjmują te same ustawienia reasoningu co w providerze
+Anthropic: `reasoning_effort` w Chat Completions, `reasoning.effort` w Responses
+API oraz `thinking` w `/v1/messages`. GoModel przekazuje je do Converse jako
+konfigurację thinking modelu Claude, a reasoning zwraca jako `reasoning_content`,
+elementy reasoning w Responses albo bloki `thinking`.
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "messages": [{"role": "user", "content": "What is 17 * 23?"}],
+    "reasoning_effort": "medium"
+  }'
+```
+
+- Reasoning jest wyłączony, dopóki żądanie o niego nie poprosi, poza modelami,
+  które myślą domyślnie. `reasoning_effort: "none"` wyłącza go tam, gdzie model
+  na to pozwala.
+- Podpisane bloki thinking wracają jako `extra_content.anthropic.thinking_blocks`
+  na wiadomości asystenta w Chat Completions i na elemencie reasoning w
+  Responses; `/v1/messages` zwraca natywne bloki `thinking`. Odsyłaj tury
+  asystenta bez zmian, aby tury z wywołaniami narzędzi mogły być kontynuowane.
+- Budżet thinking musi być niższy od limitu wyjścia. W modelach przyjmujących
+  budżet GoModel podnosi `max_tokens` powyżej niego, gdy limit nie jest ustawiony
+  albo jest za niski. Przy limicie tokenów wyjściowych z polityki zmniejsza
+  budżet, a gdy żaden się nie mieści, pomija thinking.
+- Gdy Claude myśli, nie przyjmuje `temperature` innej niż 1 ani `top_p` poniżej
+  0.95, więc GoModel pomija te wartości. Wymuszonego `tool_choice` też nie da się
+  połączyć z thinking; wywołanie narzędzia zostaje, a thinking jest pomijany.
+- GoModel rozpoznaje Claude po identyfikatorze modelu. ARN profilu inferencji
+  aplikacji nie wskazuje modelu, więc żądania przez taki profil nie niosą
+  konfiguracji thinking.
+- Inne rodziny modeli zwracają reasoning jako `reasoning_content`, gdy Converse
+  go raportuje; ich ustawienia reasoningu nie są mapowane.
 
 ## Ograniczanie lub rozszerzanie listy modeli
 

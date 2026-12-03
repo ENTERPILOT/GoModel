@@ -530,13 +530,15 @@ type fileListCall struct {
 }
 
 type recordingModelAuthorizer struct {
-	lastSelector core.ModelSelector
-	lastProvider string
-	err          error
-	allow        func(core.ModelSelector) bool
+	lastRequested core.RequestedModelSelector
+	lastSelector  core.ModelSelector
+	lastProvider  string
+	err           error
+	allow         func(core.ModelSelector) bool
 }
 
-func (a *recordingModelAuthorizer) ValidateModelAccess(_ context.Context, selector core.ModelSelector) error {
+func (a *recordingModelAuthorizer) ValidateModelAccess(_ context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error {
+	a.lastRequested = requested
 	a.lastSelector = selector
 	return a.err
 }
@@ -546,7 +548,7 @@ func (a *recordingModelAuthorizer) ValidateProviderAccess(_ context.Context, pro
 	return a.err
 }
 
-func (a *recordingModelAuthorizer) AllowsModel(_ context.Context, selector core.ModelSelector) bool {
+func (a *recordingModelAuthorizer) AllowsModel(_ context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) bool {
 	if a.allow != nil {
 		return a.allow(selector)
 	}
@@ -6130,18 +6132,18 @@ type userPathModelAuthorizer struct {
 	lastUserPath string
 }
 
-func (a *userPathModelAuthorizer) ValidateModelAccess(ctx context.Context, selector core.ModelSelector) error {
-	if !a.AllowsModel(ctx, selector) {
+func (a *userPathModelAuthorizer) ValidateModelAccess(ctx context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) error {
+	if !a.AllowsModel(ctx, core.RequestedModelSelector{}, selector) {
 		return core.NewInvalidRequestError("denied", nil)
 	}
 	return nil
 }
 
 func (a *userPathModelAuthorizer) ValidateProviderAccess(ctx context.Context, provider string) error {
-	return a.ValidateModelAccess(ctx, core.ModelSelector{Provider: provider})
+	return a.ValidateModelAccess(ctx, core.RequestedModelSelector{}, core.ModelSelector{Provider: provider})
 }
 
-func (a *userPathModelAuthorizer) AllowsModel(ctx context.Context, selector core.ModelSelector) bool {
+func (a *userPathModelAuthorizer) AllowsModel(ctx context.Context, _ core.RequestedModelSelector, selector core.ModelSelector) bool {
 	a.lastUserPath = core.UserPathFromContext(ctx)
 	for prefix, provider := range a.allowedUnder {
 		if strings.HasPrefix(a.lastUserPath, prefix) {
@@ -6155,7 +6157,7 @@ func (a *userPathModelAuthorizer) FilterPublicModels(ctx context.Context, models
 	out := make([]core.Model, 0, len(models))
 	for _, m := range models {
 		selector, err := core.ParseModelSelector(m.ID, "")
-		if err == nil && a.AllowsModel(ctx, selector) {
+		if err == nil && a.AllowsModel(ctx, core.RequestedModelSelector{}, selector) {
 			out = append(out, m)
 		}
 	}

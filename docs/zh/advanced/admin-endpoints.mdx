@@ -118,7 +118,7 @@ console.log(authKey);
 
 </CodeGroup>
 
-`GET /admin/auth-keys` 返回的每一行都包含 `restricted` 和 `effective_models`——即使用该密钥的请求实际可以调用的目录模型，已应用其用户路径策略、密钥自身的允许列表以及模型侧策略。
+`GET /admin/auth-keys` 返回的每一行都包含 `restricted` 和 `effective_models`——即使用该密钥的请求实际可以调用的目录模型，已应用其用户路径策略、密钥自身的允许列表以及模型侧策略。如果密钥只是因为某个允许列表[列出了其名称](/zh/features/users#虚拟模型)才能使用某个虚拟模型，该虚拟模型也会列出。
 
 要将密钥限制为特定模型，可在 `POST /admin/auth-keys` 中使用可选的 `allowed_models`（省略表示不设密钥级限制，与其他可选创建字段一致），或之后通过
 `PUT /admin/auth-keys/<key-id>/allowed-models` 设置（`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`；
@@ -195,7 +195,7 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 相同的作用域也适用于 `/v1` 生命周期对象；参见
 [用户路径 → 对象归属](/zh/features/user-path#对象归属)。
 
-控制台 UI 页面（`/admin/dashboard`）和静态资源（`/admin/static/*`）**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
+控制台 UI 页面（`/admin/dashboard`）、静态资源（`/admin/static/*`）以及从 `/`、`/admin` 和 `/admin/` 到控制台的重定向**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
 
 <Warning>
   如果您的 GoModel 实例可公开访问，请注意控制台
@@ -890,6 +890,8 @@ curl "http://localhost:8080/admin/mcp-servers/catalog?user_path=/team/x" \
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+启用控制台 UI 时，打开网关根路径、`/admin` 或 `/admin/` 会重定向到这里，例如 `http://localhost:8080/`。设置 `BASE_PATH=/g` 时，所有路径都带前缀：控制台位于 `/g/admin/dashboard`，`/g/` 和 `/g/admin` 会重定向到它。重定向为 `302`，因此关闭 UI 或更改 `BASE_PATH` 会立即在浏览器中生效。只有 `GET` 和 `HEAD` 会被重定向，这些路径上的其他方法不会。已由其他路由（例如 `METRICS_ENDPOINT=/` 或扩展的路由）处理的路径保留该路由，不会重定向。
 
 它使用与上述 REST API 端点相同的数据，以可视化方式概览用量统计和已注册的模型。
 

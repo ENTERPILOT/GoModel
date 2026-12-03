@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -186,24 +187,35 @@ func (h *Handler) userCatalog() []core.ModelSelector {
 // effectiveModels evaluates the catalog for a request carrying ctx (user path
 // and, for a key, its allowlist) through the virtual-models authorizer when
 // wired (model-side rows plus user policies), falling back to the user
-// policies alone. Nil without a catalog or any authorizer.
+// policies alone. The virtual models an allowlist grants by name follow the
+// catalog models. Nil without a catalog or any authorizer.
 func (h *Handler) effectiveModels(ctx context.Context, catalog []core.ModelSelector) []string {
 	if catalog == nil {
 		return nil
 	}
-	var allows func(context.Context, core.ModelSelector) bool
+	var allows func(core.ModelSelector) bool
 	switch {
 	case h.virtualModels != nil:
-		allows = h.virtualModels.AllowsModel
+		allows = func(selector core.ModelSelector) bool {
+			return h.virtualModels.AllowsModel(ctx, core.RequestedModelSelector{}, selector)
+		}
 	case h.users != nil:
-		allows = h.users.AllowsModel
+		allows = func(selector core.ModelSelector) bool { return h.users.AllowsModel(ctx, selector, "") }
 	default:
 		return nil
 	}
 	result := make([]string, 0, len(catalog))
 	for _, selector := range catalog {
-		if allows(ctx, selector) {
+		if allows(selector) {
 			result = append(result, selector.QualifiedModel())
+		}
+	}
+	if h.virtualModels != nil {
+		// A virtual model named like a catalog model is already listed.
+		for _, name := range h.virtualModels.GrantedByName(ctx) {
+			if !slices.Contains(result, name) {
+				result = append(result, name)
+			}
 		}
 	}
 	return result

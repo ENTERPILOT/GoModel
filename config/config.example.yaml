@@ -758,10 +758,25 @@ providers:
     api_key: "${DEEPINFRA_API_KEY}"
     # base_url defaults to "https://api.deepinfra.com/v1/openai".
 
+  coreweave:
+    type: coreweave
+    api_key: "${COREWEAVE_API_KEY}"
+    # base_url defaults to "https://api.inference.wandb.ai/v1".
+
+  assetfeed:
+    type: assetfeed
+    api_key: "${ASSETFEED_API_KEY}"
+    # base_url defaults to "https://api.assetfeed.com/api/v1/models".
+
   together:
     type: together
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
+
+  trustedrouter:
+    type: trustedrouter
+    api_key: "${TRUSTEDROUTER_API_KEY}"
+    # base_url defaults to "https://api.trustedrouter.com/v1".
 
   chutes:
     type: chutes

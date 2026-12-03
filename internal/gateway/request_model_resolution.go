@@ -152,7 +152,7 @@ func ResolveRequestModelWithAuthorizer(
 		return nil, core.NewModelNotFoundError(resolvedModel)
 	}
 	if authorizer != nil {
-		if err := authorizer.ValidateModelAccess(ctx, resolvedSelector); err != nil {
+		if err := authorizer.ValidateModelAccess(ctx, requested, resolvedSelector); err != nil {
 			return nil, err
 		}
 	}

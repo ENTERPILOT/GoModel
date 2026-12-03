@@ -30,7 +30,7 @@ func (s *passthroughService) validatePassthroughAccess(ctx context.Context, info
 		return nil
 	}
 	if selector, ok := passthroughAccessSelector(s.provider, info); ok {
-		return s.modelAuthorizer.ValidateModelAccess(ctx, selector)
+		return s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector)
 	}
 	return s.modelAuthorizer.ValidateProviderAccess(ctx, info.ProviderName)
 }

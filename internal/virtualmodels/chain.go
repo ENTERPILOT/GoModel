@@ -133,6 +133,27 @@ func (s *snapshot) declaredLeaves(entry *redirectEntry) []resolvedTarget {
 	return out
 }
 
+// reaches reports whether selector is a concrete model declared behind entry,
+// descending enabled chained virtual models, independent of catalog
+// availability. selector is a target as declared, which is how a failover
+// leg is named, or as routed, which is how a resolved request names it.
+// Chains are acyclic by construction (see validateChains), so this
+// terminates.
+func (s *snapshot) reaches(entry *redirectEntry, selector core.ModelSelector, routed func(resolvedTarget) core.ModelSelector) bool {
+	for _, target := range entry.targets {
+		inner, ok := s.chained(entry.vm.Source, target)
+		switch {
+		case !ok:
+			if targetMatches(target, selector) || routed(target) == selector {
+				return true
+			}
+		case inner.vm.Enabled && s.reaches(inner, selector, routed):
+			return true
+		}
+	}
+	return false
+}
+
 // representativeLeaf returns the first declared concrete model behind entry,
 // descending enabled chains, independent of catalog availability. It gives
 // callers a stable stand-in where no load-balancing state may advance. Chains

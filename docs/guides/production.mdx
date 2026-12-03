@@ -185,6 +185,14 @@ volume, restrict access, and classify backups accordingly.
   credential: one ending in `token`, `-key` or `-auth`, or containing
   `authorization`, `api-key`, `apikey`, `secret`, `password`, `signature` or
   `jwt`. `Idempotency-Key` and `Sec-WebSocket-Key` are kept.
+- **Stored request metadata is bounded.** A request log entry keeps at most
+  8 KiB of each header value and 32 KiB of headers per request or response. A
+  longer value ends in `... [truncated]`, and a `[truncated]` entry counts the
+  headers left out. The same 8 KiB limit applies to the user agent and the
+  error message, 2 KiB to the path and the user path, and 32 bytes to the
+  method. NUL bytes are removed and invalid UTF-8 is replaced. A request that
+  fails authentication stores at most about 90 KB, and none of the labels or
+  the user path its headers named.
 - **Set `GOMODEL_MASTER_KEY`.** If it is empty and no managed keys exist, every
   request is allowed through unauthenticated, and `/admin/*` is added to the
   auth skip list as a lockout-recovery path. An internet-reachable gateway in

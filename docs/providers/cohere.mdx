@@ -85,6 +85,8 @@ console.log(completion.choices[0].message.content);
 Chat streaming, system and developer messages, image URL parts, JSON response
 formats, tool definitions, tool calls, and tool results are translated to the
 Cohere v2 format. `/v1/responses` uses the same chat adapter.
+Image URL parts are supported in user messages. Tool results accept text only
+and return HTTP 400 if they include images or other non-text content.
 
 Cohere reasoning models enable thinking by default. To control Cohere's native
 reasoning behavior, include its `thinking` object as an extension:

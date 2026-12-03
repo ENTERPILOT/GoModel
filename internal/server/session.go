@@ -21,8 +21,9 @@ type interactionParentLookup interface {
 
 // sessionCapture resolves session identity after authentication and before
 // routing. Dashboard continuations inherit their persisted parent's resolved
-// session; ordinary requests use the configured detector.
-func sessionCapture(detector *session.Detector, parentLookup interactionParentLookup, authMiddlewareAbsent bool) echo.MiddlewareFunc {
+// session; ordinary requests use the configured detector, which resolves a
+// previous_response_id through previous.
+func sessionCapture(detector *session.Detector, parentLookup interactionParentLookup, previous session.PreviousSession, authMiddlewareAbsent bool) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			if detector == nil {
@@ -43,7 +44,8 @@ func sessionCapture(detector *session.Detector, parentLookup interactionParentLo
 				return true
 			}
 			detectAndStamp := func(snapshot *core.RequestSnapshot) bool {
-				return stamp(detector.Detect(snapshot, core.UserPathFromContext(c.Request().Context())))
+				ctx := c.Request().Context()
+				return stamp(detector.DetectChained(ctx, snapshot, core.UserPathFromContext(ctx), previous))
 			}
 			if stamp(interactionParentSession(c, parentLookup, authMiddlewareAbsent)) {
 				return next(c)

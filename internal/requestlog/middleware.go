@@ -56,7 +56,7 @@ func Middleware(logger LoggerInterface) echo.MiddlewareFunc {
 
 			// Read request ID (always set by the request ID middleware in http.go)
 			requestID := req.Header.Get(core.RequestIDHeader)
-			userPath := core.UserPathFromContext(req.Context())
+			userPath := boundedIndexedText(core.UserPathFromContext(req.Context()))
 			if userPath == "" {
 				userPath = "/"
 			}
@@ -65,13 +65,13 @@ func Middleware(logger LoggerInterface) echo.MiddlewareFunc {
 			entry := &LogEntry{
 				ID:        uuid.NewString(),
 				Timestamp: start,
-				RequestID: requestID,
-				ClientIP:  c.RealIP(),
-				Method:    req.Method,
-				Path:      req.URL.Path,
+				RequestID: boundedIndexedText(requestID),
+				ClientIP:  boundedIndexedText(c.RealIP()),
+				Method:    boundedText(req.Method, MaxMethodCapture),
+				Path:      boundedIndexedText(core.RecordedEndpoint(req.URL.Path)),
 				UserPath:  userPath,
 				Data: &LogData{
-					UserAgent: req.UserAgent(),
+					UserAgent: boundedHeaderValue(req.UserAgent()),
 					Labels:    core.RequestLabelsFromContext(req.Context()),
 				},
 			}
@@ -211,7 +211,7 @@ func applyAuthentication(entry *LogEntry, ctx context.Context) {
 		}
 	}
 	if userPath := strings.TrimSpace(core.UserPathFromContext(ctx)); userPath != "" {
-		entry.UserPath = userPath
+		entry.UserPath = boundedIndexedText(userPath)
 	}
 	// Session detection runs after authentication (deeper in the chain than
 	// this middleware), so the id only exists on the post-handler context.
@@ -317,13 +317,22 @@ func isEventStreamContentType(contentType string) bool {
 
 // extractHeaders extracts headers from a map[string][]string (http.Header or echo headers),
 // taking the first value for each key and redacting sensitive headers in the
-// same pass (the same rules as RedactHeaders).
+// same pass (the same rules as RedactHeaders). Values are cut to
+// MaxHeaderValueCapture and the map to MaxHeadersCapture. A name is cleaned
+// like a value; one too long to keep is left out by the map budget.
 func extractHeaders(headers map[string][]string) map[string]string {
 	result := make(map[string]string, len(headers))
+	size := 0
 	for key, values := range headers {
 		if len(values) > 0 {
-			result[key] = redactHeaderValue(key, values[0])
+			value := boundedHeaderValue(redactHeaderValue(key, values[0]))
+			key = boundedText(key, MaxHeadersCapture)
+			result[key] = value
+			size += len(key) + len(value)
 		}
+	}
+	if size > MaxHeadersCapture {
+		return trimHeadersToBudget(result)
 	}
 	return result
 }

@@ -40,12 +40,12 @@ GoModel 提供兼容 OpenAI 和兼容 Anthropic 的 API、提供商原生透传�
 | `/v1/models/{model}`              | GET    | 按 ID 获取单个模型（`openai/gpt-4.1-mini`；斜杠可以原样发送，也可以进行百分号编码）。可用于推理的 ID（例如不带前缀的 `gpt-4.1-mini`）会返回其解析到的模型 |
 | `/v1/audio/speech`                | POST   | 文本转语音，返回二进制音频 |
 | `/v1/audio/transcriptions`        | POST   | 基于 multipart 上传的语音转文本 |
-| `/v1/images/generations`          | POST   | 根据文本提示词生成图像（DALL·E、gpt-image-1、grok-2-image、Imagen、Gemini 图像模型） |
+| `/v1/images/generations`          | POST   | 根据文本提示词生成图像（DALL·E、gpt-image-2、grok-2-image、Imagen、Gemini 图像模型） |
 | `/v1/images/edits`                | POST   | 基于 multipart 上传的图像编辑 / 局部重绘（图像、可选蒙版、提示词） |
 | `/v1/realtime`                    | GET    | 实时语音对语音 WebSocket 升级；`?call_id=` 可作为旁路通道连接到现有的 WebRTC/SIP 通话（需启用 `REALTIME_ENABLED`） |
 | `/v1/realtime/calls`              | POST   | 实时 WebRTC SDP 交换：带 `?model=` 的 `application/sdp` offer，或包含 `sdp` + `session` 字段的 multipart 请求（需启用 `REALTIME_ENABLED`） |
 | `/v1/realtime/client_secrets`     | POST   | 为浏览器客户端签发临时的实时客户端 Secret，按 `session.model` 路由（需启用 `REALTIME_ENABLED`） |
-| `/v1/realtime/translations`       | GET    | 实时语音翻译 WebSocket 升级（例如 `gpt-realtime-translate`）；等同于 `/v1/realtime?intent=translation`（需启用 `REALTIME_ENABLED`） |
+| `/v1/realtime/translations`       | GET    | 实时语音翻译 WebSocket 升级（例如 `gpt-realtime-translate`、`gemini-3.5-live-translate-preview`）；等同于 `/v1/realtime?intent=translation`（需启用 `REALTIME_ENABLED`） |
 | `/v1/realtime/translations/calls` | POST   | 翻译会话的 WebRTC SDP 交换（需启用 `REALTIME_ENABLED`） |
 | `/v1/realtime/translations/client_secrets` | POST | 为翻译会话签发临时客户端 Secret（需启用 `REALTIME_ENABLED`） |
 | `/v1/files`                       | POST   | 上传文件（兼容 OpenAI 的 multipart） |
@@ -61,7 +61,7 @@ GoModel 提供兼容 OpenAI 和兼容 Anthropic 的 API、提供商原生透传�
 
 ### 实时翻译会话
 
-语音翻译模型（OpenAI `gpt-realtime-translate`）运行在独立的会话接口上，因此网关也对其进行了镜像。
+语音翻译模型（OpenAI `gpt-realtime-translate`、Gemini `gemini-3.5-live-translate-preview`）运行在独立的会话接口上，因此网关也对其进行了镜像。
 连接到 `/v1/realtime/translations`（或 `/v1/realtime?intent=translation`，二者为同一会话），并在 socket 打开后设置目标语言：
 
 ```bash
@@ -75,12 +75,16 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 翻译会话使用自己的事件名称（输入为 `session.input_audio_buffer.append`，
 输出为 `session.output_audio.delta` 和 `session.output_transcript.delta`），
-并接受 24 kHz PCM16 音频。帧会被原样转发，因此任何基于提供商翻译 API 编写的客户端都无需修改即可使用。
+并接受 24 kHz PCM16 音频。OpenAI 的帧会被原样转发，因此任何基于 OpenAI 翻译 API 编写的客户端都无需修改即可使用。
 
-目前翻译仅支持 OpenAI 接口。如果将翻译会话路由到不支持翻译的提供商，请求会返回 400 错误，而不会悄悄地改为打开一个普通的对话会话。
+Gemini Live Translate 使用自己的 WebSocket 协议。网关会在该协议与上述事件之间进行转换，
+因此同一个客户端可以直接使用 `/v1/realtime/translations?model=gemini-3.5-live-translate-preview`；
+事件映射及其限制参见 [Gemini](/zh/providers/gemini#实时翻译)。
 
-这类会话不会上报用量事件，因此网关会根据其转发的输入音频，按模型每秒的输入单价计费。
-WebRTC 翻译通话除外：其媒体流不经过网关，因此不会被计量。
+如果将翻译会话路由到不支持翻译的提供商或模型，请求会返回 400 错误，而不会悄悄地改为打开一个普通的对话会话。
+
+OpenAI 翻译会话不会上报用量事件，因此网关会根据其转发的输入音频，按模型每秒的输入单价计费。
+WebRTC 翻译通话除外：其媒体流不经过网关，因此不会被计量。Gemini 会话会上报 token 用量，并在会话结束时记录一次。
 
 ### 实时转录会话
 
@@ -102,6 +106,17 @@ ElevenLabs Scribe Realtime（`scribe_v2_realtime`、`scribe_v3_live`）使用自
 | --------------------------- | ------ | ----------------------------------------------------------------------------- |
 | `/v1/messages`              | POST   | 通过转换后的模型路由调用 Anthropic Messages API（支持流式传输） |
 | `/v1/messages/count_tokens` | POST   | 基于启发式方法估算 Anthropic Messages 的输入 Token 数 |
+
+## 兼容 Gemini 的 API
+
+Beta；参见 [Gemini API](/zh/advanced/gemini-api)。
+
+| 端点 | 方法 | 说明 |
+| --- | --- | --- |
+| `/v1beta/models/{model}:generateContent` | POST | 通过转换后的模型路由调用 Gemini `generateContent` |
+| `/v1beta/models/{model}:streamGenerateContent` | POST | 以 SSE（`alt=sse`）流式返回 `generateContent` |
+| `/v1beta/models` | GET | 以 Gemini 列表格式返回模型目录 |
+| `/v1beta/models/{model}` | GET | 以 Gemini 模型格式返回单个模型 |
 
 ## Decisions API
 

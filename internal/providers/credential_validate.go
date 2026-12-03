@@ -56,6 +56,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 	if err := validateGoogleBackendIsExplicit(cred, schema); err != nil {
 		return err
 	}
+	if err := validateHostAWSCredentialDestination(cred); err != nil {
+		return err
+	}
 	for _, field := range schema.Fields {
 		if !field.Required || field.Name == CredentialFieldAPIKeys {
 			continue
@@ -197,6 +200,23 @@ func validateHostGoogleCredentialDestination(cred ManagedProviderCredential) err
 		return nil
 	}
 	return credentialFieldError(CredentialFieldBaseURL, "a base URL that is not a Google Vertex AI endpoint needs auth_type gcp_service_account with service_account_json saved with the provider: the host's Google credentials are only sent to Google's Vertex AI endpoints")
+}
+
+// validateHostAWSCredentialDestination rejects a Bedrock or Bedrock Mantle
+// row that would send the host's AWS credentials (AWS_BEARER_TOKEN_BEDROCK or
+// the SDK credential chain) to a base URL other than AWS's own Bedrock
+// endpoints; see ProviderConfig.Managed. A row with an API key of its own
+// authenticates with that key wherever it points. The adapters refuse the
+// same rows, so one stored before this check never sends them either.
+func validateHostAWSCredentialDestination(cred ManagedProviderCredential) error {
+	providerType := strings.ToLower(strings.TrimSpace(cred.Type))
+	if providerType != "bedrock" && providerType != "bedrock-mantle" {
+		return nil
+	}
+	if IsBedrockDestination(cred.BaseURL) || slices.ContainsFunc(cred.APIKeys, HasResolvedProviderValue) {
+		return nil
+	}
+	return credentialFieldError(CredentialFieldBaseURL, "%s", ErrHostAWSCredentialsWithheld.Error())
 }
 
 // validateCredentialProxyURL rejects a malformed outbound proxy before the
