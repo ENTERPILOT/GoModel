@@ -64,6 +64,9 @@ func presidioConfig(analyzerURL string, extra map[string]any) map[string]any {
 	return cfg
 }
 
+// hashedID finds a {id} placeholder of the format "<{entity}_{id}>".
+var hashedID = regexp.MustCompile(`<PERSON_[a-z2-7]{12}>`)
+
 func TestPlugins_Presidio_E2E(t *testing.T) {
 	fx := setupPluginServer(t)
 	analyzer := fakeAnalyzer(t)
@@ -83,6 +86,30 @@ func TestPlugins_Presidio_E2E(t *testing.T) {
 		upstream := lastUpstreamChat(t)
 		require.Len(t, upstream.Messages, 1)
 		assert.Equal(t, "I am <PERSON_1>, mail <EMAIL_ADDRESS_1>, greet me", core.ExtractTextContent(upstream.Messages[0].Content))
+	})
+
+	t.Run("hashed IDs are keyed by id_salt and restored", func(t *testing.T) {
+		t.Cleanup(func() { fx.reset(t) })
+		hashed := map[string]any{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123"}
+		fx.mustPutGuardrail(t, guardrailDef("pii-in", "presidio", presidioConfig(analyzer.URL, hashed), nil))
+		fx.mustPutGuardrail(t, guardrailDef("pii-out", "presidio", presidioConfig(analyzer.URL, hashed), nil))
+		fx.activate(t, workflowStep{Ref: "pii-in", Phase: "prompt", Step: 1}, workflowStep{Ref: "pii-out", Phase: "response", Step: 1})
+
+		resp := fx.chat(t, userText, false)
+		_, text := readChat(t, resp)
+		assert.Equal(t, "Mock response to: "+userText, text, "the client sees its own values")
+		got := core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content)
+		assert.Regexp(t, `^I am <PERSON_[a-z2-7]{12}>, mail <EMAIL_ADDRESS_[a-z2-7]{12}>, greet me$`, got)
+
+		// The model repeats turn one's hashed ID; the client gets the value.
+		id := hashedID.FindString(got)
+		require.NotEmpty(t, id)
+		scriptMockChat(t, "", []string{"Hi " + id})
+		resp = fx.chat(t, userText, true)
+		defer closeBody(resp)
+		chunks := readStreamingResponse(t, resp.Body)
+		require.NotEmpty(t, chunks)
+		assert.Equal(t, "Hi Ann Lee", extractStreamContent(chunks))
 	})
 
 	t.Run("stream is restored in flight across chunk boundaries", func(t *testing.T) {
