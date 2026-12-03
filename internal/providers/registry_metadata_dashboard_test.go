@@ -162,7 +162,7 @@ func TestRefreshPublishKeepsOverrideSavedDuringEnrichment(t *testing.T) {
 				})
 
 				providers, providerTypes, providerNames := registry.snapshotProviders()
-				fetched := registry.fetchAllProviderModels(context.Background(), providers, providerTypes, providerNames, nil, nil)
+				fetched := registry.fetchAllProviderModels(context.Background(), providers, providerTypes, providerNames, nil, nil, 0)
 				_, enrichedAt := registry.enrichFetchedProviderModelMaps(providerTypes, fetched.modelsByProvider)
 
 				registry.SetDashboardMetadataOverrides(tt.saved)

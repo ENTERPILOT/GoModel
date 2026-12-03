@@ -29,7 +29,7 @@ BEDROCK_BASE_URL=us-east-1
 BEDROCK_API_KEY=ABSK...
 ```
 
-已配置的密钥优先于 AWS 凭据和 `AWS_BEARER_TOKEN_BEDROCK`。在控制台中添加类型为 `bedrock` 的提供商，设置**区域或端点**，并将密钥粘贴到 **API 密钥**；留空时，如果网关主机设置了 `AWS_BEARER_TOKEN_BEDROCK`，则使用该令牌，否则使用主机的 AWS 凭据链。
+已配置的密钥优先于 AWS 凭据和 `AWS_BEARER_TOKEN_BEDROCK`。在控制台中添加类型为 `bedrock` 的提供商，设置**区域或端点**，并将密钥粘贴到 **API 密钥**；留空时，如果网关主机设置了 `AWS_BEARER_TOKEN_BEDROCK`，则使用该令牌，否则使用主机的 AWS 凭据链。在控制台中添加且没有自有密钥的提供商必须使用区域或 AWS Bedrock 端点 URL：主机的 AWS 凭据不会发送到其他端点。
 
 ## 运行 GoModel
 
@@ -110,6 +110,37 @@ console.log(completion.choices[0].message.content);
 
 `GET /v1/models` 返回 Bedrock 模型，其 `owned_by` 设置为原始厂商（例如 `anthropic`、`amazon`）。流式传输（`stream: true`）和 Responses API 会在内部桥接到 Converse。
 
+## 推理
+
+Bedrock 上的 Claude 模型支持与 Anthropic 提供商相同的推理控制：Chat Completions 的
+`reasoning_effort`、Responses API 的 `reasoning.effort`，以及 `/v1/messages` 的
+`thinking`。GoModel 将它们作为 Claude 的 thinking 配置发送给 Converse，并以
+`reasoning_content`、Responses 推理项或 `thinking` 块的形式返回推理内容。
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "messages": [{"role": "user", "content": "What is 17 * 23?"}],
+    "reasoning_effort": "medium"
+  }'
+```
+
+- 除默认思考的模型外，只有请求要求时才会开启推理。在模型允许的情况下，
+  `reasoning_effort: "none"` 会将其关闭。
+- 带签名的 thinking 块以 `extra_content.anthropic.thinking_blocks` 返回：在 Chat Completions
+  中位于 assistant 消息上，在 Responses 中位于推理项上；`/v1/messages` 返回原生的 `thinking` 块。
+  请原样回传 assistant 轮次，以便工具调用轮次可以继续。
+- thinking 预算必须低于输出上限。对于使用预算的模型，当上限未设置或过低时，GoModel 会将
+  `max_tokens` 提高到预算之上。存在输出 token 上限时则缩小预算；若没有可容纳的预算，则省略 thinking。
+- Claude 思考时不接受 1 以外的 `temperature`，也不接受低于 0.95 的 `top_p`，因此 GoModel
+  会丢弃这些值。强制的 `tool_choice` 也不能与 thinking 同时使用；此时保留工具调用，省略 thinking。
+- GoModel 通过模型 ID 识别 Claude。应用推理配置文件的 ARN 不包含模型名称，因此通过它发送的
+  请求不带 thinking 配置。
+- 其他模型系列在 Converse 返回推理内容时以 `reasoning_content` 提供；它们的推理控制不做映射。
+
 ## 限制或扩展模型列表
 
 未配置模型列表时，GoModel 会查询 Bedrock 的控制平面，并列出该账户有权访问的所有按需文本模型。如需固定推理配置文件（inference profile）ID 或自定义模型 ARN，请配置列表；在默认模型模式下，届时只提供这些模型：
@@ -145,6 +176,30 @@ BEDROCK_EU_MODELS=amazon.nova-lite-v1:0
 ```
 
 这会注册 `bedrock-us` 和 `bedrock-eu` 两个提供商。Bedrock 凭据仍然来自标准 AWS 凭据链。
+
+## 账单归属
+
+Bedrock 没有按请求设置的账单标签。要在 AWS Cost Explorer 中拆分 Bedrock 支出，请通过带标签的[应用推理配置文件](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html)调用模型：AWS 会把经由该配置文件发出的每个请求的费用归属到该配置文件的标签。
+
+为模型创建配置文件，然后提供它的 ARN：
+
+```bash
+aws bedrock create-inference-profile \
+  --inference-profile-name search-nova-micro \
+  --model-source copyFrom=arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0 \
+  --tags key=team,value=search
+```
+
+```bash
+BEDROCK_MODELS=arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123example
+```
+
+客户端将该 ARN 作为 `model` 发送。聊天、流式传输和 Responses API 的用法与其他 Bedrock 模型相同。
+
+- 一个配置文件对应一个模型。请为每个模型和每组标签分别创建。
+- 在 AWS Billing 中将这些标签激活为成本分配标签；激活之前它们不会出现在 Cost Explorer 中。
+- ARN 不包含模型名称，因此 GoModel 没有它的目录价格，记录用量时不含成本。请为该 ARN 设置[定价覆盖](/zh/features/cost-tracking#覆盖定价)，以保留 GoModel 自身的成本跟踪。
+- 如需给客户端一个易读的名称，可将[虚拟模型](/zh/features/virtual-models#使用稳定的名称)指向 `bedrock/<配置文件 ARN>`。
 
 ## 允许的工具
 

@@ -39,7 +39,7 @@ type authKeyResponse struct {
 	EffectiveModels []string `json:"effective_models"`
 	// LastUsedAvailable reports whether the last-used lookup ran successfully
 	// for this response (even when it found no entries). Without it the
-	// dashboard cannot tell "audit has nothing for this key" from "audit data
+	// dashboard cannot tell "the request log has nothing for this key" from "request log data
 	// was unavailable".
 	LastUsedAvailable bool `json:"last_used_available,omitempty"`
 }
@@ -71,14 +71,14 @@ func (h *Handler) ListAuthKeys(c *echo.Context) error {
 		}
 		row.EffectiveModels = h.effectiveModels(ctx, catalog)
 	}
-	// Last-used timestamps come from the audit log (the only write-time record
+	// Last-used timestamps come from the request log (the only write-time record
 	// of key activity). The availability flag distinguishes a successful
-	// lookup with no entries from an unavailable audit store: a lookup failure
+	// lookup with no entries from an unavailable request log store: a lookup failure
 	// degrades to no last_used_at fields — the dashboard shows its honest
 	// fallback states instead.
 	lastUsedAvailable := false
-	if h.auditReader != nil && len(keyIDs) > 0 {
-		lastUsed, err := h.auditReader.GetLastUsedByAuthKeys(c.Request().Context(), keyIDs)
+	if h.requestLogReader != nil && len(keyIDs) > 0 {
+		lastUsed, err := h.requestLogReader.GetLastUsedByAuthKeys(c.Request().Context(), keyIDs)
 		if err != nil {
 			slog.Warn("failed to load auth key last used", "error", err)
 		} else {
@@ -119,7 +119,7 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
-	if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
@@ -184,7 +184,7 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	// must stay within the caller's models, and since importing a token again
 	// updates the key stored under its hash, that key must not be the caller.
 	if req.Enabled == nil || *req.Enabled {
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
 		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
@@ -244,6 +244,19 @@ func (h *Handler) virtualModelTargets(selectors []string) []string {
 	return out
 }
 
+type updateAuthKeyNameRequest struct {
+	Name string `json:"name"`
+}
+
+// UpdateAuthKeyName handles PUT /admin/auth-keys/:id/name. The name is
+// trimmed, must not be empty, and need not be unique.
+func (h *Handler) UpdateAuthKeyName(c *echo.Context) error {
+	var req updateAuthKeyNameRequest
+	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
+		return h.authKeys.UpdateName(ctx, id, req.Name)
+	})
+}
+
 type updateAuthKeyLabelsRequest struct {
 	Labels []string `json:"labels"`
 }
@@ -276,7 +289,7 @@ func (h *Handler) UpdateAuthKeyAllowedModels(c *echo.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return nil, err
 		}
 		return h.authKeys.UpdateAllowedModels(ctx, id, allowedModels)
@@ -349,8 +362,10 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited
 // to a model allowlist from issuing broader keys: every selector in the
 // target allowlist must permit only models the caller's own allowlist
-// permits, and an empty target allowlist counts as every model.
-func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
+// permits, and an empty target allowlist counts as every model. A virtual
+// model may route anywhere, now or after an edit, so only a caller whose own
+// list names it, or allows every model, may grant it.
+func (h *Handler) requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
 	callerModels := core.GetCredentialAllowedModels(c.Request().Context())
 	if len(callerModels) == 0 {
 		return nil
@@ -361,7 +376,11 @@ func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) e
 		allowedModels = []string{"/"}
 	}
 	for _, model := range allowedModels {
-		if !users.Covers(callerModels, model) {
+		covered := users.Covers(callerModels, model)
+		if h.virtualModels != nil && h.virtualModels.IsVirtualModel(model) {
+			covered = users.Covers(callerModels, "/") || users.Names(callerModels, model)
+		}
+		if !covered {
 			return allowedModelsOutOfScopeError()
 		}
 	}
@@ -373,8 +392,8 @@ func allowedModelsOutOfScopeError() error {
 		WithCode(codeAllowedModelsOutOfScope)
 }
 
-// requireNotOwnAuthKey stops a managed key from changing its own labels,
-// model allowlist, or access flags, so it cannot lift restrictions placed on
+// requireNotOwnAuthKey stops a managed key from changing its own name,
+// labels, model allowlist, or access flags, so it cannot lift restrictions placed on
 // it. Deactivating itself stays allowed.
 func requireNotOwnAuthKey(c *echo.Context, id string) error {
 	if own := core.GetAuthKeyID(c.Request().Context()); own != "" && own == id {

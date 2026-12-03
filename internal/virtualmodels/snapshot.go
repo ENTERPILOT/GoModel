@@ -15,6 +15,8 @@ type resolvedTarget struct {
 	selector  core.ModelSelector
 	qualified string
 	weight    float64
+	// effort is the reasoning effort the redirect forces on this target.
+	effort string
 	// explicitProvider records that the declaration named a provider. A
 	// bare "a/b" model may be a slash-shaped model id or a slash-named virtual
 	// model, so only an explicit provider pins the target to a concrete model.
@@ -30,6 +32,9 @@ type redirectEntry struct {
 	// route caches the validated strategy_config handed to a routing-strategy
 	// plugin; nil for entries built outside buildSnapshot.
 	route *routeConfigCache
+	// targetEfforts reports whether any target forces a reasoning effort, so
+	// override resolution scans the targets only of redirects that set one.
+	targetEfforts bool
 }
 
 // sessionAffinity reports whether this redirect keeps sessions pinned to the
@@ -77,11 +82,12 @@ type snapshot struct {
 	defaultEnable bool
 
 	// overrides reports whether any row forces a reasoning effort or request
-	// parameters, and redirectOverrides whether any redirect does. Without
+	// parameters, and recordRoute whether any redirect sets a per-request
+	// value (overrides or upstream timeouts) that follows the route. Without
 	// the first, override resolution has nothing to find; without the second,
 	// routing need not record the route it takes.
-	overrides         bool
-	redirectOverrides bool
+	overrides   bool
+	recordRoute bool
 }
 
 func emptySnapshot(defaultEnable bool) snapshot {
@@ -117,20 +123,25 @@ func buildSnapshot(rows []VirtualModel, defaultEnable bool) (snapshot, error) {
 					selector:         selector,
 					qualified:        selector.QualifiedModel(),
 					weight:           normalized.Targets[i].Weight,
+					effort:           normalized.Targets[i].ReasoningEffort,
 					explicitProvider: normalized.Targets[i].Provider != "",
 				}
 			}
 			next.redirects[normalized.Source] = &redirectEntry{
-				vm:       normalized,
-				targets:  targets,
-				strategy: normalized.Strategy,
-				route:    &routeConfigCache{},
+				vm:            normalized,
+				targets:       targets,
+				strategy:      normalized.Strategy,
+				route:         &routeConfigCache{},
+				targetEfforts: normalized.setsTargetEffort(),
 			}
 			next.order = append(next.order, normalized.Source)
 			next.bySource[normalized.Source] = normalized
 			if normalized.setsOverrides() {
 				next.overrides = true
-				next.redirectOverrides = true
+				next.recordRoute = true
+			}
+			if normalized.setsTimeouts() {
+				next.recordRoute = true
 			}
 			continue
 		}

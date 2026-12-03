@@ -2,7 +2,6 @@ package users
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -35,7 +34,7 @@ func (r *Result) Close() error {
 		}
 		if r.Store != nil {
 			if err := r.Store.Close(); err != nil {
-				r.closeErr = fmt.Errorf("close errors: %w", errors.Join(fmt.Errorf("store close: %w", err)))
+				r.closeErr = fmt.Errorf("store close: %w", err)
 			}
 		}
 	})
@@ -81,9 +80,12 @@ func ConfigUsers(entries []config.UserConfig) []User {
 	result := make([]User, 0, len(entries))
 	for _, entry := range entries {
 		result = append(result, User{
-			UserPath:      entry.Path,
-			AllowedModels: entry.AllowedModels,
-			Description:   entry.Description,
+			UserPath:           entry.Path,
+			AllowedModels:      entry.AllowedModels,
+			DefaultModel:       entry.DefaultModel,
+			MaxReasoningEffort: entry.MaxReasoningEffort,
+			MaxOutputTokens:    entry.MaxOutputTokens,
+			Description:        entry.Description,
 		})
 	}
 	return result

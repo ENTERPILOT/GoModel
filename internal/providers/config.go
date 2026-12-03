@@ -18,6 +18,13 @@ type ProviderConfig struct {
 	// direct constructor calls.
 	Name string
 	Type string
+	// Managed is true for a provider saved through the admin API and false
+	// for one declared in config.yaml or the environment. Whoever declares a
+	// provider also controls the gateway's host; an identity saving one from
+	// the dashboard may not, so an adapter must not send a credential it takes
+	// from the host (rather than from this configuration) to an endpoint a
+	// managed provider names.
+	Managed bool
 	// APIKey is the provider's primary credential: the first entry of APIKeys,
 	// or "" for keyless providers. Prefer APIKeys for anything that
 	// authenticates a request, so rotation is honoured.
@@ -47,6 +54,9 @@ type ProviderConfig struct {
 	ServiceAccountJSON       string
 	ServiceAccountJSONBase64 string
 	GCPScope                 string
+	// VertexLabels are Vertex AI request labels the Gemini adapter adds to
+	// every generateContent call on the Vertex AI backend; nil sends none.
+	VertexLabels map[string]string
 	// ProxyURL routes this provider's upstream traffic through one HTTP(S)
 	// or SOCKS5 proxy. Empty defers to the extension proxy selector, if any,
 	// and then to the process environment.
@@ -324,6 +334,7 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		ServiceAccountJSON:       raw.ServiceAccountJSON,
 		ServiceAccountJSONBase64: raw.ServiceAccountJSONBase64,
 		GCPScope:                 raw.GCPScope,
+		VertexLabels:             raw.VertexLabels,
 		ProxyURL:                 strings.TrimSpace(raw.ProxyURL),
 		Models:                   config.ProviderModelIDs(raw.Models),
 		ModelsMode:               config.NormalizeConfiguredProviderModelsMode(raw.ModelsMode),

@@ -32,10 +32,86 @@ func TestFinishReasonFromGemini(t *testing.T) {
 		{reason: "MALFORMED_FUNCTION_CALL", want: "malformed_function_call"},
 		{reason: "", want: ""},
 		{reason: "FINISH_REASON_UNSPECIFIED", want: ""},
+		// A cut-off or filtered tool call must not look ready to run.
+		{reason: "MAX_TOKENS", hasToolCalls: true, want: "length"},
+		{reason: " continuation ", hasToolCalls: true, want: "length"},
+		{reason: "SAFETY", hasToolCalls: true, want: "content_filter"},
+		{reason: "IMAGE_RECITATION", hasToolCalls: true, want: "content_filter"},
+		{reason: "MALFORMED_FUNCTION_CALL", hasToolCalls: true, want: "tool_calls"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.reason, func(t *testing.T) {
+		name := tt.reason
+		if name == "" {
+			name = "empty"
+		}
+		if tt.hasToolCalls {
+			name += "+tools"
+		}
+		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tt.want, finishReasonFromGemini(tt.reason, tt.hasToolCalls))
+		})
+	}
+}
+
+// A Gemini or Vertex candidate can carry a function call and still have been
+// cut off (MAX_TOKENS, CONTINUATION) or stopped by a safety filter. Both the
+// non-streaming response and the stream's final chunk must keep that reason.
+func TestTruncatedToolCallKeepsFinishReason(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   string
+	}{
+		{reason: "MAX_TOKENS", want: "length"},
+		{reason: "CONTINUATION", want: "length"},
+		{reason: "SAFETY", want: "content_filter"},
+		{reason: "STOP", want: "tool_calls"},
+	}
+	for _, tc := range cases {
+		t.Run("response/"+tc.reason, func(t *testing.T) {
+			resp, err := nativeChatResponse(&core.ChatRequest{Model: "gemini-2.5-flash"}, &geminiGenerateContentResponse{
+				Candidates: []geminiCandidate{{
+					FinishReason: tc.reason,
+					Content: geminiContent{Role: "model", Parts: []geminiPart{{
+						FunctionCall: &geminiFunctionCall{
+							ID:   "call_1",
+							Name: "lookup_weather",
+							Args: json.RawMessage(`{"city":`),
+						},
+					}}},
+				}},
+			}, "vertex")
+			require.NoError(t, err)
+			require.Len(t, resp.Choices, 1)
+			assert.Equal(t, tc.want, resp.Choices[0].FinishReason)
+			require.Len(t, resp.Choices[0].Message.ToolCalls, 1)
+			assert.Equal(t, `{"city":`, resp.Choices[0].Message.ToolCalls[0].Function.Arguments)
+		})
+
+		t.Run("stream/"+tc.reason, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{
+				"candidates": []any{map[string]any{
+					"content": map[string]any{
+						"role": "model",
+						"parts": []any{map[string]any{
+							"functionCall": map[string]any{
+								"id":   "call_1",
+								"name": "lookup_weather",
+								"args": `{"city":`,
+							},
+						}},
+					},
+					"finishReason": tc.reason,
+				}},
+			})
+			require.NoError(t, err)
+			chunks := streamNativeChat(t, "data: "+string(payload)+"\n\n")
+			require.NotEmpty(t, chunks)
+			lastChoices, ok := chunks[len(chunks)-1]["choices"].([]any)
+			require.True(t, ok, "last chunk = %#v", chunks[len(chunks)-1])
+			require.NotEmpty(t, lastChoices)
+			last, ok := lastChoices[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, last["finish_reason"])
 		})
 	}
 }

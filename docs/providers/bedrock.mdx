@@ -40,7 +40,9 @@ A configured key takes precedence over AWS credentials and over
 `AWS_BEARER_TOKEN_BEDROCK`. In the dashboard, add a provider of type `bedrock`,
 set **Region or endpoint**, and paste the key into **API Keys**. Left empty, the
 gateway uses `AWS_BEARER_TOKEN_BEDROCK` from its host when set, and the host's
-AWS credential chain otherwise.
+AWS credential chain otherwise. A provider added in the dashboard without its
+own key must use a region or an AWS Bedrock endpoint URL: the host's AWS
+credentials are not sent to any other endpoint.
 
 ## Run GoModel
 
@@ -123,6 +125,44 @@ console.log(completion.choices[0].message.content);
 vendor (e.g. `anthropic`, `amazon`). Streaming (`stream: true`) and the
 Responses API are bridged onto Converse internally.
 
+## Reasoning
+
+Claude models on Bedrock take the same reasoning controls as on the Anthropic
+provider: `reasoning_effort` on Chat Completions, `reasoning.effort` on the
+Responses API, and `thinking` on `/v1/messages`. GoModel sends them to Converse
+as Claude's thinking configuration and returns the reasoning as
+`reasoning_content`, Responses reasoning items, or `thinking` blocks.
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "messages": [{"role": "user", "content": "What is 17 * 23?"}],
+    "reasoning_effort": "medium"
+  }'
+```
+
+- Reasoning is off unless the request asks for it, except on models that think
+  by default. `reasoning_effort: "none"` turns it off where the model allows.
+- Signed thinking blocks come back as `extra_content.anthropic.thinking_blocks`
+  on the assistant message in Chat Completions and on the reasoning item in
+  Responses; `/v1/messages` returns native `thinking` blocks. Send assistant
+  turns back unchanged so tool-use turns can continue.
+- A thinking budget has to be below the output limit. On models that take a
+  budget, GoModel raises `max_tokens` above it when the limit is unset or too
+  low. Under an output token ceiling it shrinks the budget instead, and leaves
+  thinking out when no budget fits.
+- While Claude thinks it accepts no `temperature` other than 1 and no `top_p`
+  below 0.95, so GoModel drops those values. A forced `tool_choice` cannot be
+  combined with thinking either; the tool call is kept and thinking is left out.
+- GoModel recognizes Claude by the model ID. An application inference profile
+  ARN does not name its model, so requests through one carry no thinking
+  configuration.
+- Other model families return their reasoning as `reasoning_content` when
+  Converse reports it; their reasoning controls are not mapped.
+
 ## Restrict or extend the model list
 
 Without a configured list, GoModel queries Bedrock's control plane and lists
@@ -166,6 +206,41 @@ BEDROCK_EU_MODELS=amazon.nova-lite-v1:0
 This registers providers `bedrock-us` and `bedrock-eu`. Bedrock credentials
 still come from the standard AWS credential chain.
 
+## Billing attribution
+
+Bedrock has no per-request billing label. To split Bedrock spend in AWS Cost
+Explorer, call the model through a tagged
+[application inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html):
+AWS attributes the cost of every request made through the profile to the
+profile's tags.
+
+Create a profile for the model, then serve its ARN:
+
+```bash
+aws bedrock create-inference-profile \
+  --inference-profile-name search-nova-micro \
+  --model-source copyFrom=arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0 \
+  --tags key=team,value=search
+```
+
+```bash
+BEDROCK_MODELS=arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123example
+```
+
+Clients send the ARN as `model`. Chat, streaming, and the Responses API work as
+with any other Bedrock model.
+
+- A profile covers one model. Create one per model and per set of tags.
+- Activate the tags as cost allocation tags in AWS Billing; until then they do
+  not appear in Cost Explorer.
+- The ARN does not name the model, so GoModel has no catalog price for it and
+  records the usage without a cost. Set a
+  [pricing override](/features/cost-tracking#override-pricing) for the ARN to
+  keep GoModel's own cost tracking.
+- To give clients a readable name, point a
+  [virtual model](/features/virtual-models#use-stable-names) at
+  `bedrock/<profile ARN>`.
+
 ## Allowed tools
 
 Bedrock Converse cannot limit a turn to a subset of the declared tools. For a
@@ -174,6 +249,17 @@ functions, with `toolChoice` `any` when the mode is `required` and `auto`
 otherwise. A subset that names no declared function is rejected with a 400.
 
 `allowed_tools` exists so a client can send the same tool list on every turn and keep its prompt cache. Narrowing changes the tool definitions sent upstream, and on Claude models they come before the system prompt in the cached prefix, so a subset that changes between turns invalidates the cache.
+
+## Images and other content
+
+In user and tool messages, `image_url` parts with a base64 `data:` URL (PNG,
+JPEG (including `image/jpg`), GIF or WebP) are sent as Converse image blocks.
+The `;base64` marker is case-insensitive and the payload may contain percent escapes.
+For those roles, remote image URLs, malformed or non-base64 data URLs,
+unsupported image media types, and other non-text parts such as `file`,
+`input_audio` and `video_url` return HTTP 400. The adapter extracts text from
+assistant, system and developer message content and drops non-text parts in
+those roles.
 
 ## Not yet integrated
 

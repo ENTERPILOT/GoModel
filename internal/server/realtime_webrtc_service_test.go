@@ -456,6 +456,33 @@ func TestRealtimeAttach_UsesRegistry(t *testing.T) {
 	assert.Equal(t, "rtc_55", mock.capturedRealtime.CallID)
 }
 
+// An attach is authorized as the request that created the call: the check
+// names the virtual model the call was created through, so a key whose
+// allowlist names only that virtual model can attach, while the call still
+// runs on the registered route.
+func TestRealtimeAttach_AuthorizesByTheNameTheCallWasCreatedWith(t *testing.T) {
+	mock := &realtimeWebRTCMock{
+		mockProvider: &mockProvider{supportedModels: []string{"gpt-realtime"}},
+	}
+	authorizer := &recordingModelAuthorizer{}
+	handler := newRealtimeTestHandler(mock, nil)
+	handler.modelAuthorizer = authorizer
+	handler.realtimeCalls.Register("rtc_88", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock", RequestedModel: "voice-alias"})
+
+	c, _ := echotest.Get(t, "/v1/realtime?call_id=rtc_88&model=other-model")
+	require.NoError(t, handler.Realtime(c))
+	require.NotNil(t, mock.capturedRealtime)
+	assert.Equal(t, "gpt-realtime", mock.capturedRealtime.Model)
+	assert.Equal(t, core.NewRequestedModelSelector("voice-alias", ""), authorizer.lastRequested)
+	assert.Equal(t, "gpt-realtime", authorizer.lastSelector.Model)
+
+	// A call registered without a name is checked by its route.
+	handler.realtimeCalls.Register("rtc_89", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock"})
+	c, _ = echotest.Get(t, "/v1/realtime?call_id=rtc_89")
+	require.NoError(t, handler.Realtime(c))
+	assert.Equal(t, core.NewRequestedModelSelector("gpt-realtime", "mock"), authorizer.lastRequested)
+}
+
 func TestRealtimeAttach_RegistryOverridesConflictingModel(t *testing.T) {
 	// The attach dials by call_id alone, so a client naming a different model
 	// must not steer model-access or rate-limit checks away from the model the

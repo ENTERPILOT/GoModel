@@ -20,6 +20,9 @@ const defaultRefreshInterval = time.Minute
 type snapshot struct {
 	byPath map[string]User
 	order  []string
+	// requestPolicies reports whether any row sets a request policy, so the
+	// per-attempt lookup costs nothing until one is configured.
+	requestPolicies bool
 }
 
 // Service keeps user policies cached in memory and evaluates model access for
@@ -82,7 +85,7 @@ func (s *Service) SetConfigUsers(users []User) {
 // ValidateManagedConfig canonicalizes every declared policy against the
 // declared provider names so a misspelled selector fails startup loudly.
 func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
-	catalog := staticCatalog(declaredProviders)
+	catalog := configCatalog{providers: declaredProviders, live: s.catalog}
 	for i := range s.configUsers {
 		user := &s.configUsers[i]
 		userPath, err := core.NormalizeUserPath(user.UserPath)
@@ -95,6 +98,9 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 			return fmt.Errorf("users[%d] (%s): %w", i, userPath, err)
 		}
 		user.AllowedModels = allowed
+		if err := normalizeRequestPolicy(user); err != nil {
+			return fmt.Errorf("users[%d] (%s): %w", i, userPath, err)
+		}
 	}
 	return nil
 }
@@ -140,10 +146,17 @@ func buildSnapshot(rows []User) *snapshot {
 			continue
 		}
 		row.UserPath = userPath
+		row.MaxReasoningEffort = failSafeEffortCeiling(userPath, row.MaxReasoningEffort)
 		if _, exists := next.byPath[userPath]; !exists {
 			next.order = append(next.order, userPath)
 		}
 		next.byPath[userPath] = row
+	}
+	for _, row := range next.byPath {
+		if row.hasRequestPolicy() {
+			next.requestPolicies = true
+			break
+		}
 	}
 	sort.Strings(next.order)
 	return next
@@ -224,15 +237,21 @@ func (s *Service) Upsert(ctx context.Context, user User) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
+	if err := normalizeRequestPolicy(&user); err != nil {
+		return User{}, err
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	now := time.Now().UTC()
 	row := User{
-		UserPath:      userPath,
-		AllowedModels: allowed,
-		Description:   strings.TrimSpace(user.Description),
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		UserPath:           userPath,
+		AllowedModels:      allowed,
+		DefaultModel:       user.DefaultModel,
+		MaxReasoningEffort: user.MaxReasoningEffort,
+		MaxOutputTokens:    user.MaxOutputTokens,
+		Description:        strings.TrimSpace(user.Description),
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	if existing, ok := s.snapshot().byPath[userPath]; ok && !existing.CreatedAt.IsZero() {
 		row.CreatedAt = existing.CreatedAt
@@ -336,10 +355,11 @@ func (s *Service) Constraints(userPath string) []User {
 
 // AllowsModel reports whether the request may use selector: the credential's
 // own allowlist and every non-empty allowlist on the request user path and
-// its ancestors must all match. Requests without a key or user path are
-// unrestricted here.
-func (s *Service) AllowsModel(ctx context.Context, selector core.ModelSelector) bool {
-	if allowed := core.GetCredentialAllowedModels(ctx); len(allowed) > 0 && !Matches(allowed, selector) {
+// its ancestors must all match. A list matches selector itself or names
+// virtualModel, the virtual model the request reaches selector through ("" for
+// none). Requests without a key or user path are unrestricted here.
+func (s *Service) AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool {
+	if !Allows(core.GetCredentialAllowedModels(ctx), selector, virtualModel) {
 		return false
 	}
 	userPath := core.UserPathFromContext(ctx)
@@ -352,10 +372,7 @@ func (s *Service) AllowsModel(ctx context.Context, selector core.ModelSelector) 
 	}
 	for _, ancestor := range core.UserPathAncestors(userPath) {
 		user, ok := snap.byPath[ancestor]
-		if !ok || len(user.AllowedModels) == 0 {
-			continue
-		}
-		if !Matches(user.AllowedModels, selector) {
+		if ok && !Allows(user.AllowedModels, selector, virtualModel) {
 			return false
 		}
 	}
@@ -367,8 +384,17 @@ func cloneUser(user User) User {
 	return user
 }
 
-type staticCatalog []string
+// configCatalog validates declared policies: provider names come from the
+// configuration, virtual models from the live catalog.
+type configCatalog struct {
+	providers []string
+	live      Catalog
+}
 
-func (c staticCatalog) ProviderNames() []string {
-	return append([]string(nil), c...)
+func (c configCatalog) ProviderNames() []string {
+	return append([]string(nil), c.providers...)
+}
+
+func (c configCatalog) IsVirtualModel(name string) bool {
+	return isVirtualModel(c.live, name)
 }

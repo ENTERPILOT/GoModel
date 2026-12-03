@@ -7,13 +7,18 @@
   import FormField from "$lib/components/molecules/FormField.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import SearchSelect from "$lib/components/molecules/SearchSelect.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
   import { authKeySelectorOptions } from "./authKeysLogic.js";
   import { Check, Plus } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  const selectorOptions = $derived(authKeySelectorOptions(modelsStore.models));
+  // Virtual models are listed only for a global credential; see AuthKeysPage.
+  const selectorOptions = $derived(
+    authKeySelectorOptions(modelsStore.models, access.loaded && !access.scoped ? virtualModels.aliases : []),
+  );
 </script>
 
 <EditorDialog
@@ -72,6 +77,11 @@
           <input id="auth-key-expires" type="date" bind:value={store.form.expires_at} />
         </div>
       </div>
+      {#if store.formNameWarning}
+        <p class="alert alert-warning auth-key-name-warning" role="status" aria-live="polite">
+          {store.formNameWarning}
+        </p>
+      {/if}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-user-path-help-copy" label={m.api_keys_user_path_help_label()}>
           {#snippet title()}
@@ -186,6 +196,11 @@
 <style>
   .auth-key-form-fields > :global(.form-field) {
     margin-bottom: 4px;
+  }
+
+  .auth-key-name-warning {
+    margin: 0 0 12px;
+    font-size: 13px;
   }
 
   .auth-key-allowed-models-select :global(.search-select) {

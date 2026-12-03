@@ -6,9 +6,12 @@
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import InactiveToggle from "$lib/components/molecules/InactiveToggle.svelte";
   import { router } from "$lib/stores/router.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
   import AuthKeyEditor from "./AuthKeyEditor.svelte";
+  import AuthKeyNameEditor from "./AuthKeyNameEditor.svelte";
   import AuthKeyLabelsEditor from "./AuthKeyLabelsEditor.svelte";
   import AuthKeyAllowedModelsEditor from "./AuthKeyAllowedModelsEditor.svelte";
   import AuthKeyList from "./AuthKeyList.svelte";
@@ -21,6 +24,15 @@
   $effect(() => {
     void auth.refreshTick;
     if (router.page === PAGE) store.fetchKeys();
+  });
+
+  // The allowed-models picker offers the virtual models. Their endpoint is
+  // global-only, so wait for the access scope and skip the request under a
+  // scoped key.
+  $effect(() => {
+    void auth.refreshTick;
+    if (router.page !== PAGE || !access.loaded || access.scoped) return;
+    virtualModels.fetchVirtualModels();
   });
 </script>
 
@@ -58,6 +70,7 @@
   {/if}
 
   <AuthKeyEditor />
+  <AuthKeyNameEditor />
   <AuthKeyLabelsEditor />
   <AuthKeyAllowedModelsEditor />
 

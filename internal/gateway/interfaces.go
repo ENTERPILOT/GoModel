@@ -37,6 +37,13 @@ type ModelSlowdownResolver interface {
 	ResolveSlowdown(context.Context, core.RequestedModelSelector, core.ModelSelector) float64
 }
 
+// ModelTimeoutsResolver optionally resolves the per-attempt upstream
+// timeouts for a requested/resolved model pair; route is the virtual-model
+// path resolution recorded. The context carries the effective user path.
+type ModelTimeoutsResolver interface {
+	ResolveTimeouts(ctx context.Context, requested core.RequestedModelSelector, resolved core.ModelSelector, route []string) core.UpstreamTimeouts
+}
+
 // ModelRequestOverridesResolver optionally resolves the operator-forced
 // reasoning effort and request parameters for one provider attempt:
 // resolution is the request's model resolution and attempt the concrete model
@@ -53,12 +60,17 @@ type FailoverResolver interface {
 }
 
 // ModelAuthorizer validates request-scoped access to concrete models.
+// requested is the model the request names, so an allowlist that names a
+// virtual model grants the models that virtual model routes to; it is the
+// zero value when selector is not reached through a request's model name. A
+// request that names its provider explicitly bypasses virtual models, so its
+// name grants nothing.
 type ModelAuthorizer interface {
-	ValidateModelAccess(ctx context.Context, selector core.ModelSelector) error
+	ValidateModelAccess(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error
 	// ValidateProviderAccess checks a request that names a provider but no
 	// model against the caller's allowlists.
 	ValidateProviderAccess(ctx context.Context, provider string) error
-	AllowsModel(ctx context.Context, selector core.ModelSelector) bool
+	AllowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool
 	FilterPublicModels(ctx context.Context, models []core.Model) []core.Model
 }
 
