@@ -231,8 +231,9 @@ func (p *Provider) CheckAvailability(ctx context.Context) error {
 // that is authenticated but lacks the bedrock:ListFoundationModels grant gets
 // an error marked core.ErrModelListingUnsupported: AWS answered and accepted
 // the credentials, so a provider with configured models is reachable and
-// serves that list, as for an upstream without a /models endpoint. Rejected
-// credentials are other error codes and stay plain failures.
+// serves that list, as for an upstream without a /models endpoint. Only an
+// IAM authorization denial qualifies: rejected or expired credentials, which
+// can share the status and even the error code, stay plain failures.
 func (p *Provider) listFoundationModels(ctx context.Context) (*bedrock.ListFoundationModelsOutput, error) {
 	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
 		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
@@ -240,7 +241,8 @@ func (p *Provider) listFoundationModels(ctx context.Context) (*bedrock.ListFound
 	if err == nil {
 		return out, nil
 	}
-	if _, denied := errors.AsType[*bedrocktypes.AccessDeniedException](err); denied {
+	if denied, ok := errors.AsType[*bedrocktypes.AccessDeniedException](err); ok &&
+		strings.Contains(denied.ErrorMessage(), "not authorized to perform") {
 		return nil, fmt.Errorf("%w: %w", core.ErrModelListingUnsupported, mapAWSError(err))
 	}
 	return nil, mapAWSError(err)

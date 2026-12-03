@@ -163,7 +163,7 @@ providers:
 
 Bedrock 的上游列表是 `ListFoundationModels`；已配置列表与其如何结合遵循[模型模式](/zh/advanced/config-yaml#模型模式)（默认只提供已配置的模型）。如只想更改 Bedrock 的模式，请设置 `BEDROCK_MODELS_MODE`（YAML：`providers.<name>.models_mode`）。
 
-配置了模型时，`bedrock:ListFoundationModels` 权限是可选的：没有该权限时，GoModel 提供已配置的列表，只是不读取上游元数据。
+配置了模型时，`bedrock:ListFoundationModels` 权限是可选的：没有该权限时，GoModel 提供已配置的列表，只是不读取上游元数据。`fallback` 和 `merge` 模式仍需要该权限才能加入上游模型。
 
 ## 多个 Bedrock 提供商
 

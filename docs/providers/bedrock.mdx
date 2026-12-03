@@ -193,7 +193,7 @@ Bedrock only, set `BEDROCK_MODELS_MODE` (YAML: `providers.<name>.models_mode`).
 
 `bedrock:ListFoundationModels` is optional when models are configured: without
 that grant GoModel serves the configured list and only skips the upstream
-metadata.
+metadata. The `fallback` and `merge` modes still need it to add upstream models.
 
 ## Multiple Bedrock providers
 

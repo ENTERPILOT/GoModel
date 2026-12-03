@@ -197,7 +197,8 @@ für Bedrock zu ändern, setzen Sie `BEDROCK_MODELS_MODE` (YAML:
 
 Die Berechtigung `bedrock:ListFoundationModels` ist optional, wenn Modelle
 konfiguriert sind: Ohne sie stellt GoModel die konfigurierte Liste bereit und
-verzichtet lediglich auf die Upstream-Metadaten.
+verzichtet lediglich auf die Upstream-Metadaten. Die Modi `fallback` und `merge`
+benötigen sie weiterhin, um Upstream-Modelle hinzuzufügen.
 
 ## Mehrere Bedrock-Provider
 

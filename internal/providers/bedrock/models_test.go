@@ -1,6 +1,7 @@
 package bedrock
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -23,10 +24,17 @@ func TestListingDeniedIsNotAProviderFailure(t *testing.T) {
 	tests := []struct {
 		name            string
 		errorType       string
+		message         string
 		wantUnsupported bool
 	}{
-		{name: "missing list grant", errorType: "AccessDeniedException", wantUnsupported: true},
-		{name: "rejected credentials", errorType: "UnrecognizedClientException"},
+		{
+			name:            "missing list grant",
+			errorType:       "AccessDeniedException",
+			message:         "User: arn:aws:iam::123456789012:user/gateway is not authorized to perform: bedrock:ListFoundationModels",
+			wantUnsupported: true,
+		},
+		{name: "expired key", errorType: "AccessDeniedException", message: "Bearer Token has expired"},
+		{name: "rejected credentials", errorType: "UnrecognizedClientException", message: "The security token included in the request is invalid."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -34,7 +42,7 @@ func TestListingDeniedIsNotAProviderFailure(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Amzn-Errortype", tt.errorType)
 				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"message":"not allowed"}`))
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": tt.message})
 			})
 			p := &Provider{control: bedrock.New(bedrock.Options{
 				Region:       "us-east-1",
@@ -49,7 +57,7 @@ func TestListingDeniedIsNotAProviderFailure(t *testing.T) {
 				gatewayErr, ok := errors.AsType[*core.GatewayError](err)
 				require.True(t, ok)
 				assert.Equal(t, http.StatusUnauthorized, gatewayErr.HTTPStatusCode())
-				assert.Contains(t, err.Error(), "not allowed")
+				assert.Contains(t, err.Error(), tt.message)
 			}
 		})
 	}
