@@ -187,3 +187,54 @@ func TestRefreshPublishKeepsOverrideSavedDuringEnrichment(t *testing.T) {
 		}
 	}
 }
+
+// Editing a provider rebinds its inventory before the replacement lists its
+// models. The rebound models keep their dashboard metadata, so the edit does
+// not drop it until the next successful listing.
+func TestReplaceProvider_KeepsDashboardMetadataOverrides(t *testing.T) {
+	for _, withCatalog := range []bool{true, false} {
+		name := "without catalog"
+		if withCatalog {
+			name = "with catalog"
+		}
+		t.Run(name, func(t *testing.T) {
+			registry := newDashboardOverrideRegistry(t, withCatalog)
+			registry.SetDashboardMetadataOverrides(map[string]map[string]*core.ModelMetadata{
+				"pollinations": {"flux": {ContextWindow: new(1000)}},
+			})
+
+			registry.replaceProvider(&registryMockProvider{name: "replacement"}, "pollinations", "openai", providerSettings{})
+
+			info := registry.GetModel("pollinations/flux")
+			require.NotNil(t, info)
+			require.NotNil(t, info.Model.Metadata)
+			require.NotNil(t, info.Model.Metadata.ContextWindow)
+			assert.Equal(t, 1000, *info.Model.Metadata.ContextWindow)
+		})
+	}
+}
+
+// The same race with a config.yaml override: a provider edit that changes the
+// config layer during a refresh's enrichment must not be published over.
+func TestRefreshPublishKeepsConfigOverrideSetDuringEnrichment(t *testing.T) {
+	registry := newDashboardOverrideRegistry(t, false)
+
+	providers, providerTypes, providerNames := registry.snapshotProviders()
+	fetched := registry.fetchAllProviderModels(context.Background(), providers, providerTypes, providerNames, nil, nil, 0)
+	_, enrichedAt := registry.enrichFetchedProviderModelMaps(providerTypes, fetched.modelsByProvider)
+
+	registry.SetProviderMetadataOverrides("pollinations", map[string]*core.ModelMetadata{
+		"flux": {ContextWindow: new(3000)},
+	})
+
+	registry.mu.Lock()
+	registry.discoveredByProvider = fetched.modelsByProvider
+	registry.publishEnrichedInventoryLocked(enrichedAt)
+	registry.mu.Unlock()
+
+	info := registry.GetModel("pollinations/flux")
+	require.NotNil(t, info)
+	require.NotNil(t, info.Model.Metadata)
+	require.NotNil(t, info.Model.Metadata.ContextWindow)
+	assert.Equal(t, 3000, *info.Model.Metadata.ContextWindow)
+}

@@ -87,9 +87,9 @@ type ModelRegistry struct {
 	// dashboardMetadataOverrides holds dashboard-managed metadata in the same
 	// shape, applied after configMetadataOverrides so it wins field by field.
 	dashboardMetadataOverrides map[string]map[string]*core.ModelMetadata
-	// dashboardMetadataRevision counts changes to dashboardMetadataOverrides, so
-	// an inventory enriched outside the lock can tell its snapshot went stale.
-	dashboardMetadataRevision uint64
+	// metadataOverridesRevision counts changes to either override layer, so an
+	// inventory enriched outside the lock can tell its snapshot went stale.
+	metadataOverridesRevision uint64
 	// configuredProviderModels holds operator-supplied model inventories keyed by
 	// configured provider instance name. The mode decides whether these entries
 	// are fallback-only or an allowlist over the discovered upstream inventory.
@@ -195,6 +195,7 @@ func (r *ModelRegistry) SetProviderMetadataOverrides(providerName string, overri
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.metadataOverridesRevision++
 	if len(overrides) == 0 {
 		delete(r.configMetadataOverrides, providerName)
 		return

@@ -460,7 +460,7 @@ func (r *ModelRegistry) enrichFetchedProviderModelMaps(
 	}
 	metadataStats.Enriched += overrides.apply(modelsByProvider, nil)
 	metadataStats.Enriched += applyInferredModelMetadata(modelsByProvider, nil)
-	return metadataStats, overrides.dashboardRevision
+	return metadataStats, overrides.revision
 }
 
 // providerInventoryInput is what one provider's inventory fetch needs to

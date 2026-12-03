@@ -74,6 +74,7 @@ func (r *ModelRegistry) replaceProvider(provider core.Provider, providerName, pr
 
 	setOrDelete(&r.configuredProviderModels, providerName, configuredModels, len(configuredModels) > 0)
 	setOrDelete(&r.configMetadataOverrides, providerName, overrides, len(overrides) > 0)
+	r.metadataOverridesRevision++
 	setOrDelete(&r.providerModelFilters, providerName, filter, filtered)
 
 	// Rebinding runs even when every inherited model was a removed configured
@@ -156,7 +157,8 @@ func (r *ModelRegistry) reboundInventoryLocked(previous map[string]*ModelInfo, p
 	if r.modelList != nil {
 		enrichProviderModelMaps(r.modelList, r.providerTypes, rebound, nil)
 	}
-	applyConfigMetadataOverrides(r.configMetadataOverrides, rebound, nil)
+	overrides := metadataOverrideLayers{config: r.configMetadataOverrides, dashboard: r.dashboardMetadataOverrides}
+	overrides.apply(rebound, nil)
 	applyInferredModelMetadata(rebound, nil)
 	return rebound[providerName]
 }
