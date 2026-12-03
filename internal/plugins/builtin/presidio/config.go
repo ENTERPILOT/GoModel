@@ -31,6 +31,8 @@ const (
 	// value or placeholder, short enough that the client is not kept
 	// waiting on held-back text.
 	MaxStreamLookbehind = 4096
+	// MinIDSaltLength is the shortest id_salt a hashed format accepts.
+	MinIDSaltLength = 16
 )
 
 // settings is the validated configuration.
@@ -47,7 +49,9 @@ type settings struct {
 	action           string
 	operator         string
 	placeholders     *placeholderFormat
-	restore          bool
+	// idSalt keys the placeholders of a hashed format ({id}).
+	idSalt  []byte
+	restore bool
 	// restoreRoles are the prompt roles whose values come back; the default
 	// list unless restoreRolesSet. See [roleFilter].
 	restoreRoles    map[pluginapi.Role]bool
@@ -102,6 +106,10 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 	}
 	if s.placeholders, err = parsePlaceholderFormat(format); err != nil {
 		return settings{}, fmt.Errorf("%s: placeholder_format %w", Name, err)
+	}
+	s.idSalt = []byte(cfg.String("id_salt", ""))
+	if s.placeholders.hashed && len(s.idSalt) < MinIDSaltLength {
+		return settings{}, fmt.Errorf("%s: placeholder_format %s needs id_salt with at least %d characters: without a secret the IDs could be computed back", Name, idToken, MinIDSaltLength)
 	}
 	if s.analyzerURL == "" {
 		s.analyzerURL = DefaultAnalyzerURL
