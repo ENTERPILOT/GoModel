@@ -106,7 +106,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 
 - OpenAI SDK: `http://localhost:8080/v1`
 - Anthropic SDK: `http://localhost:8080` (the SDK appends `/v1/messages`)
-- Google Gen AI SDK: `http://localhost:8080` with the API version set to `v1beta` (recent SDKs default to `v1`)
+- Google Gen AI SDK: `http://localhost:8080` (the SDK appends `/v1/models/...` or `/v1beta/models/...`)
 
 ## List of Supported LLM Providers
 

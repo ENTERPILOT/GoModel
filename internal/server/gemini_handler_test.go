@@ -313,14 +313,107 @@ func TestGeminiAPI_ThroughServer(t *testing.T) {
 	})
 
 	// The Gemini credentials are read on the Gemini routes only: no other
-	// route starts accepting a key in its URL.
+	// route starts accepting a key in its URL or in x-goog-api-key.
 	for name, target := range map[string]string{
-		"query key":  "/v1/models?key=" + masterKey,
-		"header key": "/v1/models",
+		"query key on the model list": "/v1/models?key=" + masterKey,
+		"header key on files":         "/v1/files",
 	} {
 		t.Run("other routes ignore the "+name, func(t *testing.T) {
-			rec, _ := serve(t, http.MethodGet, target, http.Header{"X-Goog-Api-Key": {masterKey}})
+			header := http.Header{}
+			if name == "header key on files" {
+				header.Set("X-Goog-Api-Key", masterKey)
+			}
+			rec, _ := serve(t, http.MethodGet, target, header)
 			require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+// Google Gen AI SDKs default to API version v1 since 3.7: the generation
+// methods are served under /v1/models too, and the model list and retrieve
+// routes shared with the OpenAI-compatible API answer a Gemini SDK client in
+// the Gemini dialect.
+func TestGeminiAPI_V1Alias(t *testing.T) {
+	const masterKey = "secret-key-123"
+	sdk := func() http.Header {
+		return http.Header{"X-Goog-Api-Key": {masterKey}, "X-Goog-Api-Client": {"google-genai-sdk/3.7.0 gl-python/3.11.12"}}
+	}
+	serve := func(t *testing.T, method, target string, header http.Header) (*httptest.ResponseRecorder, *capturingProvider) {
+		t.Helper()
+		provider := geminiTestProvider()
+		provider.modelsResponse = &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "gemini-test", Object: "model"}}}
+		srv := New(provider, &Config{MasterKey: masterKey})
+		body := ""
+		if method == http.MethodPost {
+			body = geminiTestBody
+		}
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header = header
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec, provider
+	}
+
+	t.Run("generateContent", func(t *testing.T) {
+		rec, provider := serve(t, http.MethodPost, "/v1/models/gemini-test:generateContent", sdk())
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), `"text":"Hello back"`)
+		require.NotNil(t, provider.capturedChatReq)
+		assert.Equal(t, "gemini-test", provider.capturedChatReq.Model)
+	})
+
+	t.Run("streamGenerateContent with the query key", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodPost, "/v1/models/gemini-test:streamGenerateContent?alt=sse&key="+masterKey, http.Header{})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), `"finishReason":"STOP"`)
+	})
+
+	t.Run("model list in the Gemini shape", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodGet, "/v1/models", sdk())
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		list := echotest.Decode[geminiapi.ModelsList](t, rec)
+		require.Len(t, list.Models, 1)
+		assert.Equal(t, "models/gemini-test", list.Models[0].Name)
+	})
+
+	t.Run("model retrieve in the Gemini shape", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodGet, "/v1/models/gemini-test", sdk())
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, "models/gemini-test", echotest.Decode[geminiapi.ModelInfo](t, rec).Name)
+	})
+
+	t.Run("OpenAI clients keep the OpenAI shape", func(t *testing.T) {
+		rec, _ := serve(t, http.MethodGet, "/v1/models", http.Header{"Authorization": {"Bearer " + masterKey}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		list := echotest.Decode[core.ModelsResponse](t, rec)
+		assert.Equal(t, "list", list.Object)
+		require.Len(t, list.Data, 1)
+		assert.Equal(t, "gemini-test", list.Data[0].ID)
+	})
+
+	errors := []struct {
+		name   string
+		method string
+		target string
+		header http.Header
+		code   int
+		status string
+	}{
+		{name: "unknown model", method: http.MethodGet, target: "/v1/models/nope", header: sdk(), code: http.StatusNotFound, status: "NOT_FOUND"},
+		{name: "unsupported method", method: http.MethodPost, target: "/v1/models/gemini-test:countTokens", header: sdk(), code: http.StatusNotFound, status: "NOT_FOUND"},
+		{name: "wrong key on generate", method: http.MethodPost, target: "/v1/models/gemini-test:generateContent", header: http.Header{"X-Goog-Api-Key": {"wrong"}}, code: http.StatusUnauthorized, status: "UNAUTHENTICATED"},
+		{name: "wrong key on the list", method: http.MethodGet, target: "/v1/models", header: http.Header{"X-Goog-Api-Key": {"wrong"}}, code: http.StatusUnauthorized, status: "UNAUTHENTICATED"},
+		{name: "no key on generate", method: http.MethodPost, target: "/v1/models/gemini-test:generateContent", header: http.Header{}, code: http.StatusUnauthorized, status: "UNAUTHENTICATED"},
+	}
+	for _, tt := range errors {
+		t.Run(tt.name+" answers in the Gemini envelope", func(t *testing.T) {
+			rec, provider := serve(t, tt.method, tt.target, tt.header)
+			require.Equal(t, tt.code, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.status, geminiError(t, rec).Status)
+			assert.Nil(t, provider.capturedChatReq)
 		})
 	}
 }

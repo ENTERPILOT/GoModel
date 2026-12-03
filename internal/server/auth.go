@@ -371,6 +371,12 @@ const geminiQueryKeyParam = "key"
 // URL.
 func geminiCredential(r *http.Request) string {
 	if !core.IsGeminiAPIPath(r.URL.Path) {
+		// The model list and retrieve routes are shared with the
+		// OpenAI-compatible API; a Gemini SDK reads them with its header
+		// credential, never with one in the URL.
+		if isModelsPath(r.URL.Path) {
+			return r.Header.Get("x-goog-api-key")
+		}
 		return ""
 	}
 	if key := r.Header.Get("x-goog-api-key"); key != "" {

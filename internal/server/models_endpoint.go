@@ -10,6 +10,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 )
 
 // visibleModels builds the model catalog this caller is allowed to see: the
@@ -204,6 +205,9 @@ func (h *Handler) RetrieveModel(c *echo.Context) error {
 	// send (see ListModels).
 	if c.Request().Header.Get("anthropic-version") != "" {
 		return c.JSON(http.StatusOK, anthropicapi.FromModel(model))
+	}
+	if core.IsGeminiClient(c.Request().Header) {
+		return c.JSON(http.StatusOK, geminiapi.FromModel(model))
 	}
 	if model.Object == "" {
 		model.Object = "model"

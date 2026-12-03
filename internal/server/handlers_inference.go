@@ -9,6 +9,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 )
 
 // ChatCompletion handles POST /v1/chat/completions
@@ -79,6 +80,15 @@ func (h *Handler) ListModels(c *echo.Context) error {
 			return respondModelError(c, err)
 		}
 		return c.JSON(http.StatusOK, list)
+	}
+	// Google Gen AI SDKs read the list here when they default to API version
+	// v1; they are identified by the headers they always send.
+	if core.IsGeminiClient(c.Request().Header) {
+		var models []core.Model
+		if resp != nil {
+			models = resp.Data
+		}
+		return c.JSON(http.StatusOK, geminiapi.FromModels(models))
 	}
 
 	// The compatibility shape is endpoint-owned: the shared core.Model has no

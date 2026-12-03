@@ -12546,6 +12546,200 @@
         }
       }
     },
+    "/v1/models/{model}:generateContent": {
+      "post": {
+        "tags": [
+          "gemini"
+        ],
+        "summary": "Generate content (Gemini API)",
+        "parameters": [
+          {
+            "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/geminiapi.GenerateContentRequest"
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.GenerateContentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "GeminiApiKey": []
+          },
+          {
+            "GeminiQueryKey": []
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "sidebarTitle": "/v1/models/{model}:generateContent",
+            "title": "POST Generate content (Gemini API)",
+            "description": "GoModel API reference for POST /v1/models/{model}:generateContent: Generate content (Gemini API)."
+          }
+        }
+      }
+    },
+    "/v1/models/{model}:streamGenerateContent": {
+      "post": {
+        "description": "Streams the answer as server-sent events, one GenerateContentResponse per event. alt=sse is required, as the Gemini SDKs send it.",
+        "tags": [
+          "gemini"
+        ],
+        "summary": "Stream generated content (Gemini API)",
+        "parameters": [
+          {
+            "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must be sse",
+            "name": "alt",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/geminiapi.GenerateContentRequest"
+        },
+        "responses": {
+          "200": {
+            "description": "SSE stream of GenerateContentResponse events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.GenerateContentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "GeminiApiKey": []
+          },
+          {
+            "GeminiQueryKey": []
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "sidebarTitle": "/v1/models/{model}:streamGenerateContent",
+            "title": "POST Stream generated content (Gemini API)",
+            "description": "GoModel API reference for POST /v1/models/{model}:streamGenerateContent: Stream generated content (Gemini API)."
+          }
+        }
+      }
+    },
     "/v1/realtime": {
       "get": {
         "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.",
@@ -14648,7 +14842,7 @@
         "x-mint": {
           "metadata": {
             "sidebarTitle": "/v1beta/models/{model}:generateContent",
-            "title": "Generate content (Gemini API)",
+            "title": "POST Generate content (Gemini API)",
             "description": "GoModel API reference for POST /v1beta/models/{model}:generateContent: Generate content (Gemini API)."
           }
         }
@@ -14750,7 +14944,7 @@
         "x-mint": {
           "metadata": {
             "sidebarTitle": "/v1beta/models/{model}:streamGenerateContent",
-            "title": "Stream generated content (Gemini API)",
+            "title": "POST Stream generated content (Gemini API)",
             "description": "GoModel API reference for POST /v1beta/models/{model}:streamGenerateContent: Stream generated content (Gemini API)."
           }
         }

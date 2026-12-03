@@ -11,7 +11,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 Oprócz API kompatybilnego z OpenAI GoModel przyjmuje requesty w dialekcie
 **Gemini API** pod `POST /v1beta/models/{model}:generateContent`. Klienty zbudowane
 na Google Gen AI SDK (`google-genai`, `@google/genai`) działają po zmianie bazowego
-URL-a, wersji API i klucza API.
+URL-a i klucza API.
 
 Request jest tłumaczony na kanoniczny typ czatu GoModel już na wejściu i przechodzi przez
 ten sam pipeline co `/v1/chat/completions` – działają więc modele wirtualne, polityka
@@ -36,6 +36,14 @@ i innych), nie tylko do Gemini.
 | `GET /v1beta/models` | Zwraca ten sam katalog co `GET /v1/models` w kształcie listy Gemini, na jednej stronie. |
 | `GET /v1beta/models/{model}` | Pobiera jeden model w kształcie modelu Gemini. |
 
+Google Gen AI SDK od wydania 3.7 domyślnie używają wersji API `v1`, a wcześniej
+`v1beta`, więc GoModel obsługuje obie. Pod `/v1` metody generowania są dostępne
+jako `POST /v1/models/{model}:generateContent` i `:streamGenerateContent`.
+`GET /v1/models` i `GET /v1/models/{model}` są wspólne z API zgodnym z OpenAI:
+request z Gemini SDK, rozpoznany po nagłówku `x-goog-api-key` lub
+`x-goog-api-client`, dostaje kształt Gemini, a każdy inny klient kształt OpenAI.
+Nie ustawiaj wersji API w SDK.
+
 `{model}` to dowolne ID modelu obsługiwane przez GoModel: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, nazwa modelu wirtualnego. Lista modeli zwraca nazwy zasobów
 (`models/openai/gpt-4o-mini`): SDK przyjmuje taką nazwę bez zmian, a w ścieżce REST
@@ -52,8 +60,8 @@ Klucz GoModel jest przyjmowany tak, jak Gemini API przyjmuje własny:
 - `Authorization: Bearer <key>`: podstawowy schemat GoModel, który ma
   pierwszeństwo, gdy jest obecny.
 
-`x-goog-api-key` i `?key=` są odczytywane tylko na trasach `/v1beta`. `x-api-key`
-też jest akceptowany, jak na każdej trasie.
+`x-goog-api-key` jest odczytywany na trasach Gemini i na `/v1/models`, a `?key=`
+tylko na trasach Gemini. `x-api-key` też jest akceptowany, jak na każdej trasie.
 
 ## Przykład
 
@@ -77,9 +85,7 @@ from google.genai import types
 
 client = genai.Client(
     api_key=os.environ["GOMODEL_KEY"],
-    http_options=types.HttpOptions(
-        base_url="https://your-gateway", api_version="v1beta"
-    ),
+    http_options=types.HttpOptions(base_url="https://your-gateway"),
 )
 
 response = client.models.generate_content(
@@ -96,7 +102,7 @@ import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GOMODEL_KEY,
-  httpOptions: { baseUrl: "https://your-gateway", apiVersion: "v1beta" },
+  httpOptions: { baseUrl: "https://your-gateway" },
 });
 
 const response = await ai.models.generateContent({
@@ -110,16 +116,11 @@ console.log(response.text);
 
 </CodeGroup>
 
-Ustaw wersję API na `v1beta`, jak w przykładzie: nowsze wydania SDK domyślnie
-używają `v1`, a GoModel obsługuje Gemini API tylko pod `/v1beta`. Bez tego wywołania
-generowania dostają `405`, a lista modeli czyta zamiast tego zgodne z OpenAI
-`/v1/models`.
-
 Odpowiedź ma kształt Gemini (`candidates`, `usageMetadata`, `modelVersion`,
 `responseId`). Błędy używają koperty błędu Gemini
 (`{"error": {"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}}`),
-także błędy uwierzytelniania i nieznane trasy `/v1beta`, więc SDK zgłaszają własne
-typowane błędy.
+także błędy uwierzytelniania, nieznane trasy `/v1beta` i błędy, które Gemini SDK
+dostaje pod `/v1/models`, więc SDK zgłaszają własne typowane błędy.
 
 ## Co jest tłumaczone
 
@@ -144,7 +145,8 @@ wyliczany na podstawie providera, który obsłużył request. Ponieważ ścieżk
 zawiera model, użycie i log requestów zapisują te trasy pod szablonem ścieżki,
 `/v1beta/models/{model}:generateContent` i
 `/v1beta/models/{model}:streamGenerateContent`, więc jeden filtr obejmuje wszystkie
-modele. Model jest zapisywany w osobnym polu.
+modele. Requesty do metod `/v1` są zapisywane pod tymi samymi szablonami. Model
+jest zapisywany w osobnym polu.
 
 ## Ograniczenia
 

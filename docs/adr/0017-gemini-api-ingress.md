@@ -58,6 +58,22 @@ those routes only, so no other route starts accepting a credential in its URL.
 The query key is redacted from the access log by the existing URI redaction and
 removed from the request URL once the auth middleware has read it.
 
+### API version v1
+
+The Google Gen AI SDKs default to API version `v1` since release 3.7, so a client
+configured with only the gateway's base URL calls `/v1/models/...`, the
+OpenAI-compatible namespace. The generation methods are served there too, as an
+alias recorded under the same `/v1beta` templates: the OpenAI-compatible API has
+no POST route under `/v1/models`, so the paths do not collide. A model ID with a
+colon in a GET path stays an OpenAI-compatible retrieve.
+
+`GET /v1/models` and `GET /v1/models/{model}` are shared. They pick the dialect by
+client, as they already do for Anthropic clients by `anthropic-version`: a
+request carrying `x-goog-api-key` or a `google-genai-sdk/` `x-goog-api-client`
+gets the Gemini shape and Gemini errors, and `x-goog-api-key` authenticates
+there. `?key=` stays on the generation routes, so the shared list does not start
+accepting a credential in its URL.
+
 ### Errors
 
 Every failure on a `/v1beta` path, including authentication and unknown routes,

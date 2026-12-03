@@ -229,6 +229,9 @@ Stateful note:
   DeepSeek and Anthropic (`S269`, which creates and deletes its own redirect). Per-customer markups, billed budgets, and
   invoices with a license need a GoModel Pro build, and the SGLang `api_mode`
   routing an SGLang upstream; both are covered by unit tests
+- `S271` exercises the Gemini API ingress on the auth gateway under `/v1beta`
+  and the `/v1` alias the Google Gen AI SDKs default to, plus the dialect the
+  shared `GET /v1/models` picks by client; read-only and rerunnable in any order
 - `S218` exercises Gemini's native `batchEmbedContents` path (batch input,
   `dimensions`); read-only and rerunnable in any order
 - `S219` asserts the effective resilience configuration on
@@ -8844,4 +8847,51 @@ jq -e '([.voices[:9][].id] | sort) == (["alloy","ash","coral","echo","fable","no
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" "$BASE_URL/v1/audio/voices"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BODY_FILE" >/dev/null
+```
+
+### S271 Gemini API ingress answers Google Gen AI SDKs under `/v1` and `/v1beta`
+
+Checks the Gemini API dialect on the auth gateway with the key in
+`x-goog-api-key`, as the SDKs send it: `generateContent` under `/v1beta` and,
+since SDK 3.7 defaults to API version `v1`, under `/v1/models` too, a streamed
+answer, and the shared `GET /v1/models` answering a Gemini SDK in the Gemini
+shape while a Bearer client keeps the OpenAI one. Errors a Gemini client gets
+under `/v1/models` use the Gemini envelope, and `?key=` does not authenticate
+the shared list.
+
+```bash
+F="$QA_RUN_DIR/s271.json"
+GKEY=(-H "x-goog-api-key: $GOMODEL_MASTER_KEY")
+BODY='{"contents":[{"role":"user","parts":[{"text":"Reply with exactly: PONG"}]}],"generationConfig":{"maxOutputTokens":20,"temperature":0}}'
+
+for path in /v1beta/models/openai/gpt-4.1-mini:generateContent /v1/models/openai/gpt-4.1-mini:generateContent /v1/models/gemini-2.5-flash-lite:generateContent; do
+  curl -fsS "$AUTH_BASE_URL$path" "${GKEY[@]}" -H 'Content-Type: application/json' -d "$BODY" > "$F"
+  jq -c '{path:"'"$path"'", text:.candidates[0].content.parts[0].text, finish:.candidates[0].finishReason, usage:.usageMetadata}' "$F"
+  jq -e '.candidates[0].finishReason == "STOP" and (.candidates[0].content.parts[0].text | length > 0) and .usageMetadata.totalTokenCount > 0' "$F" >/dev/null
+done
+
+curl -fsS -N "$AUTH_BASE_URL/v1/models/openai/gpt-4.1-mini:streamGenerateContent?alt=sse" "${GKEY[@]}" \
+  -H 'Content-Type: application/json' -d "$BODY" > "$F"
+grep '^data: ' "$F" | tail -1 | sed 's/^data: //' | jq -e '.candidates[0].finishReason == "STOP" and .usageMetadata.totalTokenCount > 0' >/dev/null
+
+# The shared list picks the dialect by client.
+curl -fsS "$AUTH_BASE_URL/v1/models" "${GKEY[@]}" > "$F"
+jq -e '(.models | length > 0) and any(.models[]; .name == "models/openai/gpt-4.1-mini")' "$F" >/dev/null
+curl -fsS "$AUTH_BASE_URL/v1/models/openai/gpt-4.1-mini" "${GKEY[@]}" > "$F"
+jq -e '.name == "models/openai/gpt-4.1-mini" and (.supportedGenerationMethods | index("generateContent"))' "$F" >/dev/null
+curl -fsS "$AUTH_BASE_URL/v1/models" -H "$ADMIN_AUTH_HEADER" > "$F"
+jq -e '.object == "list" and any(.data[]; .id == "openai/gpt-4.1-mini")' "$F" >/dev/null
+
+# Gemini errors under /v1/models; no credential in the URL of the shared list.
+HTTP=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/v1/models/no-such-model-$QA_SUFFIX" "${GKEY[@]}")
+[ "$HTTP" = "404" ]
+jq -e '.error.status == "NOT_FOUND"' "$F" >/dev/null
+HTTP=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/v1/models/openai/gpt-4.1-mini:countTokens" "${GKEY[@]}" -H 'Content-Type: application/json' -d "$BODY")
+[ "$HTTP" = "404" ]
+jq -e '.error.status == "NOT_FOUND"' "$F" >/dev/null
+HTTP=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/v1/models/openai/gpt-4.1-mini:generateContent" -H 'x-goog-api-key: wrong' -H 'Content-Type: application/json' -d "$BODY")
+[ "$HTTP" = "401" ]
+jq -e '.error.status == "UNAUTHENTICATED"' "$F" >/dev/null
+HTTP=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/v1/models?key=$GOMODEL_MASTER_KEY")
+[ "$HTTP" = "401" ]
 ```

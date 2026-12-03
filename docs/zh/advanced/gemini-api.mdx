@@ -8,7 +8,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 
 ## 概览
 
-除兼容 OpenAI 的 API 外，GoModel 还在 `POST /v1beta/models/{model}:generateContent` 上接收 **Gemini API** 请求格式。基于 Google Gen AI SDK（`google-genai`、`@google/genai`）构建的客户端只需更改基础 URL、API 版本和 API 密钥即可使用。
+除兼容 OpenAI 的 API 外，GoModel 还在 `POST /v1beta/models/{model}:generateContent` 上接收 **Gemini API** 请求格式。基于 Google Gen AI SDK（`google-genai`、`@google/genai`）构建的客户端只需更改基础 URL 和 API 密钥即可使用。
 
 请求在入口处被转换为 GoModel 的规范聊天类型，并经过与 `/v1/chat/completions` 相同的处理流水线，因此虚拟模型、工作流策略、护栏、速率限制、预算、故障转移、用量/成本追踪和请求日志都会生效。由于每个提供商都实现了聊天补全，Gemini 格式的请求可以路由到**任意**已配置的提供商（OpenAI、Anthropic、Bedrock 等），而不仅限于 Gemini。
 
@@ -26,6 +26,8 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 | `GET /v1beta/models` | 以 Gemini 列表格式返回与 `GET /v1/models` 相同的目录，一页返回全部。 |
 | `GET /v1beta/models/{model}` | 以 Gemini 模型格式返回单个模型。 |
 
+Google Gen AI SDK 自 3.7 版起默认使用 API 版本 `v1`，此前为 `v1beta`，因此 GoModel 同时提供两者。在 `/v1` 下，生成方法位于 `POST /v1/models/{model}:generateContent` 和 `:streamGenerateContent`。`GET /v1/models` 和 `GET /v1/models/{model}` 与兼容 OpenAI 的 API 共用：来自 Gemini SDK 的请求（通过其 `x-goog-api-key` 或 `x-goog-api-client` 请求头识别）会收到 Gemini 格式，其他客户端收到 OpenAI 格式。无需在 SDK 中设置 API 版本。
+
 `{model}` 是 GoModel 提供的任意模型 ID：`gemini-2.5-flash`、`openai/gpt-4o-mini`、虚拟模型名称。模型列表返回的是资源名称（`models/openai/gpt-4o-mini`）：可以原样传给 SDK，在 REST 路径中则将其接在 `/v1beta/` 之后。
 
 ## 认证
@@ -36,7 +38,7 @@ GoModel 密钥的传递方式与 Gemini API 接收自身密钥的方式相同：
 - `?key=<key>`：普通 REST 调用使用的查询参数。建议优先使用请求头：URL 中的密钥可能出现在网关前方代理的日志中。GoModel 会在自身的访问日志中将其脱敏，并在认证后将其从请求 URL 中移除。
 - `Authorization: Bearer <key>`：GoModel 的主要方式，存在时优先。
 
-`x-goog-api-key` 和 `?key=` 仅在 `/v1beta` 路由上读取。与其他路由一样，也接受 `x-api-key`。
+`x-goog-api-key` 在 Gemini 路由和 `/v1/models` 上读取，`?key=` 仅在 Gemini 路由上读取。与其他路由一样，也接受 `x-api-key`。
 
 ## 示例
 
@@ -60,9 +62,7 @@ from google.genai import types
 
 client = genai.Client(
     api_key=os.environ["GOMODEL_KEY"],
-    http_options=types.HttpOptions(
-        base_url="https://your-gateway", api_version="v1beta"
-    ),
+    http_options=types.HttpOptions(base_url="https://your-gateway"),
 )
 
 response = client.models.generate_content(
@@ -79,7 +79,7 @@ import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GOMODEL_KEY,
-  httpOptions: { baseUrl: "https://your-gateway", apiVersion: "v1beta" },
+  httpOptions: { baseUrl: "https://your-gateway" },
 });
 
 const response = await ai.models.generateContent({
@@ -93,9 +93,7 @@ console.log(response.text);
 
 </CodeGroup>
 
-请按示例将 API 版本设为 `v1beta`：较新的 SDK 版本默认使用 `v1`，而 GoModel 只在 `/v1beta` 下提供 Gemini API。否则生成请求会收到 `405`，而模型列表会改为读取兼容 OpenAI 的 `/v1/models`。
-
-响应使用 Gemini 格式（`candidates`、`usageMetadata`、`modelVersion`、`responseId`）。错误使用 Gemini 错误结构（`{"error": {"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}}`），认证错误和未知的 `/v1beta` 路由也是如此，因此 SDK 会抛出它们自己的类型化错误。
+响应使用 Gemini 格式（`candidates`、`usageMetadata`、`modelVersion`、`responseId`）。错误使用 Gemini 错误结构（`{"error": {"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}}`），认证错误、未知的 `/v1beta` 路由以及 Gemini SDK 在 `/v1/models` 下收到的错误也是如此，因此 SDK 会抛出它们自己的类型化错误。
 
 ## 可转换的内容
 
@@ -115,7 +113,7 @@ console.log(response.text);
 
 ## 成本追踪与请求日志
 
-请求的追踪和日志记录方式与兼容 OpenAI 的路由相同，成本根据处理请求的提供商计算。由于请求路径中包含模型，用量和请求日志都将这些路由记录在路径模板下，即 `/v1beta/models/{model}:generateContent` 和 `/v1beta/models/{model}:streamGenerateContent`，因此一个筛选条件即可覆盖所有模型。模型记录在单独的字段中。
+请求的追踪和日志记录方式与兼容 OpenAI 的路由相同，成本根据处理请求的提供商计算。由于请求路径中包含模型，用量和请求日志都将这些路由记录在路径模板下，即 `/v1beta/models/{model}:generateContent` 和 `/v1beta/models/{model}:streamGenerateContent`，因此一个筛选条件即可覆盖所有模型。对 `/v1` 方法的请求记录在相同的模板下。模型记录在单独的字段中。
 
 ## 限制
 
