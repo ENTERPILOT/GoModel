@@ -153,13 +153,16 @@ jobs:
             // leaves the right label even if an older run started last.
             const run = context.payload.workflow_run;
             const headLabel = `${run.head_repository.owner.login}:${run.head_branch}`;
-            const { data: pulls } = await github.rest.pulls.list({
+            const { data: openPulls } = await github.rest.pulls.list({
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: "open",
               head: headLabel,
               per_page: 100,
             });
+            const pulls = openPulls.filter(
+              (pull) => pull.head.repo?.full_name === run.head_repository.full_name,
+            );
             if (pulls.length === 0) {
               core.info(`No open PR has head ${headLabel}.`);
               return;
