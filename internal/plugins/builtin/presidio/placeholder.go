@@ -16,7 +16,7 @@ const (
 	// idToken is the keyed-hash alternative to {n}: see placeholderID.
 	idToken = "{id}"
 	// idLength is the length of a hashed ID in base32 characters: 60 bits,
-	// so two distinct values colliding needs about 1.5 billion of them for
+	// so two distinct values colliding needs about 1.26 billion of them for
 	// an even chance.
 	idLength = 12
 	// idClass matches one character of a hashed ID: base32, lower case in
@@ -25,7 +25,7 @@ const (
 )
 
 // placeholderFormat renders placeholders, numbered ("<PERSON_1>") or hashed
-// ("<PERSON_x7k2p9q4m1ab>"), and finds them again in the spellings models
+// ("<PERSON_x7k2p5q4m3ab>"), and finds them again in the spellings models
 // and renderers turn them into: any letter case, Markdown-escaped
 // ("\<PERSON\_1\>"), HTML-escaped ("&lt;PERSON_1&gt;"), and, in raw JSON,
 // with \u-escaped punctuation ("<PERSON_1>").
@@ -70,7 +70,11 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	case n+id != 1 && id > 0:
 		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, idToken)
 	case n+id != 1 || strings.Count(format, entityToken) != 1:
-		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, numberToken)
+		tok := numberToken
+		if id > 0 {
+			tok = idToken
+		}
+		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, tok)
 	}
 	// Adjacent, PERSON1 number 1 and PERSON number 11 would look the same.
 	for _, tok := range []string{numberToken, idToken} {
@@ -203,7 +207,7 @@ func literalPattern(c byte, mode patternMode) string {
 // hold.
 func (f *placeholderFormat) render(entity string, n string) string {
 	entity = strings.Map(func(r rune) rune {
-		if r != '_' && strings.ContainsRune(" 	\n\f\r\\\"&;"+f.edges, r) {
+		if r != '_' && strings.ContainsRune(" \t\n\f\r\\\"&;"+f.edges, r) {
 			return '_'
 		}
 		return r

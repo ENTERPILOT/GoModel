@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/pluginapi"
 )
@@ -31,7 +32,8 @@ const (
 	// value or placeholder, short enough that the client is not kept
 	// waiting on held-back text.
 	MaxStreamLookbehind = 4096
-	// MinIDSaltLength is the shortest id_salt a hashed format accepts.
+	// MinIDSaltLength is the shortest id_salt, counted in characters, that a
+	// hashed format accepts.
 	MinIDSaltLength = 16
 )
 
@@ -101,14 +103,15 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 	if s.adHocRecognizers, err = parseJSONArray("ad_hoc_recognizers", cfg.Raw("ad_hoc_recognizers")); err != nil {
 		return settings{}, err
 	}
+	salt := strings.TrimSpace(cfg.String("id_salt", ""))
 	if err := cfg.Err(); err != nil {
 		return settings{}, err
 	}
 	if s.placeholders, err = parsePlaceholderFormat(format); err != nil {
 		return settings{}, fmt.Errorf("%s: placeholder_format %w", Name, err)
 	}
-	s.idSalt = []byte(cfg.String("id_salt", ""))
-	if s.placeholders.hashed && len(s.idSalt) < MinIDSaltLength {
+	s.idSalt = []byte(salt)
+	if s.placeholders.hashed && utf8.RuneCountInString(salt) < MinIDSaltLength {
 		return settings{}, fmt.Errorf("%s: placeholder_format %s needs id_salt with at least %d characters: without a secret the IDs could be computed back", Name, idToken, MinIDSaltLength)
 	}
 	if s.analyzerURL == "" {

@@ -2,7 +2,7 @@
 // completion text to a Presidio analyzer sidecar, and anonymizes, flags, or
 // blocks the personal data it finds. Anonymization happens in GoModel with
 // numbered placeholders ("<PERSON_1>"), or keyed-hash ones with the {id}
-// format ("<PERSON_x7k2p9q4m1ab>"), so the original values can be put back
+// format ("<PERSON_x7k2p5q4m3ab>"), so the original values can be put back
 // into the response (answer, reasoning, and tool-call arguments), and no
 // anonymizer service is needed.
 package presidio

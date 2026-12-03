@@ -757,14 +757,18 @@ working on one request share the placeholders, in the format of the first
 instance that runs, so give them the same format.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
-`<PERSON_x7k2p9q4m1ab>`: the ID is an HMAC of the value under `id_salt`, so
-a model cannot produce a valid one by continuing a sequence, an ID it makes
-up never stands for a value, and a placeholder a client carries back into a
-later request resolves again as long as the value recurs and the salt stays
-the same. Nothing can be computed back from an ID without the secret. IDs
-are 60 bits; two distinct values colliding needs about a billion and a half
-of them for an even chance. Each placeholder costs about four more tokens
-than a numbered one.
+`<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
+under `id_salt`, so a model cannot produce a valid one by continuing a
+sequence, an ID it makes up stands for no value unless it happens to equal
+the ID of one in the request (about one in 10^18), and a placeholder a client
+carries back into a later request resolves again as long as the value recurs
+and the salt stays the same. Nothing can be computed back from an ID without
+the secret; the ID hides the value, not equality — the same value has the
+same ID in every request, so whoever sees both can tell they are the same,
+and the same value has different IDs under different entity types. IDs are
+60 bits; two distinct values colliding needs about 1.26 billion of them for
+an even chance. Each placeholder costs about four more tokens than a
+numbered one. Whitespace around `id_salt` is not part of the key.
 
 #### Example
 

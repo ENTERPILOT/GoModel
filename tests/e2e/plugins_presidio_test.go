@@ -64,8 +64,8 @@ func presidioConfig(analyzerURL string, extra map[string]any) map[string]any {
 	return cfg
 }
 
-// hashedID finds a {id} placeholder of the format "<{entity}_{id}>".
-var hashedID = regexp.MustCompile(`<PERSON_[a-z2-7]{12}>`)
+// hashedPlaceholder finds a placeholder of the format "<{entity}_{id}>".
+var hashedPlaceholder = regexp.MustCompile(`<[A-Z_]+_[a-z2-7]{12}>`)
 
 func TestPlugins_Presidio_E2E(t *testing.T) {
 	fx := setupPluginServer(t)
@@ -101,15 +101,25 @@ func TestPlugins_Presidio_E2E(t *testing.T) {
 		got := core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content)
 		assert.Regexp(t, `^I am <PERSON_[a-z2-7]{12}>, mail <EMAIL_ADDRESS_[a-z2-7]{12}>, greet me$`, got)
 
-		// The model repeats turn one's hashed ID; the client gets the value.
-		id := hashedID.FindString(got)
-		require.NotEmpty(t, id)
-		scriptMockChat(t, "", []string{"Hi " + id})
-		resp = fx.chat(t, userText, true)
+		// Turn two: the client sends turn one's placeholders back in its history
+		// and the value again in the prompt. Both get turn one's ID, the model
+		// repeats it, and the client gets the value.
+		ids := hashedPlaceholder.FindAllString(got, -1)
+		require.Len(t, ids, 2)
+		scriptMockChat(t, "", []string{"Hi " + ids[0]})
+		req := defaultChatReq("")
+		req.Stream = true
+		req.Messages = []core.Message{
+			{Role: "user", Content: "I am " + ids[0] + ", mail " + ids[1] + ", greet me"},
+			{Role: "assistant", Content: "Hi " + ids[0]},
+			{Role: "user", Content: "I am Ann Lee, greet me again"},
+		}
+		resp = fx.do(t, http.MethodPost, chatCompletionsPath, req, nil)
 		defer closeBody(resp)
 		chunks := readStreamingResponse(t, resp.Body)
 		require.NotEmpty(t, chunks)
 		assert.Equal(t, "Hi Ann Lee", extractStreamContent(chunks))
+		assert.Equal(t, "I am "+ids[0]+", mail "+ids[1]+", greet me", core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content), "history placeholders pass through unchanged")
 	})
 
 	t.Run("stream is restored in flight across chunk boundaries", func(t *testing.T) {

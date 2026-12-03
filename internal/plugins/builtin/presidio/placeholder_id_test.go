@@ -31,6 +31,7 @@ func TestPlaceholderIDFormatErrors(t *testing.T) {
 		{"id twice", "<{entity}_{id}_{id}>", "must contain {entity} and {id} once each"},
 		{"adjacent id", "[{entity}{id}]", "must separate {entity} and {id}"},
 		{"adjacent id first", "[{id}{entity}]", "must separate {entity} and {id}"},
+		{"id without entity", "<USER_{id}>", "must contain {entity} and {id} once each"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,6 +46,9 @@ func TestPlaceholderIDNeedsSalt(t *testing.T) {
 		{"no salt", `{"placeholder_format": "<{entity}_{id}>"}`, "needs id_salt"},
 		{"short salt", `{"placeholder_format": "<{entity}_{id}>", "id_salt": "short"}`, "needs id_salt"},
 		{"numbered format needs none", `{"placeholder_format": "<{entity}_{n}>"}`, ""},
+		{"wrong type is an error with the numbered format too", `{"id_salt": 123}`, "id_salt"},
+		{"eight wide characters are eight", `{"placeholder_format": "<{entity}_{id}>", "id_salt": "éééééééé"}`, "needs id_salt"},
+		{"sixteen wide characters are sixteen", `{"placeholder_format": "<{entity}_{id}>", "id_salt": "éééééééééééééééé"}`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := New().Init(context.Background(), json.RawMessage(tt.cfg), plugintest.NewHost())
@@ -55,6 +59,14 @@ func TestPlaceholderIDNeedsSalt(t *testing.T) {
 			require.ErrorContains(t, err, tt.want)
 		})
 	}
+}
+
+// Surrounding whitespace of a pasted salt is not part of the key: instances
+// that mean to share a salt do share it.
+func TestPlaceholderIDSaltIsTrimmed(t *testing.T) {
+	s, err := decodeConfig(json.RawMessage(`{"placeholder_format": "<{entity}_{id}>", "id_salt": " 0123456789abcdef0123\n"}`))
+	require.NoError(t, err)
+	require.Equal(t, "0123456789abcdef0123", string(s.idSalt))
 }
 
 // The ID depends on the value, the entity type, and the salt only.
@@ -90,7 +102,9 @@ func TestPlaceholderIDIgnoresReservedText(t *testing.T) {
 	m := newMapping(mustFormat(t, "<{entity}_{id}>"), []byte("0123456789abcdef0123"))
 	m.reserve("<PERSON_aaaaaaaaaaaa>")
 	require.Len(t, m.taken, 1)
+	fresh := newMapping(mustFormat(t, "<{entity}_{id}>"), []byte("0123456789abcdef0123"))
 	x := m.placeholder("PERSON", "Ann", userGrant)
+	require.Equal(t, fresh.placeholder("PERSON", "Ann", userGrant), x, "reserved text changes nothing")
 	require.NotEqual(t, "<PERSON_AAAAAAAAAAAA>", m.format.key(x))
 }
 
