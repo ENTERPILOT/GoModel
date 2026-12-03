@@ -9,6 +9,7 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -457,9 +458,9 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 			RequiredPaths:         authRequiredPaths,
 			// The dashboard redirects skip auth by route, not by path, so a
 			// handler an extension registers at the same path stays protected.
-			SkipRouteNames: []string{dashboardRedirectRouteName},
-			UserPathHeader:        userPathHeaderName,
-			RequireCredential:     cfg.MasterKeyDisabled,
+			SkipRouteNames:    []string{dashboardRedirectRouteName},
+			UserPathHeader:    userPathHeaderName,
+			RequireCredential: cfg.MasterKeyDisabled,
 		}))
 	}
 
@@ -925,17 +926,22 @@ const dashboardRedirectRouteName = "gomodel.dashboard-redirect"
 
 // registerDashboardRedirects answers GET and HEAD on dashboardRedirectPaths
 // with a temporary redirect to target, the dashboard's public URL (BASE_PATH
-// included). A method and path that already have a route keep it.
+// included). A path that already has a GET or HEAD route is left alone, so a
+// HEAD request is never redirected away from what GET serves.
 func registerDashboardRedirects(e *echo.Echo, target string) {
 	redirect := func(c *echo.Context) error {
 		return c.Redirect(http.StatusFound, target)
 	}
 	routes := e.Router().Routes()
+	methods := []string{http.MethodGet, http.MethodHead}
 	for _, path := range dashboardRedirectPaths {
-		for _, method := range []string{http.MethodGet, http.MethodHead} {
-			if _, err := routes.FindByMethodPath(method, path); err == nil {
-				continue
-			}
+		if slices.ContainsFunc(methods, func(method string) bool {
+			_, err := routes.FindByMethodPath(method, path)
+			return err == nil
+		}) {
+			continue
+		}
+		for _, method := range methods {
 			if _, err := e.AddRoute(echo.Route{Method: method, Path: path, Name: dashboardRedirectRouteName, Handler: redirect}); err != nil {
 				slog.Warn("dashboard redirect not registered", "method", method, "path", path, "error", err)
 			}

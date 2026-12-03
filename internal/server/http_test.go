@@ -946,6 +946,8 @@ func TestDashboardRedirects(t *testing.T) {
 		rec := serve(t, cfg, http.MethodGet, "/")
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Contains(t, rec.Body.String(), "go_goroutines")
+		rec = serve(t, cfg, http.MethodHead, "/")
+		assert.NotEqual(t, http.StatusFound, rec.Code, "HEAD is not redirected away from what GET serves")
 		rec = serve(t, cfg, http.MethodGet, "/admin")
 		assert.Equal(t, http.StatusFound, rec.Code, "the other paths still redirect")
 	})
