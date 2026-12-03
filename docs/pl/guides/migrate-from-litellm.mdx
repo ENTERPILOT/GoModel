@@ -160,9 +160,16 @@ więc GoModel nigdy nie ma do czynienia z samym kluczem. Wszystko inne trafia na
 
 Dostęp do modeli działa według reguł LiteLLM. Lista modeli użytkownika obejmuje
 jego klucze osobiste, ale nie klucze zespołów, które posiada, ponieważ tylko klucze osobiste znajdują się
-pod `/users/<user>`. Nazwy modeli są rozwiązywane na modele providerów, które za nimi stoją,
-ponieważ GoModel sprawdza model, na który rozwiązuje się model wirtualny; jeśli później
-skierujesz model wirtualny na inne modele, zaktualizuj dozwolone modele, które go wymieniały.
+pod `/users/<user>`.
+
+Klucz zachowuje nazwy grup modeli, które wymienia: może wywołać każdą grupę, ale nie
+modele providerów, które za nią stoją, tak jak w LiteLLM. Grupa nazwana jak model providera,
+np. `gpt-4o`, jest zamiast tego rozwiązywana na modele, które za nią stoją, ponieważ sama
+nazwa pozwalałaby też na ten model u dowolnego providera. W organizacjach, zespołach i
+u użytkowników nazwy są rozwiązywane na modele, które za nimi stoją; jeśli później skierujesz
+model wirtualny na inne modele, zaktualizuj dozwolone modele, które go wymieniały. Klucze
+zaimportowane przez wcześniejszą wersję GoModel zachowują rozwiązane listy, dopóki nie
+uruchomisz importu ponownie.
 
 `max_budget` lub rate limit równy `0` w LiteLLM odrzuca każdy request. Limity w GoModel
 muszą być dodatnie, więc taka ścieżka dostaje zamiast tego politykę modeli, do której

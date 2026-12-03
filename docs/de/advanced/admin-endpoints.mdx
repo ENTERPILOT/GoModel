@@ -170,10 +170,12 @@ Der Endpunkt akzeptiert dieselben optionalen Felder wie `POST /admin/auth-keys` 
 `user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) und
 antwortet mit `201` und dem Key, der dann `"imported_from": "litellm"` anzeigt.
 `redacted_value` ist der `key_name` von LiteLLM, etwa `sk-...k6Hd`, und lautet standardmäßig
-`sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, wird durch die
-Modelle ersetzt, an die es routet, da die Modelllisten von LiteLLM-Keys Modellgruppen benennen und
-[Allowlists](/de/features/users#selektoren) das aufgelöste Modell abgleichen. Die Liste wird
-einmalig aufgelöst: Wird das virtuelle Modell später auf ein anderes Ziel umgestellt, ändert sich der Key nicht.
+`sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, bleibt unverändert,
+sodass der Key [das virtuelle Modell aufrufen](/de/features/users#virtuelle-modelle) kann, aber nicht
+die Modelle dahinter, wie ein LiteLLM-Key, der eine Modellgruppe nennt. Ein Eintrag, der auch einem
+Katalogmodell entspricht, etwa ein virtuelles Modell namens `gpt-4o`, wird durch die Modelle ersetzt,
+an die das virtuelle Modell routet, da der bloße Name dieses Modell auch bei jedem Provider erlauben
+würde; diese Liste wird einmalig aufgelöst.
 Der Import eines bereits früher importierten Tokens aktualisiert stattdessen diesen Key und
 antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashboard-Zugriff
 und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die

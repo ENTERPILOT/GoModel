@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/authkeys"
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/users"
 	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
 
@@ -52,35 +54,89 @@ func TestImportAuthKey(t *testing.T) {
 	assert.Equal(t, 1, service.Total())
 }
 
-func TestImportAuthKeyAllowsTheModelsBehindVirtualModels(t *testing.T) {
-	catalog := newVMTestCatalog()
-	catalog.add("openai/gpt-4o", "openai")
-	catalog.add("openai/gpt-4o-mini", "openai")
-	vms := newVMService(t, catalog, newVMTestStore(
+// A LiteLLM key names model groups, which became virtual models. The import
+// keeps such a name, so the key may call the virtual model but not the model
+// behind it, unless the name is also a concrete model's.
+func TestImportAuthKeyKeepsVirtualModelNames(t *testing.T) {
+	registry := newVMModelRegistry(t) // openai/gpt-4o only
+	vms := newVMServiceForRegistry(t, registry, true,
 		redirectVM("smart", "openai/gpt-4o", true),
-		redirectVM("off", "openai/gpt-4o-mini", false),
+		redirectVM("gpt-4o", "openai/gpt-4o", true),
+	)
+	vms.SetAccessPolicy(keyAllowlist{})
+	authKeys, err := authkeys.NewService(newAuthKeyTestStore())
+	require.NoError(t, err)
+	h := NewHandler(nil, registry, WithAuthKeys(authKeys), WithVirtualModels(vms))
+	target := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
+
+	tests := []struct {
+		name   string
+		model  string
+		want   []string
+		direct bool
+	}{
+		{name: "group name", model: "smart", want: []string{"smart"}},
+		// Kept, gpt-4o would also match any provider's gpt-4o directly.
+		{name: "group named like a model", model: "gpt-4o", want: []string{"openai/gpt-4o"}, direct: true},
+		{name: "concrete model", model: "openai/gpt-4o", want: []string{"openai/gpt-4o"}, direct: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"name":"k","imported_from":"litellm","secret_hash":"` + hexOf(tt.model) + `","allowed_models":["` + tt.model + `"]}`
+			c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
+			require.NoError(t, h.ImportAuthKey(c))
+			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+			allowed := echotest.Decode[authkeys.View](t, rec).AllowedModels
+			assert.Equal(t, tt.want, allowed)
+
+			ctx := core.WithCredentialAllowedModels(context.Background(), allowed)
+			require.NoError(t, vms.ValidateModelAccess(ctx, core.NewRequestedModelSelector(tt.model, ""), target),
+				"a call by the name the key was imported with")
+			direct := vms.ValidateModelAccess(ctx, core.NewRequestedModelSelector("openai/gpt-4o", ""), target)
+			assert.Equal(t, tt.direct, direct == nil, "a direct call to the target: %v", direct)
+		})
+	}
+
+	// A virtual model may be retargeted, so a limited caller may grant the
+	// name only when its own list names it.
+	for _, caller := range []struct {
+		models []string
+		status int
+	}{
+		{[]string{"openai/gpt-4o"}, http.StatusForbidden},
+		{[]string{"smart"}, http.StatusCreated},
+	} {
+		body := `{"name":"k","imported_from":"litellm","secret_hash":"` + hexOf(caller.models[0]+"-grant") + `","allowed_models":["smart"]}`
+		c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
+		asManagedKey(c, "caller", "", caller.models...)
+		require.NoError(t, h.ImportAuthKey(c))
+		assert.Equal(t, caller.status, rec.Code, "caller %v: %s", caller.models, rec.Body.String())
+	}
+}
+
+// A virtual model whose only target is gone keeps its name, which matches
+// nothing, instead of leaving the key unrestricted.
+func TestImportAuthKeyKeepsVirtualModelWithoutTargets(t *testing.T) {
+	vms := newVMService(t, newVMTestCatalog(), newVMTestStore(
 		virtualmodels.VirtualModel{Source: "dead-end", Targets: []virtualmodels.Target{{Model: "off"}}, Enabled: true},
 	), true)
 	authKeys, err := authkeys.NewService(newAuthKeyTestStore())
 	require.NoError(t, err)
 	h := NewHandler(nil, nil, WithAuthKeys(authKeys), WithVirtualModels(vms))
 
-	tests := []struct {
-		models string
-		want   []string
-	}{
-		{`["smart", "openai/gpt-4o-mini"]`, []string{"openai/gpt-4o", "openai/gpt-4o-mini"}},
-		// A virtual model whose only target is disabled keeps its name, which
-		// matches nothing, instead of leaving the key unrestricted.
-		{`["dead-end"]`, []string{"dead-end"}},
-	}
-	for i, tt := range tests {
-		body := `{"name":"k","imported_from":"litellm","secret_hash":"` + hexOf(tt.models) + `","allowed_models":` + tt.models + `}`
-		c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
-		require.NoError(t, h.ImportAuthKey(c))
-		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		assert.Equal(t, tt.want, echotest.Decode[authkeys.View](t, rec).AllowedModels, "case %d", i)
-	}
+	body := `{"name":"k","imported_from":"litellm","secret_hash":"` + hexOf("dead-end") + `","allowed_models":["dead-end"]}`
+	c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
+	require.NoError(t, h.ImportAuthKey(c))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"dead-end"}, echotest.Decode[authkeys.View](t, rec).AllowedModels)
+}
+
+// keyAllowlist is the key side of the access policy: a request passes the
+// key's allowlist by the model it resolves to or the virtual model it names.
+type keyAllowlist struct{}
+
+func (keyAllowlist) AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool {
+	return users.Allows(core.GetCredentialAllowedModels(ctx), selector, virtualModel)
 }
 
 func TestImportAuthKeyRejectsInvalidInput(t *testing.T) {

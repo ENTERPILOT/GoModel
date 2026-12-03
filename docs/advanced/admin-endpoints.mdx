@@ -169,10 +169,12 @@ It takes the same optional fields as `POST /admin/auth-keys` (`description`,
 `user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) and
 answers `201` with the key, which then shows `"imported_from": "litellm"`.
 `redacted_value` is LiteLLM's `key_name`, such as `sk-...k6Hd`, and defaults to
-`sk-...`. An `allowed_models` entry naming a virtual model is replaced with the
-models it routes to, since LiteLLM key model lists name model groups and
-[allowlists](/features/users#selectors) match the resolved model. The list is
-resolved once: retargeting the virtual model later does not change the key.
+`sk-...`. An `allowed_models` entry naming a virtual model stays as it is, so the
+key can [call the virtual model](/features/users#virtual-models) but not the
+models behind it, like a LiteLLM key that names a model group. An entry that
+also matches a catalog model, such as a virtual model named `gpt-4o`, is
+replaced with the models the virtual model routes to, since the bare name would
+also allow that model from any provider; that list is resolved once.
 Importing a token that was imported before updates that key instead and
 answers `200`: its name, path, labels, allowed models, and expiry. Dashboard
 access and a deactivation stay as they are. `"enabled": false` marks a key the
