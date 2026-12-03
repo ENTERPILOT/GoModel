@@ -163,8 +163,8 @@ personal keys, not the team keys they hold, because only personal keys sit
 under `/users/<user>`.
 
 A key keeps the model group names it lists, so it can call each group but not
-the provider models behind it, as in LiteLLM. A group named like a provider
-model, such as `gpt-4o`, resolves to the models behind it instead, since the
+the provider models behind it, as in LiteLLM. A group whose name is also a
+provider model's, such as `gpt-4o` while a provider serves `gpt-4o`, resolves to the models behind it instead, since the
 bare name would also allow that model from any provider. On organizations,
 teams, and users, names resolve to the models behind them; if you later point a
 virtual model at other models, update the allowed models that named it. Keys

@@ -175,7 +175,9 @@ sodass der Key [das virtuelle Modell aufrufen](/de/features/users#virtuelle-mode
 die Modelle dahinter, wie ein LiteLLM-Key, der eine Modellgruppe nennt. Ein Eintrag, der auch einem
 Katalogmodell entspricht, etwa ein virtuelles Modell namens `gpt-4o`, wird durch die Modelle ersetzt,
 an die das virtuelle Modell routet, da der bloße Name dieses Modell auch bei jedem Provider erlauben
-würde; diese Liste wird einmalig aufgelöst.
+würde. Nur ein solcher Eintrag wird einmalig aufgelöst; ein beibehaltener Name folgt dem
+virtuellen Modell, wenn sich dessen Ziele ändern. Routet dieses virtuelle Modell nirgendwohin,
+wird der Import mit `400` abgelehnt.
 Der Import eines bereits früher importierten Tokens aktualisiert stattdessen diesen Key und
 antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashboard-Zugriff
 und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die

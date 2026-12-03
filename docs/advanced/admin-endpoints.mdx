@@ -174,7 +174,9 @@ key can [call the virtual model](/features/users#virtual-models) but not the
 models behind it, like a LiteLLM key that names a model group. An entry that
 also matches a catalog model, such as a virtual model named `gpt-4o`, is
 replaced with the models the virtual model routes to, since the bare name would
-also allow that model from any provider; that list is resolved once.
+also allow that model from any provider. Only such an entry is resolved once; a
+kept name follows the virtual model when its targets change. If that virtual
+model routes nowhere, the import is refused with `400`.
 Importing a token that was imported before updates that key instead and
 answers `200`: its name, path, labels, allowed models, and expiry. Dashboard
 access and a deactivation stay as they are. `"enabled": false` marks a key the

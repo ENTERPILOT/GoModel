@@ -174,7 +174,8 @@ persönliche Keys unter `/users/<user>` liegen.
 
 Ein Key behält die Namen der Modellgruppen, die er auflistet: Er kann jede Gruppe
 aufrufen, aber nicht die Provider-Modelle dahinter, wie in LiteLLM. Eine Gruppe,
-die wie ein Provider-Modell heißt, etwa `gpt-4o`, wird stattdessen in die Modelle
+deren Name auch ein Provider-Modell ist, etwa `gpt-4o`, solange ein Provider
+`gpt-4o` anbietet, wird stattdessen in die Modelle
 dahinter aufgelöst, da der bloße Name dieses Modell auch bei jedem Provider
 erlauben würde. Bei Organisationen, Teams und Benutzern werden Namen in die
 Modelle dahinter aufgelöst; wenn Sie ein virtuelles Modell später auf andere

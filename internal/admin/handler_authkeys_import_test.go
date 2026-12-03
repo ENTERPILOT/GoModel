@@ -131,6 +131,30 @@ func TestImportAuthKeyKeepsVirtualModelWithoutTargets(t *testing.T) {
 	assert.Equal(t, []string{"dead-end"}, echotest.Decode[authkeys.View](t, rec).AllowedModels)
 }
 
+// A virtual model with no target whose name is also a provider model has
+// nothing to expand to, and keeping the name would grant that model, so the
+// import is refused.
+func TestImportAuthKeyRefusesCollidingVirtualModelWithoutTargets(t *testing.T) {
+	registry := newVMModelRegistry(t) // openai/gpt-4o only
+	vms := newVMServiceForRegistry(t, registry, true,
+		// Its only target chains to a disabled virtual model.
+		virtualmodels.VirtualModel{Source: "gpt-4o", Targets: []virtualmodels.Target{{Model: "inner"}}, Enabled: true},
+		redirectVM("inner", "openai/gpt-4o", false),
+	)
+	targets, ok := vms.TargetModels("gpt-4o")
+	require.True(t, ok)
+	require.Empty(t, targets)
+	authKeys, err := authkeys.NewService(newAuthKeyTestStore())
+	require.NoError(t, err)
+	h := NewHandler(nil, registry, WithAuthKeys(authKeys), WithVirtualModels(vms))
+
+	body := `{"name":"k","imported_from":"litellm","secret_hash":"` + hexOf("gpt-4o") + `","allowed_models":["gpt-4o"]}`
+	c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
+	require.NoError(t, h.ImportAuthKey(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Zero(t, authKeys.Total())
+}
+
 // keyAllowlist is the key side of the access policy: a request passes the
 // key's allowlist by the model it resolves to or the virtual model it names.
 type keyAllowlist struct{}

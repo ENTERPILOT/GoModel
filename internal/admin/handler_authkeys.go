@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -176,7 +177,11 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
 
-	allowedModels, err := h.normalizeAllowedModels(h.importAllowedModels(req.AllowedModels))
+	imported, err := h.importAllowedModels(req.AllowedModels)
+	if err != nil {
+		return handleError(c, err)
+	}
+	allowedModels, err := h.normalizeAllowedModels(imported)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -227,27 +232,38 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 // importAllowedModels prepares an imported key's model list. A LiteLLM key
 // names model groups, which the config converter turned into virtual models.
 // Such a name stays as it is, so the key may call the virtual model but not
-// the models behind it, as in LiteLLM. A name that also matches a concrete
+// the models behind it, as in LiteLLM. A name that also matches a routable
 // model, such as a group called gpt-4o, would grant that model and any other
 // provider's model of that name, so it is replaced with the models the
-// virtual model routes to instead.
-func (h *Handler) importAllowedModels(selectors []string) []string {
+// virtual model routes to instead. With no target to put in its place, the
+// import is refused rather than granting the colliding model.
+func (h *Handler) importAllowedModels(selectors []string) ([]string, error) {
 	if h.virtualModels == nil {
-		return selectors
+		return selectors, nil
 	}
-	catalog := h.userCatalog()
+	var routable []core.ModelSelector
+	if h.registry != nil {
+		// Every routable model, so a provider that is briefly down still
+		// counts: its models stay reachable by a direct request.
+		routable = h.registry.RoutableModelSelectors()
+	}
 	out := make([]string, 0, len(selectors))
 	for _, selector := range selectors {
-		// A virtual model with no target keeps its name, which matches
-		// nothing, so the key never ends up with an empty, unrestricted list.
 		targets, ok := h.virtualModels.TargetModels(selector)
-		if !ok || len(targets) == 0 || !matchesAny(selector, catalog) {
+		if !ok || !matchesAny(selector, routable) {
+			// A virtual model with no target keeps its name, which matches
+			// nothing, so the key never ends up with an empty, unrestricted
+			// list.
 			out = append(out, selector)
 			continue
 		}
+		if len(targets) == 0 {
+			return nil, core.NewInvalidRequestError(fmt.Sprintf(
+				"allowed model %q names a virtual model with no target and also matches a provider model", selector), nil)
+		}
 		out = append(out, targets...)
 	}
-	return out
+	return out, nil
 }
 
 // matchesAny reports whether the allowlist entry matches a catalog model.

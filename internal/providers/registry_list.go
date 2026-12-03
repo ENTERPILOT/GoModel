@@ -258,6 +258,27 @@ func (r *ModelRegistry) ListModelsWithProvider() []ModelWithProvider {
 	return append([]ModelWithProvider(nil), result...)
 }
 
+// RoutableModelSelectors returns every model a direct request can reach,
+// unsorted. Unlike ListModelsWithProvider it keeps the models of providers
+// whose inventory is stale: they are left out of listings, but a request that
+// names one still routes to its provider.
+func (r *ModelRegistry) RoutableModelSelectors() []core.ModelSelector {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var result []core.ModelSelector
+	for providerName, providerModels := range r.modelsByProvider {
+		for modelID, info := range providerModels {
+			name := providerName
+			if info.ProviderName != "" {
+				name = info.ProviderName
+			}
+			result = append(result, core.ModelSelector{Provider: name, Model: modelID})
+		}
+	}
+	return result
+}
+
 // cacheableCategory reports whether category is a known value that should be cached.
 // CategoryAll is handled separately (delegates to ListModelsWithProvider).
 var cacheableCategories = map[core.ModelCategory]struct{}{

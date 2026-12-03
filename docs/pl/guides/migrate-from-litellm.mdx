@@ -163,8 +163,8 @@ jego klucze osobiste, ale nie klucze zespołów, które posiada, ponieważ tylko
 pod `/users/<user>`.
 
 Klucz zachowuje nazwy grup modeli, które wymienia: może wywołać każdą grupę, ale nie
-modele providerów, które za nią stoją, tak jak w LiteLLM. Grupa nazwana jak model providera,
-np. `gpt-4o`, jest zamiast tego rozwiązywana na modele, które za nią stoją, ponieważ sama
+modele providerów, które za nią stoją, tak jak w LiteLLM. Grupa, której nazwa jest też modelem providera,
+np. `gpt-4o`, gdy któryś provider udostępnia `gpt-4o`, jest zamiast tego rozwiązywana na modele, które za nią stoją, ponieważ sama
 nazwa pozwalałaby też na ten model u dowolnego providera. W organizacjach, zespołach i
 u użytkowników nazwy są rozwiązywane na modele, które za nimi stoją; jeśli później skierujesz
 model wirtualny na inne modele, zaktualizuj dozwolone modele, które go wymieniały. Klucze
