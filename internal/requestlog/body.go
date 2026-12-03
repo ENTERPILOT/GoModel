@@ -3,6 +3,7 @@ package requestlog
 import (
 	"bytes"
 	encjson "encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -99,28 +100,77 @@ func (e *LogEntry) withBodyDocuments() *LogEntry {
 // bsonBodyDocument is BodyDocument for BSON, which rejects a NUL byte in a
 // key: one such key would fail the entry's whole log batch. Keys lose their
 // NUL bytes, as PostgreSQL's storableJSON drops them. In valid JSON a NUL can
-// only be the \u0000 escape, so other bodies are not walked.
+// only be the \u0000 escape, so raw bodies without one are not walked. A
+// body the gateway built, such as a streamed response rebuilt from its
+// events, is checked first and copied only when it holds such a key.
 func bsonBodyDocument(body any) any {
-	document := BodyDocument(body)
-	if raw, ok := body.(json.RawMessage); ok && bytes.Contains(raw, []byte(`\u0000`)) {
-		return withoutNULKeys(document)
+	if raw, ok := body.(json.RawMessage); ok {
+		document := BodyDocument(body)
+		if bytes.Contains(raw, []byte(`\u0000`)) {
+			return withoutNULKeys(document)
+		}
+		return document
 	}
-	return document
+	if hasNULKey(body) {
+		return withoutNULKeys(body)
+	}
+	return body
 }
 
-// withoutNULKeys drops NUL bytes from the keys of a decoded JSON document.
+// withoutNULKeys returns a copy of a document whose keys lack NUL bytes. A
+// key that had none keeps its value; among keys that differ only in NUL
+// bytes, the first in byte order wins.
 func withoutNULKeys(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
 		clean := make(map[string]any, len(v))
+		var nulKeys []string
 		for key, value := range v {
-			clean[strings.ReplaceAll(key, "\x00", "")] = withoutNULKeys(value)
+			if strings.Contains(key, "\x00") {
+				nulKeys = append(nulKeys, key)
+				continue
+			}
+			clean[key] = withoutNULKeys(value)
+		}
+		slices.Sort(nulKeys)
+		for _, key := range nulKeys {
+			stripped := strings.ReplaceAll(key, "\x00", "")
+			if _, taken := clean[stripped]; !taken {
+				clean[stripped] = withoutNULKeys(v[key])
+			}
 		}
 		return clean
 	case []any:
+		clean := make([]any, len(v))
 		for i, value := range v {
-			v[i] = withoutNULKeys(value)
+			clean[i] = withoutNULKeys(value)
 		}
+		return clean
+	case []map[string]any:
+		clean := make([]map[string]any, len(v))
+		for i, value := range v {
+			if value != nil {
+				clean[i], _ = withoutNULKeys(value).(map[string]any)
+			}
+		}
+		return clean
 	}
 	return v
+}
+
+// hasNULKey reports whether a document has a key with a NUL byte.
+func hasNULKey(v any) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if strings.Contains(key, "\x00") || hasNULKey(value) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, hasNULKey)
+	case []map[string]any:
+		return slices.ContainsFunc(v, func(m map[string]any) bool { return hasNULKey(m) })
+	}
+	return false
 }

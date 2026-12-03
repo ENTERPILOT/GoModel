@@ -132,6 +132,22 @@ func TestBSONBodyDocumentDropsNULFromKeys(t *testing.T) {
 			want: map[string]any{`a\u0000b`: float64(1)},
 		},
 		{
+			name: "a NUL-free key wins a collision",
+			body: json.RawMessage(`{"a\u0000b":1,"ab":2,"c\u0000d":3,"cd\u0000":4}`),
+			want: map[string]any{"ab": float64(2), "cd": float64(3)},
+		},
+		{
+			name: "rebuilt stream response",
+			body: map[string]any{
+				"output":  []any{map[string]any{"a\x00b": "v"}},
+				"content": []map[string]any{{"c\x00": 1}, nil},
+			},
+			want: map[string]any{
+				"output":  []any{map[string]any{"ab": "v"}},
+				"content": []map[string]any{{"c": 1}, nil},
+			},
+		},
+		{
 			name: "not json",
 			body: "a\x00b",
 			want: "a\x00b",
@@ -139,9 +155,21 @@ func TestBSONBodyDocumentDropsNULFromKeys(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, bsonBodyDocument(tt.body))
+			// Map order varies between runs; the result must not.
+			for range 20 {
+				assert.Equal(t, tt.want, bsonBodyDocument(tt.body))
+			}
 		})
 	}
+}
+
+// A rebuilt body is shared with the live feed, so cleaning copies it.
+func TestBSONBodyDocumentLeavesBuiltBodyUntouched(t *testing.T) {
+	body := map[string]any{"output": []any{map[string]any{"a\x00b": "v"}}}
+
+	bsonBodyDocument(body)
+
+	assert.Equal(t, map[string]any{"output": []any{map[string]any{"a\x00b": "v"}}}, body)
 }
 
 func TestMarshalLogDataEmbedsRawBodiesAsJSON(t *testing.T) {

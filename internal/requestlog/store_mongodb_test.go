@@ -206,7 +206,7 @@ func newMonitoredMongoDBStore(t *testing.T, db *mongo.Database) (*MongoDBStore, 
 			inserts.Add(1)
 		}
 	}}
-	client, err := mongo.Connect(options.Client().ApplyURI(os.Getenv(mongotest.DSNEnv)).SetMonitor(monitor))
+	client, err := mongo.Connect(options.Client().ApplyURI(strings.TrimSpace(os.Getenv(mongotest.DSNEnv))).SetMonitor(monitor))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 	store.collection = client.Database(db.Name()).Collection(store.collection.Name())
