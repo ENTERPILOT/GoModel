@@ -95,6 +95,8 @@ func TestEndpointsCover(t *testing.T) {
 		{name: "prefix covers a narrower prefix", allowed: []string{"/p/*"}, entry: "/p/openrouter/*", want: true},
 		{name: "narrower prefix does not cover a wider one", allowed: []string{"/p/openrouter/*"}, entry: "/p/*"},
 		{name: "exact path does not cover a prefix", allowed: []string{"/v1/responses"}, entry: "/v1/responses/*"},
+		{name: "exact path spelling the prefix does not cover it", allowed: []string{"POST /v1/responses/"}, entry: "POST /v1/responses/*"},
+		{name: "same prefix", allowed: []string{"/v1/responses/*"}, entry: "POST /v1/responses/*", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

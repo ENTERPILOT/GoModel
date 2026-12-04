@@ -589,6 +589,7 @@ func TestAuthKeyAllowedEndpointsMustStayWithinCaller(t *testing.T) {
 		{name: "path under the caller's prefix", callerEndpoints: []string{"/admin/*", "/p/openrouter/*"}, body: `["POST /p/openrouter/v1/chat/completions"]`, wantStatus: http.StatusOK},
 		{name: "empty list is unrestricted", callerEndpoints: []string{"/admin/*"}, body: `[]`, wantStatus: http.StatusForbidden},
 		{name: "endpoint outside the caller's list", callerEndpoints: []string{"/admin/*", "POST /v1/responses"}, body: `["POST /v1/chat/completions"]`, wantStatus: http.StatusForbidden},
+		{name: "prefix where the caller has the exact path", callerEndpoints: []string{"/admin/*", "POST /v1/responses/"}, body: `["POST /v1/responses/*"]`, wantStatus: http.StatusForbidden},
 		{name: "any method where the caller has one", callerEndpoints: []string{"/admin/*", "POST /v1/responses"}, body: `["/v1/responses"]`, wantStatus: http.StatusForbidden},
 	}
 	asCaller := func(c *echo.Context, endpoints []string) {

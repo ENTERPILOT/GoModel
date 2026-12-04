@@ -236,3 +236,35 @@ func TestImportAuthKeyHonorsCallerRestrictions(t *testing.T) {
 		assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	})
 }
+
+func TestImportAuthKeyHonorsCallerEndpoints(t *testing.T) {
+	service, err := authkeys.NewService(newAuthKeyTestStore())
+	require.NoError(t, err)
+	h := NewHandler(nil, nil, WithAuthKeys(service))
+
+	importAsAdminOnly := func(body string) *httptest.ResponseRecorder {
+		c, rec := echotest.Post(t, "/admin/auth-keys/import", body)
+		asManagedKey(c, "caller", "")
+		c.SetRequest(c.Request().WithContext(core.WithCredentialAllowedEndpoints(c.Request().Context(), []string{"/admin/*"})))
+		require.NoError(t, h.ImportAuthKey(c))
+		return rec
+	}
+	body := func(extra string) string {
+		return `{"name":"imported","imported_from":"litellm","secret_hash":"` + hexOf("sk-endpoint-token-abcd") + `"` + extra + `}`
+	}
+
+	rec := importAsAdminOnly(body(``))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "an unrestricted key is broader than the caller: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), codeAllowedEndpointsOutOfScope)
+
+	rec = importAsAdminOnly(body(`,"allowed_endpoints":["GET /admin/usage"]`))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	imported := echotest.Decode[authkeys.View](t, rec)
+
+	rec = importAsAdminOnly(body(`,"enabled":false`))
+	require.Equal(t, http.StatusOK, rec.Code, "a disabled import only deactivates: %s", rec.Body.String())
+	view, err := service.View(imported.ID)
+	require.NoError(t, err)
+	assert.False(t, view.Active)
+	assert.Equal(t, []string{"GET /admin/usage"}, view.AllowedEndpoints)
+}

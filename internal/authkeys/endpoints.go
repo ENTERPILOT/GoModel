@@ -113,7 +113,7 @@ func EndpointsCover(allowed []string, entry string) bool {
 		if candidateMethod != "" && candidateMethod != entryMethod {
 			continue
 		}
-		if candidatePath == entryPath || pathWithin(candidatePath, strings.TrimSuffix(entryPath, "*")) {
+		if pathCovers(candidatePath, entryPath) {
 			return true
 		}
 	}
@@ -134,6 +134,18 @@ func pathWithin(allowedPath, path string) bool {
 		return strings.HasPrefix(path, prefix)
 	}
 	return path == allowedPath
+}
+
+// pathCovers reports whether allowedPath allows every path entryPath does. A
+// prefix entry is covered only by a prefix at or above it: an exact path that
+// spells the prefix allows none of the paths under it.
+func pathCovers(allowedPath, entryPath string) bool {
+	entryPrefix, ok := strings.CutSuffix(entryPath, "*")
+	if !ok {
+		return pathWithin(allowedPath, entryPath)
+	}
+	allowedPrefix, ok := strings.CutSuffix(allowedPath, "*")
+	return ok && strings.HasPrefix(entryPrefix, allowedPrefix)
 }
 
 func hasDotSegment(path string) bool {

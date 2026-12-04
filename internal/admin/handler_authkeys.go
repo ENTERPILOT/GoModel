@@ -191,12 +191,22 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	// Kept on a key this import creates; an earlier import keeps the list
+	// set in GoModel.
+	allowedEndpoints, err := authkeys.NormalizeAllowedEndpoints(req.AllowedEndpoints)
+	if err != nil {
+		return handleError(c, authKeyWriteError(err))
+	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models, and since importing a token again
-	// updates the key stored under its hash, that key must not be the caller.
+	// must stay within the caller's models and endpoints, and since importing
+	// a token again updates the key stored under its hash, that key must not
+	// be the caller.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+			return handleError(c, err)
+		}
+		if err := requireAllowedEndpointsWithinCaller(c, allowedEndpoints); err != nil {
 			return handleError(c, err)
 		}
 		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
@@ -204,13 +214,6 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 				return handleError(c, err)
 			}
 		}
-	}
-
-	// Kept on a key this import creates; an earlier import keeps the list
-	// set in GoModel.
-	allowedEndpoints, err := allowedEndpointsWithinCaller(c, req.AllowedEndpoints)
-	if err != nil {
-		return handleError(c, authKeyWriteError(err))
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -384,19 +387,28 @@ func allowedEndpointsWithinCaller(c *echo.Context, raw []string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := requireAllowedEndpointsWithinCaller(c, allowedEndpoints); err != nil {
+		return nil, err
+	}
+	return allowedEndpoints, nil
+}
+
+// requireAllowedEndpointsWithinCaller rejects a canonical endpoint allowlist
+// that allows a request the caller's own list does not.
+func requireAllowedEndpointsWithinCaller(c *echo.Context, allowedEndpoints []string) error {
 	callerEndpoints := core.GetCredentialAllowedEndpoints(c.Request().Context())
 	if len(callerEndpoints) == 0 {
-		return allowedEndpoints, nil
+		return nil
 	}
 	if len(allowedEndpoints) == 0 {
-		return nil, allowedEndpointsOutOfScopeError()
+		return allowedEndpointsOutOfScopeError()
 	}
 	for _, entry := range allowedEndpoints {
 		if !authkeys.EndpointsCover(callerEndpoints, entry) {
-			return nil, allowedEndpointsOutOfScopeError()
+			return allowedEndpointsOutOfScopeError()
 		}
 	}
-	return allowedEndpoints, nil
+	return nil
 }
 
 func allowedEndpointsOutOfScopeError() error {
