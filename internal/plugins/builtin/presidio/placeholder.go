@@ -248,8 +248,15 @@ func (f *placeholderFormat) rx(raw bool) *regexp.Regexp {
 	return f.text
 }
 
-// countIn counts the placeholders in text in any spelling. In raw JSON a
-// match whose backslash is itself escaped is literal text and does not
+// escapedLiteral reports whether a match in raw JSON starts with a
+// backslash that is itself escaped: that is literal text, not a placeholder
+// the restore or a count may touch.
+func escapedLiteral(text string, loc []int) bool {
+	return text[loc[0]] == '\\' && escapedAt(text, loc[0])
+}
+
+// countIn counts the placeholders the restore would find in text, in the
+// spellings its pattern matches; in raw JSON an escaped literal does not
 // count.
 func (f *placeholderFormat) countIn(text string, raw bool) int {
 	if !f.mayContain(text) {
@@ -257,7 +264,7 @@ func (f *placeholderFormat) countIn(text string, raw bool) int {
 	}
 	n := 0
 	for _, loc := range f.rx(raw).FindAllStringSubmatchIndex(text, -1) {
-		if raw && text[loc[0]] == '\\' && escapedAt(text, loc[0]) {
+		if raw && escapedLiteral(text, loc) {
 			continue
 		}
 		n++

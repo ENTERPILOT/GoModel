@@ -902,3 +902,25 @@ func TestUnresolvedPlaceholderIsNotCached(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, d.NoStore, "a reply without a placeholder is cached as before")
 }
+
+// Placeholders a reply keeps without a restore running are not cached
+// either: a fresh one from anonymize, or one in a tool that keeps them.
+func TestKeptPlaceholdersAreNotCached(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	x := plugintest.Exchange(nil, plugintest.Completion("Call Ann."))
+	p := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "id_salt_scope": "user_path"}`)
+	x.Meta.UserPath = "/kunde-a"
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	require.Regexp(t, `<PERSON_[a-z2-7]{12}>`, x.Response.Text(0))
+	assert.True(t, d.NoStore, "anonymize without restore: the fresh ID must not reach the cache")
+
+	x = plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{
+		{Kind: pluginapi.PartToolCall, ToolCall: &pluginapi.ToolCall{ID: "c1", Name: "web_search", Arguments: json.RawMessage(`{"q":"<PERSON_9>"}`)}},
+	}
+	p = newPlugin(t, a, `{"restore": true, "restore_tools_exclude": ["web_search"]}`)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.True(t, d.NoStore, "a tool that keeps its placeholders keeps them out of the cache too")
+}

@@ -400,11 +400,15 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 			out, n = m.restore(out, p.roleFilter())
 		}
 		rep.add(0, n)
-		if !ps.prompt {
-			rep.mu.Lock()
-			rep.left += m.format.countIn(out, ps.json)
-			rep.mu.Unlock()
-		}
+	}
+	if !ps.prompt {
+		// Counted whether or not a restore ran: a reply that keeps a
+		// placeholder (a fresh one from anonymize, one in a tool that
+		// keeps them, one the restore could not resolve) must not be
+		// cached under any scope.
+		rep.mu.Lock()
+		rep.left += m.format.countIn(out, ps.json)
+		rep.mu.Unlock()
 	}
 	return out
 }

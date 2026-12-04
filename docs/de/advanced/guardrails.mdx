@@ -803,7 +803,12 @@ verbliebenen Platzhalter ausblenden (einen, den das Modell erfunden hat, oder
 einen aus dem System-Prompt). Setzen Sie `placeholder_format: "[{entity}_{n}]"`,
 damit sie sichtbar bleiben. Die Instanzen, die an einem Request arbeiten, teilen
 sich die Platzhalter im Format der zuerst laufenden Instanz. Geben Sie ihnen
-daher dasselbe Format.
+daher dasselbe Format. Eine Antwort, die nach der Response-Phase noch einen
+Platzhalter trägt — einen vom Modell erfundenen, einen, den ein Tool in
+`restore_tools_exclude` behält, oder einen frischen aus der Anonymisierung
+ohne Restore — wird nicht im Response-Cache gespeichert, unabhängig vom Scope:
+Ein anderer Request könnte sie mit Platzhaltern wiederholen, die er nicht
+auflösen kann.
 
 **Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
 `<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter
@@ -833,9 +838,7 @@ eigener Pfad. Die Instanzen, die einen Request gemeinsam verarbeiten, müssen
 den Scope teilen: Die erste, die Platzhalter vergibt, schlüsselt die Tabelle
 des Requests; eine platzhaltervergebende Instanz mit anderem Scope wird
 abgelehnt, statt stillschweigend IDs zu erben, die ihre eigenen Clients nicht
-trennen würden. Eine Antwort, die nach dem Restore noch einen Platzhalter
-trägt, wird nicht im Response-Cache gespeichert, wo ein Request auf einem
-anderen Pfad sie wiederholen könnte. Ein Wechsel des Scopes ändert jede ID,
+trennen würden. Ein Wechsel des Scopes ändert jede ID,
 Platzhalter aus früheren Requests lösen dann nicht mehr auf; tun Sie das in
 einem ruhigen Moment.
 

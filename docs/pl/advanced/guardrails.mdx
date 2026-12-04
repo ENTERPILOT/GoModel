@@ -776,7 +776,11 @@ Renderer Markdowna, który sanityzuje HTML, może ukryć placeholder pozostawion
 w odpowiedzi (wymyślony przez model albo pochodzący z system promptu). Ustaw
 `placeholder_format: "[{entity}_{n}]"`, aby pozostały widoczne. Instancje
 działające na jednym requeście współdzielą placeholdery w formacie pierwszej
-uruchomionej instancji, więc nadaj im ten sam format.
+uruchomionej instancji, więc nadaj im ten sam format. Odpowiedź, która po fazie
+response nadal zawiera placeholder — wymyślony przez model, zachowany przez
+narzędzie z `restore_tools_exclude` albo świeży z anonimizacji bez przywracania —
+nie trafia do cache odpowiedzi, niezależnie od zakresu: inny request mógłby ją
+powtórzyć z placeholderami, których nie rozwiąże.
 
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
 `<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod
@@ -804,9 +808,7 @@ użytkownika — klucz master — jest osobną ścieżką. Instancje obsługują
 wspólnie muszą współdzielić zakres: pierwsza, która przydziela placeholdery,
 kluczuje tabelę requestu, a instancja przydzielająca z innym zakresem jest
 odrzucana zamiast po cichu dziedziczyć identyfikatory, które nie oddzieliłyby
-jej własnych klientów. Odpowiedź, która po przywróceniu nadal zawiera
-placeholder, nie trafia do cache odpowiedzi, gdzie request na innej ścieżce
-mógłby ją powtórzyć. Zmiana zakresu zmienia każdy identyfikator, więc
+jej własnych klientów. Zmiana zakresu zmienia każdy identyfikator, więc
 placeholdery z wcześniejszych requestów przestają się rozwiązywać; zrób to w
 spokojnym momencie.
 

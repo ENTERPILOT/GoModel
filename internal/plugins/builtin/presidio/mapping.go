@@ -160,11 +160,7 @@ func (m *mapping) restoreWith(text string, f roleFilter, raw bool) (string, int)
 	if m == nil || !m.format.mayContain(text) {
 		return text, 0
 	}
-	pattern := m.format.text
-	if raw {
-		pattern = m.format.json
-	}
-	matches := pattern.FindAllStringSubmatchIndex(text, -1)
+	matches := m.format.rx(raw).FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return text, 0
 	}
@@ -179,7 +175,7 @@ func (m *mapping) restoreWith(text string, f roleFilter, raw bool) (string, int)
 		}
 		// In JSON, a match starting with a backslash that is itself
 		// escaped is literal text ("\\u003c..."), not an escape.
-		if raw && text[loc[0]] == '\\' && escapedAt(text, loc[0]) {
+		if raw && escapedLiteral(text, loc) {
 			continue
 		}
 		value := m.byPlaceholder[key]
