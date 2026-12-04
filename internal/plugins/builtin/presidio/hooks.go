@@ -1,9 +1,11 @@
 package presidio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -62,6 +64,10 @@ type report struct {
 	blocked      string
 	replacements int
 	restored     int
+	// left counts the placeholders a restore left in the response: such a
+	// reply must not be stored in the response cache, where another
+	// client's request could replay it.
+	left int
 }
 
 func newReport() *report {
@@ -124,7 +130,10 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 	if x == nil || x.Prompt == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
 	var jobs []job
 	for _, t := range x.Prompt.TextTargets() {
 		if p.roles[t.Role] {
@@ -177,7 +186,10 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	if x == nil || x.Response == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
 	var jobs []job
 	for _, t := range x.Response.TextTargets() {
 		jobs = append(jobs, textJob(t, grant{}, x.Response.SetTargetText))
@@ -388,6 +400,11 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 			out, n = m.restore(out, p.roleFilter())
 		}
 		rep.add(0, n)
+		if !ps.prompt {
+			rep.mu.Lock()
+			rep.left += m.format.countIn(out, ps.json)
+			rep.mu.Unlock()
+		}
 	}
 	return out
 }
@@ -412,21 +429,45 @@ func (r *report) add(replacements, restored int) {
 }
 
 // mapping returns the request's placeholder table, creating it on first
-// use. Without a Values bag (a host that runs hooks bare) a throwaway
-// table is used.
-func (p *Plugin) mapping(x *pluginapi.Exchange) *mapping {
-	salt := p.idSaltFor(x.Meta.UserPath)
+// use. The first instance that allocates placeholders ({id} with operator
+// replace) claims the table's key: its salt is what the IDs of the request
+// are keyed with. A later allocating instance with a different key is a
+// configuration error: the two promise different clients different IDs. A
+// checking or restoring instance inherits the table as it is. Without a
+// Values bag (a host that runs hooks bare) a throwaway table is used.
+func (p *Plugin) mapping(x *pluginapi.Exchange) (*mapping, error) {
 	if x.Values == nil {
-		return newMapping(p.placeholders, salt)
+		return newMapping(p.placeholders, p.idSaltFor(x.Meta.UserPath)), nil
 	}
 	if v, ok := x.Values.Get(mappingKey); ok {
 		if m, ok := v.(*mapping); ok {
-			return m
+			if !p.allocates() {
+				return m, nil
+			}
+			salt := p.idSaltFor(x.Meta.UserPath)
+			if m.salt == nil {
+				m.salt = salt // an unclaimed table: this instance's key
+				return m, nil
+			}
+			if !bytes.Equal(m.salt, salt) {
+				return nil, fmt.Errorf("%s: id_salt_scope or id_salt differs between the presidio instances of one request: the placeholder table is keyed by another instance, so its IDs would not keep this instance's clients apart", Name)
+			}
+			return m, nil
 		}
+	}
+	salt := []byte(nil)
+	if p.allocates() {
+		salt = p.idSaltFor(x.Meta.UserPath)
 	}
 	m := newMapping(p.placeholders, salt)
 	x.Values.Set(mappingKey, m)
-	return m
+	return m, nil
+}
+
+// allocates reports whether this instance writes {id} placeholders into the
+// content: only then does the table's key decide whose IDs they are.
+func (p *Plugin) allocates() bool {
+	return p.placeholders.hashed && p.action == ActionAnonymize && p.operator == OperatorReplace
 }
 
 // decide turns the findings into the configured decision. A response
@@ -439,11 +480,11 @@ func (p *Plugin) decide(rep *report) pluginapi.Decision {
 		d = p.enforcement.Reject(CodeBlocked, detail)
 	case rep.found() && p.action != ActionAnonymize:
 		d = p.enforcement.Enforce(Code, detail)
-	case len(detail) == 0:
+	case len(detail) == 0 && rep.left == 0:
 		return pluginapi.Allow()
 	default:
 		d = pluginapi.Decision{Action: pluginapi.ActionAllow, Detail: detail}
 	}
-	d.NoStore = rep.restored > 0
+	d.NoStore = rep.restored > 0 || rep.left > 0
 	return d
 }

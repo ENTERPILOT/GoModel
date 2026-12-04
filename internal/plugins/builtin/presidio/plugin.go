@@ -119,7 +119,7 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 			},
 			{
 				Key: "id_salt_scope", Label: "ID salt scope", Input: pluginapi.InputSelect, Default: IDSaltScopeInstance,
-				Help: "Who shares IDs. Instance: one key for every client, so the same value has the same ID everywhere. User path: each client's key is derived from the salt and its user path, so the same value has different IDs for different clients and the same ID within one.",
+				Help: "Who shares IDs under the {id} format. Instance: one key for every client, so the same value has the same ID everywhere. User path: each request's key is derived from the salt and its effective user path, so the same value has different IDs for different paths and the same ID within one. Instances that handle one request must share it; changing it on a live instance changes every ID.",
 				Options: []pluginapi.Option{
 					{Value: IDSaltScopeInstance, Label: "Instance — one key for all clients"},
 					{Value: IDSaltScopeUserPath, Label: "User path — one key per client"},

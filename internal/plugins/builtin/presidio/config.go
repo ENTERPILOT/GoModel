@@ -113,7 +113,10 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 		return settings{}, err
 	}
 	salt := strings.TrimSpace(cfg.String("id_salt", ""))
-	scope := strings.TrimSpace(cfg.String("id_salt_scope", IDSaltScopeInstance))
+	scope := strings.TrimSpace(cfg.String("id_salt_scope", ""))
+	if scope == "" {
+		scope = IDSaltScopeInstance
+	}
 	if err := cfg.Err(); err != nil {
 		return settings{}, err
 	}

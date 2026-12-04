@@ -589,7 +589,7 @@ func TestRestoreProvenance(t *testing.T) {
 	y.Response = plugintest.Completion("Hello <PERSON_1>.")
 	d, err = out.OnResponse(context.Background(), y)
 	require.NoError(t, err)
-	require.False(t, d.NoStore)
+	require.True(t, d.NoStore, "a reply that still carries a placeholder is not cached: another client could replay it")
 	got = y.Response.Text(0)
 	assert.Equal(t, "Hello <PERSON_1>.", got)
 }
@@ -613,7 +613,8 @@ func TestPartialAnalyzerFailureLeavesNoState(t *testing.T) {
 	_, err := p.OnPrompt(context.Background(), x)
 	require.Error(t, err)
 	assert.False(t, x.Prompt.Changes().Dirty)
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	require.NoError(t, err)
 	assert.False(t, m.hasRestorable())
 	assert.Empty(t, m.byPlaceholder)
 
@@ -830,4 +831,74 @@ func TestStreamRestoresEscapedToolCallArguments(t *testing.T) {
 	var args map[string]string
 	err = json.Unmarshal([]byte(got), &args)
 	require.NoError(t, err)
+}
+
+// The first allocating instance keys the request's table. A later
+// allocating instance with another key is refused instead of silently
+// inheriting IDs that do not keep its own clients apart; an instance that
+// only checks or restores inherits the table as it is.
+func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	const hashed = `"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123"`
+	path := newPlugin(t, a, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path"}`)
+	instance := newPlugin(t, a, `{`+hashed+`, "restore": true, "id_salt_scope": "instance"}`)
+	checker := newPlugin(t, a, `{`+hashed+`, "action": "warn", "id_salt_scope": "instance"}`)
+
+	t.Run("a checker before the allocator leaves the key to it", func(t *testing.T) {
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := checker.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		_, err = path.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		idA := placeholderIn(x.Prompt.Message("m1").Text())
+		y := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		y.Meta.UserPath = "/kunde-b"
+		_, err = path.OnPrompt(context.Background(), y)
+		require.NoError(t, err)
+		require.NotEqual(t, idA, placeholderIn(y.Prompt.Message("m1").Text()), "the allocator's key decided, so the other client got its own ID")
+	})
+
+	t.Run("two allocators with different keys are refused", func(t *testing.T) {
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := instance.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		_, err = path.OnPrompt(context.Background(), x)
+		require.ErrorContains(t, err, "id_salt_scope or id_salt differs")
+	})
+
+	t.Run("a restorer inherits the table whatever its own key", func(t *testing.T) {
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := path.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		x.Response = plugintest.Completion("Hi " + placeholderIn(x.Prompt.Message("m1").Text()) + ".")
+		restorer := newPlugin(t, a, `{`+hashed+`, "action": "warn", "restore": true, "id_salt_scope": "instance"}`)
+		_, err = restorer.OnResponse(context.Background(), x)
+		require.NoError(t, err)
+		assert.Equal(t, "Hi Ann.", x.Response.Text(0))
+	})
+
+	t.Run("an empty scope is the instance scope", func(t *testing.T) {
+		newPlugin(t, a, `{`+hashed+`, "id_salt_scope": ""}`)
+	})
+}
+
+// A reply that still carries a placeholder after the restore is not stored
+// in the response cache: with id_salt_scope user_path the next request on
+// another path could replay it and read that path's IDs.
+func TestUnresolvedPlaceholderIsNotCached(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	p := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "id_salt_scope": "user_path", "action": "warn", "restore": true}`)
+	x := plugintest.Exchange(nil, plugintest.Completion("Hi <PERSON_x7k2p5q4m3ab>."))
+	x.Meta.UserPath = "/kunde-a"
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	require.True(t, d.NoStore)
+	x = plugintest.Exchange(nil, plugintest.Completion("Hi there."))
+	x.Meta.UserPath = "/kunde-a"
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.False(t, d.NoStore, "a reply without a placeholder is cached as before")
 }

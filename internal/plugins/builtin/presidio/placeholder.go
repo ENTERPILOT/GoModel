@@ -238,3 +238,29 @@ func (f *placeholderFormat) matchKey(text string, loc []int) string {
 func (f *placeholderFormat) mayContain(text string) bool {
 	return strings.ContainsAny(text, f.hints)
 }
+
+// rx is the placeholder pattern for text, or for raw JSON text where the
+// punctuation may be \u-escaped.
+func (f *placeholderFormat) rx(raw bool) *regexp.Regexp {
+	if raw {
+		return f.json
+	}
+	return f.text
+}
+
+// countIn counts the placeholders in text in any spelling. In raw JSON a
+// match whose backslash is itself escaped is literal text and does not
+// count.
+func (f *placeholderFormat) countIn(text string, raw bool) int {
+	if !f.mayContain(text) {
+		return 0
+	}
+	n := 0
+	for _, loc := range f.rx(raw).FindAllStringSubmatchIndex(text, -1) {
+		if raw && text[loc[0]] == '\\' && escapedAt(text, loc[0]) {
+			continue
+		}
+		n++
+	}
+	return n
+}

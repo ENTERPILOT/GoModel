@@ -53,7 +53,10 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		return pluginapi.Pass(), nil
 	}
 	rep := p.streamReport(x)
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if err != nil {
+		return pluginapi.StreamDecision{}, err
+	}
 	m.reserve(ev.Text)
 	out := p.rewriteOne(ev.Text, spans, unit{choice: ev.Choice}, grant{}, restore, m, rep, pass{json: ev.Kind == pluginapi.EventToolCallDelta, requestID: x.Meta.RequestID})
 	if rep.blocked != "" {

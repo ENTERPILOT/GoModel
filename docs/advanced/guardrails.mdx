@@ -640,7 +640,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | No | `replace` | How `anonymize` rewrites a value: `replace` with a numbered placeholder (`<PERSON_1>`, the same one for every occurrence of that value in the request), `mask` with `*` per character, `redact` (removed), `hash` (SHA-256). |
 | `placeholder_format` | No | `<{entity}_{n}>` | How `replace` writes a placeholder. `{entity}` is the entity type, `{n}` its number, or `{id}` a keyed hash of the value (see `id_salt`); it must start and end with a punctuation character and put something between the two. |
 | `id_salt` | No | | Secret of at least 16 characters that keys `{id}` placeholders. Required when the placeholder format uses `{id}`; instances that handle one request must share it. |
-| `id_salt_scope` | No | `instance` | Who shares IDs. `instance`: one key for every client. `user_path`: each client's key is derived from `id_salt` and its user path, so the same value has different IDs for different clients and the same ID within one. |
+| `id_salt_scope` | No | `instance` | Who shares IDs. `instance`: one key for every client. `user_path`: each client's key is derived from `id_salt` and its user path, so the same value has different IDs for different clients and the same ID within one. Instances that handle one request must share it. |
 | `restore` | No | `false` | Put the original values back where the model repeats a placeholder. Needs `operator: replace`; see below. |
 | `restore_roles` | No | `["user", "assistant", "tool"]` | Prompt roles whose values are put back. Honored on whichever instance (prompt or response phase) sets it; set on both, a role must be in both lists. |
 | `restore_tools` | No | all | Tools (function names) whose call arguments get the values back. The others keep the placeholders. |
@@ -763,22 +763,29 @@ under `id_salt`, so a model cannot produce a valid one by continuing a
 sequence, an ID it makes up stands for no value unless it happens to equal
 the ID of one in the request (about one in 10^18), and a placeholder a client
 carries back into a later request resolves again as long as the value recurs
-and the salt stays the same. Nothing can be computed back from an ID without
+and the salt and scope stay the same. Nothing can be computed back from an ID without
 the secret; the ID hides the value, not equality — the same value has the
-same ID in every request, so whoever sees both can tell they are the same,
+same ID in every request under one scope, so whoever sees both can tell they are the same,
 and the same value has different IDs under different entity types. IDs are
 60 bits; two distinct values colliding needs about 1.26 billion of them for
 an even chance. Each placeholder costs about four more tokens than a
 numbered one. Whitespace around `id_salt` is not part of the key.
 
 To keep clients apart on one installation, set `id_salt_scope: user_path`:
-each request's key is derived from `id_salt` and the request's user path (the
-path of its API key; see [User Path](/features/user-path)), so the same value
-has different IDs for different clients and the same ID within one, and a
-placeholder only ever restores for the client it was made for. A request
-without a user path — the master key — is a client of its own. Switching the
-scope changes every ID, so placeholders from earlier requests no longer
-resolve; do it in a quiet moment.
+each request's key is derived from `id_salt` and the request's effective user
+path (the path of its API key, or the request's user-path header when the key
+has none; see [User Path](/features/user-path)), so the same value has
+different IDs for different paths and the same ID within one; requests on the
+same path share IDs, and a placeholder only ever restores for the path it was
+made for. A request without a user path — the master key — is a path of its
+own. The instances that handle one request must share the scope: the first
+one that allocates placeholders keys the request's table, and an allocating
+instance with another scope is refused rather than silently inheriting IDs
+that would not keep its own clients apart. A reply that still carries a
+placeholder after the restore is not stored in the response cache, where a
+request on another path could replay it. Switching the scope changes every
+ID, so placeholders from earlier requests no longer resolve; do it in a quiet
+moment.
 
 #### Example
 

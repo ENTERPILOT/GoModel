@@ -675,7 +675,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | Nein | `replace` | Wie `anonymize` einen Wert umschreibt: `replace` durch einen nummerierten Platzhalter (`<PERSON_1>`, derselbe für jedes Vorkommen dieses Werts im Request), `mask` mit `*` pro Zeichen, `redact` (entfernt), `hash` (SHA-256). |
 | `placeholder_format` | Nein | `<{entity}_{n}>` | Wie `replace` einen Platzhalter schreibt. `{entity}` ist der Entitätstyp, `{n}` seine Nummer oder `{id}` ein gehashter Schlüssel des Werts (siehe `id_salt`); das Format muss mit einem Satzzeichen beginnen und enden und zwischen den beiden etwas enthalten. |
 | `id_salt` | Nein | | Geheimnis mit mindestens 16 Zeichen, das `{id}`-Platzhalter schlüsselt. Erforderlich, wenn das Platzhalterformat `{id}` verwendet; die Instanzen, die an einem Request arbeiten, müssen dasselbe teilen. |
-| `id_salt_scope` | Nein | `instance` | Wer IDs teilt. `instance`: ein Schlüssel für alle Clients. `user_path`: der Schlüssel jedes Clients wird aus `id_salt` und seinem User-Pfad abgeleitet, derselbe Wert hat also für verschiedene Clients verschiedene IDs und innerhalb eines Clients dieselbe. |
+| `id_salt_scope` | Nein | `instance` | Wer IDs teilt. `instance`: ein Schlüssel für alle Clients. `user_path`: der Schlüssel jedes Clients wird aus `id_salt` und seinem User-Pfad abgeleitet, derselbe Wert hat also für verschiedene Clients verschiedene IDs und innerhalb eines Clients dieselbe. Instanzen, die einen Request gemeinsam verarbeiten, müssen den Scope teilen. |
 | `restore` | Nein | `false` | Setzt die Originalwerte dort wieder ein, wo das Modell einen Platzhalter wiederholt. Erfordert `operator: replace`; siehe unten. |
 | `restore_roles` | Nein | `["user", "assistant", "tool"]` | Prompt-Rollen, deren Werte wieder eingesetzt werden. Wird von der Instanz berücksichtigt (Prompt- oder Response-Phase), die es setzt; ist es bei beiden gesetzt, muss eine Rolle in beiden Listen stehen. |
 | `restore_tools` | Nein | alle | Tools (Funktionsnamen), deren Aufrufargumente die Werte zurückerhalten. Die übrigen behalten die Platzhalter. |
@@ -811,10 +811,10 @@ daher dasselbe Format.
 Nummernfolge fortsetzt, eine erfundene ID steht für keinen Wert, solange sie
 nicht zufällig der ID eines Werts im Request entspricht (etwa eins zu 10^18),
 und ein Platzhalter, den ein Client in einen späteren Request zurückträgt,
-wird wieder aufgelöst, solange der Wert erneut vorkommt und das Salt gleich
-bleibt. Ohne das Geheimnis lässt sich aus einer ID nichts zurückrechnen; die
+wird wieder aufgelöst, solange der Wert erneut vorkommt und das Salt und der
+Scope gleich bleiben. Ohne das Geheimnis lässt sich aus einer ID nichts zurückrechnen; die
 ID versteckt den Wert, nicht die Gleichheit — derselbe Wert hat in jedem
-Request dieselbe ID, wer beide sieht, kann sie als dieselben erkennen, und
+Request unter demselben Scope dieselbe ID, wer beide sieht, kann sie als dieselben erkennen, und
 derselbe Wert hat unter verschiedenen Entitätstypen verschiedene IDs. IDs
 haben 60 Bit; damit zwei verschiedene Werte kollidieren, braucht es etwa
 1,26 Milliarden davon für eine Chance von eins zu zwei. Jeder Platzhalter
@@ -823,13 +823,22 @@ gehört nicht zum Schlüssel.
 
 Um Clients auf einer Installation zu trennen, setzen Sie
 `id_salt_scope: user_path`: Der Schlüssel jedes Requests wird aus `id_salt`
-und dem User-Pfad des Requests abgeleitet (dem Pfad seines API-Keys, siehe
-[User Path](/features/user-path)), derselbe Wert hat also für verschiedene
-Clients verschiedene IDs und innerhalb eines Clients dieselbe, und ein
-Platzhalter löst nur für den Client auf, für den er gemacht wurde. Ein Request
-ohne User-Pfad — der Master-Key — ist ein eigener Client. Ein Wechsel des
-Scopes ändert jede ID, Platzhalter aus früheren Requests lösen dann nicht
-mehr auf; tun Sie das in einem ruhigen Moment.
+und dem effektiven User-Pfad des Requests abgeleitet (dem Pfad seines API-Keys
+oder, wenn der Key keinen hat, dem User-Path-Header des Requests; siehe
+[User Path](/de/features/user-path)), derselbe Wert hat also für verschiedene
+Pfade verschiedene IDs und innerhalb eines Pfades dieselbe; Requests auf
+demselben Pfad teilen ihre IDs, und ein Platzhalter löst nur für den Pfad auf,
+für den er gemacht wurde. Ein Request ohne User-Pfad — der Master-Key — ist ein
+eigener Pfad. Die Instanzen, die einen Request gemeinsam verarbeiten, müssen
+den Scope teilen: Die erste, die Platzhalter vergibt, schlüsselt die Tabelle
+des Requests; eine platzhaltervergebende Instanz mit anderem Scope wird
+abgelehnt, statt stillschweigend IDs zu erben, die ihre eigenen Clients nicht
+trennen würden. Eine Antwort, die nach dem Restore noch einen Platzhalter
+trägt, wird nicht im Response-Cache gespeichert, wo ein Request auf einem
+anderen Pfad sie wiederholen könnte. Ein Wechsel des Scopes ändert jede ID,
+Platzhalter aus früheren Requests lösen dann nicht mehr auf; tun Sie das in
+einem ruhigen Moment.
+
 
 #### Beispiel
 
