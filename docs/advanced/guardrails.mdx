@@ -330,6 +330,17 @@ expression rules. Works on prompts, responses, and streams. Rules match
 within one text part (a content part or a tool-result part) in every mode;
 text split across two parts is not matched.
 
+In the response and stream phases the rules also apply to **tool-call
+arguments**: the client runs them, so a rule that holds for the assistant
+text holds for what the model passes to a tool. Each string value of the
+decoded arguments is a text of its own — keys, numbers and the JSON around
+the values stay as they are, and a `<` the provider escaped as `\u003c` is
+still seen. Arguments that are not a JSON object or array are matched as raw
+text but never rewritten, so they stay valid JSON. In a stream each call's
+arguments are a window of their own under `stream_lookbehind`, like a
+choice's text; a replacement must be valid inside a JSON string (no quotes
+or backslashes unescaped).
+
 **Phases:** prompt, response, stream. **Edits content:** yes.
 
 #### Settings
@@ -339,7 +350,7 @@ text split across two parts is not matched.
 | `rules` | Yes | | One rule per line as `find => replace` (the separator is ` => ` with spaces; the replacement may be empty). Blank lines and lines starting with `#` are ignored. `\n`, `\t`, and `\\` are understood on both sides in literal mode and on the replace side in regex mode. |
 | `mode` | No | `literal` | `literal` matches the text as written; `regex` uses Go RE2 syntax with `$1`, `$2` capture references in the replacement (`$$` for a literal dollar sign). |
 | `case_insensitive` | No | `false` | Match regardless of letter case. |
-| `roles` | No | `["user"]` | Prompt messages the rules apply to: `system` (includes developer), `user`, `assistant`, `tool`. In the response phase the assistant text is always the target. |
+| `roles` | No | `["user"]` | Prompt messages the rules apply to: `system` (includes developer), `user`, `assistant`, `tool`. In the response phase the assistant text and the tool-call arguments are always the target. |
 | `on_match` | No | `replace` | `replace` substitutes; `block` rejects with an error; `respond` answers with `message` as an assistant reply; `warn` continues and records the match. Only `replace` edits the text. |
 | `message` | No | `Request blocked by policy` for `block` and `respond`, none for `warn` | Error message for `block`, assistant reply for `respond`, request log note for `warn`. A `warn` records a note only when you set one, so the outcome is not labelled as a block in the dashboard. |
 | `block_status` | No | phase default | One HTTP status code between 400 and 599 for `block`, for example `403`. Empty means 400 when the prompt is blocked, 502 when the response is blocked. |

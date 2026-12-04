@@ -423,10 +423,10 @@ func TestStreamEvents(t *testing.T) {
 		{
 			name:    "replace",
 			cfg:     `{"rules": "ACME => [co]"}`,
-			actions: []pluginapi.StreamAction{pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass},
-			texts:   []string{"Hello [co]", "", "", " and [co]", "", ""},
+			actions: []pluginapi.StreamAction{pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamReplace, pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass},
+			texts:   []string{"Hello [co]", "", `{"q":"[co]"}`, " and [co]", "", ""},
 			end:     pluginapi.ActionAllow,
-			detail:  map[string]any{"replacements": 2},
+			detail:  map[string]any{"replacements": 3},
 		},
 		{
 			name:    "warn",
@@ -434,7 +434,7 @@ func TestStreamEvents(t *testing.T) {
 			actions: []pluginapi.StreamAction{pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass},
 			texts:   []string{"", "", "", "", "", ""},
 			end:     pluginapi.ActionWarn,
-			detail:  map[string]any{"matches": 2},
+			detail:  map[string]any{"matches": 3},
 		},
 		{
 			name:    "block passes and leaves the decision to OnResponse",

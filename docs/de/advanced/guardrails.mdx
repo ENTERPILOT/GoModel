@@ -352,6 +352,18 @@ Regeln passen in jedem Modus nur innerhalb eines Text-Parts (eines Content-Parts
 oder eines Tool-Ergebnis-Parts); Text, der über zwei Parts verteilt ist, wird
 nicht erkannt.
 
+In der Response- und der Stream-Phase gelten die Regeln zusätzlich für
+**Tool-Call-Argumente**: Der Client führt sie aus, also gilt für das, was das
+Modell einem Tool übergibt, dieselbe Regel wie für den Assistant-Text. Jeder
+String-Wert der dekodierten Argumente ist ein eigener Text — Schlüssel, Zahlen
+und das JSON um die Werte bleiben, wie sie sind, und ein `<`, das der Provider
+als `\u003c` escapte, wird trotzdem gesehen. Argumente, die kein JSON-Objekt
+und kein Array sind, werden als Rohtext geprüft, aber nie umgeschrieben, damit
+sie gültiges JSON bleiben. Im Stream sind die Argumente jedes Aufrufs ein
+eigenes Fenster unter `stream_lookbehind`, wie der Text eines Choice; eine
+Ersetzung muss innerhalb eines JSON-Strings gültig sein (keine unescapten
+Anführungszeichen oder Backslashes).
+
 **Phasen:** prompt, response, stream. **Bearbeitet Inhalte:** ja.
 
 #### Einstellungen
@@ -361,7 +373,7 @@ nicht erkannt.
 | `rules` | Ja | | Eine Regel pro Zeile als `find => replace` (das Trennzeichen ist ` => ` mit Leerzeichen; die Ersetzung darf leer sein). Leerzeilen und Zeilen, die mit `#` beginnen, werden ignoriert. `\n`, `\t` und `\\` werden im Literal-Modus auf beiden Seiten und im Regex-Modus auf der Ersetzungsseite interpretiert. |
 | `mode` | Nein | `literal` | `literal` sucht den Text wie geschrieben; `regex` verwendet Go-RE2-Syntax mit den Capture-Referenzen `$1`, `$2` in der Ersetzung (`$$` für ein literales Dollarzeichen). |
 | `case_insensitive` | Nein | `false` | Ohne Berücksichtigung der Groß-/Kleinschreibung suchen. |
-| `roles` | Nein | `["user"]` | Prompt-Nachrichten, für die die Regeln gelten: `system` (einschließlich Developer), `user`, `assistant`, `tool`. In der Response-Phase ist immer der Assistant-Text das Ziel. |
+| `roles` | Nein | `["user"]` | Prompt-Nachrichten, für die die Regeln gelten: `system` (einschließlich Developer), `user`, `assistant`, `tool`. In der Response-Phase sind immer der Assistant-Text und die Tool-Call-Argumente das Ziel. |
 | `on_match` | Nein | `replace` | `replace` ersetzt; `block` lehnt mit einem Fehler ab; `respond` antwortet mit `message` als Assistant-Antwort; `warn` fährt fort und erfasst den Treffer. Nur `replace` bearbeitet den Text. |
 | `message` | Nein | `Request blocked by policy` für `block` und `respond`, keiner für `warn` | Fehlermeldung für `block`, Assistant-Antwort für `respond`, Notiz im Request-Log für `warn`. Ein `warn` erfasst nur dann eine Notiz, wenn Sie eine festlegen, damit das Ergebnis im Dashboard nicht als Block gekennzeichnet wird. |
 | `block_status` | Nein | Standard der Phase | Ein HTTP-Statuscode zwischen 400 und 599 für `block`, zum Beispiel `403`. Leer bedeutet 400, wenn der Prompt blockiert wird, und 502, wenn die Response blockiert wird. |
