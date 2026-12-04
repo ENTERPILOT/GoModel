@@ -481,7 +481,12 @@ class VirtualModelsStore {
       return;
     }
 
-    await this.fetchVirtualModels();
+    try {
+      await Promise.all([this.fetchVirtualModels(), modelsStore.fetchModels()]);
+    } catch {
+      flash.error(m.models_load_failed());
+      return;
+    }
 
     let candidate = base + "-clone";
     let n = 2;
