@@ -490,7 +490,7 @@ class VirtualModelsStore {
       return;
     }
 
-    const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    const hash = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join("");
     let n = 1;
     while (
       this.aliases.some(
