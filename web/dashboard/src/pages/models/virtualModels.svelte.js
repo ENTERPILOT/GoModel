@@ -178,25 +178,27 @@ class VirtualModelsStore {
         this.virtualModelsAvailable = false;
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
+        return false;
       }
       if (result.stale) {
-        return;
+        return false;
       }
       this.virtualModelsAvailable = true;
       if (!result.ok) {
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
+        return false;
       }
       const { aliases, policies } = splitVirtualModelViews(result.data);
       this.aliases = aliases;
       this.modelOverrideViews = policies;
+      return true;
     } catch (e) {
       console.error("Failed to fetch virtual models:", e);
       this.aliases = [];
       this.modelOverrideViews = [];
       this.aliasError = m.models_load_failed();
+      return false;
     } finally {
       this.aliasLoading = false;
     }
@@ -481,24 +483,23 @@ class VirtualModelsStore {
       return;
     }
 
-    try {
-      await Promise.all([this.fetchVirtualModels(), modelsStore.fetchModels()]);
-    } catch {
+
+    const ok = await this.fetchVirtualModels();
+    if (!ok) {
       flash.error(m.models_load_failed());
       return;
     }
 
-    let candidate = base + "-clone";
-    let n = 2;
+    const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    let n = 1;
     while (
-      this.aliases.some(a => a.name === candidate) ||
-      this.modelOverrideViews.some(view => view.selector === candidate) ||
-      modelsStore.models.some(m => m.name === candidate)
+      this.aliases.some(
+        a => a.name.startsWith(base + "-clone-" + String(n).padStart(3, "0") + "-") 
+      )
     ) {
-      candidate = base + "-clone-" + n;
       n++;
     }
-
+    const candidate = base + "-clone-" + String(n).padStart(3, "0") + "-" + hash;   
 
     const payload = { ...row.alias };
     payload.source = candidate;
