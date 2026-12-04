@@ -653,7 +653,9 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `roles` | Nie | `["user", "assistant", "tool"]` | Analizowane wiadomości promptu, łącznie z tekstem wyników narzędzi, argumentami wywołań narzędzi i reasoningiem odtwarzanych tur asystenta. W fazie response zawsze analizowane są tekst asystenta i argumenty wywołań narzędzi. |
 | `action` | Nie | `anonymize` | `anonymize` przepisuje wartości; `block` odrzuca z błędem; `respond` odpowiada treścią `message` jako odpowiedzią asystenta; `warn` kontynuuje i zapisuje typy encji. |
 | `operator` | Nie | `replace` | Jak `anonymize` przepisuje wartość: `replace` – numerowanym placeholderem (`<PERSON_1>`, tym samym dla każdego wystąpienia tej wartości w requeście), `mask` – znakiem `*` za każdy znak, `redact` (usunięcie), `hash` (SHA-256). |
-| `placeholder_format` | Nie | `<{entity}_{n}>` | Jak `replace` zapisuje placeholder. `{entity}` to typ encji, `{n}` jej numer; format musi zaczynać się i kończyć znakiem interpunkcyjnym i mieć coś pomiędzy nimi. |
+| `placeholder_format` | Nie | `<{entity}_{n}>` | Jak `replace` zapisuje placeholder. `{entity}` to typ encji, `{n}` jej numer, a `{id}` hash wartości z kluczem (zobacz `id_salt`); format musi zaczynać się i kończyć znakiem interpunkcyjnym i mieć coś pomiędzy nimi. |
+| `id_salt` | Nie | | Tajemnica o długości co najmniej 16 znaków, która kluczuje placeholdery `{id}`. Wymagana, gdy format placeholdera używa `{id}`; instancje obsługujące jeden request muszą ją współdzielić. |
+| `id_salt_scope` | Nie | `instance` | Kto współdzieli identyfikatory. `instance`: jeden klucz dla wszystkich klientów. `user_path`: klucz każdego klienta jest wyprowadzany z `id_salt` i jego ścieżki użytkownika, więc ta sama wartość ma różne identyfikatory dla różnych klientów i ten sam w obrębie jednego. |
 | `restore` | Nie | `false` | Wstawia oryginalne wartości z powrotem tam, gdzie model powtarza placeholder. Wymaga `operator: replace`; zobacz poniżej. |
 | `restore_roles` | Nie | `["user", "assistant", "tool"]` | Role promptu, których wartości są przywracane. Uwzględniane na tej instancji (fazy prompt lub response), która je ustawia; gdy ustawiono je na obu, rola musi być na obu listach. |
 | `restore_tools` | Nie | wszystkie | Narzędzia (nazwy funkcji), w których argumentach wywołań przywracane są wartości. Pozostałe zachowują placeholdery. |
@@ -775,6 +777,31 @@ w odpowiedzi (wymyślony przez model albo pochodzący z system promptu). Ustaw
 `placeholder_format: "[{entity}_{n}]"`, aby pozostały widoczne. Instancje
 działające na jednym requeście współdzielą placeholdery w formacie pierwszej
 uruchomionej instancji, więc nadaj im ten sam format.
+
+**Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
+`<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod
+`id_salt`, więc model nie może wyprodukować poprawnego, kontynuując sekwencję;
+wymyślony identyfikator nie odpowiada żadnej wartości, chyba że przypadkiem
+równa się identyfikatorowi jednej z wartości w requeście (około jeden na
+10^18); a placeholder, który klient przenosi do późniejszego requestu,
+rozwiązuje się ponownie, o ile wartość się powtarza i sól pozostaje ta sama.
+Bez tajemnicy nic nie da się z identyfikatora wyliczyć; identyfikator ukrywa
+wartość, ale nie równość — ta sama wartość ma ten sam identyfikator w każdym
+requeście, więc kto widzi oba, może stwierdzić, że to to samo, a ta sama
+wartość ma różne identyfikatory przy różnych typach encji. Identyfikatory mają
+60 bitów; kolizja dwóch różnych wartości wymaga ich około 1,26 miliarda, aby
+szansa była wyrównana. Każdy placeholder kosztuje około cztery tokeny więcej
+niż numerowany. Białe znaki wokół `id_salt` nie są częścią klucza.
+
+Aby oddzielić klientów na jednej instalacji, ustaw `id_salt_scope: user_path`:
+klucz każdego requestu jest wyprowadzany z `id_salt` i ścieżki użytkownika
+requestu (ścieżki jego klucza API; zobacz [User Path](/pl/features/user-path)),
+więc ta sama wartość ma różne identyfikatory dla różnych klientów i ten sam w
+obrębie jednego, a placeholder rozwiązuje się tylko dla klienta, dla którego
+powstał. Request bez ścieżki użytkownika — klucz master — jest osobnym
+klientem. Zmiana zakresu zmienia każdy identyfikator, więc placeholdery z
+wcześniejszych requestów przestają się rozwiązywać; zrób to w spokojnym
+momencie.
 
 #### Przykład
 
