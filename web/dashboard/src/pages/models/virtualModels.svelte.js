@@ -481,11 +481,14 @@ class VirtualModelsStore {
       return;
     }
 
+    await this.fetchVirtualModels();
+
     let candidate = base + "-clone";
     let n = 2;
     while (
       this.aliases.some(a => a.name === candidate) ||
-      this.modelOverrideViews.some(view => view.selector === candidate)
+      this.modelOverrideViews.some(view => view.selector === candidate) ||
+      modelsStore.models.some(m => m.name === candidate)
     ) {
       candidate = base + "-clone-" + n;
       n++;
