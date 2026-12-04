@@ -9,6 +9,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -554,6 +555,36 @@ func TestDeleteProviderCredential(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	assert.NotContains(t, fake.rows, "gone")
+}
+
+// The dashboard sends the name through encodeURIComponent, which escapes
+// characters Go leaves alone in a path; the router then hands the handler the
+// still-escaped parameter.
+func TestDeleteProviderCredential_EscapedName(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "open:ai", path: "open%3Aai"},
+		{name: "a/b", path: "a%2Fb"},
+		{name: "a b", path: "a%20b"},
+		{name: "a%20b", path: "a%2520b"},
+		{name: "plain", path: "plain"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newProviderCredentialsAdminFake()
+			fake.rows[tt.name] = providers.ManagedProviderCredential{Name: tt.name, Type: "openai", APIKeys: []string{"sk"}, Enabled: true}
+			e := echo.New()
+			e.DELETE("/admin/provider-credentials/:name", newProviderCredentialsHandler(fake).DeleteProviderCredential)
+
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/admin/provider-credentials/"+tt.path, nil))
+
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+			assert.NotContains(t, fake.rows, tt.name)
+		})
+	}
 }
 
 func TestDeleteProviderCredential_RejectsManagedName(t *testing.T) {
