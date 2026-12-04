@@ -72,7 +72,9 @@ OpenAI chat completion schema.
 When usage tracking is enabled, successful passthrough inference responses
 are recorded: token counts are read from SSE usage events on streaming
 responses and from the `usage` member of JSON responses, so costs and budgets
-account for passthrough traffic like any other route.
+account for passthrough traffic like any other route. A response to a
+`"stream": true` request that names no `Content-Type` is read as an event
+stream and relayed with `Content-Type: text/event-stream`.
 
 ## Access control
 

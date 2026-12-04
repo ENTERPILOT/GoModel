@@ -78,7 +78,9 @@ Wenn die Nutzungserfassung aktiviert ist, werden erfolgreiche
 Passthrough-Inferenz-Responses erfasst: Token-Anzahlen werden bei
 Streaming-Responses aus SSE-Usage-Events und bei JSON-Responses aus dem Feld
 `usage` gelesen, sodass Kosten und Budgets den Passthrough-Traffic wie jede
-andere Route berücksichtigen.
+andere Route berücksichtigen. Eine Response auf einen Request mit
+`"stream": true`, die keinen `Content-Type` nennt, wird als Event-Stream gelesen
+und mit `Content-Type: text/event-stream` weitergegeben.
 
 ## Zugriffskontrolle
 
