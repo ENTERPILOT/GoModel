@@ -16,6 +16,8 @@ type providerMember struct {
 }
 
 func (p *providerMember) UnmarshalJSON(data []byte) error {
+	// A repeated member replaces the earlier one, whatever its shape.
+	*p = providerMember{}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
 		p.routing = CloneRawJSON(trimmed)
