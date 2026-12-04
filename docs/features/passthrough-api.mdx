@@ -90,6 +90,11 @@ credential, including routes the gateway cannot scope to a caller, such as
   (`/`). A key limited to `anthropic/claude-sonnet-4-6` can call
   `POST /p/anthropic/v1/messages` for that model, but not
   `GET /p/anthropic/v1/models`.
+- **Endpoint allowlists** — a key's `allowed_endpoints` limits it to the listed
+  routes, for example `POST /p/openrouter/v1/chat/completions`. Together with a
+  model allowlist it confines a key to one model on one endpoint, and keeps a
+  passthrough key off the translated `/v1` routes. See
+  [Admin Endpoints](/advanced/admin-endpoints).
 
 Grant passthrough access when you create a key (`"passthrough_access": true`
 on `POST /admin/auth-keys`), on the dashboard's API Keys page, or later.

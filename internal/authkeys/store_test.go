@@ -253,6 +253,32 @@ func TestStore_UpdateAllowedModels(t *testing.T) {
 	})
 }
 
+func TestStore_UpdateAllowedEndpoints(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		now := storeTestNow
+		key := newTestKey("key-seat", now)
+		key.AllowedEndpoints = []string{"POST /p/openrouter/v1/chat/completions", "/v1/responses/*"}
+		require.NoError(t, store.Create(ctx, key))
+		require.NoError(t, store.Create(ctx, newTestKey("key-other", now)))
+
+		byID := listByID(t, store)
+		require.Equal(t, key.AllowedEndpoints, byID["key-seat"].AllowedEndpoints)
+		require.Nil(t, byID["key-other"].AllowedEndpoints)
+
+		later := now.Add(time.Hour)
+		require.NoError(t, store.UpdateAllowedEndpoints(ctx, "key-seat", nil, later))
+		require.NoError(t, store.UpdateAllowedEndpoints(ctx, "key-other", []string{"/v1/chat/completions"}, later))
+		require.ErrorIs(t, store.UpdateAllowedEndpoints(ctx, "missing", []string{"/v1/chat/completions"}, later), ErrNotFound)
+
+		byID = listByID(t, store)
+		require.Nil(t, byID["key-seat"].AllowedEndpoints)
+		require.True(t, byID["key-seat"].UpdatedAt.Equal(later))
+		require.Equal(t, []string{"/v1/chat/completions"}, byID["key-other"].AllowedEndpoints)
+		require.True(t, byID["key-other"].UpdatedAt.Equal(later))
+	})
+}
+
 func TestStore_UpdateDashboardAccess(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()

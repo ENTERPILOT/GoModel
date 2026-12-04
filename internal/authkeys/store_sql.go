@@ -25,6 +25,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		user_path TEXT,
 		labels ` + sqlx.TypeJSON + `,
 		allowed_models ` + sqlx.TypeJSON + `,
+		allowed_endpoints ` + sqlx.TypeJSON + `,
 		dashboard_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT FALSE,
 		passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE,
 		redacted_value TEXT NOT NULL,
@@ -52,10 +53,11 @@ var sqlMigrations = []string{
 	`ALTER TABLE auth_keys ADD COLUMN allowed_models ` + sqlx.TypeJSON,
 	`ALTER TABLE auth_keys ADD COLUMN imported_from TEXT`,
 	`ALTER TABLE auth_keys ADD COLUMN passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE`,
+	`ALTER TABLE auth_keys ADD COLUMN allowed_endpoints ` + sqlx.TypeJSON,
 }
 
 const selectAuthKeyColumns = `
-	SELECT id, name, description, user_path, labels, allowed_models, dashboard_access,
+	SELECT id, name, description, user_path, labels, allowed_models, allowed_endpoints, dashboard_access,
 		passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at, deactivated_at,
 		created_at, updated_at
 	FROM auth_keys
@@ -96,15 +98,16 @@ func (s *SQLStore) List(ctx context.Context) ([]AuthKey, error) {
 func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
 	affected, err := s.db.Exec(ctx, `
 		INSERT INTO auth_keys (
-			id, name, description, user_path, labels, allowed_models, dashboard_access,
+			id, name, description, user_path, labels, allowed_models, allowed_endpoints, dashboard_access,
 			passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
 			deactivated_at, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (secret_hash) DO NOTHING
 	`, key.ID, key.Name, key.Description,
 		sqlutil.NullableString(key.UserPath), sqlutil.NullableJSONStrings(key.Labels, key.ID),
 		sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
+		sqlutil.NullableJSONStrings(key.AllowedEndpoints, key.ID),
 		key.DashboardAccess, key.PassthroughAccess, key.RedactedValue, key.SecretHash,
 		sqlutil.NullableString(key.ImportedFrom), key.Enabled,
 		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt),
@@ -190,6 +193,22 @@ func (s *SQLStore) UpdateAllowedModels(ctx context.Context, id string, allowedMo
 	return nil
 }
 
+func (s *SQLStore) UpdateAllowedEndpoints(ctx context.Context, id string, allowedEndpoints []string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `
+		UPDATE auth_keys
+		SET allowed_endpoints = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, sqlutil.NullableJSONStrings(allowedEndpoints, id), now.Unix(), normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("update auth key allowed endpoints: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
@@ -245,7 +264,7 @@ func (s *SQLStore) Close() error {
 
 func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	var key AuthKey
-	var userPath, labelsJSON, allowedModelsJSON, importedFrom *string
+	var userPath, labelsJSON, allowedModelsJSON, allowedEndpointsJSON, importedFrom *string
 	var expiresAt, deactivatedAt *int64
 	var createdAt, updatedAt int64
 	if err := scanner.Scan(
@@ -255,6 +274,7 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 		&userPath,
 		&labelsJSON,
 		&allowedModelsJSON,
+		&allowedEndpointsJSON,
 		&key.DashboardAccess,
 		&key.PassthroughAccess,
 		&key.RedactedValue,
@@ -278,6 +298,9 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	}
 	if allowedModelsJSON != nil {
 		key.AllowedModels = sqlutil.StringsFromJSON(*allowedModelsJSON, key.ID)
+	}
+	if allowedEndpointsJSON != nil {
+		key.AllowedEndpoints = sqlutil.StringsFromJSON(*allowedEndpointsJSON, key.ID)
 	}
 	key.ExpiresAt = sqlutil.TimeFromUnixPtr(expiresAt)
 	key.DeactivatedAt = sqlutil.TimeFromUnixPtr(deactivatedAt)

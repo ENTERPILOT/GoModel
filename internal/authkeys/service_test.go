@@ -90,6 +90,17 @@ func (s *testStore) UpdateAllowedModels(_ context.Context, id string, allowedMod
 	return nil
 }
 
+func (s *testStore) UpdateAllowedEndpoints(_ context.Context, id string, allowedEndpoints []string, now time.Time) error {
+	key, ok := s.keys[id]
+	if !ok {
+		return ErrNotFound
+	}
+	key.AllowedEndpoints = allowedEndpoints
+	key.UpdatedAt = now.UTC()
+	s.keys[id] = key
+	return nil
+}
+
 func (s *testStore) UpdateDashboardAccess(_ context.Context, id string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
 	if !ok {
@@ -472,4 +483,37 @@ func TestServiceCreateRejectsInvalidUserPath(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.True(t, IsValidationError(err))
+}
+
+func TestServiceAllowedEndpointsLifecycle(t *testing.T) {
+	service, err := NewService(newTestStore())
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	issued, err := service.Create(ctx, CreateInput{Name: "seat", AllowedEndpoints: []string{"post /p/openrouter/v1/chat/completions"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"POST /p/openrouter/v1/chat/completions"}, issued.AllowedEndpoints)
+
+	authenticated, err := service.Authenticate(ctx, issued.Value)
+	require.NoError(t, err)
+	require.Equal(t, []string{"POST /p/openrouter/v1/chat/completions"}, authenticated.AllowedEndpoints)
+
+	view, err := service.UpdateAllowedEndpoints(ctx, issued.ID, []string{"/v1/responses", " "})
+	require.NoError(t, err)
+	require.Equal(t, []string{"/v1/responses"}, view.AllowedEndpoints)
+
+	_, err = service.UpdateAllowedEndpoints(ctx, issued.ID, []string{"v1/responses"})
+	require.True(t, IsValidationError(err), "err = %v", err)
+	authenticated, err = service.Authenticate(ctx, issued.Value)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/v1/responses"}, authenticated.AllowedEndpoints, "a rejected update changes nothing")
+
+	view, err = service.UpdateAllowedEndpoints(ctx, issued.ID, nil)
+	require.NoError(t, err)
+	require.Empty(t, view.AllowedEndpoints)
+
+	_, err = service.Create(ctx, CreateInput{Name: "bad", AllowedEndpoints: []string{"/p/*/chat"}})
+	require.True(t, IsValidationError(err), "err = %v", err)
+	_, err = service.UpdateAllowedEndpoints(ctx, "missing", []string{"/v1/responses"})
+	require.ErrorIs(t, err, ErrNotFound)
 }

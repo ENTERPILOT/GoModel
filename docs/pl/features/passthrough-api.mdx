@@ -90,6 +90,11 @@ serwera, w tym do ścieżek, których gateway nie potrafi ograniczyć do wywołu
   (`/`). Klucz ograniczony do `anthropic/claude-sonnet-4-6` może wywołać
   `POST /p/anthropic/v1/messages` dla tego modelu, ale nie
   `GET /p/anthropic/v1/models`.
+- **Allowlisty endpointów** – `allowed_endpoints` ogranicza klucz do wymienionych
+  tras, na przykład `POST /p/openrouter/v1/chat/completions`. Razem z allowlistą
+  modeli ogranicza to klucz do jednego modelu na jednym endpoincie i nie dopuszcza
+  klucza passthrough do tłumaczonych tras `/v1`. Zobacz
+  [Endpointy administracyjne](/pl/advanced/admin-endpoints).
 
 Przyznaj dostęp do passthrough przy tworzeniu klucza (`"passthrough_access": true`
 w `POST /admin/auth-keys`), na stronie API Keys w dashboardzie lub później.

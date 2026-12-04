@@ -8,7 +8,7 @@
   import { displayModelSelector } from "$lib/utils/modelSelectors.js";
   import { authKeyDeactivated, authKeyExpired, labelChipStyle, lastUsedCellState } from "./authKeysLogic.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
-  import { Boxes, Info, Pencil, Plug, Power, ShieldCheck, ShieldOff, TextCursorInput, TriangleAlert, Unplug } from "lucide";
+  import { Boxes, Info, Pencil, Plug, Power, Route, ShieldCheck, ShieldOff, TextCursorInput, TriangleAlert, Unplug } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 </script>
 
@@ -21,6 +21,7 @@
         <th>{m.api_keys_column_user_path()}</th>
         <th>{m.api_keys_column_labels()}</th>
         <th>{m.api_keys_column_allowed_models()}</th>
+        <th>{m.api_keys_column_allowed_endpoints()}</th>
         <th>
           <span class="auth-key-th-help" title={m.api_keys_effective_models_help()}>
             {m.api_keys_column_effective_models()}
@@ -77,6 +78,17 @@
               <div class="auth-key-selector-list">
                 {#each key.allowed_models || [] as selector (selector)}
                   <code class="auth-key-selector"><HighlightText text={displayModelSelector(selector)} needle={store.filter} /></code>
+                {/each}
+              </div>
+            {:else}
+              <span class="auth-key-unrestricted">{m.api_keys_allowed_models_all()}</span>
+            {/if}
+          </td>
+          <td>
+            {#if (key.allowed_endpoints || []).length > 0}
+              <div class="auth-key-selector-list">
+                {#each key.allowed_endpoints || [] as endpoint (endpoint)}
+                  <code class="auth-key-selector"><HighlightText text={endpoint} needle={store.filter} /></code>
                 {/each}
               </div>
             {:else}
@@ -194,6 +206,13 @@
                   onclick={() => store.openAllowedModelsEditor(key)}
                 >
                   <Icon icon={Boxes} class="table-icon-svg" />
+                </TableActionButton>
+                <TableActionButton
+                  label={m.api_keys_edit_allowed_endpoints_action({ name: store.displayName(key) })}
+                  class="table-icon-btn"
+                  onclick={() => store.openAllowedEndpointsEditor(key)}
+                >
+                  <Icon icon={Route} class="table-icon-svg" />
                 </TableActionButton>
                 <TableActionButton
                   label={store.deactivatingID === key.id

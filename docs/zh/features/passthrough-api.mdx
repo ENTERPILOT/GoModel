@@ -78,6 +78,9 @@ JSON 响应的 Token 数从 `usage` 成员中读取，因此成本和预算会�
   整个提供商，因此允许列表必须授予整个提供商（`anthropic/`）或全部内容（`/`）的权限。仅限于
   `anthropic/claude-sonnet-4-6` 的密钥可以为该模型调用 `POST /p/anthropic/v1/messages`，
   但不能调用 `GET /p/anthropic/v1/models`。
+- **端点允许列表**：密钥的 `allowed_endpoints` 将其限制为列出的路由，例如
+  `POST /p/openrouter/v1/chat/completions`。与模型允许列表结合使用，可以将密钥限制为一个端点上的一个模型，
+  并阻止透传密钥调用转换后的 `/v1` 路由。参见[管理端点](/zh/advanced/admin-endpoints)。
 
 您可以在创建密钥时（在 `POST /admin/auth-keys` 中设置 `"passthrough_access": true`）、在控制台的
 API Keys 页面上，或在之后授予透传访问权限。只有全局管理员凭据（主密钥或不带用户路径的控制台密钥）

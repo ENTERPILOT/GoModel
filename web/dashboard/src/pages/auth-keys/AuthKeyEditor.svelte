@@ -144,6 +144,28 @@
         </div>
       </div>
       <div class="form-field">
+        <InlineHelpSection copyId="auth-key-allowed-endpoints-help-copy" label={m.api_keys_allowed_endpoints_help_label()}>
+          {#snippet title()}
+            <label class="form-field-label" for="auth-key-allowed-endpoints">
+              {m.api_keys_allowed_endpoints()}
+            </label>
+          {/snippet}
+          {#snippet help()}
+            {m.api_keys_allowed_endpoints_help()}
+          {/snippet}
+        </InlineHelpSection>
+        <textarea
+          id="auth-key-allowed-endpoints"
+          class="mono"
+          rows="2"
+          placeholder={"POST /v1/chat/completions\n/v1/models"}
+          autocomplete="off"
+          spellcheck="false"
+          aria-describedby="auth-key-allowed-endpoints-help-copy"
+          bind:value={store.form.allowed_endpoints}
+        ></textarea>
+      </div>
+      <div class="form-field">
         <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
           {#snippet title()}
             <label class="form-field-label" for="auth-key-dashboard-access">{m.api_keys_dashboard_access()}</label>

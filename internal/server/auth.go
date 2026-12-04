@@ -153,6 +153,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				ctx := ext.WithoutAuthentication(c.Request().Context())
 				ctx = core.WithEffectiveUserPath(ctx, transportOwnedUserPath(c.Request(), userPathHeaderName))
 				ctx = core.WithCredentialAllowedModels(ctx, nil)
+				ctx = core.WithCredentialAllowedEndpoints(ctx, nil)
 				ctx = core.WithAccessScope(ctx, core.AccessScope{})
 				c.SetRequest(c.Request().WithContext(ctx))
 				if tokenErr != "" {
@@ -170,6 +171,12 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 					authResult, err := authenticator.Authenticate(c.Request().Context(), token)
 					if err == nil {
 						applyAuthKeyResult(c, authResult, userPathHeaderName)
+						// Checked before anything reads the body or reaches
+						// a provider: a key limited to some endpoints gets
+						// nothing from the others.
+						if !authkeys.EndpointAllowed(authResult.AllowedEndpoints, c.Request().Method, requestPath) {
+							return writeGatewayError(c, endpointAccessDeniedError())
+						}
 						restrictSecretReferences(c, masterKey)
 						return next(c)
 					}
@@ -463,6 +470,9 @@ func applyAuthKeyResult(c *echo.Context, authResult authkeys.AuthenticationResul
 	if len(authResult.AllowedModels) > 0 {
 		ctx = core.WithCredentialAllowedModels(ctx, authResult.AllowedModels)
 	}
+	if len(authResult.AllowedEndpoints) > 0 {
+		ctx = core.WithCredentialAllowedEndpoints(ctx, authResult.AllowedEndpoints)
+	}
 	if len(authResult.Labels) > 0 {
 		// Key labels join any labels the tagging middleware already
 		// extracted from request headers; duplicates collapse.
@@ -516,6 +526,12 @@ func disownCallerClaims(c *echo.Context) {
 	c.SetRequest(c.Request().WithContext(ctx))
 	requestlog.EnrichEntryWithUserPath(c, unauthenticatedUserPath)
 	requestlog.ClearEntryLabels(c)
+}
+
+// endpointAccessDeniedError answers a request to an endpoint outside the
+// key's allowed_endpoints.
+func endpointAccessDeniedError() *core.GatewayError {
+	return core.NewPermissionError("this API key is not allowed to call this endpoint").WithCode("endpoint_access_denied")
 }
 
 func authFailureMessage(err error) string {
