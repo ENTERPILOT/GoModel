@@ -31,9 +31,10 @@
       autocomplete="off"
       spellcheck="false"
       data-modal-autofocus
+      aria-describedby="auth-key-allowed-endpoints-edit-help"
       bind:value={store.allowedEndpointsEditor.value}
     ></textarea>
-    <p class="form-hint">
+    <p class="form-hint" id="auth-key-allowed-endpoints-edit-help">
       {m.api_keys_allowed_endpoints_edit_help()}
     </p>
   </FormField>

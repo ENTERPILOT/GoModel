@@ -332,9 +332,9 @@ test("buildCreateAuthKeyPayload sends allowed_endpoints only when the field list
   const restricted = buildCreateAuthKeyPayload({
     ...defaultAuthKeyForm(),
     name: "ci",
-    allowed_endpoints: "POST   /v1/chat/completions\n/v1/models, /p/openrouter/*\n\n/v1/models",
+    allowed_endpoints: "POST   /v1/chat/completions\n/v1/models\n /p/openrouter/a,b/*\n\n/v1/models",
   });
-  assert.deepEqual(restricted.payload.allowed_endpoints, ["POST /v1/chat/completions", "/v1/models", "/p/openrouter/*"]);
+  assert.deepEqual(restricted.payload.allowed_endpoints, ["POST /v1/chat/completions", "/v1/models", "/p/openrouter/a,b/*"]);
   assert.deepEqual(parseAuthKeyAllowedEndpoints(""), []);
   assert.equal(defaultAuthKeyForm().allowed_endpoints, "");
 });

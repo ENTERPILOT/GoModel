@@ -53,8 +53,9 @@ func normalizeAllowedEndpoint(value string) (string, error) {
 	} else if len(fields) != 1 {
 		return "", invalid(`use "/path" or "METHOD /path"`)
 	}
-	if !strings.HasPrefix(path, "/") {
-		return "", invalid("the path must start with /")
+	// "//host/path" would parse as an authority and lose its first segment.
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return "", invalid("the path must start with a single /")
 	}
 	if strings.ContainsAny(path, "?#") {
 		return "", invalid("the path cannot carry a query or fragment")

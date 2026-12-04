@@ -38,11 +38,11 @@ export function authKeySelectorOptions(models, virtualModels = []) {
 }
 
 // parseAuthKeyAllowedEndpoints turns the allowed-endpoints field (one
-// "METHOD /path" or "/path" entry per line or comma) into the
+// "METHOD /path" or "/path" entry per line) into the
 // `allowed_endpoints` payload; the gateway validates each entry.
 export function parseAuthKeyAllowedEndpoints(value) {
   const endpoints = [];
-  for (const piece of String(value || "").split(/[\n,]/)) {
+  for (const piece of String(value || "").split("\n")) {
     const endpoint = piece.trim().replace(/\s+/g, " ");
     if (endpoint && !endpoints.includes(endpoint)) {
       endpoints.push(endpoint);
