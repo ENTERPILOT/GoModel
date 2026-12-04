@@ -19,6 +19,10 @@ import (
 // from the reference decode: key matching, duplicates, nulls, wrong kinds,
 // whitespace and malformed JSON at every nesting level.
 var chatDecodeParityInputs = []string{
+	`{"model":"m","provider":{"order":["anthropic"]},"messages":[{"role":"user","content":"hi"}]}`,
+	`{"model":"m","provider":{"order":["anthropic"]},"provider":"openrouter","messages":[]}`,
+	`{"model":"m","provider":12,"messages":[]}`,
+	`{"model":"m","provider":["anthropic"]}`,
 	``,
 	` `,
 	`null`,
