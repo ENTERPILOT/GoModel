@@ -65,7 +65,7 @@ GoModel 在转发请求前会移除客户端的 `Authorization` 和 `X-Api-Key` 
 
 启用用量追踪时，成功的透传推理响应会被记录：流式响应的 Token 数从 SSE 用量事件中读取，
 JSON 响应的 Token 数从 `usage` 成员中读取，因此成本和预算会像其他路由一样计入透传流量。
-对于 `"stream": true` 的请求，未指定 `Content-Type` 的响应会被当作事件流读取，并以
+对于 `"stream": true` 的请求，未指定 `Content-Type` 的 `200` 响应会被当作事件流读取，并以
 `Content-Type: text/event-stream` 转发。
 
 ## 访问控制
