@@ -472,11 +472,41 @@ class VirtualModelsStore {
     });
   }
 
+  async cloneVirtualModelRow(row) {
+    if (!(row && row.is_alias && row.alias && row.alias.name && !row.alias.managed)) {
+      return;
+    }
+    const base = String(row.alias.name || "").trim();
+    if (!base) {
+      return;
+    }
+
+    let candidate = base + "-clone";
+    let n = 2;
+    while (this.aliases.some(a => a.name === candidate)) {
+      candidate = base + "-clone-" + n;
+      n++;
+    }
+
+    const payload = { ...row.alias };
+    payload.source = candidate;
+
+    await this.mutateVirtualModelRow({
+      rowKey: row.key,
+      method: "PUT",
+      payload: payload,
+      confirm: false,
+      operation: "virtual model",
+      failureMessage: m.models_clone_failed(),
+      notice: m.models_clone_success({ source: base, target: candidate }),
+    });
+  }
+
   async mutateVirtualModelRow(options) {
     if (this.rowDeletingKey) {
       return;
     }
-    if (!window.confirm(options.confirmMessage)) {
+    if (options.confirm !== false && !window.confirm(options.confirmMessage)) {
       return;
     }
 
