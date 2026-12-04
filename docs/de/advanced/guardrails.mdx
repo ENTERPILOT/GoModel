@@ -354,15 +354,18 @@ nicht erkannt.
 
 In der Response- und der Stream-Phase gelten die Regeln zusätzlich für
 **Tool-Call-Argumente**: Der Client führt sie aus, also gilt für das, was das
-Modell einem Tool übergibt, dieselbe Regel wie für den Assistant-Text. Jeder
-String-Wert der dekodierten Argumente ist ein eigener Text — Schlüssel, Zahlen
-und das JSON um die Werte bleiben, wie sie sind, und ein `<`, das der Provider
-als `\u003c` escapte, wird trotzdem gesehen. Argumente, die kein JSON-Objekt
-und kein Array sind, werden als Rohtext geprüft, aber nie umgeschrieben, damit
-sie gültiges JSON bleiben. Im Stream sind die Argumente jedes Aufrufs ein
-eigenes Fenster unter `stream_lookbehind`, wie der Text eines Choice; eine
-Ersetzung muss innerhalb eines JSON-Strings gültig sein (keine unescapten
-Anführungszeichen oder Backslashes).
+Modell einem Tool übergibt, dieselbe Regel wie für den Assistant-Text. In der
+Response-Phase ist jeder String-Wert der dekodierten Argumente ein eigener
+Text — Schlüssel, Zahlen und das JSON um die Werte bleiben, wie sie sind, und
+ein `<`, das der Provider als `\u003c` escapte, wird trotzdem gesehen.
+Argumente, die kein JSON-Objekt und kein Array sind oder einen Schlüssel
+wiederholen, werden als Text geprüft, aber nie umgeschrieben, damit sie
+gültiges JSON bleiben. Im Stream wird das Argumentfenster jedes Aufrufs so
+geprüft, wie der Provider es sendet, und nur innerhalb seiner
+JSON-String-Literale: Eine Ersetzung wird JSON-escapet geschrieben, Zahlen und
+die JSON-Struktur werden nie berührt; ein Schlüssel kann aber umbenannt
+werden, und ein escaptes `<` wird nicht gesehen. `block` und `respond`
+puffern den Stream und entscheiden über die dekodierten Argumente.
 
 **Phasen:** prompt, response, stream. **Bearbeitet Inhalte:** ja.
 

@@ -136,9 +136,15 @@ func (w span) due(s string, m []int) bool {
 // apply runs every rule in order over s and returns the result with the
 // total number of replacements, rewriting only the matches w says are due.
 func apply(rules []rule, s string, w span) (string, int) {
+	return applyWhere(rules, s, w, nil, nil)
+}
+
+// applyWhere is apply for the matches where ok holds (every match when ok
+// is nil), each replacement passed through enc (as written when nil).
+func applyWhere(rules []rule, s string, w span, ok func(string, []int) bool, enc func(string) string) (string, int) {
 	total := 0
 	for _, r := range rules {
-		out, n, first := r.replaceDue(s, w)
+		out, n, first := r.replaceDue(s, w, ok, enc)
 		if n == 0 {
 			continue
 		}
@@ -151,24 +157,30 @@ func apply(rules []rule, s string, w span) (string, int) {
 	return s, total
 }
 
-// replaceDue applies r to every due match and returns the result, the
-// number of replacements, and the start of the first one.
-func (r rule) replaceDue(s string, w span) (string, int, int) {
+// replaceDue applies r to every due match (and to the matches where ok
+// holds, when ok is set), each replacement through enc, and returns the
+// result, the number of replacements, and the start of the first one.
+func (r rule) replaceDue(s string, w span, ok func(string, []int) bool, enc func(string) string) (string, int, int) {
 	var b strings.Builder
 	last, n, first := 0, 0, -1
 	for _, m := range r.re.FindAllStringSubmatchIndex(s, -1) {
-		if !w.due(s, m) {
+		if !w.due(s, m) || (ok != nil && !ok(s, m)) {
 			continue
 		}
 		if first < 0 {
 			first = m[0]
 		}
 		b.WriteString(s[last:m[0]])
+		var rep string
 		if r.literal {
-			b.WriteString(r.replace)
+			rep = r.replace
 		} else {
-			b.Write(r.re.ExpandString(nil, r.replace, s, m))
+			rep = string(r.re.ExpandString(nil, r.replace, s, m))
 		}
+		if enc != nil {
+			rep = enc(rep)
+		}
+		b.WriteString(rep)
 		last = m[1]
 		n++
 	}
@@ -179,12 +191,17 @@ func (r rule) replaceDue(s string, w span) (string, int, int) {
 	return b.String(), n, first
 }
 
-// count returns how many matches of s are due without editing it.
+// count returns how many matches of s are due without editing it (the
+// matches where ok holds, when ok is set).
 func count(rules []rule, s string, w span) int {
+	return countWhere(rules, s, w, nil)
+}
+
+func countWhere(rules []rule, s string, w span, ok func(string, []int) bool) int {
 	total := 0
 	for _, r := range rules {
 		for _, m := range r.re.FindAllStringIndex(s, -1) {
-			if w.due(s, m) {
+			if w.due(s, m) && (ok == nil || ok(s, m)) {
 				total++
 			}
 		}

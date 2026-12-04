@@ -87,6 +87,21 @@ func TestPlugins_StringReplaceToolArgs_E2E(t *testing.T) {
 		assert.JSONEq(t, `{"q":"[Name]","n":7}`, chat.Choices[0].Message.ToolCalls[0].Function.Arguments)
 	})
 
+	t.Run("a streamed replacement keeps the arguments valid JSON", func(t *testing.T) {
+		t.Cleanup(func() { fx.reset(t) })
+		scriptMockToolStream(t, "lookup", []string{`{"q":"ACME","n":7,"k":"ACME"}`})
+		fx.mustPutGuardrail(t, guardrailDef("fix", "string_replace", map[string]any{
+			"mode": "regex", "rules": "ACME => \"x\"\\n", "on_match": "replace"}, nil))
+		fx.activate(t, workflowStep{Ref: "fix", Phase: "stream", Step: 1})
+		resp := fx.chat(t, "Look something up.", true)
+		defer closeBody(resp)
+		chunks := readStreamingResponse(t, resp.Body)
+		require.NotEmpty(t, chunks)
+		args := toolArgsOf(chunks)
+		assert.Equal(t, `{"q":"\"x\"\n","n":7,"k":"\"x\"\n"}`, args, "escaped inside the literals, the number untouched")
+		assert.JSONEq(t, `{"q":"\"x\"\n","n":7,"k":"\"x\"\n"}`, args, "still valid JSON")
+	})
+
 	t.Run("a placeholder in streamed tool-call arguments is blocked", func(t *testing.T) {
 		t.Cleanup(func() { fx.reset(t) })
 		scriptMockToolStream(t, "lookup", []string{`{"q":"<PER`, `SON_1>"}`})

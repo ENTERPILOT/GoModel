@@ -341,15 +341,17 @@ dopasowywany.
 
 W fazie response i stream reguły stosują się również do **argumentów wywołań
 narzędzi**: klient je wykonuje, więc reguła obowiązująca dla tekstu asystenta
-obowiązuje dla tego, co model przekazuje narzędziu. Każda wartość tekstowa
-zdekodowanych argumentów jest osobnym tekstem — klucze, liczby i JSON wokół
-wartości pozostają bez zmian, a `<`, który dostawca zapisał jako `\u003c`,
-nadal jest widziany. Argumenty, które nie są obiektem ani tablicą JSON, są
-dopasowywane jako tekst surowy, ale nigdy nie są przepisywane, dzięki czemu
-pozostają poprawnym JSON-em. W streamie argumenty każdego wywołania stanowią
-osobne okno w ramach `stream_lookbehind`, podobnie jak tekst wyboru; zamiennik
-musi być poprawny wewnątrz ciągu JSON (bez nieescapowanych cudzysłowów i
-odwrotnych ukośników).
+obowiązuje dla tego, co model przekazuje narzędziu. W fazie response każda
+wartość tekstowa zdekodowanych argumentów jest osobnym tekstem — klucze,
+liczby i JSON wokół wartości pozostają bez zmian, a `<`, który dostawca
+zapisał jako `\u003c`, nadal jest widziany. Argumenty, które nie są obiektem
+ani tablicą JSON albo powtarzają klucz, są dopasowywane jako tekst, ale nigdy
+nie są przepisywane, dzięki czemu pozostają poprawnym JSON-em. W streamie okno
+argumentów każdego wywołania jest dopasowywane tak, jak dostawca je wysyła,
+tylko wewnątrz literałów łańcuchowych JSON: zamiennik jest zapisywany
+w formie escape JSON, liczba ani struktura JSON nigdy nie są dotykane; klucz
+może jednak zostać przemianowany, a escapowany `<` nie jest widziany. `block`
+i `respond` buforują strumień i decydują na dekodowanych argumentach.
 
 **Fazy:** prompt, response, stream. **Edytuje treść:** tak.
 

@@ -332,14 +332,16 @@ text split across two parts is not matched.
 
 In the response and stream phases the rules also apply to **tool-call
 arguments**: the client runs them, so a rule that holds for the assistant
-text holds for what the model passes to a tool. Each string value of the
-decoded arguments is a text of its own — keys, numbers and the JSON around
-the values stay as they are, and a `<` the provider escaped as `\u003c` is
-still seen. Arguments that are not a JSON object or array are matched as raw
-text but never rewritten, so they stay valid JSON. In a stream each call's
-arguments are a window of their own under `stream_lookbehind`, like a
-choice's text; a replacement must be valid inside a JSON string (no quotes
-or backslashes unescaped).
+text holds for what the model passes to a tool. In the response phase each
+string value of the decoded arguments is a text of its own — keys, numbers
+and the JSON around the values stay as they are, and a `<` the provider
+escaped as `\u003c` is still seen. Arguments that are not a JSON object or
+array, or that repeat a key, are matched as text and never rewritten, so they
+stay valid JSON. In a stream each call's argument window is matched as the
+provider sends it, inside its JSON string literals only: a replacement is
+written JSON-escaped, and a number or the JSON structure is never touched;
+but a key can be renamed, and an escaped `<` is not seen. `block` and
+`respond` buffer the stream and decide on the decoded arguments.
 
 **Phases:** prompt, response, stream. **Edits content:** yes.
 

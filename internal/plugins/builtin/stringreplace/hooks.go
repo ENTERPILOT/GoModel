@@ -3,6 +3,7 @@ package stringreplace
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/enterpilot/gomodel/internal/plugins/jsonargs"
 	"github.com/enterpilot/gomodel/pluginapi"
@@ -92,51 +93,56 @@ func toolCalls(c *pluginapi.Completion) []toolCallRef {
 	return out
 }
 
-// scanArgs applies the rules to the string values of each call's arguments
-// on their own — decoded, so a JSON-escaped "<" is seen and the JSON
-// around the values stays as it is. Arguments that are not a JSON object or
-// array are counted as raw text and never rewritten, since the arguments
-// must stay valid JSON. With a nil set the text is only counted; otherwise
-// every rewritten call is written back through set. Returns the match
-// count and the choices with a match.
+// argsRewrite applies the rules to the string values of the decoded
+// arguments, each on its own, so keys, numbers and the JSON around the
+// values stay as they are and a replacement is written back JSON-escaped.
+// Arguments that are not a JSON object or array (or repeat a key) are
+// counted as text — a JSON string decoded, so an escaped "<" is seen — and
+// never rewritten, since the arguments must stay valid JSON. Returns the
+// arguments to write back and the match count.
+func (p *Plugin) argsRewrite(args json.RawMessage, rewrite bool) (json.RawMessage, int) {
+	tree, values, ok := jsonargs.Strings(args)
+	if !ok {
+		return args, count(p.rules, jsonargs.Raw(args), whole)
+	}
+	n := 0
+	for i, v := range values {
+		if !rewrite {
+			n += count(p.rules, v, whole)
+			continue
+		}
+		out, k := apply(p.rules, v, whole)
+		if k == 0 {
+			continue
+		}
+		values[i] = out
+		n += k
+	}
+	if n == 0 || !rewrite {
+		return args, n
+	}
+	out, err := jsonargs.WithStrings(tree, values)
+	if err != nil {
+		return args, n
+	}
+	return out, n
+}
+
+// scanArgs applies the rules to each call's arguments. With a nil set the
+// text is only counted; otherwise every rewritten call is written back
+// through set. Returns the match count and the choices with a match.
 func (p *Plugin) scanArgs(calls []toolCallRef, set func(toolCallRef, json.RawMessage) error) (int, map[int]bool, error) {
 	total := 0
 	touched := map[int]bool{}
 	for _, c := range calls {
-		tree, values, ok := jsonargs.Strings(c.args)
-		if !ok {
-			// Not a JSON object or array: count what the raw text holds; a
-			// rewrite could not be written back (the arguments must be JSON).
-			if n := count(p.rules, string(c.args), whole); n > 0 {
-				total += n
-				touched[c.choice] = true
-			}
+		out, n := p.argsRewrite(c.args, set != nil)
+		if n == 0 {
 			continue
 		}
-		changed := false
-		for i, v := range values {
-			if set == nil {
-				if n := count(p.rules, v, whole); n > 0 {
-					total += n
-					touched[c.choice] = true
-				}
-				continue
-			}
-			out, n := apply(p.rules, v, whole)
-			if n == 0 {
-				continue
-			}
-			values[i] = out
-			changed = true
-			total += n
-			touched[c.choice] = true
-		}
-		if changed {
-			args, err := jsonargs.WithStrings(tree, values)
-			if err != nil {
-				return total, touched, err
-			}
-			if err := set(c, args); err != nil {
+		total += n
+		touched[c.choice] = true
+		if set != nil && string(out) != string(c.args) {
+			if err := set(c, out); err != nil {
 				return total, touched, err
 			}
 		}
@@ -193,29 +199,70 @@ func (p *Plugin) StreamPolicy() pluginapi.StreamPolicy {
 	}
 }
 
-// OnStreamEvent rewrites text and tool-call argument deltas for replace,
-// remembers matches for warn, and passes everything else through. Each tool
-// call's arguments are a window of their own, like a choice's text, so a
-// match split across two deltas is found at the end of the window.
+// OnStreamEvent rewrites text deltas for replace, remembers matches for
+// warn, and passes everything else through. Each window is matched on its
+// own, so a match split across two deltas is found at the end of the
+// window. A tool call's argument window is matched as the provider sends
+// it, inside its JSON string literals only: a replacement is written
+// JSON-escaped, so the arguments stay valid JSON; numbers and the JSON
+// structure are never touched. The decoded view of [Plugin.OnResponse]
+// is what block and respond decide on (they buffer the stream).
 func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *pluginapi.StreamEvent) (pluginapi.StreamDecision, error) {
 	if ev == nil || (ev.Kind != pluginapi.EventTextDelta && ev.Kind != pluginapi.EventToolCallDelta) || ev.Text == "" {
 		return pluginapi.Pass(), nil
 	}
 	w := span{skip: overlapBytes(ev), hold: p.lookbehind, final: ev.Final}
+	var ok func(string, []int) bool
+	var enc func(string) string
+	if ev.Kind == pluginapi.EventToolCallDelta {
+		ok, enc = inJSONString, jsonEscape
+	}
 	switch p.onMatch {
 	case OnMatchReplace:
-		out, n := apply(p.rules, ev.Text, w)
+		out, n := applyWhere(p.rules, ev.Text, w, ok, enc)
 		if n == 0 {
 			return pluginapi.Pass(), nil
 		}
 		p.addCount(x, n)
 		return pluginapi.Replace(out), nil
 	case OnMatchWarn:
-		if n := count(p.rules, ev.Text, w); n > 0 {
+		if n := countWhere(p.rules, ev.Text, w, ok); n > 0 {
 			p.addCount(x, n)
 		}
 	}
 	return pluginapi.Pass(), nil
+}
+
+// inJSONString reports whether the match lies wholly inside a JSON string
+// literal of s: between unescaped quotes on both ends, with no quote of
+// its own. A literal that opens before the window starts is not seen as
+// one.
+func inJSONString(s string, m []int) bool {
+	return m[1] > m[0] && insideString(s, m[0]) && insideString(s, m[1]-1) && !strings.Contains(s[m[0]:m[1]], `"`)
+}
+
+// insideString reports whether position pos of s lies between an opening
+// and a closing quote, counting unescaped quotes before it.
+func insideString(s string, pos int) bool {
+	open := false
+	for i := 0; i < pos; i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			open = !open
+		}
+	}
+	return open
+}
+
+// jsonEscape writes a replacement the way a JSON string carries it.
+func jsonEscape(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return s
+	}
+	return string(b[1 : len(b)-1])
 }
 
 // OnStreamEnd reports a warning when on_match is warn and a rule matched

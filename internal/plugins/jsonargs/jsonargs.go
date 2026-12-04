@@ -13,8 +13,12 @@ import (
 // Strings decodes tool-call arguments and returns their string values in
 // document order (object keys sorted), so each can be handled on its own
 // and put back with [WithStrings]. Arguments that are not a JSON object or
-// array yield nothing.
+// array yield nothing, and so does an object that repeats a key: a map
+// would keep only the last value and hide the earlier one.
 func Strings(args json.RawMessage) (any, []string, bool) {
+	if dup, err := repeatsKey(args); dup || err != nil {
+		return nil, nil, false
+	}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.UseNumber() // large integers survive the round trip
 	var v any
@@ -92,4 +96,70 @@ func sortedKeys(m map[string]any) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// Raw is the text of arguments that are not a JSON object or array: the
+// decoded string when they are a JSON string (how a host keeps arguments
+// that are not JSON), the bytes as they are otherwise.
+func Raw(args json.RawMessage) string {
+	var s string
+	if json.Unmarshal(args, &s) == nil {
+		return s
+	}
+	return string(args)
+}
+
+// repeatsKey reports whether any object in the JSON names a key twice.
+func repeatsKey(raw []byte) (bool, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	t, err := dec.Token()
+	if err != nil {
+		return false, err
+	}
+	return repeatsIn(dec, t)
+}
+
+func repeatsIn(dec *json.Decoder, t json.Token) (bool, error) {
+	d, ok := t.(json.Delim)
+	if !ok {
+		return false, nil
+	}
+	switch d {
+	case '{':
+		seen := map[string]bool{}
+		for {
+			k, err := dec.Token()
+			if err != nil {
+				return false, err
+			}
+			if d, ok := k.(json.Delim); ok && d == '}' {
+				return false, nil
+			}
+			if seen[k.(string)] {
+				return true, nil
+			}
+			seen[k.(string)] = true
+			v, err := dec.Token()
+			if err != nil {
+				return false, err
+			}
+			if dup, err := repeatsIn(dec, v); dup || err != nil {
+				return dup, err
+			}
+		}
+	case '[':
+		for {
+			t, err := dec.Token()
+			if err != nil {
+				return false, err
+			}
+			if d, ok := t.(json.Delim); ok && d == ']' {
+				return false, nil
+			}
+			if dup, err := repeatsIn(dec, t); dup || err != nil {
+				return dup, err
+			}
+		}
+	}
+	return false, nil
 }

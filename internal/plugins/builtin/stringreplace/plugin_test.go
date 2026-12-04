@@ -407,7 +407,7 @@ func TestStreamEvents(t *testing.T) {
 	events := []*pluginapi.StreamEvent{
 		{Seq: 1, Kind: pluginapi.EventTextDelta, Text: "Hello ACME", Final: true},
 		{Seq: 2, Kind: pluginapi.EventReasoningDelta, Text: "ACME"},
-		{Seq: 3, Kind: pluginapi.EventToolCallDelta, Text: `{"q":"ACME"}`},
+		{Seq: 3, Kind: pluginapi.EventToolCallDelta, Call: 0, Tool: "lookup", Text: `{"q":"ACME"}`, Final: true},
 		{Seq: 4, Kind: pluginapi.EventTextDelta, Text: " and ACME", Final: true},
 		{Seq: 5, Kind: pluginapi.EventTextDelta, Text: " bye"},
 		{Seq: 6, Kind: pluginapi.EventFinish},

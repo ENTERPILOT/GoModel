@@ -44,17 +44,20 @@ func TestResponseSeesToolCallArguments(t *testing.T) {
 		})
 	}
 
-	for _, tt := range []struct{ name, cfg string }{
-		{"block", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "block"}`},
-		{"warn", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "warn"}`},
+	for _, tt := range []struct {
+		name, cfg string
+		want      pluginapi.Action
+	}{
+		{"block", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "block"}`, pluginapi.ActionBlock},
+		{"warn", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "warn"}`, pluginapi.ActionWarn},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newPlugin(t, tt.cfg)
 			x := plugintest.Exchange(nil, toolCallCompletion(`{"q":"<PERSON_1>"}`))
 			d, err := p.OnResponse(context.Background(), x)
 			require.NoError(t, err)
-			require.NotEqual(t, pluginapi.ActionAllow, d.Action, "a match inside tool-call arguments is a match")
-			require.Equal(t, map[string]any{"matches": 1, "messages": 1}, d.Detail)
+			assert.Equal(t, tt.want, d.Action, "the configured mode is honored inside tool-call arguments")
+			assert.Equal(t, map[string]any{"matches": 1, "messages": 1}, d.Detail)
 		})
 	}
 
@@ -109,42 +112,78 @@ func TestResponseSeesToolCallArguments(t *testing.T) {
 	})
 }
 
-// Tool-call argument deltas are a window of their own: a placeholder split
-// across two deltas is found when the window closes, in replace and in warn.
-// Event 2 carries the tail event 1 held back in front of its new text, and
-// Overlap is that tail's length — the host's lookbehind contract.
+// A tool call's argument window in a stream is matched as the provider
+// sends it, inside JSON string literals only: a placeholder split across
+// deltas is replaced when its window closes, a replacement comes out
+// JSON-escaped, and a number is never touched. Driven through the host's
+// stream driver, so the delivered arguments are what a client would run.
 func TestStreamToolCallArgumentDeltas(t *testing.T) {
-	events := []*pluginapi.StreamEvent{
-		{Seq: 1, Kind: pluginapi.EventToolCallDelta, Call: 0, Tool: "lookup", Text: `{"q":"<PER`},
-		{Seq: 2, Kind: pluginapi.EventToolCallDelta, Call: 0, Tool: "lookup", Text: `q":"<PERSON_1>"}`, Overlap: 8},
-		{Seq: 3, Kind: pluginapi.EventToolCallDelta, Call: 1, Tool: "other", Text: `{"n":7}`, Final: true},
-		{Seq: 4, Kind: pluginapi.EventFinish},
+	events := func(chunks ...string) []*pluginapi.StreamEvent {
+		var out []*pluginapi.StreamEvent
+		for _, c := range chunks {
+			out = append(out, &pluginapi.StreamEvent{Kind: pluginapi.EventToolCallDelta, Choice: 0, Call: 0, Tool: "lookup", Text: c})
+		}
+		return append(out, &pluginapi.StreamEvent{Kind: pluginapi.EventFinish, Choice: 0})
 	}
 	for _, tt := range []struct {
 		name, cfg string
-		texts     []string
+		chunks    []string
+		wantArgs  string
 		end       pluginapi.Action
 		detail    map[string]any
 	}{
-		{"replace", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [Name]", "on_match": "replace", "stream_lookbehind": "8"}`,
-			[]string{``, `q":"[Name]"}`, ``, ``}, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
-		{"warn", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "warn", "stream_lookbehind": "8"}`,
-			[]string{``, ``, ``, ``}, pluginapi.ActionWarn, map[string]any{"matches": 1}},
+		{"split across three deltas", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [Name]", "on_match": "replace"}`,
+			[]string{`{"q":"<PER`, `SON_1>`, `","n":7}`}, `{"q":"[Name]","n":7}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"a replacement is written JSON-escaped", `{"mode": "regex", "rules": "ACME => \"x\"\\n", "on_match": "replace"}`,
+			[]string{`{"q":"ACME"}`}, `{"q":"\"x\"\n"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"a number is not a literal", `{"mode": "regex", "rules": "7 => X", "on_match": "replace"}`,
+			[]string{`{"n":7,"q":"7"}`}, `{"n":7,"q":"X"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"a rule that would break the JSON finds no literal to match", `{"mode": "regex", "rules": "n\": => \"k\":", "on_match": "replace"}`,
+			[]string{`{"n":7}`}, `{"n":7}`, pluginapi.ActionAllow, nil},
+		{"warn counts the window", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "warn"}`,
+			[]string{`{"q":"<PER`, `SON_1>"}`}, `{"q":"<PERSON_1>"}`, pluginapi.ActionWarn, map[string]any{"matches": 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newPlugin(t, tt.cfg)
-			x := plugintest.Exchange(nil, nil)
-			var got []string
-			for _, ev := range events {
-				d, err := p.OnStreamEvent(context.Background(), x, ev)
-				require.NoError(t, err)
-				got = append(got, d.Text)
-			}
-			d, err := p.OnStreamEnd(context.Background(), x)
+			res, err := plugintest.RunStream(context.Background(), p, plugintest.Exchange(nil, nil), events(tt.chunks...))
 			require.NoError(t, err)
-			assert.Equal(t, tt.texts, got)
-			assert.Equal(t, tt.end, d.Action)
-			assert.Equal(t, tt.detail, d.Detail)
+			assert.Equal(t, tt.wantArgs, res.ToolArguments[0][0], "delivered arguments: %+v", res.ToolArguments)
+			assert.Equal(t, tt.end, res.End.Action)
+			if tt.detail == nil {
+				assert.Nil(t, res.End.Detail)
+			} else {
+				assert.Equal(t, tt.detail, res.End.Detail)
+			}
 		})
 	}
+}
+
+// Arguments a host keeps as a JSON string (not a JSON object) are counted
+// decoded, so an escaped "<" does not hide a placeholder from block.
+func TestStringArgumentsAreCountedDecoded(t *testing.T) {
+	p := newPlugin(t, `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "block"}`)
+	x := plugintest.Exchange(nil, toolCallCompletion(`"grep \u003cPERSON_1\u003e"`))
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action)
+	x = plugintest.Exchange(nil, toolCallCompletion(`"grep \u003cACME\u003e"`))
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action, "a clean string argument passes")
+}
+
+// An object that repeats a key would hide its earlier value from the
+// rules: it is counted as text and never rewritten.
+func TestRepeatedKeyIsMatchedAsText(t *testing.T) {
+	p := newPlugin(t, `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [leak]", "on_match": "block"}`)
+	x := plugintest.Exchange(nil, toolCallCompletion(`{"q":"<PERSON_1>","q":"safe"}`))
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action)
+	p = newPlugin(t, `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [Name]", "on_match": "replace"}`)
+	x = plugintest.Exchange(nil, toolCallCompletion(`{"q":"<PERSON_1>","q":"safe"}`))
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, `{"q":"<PERSON_1>","q":"safe"}`, string(x.Response.Choices[0].Message.Parts[1].ToolCall.Arguments), "never rewritten")
+	assert.Equal(t, map[string]any{"replacements": 1, "messages": 1}, d.Detail)
 }
