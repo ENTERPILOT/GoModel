@@ -13,10 +13,10 @@ func TestRawProviderConfigHasProxy(t *testing.T) {
 		want bool
 	}{
 		{name: "none", cfg: RawProviderConfig{}},
-		{name: "proxy_url", cfg: RawProviderConfig{ProxyURL: "http://proxy:3128"}, want: true},
-		{name: "blank proxy_url", cfg: RawProviderConfig{ProxyURL: "  "}},
-		{name: "a key proxy", cfg: RawProviderConfig{APIKeyProxyURLs: []string{"", "http://proxy:3128"}}, want: true},
-		{name: "blank key proxies", cfg: RawProviderConfig{APIKeyProxyURLs: []string{"", " "}}},
+		{name: "proxy_url", cfg: RawProviderConfig{Proxy: ProviderProxy{URL: "http://proxy:3128"}}, want: true},
+		{name: "blank proxy_url", cfg: RawProviderConfig{Proxy: ProviderProxy{URL: "  "}}},
+		{name: "a key proxy", cfg: RawProviderConfig{Proxy: ProviderProxy{KeyURLs: []string{"", "http://proxy:3128"}}}, want: true},
+		{name: "blank key proxies", cfg: RawProviderConfig{Proxy: ProviderProxy{KeyURLs: []string{"", " "}}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

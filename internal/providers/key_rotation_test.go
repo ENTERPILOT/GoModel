@@ -179,7 +179,7 @@ func TestKeyRotationNeedsReload(t *testing.T) {
 		},
 		{
 			name:  "yaml proxy_url composite",
-			raw:   map[string]config.RawProviderConfig{"openai": {Type: "openai", APIKey: "k", ProxyURL: "http://u:${vault:a}@proxy:3128"}},
+			raw:   map[string]config.RawProviderConfig{"openai": {Type: "openai", APIKey: "k", Proxy: config.ProviderProxy{URL: "http://u:${vault:a}@proxy:3128"}}},
 			value: "rotated",
 		},
 		{
@@ -383,9 +383,9 @@ func TestKeyRotationParsedEnvSettingNeedsReload(t *testing.T) {
 
 func TestKeyRotationAdoptedKeyProxyNeedsReload(t *testing.T) {
 	declared := map[string]config.RawProviderConfig{"openai": {
-		Type:            "openai",
-		APIKeys:         []string{"sk-a", "sk-b"},
-		APIKeyProxyURLs: []string{"http://proxy-a.test:3128"},
+		Type:    "openai",
+		APIKeys: []string{"sk-a", "sk-b"},
+		Proxy:   config.ProviderProxy{KeyURLs: []string{"http://proxy-a.test:3128"}},
 	}}
 	tests := []struct {
 		name       string

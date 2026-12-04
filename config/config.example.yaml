@@ -660,10 +660,10 @@ providers:
     # Providers without one keep the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY.
     # Equivalent env var: OPENAI_PROXY_URL
     # proxy_url: "socks5://user:pass@10.0.0.1:1080"
-    # Give API keys of different accounts their own proxy: entry n is the proxy
-    # of api_keys entry n ("" keeps proxy_url for that key).
+    # Or give API keys of different accounts their own proxy with a list:
+    # entry n is the proxy of api_keys entry n ("" for a key without one).
     # Equivalent env var: OPENAI_PROXY_URL_<n> for OPENAI_API_KEY_<n>
-    # api_key_proxy_urls:
+    # proxy_url:
     #   - "socks5://user:pass@10.0.0.1:1080"
     #   - "socks5://user:pass@10.0.0.2:1080"
     # Per-provider resilience overrides (optional).

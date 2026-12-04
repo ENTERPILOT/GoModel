@@ -62,8 +62,8 @@ eigene Adresse ausgehen müssen, zum Beispiel zwei Konten mit getrennten
 IP-Allowlists. Ein Provider deckt dann alle Konten ab, mit einer Modellliste und
 einem Satz Budgets.
 
-In der `config.yaml` listet `api_key_proxy_urls` die Proxys in der Reihenfolge
-von `api_keys` auf:
+Schreiben Sie `proxy_url` in der `config.yaml` als Liste statt als einzelne
+URL. Sie nennt die Proxys in der Reihenfolge von `api_keys`:
 
 ```yaml
 providers:
@@ -72,7 +72,7 @@ providers:
     api_keys:
       - "${GROQ_ACCOUNT_A_KEY}"
       - "${GROQ_ACCOUNT_B_KEY}"
-    api_key_proxy_urls:
+    proxy_url:
       - "socks5://user:pass@10.0.0.1:1080"
       - "socks5://user:pass@10.0.0.2:1080"
 ```
@@ -89,10 +89,13 @@ GROQ_API_KEY_2=gsk-account-b
 GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
-- Ein Schlüssel ohne eigenen Proxy verwendet die `proxy_url` des Providers und
-  danach die Gateway-weiten Proxy-Einstellungen. Lassen Sie den Eintrag eines
-  solchen Schlüssels leer (`""`); `api_key` hat nie einen eigenen Proxy,
-  tragen Sie daher alle Schlüssel unter `api_keys` ein.
+- Eine einzelne URL ist der Proxy aller Schlüssel; eine Liste bedeutet einen
+  Proxy pro Schlüssel, auch wenn sie nur einen Eintrag enthält. Lassen Sie den
+  Eintrag eines Schlüssels ohne eigenen Proxy leer (`""`). Die Liste gehört
+  paarweise zu `api_keys`, tragen Sie daher alle Schlüssel dort ein statt
+  unter `api_key`.
+- Ein Schlüssel ohne eigenen Proxy verwendet `<PROVIDER>_PROXY_URL`, sofern
+  gesetzt, und danach die Gateway-weiten Proxy-Einstellungen.
 - Jeder Request geht über den Proxy des Schlüssels, mit dem er gesendet wird,
   auch die Modellerkennung.
 - Ein Request, dessen Schlüssel unterwegs ersetzt wurde, schlägt fehl, statt
@@ -113,8 +116,10 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   der `config.yaml` gesetzter Proxy bleibt bei seinem Schlüssel, wenn die
   Umgebung denselben Schlüssel liefert, und der Start stoppt, wenn nicht.
 
-Proxys pro Schlüssel werden in der `config.yaml` oder der Umgebung gesetzt; das
-Dashboard zeigt einen Proxy pro Provider.
+Für einen im Dashboard gespeicherten Provider stellen Sie das Feld
+**Ausgehende Proxy-URL** in den erweiterten Feldern des Provider-Editors auf
+**Pro API-Schlüssel** um: Es zeigt dann eine Zeile für jeden API-Schlüssel. Der
+Umschalter erscheint, sobald der Provider mehrere Schlüssel hat.
 
 ## Unterstützte Proxys
 
@@ -151,7 +156,9 @@ abgelehnt.
 
 ## Überprüfen
 
-Der Endpunkt für den Provider-Status meldet für jeden Provider den maskierten Proxy:
+Der Endpunkt für den Provider-Status meldet für jeden Provider den maskierten Proxy,
+als Liste mit einem Eintrag pro API-Schlüssel, wenn ein Schlüssel einen eigenen
+hat:
 
 ```bash
 curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \

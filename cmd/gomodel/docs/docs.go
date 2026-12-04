@@ -10748,8 +10748,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL is the provider's outbound proxy with any password masked.",
-                    "type": "string"
+                    "description": "ProxyURL is the provider's outbound proxy, or an array with the proxy\nof each API key, entry i for api_keys entry i. Passwords are masked.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
@@ -11392,8 +11402,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL may be sent back with the password masked, as the view rendered\nit, to keep the stored proxy password, also when the rest of the URL is\nedited.",
-                    "type": "string"
+                    "description": "ProxyURL is the outbound proxy of the provider, or an array that gives\nAPI keys their own: entry i is the proxy of api_keys entry i, and an\nempty or missing entry leaves that key without one. A proxy may be sent\nback with the password masked, as the view rendered it, to keep the\nstored password, also when the rest of the URL is edited; in an array it\nis kept from the proxy stored for the same key.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
