@@ -339,6 +339,18 @@ trybie reguły dopasowują się w obrębie jednej części tekstu (części tre�
 części z wynikiem narzędzia); tekst rozdzielony między dwie części nie jest
 dopasowywany.
 
+W fazie response i stream reguły stosują się również do **argumentów wywołań
+narzędzi**: klient je wykonuje, więc reguła obowiązująca dla tekstu asystenta
+obowiązuje dla tego, co model przekazuje narzędziu. Każda wartość tekstowa
+zdekodowanych argumentów jest osobnym tekstem — klucze, liczby i JSON wokół
+wartości pozostają bez zmian, a `<`, który dostawca zapisał jako `\u003c`,
+nadal jest widziany. Argumenty, które nie są obiektem ani tablicą JSON, są
+dopasowywane jako tekst surowy, ale nigdy nie są przepisywane, dzięki czemu
+pozostają poprawnym JSON-em. W streamie argumenty każdego wywołania stanowią
+osobne okno w ramach `stream_lookbehind`, podobnie jak tekst wyboru; zamiennik
+musi być poprawny wewnątrz ciągu JSON (bez nieescapowanych cudzysłowów i
+odwrotnych ukośników).
+
 **Fazy:** prompt, response, stream. **Edytuje treść:** tak.
 
 #### Ustawienia
@@ -348,7 +360,7 @@ dopasowywany.
 | `rules` | Tak | | Jedna reguła na linię w postaci `find => replace` (separatorem jest ` => ` ze spacjami; zamiennik może być pusty). Puste linie i linie zaczynające się od `#` są ignorowane. `\n`, `\t` i `\\` są rozpoznawane po obu stronach w trybie literal i po stronie zamiennika w trybie regex. |
 | `mode` | Nie | `literal` | `literal` dopasowuje tekst dokładnie tak, jak go zapisano; `regex` używa składni Go RE2 z odwołaniami do grup `$1`, `$2` w zamienniku (`$$` dla dosłownego znaku dolara). |
 | `case_insensitive` | Nie | `false` | Dopasowuje bez względu na wielkość liter. |
-| `roles` | Nie | `["user"]` | Wiadomości promptu, do których stosowane są reguły: `system` (obejmuje developer), `user`, `assistant`, `tool`. W fazie response celem jest zawsze tekst asystenta. |
+| `roles` | Nie | `["user"]` | Wiadomości promptu, do których stosowane są reguły: `system` (obejmuje developer), `user`, `assistant`, `tool`. W fazie response celem jest zawsze tekst asystenta i argumenty wywołań narzędzi. |
 | `on_match` | Nie | `replace` | `replace` podstawia; `block` odrzuca z błędem; `respond` odpowiada treścią `message` jako odpowiedzią asystenta; `warn` kontynuuje i zapisuje dopasowanie. Tylko `replace` edytuje tekst. |
 | `message` | Nie | `Request blocked by policy` dla `block` i `respond`, brak dla `warn` | Komunikat błędu dla `block`, odpowiedź asystenta dla `respond`, notatka w logu requestów dla `warn`. `warn` zapisuje notatkę tylko wtedy, gdy ją ustawisz, więc wynik nie jest oznaczany w dashboardzie jako blokada. |
 | `block_status` | Nie | domyślna dla fazy | Jeden kod statusu HTTP z zakresu 400–599 dla `block`, na przykład `403`. Pusta wartość oznacza 400 przy zablokowaniu promptu i 502 przy zablokowaniu odpowiedzi. |
