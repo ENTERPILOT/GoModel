@@ -72,7 +72,9 @@ schematu chat completion OpenAI.
 Gdy śledzenie użycia jest włączone, udane odpowiedzi inferencji passthrough
 są zapisywane: liczby tokenów są odczytywane ze zdarzeń usage SSE w odpowiedziach
 streamingowych i z pola `usage` w odpowiedziach JSON, więc koszty i budżety
-uwzględniają ruch passthrough tak jak każdą inną ścieżkę.
+uwzględniają ruch passthrough tak jak każdą inną ścieżkę. Odpowiedź `200` na żądanie
+z `"stream": true`, która nie podaje `Content-Type`, jest odczytywana jako
+strumień zdarzeń i przekazywana z `Content-Type: text/event-stream`.
 
 ## Kontrola dostępu
 
