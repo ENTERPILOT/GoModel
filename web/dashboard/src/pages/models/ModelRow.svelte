@@ -221,6 +221,7 @@ import {
             label={m.models_clone_alias({ name: row.alias.name })}
             class="table-icon-btn"
             onclick={() => virtualModels.cloneVirtualModelRow(row)}
+            disabled={Boolean(virtualModels.rowDeletingKey)}
           >
             <Icon icon={Copy} class="table-icon-svg" />
           </TableActionButton>

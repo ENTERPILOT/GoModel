@@ -483,10 +483,14 @@ class VirtualModelsStore {
 
     let candidate = base + "-clone";
     let n = 2;
-    while (this.aliases.some(a => a.name === candidate)) {
+    while (
+      this.aliases.some(a => a.name === candidate) ||
+      this.modelOverrideViews.some(view => view.selector === candidate)
+    ) {
       candidate = base + "-clone-" + n;
       n++;
     }
+
 
     const payload = { ...row.alias };
     payload.source = candidate;
