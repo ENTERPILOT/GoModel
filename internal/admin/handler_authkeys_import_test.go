@@ -261,6 +261,17 @@ func TestImportAuthKeyHonorsCallerEndpoints(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	imported := echotest.Decode[authkeys.View](t, rec)
 
+	// A re-import keeps the stored list, so that list is what must stay
+	// within the caller: here it does, whatever the request names.
+	rec = importAsAdminOnly(body(``))
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	c, unrestricted := echotest.Post(t, "/admin/auth-keys/import", `{"name":"open","imported_from":"litellm","secret_hash":"`+hexOf("sk-open-token-abcd")+`"}`)
+	require.NoError(t, h.ImportAuthKey(c))
+	require.Equal(t, http.StatusCreated, unrestricted.Code, unrestricted.Body.String())
+	rec = importAsAdminOnly(`{"name":"open","imported_from":"litellm","secret_hash":"` + hexOf("sk-open-token-abcd") + `","allowed_endpoints":["GET /admin/usage"]}`)
+	assert.Equal(t, http.StatusForbidden, rec.Code, "renewing an unrestricted key is broader than the caller: %s", rec.Body.String())
+
 	rec = importAsAdminOnly(body(`,"enabled":false`))
 	require.Equal(t, http.StatusOK, rec.Code, "a disabled import only deactivates: %s", rec.Body.String())
 	view, err := service.View(imported.ID)

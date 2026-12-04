@@ -206,13 +206,19 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
-		if err := requireAllowedEndpointsWithinCaller(c, allowedEndpoints); err != nil {
-			return handleError(c, err)
-		}
+		// An earlier import keeps its endpoint list, so that list is the
+		// one the caller would be renewing.
+		keptEndpoints := allowedEndpoints
 		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
 			if err := requireNotOwnAuthKey(c, id); err != nil {
 				return handleError(c, err)
 			}
+			if existing, err := h.authKeys.View(id); err == nil {
+				keptEndpoints = existing.AllowedEndpoints
+			}
+		}
+		if err := requireAllowedEndpointsWithinCaller(c, keptEndpoints); err != nil {
+			return handleError(c, err)
 		}
 	}
 
