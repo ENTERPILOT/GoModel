@@ -348,8 +348,9 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 // primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
 // "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
 // clients work without switching their auth configuration, and so are the
-// Gemini credentials on the Gemini API routes (see geminiCredential). A
-// non-empty errMessage describes why no token could be extracted.
+// Gemini credentials where geminiCredential reads them. A non-empty
+// errMessage describes why no token could be extracted; a Gemini SDK client is
+// pointed at x-goog-api-key.
 func requestAuthToken(r *http.Request) (token, errMessage string) {
 	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 		const prefix = "Bearer "
@@ -364,7 +365,7 @@ func requestAuthToken(r *http.Request) (token, errMessage string) {
 	if key := geminiCredential(r); key != "" {
 		return key, ""
 	}
-	if core.IsGeminiAPIPath(r.URL.Path) {
+	if core.IsGeminiAPIPath(r.URL.Path) || (isModelsPath(r.URL.Path) && core.IsGeminiClient(r.Header)) {
 		return "", "missing credentials: send 'x-goog-api-key: <token>' or 'Authorization: Bearer <token>'"
 	}
 	return "", "missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'"
@@ -376,11 +377,19 @@ const geminiQueryKeyParam = "key"
 
 // geminiCredential returns the credential a Gemini client sent the way the
 // Gemini API takes it: the "x-goog-api-key" header the SDKs use, or the
-// "?key=" query parameter of plain REST calls. Both are read on the Gemini
-// API routes only, so no other route starts accepting a credential in its
-// URL.
+// "?key=" query parameter of plain REST calls. The header is read on the
+// Gemini API routes and on the /v1/models list and retrieve routes, which
+// Gemini SDKs share with the OpenAI-compatible API; the query parameter on the
+// Gemini API routes only, so no shared route starts accepting a credential in
+// its URL.
 func geminiCredential(r *http.Request) string {
 	if !core.IsGeminiAPIPath(r.URL.Path) {
+		// The model list and retrieve routes are shared with the
+		// OpenAI-compatible API; a Gemini SDK reads them with its header
+		// credential, never with one in the URL.
+		if isModelsPath(r.URL.Path) {
+			return r.Header.Get("x-goog-api-key")
+		}
 		return ""
 	}
 	if key := r.Header.Get("x-goog-api-key"); key != "" {

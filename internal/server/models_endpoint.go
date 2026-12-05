@@ -10,6 +10,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 )
 
 // visibleModels builds the model catalog this caller is allowed to see: the
@@ -164,6 +165,7 @@ const vllmDiscoveryOwner = "vllm"
 // @Security     BearerAuth
 // @Param        model             path    string  true   "Model ID, e.g. openai/gpt-4.1-mini"
 // @Param        anthropic-version header  string  false  "Anthropic API version, e.g. 2023-06-01. When present, the model and error bodies use the Anthropic envelopes instead of the OpenAI ones."
+// @Param        x-goog-api-client header  string  false  "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse)."
 // @Success      200    {object}  core.Model
 // @Failure      401    {object}  core.OpenAIErrorEnvelope
 // @Failure      404    {object}  core.OpenAIErrorEnvelope
@@ -204,6 +206,9 @@ func (h *Handler) RetrieveModel(c *echo.Context) error {
 	// send (see ListModels).
 	if c.Request().Header.Get("anthropic-version") != "" {
 		return c.JSON(http.StatusOK, anthropicapi.FromModel(model))
+	}
+	if core.IsGeminiClient(c.Request().Header) {
+		return c.JSON(http.StatusOK, geminiapi.FromModel(model))
 	}
 	if model.Object == "" {
 		model.Object = "model"

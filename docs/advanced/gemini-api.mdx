@@ -11,7 +11,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 GoModel accepts the **Gemini API** request dialect at
 `POST /v1beta/models/{model}:generateContent`, in addition to its
 OpenAI-compatible API. Clients built on the Google Gen AI SDKs
-(`google-genai`, `@google/genai`) work by changing the base URL, the API version, and the API key.
+(`google-genai`, `@google/genai`) work by changing the base URL and the API key.
 
 The request is translated to GoModel's canonical chat type at ingress and runs
 through the same pipeline as `/v1/chat/completions`, so virtual models, workflow
@@ -36,6 +36,15 @@ Anthropic, Bedrock, and others), not only Gemini.
 | `GET /v1beta/models` | Returns the same catalog as `GET /v1/models` in the Gemini list shape, in one page. |
 | `GET /v1beta/models/{model}` | Retrieves one model in the Gemini model shape. |
 
+Recent Google Gen AI SDK releases default to API version `v1` and older ones to
+`v1beta`, so GoModel serves both. Under `/v1`, the generation methods are served
+at `POST /v1/models/{model}:generateContent` and `:streamGenerateContent`.
+`GET /v1/models` and `GET /v1/models/{model}` are shared with the other APIs and
+answer in the caller's dialect: a Gemini SDK, recognized by its `x-goog-api-key`
+header or a `google-genai-sdk/` value in its `x-goog-api-client` header, gets
+the Gemini shape; an Anthropic SDK (`anthropic-version`) the Anthropic shape;
+every other client the OpenAI one. Set no API version in the SDK.
+
 `{model}` is any model ID GoModel serves: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, a virtual model name. A model list returns resource names
 (`models/openai/gpt-4o-mini`): pass one to an SDK as it is, or append it to
@@ -53,8 +62,8 @@ A GoModel key is accepted the way the Gemini API takes its own:
 - `Authorization: Bearer <key>`: GoModel's primary scheme, which takes
   precedence when present.
 
-`x-goog-api-key` and `?key=` are read on `/v1beta` routes only. `x-api-key` is
-accepted too, as on every route.
+`x-goog-api-key` is read on the Gemini routes and on `/v1/models` and
+`/v1/models/{model}`; `?key=` is read on the Gemini routes only. `x-api-key` is accepted too, as on every route.
 
 ## Example
 
@@ -78,9 +87,7 @@ from google.genai import types
 
 client = genai.Client(
     api_key=os.environ["GOMODEL_KEY"],
-    http_options=types.HttpOptions(
-        base_url="https://your-gateway", api_version="v1beta"
-    ),
+    http_options=types.HttpOptions(base_url="https://your-gateway"),
 )
 
 response = client.models.generate_content(
@@ -97,7 +104,7 @@ import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GOMODEL_KEY,
-  httpOptions: { baseUrl: "https://your-gateway", apiVersion: "v1beta" },
+  httpOptions: { baseUrl: "https://your-gateway" },
 });
 
 const response = await ai.models.generateContent({
@@ -111,16 +118,11 @@ console.log(response.text);
 
 </CodeGroup>
 
-Set the API version to `v1beta` as shown: recent SDK releases default to
-`v1`, and GoModel serves the Gemini API under `/v1beta` only. Without it,
-generation calls get a `405`, and model listing reads the OpenAI-compatible
-`/v1/models` instead.
-
 The response uses the Gemini shape (`candidates`, `usageMetadata`,
 `modelVersion`, `responseId`). Errors use the Gemini error envelope
 (`{"error": {"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}}`),
-including authentication errors and unknown `/v1beta` routes, so the SDKs raise
-their own typed errors.
+including authentication errors, unknown `/v1beta` routes, and errors a Gemini
+SDK gets under `/v1/models`, so the SDKs raise their own typed errors.
 
 ## What translates
 
@@ -145,7 +147,8 @@ computed from the provider that served the request. Because the request path
 carries the model, usage and the request log record these routes under their
 path template, `/v1beta/models/{model}:generateContent` and
 `/v1beta/models/{model}:streamGenerateContent`, so one filter covers every
-model. The model is recorded in its own field.
+model. Requests to the `/v1` methods are recorded under the same templates. The
+model is recorded in its own field.
 
 ## Limitations
 
