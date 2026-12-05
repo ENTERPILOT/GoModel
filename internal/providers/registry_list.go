@@ -225,8 +225,15 @@ func (r *ModelRegistry) ListModelsWithProvider() []ModelWithProvider {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return append([]ModelWithProvider(nil), r.sortedModelsWithProviderLocked()...)
+}
+
+// sortedModelsWithProviderLocked returns the cached catalog behind
+// ListModelsWithProvider, building it first when needed. The result is the
+// shared cache: callers must not mutate it. Caller must hold the write lock.
+func (r *ModelRegistry) sortedModelsWithProviderLocked() []ModelWithProvider {
 	if r.sortedModelsWithProvider != nil {
-		return append([]ModelWithProvider(nil), r.sortedModelsWithProvider...)
+		return r.sortedModelsWithProvider
 	}
 
 	total := 0
@@ -255,7 +262,7 @@ func (r *ModelRegistry) ListModelsWithProvider() []ModelWithProvider {
 	sort.Slice(result, func(i, j int) bool { return result[i].Selector < result[j].Selector })
 
 	r.sortedModelsWithProvider = result
-	return append([]ModelWithProvider(nil), result...)
+	return result
 }
 
 // RoutableModelSelectors returns every model a direct request can reach,
