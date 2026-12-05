@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/pluginapi"
@@ -19,19 +20,21 @@ type rule struct {
 	re      *regexp.Regexp
 	replace string
 	literal bool
-	// captures are the groups the replacement copies: only those must
-	// lie on character boundaries when a match is copied as it is.
-	captures map[int]bool
+	// byNum and byName are what the replacement copies: a group by
+	// number, a name. Only a copied group must lie on character
+	// boundaries when a match is copied as it is — see copies.
+	byNum  map[int]bool
+	byName map[string]bool
 }
 
-// referenced returns the capture groups a replacement template copies,
-// read the way regexp.Expand reads them: $1, $name, ${name}, $$ literal.
-func referenced(re *regexp.Regexp, tpl string) map[int]bool {
+// referenced returns what a replacement template copies, read exactly as
+// regexp.Expand reads it: $name, ${name} and $$ for a literal $. A name
+// is the longest run of letters, digits and underscores; a braced one
+// must end at the closing brace, or the "$" is literal text and the
+// template goes on right after it.
+func referenced(re *regexp.Regexp, tpl string) (*rule, error) {
 	names := re.SubexpNames()
-	ref := map[int]bool{}
-	nameByte := func(c byte) bool {
-		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
-	}
+	r := &rule{byNum: map[int]bool{}, byName: map[string]bool{}}
 	for i := 0; i < len(tpl); i++ {
 		if tpl[i] != '$' {
 			continue
@@ -40,33 +43,68 @@ func referenced(re *regexp.Regexp, tpl string) map[int]bool {
 			i++
 			continue
 		}
-		j, name := i+1, ""
-		switch {
-		case j < len(tpl) && tpl[j] == '{':
-			if k := strings.IndexByte(tpl[j:], '}'); k > 0 {
-				name, j = tpl[j+1:j+k], j+k
-			}
-		default:
-			for j < len(tpl) && nameByte(tpl[j]) {
-				j++
-			}
-			name = tpl[i+1 : j]
-		}
-		if name == "" {
+		name, rest, ok := extractName(tpl[i+1:])
+		if !ok {
 			continue
 		}
-		if n, err := strconv.Atoi(name); err == nil && n >= 0 && n < len(names) {
-			ref[n] = true
-		} else {
-			for idx, nm := range names {
-				if nm == name {
-					ref[idx] = true
-				}
+		if n, err := strconv.Atoi(name); err == nil {
+			if n < len(names) {
+				r.byNum[n] = true
 			}
+		} else {
+			r.byName[name] = true
 		}
-		i = j - 1
+		i = len(tpl) - len(rest) - 1
 	}
-	return ref
+	return r, nil
+}
+
+// extractName mirrors regexp's own extract: a leading name or {name}.
+func extractName(s string) (name, rest string, ok bool) {
+	if s == "" {
+		return
+	}
+	brace := false
+	if s[0] == '{' {
+		brace, s = true, s[1:]
+	}
+	i := 0
+	for i < len(s) {
+		c, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' {
+			break
+		}
+		i += size
+	}
+	if i == 0 {
+		return
+	}
+	name = s[:i]
+	if brace {
+		if i >= len(s) || s[i] != '}' {
+			return "", "", false // missing closing brace
+		}
+		i++
+	}
+	return name, s[i:], true
+}
+
+// copies reports whether the replacement copies group g of a match, the
+// way Expand resolves it: by number, or by name — the first group of
+// that name that took part in the match.
+func (r *rule) copies(g int, m []int, names []string) bool {
+	if r.byNum[g] {
+		return true
+	}
+	if g >= len(names) || names[g] == "" || !r.byName[names[g]] {
+		return false
+	}
+	for i, n := range names {
+		if n == names[g] && 2*i+1 < len(m) && m[2*i] >= 0 {
+			return i == g
+		}
+	}
+	return false
 }
 
 // parseRules compiles the rule lines. Blank lines and lines starting with #
@@ -123,7 +161,11 @@ func parseRule(line, mode string, caseInsensitive bool) (rule, error) {
 		return rule{}, fmt.Errorf("pattern %q matches the empty string", find)
 	}
 	r.re = re
-	r.captures = referenced(re, r.replace)
+	ref, err := referenced(re, r.replace)
+	if err != nil {
+		return rule{}, err
+	}
+	r.byNum, r.byName = ref.byNum, ref.byName
 	return r, nil
 }
 

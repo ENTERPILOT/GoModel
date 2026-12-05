@@ -220,7 +220,7 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 	var commit = func(string) {}
 	if ev.Kind == pluginapi.EventToolCallDelta {
 		win := p.argsWindow(x, ev)
-		ok = func(r *rule, cur string, m []int) bool { return win.literal(cur, m, r.captures) }
+		ok = func(r *rule, cur string, m []int) bool { return win.literal(cur, m, r) }
 		enc = jsonEscape
 		commit = win.commit
 	}
@@ -331,14 +331,14 @@ func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) ar
 // on those boundaries too: a group is copied as it is by the expansion, so
 // one ending in the backslash of an escape would carry half an escape into
 // the output; a group nothing copies cannot.
-func (w argsWindow) literal(cur string, m []int, captures map[int]bool) bool {
+func (w argsWindow) literal(cur string, m []int, r *rule) bool {
 	full := w.full[:w.base] + cur
 	boundary := func(pos int) bool { return charStart(full, pos, w.escaped) }
 	if !insideMatch(full, w.base+m[0], w.base+m[1], w.open, w.escaped, boundary, len(full)) {
 		return false
 	}
 	for k := 2; k+1 < len(m); k += 2 {
-		if m[k] < 0 || !captures[k/2] {
+		if m[k] < 0 || !r.copies(k/2, m, r.re.SubexpNames()) {
 			continue // a group that did not take part, or that nothing copies
 		}
 		a, b := w.base+m[k], w.base+m[k+1]
