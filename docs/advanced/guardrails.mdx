@@ -645,6 +645,8 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `restore_roles` | No | `["user", "assistant", "tool"]` | Prompt roles whose values are put back. Honored on whichever instance (prompt or response phase) sets it; set on both, a role must be in both lists. |
 | `restore_tools` | No | all | Tools (function names) whose call arguments get the values back. The others keep the placeholders. |
 | `restore_tools_exclude` | No | | Tools whose call arguments keep the placeholders even when `restore_tools` selects them. |
+| `unmapped` | No | `allow` | What happens to a placeholder in the response that the restore cannot resolve — one the model made up, or one the response phase allocated for a value the request never mapped — in the reply, in chat reasoning, and in tool-call arguments: `allow` leaves it (the client sees the placeholder), `warn` passes the text and records `unmapped`, `block` rejects with `message` (code `presidio_unmapped`) whatever `action` the instance has, `replace` swaps it for `unmapped_text`. Needs `restore`. Reasoning a Responses client replays, signed reasoning, and a tool in `restore_tools_exclude` keep their placeholders without counting. |
+| `unmapped_text` | With `replace` | | What stands in place of an unmapped placeholder with `replace`, in restored replies and in the tool calls `restore_tools` selects; required there, and empty removes it. Other modes leave it empty. |
 | `message` | No | `Request blocked: it contains personal data` | Error message for `block`, assistant reply for `respond`, request log note for `warn`. |
 | `block_status` | No | phase default | One HTTP status code between 400 and 599 for `block`. Empty means 400 when the prompt is blocked, 502 when the response is blocked. |
 | `stream_chunk` | No | `256` | Characters of streamed text (or tool-call arguments) collected before the analyzer runs on them, so it sees whole sentences and runs once per chunk. The client waits for at most this much text at a time. |
@@ -762,11 +764,25 @@ restore, or one in reasoning kept as it is for a Responses client — is not
 stored in the response cache, whatever the scope: another request could
 replay it with placeholders it cannot resolve.
 
+**Unmapped placeholders.** A placeholder in the reply that the restore cannot
+resolve reaches the client as it is: one the model made up, one a client carried
+back whose value is not in the request, or one the response phase allocated for a
+value the request never mapped (`bob@example.com` written in clear becomes
+`<EMAIL_ADDRESS_2>` that nothing restores). `unmapped` decides what happens to it —
+in the reply, in chat reasoning, and in tool-call arguments: `block` rejects the response
+(`presidio_unmapped`, with `message`) whatever `action` the instance has, `replace`
+swaps it for `unmapped_text`, `warn` passes it and records the count. The response and
+stream phases decide; placeholder-shaped text in the prompt is left as it is, and a
+tool in `restore_tools_exclude` keeps its placeholders without counting. With `replace`
+in a stream, a placeholder split across deltas is replaced when its window closes,
+which needs `stream_lookbehind` above 0: with 0 a split one is left as it is.
+
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
 under `id_salt`, so a model cannot produce a valid one by continuing a
 sequence, an ID it makes up stands for no value unless it happens to equal
-the ID of one in the request (about one in 10^18), and a placeholder a client
+the ID of one value in the request (about one in 10^18 per value, so about N in
+10^18 for N values), and a placeholder a client
 carries back into a later request resolves again as long as the value recurs
 and the salt and scope stay the same. Nothing can be computed back from an ID without
 the secret; the ID hides the value, not equality — the same value has the
