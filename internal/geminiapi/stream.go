@@ -43,6 +43,7 @@ type chatChunk struct {
 // in place of a chunk when it fails mid-stream.
 type upstreamStreamError struct {
 	Message string `json:"message"`
+	Type    string `json:"type"`
 }
 
 type chatToolCallDelta struct {
@@ -253,13 +254,22 @@ func (sc *streamConverter) end(err error) {
 		sc.emitFinal()
 		return
 	}
-	message := streaming.ErrStreamIncomplete.Error()
+	status, message := http.StatusInternalServerError, streaming.ErrStreamIncomplete.Error()
 	if upstream := sc.upstreamErr; upstream != nil && strings.TrimSpace(upstream.Message) != "" {
-		message = upstream.Message
+		status, message = upstreamErrorStatus(upstream.Type), upstream.Message
 		err = fmt.Errorf("upstream error: %s", upstream.Message)
 	}
 	sc.endErr = streaming.IncompleteStreamError(err)
-	sc.emit(NewErrorResponse(http.StatusInternalServerError, message))
+	sc.emit(NewErrorResponse(status, message))
+}
+
+// upstreamErrorStatus maps an OpenAI-style error type onto the HTTP status
+// Gemini clients branch on, so a mid-stream rate limit stays retryable.
+func upstreamErrorStatus(upstreamType string) int {
+	if strings.HasPrefix(upstreamType, "rate_limit") {
+		return http.StatusTooManyRequests
+	}
+	return (&core.GatewayError{Type: core.ErrorType(upstreamType)}).HTTPStatusCode()
 }
 
 func (sc *streamConverter) emitFinal() {
