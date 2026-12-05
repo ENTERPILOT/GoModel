@@ -214,26 +214,33 @@ func (s *MongoDBStore) updateStringList(ctx context.Context, id, field string, v
 	return nil
 }
 
-func (s *MongoDBStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
-	if err := s.updateBool(ctx, id, "dashboard_access", allowed, now); err != nil {
+func (s *MongoDBStore) UpdateDashboardAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
+	if err := s.updateBool(ctx, id, userPath, "dashboard_access", allowed, now); err != nil {
 		return fmt.Errorf("update auth key dashboard access: %w", err)
 	}
 	return nil
 }
 
-func (s *MongoDBStore) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
-	if err := s.updateBool(ctx, id, "passthrough_access", allowed, now); err != nil {
+func (s *MongoDBStore) UpdatePassthroughAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
+	if err := s.updateBool(ctx, id, userPath, "passthrough_access", allowed, now); err != nil {
 		return fmt.Errorf("update auth key passthrough access: %w", err)
 	}
 	return nil
 }
 
-func (s *MongoDBStore) updateBool(ctx context.Context, id, field string, value bool, now time.Time) error {
+// updateBool sets one flag on the key while its stored user path is userPath.
+func (s *MongoDBStore) updateBool(ctx context.Context, id, userPath, field string, value bool, now time.Time) error {
 	update := bson.D{{Key: "$set", Value: bson.D{
 		{Key: field, Value: value},
 		{Key: "updated_at", Value: now.UTC()},
 	}}}
-	result, err := s.collection.UpdateOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(id)}, update)
+	// A key without a user path stores none, or an empty one.
+	var path any = userPath
+	if userPath == "" {
+		path = bson.D{{Key: "$in", Value: bson.A{nil, ""}}}
+	}
+	filter := bson.D{{Key: "_id", Value: normalizeID(id)}, {Key: "user_path", Value: path}}
+	result, err := s.collection.UpdateOne(ctx, filter, update)
 	if err != nil {
 		return err
 	}

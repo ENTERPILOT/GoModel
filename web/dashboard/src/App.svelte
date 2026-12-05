@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from "svelte";
   import Sidebar from "$lib/components/organisms/Sidebar.svelte";
   import AuthDialog from "$lib/components/organisms/AuthDialog.svelte";
   import TypedConfirmationDialog from "$lib/components/organisms/TypedConfirmationDialog.svelte";
@@ -65,6 +66,14 @@
     access.fetch();
     modelsStore.fetchModels();
     modelsStore.fetchCategories();
+  });
+
+  // Permissions belong to the credential, so every change of it loads them
+  // again, also one that refreshes nothing else (signing in externally).
+  // untrack: only the credential is a dependency, not what the request reads.
+  $effect(() => {
+    void auth.generation;
+    untrack(() => access.fetch());
   });
 
   // A credential cannot use a page whose read permission it lacks (the

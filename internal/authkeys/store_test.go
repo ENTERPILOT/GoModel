@@ -274,9 +274,23 @@ func TestStore_UpdateDashboardAccess(t *testing.T) {
 		assertAccess(map[string]bool{"key-admin": true, "key-plain": false})
 
 		later := now.Add(time.Hour)
-		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-plain", true, later))
-		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-admin", false, later))
-		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "missing", true, later), ErrNotFound)
+		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-plain", "", true, later))
+		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-admin", "", false, later))
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "missing", "", true, later), ErrNotFound)
+
+		// The write is for the key at the path it was authorized at.
+		team := newTestKey("key-team", now)
+		team.UserPath = "/team/alpha"
+		require.NoError(t, store.Create(ctx, team))
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-team", "", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-team", "/team", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "key-team", "/", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-plain", "/team/alpha", false, later), ErrNotFound)
+		require.False(t, listByID(t, store)["key-team"].DashboardAccess)
+		require.False(t, listByID(t, store)["key-team"].PassthroughAccess)
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-team", "/team/alpha", true, later))
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-team", "/team/alpha", false, later))
+		require.NoError(t, store.Delete(ctx, "key-team"))
 
 		assertAccess(map[string]bool{"key-admin": false, "key-plain": true})
 		byID := listByID(t, store)
@@ -294,9 +308,9 @@ func TestStore_UpdatePassthroughAccess(t *testing.T) {
 		require.NoError(t, store.Create(ctx, newTestKey("key-plain", now)))
 
 		later := now.Add(time.Hour)
-		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-plain", true, later))
-		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-granted", false, later))
-		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "missing", true, later), ErrNotFound)
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-plain", "", true, later))
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-granted", "", false, later))
+		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "missing", "", true, later), ErrNotFound)
 
 		byID := listByID(t, store)
 		require.True(t, byID["key-plain"].PassthroughAccess)

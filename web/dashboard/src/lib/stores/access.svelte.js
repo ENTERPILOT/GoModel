@@ -42,6 +42,8 @@ class AccessStore {
   // The last load ended without an answer and without one to fall back on.
   #unanswered = false;
   #retryTimer = null;
+  // Callers of ensureLoaded() held until the next load ends.
+  #waiting = [];
 
   get scope() {
     return this.#state.scope;
@@ -135,17 +137,20 @@ class AccessStore {
     return this.#inflight;
   }
 
+  // ensureLoaded resolves once the server has answered for the credential.
+  // A load that got no answer keeps the caller waiting for the retry: going
+  // on would read "no permission" off a failed request, and a page that
+  // skipped its fetch for that would stay empty after the answer came.
   async ensureLoaded() {
-    if (this.#inflight) {
-      await this.#inflight;
-      return;
+    while (!this.loaded) {
+      if (this.#inflight) {
+        await this.#inflight;
+      } else if (this.#unanswered) {
+        await new Promise((resolve) => this.#waiting.push(resolve));
+      } else {
+        await this.fetch();
+      }
     }
-    // With no answer the retry timer is already asking; a caller goes on
-    // with no permission rather than starting a request of its own.
-    if (this.loaded || this.#unanswered) {
-      return;
-    }
-    await this.fetch();
   }
 
   // #standIn is the state to show when the request failed for a passing
@@ -157,17 +162,17 @@ class AccessStore {
       return this.#answered.state;
     }
     this.#unanswered = true;
-    this.#retryLater(generation);
+    this.#retryLater();
     return PENDING_ACCESS;
   }
 
-  // #retryLater asks again after a pause, for as long as the key is the
-  // same and nothing else has answered: no page would ask on its own, and
-  // without an answer the dashboard offers nothing.
-  #retryLater(generation) {
+  // #retryLater asks again after a pause while nothing else has answered:
+  // no page would ask on its own, and without an answer the dashboard
+  // offers nothing. It asks for whichever key is current by then.
+  #retryLater() {
     clearTimeout(this.#retryTimer);
     this.#retryTimer = setTimeout(() => {
-      if (this.#unanswered && !this.#inflight && auth.generation === generation) {
+      if (this.#unanswered && !this.#inflight) {
         this.fetch();
       }
     }, RETRY_DELAY_MS);
@@ -208,6 +213,10 @@ class AccessStore {
     }
     this.#state = parsed;
     this.loaded = !this.#unanswered;
+    // Wake the callers waiting on the retry; they look at `loaded` again.
+    for (const resolve of this.#waiting.splice(0)) {
+      resolve();
+    }
   }
 }
 

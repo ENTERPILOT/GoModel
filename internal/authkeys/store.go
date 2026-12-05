@@ -59,8 +59,12 @@ type Store interface {
 	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error
 	UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error
-	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
-	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
+	// UpdateDashboardAccess and UpdatePassthroughAccess set one access flag
+	// on the key, only while its stored user path is still userPath: the
+	// caller was authorized for the key at that path. A key that moved, or
+	// is gone, is ErrNotFound.
+	UpdateDashboardAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error
+	UpdatePassthroughAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
 	// Delete removes the record. It returns ErrNotFound for an unknown id.
 	Delete(ctx context.Context, id string) error

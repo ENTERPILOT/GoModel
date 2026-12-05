@@ -191,13 +191,13 @@ func (s *SQLStore) UpdateAllowedModels(ctx context.Context, id string, allowedMo
 	return nil
 }
 
-func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
+func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
 		SET dashboard_access = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
+		WHERE id = ? AND COALESCE(user_path, '') = ?
+	`, allowed, now.Unix(), normalizeID(id), userPath)
 	if err != nil {
 		return fmt.Errorf("update auth key dashboard access: %w", err)
 	}
@@ -207,13 +207,13 @@ func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed
 	return nil
 }
 
-func (s *SQLStore) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
+func (s *SQLStore) UpdatePassthroughAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
 		SET passthrough_access = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
+		WHERE id = ? AND COALESCE(user_path, '') = ?
+	`, allowed, now.Unix(), normalizeID(id), userPath)
 	if err != nil {
 		return fmt.Errorf("update auth key passthrough access: %w", err)
 	}

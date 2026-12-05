@@ -374,7 +374,7 @@ func (h *Handler) UpdateAuthKeyDashboardAccess(c *echo.Context) error {
 		if req.DashboardAccess == nil {
 			return nil, validation.NewError("dashboard_access is required", nil)
 		}
-		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess)
+		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess, authKeyInScope(c))
 	})
 }
 
@@ -396,7 +396,7 @@ func (h *Handler) UpdateAuthKeyPassthroughAccess(c *echo.Context) error {
 		if err := requirePassthroughGrantScope(c, *req.PassthroughAccess); err != nil {
 			return nil, err
 		}
-		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess)
+		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess, authKeyInScope(c))
 	})
 }
 
@@ -524,6 +524,19 @@ func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 		}
 	}
 	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", deactivate, authKeyWriteError)
+}
+
+// authKeyInScope is the check an access-flag write runs on the key it is
+// about to change: a key outside the caller's scope is not found. It runs
+// again when another instance moved the key since this one last read it.
+func authKeyInScope(c *echo.Context) func(authkeys.AuthKey) error {
+	scope := requestScope(c)
+	return func(key authkeys.AuthKey) error {
+		if !scope.Allows(key.UserPath) {
+			return authkeys.ErrNotFound
+		}
+		return nil
+	}
 }
 
 // requireAuthKeyInScope hides keys bound outside the caller's scope behind

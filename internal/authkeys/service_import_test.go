@@ -98,9 +98,9 @@ func TestServiceImportUpdatesAnEarlierImport(t *testing.T) {
 	require.NoError(t, err)
 	first := importLiteLLMKey(t, service, ImportInput{
 		Name: "old", UserPath: "/old", Labels: []string{"a"}, AllowedModels: []string{"gpt-4o", "smart"}})
-	_, err = service.UpdateDashboardAccess(ctx, first.ID, true)
+	_, err = service.UpdateDashboardAccess(ctx, first.ID, true, nil)
 	require.NoError(t, err)
-	_, err = service.UpdatePassthroughAccess(ctx, first.ID, true)
+	_, err = service.UpdatePassthroughAccess(ctx, first.ID, true, nil)
 	require.NoError(t, err)
 
 	view, outcome, err := service.Import(ctx, ImportInput{
@@ -330,4 +330,34 @@ func TestServiceImportAsksAgainWhenTheStoredAccessFlagsChanged(t *testing.T) {
 	require.ErrorIs(t, err, refused)
 	assert.Equal(t, []bool{false, true}, asked, "asked again with the stored flags")
 	assert.Equal(t, "/team/alpha", store.keys[first.ID].UserPath, "the key stays where it was")
+}
+
+func TestServiceAccessFlagWriteAsksAgainAboutAKeyAnotherInstanceMoved(t *testing.T) {
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k", UserPath: "/team/alpha"})
+	// Another instance moved the key; this one still caches the old path.
+	stored := store.keys[first.ID]
+	stored.UserPath = "/"
+	store.keys[first.ID] = stored
+
+	var asked []string
+	inTeam := func(key AuthKey) error {
+		asked = append(asked, key.UserPath)
+		if key.UserPath != "/team/alpha" {
+			return ErrNotFound
+		}
+		return nil
+	}
+	_, err = service.UpdateDashboardAccess(context.Background(), first.ID, true, inTeam)
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Equal(t, []string{"/team/alpha", "/"}, asked, "asked again with the stored path")
+	assert.False(t, store.keys[first.ID].DashboardAccess, "the moved key keeps its flag")
+
+	// Without a check the write follows the key to where it is stored.
+	view, err := service.UpdatePassthroughAccess(context.Background(), first.ID, true, nil)
+	require.NoError(t, err)
+	assert.True(t, view.PassthroughAccess)
+	assert.True(t, store.keys[first.ID].PassthroughAccess)
 }
