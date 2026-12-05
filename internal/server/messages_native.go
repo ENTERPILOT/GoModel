@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unsafe"
 
 	"github.com/goccy/go-json"
@@ -202,7 +203,11 @@ func spliceTopLevelMember(body []byte, key string, value []byte, add bool) ([]by
 // matches by its decoded name, so "mod\u0065l" is model. A body that is not
 // one valid JSON object is refused.
 func editTopLevelMember(body []byte, key string, add bool, edit func(found []byte) ([]byte, error)) ([]byte, error) {
-	if !gjson.ValidBytes(body) {
+	// The Messages decoder trims Unicode space around the body before it
+	// decodes, so a body it accepted may end in space that is not JSON
+	// whitespace (a form feed, a no-break space). That tail is left out of
+	// the check and is forwarded as it came.
+	if !gjson.ValidBytes(bytes.TrimRightFunc(body, unicode.IsSpace)) {
 		return nil, errors.New("request body is not valid JSON")
 	}
 	// The body is viewed as a string without copying it, and the walk below

@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+	"unicode"
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
@@ -31,6 +32,9 @@ func TestSpliceTopLevelMember(t *testing.T) {
 		{name: "added member keeps the whitespace after the brace", body: " {\n  \"a\": 1\n}\n", value: `"new"`, add: true, want: " {\"model\":\"new\",\n  \"a\": 1\n}\n"},
 		{name: "empty object gains the member", body: `{}`, value: `"new"`, add: true, want: `{"model":"new"}`},
 		{name: "empty object with whitespace gains the member", body: "\t{ \n} ", value: `"new"`, add: true, want: "\t{\"model\":\"new\" \n} "},
+		{name: "member after leading whitespace is rewritten in place", body: "\r\n\t {\"a\":[1],\"model\":\"old\"}", value: `"new"`, want: "\r\n\t {\"a\":[1],\"model\":\"new\"}"},
+		{name: "trailing space the decoder trims is kept", body: "{\"model\":\"old\"}\f\v\u00a0\n", value: `"new"`, want: "{\"model\":\"new\"}\f\v\u00a0\n"},
+		{name: "member is added before trailing non-JSON space", body: "{\"a\":1}\f", value: `"new"`, add: true, want: "{\"model\":\"new\",\"a\":1}\f"},
 		{name: "empty object is left alone", body: `{}`, value: `"new"`, want: `{}`, same: true},
 		{name: "last duplicate is the one rewritten", body: `{"model":"a","b":1,"model":"c"}`, value: `"new"`, want: `{"model":"a","b":1,"model":"new"}`},
 		{name: "last duplicate that matches leaves the first alone", body: `{"model":"a","model":"new"}`, value: `"new"`, add: true, want: `{"model":"a","model":"new"}`, same: true},
@@ -229,7 +233,7 @@ func FuzzEditTopLevelMemberMatchesReference(f *testing.F) {
 			t.Skip()
 		}
 		key := editKeys[int(pick)%len(editKeys)]
-		value := []byte(editValues[int(pick)%len(editValues)])
+		value := []byte(editValues[(int(pick)/len(editKeys))%len(editValues)])
 		assertEditMatchesReference(t, body, key, value, add)
 	})
 }
@@ -237,9 +241,10 @@ func FuzzEditTopLevelMemberMatchesReference(f *testing.F) {
 // assertEditMatchesReference requires spliceTopLevelMember to return what the
 // reference returns for a valid body: the same bytes or the same refusal,
 // and the body itself whenever the reference leaves it unchanged. A
-// malformed body must be refused. The reference stops reading at the last
-// member, so it lets through bodies with anything after it; the editor is
-// stricter there and nowhere more lenient.
+// malformed body must be refused, where space after the object that the
+// Messages decoder trims does not make it malformed. The reference stops
+// reading at the last member, so it lets through bodies with anything after
+// it; the editor is stricter there and nowhere more lenient.
 func assertEditMatchesReference(t *testing.T, body []byte, key string, value []byte, add bool) {
 	t.Helper()
 	original := bytes.Clone(body)
@@ -247,7 +252,7 @@ func assertEditMatchesReference(t *testing.T, body []byte, key string, value []b
 	got, gotErr := spliceTopLevelMember(body, key, value, add)
 	assert.Equal(t, original, body, "the editor must not modify its input")
 
-	if !stdjson.Valid(body) {
+	if !stdjson.Valid(bytes.TrimRightFunc(body, unicode.IsSpace)) {
 		assert.Error(t, gotErr, "malformed body %q must be refused", body)
 		return
 	}
