@@ -175,6 +175,13 @@ przy `soft-and-hide` i `hard`, po potwierdzeniu; przy `soft` akcja Dezaktywuj
 robi już to, co zrobiłoby usunięcie. Usunięty klucz nigdy nie jest ponownie
 aktywowany.
 
+Każde usunięcie przy `soft-and-hide` lub `hard` zapisuje linię logu typu info
+`auth key deleted` z polami `auth_key_id`, `auth_key_name`, `user_path`,
+`deletion_policy` i `admin_scope` (`global` lub `user_path`), a także
+`admin_user_path` dla administratora zakresowego oraz `admin_auth_key_id` i
+`request_id`, gdy są dostępne. Nigdy nie zawiera tokenu, jego zamaskowanej
+wartości ani hasha sekretu.
+
 ### Import kluczy z LiteLLM
 
 `POST /admin/auth-keys/import` dodaje wirtualny klucz LiteLLM na podstawie hasha SHA-256,

@@ -143,6 +143,8 @@ curl -X DELETE http://localhost:8080/admin/auth-keys/<key-id> \
 
 在任何策略下，请求日志和用量数据都会保留密钥 ID，因此过去的流量仍能归属到该密钥。控制台的用量视图仍会显示已隐藏密钥的名称；已移除的密钥则显示其 ID。在 `soft-and-hide` 和 `hard` 策略下，API Keys 页面会在确认后为已失效的密钥提供删除操作；在 `soft` 策略下，停用操作已经完成了删除所做的事。已删除的密钥永远不会被重新启用。
 
+每次在 `soft-and-hide` 或 `hard` 策略下删除密钥时，都会写入一条 info 级别的 `auth key deleted` 日志，包含 `auth_key_id`、`auth_key_name`、`user_path`、`deletion_policy` 和 `admin_scope`（`global` 或 `user_path`），作用域管理员还会带有 `admin_user_path`，存在时还会带有 `admin_auth_key_id` 和 `request_id`。日志从不包含令牌、其脱敏值或密钥哈希。
+
 ### 从 LiteLLM 导入密钥
 
 `POST /admin/auth-keys/import` 通过 LiteLLM 为虚拟密钥存储的 SHA-256 哈希来添加该密钥，因此客户端可以继续发送相同的 `sk-...` Token。GoModel

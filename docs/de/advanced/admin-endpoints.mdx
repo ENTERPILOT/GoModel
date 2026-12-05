@@ -176,6 +176,13 @@ Bestätigung eine Löschaktion für inaktive Keys an; unter `soft` erledigt die
 Aktion Deaktivieren bereits, was Löschen täte. Ein gelöschter Key wird nie
 wieder aktiviert.
 
+Jedes Löschen unter `soft-and-hide` oder `hard` schreibt eine Info-Logzeile
+`auth key deleted` mit `auth_key_id`, `auth_key_name`, `user_path`,
+`deletion_policy` und `admin_scope` (`global` oder `user_path`), dazu
+`admin_user_path` für einen bereichsbeschränkten Admin sowie `admin_auth_key_id`
+und `request_id`, sofern vorhanden. Sie enthält nie das Token, seinen maskierten
+Wert oder seinen Secret-Hash.
+
 ### Keys aus LiteLLM importieren
 
 `POST /admin/auth-keys/import` fügt einen virtuellen LiteLLM-Key über den SHA-256-Hash

@@ -173,6 +173,12 @@ keys under `soft-and-hide` and `hard`, after a confirmation; under `soft` the
 Deactivate action already does what deleting would. A deleted key is never
 reactivated.
 
+Each `soft-and-hide` or `hard` deletion writes an `auth key deleted` info log
+line with `auth_key_id`, `auth_key_name`, `user_path`, `deletion_policy`, and
+`admin_scope` (`global` or `user_path`), plus `admin_user_path` for a scoped
+admin, and `admin_auth_key_id` and `request_id` when present. It never contains
+the token, its redacted value, or its secret hash.
+
 ### Importing keys from LiteLLM
 
 `POST /admin/auth-keys/import` adds a LiteLLM virtual key by the SHA-256 hash
