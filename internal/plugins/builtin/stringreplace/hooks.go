@@ -215,12 +215,12 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 		return pluginapi.Pass(), nil
 	}
 	w := span{skip: overlapBytes(ev), hold: p.lookbehind, final: ev.Final}
-	var ok func(string, []int) bool
+	var ok func(*rule, string, []int) bool
 	var enc func(string) string
 	var commit = func(string) {}
 	if ev.Kind == pluginapi.EventToolCallDelta {
 		win := p.argsWindow(x, ev)
-		ok = func(cur string, m []int) bool { return win.literal(cur, m) }
+		ok = func(r *rule, cur string, m []int) bool { return win.literal(cur, m, r.captures) }
 		enc = jsonEscape
 		commit = win.commit
 	}
@@ -250,7 +250,9 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 const argsWindowCap = 64 << 10
 
 func (p *Plugin) argsCap() int {
-	if c := 2*p.lookbehind + 1024; c > argsWindowCap {
+	// stream_lookbehind counts characters; the overlap the host shows
+	// is their bytes, up to four each.
+	if c := 4*p.lookbehind + 1024; c > argsWindowCap {
 		return c
 	}
 	return argsWindowCap
@@ -325,18 +327,19 @@ func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) ar
 // rule already rewrote it — lies wholly inside one JSON string literal of
 // the call, on the boundaries of the literal's characters: between
 // unescaped quotes on both ends, without a quote of its own, and without
-// splitting an escape. The capture groups must lie on those boundaries
-// too: a group is copied as it is by a later expansion, so one ending in
-// the backslash of an escape would carry half an escape into the output.
-func (w argsWindow) literal(cur string, m []int) bool {
+// splitting an escape. The capture groups the replacement copies must lie
+// on those boundaries too: a group is copied as it is by the expansion, so
+// one ending in the backslash of an escape would carry half an escape into
+// the output; a group nothing copies cannot.
+func (w argsWindow) literal(cur string, m []int, captures map[int]bool) bool {
 	full := w.full[:w.base] + cur
 	boundary := func(pos int) bool { return charStart(full, pos, w.escaped) }
 	if !insideMatch(full, w.base+m[0], w.base+m[1], w.open, w.escaped, boundary, len(full)) {
 		return false
 	}
 	for k := 2; k+1 < len(m); k += 2 {
-		if m[k] < 0 {
-			continue // a group that did not take part
+		if m[k] < 0 || !captures[k/2] {
+			continue // a group that did not take part, or that nothing copies
 		}
 		a, b := w.base+m[k], w.base+m[k+1]
 		if a == b {

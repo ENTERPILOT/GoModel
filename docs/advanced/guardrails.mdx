@@ -335,10 +335,11 @@ arguments**: the client runs them, so a rule that holds for the assistant
 text holds for what the model passes to a tool. In the response phase each
 string value of the decoded arguments is a text of its own — keys, numbers
 and the JSON around the values stay as they are, and a `<` the provider
-escaped as `\u003c` is still seen. Arguments that are not a JSON object or
-array, or that repeat a key, are matched as text and never rewritten, so they
-stay valid JSON — matched as the text the provider sends, so an escaped
-`<` is not seen in them. In a stream each call's argument window is matched as the
+escaped as `\u003c` is still seen. Arguments that are not a JSON object or array are matched as their text — a
+JSON string decoded, anything else as the provider sends it — and never
+rewritten, so they stay valid JSON. An object that repeats a key is matched
+as the provider sends it, so an escaped `<` is not seen in it; it is never
+rewritten either. In a stream each call's argument window is matched as the
 provider sends it, inside its JSON string literals only; the literal context
 is carried from the call's earlier windows, so a value longer than the
 window is matched throughout. A replacement is written JSON-escaped, a

@@ -3,6 +3,7 @@ package stringreplace
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -18,6 +19,54 @@ type rule struct {
 	re      *regexp.Regexp
 	replace string
 	literal bool
+	// captures are the groups the replacement copies: only those must
+	// lie on character boundaries when a match is copied as it is.
+	captures map[int]bool
+}
+
+// referenced returns the capture groups a replacement template copies,
+// read the way regexp.Expand reads them: $1, $name, ${name}, $$ literal.
+func referenced(re *regexp.Regexp, tpl string) map[int]bool {
+	names := re.SubexpNames()
+	ref := map[int]bool{}
+	nameByte := func(c byte) bool {
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+	}
+	for i := 0; i < len(tpl); i++ {
+		if tpl[i] != '$' {
+			continue
+		}
+		if i+1 < len(tpl) && tpl[i+1] == '$' {
+			i++
+			continue
+		}
+		j, name := i+1, ""
+		switch {
+		case j < len(tpl) && tpl[j] == '{':
+			if k := strings.IndexByte(tpl[j:], '}'); k > 0 {
+				name, j = tpl[j+1:j+k], j+k
+			}
+		default:
+			for j < len(tpl) && nameByte(tpl[j]) {
+				j++
+			}
+			name = tpl[i+1 : j]
+		}
+		if name == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(name); err == nil && n >= 0 && n < len(names) {
+			ref[n] = true
+		} else {
+			for idx, nm := range names {
+				if nm == name {
+					ref[idx] = true
+				}
+			}
+		}
+		i = j - 1
+	}
+	return ref
 }
 
 // parseRules compiles the rule lines. Blank lines and lines starting with #
@@ -74,6 +123,7 @@ func parseRule(line, mode string, caseInsensitive bool) (rule, error) {
 		return rule{}, fmt.Errorf("pattern %q matches the empty string", find)
 	}
 	r.re = re
+	r.captures = referenced(re, r.replace)
 	return r, nil
 }
 
@@ -141,7 +191,7 @@ func apply(rules []rule, s string, w span) (string, int) {
 
 // applyWhere is apply for the matches where ok holds (every match when ok
 // is nil), each replacement passed through enc (as written when nil).
-func applyWhere(rules []rule, s string, w span, ok func(string, []int) bool, enc func(string) string) (string, int) {
+func applyWhere(rules []rule, s string, w span, ok func(*rule, string, []int) bool, enc func(string) string) (string, int) {
 	total := 0
 	for _, r := range rules {
 		out, n, first := r.replaceDue(s, w, ok, enc)
@@ -160,11 +210,11 @@ func applyWhere(rules []rule, s string, w span, ok func(string, []int) bool, enc
 // replaceDue applies r to every due match (and to the matches where ok
 // holds, when ok is set), each replacement through enc, and returns the
 // result, the number of replacements, and the start of the first one.
-func (r rule) replaceDue(s string, w span, ok func(string, []int) bool, enc func(string) string) (string, int, int) {
+func (r rule) replaceDue(s string, w span, ok func(*rule, string, []int) bool, enc func(string) string) (string, int, int) {
 	var b strings.Builder
 	last, n, first := 0, 0, -1
 	for _, m := range r.re.FindAllStringSubmatchIndex(s, -1) {
-		if !w.due(s, m) || (ok != nil && !ok(s, m)) {
+		if !w.due(s, m) || (ok != nil && !ok(&r, s, m)) {
 			continue
 		}
 		if first < 0 {
@@ -200,11 +250,11 @@ func count(rules []rule, s string, w span) int {
 	return countWhere(rules, s, w, nil)
 }
 
-func countWhere(rules []rule, s string, w span, ok func(string, []int) bool) int {
+func countWhere(rules []rule, s string, w span, ok func(*rule, string, []int) bool) int {
 	total := 0
 	for _, r := range rules {
 		for _, m := range r.re.FindAllStringIndex(s, -1) {
-			if w.due(s, m) && (ok == nil || ok(s, m)) {
+			if w.due(s, m) && (ok == nil || ok(&r, s, m)) {
 				total++
 			}
 		}

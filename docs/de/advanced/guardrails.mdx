@@ -358,10 +358,12 @@ Modell einem Tool übergibt, dieselbe Regel wie für den Assistant-Text. In der
 Response-Phase ist jeder String-Wert der dekodierten Argumente ein eigener
 Text — Schlüssel, Zahlen und das JSON um die Werte bleiben, wie sie sind, und
 ein `<`, das der Provider als `\u003c` escapte, wird trotzdem gesehen.
-Argumente, die kein JSON-Objekt und kein Array sind oder einen Schlüssel
-wiederholen, werden als Text geprüft, aber nie umgeschrieben, damit sie
-gültiges JSON bleiben — als der Text, den der Provider sendet, sodass ein
-escaptes `<` in ihnen nicht gesehen wird. Im Stream wird das Argumentfenster jedes Aufrufs so
+Argumente, die kein JSON-Objekt und kein Array sind, werden als ihr Text
+geprüft — ein JSON-String dekodiert, alles andere, wie der Provider es
+sendet — aber nie umgeschrieben, damit sie gültiges JSON bleiben. Ein
+Objekt, das einen Schlüssel wiederholt, wird geprüft, wie der Provider es
+sendet, ein escaptes `<` wird darin also nicht gesehen; auch es wird nie
+umgeschrieben. Im Stream wird das Argumentfenster jedes Aufrufs so
 geprüft, wie der Provider es sendet, und nur innerhalb seiner
 JSON-String-Literale; der Literal-Kontext wird aus den früheren Fenstern des
 Aufrufs mitgeführt, sodass ein Wert, der länger als das Fenster ist, überall

@@ -344,10 +344,12 @@ narzędzi**: klient je wykonuje, więc reguła obowiązująca dla tekstu asysten
 obowiązuje dla tego, co model przekazuje narzędziu. W fazie response każda
 wartość tekstowa zdekodowanych argumentów jest osobnym tekstem — klucze,
 liczby i JSON wokół wartości pozostają bez zmian, a `<`, który dostawca
-zapisał jako `\u003c`, nadal jest widziany. Argumenty, które nie są obiektem
-ani tablicą JSON albo powtarzają klucz, są dopasowywane jako tekst, ale nigdy
-nie są przepisywane, dzięki czemu pozostają poprawnym JSON-em — jako tekst
-wysyłany przez dostawcę, więc escapowany `<` w nich nie jest widziany. W streamie okno
+zapisał jako `\u003c`, nadal jest widziany. Argumenty, które nie są obiektem ani tablicą JSON, są dopasowywane jako ich
+tekst — ciąg JSON zdekodowany, wszystko inne tak, jak wysyła go dostawca —
+ale nigdy nie są przepisywane, dzięki czemu pozostają poprawnym JSON-em.
+Obiekt powtarzający klucz jest dopasowywany tak, jak wysyła go dostawca,
+więc escapowany `<` w nim nie jest widziany; on też nigdy nie jest
+przepisywany. W streamie okno
 argumentów każdego wywołania jest dopasowywane tak, jak dostawca je wysyła,
 tylko wewnątrz literałów łańcuchowych JSON; kontekst literału jest przenoszony
 z wcześniejszych okien wywołania, więc wartość dłuższa niż okno jest
