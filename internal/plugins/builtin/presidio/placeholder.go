@@ -65,23 +65,29 @@ func spellings(c string) []string {
 	return out
 }
 
-// lastSpelling returns the position of the latest of spellings in s, or
-// -1.
+// lastSpelling returns the byte position of the latest of spellings in s,
+// or -1 — compared without regard to case, as the pattern matches one.
 func lastSpelling(s string, spellings []string) int {
 	at := -1
 	for _, sp := range spellings {
-		if i := strings.LastIndex(s, sp); i > at {
-			at = i
+		for i := len(s) - len(sp); i > at; i-- {
+			if i >= 0 && strings.EqualFold(s[i:i+len(sp)], sp) {
+				at = i
+				break
+			}
 		}
 	}
 	return at
 }
 
-// hasSpelling reports whether s contains any of spellings.
+// hasSpelling reports whether s contains any of spellings, without
+// regard to case.
 func hasSpelling(s string, spellings []string) bool {
 	for _, sp := range spellings {
-		if strings.Contains(s, sp) {
-			return true
+		for i := 0; i+len(sp) <= len(s); i++ {
+			if strings.EqualFold(s[i:i+len(sp)], sp) {
+				return true
+			}
 		}
 	}
 	return false
@@ -138,7 +144,10 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	f := &placeholderFormat{format: format, hashed: id == 1, hints: string(format[0]) + `\\&`}
 	f.numberFirst = strings.Index(format, f.numberTok()) < strings.Index(format, entityToken)
 	f.edges = f.entityEdges()
-	if i := strings.Index(format, entityToken); i >= 0 {
+	// What precedes the first token and follows the last one — not the
+	// text before the entity, which for a number-first format still
+	// holds the number token and never appears rendered.
+	if i := strings.IndexByte(format, '{'); i >= 0 {
 		f.open = format[:i]
 	}
 	if i := strings.LastIndexAny(format, "}"); i >= 0 && i+1 <= len(format) {

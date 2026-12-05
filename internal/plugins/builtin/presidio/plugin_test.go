@@ -1075,6 +1075,57 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 		assert.True(t, res.End.NoStore, "not lost at the cap cut inside %q", opening)
 	}
 
+	// A number-first format: the opening is what precedes the first
+	// token, not the text before the entity.
+	nf := newPlugin(t, a, `{"placeholder_format": "[{n}_{entity}]", "restore": true}`)
+	sn := plugintest.Exchange(nil, nil)
+	sn.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), nf, sn, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap+2) + "[7_PERSON"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "]" + strings.Repeat("y", reasoningCap-6)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "not lost at the cap cut in a number-first format")
+
+	// The pattern matches without regard to case; so does the cut guard.
+	lc := newPlugin(t, a, `{"placeholder_format": "[pii:{entity}_{n}]", "restore": true}`)
+	slc := plugintest.Exchange(nil, nil)
+	slc.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), lc, slc, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap+2) + "[PII:pers"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "on_7]yyy" + strings.Repeat("y", reasoningCap-12)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "a lower-case opening holds the placeholder together too")
+
+	// A placeholder longer than the carry: the cut cannot move before its
+	// opening, so it is counted as kept.
+	digits := strings.Repeat("1", 600)
+	sd := plugintest.Exchange(nil, nil)
+	sd.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), p, sd, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-45) + "<PERSON_" + digits},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: ">" + strings.Repeat("y", reasoningCap-73)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "an opening further back than the carry still counts")
+
+	// Reasoning no rewrite touches outside the Responses API — a restore
+	// off, or a signed delta — is counted the same way.
+	off := newPlugin(t, a, `{"placeholder_format": "<{entity}_{n}>", "restore": false}`)
+	so := plugintest.Exchange(nil, nil)
+	res, err = plugintest.RunStream(context.Background(), off, so, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_7>"},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "reasoning without a restore")
+	ss := plugintest.Exchange(nil, nil)
+	res, err = plugintest.RunStream(context.Background(), p, ss, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Signed: true, Text: "About <PERSON_aaaaaaaaaaaa>"},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "signed reasoning")
+
 	// A host without a Values bag: nothing is kept, nothing counted, no
 	// panic on the way.
 	x = plugintest.Exchange(nil, plugintest.Completion("Done."))

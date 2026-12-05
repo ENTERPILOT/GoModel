@@ -42,9 +42,10 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	if err != nil {
 		return pluginapi.StreamDecision{}, err
 	}
-	if ev.Kind == pluginapi.EventReasoningDelta && !restoresReasoning(x) {
-		// A Responses client replays reasoning as it is: its placeholders
-		// are not touched, only counted when the stream ends, so the reply
+	if ev.Kind == pluginapi.EventReasoningDelta && (!restoresReasoning(x) || !p.restore || ev.Signed) {
+		// Reasoning no rewrite touches — a Responses client replays it as
+		// it is, a restore is off, or the provider signed it: its
+		// placeholders are only counted when the stream ends, so the reply
 		// stays out of the response cache.
 		p.keepReasoning(x, ev, m)
 		return pluginapi.Pass(), nil
@@ -55,10 +56,7 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	restore := p.restore
 	var spans []span
 	switch ev.Kind {
-	case pluginapi.EventReasoningDelta:
-		if !restore || ev.Signed {
-			return pluginapi.Pass(), nil
-		}
+	case pluginapi.EventReasoningDelta: // reasoning no rewrite touches left above
 	case pluginapi.EventToolCallDelta, pluginapi.EventTextDelta:
 		if ev.Kind == pluginapi.EventToolCallDelta {
 			restore = restore && p.restoresTool(ev.Tool)
@@ -162,15 +160,20 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent,
 		// spellings — within reasoningCarry of it: the rest of that
 		// placeholder may come with the next delta.
 		cut := s[:len(s)-reasoningCap]
+		straddles := false
 		if m.format.open != "" {
-			from := max(0, len(cut)-reasoningCarry)
-			if i := lastSpelling(cut[from:], m.format.openings); i >= 0 {
-				if i += from; !hasSpelling(cut[i:], m.format.closings) {
+			if i := lastSpelling(cut, m.format.openings); i >= 0 && !hasSpelling(cut[i:], m.format.closings) {
+				if len(cut)-i <= reasoningCarry {
 					cut = cut[:i]
+				} else {
+					straddles = true // longer than the carry: counted as kept
 				}
 			}
 		}
 		n := m.format.countIn(cut, false)
+		if straddles {
+			n++
+		}
 		if rep := p.streamReport(x); rep != nil {
 			rep.mu.Lock()
 			rep.left += n
