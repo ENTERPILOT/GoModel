@@ -799,8 +799,10 @@ streamie placeholder rozdzielony między delta jest zastępowany, gdy zamyka si�
 okno — wymaga to `stream_lookbehind` co najmniej tak długiego jak placeholder; krótszy
 lub 0 zostawia rozdzielony bez zmian. `warn` i `block` buforują cały strumień, więc
 klient dostaje pierwszy token dopiero, gdy odpowiedź jest kompletna. Klucz obiektu w
-argumentach wywołań narzędzi nigdy nie jest analizowany ani przepisywany; placeholder
-w nim mimo to liczy się do `unmapped`, ale `replace` go nie dosięga.
+argumentach wywołań narzędzi nigdy nie jest analizowany ani przepisywany. Dla narzędzia,
+którego wartości są przywracane, placeholder w nim liczy się do `unmapped` — `replace` go
+nie dosięga; dla narzędzia, które zachowuje swoje placeholdery, trzyma tylko odpowiedź poza
+cache'em.
 
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
 `<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod

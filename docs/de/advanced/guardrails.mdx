@@ -828,8 +828,10 @@ Stream wird ein über Deltas verteilter Platzhalter ersetzt, sobald sein Fenster
 schließt — dafür muss `stream_lookbehind` mindestens so lang sein wie der Platzhalter;
 kürzer oder 0 lässt ihn, wie er ist. `warn` und `block` puffern den ganzen Stream, der
 Client bekommt das erste Token also erst, wenn die Antwort vollständig ist. Ein
-Objektschlüssel von Tool-Argumenten wird nie analysiert oder umgeschrieben; ein
-Platzhalter darin zählt für `unmapped` trotzdem, `replace` erreicht ihn aber nicht.
+Objektschlüssel von Tool-Argumenten wird nie analysiert oder umgeschrieben. Für ein Tool,
+dessen Werte restauriert werden, zählt ein Platzhalter darin für `unmapped` — `replace`
+erreicht ihn nicht; für ein Tool, das seine Platzhalter behält, hält er die Antwort nur aus
+dem Cache fern.
 
 **Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
 `<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter

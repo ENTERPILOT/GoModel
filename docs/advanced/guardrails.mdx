@@ -778,8 +778,9 @@ in a stream, a placeholder split across deltas is replaced when its window close
 which needs `stream_lookbehind` of at least the placeholder's length; shorter, or 0,
 leaves a split one as it is. `warn` and `block` buffer the whole stream, so the client
 gets its first token only once the reply is complete. An object key of tool-call
-arguments is neither analyzed nor rewritten; a placeholder in one counts for `unmapped`
-all the same, and `replace` does not reach it.
+arguments is neither analyzed nor rewritten. For a tool whose values are restored, a
+placeholder in one counts for `unmapped` all the same — `replace` does not reach it; for a
+tool that keeps its placeholders, it only keeps the reply out of the cache.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
