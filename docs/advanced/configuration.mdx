@@ -222,9 +222,10 @@ With `hard`:
   trace, so importing the same token again makes it work again. A key the
   import itself deactivates (`"enabled": false`) is kept for that reason.
 - Without a master key, stored keys are what makes the gateway require a
-  credential, so the last one is never removed: it is deactivated, and deleting
-  it then returns `409 auth_key_last_key`. Set `GOMODEL_MASTER_KEY` or
-  `MASTER_KEY_DISABLED=true` to remove it.
+  credential, so a key is removed only while another key that is not
+  deactivated exists. Otherwise it is deactivated and kept, and deleting it
+  again returns `409 auth_key_last_key`. Create a new key first, or set
+  `GOMODEL_MASTER_KEY` or `MASTER_KEY_DISABLED=true`, to remove it.
 
 #### Serving HTTPS
 

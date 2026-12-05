@@ -576,8 +576,8 @@ func TestServiceHardDeleteRemovesAnInactiveKey(t *testing.T) {
 	require.ErrorIs(t, service.Delete(ctx, issued.ID), ErrNotFound)
 }
 
-// With no master key the stored keys are what keeps the gateway closed, so
-// the last record survives a hard delete: the key is revoked, never removed.
+// With no master key the stored keys are what keeps the gateway closed, so a
+// record is removed only while another key that was never deactivated stays.
 func TestServiceHardDeleteKeepsTheLastKey(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore()
@@ -600,6 +600,46 @@ func TestServiceHardDeleteKeepsTheLastKey(t *testing.T) {
 	require.ErrorIs(t, service.Delete(ctx, last.ID), ErrLastKey)
 	require.Contains(t, store.keys, last.ID)
 	require.ErrorIs(t, service.Delete(ctx, "missing"), ErrNotFound)
+
+	// A new key takes over, and the old record can go.
+	_, err = service.Create(ctx, CreateInput{Name: "replacement"})
+	require.NoError(t, err)
+	require.NoError(t, service.Delete(ctx, last.ID))
+	require.NotContains(t, store.keys, last.ID)
+}
+
+// Two gateway instances deleting the last two keys at once must not both
+// remove their record: each deactivates its key before it looks for another
+// one, so the second to look finds none and keeps its own.
+func TestServiceConcurrentHardDeletesNeverEmptyStorage(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	opts := []Option{WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true)}
+	instanceA, err := NewService(store, opts...)
+	require.NoError(t, err)
+	instanceB, err := NewService(store, opts...)
+	require.NoError(t, err)
+	first, err := instanceA.Create(ctx, CreateInput{Name: "first"})
+	require.NoError(t, err)
+	second, err := instanceA.Create(ctx, CreateInput{Name: "second"})
+	require.NoError(t, err)
+	require.NoError(t, instanceB.Refresh(ctx))
+
+	// Instance B has started deleting the second key: it is deactivated in
+	// storage, and B has not yet looked for another key.
+	require.NoError(t, store.Deactivate(ctx, second.ID, time.Now().UTC()))
+
+	// Instance A still caches the second key as active, and keeps its record.
+	require.NoError(t, instanceA.Delete(ctx, first.ID))
+	require.Contains(t, store.keys, first.ID)
+
+	// Instance B finishes, and keeps its record too.
+	require.NoError(t, instanceB.Delete(ctx, second.ID))
+	require.Len(t, store.keys, 2)
+	require.ErrorIs(t, instanceB.Delete(ctx, second.ID), ErrLastKey)
+	require.ErrorIs(t, instanceA.Delete(ctx, first.ID), ErrLastKey)
+	assert.True(t, instanceA.Enabled())
+	assert.True(t, instanceB.Enabled())
 }
 
 // A key the source gateway blocked stays stored under the hard policy, so a

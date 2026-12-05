@@ -46,8 +46,7 @@ type Service struct {
 	tokenPrefix string
 	// deletionPolicy decides what Delete does; see DeletionPolicy.
 	deletionPolicy DeletionPolicy
-	// keepLastKey stops a hard delete from removing the only stored key; see
-	// WithKeepLastKey.
+	// keepLastKey stops hard deletes from emptying storage; see WithKeepLastKey.
 	keepLastKey bool
 
 	mu       sync.RWMutex
@@ -91,7 +90,8 @@ func WithDeletionPolicy(policy DeletionPolicy) Option {
 	}
 }
 
-// WithKeepLastKey makes a hard delete keep the only stored key. Set it when
+// WithKeepLastKey makes a hard delete keep a key's record unless another key
+// that is not deactivated stays stored; see Service.Delete. Set it when
 // nothing but the stored keys makes the gateway require a credential: with
 // none left, Enabled turns false and every endpoint opens.
 func WithKeepLastKey(keep bool) Option {
@@ -589,8 +589,9 @@ func (s *Service) DeletionPolicy() DeletionPolicy {
 
 // Delete applies the deletion policy to a key: DeletionPolicyHard removes its
 // record, the other policies deactivate it. Under WithKeepLastKey a hard
-// delete of the only stored key deactivates it instead, so a leaked key can
-// always be revoked, and returns ErrLastKey once it is already inactive.
+// delete removes the record only while another key that is not deactivated
+// stays stored. Otherwise the key is deactivated and kept, so a leaked key can
+// always be revoked, and Delete returns ErrLastKey once it is already inactive.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if s == nil {
 		return fmt.Errorf("auth key service is required")
@@ -603,16 +604,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		return newValidationError("auth key id is required", nil)
 	}
 	if s.keepLastKey {
-		// Another instance may have deleted keys since this one last loaded
-		// them, so count what storage holds now.
-		if err := s.Refresh(ctx); err != nil {
+		if kept, err := s.keepAsLastKey(ctx, id); kept || err != nil {
 			return err
-		}
-		if key, last := s.onlyKey(id); last {
-			if key.Enabled && key.DeactivatedAt == nil {
-				return s.Deactivate(ctx, id)
-			}
-			return ErrLastKey
 		}
 	}
 
@@ -624,12 +617,48 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// onlyKey returns the key stored under id when it is the only one cached.
-func (s *Service) onlyKey(id string) (AuthKey, bool) {
+// keepAsLastKey reports whether the record under id has to stay stored. It
+// deactivates the key first and only then reads storage for another key that
+// is not deactivated. Deactivation is permanent, so of two deletes racing for
+// the last two keys, on this or another gateway instance, at least one sees
+// the other's key already deactivated and keeps its own record. Counting the
+// records before deleting would let both through.
+func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
+	previous, err := s.viewByID(id)
+	wasActive := err == nil && previous.Enabled && previous.DeactivatedAt == nil
+
+	now := time.Now().UTC()
+	if err := s.store.Deactivate(ctx, id, now); err != nil {
+		return false, fmt.Errorf("deactivate auth key: %w", err)
+	}
+	s.applyDeactivate(id, now)
+	if err := s.Refresh(ctx); err != nil {
+		return true, err
+	}
+	if s.changed != nil {
+		s.changed(ctx)
+	}
+	if s.hasOtherLiveRecord(id) {
+		return false, nil
+	}
+	if wasActive {
+		return true, nil
+	}
+	return true, ErrLastKey
+}
+
+// hasOtherLiveRecord reports whether a key other than id is cached that was
+// never deactivated. An expired key counts: its record cannot be removed
+// without being deactivated first.
+func (s *Service) hasOtherLiveRecord(id string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	key, exists := s.snapshot.byID[id]
-	return key, exists && len(s.snapshot.byID) == 1
+	for otherID, key := range s.snapshot.byID {
+		if otherID != id && key.Enabled && key.DeactivatedAt == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Authenticate validates a presented bearer token against the in-memory snapshot

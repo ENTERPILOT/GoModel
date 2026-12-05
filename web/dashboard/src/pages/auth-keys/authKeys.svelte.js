@@ -511,9 +511,19 @@ class AuthKeysStore {
   }
 
   async deactivateKey(key) {
+    if (!key) {
+      return;
+    }
+    // The gateway applies its deletion policy whatever this page believes, so
+    // never confirm a "deactivate" before knowing it is not a permanent delete.
+    await runtimeConfig.ensureLoaded();
+    if (!runtimeConfig.loaded) {
+      flash.error(m.api_keys_deletion_policy_unknown());
+      return;
+    }
     // Captured up front so the confirmation, the request, and the flash agree.
     const hard = this.hardDelete;
-    if (!key || (!key.active && !hard)) {
+    if (!key.active && !hard) {
       return;
     }
     const name = this.displayName(key);

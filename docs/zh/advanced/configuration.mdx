@@ -137,7 +137,7 @@ API_KEY_DELETION_POLICY=hard
 - `POST /admin/auth-keys/{id}/deactivate` 会删除密钥，控制台会为每个密钥提供 **Delete**，包括此前已停用或已过期的密钥。启用该策略本身不会自动删除任何内容。
 - 用量和请求日志条目保留密钥 id，但不再显示其名称。
 - 被彻底删除的[导入的 LiteLLM 密钥](/zh/advanced/admin-endpoints)不留任何痕迹，因此再次导入同一 token 会使其重新生效。正因如此，由导入本身停用的密钥（`"enabled": false`）会保留在存储中。
-- 没有主密钥时，网关是否要求凭据取决于已存储的密钥，因此最后一个密钥永远不会被删除：它会被停用，此后再删除会返回 `409 auth_key_last_key`。设置 `GOMODEL_MASTER_KEY` 或 `MASTER_KEY_DISABLED=true` 后即可删除。
+- 没有主密钥时，网关是否要求凭据取决于已存储的密钥，因此只有在存在另一个未停用的密钥时才会删除密钥。否则该密钥会被停用并保留，再次删除会返回 `409 auth_key_last_key`。先创建一个新密钥，或设置 `GOMODEL_MASTER_KEY` 或 `MASTER_KEY_DISABLED=true`，即可将其删除。
 
 #### 提供 HTTPS 服务
 

@@ -589,5 +589,10 @@ func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
 		assert.Contains(t, rec.Body.String(), codeAuthKeyLastKey)
 		assert.Contains(t, rec.Body.String(), "GOMODEL_MASTER_KEY")
 		assert.Len(t, list(t, h), 1)
+
+		// With another key in place the old record can be removed.
+		createAuthKey(t, h, `{"name":"replacement"}`)
+		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
+		assert.Len(t, list(t, h), 1)
 	})
 }

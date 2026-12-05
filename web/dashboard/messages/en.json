@@ -1499,6 +1499,7 @@
   "api_keys_delete_confirm": "Permanently delete key \"{name}\"? Its record is removed and this cannot be undone.",
   "api_keys_delete_failed": "Failed to delete key.",
   "api_keys_delete_success": "Key \"{name}\" deleted.",
+  "api_keys_deletion_policy_unknown": "Could not load the gateway's API key deletion policy. Reload the page and try again.",
   "api_keys_name_required": "Name is required.",
   "api_keys_user_path_segments": "User path cannot contain \".\" or \"..\" segments.",
   "api_keys_user_path_colon": "User path cannot contain \":\" segments.",

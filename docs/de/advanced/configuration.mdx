@@ -243,10 +243,11 @@ Mit `hard`:
   wieder gültig macht. Ein Key, den der Import selbst deaktiviert
   (`"enabled": false`), bleibt deshalb gespeichert.
 - Ohne Master-Key sorgen die gespeicherten Keys dafür, dass das Gateway
-  Zugangsdaten verlangt. Der letzte wird daher nie entfernt: Er wird
-  deaktiviert, und ihn danach zu löschen liefert `409 auth_key_last_key`.
-  Setzen Sie `GOMODEL_MASTER_KEY` oder `MASTER_KEY_DISABLED=true`, um ihn zu
-  entfernen.
+  Zugangsdaten verlangt. Ein Key wird daher nur entfernt, solange ein anderer,
+  nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Erstellen
+  Sie zuerst einen neuen Key oder setzen Sie `GOMODEL_MASTER_KEY` bzw.
+  `MASTER_KEY_DISABLED=true`, um ihn zu entfernen.
 
 #### HTTPS ausliefern
 
