@@ -56,7 +56,7 @@
     <tbody>
       {#each store.visibleKeys as key (key.id)}
         {@const canWrite = access.allowsListed(key.user_path, "keys:write")}
-        {@const canGrant = access.allowsListed(key.user_path, "keys:grant_access")}
+        {@const canGrant = canWrite && access.allowsListed(key.user_path, "keys:grant_access")}
         <tr class:auth-key-row-deactivated={authKeyDeactivated(key)}>
           <td><HighlightText text={key.name} needle={store.filter} /></td>
           <td class="auth-key-description"><HighlightText text={key.description || "—"} needle={store.filter} /></td>

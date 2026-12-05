@@ -293,8 +293,8 @@ do zapisu te, które go zmieniają; `write` nie zawiera `read`.
   klucz jest administratorem tego poddrzewa, a dla passthrough oba
   uprawnienia na `/`, bo sięga on bezpośrednio konta dostawcy. Wymaga go też
   import, który przenosi klucz mający już którąś z flag.
-- Zapis użytkowników, budżetów lub limitów zapytań odpowiada listą, którą
-  zwraca odpowiadający mu `GET`. Lista ta podlega uprawnieniu do odczytu:
+- Zapis, usunięcie lub reset pojedynczego użytkownika, budżetu albo limitu
+  zapytań odpowiada listą, którą zwraca odpowiadający mu `GET`. Lista ta podlega uprawnieniu do odczytu:
   obejmuje poddrzewo, na które je nadano, a bez uprawnienia do odczytu zapis
   odpowiada `204` bez treści.
 - Endpointy administracyjne dodane przez rozszerzenie wymagają

@@ -21,8 +21,11 @@
   import * as m from "$lib/paraglide/messages.js";
 
   // Creating or editing a guardrail from here is a guardrail write, which
-  // workflows:write does not include.
-  const canWriteGuardrails = $derived(access.canGlobally("guardrails:write"));
+  // workflows:write does not include; its editor also reads the guardrail
+  // types and definitions.
+  const canWriteGuardrails = $derived(
+    access.canGlobally("guardrails:read") && access.canGlobally("guardrails:write"),
+  );
 </script>
 
 <EditorDialog

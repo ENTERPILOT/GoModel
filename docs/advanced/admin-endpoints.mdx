@@ -295,8 +295,8 @@ prompts and responses.
   such a key is an admin of that subtree, and with both permissions over `/`
   for passthrough access, which reaches the provider account directly. An
   import that moves a key which already has either flag needs it too.
-- A write to users, budgets, or rate limits answers with the list its `GET`
-  returns. That list follows the read permission: it covers the subtree the
+- Saving, deleting, or resetting one user, budget, or rate limit answers with
+  the list its `GET` returns. That list follows the read permission: it covers the subtree the
   read permission is held over, and without the read permission the write
   answers `204` with no body.
 - Admin endpoints added by an extension need `settings:read` for a `GET` or

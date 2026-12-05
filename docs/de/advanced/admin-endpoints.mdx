@@ -297,8 +297,8 @@ Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
   Berechtigungen auf `/` bei Passthrough-Zugriff, der das Provider-Konto
   direkt erreicht. Ein Import, der einen Key verschiebt, der eines der Flags
   bereits besitzt, verlangt es ebenfalls.
-- Ein Schreibzugriff auf Nutzer, Budgets oder Rate Limits antwortet mit der
-  Liste, die das zugehörige `GET` liefert. Diese Liste folgt der
+- Das Speichern, Löschen oder Zurücksetzen eines einzelnen Nutzers, Budgets
+  oder Rate Limits antwortet mit der Liste, die das zugehörige `GET` liefert. Diese Liste folgt der
   Leseberechtigung: Sie umfasst den Teilbaum, für den die Leseberechtigung
   gilt; ohne Leseberechtigung antwortet der Schreibzugriff mit `204` ohne
   Body.
