@@ -1,9 +1,11 @@
 package presidio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +20,10 @@ const (
 	Code = "presidio_pii"
 	// CodeBlocked marks a detection of a block_entities type.
 	CodeBlocked = "presidio_blocked_entity"
+	// CodeScopeMismatch marks a request whose allocating presidio instances
+	// disagree on id_salt or id_salt_scope: a configuration error, refused
+	// whatever fail_mode says.
+	CodeScopeMismatch = "presidio_scope_mismatch"
 )
 
 // mappingKey is the Exchange.Values key of the request's placeholder table.
@@ -62,6 +68,10 @@ type report struct {
 	blocked      string
 	replacements int
 	restored     int
+	// left counts the placeholders a restore left in the response: such a
+	// reply must not be stored in the response cache, where another
+	// client's request could replay it.
+	left int
 }
 
 func newReport() *report {
@@ -124,7 +134,13 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 	if x == nil || x.Prompt == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return p.scopeBlock(err), nil
+	}
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
 	var jobs []job
 	for _, t := range x.Prompt.TextTargets() {
 		if p.roles[t.Role] {
@@ -177,7 +193,13 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	if x == nil || x.Response == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return p.scopeBlock(err), nil
+	}
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
 	var jobs []job
 	for _, t := range x.Response.TextTargets() {
 		jobs = append(jobs, textJob(t, grant{}, x.Response.SetTargetText))
@@ -197,14 +219,31 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 		}
 	}
+	var kept []pluginapi.TextTarget
 	if restoresReasoning(x) {
 		for _, t := range x.Response.ReasoningTargets() {
 			j := textJob(t, grant{}, x.Response.SetTargetText)
 			j.restoreOnly = true
 			jobs = append(jobs, j)
 		}
+	} else {
+		// A Responses client replays reasoning as it is, so its
+		// placeholders stay; they are counted, so the reply stays out of
+		// the response cache like any other that keeps one.
+		kept = x.Response.ReasoningTargets()
 	}
 	rep := newReport()
+	// Per choice and concatenated: a placeholder may be split across two
+	// reasoning parts of one choice.
+	byChoice := map[int]string{}
+	for _, t := range kept {
+		byChoice[t.Choice] += t.Text
+	}
+	for _, text := range byChoice {
+		rep.mu.Lock()
+		rep.left += m.format.countIn(text, false)
+		rep.mu.Unlock()
+	}
 	if err := p.run(ctx, jobs, m, rep, pass{restore: p.restore, requestID: x.Meta.RequestID}); err != nil {
 		return pluginapi.Decision{}, err
 	}
@@ -228,6 +267,21 @@ func (p *Plugin) roleFilter() roleFilter {
 
 // operationResponses is the [pluginapi.Meta] Operation of /v1/responses.
 const operationResponses = "responses"
+
+// errScopeMismatch is the one configuration error a request can meet at
+// runtime; it is answered with a block, never with an error that fail_mode
+// could turn into a pass.
+var errScopeMismatch = errors.New("id_salt_scope or id_salt differs between the presidio instances of one request")
+
+// scopeBlock is the decision for errScopeMismatch: a block on every phase
+// and whatever fail_mode or action the instance has, because an instance
+// that did not run would let its entities through unanonymized. The
+// status is the instance's block_status, as for any other block.
+func (p *Plugin) scopeBlock(err error) pluginapi.Decision {
+	return pluginapi.Block(p.enforcement.BlockStatus, CodeScopeMismatch, err.Error())
+}
+
+func isScopeMismatch(err error) bool { return errors.Is(err, errScopeMismatch) }
 
 // restoresReasoning reports whether response reasoning gets values back. A
 // Responses client replays reasoning items (summaries included) as they
@@ -389,6 +443,15 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 		}
 		rep.add(0, n)
 	}
+	if !ps.prompt {
+		// Counted whether or not a restore ran: a reply that keeps a
+		// placeholder (a fresh one from anonymize, one in a tool that
+		// keeps them, one the restore could not resolve) must not be
+		// cached under any scope.
+		rep.mu.Lock()
+		rep.left += m.format.countIn(out, ps.json)
+		rep.mu.Unlock()
+	}
 	return out
 }
 
@@ -412,20 +475,45 @@ func (r *report) add(replacements, restored int) {
 }
 
 // mapping returns the request's placeholder table, creating it on first
-// use. Without a Values bag (a host that runs hooks bare) a throwaway
-// table is used.
-func (p *Plugin) mapping(x *pluginapi.Exchange) *mapping {
+// use. The first instance that allocates placeholders ({id} with operator
+// replace) claims the table's key: its salt is what the IDs of the request
+// are keyed with. A later allocating instance with a different key is a
+// configuration error: the two promise different clients different IDs. A
+// checking or restoring instance inherits the table as it is. Without a
+// Values bag (a host that runs hooks bare) a throwaway table is used.
+func (p *Plugin) mapping(x *pluginapi.Exchange) (*mapping, error) {
 	if x.Values == nil {
-		return newMapping(p.placeholders, p.idSalt)
+		return newMapping(p.placeholders, p.idSaltFor(x.Meta.UserPath)), nil
 	}
 	if v, ok := x.Values.Get(mappingKey); ok {
 		if m, ok := v.(*mapping); ok {
-			return m
+			if !p.allocates() {
+				return m, nil
+			}
+			salt := p.idSaltFor(x.Meta.UserPath)
+			if m.salt == nil {
+				m.salt = salt // an unclaimed table: this instance's key
+				return m, nil
+			}
+			if !bytes.Equal(m.salt, salt) {
+				return nil, fmt.Errorf("%s: %w: the placeholder table is keyed by another instance, so its IDs would not keep this instance's clients apart", Name, errScopeMismatch)
+			}
+			return m, nil
 		}
 	}
-	m := newMapping(p.placeholders, p.idSalt)
+	salt := []byte(nil)
+	if p.allocates() {
+		salt = p.idSaltFor(x.Meta.UserPath)
+	}
+	m := newMapping(p.placeholders, salt)
 	x.Values.Set(mappingKey, m)
-	return m
+	return m, nil
+}
+
+// allocates reports whether this instance writes {id} placeholders into the
+// content: only then does the table's key decide whose IDs they are.
+func (p *Plugin) allocates() bool {
+	return p.placeholders.hashed && p.action == ActionAnonymize && p.operator == OperatorReplace
 }
 
 // decide turns the findings into the configured decision. A response
@@ -438,11 +526,11 @@ func (p *Plugin) decide(rep *report) pluginapi.Decision {
 		d = p.enforcement.Reject(CodeBlocked, detail)
 	case rep.found() && p.action != ActionAnonymize:
 		d = p.enforcement.Enforce(Code, detail)
-	case len(detail) == 0:
+	case len(detail) == 0 && rep.left == 0:
 		return pluginapi.Allow()
 	default:
 		d = pluginapi.Decision{Action: pluginapi.ActionAllow, Detail: detail}
 	}
-	d.NoStore = rep.restored > 0
+	d.NoStore = rep.restored > 0 || rep.left > 0
 	return d
 }
