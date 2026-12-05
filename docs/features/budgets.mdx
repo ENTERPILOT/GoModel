@@ -39,7 +39,9 @@ spend already stored, and a failover target over its budget is skipped. Usage is
 not yet see the requests of the batch being collected, nor requests still
 running, such as long streams. Those requests complete, and their spend counts
 toward the budget once written, under the budget's cost basis and the
-[non-billable provider](#non-billable-providers) rules. How far spend can pass
+[non-billable provider](#non-billable-providers) rules. Stored spend is read at
+most once a second for each budget, so a limit takes effect up to a second
+after the spend that reaches it is stored. How far spend can pass
 a limit depends on traffic and request length, and grows while storage writes
 are slow, so leave headroom when a budget is a customer's credit limit. Usage
 entries that are never stored, because the buffer (`USAGE_BUFFER_SIZE`) is
