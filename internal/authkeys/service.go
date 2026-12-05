@@ -582,13 +582,17 @@ func (s *Service) Deactivate(ctx context.Context, id string) error {
 // That keeps a live key from vanishing in one step, and keeps the gateway from
 // losing its last key, which would turn authentication off when no master key
 // is set. Request logs and usage keep the key's id either way.
-func (s *Service) Delete(ctx context.Context, id string) error {
+//
+// It returns the key as it stands after the deletion, or as it stood before
+// it under hard, so callers can record which key went; only ID is set when
+// the key is unknown to this instance.
+func (s *Service) Delete(ctx context.Context, id string) (AuthKey, error) {
 	if s == nil {
-		return fmt.Errorf("auth key service is required")
+		return AuthKey{}, fmt.Errorf("auth key service is required")
 	}
 	id = normalizeID(id)
 	if id == "" {
-		return newValidationError("auth key id is required", nil)
+		return AuthKey{}, newValidationError("auth key id is required", nil)
 	}
 	switch s.DeletionPolicy() {
 	case DeletionPolicySoftAndHide:
@@ -596,49 +600,60 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	case DeletionPolicyHard:
 		return s.deleteInactive(ctx, id)
 	default:
-		return s.Deactivate(ctx, id)
+		if err := s.Deactivate(ctx, id); err != nil {
+			return AuthKey{}, err
+		}
+		return s.keyOrID(id), nil
 	}
 }
 
-func (s *Service) hide(ctx context.Context, id string) error {
+func (s *Service) hide(ctx context.Context, id string) (AuthKey, error) {
 	now := time.Now().UTC()
 	if err := s.store.Hide(ctx, id, now); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return ErrNotFound
+			return AuthKey{}, ErrNotFound
 		}
-		return fmt.Errorf("hide auth key: %w", err)
+		return AuthKey{}, fmt.Errorf("hide auth key: %w", err)
 	}
 	s.applyDeactivate(id, now, true)
 	s.refreshBestEffort(ctx, "hide")
-	return nil
+	return s.keyOrID(id), nil
 }
 
-func (s *Service) deleteInactive(ctx context.Context, id string) error {
+func (s *Service) deleteInactive(ctx context.Context, id string) (AuthKey, error) {
 	now := time.Now().UTC()
 	key, exists := s.keyByID(id)
 	if !exists || key.Active(now) {
 		// Another instance may have created or deactivated the key since
 		// this one last loaded keys; decide on the stored state.
 		if err := s.Refresh(ctx); err != nil {
-			return err
+			return AuthKey{}, err
 		}
 		if key, exists = s.keyByID(id); !exists {
-			return ErrNotFound
+			return AuthKey{}, ErrNotFound
 		}
 	}
 	if key.Active(now) {
-		return ErrActive
+		return AuthKey{}, ErrActive
 	}
 	if err := s.store.DeleteInactive(ctx, id, now); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			s.refreshBestEffort(ctx, "delete")
-			return ErrNotFound
+			return AuthKey{}, ErrNotFound
 		}
-		return fmt.Errorf("delete auth key: %w", err)
+		return AuthKey{}, fmt.Errorf("delete auth key: %w", err)
 	}
 	s.applyDelete(id)
 	s.refreshBestEffort(ctx, "delete")
-	return nil
+	return key, nil
+}
+
+// keyOrID returns the cached key with id, or a key carrying only the id.
+func (s *Service) keyOrID(id string) AuthKey {
+	if key, ok := s.keyByID(id); ok {
+		return key
+	}
+	return AuthKey{ID: id}
 }
 
 func (s *Service) keyByID(id string) (AuthKey, bool) {

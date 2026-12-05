@@ -1,9 +1,13 @@
 package admin
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/authkeys"
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 )
 
@@ -149,6 +154,103 @@ func TestDeleteAuthKeyScoped(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+// captureLogs routes the default logger into a buffer for one test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	return &buf
+}
+
+// deletionLogs returns the "auth key deleted" records in buf.
+func deletionLogs(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record), line)
+		if record["msg"] == "auth key deleted" {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+func TestDeleteAuthKeyLogsHideAndHardDeletion(t *testing.T) {
+	now := time.Now().UTC()
+	key := func(id, userPath string) authkeys.AuthKey {
+		return authkeys.AuthKey{
+			ID: id, Name: "name-" + id, UserPath: userPath,
+			RedactedValue: "sk_gom_...redacted-" + id, SecretHash: "secret-hash-" + id,
+			DeactivatedAt: &now, CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	for _, policy := range []authkeys.DeletionPolicy{authkeys.DeletionPolicySoftAndHide, authkeys.DeletionPolicyHard} {
+		t.Run(string(policy), func(t *testing.T) {
+			h := newAuthKeyDeleteHandler(t, policy, newAuthKeyTestStore(key("root", ""), key("alpha", "/team/alpha/svc")))
+			buf := captureLogs(t)
+
+			// A global admin, here the master key, with a request id.
+			c, rec := scopedRequest(t, http.MethodDelete, "/admin/auth-keys/root", "", "", echotest.WithPathValue("id", "root"))
+			c.SetRequest(c.Request().WithContext(core.WithRequestID(c.Request().Context(), "req-delete-1")))
+			require.NoError(t, h.DeleteAuthKey(c))
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+			// A scoped admin authenticated with a managed key.
+			c, rec = scopedRequest(t, http.MethodDelete, "/admin/auth-keys/alpha", "", scopeAlpha, echotest.WithPathValue("id", "alpha"))
+			c.SetRequest(c.Request().WithContext(core.WithAuthKeyID(c.Request().Context(), "admin-key-7")))
+			require.NoError(t, h.DeleteAuthKey(c))
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+			records := deletionLogs(t, buf)
+			require.Len(t, records, 2)
+
+			global := records[0]
+			assert.Equal(t, "INFO", global["level"])
+			assert.Equal(t, "root", global["auth_key_id"])
+			assert.Equal(t, "name-root", global["auth_key_name"])
+			assert.Empty(t, global["user_path"])
+			assert.Equal(t, string(policy), global["deletion_policy"])
+			assert.Equal(t, "global", global["admin_scope"])
+			assert.NotContains(t, global, "admin_user_path")
+			assert.NotContains(t, global, "admin_auth_key_id")
+			assert.Equal(t, "req-delete-1", global["request_id"])
+
+			scoped := records[1]
+			assert.Equal(t, "alpha", scoped["auth_key_id"])
+			assert.Equal(t, "name-alpha", scoped["auth_key_name"])
+			assert.Equal(t, "/team/alpha/svc", scoped["user_path"])
+			assert.Equal(t, string(policy), scoped["deletion_policy"])
+			assert.Equal(t, "user_path", scoped["admin_scope"])
+			assert.Equal(t, scopeAlpha, scoped["admin_user_path"])
+			assert.Equal(t, "admin-key-7", scoped["admin_auth_key_id"])
+
+			output := buf.String()
+			assert.NotContains(t, output, "secret-hash-", "the secret hash is never logged")
+			assert.NotContains(t, output, "redacted-", "the token is never logged, not even redacted")
+		})
+	}
+}
+
+// Soft deletion only deactivates, and refused or failed deletions change
+// nothing: none of them writes the audit line.
+func TestDeleteAuthKeyDoesNotLogWithoutAHideOrRemoval(t *testing.T) {
+	soft := newAuthKeyDeleteHandler(t, authkeys.DeletionPolicySoft, newAuthKeyTestStore(deleteTestKeys()...))
+	hard := newAuthKeyDeleteHandler(t, authkeys.DeletionPolicyHard, newAuthKeyTestStore(deleteTestKeys()...))
+	buf := captureLogs(t)
+
+	assert.Equal(t, http.StatusNoContent, deleteAuthKey(t, soft, "deactivated", "").Code)
+	assert.Equal(t, http.StatusConflict, deleteAuthKey(t, hard, "active", "").Code)
+	assert.Equal(t, http.StatusNotFound, deleteAuthKey(t, hard, "missing", "").Code)
+	assert.Equal(t, http.StatusNotFound, deleteAuthKey(t, hard, "deactivated", scopeAlpha).Code)
+	assert.Empty(t, deletionLogs(t, buf))
 }
 
 func TestListUsersLeavesOutHiddenKeys(t *testing.T) {

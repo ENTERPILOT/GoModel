@@ -488,8 +488,42 @@ func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 // auth_key_active otherwise). Request logs and usage are never touched.
 func (h *Handler) DeleteAuthKey(c *echo.Context) error {
 	return h.authKeyStateChange(c, func(ctx context.Context, id string) error {
-		return h.authKeys.Delete(ctx, id)
+		key, err := h.authKeys.Delete(ctx, id)
+		if err != nil {
+			return err
+		}
+		logAuthKeyDeletion(c, key, h.authKeys.DeletionPolicy())
+		return nil
 	}, authKeyDeleteError)
+}
+
+// logAuthKeyDeletion records who hid or removed which key, since the dashboard
+// no longer shows it afterwards. A soft deletion only deactivates, so it is not
+// logged here. Only identifying fields are named: never the secret hash or the
+// redacted token.
+func logAuthKeyDeletion(c *echo.Context, key authkeys.AuthKey, policy authkeys.DeletionPolicy) {
+	if policy != authkeys.DeletionPolicySoftAndHide && policy != authkeys.DeletionPolicyHard {
+		return
+	}
+	ctx := c.Request().Context()
+	attrs := []any{
+		"auth_key_id", key.ID,
+		"auth_key_name", key.Name,
+		"user_path", key.UserPath,
+		"deletion_policy", string(policy),
+	}
+	if scope := requestScope(c); scope.Global() {
+		attrs = append(attrs, "admin_scope", "global")
+	} else {
+		attrs = append(attrs, "admin_scope", "user_path", "admin_user_path", scope.UserPath)
+	}
+	if callerKeyID := core.GetAuthKeyID(ctx); callerKeyID != "" {
+		attrs = append(attrs, "admin_auth_key_id", callerKeyID)
+	}
+	if requestID := strings.TrimSpace(core.GetRequestID(ctx)); requestID != "" {
+		attrs = append(attrs, "request_id", requestID)
+	}
+	slog.Info("auth key deleted", attrs...)
 }
 
 // authKeyStateChange runs change on the key the :id path parameter names,

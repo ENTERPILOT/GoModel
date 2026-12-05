@@ -17,6 +17,31 @@ func newDeleteTestService(t *testing.T, policy DeletionPolicy, store Store) *Ser
 	return service
 }
 
+// deleteErr runs Delete for tests that only check its error.
+func deleteErr(ctx context.Context, service *Service, id string) error {
+	_, err := service.Delete(ctx, id)
+	return err
+}
+
+// Delete returns the key it acted on, under hard as it was before removal,
+// so the admin API can log which key went.
+func TestServiceDeleteReturnsTheKey(t *testing.T) {
+	for _, policy := range []DeletionPolicy{DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard} {
+		t.Run(string(policy), func(t *testing.T) {
+			now := time.Now().UTC()
+			store := newTestStore(AuthKey{ID: "k1", Name: "ci", UserPath: "/team/alpha", SecretHash: "hash-k1", DeactivatedAt: &now, CreatedAt: now, UpdatedAt: now})
+			service := newDeleteTestService(t, policy, store)
+
+			key, err := service.Delete(context.Background(), "k1")
+			require.NoError(t, err)
+			assert.Equal(t, "k1", key.ID)
+			assert.Equal(t, "ci", key.Name)
+			assert.Equal(t, "/team/alpha", key.UserPath)
+			assert.Equal(t, policy == DeletionPolicySoftAndHide, key.Hidden())
+		})
+	}
+}
+
 func TestParseDeletionPolicy(t *testing.T) {
 	tests := []struct {
 		in      string
@@ -64,8 +89,8 @@ func TestServiceDeleteSoftDeactivatesAndKeepsTheKeyListed(t *testing.T) {
 	issued, err := service.Create(ctx, CreateInput{Name: "primary"})
 	require.NoError(t, err)
 
-	require.NoError(t, service.Delete(ctx, issued.ID))
-	require.NoError(t, service.Delete(ctx, issued.ID), "deleting again is a no-op")
+	require.NoError(t, deleteErr(ctx, service, issued.ID))
+	require.NoError(t, deleteErr(ctx, service, issued.ID), "deleting again is a no-op")
 
 	stored := store.keys[issued.ID]
 	assert.False(t, stored.Enabled)
@@ -76,7 +101,7 @@ func TestServiceDeleteSoftDeactivatesAndKeepsTheKeyListed(t *testing.T) {
 	assert.False(t, views[0].Active)
 	_, err = service.Authenticate(ctx, issued.Value)
 	require.ErrorIs(t, err, ErrInactive)
-	require.ErrorIs(t, service.Delete(ctx, "missing"), ErrNotFound)
+	require.ErrorIs(t, deleteErr(ctx, service, "missing"), ErrNotFound)
 }
 
 func TestServiceDeleteSoftAndHideKeepsTheRecord(t *testing.T) {
@@ -87,7 +112,7 @@ func TestServiceDeleteSoftAndHideKeepsTheRecord(t *testing.T) {
 	require.NoError(t, err)
 
 	// An active key is deactivated and hidden in one step.
-	require.NoError(t, service.Delete(ctx, issued.ID))
+	require.NoError(t, deleteErr(ctx, service, issued.ID))
 
 	stored := store.keys[issued.ID]
 	assert.False(t, stored.Enabled)
@@ -102,7 +127,7 @@ func TestServiceDeleteSoftAndHideKeepsTheRecord(t *testing.T) {
 	assert.True(t, service.Enabled())
 	_, err = service.Authenticate(ctx, issued.Value)
 	require.ErrorIs(t, err, ErrInactive)
-	require.ErrorIs(t, service.Delete(ctx, "missing"), ErrNotFound)
+	require.ErrorIs(t, deleteErr(ctx, service, "missing"), ErrNotFound)
 }
 
 func TestServiceDeleteHardRemovesOnlyInactiveKeys(t *testing.T) {
@@ -115,12 +140,12 @@ func TestServiceDeleteHardRemovesOnlyInactiveKeys(t *testing.T) {
 	issued, err := service.Create(ctx, CreateInput{Name: "primary"})
 	require.NoError(t, err)
 
-	require.ErrorIs(t, service.Delete(ctx, issued.ID), ErrActive)
+	require.ErrorIs(t, deleteErr(ctx, service, issued.ID), ErrActive)
 	require.Contains(t, store.keys, issued.ID, "an active key is never removed")
 
-	require.NoError(t, service.Delete(ctx, "expired"), "an expired key is inactive")
+	require.NoError(t, deleteErr(ctx, service, "expired"), "an expired key is inactive")
 	require.NoError(t, service.Deactivate(ctx, issued.ID))
-	require.NoError(t, service.Delete(ctx, issued.ID))
+	require.NoError(t, deleteErr(ctx, service, issued.ID))
 
 	assert.Empty(t, store.keys)
 	assert.Empty(t, service.ListViews())
@@ -128,7 +153,7 @@ func TestServiceDeleteHardRemovesOnlyInactiveKeys(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = service.Authenticate(ctx, issued.Value)
 	require.ErrorIs(t, err, ErrInvalidToken)
-	require.ErrorIs(t, service.Delete(ctx, issued.ID), ErrNotFound, "a deleted key is gone")
+	require.ErrorIs(t, deleteErr(ctx, service, issued.ID), ErrNotFound, "a deleted key is gone")
 }
 
 // A key another instance deactivated after this one last loaded keys is
@@ -141,12 +166,12 @@ func TestServiceDeleteHardReadsStoredStateWhenSnapshotIsStale(t *testing.T) {
 	service := newDeleteTestService(t, DeletionPolicyHard, store)
 
 	require.NoError(t, store.Deactivate(ctx, "k1", now))
-	require.NoError(t, service.Delete(ctx, "k1"))
+	require.NoError(t, deleteErr(ctx, service, "k1"))
 	assert.Empty(t, store.keys)
 
 	// Unknown to the snapshot but stored: reloaded, then judged.
 	store.keys["k2"] = AuthKey{ID: "k2", Name: "k2", SecretHash: "hash-k2", Enabled: true, CreatedAt: now, UpdatedAt: now}
-	require.ErrorIs(t, service.Delete(ctx, "k2"), ErrActive)
+	require.ErrorIs(t, deleteErr(ctx, service, "k2"), ErrActive)
 }
 
 func TestServiceDeleteNotifiesOtherInstances(t *testing.T) {
@@ -159,7 +184,7 @@ func TestServiceDeleteNotifiesOtherInstances(t *testing.T) {
 			notified := 0
 			service.SetChangeNotifier(func(context.Context) { notified++ })
 
-			require.NoError(t, service.Delete(ctx, "k1"))
+			require.NoError(t, deleteErr(ctx, service, "k1"))
 			assert.Equal(t, 1, notified)
 		})
 	}
@@ -167,7 +192,7 @@ func TestServiceDeleteNotifiesOtherInstances(t *testing.T) {
 
 func TestServiceDeleteRequiresID(t *testing.T) {
 	service := newDeleteTestService(t, DeletionPolicyHard, newTestStore())
-	err := service.Delete(context.Background(), "  ")
+	_, err := service.Delete(context.Background(), "  ")
 	require.Error(t, err)
 	assert.True(t, IsValidationError(err))
 }
