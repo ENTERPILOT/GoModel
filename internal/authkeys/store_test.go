@@ -337,6 +337,25 @@ func TestStore_Deactivate(t *testing.T) {
 	})
 }
 
+func TestStore_Delete(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		require.NoError(t, store.Create(ctx, newTestKey("key-gone", storeTestNow)))
+		require.NoError(t, store.Create(ctx, newTestKey("key-kept", storeTestNow)))
+
+		require.NoError(t, store.Delete(ctx, " key-gone "))
+		require.ErrorIs(t, store.Delete(ctx, "key-gone"), ErrNotFound)
+		require.ErrorIs(t, store.Delete(ctx, "missing"), ErrNotFound)
+
+		byID := listByID(t, store)
+		require.Len(t, byID, 1)
+		require.Contains(t, byID, "key-kept")
+
+		// The deleted key's secret hash is free again.
+		require.NoError(t, store.Create(ctx, newTestKey("key-gone", storeTestNow)))
+	})
+}
+
 func TestStore_UpdateImported(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()

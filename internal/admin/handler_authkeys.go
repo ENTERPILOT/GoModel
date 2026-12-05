@@ -507,7 +507,9 @@ func (h *Handler) updateAuthKey(c *echo.Context, req any, update func(ctx contex
 	return c.JSON(http.StatusOK, view)
 }
 
-// DeactivateAuthKey handles POST /admin/auth-keys/:id/deactivate
+// DeactivateAuthKey handles POST /admin/auth-keys/:id/deactivate. The key
+// stops authenticating; the deletion policy (API_KEY_DELETION_POLICY) decides
+// whether its record is kept or removed.
 func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 	var unavailableErr error
 	var deactivate func(context.Context, string) error
@@ -518,7 +520,7 @@ func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 			if err := h.requireAuthKeyInScope(c, id); err != nil {
 				return err
 			}
-			return h.authKeys.Deactivate(ctx, id)
+			return h.authKeys.Delete(ctx, id)
 		}
 	}
 	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", deactivate, authKeyWriteError)

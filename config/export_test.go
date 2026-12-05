@@ -309,6 +309,7 @@ var credentialFieldName = regexp.MustCompile(`(?i)(key|token|secret|password|cre
 var plainCredentialLookalikes = map[string]bool{
 	"server.user_path_header":                           true,
 	"server.auth_key_prefix":                            true,
+	"server.api_key_deletion_policy":                    true,
 	"server.client_ip_header":                           true,
 	"cache.model.redis.key":                             true,
 	"cache.response.simple.redis.key":                   true,

@@ -16,6 +16,7 @@ import { authKeyLabels } from "$lib/utils/authKeyLabels.js";
 import {
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
+  listedAuthKeys,
   defaultAuthKeyForm,
   duplicateNameWarning,
   filterAuthKeys,
@@ -56,16 +57,23 @@ class AuthKeysStore {
   // set when arriving from the Users page and cleared from the toolbar chip.
   userPathFilter = $state("");
 
+  // API_KEY_DELETION_POLICY: "soft-and-hide" keeps deactivated keys out of
+  // the table, and "hard" turns deactivating into a permanent delete that is
+  // also offered on keys that are already inactive.
+  deletionPolicy = $derived(runtimeConfig.flag("API_KEY_DELETION_POLICY"));
+  hardDelete = $derived(this.deletionPolicy === "hard");
+  listedKeys = $derived(listedAuthKeys(this.keys, this.deletionPolicy));
+
   visibleKeys = $derived(
     sortAuthKeys(
-      filterAuthKeys(this.keys, {
+      filterAuthKeys(this.listedKeys, {
         query: this.filter,
         showInactive: this.showInactive,
         userPath: this.userPathFilter,
       }),
     ),
   );
-  inactiveCount = $derived(countInactiveAuthKeys(this.keys));
+  inactiveCount = $derived(countInactiveAuthKeys(this.listedKeys));
   // Names by id, with the redacted token appended where two keys share a
   // name, for confirmations, flashes, and action labels.
   keyLabels = $derived(authKeyLabels(this.keys));
@@ -88,6 +96,7 @@ class AuthKeysStore {
 
   copyState = createCopyState({ logPrefix: "Failed to copy auth key:" });
 
+  // Resolves true only when the list was reloaded.
   async fetchKeys() {
     this.loading = true;
     this.error = "";
@@ -97,12 +106,12 @@ class AuthKeysStore {
         errorFallback: m.api_keys_load_failed(),
       });
       if (outcome.status === "stale") {
-        return;
+        return false;
       }
       if (outcome.status === "unavailable") {
         this.available = false;
         this.keys = [];
-        return;
+        return false;
       }
       if (outcome.status === "error") {
         // Any load failure keeps the last-known rows next to the inline
@@ -111,10 +120,11 @@ class AuthKeysStore {
           this.available = true;
         }
         this.error = outcome.error;
-        return;
+        return false;
       }
       this.available = true;
       this.keys = outcome.items;
+      return true;
     } finally {
       this.loading = false;
     }
@@ -525,22 +535,38 @@ class AuthKeysStore {
   }
 
   async deactivateKey(key) {
-    if (!key || !key.active) {
+    if (!key || this.deactivatingID === key.id) {
       return;
     }
-    if (!window.confirm(m.api_keys_deactivate_confirm({ name: this.displayName(key) }))) {
-      return;
-    }
-
+    // Set before the first await, so a second click while the policy loads
+    // cannot queue a second confirmation and request.
     this.deactivatingID = key.id;
     try {
+      // The gateway applies its deletion policy whatever this page believes,
+      // so never confirm a "deactivate" before knowing it is not a permanent
+      // delete.
+      await runtimeConfig.ensureLoaded();
+      if (!runtimeConfig.loaded) {
+        flash.error(m.api_keys_deletion_policy_unknown());
+        return;
+      }
+      // Captured up front so the confirmation, the request, and the flash agree.
+      const hard = this.hardDelete;
+      if (!key.active && !hard) {
+        return;
+      }
+      const name = this.displayName(key);
+      if (!window.confirm(hard ? m.api_keys_delete_confirm({ name }) : m.api_keys_deactivate_confirm({ name }))) {
+        return;
+      }
+
       const outcome = await sendAdminMutation(
         "/admin/auth-keys/" + encodeURIComponent(key.id) + "/deactivate",
         "POST",
         undefined,
         {
-          label: "deactivate API key",
-          errorFallback: m.api_keys_deactivate_failed(),
+          label: hard ? "delete API key" : "deactivate API key",
+          errorFallback: hard ? m.api_keys_delete_failed() : m.api_keys_deactivate_failed(),
           unavailableMessage: m.api_keys_feature_unavailable(),
         },
       );
@@ -554,13 +580,28 @@ class AuthKeysStore {
       }
       if (outcome.status === "error") {
         if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to deactivate auth key:", outcome.result.status, outcome.error);
+          console.error(
+            hard ? "Failed to delete auth key:" : "Failed to deactivate auth key:",
+            outcome.result.status,
+            outcome.error,
+          );
         }
         flash.error(outcome.error);
         return;
       }
-      flash.success(m.api_keys_deactivate_success({ name: this.displayName(key) }));
-      void this.fetchKeys();
+      const reloaded = await this.fetchKeys();
+      // Without a master key the gateway keeps the record of a key it cannot
+      // safely remove and only deactivates it, so claim a delete, or a kept
+      // record, only when a fresh list shows which one happened.
+      if (!hard) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else if (!reloaded) {
+        flash.success(m.api_keys_revoke_success({ name }));
+      } else if (this.keys.some((other) => other.id === key.id)) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else {
+        flash.success(m.api_keys_delete_success({ name }));
+      }
     } finally {
       this.deactivatingID = "";
     }
