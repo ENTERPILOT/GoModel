@@ -766,7 +766,10 @@ func (sc *OpenAIResponsesStreamConverter) Read(p []byte) (n int, err error) {
 					continue
 				}
 
-				if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+				// SSE allows the field name with or without a space before
+				// the value; both spellings carry a chunk.
+				if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+					data = bytes.TrimLeft(data, " ")
 					if bytes.Equal(data, []byte("[DONE]")) {
 						sc.sawFinish = true
 						sc.appendTerminalEvents()
