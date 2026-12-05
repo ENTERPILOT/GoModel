@@ -104,17 +104,20 @@ zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
 
 Gewähren Sie Passthrough-Zugriff beim Erstellen eines Keys
 (`"api_access": ["standard", "passthrough"]` bei `POST /admin/auth-keys`), auf
-der Seite API Keys im Dashboard oder später. `"passthrough_access": true` und
-`PUT /admin/auth-keys/{id}/passthrough-access` funktionieren weiterhin. Nur ein globales Admin-Credential (der Master-Key oder
+der Seite API Keys im Dashboard oder später mit
+`PUT /admin/auth-keys/{id}/passthrough-access`, das `passthrough` zur Liste
+des Keys hinzufügt und die übrigen Einträge behält (`PUT .../api-access`
+ersetzt die ganze Liste). `"passthrough_access": true` beim Erstellen
+funktioniert weiterhin. Nur ein globales Admin-Credential (der Master-Key oder
 ein Dashboard-Key ohne User Path) kann ihn gewähren, da ein Passthrough-Key über
 jeden User Path hinausreicht; ein auf einen User Path beschränkter Admin erhält
 `403 admin_scope_denied`, kann den Zugriff aber entziehen.
 
 ```bash
-curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
+curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access" \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"api_access": ["standard", "passthrough"]}'
+  -d '{"passthrough_access": true}'
 ```
 
 Um einzelne Routen statt der gesamten Passthrough-API zu öffnen, listen Sie

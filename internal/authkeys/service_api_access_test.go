@@ -3,6 +3,7 @@ package authkeys
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,4 +283,59 @@ func TestServiceImportKeepsTheStoredAPIAccess(t *testing.T) {
 	assert.Equal(t, []string{"openai", seatEndpoint}, store.keys[first.ID].APIAccess)
 	assert.False(t, store.keys[first.ID].DashboardAccess)
 	assert.False(t, store.keys[first.ID].PassthroughAccess)
+}
+
+// accessHookStore calls afterAccess once an API access write is stored.
+type accessHookStore struct {
+	*testStore
+	afterAccess func()
+}
+
+func (s *accessHookStore) UpdateAPIAccess(ctx context.Context, seen AuthKey, apiAccess []string, now time.Time) error {
+	err := s.testStore.UpdateAPIAccess(ctx, seen, apiAccess, now)
+	if err == nil {
+		s.afterAccess()
+	}
+	return err
+}
+
+// An update that was stored first must not put its list into the cache over
+// the list of an update stored after it.
+func TestServiceAccessUpdatesReachTheCacheInStoredOrder(t *testing.T) {
+	ctx := context.Background()
+	store := &accessHookStore{testStore: newTestStore(), afterAccess: func() {}}
+	service, err := NewService(store)
+	require.NoError(t, err)
+	issued, err := service.Create(ctx, CreateInput{Name: "k", APIAccess: []string{"standard", "passthrough"}})
+	require.NoError(t, err)
+
+	var writes atomic.Int32
+	revoked := make(chan error, 1)
+	store.afterAccess = func() {
+		if writes.Add(1) != 1 {
+			return
+		}
+		// The grant is stored and not yet cached. Give a revocation the time
+		// to be stored and cached ahead of it, which it must not manage.
+		go func() {
+			_, err := service.UpdatePassthroughAccess(ctx, issued.ID, false, nil)
+			revoked <- err
+		}()
+		select {
+		case err := <-revoked:
+			revoked <- err
+		case <-time.After(50 * time.Millisecond):
+		}
+		// Without a reload from storage the cache keeps what the updates left.
+		store.listErr = errors.New("database unavailable")
+	}
+	_, err = service.UpdateDashboardAccess(ctx, issued.ID, true, nil)
+	require.NoError(t, err)
+	require.NoError(t, <-revoked)
+
+	want := []string{"standard", "admin"}
+	view, err := service.View(issued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, want, view.APIAccess, "the cache holds the list stored last")
+	assert.Equal(t, want, store.keys[issued.ID].APIAccess)
 }

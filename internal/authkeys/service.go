@@ -57,6 +57,10 @@ type Service struct {
 	// the local applies, so a slower refresh never installs an older snapshot
 	// over a newer one.
 	refreshMu sync.Mutex
+	// accessMu serializes the writes that carry a key's API access into the
+	// cache, each from its store commit through its local apply, so the cache
+	// never ends on the access of an earlier commit than the last one.
+	accessMu sync.Mutex
 
 	// changed is called after every successful write; see SetChangeNotifier.
 	changed func(context.Context)
@@ -412,13 +416,18 @@ func (s *Service) updateImported(ctx context.Context, key AuthKey, input ImportI
 	key.RedactedValue = input.RedactedValue
 	key.ExpiresAt = input.ExpiresAt
 	key.UpdatedAt = now
-	if err := s.store.UpdateImported(ctx, key); err != nil {
+	s.accessMu.Lock()
+	err := s.store.UpdateImported(ctx, key)
+	if err == nil {
+		s.applyUpsert(key, now)
+	}
+	s.accessMu.Unlock()
+	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("update imported auth key: %w", err)
 	}
-	s.applyUpsert(key, now)
 	s.refreshBestEffort(ctx, "import")
 	return s.viewByID(key.ID)
 }
@@ -578,31 +587,13 @@ func (s *Service) updateAccess(
 	}
 
 	now := time.Now().UTC()
-	var access []string
 	for attempt := 0; ; attempt++ {
-		s.mu.RLock()
-		stored, exists := s.snapshot.byID[id]
-		s.mu.RUnlock()
-		err := ErrNotFound
-		if exists {
-			key := stored.effective()
-			if authorize != nil {
-				if err := authorize(key); err != nil {
-					return nil, err
-				}
-			}
-			if access = change(key.APIAccess); len(access) == 0 {
-				// No list reads as the standard access, which would widen a
-				// key that held nothing but what is being taken away.
-				return nil, newValidationError("revoking "+name+" would leave the key without API access; set api_access instead", nil)
-			}
-			err = s.store.UpdateAPIAccess(ctx, stored, access, now)
+		stale, err := s.writeAccess(ctx, id, name, now, authorize, change)
+		if err != nil {
+			return nil, err
 		}
-		if err == nil {
+		if !stale {
 			break
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return nil, fmt.Errorf("update auth key %s: %w", name, err)
 		}
 		if attempt > 0 {
 			return nil, ErrNotFound
@@ -611,11 +602,50 @@ func (s *Service) updateAccess(
 			return nil, fmt.Errorf("update auth key %s: %w", name, err)
 		}
 	}
+	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(name, " ", "-"))
+	return s.viewByID(id)
+}
+
+// writeAccess makes one attempt at updateAccess's write and reports whether
+// the cached key was behind storage, in which case nothing was written.
+func (s *Service) writeAccess(
+	ctx context.Context,
+	id, name string,
+	now time.Time,
+	authorize func(AuthKey) error,
+	change func(access []string) []string,
+) (stale bool, err error) {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+
+	s.mu.RLock()
+	stored, exists := s.snapshot.byID[id]
+	s.mu.RUnlock()
+	if !exists {
+		return true, nil
+	}
+	key := stored.effective()
+	if authorize != nil {
+		if err := authorize(key); err != nil {
+			return false, err
+		}
+	}
+	access := change(key.APIAccess)
+	if len(access) == 0 {
+		// No list reads as the standard access, which would widen a
+		// key that held nothing but what is being taken away.
+		return false, newValidationError("revoking "+name+" would leave the key without API access; set api_access instead", nil)
+	}
+	if err := s.store.UpdateAPIAccess(ctx, stored, access, now); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return true, nil
+		}
+		return false, fmt.Errorf("update auth key %s: %w", name, err)
+	}
 	s.applyKeyUpdate(id, now, func(key *AuthKey) {
 		key.setAPIAccess(access)
 	})
-	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(name, " ", "-"))
-	return s.viewByID(id)
+	return false, nil
 }
 
 // View returns the admin-facing view of one cached key, or ErrNotFound.

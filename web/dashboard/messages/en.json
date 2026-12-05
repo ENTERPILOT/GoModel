@@ -970,6 +970,7 @@
   "api_keys_save_api_access": "Save API Access",
   "api_keys_edit_api_access_action": "Edit API access for API key {name}",
   "api_keys_api_access_update_failed": "Failed to update API access.",
+  "api_keys_api_access_changed": "This key's API access changed while you were editing it. Close the editor and open it again to see the current access.",
   "api_keys_api_access_updated": "API access updated for key \"{name}\".",
   "api_keys_description_optional": "Description (optional)",
   "api_keys_description_placeholder": "What is this key used for?",

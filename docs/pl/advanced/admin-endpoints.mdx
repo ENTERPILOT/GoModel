@@ -127,8 +127,10 @@ Listę ustawiasz przez `api_access` w `POST /admin/auth-keys` (pominięta lub
 pusta oznacza `["standard"]`), na stronie API Keys w dashboardzie albo później
 przez `PUT /admin/auth-keys/<key-id>/api-access`, który ją zastępuje
 (`{"api_access": ["standard", "admin"]}`; pusta lista przywraca `standard`,
-pominięcie pola jest odrzucane). Nieznana grupa lub błędny wzorzec zwraca
-`400`. Ten klucz dla pojedynczego stanowiska (seat) może wywołać jeden model na
+pominięcie pola jest odrzucane). Aby edycja nie nadpisała cudzej zmiany,
+wyślij dodatkowo odczytaną listę jako `expected_api_access`; żądanie zwraca
+`409 api_access_changed`, gdy klucz ma już inną listę. Nieznana grupa lub
+błędny wzorzec zwraca `400`. Ten klucz dla pojedynczego stanowiska (seat) może wywołać jeden model na
 jednym endpoincie i nic więcej:
 
 ```bash

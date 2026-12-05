@@ -97,17 +97,19 @@ serwera, w tym do ścieżek, których gateway nie potrafi ograniczyć do wywołu
 
 Przyznaj dostęp do passthrough przy tworzeniu klucza
 (`"api_access": ["standard", "passthrough"]` w `POST /admin/auth-keys`), na
-stronie API Keys w dashboardzie lub później. `"passthrough_access": true` i
-`PUT /admin/auth-keys/{id}/passthrough-access` działają nadal.
+stronie API Keys w dashboardzie lub później przez
+`PUT /admin/auth-keys/{id}/passthrough-access`, który dodaje `passthrough` do
+listy klucza i zachowuje pozostałe wpisy (`PUT .../api-access` zastępuje całą
+listę). `"passthrough_access": true` przy tworzeniu działa nadal.
 Może go przyznać tylko globalny admin (master key lub klucz dashboardu bez
 ścieżki użytkownika), ponieważ klucz passthrough sięga poza każdą ścieżkę
 użytkownika; admin ograniczony do ścieżki użytkownika dostaje `403 admin_scope_denied`, ale może ten dostęp odebrać.
 
 ```bash
-curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
+curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access" \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"api_access": ["standard", "passthrough"]}'
+  -d '{"passthrough_access": true}'
 ```
 
 Aby otworzyć pojedyncze trasy zamiast całego API passthrough, podaj wzorce.

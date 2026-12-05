@@ -871,6 +871,7 @@
   "api_keys_save_api_access": "保存 API 访问",
   "api_keys_edit_api_access_action": "编辑 API 密钥 {name} 的 API 访问",
   "api_keys_api_access_update_failed": "更新 API 访问失败。",
+  "api_keys_api_access_changed": "此密钥的 API 访问在你编辑期间发生了变化。请关闭编辑器并重新打开，以查看当前的访问。",
   "api_keys_api_access_updated": "已更新密钥 \"{name}\" 的 API 访问。",
   "api_keys_description_optional": "描述（可选）",
   "api_keys_description_placeholder": "此密钥用于什么用途？",

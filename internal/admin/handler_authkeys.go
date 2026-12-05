@@ -387,12 +387,20 @@ type updateAuthKeyAPIAccessRequest struct {
 	// Pointer so an omitted or null value is rejected instead of being
 	// treated as a reset to the standard access.
 	APIAccess *[]string `json:"api_access"`
+	// ExpectedAPIAccess, when sent, is the list the caller is editing, as
+	// the key returned it: the write is refused if the key holds another by
+	// now.
+	ExpectedAPIAccess *[]string `json:"expected_api_access"`
 }
 
 // UpdateAuthKeyAPIAccess handles PUT /admin/auth-keys/:id/api-access. The
 // request entries replace the key's API access; an explicit empty list resets
 // it to "standard". A change to the key's privileged entries needs
 // keys:grant_access besides the route's keys:write.
+//
+// The list is replaced as a whole, so a caller that edits the one it read
+// sends that one as expected_api_access and gets 409 api_access_changed
+// instead of writing back an entry someone else removed in between.
 func (h *Handler) UpdateAuthKeyAPIAccess(c *echo.Context) error {
 	var req updateAuthKeyAPIAccessRequest
 	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
@@ -407,6 +415,11 @@ func (h *Handler) UpdateAuthKeyAPIAccess(c *echo.Context) error {
 		return h.authKeys.UpdateAPIAccess(ctx, id, access, func(key authkeys.AuthKey) error {
 			if err := inScope(key); err != nil {
 				return err
+			}
+			if req.ExpectedAPIAccess != nil && !slices.Equal(key.APIAccess, *req.ExpectedAPIAccess) {
+				return core.NewInvalidRequestErrorWithStatus(http.StatusConflict,
+					"the key's api_access changed since it was read; reload the key and try again", nil).
+					WithCode("api_access_changed")
 			}
 			return requireAPIAccessGrant(c, key.UserPath, key.APIAccess, access)
 		})

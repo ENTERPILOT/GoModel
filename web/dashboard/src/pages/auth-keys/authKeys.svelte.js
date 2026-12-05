@@ -105,7 +105,10 @@ class AuthKeysStore {
   // lands on the keys:write root); passthrough reaches the whole provider
   // account, so it needs both permissions over the whole gateway.
   formGrants = $derived({
-    onPath: access.allows(this.form.user_path || access.defaultPath("/", "keys:write"), "keys:grant_access"),
+    onPath: access.allows(
+      normalizeScopePath(this.form.user_path) || access.defaultPath("/", "keys:write"),
+      "keys:grant_access",
+    ),
     global: access.canGlobally("keys:write") && access.canGlobally("keys:grant_access"),
   });
   // Non-blocking: a name already in use is allowed, the form only says so.
@@ -531,7 +534,10 @@ class AuthKeysStore {
       const outcome = await sendAdminMutation(
         "/admin/auth-keys/" + encodeURIComponent(editor.id) + "/api-access",
         "PUT",
-        { api_access: built.access },
+        // The list is replaced as a whole: the one this editor opened with
+        // goes along, so the save is refused instead of bringing back an
+        // entry someone else removed in the meantime.
+        { api_access: built.access, expected_api_access: editor.held },
         {
           label: "update API key API access",
           errorFallback: m.api_keys_api_access_update_failed(),
@@ -547,6 +553,11 @@ class AuthKeysStore {
         return;
       }
       if (outcome.status === "error") {
+        if (outcome.result && outcome.result.status === 409) {
+          editor.error = m.api_keys_api_access_changed();
+          void this.fetchKeys();
+          return;
+        }
         editor.error = outcome.error;
         if (outcome.result && outcome.result.status !== 401) {
           console.error("Failed to update auth key API access:", outcome.result.status, editor.error);

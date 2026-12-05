@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,12 +58,11 @@ func TestCreateAuthKeyAPIAccess(t *testing.T) {
 
 			c, rec = echotest.Get(t, "/admin/auth-keys")
 			require.NoError(t, h.ListAuthKeys(c))
-			var rows []map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &rows))
+			rows := echotest.Decode[[]authkeys.View](t, rec)
 			require.Len(t, rows, 1)
-			assert.Equal(t, tt.wantDashboard, rows[0]["dashboard_access"], "the derived flag stays in the response")
-			assert.Equal(t, tt.wantPassthrough, rows[0]["passthrough_access"])
-			assert.Len(t, rows[0]["api_access"], len(tt.want))
+			assert.Equal(t, tt.want, rows[0].APIAccess)
+			assert.Equal(t, tt.wantDashboard, rows[0].DashboardAccess, "the derived flag stays in the response")
+			assert.Equal(t, tt.wantPassthrough, rows[0].PassthroughAccess)
 		})
 	}
 }
@@ -130,6 +128,28 @@ func TestUpdateAuthKeyAPIAccess(t *testing.T) {
 
 	rec = putAuthKey(t, h.UpdateAuthKeyAPIAccess, "missing", "api-access", `{"api_access":["openai"]}`)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// An editor sends the list it opened with: a save over a list someone else
+// changed in between is refused, so it cannot bring back what they removed.
+func TestUpdateAuthKeyAPIAccessRefusesAStaleEdit(t *testing.T) {
+	store := newAuthKeyTestStore()
+	h := newAuthKeyHandler(t, store)
+	issued := createAuthKey(t, h, `{"name":"ops","dashboard_access":true}`)
+	opened := `"expected_api_access":["standard","admin"]`
+
+	// Someone else revokes the admin group while the editor is open.
+	rec := putAuthKey(t, h.UpdateAuthKeyDashboardAccess, issued.ID, "dashboard-access", `{"dashboard_access":false}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = putAuthKey(t, h.UpdateAuthKeyAPIAccess, issued.ID, "api-access", `{"api_access":["openai","admin"],`+opened+`}`)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "api_access_changed")
+	assert.Equal(t, []string{"standard"}, store.keys[issued.ID].APIAccess, "the revocation stands")
+
+	rec = putAuthKey(t, h.UpdateAuthKeyAPIAccess, issued.ID, "api-access", `{"api_access":["openai"],"expected_api_access":["standard"]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"openai"}, echotest.Decode[authkeys.View](t, rec).APIAccess)
 }
 
 // The two flag endpoints add or remove one group of the list.

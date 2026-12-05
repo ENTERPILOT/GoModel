@@ -97,16 +97,19 @@ credential, including routes the gateway cannot scope to a caller, such as
 
 Grant passthrough access when you create a key
 (`"api_access": ["standard", "passthrough"]` on `POST /admin/auth-keys`), on
-the dashboard's API Keys page, or later. `"passthrough_access": true` and
-`PUT /admin/auth-keys/{id}/passthrough-access` still work. Only a global admin credential (the master key or a dashboard key without a
-user path) can grant it, because a passthrough key reaches beyond any user
+the dashboard's API Keys page, or later with
+`PUT /admin/auth-keys/{id}/passthrough-access`, which adds `passthrough` to
+the key's list and keeps its other entries (`PUT .../api-access` replaces the
+whole list). `"passthrough_access": true` on create still works. Only a global
+admin credential (the master key or a dashboard key without a user path) can
+grant it, because a passthrough key reaches beyond any user
 path; a user-path scoped admin gets `403 admin_scope_denied` but can revoke it.
 
 ```bash
-curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
+curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access" \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"api_access": ["standard", "passthrough"]}'
+  -d '{"passthrough_access": true}'
 ```
 
 To open single routes instead of the whole passthrough API, list patterns. A

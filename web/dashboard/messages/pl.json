@@ -959,6 +959,7 @@
   "api_keys_save_api_access": "Zapisz dostęp do API",
   "api_keys_edit_api_access_action": "Edytuj dostęp do API klucza {name}",
   "api_keys_api_access_update_failed": "Nie udało się zaktualizować dostępu do API.",
+  "api_keys_api_access_changed": "Dostęp do API tego klucza zmienił się w trakcie edycji. Zamknij edytor i otwórz go ponownie, aby zobaczyć aktualny dostęp.",
   "api_keys_api_access_updated": "Zaktualizowano dostęp do API klucza „{name}”.",
   "api_keys_description_optional": "Opis (opcjonalny)",
   "api_keys_description_placeholder": "Do czego służy ten klucz?",

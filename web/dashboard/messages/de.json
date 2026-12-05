@@ -970,6 +970,7 @@
   "api_keys_save_api_access": "API-Zugriff speichern",
   "api_keys_edit_api_access_action": "API-Zugriff für API-Schlüssel {name} bearbeiten",
   "api_keys_api_access_update_failed": "API-Zugriff konnte nicht aktualisiert werden.",
+  "api_keys_api_access_changed": "Der API-Zugriff dieses Schlüssels hat sich während der Bearbeitung geändert. Schließe den Editor und öffne ihn erneut, um den aktuellen Zugriff zu sehen.",
   "api_keys_api_access_updated": "API-Zugriff für Schlüssel „{name}“ aktualisiert.",
   "api_keys_description_optional": "Beschreibung (optional)",
   "api_keys_description_placeholder": "Wofür wird dieser Schlüssel verwendet?",

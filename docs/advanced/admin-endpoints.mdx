@@ -124,8 +124,10 @@ Set the list with `api_access` on `POST /admin/auth-keys` (omitted or empty
 means `["standard"]`), on the dashboard's API Keys page, or later with
 `PUT /admin/auth-keys/<key-id>/api-access`, which replaces it
 (`{"api_access": ["standard", "admin"]}`; an empty list resets to `standard`,
-omitting the field is rejected). An unknown group or a malformed pattern
-returns `400`. This seat key can call one model on one endpoint and nothing
+omitting the field is rejected). To keep an edit from overwriting someone
+else's change, also send the list you read as `expected_api_access`; the
+request returns `409 api_access_changed` when the key holds a different list
+by then. An unknown group or a malformed pattern returns `400`. This seat key can call one model on one endpoint and nothing
 else:
 
 ```bash

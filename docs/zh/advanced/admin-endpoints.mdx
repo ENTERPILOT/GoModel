@@ -101,7 +101,8 @@ console.log(summary);
 可以在 `POST /admin/auth-keys` 中通过 `api_access` 设置该列表（省略或为空表示 `["standard"]`），也可以在控制台的
 API Keys 页面上设置，或之后调用 `PUT /admin/auth-keys/<key-id>/api-access` 替换它
 （`{"api_access": ["standard", "admin"]}`；空列表会重置为 `standard`，省略该字段会被拒绝）。
-未知的组或格式错误的模式会返回 `400`。下面这个席位密钥只能在一个端点上调用一个模型，除此之外什么都不能调用：
+为避免覆盖他人的修改，可同时把读取到的列表作为 `expected_api_access` 发送；如果密钥此时已是另一份列表，请求会返回
+`409 api_access_changed`。未知的组或格式错误的模式会返回 `400`。下面这个席位密钥只能在一个端点上调用一个模型，除此之外什么都不能调用：
 
 ```bash
 curl -X POST http://localhost:8080/admin/auth-keys \

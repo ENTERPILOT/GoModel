@@ -126,8 +126,11 @@ Setzen Sie die Liste mit `api_access` bei `POST /admin/auth-keys` (weggelassen
 oder leer bedeutet `["standard"]`), auf der Seite „API Keys“ des Dashboards
 oder später mit `PUT /admin/auth-keys/<key-id>/api-access`, das sie ersetzt
 (`{"api_access": ["standard", "admin"]}`; eine leere Liste setzt auf
-`standard` zurück, das Weglassen des Feldes wird abgelehnt). Eine unbekannte
-Gruppe oder ein fehlerhaftes Muster liefert `400`. Dieser Seat-Key kann ein
+`standard` zurück, das Weglassen des Feldes wird abgelehnt). Damit eine
+Bearbeitung keine fremde Änderung überschreibt, senden Sie zusätzlich die
+gelesene Liste als `expected_api_access`; die Anfrage liefert
+`409 api_access_changed`, wenn der Key inzwischen eine andere Liste hat. Eine
+unbekannte Gruppe oder ein fehlerhaftes Muster liefert `400`. Dieser Seat-Key kann ein
 Modell an einem Endpunkt aufrufen und sonst nichts:
 
 ```bash
