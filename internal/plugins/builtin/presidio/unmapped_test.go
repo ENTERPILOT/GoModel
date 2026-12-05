@@ -175,10 +175,9 @@ func TestUnmappedStream(t *testing.T) {
 		{Kind: pluginapi.EventToolCallDelta, Choice: 0, Call: 0, Tool: "lookup", Text: `1,"<PERSON_8>":2}`},
 		{Kind: pluginapi.EventFinish, Choice: 0}})
 	require.NoError(t, err)
-	for i, e := range res.Events {
-		assert.NotContains(t, e.Text, "[Name]", "event %d keeps its keys", i)
-	}
+	assert.Equal(t, `{"<PERSON_7>":1,"<PERSON_8>":2}`, res.ToolArguments[0][0], "streamed arguments stay as they are")
 	assert.True(t, res.End.NoStore, "counted, and kept out of the cache")
+
 
 	// A placeholder split across two text windows, which no window
 	// matches: read with the tail of the window before, for the cache.
@@ -190,6 +189,17 @@ func TestUnmappedStream(t *testing.T) {
 		{Kind: pluginapi.EventFinish, Choice: 0}})
 	require.NoError(t, err)
 	assert.True(t, res.End.NoStore, "a placeholder across windows")
+
+	// A placeholder that begins after a rewritten entity in one window and
+	// ends in the next: the rewritten window's end is the tail.
+	sr := plugintest.Exchange(nil, nil)
+	res, err = plugintest.RunStream(context.Background(), split, sr, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi <PERSON_7> <PERSON_"},
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "8>."},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.Equal(t, "Hi [Name] <PERSON_8>.", res.Text[0], "the first is replaced, the split one passes as it is")
+	assert.True(t, res.End.NoStore, "seen with the rewritten window's end")
 }
 
 func TestUnmappedConfigErrors(t *testing.T) {

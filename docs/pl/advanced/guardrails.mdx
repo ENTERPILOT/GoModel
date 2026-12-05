@@ -802,9 +802,11 @@ klient dostaje pierwszy token dopiero, gdy odpowiedź jest kompletna. Klucz obie
 argumentach wywołań narzędzi nigdy nie jest analizowany ani przepisywany. Dla narzędzia,
 którego wartości są przywracane, placeholder w nim liczy się do `unmapped` przy `warn`,
 `block` lub `replace` — nie przy `allow` — a `replace` go nie dosięga; dla narzędzia, które
-zachowuje swoje placeholdery, trzyma tylko odpowiedź poza cache'em. W streamie `replace` nie
-dosięga w ogóle argumentów wywołań narzędzi — ani wartości, ani kluczy: są liczone, a
-odpowiedź trzymana poza cache'em, jak przy `warn`.
+zachowuje swoje placeholdery, trzyma tylko odpowiedź poza cache'em. W streamie okno
+argumentów wywołania narzędzia jest surowym tekstem: skonfigurowana jednostka w kluczu jest
+tam przepisywana jak każdy tekst, a `replace` nie dosięga takich okien w ogóle — ani
+wartości, ani kluczy — a ich placeholdery są liczone i odpowiedź trzymana poza cache'em, jak
+przy `warn`.
 
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
 `<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod

@@ -83,7 +83,10 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		p.countAcross(x, ev, m, rep)
 		return pluginapi.Pass(), nil
 	}
-	p.resetTail(x, ev)
+	// Rewritten: the end of what was written out is the tail, so a
+	// placeholder that begins after a rewritten entity is read with the
+	// next window too.
+	p.keepTail(x, ev, out)
 	return pluginapi.Replace(out), nil
 }
 
@@ -247,14 +250,20 @@ func (p *Plugin) countAcross(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m
 	t.mu.Unlock()
 }
 
-// resetTail drops the kept end of a window the plugin rewrote: the next
-// window's overlap no longer continues it.
-func (p *Plugin) resetTail(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) {
-	if t := p.tails(x); t != nil {
-		t.mu.Lock()
-		delete(t.tail, tailKey(ev))
-		t.mu.Unlock()
+// keepTail keeps the end of a rewritten window: the host shows the tail
+// of what was written out as the next window's overlap, so the next
+// window's new text continues it.
+func (p *Plugin) keepTail(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, out string) {
+	t := p.tails(x)
+	if t == nil {
+		return
 	}
+	if len(out) > windowTail {
+		out = out[len(out)-windowTail:]
+	}
+	t.mu.Lock()
+	t.tail[tailKey(ev)] = out
+	t.mu.Unlock()
 }
 
 // reasoningKept appends per choice; the string is only built when the
