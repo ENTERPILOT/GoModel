@@ -89,6 +89,12 @@ func (s *fakeStore) Close() error {
 	return nil
 }
 
+// spendStored lets the next admission check see a spend the test just changed
+// in the store, as the lapse of SpendCacheTTL would.
+func spendStored(service *Service) {
+	service.spend.reset()
+}
+
 // allCapabilities enables every optional budget behavior.
 var allCapabilities = capabilities{quotaTemplates: true, billedBudgets: true}
 
@@ -644,6 +650,7 @@ func TestServiceProviderWithinBudget(t *testing.T) {
 	store.sum = func(SpendWindow) (float64, bool, error) {
 		return 0, false, errors.New("store down")
 	}
+	spendStored(service)
 	assert.False(t, service.ProviderWithinBudget(ctx, "openai-free"), "a failed spend lookup must not admit the target")
 }
 
@@ -678,6 +685,7 @@ func TestServiceCheckSkipsConsumerBudgetsForNonBillableProvider(t *testing.T) {
 	require.ErrorAs(t, err, &exceeded, "an unknown route is billable")
 
 	store.sum = func(SpendWindow) (float64, bool, error) { return 200, true, nil }
+	spendStored(service)
 	err = service.Check(ctx, Subjects{UserPath: "/team", Provider: "byok-openai"}, now)
 	require.ErrorAs(t, err, &exceeded, "provider budgets still cap a non-billable provider")
 	assert.Equal(t, ScopeProvider, exceeded.Result.Budget.Scope)
@@ -731,13 +739,16 @@ func TestServiceFailoverWithinBudget(t *testing.T) {
 	assert.True(t, service.FailoverWithinBudget(ctx, "anthropic", "openai-prod"), "consumer budgets passed at admission after a billable primary")
 
 	spent[ScopeUserPath] = 2
+	spendStored(service)
 	assert.True(t, service.FailoverWithinBudget(ctx, "byok", "openai-prod"))
 
 	spent[ScopeProvider] = 200
+	spendStored(service)
 	assert.False(t, service.FailoverWithinBudget(ctx, "byok", "openai-prod"), "the target's provider budget still gates")
 	assert.False(t, service.FailoverWithinBudget(ctx, "anthropic", "openai-prod"))
 
 	spent[ScopeProvider] = 5
 	store.sum = func(SpendWindow) (float64, bool, error) { return 0, false, errors.New("store down") }
+	spendStored(service)
 	assert.False(t, service.FailoverWithinBudget(ctx, "byok", "openai-prod"), "a failed spend lookup must not admit the target")
 }

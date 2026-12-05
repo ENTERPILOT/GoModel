@@ -40,7 +40,9 @@ pomijany. Użycie jest zapisywane partiami, co
 jeszcze requestów z partii, która jest właśnie zbierana, ani requestów wciąż
 trwających, takich jak długie streamy. Te requesty kończą się, a ich wydatki
 liczą się do budżetu po zapisaniu, według podstawy kosztu budżetu i zasad dla
-[providerów nierozliczanych](#providerzy-nierozliczani). To, jak daleko wydatki
+[providerów nierozliczanych](#providerzy-nierozliczani). Zapisane wydatki są
+odczytywane najwyżej raz na sekundę dla każdego budżetu, więc limit zaczyna
+działać do sekundy po zapisaniu wydatków, które go osiągają. To, jak daleko wydatki
 mogą przekroczyć limit, zależy od ruchu i długości requestów, i rośnie, gdy
 zapisy do magazynu są wolne, więc zostaw zapas, gdy budżet jest limitem
 kredytowym klienta. Wpisy użycia, które nigdy nie zostają zapisane, bo bufor

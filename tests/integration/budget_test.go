@@ -66,11 +66,17 @@ func TestBudget_EnforcesAndPersistsAcrossDatabases(t *testing.T) {
 			})
 			require.Equal(t, http.StatusOK, firstResp.StatusCode)
 			closeBody(firstResp)
+			firstAdmitted := time.Now()
 
 			firstUsage := waitForBudgetUsage(t, fixture, firstRequestID)
 			require.Equal(t, integrationBudgetPath+"/app", firstUsage.UserPath)
 			require.NotNil(t, firstUsage.TotalCost, "first request should have calculated cost")
 			require.Greater(t, *firstUsage.TotalCost, integrationBudgetAmount)
+			// Admission reuses the spend it read for the first request for
+			// budget.SpendCacheTTL, and sees the stored usage once it lapses.
+			require.Eventually(t, func() bool {
+				return time.Since(firstAdmitted) > budget.SpendCacheTTL
+			}, 5*time.Second, 50*time.Millisecond)
 
 			secondRequestID := uuid.NewString()
 			secondResp := sendChatRequestWithHeaders(t, fixture.ServerURL, newChatRequest("gpt-4", "second"), map[string]string{
