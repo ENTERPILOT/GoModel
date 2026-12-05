@@ -1063,8 +1063,8 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 	// of "<" hold the placeholder together the same way.
 	escaped := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true}`)
 	for _, opening := range []string{`\<`, "&lt;"} {
-		// The second delta is sized so the cap cut falls two characters
-		// into the opening.
+		// The second delta is sized so the cap cut falls past the
+		// opening, inside the placeholder's body.
 		se := plugintest.Exchange(nil, nil)
 		se.Meta.Operation = operationResponses
 		res, err = plugintest.RunStream(context.Background(), escaped, se, []*pluginapi.StreamEvent{
