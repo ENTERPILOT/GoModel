@@ -623,45 +623,45 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // the last two keys, on this or another gateway instance, at least one sees
 // the other's key already deactivated and keeps its own record. Counting the
 // records before deleting would let both through.
+//
+// Both decisions use what storage returned to this call, never the shared
+// snapshot, which a concurrent write may update from an older read.
 func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
-	// Another instance may have deactivated the key since this one last
-	// loaded it, so ask storage whether this call is what revokes it.
-	if err := s.Refresh(ctx); err != nil {
-		return true, err
-	}
-	previous, err := s.viewByID(id)
-	wasActive := err == nil && previous.Enabled && previous.DeactivatedAt == nil
+	// Another instance may have deactivated the key already, so ask storage
+	// whether this call is what revokes it.
+	before, readErr := s.store.List(ctx)
 
 	now := time.Now().UTC()
 	if err := s.store.Deactivate(ctx, id, now); err != nil {
 		return false, fmt.Errorf("deactivate auth key: %w", err)
 	}
 	s.applyDeactivate(id, now)
-	err = s.Refresh(ctx)
-	// The key is revoked in storage either way, so other instances reload.
-	if s.changed != nil {
-		s.changed(ctx)
+	if readErr != nil {
+		// The key is revoked; without a read its record cannot be judged.
+		s.refreshBestEffort(ctx, "deactivate")
+		return true, fmt.Errorf("list auth keys: %w", readErr)
 	}
-	if err != nil {
-		return true, err
+
+	after, readErr := s.store.List(ctx)
+	s.refreshBestEffort(ctx, "deactivate")
+	if readErr != nil {
+		return true, fmt.Errorf("list auth keys: %w", readErr)
 	}
-	if s.hasOtherLiveRecord(id) {
+	if hasLiveRecord(after, func(key AuthKey) bool { return normalizeID(key.ID) != id }) {
 		return false, nil
 	}
-	if wasActive {
+	if hasLiveRecord(before, func(key AuthKey) bool { return normalizeID(key.ID) == id }) {
 		return true, nil
 	}
 	return true, ErrLastKey
 }
 
-// hasOtherLiveRecord reports whether a key other than id is cached that was
-// never deactivated. An expired key counts: its record cannot be removed
-// without being deactivated first.
-func (s *Service) hasOtherLiveRecord(id string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for otherID, key := range s.snapshot.byID {
-		if otherID != id && key.Enabled && key.DeactivatedAt == nil {
+// hasLiveRecord reports whether keys holds a matching key that was never
+// deactivated. An expired key counts: its record cannot be removed without
+// being deactivated first.
+func hasLiveRecord(keys []AuthKey, match func(AuthKey) bool) bool {
+	for _, key := range keys {
+		if match(key) && key.Enabled && key.DeactivatedAt == nil {
 			return true
 		}
 	}

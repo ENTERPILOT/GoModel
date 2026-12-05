@@ -1310,6 +1310,7 @@
   "api_keys_delete_confirm": "确定永久删除密钥 \"{name}\" 吗？其记录将被移除，此操作无法撤销。",
   "api_keys_delete_failed": "删除密钥失败。",
   "api_keys_delete_success": "密钥 \"{name}\" 已删除。",
+  "api_keys_revoke_success": "密钥 \"{name}\" 已撤销。请刷新页面以确认其记录是否已删除。",
   "api_keys_deletion_policy_unknown": "无法加载网关的 API 密钥删除策略。请刷新页面后重试。",
   "api_keys_name_required": "名称为必填项。",
   "api_keys_user_path_segments": "用户路径不能包含 \".\" 或 \"..\" 段。",

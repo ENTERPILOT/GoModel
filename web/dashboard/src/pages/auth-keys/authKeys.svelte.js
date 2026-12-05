@@ -513,28 +513,31 @@ class AuthKeysStore {
   }
 
   async deactivateKey(key) {
-    if (!key) {
+    if (!key || this.deactivatingID === key.id) {
       return;
     }
-    // The gateway applies its deletion policy whatever this page believes, so
-    // never confirm a "deactivate" before knowing it is not a permanent delete.
-    await runtimeConfig.ensureLoaded();
-    if (!runtimeConfig.loaded) {
-      flash.error(m.api_keys_deletion_policy_unknown());
-      return;
-    }
-    // Captured up front so the confirmation, the request, and the flash agree.
-    const hard = this.hardDelete;
-    if (!key.active && !hard) {
-      return;
-    }
-    const name = this.displayName(key);
-    if (!window.confirm(hard ? m.api_keys_delete_confirm({ name }) : m.api_keys_deactivate_confirm({ name }))) {
-      return;
-    }
-
+    // Set before the first await, so a second click while the policy loads
+    // cannot queue a second confirmation and request.
     this.deactivatingID = key.id;
     try {
+      // The gateway applies its deletion policy whatever this page believes,
+      // so never confirm a "deactivate" before knowing it is not a permanent
+      // delete.
+      await runtimeConfig.ensureLoaded();
+      if (!runtimeConfig.loaded) {
+        flash.error(m.api_keys_deletion_policy_unknown());
+        return;
+      }
+      // Captured up front so the confirmation, the request, and the flash agree.
+      const hard = this.hardDelete;
+      if (!key.active && !hard) {
+        return;
+      }
+      const name = this.displayName(key);
+      if (!window.confirm(hard ? m.api_keys_delete_confirm({ name }) : m.api_keys_deactivate_confirm({ name }))) {
+        return;
+      }
+
       const outcome = await sendAdminMutation(
         "/admin/auth-keys/" + encodeURIComponent(key.id) + "/deactivate",
         "POST",
@@ -566,10 +569,17 @@ class AuthKeysStore {
       }
       const reloaded = await this.fetchKeys();
       // Without a master key the gateway keeps the record of a key it cannot
-      // safely remove and only deactivates it, so claim a delete only when a
-      // fresh list proves the record is gone. The key is revoked either way.
-      const removed = hard && reloaded && !this.keys.some((other) => other.id === key.id);
-      flash.success(removed ? m.api_keys_delete_success({ name }) : m.api_keys_deactivate_success({ name }));
+      // safely remove and only deactivates it, so claim a delete, or a kept
+      // record, only when a fresh list shows which one happened.
+      if (!hard) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else if (!reloaded) {
+        flash.success(m.api_keys_revoke_success({ name }));
+      } else if (this.keys.some((other) => other.id === key.id)) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else {
+        flash.success(m.api_keys_delete_success({ name }));
+      }
     } finally {
       this.deactivatingID = "";
     }

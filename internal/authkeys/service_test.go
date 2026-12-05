@@ -682,7 +682,7 @@ func TestServiceGuardedHardDeleteNotifiesWhenReloadFails(t *testing.T) {
 	notified := 0
 	service.SetChangeNotifier(func(context.Context) { notified++ })
 
-	// The first reload succeeds; the one after the deactivation fails.
+	// The first read succeeds; the one after the deactivation fails.
 	store.failFrom = store.lists + 2
 	require.Error(t, service.Delete(ctx, issued.ID))
 
@@ -691,6 +691,52 @@ func TestServiceGuardedHardDeleteNotifiesWhenReloadFails(t *testing.T) {
 	assert.False(t, store.keys[issued.ID].Enabled)
 	_, err = service.Authenticate(ctx, issued.Value)
 	require.ErrorIs(t, err, ErrInactive)
+}
+
+// A key can be revoked even while storage cannot be read: the delete fails,
+// but only after the key stopped authenticating, and its record stays.
+func TestServiceGuardedHardDeleteRevokesWhenStorageCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	store := &failingListStore{testStore: newTestStore()}
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true))
+	require.NoError(t, err)
+	leaked, err := service.Create(ctx, CreateInput{Name: "leaked"})
+	require.NoError(t, err)
+	_, err = service.Create(ctx, CreateInput{Name: "other"})
+	require.NoError(t, err)
+	notified := 0
+	service.SetChangeNotifier(func(context.Context) { notified++ })
+
+	store.failFrom = store.lists + 1
+	require.Error(t, service.Delete(ctx, leaked.ID))
+
+	assert.Equal(t, 1, notified)
+	require.Contains(t, store.keys, leaked.ID)
+	assert.False(t, store.keys[leaked.ID].Enabled)
+	_, err = service.Authenticate(ctx, leaked.Value)
+	require.ErrorIs(t, err, ErrInactive)
+}
+
+// The guard judges by what storage holds, not by this instance's snapshot,
+// which a concurrent write may have updated from an older read.
+func TestServiceGuardedHardDeleteIgnoresAStaleSnapshot(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true))
+	require.NoError(t, err)
+	first, err := service.Create(ctx, CreateInput{Name: "first"})
+	require.NoError(t, err)
+	second, err := service.Create(ctx, CreateInput{Name: "second"})
+	require.NoError(t, err)
+
+	// Storage has the first key deactivated, while the snapshot still, or
+	// again, shows it as active.
+	require.NoError(t, store.Deactivate(ctx, first.ID, time.Now().UTC()))
+	service.applyUpsert(first.AuthKey, time.Now().UTC())
+
+	require.NoError(t, service.Delete(ctx, second.ID))
+	require.Contains(t, store.keys, second.ID)
+	require.Len(t, store.keys, 2)
 }
 
 // failingListStore fails List from the failFrom-th call on; 0 never fails.

@@ -1499,6 +1499,7 @@
   "api_keys_delete_confirm": "Schlüssel „{name}“ endgültig löschen? Der Eintrag wird entfernt, das kann nicht rückgängig gemacht werden.",
   "api_keys_delete_failed": "Schlüssel konnte nicht gelöscht werden.",
   "api_keys_delete_success": "Schlüssel „{name}“ gelöscht.",
+  "api_keys_revoke_success": "Schlüssel „{name}“ widerrufen. Laden Sie die Seite neu, um zu sehen, ob der Eintrag entfernt wurde.",
   "api_keys_deletion_policy_unknown": "Die Löschrichtlinie für API-Schlüssel des Gateways konnte nicht geladen werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
   "api_keys_name_required": "Name ist erforderlich.",
   "api_keys_user_path_segments": "Nutzerpfad darf keine \".\"- oder \"..\"-Segmente enthalten.",
