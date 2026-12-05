@@ -146,7 +146,8 @@
       </div>
       <!-- Handing out dashboard access needs keys:grant_access over the key's
            path (an empty path lands on the keys:write root); passthrough
-           reaches the whole provider account, so it needs it gateway-wide. -->
+           reaches the whole provider account, so it needs both permissions
+           over the whole gateway. -->
       {#if access.allows(store.form.user_path || access.defaultPath("/", "keys:write"), "keys:grant_access")}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
@@ -168,7 +169,7 @@
         </label>
       </div>
       {/if}
-      {#if access.canAttemptGlobally("keys:grant_access")}
+      {#if access.canGlobally("keys:write") && access.canGlobally("keys:grant_access")}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-passthrough-access-help-copy" label={m.api_keys_passthrough_help_label()}>
           {#snippet title()}

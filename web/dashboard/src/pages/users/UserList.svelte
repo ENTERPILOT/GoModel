@@ -29,7 +29,8 @@
       {#each store.visibleNodes as node (node.user_path)}
         {@const kind = userNodeKind(node, store.nodes)}
         {@const copied = store.copiedPath === node.user_path}
-        {@const canWrite = access.allowsListed(node.user_path, "users:write")}
+        {@const canWrite =
+          access.allowsListed(node.user_path, "users:write") && !access.isScopeRoot(node.user_path, "users:write")}
         <tr class:user-row-implied={!node.configured}>
           <td>
             <span
@@ -99,7 +100,7 @@
             {/each}
           </td>
           <td>
-            {#if node.key_count > 0 && access.can("keys:read")}
+            {#if node.key_count > 0 && access.allowsListed(node.user_path, "keys:read")}
               <button
                 type="button"
                 class="user-keys-link"

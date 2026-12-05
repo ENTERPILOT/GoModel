@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/users"
 )
 
 const leafAlice = "/users/alice"
@@ -485,4 +487,57 @@ func TestImportCannotMoveAKeyThatKeepsAccessFlags(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestImportChecksTheCanonicalUserPath(t *testing.T) {
+	hash := hexOf("sk-imported")
+	store := newAuthKeyTestStore()
+	e := echo.New()
+	newAuthKeyHandler(t, store).RegisterRoutes(e.Group("/admin"))
+
+	body := `{"name":"k","imported_from":"litellm","user_path":"team/alpha/","dashboard_access":true,"secret_hash":"` + hash + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/admin/auth-keys/import", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, restrictedContext(req, map[ext.AdminPermission]string{
+		ext.AdminKeysWrite:       "/",
+		ext.AdminKeysGrantAccess: scopeAlpha,
+	}))
+
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+}
+
+// A write answers with the list its GET returns, so that list follows the
+// read grant, not the write one.
+func TestWriteResponseListsOnlyWhatTheReadGrantCovers(t *testing.T) {
+	const red, blue = "/team/red", "/team/blue"
+	put := func(t *testing.T, grants map[ext.AdminPermission]string) *httptest.ResponseRecorder {
+		t.Helper()
+		h := newUsersHandler(t)
+		for _, userPath := range []string{red + "/a", blue + "/b"} {
+			_, err := h.users.Upsert(context.Background(), users.User{UserPath: userPath, AllowedModels: []string{"openai/"}})
+			require.NoError(t, err)
+		}
+		e := echo.New()
+		h.RegisterRoutes(e.Group("/admin"))
+		req := httptest.NewRequest(http.MethodPut, "/admin/users", strings.NewReader(`{"user_path":"/team/red/a","allowed_models":["anthropic/"]}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, restrictedContext(req, grants))
+		return rec
+	}
+
+	t.Run("narrower read grant", func(t *testing.T) {
+		rec := put(t, map[ext.AdminPermission]string{ext.AdminUsersWrite: "/team", ext.AdminUsersRead: red})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		nodes := decodeUsers(t, rec)
+		assert.Contains(t, nodes, red+"/a")
+		assert.NotContains(t, nodes, blue+"/b")
+		assert.NotContains(t, nodes, blue)
+	})
+	t.Run("no read grant", func(t *testing.T) {
+		rec := put(t, map[ext.AdminPermission]string{ext.AdminUsersWrite: "/team"})
+		assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		assert.Empty(t, rec.Body.String())
+	})
 }

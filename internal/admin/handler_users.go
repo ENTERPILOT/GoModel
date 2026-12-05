@@ -11,6 +11,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
 )
@@ -122,7 +123,7 @@ func (h *Handler) UpsertUser(c *echo.Context) error {
 	}); err != nil {
 		return handleError(c, userWriteError(err))
 	}
-	return c.JSON(http.StatusOK, userListResponse{Users: h.userNodes(requestScope(c))})
+	return respondAsReader(c, ext.AdminUsersRead, h.ListUsers)
 }
 
 // DeleteUser handles DELETE /admin/users?user_path=...
@@ -145,7 +146,7 @@ func (h *Handler) DeleteUser(c *echo.Context) error {
 		}
 		return handleError(c, userWriteError(err))
 	}
-	return c.JSON(http.StatusOK, userListResponse{Users: h.userNodes(requestScope(c))})
+	return respondAsReader(c, ext.AdminUsersRead, h.ListUsers)
 }
 
 // requireUserPathInScope rejects writes to user nodes outside the caller's

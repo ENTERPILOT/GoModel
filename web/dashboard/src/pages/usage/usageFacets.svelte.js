@@ -166,7 +166,9 @@ class UsageFacetsState {
   // the set null so the filter falls back to every facet path.
   async fetchKnownUserPaths() {
     await access.ensureLoaded();
-    if (!access.can("users:read")) {
+    // The directory counts as complete only when users:read reaches all that
+    // usage:read does; a narrower one would mark the rest as inactive.
+    if (!access.allows(access.scopeFor("usage:read") || "/", "users:read")) {
       this.knownUserPaths = null;
       return;
     }

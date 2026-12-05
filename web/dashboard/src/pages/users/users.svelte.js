@@ -148,6 +148,12 @@ class UsersStore {
       this.error = m.access_scope_path_outside({ root: access.scopeFor("users:write") });
       return;
     }
+    // The node on the permission's own root is what the credential was
+    // granted; only its descendants are its to write.
+    if (access.isScopeRoot(userPath, "users:write")) {
+      this.error = m.access_scope_path_below({ root: access.scopeFor("users:write") });
+      return;
+    }
     const built = buildUpsertUserPayload(this.form);
     if (built.error) {
       this.error = built.error;

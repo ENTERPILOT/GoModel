@@ -183,8 +183,16 @@ class UsagePageState {
   // which ignores the window, otherwise refetches only when its own request
   // changed.
   async fetchUsagePage({ reload = false } = {}) {
-    syncUsageUrl();
     await Promise.all([runtimeConfig.ensureLoaded(), access.ensureLoaded()]);
+    if (!access.can("usage:read")) return;
+    // A user path picked under another credential, or carried in a link, may
+    // lie outside this one's reach; the filter would hide it and every
+    // request would be refused, so drop it.
+    const reachable = this.filters.userPaths.filter((path) => access.allows(path, "usage:read"));
+    if (reachable.length !== this.filters.userPaths.length) {
+      this.filters.userPaths = reachable;
+    }
+    syncUsageUrl();
     const requests = [
       usagePivot.fetch(usagePivotQuery()),
       usageBenchmark.fetch({ force: reload }),

@@ -157,6 +157,16 @@ export function accessAllows(state, path, permission) {
   return root !== "" && scopeAllows(root, path);
 }
 
+// accessIsGrantRoot reports whether a user path is the root of the subtree a
+// permission is limited to. Users, budgets, and rate limits on that root are
+// what the credential itself was granted, so the server keeps them with
+// whoever holds the permission over a wider subtree: writes reach only the
+// descendants. A gateway-wide grant has no such root.
+export function accessIsGrantRoot(state, path, permission) {
+  const root = grantRoot(state, permission);
+  return root !== "" && root !== "/" && normalizeScopePath(path) === root;
+}
+
 // accessAllowsListed reports whether a row the server listed (a key, a user,
 // a request) is within the permission's reach. Without a permission map the
 // list is already filtered to the credential scope, so every row qualifies;
@@ -207,10 +217,16 @@ export function pageVisible(page, state) {
 
 // scopedSubjectAllowed reports whether a budget or rate-limit form may be
 // submitted under the credential's scope: global credentials may send any
-// rule, scoped ones only user-path rules whose subject lies inside the scope.
+// rule, scoped ones only user-path rules whose subject lies strictly inside
+// the scope: the rule on the scope root itself is the limit placed on the
+// credential, which the server does not let it change.
 export function scopedSubjectAllowed(scoped, root, scope, subject) {
   if (!scoped) {
     return true;
   }
-  return scope === "user_path" && scopeAllows(root, subject);
+  return (
+    scope === "user_path" &&
+    scopeAllows(root, subject) &&
+    normalizeScopePath(subject) !== normalizeScopePath(root)
+  );
 }

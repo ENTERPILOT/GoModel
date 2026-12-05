@@ -12,8 +12,8 @@ import (
 func TestAdminPermissionsAreWellFormedAndUnique(t *testing.T) {
 	seen := map[AdminPermission]bool{}
 	for _, permission := range AdminPermissions() {
-		area, action, ok := strings.Cut(string(permission), ":")
-		require.True(t, ok, "%s", permission)
+		require.Equal(t, 1, strings.Count(string(permission), ":"), "%s", permission)
+		area, action, _ := strings.Cut(string(permission), ":")
 		assert.NotEmpty(t, area, "%s", permission)
 		assert.NotEmpty(t, action, "%s", permission)
 		assert.False(t, seen[permission], "%s is listed twice", permission)

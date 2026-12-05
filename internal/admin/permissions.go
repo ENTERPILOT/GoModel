@@ -170,10 +170,35 @@ func requirePermissionOver(c *echo.Context, permission ext.AdminPermission, user
 		return nil
 	}
 	scope, ok := grantedScope(access, permission)
-	if !ok || !scope.Allows(userPath) {
+	if !ok {
+		return permissionDeniedError(permission)
+	}
+	// Grants hold canonical paths, so compare the canonical form of the
+	// target: "team/alpha" is the stored "/team/alpha".
+	canonical, err := core.NormalizeUserPath(userPath)
+	if err != nil || !scope.Allows(canonical) {
 		return permissionDeniedError(permission)
 	}
 	return nil
+}
+
+// respondAsReader answers a write with the list its GET endpoint returns. A
+// restricted identity may hold the write permission without the read one, or
+// over a wider subtree, so the list is built under the read grant and left
+// out, with 204, when there is none: a write must not show what the GET
+// would refuse.
+func respondAsReader(c *echo.Context, permission ext.AdminPermission, list echo.HandlerFunc) error {
+	ctx := c.Request().Context()
+	access, restricted := restrictedAdminAccess(ctx)
+	if !restricted {
+		return list(c)
+	}
+	scope, ok := grantedScope(access, permission)
+	if !ok {
+		return c.NoContent(http.StatusNoContent)
+	}
+	c.SetRequest(c.Request().WithContext(core.WithAccessScope(ctx, scope)))
+	return list(c)
 }
 
 // adminPermissionGrants reports a restricted identity's usable grants for

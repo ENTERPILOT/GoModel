@@ -130,7 +130,13 @@ class BudgetsStore {
   // canWrite reports whether the credential may edit, reset, or delete a
   // listed budget (budgets:write over the budget's subject).
   canWrite(item) {
-    return access.allowsListedSubject(budgetScope(item) === "user_path", budgetSubject(item), "budgets:write");
+    const isUserPath = budgetScope(item) === "user_path";
+    const subject = budgetSubject(item);
+    // The budget on the permission's own root is not the credential's to change.
+    return (
+      access.allowsListedSubject(isUserPath, subject, "budgets:write") &&
+      !(isUserPath && access.isScopeRoot(subject, "budgets:write"))
+    );
   }
 
   openForm(item) {
@@ -204,8 +210,11 @@ class BudgetsStore {
       return;
     }
     const root = access.scopeFor("budgets:write");
-    if (!scopedSubjectAllowed(access.scopedFor("budgets:write"), root, this.form.scope, this.form.subject)) {
-      this.formError = m.access_scope_path_outside({ root });
+    if (
+      !access.can("budgets:write") ||
+      !scopedSubjectAllowed(access.scopedFor("budgets:write"), root, this.form.scope, this.form.subject)
+    ) {
+      this.formError = m.access_scope_path_below({ root: root || "/" });
       return;
     }
     if (!this.editing) {

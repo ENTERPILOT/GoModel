@@ -17,7 +17,8 @@
   import { REASONING_EFFORT_LEVELS } from "$pages/models/vmForm.js";
   import * as m from "$lib/paraglide/messages.js";
 
-  // Virtual models are listed only for a global credential (see UsersPage);
+  // Virtual models are listed only with models:read over the whole gateway
+  // (see UsersPage);
   // null means they are unknown here.
   const virtualModelList = $derived(access.loaded && access.canGlobally("models:read") ? virtualModels.aliases : null);
   const selectorOptions = $derived(userSelectorOptions(modelsStore.models, virtualModelList || []));

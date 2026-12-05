@@ -35,12 +35,13 @@
   const usageGlobal = $derived(access.canGlobally("usage:read"));
   const requestStats = $derived(access.can("request_logs:read"));
   const providers = $derived(access.canGlobally("providers:read"));
+  const mcp = $derived(access.canGlobally("mcp:read"));
 
   function loadPage() {
     refetchWindow();
     if (usage) calendarState.fetch();
     if (providers) providerStatusState.fetch();
-    if (access.canGlobally("mcp:read")) mcpServersState.fetch();
+    if (mcp) mcpServersState.fetch();
   }
 
   // A reporting-window or interval change refetches usage, the cache
@@ -90,10 +91,12 @@
 
   <AuthBanner />
 
-  {#if access.loaded && !usage && !requestStats && !providers}
+  {#if access.loaded && !usage && !requestStats && !providers && !mcp}
     <p class="empty-state">{m.access_overview_denied()}</p>
   {/if}
-  {#if usage}
+  <!-- The summary row carries the usage cards and the provider and MCP
+       status cards; each shows under its own permission. -->
+  {#if usage || providers || mcp}
     <SummaryCards />
   {/if}
   {#if usageGlobal}

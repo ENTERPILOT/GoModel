@@ -209,7 +209,7 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
@@ -229,8 +229,10 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
   因此网关级端点需要在 `/` 上拥有该权限；若只在某个子树上拥有，则返回 `403 admin_scope_denied`。
 - 为密钥授予 `dashboard_access` 或 `passthrough_access`，除 `keys:write` 外还需要 `keys:grant_access`，
   创建、导入以及两个标志端点都是如此：控制台访问需要在该密钥的用户路径上拥有它，因为这样的密钥是该子树的管理员；
-  透传访问需要在 `/` 上拥有它，因为它直接访问提供商账户。导入时移动一个已带有任一标志的密钥，同样需要它。
-- 扩展添加的管理端点，`GET` 需要 `settings:read`，其他方法需要 `settings:write`，且都必须在 `/` 上。
+  透传访问需要在 `/` 上同时拥有这两个权限，因为它直接访问提供商账户。导入时移动一个已带有任一标志的密钥，同样需要它。
+- 对用户、预算或速率限制的写入会返回对应 `GET` 所返回的列表。该列表遵循读取权限：
+  它只覆盖读取权限所在的子树；没有读取权限时，写入返回 `204`，不带响应体。
+- 扩展添加的管理端点，`GET` 或 `HEAD` 需要 `settings:read`，其他方法需要 `settings:write`，且都必须在 `/` 上。
 
 `GET /admin/access` 和 `GET /admin/runtime/config` 不需要权限。
 

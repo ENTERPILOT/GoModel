@@ -38,11 +38,13 @@
   });
 
   // Rate limit rules feed the gauge buttons, so they are fetched on entering
-  // both the rate-limits and models pages. They need their own permission:
-  // wait for the access scope and skip the request without it.
+  // both the rate-limits and models pages. The gauges show provider and
+  // model rules, which are gateway-wide, so they need rate_limits:read over
+  // the whole gateway: wait for the access scope and skip the request
+  // without it.
   $effect(() => {
     void auth.refreshTick;
-    if (router.page !== PAGE || !access.loaded || !access.can("rate_limits:read")) return;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("rate_limits:read")) return;
     rateLimits.fetchRateLimitsPage();
   });
 

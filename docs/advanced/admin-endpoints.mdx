@@ -266,7 +266,7 @@ only.
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
@@ -292,11 +292,15 @@ prompts and responses.
 - Giving a key `dashboard_access` or `passthrough_access` needs
   `keys:grant_access` besides `keys:write`, at creation, on import, and on the
   two flag endpoints: over the key's user path for dashboard access, since
-  such a key is an admin of that subtree, and over `/` for passthrough access,
-  which reaches the provider account directly. An import that moves a key
-  which already has either flag needs it too.
-- Admin endpoints added by an extension need `settings:read` for a `GET` and
-  `settings:write` otherwise, over `/`.
+  such a key is an admin of that subtree, and with both permissions over `/`
+  for passthrough access, which reaches the provider account directly. An
+  import that moves a key which already has either flag needs it too.
+- A write to users, budgets, or rate limits answers with the list its `GET`
+  returns. That list follows the read permission: it covers the subtree the
+  read permission is held over, and without the read permission the write
+  answers `204` with no body.
+- Admin endpoints added by an extension need `settings:read` for a `GET` or
+  `HEAD` and `settings:write` otherwise, over `/`.
 
 `GET /admin/access` and `GET /admin/runtime/config` need no permission.
 

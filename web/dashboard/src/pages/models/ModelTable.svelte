@@ -99,7 +99,7 @@
                     <Icon icon={CircleDollarSign} class="table-icon-svg" />
                   </TableActionButton>
                 {/if}
-                {#if rateLimits.rateLimitsEnabled() && access.can("rate_limits:read") && group.provider_name}
+                {#if rateLimits.rateLimitsEnabled() && access.canGlobally("rate_limits:read") && group.provider_name}
                   <TableActionButton
                     label={rateLimits.rateLimitGaugeTitle( "provider " + group.display_name, rateLimits.rateLimitGaugeClassForProvider(group), )}
                     class="table-icon-btn {rateLimits.rateLimitGaugeClassForProvider(group)}"

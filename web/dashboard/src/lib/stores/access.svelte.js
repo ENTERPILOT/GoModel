@@ -13,6 +13,7 @@
 // server decides and answers 403 `admin_permission_denied`.
 
 import { getJSON } from "$lib/api/client.js";
+import { auth } from "$lib/stores/auth.svelte.js";
 import {
   PENDING_ACCESS,
   accessAllows,
@@ -21,6 +22,7 @@ import {
   accessCan,
   accessCanAttemptGlobally,
   accessCanGlobally,
+  accessIsGrantRoot,
   accessScopeFor,
   pageVisible,
   parseAccessScope,
@@ -32,6 +34,8 @@ class AccessStore {
   #state = $state.raw(PENDING_ACCESS);
   loaded = $state(false);
   #inflight = null;
+  // The last answer the server gave, with the key generation it was for.
+  #answered = null;
 
   get scope() {
     return this.#state.scope;
@@ -84,6 +88,12 @@ class AccessStore {
     return accessAllows(this.#state, path, permission);
   }
 
+  // isScopeRoot reports whether a user path is the root of the subtree the
+  // permission is limited to; see accessIsGrantRoot.
+  isScopeRoot(path, permission) {
+    return accessIsGrantRoot(this.#state, path, permission);
+  }
+
   // allowsListed reports whether a row the server listed is within the
   // permission's reach; see accessAllowsListed.
   allowsListed(path, permission) {
@@ -130,7 +140,16 @@ class AccessStore {
     await this.fetch();
   }
 
+  #previousAnswer(generation) {
+    return this.#answered && this.#answered.generation === generation ? this.#answered.state : null;
+  }
+
   async #load() {
+    // A server that answers without the endpoint (an older backend) or
+    // refuses the key means global. A request that fails outright says
+    // nothing new, so the last answer for this same key stands: a
+    // restricted role is not shown the whole dashboard over a network blip.
+    const generation = auth.generation;
     let parsed = parseAccessScope(null);
     try {
       const result = await getJSON("/admin/access", { label: "access scope" });
@@ -141,9 +160,13 @@ class AccessStore {
       }
       if (result.ok) {
         parsed = parseAccessScope(result.data);
+        this.#answered = { generation, state: parsed };
+      } else if (result.status >= 500) {
+        parsed = this.#previousAnswer(generation) || parsed;
       }
     } catch (e) {
       console.error("Failed to fetch access scope:", e);
+      parsed = this.#previousAnswer(generation) || parsed;
     }
     this.#state = parsed;
     this.loaded = true;

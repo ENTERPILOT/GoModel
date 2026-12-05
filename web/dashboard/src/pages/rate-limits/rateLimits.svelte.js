@@ -124,10 +124,12 @@ class RateLimitsStore {
   // canWriteRateLimit reports whether the credential may edit, reset, or
   // delete a listed rule (rate_limits:write over the rule's subject).
   canWriteRateLimit(item) {
-    return access.allowsListedSubject(
-      logic.rateLimitScope(item) === "user_path",
-      logic.rateLimitSubject(item),
-      "rate_limits:write",
+    const isUserPath = logic.rateLimitScope(item) === "user_path";
+    const subject = logic.rateLimitSubject(item);
+    // The rule on the permission's own root is not the credential's to change.
+    return (
+      access.allowsListedSubject(isUserPath, subject, "rate_limits:write") &&
+      !(isUserPath && access.isScopeRoot(subject, "rate_limits:write"))
     );
   }
 
@@ -331,6 +333,7 @@ class RateLimitsStore {
     }
     const root = access.scopeFor("rate_limits:write");
     if (
+      !access.can("rate_limits:write") ||
       !scopedSubjectAllowed(
         access.scopedFor("rate_limits:write"),
         root,
@@ -338,7 +341,7 @@ class RateLimitsStore {
         this.rateLimitForm.subject,
       )
     ) {
-      this.rateLimitFormError = m.access_scope_path_outside({ root });
+      this.rateLimitFormError = m.access_scope_path_below({ root: root || "/" });
       return;
     }
     const moved = this.rateLimitIdentityMoved(payload);

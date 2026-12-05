@@ -48,6 +48,7 @@
   const cacheEnabled = $derived(
     usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read"),
   );
+  const usageVisible = $derived(access.can("usage:read"));
   const providersVisible = $derived(access.canGlobally("providers:read"));
   const mcpVisible = $derived(access.canGlobally("mcp:read"));
   const providerSummary = $derived(providerStatusState.status.summary);
@@ -120,6 +121,7 @@
 {/snippet}
 
 <div class="cards">
+  {#if usageVisible}
   {@render tokenCard(
     m.overview_tokens(),
     summary.total_input_tokens,
@@ -212,6 +214,7 @@
     </div>
     {/if}
   </div>
+  {/if}
   {#if providersVisible && providerSummary.total > 0}
     {@render statusCard(
       "provider-status-overview-card",

@@ -32,7 +32,9 @@
   // be scoped; a form opened before that answer arrived must follow suit.
   $effect(() => {
     if (access.scopedFor("budgets:write") && store.form.scope !== "user_path") {
+      // The subject was a label: it does not carry over as a user path.
       store.form.scope = "user_path";
+      store.form.subject = access.defaultPath("", "budgets:write");
     }
   });
 

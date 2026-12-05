@@ -493,6 +493,11 @@ func (h *Handler) updateAuthKey(c *echo.Context, req any, update func(ctx contex
 		}
 		return handleError(c, authKeyWriteError(err))
 	}
+	// An import running alongside may have moved the key out of the caller's
+	// scope; the write stands, but its new place is not the caller's to see.
+	if view != nil && !requestScope(c).Allows(view.UserPath) {
+		return handleError(c, core.NewNotFoundError("auth key not found: "+id))
+	}
 	return c.JSON(http.StatusOK, view)
 }
 

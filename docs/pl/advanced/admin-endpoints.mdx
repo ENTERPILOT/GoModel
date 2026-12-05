@@ -264,7 +264,7 @@ gatewaya, a kluczami zarządzać tylko na własnej ścieżce.
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
@@ -290,11 +290,16 @@ do zapisu te, które go zmieniają; `write` nie zawiera `read`.
 - Nadanie kluczowi `dashboard_access` albo `passthrough_access` wymaga, oprócz
   `keys:write`, także `keys:grant_access`: przy tworzeniu, imporcie i na obu
   endpointach flag. Dla dostępu do dashboardu na user path klucza, bo taki
-  klucz jest administratorem tego poddrzewa, a dla passthrough na `/`, bo
-  sięga on bezpośrednio konta dostawcy. Wymaga go też import, który przenosi
-  klucz mający już którąś z flag.
+  klucz jest administratorem tego poddrzewa, a dla passthrough oba
+  uprawnienia na `/`, bo sięga on bezpośrednio konta dostawcy. Wymaga go też
+  import, który przenosi klucz mający już którąś z flag.
+- Zapis użytkowników, budżetów lub limitów zapytań odpowiada listą, którą
+  zwraca odpowiadający mu `GET`. Lista ta podlega uprawnieniu do odczytu:
+  obejmuje poddrzewo, na które je nadano, a bez uprawnienia do odczytu zapis
+  odpowiada `204` bez treści.
 - Endpointy administracyjne dodane przez rozszerzenie wymagają
-  `settings:read` dla `GET` i `settings:write` w pozostałych przypadkach, na `/`.
+  `settings:read` dla `GET` lub `HEAD` i `settings:write` w pozostałych
+  przypadkach, na `/`.
 
 `GET /admin/access` i `GET /admin/runtime/config` nie wymagają uprawnienia.
 

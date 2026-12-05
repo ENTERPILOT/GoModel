@@ -250,7 +250,7 @@ import {
             <Icon icon={CircleDollarSign} class="table-icon-svg" />
           </TableActionButton>
         {/if}
-        {#if rateLimits.rateLimitsEnabled() && access.can("rate_limits:read") && rateLimits.rateLimitInspectorModelID(row)}
+        {#if rateLimits.rateLimitsEnabled() && access.canGlobally("rate_limits:read") && rateLimits.rateLimitInspectorModelID(row)}
           <TableActionButton
             label={rateLimits.rateLimitGaugeTitle(row.display_name, rateLimits.rateLimitGaugeClassForModel(row))}
             class="table-icon-btn {rateLimits.rateLimitGaugeClassForModel(row)}"

@@ -266,7 +266,7 @@ aber nur auf ihrem eigenen Pfad verwalten.
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
@@ -293,12 +293,17 @@ Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
 - Einem Key `dashboard_access` oder `passthrough_access` zu geben, verlangt
   neben `keys:write` auch `keys:grant_access`, beim Erstellen, beim Import und
   an den beiden Flag-Endpunkten: für den User Path des Keys bei
-  Dashboard-Zugriff, da ein solcher Key Admin dieses Teilbaums ist, und auf `/`
-  bei Passthrough-Zugriff, der das Provider-Konto direkt erreicht. Ein Import,
-  der einen Key verschiebt, der eines der Flags bereits besitzt, verlangt es
-  ebenfalls.
-- Admin-Endpunkte einer Erweiterung verlangen `settings:read` für `GET` und
-  sonst `settings:write`, jeweils auf `/`.
+  Dashboard-Zugriff, da ein solcher Key Admin dieses Teilbaums ist, und beide
+  Berechtigungen auf `/` bei Passthrough-Zugriff, der das Provider-Konto
+  direkt erreicht. Ein Import, der einen Key verschiebt, der eines der Flags
+  bereits besitzt, verlangt es ebenfalls.
+- Ein Schreibzugriff auf Nutzer, Budgets oder Rate Limits antwortet mit der
+  Liste, die das zugehörige `GET` liefert. Diese Liste folgt der
+  Leseberechtigung: Sie umfasst den Teilbaum, für den die Leseberechtigung
+  gilt; ohne Leseberechtigung antwortet der Schreibzugriff mit `204` ohne
+  Body.
+- Admin-Endpunkte einer Erweiterung verlangen `settings:read` für `GET` oder
+  `HEAD` und sonst `settings:write`, jeweils auf `/`.
 
 `GET /admin/access` und `GET /admin/runtime/config` verlangen keine Berechtigung.
 

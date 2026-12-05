@@ -12,6 +12,7 @@ import {
   accessCanGlobally,
   accessScopeFor,
   normalizeScopePath,
+  accessIsGrantRoot,
   pageVisible,
   parseAccessScope,
   scopeAllows,
@@ -279,7 +280,9 @@ test("with a permission map a page needs its read permission", () => {
 test("scopedSubjectAllowed gates budget and rate-limit forms by scope", () => {
   assert.equal(scopedSubjectAllowed(false, "", "label", "team"), true);
   assert.equal(scopedSubjectAllowed(false, "", "provider", "openai"), true);
-  assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/alpha"), true);
+  // The rule on the scope root is the credential's own limit.
+  assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/alpha"), false);
+  assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "team/alpha/"), false);
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/alpha/svc"), true);
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/beta"), false);
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/alpha-2"), false);
@@ -299,4 +302,17 @@ test("PENDING_ACCESS holds no permission and hides every gated page", () => {
   for (const page of ["overview", "playground", "settings"]) {
     assert.equal(pageVisible(page, PENDING_ACCESS), true, page);
   }
+});
+
+test("accessIsGrantRoot marks the root of a limited grant", () => {
+  const role = parseAccessScope({ scope: "global", permissions: { "users:write": "/team", "budgets:write": "/" } });
+  assert.equal(accessIsGrantRoot(role, "/team", "users:write"), true);
+  assert.equal(accessIsGrantRoot(role, "team/", "users:write"), true);
+  assert.equal(accessIsGrantRoot(role, "/team/a", "users:write"), false);
+  assert.equal(accessIsGrantRoot(role, "/", "budgets:write"), false);
+  assert.equal(accessIsGrantRoot(role, "/team", "keys:write"), false);
+  // Without a permission map the credential scope is the grant.
+  const scopedKey = parseAccessScope({ scope: "user_path", user_path: "/team" });
+  assert.equal(accessIsGrantRoot(scopedKey, "/team", "users:write"), true);
+  assert.equal(accessIsGrantRoot(parseAccessScope(null), "/team", "users:write"), false);
 });
