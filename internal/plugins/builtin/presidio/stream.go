@@ -2,6 +2,8 @@ package presidio
 
 import (
 	"context"
+	"strings"
+	"sync"
 
 	"github.com/enterpilot/gomodel/pluginapi"
 )
@@ -22,13 +24,29 @@ func (p *Plugin) StreamPolicy() pluginapi.StreamPolicy {
 // OnStreamEvent analyzes each text or tool-call argument window, rewrites
 // it for anonymize, puts restorable values back, and cuts the stream when a
 // blocking entity type appears. Reasoning windows are not analyzed: they
-// only get values back, unless signed, which keeps them as they are. Under a
+// only get values back, unless signed, which keeps them as they are; under
+// the Responses API they are kept as they are and only counted. Under a
 // buffering policy every event passes; OnResponse decides.
 func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *pluginapi.StreamEvent) (pluginapi.StreamDecision, error) {
 	if ev == nil || x == nil || ev.Text == "" {
 		return pluginapi.Pass(), nil
 	}
+	// Before anything passes, analyzed or not: a scope mismatch is a
+	// configuration error, and nothing of the request may reach the
+	// client before its block, nor may an analyzer failure answered
+	// first hand the request to fail_mode instead of the block.
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return pluginapi.Terminate(p.scopeBlock(err)), nil
+	}
+	if err != nil {
+		return pluginapi.StreamDecision{}, err
+	}
 	if ev.Kind == pluginapi.EventReasoningDelta && !restoresReasoning(x) {
+		// A Responses client replays reasoning as it is: its placeholders
+		// are not touched, only counted when the stream ends, so the reply
+		// stays out of the response cache.
+		p.keepReasoning(x, ev, m)
 		return pluginapi.Pass(), nil
 	}
 	if p.action == ActionBlock || p.action == ActionRespond {
@@ -45,7 +63,6 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		if ev.Kind == pluginapi.EventToolCallDelta {
 			restore = restore && p.restoresTool(ev.Tool)
 		}
-		var err error
 		if spans, err = p.analyze(ctx, ev.Text, runeBytes(ev.Text, ev.Overlap), x.Meta.RequestID); err != nil {
 			return pluginapi.StreamDecision{}, err
 		}
@@ -53,7 +70,6 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		return pluginapi.Pass(), nil
 	}
 	rep := p.streamReport(x)
-	m := p.mapping(x)
 	m.reserve(ev.Text)
 	out := p.rewriteOne(ev.Text, spans, unit{choice: ev.Choice}, grant{}, restore, m, rep, pass{json: ev.Kind == pluginapi.EventToolCallDelta, requestID: x.Meta.RequestID})
 	if rep.blocked != "" {
@@ -71,7 +87,115 @@ func (p *Plugin) OnStreamEnd(_ context.Context, x *pluginapi.Exchange) (pluginap
 	if x == nil {
 		return pluginapi.Allow(), nil
 	}
-	return p.decide(p.streamReport(x)), nil
+	rep := p.streamReport(x)
+	if v, ok := x.Values.Get(p.key + ":reasoning"); ok {
+		if r, ok := v.(*reasoningKept); ok {
+			m, err := p.mapping(x)
+			if isScopeMismatch(err) {
+				return p.scopeBlock(err), nil
+			}
+			if err != nil {
+				return pluginapi.Decision{}, err
+			}
+			n := 0
+			for _, text := range r.texts() {
+				n += m.format.countIn(text, false)
+			}
+			rep.mu.Lock()
+			rep.left += n
+			rep.mu.Unlock()
+		}
+	}
+	return p.decide(rep), nil
+}
+
+// reasoningCap bounds the reasoning a stream keeps per choice to count the
+// placeholders it retains (the builder may reach twice that before it is
+// cut back); beyond it the beginning is counted once and dropped, and the
+// cut never falls into an unterminated opening of the placeholder format
+// that lies within reasoningCarry before it.
+const (
+	reasoningCap   = 64 << 10
+	reasoningCarry = 512
+)
+
+// reasoningKept is the reasoning a Responses stream delivered per choice,
+// in the Exchange's Values: counted once when the stream ends, because a
+// window of it may cut a placeholder in two and stream_lookbehind may be 0.
+func (p *Plugin) reasoningKept(x *pluginapi.Exchange) *reasoningKept {
+	if x.Values == nil {
+		return nil // a host without a Values bag: nothing is kept, nothing counted
+	}
+	v, _ := x.Values.Get(p.key + ":reasoning")
+	r, _ := v.(*reasoningKept)
+	if r == nil {
+		r = &reasoningKept{}
+		x.Values.Set(p.key+":reasoning", r)
+	}
+	return r
+}
+
+func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping) {
+	r := p.reasoningKept(x)
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byChoice == nil {
+		r.byChoice = map[int]*strings.Builder{}
+	}
+	b := r.byChoice[ev.Choice]
+	if b == nil {
+		b = &strings.Builder{}
+		r.byChoice[ev.Choice] = b
+	}
+	// What the host shows again as overlap is already in the builder;
+	// appending it a second time would cut a placeholder in two.
+	b.WriteString(ev.Text[runeBytes(ev.Text, ev.Overlap):])
+	// The builder grows to twice the cap and is then cut back to it, so
+	// the copy happens once per cap bytes, not once per small delta.
+	if b.Len() > 2*reasoningCap {
+		s := b.String()
+		// The beginning goes, after one count of it. The cut never
+		// splits an unterminated opening of the format — in any of its
+		// spellings — within reasoningCarry of it: the rest of that
+		// placeholder may come with the next delta.
+		cut := s[:len(s)-reasoningCap]
+		if m.format.open != "" {
+			from := max(0, len(cut)-reasoningCarry)
+			if i := lastSpelling(cut[from:], m.format.openings); i >= 0 {
+				if i += from; !hasSpelling(cut[i:], m.format.closings) {
+					cut = cut[:i]
+				}
+			}
+		}
+		n := m.format.countIn(cut, false)
+		if rep := p.streamReport(x); rep != nil {
+			rep.mu.Lock()
+			rep.left += n
+			rep.mu.Unlock()
+		}
+		b.Reset()
+		b.WriteString(s[len(cut):])
+	}
+}
+
+// reasoningKept appends per choice; the string is only built when the
+// stream ends, so many small deltas do not copy the whole text each time.
+type reasoningKept struct {
+	mu       sync.Mutex
+	byChoice map[int]*strings.Builder
+}
+
+func (r *reasoningKept) texts() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.byChoice))
+	for _, b := range r.byChoice {
+		out = append(out, b.String())
+	}
+	return out
 }
 
 func (p *Plugin) streamReport(x *pluginapi.Exchange) *report {
