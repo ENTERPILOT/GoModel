@@ -96,6 +96,7 @@ class AuthKeysStore {
 
   copyState = createCopyState({ logPrefix: "Failed to copy auth key:" });
 
+  // Resolves true only when the list was reloaded.
   async fetchKeys() {
     this.loading = true;
     this.error = "";
@@ -105,12 +106,12 @@ class AuthKeysStore {
         errorFallback: m.api_keys_load_failed(),
       });
       if (outcome.status === "stale") {
-        return;
+        return false;
       }
       if (outcome.status === "unavailable") {
         this.available = false;
         this.keys = [];
-        return;
+        return false;
       }
       if (outcome.status === "error") {
         // Any load failure keeps the last-known rows next to the inline
@@ -119,10 +120,11 @@ class AuthKeysStore {
           this.available = true;
         }
         this.error = outcome.error;
-        return;
+        return false;
       }
       this.available = true;
       this.keys = outcome.items;
+      return true;
     } finally {
       this.loading = false;
     }
@@ -562,10 +564,11 @@ class AuthKeysStore {
         flash.error(outcome.error);
         return;
       }
-      await this.fetchKeys();
+      const reloaded = await this.fetchKeys();
       // Without a master key the gateway keeps the record of a key it cannot
-      // safely remove and only deactivates it, so say what really happened.
-      const removed = hard && !this.keys.some((other) => other.id === key.id);
+      // safely remove and only deactivates it, so claim a delete only when a
+      // fresh list proves the record is gone. The key is revoked either way.
+      const removed = hard && reloaded && !this.keys.some((other) => other.id === key.id);
       flash.success(removed ? m.api_keys_delete_success({ name }) : m.api_keys_deactivate_success({ name }));
     } finally {
       this.deactivatingID = "";
