@@ -46,6 +46,7 @@ Najczęstszy sposób konfigurowania GoModel. Ustaw dowolną z poniższych zmienn
 | `GOMODEL_MASTER_KEY` | Klucz uwierzytelniający zabezpieczający gateway       | _(pusty, tryb niezabezpieczony)_ |
 | `MASTER_KEY_DISABLED` | Wyłącza uwierzytelnianie master key, tak że jedynymi danymi uwierzytelniającymi pozostają [zarządzane klucze](/pl/features/users) i rozszerzenia uwierzytelniania | `false`                |
 | `AUTH_KEY_PREFIX`    | Prefiks nowo wydawanych [zarządzanych kluczy](/pl/features/users); istniejące klucze nadal działają | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Co robi usunięcie zarządzanego klucza: `soft`, `soft-and-hide` lub `hard`; zobacz [Usuwanie zarządzanych kluczy](#usuwanie-zarządzanych-kluczy) | `soft`                 |
 | `GOMODEL_DEMO_MODE`  | Włącza ostrzeżenia o publicznym demo w logach i w dashboardzie | `false`                |
 | `BODY_SIZE_LIMIT`    | Maksymalny rozmiar body requestu (np. `10M`, `1024K`, `500KB`), po kompresji i po dekompresji | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Liczba sekund, przez którą pojedynczy zapis odpowiedzi na trasie modelu może czekać, aż klient go odczyta; `0` wyłącza | `60`                   |
@@ -190,6 +191,30 @@ Prefiks to do 32 znaków ASCII: liter, cyfr, `_` i `-`; cokolwiek innego
 zatrzymuje start, a pusta wartość zostawia domyślny. Nowy prefiks dostają
 tylko klucze wydane później. Istniejące klucze, także wydane pod wcześniejszym
 własnym prefiksem, działają dalej i zachowują swoją skróconą wartość.
+
+#### Usuwanie zarządzanych kluczy
+
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` w YAML) decyduje,
+co robi usunięcie zarządzanego klucza z dashboardu lub przez
+[`DELETE /admin/auth-keys/{id}`](/pl/advanced/admin-endpoints#usuwanie-kluczy):
+
+| Polityka        | Działanie                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `soft`          | Dezaktywuje klucz. Klucz zostaje na liście, jak dziś dezaktywowany klucz. Domyślna.         |
+| `soft-and-hide` | Dezaktywuje klucz i ukrywa go w dashboardzie oraz na domyślnej liście Admin API. Rekord zostaje w bazie danych. |
+| `hard`          | Usuwa nieaktywny klucz z bazy danych. Najpierw dezaktywuj klucz.                           |
+
+```bash
+API_KEY_DELETION_POLICY=soft-and-hide
+```
+
+Zostaw domyślne `soft`, gdy każdy kiedykolwiek wydany klucz musi zostać w
+rejestrze na potrzeby audytu. Wybierz `soft-and-hide`, aby usunąć stare klucze z
+dashboardu i zachować ich rekordy, a `hard` tylko wtedy, gdy rekordy naprawdę
+muszą zniknąć. Logi requestów i dane o użyciu zachowują identyfikator klucza przy
+każdej polityce. Każda inna wartość zatrzymuje start. Usunięty klucz nigdy nie
+jest ponownie aktywowany. Zmiana polityki nie przywraca kluczy ukrytych
+wcześniej przez `soft-and-hide`.
 
 #### Serwowanie HTTPS
 

@@ -46,6 +46,7 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
 | `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Was das Löschen eines verwalteten Keys bewirkt: `soft`, `soft-and-hide` oder `hard`; siehe [Löschen verwalteter Keys](#löschen-verwalteter-keys) | `soft`                 |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
@@ -207,6 +208,30 @@ andere verhindert den Start, ein leerer Wert behält den Standard. Nur danach
 ausgestellte Keys erhalten das neue Präfix. Bestehende Keys, auch solche unter
 einem früheren eigenen Präfix, funktionieren weiter und behalten ihren
 gekürzten Anzeigewert.
+
+#### Löschen verwalteter Keys
+
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) bestimmt,
+was das Löschen eines verwalteten Keys bewirkt, im Dashboard oder mit
+[`DELETE /admin/auth-keys/{id}`](/de/advanced/admin-endpoints#keys-löschen):
+
+| Richtlinie      | Wirkung                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `soft`          | Deaktiviert den Key. Er bleibt in der Liste, wie ein heute deaktivierter Key. Standard.     |
+| `soft-and-hide` | Deaktiviert den Key und blendet ihn im Dashboard und in der Standardliste der Admin-API aus. Der Datensatz bleibt in der Datenbank. |
+| `hard`          | Entfernt einen inaktiven Key aus der Datenbank. Deaktivieren Sie den Key zuerst.            |
+
+```bash
+API_KEY_DELETION_POLICY=soft-and-hide
+```
+
+Behalten Sie den Standard `soft`, wenn jeder je ausgestellte Key für Audits
+erfasst bleiben muss. Wählen Sie `soft-and-hide`, um alte Keys aus dem Dashboard
+zu entfernen und ihre Datensätze zu behalten, und `hard` nur, wenn Datensätze
+wirklich verschwinden müssen. Request-Logs und Nutzungsdaten behalten unter jeder
+Richtlinie die Key-ID. Jeder andere Wert verhindert den Start. Ein gelöschter Key
+wird nie wieder aktiviert. Ein Wechsel der Richtlinie blendet Keys, die ein
+früheres `soft-and-hide` ausgeblendet hat, nicht wieder ein.
 
 #### HTTPS ausliefern
 

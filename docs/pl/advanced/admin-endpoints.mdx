@@ -147,6 +147,34 @@ każdego zamaskowany token i dodaje krótki identyfikator klucza, gdy tokeny są
 takie same lub ich brakuje. Formularz tworzenia i okno zmiany nazwy ostrzegają,
 gdy nazwa jest już zajęta.
 
+### Usuwanie kluczy
+
+`DELETE /admin/auth-keys/<key-id>` odpowiada `204`. To, co się dzieje, zależy od
+[`API_KEY_DELETION_POLICY`](/pl/advanced/configuration#usuwanie-zarządzanych-kluczy):
+
+- `soft` (domyślnie) dezaktywuje klucz, dokładnie jak
+  `POST /admin/auth-keys/<key-id>/deactivate`. Klucz zostaje na liście.
+- `soft-and-hide` dezaktywuje klucz i go ukrywa. `GET /admin/auth-keys` pomija
+  ukryte klucze, chyba że podasz `?include_hidden=true`; wtedy mają pole
+  `hidden_at`. Rekord zostaje w bazie danych.
+- `hard` usuwa rekord. Usunąć można tylko nieaktywny klucz (dezaktywowany lub
+  wygasły): aktywny klucz zwraca `409` z kodem `auth_key_active`, więc najpierw
+  go dezaktywuj. Dzięki temu gateway nigdy nie traci swojego ostatniego klucza,
+  co bez master key wyłączyłoby uwierzytelnianie.
+
+```bash
+curl -X DELETE http://localhost:8080/admin/auth-keys/<key-id> \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Logi requestów i dane o użyciu zachowują identyfikator klucza przy każdej
+polityce, więc wcześniejszy ruch pozostaje przypisany. Widoki użycia w
+dashboardzie nadal pokazują nazwę ukrytego klucza; usunięty klucz jest pokazywany
+przez identyfikator. Strona API Keys oferuje akcję usuwania nieaktywnych kluczy
+przy `soft-and-hide` i `hard`, po potwierdzeniu; przy `soft` akcja Dezaktywuj
+robi już to, co zrobiłoby usunięcie. Usunięty klucz nigdy nie jest ponownie
+aktywowany.
+
 ### Import kluczy z LiteLLM
 
 `POST /admin/auth-keys/import` dodaje wirtualny klucz LiteLLM na podstawie hasha SHA-256,
@@ -182,7 +210,9 @@ odpowiada `200`: aktualizowane są nazwa, ścieżka, etykiety, dozwolone modele 
 do dashboardu i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
 zablokowany w źródle: wcześniej zaimportowany klucz zostaje dezaktywowany i poza tym pozostaje bez zmian,
 a klucz nigdy nieimportowany nie jest tworzony (`204`). Hash należący do klucza wydanego przez GoModel daje odpowiedź `409`
-z kodem `auth_key_exists`.
+z kodem `auth_key_exists`. Klucz [ukryty](#usuwanie-kluczy) przez usunięcie
+pozostaje ukryty i dezaktywowany po ponownym imporcie; usunięty klucz jest
+importowany jako nowy klucz.
 
 Zaimportowany klucz pasuje tylko do całego tokenu LiteLLM `sk-...`, a klucz wydany
 przez GoModel jest rozpoznawany po swoim sekrecie (części po prefiksie), więc żaden nie może zastąpić drugiego. Dotyczy
@@ -220,12 +250,14 @@ Dla administratora zakresowego:
   `user_path` spoza zakresu zwraca `403` z kodem
   `user_path_out_of_scope`.
 - Obiekty adresowane przez ID, które należą do innego poddrzewa (wpis logu requestów,
-  klucz API), zwracają `404`, dokładnie tak, jakby nie istniały.
+  klucz API), zwracają `404`, dokładnie tak, jakby nie istniały. Administrator
+  zakresowy usuwa klucze w swoim poddrzewie tak jak administrator globalny.
 - Nowe klucze API i polityki użytkowników domyślnie trafiają do katalogu głównego zakresu i nie mogą być
   tworzone poza nim. Klucze z dostępem do dashboardu utworzone w ten sposób stają się z kolei
   administratorami zakresowymi tego poddrzewa.
 - Klucz nie może zmieniać własnej nazwy, etykiet, dozwolonych modeli ani flag dostępu
-  (`403 auth_key_self_update`); nadal może się sam dezaktywować. Klucz z
+  (`403 auth_key_self_update`); nadal może się sam dezaktywować, a przy
+  politykach `soft` i `soft-and-hide` także sam usunąć. Klucz z
   dozwolonymi modelami może nadawać kluczom, które tworzy lub edytuje, tylko modele,
   które sam ma dozwolone: `openai/*` może nadać `openai/gpt-4o-mini`, ale nie
   `anthropic/*` ani klucza bez ograniczeń (`403 allowed_models_out_of_scope`).

@@ -46,6 +46,7 @@ The most common way to configure GoModel. Set any of the variables below to over
 | `GOMODEL_MASTER_KEY` | Authentication key for securing the gateway           | _(empty, unsafe mode)_ |
 | `MASTER_KEY_DISABLED` | Turn off master key authentication, leaving [managed keys](/features/users) and authentication extensions as the only credentials | `false`                |
 | `AUTH_KEY_PREFIX`    | Prefix of newly issued [managed keys](/features/users); see [Managed key prefix](#managed-key-prefix) | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | What deleting a managed key does: `soft`, `soft-and-hide`, or `hard`; see [Managed key deletion](#managed-key-deletion) | `soft`                 |
 | `GOMODEL_DEMO_MODE`  | Enable public demo warnings in logs and the dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Max request body size (e.g., `10M`, `1024K`, `500KB`), compressed and decompressed | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Seconds one response write on a model route may wait for the client to read it; `0` disables | `60`                   |
@@ -189,6 +190,29 @@ The prefix is up to 32 ASCII letters, digits, `_`, and `-`; anything else stops
 startup, and an empty value keeps the default. Only keys issued afterwards get
 the new prefix. Existing keys, including ones issued under an earlier custom
 prefix, keep working and keep the redacted value they were shown with.
+
+#### Managed key deletion
+
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) decides
+what deleting a managed key does, from the dashboard or with
+[`DELETE /admin/auth-keys/{id}`](/advanced/admin-endpoints#deleting-keys):
+
+| Policy          | Effect                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `soft`          | Deactivates the key. It stays listed, like a key deactivated today. Default.                |
+| `soft-and-hide` | Deactivates the key and hides it from the dashboard and the default admin listing. The record stays in the database. |
+| `hard`          | Removes an inactive key from the database. Deactivate the key first.                       |
+
+```bash
+API_KEY_DELETION_POLICY=soft-and-hide
+```
+
+Keep the `soft` default when every key ever issued must stay on record for
+audits. Choose `soft-and-hide` to clear old keys from the dashboard while
+keeping their records, and `hard` only when records must actually go. Request
+logs and usage keep the key's id under every policy. Any other value stops
+startup. A deleted key is never reactivated. Changing the policy does not bring
+back keys an earlier `soft-and-hide` hid.
 
 #### Serving HTTPS
 

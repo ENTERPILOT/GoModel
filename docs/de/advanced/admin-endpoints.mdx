@@ -147,6 +147,35 @@ das Dashboard neben jedem das maskierte Token und ergänzt eine kurze Key-ID, wo
 die Tokens übereinstimmen oder fehlen. Das Erstellformular und der
 Umbenennen-Dialog warnen, wenn ein Name bereits vergeben ist.
 
+### Keys löschen
+
+`DELETE /admin/auth-keys/<key-id>` antwortet mit `204`. Was dabei passiert,
+bestimmt [`API_KEY_DELETION_POLICY`](/de/advanced/configuration#löschen-verwalteter-keys):
+
+- `soft` (Standard) deaktiviert den Key, genau wie
+  `POST /admin/auth-keys/<key-id>/deactivate`. Der Key bleibt in der Liste.
+- `soft-and-hide` deaktiviert den Key und blendet ihn aus. `GET /admin/auth-keys`
+  lässt ausgeblendete Keys weg, außer mit `?include_hidden=true`; dann tragen sie
+  `hidden_at`. Der Datensatz bleibt in der Datenbank.
+- `hard` entfernt den Datensatz. Nur ein inaktiver Key (deaktiviert oder
+  abgelaufen) kann entfernt werden: Ein aktiver Key liefert `409` mit dem Code
+  `auth_key_active`, deaktivieren Sie ihn also zuerst. So verliert das Gateway
+  auch nie seinen letzten Key, was ohne Master-Key die Authentifizierung
+  abschalten würde.
+
+```bash
+curl -X DELETE http://localhost:8080/admin/auth-keys/<key-id> \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Request-Logs und Nutzungsdaten behalten unter jeder Richtlinie die Key-ID, damit
+bisheriger Traffic zugeordnet bleibt. Die Nutzungsansichten des Dashboards zeigen
+weiterhin den Namen eines ausgeblendeten Keys; ein entfernter Key erscheint mit
+seiner ID. Die Seite API Keys bietet unter `soft-and-hide` und `hard` nach einer
+Bestätigung eine Löschaktion für inaktive Keys an; unter `soft` erledigt die
+Aktion Deaktivieren bereits, was Löschen täte. Ein gelöschter Key wird nie
+wieder aktiviert.
+
 ### Keys aus LiteLLM importieren
 
 `POST /admin/auth-keys/import` fügt einen virtuellen LiteLLM-Key über den SHA-256-Hash
@@ -183,7 +212,9 @@ antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashb
 und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
 Quelle gesperrt hat: Ein früherer Import wird deaktiviert und ansonsten nicht verändert,
 und ein nie importierter Key wird nicht erstellt (`204`). Ein Hash, der zu einem von GoModel ausgestellten Key gehört, liefert `409`
-mit dem Code `auth_key_exists`.
+mit dem Code `auth_key_exists`. Ein durch Löschen [ausgeblendeter](#keys-löschen)
+Key bleibt bei einem erneuten Import ausgeblendet und deaktiviert; ein entfernter
+Key wird als neuer Key importiert.
 
 Ein importierter Key passt nur zum vollständigen LiteLLM-Token `sk-...`, ein
 von GoModel ausgestellter Key wird über sein Secret (den Teil nach dem Präfix)
@@ -222,12 +253,15 @@ Für einen bereichsbeschränkten Admin gilt:
   `user_path` außerhalb des Bereichs liefert `403` mit dem Code
   `user_path_out_of_scope`.
 - Über eine ID adressierte Objekte, die zu einem anderen Teilbaum gehören (ein Request-Log-Eintrag, ein
-  API-Key), liefern `404` – genau so, als gäbe es sie nicht.
+  API-Key), liefern `404` – genau so, als gäbe es sie nicht. Ein
+  bereichsbeschränkter Admin löscht Keys in seinem Teilbaum wie ein globaler
+  Admin.
 - Neue API-Keys und Benutzerrichtlinien verwenden standardmäßig die Wurzel des Bereichs und können nicht
   außerhalb davon erstellt werden. Auf diese Weise erstellte Keys mit Dashboard-Zugriff sind ihrerseits
   bereichsbeschränkte Admins dieses Teilbaums.
 - Ein Key kann seinen eigenen Namen, seine Labels, erlaubten Modelle oder Zugriffs-Flags nicht ändern
-  (`403 auth_key_self_update`); er kann sich aber weiterhin selbst deaktivieren. Ein Key mit
+  (`403 auth_key_self_update`); er kann sich aber weiterhin selbst deaktivieren
+  und unter den Richtlinien `soft` und `soft-and-hide` selbst löschen. Ein Key mit
   erlaubten Modellen kann den Keys, die er erstellt oder bearbeitet, nur Modelle geben, die ihm selbst
   erlaubt sind: `openai/*` kann `openai/gpt-4o-mini` vergeben, aber weder
   `anthropic/*` noch einen unbeschränkten Key (`403 allowed_models_out_of_scope`).

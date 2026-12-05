@@ -45,6 +45,7 @@ GoModel 会根据常用的环境变量自动发现提供商。
 | `GOMODEL_MASTER_KEY` | 用于保护网关的认证密钥           | _（空，不安全模式）_ |
 | `MASTER_KEY_DISABLED` | 关闭主密钥认证，仅保留[托管密钥](/zh/features/users)和认证扩展作为凭据 | `false`                |
 | `AUTH_KEY_PREFIX`    | 新签发的[托管密钥](/zh/features/users)所用的前缀；已有密钥继续有效 | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | 删除托管密钥时的行为：`soft`、`soft-and-hide` 或 `hard`；参见[删除托管密钥](#删除托管密钥) | `soft`                 |
 | `GOMODEL_DEMO_MODE`  | 在日志和控制台中启用公开演示警告  | `false`                |
 | `BODY_SIZE_LIMIT`    | 请求体大小上限（例如 `10M`、`1024K`、`500KB`），同时作用于压缩和解压后的大小 | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | 模型路由上的单次响应写入等待客户端读取的秒数；`0` 表示禁用 | `60`                   |
@@ -114,6 +115,22 @@ AUTH_KEY_PREFIX=sk-acme-
 ```
 
 前缀最多 32 个字符，只能包含 ASCII 字母、数字、`_` 和 `-`；其他值会使启动失败，空值则保留默认值。只有之后签发的密钥使用新前缀。已有密钥（包括在之前的自定义前缀下签发的密钥）继续有效，并保留原来的脱敏显示值。
+
+#### 删除托管密钥
+
+`API_KEY_DELETION_POLICY`（YAML 中为 `server.api_key_deletion_policy`）决定在控制台中或通过 [`DELETE /admin/auth-keys/{id}`](/zh/advanced/admin-endpoints#删除密钥) 删除托管密钥时的行为：
+
+| 策略            | 效果                                                                 |
+| --------------- | -------------------------------------------------------------------- |
+| `soft`          | 停用密钥。密钥仍保留在列表中，与目前被停用的密钥一样。默认值。       |
+| `soft-and-hide` | 停用密钥，并在控制台和 Admin API 的默认列表中隐藏它。记录仍保留在数据库中。 |
+| `hard`          | 从数据库中移除已失效的密钥。请先停用该密钥。                         |
+
+```bash
+API_KEY_DELETION_POLICY=soft-and-hide
+```
+
+如果每个签发过的密钥都必须保留记录以供审计，请保持默认的 `soft`。选择 `soft-and-hide` 可以从控制台清理旧密钥并保留其记录；只有在确实需要删除记录时才使用 `hard`。在任何策略下，请求日志和用量数据都会保留密钥 ID。其他任何值都会使启动失败。已删除的密钥永远不会被重新启用。更改策略不会恢复之前被 `soft-and-hide` 隐藏的密钥。
 
 #### 提供 HTTPS 服务
 

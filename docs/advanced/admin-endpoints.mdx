@@ -146,6 +146,33 @@ shows each key's redacted token next to it, adding a short key id where the
 tokens match or are missing. The create form and the rename dialog warn when a
 name is already in use.
 
+### Deleting keys
+
+`DELETE /admin/auth-keys/<key-id>` answers `204`. What it does follows
+[`API_KEY_DELETION_POLICY`](/advanced/configuration#managed-key-deletion):
+
+- `soft` (default) deactivates the key, exactly like
+  `POST /admin/auth-keys/<key-id>/deactivate`. The key stays listed.
+- `soft-and-hide` deactivates the key and hides it. `GET /admin/auth-keys`
+  leaves hidden keys out unless you pass `?include_hidden=true`; they then
+  carry `hidden_at`. The record stays in the database.
+- `hard` removes the record. Only an inactive key (deactivated or expired) can
+  be removed: an active key answers `409` with code `auth_key_active`, so
+  deactivate it first. This also keeps the gateway from losing its last key,
+  which would turn authentication off when no master key is set.
+
+```bash
+curl -X DELETE http://localhost:8080/admin/auth-keys/<key-id> \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Request logs and usage keep the key's id under every policy, so past traffic
+stays attributed. The dashboard's usage views still show a hidden key's name; a
+removed key shows its id. The API Keys page offers a delete action on inactive
+keys under `soft-and-hide` and `hard`, after a confirmation; under `soft` the
+Deactivate action already does what deleting would. A deleted key is never
+reactivated.
+
 ### Importing keys from LiteLLM
 
 `POST /admin/auth-keys/import` adds a LiteLLM virtual key by the SHA-256 hash
@@ -182,7 +209,9 @@ answers `200`: its name, path, labels, allowed models, and expiry. Dashboard
 access and a deactivation stay as they are. `"enabled": false` marks a key the
 source blocked: an earlier import is deactivated and otherwise left unchanged,
 and a key never imported is not created (`204`). A hash that belongs to a key GoModel issued answers `409`
-with code `auth_key_exists`.
+with code `auth_key_exists`. A key [hidden](#deleting-keys) by a deletion stays
+hidden and deactivated when it is imported again; a removed key is imported as a
+new key.
 
 An imported key only matches the whole LiteLLM `sk-` token, and a key GoModel
 issued is matched by its secret (the part after the prefix), so neither can
@@ -223,12 +252,14 @@ For a scoped admin:
   `user_path` outside the scope returns `403` with code
   `user_path_out_of_scope`.
 - Objects addressed by ID that belong to another subtree (a request log entry, an
-  API key) return `404`, exactly as if they did not exist.
+  API key) return `404`, exactly as if they did not exist. A scoped admin
+  deletes keys in its subtree as a global admin does.
 - New API keys and user policies default to the scope root and cannot be
   created outside it. Keys with dashboard access created this way are scoped
   admins of that subtree in turn.
 - A key cannot change its own name, labels, allowed models, or access flags
-  (`403 auth_key_self_update`); it can still deactivate itself. A key with
+  (`403 auth_key_self_update`); it can still deactivate itself, or delete
+  itself under the `soft` and `soft-and-hide` policies. A key with
   allowed models can only give the keys it creates or edits models it is
   allowed itself: `openai/*` can grant `openai/gpt-4o-mini`, but not
   `anthropic/*` or an unrestricted key (`403 allowed_models_out_of_scope`).
