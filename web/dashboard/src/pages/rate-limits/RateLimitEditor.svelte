@@ -9,8 +9,11 @@
   import * as m from "$lib/paraglide/messages.js";
 
   // The scope select only offers user_path once the credential turns out to
-  // be scoped; a form opened before that answer arrived must follow suit.
+  // be scoped; a create form opened before that answer arrived must follow
+  // suit. An edit keeps the scope of the rule it opened, and nothing is
+  // decided while the answer is still loading.
   $effect(() => {
+    if (!access.loaded || rateLimits.rateLimitEditing) return;
     if (access.scopedFor("rate_limits:write") && rateLimits.rateLimitForm.scope !== "user_path") {
       rateLimits.rateLimitForm.scope = "user_path";
     }

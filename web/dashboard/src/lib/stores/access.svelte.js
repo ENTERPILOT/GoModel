@@ -140,7 +140,9 @@ class AccessStore {
       await this.#inflight;
       return;
     }
-    if (this.loaded && !this.#unanswered) {
+    // With no answer the retry timer is already asking; a caller goes on
+    // with no permission rather than starting a request of its own.
+    if (this.loaded || this.#unanswered) {
       return;
     }
     await this.fetch();
@@ -148,7 +150,8 @@ class AccessStore {
 
   // #standIn is the state to show when the request failed for a passing
   // reason: the last answer for this same key, or, when there is none, no
-  // permission at all, which the next ensureLoaded asks about again.
+  // permission at all. That is not an answer, so the store stays not
+  // loaded (nothing is redirected or decided on it) and asks again.
   #standIn(generation) {
     if (this.#answered && this.#answered.generation === generation) {
       return this.#answered.state;
@@ -204,7 +207,7 @@ class AccessStore {
       parsed = this.#standIn(generation);
     }
     this.#state = parsed;
-    this.loaded = true;
+    this.loaded = !this.#unanswered;
   }
 }
 
