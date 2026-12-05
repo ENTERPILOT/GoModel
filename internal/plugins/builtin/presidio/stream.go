@@ -2,6 +2,7 @@ package presidio
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/enterpilot/gomodel/pluginapi"
@@ -130,10 +131,16 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byChoice == nil {
-		r.byChoice = map[int]string{}
+		r.byChoice = map[int]*strings.Builder{}
 	}
-	s := r.byChoice[ev.Choice] + ev.Text
-	if len(s) > reasoningCap {
+	b := r.byChoice[ev.Choice]
+	if b == nil {
+		b = &strings.Builder{}
+		r.byChoice[ev.Choice] = b
+	}
+	b.WriteString(ev.Text)
+	if b.Len() > reasoningCap {
+		s := b.String()
 		// The beginning goes, after one count of it.
 		if m, err := p.mapping(x); err == nil {
 			n := m.format.countIn(s[:len(s)-reasoningCap], false)
@@ -143,22 +150,24 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent)
 				rep.mu.Unlock()
 			}
 		}
-		s = s[len(s)-reasoningCap:]
+		b.Reset()
+		b.WriteString(s[len(s)-reasoningCap:])
 	}
-	r.byChoice[ev.Choice] = s
 }
 
+// reasoningKept appends per choice; the string is only built when the
+// stream ends, so many small deltas do not copy the whole text each time.
 type reasoningKept struct {
 	mu       sync.Mutex
-	byChoice map[int]string
+	byChoice map[int]*strings.Builder
 }
 
 func (r *reasoningKept) texts() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]string, 0, len(r.byChoice))
-	for _, t := range r.byChoice {
-		out = append(out, t)
+	for _, b := range r.byChoice {
+		out = append(out, b.String())
 	}
 	return out
 }
