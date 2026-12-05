@@ -729,10 +729,13 @@ func TestServiceGuardedHardDeleteIgnoresAStaleSnapshot(t *testing.T) {
 	second, err := service.Create(ctx, CreateInput{Name: "second"})
 	require.NoError(t, err)
 
-	// Storage has the first key deactivated, while the snapshot still, or
-	// again, shows it as active.
+	// Storage has the first key deactivated. A concurrent write then puts
+	// its older, active copy back into the snapshot, after the delete has
+	// reloaded and before it decides.
 	require.NoError(t, store.Deactivate(ctx, first.ID, time.Now().UTC()))
-	service.applyUpsert(first.AuthKey, time.Now().UTC())
+	service.SetChangeNotifier(func(context.Context) {
+		service.applyUpsert(first.AuthKey, time.Now().UTC())
+	})
 
 	require.NoError(t, service.Delete(ctx, second.ID))
 	require.Contains(t, store.keys, second.ID)
@@ -752,4 +755,27 @@ func (s *failingListStore) List(ctx context.Context) ([]AuthKey, error) {
 		return nil, errors.New("storage unavailable")
 	}
 	return s.testStore.List(ctx)
+}
+
+// A record leaves storage only once this instance's snapshot holds every
+// stored key: otherwise removing it could leave the snapshot empty, and the
+// gateway open, until the next successful reload.
+func TestServiceGuardedHardDeleteKeepsTheRecordWhenTheSnapshotCannotReload(t *testing.T) {
+	ctx := context.Background()
+	store := &failingListStore{testStore: newTestStore()}
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true))
+	require.NoError(t, err)
+	cached, err := service.Create(ctx, CreateInput{Name: "cached"})
+	require.NoError(t, err)
+	// Another instance created a key this one has not loaded yet.
+	other := cached.AuthKey
+	other.ID, other.SecretHash = "other-instance-key", hashSecret("other")
+	store.keys[other.ID] = other
+
+	// Both guard reads succeed and see the other key; the reload then fails.
+	store.failFrom = store.lists + 3
+	require.Error(t, service.Delete(ctx, cached.ID))
+
+	require.Contains(t, store.keys, cached.ID)
+	assert.True(t, service.Enabled())
 }

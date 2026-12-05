@@ -643,9 +643,17 @@ func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
 	}
 
 	after, readErr := s.store.List(ctx)
-	s.refreshBestEffort(ctx, "deactivate")
+	// The snapshot has to hold every stored key before this record leaves it,
+	// or this instance could briefly see none and stop requiring credentials.
+	refreshErr := s.Refresh(ctx)
+	if s.changed != nil {
+		s.changed(ctx)
+	}
 	if readErr != nil {
 		return true, fmt.Errorf("list auth keys: %w", readErr)
+	}
+	if refreshErr != nil {
+		return true, refreshErr
 	}
 	if hasLiveRecord(after, func(key AuthKey) bool { return normalizeID(key.ID) != id }) {
 		return false, nil
