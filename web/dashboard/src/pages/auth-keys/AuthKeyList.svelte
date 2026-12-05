@@ -3,6 +3,7 @@
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import { formatDateUTC, formatTimestampUTC } from "$lib/utils/format.js";
   import { displayModelSelector } from "$lib/utils/modelSelectors.js";
@@ -54,6 +55,8 @@
     </thead>
     <tbody>
       {#each store.visibleKeys as key (key.id)}
+        {@const canWrite = access.allowsListed(key.user_path, "keys:write")}
+        {@const canGrant = canWrite && access.allowsListed(key.user_path, "keys:grant_access")}
         <tr class:auth-key-row-deactivated={authKeyDeactivated(key)}>
           <td><HighlightText text={key.name} needle={store.filter} /></td>
           <td class="auth-key-description"><HighlightText text={key.description || "—"} needle={store.filter} /></td>
@@ -153,14 +156,17 @@
             <div class="auth-key-row-actions">
               <!-- Renaming stays available on inactive keys, so an old key
                    can give up its name to a new one. -->
-              <TableActionButton
-                label={m.api_keys_edit_name_action({ name: store.displayName(key) })}
-                class="table-icon-btn"
-                onclick={() => store.openNameEditor(key)}
-              >
-                <Icon icon={TextCursorInput} class="table-icon-svg" />
-              </TableActionButton>
+              {#if canWrite}
+                <TableActionButton
+                  label={m.api_keys_edit_name_action({ name: store.displayName(key) })}
+                  class="table-icon-btn"
+                  onclick={() => store.openNameEditor(key)}
+                >
+                  <Icon icon={TextCursorInput} class="table-icon-svg" />
+                </TableActionButton>
+              {/if}
               {#if key.active}
+                {#if canGrant}
                 <TableActionButton
                   label={key.dashboard_access
                     ? m.api_keys_revoke_access_action({ name: store.displayName(key) })
@@ -171,6 +177,10 @@
                 >
                   <Icon icon={key.dashboard_access ? ShieldOff : ShieldCheck} class="table-icon-svg" />
                 </TableActionButton>
+                {/if}
+                <!-- Granting passthrough needs both permissions over the
+                     whole gateway; revoking does not. -->
+                {#if canGrant && (key.passthrough_access || (access.canAttemptGlobally("keys:write") && access.canAttemptGlobally("keys:grant_access")))}
                 <TableActionButton
                   label={key.passthrough_access
                     ? m.api_keys_revoke_passthrough_action({ name: store.displayName(key) })
@@ -181,6 +191,8 @@
                 >
                   <Icon icon={key.passthrough_access ? Unplug : Plug} class="table-icon-svg" />
                 </TableActionButton>
+                {/if}
+                {#if canWrite}
                 <TableActionButton
                   label={m.api_keys_edit_labels_action({ name: store.displayName(key) })}
                   class="table-icon-btn"
@@ -207,6 +219,7 @@
                     <Icon icon={Power} class="table-icon-svg" />
                   </TableActionButton>
                 {/if}
+                {/if}
               {:else if authKeyDeactivated(key)}
                 <span
                   class="auth-key-status-badge auth-key-status-inactive"
@@ -217,7 +230,7 @@
               {/if}
               <!-- Under the "hard" deletion policy every key, inactive ones
                    included, can be removed for good. -->
-              {#if store.hardDelete}
+              {#if store.hardDelete && canWrite}
                 <TableActionButton
                   label={store.deactivatingID === key.id
                     ? m.api_keys_deleting_action({ name: store.displayName(key) })

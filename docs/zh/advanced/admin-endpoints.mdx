@@ -195,6 +195,47 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 相同的作用域也适用于 `/v1` 生命周期对象；参见
 [用户路径 → 对象归属](/zh/features/user-path#对象归属)。
 
+### 管理权限
+
+每个管理端点都需要一项权限，名称为 `<范围>:<操作>`。主密钥和托管 API 密钥在其作用域内拥有全部权限，
+因此对它们没有任何变化。由扩展登录的身份（例如 [GoModel Pro](/zh/pro/overview) 的 SSO 登录）
+可以只拥有其中一部分权限，并且每项权限有各自的用户路径：同一个人可以读取整个网关的用量，
+却只能管理自己路径下的密钥。
+
+| 权限 | 端点 |
+| --- | --- |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+读权限覆盖该范围的 `GET` 端点，写权限覆盖修改它的端点；`write` 不包含 `read`。
+`request_logs:read` 提供不含正文的请求日志，`request_bodies:read` 才能查看提示词和响应。
+
+- 缺少权限的请求返回 `403`，错误码为 `admin_permission_denied`。
+- 对该端点而言，权限的用户路径取代凭据的作用域，并适用[作用域管理访问](#作用域管理访问)中的规则。
+  因此网关级端点需要在 `/` 上拥有该权限；若只在某个子树上拥有，则返回 `403 admin_scope_denied`。
+- 为密钥授予 `dashboard_access` 或 `passthrough_access`，除 `keys:write` 外还需要 `keys:grant_access`，
+  创建、导入以及两个标志端点都是如此：控制台访问需要在该密钥的用户路径上拥有它，因为这样的密钥是该子树的管理员；
+  透传访问需要在 `/` 上同时拥有这两个权限，因为它直接访问提供商账户。导入时移动一个已带有任一标志的密钥，同样需要它。
+- 保存、删除或重置单个用户、预算或速率限制，会返回对应 `GET` 所返回的列表。该列表遵循读取权限：
+  它只覆盖读取权限所在的子树；没有读取权限时，写入返回 `204`，不带响应体。
+- 扩展添加的管理端点，`GET` 或 `HEAD` 需要 `settings:read`，其他方法需要 `settings:write`，且都必须在 `/` 上。
+
+`GET /admin/access` 和 `GET /admin/runtime/config` 不需要权限。
+
 控制台 UI 页面（`/admin/dashboard`）、静态资源（`/admin/static/*`）以及从 `/`、`/admin` 和 `/admin/` 到控制台的重定向**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
 
 <Warning>
@@ -228,6 +269,20 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 
 `scope` 为 `global`（主密钥，或没有 `user_path` 的密钥）或
 `user_path`；仅当凭据带有作用域时才会返回 `user_path`。
+
+仅拥有部分[管理权限](#管理权限)的身份还会返回 `role`（其权限集合的名称）和 `permissions`：
+它拥有的每项权限及其生效的用户路径：
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+没有 `permissions` 时，凭据在 `scope` 内拥有全部权限。`permissions` 为空对象表示不拥有任何权限。
 
 ### GET /admin/usage/summary
 

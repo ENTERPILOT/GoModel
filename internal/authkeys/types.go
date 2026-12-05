@@ -121,6 +121,12 @@ type ImportInput struct {
 	// Disabled marks a key the source gateway blocked or expired: an
 	// existing import is deactivated, and a missing one is not created.
 	Disabled bool
+	// AuthorizeUpdate, when set, is asked before an import rewrites a key
+	// that already exists, with that key as stored. An error stops the
+	// import and is returned as is. The caller cannot ask beforehand: the
+	// key may be one another instance imported, which this one learns of
+	// only when its own insert is refused.
+	AuthorizeUpdate func(existing AuthKey) error
 }
 
 // ImportOutcome reports what Import did with a key.

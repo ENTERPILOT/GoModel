@@ -50,7 +50,8 @@ func (s *testStore) Create(_ context.Context, key AuthKey) error {
 }
 
 func (s *testStore) UpdateImported(_ context.Context, key AuthKey) error {
-	if _, ok := s.keys[key.ID]; !ok {
+	stored, ok := s.keys[key.ID]
+	if !ok || stored.DashboardAccess != key.DashboardAccess || stored.PassthroughAccess != key.PassthroughAccess {
 		return ErrNotFound
 	}
 	s.keys[key.ID] = key
@@ -90,9 +91,9 @@ func (s *testStore) UpdateAllowedModels(_ context.Context, id string, allowedMod
 	return nil
 }
 
-func (s *testStore) UpdateDashboardAccess(_ context.Context, id string, allowed bool, now time.Time) error {
+func (s *testStore) UpdateDashboardAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
-	if !ok {
+	if !ok || key.UserPath != userPath {
 		return ErrNotFound
 	}
 	key.DashboardAccess = allowed
@@ -101,9 +102,9 @@ func (s *testStore) UpdateDashboardAccess(_ context.Context, id string, allowed 
 	return nil
 }
 
-func (s *testStore) UpdatePassthroughAccess(_ context.Context, id string, allowed bool, now time.Time) error {
+func (s *testStore) UpdatePassthroughAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
-	if !ok {
+	if !ok || key.UserPath != userPath {
 		return ErrNotFound
 	}
 	key.PassthroughAccess = allowed
@@ -345,14 +346,14 @@ func TestServiceDashboardAccessLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, authenticated.DashboardAccess)
 
-	view, err := service.UpdateDashboardAccess(context.Background(), issued.ID, false)
+	view, err := service.UpdateDashboardAccess(context.Background(), issued.ID, false, nil)
 	require.NoError(t, err)
 	require.False(t, view.DashboardAccess)
 
 	authenticated, err = service.Authenticate(context.Background(), issued.Value)
 	require.NoError(t, err)
 	require.False(t, authenticated.DashboardAccess)
-	_, err = service.UpdateDashboardAccess(context.Background(), "missing", true)
+	_, err = service.UpdateDashboardAccess(context.Background(), "missing", true, nil)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -385,20 +386,20 @@ func TestServicePassthroughAccessLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, authenticated.PassthroughAccess)
 
-	view, err := service.UpdatePassthroughAccess(ctx, plain.ID, true)
+	view, err := service.UpdatePassthroughAccess(ctx, plain.ID, true, nil)
 	require.NoError(t, err)
 	require.True(t, view.PassthroughAccess)
 	authenticated, err = service.Authenticate(ctx, plain.Value)
 	require.NoError(t, err)
 	require.True(t, authenticated.PassthroughAccess)
 
-	_, err = service.UpdatePassthroughAccess(ctx, granted.ID, false)
+	_, err = service.UpdatePassthroughAccess(ctx, granted.ID, false, nil)
 	require.NoError(t, err)
 	authenticated, err = service.Authenticate(ctx, granted.Value)
 	require.NoError(t, err)
 	require.False(t, authenticated.PassthroughAccess)
 
-	_, err = service.UpdatePassthroughAccess(ctx, "missing", true)
+	_, err = service.UpdatePassthroughAccess(ctx, "missing", true, nil)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 

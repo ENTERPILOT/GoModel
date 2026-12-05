@@ -50,13 +50,21 @@ type Store interface {
 	Create(ctx context.Context, key AuthKey) error
 	// UpdateImported replaces the fields an import sets on the key with
 	// key.ID: name, description, user path, labels, allowed models, redacted
-	// value, and expiry.
+	// value, and expiry. It leaves the access flags as stored, and applies
+	// only while they still equal key.DashboardAccess and
+	// key.PassthroughAccess, so a caller that decided on those values never
+	// moves a key whose flags another instance changed since. It returns
+	// ErrNotFound when no key has that id and those flags.
 	UpdateImported(ctx context.Context, key AuthKey) error
 	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error
 	UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error
-	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
-	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
+	// UpdateDashboardAccess and UpdatePassthroughAccess set one access flag
+	// on the key, only while its stored user path is still userPath: the
+	// caller was authorized for the key at that path. A key that moved, or
+	// is gone, is ErrNotFound.
+	UpdateDashboardAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error
+	UpdatePassthroughAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
 	// Delete removes the record. It returns ErrNotFound for an unknown id.
 	Delete(ctx context.Context, id string) error

@@ -27,11 +27,11 @@
   });
 
   // The allowed-models picker offers the virtual models. Their endpoint is
-  // global-only, so wait for the access scope and skip the request under a
-  // scoped key.
+  // global-only, so wait for the access scope and skip the request for a
+  // credential that cannot read them.
   $effect(() => {
     void auth.refreshTick;
-    if (router.page !== PAGE || !access.loaded || access.scoped) return;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("models:read")) return;
     virtualModels.fetchVirtualModels();
   });
 </script>
@@ -40,7 +40,7 @@
   <div class="page-header">
     <h2>{m.api_keys_title()}</h2>
     <div class="page-header-controls">
-      {#if store.available && !auth.authError}
+      {#if store.available && !auth.authError && access.can("keys:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"

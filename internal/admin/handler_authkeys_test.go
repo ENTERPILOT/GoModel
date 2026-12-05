@@ -85,9 +85,9 @@ func (s *authKeyTestStore) UpdateAllowedModels(_ context.Context, id string, all
 	return nil
 }
 
-func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id string, allowed bool, now time.Time) error {
+func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
-	if !ok {
+	if !ok || key.UserPath != userPath {
 		return authkeys.ErrNotFound
 	}
 	key.DashboardAccess = allowed
@@ -96,9 +96,9 @@ func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id string, a
 	return nil
 }
 
-func (s *authKeyTestStore) UpdatePassthroughAccess(_ context.Context, id string, allowed bool, now time.Time) error {
+func (s *authKeyTestStore) UpdatePassthroughAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
-	if !ok {
+	if !ok || key.UserPath != userPath {
 		return authkeys.ErrNotFound
 	}
 	key.PassthroughAccess = allowed

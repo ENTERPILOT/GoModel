@@ -18,7 +18,7 @@ const docTemplate = `{
     "paths": {
         "/admin/access": {
             "get": {
-                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, so clients can adapt what\nthey offer before hitting scoped endpoints.",
+                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, and which admin permissions it\nis limited to, so clients can adapt what they offer before\nhitting endpoints that would refuse them.",
                 "produces": [
                     "application/json"
                 ],
@@ -10248,6 +10248,17 @@ const docTemplate = `{
         "admin.accessResponse": {
             "type": "object",
             "properties": {
+                "permissions": {
+                    "description": "Permissions is set only for an identity limited to named permissions:\neach one it holds, mapped to the user path it is held over (\"/\" for\nthe whole gateway). They replace Scope for the endpoints they govern.\nWhen absent, the credential holds every permission over Scope; an\nidentity that holds none reports an empty object, hence omitzero.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "role": {
+                    "description": "Role names the permission set of an identity limited to one, such as\nan SSO login with a role.",
+                    "type": "string"
+                },
                 "scope": {
                     "description": "Scope is \"global\" for the master key and unscoped credentials, or\n\"user_path\" for a credential confined to one user-path subtree.",
                     "type": "string"

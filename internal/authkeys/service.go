@@ -328,8 +328,27 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
 	}
-	view, err := s.updateImported(ctx, existing, normalized)
-	return view, ImportUpdated, err
+	// The update keeps the key's access flags, so the caller authorizes it
+	// for the flags this instance knows, and the store applies it only while
+	// they are still the stored ones. When another instance changed them
+	// since, reload and ask again, once.
+	for attempt := 0; ; attempt++ {
+		if input.AuthorizeUpdate != nil {
+			if err := input.AuthorizeUpdate(existing); err != nil {
+				return nil, ImportSkipped, err
+			}
+		}
+		view, err := s.updateImported(ctx, existing, normalized)
+		if !errors.Is(err, ErrNotFound) || attempt > 0 {
+			return view, ImportUpdated, err
+		}
+		if err := s.Refresh(ctx); err != nil {
+			return nil, ImportSkipped, err
+		}
+		if existing, exists = s.keyBySecretHash(normalized.SecretHash); !exists {
+			return nil, ImportSkipped, ErrNotFound
+		}
+	}
 }
 
 // IDBySecretHash returns the id of the key stored under hash, the SHA-256 of
@@ -489,11 +508,15 @@ func (s *Service) UpdateAllowedModels(ctx context.Context, id string, allowedMod
 // UpdateDashboardAccess grants or revokes a managed auth key's admin API and
 // dashboard access, updates the in-memory snapshot immediately, best-effort
 // reconciles from storage, and returns the updated admin-facing view.
-func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed bool) (*View, error) {
+//
+// authorize, when set, is asked about the key the flag is written to: the
+// write only lands while the key is still at the user path authorize saw, so
+// a key another instance moved is asked about again.
+func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "dashboard access", allowed, s.store.UpdateDashboardAccess, func(key *AuthKey) {
+	return s.updateAccess(ctx, id, "dashboard access", allowed, authorize, s.store.UpdateDashboardAccess, func(key *AuthKey) {
 		key.DashboardAccess = allowed
 	})
 }
@@ -501,11 +524,11 @@ func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed 
 // UpdatePassthroughAccess grants or revokes a managed auth key's access to the
 // provider passthrough routes, the same way UpdateDashboardAccess does for
 // dashboard access.
-func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool) (*View, error) {
+func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "passthrough access", allowed, s.store.UpdatePassthroughAccess, func(key *AuthKey) {
+	return s.updateAccess(ctx, id, "passthrough access", allowed, authorize, s.store.UpdatePassthroughAccess, func(key *AuthKey) {
 		key.PassthroughAccess = allowed
 	})
 }
@@ -513,11 +536,16 @@ func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowe
 // updateAccess persists one access flag with save, mirrors it into the cached
 // key with apply, best-effort reconciles from storage, and returns the
 // updated view. name labels errors and the reconcile operation.
+//
+// The write is tied to the user path of the cached key authorize accepted.
+// When storage holds the key at another path, the cache is behind: it is
+// refreshed and the key is authorized and written once more.
 func (s *Service) updateAccess(
 	ctx context.Context,
 	id, name string,
 	allowed bool,
-	save func(ctx context.Context, id string, allowed bool, now time.Time) error,
+	authorize func(AuthKey) error,
+	save func(ctx context.Context, id, userPath string, allowed bool, now time.Time) error,
 	apply func(*AuthKey),
 ) (*View, error) {
 	id = normalizeID(id)
@@ -526,11 +554,31 @@ func (s *Service) updateAccess(
 	}
 
 	now := time.Now().UTC()
-	if err := save(ctx, id, allowed, now); err != nil {
-		if errors.Is(err, ErrNotFound) {
+	for attempt := 0; ; attempt++ {
+		s.mu.RLock()
+		key, exists := s.snapshot.byID[id]
+		s.mu.RUnlock()
+		err := ErrNotFound
+		if exists {
+			if authorize != nil {
+				if err := authorize(key); err != nil {
+					return nil, err
+				}
+			}
+			err = save(ctx, id, key.UserPath, allowed, now)
+		}
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		}
+		if attempt > 0 {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		if err := s.Refresh(ctx); err != nil {
+			return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		}
 	}
 	s.applyKeyUpdate(id, now, apply)
 	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(name, " ", "-"))
