@@ -122,6 +122,9 @@ const (
 // in the Exchange's Values: counted once when the stream ends, because a
 // window of it may cut a placeholder in two and stream_lookbehind may be 0.
 func (p *Plugin) reasoningKept(x *pluginapi.Exchange) *reasoningKept {
+	if x.Values == nil {
+		return nil // a host without a Values bag: nothing is kept, nothing counted
+	}
 	v, _ := x.Values.Get(p.key + ":reasoning")
 	r, _ := v.(*reasoningKept)
 	if r == nil {
@@ -133,6 +136,9 @@ func (p *Plugin) reasoningKept(x *pluginapi.Exchange) *reasoningKept {
 
 func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping) {
 	r := p.reasoningKept(x)
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byChoice == nil {

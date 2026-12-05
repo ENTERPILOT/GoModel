@@ -1034,4 +1034,15 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 		{Kind: pluginapi.EventFinish, Choice: 0}})
 	require.NoError(t, err)
 	assert.True(t, res.End.NoStore, "not lost at the cap cut")
+
+	// A host without a Values bag: nothing is kept, nothing counted, no
+	// panic on the way.
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Values = nil
+	x.Meta.Operation = operationResponses
+	_, err = p.OnStreamEvent(context.Background(), x, &pluginapi.StreamEvent{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_aaaaaaaaaaaa>"})
+	require.NoError(t, err)
+	d, err = p.OnStreamEnd(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
 }
