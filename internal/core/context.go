@@ -72,6 +72,9 @@ const (
 	// credentialAllowedModelsKey stores the model allowlist bound to the
 	// authenticated credential (a managed auth key). Empty means unrestricted.
 	credentialAllowedModelsKey contextKey = "credential-allowed-models" //nolint:gosec // G101: context key name, not a credential.
+	// credentialAllowedEndpointsKey stores the endpoint allowlist bound to
+	// the authenticated credential.
+	credentialAllowedEndpointsKey contextKey = "credential-allowed-endpoints" //nolint:gosec // G101: context key name, not a credential.
 
 	// pluginUpstreamHeadersKey stores the headers prompt-phase plugins wrote
 	// to Exchange.Headers.Upstream. The provider client merges them into every
@@ -239,6 +242,22 @@ func GetCredentialAllowedModels(ctx context.Context) []string {
 		}
 	}
 	return nil
+}
+
+// WithCredentialAllowedEndpoints returns a new context carrying the endpoint
+// allowlist bound to the authenticated credential. An empty list clears it.
+func WithCredentialAllowedEndpoints(ctx context.Context, allowed []string) context.Context {
+	if len(allowed) == 0 {
+		return context.WithValue(ctx, credentialAllowedEndpointsKey, []string(nil))
+	}
+	return context.WithValue(ctx, credentialAllowedEndpointsKey, allowed)
+}
+
+// GetCredentialAllowedEndpoints retrieves the credential-bound endpoint
+// allowlist. Nil means the credential does not restrict endpoints.
+func GetCredentialAllowedEndpoints(ctx context.Context) []string {
+	allowed, _ := ctx.Value(credentialAllowedEndpointsKey).([]string)
+	return allowed
 }
 
 // WithEffectiveUserPath returns a new context with an effective user path override attached.

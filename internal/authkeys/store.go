@@ -25,6 +25,9 @@ var (
 	// ErrSecretHashExists indicates a key with the same secret hash is
 	// already stored. Store.Create returns it for a duplicate hash.
 	ErrSecretHashExists = errors.New("an auth key with this secret_hash already exists")
+	// ErrEndpointsOutOfScope is returned when an import would create or renew
+	// a key that allows endpoints the importing credential does not.
+	ErrEndpointsOutOfScope = errors.New("allowed_endpoints must not permit endpoints outside the credential's own allowed endpoints")
 )
 
 // ValidationError indicates invalid auth key input or state.
@@ -51,6 +54,7 @@ type Store interface {
 	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error
 	UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error
+	UpdateAllowedEndpoints(ctx context.Context, id string, allowedEndpoints []string, now time.Time) error
 	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
@@ -91,6 +95,11 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.UserPath = userPath
 	input.Labels = core.MergeLabels(input.Labels)
 	input.AllowedModels = NormalizeAllowedModels(input.AllowedModels)
+	allowedEndpoints, err := NormalizeAllowedEndpoints(input.AllowedEndpoints)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	input.AllowedEndpoints = allowedEndpoints
 	if input.ExpiresAt != nil {
 		expiresAt := input.ExpiresAt.UTC()
 		now := time.Now().UTC()

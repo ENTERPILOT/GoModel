@@ -24,6 +24,7 @@ type createAuthKeyRequest struct {
 	UserPath          string     `json:"user_path,omitempty"`
 	Labels            []string   `json:"labels,omitempty"`
 	AllowedModels     []string   `json:"allowed_models,omitempty"`
+	AllowedEndpoints  []string   `json:"allowed_endpoints,omitempty"`
 	DashboardAccess   bool       `json:"dashboard_access,omitempty"`
 	PassthroughAccess bool       `json:"passthrough_access,omitempty"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
@@ -124,6 +125,10 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
+	allowedEndpoints, err := allowedEndpointsWithinCaller(c, req.AllowedEndpoints)
+	if err != nil {
+		return handleError(c, authKeyWriteError(err))
+	}
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
 		return handleError(c, err)
 	}
@@ -134,6 +139,7 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 		UserPath:          userPath,
 		Labels:            req.Labels,
 		AllowedModels:     allowedModels,
+		AllowedEndpoints:  allowedEndpoints,
 		DashboardAccess:   req.DashboardAccess,
 		PassthroughAccess: req.PassthroughAccess,
 		ExpiresAt:         req.ExpiresAt,
@@ -185,10 +191,17 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	// Kept on a key this import creates; an earlier import keeps the list
+	// set in GoModel.
+	allowedEndpoints, err := authkeys.NormalizeAllowedEndpoints(req.AllowedEndpoints)
+	if err != nil {
+		return handleError(c, authKeyWriteError(err))
+	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
 	// must stay within the caller's models, and since importing a token again
 	// updates the key stored under its hash, that key must not be the caller.
+	// Import checks the caller's endpoints against the key it writes.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
@@ -206,6 +219,7 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		UserPath:          req.UserPath,
 		Labels:            req.Labels,
 		AllowedModels:     allowedModels,
+		AllowedEndpoints:  allowedEndpoints,
 		DashboardAccess:   req.DashboardAccess,
 		PassthroughAccess: req.PassthroughAccess,
 		ExpiresAt:         req.ExpiresAt,
@@ -213,7 +227,11 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		SecretHash:        req.SecretHash,
 		RedactedValue:     req.RedactedValue,
 		Disabled:          req.Enabled != nil && !*req.Enabled,
+		CallerEndpoints:   core.GetCredentialAllowedEndpoints(c.Request().Context()),
 	})
+	if errors.Is(err, authkeys.ErrEndpointsOutOfScope) {
+		return handleError(c, allowedEndpointsOutOfScopeError())
+	}
 	if errors.Is(err, authkeys.ErrSecretHashExists) {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error(), err).WithCode("auth_key_exists"))
 	}
@@ -336,6 +354,58 @@ func (h *Handler) normalizeAllowedModels(raw []string) ([]string, error) {
 		return nil, core.NewInvalidRequestError(err.Error(), err)
 	}
 	return allowed, nil
+}
+
+type updateAuthKeyAllowedEndpointsRequest struct {
+	// Pointer so an omitted or null value is rejected instead of being
+	// treated as an implicit clear of a restricted key.
+	AllowedEndpoints *[]string `json:"allowed_endpoints"`
+}
+
+// UpdateAuthKeyAllowedEndpoints handles PUT
+// /admin/auth-keys/:id/allowed-endpoints. The request entries replace the
+// key's endpoint allowlist; an explicit empty list lifts the restriction.
+func (h *Handler) UpdateAuthKeyAllowedEndpoints(c *echo.Context) error {
+	var req updateAuthKeyAllowedEndpointsRequest
+	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
+		if req.AllowedEndpoints == nil {
+			return nil, validation.NewError("allowed_endpoints is required", nil)
+		}
+		allowedEndpoints, err := allowedEndpointsWithinCaller(c, *req.AllowedEndpoints)
+		if err != nil {
+			return nil, err
+		}
+		return h.authKeys.UpdateAllowedEndpoints(ctx, id, allowedEndpoints)
+	})
+}
+
+// allowedEndpointsWithinCaller canonicalizes an endpoint allowlist and keeps
+// a credential that is itself limited to some endpoints from issuing broader
+// keys: every entry must allow only requests the caller's own list allows,
+// and an empty list counts as every endpoint.
+func allowedEndpointsWithinCaller(c *echo.Context, raw []string) ([]string, error) {
+	allowedEndpoints, err := authkeys.NormalizeAllowedEndpoints(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireAllowedEndpointsWithinCaller(c, allowedEndpoints); err != nil {
+		return nil, err
+	}
+	return allowedEndpoints, nil
+}
+
+// requireAllowedEndpointsWithinCaller rejects a canonical endpoint allowlist
+// that allows a request the caller's own list does not.
+func requireAllowedEndpointsWithinCaller(c *echo.Context, allowedEndpoints []string) error {
+	if !authkeys.EndpointListWithin(core.GetCredentialAllowedEndpoints(c.Request().Context()), allowedEndpoints) {
+		return allowedEndpointsOutOfScopeError()
+	}
+	return nil
+}
+
+func allowedEndpointsOutOfScopeError() error {
+	return core.NewPermissionError("allowed_endpoints must not permit endpoints outside the credential's own allowed endpoints").
+		WithCode(codeAllowedEndpointsOutOfScope)
 }
 
 type updateAuthKeyDashboardAccessRequest struct {

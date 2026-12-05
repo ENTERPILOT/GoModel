@@ -16,6 +16,7 @@ import {
   lastUsedCellState,
   labelColor,
   normalizeAuthKeyUserPath,
+  parseAuthKeyAllowedEndpoints,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
   retentionDaysFromConfig,
@@ -322,6 +323,28 @@ test("buildCreateAuthKeyPayload sends allowed_models only when the field lists s
   assert.deepEqual(parseAuthKeyAllowedModels(""), []);
   assert.deepEqual(defaultAuthKeyForm().allowed_models, []);
   assert.deepEqual(parseAuthKeyAllowedModels(["anthropic/*", "openai/gpt-4o, gpt-4o"]), ["anthropic/*", "openai/gpt-4o", "gpt-4o"]);
+});
+
+test("buildCreateAuthKeyPayload sends allowed_endpoints only when the field lists entries", () => {
+  const empty = buildCreateAuthKeyPayload({ ...defaultAuthKeyForm(), name: "ci" });
+  assert.equal(empty.payload.allowed_endpoints, undefined);
+
+  const restricted = buildCreateAuthKeyPayload({
+    ...defaultAuthKeyForm(),
+    name: "ci",
+    allowed_endpoints: "POST   /v1/chat/completions\n/v1/models\n /p/openrouter/a,b/*\n\n/v1/models",
+  });
+  assert.deepEqual(restricted.payload.allowed_endpoints, ["POST /v1/chat/completions", "/v1/models", "/p/openrouter/a,b/*"]);
+  assert.deepEqual(parseAuthKeyAllowedEndpoints(""), []);
+  assert.equal(defaultAuthKeyForm().allowed_endpoints, "");
+});
+
+test("filterAuthKeys matches allowed endpoints", () => {
+  const keys = [
+    authKey({ id: "k1", name: "a", allowed_endpoints: ["POST /p/openrouter/v1/chat/completions"] }),
+    authKey({ id: "k2", name: "b" }),
+  ];
+  assert.deepEqual(filterAuthKeys(keys, { query: "openrouter" }).map((k) => k.id), ["k1"]);
 });
 
 test("filterAuthKeys matches allowed model selectors", () => {

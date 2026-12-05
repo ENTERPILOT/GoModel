@@ -34,6 +34,12 @@ type AuthKey struct {
 	// "provider/model", provider-wide "provider/", or model-wide "model").
 	// Empty means the key alone imposes no model restriction.
 	AllowedModels []string `json:"allowed_models,omitempty" bson:"allowed_models,omitempty"`
+	// AllowedEndpoints restricts the key to the listed gateway endpoints: a
+	// path ("/v1/chat/completions"), optionally after a method
+	// ("POST /v1/chat/completions"), or every path under a prefix
+	// ("/p/openrouter/*"). Empty means the key may call any endpoint its
+	// other settings allow.
+	AllowedEndpoints []string `json:"allowed_endpoints,omitempty" bson:"allowed_endpoints,omitempty"`
 	// DashboardAccess grants the key access to the admin API and dashboard.
 	// Keys without it can still call every model endpoint and /v1/usage.
 	DashboardAccess bool `json:"dashboard_access" bson:"dashboard_access,omitempty"`
@@ -75,6 +81,7 @@ type CreateInput struct {
 	UserPath          string
 	Labels            []string
 	AllowedModels     []string
+	AllowedEndpoints  []string
 	DashboardAccess   bool
 	PassthroughAccess bool
 	ExpiresAt         *time.Time
@@ -90,6 +97,10 @@ type ImportInput struct {
 	// Disabled marks a key the source gateway blocked or expired: an
 	// existing import is deactivated, and a missing one is not created.
 	Disabled bool
+	// CallerEndpoints is the importing credential's endpoint allowlist. The
+	// list the imported key ends up with must lie within it; empty means the
+	// caller is unrestricted.
+	CallerEndpoints []string
 }
 
 // ImportOutcome reports what Import did with a key.

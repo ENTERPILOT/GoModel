@@ -12,6 +12,7 @@ export function defaultAuthKeyForm() {
     user_path: "",
     labels: "",
     allowed_models: [],
+    allowed_endpoints: "",
     dashboard_access: false,
     passthrough_access: false,
     expires_at: "",
@@ -34,6 +35,20 @@ export function authKeySelectorOptions(models, virtualModels = []) {
     virtualModels,
     m.models_virtual_model(),
   );
+}
+
+// parseAuthKeyAllowedEndpoints turns the allowed-endpoints field (one
+// "METHOD /path" or "/path" entry per line) into the
+// `allowed_endpoints` payload; the gateway validates each entry.
+export function parseAuthKeyAllowedEndpoints(value) {
+  const endpoints = [];
+  for (const piece of String(value || "").split("\n")) {
+    const endpoint = piece.trim().replace(/\s+/g, " ");
+    if (endpoint && !endpoints.includes(endpoint)) {
+      endpoints.push(endpoint);
+    }
+  }
+  return endpoints;
 }
 
 // parseAuthKeyLabels splits a comma-separated label string into a trimmed,
@@ -114,12 +129,14 @@ export function buildCreateAuthKeyPayload(form) {
   const userPath = normalizeAuthKeyUserPath(source.user_path);
   const labels = parseAuthKeyLabels(source.labels);
   const allowedModels = parseAuthKeyAllowedModels(source.allowed_models);
+  const allowedEndpoints = parseAuthKeyAllowedEndpoints(source.allowed_endpoints);
   const payload = {
     name,
     description: String(source.description || "").trim() || undefined,
     user_path: userPath || undefined,
     labels: labels.length ? labels : undefined,
     allowed_models: allowedModels.length ? allowedModels : undefined,
+    allowed_endpoints: allowedEndpoints.length ? allowedEndpoints : undefined,
     dashboard_access: source.dashboard_access ? true : undefined,
     passthrough_access: source.passthrough_access ? true : undefined,
   };
@@ -187,6 +204,7 @@ function authKeySearchFields(key) {
     key.redacted_value,
     ...(key.labels || []),
     ...(key.allowed_models || []),
+    ...(key.allowed_endpoints || []),
   ].filter(Boolean);
 }
 

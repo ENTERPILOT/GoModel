@@ -133,6 +133,33 @@ keine Beschränkung auf Key-Ebene) oder nachträglich mit
 eine explizit leere Liste hebt die Beschränkung auf Key-Ebene auf; ein fehlendes Feld wird abgelehnt). Allowlists auf Gruppen- und
 Benutzerebene verwalten Sie über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
 
+Beschränken Sie einen Key auf bestimmte Endpunkte mit dem optionalen Feld `allowed_endpoints` bei
+`POST /admin/auth-keys` oder nachträglich mit
+`PUT /admin/auth-keys/<key-id>/allowed-endpoints` (`{"allowed_endpoints": ["POST /v1/chat/completions", "/v1/models"]}`;
+eine explizit leere Liste hebt die Beschränkung auf; ein fehlendes Feld wird abgelehnt).
+Ein Eintrag ist ein Pfad, optional nach einer HTTP-Methode; ein Pfad, der auf `/*` endet,
+erlaubt jeden Pfad darunter. Standardmäßig hat ein Key keine Endpunkt-Beschränkung. Jeder
+andere Request erhält `403` mit dem Code `endpoint_access_denied`, bevor sein Body gelesen
+oder ein Provider aufgerufen wird. Pfade werden so verglichen, wie der Client sie sendet:
+`/p/openrouter/v1/chat/completions` und `/p/openrouter/chat/completions` sind
+getrennte Einträge. Zusammen mit `allowed_models` beschränken Sie einen Key auf ein
+Modell an einem Endpunkt:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "agent-seat-1",
+    "allowed_models": ["openrouter/anthropic/claude-opus-4.6"],
+    "allowed_endpoints": ["POST /p/openrouter/v1/chat/completions"],
+    "passthrough_access": true
+  }'
+```
+
+Ein Key mit Dashboard-Zugriff braucht `/admin/*` in seiner Liste, um die Admin-API
+weiter zu nutzen.
+
 Dashboard-Zugriff regelt nur `/admin/*`. Modell-Endpunkte und der Self-Service-Endpunkt [`GET /v1/usage`](/de/advanced/usage-api) bleiben für jeden verwalteten Key verfügbar, mit Ausnahme der Provider-Passthrough-Routen (`/p/{provider}/...`): Verwaltete Keys werden ohne Passthrough-Zugriff erstellt; Sie erteilen ihn mit `"passthrough_access": true` bei `POST /admin/auth-keys` oder mit `PUT /admin/auth-keys/<key-id>/passthrough-access` (siehe [Passthrough-Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle)).
 
 Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benennen Sie
@@ -167,7 +194,8 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 Der Endpunkt akzeptiert dieselben optionalen Felder wie `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) und
+`user_path`, `labels`, `allowed_models`, `allowed_endpoints`, `dashboard_access`,
+`expires_at`) und
 antwortet mit `201` und dem Key, der dann `"imported_from": "litellm"` anzeigt.
 `redacted_value` ist der `key_name` von LiteLLM, etwa `sk-...k6Hd`, und lautet standardmäßig
 `sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, bleibt unverändert,
@@ -179,8 +207,8 @@ würde. Nur ein solcher Eintrag wird einmalig aufgelöst; ein beibehaltener Name
 virtuellen Modell, wenn sich dessen Ziele ändern. Routet dieses virtuelle Modell nirgendwohin,
 wird der Import mit `400` abgelehnt.
 Der Import eines bereits früher importierten Tokens aktualisiert stattdessen diesen Key und
-antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashboard-Zugriff
-und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
+antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. Dashboard-Zugriff,
+erlaubte Endpunkte und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
 Quelle gesperrt hat: Ein früherer Import wird deaktiviert und ansonsten nicht verändert,
 und ein nie importierter Key wird nicht erstellt (`204`). Ein Hash, der zu einem von GoModel ausgestellten Key gehört, liefert `409`
 mit dem Code `auth_key_exists`.
@@ -231,6 +259,7 @@ Für einen bereichsbeschränkten Admin gilt:
   erlaubten Modellen kann den Keys, die er erstellt oder bearbeitet, nur Modelle geben, die ihm selbst
   erlaubt sind: `openai/*` kann `openai/gpt-4o-mini` vergeben, aber weder
   `anthropic/*` noch einen unbeschränkten Key (`403 allowed_models_out_of_scope`).
+  Für erlaubte Endpunkte gilt dieselbe Regel (`403 allowed_endpoints_out_of_scope`).
   Diese Regeln gelten auch für globale Keys, die außerdem keinen Key mit
   umfassenderen Modellen importieren und ihr eigenes Token nicht erneut importieren können, außer mit
   `"enabled": false`, um es zu deaktivieren.

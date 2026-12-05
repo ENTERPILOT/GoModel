@@ -85,6 +85,17 @@ func (s *authKeyTestStore) UpdateAllowedModels(_ context.Context, id string, all
 	return nil
 }
 
+func (s *authKeyTestStore) UpdateAllowedEndpoints(_ context.Context, id string, allowedEndpoints []string, now time.Time) error {
+	key, ok := s.keys[id]
+	if !ok {
+		return authkeys.ErrNotFound
+	}
+	key.AllowedEndpoints = allowedEndpoints
+	key.UpdatedAt = now.UTC()
+	s.keys[id] = key
+	return nil
+}
+
 func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id string, allowed bool, now time.Time) error {
 	key, ok := s.keys[id]
 	if !ok {
@@ -525,6 +536,88 @@ func TestAuthKeyVirtualModelGrantMustStayWithinCaller(t *testing.T) {
 				wantStatus = http.StatusOK
 			}
 			assert.Equal(t, wantStatus, rec.Code, rec.Body.String())
+		})
+	}
+}
+
+func TestAuthKeyAllowedEndpointsCreateAndUpdate(t *testing.T) {
+	h := newAuthKeyHandler(t, newAuthKeyTestStore())
+
+	c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"seat","allowed_endpoints":["post /p/openrouter/v1/chat/completions","/v1/models","/v1/models"]}`)
+	require.NoError(t, h.CreateAuthKey(c))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	issued := echotest.Decode[authkeys.IssuedKey](t, rec)
+	require.Equal(t, []string{"POST /p/openrouter/v1/chat/completions", "/v1/models"}, issued.AllowedEndpoints)
+
+	c, rec = echotest.Post(t, "/admin/auth-keys", `{"name":"bad","allowed_endpoints":["v1/models"]}`)
+	require.NoError(t, h.CreateAuthKey(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "invalid allowed_endpoints entry")
+
+	update := func(id, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+id+"/allowed-endpoints", body, echotest.WithPathValue("id", id))
+		require.NoError(t, h.UpdateAuthKeyAllowedEndpoints(c))
+		return rec
+	}
+
+	rec = update(issued.ID, `{"allowed_endpoints":["/v1/responses/*"]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, []string{"/v1/responses/*"}, echotest.Decode[authkeys.View](t, rec).AllowedEndpoints)
+
+	rec = update(issued.ID, `{"allowed_endpoints":[]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, echotest.Decode[authkeys.View](t, rec).AllowedEndpoints)
+
+	for _, body := range []string{`{}`, `{"allowed_endpoints":null}`, `{"allowed_endpoints":["/p/*/chat"]}`} {
+		require.Equal(t, http.StatusBadRequest, update(issued.ID, body).Code, body)
+	}
+	require.Equal(t, http.StatusNotFound, update("missing", `{"allowed_endpoints":["/v1/models"]}`).Code)
+}
+
+// A key limited to some endpoints cannot issue or edit a key that reaches
+// further than it does.
+func TestAuthKeyAllowedEndpointsMustStayWithinCaller(t *testing.T) {
+	tests := []struct {
+		name            string
+		callerEndpoints []string
+		body            string
+		wantStatus      int
+	}{
+		{name: "unrestricted caller", body: `[]`, wantStatus: http.StatusOK},
+		{name: "same entry", callerEndpoints: []string{"/admin/*", "POST /v1/responses"}, body: `["POST /v1/responses"]`, wantStatus: http.StatusOK},
+		{name: "path under the caller's prefix", callerEndpoints: []string{"/admin/*", "/p/openrouter/*"}, body: `["POST /p/openrouter/v1/chat/completions"]`, wantStatus: http.StatusOK},
+		{name: "empty list is unrestricted", callerEndpoints: []string{"/admin/*"}, body: `[]`, wantStatus: http.StatusForbidden},
+		{name: "endpoint outside the caller's list", callerEndpoints: []string{"/admin/*", "POST /v1/responses"}, body: `["POST /v1/chat/completions"]`, wantStatus: http.StatusForbidden},
+		{name: "prefix where the caller has the exact path", callerEndpoints: []string{"/admin/*", "POST /v1/responses/"}, body: `["POST /v1/responses/*"]`, wantStatus: http.StatusForbidden},
+		{name: "any method where the caller has one", callerEndpoints: []string{"/admin/*", "POST /v1/responses"}, body: `["/v1/responses"]`, wantStatus: http.StatusForbidden},
+	}
+	asCaller := func(c *echo.Context, endpoints []string) {
+		asManagedKey(c, "caller", "/team/a")
+		c.SetRequest(c.Request().WithContext(core.WithCredentialAllowedEndpoints(c.Request().Context(), endpoints)))
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/create", func(t *testing.T) {
+			h := newAuthKeyHandler(t, newAuthKeyTestStore())
+			c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"child","allowed_endpoints":`+tt.body+`}`)
+			asCaller(c, tt.callerEndpoints)
+			require.NoError(t, h.CreateAuthKey(c))
+			wantStatus := tt.wantStatus
+			if wantStatus == http.StatusOK {
+				wantStatus = http.StatusCreated
+			}
+			assert.Equal(t, wantStatus, rec.Code, rec.Body.String())
+			if tt.wantStatus == http.StatusForbidden {
+				assert.Contains(t, rec.Body.String(), "allowed_endpoints_out_of_scope")
+			}
+		})
+		t.Run(tt.name+"/update", func(t *testing.T) {
+			h := newAuthKeyHandler(t, newAuthKeyTestStore())
+			child := createAuthKey(t, h, `{"name":"child","user_path":"/team/a/svc","allowed_endpoints":["POST /v1/responses"]}`)
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+child.ID+"/allowed-endpoints", `{"allowed_endpoints":`+tt.body+`}`, echotest.WithPathValue("id", child.ID))
+			asCaller(c, tt.callerEndpoints)
+			require.NoError(t, h.UpdateAuthKeyAllowedEndpoints(c))
+			assert.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
 		})
 	}
 }

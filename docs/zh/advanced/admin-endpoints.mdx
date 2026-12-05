@@ -124,6 +124,28 @@ console.log(authKey);
 `PUT /admin/auth-keys/<key-id>/allowed-models` 设置（`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`；
 显式传入空列表会解除密钥级限制；省略该字段会被拒绝）。组级和用户级允许列表通过[用户端点](#用户端点)管理。
 
+要将密钥限制为特定端点，可在 `POST /admin/auth-keys` 中使用可选的 `allowed_endpoints`，或之后通过
+`PUT /admin/auth-keys/<key-id>/allowed-endpoints` 设置（`{"allowed_endpoints": ["POST /v1/chat/completions", "/v1/models"]}`；
+显式传入空列表会解除限制；省略该字段会被拒绝）。每个条目是一个路径，前面可以加上 HTTP 方法；以 `/*`
+结尾的路径允许其下的所有路径。默认情况下密钥没有端点限制。其他请求会在读取请求体或调用提供商之前收到
+`403`，错误码为 `endpoint_access_denied`。路径按客户端发送的形式匹配，因此
+`/p/openrouter/v1/chat/completions` 和 `/p/openrouter/chat/completions` 是两个不同的条目。
+与 `allowed_models` 结合使用，可以将密钥限制为一个端点上的一个模型：
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "agent-seat-1",
+    "allowed_models": ["openrouter/anthropic/claude-opus-4.6"],
+    "allowed_endpoints": ["POST /p/openrouter/v1/chat/completions"],
+    "passthrough_access": true
+  }'
+```
+
+具有控制台访问权限的密钥需要在列表中包含 `/admin/*`，才能继续使用管理 API。
+
 控制台访问权限只控制 `/admin/*`。模型端点和自助式 [`GET /v1/usage`](/zh/advanced/usage-api) 端点对所有托管密钥开放，但提供商透传路由（`/p/{provider}/...`）除外：托管密钥创建时不带透传访问权限，您可以通过在 `POST /admin/auth-keys` 中设置 `"passthrough_access": true` 或调用 `PUT /admin/auth-keys/<key-id>/passthrough-access` 来授予（参见[透传访问控制](/zh/features/passthrough-api#访问控制)）。
 
 密钥名称不必唯一，唯一的只有令牌。使用 `PUT /admin/auth-keys/<key-id>/name`（`{"name": "ci-deploy-old"}`）重命名密钥，响应为更新后的密钥。与创建时一样，名称会去除首尾空白且不能为空。密钥不能重命名自身（`403 auth_key_self_update`）。用量记录保存的是密钥 ID 而不是名称，因此控制台会以新名称显示过去的用量；请求日志条目显示密钥 ID。重新导入 LiteLLM 密钥会再次使用导入中的名称。当两个密钥同名时，控制台会在名称旁显示各自的脱敏令牌，令牌相同或缺失时再附加简短的密钥 ID；创建表单和重命名对话框都会在名称已被使用时给出警告。
@@ -147,12 +169,12 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 它接受与 `POST /admin/auth-keys` 相同的可选字段（`description`、
-`user_path`、`labels`、`allowed_models`、`dashboard_access`、`expires_at`），
+`user_path`、`labels`、`allowed_models`、`allowed_endpoints`、`dashboard_access`、`expires_at`），
 并返回 `201` 和该密钥，此时密钥显示 `"imported_from": "litellm"`。
 `redacted_value` 是 LiteLLM 的 `key_name`，例如 `sk-...k6Hd`，默认值为
 `sk-...`。指向虚拟模型的 `allowed_models` 条目保持不变，因此该密钥可以[调用该虚拟模型](/zh/features/users#虚拟模型)，但不能直接调用其背后的模型，就像列出模型组的 LiteLLM 密钥一样。
 同时匹配某个目录模型的条目（例如名为 `gpt-4o` 的虚拟模型）会被替换为该虚拟模型路由到的模型，因为单独的名称也会允许任何提供商的该模型。只有这类被替换的条目只解析一次；保留名称的虚拟模型在其目标变化时仍会随之变化。如果该虚拟模型没有任何可路由的目标，导入会以 `400` 被拒绝。
-导入此前已导入过的 Token 会更新该密钥并返回 `200`：更新其名称、路径、标签、允许的模型和过期时间。控制台访问权限和停用状态保持不变。`"enabled": false` 标记源系统中已被禁用的密钥：此前导入的密钥会被停用，其余保持不变；从未导入过的密钥则不会被创建（`204`）。如果哈希属于 GoModel 签发的密钥，则返回 `409`，错误码为 `auth_key_exists`。
+导入此前已导入过的 Token 会更新该密钥并返回 `200`：更新其名称、路径、标签、允许的模型和过期时间。控制台访问权限、允许的端点和停用状态保持不变。`"enabled": false` 标记源系统中已被禁用的密钥：此前导入的密钥会被停用，其余保持不变；从未导入过的密钥则不会被创建（`204`）。如果哈希属于 GoModel 签发的密钥，则返回 `409`，错误码为 `auth_key_exists`。
 
 导入的密钥只匹配完整的 LiteLLM `sk-...` Token，GoModel 签发的密钥按其密文（前缀之后的部分）匹配，
 因此两者不会互相冒用；自定义密钥前缀以 `sk-` 开头时同样如此。如果没有导入的密钥，
@@ -185,6 +207,7 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 - 密钥不能修改自身的名称、标签、允许的模型或访问标志
   （`403 auth_key_self_update`），但仍可以停用自身。设置了允许模型的密钥，只能为其创建或编辑的密钥授予它自己被允许的模型：`openai/*` 可以授予 `openai/gpt-4o-mini`，但不能授予
   `anthropic/*` 或不受限制的密钥（`403 allowed_models_out_of_scope`）。
+  允许的端点遵循同样的规则（`403 allowed_endpoints_out_of_scope`）。
   这些规则同样适用于全局密钥：全局密钥也不能导入模型范围更广的密钥，也不能重新导入自己的 Token，除非使用
   `"enabled": false` 来停用它。
 - 只有用户路径预算和速率限制可见且可编辑；标签、提供商和模型规则作用于整个网关。

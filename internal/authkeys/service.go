@@ -33,6 +33,7 @@ type AuthenticationResult struct {
 	UserPath          string
 	Labels            []string
 	AllowedModels     []string
+	AllowedEndpoints  []string
 	DashboardAccess   bool
 	PassthroughAccess bool
 }
@@ -224,6 +225,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*IssuedKey, er
 		UserPath:          normalized.UserPath,
 		Labels:            normalized.Labels,
 		AllowedModels:     normalized.AllowedModels,
+		AllowedEndpoints:  normalized.AllowedEndpoints,
 		DashboardAccess:   normalized.DashboardAccess,
 		PassthroughAccess: normalized.PassthroughAccess,
 		RedactedValue:     redactedValue,
@@ -272,6 +274,16 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 			return nil, ImportSkipped, nil
 		}
 	}
+	if !exists && !EndpointListWithin(normalized.CallerEndpoints, normalized.AllowedEndpoints) {
+		// A new key would get the request's list, which the caller may not
+		// grant. A key another instance stored keeps its own list instead.
+		if err := s.Refresh(ctx); err != nil {
+			return nil, ImportSkipped, err
+		}
+		if existing, exists = s.keyBySecretHash(normalized.SecretHash); !exists {
+			return nil, ImportSkipped, ErrEndpointsOutOfScope
+		}
+	}
 	if !exists {
 		view, err := s.createImported(ctx, normalized)
 		if !errors.Is(err, ErrSecretHashExists) {
@@ -298,6 +310,11 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		}
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
+	}
+	// The update keeps the stored endpoint list, so that list is the one the
+	// caller renews.
+	if !EndpointListWithin(normalized.CallerEndpoints, existing.AllowedEndpoints) {
+		return nil, ImportSkipped, ErrEndpointsOutOfScope
 	}
 	view, err := s.updateImported(ctx, existing, normalized)
 	return view, ImportUpdated, err
@@ -326,6 +343,7 @@ func (s *Service) createImported(ctx context.Context, input ImportInput) (*View,
 		UserPath:          input.UserPath,
 		Labels:            input.Labels,
 		AllowedModels:     input.AllowedModels,
+		AllowedEndpoints:  input.AllowedEndpoints,
 		DashboardAccess:   input.DashboardAccess,
 		PassthroughAccess: input.PassthroughAccess,
 		RedactedValue:     input.RedactedValue,
@@ -376,6 +394,21 @@ func (s *Service) updateImported(ctx context.Context, key AuthKey, input ImportI
 // admin-facing view. The name is normalized as on create and need not be
 // unique.
 func (s *Service) UpdateName(ctx context.Context, id, name string) (*View, error) {
+	name, err := normalizeName(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.updateKey(ctx, id, "name", func(id string, now time.Time) error {
+		return s.store.UpdateName(ctx, id, name, now)
+	}, func(key *AuthKey) {
+		key.Name = name
+	})
+}
+
+// updateKey stores one changed field of a managed auth key, updates the
+// in-memory snapshot immediately, best-effort reconciles from storage, and
+// returns the updated admin-facing view. field names what changed.
+func (s *Service) updateKey(ctx context.Context, id, field string, store func(id string, now time.Time) error, apply func(*AuthKey)) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
@@ -383,22 +416,15 @@ func (s *Service) UpdateName(ctx context.Context, id, name string) (*View, error
 	if id == "" {
 		return nil, newValidationError("auth key id is required", nil)
 	}
-	name, err := normalizeName(name)
-	if err != nil {
-		return nil, err
-	}
-
 	now := time.Now().UTC()
-	if err := s.store.UpdateName(ctx, id, name, now); err != nil {
+	if err := store(id, now); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("update auth key name: %w", err)
+		return nil, fmt.Errorf("update auth key %s: %w", field, err)
 	}
-	s.applyKeyUpdate(id, now, func(key *AuthKey) {
-		key.Name = name
-	})
-	s.refreshBestEffort(ctx, "update-name")
+	s.applyKeyUpdate(id, now, apply)
+	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(field, " ", "-"))
 	return s.viewByID(id)
 }
 
@@ -455,6 +481,21 @@ func (s *Service) UpdateAllowedModels(ctx context.Context, id string, allowedMod
 	})
 	s.refreshBestEffort(ctx, "update-allowed-models")
 	return s.viewByID(id)
+}
+
+// UpdateAllowedEndpoints replaces a managed auth key's endpoint allowlist,
+// the same way UpdateAllowedModels does for models. Passing no entries lifts
+// the restriction.
+func (s *Service) UpdateAllowedEndpoints(ctx context.Context, id string, allowedEndpoints []string) (*View, error) {
+	allowedEndpoints, err := NormalizeAllowedEndpoints(allowedEndpoints)
+	if err != nil {
+		return nil, err
+	}
+	return s.updateKey(ctx, id, "allowed endpoints", func(id string, now time.Time) error {
+		return s.store.UpdateAllowedEndpoints(ctx, id, allowedEndpoints, now)
+	}, func(key *AuthKey) {
+		key.AllowedEndpoints = allowedEndpoints
+	})
 }
 
 // UpdateDashboardAccess grants or revokes a managed auth key's admin API and
@@ -630,6 +671,7 @@ func authenticateKey(key AuthKey, now time.Time) (AuthenticationResult, error) {
 		UserPath:          strings.TrimSpace(key.UserPath),
 		Labels:            key.Labels,
 		AllowedModels:     key.AllowedModels,
+		AllowedEndpoints:  key.AllowedEndpoints,
 		DashboardAccess:   key.DashboardAccess,
 		PassthroughAccess: key.PassthroughAccess,
 	}, nil

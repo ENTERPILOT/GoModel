@@ -133,6 +133,33 @@ other optional creation field) or later with
 an explicit empty list lifts the key-level restriction; omitting the field is rejected). Group- and user-level
 allowlists are managed through the [user endpoints](#user-endpoints).
 
+Restrict a key to specific endpoints with the optional `allowed_endpoints` on
+`POST /admin/auth-keys` or later with
+`PUT /admin/auth-keys/<key-id>/allowed-endpoints` (`{"allowed_endpoints": ["POST /v1/chat/completions", "/v1/models"]}`;
+an explicit empty list lifts the restriction; omitting the field is rejected).
+An entry is a path, optionally after an HTTP method, and a path ending in `/*`
+allows every path under it. By default a key has no endpoint restriction. Any
+other request gets `403` with code `endpoint_access_denied` before its body is
+read or a provider is called. Paths are matched as the client sends them, so
+`/p/openrouter/v1/chat/completions` and `/p/openrouter/chat/completions` are
+separate entries. Combine it with `allowed_models` to confine a key to one
+model on one endpoint:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "agent-seat-1",
+    "allowed_models": ["openrouter/anthropic/claude-opus-4.6"],
+    "allowed_endpoints": ["POST /p/openrouter/v1/chat/completions"],
+    "passthrough_access": true
+  }'
+```
+
+A key with dashboard access needs `/admin/*` on its list to keep using the
+admin API.
+
 Dashboard access only gates `/admin/*`. Model endpoints and the self-service [`GET /v1/usage`](/advanced/usage-api) endpoint stay available to every managed key, except the provider passthrough routes (`/p/{provider}/...`): managed keys are created without passthrough access, and you grant it with `"passthrough_access": true` on `POST /admin/auth-keys` or `PUT /admin/auth-keys/<key-id>/passthrough-access` (see [Passthrough access control](/features/passthrough-api#access-control)).
 
 Key names need not be unique; only the token is. Rename a key with
@@ -166,7 +193,8 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 It takes the same optional fields as `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) and
+`user_path`, `labels`, `allowed_models`, `allowed_endpoints`, `dashboard_access`,
+`expires_at`) and
 answers `201` with the key, which then shows `"imported_from": "litellm"`.
 `redacted_value` is LiteLLM's `key_name`, such as `sk-...k6Hd`, and defaults to
 `sk-...`. An `allowed_models` entry naming a virtual model stays as it is, so the
@@ -179,7 +207,7 @@ kept name follows the virtual model when its targets change. If that virtual
 model routes nowhere, the import is refused with `400`.
 Importing a token that was imported before updates that key instead and
 answers `200`: its name, path, labels, allowed models, and expiry. Dashboard
-access and a deactivation stay as they are. `"enabled": false` marks a key the
+access, allowed endpoints, and a deactivation stay as they are. `"enabled": false` marks a key the
 source blocked: an earlier import is deactivated and otherwise left unchanged,
 and a key never imported is not created (`204`). A hash that belongs to a key GoModel issued answers `409`
 with code `auth_key_exists`.
@@ -232,6 +260,7 @@ For a scoped admin:
   allowed models can only give the keys it creates or edits models it is
   allowed itself: `openai/*` can grant `openai/gpt-4o-mini`, but not
   `anthropic/*` or an unrestricted key (`403 allowed_models_out_of_scope`).
+  Allowed endpoints follow the same rule (`403 allowed_endpoints_out_of_scope`).
   These rules apply to global keys too, which also cannot import a key with
   broader models or re-import their own token, except with
   `"enabled": false` to deactivate it.

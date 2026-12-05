@@ -133,6 +133,33 @@ każdego innego opcjonalnego pola przy tworzeniu) lub później przez
 jawnie pusta lista znosi ograniczenie na poziomie klucza; pominięcie pola jest odrzucane). Listami dozwolonych
 modeli na poziomie grup i użytkowników zarządzasz przez [endpointy użytkowników](#endpointy-użytkowników).
 
+Ogranicz klucz do konkretnych endpointów opcjonalnym polem `allowed_endpoints` w
+`POST /admin/auth-keys` lub później przez
+`PUT /admin/auth-keys/<key-id>/allowed-endpoints` (`{"allowed_endpoints": ["POST /v1/chat/completions", "/v1/models"]}`;
+jawnie pusta lista znosi ograniczenie; pominięcie pola jest odrzucane).
+Wpis to ścieżka, opcjonalnie poprzedzona metodą HTTP; ścieżka zakończona `/*`
+dopuszcza każdą ścieżkę poniżej. Domyślnie klucz nie ma ograniczenia endpointów. Każdy
+inny request dostaje `403` z kodem `endpoint_access_denied`, zanim jego body zostanie
+odczytane lub wywołany zostanie provider. Ścieżki są porównywane tak, jak wysyła je klient,
+więc `/p/openrouter/v1/chat/completions` i `/p/openrouter/chat/completions` to
+osobne wpisy. Razem z `allowed_models` ograniczasz klucz do jednego modelu na jednym
+endpoincie:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "agent-seat-1",
+    "allowed_models": ["openrouter/anthropic/claude-opus-4.6"],
+    "allowed_endpoints": ["POST /p/openrouter/v1/chat/completions"],
+    "passthrough_access": true
+  }'
+```
+
+Klucz z dostępem do dashboardu potrzebuje `/admin/*` na swojej liście, żeby dalej
+korzystać z API administracyjnego.
+
 Dostęp do dashboardu dotyczy wyłącznie `/admin/*`. Endpointy modeli i samoobsługowy endpoint [`GET /v1/usage`](/pl/advanced/usage-api) pozostają dostępne dla każdego zarządzanego klucza, z wyjątkiem tras passthrough do providerów (`/p/{provider}/...`): zarządzane klucze są tworzone bez dostępu do passthrough, a nadajesz go przez `"passthrough_access": true` w `POST /admin/auth-keys` lub `PUT /admin/auth-keys/<key-id>/passthrough-access` (zobacz [Kontrola dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu)).
 
 Nazwy kluczy nie muszą być unikalne; unikalny jest tylko token. Nazwę klucza
@@ -167,7 +194,8 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 Endpoint przyjmuje te same opcjonalne pola co `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) i
+`user_path`, `labels`, `allowed_models`, `allowed_endpoints`, `dashboard_access`,
+`expires_at`) i
 odpowiada `201` z kluczem, który potem pokazuje `"imported_from": "litellm"`.
 `redacted_value` to `key_name` z LiteLLM, np. `sk-...k6Hd`, a domyślnie
 `sk-...`. Wpis w `allowed_models` wskazujący model wirtualny pozostaje bez zmian, więc klucz
@@ -179,7 +207,7 @@ taki wpis; zachowana nazwa podąża za modelem wirtualnym, gdy zmieniają się j
 wirtualny nie kieruje nigdzie, import jest odrzucany z kodem `400`.
 Ponowny import wcześniej zaimportowanego tokenu aktualizuje ten klucz i
 odpowiada `200`: aktualizowane są nazwa, ścieżka, etykiety, dozwolone modele i data wygaśnięcia. Dostęp
-do dashboardu i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
+do dashboardu, dozwolone endpointy i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
 zablokowany w źródle: wcześniej zaimportowany klucz zostaje dezaktywowany i poza tym pozostaje bez zmian,
 a klucz nigdy nieimportowany nie jest tworzony (`204`). Hash należący do klucza wydanego przez GoModel daje odpowiedź `409`
 z kodem `auth_key_exists`.
@@ -229,6 +257,7 @@ Dla administratora zakresowego:
   dozwolonymi modelami może nadawać kluczom, które tworzy lub edytuje, tylko modele,
   które sam ma dozwolone: `openai/*` może nadać `openai/gpt-4o-mini`, ale nie
   `anthropic/*` ani klucza bez ograniczeń (`403 allowed_models_out_of_scope`).
+  Ta sama reguła dotyczy dozwolonych endpointów (`403 allowed_endpoints_out_of_scope`).
   Te reguły dotyczą również kluczy globalnych, które także nie mogą zaimportować klucza z
   szerszym zestawem modeli ani ponownie zaimportować własnego tokenu, chyba że z
   `"enabled": false`, aby go dezaktywować.

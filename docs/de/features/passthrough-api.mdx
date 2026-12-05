@@ -100,6 +100,11 @@ zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
   `anthropic/claude-sonnet-4-6` beschränkter Key kann
   `POST /p/anthropic/v1/messages` für dieses Modell aufrufen, aber nicht
   `GET /p/anthropic/v1/models`.
+- **Endpunkt-Allowlists** – `allowed_endpoints` beschränkt einen Key auf die
+  aufgeführten Routen, zum Beispiel `POST /p/openrouter/v1/chat/completions`.
+  Zusammen mit einer Modell-Allowlist beschränkt das einen Key auf ein Modell an
+  einem Endpunkt und hält einen Passthrough-Key von den übersetzten `/v1`-Routen
+  fern. Siehe [Admin-Endpunkte](/de/advanced/admin-endpoints).
 
 Gewähren Sie Passthrough-Zugriff beim Erstellen eines Keys
 (`"passthrough_access": true` bei `POST /admin/auth-keys`), auf der Seite API Keys

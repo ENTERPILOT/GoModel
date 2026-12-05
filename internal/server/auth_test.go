@@ -40,7 +40,9 @@ type mockAuthenticator struct {
 	tokenDashboard map[string]bool
 	// tokenPassthrough lists keys granted passthrough access.
 	tokenPassthrough map[string]bool
-	err              error
+	// tokenEndpoints lists the endpoints a key is limited to.
+	tokenEndpoints map[string][]string
+	err            error
 }
 
 func (m mockAuthenticator) Enabled() bool {
@@ -62,6 +64,7 @@ func (m mockAuthenticator) Authenticate(_ context.Context, token string) (authke
 		AllowedModels:     m.tokenAllowed[token],
 		DashboardAccess:   m.tokenDashboard[token],
 		PassthroughAccess: m.tokenPassthrough[token],
+		AllowedEndpoints:  m.tokenEndpoints[token],
 	}, nil
 }
 

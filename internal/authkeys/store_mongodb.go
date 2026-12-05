@@ -11,13 +11,14 @@ import (
 )
 
 type mongoAuthKeyDocument struct {
-	ID              string   `bson:"_id"`
-	Name            string   `bson:"name"`
-	Description     string   `bson:"description,omitempty"`
-	UserPath        string   `bson:"user_path,omitempty"`
-	Labels          []string `bson:"labels,omitempty"`
-	AllowedModels   []string `bson:"allowed_models,omitempty"`
-	DashboardAccess bool     `bson:"dashboard_access,omitempty"`
+	ID               string   `bson:"_id"`
+	Name             string   `bson:"name"`
+	Description      string   `bson:"description,omitempty"`
+	UserPath         string   `bson:"user_path,omitempty"`
+	Labels           []string `bson:"labels,omitempty"`
+	AllowedModels    []string `bson:"allowed_models,omitempty"`
+	AllowedEndpoints []string `bson:"allowed_endpoints,omitempty"`
+	DashboardAccess  bool     `bson:"dashboard_access,omitempty"`
 	// Not omitempty: a missing field marks a key issued before the flag
 	// existed, which NewMongoDBStore backfills to true.
 	PassthroughAccess bool       `bson:"passthrough_access"`
@@ -97,6 +98,7 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		UserPath:          key.UserPath,
 		Labels:            key.Labels,
 		AllowedModels:     key.AllowedModels,
+		AllowedEndpoints:  key.AllowedEndpoints,
 		DashboardAccess:   key.DashboardAccess,
 		PassthroughAccess: key.PassthroughAccess,
 		RedactedValue:     key.RedactedValue,
@@ -176,6 +178,13 @@ func (s *MongoDBStore) UpdateLabels(ctx context.Context, id string, labels []str
 func (s *MongoDBStore) UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error {
 	if err := s.updateStringList(ctx, id, "allowed_models", allowedModels, now); err != nil {
 		return fmt.Errorf("update auth key allowed models: %w", err)
+	}
+	return nil
+}
+
+func (s *MongoDBStore) UpdateAllowedEndpoints(ctx context.Context, id string, allowedEndpoints []string, now time.Time) error {
+	if err := s.updateStringList(ctx, id, "allowed_endpoints", allowedEndpoints, now); err != nil {
+		return fmt.Errorf("update auth key allowed endpoints: %w", err)
 	}
 	return nil
 }
@@ -264,6 +273,7 @@ func authKeyFromMongo(doc mongoAuthKeyDocument) AuthKey {
 		UserPath:          doc.UserPath,
 		Labels:            doc.Labels,
 		AllowedModels:     doc.AllowedModels,
+		AllowedEndpoints:  doc.AllowedEndpoints,
 		DashboardAccess:   doc.DashboardAccess,
 		PassthroughAccess: doc.PassthroughAccess,
 		RedactedValue:     doc.RedactedValue,

@@ -19,6 +19,7 @@ import {
   defaultAuthKeyForm,
   duplicateNameWarning,
   filterAuthKeys,
+  parseAuthKeyAllowedEndpoints,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
   retentionDaysFromConfig,
@@ -35,6 +36,10 @@ function emptyLabelsEditor() {
 
 function emptyAllowedModelsEditor() {
   return { open: false, id: "", name: "", value: [], submitting: false, error: "" };
+}
+
+function emptyAllowedEndpointsEditor() {
+  return { open: false, id: "", name: "", value: "", submitting: false, error: "" };
 }
 
 class AuthKeysStore {
@@ -85,6 +90,7 @@ class AuthKeysStore {
   );
   labelsEditor = $state(emptyLabelsEditor());
   allowedModelsEditor = $state(emptyAllowedModelsEditor());
+  allowedEndpointsEditor = $state(emptyAllowedEndpointsEditor());
 
   copyState = createCopyState({ logPrefix: "Failed to copy auth key:" });
 
@@ -427,6 +433,71 @@ class AuthKeysStore {
       flash.success(m.api_keys_allowed_models_updated({ name: editor.name }));
       editor.submitting = false;
       this.closeAllowedModelsEditor();
+      void this.fetchKeys();
+    } finally {
+      editor.submitting = false;
+    }
+  }
+
+  openAllowedEndpointsEditor(key) {
+    if (!key || this.allowedEndpointsEditor.submitting) {
+      return;
+    }
+    this.allowedEndpointsEditor = {
+      open: true,
+      id: key.id,
+      name: this.displayName(key),
+      value: (key.allowed_endpoints || []).join("\n"),
+      submitting: false,
+      error: "",
+    };
+  }
+
+  closeAllowedEndpointsEditor() {
+    if (!this.allowedEndpointsEditor.open || this.allowedEndpointsEditor.submitting) {
+      return;
+    }
+    this.allowedEndpointsEditor = emptyAllowedEndpointsEditor();
+  }
+
+  async submitAllowedEndpointsEditor() {
+    const editor = this.allowedEndpointsEditor;
+    if (!editor.open || editor.submitting || !editor.id) {
+      return;
+    }
+    editor.submitting = true;
+    editor.error = "";
+    const payload = { allowed_endpoints: parseAuthKeyAllowedEndpoints(editor.value) };
+
+    try {
+      const outcome = await sendAdminMutation(
+        "/admin/auth-keys/" + encodeURIComponent(editor.id) + "/allowed-endpoints",
+        "PUT",
+        payload,
+        {
+          label: "update API key allowed endpoints",
+          errorFallback: m.api_keys_allowed_endpoints_update_failed(),
+          unavailableMessage: m.api_keys_feature_unavailable(),
+        },
+      );
+      if (outcome.status === "stale") {
+        return;
+      }
+      if (outcome.status === "unavailable") {
+        this.available = false;
+        editor.error = outcome.error;
+        return;
+      }
+      if (outcome.status === "error") {
+        editor.error = outcome.error;
+        if (outcome.result && outcome.result.status !== 401) {
+          console.error("Failed to update auth key allowed endpoints:", outcome.result.status, editor.error);
+        }
+        return;
+      }
+      flash.success(m.api_keys_allowed_endpoints_updated({ name: editor.name }));
+      editor.submitting = false;
+      this.closeAllowedEndpointsEditor();
       void this.fetchKeys();
     } finally {
       editor.submitting = false;
