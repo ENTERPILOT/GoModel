@@ -888,6 +888,22 @@ func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, pluginapi.StreamTerminate, sd.Action, "the stream ends on the block too")
 		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+
+		// With an analyzer that fails, the block still comes first: an
+		// analyzer error would be fail_mode's to weigh, and an open stage
+		// would run on.
+		broken := newAnalyzer(t, "Ann")
+		failing := newPlugin(t, broken, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path", "stream_chunk": 1}`)
+		x3 := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x3.Meta.UserPath = "/kunde-a"
+		_, err = instance.OnPrompt(context.Background(), x3)
+		require.NoError(t, err)
+		x3.Response = plugintest.Completion("")
+		broken.status = http.StatusInternalServerError
+		sd, err = failing.OnStreamEvent(context.Background(), x3, &pluginapi.StreamEvent{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi Ann, broken analyzer " + t.Name()})
+		require.NoError(t, err, "not the analyzer's error")
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action)
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
 	})
 
 	t.Run("a restorer inherits the table whatever its own key", func(t *testing.T) {
@@ -971,15 +987,18 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, d.NoStore, "clean reasoning stays cacheable")
 
+	// Streamed with no lookbehind at all: the placeholder is split across
+	// two windows that share no text, and is still counted once.
+	p0 := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true, "stream_lookbehind": 0}`)
 	sx := plugintest.Exchange(nil, nil)
 	sx.Meta.Operation = operationResponses
-	res, err := plugintest.RunStream(context.Background(), p, sx, []*pluginapi.StreamEvent{
+	res, err := plugintest.RunStream(context.Background(), p0, sx, []*pluginapi.StreamEvent{
 		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_"},
 		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa> now"},
 		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Done."},
 		{Kind: pluginapi.EventFinish, Choice: 0}})
 	require.NoError(t, err)
-	assert.True(t, res.End.NoStore, "streamed: counted too")
+	assert.True(t, res.End.NoStore, "streamed: counted once at the end, however the windows cut it")
 	assert.Equal(t, pluginapi.ActionAllow, res.End.Action)
 	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa> now", res.Reasoning[0], "delivered as it came")
 }

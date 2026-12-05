@@ -2,6 +2,7 @@ package presidio
 
 import (
 	"context"
+	"sync"
 
 	"github.com/enterpilot/gomodel/pluginapi"
 )
@@ -31,21 +32,23 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	}
 	if ev.Kind == pluginapi.EventReasoningDelta && !restoresReasoning(x) {
 		// A Responses client replays reasoning as it is: its placeholders
-		// are not touched, only counted, so the reply stays out of the
-		// response cache. A window may count a placeholder twice; the
-		// decision only asks whether one is left.
-		if m, err := p.mapping(x); err == nil {
-			rep := p.streamReport(x)
-			rep.mu.Lock()
-			rep.left += m.format.countIn(ev.Text, false)
-			rep.mu.Unlock()
-		} else if isScopeMismatch(err) {
-			return pluginapi.Terminate(scopeBlock(err)), nil
-		}
+		// are not touched, only counted when the stream ends, so the reply
+		// stays out of the response cache.
+		p.keepReasoning(x, ev)
 		return pluginapi.Pass(), nil
 	}
 	if p.action == ActionBlock || p.action == ActionRespond {
 		return pluginapi.Pass(), nil
+	}
+	// Before anything is analyzed: a scope mismatch is a configuration
+	// error, and an analyzer failure answered first would hand the
+	// request to fail_mode instead of the block.
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return pluginapi.Terminate(scopeBlock(err)), nil
+	}
+	if err != nil {
+		return pluginapi.StreamDecision{}, err
 	}
 	restore := p.restore
 	var spans []span
@@ -58,7 +61,6 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		if ev.Kind == pluginapi.EventToolCallDelta {
 			restore = restore && p.restoresTool(ev.Tool)
 		}
-		var err error
 		if spans, err = p.analyze(ctx, ev.Text, runeBytes(ev.Text, ev.Overlap), x.Meta.RequestID); err != nil {
 			return pluginapi.StreamDecision{}, err
 		}
@@ -66,13 +68,6 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 		return pluginapi.Pass(), nil
 	}
 	rep := p.streamReport(x)
-	m, err := p.mapping(x)
-	if isScopeMismatch(err) {
-		return pluginapi.Terminate(scopeBlock(err)), nil
-	}
-	if err != nil {
-		return pluginapi.StreamDecision{}, err
-	}
 	m.reserve(ev.Text)
 	out := p.rewriteOne(ev.Text, spans, unit{choice: ev.Choice}, grant{}, restore, m, rep, pass{json: ev.Kind == pluginapi.EventToolCallDelta, requestID: x.Meta.RequestID})
 	if rep.blocked != "" {
@@ -90,7 +85,82 @@ func (p *Plugin) OnStreamEnd(_ context.Context, x *pluginapi.Exchange) (pluginap
 	if x == nil {
 		return pluginapi.Allow(), nil
 	}
-	return p.decide(p.streamReport(x)), nil
+	rep := p.streamReport(x)
+	if v, ok := x.Values.Get(p.key + ":reasoning"); ok {
+		if r, ok := v.(*reasoningKept); ok {
+			m, err := p.mapping(x)
+			if isScopeMismatch(err) {
+				return scopeBlock(err), nil
+			}
+			if err != nil {
+				return pluginapi.Decision{}, err
+			}
+			n := 0
+			for _, text := range r.texts() {
+				n += m.format.countIn(text, false)
+			}
+			rep.mu.Lock()
+			rep.left += n
+			rep.mu.Unlock()
+		}
+	}
+	return p.decide(rep), nil
+}
+
+// reasoningCap bounds the reasoning a stream keeps per choice to count the
+// placeholders it retains; beyond it the beginning is counted once and
+// dropped, so only a placeholder straddling the cut could be missed.
+const reasoningCap = 64 << 10
+
+// reasoningKept is the reasoning a Responses stream delivered per choice,
+// in the Exchange's Values: counted once when the stream ends, because a
+// window of it may cut a placeholder in two and stream_lookbehind may be 0.
+func (p *Plugin) reasoningKept(x *pluginapi.Exchange) *reasoningKept {
+	v, _ := x.Values.Get(p.key + ":reasoning")
+	r, _ := v.(*reasoningKept)
+	if r == nil {
+		r = &reasoningKept{}
+		x.Values.Set(p.key+":reasoning", r)
+	}
+	return r
+}
+
+func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) {
+	r := p.reasoningKept(x)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byChoice == nil {
+		r.byChoice = map[int]string{}
+	}
+	s := r.byChoice[ev.Choice] + ev.Text
+	if len(s) > reasoningCap {
+		// The beginning goes, after one count of it.
+		if m, err := p.mapping(x); err == nil {
+			n := m.format.countIn(s[:len(s)-reasoningCap], false)
+			if rep := p.streamReport(x); rep != nil {
+				rep.mu.Lock()
+				rep.left += n
+				rep.mu.Unlock()
+			}
+		}
+		s = s[len(s)-reasoningCap:]
+	}
+	r.byChoice[ev.Choice] = s
+}
+
+type reasoningKept struct {
+	mu       sync.Mutex
+	byChoice map[int]string
+}
+
+func (r *reasoningKept) texts() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.byChoice))
+	for _, t := range r.byChoice {
+		out = append(out, t)
+	}
+	return out
 }
 
 func (p *Plugin) streamReport(x *pluginapi.Exchange) *report {
