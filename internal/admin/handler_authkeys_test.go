@@ -575,7 +575,7 @@ func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, deactivate(t, h, issued.ID))
 	})
 
-	t.Run("hard refuses to remove the last key that enforces authentication", func(t *testing.T) {
+	t.Run("hard keeps the last key that enforces authentication until another exists", func(t *testing.T) {
 		h := newHandler(t, authkeys.WithDeletionPolicy(authkeys.DeletionPolicyHard), authkeys.WithKeepLastKey(true))
 		issued := createAuthKey(t, h, `{"name":"primary"}`)
 		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
@@ -591,8 +591,11 @@ func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
 		assert.Len(t, list(t, h), 1)
 
 		// With another key in place the old record can be removed.
-		createAuthKey(t, h, `{"name":"replacement"}`)
+		replacement := createAuthKey(t, h, `{"name":"replacement"}`)
 		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
-		assert.Len(t, list(t, h), 1)
+		views = list(t, h)
+		require.Len(t, views, 1)
+		assert.Equal(t, replacement.ID, views[0].ID)
+		assert.True(t, views[0].Active)
 	})
 }

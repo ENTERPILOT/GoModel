@@ -624,6 +624,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // the other's key already deactivated and keeps its own record. Counting the
 // records before deleting would let both through.
 func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
+	// Another instance may have deactivated the key since this one last
+	// loaded it, so ask storage whether this call is what revokes it.
+	if err := s.Refresh(ctx); err != nil {
+		return true, err
+	}
 	previous, err := s.viewByID(id)
 	wasActive := err == nil && previous.Enabled && previous.DeactivatedAt == nil
 
@@ -632,11 +637,13 @@ func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("deactivate auth key: %w", err)
 	}
 	s.applyDeactivate(id, now)
-	if err := s.Refresh(ctx); err != nil {
-		return true, err
-	}
+	err = s.Refresh(ctx)
+	// The key is revoked in storage either way, so other instances reload.
 	if s.changed != nil {
 		s.changed(ctx)
+	}
+	if err != nil {
+		return true, err
 	}
 	if s.hasOtherLiveRecord(id) {
 		return false, nil

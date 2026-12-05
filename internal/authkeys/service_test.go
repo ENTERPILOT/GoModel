@@ -633,10 +633,10 @@ func TestServiceConcurrentHardDeletesNeverEmptyStorage(t *testing.T) {
 	require.NoError(t, instanceA.Delete(ctx, first.ID))
 	require.Contains(t, store.keys, first.ID)
 
-	// Instance B finishes, and keeps its record too.
-	require.NoError(t, instanceB.Delete(ctx, second.ID))
-	require.Len(t, store.keys, 2)
+	// Instance B finishes, and keeps its record too. Its cache still shows
+	// the key as active, but storage says it was revoked already.
 	require.ErrorIs(t, instanceB.Delete(ctx, second.ID), ErrLastKey)
+	require.Len(t, store.keys, 2)
 	require.ErrorIs(t, instanceA.Delete(ctx, first.ID), ErrLastKey)
 	assert.True(t, instanceA.Enabled())
 	assert.True(t, instanceB.Enabled())
@@ -668,4 +668,42 @@ func TestServiceImportDisabledKeepsTheRecordUnderHardPolicy(t *testing.T) {
 	require.NoError(t, err)
 	_, err = service.Authenticate(ctx, "sk-imported")
 	require.ErrorIs(t, err, ErrInactive)
+}
+
+// A revocation that reached storage is announced to other instances even
+// when this instance then fails to reload its own snapshot.
+func TestServiceGuardedHardDeleteNotifiesWhenReloadFails(t *testing.T) {
+	ctx := context.Background()
+	store := &failingListStore{testStore: newTestStore()}
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true))
+	require.NoError(t, err)
+	issued, err := service.Create(ctx, CreateInput{Name: "only"})
+	require.NoError(t, err)
+	notified := 0
+	service.SetChangeNotifier(func(context.Context) { notified++ })
+
+	// The first reload succeeds; the one after the deactivation fails.
+	store.failFrom = store.lists + 2
+	require.Error(t, service.Delete(ctx, issued.ID))
+
+	assert.Equal(t, 1, notified)
+	require.Contains(t, store.keys, issued.ID)
+	assert.False(t, store.keys[issued.ID].Enabled)
+	_, err = service.Authenticate(ctx, issued.Value)
+	require.ErrorIs(t, err, ErrInactive)
+}
+
+// failingListStore fails List from the failFrom-th call on; 0 never fails.
+type failingListStore struct {
+	*testStore
+	lists    int
+	failFrom int
+}
+
+func (s *failingListStore) List(ctx context.Context) ([]AuthKey, error) {
+	s.lists++
+	if s.failFrom > 0 && s.lists >= s.failFrom {
+		return nil, errors.New("storage unavailable")
+	}
+	return s.testStore.List(ctx)
 }
