@@ -3,6 +3,7 @@ package stringreplace
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/plugins/jsonargs"
@@ -204,8 +205,10 @@ func (p *Plugin) StreamPolicy() pluginapi.StreamPolicy {
 // own, so a match split across two deltas is found at the end of the
 // window. A tool call's argument window is matched as the provider sends
 // it, inside its JSON string literals only: a replacement is written
-// JSON-escaped, so the arguments stay valid JSON; numbers and the JSON
-// structure are never touched. The decoded view of [Plugin.OnResponse]
+// JSON-escaped, and numbers and the JSON structure are never touched. The
+// literal context comes from what the call delivered so far (see
+// argStream), so a value longer than the window is matched throughout. A
+// match never splits a JSON escape. The decoded view of [Plugin.OnResponse]
 // is what block and respond decide on (they buffer the stream).
 func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *pluginapi.StreamEvent) (pluginapi.StreamDecision, error) {
 	if ev == nil || (ev.Kind != pluginapi.EventTextDelta && ev.Kind != pluginapi.EventToolCallDelta) || ev.Text == "" {
@@ -214,38 +217,143 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 	w := span{skip: overlapBytes(ev), hold: p.lookbehind, final: ev.Final}
 	var ok func(string, []int) bool
 	var enc func(string) string
+	var commit = func(string) {}
 	if ev.Kind == pluginapi.EventToolCallDelta {
-		ok, enc = inJSONString, jsonEscape
+		win := p.argsWindow(x, ev)
+		ok = func(_ string, m []int) bool { return win.literal(m[0], m[1]) }
+		enc = jsonEscape
+		commit = win.commit
 	}
+	out := ev.Text
 	switch p.onMatch {
 	case OnMatchReplace:
-		out, n := applyWhere(p.rules, ev.Text, w, ok, enc)
-		if n == 0 {
-			return pluginapi.Pass(), nil
+		var n int
+		out, n = applyWhere(p.rules, ev.Text, w, ok, enc)
+		if n > 0 {
+			p.addCount(x, n)
 		}
-		p.addCount(x, n)
-		return pluginapi.Replace(out), nil
 	case OnMatchWarn:
 		if n := countWhere(p.rules, ev.Text, w, ok); n > 0 {
 			p.addCount(x, n)
 		}
 	}
-	return pluginapi.Pass(), nil
+	commit(out)
+	if out == ev.Text {
+		return pluginapi.Pass(), nil
+	}
+	return pluginapi.Replace(out), nil
 }
 
-// inJSONString reports whether the match lies wholly inside a JSON string
-// literal of s: between unescaped quotes on both ends, with no quote of
-// its own. A literal that opens before the window starts is not seen as
-// one.
-func inJSONString(s string, m []int) bool {
-	return m[1] > m[0] && insideString(s, m[0]) && insideString(s, m[1]-1) && !strings.Contains(s[m[0]:m[1]], `"`)
+// argsWindowCap bounds what a call keeps of its delivered arguments: the
+// context a match needs, not the arguments.
+const argsWindowCap = 64 << 10
+
+// argStream keeps the streamed tool calls of one request apart, in the
+// Exchange's Values; it ends with the request.
+type argStream struct {
+	calls map[string]*argCall
 }
 
-// insideString reports whether position pos of s lies between an opening
-// and a closing quote, counting unescaped quotes before it.
-func insideString(s string, pos int) bool {
-	open := false
-	for i := 0; i < pos; i++ {
+// argCall is what one streamed tool call delivered so far, and how that
+// text starts: inside a JSON string literal, or as the second half of an
+// escape. A window holds only the last stream_lookbehind characters, so
+// a long value's opening quote is gone when a later match comes; the
+// literal context has to be carried from the earlier windows.
+type argCall struct {
+	recent  string
+	open    bool
+	escaped bool
+}
+
+// argsWindow is one tool-call window with the context of its call.
+type argsWindow struct {
+	full    string // what the call delivered so far, ending with the window
+	base    int    // where the window starts in full
+	open    bool   // full[0] lies inside a string literal
+	escaped bool   // full[0] is the second half of an escape
+	commit  func(string)
+}
+
+func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) argsWindow {
+	var c *argCall
+	if x != nil && x.Values != nil {
+		key := p.key + ":args"
+		v, _ := x.Values.Get(key)
+		st, _ := v.(*argStream)
+		if st == nil {
+			st = &argStream{calls: map[string]*argCall{}}
+			x.Values.Set(key, st)
+		}
+		ck := strconv.Itoa(ev.Choice) + "/" + strconv.Itoa(ev.Call)
+		c = st.calls[ck]
+		if c == nil {
+			c = &argCall{}
+			st.calls[ck] = c
+		}
+	}
+	overlap := overlapBytes(ev)
+	if c == nil || overlap > len(c.recent) {
+		// Alone: the first window, a host without a Values bag, or a
+		// host that kept more than this call delivered. The window is
+		// read from its own start.
+		if c != nil {
+			*c = argCall{}
+		}
+		return argsWindow{full: ev.Text, commit: func(out string) {
+			if c != nil {
+				c.delivered(out)
+			}
+		}}
+	}
+	base := len(c.recent) - overlap
+	full := c.recent[:base] + ev.Text
+	return argsWindow{full: full, base: base, open: c.open, escaped: c.escaped, commit: func(out string) {
+		c.delivered(full[:base] + out)
+	}}
+}
+
+// literal reports whether the match [a,b) of the window lies wholly
+// inside one JSON string literal of the call, on the boundaries of the
+// literal's characters: between unescaped quotes on both ends, without a
+// quote of its own, and without splitting an escape.
+func (w argsWindow) literal(a, b int) bool {
+	a, b = w.base+a, w.base+b
+	if b <= a || strings.Contains(w.full[a:b], `"`) {
+		return false
+	}
+	if !insideFrom(w.full, w.open, w.escaped, a) || !insideFrom(w.full, w.open, w.escaped, b-1) {
+		return false
+	}
+	// A match that ends where the delivered text ends may be cut by the
+	// next delta; a window holds such a match back until it is not at
+	// the end any more.
+	return charStart(w.full, a, w.escaped) && b < len(w.full) && charStart(w.full, b, w.escaped)
+}
+
+// delivered records what the call delivered so far and keeps the tail.
+func (c *argCall) delivered(s string) {
+	c.recent = s
+	if len(s) <= argsWindowCap {
+		return
+	}
+	cut := len(s) - argsWindowCap
+	for cut < len(s) && s[cut]&0xC0 == 0x80 { // not inside a UTF-8 sequence
+		cut++
+	}
+	c.open = insideFrom(s, c.open, c.escaped, cut)
+	c.escaped = s[cut-1] == '\\' && !escapedAt(s, cut-1, c.escaped)
+	c.recent = s[cut:]
+}
+
+// insideFrom reports whether position pos of s lies inside a JSON string
+// literal, given how s starts: open when s[0] lies inside one, escaped
+// when s[0] is the second half of an escape.
+func insideFrom(s string, open, escaped bool, pos int) bool {
+	i := 0
+	if escaped {
+		i = 1
+	}
+	for ; i < pos; i++ {
 		switch s[i] {
 		case '\\':
 			i++
@@ -254,6 +362,45 @@ func insideString(s string, pos int) bool {
 		}
 	}
 	return open
+}
+
+// charStart reports whether pos is where a character of the enclosing
+// literal starts: not the second half of an escape, and not inside the
+// hex run of a \u escape.
+func charStart(s string, pos int, startEscaped bool) bool {
+	if pos == 0 {
+		return !startEscaped
+	}
+	if s[pos-1] == '\\' {
+		return escapedAt(s, pos-1, startEscaped)
+	}
+	if isHex(s[pos-1]) {
+		i, k := pos-1, 0
+		for i >= 0 && isHex(s[i]) && k < 4 {
+			i, k = i-1, k+1
+		}
+		if i >= 1 && s[i] == 'u' && s[i-1] == '\\' && !escapedAt(s, i-1, startEscaped) && k < 4 {
+			return false
+		}
+	}
+	return true
+}
+
+// escapedAt reports whether the backslash at s[i] is itself escaped, by an
+// odd number of backslashes before it (one before s[0], when startEscaped).
+func escapedAt(s string, i int, startEscaped bool) bool {
+	n := 0
+	for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+		n++
+	}
+	if i == 0 && startEscaped {
+		n++
+	}
+	return n%2 == 1
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // jsonEscape writes a replacement the way a JSON string carries it.

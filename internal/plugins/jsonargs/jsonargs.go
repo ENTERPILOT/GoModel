@@ -110,8 +110,17 @@ func Raw(args json.RawMessage) string {
 }
 
 // repeatsKey reports whether any object in the JSON names a key twice.
+// RepeatsKey reports whether any object in the arguments names a key
+// twice: [Strings] yields nothing for such arguments, since a map would
+// keep only the last value.
+func RepeatsKey(raw []byte) bool {
+	dup, _ := repeatsKey(raw)
+	return dup
+}
+
 func repeatsKey(raw []byte) (bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // a number too large for float64 is still valid JSON
 	t, err := dec.Token()
 	if err != nil {
 		return false, err

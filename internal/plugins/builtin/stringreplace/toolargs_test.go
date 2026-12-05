@@ -3,6 +3,7 @@ package stringreplace
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/enterpilot/gomodel/pluginapi"
@@ -136,6 +137,15 @@ func TestStreamToolCallArgumentDeltas(t *testing.T) {
 			[]string{`{"q":"<PER`, `SON_1>`, `","n":7}`}, `{"q":"[Name]","n":7}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
 		{"a replacement is written JSON-escaped", `{"mode": "regex", "rules": "ACME => \"x\"\\n", "on_match": "replace"}`,
 			[]string{`{"q":"ACME"}`}, `{"q":"\"x\"\n"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"a long value is matched after its opening quote left the window", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [Name]", "on_match": "replace", "stream_lookbehind": 8}`,
+			[]string{`{"q":"` + strings.Repeat("x", 12), strings.Repeat("x", 12) + `<PER`, `SON_1>","n":7}`},
+			`{"q":"` + strings.Repeat("x", 24) + `[Name]","n":7}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"a match inside an escape is left alone", `{"mode": "regex", "rules": "n => X", "on_match": "replace"}`,
+			[]string{`{"q":"\`, `n"}`}, `{"q":"\n"}`, pluginapi.ActionAllow, nil},
+		{"a match inside a unicode escape is left alone", `{"mode": "regex", "rules": "e9 => X", "on_match": "replace"}`,
+			[]string{`{"q":"\u00`, `e9"}`}, `{"q":"\u00e9"}`, pluginapi.ActionAllow, nil},
+		{"a capture copies encoded text as it is", `{"mode": "regex", "rules": "(ACME[^\"]*) => $1!", "on_match": "replace"}`,
+			[]string{`{"q":"ACME\n`, `next"}`}, `{"q":"ACME\nnext!"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
 		{"a number is not a literal", `{"mode": "regex", "rules": "7 => X", "on_match": "replace"}`,
 			[]string{`{"n":7,"q":"7"}`}, `{"n":7,"q":"X"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
 		{"a rule that would break the JSON finds no literal to match", `{"mode": "regex", "rules": "n\": => \"k\":", "on_match": "replace"}`,

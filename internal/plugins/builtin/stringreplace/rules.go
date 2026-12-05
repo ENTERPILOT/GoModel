@@ -171,14 +171,17 @@ func (r rule) replaceDue(s string, w span, ok func(string, []int) bool, enc func
 			first = m[0]
 		}
 		b.WriteString(s[last:m[0]])
+		// Only the rule's own text goes through enc: a capture copies text
+		// that is encoded already, and encoding it again would double it.
+		tpl := r.replace
+		if enc != nil {
+			tpl = enc(tpl)
+		}
 		var rep string
 		if r.literal {
-			rep = r.replace
+			rep = tpl
 		} else {
-			rep = string(r.re.ExpandString(nil, r.replace, s, m))
-		}
-		if enc != nil {
-			rep = enc(rep)
+			rep = string(r.re.ExpandString(nil, tpl, s, m))
 		}
 		b.WriteString(rep)
 		last = m[1]

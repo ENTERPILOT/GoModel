@@ -362,10 +362,13 @@ Argumente, die kein JSON-Objekt und kein Array sind oder einen Schlüssel
 wiederholen, werden als Text geprüft, aber nie umgeschrieben, damit sie
 gültiges JSON bleiben. Im Stream wird das Argumentfenster jedes Aufrufs so
 geprüft, wie der Provider es sendet, und nur innerhalb seiner
-JSON-String-Literale: Eine Ersetzung wird JSON-escapet geschrieben, Zahlen und
-die JSON-Struktur werden nie berührt; ein Schlüssel kann aber umbenannt
-werden, und ein escaptes `<` wird nicht gesehen. `block` und `respond`
-puffern den Stream und entscheiden über die dekodierten Argumente.
+JSON-String-Literale; der Literal-Kontext wird aus den früheren Fenstern des
+Aufrufs mitgeführt, sodass ein Wert, der länger als das Fenster ist, überall
+geprüft wird. Eine Ersetzung wird JSON-escapet geschrieben, Zahlen und die
+JSON-Struktur werden nie berührt, und ein Match zerschneidet nie ein
+JSON-Escape; ein Schlüssel kann aber umbenannt werden, und ein escaptes `<`
+wird nicht gesehen. `block` und `respond` puffern den Stream und entscheiden
+über die dekodierten Argumente.
 
 **Phasen:** prompt, response, stream. **Bearbeitet Inhalte:** ja.
 
@@ -685,7 +688,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `score_threshold` | Nein | Standard des Analyzers | Mindestkonfidenz, 0 bis 1. Erhöhen Sie den Wert, wenn gewöhnliche Wörter für Namen oder Datumsangaben gehalten werden. |
 | `allow_list` | Nein | | Exakte Wörter, die nie als personenbezogene Daten behandelt werden: Produktnamen, Ihr Unternehmen. |
 | `ad_hoc_recognizers` | Nein | | JSON-Array mit Presidio-Pattern-Recognizern (`supported_entity` plus `patterns` oder `deny_list`) für eigene Bezeichner. |
-| `roles` | Nein | `["user", "assistant", "tool"]` | Analysierte Prompt-Nachrichten, einschließlich Tool-Ergebnistext, Tool-Call-Argumenten und dem Reasoning wiedergegebener Assistant-Turns. In der Response-Phase werden der Assistant-Text und die Tool-Call-Argumente immer analysiert. |
+| `roles` | Nein | `["user", "assistant", "tool"]` | Analysierte Prompt-Nachrichten, einschließlich Tool-Ergebnistext, Tool-Call-Argumenten und dem Reasoning wiedergegebener Assistant-Turns. In der Response-Phase werden der Assistant-Text und die Tool-Call-Argumente immer analysiert. Analysiert werden nur Argumente, die ein JSON-Objekt oder -Array sind, Wert für Wert; ein Objekt mit wiederholtem Schlüssel lässt die Phase scheitern, also entscheidet `fail_mode`. |
 | `action` | Nein | `anonymize` | `anonymize` schreibt die Werte um; `block` lehnt mit einem Fehler ab; `respond` antwortet mit `message` als Assistant-Antwort; `warn` fährt fort und erfasst die Entitätstypen. |
 | `operator` | Nein | `replace` | Wie `anonymize` einen Wert umschreibt: `replace` durch einen nummerierten Platzhalter (`<PERSON_1>`, derselbe für jedes Vorkommen dieses Werts im Request), `mask` mit `*` pro Zeichen, `redact` (entfernt), `hash` (SHA-256). |
 | `placeholder_format` | Nein | `<{entity}_{n}>` | Wie `replace` einen Platzhalter schreibt. `{entity}` ist der Entitätstyp, `{n}` seine Nummer oder `{id}` ein gehashter Schlüssel des Werts (siehe `id_salt`); das Format muss mit einem Satzzeichen beginnen und enden und zwischen den beiden etwas enthalten. |
