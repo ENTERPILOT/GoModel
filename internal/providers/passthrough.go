@@ -1,10 +1,12 @@
 package providers
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
 )
 
 // PassthroughEndpoint normalizes a provider-relative passthrough endpoint into
@@ -65,6 +67,30 @@ func CloneHTTPHeaders(src http.Header) map[string][]string {
 		dst[key] = cloned
 	}
 	return dst
+}
+
+// ForwardPassthrough sends an opaque passthrough request to endpoint through
+// client and returns the upstream response as it arrived, whatever its status.
+// The caller resolves endpoint, since each upstream maps paths its own way.
+func ForwardPassthrough(ctx context.Context, client *llmclient.Client, endpoint string, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
+	resp, err := client.DoPassthrough(ctx, llmclient.Request{
+		Method:          req.Method,
+		Endpoint:        endpoint,
+		Operation:       req.Operation,
+		Model:           req.Model,
+		Stream:          req.Stream,
+		StreamUncertain: req.StreamUncertain,
+		RawBodyReader:   req.Body,
+		Headers:         req.Headers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &core.PassthroughResponse{
+		StatusCode: resp.StatusCode,
+		Headers:    CloneHTTPHeaders(resp.Header),
+		Body:       resp.Body,
+	}, nil
 }
 
 // PassthroughEndpointPath returns the normalized path portion of a provider
