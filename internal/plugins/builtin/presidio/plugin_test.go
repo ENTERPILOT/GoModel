@@ -831,3 +831,29 @@ func TestStreamRestoresEscapedToolCallArguments(t *testing.T) {
 	err = json.Unmarshal([]byte(got), &args)
 	require.NoError(t, err)
 }
+
+// Tool-call arguments that repeat an object key cannot be handled value by
+// value without losing one: the phase fails, so fail_mode decides, instead
+// of the arguments passing without analysis.
+func TestRepeatedKeyArgumentsFailThePhase(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	p := newPlugin(t, a, `{"action": "block"}`)
+	call := func(id string) pluginapi.Part {
+		return pluginapi.Part{Kind: pluginapi.PartToolCall, ToolCall: &pluginapi.ToolCall{ID: id, Name: "lookup", Arguments: json.RawMessage(`{"q":"Ann","q":"Ann"}`)}}
+	}
+	x := plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{call("c1")}
+	_, err := p.OnResponse(context.Background(), x)
+	require.ErrorContains(t, err, "repeat an object key")
+
+	x = plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleAssistant, "m1", "")), nil)
+	x.Prompt.Message("m1").Parts = append(x.Prompt.Message("m1").Parts, call("c2"))
+	_, err = p.OnPrompt(context.Background(), x)
+	require.ErrorContains(t, err, "repeat an object key")
+
+	// Arguments that are simply not JSON object or array are not an error.
+	x = plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{{Kind: pluginapi.PartToolCall, ToolCall: &pluginapi.ToolCall{ID: "c3", Name: "lookup", Arguments: json.RawMessage(`"Ann"`)}}}
+	_, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+}
