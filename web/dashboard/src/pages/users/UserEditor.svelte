@@ -19,7 +19,7 @@
 
   // Virtual models are listed only for a global credential (see UsersPage);
   // null means they are unknown here.
-  const virtualModelList = $derived(access.loaded && !access.scoped ? virtualModels.aliases : null);
+  const virtualModelList = $derived(access.loaded && access.canGlobally("models:read") ? virtualModels.aliases : null);
   const selectorOptions = $derived(userSelectorOptions(modelsStore.models, virtualModelList || []));
 
   // Warn while typing when the list would leave no model available under the

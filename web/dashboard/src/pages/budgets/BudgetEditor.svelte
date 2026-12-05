@@ -20,10 +20,10 @@
   import { Save } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  // Label budgets are gateway-wide, so a key scoped to a user path only
-  // creates user-path budgets inside its subtree.
+  // Label budgets are gateway-wide, so a credential whose budgets:write is
+  // limited to a user path only creates user-path budgets inside its subtree.
   const scopeOptions = $derived(
-    access.scoped
+    access.scopedFor("budgets:write")
       ? budgetScopeOptions().filter((option) => option.value === "user_path")
       : budgetScopeOptions(),
   );
@@ -31,7 +31,7 @@
   // The scope select only offers user_path once the credential turns out to
   // be scoped; a form opened before that answer arrived must follow suit.
   $effect(() => {
-    if (access.scoped && store.form.scope !== "user_path") {
+    if (access.scopedFor("budgets:write") && store.form.scope !== "user_path") {
       store.form.scope = "user_path";
     }
   });

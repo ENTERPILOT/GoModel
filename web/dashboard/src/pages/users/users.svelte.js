@@ -124,8 +124,8 @@ class UsersStore {
     this.editingPath = node ? node.user_path : "";
     this.form = node ? userFormFromNode(node, displayModelSelector) : defaultUserForm();
     if (!node) {
-      // A scoped key can only manage its own subtree: start there.
-      this.form.user_path = access.defaultPath(this.form.user_path);
+      // A credential limited to a subtree can only manage that: start there.
+      this.form.user_path = access.defaultPath(this.form.user_path, "users:write");
     }
     this.formOpen = true;
   }
@@ -144,8 +144,8 @@ class UsersStore {
     // The server rejects a path outside the key's scope; say so before the
     // round trip.
     const userPath = normalizeScopePath(this.form.user_path);
-    if (userPath && !access.allows(userPath)) {
-      this.error = m.access_scope_path_outside({ root: access.userPath });
+    if (userPath && !access.allows(userPath, "users:write")) {
+      this.error = m.access_scope_path_outside({ root: access.scopeFor("users:write") });
       return;
     }
     const built = buildUpsertUserPayload(this.form);

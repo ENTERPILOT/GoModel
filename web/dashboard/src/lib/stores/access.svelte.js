@@ -5,29 +5,103 @@
 // the scope root. A missing endpoint or a failed load means global, so older
 // backends keep the full dashboard. Pages that must not fire global-only
 // requests wait for `loaded` before fetching.
+//
+// A credential with a role also carries per-permission grants (see
+// accessScope.js). Every method below takes an optional permission
+// ("keys:write"): with one it answers for the subtree that permission is held
+// over, without one for the credential scope. This is presentation only; the
+// server decides and answers 403 `admin_permission_denied`.
 
 import { getJSON } from "$lib/api/client.js";
-import { parseAccessScope, scopeAllows } from "./accessScope.js";
+import {
+  accessAllows,
+  accessAllowsListed,
+  accessAllowsListedSubject,
+  accessCan,
+  accessCanAttemptGlobally,
+  accessCanGlobally,
+  accessScopeFor,
+  pageVisible,
+  parseAccessScope,
+} from "./accessScope.js";
 
 class AccessStore {
-  scope = $state("global");
-  userPath = $state("");
+  #state = $state.raw(parseAccessScope(null));
   loaded = $state(false);
   #inflight = null;
+
+  get scope() {
+    return this.#state.scope;
+  }
+
+  get userPath() {
+    return this.#state.userPath;
+  }
+
+  // role is the name of the credential's role, "" when it has none.
+  get role() {
+    return this.#state.role;
+  }
 
   get scoped() {
     return this.scope === "user_path";
   }
 
-  // allows reports whether a user path lies inside the credential's scope.
-  allows(path) {
-    return !this.scoped || scopeAllows(this.userPath, path);
+  // can reports whether the permission is held at all.
+  can(permission) {
+    return accessCan(this.#state, permission);
+  }
+
+  // canGlobally reports whether the permission covers the whole gateway.
+  canGlobally(permission) {
+    return accessCanGlobally(this.#state, permission);
+  }
+
+  // canAttemptGlobally is canGlobally for the gateway-wide actions the
+  // dashboard has always offered to scoped keys too: only a credential with
+  // a permission map is held to it.
+  canAttemptGlobally(permission) {
+    return accessCanAttemptGlobally(this.#state, permission);
+  }
+
+  // scopeFor returns the subtree root the permission is limited to, "" when
+  // it is gateway-wide.
+  scopeFor(permission) {
+    return accessScopeFor(this.#state, permission);
+  }
+
+  // scopedFor is `scoped` for one permission: it does not cover the whole
+  // gateway (limited to a subtree, or not held).
+  scopedFor(permission) {
+    return !this.canGlobally(permission);
+  }
+
+  // allows reports whether a user path lies inside the scope.
+  allows(path, permission) {
+    return accessAllows(this.#state, path, permission);
+  }
+
+  // allowsListed reports whether a row the server listed is within the
+  // permission's reach; see accessAllowsListed.
+  allowsListed(path, permission) {
+    return accessAllowsListed(this.#state, path, permission);
+  }
+
+  // allowsListedSubject is allowsListed for a budget or rate-limit rule,
+  // whose scope decides whether its subject is a user path.
+  allowsListedSubject(isUserPath, subject, permission) {
+    return accessAllowsListedSubject(this.#state, isUserPath, subject, permission);
   }
 
   // defaultPath returns the value to prefill a user-path field with: the
-  // scope root under a scoped credential, the given fallback otherwise.
-  defaultPath(fallback = "") {
-    return this.scoped ? this.userPath : fallback;
+  // scope root when limited to a subtree, the given fallback otherwise.
+  defaultPath(fallback = "", permission) {
+    return this.scopeFor(permission) || fallback;
+  }
+
+  // pageVisible reports whether a route id is usable by this credential.
+  pageVisible(page) {
+    return pageVisible(page, this.#state);
   }
 
   fetch() {
@@ -67,8 +141,7 @@ class AccessStore {
     } catch (e) {
       console.error("Failed to fetch access scope:", e);
     }
-    this.scope = parsed.scope;
-    this.userPath = parsed.userPath;
+    this.#state = parsed;
     this.loaded = true;
   }
 }

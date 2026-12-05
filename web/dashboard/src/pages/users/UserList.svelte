@@ -4,6 +4,7 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { displayModelSelector } from "$lib/utils/modelSelectors.js";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { authKeysStore } from "$pages/auth-keys/authKeys.svelte.js";
   import { usersStore as store } from "./users.svelte.js";
   import { userNodeKind, userPathDepth, userPathLeaf, userRequestPolicyItems } from "./usersLogic.js";
@@ -28,6 +29,7 @@
       {#each store.visibleNodes as node (node.user_path)}
         {@const kind = userNodeKind(node, store.nodes)}
         {@const copied = store.copiedPath === node.user_path}
+        {@const canWrite = access.allowsListed(node.user_path, "users:write")}
         <tr class:user-row-implied={!node.configured}>
           <td>
             <span
@@ -97,7 +99,7 @@
             {/each}
           </td>
           <td>
-            {#if node.key_count > 0}
+            {#if node.key_count > 0 && access.can("keys:read")}
               <button
                 type="button"
                 class="user-keys-link"
@@ -105,20 +107,22 @@
                 onclick={() => authKeysStore.showForUserPath(node.user_path)}
               >{node.key_count}</button>
             {:else}
-              0
+              {node.key_count || 0}
             {/if}
           </td>
           <td class="user-description"><HighlightText text={node.description || "—"} needle={store.filter} /></td>
           <td class="user-actions-cell col-actions">
             <div class="user-row-actions">
-              <TableActionButton
-                label={m.users_add_key_action({ path: node.user_path })}
-                class="table-icon-btn"
-                onclick={() => authKeysStore.openFormForUserPath(node.user_path)}
-              >
-                <Icon icon={KeyRound} class="table-icon-svg" />
-              </TableActionButton>
-              {#if !node.managed}
+              {#if access.can("keys:read") && access.allowsListed(node.user_path, "keys:write")}
+                <TableActionButton
+                  label={m.users_add_key_action({ path: node.user_path })}
+                  class="table-icon-btn"
+                  onclick={() => authKeysStore.openFormForUserPath(node.user_path)}
+                >
+                  <Icon icon={KeyRound} class="table-icon-svg" />
+                </TableActionButton>
+              {/if}
+              {#if !node.managed && canWrite}
                 <TableActionButton
                   label={m.users_edit_action({ path: node.user_path })}
                   class="table-icon-btn"
@@ -127,7 +131,7 @@
                   <Icon icon={Pencil} class="table-icon-svg" />
                 </TableActionButton>
               {/if}
-              {#if node.configured && !node.managed}
+              {#if node.configured && !node.managed && canWrite}
                 <TableActionButton
                   label={m.users_delete_action({ path: node.user_path })}
                   class="table-action-btn-danger table-icon-btn"

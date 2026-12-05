@@ -127,6 +127,12 @@ class BudgetsStore {
     this.alerts = normalizeBudgetAlerts(outcome.result.data);
   }
 
+  // canWrite reports whether the credential may edit, reset, or delete a
+  // listed budget (budgets:write over the budget's subject).
+  canWrite(item) {
+    return access.allowsListedSubject(budgetScope(item) === "user_path", budgetSubject(item), "budgets:write");
+  }
+
   openForm(item) {
     this.editing = !!item;
     this.formError = "";
@@ -145,8 +151,8 @@ class BudgetsStore {
       };
     } else {
       this.form = defaultBudgetForm();
-      // A scoped key can only budget its own subtree: start there.
-      this.form.subject = access.defaultPath(this.form.subject);
+      // A credential limited to a subtree can only budget that: start there.
+      this.form.subject = access.defaultPath(this.form.subject, "budgets:write");
     }
     this.formOpen = true;
   }
@@ -197,8 +203,9 @@ class BudgetsStore {
       this.formError = error;
       return;
     }
-    if (!scopedSubjectAllowed(access.scoped, access.userPath, this.form.scope, this.form.subject)) {
-      this.formError = m.access_scope_path_outside({ root: access.userPath });
+    const root = access.scopeFor("budgets:write");
+    if (!scopedSubjectAllowed(access.scopedFor("budgets:write"), root, this.form.scope, this.form.subject)) {
+      this.formError = m.access_scope_path_outside({ root });
       return;
     }
     if (!this.editing) {

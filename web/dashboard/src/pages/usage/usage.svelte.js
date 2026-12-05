@@ -7,6 +7,7 @@
 
 import { getJSON, isAbortError } from "$lib/api/client.js";
 import { router } from "$lib/stores/router.svelte.js";
+import { access } from "$lib/stores/access.svelte.js";
 import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
 import { usageData } from "$lib/stores/usageData.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
@@ -183,7 +184,7 @@ class UsagePageState {
   // changed.
   async fetchUsagePage({ reload = false } = {}) {
     syncUsageUrl();
-    await runtimeConfig.ensureLoaded();
+    await Promise.all([runtimeConfig.ensureLoaded(), access.ensureLoaded()]);
     const requests = [
       usagePivot.fetch(usagePivotQuery()),
       usageBenchmark.fetch({ force: reload }),
@@ -196,9 +197,10 @@ class UsagePageState {
       this.fetchSessionUsage(true),
       this.fetchUsageLog(true),
     ];
-    if (usageData.cacheAnalyticsEnabled()) {
+    if (usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read")) {
       // The usage page filters its cache cards along with the rest of the
-      // page; the overview page stays unfiltered.
+      // page; the overview page stays unfiltered. The cache overview is
+      // gateway-wide (see CacheOverviewCards).
       requests.push(usageData.fetchCacheOverview(usageFilterQueryStr()));
     }
     await Promise.all(requests);

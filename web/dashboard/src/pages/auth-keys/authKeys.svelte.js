@@ -151,8 +151,9 @@ class AuthKeysStore {
     if (!this.issuedValue) {
       this.copyState.reset();
       this.form = defaultAuthKeyForm();
-      // A scoped key can only issue keys inside its own subtree: start there.
-      this.form.user_path = access.defaultPath(this.form.user_path);
+      // A credential limited to a subtree can only issue keys inside it:
+      // start there.
+      this.form.user_path = access.defaultPath(this.form.user_path, "keys:write");
     }
   }
 
@@ -182,8 +183,8 @@ class AuthKeysStore {
     // The server rejects a path outside the key's scope; say so before the
     // round trip. An empty path binds to the scope root server-side.
     const userPath = normalizeScopePath(this.form.user_path);
-    if (userPath && !access.allows(userPath)) {
-      this.error = m.access_scope_path_outside({ root: access.userPath });
+    if (userPath && !access.allows(userPath, "keys:write")) {
+      this.error = m.access_scope_path_outside({ root: access.scopeFor("keys:write") });
       return;
     }
     const built = buildCreateAuthKeyPayload(this.form);

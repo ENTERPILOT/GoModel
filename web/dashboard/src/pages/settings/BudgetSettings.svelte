@@ -3,6 +3,7 @@
   // budget-settings section lives here; the budgets page itself is
   // src/pages/budgets/.
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { flash } from "$lib/stores/flash.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { getJSON, sendJSON } from "$lib/api/client.js";
@@ -250,7 +251,7 @@
       <button
         type="button"
         class="btn btn-primary btn-with-icon"
-        disabled={saving || loading}
+        disabled={saving || loading || !access.canGlobally("budgets:write")}
         aria-busy={saving ? "true" : "false"}
         aria-describedby="budget-settings-help-copy"
         onclick={save}
