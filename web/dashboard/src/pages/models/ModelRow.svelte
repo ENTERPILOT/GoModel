@@ -8,6 +8,7 @@
   import { virtualModels } from "./virtualModels.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import { pricingOverrides } from "./pricingOverrides.svelte.js";
+  import { metadataOverrides } from "./metadataOverrides.svelte.js";
   import { rateLimits } from "$pages/rate-limits/rateLimits.svelte.js";
   import {
   aliasRowCanRemove,
@@ -44,6 +45,7 @@ import {
     Puzzle,
     Repeat,
     ShieldCheck,
+    SlidersHorizontal,
     Split,
     Trash2,
   } from "lucide";
@@ -72,6 +74,7 @@ import {
   const aliasRoute = $derived(row.is_alias ? aliasRouting(row.alias) : null);
 
   const pricing = $derived(pricingOverrides.modelRowPricing(row));
+  const hasMetadataOverride = $derived(metadataOverrides.hasOverride(row));
   // What the virtual model over this real model does with its requests: the
   // icon, the secondary line, and the edit/remove labels all follow it.
   const globalFailover = $derived(runtimeConfig.booleanFlag("FAILOVER_ENABLED", true));
@@ -247,6 +250,16 @@ import {
             onclick={() => pricingOverrides.openModelPricingOverrideEdit(row)}
           >
             <Icon icon={CircleDollarSign} class="table-icon-svg" />
+          </TableActionButton>
+        {/if}
+        {#if metadataOverrides.canEdit(row)}
+          {@const subject = m.models_model_metadata_for({ name: row.display_name })}
+          <TableActionButton
+            label={hasMetadataOverride ? m.models_edit_action_override({ subject }) : m.models_edit_action({ subject })}
+            class="table-icon-btn {hasMetadataOverride ? 'table-action-btn-active' : ''}"
+            onclick={() => metadataOverrides.open(row)}
+          >
+            <Icon icon={SlidersHorizontal} class="table-icon-svg" />
           </TableActionButton>
         {/if}
         {#if rateLimits.rateLimitsEnabled() && rateLimits.rateLimitInspectorModelID(row)}
@@ -432,7 +445,7 @@ import {
 
   .model-row-actions {
     text-align: right;
-    width: 170px;
+    width: 205px;
   }
 
   @media (max-width: 768px) {
