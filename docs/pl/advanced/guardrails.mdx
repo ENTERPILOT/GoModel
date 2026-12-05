@@ -796,7 +796,11 @@ w tekście, w reasoningu czatu i w argumentach wywołań narzędzi: `block` odrz
 tekst w kształcie placeholdera w prompcie zostaje bez zmian, a narzędzie z
 `restore_tools_exclude` zachowuje swoje placeholdery bez liczenia. Przy `replace` w
 streamie placeholder rozdzielony między delta jest zastępowany, gdy zamyka się jego
-okno — wymaga to `stream_lookbehind` powyżej 0; przy 0 rozdzielony zostaje bez zmian.
+okno — wymaga to `stream_lookbehind` co najmniej tak długiego jak placeholder; krótszy
+lub 0 zostawia rozdzielony bez zmian. `warn` i `block` buforują cały strumień, więc
+klient dostaje pierwszy token dopiero, gdy odpowiedź jest kompletna. Klucz obiektu w
+argumentach wywołań narzędzi nigdy nie jest analizowany ani przepisywany; placeholder
+w nim mimo to liczy się do `unmapped`, ale `replace` go nie dosięga.
 
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
 `<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod
