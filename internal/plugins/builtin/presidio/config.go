@@ -21,6 +21,16 @@ const (
 	ActionWarn      = "warn"
 )
 
+// Unmapped values for the "unmapped" config key: what happens to a
+// placeholder in the response that the restore cannot resolve — one the
+// model made up, or one whose value was never mapped in the request.
+const (
+	UnmappedAllow   = "allow"
+	UnmappedWarn    = "warn"
+	UnmappedBlock   = "block"
+	UnmappedReplace = "replace"
+)
+
 // Defaults for optional config keys.
 const (
 	DefaultAnalyzerURL      = "http://localhost:5002"
@@ -71,6 +81,8 @@ type settings struct {
 	// values back; keepTools never get them.
 	restoreTools map[string]bool
 	keepTools    map[string]bool
+	unmapped     string
+	unmappedText string
 	enforcement  pluginapi.Enforcement
 	streamChunk  int
 	lookbehind   int
@@ -95,6 +107,8 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 		restoreRoles:   cfg.Roles("restore_roles", pluginapi.RoleUser, pluginapi.RoleAssistant, pluginapi.RoleTool),
 		restoreTools:   nameSet(cfg.List("restore_tools")),
 		keepTools:      nameSet(cfg.List("restore_tools_exclude")),
+		unmapped:       cfg.Choice("unmapped", UnmappedAllow, UnmappedAllow, UnmappedWarn, UnmappedBlock, UnmappedReplace),
+		unmappedText:   cfg.String("unmapped_text", ""),
 		streamChunk:    cfg.Int("stream_chunk", DefaultStreamChunk, 0, 16384),
 		lookbehind:     cfg.Int("stream_lookbehind", DefaultStreamLookbehind, 0, MaxStreamLookbehind),
 	}
@@ -133,6 +147,18 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 	}
 	if s.analyzerURL == "" {
 		s.analyzerURL = DefaultAnalyzerURL
+	}
+	if s.unmapped == UnmappedReplace && !cfg.Raw("unmapped_text").IsValid() {
+		return settings{}, fmt.Errorf("%s: unmapped replace needs unmapped_text: what stands in place of a placeholder the restore could not resolve (empty removes it)", Name)
+	}
+	// An empty text is "not set" outside replace: the dashboard submits
+	// every schema field, an empty string included. With replace the
+	// field must be there, and an empty one removes the placeholder.
+	if s.unmapped != UnmappedReplace && s.unmappedText != "" {
+		return settings{}, fmt.Errorf("%s: unmapped_text is only read with unmapped replace", Name)
+	}
+	if s.unmapped != UnmappedAllow && !s.restore {
+		return settings{}, fmt.Errorf("%s: unmapped needs restore: true - it decides about placeholders the restore leaves behind", Name)
 	}
 	if !strings.HasPrefix(s.analyzerURL, "http://") && !strings.HasPrefix(s.analyzerURL, "https://") {
 		return settings{}, fmt.Errorf("%s: analyzer_url must start with http:// or https://", Name)

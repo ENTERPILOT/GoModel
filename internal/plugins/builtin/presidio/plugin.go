@@ -145,6 +145,16 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 				Placeholder: "web_search",
 			},
 			{
+				Key: "unmapped", Label: "Unmapped placeholders", Input: pluginapi.InputSelect, Default: UnmappedAllow,
+				Help:    "What happens to a placeholder in the response that the restore cannot resolve, in the reply, the reasoning, and tool-call arguments: allow leaves it, warn records it, block rejects, replace swaps it for the unmapped text. A tool in restore_tools_exclude keeps its placeholders without counting. In a stream, replace relies on stream_lookbehind to see a placeholder split across two deltas.",
+				Options: []pluginapi.Option{{Value: UnmappedAllow, Label: "Leave it as it is"}, {Value: UnmappedWarn, Label: "Record it"}, {Value: UnmappedBlock, Label: "Reject the response"}, {Value: UnmappedReplace, Label: "Replace it"}},
+			},
+			{
+				Key: "unmapped_text", Label: "Unmapped text", Input: pluginapi.InputText,
+				Help:        "What stands in place of an unmapped placeholder, in restored replies and in the tool calls restore_tools selects. Read only with replace, where it is required; empty removes the placeholder.",
+				Placeholder: "[Name]",
+			},
+			{
 				Key: "message", Label: "Message", Input: pluginapi.InputText, Default: DefaultMessage,
 				Help:        "Error message for block, assistant reply for respond, and request log note for warn.",
 				Placeholder: DefaultMessage,

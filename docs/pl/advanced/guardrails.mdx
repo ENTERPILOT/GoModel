@@ -660,6 +660,8 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `restore_roles` | Nie | `["user", "assistant", "tool"]` | Role promptu, których wartości są przywracane. Uwzględniane na tej instancji (fazy prompt lub response), która je ustawia; gdy ustawiono je na obu, rola musi być na obu listach. |
 | `restore_tools` | Nie | wszystkie | Narzędzia (nazwy funkcji), w których argumentach wywołań przywracane są wartości. Pozostałe zachowują placeholdery. |
 | `restore_tools_exclude` | Nie | | Narzędzia, których argumenty wywołań zachowują placeholdery, nawet gdy wybiera je `restore_tools`. |
+| `unmapped` | Nie | `allow` | Co dzieje się z placeholderem w odpowiedzi, którego przywracanie nie może rozwiązać — wymyślonym przez model albo przydzielonym w fazie response dla wartości, której request nigdy nie zmapował — w tekście, w reasoningu czatu i w argumentach wywołań narzędzi: `allow` zostawia go (klient widzi placeholder), `warn` przepuszcza tekst i zapisuje `unmapped`, `block` odrzuca z `message` (kod `presidio_unmapped`) niezależnie od `action` instancji, `replace` podstawia `unmapped_text`. Wymaga `restore`. Reasoning odtwarzany przez klienta Responses, podpisany reasoning i narzędzie z `restore_tools_exclude` zachowują swoje placeholdery bez liczenia. |
+| `unmapped_text` | Z `replace` | | Co stoi w miejscu nierozwiązanego placeholdera przy `replace`, w przywróconych odpowiedziach i w wywołaniach narzędzi wybranych przez `restore_tools`; tam wymagane, a pusta wartość go usuwa. Inne tryby zostawiają je puste. |
 | `message` | Nie | `Request blocked: it contains personal data` | Komunikat błędu dla `block`, odpowiedź asystenta dla `respond`, notatka w logu requestów dla `warn`. |
 | `block_status` | Nie | domyślna dla fazy | Jeden kod statusu HTTP z zakresu 400–599 dla `block`. Pusta wartość oznacza 400 przy zablokowaniu promptu i 502 przy zablokowaniu odpowiedzi. |
 | `stream_chunk` | Nie | `256` | Liczba znaków streamowanego tekstu (lub argumentów wywołań narzędzi) zbieranych przed uruchomieniem na nich analizatora, aby widział całe zdania i działał raz na chunk. Klient czeka jednorazowo najwyżej na tyle tekstu. |
@@ -783,12 +785,26 @@ albo w reasoningu zachowanym bez zmian dla klienta Responses — nie trafia do
 cache odpowiedzi, niezależnie od zakresu: inny request mógłby ją
 powtórzyć z placeholderami, których nie rozwiąże.
 
+**Nierozwiązane placeholdery.** Placeholder w odpowiedzi, którego przywracanie nie może
+rozwiązać, trafia do klienta bez zmian: wymyślony przez model, przyniesiony przez klienta,
+którego wartości nie ma w requeście, albo przydzielony w fazie response dla wartości,
+której request nigdy nie zmapował (jasno zapisany `bob@example.com` staje się
+`<EMAIL_ADDRESS_2>`, którego nic nie przywraca). `unmapped` decyduje, co się z nim dzieje —
+w tekście, w reasoningu czatu i w argumentach wywołań narzędzi: `block` odrzuca odpowiedź
+(`presidio_unmapped`, z `message`) niezależnie od `action` instancji, `replace` podstawia
+`unmapped_text`, `warn` przepuszcza i zapisuje liczbę. Decydują fazy response i stream;
+tekst w kształcie placeholdera w prompcie zostaje bez zmian, a narzędzie z
+`restore_tools_exclude` zachowuje swoje placeholdery bez liczenia. Przy `replace` w
+streamie placeholder rozdzielony między delta jest zastępowany, gdy zamyka się jego
+okno — wymaga to `stream_lookbehind` powyżej 0; przy 0 rozdzielony zostaje bez zmian.
+
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
 `<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod
 `id_salt`, więc model nie może wyprodukować poprawnego, kontynuując sekwencję;
 wymyślony identyfikator nie odpowiada żadnej wartości, chyba że przypadkiem
 równa się identyfikatorowi jednej z wartości w requeście (około jeden na
-10^18); a placeholder, który klient przenosi do późniejszego requestu,
+10^18 dla jednej wartości, więc około N na 10^18 przy N wartościach); a placeholder,
+który klient przenosi do późniejszego requestu,
 rozwiązuje się ponownie, o ile wartość się powtarza i sól pozostaje ta sama.
 Bez tajemnicy nic nie da się z identyfikatora wyliczyć; identyfikator ukrywa
 wartość, ale nie równość — ta sama wartość ma ten sam identyfikator w każdym
