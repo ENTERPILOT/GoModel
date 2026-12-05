@@ -165,8 +165,7 @@ func TestNativeEmbeddings_RejectsMismatchedCount(t *testing.T) {
 }
 
 func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
-	var batchSizes []int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Requests []struct {
 				Content struct {
@@ -180,7 +179,6 @@ func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		batchSizes = append(batchSizes, len(body.Requests))
 		if len(body.Requests) > 100 {
 			http.Error(w, `{"error": {"code": 400, "message": "* BatchEmbedContentsRequest.requests: at most 100 requests can be in one batch", "status": "INVALID_ARGUMENT"}}`, http.StatusBadRequest)
 			return
@@ -199,8 +197,7 @@ func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
 			"embeddings":    embeddings,
 			"usageMetadata": map[string]int{"promptTokenCount": len(body.Requests)},
 		})
-	}))
-	t.Cleanup(server.Close)
+	})
 
 	inputs := make([]any, 150)
 	for i := range inputs {
@@ -214,6 +211,12 @@ func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		requests, ok := sent.JSON(t)["requests"].([]any)
+		require.True(t, ok, "requests must be an array")
+		batchSizes = append(batchSizes, len(requests))
+	}
 	assert.Equal(t, []int{100, 50}, batchSizes)
 	require.Len(t, resp.Data, 150)
 	for i, data := range resp.Data {
