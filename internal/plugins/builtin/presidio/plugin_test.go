@@ -151,7 +151,7 @@ func TestManifest(t *testing.T) {
 	require.True(t, m.Guardrail)
 	assert.Equal(t, []pluginapi.Kind{pluginapi.KindPrompt, pluginapi.KindResponse, pluginapi.KindStream}, m.Kinds)
 
-	want := []string{"analyzer_url", "api_key", "language", "entities", "block_entities", "score_threshold", "allow_list", "ad_hoc_recognizers", "roles", "action", "operator", "placeholder_format", "id_salt", "restore", "restore_roles", "restore_tools", "restore_tools_exclude", "message", "block_status", "stream_chunk", "stream_lookbehind"}
+	want := []string{"analyzer_url", "api_key", "language", "entities", "block_entities", "score_threshold", "allow_list", "ad_hoc_recognizers", "roles", "action", "operator", "placeholder_format", "id_salt", "id_salt_scope", "restore", "restore_roles", "restore_tools", "restore_tools_exclude", "unmapped", "unmapped_text", "message", "block_status", "stream_chunk", "stream_lookbehind"}
 	var keys []string
 	for _, f := range m.ConfigSchema {
 		keys = append(keys, f.Key)
@@ -589,7 +589,7 @@ func TestRestoreProvenance(t *testing.T) {
 	y.Response = plugintest.Completion("Hello <PERSON_1>.")
 	d, err = out.OnResponse(context.Background(), y)
 	require.NoError(t, err)
-	require.False(t, d.NoStore)
+	require.True(t, d.NoStore, "a reply that still carries a placeholder is not cached: another client could replay it")
 	got = y.Response.Text(0)
 	assert.Equal(t, "Hello <PERSON_1>.", got)
 }
@@ -613,7 +613,8 @@ func TestPartialAnalyzerFailureLeavesNoState(t *testing.T) {
 	_, err := p.OnPrompt(context.Background(), x)
 	require.Error(t, err)
 	assert.False(t, x.Prompt.Changes().Dirty)
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	require.NoError(t, err)
 	assert.False(t, m.hasRestorable())
 	assert.Empty(t, m.byPlaceholder)
 
@@ -830,4 +831,258 @@ func TestStreamRestoresEscapedToolCallArguments(t *testing.T) {
 	var args map[string]string
 	err = json.Unmarshal([]byte(got), &args)
 	require.NoError(t, err)
+}
+
+// The first allocating instance keys the request's table. A later
+// allocating instance with another key is refused instead of silently
+// inheriting IDs that do not keep its own clients apart; an instance that
+// only checks or restores inherits the table as it is.
+func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	const hashed = `"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123"`
+	path := newPlugin(t, a, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path"}`)
+	instance := newPlugin(t, a, `{`+hashed+`, "restore": true, "id_salt_scope": "instance"}`)
+	checker := newPlugin(t, a, `{`+hashed+`, "action": "warn", "id_salt_scope": "instance"}`)
+
+	t.Run("a checker before the allocator leaves the key to it", func(t *testing.T) {
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := checker.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		_, err = path.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		idA := placeholderIn(x.Prompt.Message("m1").Text())
+		y := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		y.Meta.UserPath = "/kunde-b"
+		_, err = path.OnPrompt(context.Background(), y)
+		require.NoError(t, err)
+		require.NotEqual(t, idA, placeholderIn(y.Prompt.Message("m1").Text()), "the allocator's key decided, so the other client got its own ID")
+	})
+
+	t.Run("two allocators with different keys are refused with a block, whatever the stage's fail_mode", func(t *testing.T) {
+		// An error would be the host's to weigh against the stage's
+		// fail_mode, and an open stage would run on without the second
+		// instance's analysis: its entities would reach the provider in
+		// clear. The refusal is a block instead, so nothing softens it.
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := instance.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		d, err := path.OnPrompt(context.Background(), x)
+		require.NoError(t, err, "a decision, not an error")
+		assert.Equal(t, pluginapi.ActionBlock, d.Action)
+		assert.Equal(t, 0, d.Status, "zero means the phase default when block_status is not set")
+		assert.Equal(t, CodeScopeMismatch, d.Code)
+		assert.Contains(t, d.Message, "id_salt_scope or id_salt differs")
+		assert.Regexp(t, `<PERSON_[a-z2-7]{12}>`, x.Prompt.Message("m1").Text(), "the first instance's rewrite stays")
+		x.Response = plugintest.Completion("Hi")
+		d, err = path.OnResponse(context.Background(), x)
+		require.NoError(t, err)
+		assert.Equal(t, pluginapi.ActionBlock, d.Action, "the response phase refuses the same request")
+
+		x2 := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x2.Meta.UserPath = "/kunde-a"
+		_, err = instance.OnPrompt(context.Background(), x2)
+		require.NoError(t, err)
+		x2.Response = plugintest.Completion("")
+		sd, err := path.OnStreamEvent(context.Background(), x2, &pluginapi.StreamEvent{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi"})
+		require.NoError(t, err)
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action, "the stream ends on the block too")
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+
+		// With an analyzer that fails, the block still comes first: an
+		// analyzer error would be fail_mode's to weigh, and an open stage
+		// would run on.
+		broken := newAnalyzer(t, "Ann")
+		failing := newPlugin(t, broken, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path", "stream_chunk": 1, "block_status": 503}`)
+		x3 := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x3.Meta.UserPath = "/kunde-a"
+		_, err = instance.OnPrompt(context.Background(), x3)
+		require.NoError(t, err)
+		x3.Response = plugintest.Completion("")
+		broken.status = http.StatusInternalServerError
+		sd, err = failing.OnStreamEvent(context.Background(), x3, &pluginapi.StreamEvent{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi Ann, broken analyzer " + t.Name()})
+		require.NoError(t, err, "not the analyzer's error")
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action)
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+		assert.Equal(t, 503, sd.Terminate.Status, "the instance's block_status, not the phase default")
+
+		// Reasoning a Responses client replays is passed through untouched
+		// — but not past a scope mismatch, before the block at the end.
+		x3.Meta.Operation = operationResponses
+		sd, err = failing.OnStreamEvent(context.Background(), x3, &pluginapi.StreamEvent{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About her"})
+		require.NoError(t, err)
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action, "the mismatch comes before any content passes")
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+		assert.Equal(t, 503, sd.Terminate.Status)
+	})
+
+	t.Run("a restorer inherits the table whatever its own key", func(t *testing.T) {
+		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x.Meta.UserPath = "/kunde-a"
+		_, err := path.OnPrompt(context.Background(), x)
+		require.NoError(t, err)
+		x.Response = plugintest.Completion("Hi " + placeholderIn(x.Prompt.Message("m1").Text()) + ".")
+		restorer := newPlugin(t, a, `{`+hashed+`, "action": "warn", "restore": true, "id_salt_scope": "instance"}`)
+		_, err = restorer.OnResponse(context.Background(), x)
+		require.NoError(t, err)
+		assert.Equal(t, "Hi Ann.", x.Response.Text(0))
+	})
+
+	t.Run("an empty scope is the instance scope", func(t *testing.T) {
+		newPlugin(t, a, `{`+hashed+`, "id_salt_scope": ""}`)
+	})
+}
+
+// A reply that still carries a placeholder after the restore is not stored
+// in the response cache: with id_salt_scope user_path the next request on
+// another path could replay it and read that path's IDs.
+func TestUnresolvedPlaceholderIsNotCached(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	p := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "id_salt_scope": "user_path", "action": "warn", "restore": true}`)
+	x := plugintest.Exchange(nil, plugintest.Completion("Hi <PERSON_x7k2p5q4m3ab>."))
+	x.Meta.UserPath = "/kunde-a"
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	require.True(t, d.NoStore)
+	x = plugintest.Exchange(nil, plugintest.Completion("Hi there."))
+	x.Meta.UserPath = "/kunde-a"
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.False(t, d.NoStore, "a reply without a placeholder is cached as before")
+}
+
+// Placeholders a reply keeps without a restore running are not cached
+// either: a fresh one from anonymize, or one in a tool that keeps them.
+func TestKeptPlaceholdersAreNotCached(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	x := plugintest.Exchange(nil, plugintest.Completion("Call Ann."))
+	p := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "id_salt_scope": "user_path"}`)
+	x.Meta.UserPath = "/kunde-a"
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	require.Regexp(t, `<PERSON_[a-z2-7]{12}>`, x.Response.Text(0))
+	assert.True(t, d.NoStore, "anonymize without restore: the fresh ID must not reach the cache")
+
+	x = plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{
+		{Kind: pluginapi.PartToolCall, ToolCall: &pluginapi.ToolCall{ID: "c1", Name: "web_search", Arguments: json.RawMessage(`{"q":"<PERSON_9>"}`)}},
+	}
+	p = newPlugin(t, a, `{"restore": true, "restore_tools_exclude": ["web_search"]}`)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.True(t, d.NoStore, "a tool that keeps its placeholders keeps them out of the cache too")
+}
+
+// Reasoning under the Responses API is kept as it is (a Responses client
+// replays it), so its placeholders stay: they are counted, and the reply is
+// kept out of the response cache like any other that keeps a placeholder.
+func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	cfg := `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true}`
+	p := newPlugin(t, a, cfg)
+
+	x := plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{{Kind: pluginapi.PartReasoning, Text: "About <PERSON_aaaaaaaaaaaa>"}}, x.Response.Choices[0].Message.Parts...)
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
+	assert.True(t, d.NoStore, "the reasoning keeps a placeholder")
+	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa>", x.Response.Choices[0].Message.Parts[0].Text, "not touched")
+
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{{Kind: pluginapi.PartReasoning, Text: "About her"}}, x.Response.Choices[0].Message.Parts...)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.False(t, d.NoStore, "clean reasoning stays cacheable")
+
+	// Streamed with no lookbehind at all: the placeholder is split across
+	// two windows that share no text, and is still counted once.
+	p0 := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true, "stream_lookbehind": 0}`)
+	sx := plugintest.Exchange(nil, nil)
+	sx.Meta.Operation = operationResponses
+	res, err := plugintest.RunStream(context.Background(), p0, sx, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa> now"},
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Done."},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "streamed: counted once at the end, however the windows cut it")
+	assert.Equal(t, pluginapi.ActionAllow, res.End.Action)
+	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa> now", res.Reasoning[0], "delivered as it came")
+
+	// With a lookbehind the host shows the tail of the window again as
+	// overlap; appended twice, a placeholder split there would be missed.
+	looked := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true, "stream_chunk": 0, "stream_lookbehind": 4}`)
+	sl := plugintest.Exchange(nil, nil)
+	sl.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), looked, sl, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_aaaaaaaaaaaa"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "> now"},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "the overlap is not appended twice")
+
+	// Two reasoning parts of one choice can split a placeholder too.
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{
+		{Kind: pluginapi.PartReasoning, Text: "About <PERSON_"},
+		{Kind: pluginapi.PartReasoning, Text: "aaaaaaaaaaaa> now"},
+	}, x.Response.Choices[0].Message.Parts...)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.True(t, d.NoStore, "counted across the parts of one choice")
+
+	// The cap cut falls into a placeholder whose halves arrive in two
+	// deltas: the cut moves before the open "<", so both halves stay.
+	sx = plugintest.Exchange(nil, nil)
+	sx.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), p, sx, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-8) + "<PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa>" + strings.Repeat("y", reasoningCap-16)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "not lost at the cap cut")
+
+	// A bracketed format at the cap cut, and a window that shows its
+	// overlap again: the placeholder is still seen whole.
+	bracket := newPlugin(t, a, `{"placeholder_format": "[{entity}_{id}]", "id_salt": "0123456789abcdef0123", "restore": true}`)
+	sb := plugintest.Exchange(nil, nil)
+	sb.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), bracket, sb, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-8) + "[PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa]" + strings.Repeat("y", reasoningCap-16)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "not lost at the cap cut in a bracketed format")
+
+	// The cut in an escaped opening: the Markdown and the HTML spelling
+	// of "<" hold the placeholder together the same way.
+	escaped := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true}`)
+	for _, opening := range []string{`\<`, "&lt;"} {
+		// The second delta is sized so the cap cut falls two characters
+		// into the opening.
+		se := plugintest.Exchange(nil, nil)
+		se.Meta.Operation = operationResponses
+		res, err = plugintest.RunStream(context.Background(), escaped, se, []*pluginapi.StreamEvent{
+			{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-6) + opening + "PERSON_"},
+			{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa>" + strings.Repeat("y", reasoningCap-10-len(opening))},
+			{Kind: pluginapi.EventFinish, Choice: 0}})
+		require.NoError(t, err)
+		assert.True(t, res.End.NoStore, "not lost at the cap cut inside %q", opening)
+	}
+
+	// A host without a Values bag: nothing is kept, nothing counted, no
+	// panic on the way.
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Values = nil
+	x.Meta.Operation = operationResponses
+	_, err = p.OnStreamEvent(context.Background(), x, &pluginapi.StreamEvent{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_aaaaaaaaaaaa>"})
+	require.NoError(t, err)
+	d, err = p.OnStreamEnd(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
 }

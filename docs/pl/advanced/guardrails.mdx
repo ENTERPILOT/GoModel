@@ -653,11 +653,15 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `roles` | Nie | `["user", "assistant", "tool"]` | Analizowane wiadomości promptu, łącznie z tekstem wyników narzędzi, argumentami wywołań narzędzi i reasoningiem odtwarzanych tur asystenta. W fazie response zawsze analizowane są tekst asystenta i argumenty wywołań narzędzi. |
 | `action` | Nie | `anonymize` | `anonymize` przepisuje wartości; `block` odrzuca z błędem; `respond` odpowiada treścią `message` jako odpowiedzią asystenta; `warn` kontynuuje i zapisuje typy encji. |
 | `operator` | Nie | `replace` | Jak `anonymize` przepisuje wartość: `replace` – numerowanym placeholderem (`<PERSON_1>`, tym samym dla każdego wystąpienia tej wartości w requeście), `mask` – znakiem `*` za każdy znak, `redact` (usunięcie), `hash` (SHA-256). |
-| `placeholder_format` | Nie | `<{entity}_{n}>` | Jak `replace` zapisuje placeholder. `{entity}` to typ encji, `{n}` jej numer; format musi zaczynać się i kończyć znakiem interpunkcyjnym i mieć coś pomiędzy nimi. |
+| `placeholder_format` | Nie | `<{entity}_{n}>` | Jak `replace` zapisuje placeholder. `{entity}` to typ encji, `{n}` jej numer, a `{id}` hash wartości z kluczem (zobacz `id_salt`); format musi zaczynać się i kończyć znakiem interpunkcyjnym i mieć coś pomiędzy nimi. |
+| `id_salt` | Nie | | Tajemnica o długości co najmniej 16 znaków, która kluczuje placeholdery `{id}`. Wymagana, gdy format placeholdera używa `{id}`; instancje obsługujące jeden request muszą ją współdzielić. |
+| `id_salt_scope` | Nie | `instance` | Kto współdzieli identyfikatory. `instance`: jeden klucz dla wszystkich klientów. `user_path`: klucz każdej ścieżki użytkownika jest wyprowadzany z `id_salt` i tej ścieżki, więc ta sama wartość ma różne identyfikatory dla różnych ścieżek i ten sam w obrębie jednej. Instancje obsługujące każdy request razem muszą go współdzielić. |
 | `restore` | Nie | `false` | Wstawia oryginalne wartości z powrotem tam, gdzie model powtarza placeholder. Wymaga `operator: replace`; zobacz poniżej. |
 | `restore_roles` | Nie | `["user", "assistant", "tool"]` | Role promptu, których wartości są przywracane. Uwzględniane na tej instancji (fazy prompt lub response), która je ustawia; gdy ustawiono je na obu, rola musi być na obu listach. |
 | `restore_tools` | Nie | wszystkie | Narzędzia (nazwy funkcji), w których argumentach wywołań przywracane są wartości. Pozostałe zachowują placeholdery. |
 | `restore_tools_exclude` | Nie | | Narzędzia, których argumenty wywołań zachowują placeholdery, nawet gdy wybiera je `restore_tools`. |
+| `unmapped` | Nie | `allow` | Co dzieje się z placeholderem w odpowiedzi, którego przywracanie nie może rozwiązać — wymyślonym przez model albo przydzielonym w fazie response dla wartości, której request nigdy nie zmapował — w tekście, w reasoningu czatu i w argumentach wywołań narzędzi: `allow` zostawia go (klient widzi placeholder), `warn` przepuszcza tekst i zapisuje `unmapped`, `block` odrzuca z `message` (kod `presidio_unmapped`) niezależnie od `action` instancji, `replace` podstawia `unmapped_text`. Wymaga `restore`. Reasoning odtwarzany przez klienta Responses, podpisany reasoning i narzędzie z `restore_tools_exclude` zachowują swoje placeholdery bez liczenia. |
+| `unmapped_text` | Z `replace` | | Co stoi w miejscu nierozwiązanego placeholdera przy `replace`, w przywróconych odpowiedziach i w wywołaniach narzędzi wybranych przez `restore_tools`; tam wymagane, a pusta wartość go usuwa. Inne tryby zostawiają je puste. |
 | `message` | Nie | `Request blocked: it contains personal data` | Komunikat błędu dla `block`, odpowiedź asystenta dla `respond`, notatka w logu requestów dla `warn`. |
 | `block_status` | Nie | domyślna dla fazy | Jeden kod statusu HTTP z zakresu 400–599 dla `block`. Pusta wartość oznacza 400 przy zablokowaniu promptu i 502 przy zablokowaniu odpowiedzi. |
 | `stream_chunk` | Nie | `256` | Liczba znaków streamowanego tekstu (lub argumentów wywołań narzędzi) zbieranych przed uruchomieniem na nich analizatora, aby widział całe zdania i działał raz na chunk. Klient czeka jednorazowo najwyżej na tyle tekstu. |
@@ -774,7 +778,64 @@ Renderer Markdowna, który sanityzuje HTML, może ukryć placeholder pozostawion
 w odpowiedzi (wymyślony przez model albo pochodzący z system promptu). Ustaw
 `placeholder_format: "[{entity}_{n}]"`, aby pozostały widoczne. Instancje
 działające na jednym requeście współdzielą placeholdery w formacie pierwszej
-uruchomionej instancji, więc nadaj im ten sam format.
+uruchomionej instancji, więc nadaj im ten sam format. Odpowiedź, która po fazie
+response nadal zawiera placeholder — wymyślony przez model, zachowany przez
+narzędzie z `restore_tools_exclude`, świeży z anonimizacji bez przywracania
+albo w reasoningu zachowanym bez zmian dla klienta Responses — nie trafia do
+cache odpowiedzi, niezależnie od zakresu: inny request mógłby ją
+powtórzyć z placeholderami, których nie rozwiąże.
+
+**Nierozwiązane placeholdery.** Placeholder w odpowiedzi, którego przywracanie nie może
+rozwiązać, trafia do klienta bez zmian: wymyślony przez model, przyniesiony przez klienta,
+którego wartości nie ma w requeście, albo przydzielony w fazie response dla wartości,
+której request nigdy nie zmapował (jasno zapisany `bob@example.com` staje się
+`<EMAIL_ADDRESS_2>`, którego nic nie przywraca). `unmapped` decyduje, co się z nim dzieje —
+w tekście, w reasoningu czatu i w argumentach wywołań narzędzi: `block` odrzuca odpowiedź
+(`presidio_unmapped`, z `message`) niezależnie od `action` instancji, `replace` podstawia
+`unmapped_text`, `warn` przepuszcza i zapisuje liczbę. Decydują fazy response i stream;
+tekst w kształcie placeholdera w prompcie zostaje bez zmian, a narzędzie z
+`restore_tools_exclude` zachowuje swoje placeholdery bez liczenia. Przy `replace` w
+streamie placeholder rozdzielony między delta jest zastępowany, gdy zamyka się jego
+okno — wymaga to `stream_lookbehind` co najmniej tak długiego jak placeholder; krótszy
+lub 0 zostawia rozdzielony bez zmian. `warn` i `block` buforują cały strumień, więc
+klient dostaje pierwszy token dopiero, gdy odpowiedź jest kompletna. Klucz obiektu w
+argumentach wywołań narzędzi nigdy nie jest analizowany ani przepisywany. Dla narzędzia,
+którego wartości są przywracane, placeholder w nim liczy się do `unmapped` — `replace` go
+nie dosięga; dla narzędzia, które zachowuje swoje placeholdery, trzyma tylko odpowiedź poza
+cache'em.
+
+**Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
+`<PERSON_x7k2p5q4m3ab>`: identyfikator to HMAC typu encji i wartości pod
+`id_salt`, więc model nie może wyprodukować poprawnego, kontynuując sekwencję;
+wymyślony identyfikator nie odpowiada żadnej wartości, chyba że przypadkiem
+równa się identyfikatorowi jednej z wartości w requeście (około jeden na
+10^18 dla jednej wartości, więc około N na 10^18 przy N wartościach); a placeholder,
+który klient przenosi do późniejszego requestu,
+rozwiązuje się ponownie, o ile wartość się powtarza i sól pozostaje ta sama.
+Bez tajemnicy nic nie da się z identyfikatora wyliczyć; identyfikator ukrywa
+wartość, ale nie równość — ta sama wartość ma ten sam identyfikator w każdym
+requeście pod tym samym zakresem, więc kto widzi oba, może stwierdzić, że to to samo, a ta sama
+wartość ma różne identyfikatory przy różnych typach encji. Identyfikatory mają
+60 bitów; kolizja dwóch różnych wartości wymaga ich około 1,26 miliarda, aby
+szansa była wyrównana. Każdy placeholder kosztuje około cztery tokeny więcej
+niż numerowany. Białe znaki wokół `id_salt` nie są częścią klucza.
+
+Aby oddzielić klientów na jednej instalacji, ustaw `id_salt_scope: user_path`:
+klucz każdego requestu jest wyprowadzany z `id_salt` i efektywnej ścieżki
+użytkownika requestu (ścieżki jego klucza API albo, gdy klucz jej nie ma,
+nagłówka user path requestu; zobacz [User Path](/pl/features/user-path)), więc
+ta sama wartość ma różne identyfikatory dla różnych ścieżek i ten sam w obrębie
+jednej; requesty na tej samej ścieżce współdzielą identyfikatory, a placeholder
+rozwiązuje się tylko dla ścieżki, dla której powstał. Request bez ścieżki
+użytkownika — klucz master — jest osobną ścieżką. Instancje obsługujące request
+wspólnie muszą współdzielić zakres: pierwsza, która przydziela placeholdery,
+kluczuje tabelę requestu, a instancja przydzielająca z innym zakresem jest
+odrzucana — blokiem w każdej fazie, niezależnie od `fail_mode` etapu, bo
+otwarty etap działałby dalej bez jej analizy — zamiast po cichu dziedziczyć
+identyfikatory, które nie oddzieliłyby jej własnych klientów. Zmiana zakresu zmienia każdy identyfikator, więc
+placeholdery z wcześniejszych requestów przestają się rozwiązywać; zrób to w
+spokojnym momencie.
+
 
 #### Przykład
 

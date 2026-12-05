@@ -44,6 +44,32 @@ func collectStrings(v any, out []string) []string {
 	return out
 }
 
+// argKeys returns the object keys of decoded tool-call arguments in
+// document order. Keys are neither analyzed nor rewritten; they are only
+// read, to count a placeholder in one for unmapped.
+func argKeys(args json.RawMessage) []string {
+	v, _, ok := argStrings(args)
+	if !ok {
+		return nil
+	}
+	return collectKeys(v, nil)
+}
+
+func collectKeys(v any, out []string) []string {
+	switch t := v.(type) {
+	case []any:
+		for _, item := range t {
+			out = collectKeys(item, out)
+		}
+	case map[string]any:
+		for _, key := range sortedKeys(t) {
+			out = append(out, key)
+			out = collectKeys(t[key], out)
+		}
+	}
+	return out
+}
+
 // withArgStrings returns the arguments with the string values replaced, in
 // the order [argStrings] listed them.
 func withArgStrings(v any, values []string) (json.RawMessage, error) {

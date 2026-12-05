@@ -1,9 +1,11 @@
 package presidio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +20,13 @@ const (
 	Code = "presidio_pii"
 	// CodeBlocked marks a detection of a block_entities type.
 	CodeBlocked = "presidio_blocked_entity"
+	// CodeScopeMismatch marks a request whose allocating presidio instances
+	// disagree on id_salt or id_salt_scope: a configuration error, refused
+	// whatever fail_mode says.
+	CodeScopeMismatch = "presidio_scope_mismatch"
+	// CodeUnmapped marks a placeholder the restore could not resolve when
+	// unmapped is warn or block.
+	CodeUnmapped = "presidio_unmapped"
 )
 
 // mappingKey is the Exchange.Values key of the request's placeholder table.
@@ -62,10 +71,28 @@ type report struct {
 	blocked      string
 	replacements int
 	restored     int
+	// left counts the placeholders a restore left in the response: such a
+	// reply must not be stored in the response cache, where another
+	// client's request could replay it.
+	left int
+	// unmapped counts the placeholders the restore left in the response,
+	// and unmappedUnits the messages and choices they are in.
+	unmapped      int
+	unmappedUnits map[unit]bool
+	unmappedBlock bool
 }
 
 func newReport() *report {
-	return &report{entities: map[string]int{}, units: map[unit]bool{}}
+	return &report{entities: map[string]int{}, units: map[unit]bool{}, unmappedUnits: map[unit]bool{}}
+}
+
+// recordUnmapped notes n placeholders the restore left in unit u.
+func (r *report) recordUnmapped(u unit, n int, block bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unmapped += n
+	r.unmappedUnits[u] = true
+	r.unmappedBlock = r.unmappedBlock || block
 }
 
 func (r *report) found() bool {
@@ -92,6 +119,12 @@ func (r *report) detail() map[string]any {
 	}
 	if r.restored > 0 {
 		d["restored"] = r.restored
+	}
+	if r.unmapped > 0 {
+		d["unmapped"] = r.unmapped
+		if len(r.entities) == 0 {
+			d["messages"] = len(r.unmappedUnits)
+		}
 	}
 	return d
 }
@@ -124,7 +157,13 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 	if x == nil || x.Prompt == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return p.scopeBlock(err), nil
+	}
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
 	var jobs []job
 	for _, t := range x.Prompt.TextTargets() {
 		if p.roles[t.Role] {
@@ -177,7 +216,14 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	if x == nil || x.Response == nil {
 		return pluginapi.Allow(), nil
 	}
-	m := p.mapping(x)
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return p.scopeBlock(err), nil
+	}
+	if err != nil {
+		return pluginapi.Decision{}, err
+	}
+	rep := newReport()
 	var jobs []job
 	for _, t := range x.Response.TextTargets() {
 		jobs = append(jobs, textJob(t, grant{}, x.Response.SetTargetText))
@@ -189,22 +235,53 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 			callID := part.ToolCall.ID
 			reserveArgs(m, part.ToolCall.Arguments)
+			// Keys are neither analyzed nor rewritten, so a placeholder in
+			// one stays whatever unmapped says: the reply is kept out of
+			// the cache for it, and for a tool whose values are restored
+			// it is counted like one in a value the restore leaves.
+			keep := !p.restoresTool(part.ToolCall.Name)
+			for _, key := range argKeys(part.ToolCall.Arguments) {
+				if n := m.format.countIn(key, false); n > 0 {
+					rep.mu.Lock()
+					rep.left += n
+					rep.mu.Unlock()
+					if !keep && p.unmapped != UnmappedAllow {
+						rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
+					}
+				}
+			}
 			if j, ok := argsJob(unit{choice: i}, part.ToolCall.Arguments, grant{}, func(args json.RawMessage) error {
 				return x.Response.SetToolArguments(i, callID, args)
 			}); ok {
-				j.keep = !p.restoresTool(part.ToolCall.Name)
+				j.keep = keep
 				jobs = append(jobs, j)
 			}
 		}
 	}
+	var kept []pluginapi.TextTarget
 	if restoresReasoning(x) {
 		for _, t := range x.Response.ReasoningTargets() {
 			j := textJob(t, grant{}, x.Response.SetTargetText)
 			j.restoreOnly = true
 			jobs = append(jobs, j)
 		}
+	} else {
+		// A Responses client replays reasoning as it is, so its
+		// placeholders stay; they are counted, so the reply stays out of
+		// the response cache like any other that keeps one.
+		kept = x.Response.ReasoningTargets()
 	}
-	rep := newReport()
+	// Per choice and concatenated: a placeholder may be split across two
+	// reasoning parts of one choice.
+	byChoice := map[int]string{}
+	for _, t := range kept {
+		byChoice[t.Choice] += t.Text
+	}
+	for _, text := range byChoice {
+		rep.mu.Lock()
+		rep.left += m.format.countIn(text, false)
+		rep.mu.Unlock()
+	}
 	if err := p.run(ctx, jobs, m, rep, pass{restore: p.restore, requestID: x.Meta.RequestID}); err != nil {
 		return pluginapi.Decision{}, err
 	}
@@ -228,6 +305,21 @@ func (p *Plugin) roleFilter() roleFilter {
 
 // operationResponses is the [pluginapi.Meta] Operation of /v1/responses.
 const operationResponses = "responses"
+
+// errScopeMismatch is the one configuration error a request can meet at
+// runtime; it is answered with a block, never with an error that fail_mode
+// could turn into a pass.
+var errScopeMismatch = errors.New("id_salt_scope or id_salt differs between the presidio instances of one request")
+
+// scopeBlock is the decision for errScopeMismatch: a block on every phase
+// and whatever fail_mode or action the instance has, because an instance
+// that did not run would let its entities through unanonymized. The
+// status is the instance's block_status, as for any other block.
+func (p *Plugin) scopeBlock(err error) pluginapi.Decision {
+	return pluginapi.Block(p.enforcement.BlockStatus, CodeScopeMismatch, err.Error())
+}
+
+func isScopeMismatch(err error) bool { return errors.Is(err, errScopeMismatch) }
 
 // restoresReasoning reports whether response reasoning gets values back. A
 // Responses client replays reasoning items (summaries included) as they
@@ -291,7 +383,7 @@ func (p *Plugin) run(ctx context.Context, jobs []job, m *mapping, rep *report, p
 			j.outputs[k] = p.rewriteOne(text, j.spans[k], j.unit, j.grant, ps.restore && !j.keep, m, rep, ps)
 		}
 	}
-	if rep.blocked != "" || (p.action != ActionAnonymize && !ps.restore) {
+	if rep.blocked != "" || rep.unmappedBlock || (p.action != ActionAnonymize && !ps.restore) {
 		return nil
 	}
 	for i := range jobs {
@@ -388,6 +480,38 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 			out, n = m.restore(out, p.roleFilter())
 		}
 		rep.add(0, n)
+		if !ps.prompt {
+			out = p.decideUnmapped(out, ps.json, u, m, rep)
+		}
+	}
+	if !ps.prompt {
+		// Counted whether or not a restore ran: a reply that keeps a
+		// placeholder (a fresh one from anonymize, one in a tool that
+		// keeps them, one the restore could not resolve) must not be
+		// cached under any scope.
+		rep.mu.Lock()
+		rep.left += m.format.countIn(out, ps.json)
+		rep.mu.Unlock()
+	}
+	return out
+}
+
+// decideUnmapped applies the unmapped setting to the placeholders the
+// restore left in the response text — one the model made up, one whose
+// value the request never mapped, or one this phase allocated without a
+// grant. Only the response decides: in the prompt a placeholder is text
+// like any other, and a tool that keeps its placeholders keeps them.
+func (p *Plugin) decideUnmapped(out string, raw bool, u unit, m *mapping, rep *report) string {
+	if p.unmapped == UnmappedAllow {
+		return out
+	}
+	n := m.format.countIn(out, raw)
+	if n == 0 {
+		return out
+	}
+	rep.recordUnmapped(u, n, p.unmapped == UnmappedBlock)
+	if p.unmapped == UnmappedReplace {
+		return m.format.replaceAll(out, p.unmappedText, raw)
 	}
 	return out
 }
@@ -412,20 +536,45 @@ func (r *report) add(replacements, restored int) {
 }
 
 // mapping returns the request's placeholder table, creating it on first
-// use. Without a Values bag (a host that runs hooks bare) a throwaway
-// table is used.
-func (p *Plugin) mapping(x *pluginapi.Exchange) *mapping {
+// use. The first instance that allocates placeholders ({id} with operator
+// replace) claims the table's key: its salt is what the IDs of the request
+// are keyed with. A later allocating instance with a different key is a
+// configuration error: the two promise different clients different IDs. A
+// checking or restoring instance inherits the table as it is. Without a
+// Values bag (a host that runs hooks bare) a throwaway table is used.
+func (p *Plugin) mapping(x *pluginapi.Exchange) (*mapping, error) {
 	if x.Values == nil {
-		return newMapping(p.placeholders, p.idSalt)
+		return newMapping(p.placeholders, p.idSaltFor(x.Meta.UserPath)), nil
 	}
 	if v, ok := x.Values.Get(mappingKey); ok {
 		if m, ok := v.(*mapping); ok {
-			return m
+			if !p.allocates() {
+				return m, nil
+			}
+			salt := p.idSaltFor(x.Meta.UserPath)
+			if m.salt == nil {
+				m.salt = salt // an unclaimed table: this instance's key
+				return m, nil
+			}
+			if !bytes.Equal(m.salt, salt) {
+				return nil, fmt.Errorf("%s: %w: the placeholder table is keyed by another instance, so its IDs would not keep this instance's clients apart", Name, errScopeMismatch)
+			}
+			return m, nil
 		}
 	}
-	m := newMapping(p.placeholders, p.idSalt)
+	salt := []byte(nil)
+	if p.allocates() {
+		salt = p.idSaltFor(x.Meta.UserPath)
+	}
+	m := newMapping(p.placeholders, salt)
 	x.Values.Set(mappingKey, m)
-	return m
+	return m, nil
+}
+
+// allocates reports whether this instance writes {id} placeholders into the
+// content: only then does the table's key decide whose IDs they are.
+func (p *Plugin) allocates() bool {
+	return p.placeholders.hashed && p.action == ActionAnonymize && p.operator == OperatorReplace
 }
 
 // decide turns the findings into the configured decision. A response
@@ -434,15 +583,23 @@ func (p *Plugin) decide(rep *report) pluginapi.Decision {
 	detail := rep.detail()
 	var d pluginapi.Decision
 	switch {
+	case rep.unmappedBlock:
+		// Before a blocking entity, and not Enforcement.Reject: that
+		// honors an action of respond and would turn the refusal into a
+		// successful reply, placeholder included or not.
+		d = pluginapi.Block(p.enforcement.BlockStatus, CodeUnmapped, p.enforcement.Message)
+		d.Detail = detail
 	case rep.blocked != "":
 		d = p.enforcement.Reject(CodeBlocked, detail)
 	case rep.found() && p.action != ActionAnonymize:
 		d = p.enforcement.Enforce(Code, detail)
-	case len(detail) == 0:
+	case rep.unmapped > 0 && p.unmapped == UnmappedWarn:
+		d = pluginapi.Warn(CodeUnmapped, p.enforcement.Message, detail)
+	case len(detail) == 0 && rep.left == 0:
 		return pluginapi.Allow()
 	default:
 		d = pluginapi.Decision{Action: pluginapi.ActionAllow, Detail: detail}
 	}
-	d.NoStore = rep.restored > 0
+	d.NoStore = rep.restored > 0 || rep.left > 0
 	return d
 }
