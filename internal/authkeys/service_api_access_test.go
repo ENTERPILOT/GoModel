@@ -326,6 +326,11 @@ func TestServiceAccessUpdatesReachTheCacheInStoredOrder(t *testing.T) {
 		if writes.Add(1) != 1 {
 			return
 		}
+		// The timer below cannot tell a late revocation from a waiting one,
+		// so the lock that makes it wait is checked here as well.
+		if !assert.False(t, service.accessMu.TryLock(), "the grant is stored and cached under the access lock") {
+			service.accessMu.Unlock()
+		}
 		// The grant is stored and not yet cached. Give a revocation the time
 		// to be stored and cached ahead of it, which it must not manage.
 		go func() {
