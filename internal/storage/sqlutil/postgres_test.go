@@ -29,3 +29,24 @@ func TestPostgresText(t *testing.T) {
 	PostgresText(values)
 	assert.Equal(t, []any{"ok", "ab", "bad�", 7, nil}, values)
 }
+
+func TestPostgresStrings(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"nil stays nil", nil, nil},
+		{"clean set is left alone", []string{"a", "b", "a"}, []string{"a", "b", "a"}},
+		{"NUL is dropped", []string{"a\x00b", "c"}, []string{"ab", "c"}},
+		{"invalid UTF-8 is replaced", []string{"bad\xff"}, []string{"bad\uFFFD"}},
+		{"cleaned duplicate is stored once", []string{"ab", "a\x00b", "c"}, []string{"ab", "c"}},
+		{"two cleaned values that match are stored once", []string{"a\x00b", "ab\x00"}, []string{"ab"}},
+		{"value that cleans to nothing is dropped", []string{"\x00", "a"}, []string{"a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, PostgresStrings(tt.in))
+		})
+	}
+}

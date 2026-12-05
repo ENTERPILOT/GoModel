@@ -8,6 +8,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -191,26 +192,12 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*UsageEntry) er
 func rejectedEntryIDs(entries []*UsageEntry, writeErrors []mongo.BulkWriteError) []string {
 	var ids []string
 	for _, we := range writeErrors {
-		if isReplayedID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
+		if storage.IsReplayedMongoID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
 			continue
 		}
 		ids = append(ids, entries[we.Index].ID)
 	}
 	return ids
-}
-
-// isReplayedID reports whether a write error is a duplicate of an _id that is
-// already stored. A conflict on any other unique index rejected the entry.
-func isReplayedID(we mongo.WriteError) bool {
-	if !mongo.IsDuplicateKeyError(we) {
-		return false
-	}
-	keyPattern, ok := we.Raw.Lookup("keyPattern").DocumentOK()
-	if !ok {
-		return false
-	}
-	keys, err := keyPattern.Elements()
-	return err == nil && len(keys) == 1 && keys[0].Key() == "_id"
 }
 
 // Flush is a no-op for MongoDB as writes are synchronous.

@@ -142,13 +142,15 @@ func TestPostgreSQLSessionUsageQueriesArePagedAndExcludeCachedCost(t *testing.T)
 }
 
 // PostgreSQL stores what it would otherwise reject, and SQLite is left alone.
+// Labels that cleaning makes equal are stored once, so a label query counts
+// the entry once.
 func TestBuildUsageInsertCleansValuesForPostgreSQL(t *testing.T) {
 	entry := &UsageEntry{
 		ID:         "usage-1",
 		ProviderID: "chatcmpl\x00-1",
 		Model:      "gpt\x00-4o\xff",
 		UserPath:   "/team\xff",
-		Labels:     []string{"a\x00b"},
+		Labels:     []string{"ab", "a\x00b", "\x00"},
 		RawData:    map[string]any{"tier": "a\x00b"},
 	}
 	tests := []struct {
@@ -157,7 +159,7 @@ func TestBuildUsageInsertCleansValuesForPostgreSQL(t *testing.T) {
 		providerID, model, userPath, labels, rawData string
 	}{
 		{"postgresql", sqlx.PostgreSQL, "chatcmpl-1", "gpt-4o\uFFFD", "/team\uFFFD", `["ab"]`, `{"tier":"ab"}`},
-		{"sqlite", sqlx.SQLite, "chatcmpl\x00-1", "gpt\x00-4o\xff", "/team\xff", `["a\u0000b"]`, `{"tier":"a\u0000b"}`},
+		{"sqlite", sqlx.SQLite, "chatcmpl\x00-1", "gpt\x00-4o\xff", "/team\xff", `["ab","a\u0000b","\u0000"]`, `{"tier":"a\u0000b"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

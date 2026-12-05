@@ -262,12 +262,14 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 		if rawDataJSON := marshalRawData(entry.RawData, entry.ID); rawDataJSON != nil {
 			rawData = string(rawDataJSON)
 		}
-		labels := sqlutil.NullableJSONStrings(entry.Labels, entry.ID)
 		// Labels come from the caller and raw usage from the provider, as do
-		// the model, the response id and the user path cleaned below.
+		// the model, the response id and the user path cleaned below. Labels
+		// are cleaned one by one, so two that end up the same are stored once.
+		entryLabels := entry.Labels
 		if dialect == sqlx.PostgreSQL {
-			rawData, labels = postgresJSON(rawData), postgresJSON(labels)
+			rawData, entryLabels = postgresJSON(rawData), sqlutil.PostgresStrings(entryLabels)
 		}
+		labels := sqlutil.NullableJSONStrings(entryLabels, entry.ID)
 		writerID, writtenAt := entry.Stamp.SQLValues()
 		row := len(args)
 		args = append(args,
