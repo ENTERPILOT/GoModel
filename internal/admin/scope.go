@@ -26,8 +26,10 @@ const (
 	// model allowlist may not issue keys outside it.
 	codeAuthKeySelfUpdate       = "auth_key_self_update"
 	codeAllowedModelsOutOfScope = "allowed_models_out_of_scope"
-	adminScopeDeniedMessage     = "this endpoint requires a global admin credential"
-	userPathOutOfScopeFormat    = " is outside the credential's user path scope"
+	// A hard deletion targeted a key that can still authenticate.
+	codeAuthKeyActive        = "auth_key_active"
+	adminScopeDeniedMessage  = "this endpoint requires a global admin credential"
+	userPathOutOfScopeFormat = " is outside the credential's user path scope"
 )
 
 // requestScope returns the access scope of the authenticated credential.

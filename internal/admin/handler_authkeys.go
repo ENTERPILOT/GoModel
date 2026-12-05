@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,9 +47,19 @@ type authKeyResponse struct {
 	LastUsedAvailable bool `json:"last_used_available,omitempty"`
 }
 
+// ListAuthKeys handles GET /admin/auth-keys. Keys hidden by a soft-and-hide
+// deletion are left out unless include_hidden=true.
 func (h *Handler) ListAuthKeys(c *echo.Context) error {
 	if h.authKeys == nil {
 		return handleError(c, featureUnavailableError("auth keys feature is unavailable"))
+	}
+	includeHidden := false
+	if raw := strings.TrimSpace(c.QueryParam("include_hidden")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return handleError(c, core.NewInvalidRequestError("invalid include_hidden value, expected true or false", nil))
+		}
+		includeHidden = parsed
 	}
 	views := h.authKeys.ListViews()
 	catalog := h.userCatalog()
@@ -57,7 +68,7 @@ func (h *Handler) ListAuthKeys(c *echo.Context) error {
 	keyIDs := make([]string, 0, len(views))
 	byID := make(map[string]*authKeyResponse, len(views))
 	for _, view := range views {
-		if !scope.Allows(view.UserPath) {
+		if !scope.Allows(view.UserPath) || (view.Hidden() && !includeHidden) {
 			continue
 		}
 		response = append(response, authKeyResponse{View: view, Restricted: len(view.AllowedModels) > 0})
@@ -466,19 +477,44 @@ func (h *Handler) updateAuthKey(c *echo.Context, req any, update func(ctx contex
 
 // DeactivateAuthKey handles POST /admin/auth-keys/:id/deactivate
 func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
+	return h.authKeyStateChange(c, func(ctx context.Context, id string) error {
+		return h.authKeys.Deactivate(ctx, id)
+	}, authKeyWriteError)
+}
+
+// DeleteAuthKey handles DELETE /admin/auth-keys/:id and answers 204. What it
+// does follows API_KEY_DELETION_POLICY: soft deactivates the key, soft-and-hide
+// also hides it from listings, and hard removes it once it is inactive (409
+// auth_key_active otherwise). Request logs and usage are never touched.
+func (h *Handler) DeleteAuthKey(c *echo.Context) error {
+	return h.authKeyStateChange(c, func(ctx context.Context, id string) error {
+		return h.authKeys.Delete(ctx, id)
+	}, authKeyDeleteError)
+}
+
+// authKeyStateChange runs change on the key the :id path parameter names,
+// once the key is in the caller's scope, and answers 204.
+func (h *Handler) authKeyStateChange(c *echo.Context, change func(context.Context, string) error, writeError func(error) error) error {
 	var unavailableErr error
-	var deactivate func(context.Context, string) error
+	var run func(context.Context, string) error
 	if h.authKeys == nil {
 		unavailableErr = featureUnavailableError("auth keys feature is unavailable")
 	} else {
-		deactivate = func(ctx context.Context, id string) error {
+		run = func(ctx context.Context, id string) error {
 			if err := h.requireAuthKeyInScope(c, id); err != nil {
 				return err
 			}
-			return h.authKeys.Deactivate(ctx, id)
+			return change(ctx, id)
 		}
 	}
-	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", deactivate, authKeyWriteError)
+	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", run, writeError)
+}
+
+func authKeyDeleteError(err error) error {
+	if errors.Is(err, authkeys.ErrActive) {
+		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error(), err).WithCode(codeAuthKeyActive)
+	}
+	return authKeyWriteError(err)
 }
 
 // requireAuthKeyInScope hides keys bound outside the caller's scope behind

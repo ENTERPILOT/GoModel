@@ -46,8 +46,11 @@ type AuthKey struct {
 	Enabled           bool       `json:"enabled" bson:"enabled"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty" bson:"expires_at,omitempty"`
 	DeactivatedAt     *time.Time `json:"deactivated_at,omitempty" bson:"deactivated_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at" bson:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at" bson:"updated_at"`
+	// HiddenAt is when a soft-and-hide deletion hid the key from the default
+	// listings. A hidden key is always deactivated too.
+	HiddenAt  *time.Time `json:"hidden_at,omitempty" bson:"hidden_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at" bson:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at" bson:"updated_at"`
 	// ImportedFrom names the gateway an imported key came from, such as
 	// ImportedFromLiteLLM. Empty for keys GoModel issued.
 	ImportedFrom string `json:"imported_from,omitempty" bson:"imported_from,omitempty"`
@@ -104,6 +107,12 @@ const (
 	// was stored.
 	ImportSkipped
 )
+
+// Hidden reports whether a soft-and-hide deletion removed the key from the
+// default listings.
+func (k AuthKey) Hidden() bool {
+	return k.HiddenAt != nil
+}
 
 // Active reports whether the key can currently authenticate requests.
 func (k AuthKey) Active(now time.Time) bool {

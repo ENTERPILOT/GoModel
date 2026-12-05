@@ -64,6 +64,13 @@ type ServerConfig struct {
 	// to match a key format your secret scanners know. Keys issued before a
 	// change keep authenticating: only the secret after the prefix is hashed.
 	AuthKeyPrefix string `yaml:"auth_key_prefix" env:"AUTH_KEY_PREFIX"`
+	// APIKeyDeletionPolicy decides what DELETE /admin/auth-keys/{id} and the
+	// dashboard's delete action do to a managed API key: "soft" deactivates
+	// it and keeps it listed, "soft-and-hide" also hides it from the dashboard
+	// and the default admin listing, and "hard" removes it from storage once
+	// it is inactive. Default: "soft", so every key stays on record for
+	// audits. Request logs and usage are kept under every policy.
+	APIKeyDeletionPolicy string `yaml:"api_key_deletion_policy" env:"API_KEY_DELETION_POLICY"`
 	// PIDFile records the process id of the running gateway so `gomodel --reload`
 	// can find it. Default: DefaultPIDFilePath(). Set it per instance when
 	// several gateways share a host, or to "" in config.yaml to write no pid

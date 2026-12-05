@@ -5415,9 +5415,9 @@ label budget matches even when no tagging rule is configured. This runs on the
 auth-enabled gateway (which already requires a master key for every request)
 rather than the main SQLite gateway: on a gateway with no `GOMODEL_MASTER_KEY`,
 creating a managed key switches every endpoint, including `/v1/*`, to require
-bearer auth from then on, and managed keys have no delete endpoint (only
-`deactivate`, which does not undo the switch since it counts stored keys, not
-active ones) — so registering one on the open gateway would leave it
+bearer auth from then on, and under the default `soft` deletion policy managed
+keys are never removed (deleting or deactivating one does not undo the switch
+since it counts stored keys, not active ones) — so registering one on the open gateway would leave it
 permanently locked down for every later scenario. The auth-enabled gateway
 also has the exact response cache on, so both chat replies are suffixed with
 `$QA_BUDGET_SUFFIX`: a fixed reply string would be served from a prior run's
@@ -8844,4 +8844,37 @@ jq -e '([.voices[:9][].id] | sort) == (["alloy","ash","coral","echo","fable","no
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" "$BASE_URL/v1/audio/voices"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BODY_FILE" >/dev/null
+```
+
+## 46. API key deletion policy
+
+### S271 Deleting a managed key under the default `soft` policy only deactivates it
+
+The release gateways run with the default `API_KEY_DELETION_POLICY=soft`, so
+`DELETE /admin/auth-keys/{id}` behaves exactly like `deactivate`: the token
+stops working at once, the key stays listed with `deactivated_at`, and nothing
+is hidden or removed. The runtime config tells the dashboard which policy is
+active. The `soft-and-hide` and `hard` policies are covered by the store,
+service, and handler tests on every backend.
+
+```bash
+KEY_JSON=$(curl -fsS -H "$ADMIN_AUTH_HEADER" -X POST "$AUTH_BASE_URL/admin/auth-keys" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"qa-delete-soft-$QA_SUFFIX\"}")
+KEY_VALUE=$(echo "$KEY_JSON" | jq -r '.value')
+KEY_ID=$(echo "$KEY_JSON" | jq -r '.id')
+
+curl -fsS -H "$ADMIN_AUTH_HEADER" "$AUTH_BASE_URL/admin/runtime/config" \
+  | jq -e '.API_KEY_DELETION_POLICY == "soft"' >/dev/null
+
+STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "$AUTH_BASE_URL/admin/auth-keys/$KEY_ID" -H "$ADMIN_AUTH_HEADER")
+[ "$STATUS" = "204" ]
+
+STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$AUTH_BASE_URL/v1/models" -H "Authorization: Bearer $KEY_VALUE")
+[ "$STATUS" = "401" ]
+
+curl -fsS -H "$ADMIN_AUTH_HEADER" "$AUTH_BASE_URL/admin/auth-keys" \
+  | jq -e --arg id "$KEY_ID" 'any(.[]; .id == $id and .active == false and .deactivated_at != null and .hidden_at == null)' >/dev/null
+
+STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "$AUTH_BASE_URL/admin/auth-keys/qa-missing-$QA_SUFFIX" -H "$ADMIN_AUTH_HEADER")
+[ "$STATUS" = "404" ]
 ```

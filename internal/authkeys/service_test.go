@@ -130,6 +130,28 @@ func (s *testStore) Deactivate(_ context.Context, id string, now time.Time) erro
 	return nil
 }
 
+func (s *testStore) Hide(ctx context.Context, id string, now time.Time) error {
+	if err := s.Deactivate(ctx, id, now); err != nil {
+		return err
+	}
+	key := s.keys[id]
+	if key.HiddenAt == nil {
+		timestamp := now.UTC()
+		key.HiddenAt = &timestamp
+	}
+	s.keys[id] = key
+	return nil
+}
+
+func (s *testStore) DeleteInactive(_ context.Context, id string, now time.Time) error {
+	key, ok := s.keys[id]
+	if !ok || key.Active(now) {
+		return ErrNotFound
+	}
+	delete(s.keys, id)
+	return nil
+}
+
 func (s *testStore) Close() error { return nil }
 
 func TestServiceCreateAuthenticateAndDeactivate(t *testing.T) {

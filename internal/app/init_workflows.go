@@ -84,7 +84,10 @@ func (b *bootstrap) initWorkflows() error {
 		app.secretRotation.watchEntities(guardrails.DefinitionSecretEntity+".", guardrailSecrets{guardrails: app.guardrails.Service, workflows: workflowResult.Service})
 	}
 
-	authKeyResult, err := authkeys.New(b.ctx, app.storage, authkeys.WithTokenPrefix(appCfg.Server.AuthKeyPrefix))
+	authKeyResult, err := authkeys.New(b.ctx, app.storage,
+		authkeys.WithTokenPrefix(appCfg.Server.AuthKeyPrefix),
+		authkeys.WithDeletionPolicy(authkeys.DeletionPolicy(appCfg.Server.APIKeyDeletionPolicy)),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to initialize auth keys: %w", err)
 	}

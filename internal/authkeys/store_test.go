@@ -59,6 +59,7 @@ func TestStore_RoundTrip(t *testing.T) {
 			Enabled:           false,
 			ExpiresAt:         &expires,
 			DeactivatedAt:     &deactivated,
+			HiddenAt:          &deactivated,
 			CreatedAt:         now,
 			UpdatedAt:         now.Add(time.Minute),
 		}
@@ -95,6 +96,8 @@ func TestStore_RoundTrip(t *testing.T) {
 		require.True(t, got.ExpiresAt.Equal(expires), "ExpiresAt = %v, want %v", got.ExpiresAt, expires)
 		require.NotNil(t, got.DeactivatedAt)
 		require.True(t, got.DeactivatedAt.Equal(deactivated), "DeactivatedAt = %v, want %v", got.DeactivatedAt, deactivated)
+		require.NotNil(t, got.HiddenAt)
+		require.True(t, got.HiddenAt.Equal(deactivated), "HiddenAt = %v, want %v", got.HiddenAt, deactivated)
 		require.True(t, got.CreatedAt.Equal(full.CreatedAt), "CreatedAt = %v, want %v", got.CreatedAt, full.CreatedAt)
 		require.True(t, got.UpdatedAt.Equal(full.UpdatedAt), "UpdatedAt = %v, want %v", got.UpdatedAt, full.UpdatedAt)
 
@@ -110,6 +113,7 @@ func TestStore_RoundTrip(t *testing.T) {
 			require.True(t, got.Enabled)
 			require.Nil(t, got.ExpiresAt)
 			require.Nil(t, got.DeactivatedAt)
+			require.Nil(t, got.HiddenAt)
 		}
 		require.True(t, keys[1].CreatedAt.Equal(minimal.CreatedAt), "minimal CreatedAt = %v, want %v", keys[1].CreatedAt, minimal.CreatedAt)
 	})
@@ -334,6 +338,87 @@ func TestStore_Deactivate(t *testing.T) {
 		require.False(t, got.Enabled)
 		require.True(t, got.DeactivatedAt.Equal(first), "DeactivatedAt = %v, want first deactivation %v", got.DeactivatedAt, first)
 		require.True(t, got.UpdatedAt.Equal(second), "UpdatedAt = %v, want %v", got.UpdatedAt, second)
+	})
+}
+
+func TestStore_Hide(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		now := storeTestNow
+		require.NoError(t, store.Create(ctx, newTestKey("key-active", now)))
+		deactivated := newTestKey("key-deactivated", now)
+		deactivated.Enabled = false
+		deactivatedAt := now.Add(-time.Hour)
+		deactivated.DeactivatedAt = &deactivatedAt
+		require.NoError(t, store.Create(ctx, deactivated))
+		require.NoError(t, store.Create(ctx, newTestKey("key-untouched", now)))
+
+		first := now.Add(time.Hour)
+		require.NoError(t, store.Hide(ctx, "key-active", first))
+		require.NoError(t, store.Hide(ctx, "key-deactivated", first))
+		require.ErrorIs(t, store.Hide(ctx, "missing", first), ErrNotFound)
+
+		byID := listByID(t, store)
+		got := byID["key-active"]
+		require.False(t, got.Enabled, "hiding an active key deactivates it")
+		require.NotNil(t, got.DeactivatedAt)
+		require.True(t, got.DeactivatedAt.Equal(first), "DeactivatedAt = %v, want %v", got.DeactivatedAt, first)
+		require.NotNil(t, got.HiddenAt)
+		require.True(t, got.HiddenAt.Equal(first), "HiddenAt = %v, want %v", got.HiddenAt, first)
+		require.True(t, got.UpdatedAt.Equal(first), "UpdatedAt = %v, want %v", got.UpdatedAt, first)
+		require.True(t, got.Hidden())
+
+		got = byID["key-deactivated"]
+		require.True(t, got.DeactivatedAt.Equal(deactivatedAt), "the first deactivation time is kept")
+		require.True(t, got.HiddenAt.Equal(first))
+
+		require.Nil(t, byID["key-untouched"].HiddenAt)
+		require.True(t, byID["key-untouched"].Enabled)
+
+		// Hiding again keeps the original hide time.
+		second := now.Add(2 * time.Hour)
+		require.NoError(t, store.Hide(ctx, "key-active", second))
+		got = listByID(t, store)["key-active"]
+		require.True(t, got.HiddenAt.Equal(first), "HiddenAt = %v, want first hide %v", got.HiddenAt, first)
+		require.True(t, got.UpdatedAt.Equal(second))
+	})
+}
+
+func TestStore_DeleteInactive(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		now := storeTestNow
+		past := now.Add(-time.Hour)
+		future := now.Add(time.Hour)
+
+		active := newTestKey("key-active", now)
+		activeUntilLater := newTestKey("key-expires-later", now)
+		activeUntilLater.ExpiresAt = &future
+		expired := newTestKey("key-expired", now)
+		expired.ExpiresAt = &past
+		disabled := newTestKey("key-disabled", now)
+		disabled.Enabled = false
+		deactivated := newTestKey("key-deactivated", now)
+		deactivated.DeactivatedAt = &past
+		for _, key := range []AuthKey{active, activeUntilLater, expired, disabled, deactivated} {
+			require.NoError(t, store.Create(ctx, key))
+		}
+
+		for _, id := range []string{"key-active", "key-expires-later", "missing"} {
+			require.ErrorIs(t, store.DeleteInactive(ctx, id, now), ErrNotFound, id)
+		}
+		for _, id := range []string{"key-expired", "key-disabled", "key-deactivated"} {
+			require.NoError(t, store.DeleteInactive(ctx, id, now), id)
+		}
+		require.ErrorIs(t, store.DeleteInactive(ctx, "key-expired", now), ErrNotFound, "a deleted key is gone")
+
+		byID := listByID(t, store)
+		require.Len(t, byID, 2)
+		require.Contains(t, byID, "key-active")
+		require.Contains(t, byID, "key-expires-later")
+
+		// The secret hash of a deleted key is free again.
+		require.NoError(t, store.Create(ctx, newTestKey("key-expired", now)))
 	})
 }
 

@@ -27,6 +27,7 @@ type mongoAuthKeyDocument struct {
 	Enabled           bool       `bson:"enabled"`
 	ExpiresAt         *time.Time `bson:"expires_at,omitempty"`
 	DeactivatedAt     *time.Time `bson:"deactivated_at,omitempty"`
+	HiddenAt          *time.Time `bson:"hidden_at,omitempty"`
 	CreatedAt         time.Time  `bson:"created_at"`
 	UpdatedAt         time.Time  `bson:"updated_at"`
 }
@@ -105,6 +106,7 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		Enabled:           key.Enabled,
 		ExpiresAt:         key.ExpiresAt,
 		DeactivatedAt:     key.DeactivatedAt,
+		HiddenAt:          key.HiddenAt,
 		CreatedAt:         key.CreatedAt.UTC(),
 		UpdatedAt:         key.UpdatedAt.UTC(),
 	})
@@ -252,6 +254,49 @@ func (s *MongoDBStore) Deactivate(ctx context.Context, id string, now time.Time)
 	return nil
 }
 
+func (s *MongoDBStore) Hide(ctx context.Context, id string, now time.Time) error {
+	now = now.UTC()
+	result, err := s.collection.UpdateOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(id)}, mongo.Pipeline{
+		{{
+			Key: "$set",
+			Value: bson.D{
+				{Key: "enabled", Value: false},
+				{Key: "updated_at", Value: now},
+				{Key: "deactivated_at", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$deactivated_at", now}}}},
+				{Key: "hidden_at", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$hidden_at", now}}}},
+			},
+		}},
+	})
+	if err != nil {
+		return fmt.Errorf("hide auth key: %w", err)
+	}
+	if result.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteInactive repeats the AuthKey.Active test in the filter, so the check
+// and the delete are one atomic step.
+func (s *MongoDBStore) DeleteInactive(ctx context.Context, id string, now time.Time) error {
+	filter := bson.D{
+		{Key: "_id", Value: normalizeID(id)},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "enabled", Value: false}},
+			bson.D{{Key: "deactivated_at", Value: bson.D{{Key: "$ne", Value: nil}}}},
+			bson.D{{Key: "expires_at", Value: bson.D{{Key: "$lte", Value: now.UTC()}}}},
+		}},
+	}
+	result, err := s.collection.DeleteOne(ctx, filter)
+	if err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	if result.DeletedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *MongoDBStore) Close() error {
 	return nil
 }
@@ -272,6 +317,7 @@ func authKeyFromMongo(doc mongoAuthKeyDocument) AuthKey {
 		Enabled:           doc.Enabled,
 		ExpiresAt:         timePtrUTC(doc.ExpiresAt),
 		DeactivatedAt:     timePtrUTC(doc.DeactivatedAt),
+		HiddenAt:          timePtrUTC(doc.HiddenAt),
 		CreatedAt:         doc.CreatedAt.UTC(),
 		UpdatedAt:         doc.UpdatedAt.UTC(),
 	}

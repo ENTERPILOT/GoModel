@@ -270,6 +270,10 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 	}
 	if h.authKeys != nil {
 		for _, key := range h.authKeys.ListViews() {
+			if key.Hidden() {
+				// Left out of the counts, as it is of the API Keys listing.
+				continue
+			}
 			userPath, err := core.NormalizeUserPath(key.UserPath)
 			if err != nil || userPath == "" {
 				continue

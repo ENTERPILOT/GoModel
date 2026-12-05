@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,6 +44,8 @@ type Service struct {
 	// tokenPrefix starts every key Create issues. Authentication does not
 	// depend on it, so changing it never invalidates an existing key.
 	tokenPrefix string
+	// deletionPolicy decides what Delete does; see DeletionPolicy.
+	deletionPolicy DeletionPolicy
 
 	mu       sync.RWMutex
 	snapshot snapshot
@@ -76,6 +79,15 @@ func WithTokenPrefix(prefix string) Option {
 	}
 }
 
+// WithDeletionPolicy sets what Delete does. Empty keeps
+// DefaultDeletionPolicy; NewService rejects a value ParseDeletionPolicy does
+// not accept.
+func WithDeletionPolicy(policy DeletionPolicy) Option {
+	return func(s *Service) {
+		s.deletionPolicy = policy
+	}
+}
+
 // NewService creates a managed auth key service backed by storage.
 func NewService(store Store, opts ...Option) (*Service, error) {
 	if store == nil {
@@ -98,7 +110,20 @@ func NewService(store Store, opts ...Option) (*Service, error) {
 		return nil, fmt.Errorf("auth key prefix %w", err)
 	}
 	s.tokenPrefix = prefix
+	policy, err := ParseDeletionPolicy(string(s.deletionPolicy))
+	if err != nil {
+		return nil, fmt.Errorf("auth key deletion policy %w", err)
+	}
+	s.deletionPolicy = policy
 	return s, nil
+}
+
+// DeletionPolicy reports what Delete does.
+func (s *Service) DeletionPolicy() DeletionPolicy {
+	if s == nil || s.deletionPolicy == "" {
+		return DefaultDeletionPolicy
+	}
+	return s.deletionPolicy
 }
 
 // Refresh reloads keys from storage and atomically swaps the in-memory snapshot.
@@ -545,9 +570,82 @@ func (s *Service) Deactivate(ctx context.Context, id string) error {
 	if err := s.store.Deactivate(ctx, id, now); err != nil {
 		return fmt.Errorf("deactivate auth key: %w", err)
 	}
-	s.applyDeactivate(id, now)
+	s.applyDeactivate(id, now, false)
 	s.refreshBestEffort(ctx, "deactivate")
 	return nil
+}
+
+// Delete applies the deletion policy to a key. Soft deactivates it, as
+// Deactivate does. Soft-and-hide deactivates it and hides it from the default
+// listings, keeping the record. Hard removes the record, but only once the key
+// can no longer authenticate: it returns ErrActive for a key still in use.
+// That keeps a live key from vanishing in one step, and keeps the gateway from
+// losing its last key, which would turn authentication off when no master key
+// is set. Request logs and usage keep the key's id either way.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if s == nil {
+		return fmt.Errorf("auth key service is required")
+	}
+	id = normalizeID(id)
+	if id == "" {
+		return newValidationError("auth key id is required", nil)
+	}
+	switch s.DeletionPolicy() {
+	case DeletionPolicySoftAndHide:
+		return s.hide(ctx, id)
+	case DeletionPolicyHard:
+		return s.deleteInactive(ctx, id)
+	default:
+		return s.Deactivate(ctx, id)
+	}
+}
+
+func (s *Service) hide(ctx context.Context, id string) error {
+	now := time.Now().UTC()
+	if err := s.store.Hide(ctx, id, now); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("hide auth key: %w", err)
+	}
+	s.applyDeactivate(id, now, true)
+	s.refreshBestEffort(ctx, "hide")
+	return nil
+}
+
+func (s *Service) deleteInactive(ctx context.Context, id string) error {
+	now := time.Now().UTC()
+	key, exists := s.keyByID(id)
+	if !exists || key.Active(now) {
+		// Another instance may have created or deactivated the key since
+		// this one last loaded keys; decide on the stored state.
+		if err := s.Refresh(ctx); err != nil {
+			return err
+		}
+		if key, exists = s.keyByID(id); !exists {
+			return ErrNotFound
+		}
+	}
+	if key.Active(now) {
+		return ErrActive
+	}
+	if err := s.store.DeleteInactive(ctx, id, now); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			s.refreshBestEffort(ctx, "delete")
+			return ErrNotFound
+		}
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	s.applyDelete(id)
+	s.refreshBestEffort(ctx, "delete")
+	return nil
+}
+
+func (s *Service) keyByID(id string) (AuthKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	key, ok := s.snapshot.byID[id]
+	return key, ok
 }
 
 // Authenticate validates a presented bearer token against the in-memory snapshot
@@ -700,7 +798,9 @@ func (s *Service) applyKeyUpdate(id string, now time.Time, mutate func(*AuthKey)
 	s.snapshot = next
 }
 
-func (s *Service) applyDeactivate(id string, now time.Time) {
+// applyDeactivate mirrors a deactivation, and a hide when hide is set, into a
+// cloned snapshot and swaps it in.
+func (s *Service) applyDeactivate(id string, now time.Time, hide bool) {
 	if s == nil {
 		return
 	}
@@ -721,9 +821,32 @@ func (s *Service) applyDeactivate(id string, now time.Time) {
 		deactivatedAt := now.UTC()
 		key.DeactivatedAt = &deactivatedAt
 	}
+	if hide && key.HiddenAt == nil {
+		hiddenAt := now.UTC()
+		key.HiddenAt = &hiddenAt
+	}
 	next.byID[id] = key
 	next.bySecretHash[key.SecretHash] = key
 	delete(next.activeByHash, key.SecretHash)
+	s.snapshot = next
+}
+
+// applyDelete drops a removed key from a cloned snapshot and swaps it in.
+func (s *Service) applyDelete(id string) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := cloneSnapshot(s.snapshot)
+	key, exists := next.byID[id]
+	if !exists {
+		return
+	}
+	delete(next.byID, id)
+	delete(next.bySecretHash, key.SecretHash)
+	delete(next.activeByHash, key.SecretHash)
+	next.order = slices.DeleteFunc(next.order, func(other string) bool { return other == id })
 	s.snapshot = next
 }
 

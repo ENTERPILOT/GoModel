@@ -122,6 +122,28 @@ func (s *authKeyTestStore) Deactivate(_ context.Context, id string, now time.Tim
 	return nil
 }
 
+func (s *authKeyTestStore) Hide(ctx context.Context, id string, now time.Time) error {
+	if err := s.Deactivate(ctx, id, now); err != nil {
+		return err
+	}
+	key := s.keys[id]
+	if key.HiddenAt == nil {
+		hiddenAt := now.UTC()
+		key.HiddenAt = &hiddenAt
+	}
+	s.keys[id] = key
+	return nil
+}
+
+func (s *authKeyTestStore) DeleteInactive(_ context.Context, id string, now time.Time) error {
+	key, ok := s.keys[id]
+	if !ok || key.Active(now) {
+		return authkeys.ErrNotFound
+	}
+	delete(s.keys, id)
+	return nil
+}
+
 func (s *authKeyTestStore) Close() error { return nil }
 
 func newAuthKeyHandler(t *testing.T, store authkeys.Store) *Handler {

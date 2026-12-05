@@ -73,6 +73,34 @@ func TestSQLStoreReopenKeepsRows(t *testing.T) {
 	})
 }
 
+// A table created before hidden_at existed gains the column on startup: its
+// keys load as not hidden and can then be hidden.
+func TestSQLStore_HiddenAtMigration(t *testing.T) {
+	ctx := context.Background()
+	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
+		legacyTable := strings.Replace(sqlTable, "hidden_at "+sqlx.TypeInt64+",", "", 1)
+		require.NotEqual(t, sqlTable, legacyTable)
+		require.NoError(t, db.Schema(ctx, legacyTable))
+		_, err := db.Exec(ctx, `INSERT INTO auth_keys (id, name, redacted_value, secret_hash, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", DefaultTokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
+		require.NoError(t, err)
+
+		store, err := NewSQLStore(ctx, db)
+		require.NoError(t, err)
+		legacy := listByID(t, store)["key-legacy"]
+		require.Nil(t, legacy.HiddenAt)
+		require.True(t, legacy.Enabled)
+
+		later := storeTestNow.Add(time.Hour)
+		require.NoError(t, store.Hide(ctx, "key-legacy", later))
+		reopened, err := NewSQLStore(ctx, db)
+		require.NoError(t, err)
+		legacy = listByID(t, reopened)["key-legacy"]
+		require.NotNil(t, legacy.HiddenAt)
+		require.True(t, legacy.HiddenAt.Equal(later))
+	})
+}
+
 // Keys issued before passthrough_access existed keep passthrough after the
 // upgrade, while a key stored without it stays without it across restarts.
 func TestStore_PassthroughAccessBackfill(t *testing.T) {

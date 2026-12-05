@@ -29,6 +29,7 @@ const CONFIG_KEYS = [
   "MCP_TOOL_DISCOVERY",
   "VIRTUAL_MODEL_STRATEGIES",
   "USER_PATH_HEADER",
+  "API_KEY_DELETION_POLICY",
   "LICENSE_BADGE",
   "LICENSE_TRIAL",
   "LICENSE_EXPIRES_AT",
@@ -78,6 +79,13 @@ class RuntimeConfigStore {
   // config has not loaded; callers fall back to the default name.
   userPathHeader() {
     return String((this.config && this.config.USER_PATH_HEADER) || "").trim();
+  }
+
+  // apiKeyDeletionPolicy is what deleting an API key does: "soft" (also for
+  // backends that predate the key), "soft-and-hide", or "hard".
+  apiKeyDeletionPolicy() {
+    const policy = this.flag("API_KEY_DELETION_POLICY");
+    return policy === "soft-and-hide" || policy === "hard" ? policy : "soft";
   }
 
   // cacheVisible is a tri-source gate: an explicit CACHE_ENABLED wins;

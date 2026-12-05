@@ -270,7 +270,17 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptive
 		MCPToolDiscovery:       dashboardMCPToolDiscovery(cfg),
 		VirtualModelStrategies: dashboardVirtualModelStrategies(adaptiveRouting, nil),
 		UserPathHeader:         dashboardUserPathHeader(cfg),
+		APIKeyDeletionPolicy:   dashboardAPIKeyDeletionPolicy(cfg),
 	}
+}
+
+// dashboardAPIKeyDeletionPolicy is the configured API key deletion policy.
+// Loaded config is already normalized; an unset value means the default.
+func dashboardAPIKeyDeletionPolicy(cfg *config.Config) string {
+	if cfg == nil || cfg.Server.APIKeyDeletionPolicy == "" {
+		return string(authkeys.DefaultDeletionPolicy)
+	}
+	return cfg.Server.APIKeyDeletionPolicy
 }
 
 // setDashboardLicense copies the license a distribution registered into the

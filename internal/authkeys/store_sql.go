@@ -33,6 +33,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		enabled ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE,
 		expires_at ` + sqlx.TypeInt64 + `,
 		deactivated_at ` + sqlx.TypeInt64 + `,
+		hidden_at ` + sqlx.TypeInt64 + `,
 		created_at ` + sqlx.TypeInt64 + ` NOT NULL,
 		updated_at ` + sqlx.TypeInt64 + ` NOT NULL
 	)`
@@ -52,12 +53,13 @@ var sqlMigrations = []string{
 	`ALTER TABLE auth_keys ADD COLUMN allowed_models ` + sqlx.TypeJSON,
 	`ALTER TABLE auth_keys ADD COLUMN imported_from TEXT`,
 	`ALTER TABLE auth_keys ADD COLUMN passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE`,
+	`ALTER TABLE auth_keys ADD COLUMN hidden_at ` + sqlx.TypeInt64,
 }
 
 const selectAuthKeyColumns = `
 	SELECT id, name, description, user_path, labels, allowed_models, dashboard_access,
 		passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at, deactivated_at,
-		created_at, updated_at
+		hidden_at, created_at, updated_at
 	FROM auth_keys
 `
 
@@ -98,16 +100,16 @@ func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
 		INSERT INTO auth_keys (
 			id, name, description, user_path, labels, allowed_models, dashboard_access,
 			passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
-			deactivated_at, created_at, updated_at
+			deactivated_at, hidden_at, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (secret_hash) DO NOTHING
 	`, key.ID, key.Name, key.Description,
 		sqlutil.NullableString(key.UserPath), sqlutil.NullableJSONStrings(key.Labels, key.ID),
 		sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
 		key.DashboardAccess, key.PassthroughAccess, key.RedactedValue, key.SecretHash,
 		sqlutil.NullableString(key.ImportedFrom), key.Enabled,
-		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt),
+		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt), sqlutil.UnixOrNil(key.HiddenAt),
 		key.CreatedAt.Unix(), key.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("create auth key: %w", err)
@@ -239,6 +241,43 @@ func (s *SQLStore) Deactivate(ctx context.Context, id string, now time.Time) err
 	return nil
 }
 
+func (s *SQLStore) Hide(ctx context.Context, id string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `
+		UPDATE auth_keys
+		SET enabled = FALSE,
+			deactivated_at = COALESCE(deactivated_at, ?),
+			hidden_at = COALESCE(hidden_at, ?),
+			updated_at = ?
+		WHERE id = ?
+	`, now.Unix(), now.Unix(), now.Unix(), normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("hide auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteInactive repeats the AuthKey.Active test in the statement, so the
+// check and the delete are one atomic step.
+func (s *SQLStore) DeleteInactive(ctx context.Context, id string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `
+		DELETE FROM auth_keys
+		WHERE id = ?
+			AND (enabled = FALSE
+				OR deactivated_at IS NOT NULL
+				OR (expires_at IS NOT NULL AND expires_at <= ?))
+	`, normalizeID(id), now.Unix())
+	if err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *SQLStore) Close() error {
 	return nil
 }
@@ -246,7 +285,7 @@ func (s *SQLStore) Close() error {
 func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	var key AuthKey
 	var userPath, labelsJSON, allowedModelsJSON, importedFrom *string
-	var expiresAt, deactivatedAt *int64
+	var expiresAt, deactivatedAt, hiddenAt *int64
 	var createdAt, updatedAt int64
 	if err := scanner.Scan(
 		&key.ID,
@@ -263,6 +302,7 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 		&key.Enabled,
 		&expiresAt,
 		&deactivatedAt,
+		&hiddenAt,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
@@ -281,6 +321,7 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	}
 	key.ExpiresAt = sqlutil.TimeFromUnixPtr(expiresAt)
 	key.DeactivatedAt = sqlutil.TimeFromUnixPtr(deactivatedAt)
+	key.HiddenAt = sqlutil.TimeFromUnixPtr(hiddenAt)
 	key.CreatedAt = sqlutil.TimeFromUnix(createdAt)
 	key.UpdatedAt = sqlutil.TimeFromUnix(updatedAt)
 	return key, nil

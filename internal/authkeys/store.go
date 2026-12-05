@@ -25,6 +25,9 @@ var (
 	// ErrSecretHashExists indicates a key with the same secret hash is
 	// already stored. Store.Create returns it for a duplicate hash.
 	ErrSecretHashExists = errors.New("an auth key with this secret_hash already exists")
+	// ErrActive indicates a hard deletion targeted a key that can still
+	// authenticate. Deactivate it first.
+	ErrActive = errors.New("auth key is still active; deactivate it before deleting it")
 )
 
 // ValidationError indicates invalid auth key input or state.
@@ -54,6 +57,15 @@ type Store interface {
 	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
+	// Hide deactivates the key, as Deactivate does, and marks it hidden. Both
+	// timestamps keep their first value when the key was already deactivated
+	// or hidden.
+	Hide(ctx context.Context, id string, now time.Time) error
+	// DeleteInactive removes the key only when it cannot authenticate at now:
+	// disabled, deactivated, or expired. It returns ErrNotFound when no such
+	// key exists, an active key included, so an active key is never removed
+	// even by a caller holding a stale view of it.
+	DeleteInactive(ctx context.Context, id string, now time.Time) error
 	Close() error
 }
 

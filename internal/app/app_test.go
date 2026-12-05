@@ -500,6 +500,13 @@ func TestDashboardRuntimeConfig_PricingMarkups(t *testing.T) {
 	}
 }
 
+func TestDashboardRuntimeConfig_APIKeyDeletionPolicy(t *testing.T) {
+	assert.Equal(t, "soft", dashboardRuntimeConfig(nil, false, false, false).APIKeyDeletionPolicy)
+	assert.Equal(t, "soft", dashboardRuntimeConfig(&config.Config{}, false, false, false).APIKeyDeletionPolicy)
+	cfg := &config.Config{Server: config.ServerConfig{APIKeyDeletionPolicy: "hard"}}
+	assert.Equal(t, "hard", dashboardRuntimeConfig(cfg, false, false, false).APIKeyDeletionPolicy)
+}
+
 func TestDashboardRuntimeConfig_FailoverDisabled(t *testing.T) {
 	cfg := &config.Config{
 		Failover: config.FailoverConfig{

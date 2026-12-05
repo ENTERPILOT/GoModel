@@ -115,6 +115,7 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.PUT("/auth-keys/:id/dashboard-access", h.UpdateAuthKeyDashboardAccess)
 	g.PUT("/auth-keys/:id/passthrough-access", h.UpdateAuthKeyPassthroughAccess)
 	g.POST("/auth-keys/:id/deactivate", h.DeactivateAuthKey)
+	g.DELETE("/auth-keys/:id", h.DeleteAuthKey)
 
 	g.GET("/users", h.ListUsers)
 	g.PUT("/users", h.UpsertUser)
