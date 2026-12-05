@@ -1,7 +1,9 @@
 name: PR Title
 
 on:
-  pull_request_target:
+  # pull_request (not pull_request_target): the check only reads the title, so the
+  # read-only token fork PRs get is enough.
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:

@@ -257,6 +257,34 @@ func TestStreamChatCompletionConvertsCohereEvents(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletionKeepsLengthFinishAfterToolCall(t *testing.T) {
+	server, _ := providertest.SSEServer(t, sseBody(
+		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
+		``,
+		`data: {"type":"tool-call-start","index":0,"delta":{"message":{"tool_calls":{"id":"call-1","type":"function","function":{"name":"lookup","arguments":""}}}}}`,
+		``,
+		`data: {"type":"tool-call-delta","index":0,"delta":{"message":{"tool_calls":{"function":{"arguments":"{\"q\":"}}}}}`,
+		``,
+		`data: {"type":"message-end","delta":{"finish_reason":"MAX_TOKENS"}}`,
+		``,
+	))
+
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+	stream, err := provider.StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "command-a",
+		Messages: []core.Message{{Role: "user", Content: "hello"}},
+	})
+	require.NoError(t, err)
+	defer stream.Close()
+
+	body, err := io.ReadAll(stream)
+	require.NoError(t, err)
+
+	output := string(body)
+	assert.Contains(t, output, `"finish_reason":"length"`)
+	assert.NotContains(t, output, `"finish_reason":"tool_calls"`, "truncated tool call reported as complete")
+}
+
 func TestStreamChatCompletionReturnsGenerationFailure(t *testing.T) {
 	server, _ := providertest.SSEServer(t, sseBody(
 		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
@@ -660,6 +688,61 @@ func TestProviderErrorsReportConfiguredInstanceName(t *testing.T) {
 			var gatewayErr *core.GatewayError
 			require.ErrorAs(t, tc.call(newNamedProvider(t, tc.body)), &gatewayErr)
 			assert.Equal(t, "cohere-eu", gatewayErr.Provider)
+		})
+	}
+}
+
+func TestChatCompletionToolResultContent(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		withImage bool
+	}{
+		{name: "text only"},
+		{name: "text and image", withImage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"finish_reason":"COMPLETE"}`)
+			provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+			content := []core.ContentPart{{Type: "text", Text: "sunny"}}
+			if tc.withImage {
+				content = append(content, core.ContentPart{
+					Type:     "image_url",
+					ImageURL: &core.ImageURLContent{URL: "https://example.com/weather.png"},
+				})
+			}
+			resp, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
+				Model: "command-a-plus-05-2026",
+				Messages: []core.Message{
+					{Role: "tool", ToolCallID: "call-1", Content: content},
+				},
+			})
+
+			if tc.withImage {
+				assert.Zero(t, capture.Count())
+				assert.Nil(t, resp)
+				var gatewayErr *core.GatewayError
+				require.ErrorAs(t, err, &gatewayErr)
+				assert.Equal(t, http.StatusBadRequest, gatewayErr.HTTPStatusCode())
+				assert.Contains(t, err.Error(), "messages[0]")
+				assert.Contains(t, err.Error(), "only support text content")
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			require.Equal(t, 1, capture.Count())
+			var request struct {
+				Messages []struct {
+					Role       string `json:"role"`
+					ToolCallID string `json:"tool_call_id"`
+					Content    string `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.Unmarshal(capture.Last(t).Body, &request))
+			require.Len(t, request.Messages, 1)
+			assert.Equal(t, "tool", request.Messages[0].Role)
+			assert.Equal(t, "call-1", request.Messages[0].ToolCallID)
+			assert.JSONEq(t, `{"result":"sunny"}`, request.Messages[0].Content)
 		})
 	}
 }

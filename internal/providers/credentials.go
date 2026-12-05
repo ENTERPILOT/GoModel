@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,11 @@ type ManagedProviderCredential struct {
 	// the gateway-wide default. It may carry credentials, so the admin API
 	// masks it on the way out.
 	ProxyURL string
-	Models   []string
+	// APIKeyProxyURLs[i] is the proxy of APIKeys[i] alone; an empty or
+	// missing entry leaves that key on ProxyURL. Like ProxyURL an entry may
+	// carry credentials.
+	APIKeyProxyURLs []string
+	Models          []string
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: "fallback", "allowlist", or "merge". Empty uses the
 	// global mode.
@@ -93,7 +98,7 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		ServiceAccountJSON:       m.ServiceAccountJSON,
 		ServiceAccountJSONBase64: m.ServiceAccountJSONBase64,
 		GCPScope:                 m.GCPScope,
-		ProxyURL:                 m.ProxyURL,
+		Proxy:                    config.ProviderProxy{URL: m.ProxyURL},
 		Models:                   rawProviderModelsFromIDs(m.Models),
 		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
 	}
@@ -638,6 +643,28 @@ func sameStoredCredential(a, b *ManagedProviderCredential) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+// KeyProxies returns the proxy each API key leaves through, one entry per
+// key: the first proxy named for that key or, for a key without one, the
+// provider's. A key listed twice has one proxy, as it has when the provider
+// is built.
+func (m ManagedProviderCredential) KeyProxies() []string {
+	own := make(map[string]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		key = strings.TrimSpace(key)
+		if own[key] == "" && i < len(m.APIKeyProxyURLs) {
+			own[key] = strings.TrimSpace(m.APIKeyProxyURLs[i])
+		}
+	}
+	proxies := make([]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		proxies[i] = own[strings.TrimSpace(key)]
+		if proxies[i] == "" {
+			proxies[i] = strings.TrimSpace(m.ProxyURL)
+		}
+	}
+	return proxies
+}
+
 // comparableCredential clears what a store round trip may change without
 // changing the credential: the timestamps, an unset session stickiness read
 // back as its enabled default, and an empty list read back as nil or empty.
@@ -652,6 +679,9 @@ func comparableCredential(c ManagedProviderCredential) ManagedProviderCredential
 	}
 	if len(c.Models) == 0 {
 		c.Models = nil
+	}
+	if len(c.APIKeyProxyURLs) == 0 {
+		c.APIKeyProxyURLs = nil
 	}
 	return c
 }
@@ -739,13 +769,28 @@ func (s *CredentialsService) buildProvider(stored, resolved ManagedProviderCrede
 func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCredential) (ProviderConfig, error) {
 	name := strings.TrimSpace(resolved.Name)
 	discovery := s.factory.discoveryConfigsSnapshot()
-	var storedKeys, resolvedKeys []string
+	var storedKeys []string
+	var resolvedKeys []sourcedKey
 	for i, key := range stored.APIKeys {
 		if providerValueSet(key) && i < len(resolved.APIKeys) {
 			storedKeys = append(storedKeys, key)
-			resolvedKeys = append(resolvedKeys, resolved.APIKeys[i])
+			resolvedKey := sourcedKey{Value: resolved.APIKeys[i]}
+			if i < len(resolved.APIKeyProxyURLs) && strings.TrimSpace(resolved.APIKeyProxyURLs[i]) != "" {
+				resolvedKey.ProxyURL = strings.TrimSpace(resolved.APIKeyProxyURLs[i])
+				resolvedKey.ProxySource = CredentialFieldProxyURL + "[" + strconv.Itoa(i) + "]"
+			}
+			resolvedKeys = append(resolvedKeys, resolvedKey)
 		}
 	}
+	// A save rejects one key listed with two proxies
+	// (validateCredentialAPIKeyProxyURLs), but two references can resolve to
+	// one key later, at startup or on rotation. That fails too, so rotation
+	// keeps the running provider rather than send a key through the other
+	// key's proxy.
+	if err := checkKeyProxies(resolvedKeys); err != nil {
+		return ProviderConfig{}, err
+	}
+	resolvedKeys = dedupeKeys(resolvedKeys, resolvedValueSet)
 
 	before := stored.toRawProviderConfig()
 	before.APIKey, before.APIKeys = firstAndAll(storedKeys)
@@ -753,7 +798,9 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 		return ProviderConfig{}, errCredentialsDidNotResolve
 	}
 	after := resolved.toRawProviderConfig()
-	after.APIKey, after.APIKeys = firstAndAll(dedupeResolvedKeys(resolvedKeys))
+	_, after.APIKeys = keyValues(resolvedKeys)
+	after.APIKey, after.APIKeys = firstAndAll(after.APIKeys)
+	after.Proxy.KeyURLs = keyProxyURLs(resolvedKeys)
 	rawCfg, ok := filterProviders(map[string]config.RawProviderConfig{name: after}, discovery, resolvedValueSet)[name]
 	if !ok {
 		return ProviderConfig{}, errCredentialsDidNotResolve
@@ -765,17 +812,6 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 }
 
 var errCredentialsDidNotResolve = errors.New("credentials did not resolve (missing API key or required fields)")
-
-// dedupeResolvedKeys trims resolved API keys, drops empty ones, and collapses
-// repeats into the first occurrence. A "${" in a resolved key is kept.
-func dedupeResolvedKeys(keys []string) []string {
-	sourced := make([]sourcedKey, len(keys))
-	for i, key := range keys {
-		sourced[i] = sourcedKey{Value: key}
-	}
-	_, values := keyValues(dedupeKeys(sourced, resolvedValueSet))
-	return values
-}
 
 // firstAndAll returns keys as RawProviderConfig holds them: the first in
 // APIKey, every one in APIKeys.

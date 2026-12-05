@@ -170,10 +170,13 @@ Endpoint przyjmuje te same opcjonalne pola co `POST /admin/auth-keys` (`descript
 `user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) i
 odpowiada `201` z kluczem, który potem pokazuje `"imported_from": "litellm"`.
 `redacted_value` to `key_name` z LiteLLM, np. `sk-...k6Hd`, a domyślnie
-`sk-...`. Wpis w `allowed_models` wskazujący model wirtualny jest zastępowany
-modelami, do których ten model kieruje, ponieważ listy modeli kluczy w LiteLLM wskazują grupy modeli,
-a [listy dozwolonych modeli](/pl/features/users#selektory) dopasowują rozwiązany model. Lista jest
-rozwiązywana jednorazowo: późniejsza zmiana celu modelu wirtualnego nie zmienia klucza.
+`sk-...`. Wpis w `allowed_models` wskazujący model wirtualny pozostaje bez zmian, więc klucz
+może [wywołać model wirtualny](/pl/features/users#modele-wirtualne), ale nie modele, które za nim
+stoją, tak jak klucz LiteLLM wskazujący grupę modeli. Wpis, który pasuje też do modelu z katalogu,
+np. model wirtualny o nazwie `gpt-4o`, jest zastępowany modelami, do których kieruje model wirtualny,
+ponieważ sama nazwa pozwalałaby też na ten model u dowolnego providera. Jednorazowo rozwiązywany jest tylko
+taki wpis; zachowana nazwa podąża za modelem wirtualnym, gdy zmieniają się jego cele. Jeśli ten model
+wirtualny nie kieruje nigdzie, import jest odrzucany z kodem `400`.
 Ponowny import wcześniej zaimportowanego tokenu aktualizuje ten klucz i
 odpowiada `200`: aktualizowane są nazwa, ścieżka, etykiety, dozwolone modele i data wygaśnięcia. Dostęp
 do dashboardu i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
@@ -244,7 +247,7 @@ i bez nagłówka) są widoczne tylko dla globalnych administratorów.
 Ten sam zakres dotyczy obiektów cyklu życia `/v1`; zobacz
 [User Path → Własność obiektów](/pl/features/user-path#własność-obiektów).
 
-Strony Dashboard UI (`/admin/dashboard`) i zasoby statyczne (`/admin/static/*`) **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
+Strony Dashboard UI (`/admin/dashboard`), zasoby statyczne (`/admin/static/*`) oraz przekierowania do dashboardu z `/`, `/admin` i `/admin/` **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
 
 <Warning>
   Jeśli Twoja instancja GoModel jest publicznie dostępna, pamiętaj, że Dashboard
@@ -823,6 +826,15 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   hasłem (`xxxxx`) zachowuje zapisane hasło, także gdy zmienia się schemat,
   host, port lub nazwa użytkownika. Wartość złożona wyłącznie z referencji do
   sekretów jest pokazywana bez zmian.
+- `proxy_url` to jeden URL proxy albo tablica, która nadaje pojedynczym
+  kluczom API własne proxy: wpis *n* to proxy wpisu *n* z `api_keys`, a klucz
+  z pustym wpisem używa ustawień proxy całego gatewaya. Hasła w tablicy są
+  maskowane tak samo. Zamaskowany URL odesłany bez zmian zachowuje hasło, z
+  którym został zapisany, także po przeniesieniu do innego klucza; zmieniony
+  zachowuje hasło proxy zapisanego dla tego samego klucza. Zamaskowany URL,
+  który pasuje do kilku zapisanych proxy, zachowuje hasło proxy tego samego
+  klucza, a dla klucza bez zapisanego proxy zapis jest odrzucany. Zobacz
+  [Proxy wychodzące](/pl/providers/outbound-proxy).
 - `billable: false` oznacza providera, za którego koszt wywołujący nie jest
   ci winien; zobacz [Budżety](/pl/features/budgets#providerzy-nierozliczani).
 - `DELETE` zwraca `204` albo `404` dla nieznanej nazwy.
@@ -1101,6 +1113,15 @@ Dashboard to renderowana po stronie serwera strona HTML wbudowana w plik binarny
 ```
 http://localhost:8080/admin/dashboard
 ```
+
+Gdy Dashboard UI jest włączony, otwarcie głównej ścieżki gatewaya, `/admin` lub
+`/admin/` przekierowuje tutaj, na przykład `http://localhost:8080/`. Przy
+`BASE_PATH=/g` każda ścieżka ma prefiks: dashboard jest pod
+`/g/admin/dashboard`, a `/g/` i `/g/admin` do niego przekierowują. Przekierowanie to `302`,
+więc wyłączenie UI lub zmiana `BASE_PATH` działa w przeglądarkach od razu.
+Przekierowywane są tylko `GET` i `HEAD`; inne metody na tych ścieżkach nie są.
+Ścieżka obsługiwana już przez inną trasę, na przykład `METRICS_ENDPOINT=/` lub
+trasę rozszerzenia, zachowuje tę trasę zamiast przekierowania.
 
 Zapewnia wizualny przegląd statystyk użycia i zarejestrowanych modeli na podstawie tych samych danych co powyższe endpointy REST API.
 

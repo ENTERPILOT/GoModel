@@ -8,6 +8,9 @@ const (
 	providerCostTicksMember   = "cost_in_usd_ticks" // xAI
 	providerCostDetailsMember = "cost_details"      // OpenRouter's breakdown of its cost
 	providerCostMicrosMember  = "cost_microdollars" // TrustedRouter
+	// TrustedRouter repeats its cost as total_cost_microdollars, in the usage
+	// object and in its provider_usage breakdown.
+	providerCostTotalMicrosMember = "total_cost_microdollars"
 )
 
 // RawUsageMember is the member of a usage object that holds the provider's
@@ -16,6 +19,10 @@ const (
 // counts. The members of ProviderCostFields that belong to a usage object are
 // found in it too.
 const RawUsageMember = "raw_usage"
+
+// ProviderUsageMember is the member of a usage object in which TrustedRouter
+// reports its routing breakdown, the provider's costs included.
+const ProviderUsageMember = "provider_usage"
 
 // ProviderCostField is one member in which a provider reports what a request
 // cost.
@@ -43,6 +50,7 @@ var providerCostFields = []ProviderCostField{
 	{Name: providerCostMember},
 	{Name: providerCostTicksMember},
 	{Name: providerCostMicrosMember},
+	{Name: providerCostTotalMicrosMember},
 	{Name: providerCostDetailsMember, Object: true},
 	{Name: providerCostMember, Root: true},
 }

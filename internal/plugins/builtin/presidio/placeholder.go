@@ -3,7 +3,6 @@ package presidio
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -14,14 +13,26 @@ const DefaultPlaceholderFormat = "<{entity}_{n}>"
 const (
 	entityToken = "{entity}"
 	numberToken = "{n}"
+	// idToken is the keyed-hash alternative to {n}: see placeholderID.
+	idToken = "{id}"
+	// idLength is the length of a hashed ID in base32 characters: 60 bits,
+	// so two distinct values colliding needs about 1.26 billion of them for
+	// an even chance.
+	idLength = 12
+	// idClass matches one character of a hashed ID: base32, lower case in
+	// the placeholder; the patterns are case-insensitive like the rest.
+	idClass = "[a-z2-7]"
 )
 
-// placeholderFormat renders numbered placeholders and finds them again in
-// the spellings models and renderers turn them into: any letter case,
-// Markdown-escaped ("\<PERSON\_1\>"), HTML-escaped ("&lt;PERSON_1&gt;"),
-// and, in raw JSON, with \u-escaped punctuation ("<PERSON_1>").
+// placeholderFormat renders placeholders, numbered ("<PERSON_1>") or hashed
+// ("<PERSON_x7k2p5q4m3ab>"), and finds them again in the spellings models
+// and renderers turn them into: any letter case, Markdown-escaped
+// ("\<PERSON\_1\>"), HTML-escaped ("&lt;PERSON_1&gt;"), and, in raw JSON,
+// with \u-escaped punctuation ("<PERSON_1>").
 type placeholderFormat struct {
 	format string
+	// hashed selects {id} over {n}.
+	hashed bool
 	// text finds placeholders in plain text, json in raw JSON text
 	// (streamed tool-call arguments), and any in either, for reserving.
 	// The groups capture the entity type and the number, in the order
@@ -47,19 +58,31 @@ const (
 // placeholder format may use.
 var htmlEntities = map[byte]string{'<': "&lt;", '>': "&gt;", '&': "&amp;"}
 
-// parsePlaceholderFormat validates format: one {entity} and one {n} with
-// something between them, the rest printable ASCII other than \, ", { and },
-// starting and ending with a punctuation character so a placeholder has
-// clear edges.
+// parsePlaceholderFormat validates format: one {entity} and one {n} or
+// {id} with something between them, the rest printable ASCII other than
+// \, ", { and }, starting and ending with a punctuation character so a
+// placeholder has clear edges.
 func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
-	if strings.Count(format, entityToken) != 1 || strings.Count(format, numberToken) != 1 {
-		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, numberToken)
+	n, id := strings.Count(format, numberToken), strings.Count(format, idToken)
+	switch {
+	case n == 1 && id == 1:
+		return nil, fmt.Errorf("must use %s or %s, not both", numberToken, idToken)
+	case n+id != 1 && id > 0:
+		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, idToken)
+	case n+id != 1 || strings.Count(format, entityToken) != 1:
+		tok := numberToken
+		if id > 0 {
+			tok = idToken
+		}
+		return nil, fmt.Errorf("must contain %s and %s once each", entityToken, tok)
 	}
 	// Adjacent, PERSON1 number 1 and PERSON number 11 would look the same.
-	if strings.Contains(format, entityToken+numberToken) || strings.Contains(format, numberToken+entityToken) {
-		return nil, fmt.Errorf("must separate %s and %s, such as %s", entityToken, numberToken, DefaultPlaceholderFormat)
+	for _, tok := range []string{numberToken, idToken} {
+		if strings.Contains(format, entityToken+tok) || strings.Contains(format, tok+entityToken) {
+			return nil, fmt.Errorf("must separate %s and %s, such as %s", entityToken, tok, DefaultPlaceholderFormat)
+		}
 	}
-	literal := strings.NewReplacer(entityToken, "", numberToken, "").Replace(format)
+	literal := strings.NewReplacer(entityToken, "", numberToken, "", idToken, "").Replace(format)
 	for i := 0; i < len(literal); i++ {
 		c := literal[i]
 		if c < 0x20 || c > 0x7e || strings.IndexByte(`\"{}`, c) >= 0 {
@@ -71,12 +94,21 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	if !punct(first) || !punct(last) || first == '{' || last == '}' {
 		return nil, fmt.Errorf("must start and end with a punctuation character, such as <...> or [...]")
 	}
-	f := &placeholderFormat{format: format, hints: string(format[0]) + `\&`, numberFirst: strings.Index(format, numberToken) < strings.Index(format, entityToken)}
+	f := &placeholderFormat{format: format, hashed: id == 1, hints: string(format[0]) + `\\&`}
+	f.numberFirst = strings.Index(format, f.numberTok()) < strings.Index(format, entityToken)
 	f.edges = f.entityEdges()
 	f.text = regexp.MustCompile(f.pattern(modeText))
 	f.json = regexp.MustCompile(f.pattern(modeJSON))
 	f.any = regexp.MustCompile(f.pattern(modeAny))
 	return f, nil
+}
+
+// numberTok is the token that names the ID: {n}, or {id} in a hashed format.
+func (f *placeholderFormat) numberTok() string {
+	if f.hashed {
+		return idToken
+	}
+	return numberToken
 }
 
 // punct reports whether c is ASCII punctuation (the underscore included),
@@ -99,6 +131,9 @@ func (f *placeholderFormat) pattern(mode patternMode) string {
 		case strings.HasPrefix(rest, numberToken):
 			b.WriteString("([0-9]+)")
 			rest = rest[len(numberToken):]
+		case strings.HasPrefix(rest, idToken):
+			fmt.Fprintf(&b, "(%s{%d})", idClass, idLength)
+			rest = rest[len(idToken):]
 		default:
 			b.WriteString(literalPattern(rest[0], mode))
 			rest = rest[1:]
@@ -127,9 +162,9 @@ func (f *placeholderFormat) entityClass() string {
 
 // entityEdges returns the punctuation entityClass leaves out.
 func (f *placeholderFormat) entityEdges() string {
-	entity, number := strings.Index(f.format, entityToken), strings.Index(f.format, numberToken)
+	entity, number := strings.Index(f.format, entityToken), strings.Index(f.format, f.numberTok())
 	edges := f.format[:min(entity, number)] + f.format[entity+len(entityToken):]
-	edges = strings.Replace(edges, numberToken, "", 1)
+	edges = strings.Replace(edges, f.numberTok(), "", 1)
 	var out []byte
 	for i := 0; i < len(edges); i++ {
 		if punct(edges[i]) {
@@ -165,18 +200,19 @@ func literalPattern(c byte, mode patternMode) string {
 	return "(?:" + strings.Join(alts, "|") + ")"
 }
 
-// render writes the placeholder for number n of entity. A character the
-// patterns cannot find in a type (whitespace, \, ", &, ; and the edge
-// punctuation, such as the "-" of "ZIP-CODE" in "<{entity}-{n}>") is
-// written as an underscore, which a type may always hold.
-func (f *placeholderFormat) render(entity string, n int) string {
+// render writes the placeholder for the ID n of entity, a number or a
+// hashed ID. A character the patterns cannot find in a type (whitespace,
+// \, ", &, ; and the edge punctuation, such as the "-" of "ZIP-CODE" in
+// "<{entity}-{n}>") is written as an underscore, which a type may always
+// hold.
+func (f *placeholderFormat) render(entity string, n string) string {
 	entity = strings.Map(func(r rune) rune {
 		if r != '_' && strings.ContainsRune(" \t\n\f\r\\\"&;"+f.edges, r) {
 			return '_'
 		}
 		return r
 	}, entity)
-	return strings.NewReplacer(entityToken, entity, numberToken, strconv.Itoa(n)).Replace(f.format)
+	return strings.NewReplacer(entityToken, entity, numberToken, n, idToken, n).Replace(f.format)
 }
 
 // key is the lookup key of a placeholder: its canonical spelling,
@@ -195,7 +231,7 @@ func (f *placeholderFormat) matchKey(text string, loc []int) string {
 	if f.numberFirst {
 		number, entity = entity, number
 	}
-	return strings.ToUpper(strings.NewReplacer(entityToken, unescapeEntity.Replace(entity), numberToken, number).Replace(f.format))
+	return strings.ToUpper(strings.NewReplacer(entityToken, unescapeEntity.Replace(entity), f.numberTok(), number).Replace(f.format))
 }
 
 // mayContain reports whether text may hold a placeholder, cheaply.
