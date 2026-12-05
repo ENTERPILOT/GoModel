@@ -249,6 +249,56 @@ und ohne Header gesendet wurde) sind nur für globale Admins sichtbar.
 Derselbe Bereich gilt für `/v1`-Lebenszyklusobjekte; siehe
 [User Path → Objekteigentum](/de/features/user-path#objekteigentum).
 
+### Admin-Berechtigungen
+
+Jeder Admin-Endpunkt verlangt eine Berechtigung der Form `<Bereich>:<Aktion>`.
+Der Master-Key und verwaltete API-Keys besitzen alle Berechtigungen in ihrem
+Bereich, für sie ändert sich nichts. Eine Identität, die eine Erweiterung
+anmeldet, etwa ein SSO-Login in [GoModel Pro](/de/pro/overview), kann auf
+einzelne Berechtigungen beschränkt sein, jede mit eigenem User Path: Eine
+Person darf dann zum Beispiel die Nutzung des gesamten Gateways lesen, Keys
+aber nur auf ihrem eigenen Pfad verwalten.
+
+| Berechtigung | Endpunkte |
+| --- | --- |
+| `usage:read` | `/admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+Eine Leseberechtigung deckt die `GET`-Endpunkte ihres Bereichs ab, eine
+Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
+`request_logs:read` zeigt das Request-Log ohne Bodies, erst
+`request_bodies:read` zeigt Prompts und Antworten.
+
+- Eine Anfrage ohne die Berechtigung liefert `403` mit dem Code
+  `admin_permission_denied`.
+- Der User Path der Berechtigung ersetzt für diesen Endpunkt den Bereich der
+  Zugangsdaten; es gelten die Regeln aus
+  [Bereichsbeschränkter Admin-Zugriff](/de/advanced/admin-endpoints#bereichsbeschränkter-admin-zugriff).
+  Ein Gateway-weiter Endpunkt verlangt die Berechtigung daher auf `/`; gilt
+  sie nur für einen Teilbaum, liefert er `403 admin_scope_denied`.
+- Das Erstellen oder Importieren eines Keys mit `dashboard_access` oder
+  `passthrough_access` verlangt zusätzlich `keys:grant_access` für den User
+  Path des Keys. Ein solcher Key ist Admin dieses Teilbaums, was `keys:write`
+  allein nicht vergeben darf.
+- Admin-Endpunkte einer Erweiterung verlangen `settings:read` für `GET` und
+  sonst `settings:write`, jeweils auf `/`.
+
+`GET /admin/access` und `GET /admin/runtime/config` verlangen keine Berechtigung.
+
 Die Seiten der Dashboard-UI (`/admin/dashboard`), die statischen Assets (`/admin/static/*`) und die Weiterleitungen von `/`, `/admin` und `/admin/` zum Dashboard **überspringen die Authentifizierung**, damit die Dashboard-Oberfläche erreichbar ist, ohne API-Keys im Browser zu konfigurieren – die Daten, die sie lädt, erfordern weiterhin einen Key mit Dashboard-Zugriff.
 
 <Warning>
@@ -283,6 +333,23 @@ Gibt den Admin-Bereich des Aufrufers zurück, damit sich Skripte und das Dashboa
 
 `scope` ist `global` (Master-Key oder ein Key ohne `user_path`) oder
 `user_path`; `user_path` ist nur bei bereichsbeschränkten Zugangsdaten vorhanden.
+
+Eine auf [Admin-Berechtigungen](/de/advanced/admin-endpoints#admin-berechtigungen)
+beschränkte Identität erhält zusätzlich `role`, den Namen ihres
+Berechtigungssatzes, und `permissions`: jede Berechtigung mit dem User Path,
+für den sie gilt:
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+Ohne `permissions` besitzen die Zugangsdaten jede Berechtigung in `scope`. Ein
+leeres `permissions`-Objekt bedeutet, dass sie keine besitzen.
 
 ### GET /admin/usage/summary
 

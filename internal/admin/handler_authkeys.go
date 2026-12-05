@@ -12,6 +12,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
@@ -127,6 +128,9 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
 		return handleError(c, err)
 	}
+	if err := requireAccessFlagsGrant(c, userPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+		return handleError(c, err)
+	}
 
 	issued, err := h.authKeys.Create(c.Request().Context(), authkeys.CreateInput{
 		Name:              req.Name,
@@ -198,6 +202,10 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 				return handleError(c, err)
 			}
 		}
+	}
+
+	if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+		return handleError(c, err)
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -386,6 +394,18 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 		return scopeDeniedError()
 	}
 	return nil
+}
+
+// requireAccessFlagsGrant lets an identity limited to named permissions hand
+// out dashboard or passthrough access only when it holds keys:grant_access
+// over the key's user path: such a key is an admin of that subtree, or
+// reaches the provider account directly, which keys:write alone must not
+// give away.
+func requireAccessFlagsGrant(c *echo.Context, userPath string, dashboardAccess, passthroughAccess bool) error {
+	if !dashboardAccess && !passthroughAccess {
+		return nil
+	}
+	return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
 }
 
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited

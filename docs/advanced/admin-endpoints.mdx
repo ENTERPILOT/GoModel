@@ -250,6 +250,53 @@ key and no header) are visible to global admins only.
 The same scope applies to `/v1` lifecycle objects; see
 [User Path → Object ownership](/features/user-path#object-ownership).
 
+### Admin permissions
+
+Every admin endpoint needs one permission, named `<area>:<action>`. The master
+key and managed API keys hold all of them over their scope, so nothing changes
+for them. An identity an extension signs in, such as a [GoModel Pro](/pro/overview)
+SSO login, can be limited to some of them, each over its own user path: one
+person may read usage for the whole gateway and manage keys on their own path
+only.
+
+| Permission | Endpoints |
+| --- | --- |
+| `usage:read` | `/admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/name`, `/labels`, `/allowed-models`, `/deactivate` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+A read permission covers the `GET` endpoints of its area and a write permission
+the ones that change it; `write` does not include `read`. `request_logs:read`
+gives the request log without bodies, and `request_bodies:read` is what shows
+prompts and responses.
+
+- A request without the permission returns `403` with code
+  `admin_permission_denied`.
+- The permission's user path replaces the credential's scope for that
+  endpoint, and the rules of [Scoped admin access](#scoped-admin-access) apply
+  to it. A gateway-wide endpoint therefore needs the permission over `/`;
+  held over a subtree, it returns `403 admin_scope_denied`.
+- Creating or importing a key with `dashboard_access` or `passthrough_access`
+  also needs `keys:grant_access` over the key's user path. Such a key is an
+  admin of that subtree, which `keys:write` alone must not hand out.
+- Admin endpoints added by an extension need `settings:read` for a `GET` and
+  `settings:write` otherwise, over `/`.
+
+`GET /admin/access` and `GET /admin/runtime/config` need no permission.
+
 The dashboard UI pages (`/admin/dashboard`), static assets (`/admin/static/*`), and the redirects to the dashboard from `/`, `/admin`, and `/admin/` **skip authentication** so the dashboard shell is accessible without configuring API keys in the browser — the data it loads still requires a key with dashboard access.
 
 <Warning>
@@ -284,6 +331,22 @@ Returns the caller's admin scope so scripts and the dashboard can adapt. See
 
 `scope` is `global` (master key, or a key without a `user_path`) or
 `user_path`; `user_path` is present only for scoped credentials.
+
+An identity limited to [admin permissions](#admin-permissions) also gets
+`role`, a name for its permission set, and `permissions`, each permission it
+holds with the user path it is held over:
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+Without `permissions`, the credential holds every permission over `scope`. An
+empty `permissions` object means it holds none.
 
 ### GET /admin/usage/summary
 
