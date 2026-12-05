@@ -757,9 +757,10 @@ reply (one the model made up, or one from the system prompt). Set
 working on one request share the placeholders, in the format of the first
 instance that runs, so give them the same format. A reply that still carries
 a placeholder after the response phase — one the model made up, one a tool
-in `restore_tools_exclude` keeps, or a fresh one from anonymize without
-restore — is not stored in the response cache, whatever the scope: another
-request could replay it with placeholders it cannot resolve.
+in `restore_tools_exclude` keeps, a fresh one from anonymize without
+restore, or one in reasoning kept as it is for a Responses client — is not
+stored in the response cache, whatever the scope: another request could
+replay it with placeholders it cannot resolve.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
@@ -784,8 +785,10 @@ same path share IDs, and a placeholder only ever restores for the path it was
 made for. A request without a user path — the master key — is a path of its
 own. The instances that handle one request must share the scope: the first
 one that allocates placeholders keys the request's table, and an allocating
-instance with another scope is refused rather than silently inheriting IDs
-that would not keep its own clients apart. Switching the scope changes every
+instance with another scope is refused — with a block on every phase,
+whatever the stage's `fail_mode`, since an open stage would otherwise run on
+without its analysis — rather than silently inheriting IDs that would not
+keep its own clients apart. Switching the scope changes every
 ID, so placeholders from earlier requests no longer resolve; do it in a quiet
 moment.
 

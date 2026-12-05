@@ -20,6 +20,10 @@ const (
 	Code = "presidio_pii"
 	// CodeBlocked marks a detection of a block_entities type.
 	CodeBlocked = "presidio_blocked_entity"
+	// CodeScopeMismatch marks a request whose allocating presidio instances
+	// disagree on id_salt or id_salt_scope: a configuration error, refused
+	// whatever fail_mode says.
+	CodeScopeMismatch = "presidio_scope_mismatch"
 )
 
 // mappingKey is the Exchange.Values key of the request's placeholder table.
@@ -131,6 +135,9 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 		return pluginapi.Allow(), nil
 	}
 	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return scopeBlock(err), nil
+	}
 	if err != nil {
 		return pluginapi.Decision{}, err
 	}
@@ -187,6 +194,9 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 		return pluginapi.Allow(), nil
 	}
 	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return scopeBlock(err), nil
+	}
 	if err != nil {
 		return pluginapi.Decision{}, err
 	}
@@ -209,14 +219,25 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 		}
 	}
+	var kept []pluginapi.TextTarget
 	if restoresReasoning(x) {
 		for _, t := range x.Response.ReasoningTargets() {
 			j := textJob(t, grant{}, x.Response.SetTargetText)
 			j.restoreOnly = true
 			jobs = append(jobs, j)
 		}
+	} else {
+		// A Responses client replays reasoning as it is, so its
+		// placeholders stay; they are counted, so the reply stays out of
+		// the response cache like any other that keeps one.
+		kept = x.Response.ReasoningTargets()
 	}
 	rep := newReport()
+	for _, t := range kept {
+		rep.mu.Lock()
+		rep.left += m.format.countIn(t.Text, false)
+		rep.mu.Unlock()
+	}
 	if err := p.run(ctx, jobs, m, rep, pass{restore: p.restore, requestID: x.Meta.RequestID}); err != nil {
 		return pluginapi.Decision{}, err
 	}
@@ -240,6 +261,20 @@ func (p *Plugin) roleFilter() roleFilter {
 
 // operationResponses is the [pluginapi.Meta] Operation of /v1/responses.
 const operationResponses = "responses"
+
+// errScopeMismatch is the one configuration error a request can meet at
+// runtime; it is answered with a block, never with an error that fail_mode
+// could turn into a pass.
+var errScopeMismatch = errors.New("id_salt_scope or id_salt differs between the presidio instances of one request")
+
+// scopeBlock is the decision for errScopeMismatch: a block on every phase
+// and whatever fail_mode or action the instance has, because an instance
+// that did not run would let its entities through unanonymized.
+func scopeBlock(err error) pluginapi.Decision {
+	return pluginapi.Block(0, CodeScopeMismatch, err.Error())
+}
+
+func isScopeMismatch(err error) bool { return errors.Is(err, errScopeMismatch) }
 
 // restoresReasoning reports whether response reasoning gets values back. A
 // Responses client replays reasoning items (summaries included) as they
@@ -454,7 +489,7 @@ func (p *Plugin) mapping(x *pluginapi.Exchange) (*mapping, error) {
 				return m, nil
 			}
 			if !bytes.Equal(m.salt, salt) {
-				return nil, fmt.Errorf("%s: id_salt_scope or id_salt differs between the presidio instances of one request: the placeholder table is keyed by another instance, so its IDs would not keep this instance's clients apart", Name)
+				return nil, fmt.Errorf("%s: %w: the placeholder table is keyed by another instance, so its IDs would not keep this instance's clients apart", Name, errScopeMismatch)
 			}
 			return m, nil
 		}

@@ -805,8 +805,9 @@ damit sie sichtbar bleiben. Die Instanzen, die an einem Request arbeiten, teilen
 sich die Platzhalter im Format der zuerst laufenden Instanz. Geben Sie ihnen
 daher dasselbe Format. Eine Antwort, die nach der Response-Phase noch einen
 Platzhalter trägt — einen vom Modell erfundenen, einen, den ein Tool in
-`restore_tools_exclude` behält, oder einen frischen aus der Anonymisierung
-ohne Restore — wird nicht im Response-Cache gespeichert, unabhängig vom Scope:
+`restore_tools_exclude` behält, einen frischen aus der Anonymisierung ohne
+Restore oder einen im Reasoning, das ein Responses-Client unverändert
+zurückschickt — wird nicht im Response-Cache gespeichert, unabhängig vom Scope:
 Ein anderer Request könnte sie mit Platzhaltern wiederholen, die er nicht
 auflösen kann.
 
@@ -837,8 +838,10 @@ für den er gemacht wurde. Ein Request ohne User-Pfad — der Master-Key — ist
 eigener Pfad. Die Instanzen, die einen Request gemeinsam verarbeiten, müssen
 den Scope teilen: Die erste, die Platzhalter vergibt, schlüsselt die Tabelle
 des Requests; eine platzhaltervergebende Instanz mit anderem Scope wird
-abgelehnt, statt stillschweigend IDs zu erben, die ihre eigenen Clients nicht
-trennen würden. Ein Wechsel des Scopes ändert jede ID,
+abgelehnt — mit einem Block in jeder Phase, unabhängig vom `fail_mode` der
+Stage, weil eine offene Stage sonst ohne ihre Analyse weiterliefe — statt
+stillschweigend IDs zu erben, die ihre eigenen Clients nicht trennen würden.
+Ein Wechsel des Scopes ändert jede ID,
 Platzhalter aus früheren Requests lösen dann nicht mehr auf; tun Sie das in
 einem ruhigen Moment.
 

@@ -859,13 +859,35 @@ func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
 		require.NotEqual(t, idA, placeholderIn(y.Prompt.Message("m1").Text()), "the allocator's key decided, so the other client got its own ID")
 	})
 
-	t.Run("two allocators with different keys are refused", func(t *testing.T) {
+	t.Run("two allocators with different keys are refused with a block, whatever the stage's fail_mode", func(t *testing.T) {
+		// An error would be the host's to weigh against the stage's
+		// fail_mode, and an open stage would run on without the second
+		// instance's analysis: its entities would reach the provider in
+		// clear. The refusal is a block instead, so nothing softens it.
 		x := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
 		x.Meta.UserPath = "/kunde-a"
 		_, err := instance.OnPrompt(context.Background(), x)
 		require.NoError(t, err)
-		_, err = path.OnPrompt(context.Background(), x)
-		require.ErrorContains(t, err, "id_salt_scope or id_salt differs")
+		d, err := path.OnPrompt(context.Background(), x)
+		require.NoError(t, err, "a decision, not an error")
+		assert.Equal(t, pluginapi.ActionBlock, d.Action)
+		assert.Equal(t, CodeScopeMismatch, d.Code)
+		assert.Contains(t, d.Message, "id_salt_scope or id_salt differs")
+		assert.Regexp(t, `<PERSON_[a-z2-7]{12}>`, x.Prompt.Message("m1").Text(), "the first instance's rewrite stays")
+		x.Response = plugintest.Completion("Hi")
+		d, err = path.OnResponse(context.Background(), x)
+		require.NoError(t, err)
+		assert.Equal(t, pluginapi.ActionBlock, d.Action, "the response phase refuses the same request")
+
+		x2 := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
+		x2.Meta.UserPath = "/kunde-a"
+		_, err = instance.OnPrompt(context.Background(), x2)
+		require.NoError(t, err)
+		x2.Response = plugintest.Completion("")
+		sd, err := path.OnStreamEvent(context.Background(), x2, &pluginapi.StreamEvent{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi"})
+		require.NoError(t, err)
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action, "the stream ends on the block too")
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
 	})
 
 	t.Run("a restorer inherits the table whatever its own key", func(t *testing.T) {
@@ -923,4 +945,41 @@ func TestKeptPlaceholdersAreNotCached(t *testing.T) {
 	d, err = p.OnResponse(context.Background(), x)
 	require.NoError(t, err)
 	assert.True(t, d.NoStore, "a tool that keeps its placeholders keeps them out of the cache too")
+}
+
+// Reasoning under the Responses API is kept as it is (a Responses client
+// replays it), so its placeholders stay: they are counted, and the reply is
+// kept out of the response cache like any other that keeps a placeholder.
+func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	cfg := `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true}`
+	p := newPlugin(t, a, cfg)
+
+	x := plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{{Kind: pluginapi.PartReasoning, Text: "About <PERSON_aaaaaaaaaaaa>"}}, x.Response.Choices[0].Message.Parts...)
+	d, err := p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
+	assert.True(t, d.NoStore, "the reasoning keeps a placeholder")
+	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa>", x.Response.Choices[0].Message.Parts[0].Text, "not touched")
+
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{{Kind: pluginapi.PartReasoning, Text: "About her"}}, x.Response.Choices[0].Message.Parts...)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.False(t, d.NoStore, "clean reasoning stays cacheable")
+
+	sx := plugintest.Exchange(nil, nil)
+	sx.Meta.Operation = operationResponses
+	res, err := plugintest.RunStream(context.Background(), p, sx, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa> now"},
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Done."},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "streamed: counted too")
+	assert.Equal(t, pluginapi.ActionAllow, res.End.Action)
+	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa> now", res.Reasoning[0], "delivered as it came")
 }

@@ -778,8 +778,9 @@ w odpowiedzi (wymyślony przez model albo pochodzący z system promptu). Ustaw
 działające na jednym requeście współdzielą placeholdery w formacie pierwszej
 uruchomionej instancji, więc nadaj im ten sam format. Odpowiedź, która po fazie
 response nadal zawiera placeholder — wymyślony przez model, zachowany przez
-narzędzie z `restore_tools_exclude` albo świeży z anonimizacji bez przywracania —
-nie trafia do cache odpowiedzi, niezależnie od zakresu: inny request mógłby ją
+narzędzie z `restore_tools_exclude`, świeży z anonimizacji bez przywracania
+albo w reasoningu zachowanym bez zmian dla klienta Responses — nie trafia do
+cache odpowiedzi, niezależnie od zakresu: inny request mógłby ją
 powtórzyć z placeholderami, których nie rozwiąże.
 
 **Identyfikatory hashowane.** `placeholder_format: "<{entity}_{id}>"` zapisuje
@@ -807,8 +808,9 @@ rozwiązuje się tylko dla ścieżki, dla której powstał. Request bez ścieżk
 użytkownika — klucz master — jest osobną ścieżką. Instancje obsługujące request
 wspólnie muszą współdzielić zakres: pierwsza, która przydziela placeholdery,
 kluczuje tabelę requestu, a instancja przydzielająca z innym zakresem jest
-odrzucana zamiast po cichu dziedziczyć identyfikatory, które nie oddzieliłyby
-jej własnych klientów. Zmiana zakresu zmienia każdy identyfikator, więc
+odrzucana — blokiem w każdej fazie, niezależnie od `fail_mode` etapu, bo
+otwarty etap działałby dalej bez jej analizy — zamiast po cichu dziedziczyć
+identyfikatory, które nie oddzieliłyby jej własnych klientów. Zmiana zakresu zmienia każdy identyfikator, więc
 placeholdery z wcześniejszych requestów przestają się rozwiązywać; zrób to w
 spokojnym momencie.
 
