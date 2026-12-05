@@ -146,6 +146,9 @@ func TestStreamToolCallArgumentDeltas(t *testing.T) {
 			[]string{`{"q":"\u00`, `e9"}`}, `{"q":"\u00e9"}`, pluginapi.ActionAllow, nil},
 		{"a capture copies encoded text as it is", `{"mode": "regex", "rules": "(ACME[^\"]*) => $1!", "on_match": "replace"}`,
 			[]string{`{"q":"ACME\n`, `next"}`}, `{"q":"ACME\nnext!"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
+		{"the context grows with stream_lookbehind", `{"mode": "regex", "rules": "<[A-Z_]+_[0-9]+> => [Name]", "on_match": "replace", "stream_lookbehind": 70000}`,
+			[]string{`{"q":"` + strings.Repeat("x", 66000), strings.Repeat("x", 500) + `<PERSON_1>"}`},
+			`{"q":"` + strings.Repeat("x", 66500) + `[Name]"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
 		{"a number is not a literal", `{"mode": "regex", "rules": "7 => X", "on_match": "replace"}`,
 			[]string{`{"n":7,"q":"7"}`}, `{"n":7,"q":"X"}`, pluginapi.ActionAllow, map[string]any{"replacements": 1}},
 		{"a rule that would break the JSON finds no literal to match", `{"mode": "regex", "rules": "n\": => \"k\":", "on_match": "replace"}`,
@@ -196,4 +199,25 @@ func TestRepeatedKeyIsMatchedAsText(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"q":"<PERSON_1>","q":"safe"}`, string(x.Response.Choices[0].Message.Parts[1].ToolCall.Arguments), "never rewritten")
 	assert.Equal(t, map[string]any{"replacements": 1, "messages": 1}, d.Detail)
+}
+
+// A window's start can be the second half of an escape; the intro before
+// it belongs to the backslash run, so parity is counted across the cut.
+func TestCharStartAfterAnEscapedWindowStart(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		s            string
+		startEscaped bool
+		want         bool
+	}{
+		{"two pairs, then a lone backslash before the match: not a start", `\\\\X`, true, false},
+		{"a pair before the window and one in it: the match is a start", `\\\X`, true, true},
+		{"an escaped letter before the match: a start", `nX`, true, true},
+		{"no escape before the window: a lone backslash is an intro", `\X`, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			i := len(tt.s) - 1
+			assert.Equal(t, tt.want, charStart(tt.s, i, tt.startEscaped), "charStart(%q, %d, %v)", tt.s, i, tt.startEscaped)
+		})
+	}
 }

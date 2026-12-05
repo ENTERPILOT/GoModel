@@ -245,8 +245,16 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 }
 
 // argsWindowCap bounds what a call keeps of its delivered arguments: the
-// context a match needs, not the arguments.
+// context a match needs, not the arguments. It grows with
+// stream_lookbehind, which the host may hold back in full.
 const argsWindowCap = 64 << 10
+
+func (p *Plugin) argsCap() int {
+	if c := 2*p.lookbehind + 1024; c > argsWindowCap {
+		return c
+	}
+	return argsWindowCap
+}
 
 // argStream keeps the streamed tool calls of one request apart, in the
 // Exchange's Values; it ends with the request.
@@ -292,6 +300,7 @@ func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) ar
 		}
 	}
 	overlap := overlapBytes(ev)
+	cap := p.argsCap()
 	if c == nil || overlap > len(c.recent) {
 		// Alone: the first window, a host without a Values bag, or a
 		// host that kept more than this call delivered. The window is
@@ -301,14 +310,14 @@ func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) ar
 		}
 		return argsWindow{full: ev.Text, commit: func(out string) {
 			if c != nil {
-				c.delivered(out)
+				c.delivered(out, cap)
 			}
 		}}
 	}
 	base := len(c.recent) - overlap
 	full := c.recent[:base] + ev.Text
 	return argsWindow{full: full, base: base, open: c.open, escaped: c.escaped, commit: func(out string) {
-		c.delivered(full[:base] + out)
+		c.delivered(full[:base]+out, cap)
 	}}
 }
 
@@ -331,12 +340,12 @@ func (w argsWindow) literal(a, b int) bool {
 }
 
 // delivered records what the call delivered so far and keeps the tail.
-func (c *argCall) delivered(s string) {
+func (c *argCall) delivered(s string, cap int) {
 	c.recent = s
-	if len(s) <= argsWindowCap {
+	if len(s) <= cap {
 		return
 	}
-	cut := len(s) - argsWindowCap
+	cut := len(s) - cap
 	for cut < len(s) && s[cut]&0xC0 == 0x80 { // not inside a UTF-8 sequence
 		cut++
 	}
@@ -387,13 +396,16 @@ func charStart(s string, pos int, startEscaped bool) bool {
 }
 
 // escapedAt reports whether the backslash at s[i] is itself escaped, by an
-// odd number of backslashes before it (one before s[0], when startEscaped).
+// odd number of backslashes before it. A run that reaches s[0] continues
+// before the window when startEscaped is set: the escape intro there is
+// part of it.
 func escapedAt(s string, i int, startEscaped bool) bool {
 	n := 0
-	for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+	j := i - 1
+	for ; j >= 0 && s[j] == '\\'; j-- {
 		n++
 	}
-	if i == 0 && startEscaped {
+	if j < 0 && startEscaped {
 		n++
 	}
 	return n%2 == 1

@@ -114,6 +114,12 @@ func Raw(args json.RawMessage) string {
 // twice: [Strings] yields nothing for such arguments, since a map would
 // keep only the last value.
 func RepeatsKey(raw []byte) bool {
+	// Only valid arguments can be "repeated": malformed ones take the
+	// not-JSON path, as before.
+	return json.Valid(raw) && repeats(raw)
+}
+
+func repeats(raw []byte) bool {
 	dup, _ := repeatsKey(raw)
 	return dup
 }
