@@ -1100,10 +1100,12 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 
 	// A placeholder longer than the carry: the cut cannot move before its
 	// opening, so it is counted as kept.
+	// (on a numbered plugin: a long digit run is a placeholder there)
+	numbered := newPlugin(t, a, `{"placeholder_format": "<{entity}_{n}>", "restore": true}`)
 	digits := strings.Repeat("1", 600)
 	sd := plugintest.Exchange(nil, nil)
 	sd.Meta.Operation = operationResponses
-	res, err = plugintest.RunStream(context.Background(), p, sd, []*pluginapi.StreamEvent{
+	res, err = plugintest.RunStream(context.Background(), numbered, sd, []*pluginapi.StreamEvent{
 		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-45) + "<PERSON_" + digits},
 		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: ">" + strings.Repeat("y", reasoningCap-73)},
 		{Kind: pluginapi.EventFinish, Choice: 0}})
