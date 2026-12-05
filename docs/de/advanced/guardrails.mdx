@@ -360,7 +360,8 @@ Text — Schlüssel, Zahlen und das JSON um die Werte bleiben, wie sie sind, und
 ein `<`, das der Provider als `\u003c` escapte, wird trotzdem gesehen.
 Argumente, die kein JSON-Objekt und kein Array sind oder einen Schlüssel
 wiederholen, werden als Text geprüft, aber nie umgeschrieben, damit sie
-gültiges JSON bleiben. Im Stream wird das Argumentfenster jedes Aufrufs so
+gültiges JSON bleiben — als der Text, den der Provider sendet, sodass ein
+escaptes `<` in ihnen nicht gesehen wird. Im Stream wird das Argumentfenster jedes Aufrufs so
 geprüft, wie der Provider es sendet, und nur innerhalb seiner
 JSON-String-Literale; der Literal-Kontext wird aus den früheren Fenstern des
 Aufrufs mitgeführt, sodass ein Wert, der länger als das Fenster ist, überall

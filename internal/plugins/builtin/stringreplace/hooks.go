@@ -220,7 +220,7 @@ func (p *Plugin) OnStreamEvent(_ context.Context, x *pluginapi.Exchange, ev *plu
 	var commit = func(string) {}
 	if ev.Kind == pluginapi.EventToolCallDelta {
 		win := p.argsWindow(x, ev)
-		ok = func(_ string, m []int) bool { return win.literal(m[0], m[1]) }
+		ok = func(cur string, m []int) bool { return win.literal(cur, m) }
 		enc = jsonEscape
 		commit = win.commit
 	}
@@ -321,22 +321,46 @@ func (p *Plugin) argsWindow(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) ar
 	}}
 }
 
-// literal reports whether the match [a,b) of the window lies wholly
-// inside one JSON string literal of the call, on the boundaries of the
-// literal's characters: between unescaped quotes on both ends, without a
-// quote of its own, and without splitting an escape.
-func (w argsWindow) literal(a, b int) bool {
-	a, b = w.base+a, w.base+b
-	if b <= a || strings.Contains(w.full[a:b], `"`) {
+// literal reports whether the match m of cur — the window as an earlier
+// rule already rewrote it — lies wholly inside one JSON string literal of
+// the call, on the boundaries of the literal's characters: between
+// unescaped quotes on both ends, without a quote of its own, and without
+// splitting an escape. The capture groups must lie on those boundaries
+// too: a group is copied as it is by a later expansion, so one ending in
+// the backslash of an escape would carry half an escape into the output.
+func (w argsWindow) literal(cur string, m []int) bool {
+	full := w.full[:w.base] + cur
+	boundary := func(pos int) bool { return charStart(full, pos, w.escaped) }
+	if !insideMatch(full, w.base+m[0], w.base+m[1], w.open, w.escaped, boundary, len(full)) {
 		return false
 	}
-	if !insideFrom(w.full, w.open, w.escaped, a) || !insideFrom(w.full, w.open, w.escaped, b-1) {
+	for k := 2; k+1 < len(m); k += 2 {
+		if m[k] < 0 {
+			continue // a group that did not take part
+		}
+		a, b := w.base+m[k], w.base+m[k+1]
+		if a == b {
+			continue
+		}
+		if !boundary(a) || !boundary(b) {
+			return false
+		}
+	}
+	return true
+}
+
+// insideMatch is the literal test for one span [a,b) of full, which
+// starts open (inside a literal) or not; a span that ends where the
+// delivered text ends may be cut by the next delta, and a window holds
+// such a match back until it is not at the end any more.
+func insideMatch(full string, a, b int, open, escaped bool, boundary func(int) bool, end int) bool {
+	if b <= a || strings.Contains(full[a:b], `"`) {
 		return false
 	}
-	// A match that ends where the delivered text ends may be cut by the
-	// next delta; a window holds such a match back until it is not at
-	// the end any more.
-	return charStart(w.full, a, w.escaped) && b < len(w.full) && charStart(w.full, b, w.escaped)
+	if !insideFrom(full, open, escaped, a) || !insideFrom(full, open, escaped, b-1) {
+		return false
+	}
+	return boundary(a) && b < end && boundary(b)
 }
 
 // delivered records what the call delivered so far and keeps the tail.
@@ -382,6 +406,10 @@ func charStart(s string, pos int, startEscaped bool) bool {
 	}
 	if s[pos-1] == '\\' {
 		return escapedAt(s, pos-1, startEscaped)
+	}
+	// The first hex digit of a \u escape follows the u.
+	if pos >= 2 && s[pos-1] == 'u' && s[pos-2] == '\\' && !escapedAt(s, pos-2, startEscaped) {
+		return false
 	}
 	if isHex(s[pos-1]) {
 		i, k := pos-1, 0
