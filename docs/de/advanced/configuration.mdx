@@ -242,9 +242,10 @@ Mit `hard`:
   hinterlässt keine Spur, sodass ein erneuter Import desselben Tokens ihn
   wieder gültig macht. Ein Key, den der Import selbst deaktiviert
   (`"enabled": false`), bleibt deshalb gespeichert.
-- Ohne Master-Key sorgen die gespeicherten Keys dafür, dass das Gateway
-  Zugangsdaten verlangt. Ein Key wird daher nur entfernt, solange ein anderer,
-  nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+- Ohne Master-Key, `MASTER_KEY_DISABLED=true` oder eine
+  Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
+  Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
+  solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
   behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
   zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
   `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.

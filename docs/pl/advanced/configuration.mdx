@@ -224,8 +224,9 @@ Przy `hard`:
   nie zostaje żaden ślad, więc ponowny import tego samego tokenu znów go
   uaktywni. Dlatego klucz zdezaktywowany przez sam import (`"enabled": false`)
   zostaje w storage.
-- Bez master key to zapisane klucze sprawiają, że gateway wymaga
-  uwierzytelnienia, więc klucz jest usuwany tylko wtedy, gdy istnieje inny,
+- Bez master key, `MASTER_KEY_DISABLED=true` i rozszerzenia uwierzytelniania
+  to zapisane klucze sprawiają, że gateway wymaga uwierzytelnienia. W takiej
+  konfiguracji klucz jest usuwany tylko wtedy, gdy istnieje inny,
   niezdezaktywowany klucz. W przeciwnym razie zostaje zdezaktywowany i
   zachowany, a ponowna próba usunięcia zwraca `409 auth_key_last_key`. Aby go
   usunąć, najpierw utwórz nowy klucz albo ustaw `GOMODEL_MASTER_KEY` i

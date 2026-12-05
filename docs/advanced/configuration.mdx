@@ -221,9 +221,10 @@ With `hard`:
 - A hard-deleted [imported LiteLLM key](/advanced/admin-endpoints) leaves no
   trace, so importing the same token again makes it work again. A key the
   import itself deactivates (`"enabled": false`) is kept for that reason.
-- Without a master key, stored keys are what makes the gateway require a
-  credential, so a key is removed only while another key that is not
-  deactivated exists. Otherwise it is deactivated and kept, and deleting it
+- Without a master key, `MASTER_KEY_DISABLED=true`, or an authentication
+  extension, stored keys are what makes the gateway require a credential. In
+  that setup a key is removed only while another key that is not deactivated
+  exists. Otherwise it is deactivated and kept, and deleting it
   again returns `409 auth_key_last_key`. To remove it, create a new key first
   or set `GOMODEL_MASTER_KEY` and restart.
 
