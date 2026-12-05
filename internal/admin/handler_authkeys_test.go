@@ -587,7 +587,7 @@ func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
 		require.NoError(t, h.DeactivateAuthKey(c))
 		require.Equal(t, http.StatusConflict, rec.Code)
 		assert.Contains(t, rec.Body.String(), codeAuthKeyLastKey)
-		assert.Contains(t, rec.Body.String(), "GOMODEL_MASTER_KEY")
+		assert.Contains(t, rec.Body.String(), "create another API key first, or set GOMODEL_MASTER_KEY")
 		assert.Len(t, list(t, h), 1)
 
 		// With another key in place the old record can be removed.

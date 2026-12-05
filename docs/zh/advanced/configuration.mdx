@@ -122,11 +122,11 @@ AUTH_KEY_PREFIX=sk-acme-
 
 | 值              | 存储中的记录 | API Keys 页面                    |
 | --------------- | ------------ | -------------------------------- |
-| `soft`          | 保留         | 打开 **Show inactive** 后可见    |
+| `soft`          | 保留         | 打开 **显示已停用的** 后可见     |
 | `soft-and-hide` | 保留         | 不显示                           |
-| `hard`          | 删除         | 消失；操作显示为 **Delete**      |
+| `hard`          | 删除         | 消失；操作显示为 **删除**        |
 
-如需可审计的密钥历史，请保留默认值 `soft`。`soft-and-hide` 可以让控制台保持整洁而不丢失历史：`GET /admin/auth-keys` 仍会返回被隐藏的密钥，切换回 `soft` 后它们会重新显示。如果不得保留已撤销的密钥，请使用 `hard`：
+如需可审计的密钥历史，请保留默认值 `soft`。`soft-and-hide` 可以让控制台保持整洁而不丢失历史：`GET /admin/auth-keys` 仍会返回被隐藏的密钥，切换回 `soft` 后它们会重新显示。如果不得保留已撤销的密钥，请使用 `hard`。其他任何值都会使启动失败。
 
 ```bash
 API_KEY_DELETION_POLICY=hard
@@ -134,10 +134,10 @@ API_KEY_DELETION_POLICY=hard
 
 使用 `hard` 时：
 
-- `POST /admin/auth-keys/{id}/deactivate` 会删除密钥，控制台会为每个密钥提供 **Delete**，包括此前已停用或已过期的密钥。启用该策略本身不会自动删除任何内容。
+- `POST /admin/auth-keys/{id}/deactivate` 会删除密钥，控制台会为每个密钥提供 **删除**，包括此前已停用或已过期的密钥。启用该策略本身不会自动删除任何内容。
 - 用量和请求日志条目保留密钥 id，但不再显示其名称。
 - 被彻底删除的[导入的 LiteLLM 密钥](/zh/advanced/admin-endpoints)不留任何痕迹，因此再次导入同一 token 会使其重新生效。正因如此，由导入本身停用的密钥（`"enabled": false`）会保留在存储中。
-- 没有主密钥时，网关是否要求凭据取决于已存储的密钥，因此只有在存在另一个未停用的密钥时才会删除密钥。否则该密钥会被停用并保留，再次删除会返回 `409 auth_key_last_key`。先创建一个新密钥，或设置 `GOMODEL_MASTER_KEY` 或 `MASTER_KEY_DISABLED=true`，即可将其删除。
+- 没有主密钥时，网关是否要求凭据取决于已存储的密钥，因此只有在存在另一个未停用的密钥时才会删除密钥。否则该密钥会被停用并保留，再次删除会返回 `409 auth_key_last_key`。要删除它，请先创建一个新密钥，或设置 `GOMODEL_MASTER_KEY` 并重启网关。
 
 #### 提供 HTTPS 服务
 

@@ -200,14 +200,15 @@ co dzieje się z jego rekordem:
 
 | Wartość         | Rekord w storage | Strona API Keys                      |
 | --------------- | ---------------- | ------------------------------------ |
-| `soft`          | zostaje          | widoczny po włączeniu **Show inactive** |
+| `soft`          | zostaje          | widoczny po włączeniu **Pokaż nieaktywne** |
 | `soft-and-hide` | zostaje          | niewidoczny                          |
-| `hard`          | usuwany          | znika; akcja nazywa się **Delete**   |
+| `hard`          | usuwany          | znika; akcja nazywa się **Usuń**     |
 
 Zostaw domyślne `soft`, jeśli chcesz mieć audytowalną historię kluczy. Użyj
 `soft-and-hide`, aby uporządkować dashboard bez utraty tej historii:
 `GET /admin/auth-keys` nadal zwraca ukryte klucze, a powrót do `soft` znów je
-pokazuje. Użyj `hard`, gdy unieważnione klucze nie mogą być przechowywane:
+pokazuje. Użyj `hard`, gdy unieważnione klucze nie mogą być przechowywane.
+Każda inna wartość zatrzymuje start.
 
 ```bash
 API_KEY_DELETION_POLICY=hard
@@ -216,7 +217,7 @@ API_KEY_DELETION_POLICY=hard
 Przy `hard`:
 
 - `POST /admin/auth-keys/{id}/deactivate` usuwa klucz, a dashboard oferuje
-  **Delete** przy każdym kluczu, także wcześniej zdezaktywowanym lub wygasłym.
+  **Usuń** przy każdym kluczu, także wcześniej zdezaktywowanym lub wygasłym.
   Samo włączenie polityki niczego nie usuwa.
 - Wpisy użycia i logów requestów zachowują id klucza, ale tracą jego nazwę.
 - Po twardym usunięciu [zaimportowanego klucza LiteLLM](/pl/advanced/admin-endpoints)
@@ -227,8 +228,8 @@ Przy `hard`:
   uwierzytelnienia, więc klucz jest usuwany tylko wtedy, gdy istnieje inny,
   niezdezaktywowany klucz. W przeciwnym razie zostaje zdezaktywowany i
   zachowany, a ponowna próba usunięcia zwraca `409 auth_key_last_key`. Aby go
-  usunąć, najpierw utwórz nowy klucz albo ustaw `GOMODEL_MASTER_KEY` lub
-  `MASTER_KEY_DISABLED=true`.
+  usunąć, najpierw utwórz nowy klucz albo ustaw `GOMODEL_MASTER_KEY` i
+  zrestartuj gateway.
 
 #### Serwowanie HTTPS
 

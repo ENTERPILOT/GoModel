@@ -217,15 +217,15 @@ was mit seinem Eintrag geschieht:
 
 | Wert            | Eintrag im Speicher | Seite API Keys                          |
 | --------------- | ------------------- | --------------------------------------- |
-| `soft`          | bleibt              | unter **Show inactive** aufgeführt      |
+| `soft`          | bleibt              | unter **Inaktive anzeigen** aufgeführt  |
 | `soft-and-hide` | bleibt              | nicht aufgeführt                        |
-| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Delete** |
+| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
 
 Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
 `soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
 `GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
 erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
-aufbewahrt werden dürfen:
+aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
 
 ```bash
 API_KEY_DELETION_POLICY=hard
@@ -234,7 +234,7 @@ API_KEY_DELETION_POLICY=hard
 Mit `hard`:
 
 - `POST /admin/auth-keys/{id}/deactivate` entfernt den Key, und das Dashboard
-  bietet **Delete** für jeden Key an, auch für früher deaktivierte oder
+  bietet **Löschen** für jeden Key an, auch für früher deaktivierte oder
   abgelaufene. Beim Einschalten der Richtlinie wird nichts von selbst entfernt.
 - Einträge in Nutzung und Request-Logs behalten die Key-ID, verlieren aber den
   Namen.
@@ -245,9 +245,9 @@ Mit `hard`:
 - Ohne Master-Key sorgen die gespeicherten Keys dafür, dass das Gateway
   Zugangsdaten verlangt. Ein Key wird daher nur entfernt, solange ein anderer,
   nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
-  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Erstellen
-  Sie zuerst einen neuen Key oder setzen Sie `GOMODEL_MASTER_KEY` bzw.
-  `MASTER_KEY_DISABLED=true`, um ihn zu entfernen.
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
+  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
+  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
 
 #### HTTPS ausliefern
 

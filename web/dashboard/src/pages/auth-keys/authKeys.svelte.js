@@ -553,13 +553,20 @@ class AuthKeysStore {
       }
       if (outcome.status === "error") {
         if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to deactivate auth key:", outcome.result.status, outcome.error);
+          console.error(
+            hard ? "Failed to delete auth key:" : "Failed to deactivate auth key:",
+            outcome.result.status,
+            outcome.error,
+          );
         }
         flash.error(outcome.error);
         return;
       }
-      flash.success(hard ? m.api_keys_delete_success({ name }) : m.api_keys_deactivate_success({ name }));
-      void this.fetchKeys();
+      await this.fetchKeys();
+      // Without a master key the gateway keeps the record of a key it cannot
+      // safely remove and only deactivates it, so say what really happened.
+      const removed = hard && !this.keys.some((other) => other.id === key.id);
+      flash.success(removed ? m.api_keys_delete_success({ name }) : m.api_keys_deactivate_success({ name }));
     } finally {
       this.deactivatingID = "";
     }

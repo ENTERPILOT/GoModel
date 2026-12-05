@@ -95,7 +95,7 @@ const codeAuthKeyLastKey = "auth_key_last_key"
 // the last stored key as 409.
 func authKeyWriteError(err error) error {
 	if errors.Is(err, authkeys.ErrLastKey) {
-		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error()+"; set GOMODEL_MASTER_KEY or MASTER_KEY_DISABLED=true first", err).
+		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error()+"; create another API key first, or set GOMODEL_MASTER_KEY and restart", err).
 			WithCode(codeAuthKeyLastKey)
 	}
 	return validationWriter(authkeys.IsValidationError)(err)
