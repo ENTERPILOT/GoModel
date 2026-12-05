@@ -146,8 +146,8 @@ class AccessStore {
 
   async #load() {
     // A server that answers without the endpoint (an older backend) or
-    // refuses the key means global. A request that fails outright says
-    // nothing new, so the last answer for this same key stands: a
+    // refuses the key means global. A request that fails for a passing
+    // reason says nothing new, so the last answer for this same key stands: a
     // restricted role is not shown the whole dashboard over a network blip.
     const generation = auth.generation;
     let parsed = parseAccessScope(null);
@@ -161,11 +161,16 @@ class AccessStore {
       if (result.ok) {
         parsed = parseAccessScope(result.data);
         this.#answered = { generation, state: parsed };
-      } else if (result.status >= 500) {
+      } else if (![401, 403, 404].includes(result.status)) {
+        // Throttled, timed out, or a server error: nothing new was said.
         parsed = this.#previousAnswer(generation) || parsed;
       }
     } catch (e) {
       console.error("Failed to fetch access scope:", e);
+      if (auth.generation !== generation) {
+        // The key changed while the request was failing: ask for the new one.
+        return this.#load();
+      }
       parsed = this.#previousAnswer(generation) || parsed;
     }
     this.#state = parsed;

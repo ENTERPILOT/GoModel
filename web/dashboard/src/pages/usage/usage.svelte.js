@@ -205,7 +205,7 @@ class UsagePageState {
       this.fetchSessionUsage(true),
       this.fetchUsageLog(true),
     ];
-    if (usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read")) {
+    if (usageData.cacheAnalyticsEnabled() && access.canGlobally("usage:read")) {
       // The usage page filters its cache cards along with the rest of the
       // page; the overview page stays unfiltered. The cache overview is
       // gateway-wide (see CacheOverviewCards).

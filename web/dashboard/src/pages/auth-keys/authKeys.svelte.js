@@ -187,6 +187,15 @@ class AuthKeysStore {
       this.error = m.access_scope_path_outside({ root: access.scopeFor("keys:write") });
       return;
     }
+    // A flag ticked for a path the credential may grant on stays set when
+    // the path changes to one it may not, where its checkbox is hidden: drop
+    // it rather than send a request the server refuses.
+    if (!access.allows(userPath || access.defaultPath("/", "keys:write"), "keys:grant_access")) {
+      this.form.dashboard_access = false;
+    }
+    if (!access.canGlobally("keys:write") || !access.canGlobally("keys:grant_access")) {
+      this.form.passthrough_access = false;
+    }
     const built = buildCreateAuthKeyPayload(this.form);
     if (built.error) {
       this.error = built.error;

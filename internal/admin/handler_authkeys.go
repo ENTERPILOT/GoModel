@@ -191,29 +191,31 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models, and since importing a token again
-	// updates the key stored under its hash, that key must not be the caller.
+	// must stay within the caller's models and the access flags it may hand
+	// out.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
-		// An import that updates a key keeps the access flags it has and
-		// moves it to the path in the request, so the flags the key ends up
-		// with count, not only the ones the request names: otherwise moving
-		// a subtree's dashboard key to "/" would make it a gateway admin.
-		dashboardAccess, passthroughAccess := req.DashboardAccess, req.PassthroughAccess
-		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
-			if err := requireNotOwnAuthKey(c, id); err != nil {
-				return handleError(c, err)
-			}
-			if existing, err := h.authKeys.View(id); err == nil && existing != nil {
-				dashboardAccess = dashboardAccess || existing.DashboardAccess
-				passthroughAccess = passthroughAccess || existing.PassthroughAccess
-			}
-		}
-		if err := requireAccessFlagsGrant(c, req.UserPath, dashboardAccess, passthroughAccess); err != nil {
+		if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
 			return handleError(c, err)
 		}
+	}
+	// Importing a token again updates the key stored under its hash, so that
+	// key must not be the caller. The update keeps the access flags the key
+	// has and moves it to the path in the request, so the flags it ends up
+	// with count, not only the ones the request names: otherwise moving a
+	// subtree's dashboard key to "/" would make it a gateway admin. The
+	// service asks at the write, with the key as stored, because the key may
+	// be one another instance imported that this one has not loaded yet.
+	var refused error
+	authorizeUpdate := func(existing authkeys.AuthKey) error {
+		if refused = requireNotOwnAuthKey(c, existing.ID); refused == nil {
+			refused = requireAccessFlagsGrant(c, req.UserPath,
+				req.DashboardAccess || existing.DashboardAccess,
+				req.PassthroughAccess || existing.PassthroughAccess)
+		}
+		return refused
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -229,7 +231,11 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		SecretHash:        req.SecretHash,
 		RedactedValue:     req.RedactedValue,
 		Disabled:          req.Enabled != nil && !*req.Enabled,
+		AuthorizeUpdate:   authorizeUpdate,
 	})
+	if refused != nil {
+		return handleError(c, refused)
+	}
 	if errors.Is(err, authkeys.ErrSecretHashExists) {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error(), err).WithCode("auth_key_exists"))
 	}

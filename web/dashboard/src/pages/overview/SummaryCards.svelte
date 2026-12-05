@@ -46,7 +46,7 @@
   // each needs its own permission over the whole gateway. Without it the
   // card is left out rather than showing zeros or another credential's data.
   const cacheEnabled = $derived(
-    usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read"),
+    usageData.cacheAnalyticsEnabled() && access.canGlobally("usage:read"),
   );
   const usageVisible = $derived(access.can("usage:read"));
   const providersVisible = $derived(access.canGlobally("providers:read"));

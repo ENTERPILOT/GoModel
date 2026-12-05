@@ -24,7 +24,7 @@
 
 <!-- The cache overview is gateway-wide: a role holding usage:read over a
      subtree only would be refused, so it gets no cache cards. -->
-{#if usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read")}
+{#if usageData.cacheAnalyticsEnabled() && access.canGlobally("usage:read")}
   {@render cacheCard(
     m.usage_cache_saved(),
     formatCost(usageData.cacheOverview.summary.total_saved_cost),

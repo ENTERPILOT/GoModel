@@ -299,6 +299,11 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
 	}
+	if input.AuthorizeUpdate != nil {
+		if err := input.AuthorizeUpdate(existing); err != nil {
+			return nil, ImportSkipped, err
+		}
+	}
 	view, err := s.updateImported(ctx, existing, normalized)
 	return view, ImportUpdated, err
 }
