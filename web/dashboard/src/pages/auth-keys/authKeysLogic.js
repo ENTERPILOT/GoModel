@@ -161,6 +161,14 @@ export function authKeyActive(key, now = Date.now()) {
   return !authKeyExpired(key, now);
 }
 
+// listedAuthKeys returns the keys the API Keys page lists under the gateway's
+// API_KEY_DELETION_POLICY: "soft-and-hide" drops deactivated keys, which stay
+// stored and in the admin API. Expired keys were never deleted, so they stay.
+export function listedAuthKeys(keys, deletionPolicy) {
+  const list = Array.isArray(keys) ? keys : [];
+  return deletionPolicy === "soft-and-hide" ? list.filter((key) => !authKeyDeactivated(key)) : list;
+}
+
 // duplicateNameWarning returns a non-blocking warning when `name` (trimmed,
 // case kept, as the backend compares it) is already another key's name, or
 // "" when it is free. Names need not be unique, so the warning never blocks
