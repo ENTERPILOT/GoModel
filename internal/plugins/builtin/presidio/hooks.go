@@ -136,9 +136,12 @@ type pass struct {
 	// of other roles (system and developer by default) are anonymized but
 	// never restored, so a model that repeats their placeholder cannot
 	// disclose them.
-	prompt    bool
-	restore   bool // put restorable placeholders back
-	json      bool // the text is raw JSON: streamed tool-call arguments
+	prompt  bool
+	restore bool // put restorable placeholders back
+	json    bool // the text is raw JSON: streamed tool-call arguments
+	// window marks a streamed tool-call argument window: raw JSON in
+	// which a key and a value look the same, so replace stays off there.
+	window    bool
 	requestID string
 }
 
@@ -481,7 +484,7 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 		}
 		rep.add(0, n)
 		if !ps.prompt {
-			out = p.decideUnmapped(out, ps.json, u, m, rep)
+			out = p.decideUnmapped(out, ps.json, u, m, rep, ps)
 		}
 	}
 	if !ps.prompt {
@@ -501,7 +504,7 @@ func (p *Plugin) rewriteOne(text string, spans []span, u unit, g grant, restore 
 // value the request never mapped, or one this phase allocated without a
 // grant. Only the response decides: in the prompt a placeholder is text
 // like any other, and a tool that keeps its placeholders keeps them.
-func (p *Plugin) decideUnmapped(out string, raw bool, u unit, m *mapping, rep *report) string {
+func (p *Plugin) decideUnmapped(out string, raw bool, u unit, m *mapping, rep *report, ps pass) string {
 	if p.unmapped == UnmappedAllow {
 		return out
 	}
@@ -510,7 +513,7 @@ func (p *Plugin) decideUnmapped(out string, raw bool, u unit, m *mapping, rep *r
 		return out
 	}
 	rep.recordUnmapped(u, n, p.unmapped == UnmappedBlock)
-	if p.unmapped == UnmappedReplace {
+	if p.unmapped == UnmappedReplace && !ps.window {
 		return m.format.replaceAll(out, p.unmappedText, raw)
 	}
 	return out

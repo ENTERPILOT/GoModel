@@ -779,8 +779,11 @@ which needs `stream_lookbehind` of at least the placeholder's length; shorter, o
 leaves a split one as it is. `warn` and `block` buffer the whole stream, so the client
 gets its first token only once the reply is complete. An object key of tool-call
 arguments is neither analyzed nor rewritten. For a tool whose values are restored, a
-placeholder in one counts for `unmapped` all the same — `replace` does not reach it; for a
-tool that keeps its placeholders, it only keeps the reply out of the cache.
+placeholder in one counts for `unmapped` under `warn`, `block` or `replace` — not under
+`allow` — and `replace` does not reach it; for a tool that keeps its placeholders, it only
+keeps the reply out of the cache. In a stream, `replace` does not reach tool-call arguments
+at all — values or keys: they are counted and the reply is kept out of the cache, as with
+`warn`.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value

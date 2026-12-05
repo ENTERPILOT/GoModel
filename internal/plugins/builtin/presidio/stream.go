@@ -2,6 +2,7 @@ package presidio
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -70,13 +71,19 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	}
 	rep := p.streamReport(x)
 	m.reserve(ev.Text)
-	out := p.rewriteOne(ev.Text, spans, unit{choice: ev.Choice}, grant{}, restore, m, rep, pass{json: ev.Kind == pluginapi.EventToolCallDelta, requestID: x.Meta.RequestID})
+	window := ev.Kind == pluginapi.EventToolCallDelta
+	out := p.rewriteOne(ev.Text, spans, unit{choice: ev.Choice}, grant{}, restore, m, rep, pass{json: window, window: window, requestID: x.Meta.RequestID})
 	if rep.blocked != "" {
 		return pluginapi.Terminate(p.enforcement.Reject(CodeBlocked, rep.detail())), nil
 	}
 	if out == ev.Text {
+		// Nothing changed: a placeholder may still straddle two windows,
+		// which no window counts — the tail of the last one is kept and
+		// both are read together.
+		p.countAcross(x, ev, m, rep)
 		return pluginapi.Pass(), nil
 	}
+	p.resetTail(x, ev)
 	return pluginapi.Replace(out), nil
 }
 
@@ -182,6 +189,71 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent,
 		}
 		b.Reset()
 		b.WriteString(s[len(cut):])
+	}
+}
+
+// windowTail bounds what a stream keeps of a window's end to read a
+// placeholder that straddles two windows; one longer than that is still
+// lost for the count.
+const windowTail = 4096
+
+type streamTails struct {
+	mu   sync.Mutex
+	tail map[string]string
+}
+
+func (p *Plugin) tails(x *pluginapi.Exchange) *streamTails {
+	if x.Values == nil {
+		return nil
+	}
+	key := p.key + ":tails"
+	if v, ok := x.Values.Get(key); ok {
+		if t, ok := v.(*streamTails); ok {
+			return t
+		}
+	}
+	t := &streamTails{tail: map[string]string{}}
+	x.Values.Set(key, t)
+	return t
+}
+
+func tailKey(ev *pluginapi.StreamEvent) string {
+	return string(ev.Kind) + "/" + strconv.Itoa(ev.Choice) + "/" + strconv.Itoa(ev.Call)
+}
+
+// countAcross counts the placeholders in the tail of the window before
+// and this one, without the overlap the host shows again. The count is
+// for the cache only — a placeholder whole in the tail counts twice.
+func (p *Plugin) countAcross(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping, rep *report) {
+	t := p.tails(x)
+	if t == nil {
+		return
+	}
+	k := tailKey(ev)
+	t.mu.Lock()
+	before := t.tail[k]
+	t.mu.Unlock()
+	combined := before + ev.Text[runeBytes(ev.Text, ev.Overlap):]
+	if n := m.format.countIn(combined, ev.Kind == pluginapi.EventToolCallDelta); n > 0 {
+		rep.mu.Lock()
+		rep.left += n
+		rep.mu.Unlock()
+	}
+	if len(combined) > windowTail {
+		combined = combined[len(combined)-windowTail:]
+	}
+	t.mu.Lock()
+	t.tail[k] = combined
+	t.mu.Unlock()
+}
+
+// resetTail drops the kept end of a window the plugin rewrote: the next
+// window's overlap no longer continues it.
+func (p *Plugin) resetTail(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) {
+	if t := p.tails(x); t != nil {
+		t.mu.Lock()
+		delete(t.tail, tailKey(ev))
+		t.mu.Unlock()
 	}
 }
 

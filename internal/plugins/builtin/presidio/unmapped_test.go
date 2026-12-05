@@ -165,6 +165,31 @@ func TestUnmappedStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pluginapi.StreamReplace, d.Action)
 	assert.Equal(t, "Hi [Name].", d.Text)
+
+	// A streamed tool-call argument window is raw JSON: a key and a value
+	// look the same, and two keys replaced alike would merge. Nothing is
+	// replaced there — counted, and the reply kept out of the cache.
+	sx := plugintest.Exchange(nil, nil)
+	res, err := plugintest.RunStream(context.Background(), p, sx, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventToolCallDelta, Choice: 0, Call: 0, Tool: "lookup", Text: `{"<PERSON_7>":`},
+		{Kind: pluginapi.EventToolCallDelta, Choice: 0, Call: 0, Tool: "lookup", Text: `1,"<PERSON_8>":2}`},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	for i, e := range res.Events {
+		assert.NotContains(t, e.Text, "[Name]", "event %d keeps its keys", i)
+	}
+	assert.True(t, res.End.NoStore, "counted, and kept out of the cache")
+
+	// A placeholder split across two text windows, which no window
+	// matches: read with the tail of the window before, for the cache.
+	split := newPlugin(t, a, `{"restore": true, "unmapped": "replace", "unmapped_text": "[Name]", "stream_chunk": 0, "stream_lookbehind": 0}`)
+	ss := plugintest.Exchange(nil, nil)
+	res, err = plugintest.RunStream(context.Background(), split, ss, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi <PERSON_"},
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "7>."},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "a placeholder across windows")
 }
 
 func TestUnmappedConfigErrors(t *testing.T) {

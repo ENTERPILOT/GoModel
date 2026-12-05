@@ -829,9 +829,11 @@ schließt — dafür muss `stream_lookbehind` mindestens so lang sein wie der Pl
 kürzer oder 0 lässt ihn, wie er ist. `warn` und `block` puffern den ganzen Stream, der
 Client bekommt das erste Token also erst, wenn die Antwort vollständig ist. Ein
 Objektschlüssel von Tool-Argumenten wird nie analysiert oder umgeschrieben. Für ein Tool,
-dessen Werte restauriert werden, zählt ein Platzhalter darin für `unmapped` — `replace`
-erreicht ihn nicht; für ein Tool, das seine Platzhalter behält, hält er die Antwort nur aus
-dem Cache fern.
+dessen Werte restauriert werden, zählt ein Platzhalter darin unter `warn`, `block` oder
+`replace` für `unmapped` — unter `allow` nicht —, und `replace` erreicht ihn nicht; für ein
+Tool, das seine Platzhalter behält, hält er die Antwort nur aus dem Cache fern. Im Stream
+erreicht `replace` Tool-Argumente gar nicht — weder Werte noch Schlüssel: sie werden gezählt
+und die Antwort aus dem Cache ferngehalten, wie bei `warn`.
 
 **Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
 `<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter
