@@ -180,6 +180,20 @@ class AuthKeysStore {
   }
 
   async submitForm() {
+    // Take the lock before the first await, so a second click cannot start a
+    // second submission and issue a second key.
+    if (this.formSubmitting) {
+      return;
+    }
+    this.formSubmitting = true;
+    try {
+      await this.#submitForm();
+    } finally {
+      this.formSubmitting = false;
+    }
+  }
+
+  async #submitForm() {
     // What follows reads the credential's permissions, which a reload leaves
     // empty until it lands.
     await access.ensureLoaded();
@@ -206,39 +220,34 @@ class AuthKeysStore {
     }
 
     this.error = "";
-    this.formSubmitting = true;
-    try {
-      const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
-        label: "create API key",
-        errorFallback: m.api_keys_create_failed(),
-        unavailableMessage: m.api_keys_feature_unavailable(),
-      });
-      if (outcome.status === "stale") {
-        return;
-      }
-      if (outcome.status === "unavailable") {
-        this.available = false;
-        this.error = outcome.error;
-        return;
-      }
-      if (outcome.status === "error") {
-        this.error = outcome.error;
-        if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to create API key:", outcome.result.status, this.error);
-        }
-        return;
-      }
-      const issued = outcome.result.data || {};
-      this.issuedValue = issued.value || "";
-      // Reopen the editor if issuance finished after a manual close so the
-      // one-time secret is always shown.
-      this.formOpen = true;
-      this.copyState.reset();
-      this.form = defaultAuthKeyForm();
-      void this.fetchKeys();
-    } finally {
-      this.formSubmitting = false;
+    const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
+      label: "create API key",
+      errorFallback: m.api_keys_create_failed(),
+      unavailableMessage: m.api_keys_feature_unavailable(),
+    });
+    if (outcome.status === "stale") {
+      return;
     }
+    if (outcome.status === "unavailable") {
+      this.available = false;
+      this.error = outcome.error;
+      return;
+    }
+    if (outcome.status === "error") {
+      this.error = outcome.error;
+      if (outcome.result && outcome.result.status !== 401) {
+        console.error("Failed to create API key:", outcome.result.status, this.error);
+      }
+      return;
+    }
+    const issued = outcome.result.data || {};
+    this.issuedValue = issued.value || "";
+    // Reopen the editor if issuance finished after a manual close so the
+    // one-time secret is always shown.
+    this.formOpen = true;
+    this.copyState.reset();
+    this.form = defaultAuthKeyForm();
+    void this.fetchKeys();
   }
 
   // displayName is the key's name, with its redacted token when another key

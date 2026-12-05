@@ -28,6 +28,9 @@ import {
   parseAccessScope,
 } from "./accessScope.js";
 
+// How long to wait before asking again after a load that got no answer.
+const RETRY_DELAY_MS = 5000;
+
 class AccessStore {
   // Until the first answer arrives, and again while a new credential's is
   // loading, no permission is held (PENDING_ACCESS).
@@ -38,6 +41,7 @@ class AccessStore {
   #answered = null;
   // The last load ended without an answer and without one to fall back on.
   #unanswered = false;
+  #retryTimer = null;
 
   get scope() {
     return this.#state.scope;
@@ -150,7 +154,20 @@ class AccessStore {
       return this.#answered.state;
     }
     this.#unanswered = true;
+    this.#retryLater(generation);
     return PENDING_ACCESS;
+  }
+
+  // #retryLater asks again after a pause, for as long as the key is the
+  // same and nothing else has answered: no page would ask on its own, and
+  // without an answer the dashboard offers nothing.
+  #retryLater(generation) {
+    clearTimeout(this.#retryTimer);
+    this.#retryTimer = setTimeout(() => {
+      if (this.#unanswered && !this.#inflight && auth.generation === generation) {
+        this.fetch();
+      }
+    }, RETRY_DELAY_MS);
   }
 
   async #load() {
