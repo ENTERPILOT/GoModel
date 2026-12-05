@@ -31,25 +31,26 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	if ev == nil || x == nil || ev.Text == "" {
 		return pluginapi.Pass(), nil
 	}
+	// Before anything passes, analyzed or not: a scope mismatch is a
+	// configuration error, and nothing of the request may reach the
+	// client before its block, nor may an analyzer failure answered
+	// first hand the request to fail_mode instead of the block.
+	m, err := p.mapping(x)
+	if isScopeMismatch(err) {
+		return pluginapi.Terminate(p.scopeBlock(err)), nil
+	}
+	if err != nil {
+		return pluginapi.StreamDecision{}, err
+	}
 	if ev.Kind == pluginapi.EventReasoningDelta && !restoresReasoning(x) {
 		// A Responses client replays reasoning as it is: its placeholders
 		// are not touched, only counted when the stream ends, so the reply
 		// stays out of the response cache.
-		p.keepReasoning(x, ev)
+		p.keepReasoning(x, ev, m)
 		return pluginapi.Pass(), nil
 	}
 	if p.action == ActionBlock || p.action == ActionRespond {
 		return pluginapi.Pass(), nil
-	}
-	// Before anything is analyzed: a scope mismatch is a configuration
-	// error, and an analyzer failure answered first would hand the
-	// request to fail_mode instead of the block.
-	m, err := p.mapping(x)
-	if isScopeMismatch(err) {
-		return pluginapi.Terminate(scopeBlock(err)), nil
-	}
-	if err != nil {
-		return pluginapi.StreamDecision{}, err
 	}
 	restore := p.restore
 	var spans []span
@@ -91,7 +92,7 @@ func (p *Plugin) OnStreamEnd(_ context.Context, x *pluginapi.Exchange) (pluginap
 		if r, ok := v.(*reasoningKept); ok {
 			m, err := p.mapping(x)
 			if isScopeMismatch(err) {
-				return scopeBlock(err), nil
+				return p.scopeBlock(err), nil
 			}
 			if err != nil {
 				return pluginapi.Decision{}, err
@@ -110,8 +111,12 @@ func (p *Plugin) OnStreamEnd(_ context.Context, x *pluginapi.Exchange) (pluginap
 
 // reasoningCap bounds the reasoning a stream keeps per choice to count the
 // placeholders it retains; beyond it the beginning is counted once and
-// dropped, so only a placeholder straddling the cut could be missed.
-const reasoningCap = 64 << 10
+// dropped, and the cut never falls into an unterminated "<" that lies
+// within reasoningCarry before it.
+const (
+	reasoningCap   = 64 << 10
+	reasoningCarry = 512
+)
 
 // reasoningKept is the reasoning a Responses stream delivered per choice,
 // in the Exchange's Values: counted once when the stream ends, because a
@@ -126,7 +131,7 @@ func (p *Plugin) reasoningKept(x *pluginapi.Exchange) *reasoningKept {
 	return r
 }
 
-func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent) {
+func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping) {
 	r := p.reasoningKept(x)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -141,17 +146,23 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent)
 	b.WriteString(ev.Text)
 	if b.Len() > reasoningCap {
 		s := b.String()
-		// The beginning goes, after one count of it.
-		if m, err := p.mapping(x); err == nil {
-			n := m.format.countIn(s[:len(s)-reasoningCap], false)
-			if rep := p.streamReport(x); rep != nil {
-				rep.mu.Lock()
-				rep.left += n
-				rep.mu.Unlock()
+		// The beginning goes, after one count of it. The cut never
+		// splits an unterminated "<" within reasoningCarry of it: the
+		// rest of that placeholder may come with the next delta.
+		cut := s[:len(s)-reasoningCap]
+		if i := strings.LastIndexByte(cut[max(0, len(cut)-reasoningCarry):], '<'); i >= 0 {
+			if i += max(0, len(cut)-reasoningCarry); !strings.Contains(cut[i:], ">") {
+				cut = cut[:i]
 			}
 		}
+		n := m.format.countIn(cut, false)
+		if rep := p.streamReport(x); rep != nil {
+			rep.mu.Lock()
+			rep.left += n
+			rep.mu.Unlock()
+		}
 		b.Reset()
-		b.WriteString(s[len(s)-reasoningCap:])
+		b.WriteString(s[len(cut):])
 	}
 }
 

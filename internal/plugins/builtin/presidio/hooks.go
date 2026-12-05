@@ -136,7 +136,7 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 	}
 	m, err := p.mapping(x)
 	if isScopeMismatch(err) {
-		return scopeBlock(err), nil
+		return p.scopeBlock(err), nil
 	}
 	if err != nil {
 		return pluginapi.Decision{}, err
@@ -195,7 +195,7 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	}
 	m, err := p.mapping(x)
 	if isScopeMismatch(err) {
-		return scopeBlock(err), nil
+		return p.scopeBlock(err), nil
 	}
 	if err != nil {
 		return pluginapi.Decision{}, err
@@ -233,9 +233,15 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 		kept = x.Response.ReasoningTargets()
 	}
 	rep := newReport()
+	// Per choice and concatenated: a placeholder may be split across two
+	// reasoning parts of one choice.
+	byChoice := map[int]string{}
 	for _, t := range kept {
+		byChoice[t.Choice] += t.Text
+	}
+	for _, text := range byChoice {
 		rep.mu.Lock()
-		rep.left += m.format.countIn(t.Text, false)
+		rep.left += m.format.countIn(text, false)
 		rep.mu.Unlock()
 	}
 	if err := p.run(ctx, jobs, m, rep, pass{restore: p.restore, requestID: x.Meta.RequestID}); err != nil {
@@ -269,9 +275,10 @@ var errScopeMismatch = errors.New("id_salt_scope or id_salt differs between the 
 
 // scopeBlock is the decision for errScopeMismatch: a block on every phase
 // and whatever fail_mode or action the instance has, because an instance
-// that did not run would let its entities through unanonymized.
-func scopeBlock(err error) pluginapi.Decision {
-	return pluginapi.Block(0, CodeScopeMismatch, err.Error())
+// that did not run would let its entities through unanonymized. The
+// status is the instance's block_status, as for any other block.
+func (p *Plugin) scopeBlock(err error) pluginapi.Decision {
+	return pluginapi.Block(p.enforcement.BlockStatus, CodeScopeMismatch, err.Error())
 }
 
 func isScopeMismatch(err error) bool { return errors.Is(err, errScopeMismatch) }

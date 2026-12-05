@@ -871,6 +871,7 @@ func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
 		d, err := path.OnPrompt(context.Background(), x)
 		require.NoError(t, err, "a decision, not an error")
 		assert.Equal(t, pluginapi.ActionBlock, d.Action)
+		assert.Equal(t, 0, d.Status, "zero means the phase default when block_status is not set")
 		assert.Equal(t, CodeScopeMismatch, d.Code)
 		assert.Contains(t, d.Message, "id_salt_scope or id_salt differs")
 		assert.Regexp(t, `<PERSON_[a-z2-7]{12}>`, x.Prompt.Message("m1").Text(), "the first instance's rewrite stays")
@@ -893,7 +894,7 @@ func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
 		// analyzer error would be fail_mode's to weigh, and an open stage
 		// would run on.
 		broken := newAnalyzer(t, "Ann")
-		failing := newPlugin(t, broken, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path", "stream_chunk": 1}`)
+		failing := newPlugin(t, broken, `{`+hashed+`, "restore": true, "id_salt_scope": "user_path", "stream_chunk": 1, "block_status": 503}`)
 		x3 := plugintest.Exchange(plugintest.Prompt(plugintest.Text(pluginapi.RoleUser, "m1", "Call Ann.")), nil)
 		x3.Meta.UserPath = "/kunde-a"
 		_, err = instance.OnPrompt(context.Background(), x3)
@@ -904,6 +905,16 @@ func TestIDSaltScopeTableIsKeyedByFirstAllocator(t *testing.T) {
 		require.NoError(t, err, "not the analyzer's error")
 		require.Equal(t, pluginapi.StreamTerminate, sd.Action)
 		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+		assert.Equal(t, 503, sd.Terminate.Status, "the instance's block_status, not the phase default")
+
+		// Reasoning a Responses client replays is passed through untouched
+		// — but not past a scope mismatch, before the block at the end.
+		x3.Meta.Operation = operationResponses
+		sd, err = failing.OnStreamEvent(context.Background(), x3, &pluginapi.StreamEvent{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About her"})
+		require.NoError(t, err)
+		require.Equal(t, pluginapi.StreamTerminate, sd.Action, "the mismatch comes before any content passes")
+		assert.Equal(t, CodeScopeMismatch, sd.Terminate.Code)
+		assert.Equal(t, 503, sd.Terminate.Status)
 	})
 
 	t.Run("a restorer inherits the table whatever its own key", func(t *testing.T) {
@@ -1001,4 +1012,26 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 	assert.True(t, res.End.NoStore, "streamed: counted once at the end, however the windows cut it")
 	assert.Equal(t, pluginapi.ActionAllow, res.End.Action)
 	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa> now", res.Reasoning[0], "delivered as it came")
+
+	// Two reasoning parts of one choice can split a placeholder too.
+	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
+	x.Meta.Operation = operationResponses
+	x.Response.Choices[0].Message.Parts = append([]pluginapi.Part{
+		{Kind: pluginapi.PartReasoning, Text: "About <PERSON_"},
+		{Kind: pluginapi.PartReasoning, Text: "aaaaaaaaaaaa> now"},
+	}, x.Response.Choices[0].Message.Parts...)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.True(t, d.NoStore, "counted across the parts of one choice")
+
+	// The cap cut falls into a placeholder whose halves arrive in two
+	// deltas: the cut moves before the open "<", so both halves stay.
+	sx = plugintest.Exchange(nil, nil)
+	sx.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), p, sx, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-8) + "<PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa>" + strings.Repeat("y", reasoningCap-16)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "not lost at the cap cut")
 }

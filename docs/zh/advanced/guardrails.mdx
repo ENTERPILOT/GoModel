@@ -529,7 +529,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | 否 | `replace` | `anonymize` 改写值的方式：`replace` 替换为带编号的占位符（`<PERSON_1>`，同一请求中该值的每次出现都使用同一个占位符），`mask` 将每个字符替换为 `*`，`redact`（删除），`hash`（SHA-256）。 |
 | `placeholder_format` | 否 | `<{entity}_{n}>` | `replace` 写入占位符的格式。`{entity}` 是实体类型，`{n}` 是其编号，`{id}` 是值的带密钥哈希（见 `id_salt`）；格式必须以标点字符开头和结尾，且两者之间必须有内容。 |
 | `id_salt` | 否 | | 至少 16 个字符的密钥，用于为 `{id}` 占位符设定密钥。占位符格式使用 `{id}` 时必填；处理同一请求的多个实例必须共享它。 |
-| `id_salt_scope` | 否 | `instance` | 谁共享标识符。`instance`：所有客户端共用一个密钥。`user_path`：每个客户端的密钥由 `id_salt` 及其用户路径派生，因此同一个值对不同客户端有不同的标识符，在同一客户端内则相同。 共同处理同一请求的实例必须使用相同的范围。 |
+| `id_salt_scope` | 否 | `instance` | 谁共享标识符。`instance`：所有客户端共用一个密钥。`user_path`：每个用户路径的密钥由 `id_salt` 及该路径派生，因此同一个值对不同用户路径有不同的标识符，在同一用户路径内则相同。 共同处理同一请求的实例必须使用相同的范围。 |
 | `restore` | 否 | `false` | 在模型复述占位符的位置还原原始值。需要 `operator: replace`；见下文。 |
 | `restore_roles` | 否 | `["user", "assistant", "tool"]` | 其值会被还原的提示词角色。在设置了此项的实例上生效（无论是 prompt 还是 response 阶段）；如果两者都设置了，角色必须同时出现在两个列表中。 |
 | `restore_tools` | 否 | 全部 | 调用参数中会还原值的工具（函数名）。其余工具保留占位符。 |
