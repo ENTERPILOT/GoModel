@@ -15,6 +15,7 @@ import {
   labelChipStyle,
   lastUsedCellState,
   labelColor,
+  listedAuthKeys,
   normalizeAuthKeyUserPath,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
@@ -385,4 +386,21 @@ test("retentionDaysFromConfig yields null for unknown or invalid values", () => 
   assert.equal(retentionDaysFromConfig(""), null);
   assert.equal(retentionDaysFromConfig("abc"), null);
   assert.equal(retentionDaysFromConfig("-5"), null);
+});
+
+test("listedAuthKeys hides deactivated keys only under the soft-and-hide policy", () => {
+  const keys = [
+    authKey({ id: "live" }),
+    authKey({ id: "expired", active: false, expires_at: "2026-07-01T00:00:00Z" }),
+    authKey({ id: "revoked", active: false, enabled: false, deactivated_at: "2026-07-01T00:00:00Z" }),
+  ];
+  const ids = (policy) => listedAuthKeys(keys, policy).map((k) => k.id);
+
+  assert.deepEqual(ids(""), ["live", "expired", "revoked"]);
+  assert.deepEqual(ids("soft"), ["live", "expired", "revoked"]);
+  assert.deepEqual(ids("hard"), ["live", "expired", "revoked"]);
+  // An expired key was never deleted, so it stays behind "Show inactive".
+  assert.deepEqual(ids("soft-and-hide"), ["live", "expired"]);
+  assert.equal(countInactiveAuthKeys(listedAuthKeys(keys, "soft-and-hide"), NOW), 1);
+  assert.deepEqual(listedAuthKeys(null, "soft-and-hide"), []);
 });

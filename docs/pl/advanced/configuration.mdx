@@ -46,6 +46,7 @@ Najczęstszy sposób konfigurowania GoModel. Ustaw dowolną z poniższych zmienn
 | `GOMODEL_MASTER_KEY` | Klucz uwierzytelniający zabezpieczający gateway       | _(pusty, tryb niezabezpieczony)_ |
 | `MASTER_KEY_DISABLED` | Wyłącza uwierzytelnianie master key, tak że jedynymi danymi uwierzytelniającymi pozostają [zarządzane klucze](/pl/features/users) i rozszerzenia uwierzytelniania | `false`                |
 | `AUTH_KEY_PREFIX`    | Prefiks nowo wydawanych [zarządzanych kluczy](/pl/features/users); istniejące klucze nadal działają | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Co dezaktywacja [zarządzanego klucza](/pl/features/users) robi z jego rekordem: `soft`, `soft-and-hide` albo `hard`; zobacz [Polityka usuwania kluczy API](#polityka-usuwania-kluczy-api) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Włącza ostrzeżenia o publicznym demo w logach i w dashboardzie | `false`                |
 | `BODY_SIZE_LIMIT`    | Maksymalny rozmiar body requestu (np. `10M`, `1024K`, `500KB`), po kompresji i po dekompresji | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Liczba sekund, przez którą pojedynczy zapis odpowiedzi na trasie modelu może czekać, aż klient go odczyta; `0` wyłącza | `60`                   |
@@ -190,6 +191,42 @@ Prefiks to do 32 znaków ASCII: liter, cyfr, `_` i `-`; cokolwiek innego
 zatrzymuje start, a pusta wartość zostawia domyślny. Nowy prefiks dostają
 tylko klucze wydane później. Istniejące klucze, także wydane pod wcześniejszym
 własnym prefiksem, działają dalej i zachowują swoją skróconą wartość.
+
+#### Polityka usuwania kluczy API
+
+Dezaktywacja zarządzanego klucza zawsze trwale wyłącza jego uwierzytelnianie.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` w YAML) decyduje,
+co dzieje się z jego rekordem:
+
+| Wartość         | Rekord w storage | Strona API Keys                      |
+| --------------- | ---------------- | ------------------------------------ |
+| `soft`          | zostaje          | widoczny po włączeniu **Show inactive** |
+| `soft-and-hide` | zostaje          | niewidoczny                          |
+| `hard`          | usuwany          | znika; akcja nazywa się **Delete**   |
+
+Zostaw domyślne `soft`, jeśli chcesz mieć audytowalną historię kluczy. Użyj
+`soft-and-hide`, aby uporządkować dashboard bez utraty tej historii:
+`GET /admin/auth-keys` nadal zwraca ukryte klucze, a powrót do `soft` znów je
+pokazuje. Użyj `hard`, gdy unieważnione klucze nie mogą być przechowywane:
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+Przy `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` usuwa klucz, a dashboard oferuje
+  **Delete** przy każdym kluczu, także wcześniej zdezaktywowanym lub wygasłym.
+  Samo włączenie polityki niczego nie usuwa.
+- Wpisy użycia i logów requestów zachowują id klucza, ale tracą jego nazwę.
+- Po twardym usunięciu [zaimportowanego klucza LiteLLM](/pl/advanced/admin-endpoints)
+  nie zostaje żaden ślad, więc ponowny import tego samego tokenu znów go
+  uaktywni. Dlatego klucz zdezaktywowany przez sam import (`"enabled": false`)
+  zostaje w storage.
+- Bez master key to zapisane klucze sprawiają, że gateway wymaga
+  uwierzytelnienia, więc ostatni nigdy nie jest usuwany: zostaje
+  zdezaktywowany, a próba jego usunięcia zwraca `409 auth_key_last_key`. Ustaw
+  `GOMODEL_MASTER_KEY` albo `MASTER_KEY_DISABLED=true`, aby go usunąć.
 
 #### Serwowanie HTTPS
 

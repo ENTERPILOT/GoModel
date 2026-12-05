@@ -46,6 +46,7 @@ The most common way to configure GoModel. Set any of the variables below to over
 | `GOMODEL_MASTER_KEY` | Authentication key for securing the gateway           | _(empty, unsafe mode)_ |
 | `MASTER_KEY_DISABLED` | Turn off master key authentication, leaving [managed keys](/features/users) and authentication extensions as the only credentials | `false`                |
 | `AUTH_KEY_PREFIX`    | Prefix of newly issued [managed keys](/features/users); see [Managed key prefix](#managed-key-prefix) | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | What deactivating a [managed key](/features/users) does to its record: `soft`, `soft-and-hide`, or `hard`; see [API key deletion policy](#api-key-deletion-policy) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Enable public demo warnings in logs and the dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Max request body size (e.g., `10M`, `1024K`, `500KB`), compressed and decompressed | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Seconds one response write on a model route may wait for the client to read it; `0` disables | `60`                   |
@@ -189,6 +190,41 @@ The prefix is up to 32 ASCII letters, digits, `_`, and `-`; anything else stops
 startup, and an empty value keeps the default. Only keys issued afterwards get
 the new prefix. Existing keys, including ones issued under an earlier custom
 prefix, keep working and keep the redacted value they were shown with.
+
+#### API key deletion policy
+
+Deactivating a managed key always stops it from authenticating, for good.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) decides
+what happens to its record:
+
+| Value           | Record in storage | API Keys page                    |
+| --------------- | ----------------- | -------------------------------- |
+| `soft`          | kept              | listed under **Show inactive**   |
+| `soft-and-hide` | kept              | not listed                       |
+| `hard`          | removed           | gone; the action reads **Delete** |
+
+Keep the default, `soft`, for an auditable key history. Use `soft-and-hide` for
+a tidy dashboard without losing that history: `GET /admin/auth-keys` still
+returns hidden keys, and switching back to `soft` shows them again. Use `hard`
+when revoked keys must not be retained:
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+With `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` removes the key, and the dashboard
+  offers **Delete** on every key, including ones deactivated or expired
+  earlier. Nothing is removed on its own when you turn the policy on.
+- Usage and request log entries keep the key's id but lose its name.
+- A hard-deleted [imported LiteLLM key](/advanced/admin-endpoints) leaves no
+  trace, so importing the same token again makes it work again. A key the
+  import itself deactivates (`"enabled": false`) is kept for that reason.
+- Without a master key, stored keys are what makes the gateway require a
+  credential, so the last one is never removed: it is deactivated, and deleting
+  it then returns `409 auth_key_last_key`. Set `GOMODEL_MASTER_KEY` or
+  `MASTER_KEY_DISABLED=true` to remove it.
 
 #### Serving HTTPS
 

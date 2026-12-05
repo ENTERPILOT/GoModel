@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,6 +44,11 @@ type Service struct {
 	// tokenPrefix starts every key Create issues. Authentication does not
 	// depend on it, so changing it never invalidates an existing key.
 	tokenPrefix string
+	// deletionPolicy decides what Delete does; see DeletionPolicy.
+	deletionPolicy DeletionPolicy
+	// keepLastKey stops a hard delete from removing the only stored key; see
+	// WithKeepLastKey.
+	keepLastKey bool
 
 	mu       sync.RWMutex
 	snapshot snapshot
@@ -76,6 +82,24 @@ func WithTokenPrefix(prefix string) Option {
 	}
 }
 
+// WithDeletionPolicy sets what Delete does to a key. Empty keeps
+// DeletionPolicySoft; NewService rejects a value ParseDeletionPolicy does not
+// accept.
+func WithDeletionPolicy(policy DeletionPolicy) Option {
+	return func(s *Service) {
+		s.deletionPolicy = policy
+	}
+}
+
+// WithKeepLastKey makes a hard delete keep the only stored key. Set it when
+// nothing but the stored keys makes the gateway require a credential: with
+// none left, Enabled turns false and every endpoint opens.
+func WithKeepLastKey(keep bool) Option {
+	return func(s *Service) {
+		s.keepLastKey = keep
+	}
+}
+
 // NewService creates a managed auth key service backed by storage.
 func NewService(store Store, opts ...Option) (*Service, error) {
 	if store == nil {
@@ -98,6 +122,11 @@ func NewService(store Store, opts ...Option) (*Service, error) {
 		return nil, fmt.Errorf("auth key prefix %w", err)
 	}
 	s.tokenPrefix = prefix
+	policy, err := ParseDeletionPolicy(string(s.deletionPolicy))
+	if err != nil {
+		return nil, fmt.Errorf("auth key deletion policy %w", err)
+	}
+	s.deletionPolicy = policy
 	return s, nil
 }
 
@@ -550,6 +579,59 @@ func (s *Service) Deactivate(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeletionPolicy returns what Delete does to a key.
+func (s *Service) DeletionPolicy() DeletionPolicy {
+	if s == nil {
+		return DeletionPolicySoft
+	}
+	return s.deletionPolicy
+}
+
+// Delete applies the deletion policy to a key: DeletionPolicyHard removes its
+// record, the other policies deactivate it. Under WithKeepLastKey a hard
+// delete of the only stored key deactivates it instead, so a leaked key can
+// always be revoked, and returns ErrLastKey once it is already inactive.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if s == nil {
+		return fmt.Errorf("auth key service is required")
+	}
+	if s.deletionPolicy != DeletionPolicyHard {
+		return s.Deactivate(ctx, id)
+	}
+	id = normalizeID(id)
+	if id == "" {
+		return newValidationError("auth key id is required", nil)
+	}
+	if s.keepLastKey {
+		// Another instance may have deleted keys since this one last loaded
+		// them, so count what storage holds now.
+		if err := s.Refresh(ctx); err != nil {
+			return err
+		}
+		if key, last := s.onlyKey(id); last {
+			if key.Enabled && key.DeactivatedAt == nil {
+				return s.Deactivate(ctx, id)
+			}
+			return ErrLastKey
+		}
+	}
+
+	if err := s.store.Delete(ctx, id); err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	s.applyDelete(id)
+	s.refreshBestEffort(ctx, "delete")
+	return nil
+}
+
+// onlyKey returns the key stored under id when it is the only one cached.
+func (s *Service) onlyKey(id string) (AuthKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	key, exists := s.snapshot.byID[id]
+	return key, exists && len(s.snapshot.byID) == 1
+}
+
 // Authenticate validates a presented bearer token against the in-memory snapshot
 // and returns the matched auth key metadata on success.
 func (s *Service) Authenticate(_ context.Context, token string) (AuthenticationResult, error) {
@@ -724,6 +806,22 @@ func (s *Service) applyDeactivate(id string, now time.Time) {
 	next.byID[id] = key
 	next.bySecretHash[key.SecretHash] = key
 	delete(next.activeByHash, key.SecretHash)
+	s.snapshot = next
+}
+
+func (s *Service) applyDelete(id string) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := cloneSnapshot(s.snapshot)
+	if key, exists := next.byID[id]; exists {
+		delete(next.byID, id)
+		delete(next.bySecretHash, key.SecretHash)
+		delete(next.activeByHash, key.SecretHash)
+		next.order = slices.DeleteFunc(next.order, func(other string) bool { return other == id })
+	}
 	s.snapshot = next
 }
 

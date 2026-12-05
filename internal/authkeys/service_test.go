@@ -130,6 +130,14 @@ func (s *testStore) Deactivate(_ context.Context, id string, now time.Time) erro
 	return nil
 }
 
+func (s *testStore) Delete(_ context.Context, id string) error {
+	if _, ok := s.keys[id]; !ok {
+		return ErrNotFound
+	}
+	delete(s.keys, id)
+	return nil
+}
+
 func (s *testStore) Close() error { return nil }
 
 func TestServiceCreateAuthenticateAndDeactivate(t *testing.T) {
@@ -472,4 +480,152 @@ func TestServiceCreateRejectsInvalidUserPath(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.True(t, IsValidationError(err))
+}
+
+func TestParseDeletionPolicy(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    DeletionPolicy
+		wantErr bool
+	}{
+		{in: "", want: DeletionPolicySoft},
+		{in: "  ", want: DeletionPolicySoft},
+		{in: "soft", want: DeletionPolicySoft},
+		{in: " Soft-And-Hide ", want: DeletionPolicySoftAndHide},
+		{in: "HARD", want: DeletionPolicyHard},
+		{in: "soft_and_hide", wantErr: true},
+		{in: "purge", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseDeletionPolicy(tt.in)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestNewServiceRejectsUnknownDeletionPolicy(t *testing.T) {
+	_, err := NewService(newTestStore(), WithDeletionPolicy("purge"))
+	require.ErrorContains(t, err, "deletion policy")
+}
+
+func TestServiceDeleteKeepsTheRecordUnlessThePolicyIsHard(t *testing.T) {
+	tests := []struct {
+		name       string
+		opts       []Option
+		wantStored bool
+	}{
+		{name: "default", wantStored: true},
+		{name: "soft", opts: []Option{WithDeletionPolicy(DeletionPolicySoft)}, wantStored: true},
+		{name: "soft-and-hide", opts: []Option{WithDeletionPolicy(DeletionPolicySoftAndHide)}, wantStored: true},
+		{name: "hard", opts: []Option{WithDeletionPolicy(DeletionPolicyHard)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newTestStore()
+			service, err := NewService(store, tt.opts...)
+			require.NoError(t, err)
+			issued, err := service.Create(ctx, CreateInput{Name: "primary"})
+			require.NoError(t, err)
+			other, err := service.Create(ctx, CreateInput{Name: "other"})
+			require.NoError(t, err)
+
+			require.NoError(t, service.Delete(ctx, issued.ID))
+
+			_, err = service.Authenticate(ctx, issued.Value)
+			_, stored := store.keys[issued.ID]
+			assert.Equal(t, tt.wantStored, stored)
+			if tt.wantStored {
+				require.ErrorIs(t, err, ErrInactive)
+				// The admin API lists the key under every soft policy; only
+				// the dashboard hides it.
+				view, err := service.View(issued.ID)
+				require.NoError(t, err)
+				assert.False(t, view.Active)
+				assert.Len(t, service.ListViews(), 2)
+			} else {
+				require.ErrorIs(t, err, ErrInvalidToken)
+				_, err = service.View(issued.ID)
+				require.ErrorIs(t, err, ErrNotFound)
+				assert.Len(t, service.ListViews(), 1)
+			}
+			_, err = service.Authenticate(ctx, other.Value)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestServiceHardDeleteRemovesAnInactiveKey(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard))
+	require.NoError(t, err)
+	issued, err := service.Create(ctx, CreateInput{Name: "primary"})
+	require.NoError(t, err)
+	require.NoError(t, service.Deactivate(ctx, issued.ID))
+
+	require.NoError(t, service.Delete(ctx, issued.ID))
+	assert.Empty(t, store.keys)
+	assert.False(t, service.Enabled())
+	require.ErrorIs(t, service.Delete(ctx, issued.ID), ErrNotFound)
+}
+
+// With no master key the stored keys are what keeps the gateway closed, so
+// the last record survives a hard delete: the key is revoked, never removed.
+func TestServiceHardDeleteKeepsTheLastKey(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard), WithKeepLastKey(true))
+	require.NoError(t, err)
+	first, err := service.Create(ctx, CreateInput{Name: "first"})
+	require.NoError(t, err)
+	last, err := service.Create(ctx, CreateInput{Name: "last"})
+	require.NoError(t, err)
+
+	require.NoError(t, service.Delete(ctx, first.ID))
+	require.NotContains(t, store.keys, first.ID)
+
+	require.NoError(t, service.Delete(ctx, last.ID))
+	require.Contains(t, store.keys, last.ID)
+	_, err = service.Authenticate(ctx, last.Value)
+	require.ErrorIs(t, err, ErrInactive)
+	assert.True(t, service.Enabled())
+
+	require.ErrorIs(t, service.Delete(ctx, last.ID), ErrLastKey)
+	require.Contains(t, store.keys, last.ID)
+	require.ErrorIs(t, service.Delete(ctx, "missing"), ErrNotFound)
+}
+
+// A key the source gateway blocked stays stored under the hard policy, so a
+// later import of the same token cannot bring it back to life.
+func TestServiceImportDisabledKeepsTheRecordUnderHardPolicy(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	service, err := NewService(store, WithDeletionPolicy(DeletionPolicyHard))
+	require.NoError(t, err)
+	input := ImportInput{
+		Name:         "imported",
+		ImportedFrom: ImportedFromLiteLLM,
+		SecretHash:   hashSecret("sk-imported"),
+	}
+	view, _, err := service.Import(ctx, input)
+	require.NoError(t, err)
+
+	input.Disabled = true
+	_, outcome, err := service.Import(ctx, input)
+	require.NoError(t, err)
+	assert.Equal(t, ImportUpdated, outcome)
+	require.Contains(t, store.keys, view.ID)
+
+	input.Disabled = false
+	_, _, err = service.Import(ctx, input)
+	require.NoError(t, err)
+	_, err = service.Authenticate(ctx, "sk-imported")
+	require.ErrorIs(t, err, ErrInactive)
 }

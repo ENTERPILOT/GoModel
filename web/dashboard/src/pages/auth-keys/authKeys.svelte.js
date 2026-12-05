@@ -16,6 +16,7 @@ import { authKeyLabels } from "$lib/utils/authKeyLabels.js";
 import {
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
+  listedAuthKeys,
   defaultAuthKeyForm,
   duplicateNameWarning,
   filterAuthKeys,
@@ -56,16 +57,23 @@ class AuthKeysStore {
   // set when arriving from the Users page and cleared from the toolbar chip.
   userPathFilter = $state("");
 
+  // API_KEY_DELETION_POLICY: "soft-and-hide" keeps deactivated keys out of
+  // the table, and "hard" turns deactivating into a permanent delete that is
+  // also offered on keys that are already inactive.
+  deletionPolicy = $derived(runtimeConfig.flag("API_KEY_DELETION_POLICY"));
+  hardDelete = $derived(this.deletionPolicy === "hard");
+  listedKeys = $derived(listedAuthKeys(this.keys, this.deletionPolicy));
+
   visibleKeys = $derived(
     sortAuthKeys(
-      filterAuthKeys(this.keys, {
+      filterAuthKeys(this.listedKeys, {
         query: this.filter,
         showInactive: this.showInactive,
         userPath: this.userPathFilter,
       }),
     ),
   );
-  inactiveCount = $derived(countInactiveAuthKeys(this.keys));
+  inactiveCount = $derived(countInactiveAuthKeys(this.listedKeys));
   // Names by id, with the redacted token appended where two keys share a
   // name, for confirmations, flashes, and action labels.
   keyLabels = $derived(authKeyLabels(this.keys));
@@ -503,10 +511,13 @@ class AuthKeysStore {
   }
 
   async deactivateKey(key) {
-    if (!key || !key.active) {
+    // Captured up front so the confirmation, the request, and the flash agree.
+    const hard = this.hardDelete;
+    if (!key || (!key.active && !hard)) {
       return;
     }
-    if (!window.confirm(m.api_keys_deactivate_confirm({ name: this.displayName(key) }))) {
+    const name = this.displayName(key);
+    if (!window.confirm(hard ? m.api_keys_delete_confirm({ name }) : m.api_keys_deactivate_confirm({ name }))) {
       return;
     }
 
@@ -517,8 +528,8 @@ class AuthKeysStore {
         "POST",
         undefined,
         {
-          label: "deactivate API key",
-          errorFallback: m.api_keys_deactivate_failed(),
+          label: hard ? "delete API key" : "deactivate API key",
+          errorFallback: hard ? m.api_keys_delete_failed() : m.api_keys_deactivate_failed(),
           unavailableMessage: m.api_keys_feature_unavailable(),
         },
       );
@@ -537,7 +548,7 @@ class AuthKeysStore {
         flash.error(outcome.error);
         return;
       }
-      flash.success(m.api_keys_deactivate_success({ name: this.displayName(key) }));
+      flash.success(hard ? m.api_keys_delete_success({ name }) : m.api_keys_deactivate_success({ name }));
       void this.fetchKeys();
     } finally {
       this.deactivatingID = "";

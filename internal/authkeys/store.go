@@ -25,6 +25,9 @@ var (
 	// ErrSecretHashExists indicates a key with the same secret hash is
 	// already stored. Store.Create returns it for a duplicate hash.
 	ErrSecretHashExists = errors.New("an auth key with this secret_hash already exists")
+	// ErrLastKey indicates a delete would remove the only stored key while
+	// the stored keys are all that makes the gateway require a credential.
+	ErrLastKey = errors.New("cannot delete the last API key: without a master key the gateway would stop requiring credentials")
 )
 
 // ValidationError indicates invalid auth key input or state.
@@ -54,6 +57,8 @@ type Store interface {
 	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
+	// Delete removes the record. It returns ErrNotFound for an unknown id.
+	Delete(ctx context.Context, id string) error
 	Close() error
 }
 
