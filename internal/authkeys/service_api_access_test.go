@@ -3,6 +3,7 @@ package authkeys
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,10 +286,20 @@ func TestServiceImportKeepsTheStoredAPIAccess(t *testing.T) {
 	assert.False(t, store.keys[first.ID].PassthroughAccess)
 }
 
-// accessHookStore calls afterAccess once an API access write is stored.
+// accessHookStore calls afterAccess once an API access write is stored, and
+// afterImported, when set, once a re-import is.
 type accessHookStore struct {
 	*testStore
-	afterAccess func()
+	afterAccess   func()
+	afterImported func()
+}
+
+func (s *accessHookStore) UpdateImported(ctx context.Context, key AuthKey) error {
+	err := s.testStore.UpdateImported(ctx, key)
+	if err == nil && s.afterImported != nil {
+		s.afterImported()
+	}
+	return err
 }
 
 func (s *accessHookStore) UpdateAPIAccess(ctx context.Context, seen AuthKey, apiAccess []string, now time.Time) error {
@@ -338,4 +349,36 @@ func TestServiceAccessUpdatesReachTheCacheInStoredOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, view.APIAccess, "the cache holds the list stored last")
 	assert.Equal(t, want, store.keys[issued.ID].APIAccess)
+}
+
+// A caller that edits the list it read is refused when the key holds another
+// one, but not on the word of a cache that is only behind storage.
+func TestServiceUpdateAPIAccessChecksTheExpectedListAgainstStorage(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	issued, err := service.Create(ctx, CreateInput{Name: "k"})
+	require.NoError(t, err)
+	expecting := func(expected ...string) func(AuthKey) error {
+		return func(key AuthKey) error {
+			if !slices.Equal(key.APIAccess, expected) {
+				return ErrAPIAccessChanged
+			}
+			return nil
+		}
+	}
+
+	// Another instance stored a list this one has not loaded yet, and the
+	// caller read it there.
+	stored := store.keys[issued.ID]
+	stored.setAPIAccess([]string{"gemini"})
+	store.keys[issued.ID] = stored
+	view, err := service.UpdateAPIAccess(ctx, issued.ID, []string{"openai"}, expecting("gemini"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"openai"}, view.APIAccess)
+
+	_, err = service.UpdateAPIAccess(ctx, issued.ID, []string{"standard", "admin"}, expecting("gemini"))
+	require.ErrorIs(t, err, ErrAPIAccessChanged)
+	assert.Equal(t, []string{"openai"}, store.keys[issued.ID].APIAccess, "the key keeps its access")
 }

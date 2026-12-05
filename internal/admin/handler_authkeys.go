@@ -417,9 +417,7 @@ func (h *Handler) UpdateAuthKeyAPIAccess(c *echo.Context) error {
 				return err
 			}
 			if req.ExpectedAPIAccess != nil && !slices.Equal(key.APIAccess, *req.ExpectedAPIAccess) {
-				return core.NewInvalidRequestErrorWithStatus(http.StatusConflict,
-					"the key's api_access changed since it was read; reload the key and try again", nil).
-					WithCode("api_access_changed")
+				return authkeys.ErrAPIAccessChanged
 			}
 			return requireAPIAccessGrant(c, key.UserPath, key.APIAccess, access)
 		})

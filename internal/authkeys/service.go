@@ -57,9 +57,9 @@ type Service struct {
 	// the local applies, so a slower refresh never installs an older snapshot
 	// over a newer one.
 	refreshMu sync.Mutex
-	// accessMu serializes the writes that carry a key's API access into the
-	// cache, each from its store commit through its local apply, so the cache
-	// never ends on the access of an earlier commit than the last one.
+	// accessMu serializes the API access updates, each from its store commit
+	// through its local apply, so the cache never ends on the access of an
+	// earlier commit than the last one.
 	accessMu sync.Mutex
 
 	// changed is called after every successful write; see SetChangeNotifier.
@@ -416,18 +416,23 @@ func (s *Service) updateImported(ctx context.Context, key AuthKey, input ImportI
 	key.RedactedValue = input.RedactedValue
 	key.ExpiresAt = input.ExpiresAt
 	key.UpdatedAt = now
-	s.accessMu.Lock()
-	err := s.store.UpdateImported(ctx, key)
-	if err == nil {
-		s.applyUpsert(key, now)
-	}
-	s.accessMu.Unlock()
-	if err != nil {
+	if err := s.store.UpdateImported(ctx, key); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("update imported auth key: %w", err)
 	}
+	// Only what the import sets goes into the cached key: its access or a
+	// deactivation may have changed since key was read.
+	s.applyKeyUpdate(key.ID, now, func(cached *AuthKey) {
+		cached.Name = key.Name
+		cached.Description = key.Description
+		cached.UserPath = key.UserPath
+		cached.Labels = key.Labels
+		cached.AllowedModels = key.AllowedModels
+		cached.RedactedValue = key.RedactedValue
+		cached.ExpiresAt = key.ExpiresAt
+	})
 	s.refreshBestEffort(ctx, "import")
 	return s.viewByID(key.ID)
 }
@@ -525,7 +530,8 @@ func (s *Service) UpdateAllowedModels(ctx context.Context, id string, allowedMod
 //
 // authorize, when set, is asked about the key the list is written to: the
 // write only lands while the key still has the user path and access authorize
-// saw, so a key another instance changed is asked about again.
+// saw, so a key another instance changed is asked about again. So is a key
+// authorize refused with ErrAPIAccessChanged, once, after a reload.
 func (s *Service) UpdateAPIAccess(ctx context.Context, id string, access []string, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
@@ -589,14 +595,11 @@ func (s *Service) updateAccess(
 	now := time.Now().UTC()
 	for attempt := 0; ; attempt++ {
 		stale, err := s.writeAccess(ctx, id, name, now, authorize, change)
-		if err != nil {
-			return nil, err
-		}
-		if !stale {
+		if err == nil {
 			break
 		}
-		if attempt > 0 {
-			return nil, ErrNotFound
+		if !stale || attempt > 0 {
+			return nil, err
 		}
 		if err := s.Refresh(ctx); err != nil {
 			return nil, fmt.Errorf("update auth key %s: %w", name, err)
@@ -606,8 +609,9 @@ func (s *Service) updateAccess(
 	return s.viewByID(id)
 }
 
-// writeAccess makes one attempt at updateAccess's write and reports whether
-// the cached key was behind storage, in which case nothing was written.
+// writeAccess makes one attempt at updateAccess's write. stale reports that
+// it failed in a way a cached key behind storage explains: the key or its
+// access is not what storage or the caller (ErrAPIAccessChanged) holds.
 func (s *Service) writeAccess(
 	ctx context.Context,
 	id, name string,
@@ -622,12 +626,12 @@ func (s *Service) writeAccess(
 	stored, exists := s.snapshot.byID[id]
 	s.mu.RUnlock()
 	if !exists {
-		return true, nil
+		return true, ErrNotFound
 	}
 	key := stored.effective()
 	if authorize != nil {
 		if err := authorize(key); err != nil {
-			return false, err
+			return errors.Is(err, ErrAPIAccessChanged), err
 		}
 	}
 	access := change(key.APIAccess)
@@ -638,7 +642,7 @@ func (s *Service) writeAccess(
 	}
 	if err := s.store.UpdateAPIAccess(ctx, stored, access, now); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return true, nil
+			return true, ErrNotFound
 		}
 		return false, fmt.Errorf("update auth key %s: %w", name, err)
 	}
@@ -930,8 +934,10 @@ func (s *Service) applyKeyUpdate(id string, now time.Time, mutate func(*AuthKey)
 	key.UpdatedAt = now.UTC()
 	next.byID[id] = key
 	next.bySecretHash[key.SecretHash] = key
-	if _, active := next.activeByHash[key.SecretHash]; active {
+	if key.Active(now) {
 		next.activeByHash[key.SecretHash] = key
+	} else {
+		delete(next.activeByHash, key.SecretHash)
 	}
 	s.snapshot = next
 }

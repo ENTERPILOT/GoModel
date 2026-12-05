@@ -30,6 +30,9 @@ var (
 	// deactivated while the stored keys are all that makes the gateway require
 	// a credential.
 	ErrLastKey = errors.New("cannot delete this API key while no other key that is not deactivated exists: without a master key the gateway would stop requiring credentials")
+	// ErrAPIAccessChanged is what an access update's authorize callback
+	// returns when the key no longer holds the API access its caller read.
+	ErrAPIAccessChanged = errors.New("the key's api_access changed since it was read; reload the key and try again")
 )
 
 // ValidationError indicates invalid auth key input or state.

@@ -362,3 +362,28 @@ func TestServiceAccessFlagWriteAsksAgainAboutAKeyAnotherInstanceMoved(t *testing
 	assert.True(t, view.PassthroughAccess)
 	assert.True(t, store.keys[first.ID].PassthroughAccess)
 }
+
+// A key deactivated while its re-import was being stored stays deactivated in
+// the cache: the import puts only its own fields there.
+func TestServiceImportKeepsADeactivationMadeAlongside(t *testing.T) {
+	ctx := context.Background()
+	store := &accessHookStore{testStore: newTestStore(), afterAccess: func() {}}
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k"})
+
+	store.afterImported = func() {
+		require.NoError(t, service.Deactivate(ctx, first.ID))
+		// Without a reload from storage the cache keeps what the writes left.
+		store.listErr = errors.New("database unavailable")
+	}
+	view, outcome, err := service.Import(ctx, ImportInput{
+		Name: "renamed", ImportedFrom: ImportedFromLiteLLM, SecretHash: hashSecret(liteLLMToken),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ImportUpdated, outcome)
+	assert.Equal(t, "renamed", view.Name)
+	assert.False(t, view.Active, "the import does not bring the key back")
+	_, err = service.Authenticate(ctx, liteLLMToken)
+	require.Error(t, err)
+}
