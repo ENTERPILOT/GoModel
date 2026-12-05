@@ -84,7 +84,15 @@ func (b *bootstrap) initWorkflows() error {
 		app.secretRotation.watchEntities(guardrails.DefinitionSecretEntity+".", guardrailSecrets{guardrails: app.guardrails.Service, workflows: workflowResult.Service})
 	}
 
-	authKeyResult, err := authkeys.New(b.ctx, app.storage, authkeys.WithTokenPrefix(appCfg.Server.AuthKeyPrefix))
+	authKeyResult, err := authkeys.New(b.ctx, app.storage,
+		authkeys.WithTokenPrefix(appCfg.Server.AuthKeyPrefix),
+		authkeys.WithDeletionPolicy(authkeys.DeletionPolicy(appCfg.Server.APIKeyDeletionPolicy)),
+		// Without a master key, an authentication extension, or
+		// MASTER_KEY_DISABLED requiring a credential regardless, the stored
+		// keys are what turns authentication on, so hard deletes must never
+		// remove all of them.
+		authkeys.WithKeepLastKey(appCfg.Server.MasterKey == "" && !appCfg.Server.MasterKeyDisabled && !app.extensionAuth),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to initialize auth keys: %w", err)
 	}

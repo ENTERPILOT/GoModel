@@ -1,6 +1,10 @@
 package authkeys
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const (
 	// DefaultTokenPrefix is the managed API key prefix used when none is
@@ -22,6 +26,33 @@ const (
 	ImportedFromLiteLLM = "litellm"
 	liteLLMTokenPrefix  = "sk-"
 )
+
+// DeletionPolicy decides what deleting a managed key does to its record.
+type DeletionPolicy string
+
+const (
+	// DeletionPolicySoft deactivates the key and keeps its record, so the
+	// dashboard still lists it as inactive. The default.
+	DeletionPolicySoft DeletionPolicy = "soft"
+	// DeletionPolicySoftAndHide deactivates the key and keeps its record, but
+	// the dashboard no longer lists it. The admin API still returns it.
+	DeletionPolicySoftAndHide DeletionPolicy = "soft-and-hide"
+	// DeletionPolicyHard removes the record from storage.
+	DeletionPolicyHard DeletionPolicy = "hard"
+)
+
+// ParseDeletionPolicy trims and lowercases value and checks it names a
+// policy. Empty means DeletionPolicySoft.
+func ParseDeletionPolicy(value string) (DeletionPolicy, error) {
+	switch policy := DeletionPolicy(strings.ToLower(strings.TrimSpace(value))); policy {
+	case "":
+		return DeletionPolicySoft, nil
+	case DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard:
+		return policy, nil
+	default:
+		return "", fmt.Errorf("must be one of: %s, %s, %s", DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard)
+	}
+}
 
 // AuthKey is the persisted auth key record.
 type AuthKey struct {

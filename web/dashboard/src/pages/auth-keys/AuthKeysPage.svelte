@@ -78,7 +78,7 @@
     <LoadingState label={m.api_keys_loading()} />
   {/if}
 
-  {#if store.keys.length > 0 && store.available}
+  {#if store.listedKeys.length > 0 && store.available}
     <div class="table-toolbar">
       <div class="table-toolbar-main">
         <FilterInput
@@ -115,7 +115,7 @@
     <AuthKeyList />
   {/if}
 
-  {#if store.keys.length > 0 && store.visibleKeys.length === 0 && store.available}
+  {#if store.listedKeys.length > 0 && store.visibleKeys.length === 0 && store.available}
     <p class="empty-state">
       {m.api_keys_no_match()}{store.inactiveCount > 0 && !store.showInactive
         ? " " + m.api_keys_hidden({ count: store.inactiveCount })
@@ -123,7 +123,7 @@
     </p>
   {/if}
 
-  {#if store.keys.length === 0 && !store.loading && !auth.authError && !store.error && store.available}
+  {#if store.listedKeys.length === 0 && !store.loading && !auth.authError && !store.error && store.available}
     <p class="empty-state">{m.api_keys_empty()}</p>
   {/if}
 </div>
