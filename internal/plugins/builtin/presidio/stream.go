@@ -111,8 +111,8 @@ func (p *Plugin) OnStreamEnd(_ context.Context, x *pluginapi.Exchange) (pluginap
 
 // reasoningCap bounds the reasoning a stream keeps per choice to count the
 // placeholders it retains; beyond it the beginning is counted once and
-// dropped, and the cut never falls into an unterminated "<" that lies
-// within reasoningCarry before it.
+// dropped, and the cut never falls into an unterminated opening of the
+// placeholder format that lies within reasoningCarry before it.
 const (
 	reasoningCap   = 64 << 10
 	reasoningCarry = 512
@@ -149,16 +149,22 @@ func (p *Plugin) keepReasoning(x *pluginapi.Exchange, ev *pluginapi.StreamEvent,
 		b = &strings.Builder{}
 		r.byChoice[ev.Choice] = b
 	}
-	b.WriteString(ev.Text)
+	// What the host shows again as overlap is already in the builder;
+	// appending it a second time would cut a placeholder in two.
+	b.WriteString(ev.Text[runeBytes(ev.Text, ev.Overlap):])
 	if b.Len() > reasoningCap {
 		s := b.String()
 		// The beginning goes, after one count of it. The cut never
-		// splits an unterminated "<" within reasoningCarry of it: the
-		// rest of that placeholder may come with the next delta.
+		// splits an unterminated opening of the format within
+		// reasoningCarry of it: the rest of that placeholder may come
+		// with the next delta.
 		cut := s[:len(s)-reasoningCap]
-		if i := strings.LastIndexByte(cut[max(0, len(cut)-reasoningCarry):], '<'); i >= 0 {
-			if i += max(0, len(cut)-reasoningCarry); !strings.Contains(cut[i:], ">") {
-				cut = cut[:i]
+		if m.format.open != "" {
+			from := max(0, len(cut)-reasoningCarry)
+			if i := strings.LastIndex(cut[from:], m.format.open); i >= 0 {
+				if i += from; !strings.Contains(cut[i:], m.format.close) {
+					cut = cut[:i]
+				}
 			}
 		}
 		n := m.format.countIn(cut, false)

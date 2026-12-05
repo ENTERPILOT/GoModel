@@ -1013,6 +1013,18 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 	assert.Equal(t, pluginapi.ActionAllow, res.End.Action)
 	assert.Equal(t, "About <PERSON_aaaaaaaaaaaa> now", res.Reasoning[0], "delivered as it came")
 
+	// With a lookbehind the host shows the tail of the window again as
+	// overlap; appended twice, a placeholder split there would be missed.
+	looked := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true, "stream_chunk": 0, "stream_lookbehind": 4}`)
+	sl := plugintest.Exchange(nil, nil)
+	sl.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), looked, sl, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "About <PERSON_aaaaaaaaaaaa"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "> now"},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "the overlap is not appended twice")
+
 	// Two reasoning parts of one choice can split a placeholder too.
 	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
 	x.Meta.Operation = operationResponses
@@ -1034,6 +1046,18 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 		{Kind: pluginapi.EventFinish, Choice: 0}})
 	require.NoError(t, err)
 	assert.True(t, res.End.NoStore, "not lost at the cap cut")
+
+	// A bracketed format at the cap cut, and a window that shows its
+	// overlap again: the placeholder is still seen whole.
+	bracket := newPlugin(t, a, `{"placeholder_format": "[{entity}_{id}]", "id_salt": "0123456789abcdef0123", "restore": true}`)
+	sb := plugintest.Exchange(nil, nil)
+	sb.Meta.Operation = operationResponses
+	res, err = plugintest.RunStream(context.Background(), bracket, sb, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-8) + "[PERSON_"},
+		{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa]" + strings.Repeat("y", reasoningCap-16)},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.True(t, res.End.NoStore, "not lost at the cap cut in a bracketed format")
 
 	// A host without a Values bag: nothing is kept, nothing counted, no
 	// panic on the way.

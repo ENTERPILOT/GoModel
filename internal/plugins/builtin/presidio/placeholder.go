@@ -44,6 +44,9 @@ type placeholderFormat struct {
 	// edges holds the punctuation that bounds the entity type, which the
 	// type itself cannot contain (see entityClass).
 	edges string
+	// open and close are what the format writes before the entity and
+	// after the number: "<" and ">" for "<{entity}_{n}>".
+	open, close string
 }
 
 type patternMode int
@@ -97,6 +100,12 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	f := &placeholderFormat{format: format, hashed: id == 1, hints: string(format[0]) + `\\&`}
 	f.numberFirst = strings.Index(format, f.numberTok()) < strings.Index(format, entityToken)
 	f.edges = f.entityEdges()
+	if i := strings.Index(format, entityToken); i >= 0 {
+		f.open = format[:i]
+	}
+	if i := strings.LastIndexAny(format, "}"); i >= 0 && i+1 <= len(format) {
+		f.close = format[i+1:]
+	}
 	f.text = regexp.MustCompile(f.pattern(modeText))
 	f.json = regexp.MustCompile(f.pattern(modeJSON))
 	f.any = regexp.MustCompile(f.pattern(modeAny))
