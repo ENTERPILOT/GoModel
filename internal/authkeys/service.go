@@ -775,7 +775,9 @@ func (s *Service) StartBackgroundRefresh(interval time.Duration) func() {
 				return
 			case <-ticker.C:
 				refreshCtx, refreshCancel := context.WithTimeout(ctx, 30*time.Second)
-				_ = s.Refresh(refreshCtx)
+				if err := s.Refresh(refreshCtx); err != nil && ctx.Err() == nil {
+					slog.Warn("auth key refresh failed", "error", err)
+				}
 				refreshCancel()
 			}
 		}
