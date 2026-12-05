@@ -302,4 +302,16 @@ func TestServiceImportHonorsCallerEndpoints(t *testing.T) {
 	_, outcome, err := service.Import(context.Background(), adminOnly(ImportInput{Disabled: true}))
 	require.NoError(t, err, "a disabled import only deactivates")
 	assert.Equal(t, ImportUpdated, outcome)
+
+	// A key another replica stored within the caller's list is renewed even
+	// when the request's own list would be too broad for a new key.
+	narrow, err := NewService(store)
+	require.NoError(t, err)
+	store.keys["narrow"] = AuthKey{ID: "narrow", Name: "narrow", SecretHash: hashSecret("sk-narrow-token-abcd"), ImportedFrom: ImportedFromLiteLLM, AllowedEndpoints: []string{"GET /admin/usage"}, Enabled: true, CreatedAt: now, UpdatedAt: now}
+	input := adminOnly(ImportInput{})
+	input.SecretHash = hashSecret("sk-narrow-token-abcd")
+	view, outcome, err := narrow.Import(context.Background(), input)
+	require.NoError(t, err)
+	assert.Equal(t, ImportUpdated, outcome)
+	assert.Equal(t, []string{"GET /admin/usage"}, view.AllowedEndpoints)
 }

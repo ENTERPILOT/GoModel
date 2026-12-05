@@ -274,10 +274,17 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 			return nil, ImportSkipped, nil
 		}
 	}
-	if !exists {
-		if !normalized.Disabled && !EndpointListWithin(normalized.CallerEndpoints, normalized.AllowedEndpoints) {
+	if !exists && !EndpointListWithin(normalized.CallerEndpoints, normalized.AllowedEndpoints) {
+		// A new key would get the request's list, which the caller may not
+		// grant. A key another instance stored keeps its own list instead.
+		if err := s.Refresh(ctx); err != nil {
+			return nil, ImportSkipped, err
+		}
+		if existing, exists = s.keyBySecretHash(normalized.SecretHash); !exists {
 			return nil, ImportSkipped, ErrEndpointsOutOfScope
 		}
+	}
+	if !exists {
 		view, err := s.createImported(ctx, normalized)
 		if !errors.Is(err, ErrSecretHashExists) {
 			return view, ImportCreated, err
