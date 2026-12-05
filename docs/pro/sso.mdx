@@ -209,6 +209,57 @@ an ancestor of either is refused on every request, not only at sign-in.
   groups overall, can sign in as long as no more than 200 (OIDC) or 150 (SAML)
   of their groups are assigned to the application.
 
+## Roles
+
+<Note>Implemented, not yet in a release. Needs the `rbac` entitlement, which the `pro` license includes.</Note>
+
+`role_bindings` gives the members of an identity-provider group a role over a
+user-path subtree. Without it, every signed-in person administers their own
+path only and nobody signs in as a gateway admin.
+
+```yaml
+extensions:
+  sso:
+    role_bindings:
+      - { group: gomodel-admins, role: admin,   scope: / }
+      - { group: compliance,     role: auditor, scope: / }
+      - { group: eng-leads,      role: admin,   scope: /eng }
+```
+
+`PRO_SSO_ROLE_BINDINGS` carries the same list as a JSON array and replaces the
+YAML list as a whole:
+
+```bash
+PRO_SSO_ROLE_BINDINGS='[{"group":"gomodel-admins","role":"admin","scope":"/"}]'
+```
+
+| Role | Over the binding's `scope` |
+| --- | --- |
+| `admin` | Every [admin permission](/advanced/admin-endpoints#admin-permissions) |
+| `auditor` | Every read, prompts and responses included; no writes |
+| `viewer` | Every read except prompts and responses |
+| `member` | Not bindable: what everyone holds on their own path |
+
+Everyone is a `member` on their own path: they read their own usage, request
+log, and limits, and manage their own API keys. A bound role replaces those
+permissions, one by one, with its own over `scope`. An auditor on `/` therefore
+reads the whole gateway and still manages only their own keys.
+
+- **Matching** is exact and case-sensitive, like group mappings, and the first
+  binding that matches wins. Bind a scope that contains the person's own path.
+- **Group mappings are independent.** A mapping decides where a person's
+  requests are accounted; a binding decides what they may administer.
+- **Admission.** A login that matches a binding is accepted, like one that
+  matches a mapping.
+- **Only `admin` can give a key dashboard or passthrough access.**
+- **Opt-in.** With no binding configured nothing changes. With one, everyone
+  else becomes a `member`, which no longer includes setting budgets, rate
+  limits, or model policies below their own path.
+- **Changing the bindings ends existing sessions**, so a change applies at
+  once. A changed group membership applies at the person's next login.
+- Startup fails on an unknown role, a missing `group`, `role`, or `scope`, a
+  duplicate group, or bindings without the `rbac` entitlement.
+
 ## Sign-out across replicas
 
 Sign-out always ends the GoModel session first. To end the identity-provider

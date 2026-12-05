@@ -111,6 +111,48 @@ PRO_SSO_GROUP_MAPPINGS='[{"group":"eng-platform","user_path":"/eng/platform"},{"
 - **API 密钥保留在旧路径上。** 用户在原叶子上创建的密钥，在其更换组或离开后仍然有效。请在控制台中将其停用。
 - **对于所属组过多的用户，Entra ID 会省略其组。** OIDC Token（JWT）中超过 200 个组、SAML 断言中超过 150 个组时，Entra ID 会改为发送指向 Microsoft Graph 的引用：组声明在 `_claim_names` 中的条目（OIDC），或 `http://schemas.microsoft.com/claims/groups.link` 属性（SAML）。GoModel 不会从 Graph 获取组，也无法判断此人属于哪个节点，因此只要设置了 `admin_groups` 或映射，这样的登录就会以 `groups_overage` 被拒绝。请在 Entra ID 中让组声明只包含分配给应用的组。此时上限只计算这些组，因此只要分配给应用的组不超过 200 个（OIDC）或 150 个（SAML），OIDC 和 SAML 用户（包括总共属于 151 到 200 个组的 SAML 用户）都可以登录。
 
+## 角色
+
+<Note>已实现，尚未包含在任何发布版本中。需要 `rbac` 授权，`pro` 许可证已包含。</Note>
+
+`role_bindings` 为身份提供方某个组的成员授予某个用户路径子树上的角色。未配置时，
+每个登录者只能管理自己的路径，也没有人能以网关管理员身份登录。
+
+```yaml
+extensions:
+  sso:
+    role_bindings:
+      - { group: gomodel-admins, role: admin,   scope: / }
+      - { group: compliance,     role: auditor, scope: / }
+      - { group: eng-leads,      role: admin,   scope: /eng }
+```
+
+`PRO_SSO_ROLE_BINDINGS` 以 JSON 数组携带同一列表，并整体替换 YAML 中的列表：
+
+```bash
+PRO_SSO_ROLE_BINDINGS='[{"group":"gomodel-admins","role":"admin","scope":"/"}]'
+```
+
+| 角色 | 在绑定的 `scope` 上 |
+| --- | --- |
+| `admin` | 全部[管理权限](/zh/advanced/admin-endpoints#管理权限) |
+| `auditor` | 全部读权限，包括提示词和响应；没有写权限 |
+| `viewer` | 除提示词和响应之外的全部读权限 |
+| `member` | 不可绑定：每个人在自己路径上拥有的权限 |
+
+每个人在自己的路径上都是 `member`：可以读取自己的用量、请求日志和限额，并管理自己的 API 密钥。
+绑定的角色会用它在 `scope` 上的权限逐项替换这些权限。因此 `/` 上的审计员可以读取整个网关，
+但仍只能管理自己的密钥。
+
+- **匹配**是精确且区分大小写的，与组映射相同；第一个匹配的绑定生效。请绑定包含该人员自身路径的作用域。
+- **组映射是独立的。** 映射决定一个人的请求记在哪里；绑定决定他可以管理什么。
+- **准入。** 与绑定匹配的登录会被接受，与匹配映射的登录相同。
+- **只有 `admin` 可以为密钥授予控制台或透传访问权限。**
+- **按需启用。** 没有绑定时没有任何变化。配置了绑定后，其他所有人都成为 `member`，
+  不再包括在自己路径下设置预算、速率限制或模型策略。
+- **修改绑定会结束现有会话**，因此立即生效。组成员关系的变更在下次登录时生效。
+- 角色未知，缺少 `group`、`role` 或 `scope`，组重复，或没有 `rbac` 授权却配置了绑定时，启动失败。
+
 ## 跨副本退出登录
 
 退出登录总是先结束 GoModel 会话。如需同时结束身份提供商的会话，请将 `provider_logout_url`（`PRO_SSO_PROVIDER_LOGOUT_URL`）设置为提供商的绝对 HTTPS 登出 URL；退出登录后网关会重定向到该地址。请将提供商配置为返回 `BASE_PATH`（如有）下的 `/sso/logged-out`：设置 `BASE_PATH=/g` 时为 `https://gomodel.example.com/g/sso/logged-out`。未设置时，GoModel 显示自己的已退出页面。

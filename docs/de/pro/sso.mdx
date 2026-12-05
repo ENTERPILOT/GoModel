@@ -233,6 +233,60 @@ nicht nur bei der Anmeldung.
   bis 200 Gruppen, können sich anmelden, solange höchstens 200 (OIDC) bzw. 150
   (SAML) ihrer Gruppen der Anwendung zugewiesen sind.
 
+## Rollen
+
+<Note>Implementiert, noch in keinem Release. Benötigt die Berechtigung `rbac`, die in der `pro`-Lizenz enthalten ist.</Note>
+
+`role_bindings` gibt den Mitgliedern einer Gruppe des Identity-Providers eine
+Rolle für einen User-Path-Teilbaum. Ohne diese Einstellung verwaltet jede
+angemeldete Person nur ihren eigenen Pfad, und niemand meldet sich als
+Gateway-Admin an.
+
+```yaml
+extensions:
+  sso:
+    role_bindings:
+      - { group: gomodel-admins, role: admin,   scope: / }
+      - { group: compliance,     role: auditor, scope: / }
+      - { group: eng-leads,      role: admin,   scope: /eng }
+```
+
+`PRO_SSO_ROLE_BINDINGS` enthält dieselbe Liste als JSON-Array und ersetzt die
+YAML-Liste vollständig:
+
+```bash
+PRO_SSO_ROLE_BINDINGS='[{"group":"gomodel-admins","role":"admin","scope":"/"}]'
+```
+
+| Rolle | Im `scope` des Bindings |
+| --- | --- |
+| `admin` | Jede [Admin-Berechtigung](/de/advanced/admin-endpoints#admin-berechtigungen) |
+| `auditor` | Alle Leserechte, einschließlich Prompts und Antworten; keine Schreibrechte |
+| `viewer` | Alle Leserechte außer Prompts und Antworten |
+| `member` | Nicht bindbar: was jede Person auf ihrem eigenen Pfad besitzt |
+
+Jede Person ist `member` auf ihrem eigenen Pfad: Sie liest ihre eigene Nutzung,
+ihr Request-Log und ihre Limits und verwaltet ihre eigenen API-Keys. Eine
+gebundene Rolle ersetzt diese Berechtigungen einzeln durch ihre eigenen im
+`scope`. Ein Auditor auf `/` liest daher das gesamte Gateway und verwaltet
+weiterhin nur seine eigenen Keys.
+
+- **Der Abgleich** ist exakt und unterscheidet Groß- und Kleinschreibung, wie
+  beim Gruppen-Mapping; das erste passende Binding gewinnt. Binden Sie einen
+  Scope, der den eigenen Pfad der Person enthält.
+- **Gruppen-Mappings sind unabhängig.** Ein Mapping bestimmt, wo die Anfragen
+  einer Person verbucht werden; ein Binding bestimmt, was sie verwalten darf.
+- **Zulassung.** Eine Anmeldung, auf die ein Binding passt, wird akzeptiert,
+  wie eine, auf die ein Mapping passt.
+- **Nur `admin` kann einem Key Dashboard- oder Passthrough-Zugriff geben.**
+- **Opt-in.** Ohne Binding ändert sich nichts. Mit einem Binding werden alle
+  anderen zu `member`; das umfasst nicht mehr das Setzen von Budgets, Rate
+  Limits oder Modellrichtlinien unterhalb des eigenen Pfads.
+- **Eine Änderung der Bindings beendet bestehende Sitzungen**, sie gilt also
+  sofort. Eine geänderte Gruppenmitgliedschaft gilt ab der nächsten Anmeldung.
+- Der Start schlägt fehl bei einer unbekannten Rolle, fehlendem `group`, `role`
+  oder `scope`, einer doppelten Gruppe oder Bindings ohne die Berechtigung `rbac`.
+
 ## Abmeldung über Replicas hinweg
 
 Die Abmeldung beendet immer zuerst die GoModel-Session. Um auch die Session
