@@ -1,25 +1,29 @@
-package requestlog
+package sqlutil
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // PostgreSQL rejects a NUL byte or invalid UTF-8 in a text column, and the
 // \u0000 escape in a JSON value. An authenticated request can carry either,
 // and one such row fails the whole multi-row insert, so values bound for
 // PostgreSQL are made storable first. SQLite stores them as they are.
 
-// storableForPostgres cleans every string in a row's bind values in place.
-func storableForPostgres(values []any) {
+// PostgresText cleans every string in a row's bind values in place: NUL bytes
+// are dropped and invalid UTF-8 is replaced.
+func PostgresText(values []any) {
 	for i, v := range values {
-		if s, ok := v.(string); ok && !isStorableText(s) {
+		if s, ok := v.(string); ok && (strings.IndexByte(s, 0) >= 0 || !utf8.ValidString(s)) {
 			values[i] = strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
 		}
 	}
 }
 
-// storableJSON drops each \u0000 escape from a JSON document. A backslash
+// PostgresJSON drops each \u0000 escape from a JSON document. A backslash
 // in JSON always starts a two-byte escape or \uXXXX, so stepping over escape
 // pairs keeps an escaped backslash followed by the text "u0000" intact.
-func storableJSON(doc string) string {
+func PostgresJSON(doc string) string {
 	if !strings.Contains(doc, `\u0000`) {
 		return doc
 	}

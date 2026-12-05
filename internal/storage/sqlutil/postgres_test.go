@@ -1,4 +1,4 @@
-package requestlog
+package sqlutil
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestStorableJSON(t *testing.T) {
+func TestPostgresJSON(t *testing.T) {
 	tests := []struct {
 		name, in, want string
 	}{
@@ -19,13 +19,13 @@ func TestStorableJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, storableJSON(tt.in))
+			assert.Equal(t, tt.want, PostgresJSON(tt.in))
 		})
 	}
 }
 
-func TestStorableForPostgres(t *testing.T) {
+func TestPostgresText(t *testing.T) {
 	values := []any{"ok", "a\x00b", "bad\xff", 7, nil}
-	storableForPostgres(values)
+	PostgresText(values)
 	assert.Equal(t, []any{"ok", "ab", "bad�", 7, nil}, values)
 }
