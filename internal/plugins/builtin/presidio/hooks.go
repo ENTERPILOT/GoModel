@@ -235,17 +235,17 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 			callID := part.ToolCall.ID
 			reserveArgs(m, part.ToolCall.Arguments)
-			// Keys are neither analyzed nor rewritten; a placeholder in
-			// one is counted like one in a value the restore leaves — or
-			// only kept out of the cache, for a tool that keeps them.
+			// Keys are neither analyzed nor rewritten, so a placeholder in
+			// one stays whatever unmapped says: the reply is kept out of
+			// the cache for it, and for a tool whose values are restored
+			// it is counted like one in a value the restore leaves.
 			keep := !p.restoresTool(part.ToolCall.Name)
 			for _, key := range argKeys(part.ToolCall.Arguments) {
 				if n := m.format.countIn(key, false); n > 0 {
-					if keep {
-						rep.mu.Lock()
-						rep.left += n
-						rep.mu.Unlock()
-					} else {
+					rep.mu.Lock()
+					rep.left += n
+					rep.mu.Unlock()
+					if !keep && p.unmapped != UnmappedAllow {
 						rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
 					}
 				}

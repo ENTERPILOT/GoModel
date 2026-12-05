@@ -104,6 +104,16 @@ func TestUnmappedArgumentKeys(t *testing.T) {
 	assert.JSONEq(t, `{"<PERSON_9>": "x", "n": 1}`, string(x.Response.Choices[0].Message.Parts[0].ToolCall.Arguments), "the key stays")
 	assert.Equal(t, 1, d.Detail.(map[string]any)["unmapped"], "counted")
 
+	// Whatever unmapped says, the key stays: the reply is kept out of the
+	// cache for it.
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "allow"}`)
+	x = call(`{"<PERSON_9>": 1}`)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
+	assert.True(t, d.NoStore, "a key the client receives as it is")
+	assert.NotContains(t, d.Detail, "unmapped", "allow counts nothing, as for a value")
+
 	// With a blocking entity and action: respond, the unmapped block wins.
 	p = newPlugin(t, a, `{"restore": true, "unmapped": "block", "block_entities": ["PERSON"], "action": "respond", "message": "No."}`)
 	d, err = p.OnResponse(context.Background(), call(`{"q": "Ann <PERSON_9>"}`))
