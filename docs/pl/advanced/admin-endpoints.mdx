@@ -247,6 +247,62 @@ i bez nagłówka) są widoczne tylko dla globalnych administratorów.
 Ten sam zakres dotyczy obiektów cyklu życia `/v1`; zobacz
 [User Path → Własność obiektów](/pl/features/user-path#własność-obiektów).
 
+### Uprawnienia administracyjne
+
+Każdy endpoint administracyjny wymaga jednego uprawnienia o nazwie
+`<obszar>:<akcja>`. Master key i zarządzane klucze API mają wszystkie
+uprawnienia w swoim zakresie, więc dla nich nic się nie zmienia. Tożsamość
+logowana przez rozszerzenie, na przykład logowanie SSO w
+[GoModel Pro](/pl/pro/overview), może być ograniczona do wybranych uprawnień,
+z których każde ma własny user path: jedna osoba może czytać zużycie całego
+gatewaya, a kluczami zarządzać tylko na własnej ścieżce.
+
+| Uprawnienie | Endpointy |
+| --- | --- |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+Uprawnienie do odczytu obejmuje endpointy `GET` swojego obszaru, a uprawnienie
+do zapisu te, które go zmieniają; `write` nie zawiera `read`.
+`request_logs:read` daje dziennik żądań bez treści, a dopiero
+`request_bodies:read` pokazuje prompty i odpowiedzi.
+
+- Żądanie bez uprawnienia zwraca `403` z kodem `admin_permission_denied`.
+- User path uprawnienia zastępuje dla tego endpointu zakres danych
+  uwierzytelniających i obowiązują wobec niego reguły z sekcji
+  [Zakresowy dostęp administracyjny](#zakresowy-dostęp-administracyjny).
+  Endpoint obejmujący cały gateway wymaga więc uprawnienia na `/`; gdy jest
+  ono nadane tylko na poddrzewo, zwraca `403 admin_scope_denied`.
+- Nadanie kluczowi `dashboard_access` albo `passthrough_access` wymaga, oprócz
+  `keys:write`, także `keys:grant_access`: przy tworzeniu, imporcie i na obu
+  endpointach flag. Dla dostępu do dashboardu na user path klucza, bo taki
+  klucz jest administratorem tego poddrzewa, a dla passthrough oba
+  uprawnienia na `/`, bo sięga on bezpośrednio konta dostawcy. Wymaga go też
+  import, który przenosi klucz mający już którąś z flag.
+- Zapis, usunięcie lub reset pojedynczego użytkownika, budżetu albo limitu
+  zapytań odpowiada listą, którą zwraca odpowiadający mu `GET`. Lista ta podlega uprawnieniu do odczytu:
+  obejmuje poddrzewo, na które je nadano, a bez uprawnienia do odczytu zapis
+  odpowiada `204` bez treści.
+- Endpointy administracyjne dodane przez rozszerzenie wymagają
+  `settings:read` dla `GET` lub `HEAD` i `settings:write` w pozostałych
+  przypadkach, na `/`.
+
+`GET /admin/access` i `GET /admin/runtime/config` nie wymagają uprawnienia.
+
 Strony Dashboard UI (`/admin/dashboard`), zasoby statyczne (`/admin/static/*`) oraz przekierowania do dashboardu z `/`, `/admin` i `/admin/` **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
 
 <Warning>
@@ -281,6 +337,22 @@ Zwraca zakres administracyjny wywołującego, aby skrypty i dashboard mogły si�
 
 `scope` ma wartość `global` (master key albo klucz bez `user_path`) lub
 `user_path`; `user_path` występuje tylko dla zakresowych danych uwierzytelniających.
+
+Tożsamość ograniczona do [uprawnień administracyjnych](#uprawnienia-administracyjne)
+otrzymuje też `role`, czyli nazwę zestawu uprawnień, oraz `permissions`: każde
+posiadane uprawnienie wraz z user path, na którym obowiązuje:
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+Bez pola `permissions` dane uwierzytelniające mają każde uprawnienie w `scope`.
+Pusty obiekt `permissions` oznacza, że nie mają żadnego.
 
 ### GET /admin/usage/summary
 

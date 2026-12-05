@@ -12,6 +12,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
@@ -127,6 +128,9 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
 		return handleError(c, err)
 	}
+	if err := requireAccessFlagsGrant(c, userPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+		return handleError(c, err)
+	}
 
 	issued, err := h.authKeys.Create(c.Request().Context(), authkeys.CreateInput{
 		Name:              req.Name,
@@ -187,17 +191,31 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models, and since importing a token again
-	// updates the key stored under its hash, that key must not be the caller.
+	// must stay within the caller's models and the access flags it may hand
+	// out.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
-		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
-			if err := requireNotOwnAuthKey(c, id); err != nil {
-				return handleError(c, err)
-			}
+		if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+			return handleError(c, err)
 		}
+	}
+	// Importing a token again updates the key stored under its hash, so that
+	// key must not be the caller. The update keeps the access flags the key
+	// has and moves it to the path in the request, so the flags it ends up
+	// with count, not only the ones the request names: otherwise moving a
+	// subtree's dashboard key to "/" would make it a gateway admin. The
+	// service asks at the write, with the key as stored, because the key may
+	// be one another instance imported that this one has not loaded yet.
+	var refused error
+	authorizeUpdate := func(existing authkeys.AuthKey) error {
+		if refused = requireNotOwnAuthKey(c, existing.ID); refused == nil {
+			refused = requireAccessFlagsGrant(c, req.UserPath,
+				req.DashboardAccess || existing.DashboardAccess,
+				req.PassthroughAccess || existing.PassthroughAccess)
+		}
+		return refused
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -213,7 +231,11 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		SecretHash:        req.SecretHash,
 		RedactedValue:     req.RedactedValue,
 		Disabled:          req.Enabled != nil && !*req.Enabled,
+		AuthorizeUpdate:   authorizeUpdate,
 	})
+	if refused != nil {
+		return handleError(c, refused)
+	}
 	if errors.Is(err, authkeys.ErrSecretHashExists) {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error(), err).WithCode("auth_key_exists"))
 	}
@@ -388,6 +410,22 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 	return nil
 }
 
+// requireAccessFlagsGrant lets an identity limited to named permissions hand
+// out dashboard or passthrough access only when it holds keys:grant_access:
+// over the key's user path for dashboard access, since such a key is an
+// admin of that subtree, and over the whole gateway for passthrough access,
+// which reaches the shared provider account past any user path. keys:write
+// alone must not give either away.
+func requireAccessFlagsGrant(c *echo.Context, userPath string, dashboardAccess, passthroughAccess bool) error {
+	if passthroughAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, "")
+	}
+	if dashboardAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
+	}
+	return nil
+}
+
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited
 // to a model allowlist from issuing broader keys: every selector in the
 // target allowlist must permit only models the caller's own allowlist
@@ -460,6 +498,11 @@ func (h *Handler) updateAuthKey(c *echo.Context, req any, update func(ctx contex
 			return handleError(c, core.NewNotFoundError("auth key not found: "+id))
 		}
 		return handleError(c, authKeyWriteError(err))
+	}
+	// An import running alongside may have moved the key out of the caller's
+	// scope; the write stands, but its new place is not the caller's to see.
+	if view != nil && !requestScope(c).Allows(view.UserPath) {
+		return handleError(c, core.NewNotFoundError("auth key not found: "+id))
 	}
 	return c.JSON(http.StatusOK, view)
 }

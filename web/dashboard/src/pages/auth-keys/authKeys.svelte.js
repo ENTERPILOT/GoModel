@@ -151,8 +151,9 @@ class AuthKeysStore {
     if (!this.issuedValue) {
       this.copyState.reset();
       this.form = defaultAuthKeyForm();
-      // A scoped key can only issue keys inside its own subtree: start there.
-      this.form.user_path = access.defaultPath(this.form.user_path);
+      // A credential limited to a subtree can only issue keys inside it:
+      // start there.
+      this.form.user_path = access.defaultPath(this.form.user_path, "keys:write");
     }
   }
 
@@ -179,12 +180,38 @@ class AuthKeysStore {
   }
 
   async submitForm() {
+    // Take the lock before the first await, so a second click cannot start a
+    // second submission and issue a second key.
+    if (this.formSubmitting) {
+      return;
+    }
+    this.formSubmitting = true;
+    try {
+      await this.#submitForm();
+    } finally {
+      this.formSubmitting = false;
+    }
+  }
+
+  async #submitForm() {
+    // What follows reads the credential's permissions, which a reload leaves
+    // empty until it lands.
+    await access.ensureLoaded();
     // The server rejects a path outside the key's scope; say so before the
     // round trip. An empty path binds to the scope root server-side.
     const userPath = normalizeScopePath(this.form.user_path);
-    if (userPath && !access.allows(userPath)) {
-      this.error = m.access_scope_path_outside({ root: access.userPath });
+    if (userPath && !access.allows(userPath, "keys:write")) {
+      this.error = m.access_scope_path_outside({ root: access.scopeFor("keys:write") });
       return;
+    }
+    // A flag ticked for a path the credential may grant on stays set when
+    // the path changes to one it may not, where its checkbox is hidden: drop
+    // it rather than send a request the server refuses.
+    if (!access.allows(userPath || access.defaultPath("/", "keys:write"), "keys:grant_access")) {
+      this.form.dashboard_access = false;
+    }
+    if (!access.canGlobally("keys:write") || !access.canGlobally("keys:grant_access")) {
+      this.form.passthrough_access = false;
     }
     const built = buildCreateAuthKeyPayload(this.form);
     if (built.error) {
@@ -193,39 +220,34 @@ class AuthKeysStore {
     }
 
     this.error = "";
-    this.formSubmitting = true;
-    try {
-      const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
-        label: "create API key",
-        errorFallback: m.api_keys_create_failed(),
-        unavailableMessage: m.api_keys_feature_unavailable(),
-      });
-      if (outcome.status === "stale") {
-        return;
-      }
-      if (outcome.status === "unavailable") {
-        this.available = false;
-        this.error = outcome.error;
-        return;
-      }
-      if (outcome.status === "error") {
-        this.error = outcome.error;
-        if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to create API key:", outcome.result.status, this.error);
-        }
-        return;
-      }
-      const issued = outcome.result.data || {};
-      this.issuedValue = issued.value || "";
-      // Reopen the editor if issuance finished after a manual close so the
-      // one-time secret is always shown.
-      this.formOpen = true;
-      this.copyState.reset();
-      this.form = defaultAuthKeyForm();
-      void this.fetchKeys();
-    } finally {
-      this.formSubmitting = false;
+    const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
+      label: "create API key",
+      errorFallback: m.api_keys_create_failed(),
+      unavailableMessage: m.api_keys_feature_unavailable(),
+    });
+    if (outcome.status === "stale") {
+      return;
     }
+    if (outcome.status === "unavailable") {
+      this.available = false;
+      this.error = outcome.error;
+      return;
+    }
+    if (outcome.status === "error") {
+      this.error = outcome.error;
+      if (outcome.result && outcome.result.status !== 401) {
+        console.error("Failed to create API key:", outcome.result.status, this.error);
+      }
+      return;
+    }
+    const issued = outcome.result.data || {};
+    this.issuedValue = issued.value || "";
+    // Reopen the editor if issuance finished after a manual close so the
+    // one-time secret is always shown.
+    this.formOpen = true;
+    this.copyState.reset();
+    this.form = defaultAuthKeyForm();
+    void this.fetchKeys();
   }
 
   // displayName is the key's name, with its redacted token when another key

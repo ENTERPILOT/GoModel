@@ -15,9 +15,10 @@
   import { Check, Plus } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  // Virtual models are listed only for a global credential; see AuthKeysPage.
+  // Virtual models are listed only for a credential that reads them
+  // gateway-wide; see AuthKeysPage.
   const selectorOptions = $derived(
-    authKeySelectorOptions(modelsStore.models, access.loaded && !access.scoped ? virtualModels.aliases : []),
+    authKeySelectorOptions(modelsStore.models, access.loaded && access.canGlobally("models:read") ? virtualModels.aliases : []),
   );
 </script>
 
@@ -143,6 +144,11 @@
           />
         </div>
       </div>
+      <!-- Handing out dashboard access needs keys:grant_access over the key's
+           path (an empty path lands on the keys:write root); passthrough
+           reaches the whole provider account, so it needs both permissions
+           over the whole gateway. -->
+      {#if access.allows(store.form.user_path || access.defaultPath("/", "keys:write"), "keys:grant_access")}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
           {#snippet title()}
@@ -162,6 +168,8 @@
           <span>{m.api_keys_dashboard_allow()}</span>
         </label>
       </div>
+      {/if}
+      {#if access.canGlobally("keys:write") && access.canGlobally("keys:grant_access")}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-passthrough-access-help-copy" label={m.api_keys_passthrough_help_label()}>
           {#snippet title()}
@@ -181,6 +189,7 @@
           <span>{m.api_keys_passthrough_allow()}</span>
         </label>
       </div>
+      {/if}
       <FormField id="auth-key-description" label={m.api_keys_description_optional()}>
         <textarea
           id="auth-key-description"

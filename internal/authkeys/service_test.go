@@ -50,7 +50,8 @@ func (s *testStore) Create(_ context.Context, key AuthKey) error {
 }
 
 func (s *testStore) UpdateImported(_ context.Context, key AuthKey) error {
-	if _, ok := s.keys[key.ID]; !ok {
+	stored, ok := s.keys[key.ID]
+	if !ok || stored.DashboardAccess != key.DashboardAccess || stored.PassthroughAccess != key.PassthroughAccess {
 		return ErrNotFound
 	}
 	s.keys[key.ID] = key

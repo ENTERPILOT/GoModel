@@ -99,6 +99,7 @@
               </span>
             </div>
             <div class="budget-row-actions">
+              {#if store.canWrite(item)}
               <TableActionButton
                 label={m.budgets_edit_label()}
                 class="budget-action-btn"
@@ -137,6 +138,7 @@
                     : m.budgets_delete()}
                 </span>
               </TableActionButton>
+              {/if}
             </div>
           </div>
         </div>

@@ -98,8 +98,10 @@ class ConversationDrawerStore {
     liveLogs.pinRequestLogRecords(this.conversationEntryIDs);
   }
 
+  // The conversation is built from request bodies, so it is offered only to
+  // a credential that may read them.
   canShowConversation(entry) {
-    return canShowConversation(entry);
+    return liveLogs.canReadBodies(entry) && canShowConversation(entry);
   }
 
   startBodyInteraction(event) {

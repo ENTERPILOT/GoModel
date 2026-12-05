@@ -2,6 +2,7 @@ package authkeys
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -273,4 +274,60 @@ func TestServiceImportValidatesInput(t *testing.T) {
 			assert.Zero(t, service.Total())
 		})
 	}
+}
+
+// The caller authorizes an update against the key as stored, which may be
+// one this instance had not loaded when the import began.
+func TestServiceImportAsksBeforeUpdatingAKeyAnotherInstanceStored(t *testing.T) {
+	now := time.Now().UTC()
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	store.keys["elsewhere"] = AuthKey{ID: "elsewhere", Name: "elsewhere", UserPath: "/team/alpha", DashboardAccess: true, SecretHash: hashSecret(liteLLMToken), ImportedFrom: ImportedFromLiteLLM, Enabled: true, CreatedAt: now, UpdatedAt: now}
+
+	refused := errors.New("refused")
+	var asked AuthKey
+	_, _, err = service.Import(context.Background(), ImportInput{
+		Name:         "again",
+		UserPath:     "/",
+		ImportedFrom: ImportedFromLiteLLM,
+		SecretHash:   hashSecret(liteLLMToken),
+		AuthorizeUpdate: func(existing AuthKey) error {
+			asked = existing
+			return refused
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.True(t, asked.DashboardAccess, "asked with the stored key")
+	assert.Equal(t, "/team/alpha", store.keys["elsewhere"].UserPath, "the key stays where it was")
+}
+
+// Another instance gave the key dashboard access after this one loaded it:
+// the update must not go through on the strength of the stale copy.
+func TestServiceImportAsksAgainWhenTheStoredAccessFlagsChanged(t *testing.T) {
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k", UserPath: "/team/alpha"})
+	stored := store.keys[first.ID]
+	stored.DashboardAccess = true
+	store.keys[first.ID] = stored
+
+	refused := errors.New("refused")
+	var asked []bool
+	_, _, err = service.Import(context.Background(), ImportInput{
+		Name: "k", UserPath: "/",
+		ImportedFrom: ImportedFromLiteLLM,
+		SecretHash:   hashSecret(liteLLMToken),
+		AuthorizeUpdate: func(existing AuthKey) error {
+			asked = append(asked, existing.DashboardAccess)
+			if existing.DashboardAccess {
+				return refused
+			}
+			return nil
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.Equal(t, []bool{false, true}, asked, "asked again with the stored flags")
+	assert.Equal(t, "/team/alpha", store.keys[first.ID].UserPath, "the key stays where it was")
 }

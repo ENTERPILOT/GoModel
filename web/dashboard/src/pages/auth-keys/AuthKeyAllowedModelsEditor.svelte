@@ -12,7 +12,7 @@
 
   // Virtual models are listed only for a global credential; see AuthKeysPage.
   const selectorOptions = $derived(
-    authKeySelectorOptions(modelsStore.models, access.loaded && !access.scoped ? virtualModels.aliases : []),
+    authKeySelectorOptions(modelsStore.models, access.loaded && access.canGlobally("models:read") ? virtualModels.aliases : []),
   );
 </script>
 

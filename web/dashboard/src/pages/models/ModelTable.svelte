@@ -3,6 +3,7 @@
   // switches its columns per category.
   import Icon from "$lib/components/atoms/Icon.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { virtualModels } from "./virtualModels.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
@@ -89,7 +90,7 @@
                 {#if group.access.selector}
                   <AccessToggle row={group} />
                 {/if}
-                {#if pricingOverrides.modelPricingOverridesAvailable && group.provider_name}
+                {#if pricingOverrides.editable && group.provider_name}
                   <TableActionButton
                     label={pricingOverrides.modelPricingButtonLabel(m.models_provider_pricing_for({ name: group.display_name }), pricingOverrides.hasProviderPricingOverride(group))}
                     class="table-icon-btn {pricingOverrides.modelPricingButtonClass(pricingOverrides.hasProviderPricingOverride(group))}"
@@ -98,7 +99,7 @@
                     <Icon icon={CircleDollarSign} class="table-icon-svg" />
                   </TableActionButton>
                 {/if}
-                {#if rateLimits.rateLimitsEnabled() && group.provider_name}
+                {#if rateLimits.rateLimitsEnabled() && access.canGlobally("rate_limits:read") && group.provider_name}
                   <TableActionButton
                     label={rateLimits.rateLimitGaugeTitle( "provider " + group.display_name, rateLimits.rateLimitGaugeClassForProvider(group), )}
                     class="table-icon-btn {rateLimits.rateLimitGaugeClassForProvider(group)}"
@@ -107,7 +108,7 @@
                     <Icon icon={Gauge} class="table-icon-svg" />
                   </TableActionButton>
                 {/if}
-                {#if virtualModels.virtualModelsAvailable && group.access.selector}
+                {#if virtualModels.editable && group.access.selector}
                   <TableActionButton
                     label={modelOverrideEditButtonLabel(m.models_provider_access_for({ name: group.display_name }), hasAccessOverride(group.access))}
                     class="table-icon-btn {modelOverrideEditButtonClass(hasAccessOverride(group.access))}"

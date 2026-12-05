@@ -141,7 +141,19 @@ func (s *MongoDBStore) UpdateImported(ctx context.Context, key AuthKey) error {
 	if len(unset) > 0 {
 		update = append(update, bson.E{Key: "$unset", Value: unset})
 	}
-	result, err := s.collection.UpdateOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(key.ID)}, update)
+	// A false flag may be stored as false or left out of the document.
+	flag := func(value bool) any {
+		if value {
+			return true
+		}
+		return bson.D{{Key: "$ne", Value: true}}
+	}
+	filter := bson.D{
+		{Key: "_id", Value: normalizeID(key.ID)},
+		{Key: "dashboard_access", Value: flag(key.DashboardAccess)},
+		{Key: "passthrough_access", Value: flag(key.PassthroughAccess)},
+	}
+	result, err := s.collection.UpdateOne(ctx, filter, update)
 	if err != nil {
 		return fmt.Errorf("update imported auth key: %w", err)
 	}

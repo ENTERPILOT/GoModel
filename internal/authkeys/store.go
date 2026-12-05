@@ -46,7 +46,11 @@ type Store interface {
 	Create(ctx context.Context, key AuthKey) error
 	// UpdateImported replaces the fields an import sets on the key with
 	// key.ID: name, description, user path, labels, allowed models, redacted
-	// value, and expiry.
+	// value, and expiry. It leaves the access flags as stored, and applies
+	// only while they still equal key.DashboardAccess and
+	// key.PassthroughAccess, so a caller that decided on those values never
+	// moves a key whose flags another instance changed since. It returns
+	// ErrNotFound when no key has that id and those flags.
 	UpdateImported(ctx context.Context, key AuthKey) error
 	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error

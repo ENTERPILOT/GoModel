@@ -11,7 +11,7 @@
   // The scope select only offers user_path once the credential turns out to
   // be scoped; a form opened before that answer arrived must follow suit.
   $effect(() => {
-    if (access.scoped && rateLimits.rateLimitForm.scope !== "user_path") {
+    if (access.scopedFor("rate_limits:write") && rateLimits.rateLimitForm.scope !== "user_path") {
       rateLimits.rateLimitForm.scope = "user_path";
     }
   });

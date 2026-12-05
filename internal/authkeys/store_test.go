@@ -360,9 +360,17 @@ func TestStore_UpdateImported(t *testing.T) {
 		updated.AllowedModels = []string{"openai/gpt-4o-mini"}
 		updated.RedactedValue = "sk-...wxyz"
 		updated.ExpiresAt = nil
-		updated.DashboardAccess = false
-		updated.PassthroughAccess = false
 		updated.UpdatedAt = storeTestNow.Add(time.Hour)
+
+		// The update applies only for the access flags the key has.
+		stale := updated
+		stale.DashboardAccess = false
+		require.ErrorIs(t, store.UpdateImported(ctx, stale), ErrNotFound)
+		stale = updated
+		stale.PassthroughAccess = false
+		require.ErrorIs(t, store.UpdateImported(ctx, stale), ErrNotFound)
+		require.Equal(t, "/old", listByID(t, store)["key-imported"].UserPath)
+
 		require.NoError(t, store.UpdateImported(ctx, updated))
 
 		got := listByID(t, store)["key-imported"]
@@ -375,6 +383,15 @@ func TestStore_UpdateImported(t *testing.T) {
 		require.Nil(t, got.ExpiresAt)
 		require.True(t, got.DashboardAccess, "dashboard access is not an import field")
 		require.True(t, got.PassthroughAccess, "passthrough access is not an import field")
+
+		// A flag stored as false matches too.
+		plain := newTestKey("key-plain", storeTestNow)
+		plain.ImportedFrom = ImportedFromLiteLLM
+		plain.SecretHash = hashSecret("sk-plain")
+		require.NoError(t, store.Create(ctx, plain))
+		plain.UserPath = "/moved"
+		require.NoError(t, store.UpdateImported(ctx, plain))
+		require.Equal(t, "/moved", listByID(t, store)["key-plain"].UserPath)
 		require.Equal(t, key.SecretHash, got.SecretHash)
 		require.True(t, got.UpdatedAt.Equal(updated.UpdatedAt))
 
