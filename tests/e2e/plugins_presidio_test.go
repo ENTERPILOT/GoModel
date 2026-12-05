@@ -140,6 +140,7 @@ func TestPlugins_Presidio_E2E(t *testing.T) {
 		a, b := as("/kunde-a"), as("/kunde-b")
 		idA, idB := hashedPlaceholder.FindString(a), hashedPlaceholder.FindString(b)
 		require.Regexp(t, `^<[A-Z_]+_[a-z2-7]{12}>$`, idA)
+		require.Regexp(t, `^<[A-Z_]+_[a-z2-7]{12}>$`, idB, "the other client's prompt carries a hashed placeholder too")
 		require.NotEqual(t, idA, idB, "the same person is a different placeholder for the other client")
 
 		// The model repeats client A's placeholder; only client A gets the value.

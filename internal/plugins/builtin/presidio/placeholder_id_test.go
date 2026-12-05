@@ -225,10 +225,10 @@ func TestHashedIDsPerUserPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Hi Ann!", xa.Response.Text(0), "the client gets its value")
 
-	xb.Response = plugintest.Completion("Hi " + ida + "!")
+	xb.Response = plugintest.Completion("Hi " + ida + " and " + idb + "!")
 	_, err = p.OnResponse(context.Background(), xb)
 	require.NoError(t, err)
-	require.Equal(t, "Hi "+ida+"!", xb.Response.Text(0), "the other client's placeholder is not this client's and stays")
+	require.Equal(t, "Hi "+ida+" and Ann!", xb.Response.Text(0), "the other client's placeholder is not this client's and stays; its own is restored")
 }
 
 func placeholderIn(text string) string {
