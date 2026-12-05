@@ -45,8 +45,46 @@ type placeholderFormat struct {
 	// type itself cannot contain (see entityClass).
 	edges string
 	// open and close are what the format writes before the entity and
-	// after the number: "<" and ">" for "<{entity}_{n}>".
-	open, close string
+	// after the number: "<" and ">" for "<{entity}_{n}>"; openings and
+	// closings are the spellings text may carry instead: a Markdown
+	// backslash before it, an HTML entity.
+	open, close        string
+	openings, closings []string
+}
+
+// spellings lists how a literal of the format appears in plain text: as
+// itself, after a Markdown backslash, and as its HTML entity.
+func spellings(c string) []string {
+	if c == "" {
+		return nil
+	}
+	out := []string{c, `\` + c}
+	if entity, ok := htmlEntities[c[0]]; ok && len(c) == 1 {
+		out = append(out, entity)
+	}
+	return out
+}
+
+// lastSpelling returns the position of the latest of spellings in s, or
+// -1.
+func lastSpelling(s string, spellings []string) int {
+	at := -1
+	for _, sp := range spellings {
+		if i := strings.LastIndex(s, sp); i > at {
+			at = i
+		}
+	}
+	return at
+}
+
+// hasSpelling reports whether s contains any of spellings.
+func hasSpelling(s string, spellings []string) bool {
+	for _, sp := range spellings {
+		if strings.Contains(s, sp) {
+			return true
+		}
+	}
+	return false
 }
 
 type patternMode int
@@ -106,6 +144,8 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	if i := strings.LastIndexAny(format, "}"); i >= 0 && i+1 <= len(format) {
 		f.close = format[i+1:]
 	}
+	f.openings = spellings(f.open)
+	f.closings = spellings(f.close)
 	f.text = regexp.MustCompile(f.pattern(modeText))
 	f.json = regexp.MustCompile(f.pattern(modeJSON))
 	f.any = regexp.MustCompile(f.pattern(modeAny))

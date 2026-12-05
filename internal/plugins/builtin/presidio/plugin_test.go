@@ -1059,6 +1059,22 @@ func TestResponsesReasoningKeepsReplyOutOfCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.End.NoStore, "not lost at the cap cut in a bracketed format")
 
+	// The cut in an escaped opening: the Markdown and the HTML spelling
+	// of "<" hold the placeholder together the same way.
+	escaped := newPlugin(t, a, `{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123", "restore": true}`)
+	for _, opening := range []string{`\<`, "&lt;"} {
+		// The second delta is sized so the cap cut falls two characters
+		// into the opening.
+		se := plugintest.Exchange(nil, nil)
+		se.Meta.Operation = operationResponses
+		res, err = plugintest.RunStream(context.Background(), escaped, se, []*pluginapi.StreamEvent{
+			{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: strings.Repeat("x", reasoningCap-6) + opening + "PERSON_"},
+			{Kind: pluginapi.EventReasoningDelta, Choice: 0, Text: "aaaaaaaaaaaa>" + strings.Repeat("y", reasoningCap-10-len(opening))},
+			{Kind: pluginapi.EventFinish, Choice: 0}})
+		require.NoError(t, err)
+		assert.True(t, res.End.NoStore, "not lost at the cap cut inside %q", opening)
+	}
+
 	// A host without a Values bag: nothing is kept, nothing counted, no
 	// panic on the way.
 	x = plugintest.Exchange(nil, plugintest.Completion("Done."))
