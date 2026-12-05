@@ -274,3 +274,32 @@ func TestServiceImportValidatesInput(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceImportHonorsCallerEndpoints(t *testing.T) {
+	now := time.Now().UTC()
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	adminOnly := func(input ImportInput) ImportInput {
+		input.Name = "search-team"
+		input.ImportedFrom = ImportedFromLiteLLM
+		input.SecretHash = hashSecret(liteLLMToken)
+		input.CallerEndpoints = []string{"/admin/*"}
+		return input
+	}
+
+	_, _, err = service.Import(context.Background(), adminOnly(ImportInput{}))
+	require.ErrorIs(t, err, ErrEndpointsOutOfScope, "an unrestricted key is broader than the caller")
+	assert.Empty(t, store.keys)
+
+	// Another replica stored the key, unrestricted, after this one last
+	// refreshed: the renewal is checked against that key, not the request.
+	store.keys["elsewhere"] = AuthKey{ID: "elsewhere", Name: "elsewhere", SecretHash: hashSecret(liteLLMToken), ImportedFrom: ImportedFromLiteLLM, Enabled: true, CreatedAt: now, UpdatedAt: now}
+	_, _, err = service.Import(context.Background(), adminOnly(ImportInput{AllowedEndpoints: []string{"GET /admin/usage"}}))
+	require.ErrorIs(t, err, ErrEndpointsOutOfScope)
+	assert.Equal(t, "elsewhere", store.keys["elsewhere"].Name, "the refused renewal changes nothing")
+
+	_, outcome, err := service.Import(context.Background(), adminOnly(ImportInput{Disabled: true}))
+	require.NoError(t, err, "a disabled import only deactivates")
+	assert.Equal(t, ImportUpdated, outcome)
+}

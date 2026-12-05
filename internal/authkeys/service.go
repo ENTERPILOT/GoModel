@@ -275,6 +275,9 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		}
 	}
 	if !exists {
+		if !normalized.Disabled && !EndpointListWithin(normalized.CallerEndpoints, normalized.AllowedEndpoints) {
+			return nil, ImportSkipped, ErrEndpointsOutOfScope
+		}
 		view, err := s.createImported(ctx, normalized)
 		if !errors.Is(err, ErrSecretHashExists) {
 			return view, ImportCreated, err
@@ -300,6 +303,11 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		}
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
+	}
+	// The update keeps the stored endpoint list, so that list is the one the
+	// caller renews.
+	if !EndpointListWithin(normalized.CallerEndpoints, existing.AllowedEndpoints) {
+		return nil, ImportSkipped, ErrEndpointsOutOfScope
 	}
 	view, err := s.updateImported(ctx, existing, normalized)
 	return view, ImportUpdated, err

@@ -25,6 +25,9 @@ var (
 	// ErrSecretHashExists indicates a key with the same secret hash is
 	// already stored. Store.Create returns it for a duplicate hash.
 	ErrSecretHashExists = errors.New("an auth key with this secret_hash already exists")
+	// ErrEndpointsOutOfScope is returned when an import would create or renew
+	// a key that allows endpoints the importing credential does not.
+	ErrEndpointsOutOfScope = errors.New("allowed_endpoints must not permit endpoints outside the credential's own allowed endpoints")
 )
 
 // ValidationError indicates invalid auth key input or state.

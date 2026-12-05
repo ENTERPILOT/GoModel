@@ -97,6 +97,10 @@ type ImportInput struct {
 	// Disabled marks a key the source gateway blocked or expired: an
 	// existing import is deactivated, and a missing one is not created.
 	Disabled bool
+	// CallerEndpoints is the importing credential's endpoint allowlist. The
+	// list the imported key ends up with must lie within it; empty means the
+	// caller is unrestricted.
+	CallerEndpoints []string
 }
 
 // ImportOutcome reports what Import did with a key.

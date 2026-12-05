@@ -121,6 +121,24 @@ func EndpointsCover(allowed []string, entry string) bool {
 	return false
 }
 
+// EndpointListWithin reports whether a key holding the canonical list allows
+// no request that allowed does not. An empty list is unrestricted, so it lies
+// within an empty allowlist only.
+func EndpointListWithin(allowed, list []string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	if len(list) == 0 {
+		return false
+	}
+	for _, entry := range list {
+		if !EndpointsCover(allowed, entry) {
+			return false
+		}
+	}
+	return true
+}
+
 func splitAllowedEndpoint(entry string) (method, path string) {
 	if method, path, ok := strings.Cut(entry, " "); ok {
 		return method, path
