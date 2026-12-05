@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -161,4 +162,68 @@ func TestNativeEmbeddings_RejectsMismatchedCount(t *testing.T) {
 			require.Contains(t, err.Error(), "embeddings for 2 inputs")
 		})
 	}
+}
+
+func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Requests []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"requests"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Requests) > 100 {
+			http.Error(w, `{"error": {"code": 400, "message": "* BatchEmbedContentsRequest.requests: at most 100 requests can be in one batch", "status": "INVALID_ARGUMENT"}}`, http.StatusBadRequest)
+			return
+		}
+		type values struct {
+			Values []float64 `json:"values"`
+		}
+		embeddings := make([]values, 0, len(body.Requests))
+		for _, req := range body.Requests {
+			var n float64
+			_, _ = fmt.Sscanf(req.Content.Parts[0].Text, "input-%v", &n)
+			embeddings = append(embeddings, values{Values: []float64{n}})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embeddings":    embeddings,
+			"usageMetadata": map[string]int{"promptTokenCount": len(body.Requests)},
+		})
+	})
+
+	inputs := make([]any, 150)
+	for i := range inputs {
+		inputs[i] = fmt.Sprintf("input-%d", i)
+	}
+
+	p := newNativeTestProvider(t, server)
+	resp, err := p.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "gemini-embedding-2",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		requests, ok := sent.JSON(t)["requests"].([]any)
+		require.True(t, ok, "requests must be an array")
+		batchSizes = append(batchSizes, len(requests))
+	}
+	assert.Equal(t, []int{100, 50}, batchSizes)
+	require.Len(t, resp.Data, 150)
+	for i, data := range resp.Data {
+		var got []float64
+		require.NoError(t, json.Unmarshal(data.Embedding, &got))
+		assert.Equal(t, i, data.Index)
+		assert.Equal(t, []float64{float64(i)}, got)
+	}
+	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 150, TotalTokens: 150}, resp.Usage)
 }
