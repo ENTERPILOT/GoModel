@@ -261,7 +261,7 @@ aber nur auf ihrem eigenen Pfad verwalten.
 
 | Berechtigung | Endpunkte |
 | --- | --- |
-| `usage:read` | `/admin/usage/*`, `/admin/cache/overview` |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
 | `usage:write` | `POST /admin/usage/recalculate-pricing` |
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
@@ -290,10 +290,13 @@ Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
   [Bereichsbeschränkter Admin-Zugriff](/de/advanced/admin-endpoints#bereichsbeschränkter-admin-zugriff).
   Ein Gateway-weiter Endpunkt verlangt die Berechtigung daher auf `/`; gilt
   sie nur für einen Teilbaum, liefert er `403 admin_scope_denied`.
-- Das Erstellen oder Importieren eines Keys mit `dashboard_access` oder
-  `passthrough_access` verlangt zusätzlich `keys:grant_access` für den User
-  Path des Keys. Ein solcher Key ist Admin dieses Teilbaums, was `keys:write`
-  allein nicht vergeben darf.
+- Einem Key `dashboard_access` oder `passthrough_access` zu geben, verlangt
+  neben `keys:write` auch `keys:grant_access`, beim Erstellen, beim Import und
+  an den beiden Flag-Endpunkten: für den User Path des Keys bei
+  Dashboard-Zugriff, da ein solcher Key Admin dieses Teilbaums ist, und auf `/`
+  bei Passthrough-Zugriff, der das Provider-Konto direkt erreicht. Ein Import,
+  der einen Key verschiebt, der eines der Flags bereits besitzt, verlangt es
+  ebenfalls.
 - Admin-Endpunkte einer Erweiterung verlangen `settings:read` für `GET` und
   sonst `settings:write`, jeweils auf `/`.
 

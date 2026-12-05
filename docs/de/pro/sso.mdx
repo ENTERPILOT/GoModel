@@ -276,8 +276,11 @@ weiterhin nur seine eigenen Keys.
   Scope, der den eigenen Pfad der Person enthält.
 - **Gruppen-Mappings sind unabhängig.** Ein Mapping bestimmt, wo die Anfragen
   einer Person verbucht werden; ein Binding bestimmt, was sie verwalten darf.
-- **Zulassung.** Eine Anmeldung, auf die ein Binding passt, wird akzeptiert,
-  wie eine, auf die ein Mapping passt.
+- **Zulassung.** `role_bindings` zählt überall dort, wo die Anmelderegeln oben
+  `group_mappings` nennen: Eine Anmeldung, auf die ein Binding passt, wird
+  akzeptiert und landet, sofern kein Mapping sie einordnet, unter
+  `user_path_prefix`; eine Anmeldung, deren Gruppen sich nicht lesen lassen,
+  wird abgelehnt; und Bindings allein erfüllen die Startregel.
 - **Nur `admin` kann einem Key Dashboard- oder Passthrough-Zugriff geben.**
 - **Opt-in.** Ohne Binding ändert sich nichts. Mit einem Binding werden alle
   anderen zu `member`; das umfasst nicht mehr das Setzen von Budgets, Rate

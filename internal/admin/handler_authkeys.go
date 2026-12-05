@@ -197,15 +197,23 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
+		// An import that updates a key keeps the access flags it has and
+		// moves it to the path in the request, so the flags the key ends up
+		// with count, not only the ones the request names: otherwise moving
+		// a subtree's dashboard key to "/" would make it a gateway admin.
+		dashboardAccess, passthroughAccess := req.DashboardAccess, req.PassthroughAccess
 		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
 			if err := requireNotOwnAuthKey(c, id); err != nil {
 				return handleError(c, err)
 			}
+			if existing, err := h.authKeys.View(id); err == nil && existing != nil {
+				dashboardAccess = dashboardAccess || existing.DashboardAccess
+				passthroughAccess = passthroughAccess || existing.PassthroughAccess
+			}
 		}
-	}
-
-	if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
-		return handleError(c, err)
+		if err := requireAccessFlagsGrant(c, req.UserPath, dashboardAccess, passthroughAccess); err != nil {
+			return handleError(c, err)
+		}
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -397,15 +405,19 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 }
 
 // requireAccessFlagsGrant lets an identity limited to named permissions hand
-// out dashboard or passthrough access only when it holds keys:grant_access
-// over the key's user path: such a key is an admin of that subtree, or
-// reaches the provider account directly, which keys:write alone must not
-// give away.
+// out dashboard or passthrough access only when it holds keys:grant_access:
+// over the key's user path for dashboard access, since such a key is an
+// admin of that subtree, and over the whole gateway for passthrough access,
+// which reaches the shared provider account past any user path. keys:write
+// alone must not give either away.
 func requireAccessFlagsGrant(c *echo.Context, userPath string, dashboardAccess, passthroughAccess bool) error {
-	if !dashboardAccess && !passthroughAccess {
-		return nil
+	if passthroughAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, "")
 	}
-	return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
+	if dashboardAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
+	}
+	return nil
 }
 
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited

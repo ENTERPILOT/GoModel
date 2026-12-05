@@ -263,8 +263,11 @@ cały gateway i nadal zarządza tylko własnymi kluczami.
   własną ścieżkę danej osoby.
 - **Mapowania grup są niezależne.** Mapowanie decyduje, gdzie rozliczane są
   żądania osoby; powiązanie decyduje, czym może administrować.
-- **Dopuszczenie.** Logowanie pasujące do powiązania jest akceptowane, tak jak
-  pasujące do mapowania.
+- **Dopuszczenie.** `role_bindings` liczy się wszędzie tam, gdzie powyższe
+  reguły logowania wymieniają `group_mappings`: logowanie pasujące do
+  powiązania jest akceptowane i, o ile nie umieszcza go mapowanie, trafia pod
+  `user_path_prefix`; logowanie, którego grup nie da się odczytać, jest
+  odrzucane; a same powiązania spełniają regułę startu.
 - **Tylko `admin` może nadać kluczowi dostęp do dashboardu lub passthrough.**
 - **Opt-in.** Bez powiązań nic się nie zmienia. Gdy istnieje choć jedno,
   wszyscy pozostali stają się `member`, co nie obejmuje już ustawiania

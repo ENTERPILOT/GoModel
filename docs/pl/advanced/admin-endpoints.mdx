@@ -259,7 +259,7 @@ gatewaya, a kluczami zarządzać tylko na własnej ścieżce.
 
 | Uprawnienie | Endpointy |
 | --- | --- |
-| `usage:read` | `/admin/usage/*`, `/admin/cache/overview` |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
 | `usage:write` | `POST /admin/usage/recalculate-pricing` |
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
@@ -287,9 +287,12 @@ do zapisu te, które go zmieniają; `write` nie zawiera `read`.
   [Zakresowy dostęp administracyjny](#zakresowy-dostęp-administracyjny).
   Endpoint obejmujący cały gateway wymaga więc uprawnienia na `/`; gdy jest
   ono nadane tylko na poddrzewo, zwraca `403 admin_scope_denied`.
-- Utworzenie lub import klucza z `dashboard_access` albo `passthrough_access`
-  wymaga dodatkowo `keys:grant_access` na user path klucza. Taki klucz jest
-  administratorem tego poddrzewa, czego samo `keys:write` nie może nadawać.
+- Nadanie kluczowi `dashboard_access` albo `passthrough_access` wymaga, oprócz
+  `keys:write`, także `keys:grant_access`: przy tworzeniu, imporcie i na obu
+  endpointach flag. Dla dostępu do dashboardu na user path klucza, bo taki
+  klucz jest administratorem tego poddrzewa, a dla passthrough na `/`, bo
+  sięga on bezpośrednio konta dostawcy. Wymaga go też import, który przenosi
+  klucz mający już którąś z flag.
 - Endpointy administracyjne dodane przez rozszerzenie wymagają
   `settings:read` dla `GET` i `settings:write` w pozostałych przypadkach, na `/`.
 

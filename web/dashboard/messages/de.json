@@ -1396,7 +1396,7 @@
   ],
   "sidebar_license_expired": "Lizenz am {date} abgelaufen",
   "access_scope_path_outside": "Der Nutzerpfad muss {root} oder einer seiner Nachfahren sein.",
-  "access_request_bodies_denied": "Ihre Rolle umfasst keine Anfrageinhalte, daher werden Anfrage und Antwort nicht angezeigt.",
+  "access_request_bodies_denied": "Ihre Rolle umfasst keine Anfrageinhalte, daher werden die Inhalte von Anfrage und Antwort nicht angezeigt.",
   "access_overview_denied": "Ihre Rolle umfasst keine der Daten, die in der Übersicht angezeigt werden.",
   "theme_label": "Design",
   "theme_light": "Helles Design",

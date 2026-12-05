@@ -144,9 +144,10 @@
           />
         </div>
       </div>
-      <!-- Handing out dashboard or passthrough access needs keys:grant_access;
-           passthrough reaches the whole provider account, so gateway-wide. -->
-      {#if access.can("keys:grant_access")}
+      <!-- Handing out dashboard access needs keys:grant_access over the key's
+           path (an empty path lands on the keys:write root); passthrough
+           reaches the whole provider account, so it needs it gateway-wide. -->
+      {#if access.allows(store.form.user_path || access.defaultPath("/", "keys:write"), "keys:grant_access")}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
           {#snippet title()}

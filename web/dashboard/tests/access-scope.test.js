@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   PAGE_REQUIREMENTS,
+  PENDING_ACCESS,
   accessAllows,
   accessAllowsListed,
   accessAllowsListedSubject,
@@ -284,4 +285,18 @@ test("scopedSubjectAllowed gates budget and rate-limit forms by scope", () => {
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "user_path", "/team/alpha-2"), false);
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "label", "/team/alpha"), false);
   assert.equal(scopedSubjectAllowed(true, "/team/alpha", "provider", "openai"), false);
+});
+
+test("PENDING_ACCESS holds no permission and hides every gated page", () => {
+  for (const permission of ["usage:read", "keys:write", "providers:write"]) {
+    assert.equal(accessCan(PENDING_ACCESS, permission), false, permission);
+    assert.equal(accessCanGlobally(PENDING_ACCESS, permission), false, permission);
+    assert.equal(accessCanAttemptGlobally(PENDING_ACCESS, permission), false, permission);
+  }
+  for (const page of Object.keys(PAGE_REQUIREMENTS)) {
+    assert.equal(pageVisible(page, PENDING_ACCESS), false, page);
+  }
+  for (const page of ["overview", "playground", "settings"]) {
+    assert.equal(pageVisible(page, PENDING_ACCESS), true, page);
+  }
 });

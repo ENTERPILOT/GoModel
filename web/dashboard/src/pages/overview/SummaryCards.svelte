@@ -36,12 +36,20 @@
     mcpOverviewSummaryText,
   } from "./mcpOverviewLogic.js";
   import { providerStatusState, mcpServersState } from "./overviewState.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { resolveCssColor as resolveColor } from "$lib/utils/chartTheme.js";
   import * as m from "$lib/paraglide/messages.js";
 
   const summary = $derived(usageData.summary);
   const cacheOverview = $derived(usageData.cacheOverview);
-  const cacheEnabled = $derived(usageData.cacheAnalyticsEnabled());
+  // The cache overview and the provider and MCP status are gateway-wide, so
+  // each needs its own permission over the whole gateway. Without it the
+  // card is left out rather than showing zeros or another credential's data.
+  const cacheEnabled = $derived(
+    usageData.cacheAnalyticsEnabled() && access.canAttemptGlobally("usage:read"),
+  );
+  const providersVisible = $derived(access.canGlobally("providers:read"));
+  const mcpVisible = $derived(access.canGlobally("mcp:read"));
   const providerSummary = $derived(providerStatusState.status.summary);
   const loading = $derived(usageData.loading);
   const cacheLoading = $derived(usageData.cacheLoading);
@@ -204,7 +212,7 @@
     </div>
     {/if}
   </div>
-  {#if providerSummary.total > 0}
+  {#if providersVisible && providerSummary.total > 0}
     {@render statusCard(
       "provider-status-overview-card",
       providerStatusSummaryClass(providerSummary),
@@ -216,7 +224,7 @@
         : null,
     )}
   {/if}
-  {#if mcpOverviewVisible(mcpServersState.available, mcpServersState.servers)}
+  {#if mcpVisible && mcpOverviewVisible(mcpServersState.available, mcpServersState.servers)}
     {@render statusCard(
       "mcp-servers-flag",
       mcpOverviewSummaryClass(mcpServersState.servers),

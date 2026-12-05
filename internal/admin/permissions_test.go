@@ -23,6 +23,8 @@ const leafAlice = "/users/alice"
 type routePermission struct {
 	permission ext.AdminPermission
 	gateway    bool // the permission must be held over "/"
+	// also is a second permission the route needs besides permission.
+	also ext.AdminPermission
 }
 
 // openAdminRoutes describe the caller or the dashboard and need no permission.
@@ -35,108 +37,108 @@ var openAdminRoutes = []string{
 // declare. A route added without an entry here fails
 // TestEveryAdminRouteDeclaresItsPermission.
 var adminRoutePermissions = map[string]routePermission{
-	"GET /admin/runtime/settings":      {ext.AdminSettingsRead, true},
-	"PUT /admin/runtime/settings/:key": {ext.AdminSettingsWrite, true},
-	"GET /admin/cache/overview":        {ext.AdminUsageRead, true},
-	"GET /admin/live/logs":             {ext.AdminRequestBodiesRead, true},
+	"GET /admin/runtime/settings":      {ext.AdminSettingsRead, true, ""},
+	"PUT /admin/runtime/settings/:key": {ext.AdminSettingsWrite, true, ""},
+	"GET /admin/cache/overview":        {ext.AdminUsageRead, true, ""},
+	"GET /admin/live/logs":             {ext.AdminRequestBodiesRead, true, ""},
 
-	"GET /admin/usage/summary":              {ext.AdminUsageRead, false},
-	"GET /admin/usage/daily":                {ext.AdminUsageRead, false},
-	"GET /admin/usage/models":               {ext.AdminUsageRead, false},
-	"GET /admin/usage/user-paths":           {ext.AdminUsageRead, false},
-	"GET /admin/usage/labels":               {ext.AdminUsageRead, false},
-	"GET /admin/usage/endpoints":            {ext.AdminUsageRead, false},
-	"GET /admin/usage/breakdown":            {ext.AdminUsageRead, false},
-	"GET /admin/usage/invoice":              {ext.AdminUsageRead, false},
-	"GET /admin/usage/benchmark":            {ext.AdminUsageRead, false},
-	"GET /admin/usage/sessions":             {ext.AdminUsageRead, false},
-	"GET /admin/usage/log":                  {ext.AdminUsageRead, false},
-	"GET /admin/usage/throughput":           {ext.AdminUsageRead, true},
-	"POST /admin/usage/recalculate-pricing": {ext.AdminUsageWrite, true},
+	"GET /admin/usage/summary":              {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/daily":                {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/models":               {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/user-paths":           {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/labels":               {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/endpoints":            {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/breakdown":            {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/invoice":              {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/benchmark":            {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/sessions":             {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/log":                  {ext.AdminUsageRead, false, ""},
+	"GET /admin/usage/throughput":           {ext.AdminUsageRead, true, ""},
+	"POST /admin/usage/recalculate-pricing": {ext.AdminUsageWrite, true, ""},
 
-	"GET /admin/request-logs":              {ext.AdminRequestLogsRead, false},
-	"GET /admin/request-logs/sessions":     {ext.AdminRequestLogsRead, false},
-	"GET /admin/request-logs/stats":        {ext.AdminRequestLogsRead, false},
-	"GET /admin/request-logs/detail":       {ext.AdminRequestBodiesRead, false},
-	"GET /admin/request-logs/conversation": {ext.AdminRequestBodiesRead, false},
-	"GET /admin/audit/log":                 {ext.AdminRequestLogsRead, false},
-	"GET /admin/audit/sessions":            {ext.AdminRequestLogsRead, false},
-	"GET /admin/audit/stats":               {ext.AdminRequestLogsRead, false},
-	"GET /admin/audit/detail":              {ext.AdminRequestBodiesRead, false},
-	"GET /admin/audit/conversation":        {ext.AdminRequestBodiesRead, false},
-	"GET /admin/media/:id":                 {ext.AdminRequestBodiesRead, false},
+	"GET /admin/request-logs":              {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/request-logs/sessions":     {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/request-logs/stats":        {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/request-logs/detail":       {ext.AdminRequestBodiesRead, false, ""},
+	"GET /admin/request-logs/conversation": {ext.AdminRequestBodiesRead, false, ""},
+	"GET /admin/audit/log":                 {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/audit/sessions":            {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/audit/stats":               {ext.AdminRequestLogsRead, false, ""},
+	"GET /admin/audit/detail":              {ext.AdminRequestBodiesRead, false, ""},
+	"GET /admin/audit/conversation":        {ext.AdminRequestBodiesRead, false, ""},
+	"GET /admin/media/:id":                 {ext.AdminRequestBodiesRead, false, ""},
 
-	"GET /admin/providers/status":              {ext.AdminProvidersRead, true},
-	"POST /admin/runtime/refresh":              {ext.AdminProvidersWrite, true},
-	"GET /admin/provider-credentials":          {ext.AdminProvidersRead, true},
-	"GET /admin/provider-credentials/types":    {ext.AdminProvidersRead, true},
-	"PUT /admin/provider-credentials":          {ext.AdminProvidersWrite, true},
-	"DELETE /admin/provider-credentials/:name": {ext.AdminProvidersWrite, true},
+	"GET /admin/providers/status":              {ext.AdminProvidersRead, true, ""},
+	"POST /admin/runtime/refresh":              {ext.AdminProvidersWrite, true, ""},
+	"GET /admin/provider-credentials":          {ext.AdminProvidersRead, true, ""},
+	"GET /admin/provider-credentials/types":    {ext.AdminProvidersRead, true, ""},
+	"PUT /admin/provider-credentials":          {ext.AdminProvidersWrite, true, ""},
+	"DELETE /admin/provider-credentials/:name": {ext.AdminProvidersWrite, true, ""},
 
-	"GET /admin/budgets":            {ext.AdminBudgetsRead, false},
-	"PUT /admin/budgets":            {ext.AdminBudgetsWrite, false},
-	"DELETE /admin/budgets":         {ext.AdminBudgetsWrite, false},
-	"GET /admin/budgets/settings":   {ext.AdminBudgetsRead, false},
-	"PUT /admin/budgets/settings":   {ext.AdminBudgetsWrite, true},
-	"POST /admin/budgets/reset-one": {ext.AdminBudgetsWrite, false},
-	"POST /admin/budgets/reset":     {ext.AdminBudgetsWrite, true},
+	"GET /admin/budgets":            {ext.AdminBudgetsRead, false, ""},
+	"PUT /admin/budgets":            {ext.AdminBudgetsWrite, false, ""},
+	"DELETE /admin/budgets":         {ext.AdminBudgetsWrite, false, ""},
+	"GET /admin/budgets/settings":   {ext.AdminBudgetsRead, false, ""},
+	"PUT /admin/budgets/settings":   {ext.AdminBudgetsWrite, true, ""},
+	"POST /admin/budgets/reset-one": {ext.AdminBudgetsWrite, false, ""},
+	"POST /admin/budgets/reset":     {ext.AdminBudgetsWrite, true, ""},
 
-	"GET /admin/rate-limits":            {ext.AdminRateLimitsRead, false},
-	"PUT /admin/rate-limits":            {ext.AdminRateLimitsWrite, false},
-	"DELETE /admin/rate-limits":         {ext.AdminRateLimitsWrite, false},
-	"POST /admin/rate-limits/reset-one": {ext.AdminRateLimitsWrite, false},
-	"POST /admin/rate-limits/reset":     {ext.AdminRateLimitsWrite, true},
+	"GET /admin/rate-limits":            {ext.AdminRateLimitsRead, false, ""},
+	"PUT /admin/rate-limits":            {ext.AdminRateLimitsWrite, false, ""},
+	"DELETE /admin/rate-limits":         {ext.AdminRateLimitsWrite, false, ""},
+	"POST /admin/rate-limits/reset-one": {ext.AdminRateLimitsWrite, false, ""},
+	"POST /admin/rate-limits/reset":     {ext.AdminRateLimitsWrite, true, ""},
 
-	"GET /admin/tagging/settings": {ext.AdminSettingsRead, true},
-	"PUT /admin/tagging/settings": {ext.AdminSettingsWrite, true},
+	"GET /admin/tagging/settings": {ext.AdminSettingsRead, true, ""},
+	"PUT /admin/tagging/settings": {ext.AdminSettingsWrite, true, ""},
 
-	"GET /admin/models":                     {ext.AdminModelsRead, false},
-	"GET /admin/models/categories":          {ext.AdminModelsRead, false},
-	"GET /admin/models/metadata":            {ext.AdminModelsRead, false},
-	"GET /admin/virtual-models":             {ext.AdminModelsRead, true},
-	"PUT /admin/virtual-models":             {ext.AdminModelsWrite, true},
-	"DELETE /admin/virtual-models":          {ext.AdminModelsWrite, true},
-	"GET /admin/model-pricing-overrides":    {ext.AdminModelsRead, true},
-	"PUT /admin/model-pricing-overrides":    {ext.AdminModelsWrite, true},
-	"DELETE /admin/model-pricing-overrides": {ext.AdminModelsWrite, true},
+	"GET /admin/models":                     {ext.AdminModelsRead, false, ""},
+	"GET /admin/models/categories":          {ext.AdminModelsRead, false, ""},
+	"GET /admin/models/metadata":            {ext.AdminModelsRead, false, ""},
+	"GET /admin/virtual-models":             {ext.AdminModelsRead, true, ""},
+	"PUT /admin/virtual-models":             {ext.AdminModelsWrite, true, ""},
+	"DELETE /admin/virtual-models":          {ext.AdminModelsWrite, true, ""},
+	"GET /admin/model-pricing-overrides":    {ext.AdminModelsRead, true, ""},
+	"PUT /admin/model-pricing-overrides":    {ext.AdminModelsWrite, true, ""},
+	"DELETE /admin/model-pricing-overrides": {ext.AdminModelsWrite, true, ""},
 
-	"GET /admin/mcp-servers":                    {ext.AdminMCPRead, true},
-	"GET /admin/mcp-servers/catalog":            {ext.AdminMCPRead, true},
-	"PUT /admin/mcp-servers":                    {ext.AdminMCPWrite, true},
-	"DELETE /admin/mcp-servers/:name":           {ext.AdminMCPWrite, true},
-	"POST /admin/mcp-servers/:name/reconnect":   {ext.AdminMCPWrite, true},
-	"GET /admin/mcp-servers/:name/catalog":      {ext.AdminMCPRead, true},
-	"POST /admin/mcp-servers/:name/oauth/start": {ext.AdminMCPWrite, true},
-	"DELETE /admin/mcp-servers/:name/oauth":     {ext.AdminMCPWrite, true},
-	"GET /admin/mcp-virtual-servers":            {ext.AdminMCPRead, true},
-	"PUT /admin/mcp-virtual-servers":            {ext.AdminMCPWrite, true},
-	"DELETE /admin/mcp-virtual-servers/:name":   {ext.AdminMCPWrite, true},
+	"GET /admin/mcp-servers":                    {ext.AdminMCPRead, true, ""},
+	"GET /admin/mcp-servers/catalog":            {ext.AdminMCPRead, true, ""},
+	"PUT /admin/mcp-servers":                    {ext.AdminMCPWrite, true, ""},
+	"DELETE /admin/mcp-servers/:name":           {ext.AdminMCPWrite, true, ""},
+	"POST /admin/mcp-servers/:name/reconnect":   {ext.AdminMCPWrite, true, ""},
+	"GET /admin/mcp-servers/:name/catalog":      {ext.AdminMCPRead, true, ""},
+	"POST /admin/mcp-servers/:name/oauth/start": {ext.AdminMCPWrite, true, ""},
+	"DELETE /admin/mcp-servers/:name/oauth":     {ext.AdminMCPWrite, true, ""},
+	"GET /admin/mcp-virtual-servers":            {ext.AdminMCPRead, true, ""},
+	"PUT /admin/mcp-virtual-servers":            {ext.AdminMCPWrite, true, ""},
+	"DELETE /admin/mcp-virtual-servers/:name":   {ext.AdminMCPWrite, true, ""},
 
-	"GET /admin/auth-keys":                        {ext.AdminKeysRead, false},
-	"POST /admin/auth-keys":                       {ext.AdminKeysWrite, false},
-	"POST /admin/auth-keys/import":                {ext.AdminKeysWrite, true},
-	"PUT /admin/auth-keys/:id/name":               {ext.AdminKeysWrite, false},
-	"PUT /admin/auth-keys/:id/labels":             {ext.AdminKeysWrite, false},
-	"PUT /admin/auth-keys/:id/allowed-models":     {ext.AdminKeysWrite, false},
-	"PUT /admin/auth-keys/:id/dashboard-access":   {ext.AdminKeysGrantAccess, false},
-	"PUT /admin/auth-keys/:id/passthrough-access": {ext.AdminKeysGrantAccess, false},
-	"POST /admin/auth-keys/:id/deactivate":        {ext.AdminKeysWrite, false},
+	"GET /admin/auth-keys":                        {ext.AdminKeysRead, false, ""},
+	"POST /admin/auth-keys":                       {ext.AdminKeysWrite, false, ""},
+	"POST /admin/auth-keys/import":                {ext.AdminKeysWrite, true, ""},
+	"PUT /admin/auth-keys/:id/name":               {ext.AdminKeysWrite, false, ""},
+	"PUT /admin/auth-keys/:id/labels":             {ext.AdminKeysWrite, false, ""},
+	"PUT /admin/auth-keys/:id/allowed-models":     {ext.AdminKeysWrite, false, ""},
+	"PUT /admin/auth-keys/:id/dashboard-access":   {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},
+	"PUT /admin/auth-keys/:id/passthrough-access": {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},
+	"POST /admin/auth-keys/:id/deactivate":        {ext.AdminKeysWrite, false, ""},
 
-	"GET /admin/users":    {ext.AdminUsersRead, false},
-	"PUT /admin/users":    {ext.AdminUsersWrite, false},
-	"DELETE /admin/users": {ext.AdminUsersWrite, false},
+	"GET /admin/users":    {ext.AdminUsersRead, false, ""},
+	"PUT /admin/users":    {ext.AdminUsersWrite, false, ""},
+	"DELETE /admin/users": {ext.AdminUsersWrite, false, ""},
 
-	"GET /admin/plugins":          {ext.AdminGuardrailsRead, true},
-	"GET /admin/guardrails/types": {ext.AdminGuardrailsRead, true},
-	"GET /admin/guardrails":       {ext.AdminGuardrailsRead, true},
-	"PUT /admin/guardrails":       {ext.AdminGuardrailsWrite, true},
-	"DELETE /admin/guardrails":    {ext.AdminGuardrailsWrite, true},
+	"GET /admin/plugins":          {ext.AdminGuardrailsRead, true, ""},
+	"GET /admin/guardrails/types": {ext.AdminGuardrailsRead, true, ""},
+	"GET /admin/guardrails":       {ext.AdminGuardrailsRead, true, ""},
+	"PUT /admin/guardrails":       {ext.AdminGuardrailsWrite, true, ""},
+	"DELETE /admin/guardrails":    {ext.AdminGuardrailsWrite, true, ""},
 
-	"GET /admin/workflows":                 {ext.AdminWorkflowsRead, true},
-	"GET /admin/workflows/guardrails":      {ext.AdminWorkflowsRead, true},
-	"GET /admin/workflows/:id":             {ext.AdminWorkflowsRead, true},
-	"POST /admin/workflows":                {ext.AdminWorkflowsWrite, true},
-	"POST /admin/workflows/:id/deactivate": {ext.AdminWorkflowsWrite, true},
+	"GET /admin/workflows":                 {ext.AdminWorkflowsRead, true, ""},
+	"GET /admin/workflows/guardrails":      {ext.AdminWorkflowsRead, true, ""},
+	"GET /admin/workflows/:id":             {ext.AdminWorkflowsRead, true, ""},
+	"POST /admin/workflows":                {ext.AdminWorkflowsWrite, true, ""},
+	"POST /admin/workflows/:id/deactivate": {ext.AdminWorkflowsWrite, true, ""},
 }
 
 // restrictedContext returns r as sent by an extension identity limited to grants.
@@ -209,16 +211,28 @@ func TestEveryAdminRouteDeclaresItsPermission(t *testing.T) {
 			rec = serveRestricted(e, route, allGrantsExcept(want.permission))
 			assert.Equal(t, codeAdminPermissionDenied, deniedCode(t, rec), "every permission but %s", want.permission)
 
+			// held grants exactly what the route needs, over path.
+			held := func(path string) map[ext.AdminPermission]string {
+				grants := map[ext.AdminPermission]string{want.permission: path}
+				if want.also != "" {
+					grants[want.also] = path
+				}
+				return grants
+			}
+			if want.also != "" {
+				rec = serveRestricted(e, route, allGrantsExcept(want.also))
+				assert.Equal(t, codeAdminPermissionDenied, deniedCode(t, rec), "every permission but %s", want.also)
+			}
+
 			// A zero-value handler answers something other than 403 past the gate.
-			rec = serveRestricted(e, route, map[ext.AdminPermission]string{want.permission: "/"})
+			rec = serveRestricted(e, route, held("/"))
 			assert.Empty(t, deniedCode(t, rec), "%s over the gateway: %s", want.permission, rec.Body.String())
 
-			rec = serveRestricted(e, route, map[ext.AdminPermission]string{want.permission: scopeAlpha})
+			rec = serveRestricted(e, route, held(scopeAlpha))
 			if want.gateway {
 				assert.Equal(t, codeAdminScopeDenied, deniedCode(t, rec), "%s over a subtree", want.permission)
 			} else {
-				assert.NotEqual(t, codeAdminScopeDenied, deniedCode(t, rec), "%s over a subtree", want.permission)
-				assert.NotEqual(t, codeAdminPermissionDenied, deniedCode(t, rec), "%s over a subtree", want.permission)
+				assert.Empty(t, deniedCode(t, rec), "%s over a subtree", want.permission)
 			}
 		})
 	}
@@ -360,6 +374,7 @@ func TestCreateAuthKeyAccessFlagsNeedGrantAccess(t *testing.T) {
 		{name: "admin grants dashboard access", grants: withGrant, body: `{"name":"k","dashboard_access":true,"passthrough_access":true}`, wantStatus: http.StatusCreated},
 		{name: "grant held over another subtree", grants: grantElsewhere, body: `{"name":"k","user_path":"/team/beta","dashboard_access":true}`, wantStatus: http.StatusForbidden, wantCode: codeAdminPermissionDenied},
 		{name: "grant held over the key's subtree", grants: grantElsewhere, body: `{"name":"k","user_path":"/team/alpha/svc","dashboard_access":true}`, wantStatus: http.StatusCreated},
+		{name: "passthrough needs the grant over the gateway", grants: grantElsewhere, body: `{"name":"k","user_path":"/team/alpha/svc","passthrough_access":true}`, wantStatus: http.StatusForbidden, wantCode: codeAdminPermissionDenied},
 		{name: "grant over a subtree does not reach a key without a path", grants: grantElsewhere, body: `{"name":"k","dashboard_access":true}`, wantStatus: http.StatusForbidden, wantCode: codeAdminPermissionDenied},
 	}
 	for _, tt := range tests {
@@ -382,6 +397,91 @@ func TestCreateAuthKeyAccessFlagsNeedGrantAccess(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &issued))
 			if tt.grants[ext.AdminKeysWrite] == leafAlice {
 				assert.Equal(t, leafAlice, issued.UserPath, "a key without a path lands on the leaf the permission is held over")
+			}
+		})
+	}
+}
+
+func TestRequirePermissionsScopesToTheNarrowestGrant(t *testing.T) {
+	var got core.AccessScope
+	e := echo.New()
+	e.GET("/x", func(c *echo.Context) error {
+		got = requestScope(c)
+		return c.NoContent(http.StatusNoContent)
+	}, RequirePermissions(ext.AdminKeysWrite, ext.AdminKeysGrantAccess))
+
+	tests := []struct {
+		name      string
+		write     string
+		grant     string
+		wantScope string // "" means refused
+	}{
+		{name: "same path", write: scopeAlpha, grant: scopeAlpha, wantScope: scopeAlpha},
+		{name: "grant inside write", write: "/", grant: scopeAlpha, wantScope: scopeAlpha},
+		{name: "write inside grant", write: scopeAlpha + "/svc", grant: scopeAlpha, wantScope: scopeAlpha + "/svc"},
+		{name: "both over the gateway", write: "/", grant: "/", wantScope: "/"},
+		{name: "disjoint subtrees", write: scopeAlpha, grant: "/team/beta"},
+		{name: "sibling with a shared prefix", write: scopeAlpha, grant: scopeAlpha + "-2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, restrictedContext(httptest.NewRequest(http.MethodGet, "/x", nil), map[ext.AdminPermission]string{
+				ext.AdminKeysWrite: tt.write, ext.AdminKeysGrantAccess: tt.grant,
+			}))
+			if tt.wantScope == "" {
+				assert.Equal(t, codeAdminPermissionDenied, deniedCode(t, rec))
+				return
+			}
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+			assert.Equal(t, core.AccessScope{UserPath: tt.wantScope}, got)
+		})
+	}
+
+	for _, missing := range []ext.AdminPermission{ext.AdminKeysWrite, ext.AdminKeysGrantAccess} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, restrictedContext(httptest.NewRequest(http.MethodGet, "/x", nil), allGrantsExcept(missing)))
+		assert.Equal(t, codeAdminPermissionDenied, deniedCode(t, rec), "without %s", missing)
+	}
+}
+
+func TestImportCannotMoveAKeyThatKeepsAccessFlags(t *testing.T) {
+	hash := hexOf("sk-imported")
+	body := func(userPath string) string {
+		return `{"name":"k","imported_from":"litellm","user_path":"` + userPath + `","secret_hash":"` + hash + `"}`
+	}
+	writeOnly := map[ext.AdminPermission]string{ext.AdminKeysWrite: "/"}
+	writeAndGrant := map[ext.AdminPermission]string{ext.AdminKeysWrite: "/", ext.AdminKeysGrantAccess: "/"}
+
+	tests := []struct {
+		name       string
+		existing   authkeys.AuthKey
+		grants     map[ext.AdminPermission]string
+		wantStatus int
+	}{
+		{name: "plain key moves with keys:write", existing: authkeys.AuthKey{}, grants: writeOnly, wantStatus: http.StatusOK},
+		{name: "dashboard key does not move without the grant", existing: authkeys.AuthKey{DashboardAccess: true}, grants: writeOnly, wantStatus: http.StatusForbidden},
+		{name: "passthrough key does not move without the grant", existing: authkeys.AuthKey{PassthroughAccess: true}, grants: writeOnly, wantStatus: http.StatusForbidden},
+		{name: "dashboard key moves with the grant", existing: authkeys.AuthKey{DashboardAccess: true}, grants: writeAndGrant, wantStatus: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key := tt.existing
+			key.ID, key.Name, key.UserPath = "key-1", "k", scopeAlpha
+			key.SecretHash, key.ImportedFrom, key.Enabled = hash, authkeys.ImportedFromLiteLLM, true
+			store := newAuthKeyTestStore(key)
+			e := echo.New()
+			newAuthKeyHandler(t, store).RegisterRoutes(e.Group("/admin"))
+
+			req := httptest.NewRequest(http.MethodPost, "/admin/auth-keys/import", strings.NewReader(body("/")))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, restrictedContext(req, tt.grants))
+
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			if tt.wantStatus == http.StatusForbidden {
+				assert.Equal(t, codeAdminPermissionDenied, errorCode(t, rec))
+				assert.Equal(t, scopeAlpha, store.keys[key.ID].UserPath, "the key stays where it was")
 			}
 		})
 	}

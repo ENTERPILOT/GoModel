@@ -14,6 +14,7 @@
 
 import { getJSON } from "$lib/api/client.js";
 import {
+  PENDING_ACCESS,
   accessAllows,
   accessAllowsListed,
   accessAllowsListedSubject,
@@ -26,7 +27,9 @@ import {
 } from "./accessScope.js";
 
 class AccessStore {
-  #state = $state.raw(parseAccessScope(null));
+  // Until the first answer arrives, and again while a new credential's is
+  // loading, no permission is held (PENDING_ACCESS).
+  #state = $state.raw(PENDING_ACCESS);
   loaded = $state(false);
   #inflight = null;
 
@@ -109,6 +112,7 @@ class AccessStore {
       return this.#inflight;
     }
     this.loaded = false;
+    this.#state = PENDING_ACCESS;
     this.#inflight = this.#load().finally(() => {
       this.#inflight = null;
     });

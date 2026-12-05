@@ -18,6 +18,17 @@
 // parseAccessScope: { scope, userPath, role, permissions }. Passing no
 // permission asks about the credential scope itself.
 
+// PENDING_ACCESS is the state while GET /admin/access is in flight: it holds
+// no permission, so nothing gated by one is offered on the strength of a
+// guess or of the previous credential's answer. Callers that ask about the
+// credential scope itself (no permission) see a global scope, as before.
+export const PENDING_ACCESS = Object.freeze({
+  scope: "global",
+  userPath: "",
+  role: "",
+  permissions: Object.freeze({}),
+});
+
 // PAGE_REQUIREMENTS maps a route id to the read permission its page needs;
 // `global: true` means the grant must cover the whole gateway, because the
 // page's endpoints are gateway-wide configuration. Pages without an entry

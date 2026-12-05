@@ -249,8 +249,10 @@ reads the whole gateway and still manages only their own keys.
   binding that matches wins. Bind a scope that contains the person's own path.
 - **Group mappings are independent.** A mapping decides where a person's
   requests are accounted; a binding decides what they may administer.
-- **Admission.** A login that matches a binding is accepted, like one that
-  matches a mapping.
+- **Admission.** `role_bindings` counts wherever the sign-in rules above name
+  `group_mappings`: a login that matches a binding is accepted and, unless a
+  mapping places it, lands under `user_path_prefix`; a login whose groups
+  cannot be read is refused; and bindings alone satisfy the startup rule.
 - **Only `admin` can give a key dashboard or passthrough access.**
 - **Opt-in.** With no binding configured nothing changes. With one, everyone
   else becomes a `member`, which no longer includes setting budgets, rate

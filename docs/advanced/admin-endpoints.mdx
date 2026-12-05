@@ -261,7 +261,7 @@ only.
 
 | Permission | Endpoints |
 | --- | --- |
-| `usage:read` | `/admin/usage/*`, `/admin/cache/overview` |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
 | `usage:write` | `POST /admin/usage/recalculate-pricing` |
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
@@ -289,9 +289,12 @@ prompts and responses.
   endpoint, and the rules of [Scoped admin access](#scoped-admin-access) apply
   to it. A gateway-wide endpoint therefore needs the permission over `/`;
   held over a subtree, it returns `403 admin_scope_denied`.
-- Creating or importing a key with `dashboard_access` or `passthrough_access`
-  also needs `keys:grant_access` over the key's user path. Such a key is an
-  admin of that subtree, which `keys:write` alone must not hand out.
+- Giving a key `dashboard_access` or `passthrough_access` needs
+  `keys:grant_access` besides `keys:write`, at creation, on import, and on the
+  two flag endpoints: over the key's user path for dashboard access, since
+  such a key is an admin of that subtree, and over `/` for passthrough access,
+  which reaches the provider account directly. An import that moves a key
+  which already has either flag needs it too.
 - Admin endpoints added by an extension need `settings:read` for a `GET` and
   `settings:write` otherwise, over `/`.
 

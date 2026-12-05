@@ -95,6 +95,43 @@ func RequireGlobalPermission(permission ext.AdminPermission) echo.MiddlewareFunc
 	}
 }
 
+// RequirePermissions admits credentials that hold every listed permission
+// and scopes the request to the subtree they all cover: the narrowest one.
+// Permissions held over subtrees that do not contain one another share no
+// path, so the request is refused.
+func RequirePermissions(first ext.AdminPermission, rest ...ext.AdminPermission) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			ctx, err := authorizeAll(c.Request().Context(), append([]ext.AdminPermission{first}, rest...))
+			if err != nil {
+				return handleError(c, err)
+			}
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	}
+}
+
+func authorizeAll(ctx context.Context, permissions []ext.AdminPermission) (context.Context, error) {
+	access, restricted := restrictedAdminAccess(ctx)
+	if !restricted {
+		return ctx, nil
+	}
+	var common core.AccessScope
+	for i, permission := range permissions {
+		scope, ok := grantedScope(access, permission)
+		switch {
+		case !ok:
+			return ctx, permissionDeniedError(permission)
+		case i == 0 || common.Allows(scope.UserPath):
+			common = scope
+		case !scope.Allows(common.UserPath):
+			return ctx, permissionDeniedError(permission)
+		}
+	}
+	return core.WithAccessScope(ctx, common), nil
+}
+
 // RequireExtensionRoutePermission guards admin routes an extension registers:
 // a restricted identity needs settings:read for a read and settings:write for
 // anything else, over the whole gateway. Other credentials are unaffected, so
