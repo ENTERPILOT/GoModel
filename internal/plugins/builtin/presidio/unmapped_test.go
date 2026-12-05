@@ -76,6 +76,42 @@ func TestUnmappedToolCallArguments(t *testing.T) {
 	assert.Equal(t, pluginapi.ActionBlock, d.Action, "a placeholder the client would run is blocked like one in the text")
 }
 
+// An object key is neither analyzed nor rewritten; a placeholder in one
+// is counted for unmapped all the same, and comes before a blocking
+// entity — an action of respond must not turn it into a reply.
+func TestUnmappedArgumentKeys(t *testing.T) {
+	a := newAnalyzer(t, "Ann")
+	call := func(args string) *pluginapi.Exchange {
+		x := plugintest.Exchange(nil, plugintest.Completion(""))
+		x.Response.Choices[0].Message.Parts = []pluginapi.Part{
+			{Kind: pluginapi.PartToolCall, ToolCall: &pluginapi.ToolCall{ID: "c1", Name: "lookup", Arguments: json.RawMessage(args)}},
+		}
+		return x
+	}
+	key := `{"<PERSON_9>": "x", "n": 1}` // a value with nothing to map, so only the key counts
+
+	p := newPlugin(t, a, `{"restore": true, "unmapped": "block"}`)
+	d, err := p.OnResponse(context.Background(), call(key))
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action, "a placeholder in a key is blocked like one in a value")
+	assert.Equal(t, CodeUnmapped, d.Code)
+
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "replace", "unmapped_text": "[Name]"}`)
+	x := call(key)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
+	assert.JSONEq(t, `{"<PERSON_9>": "x", "n": 1}`, string(x.Response.Choices[0].Message.Parts[0].ToolCall.Arguments), "the key stays")
+	assert.Equal(t, 1, d.Detail.(map[string]any)["unmapped"], "counted")
+
+	// With a blocking entity and action: respond, the unmapped block wins.
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "block", "block_entities": ["PERSON"], "action": "respond", "message": "No."}`)
+	d, err = p.OnResponse(context.Background(), call(`{"q": "Ann <PERSON_9>"}`))
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action, "not a successful reply")
+	assert.Equal(t, CodeUnmapped, d.Code)
+}
+
 // A tool listed to keep its placeholders keeps them without counting.
 func TestUnmappedIgnoresKeptTools(t *testing.T) {
 	a := newAnalyzer(t, "Ann")

@@ -825,7 +825,11 @@ lässt ihn durch und erfasst die Anzahl. Die Response- und die Stream-Phase ents
 platzhalterförmiger Text im Prompt bleibt, wie er ist, und ein Tool in
 `restore_tools_exclude` behält seine Platzhalter, ohne gezählt zu werden. Bei `replace` im
 Stream wird ein über Deltas verteilter Platzhalter ersetzt, sobald sein Fenster
-schließt — dafür muss `stream_lookbehind` über 0 stehen; bei 0 bleibt er, wie er ist.
+schließt — dafür muss `stream_lookbehind` mindestens so lang sein wie der Platzhalter;
+kürzer oder 0 lässt ihn, wie er ist. `warn` und `block` puffern den ganzen Stream, der
+Client bekommt das erste Token also erst, wenn die Antwort vollständig ist. Ein
+Objektschlüssel von Tool-Argumenten wird nie analysiert oder umgeschrieben; ein
+Platzhalter darin zählt für `unmapped` trotzdem, `replace` erreicht ihn aber nicht.
 
 **Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
 `<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter

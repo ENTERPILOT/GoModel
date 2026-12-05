@@ -223,6 +223,7 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	if err != nil {
 		return pluginapi.Decision{}, err
 	}
+	rep := newReport()
 	var jobs []job
 	for _, t := range x.Response.TextTargets() {
 		jobs = append(jobs, textJob(t, grant{}, x.Response.SetTargetText))
@@ -234,10 +235,25 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 			callID := part.ToolCall.ID
 			reserveArgs(m, part.ToolCall.Arguments)
+			// Keys are neither analyzed nor rewritten; a placeholder in
+			// one is counted like one in a value the restore leaves — or
+			// only kept out of the cache, for a tool that keeps them.
+			keep := !p.restoresTool(part.ToolCall.Name)
+			for _, key := range argKeys(part.ToolCall.Arguments) {
+				if n := m.format.countIn(key, false); n > 0 {
+					if keep {
+						rep.mu.Lock()
+						rep.left += n
+						rep.mu.Unlock()
+					} else {
+						rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
+					}
+				}
+			}
 			if j, ok := argsJob(unit{choice: i}, part.ToolCall.Arguments, grant{}, func(args json.RawMessage) error {
 				return x.Response.SetToolArguments(i, callID, args)
 			}); ok {
-				j.keep = !p.restoresTool(part.ToolCall.Name)
+				j.keep = keep
 				jobs = append(jobs, j)
 			}
 		}
@@ -255,7 +271,6 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 		// the response cache like any other that keeps one.
 		kept = x.Response.ReasoningTargets()
 	}
-	rep := newReport()
 	// Per choice and concatenated: a placeholder may be split across two
 	// reasoning parts of one choice.
 	byChoice := map[int]string{}
@@ -568,13 +583,14 @@ func (p *Plugin) decide(rep *report) pluginapi.Decision {
 	detail := rep.detail()
 	var d pluginapi.Decision
 	switch {
-	case rep.blocked != "":
-		d = p.enforcement.Reject(CodeBlocked, detail)
 	case rep.unmappedBlock:
-		// Not Enforcement.Reject: that honors an action of respond and
-		// would turn the refusal into a successful reply.
+		// Before a blocking entity, and not Enforcement.Reject: that
+		// honors an action of respond and would turn the refusal into a
+		// successful reply, placeholder included or not.
 		d = pluginapi.Block(p.enforcement.BlockStatus, CodeUnmapped, p.enforcement.Message)
 		d.Detail = detail
+	case rep.blocked != "":
+		d = p.enforcement.Reject(CodeBlocked, detail)
 	case rep.found() && p.action != ActionAnonymize:
 		d = p.enforcement.Enforce(Code, detail)
 	case rep.unmapped > 0 && p.unmapped == UnmappedWarn:
