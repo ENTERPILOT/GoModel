@@ -115,7 +115,9 @@ Klucz z `"api_access": ["POST /p/openrouter/v1/chat/completions"]` i
 `"allowed_models": ["openrouter/openai/gpt-4o"]` może wysyłać chat completions
 dla tego jednego modelu i nie wywoła niczego innego, ani przez passthrough, ani
 przez inny endpoint. Wzorzec pasuje do ścieżki w postaci wysłanej przez
-klienta, więc `/p/openrouter/chat/completions` to inna trasa.
+klienta, więc `/p/openrouter/chat/completions` to inna trasa. Wzorzec pod `/p/`
+jest dostępem do passthrough, więc dodać go może tylko globalne poświadczenie
+administratora.
 
 ## Przykład z Anthropic SDK
 

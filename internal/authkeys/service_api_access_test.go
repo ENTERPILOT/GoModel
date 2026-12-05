@@ -281,4 +281,5 @@ func TestServiceImportKeepsTheStoredAPIAccess(t *testing.T) {
 	assert.Equal(t, []string{"openai", seatEndpoint}, view.APIAccess, "a re-import never widens the access")
 	assert.Equal(t, []string{"openai", seatEndpoint}, store.keys[first.ID].APIAccess)
 	assert.False(t, store.keys[first.ID].DashboardAccess)
+	assert.False(t, store.keys[first.ID].PassthroughAccess)
 }

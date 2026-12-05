@@ -312,6 +312,10 @@ func TestAPIAccessGroupsOpenTheirRoutesOnly(t *testing.T) {
 			case apiaccess.Admin, apiaccess.Passthrough:
 				allowed = append(allowed, "only-"+string(route.group))
 				denied = append(denied, "all-but-"+string(route.group), "standard")
+			case apiaccess.Info:
+				// Every model API group opens the info routes too.
+				allowed = append(allowed, "only-info", "only-openai", "all-but-info", "standard")
+				denied = append(denied, "only-admin", "only-passthrough")
 			default:
 				allowed = append(allowed, "only-"+string(route.group), "standard")
 				denied = append(denied, "all-but-"+string(route.group))
@@ -591,7 +595,7 @@ func TestAPIAccessTreatsAnExtensionRouteOverARedirectAsExtension(t *testing.T) {
 
 // Metrics take a credential only when asked to; then the info group opens them.
 func TestAPIAccessMetricsFollowTheirAuthSetting(t *testing.T) {
-	keys := accessKeys(map[string][]string{"info": {"info"}, "openai": {"openai"}})
+	keys := accessKeys(map[string][]string{"info": {"info"}, "openai": {"openai"}, "seat": {"POST /v1/embeddings"}})
 	call := func(srv *Server, bearer string) int {
 		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 		if bearer != "" {
@@ -609,7 +613,8 @@ func TestAPIAccessMetricsFollowTheirAuthSetting(t *testing.T) {
 	protected := New(&mockProvider{}, &Config{MasterKey: "master-key", Authenticator: keys, MetricsEnabled: true, MetricsRequireAuth: true})
 	assert.Equal(t, http.StatusUnauthorized, call(protected, ""))
 	assert.Equal(t, http.StatusOK, call(protected, "info"))
-	assert.Equal(t, http.StatusForbidden, call(protected, "openai"))
+	assert.Equal(t, http.StatusOK, call(protected, "openai"))
+	assert.Equal(t, http.StatusForbidden, call(protected, "seat"))
 	assert.Equal(t, http.StatusOK, call(protected, "master-key"))
 }
 

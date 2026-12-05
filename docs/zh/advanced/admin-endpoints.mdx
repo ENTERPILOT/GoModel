@@ -91,9 +91,9 @@ console.log(summary);
 | `anthropic` | `/v1/messages...` |
 | `gemini` | `/v1beta/...` |
 | `mcp` | `/mcp...` |
-| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify` |
+| `info` | `/v1/models...`、`/v1/usage`、`/v1/auth/verify`。`openai`、`anthropic`、`gemini` 和 `mcp` 已包含它；只有模式的密钥需要单独列出。 |
 | `passthrough` | `/p/...`（参见[透传访问控制](/zh/features/passthrough-api#访问控制)） |
-| `admin` | 控制台和 `/admin/...` |
+| `admin` | `/admin/...`，控制台从这里读取数据。控制台页面和静态资源本身不需要凭据。 |
 
 模式的写法是 `/path` 或 `METHOD /path`，不带 `BASE_PATH`。作为完整路径段的 `*` 恰好匹配一个路径段，结尾的 `/*`
 匹配其下的所有路径。第一个路径段必须是字面量，且不能是 `admin`。包含 `.`、`..` 或空路径段的请求路径不匹配任何模式。
@@ -120,6 +120,9 @@ curl -X POST http://localhost:8080/admin/auth-keys \
 创建时传入 `true` 会添加对应的组，`PUT /admin/auth-keys/<key-id>/dashboard-access`（`{"dashboard_access": true}`）
 和 `/passthrough-access` 则添加或移除该组。撤销透传访问权限也会移除 `/p/` 下的模式；会使列表变空的撤销会以 `400` 被拒绝。
 在 `api_access` 引入之前创建的密钥保留其标志原先允许的访问范围。
+
+早于 `api_access` 的版本只读取这两个标志。回滚到这样的版本后，被收窄到 `standard` 以下的密钥又可以调用所有标准端点，
+而仅限于 `/p/` 下模式的密钥没有透传访问权限。请把这样的回滚视为扩大访问范围。
 
 ### 从 LiteLLM 导入密钥
 

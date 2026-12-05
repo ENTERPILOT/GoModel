@@ -23,15 +23,17 @@ export function defaultAuthKeyForm() {
 // admin, which are granted on their own.
 export const API_ACCESS_GROUPS = ["standard", "openai", "anthropic", "gemini", "mcp", "info", "passthrough", "admin"];
 const PRIVILEGED_API_ACCESS_GROUPS = ["passthrough", "admin"];
+// The model API groups; each also opens the "info" routes.
+const INFO_API_ACCESS_GROUPS = ["openai", "anthropic", "gemini", "mcp"];
 
 // apiAccessGroupCovered reports whether the selected groups already include
-// `group` through "standard".
+// `group`: through "standard", or "info" through a model API group.
 export function apiAccessGroupCovered(groups, group) {
-  return (
-    group !== "standard" &&
-    !PRIVILEGED_API_ACCESS_GROUPS.includes(group) &&
-    (groups || []).includes("standard")
-  );
+  const selected = groups || [];
+  if (group === "info" && INFO_API_ACCESS_GROUPS.some((one) => selected.includes(one))) {
+    return true;
+  }
+  return group !== "standard" && !PRIVILEGED_API_ACCESS_GROUPS.includes(group) && selected.includes("standard");
 }
 
 // apiAccessEntryPrivileged reports whether an `api_access` entry opens the

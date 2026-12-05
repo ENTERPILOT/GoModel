@@ -111,9 +111,9 @@ Anything else returns `403` before the request body is read, with code
 | `anthropic` | `/v1/messages...` |
 | `gemini` | `/v1beta/...` |
 | `mcp` | `/mcp...` |
-| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. Included with `openai`, `anthropic`, `gemini`, and `mcp`; list it for a key that holds only patterns. |
 | `passthrough` | `/p/...` (see [Passthrough access control](/features/passthrough-api#access-control)) |
-| `admin` | The dashboard and `/admin/...` |
+| `admin` | `/admin/...`, which the dashboard reads its data from. The dashboard pages and assets themselves take no credential. |
 
 A pattern is `/path` or `METHOD /path`, written without `BASE_PATH`. `*` as a
 whole segment matches exactly one segment, and a trailing `/*` matches
@@ -148,6 +148,11 @@ adds the group, and `PUT /admin/auth-keys/<key-id>/dashboard-access`
 Revoking passthrough access also removes patterns under `/p/`; a revoke that
 would leave the list empty is refused with `400`. Keys created before
 `api_access` existed keep what their flags allowed.
+
+A version older than `api_access` reads only the two flags. After a rollback
+to one, a key narrowed below `standard` can call every standard endpoint
+again, and a key limited to patterns under `/p/` has no passthrough access.
+Treat such a rollback as widening access.
 
 ### Importing keys from LiteLLM
 

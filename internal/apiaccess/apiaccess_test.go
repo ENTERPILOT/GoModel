@@ -22,6 +22,7 @@ func TestNormalize(t *testing.T) {
 		{name: "names are lowercased and ordered", entries: []string{"Admin", " gemini ", "OPENAI"}, want: []string{"openai", "gemini", "admin"}},
 		{name: "duplicates collapse", entries: []string{"mcp", "mcp", "/v1/files", "/v1/files"}, want: []string{"mcp", "/v1/files"}},
 		{name: "standard drops the groups it covers", entries: []string{"info", "openai", "standard", "passthrough", "admin"}, want: []string{"standard", "passthrough", "admin"}},
+		{name: "info is dropped beside a group that opens it", entries: []string{"info", "anthropic", "/v1/files/*"}, want: []string{"anthropic", "/v1/files/*"}},
 		{name: "patterns follow names in the order given", entries: []string{"/v1/files/*", "info", "POST /v1/embeddings"}, want: []string{"info", "/v1/files/*", "POST /v1/embeddings"}},
 		{name: "a method is uppercased", entries: []string{"post  /p/openrouter/v1/chat/completions"}, want: []string{"POST /p/openrouter/v1/chat/completions"}},
 		{name: "a wildcard segment and a trailing wildcard", entries: []string{"GET /v1/files/*/content", "/p/openai/*"}, want: []string{"GET /v1/files/*/content", "/p/openai/*"}},
@@ -76,13 +77,14 @@ func TestAllowsGroups(t *testing.T) {
 	}{
 		{name: "no entries", access: nil},
 		{name: "standard", access: []string{"standard"}, want: []Group{OpenAI, Anthropic, Gemini, MCP, Info, Extension}},
-		{name: "one group", access: []string{"gemini"}, want: []Group{Gemini}},
-		{name: "two groups", access: []string{"anthropic", "info"}, want: []Group{Anthropic, Info}},
+		{name: "one group opens info too", access: []string{"gemini"}, want: []Group{Gemini, Info}},
+		{name: "info only", access: []string{"info"}, want: []Group{Info}},
+		{name: "a pattern opens no group", access: []string{"POST /v1/embeddings"}},
 		{name: "passthrough only", access: []string{"passthrough"}, want: []Group{Passthrough}},
 		{name: "admin only", access: []string{"admin"}, want: []Group{Admin}},
 		{name: "everything", access: []string{"standard", "passthrough", "admin"}, want: all},
 		{name: "an unknown entry opens nothing", access: []string{"batch", "Standard", "extension", ""}},
-		{name: "an unknown entry beside a known one", access: []string{"realtime", "mcp"}, want: []Group{MCP}},
+		{name: "an unknown entry beside a known one", access: []string{"realtime", "mcp"}, want: []Group{MCP, Info}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -260,6 +262,7 @@ func TestStored(t *testing.T) {
 		{name: "a flag alone grants nothing to a key with a list", access: []string{"openai"}, dashboard: true, passthrough: true, want: []string{"openai"}},
 		{name: "dashboard flag revoked by an older version", access: []string{"standard", "passthrough", "admin"}, passthrough: true, want: []string{"standard", "passthrough"}},
 		{name: "passthrough flag revoked by an older version", access: []string{"standard", "passthrough", "admin"}, dashboard: true, want: []string{"standard", "admin"}},
+		{name: "passthrough revoked by an older version takes the patterns under /p", access: []string{"info", "passthrough", "POST /p/openrouter/v1/chat/completions", "/v1/files/*"}, want: []string{"info", "/v1/files/*"}},
 		{name: "nothing left is no access, not the default", access: []string{"admin"}, want: []string{}},
 	}
 	for _, tt := range tests {

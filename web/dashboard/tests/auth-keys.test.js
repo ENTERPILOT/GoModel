@@ -89,10 +89,10 @@ test("buildAPIAccess orders groups, drops what standard covers, and keeps patter
   ]);
   assert.deepEqual(buildAPIAccess(["info", "openai"], " /v1/files/* \n\nGET /v1/batches/*\n/v1/files/*").access, [
     "openai",
-    "info",
     "/v1/files/*",
     "GET /v1/batches/*",
   ]);
+  assert.deepEqual(buildAPIAccess(["info"], "/v1/files/*").access, ["info", "/v1/files/*"]);
   assert.deepEqual(buildAPIAccess(undefined, "/v1/embeddings").access, ["/v1/embeddings"]);
 });
 

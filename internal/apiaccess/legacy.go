@@ -31,20 +31,22 @@ func FromFlags(dashboard, passthrough bool) []string {
 
 // Stored returns the access of a record as storage holds it. A record
 // without a list is read from its flags. A record with one keeps it, except
-// that a flag stored as false removes its group: only a version that does
-// not know the list writes a flag alone, and what it revoked stays revoked.
-// The result is empty when nothing is left.
+// that a group whose flag is stored as false is revoked: only a version that
+// does not know the list writes a flag alone, and what it revoked stays
+// revoked, the patterns under /p included. A list that never held the
+// Passthrough group has no flag to lose, so its patterns stay. The result is
+// empty when nothing is left.
 func Stored(access []string, dashboard, passthrough bool) []string {
 	if len(access) == 0 {
 		return FromFlags(dashboard, passthrough)
 	}
-	revoked := func(entry string) bool {
-		return (entry == string(Admin) && !dashboard) || (entry == string(Passthrough) && !passthrough)
+	if !dashboard && slices.Contains(access, string(Admin)) {
+		access = Revoke(access, Admin)
 	}
-	if !slices.ContainsFunc(access, revoked) {
-		return access
+	if !passthrough && slices.Contains(access, string(Passthrough)) {
+		access = Revoke(access, Passthrough)
 	}
-	return slices.DeleteFunc(slices.Clone(access), revoked)
+	return access
 }
 
 // Grant returns access with group added, in canonical order. It is how the

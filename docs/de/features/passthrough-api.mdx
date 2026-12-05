@@ -123,7 +123,9 @@ Muster auf. Ein Key mit
 `"allowed_models": ["openrouter/openai/gpt-4o"]` kann Chat Completions für
 dieses eine Modell senden und sonst nichts aufrufen, weder über Passthrough
 noch über einen anderen Endpunkt. Ein Muster passt auf den Pfad, wie der Client
-ihn sendet; `/p/openrouter/chat/completions` ist also eine andere Route.
+ihn sendet; `/p/openrouter/chat/completions` ist also eine andere Route. Ein
+Muster unter `/p/` ist Passthrough-Zugriff, daher kann nur ein globaler
+Admin-Zugang eines hinzufügen.
 
 ## Beispiel mit dem Anthropic SDK
 

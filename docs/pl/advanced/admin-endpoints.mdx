@@ -113,9 +113,9 @@ jest ograniczony.
 | `anthropic` | `/v1/messages...` |
 | `gemini` | `/v1beta/...` |
 | `mcp` | `/mcp...` |
-| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. Zawarta w `openai`, `anthropic`, `gemini` i `mcp`; podaj ją dla klucza, który ma same wzorce. |
 | `passthrough` | `/p/...` (zobacz [Kontrola dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu)) |
-| `admin` | Dashboard i `/admin/...` |
+| `admin` | `/admin/...`, skąd dashboard pobiera dane. Same strony i zasoby dashboardu nie wymagają poświadczeń. |
 
 Wzorzec to `/ścieżka` albo `METODA /ścieżka`, zapisany bez `BASE_PATH`. `*`
 jako cały segment pasuje do dokładnie jednego segmentu, a końcowe `/*` do
@@ -152,6 +152,11 @@ dodaje grupę, a `PUT /admin/auth-keys/<key-id>/dashboard-access`
 Odebranie dostępu do passthrough usuwa też wzorce pod `/p/`; odebranie, które
 opróżniłoby listę, jest odrzucane z `400`. Klucze utworzone przed
 wprowadzeniem `api_access` zachowują to, na co pozwalały ich flagi.
+
+Wersja sprzed `api_access` odczytuje tylko obie flagi. Po wycofaniu do takiej
+wersji klucz zawężony poniżej `standard` znów może wywołać każdy standardowy
+endpoint, a klucz ograniczony do wzorców pod `/p/` nie ma dostępu do
+passthrough. Traktuj takie wycofanie jako poszerzenie dostępu.
 
 ### Import kluczy z LiteLLM
 

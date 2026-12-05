@@ -24,7 +24,9 @@ const (
 	// MCP is the MCP gateway under /mcp.
 	MCP Group = "mcp"
 	// Info is what a key may read about the gateway and itself: /v1/models,
-	// /v1/usage and /v1/auth/verify.
+	// /v1/usage and /v1/auth/verify. OpenAI, Anthropic, Gemini and MCP each
+	// open it too, because their clients list models; the entry itself is
+	// for a key that holds patterns only.
 	Info Group = "info"
 	// Passthrough is the provider passthrough routes under /p.
 	Passthrough Group = "passthrough"
@@ -57,7 +59,8 @@ func Groups() []Group {
 // Normalize validates entries and returns the canonical list: names first, in
 // a fixed order, then patterns as given, without duplicates. Names are
 // lowercased and a pattern's method is uppercased. A list without entries is
-// [Standard], and Standard drops the groups it already covers.
+// [Standard]. Standard drops the groups it already covers, and Info is
+// dropped beside a group that opens it.
 func Normalize(entries []string) ([]string, error) {
 	named := map[string]bool{}
 	var patterns []string
@@ -82,9 +85,10 @@ func Normalize(entries []string) ([]string, error) {
 			patterns = append(patterns, pattern)
 		}
 	}
+	opensInfo := slices.ContainsFunc(entryNames, func(name string) bool { return named[name] && impliesInfo(name) })
 	result := make([]string, 0, len(named)+len(patterns))
 	for _, name := range entryNames {
-		covered := named[Standard] && name != Standard && !Privileged(name)
+		covered := (named[Standard] && name != Standard && !Privileged(name)) || (name == string(Info) && opensInfo)
 		if named[name] && !covered {
 			result = append(result, name)
 		}
@@ -121,7 +125,19 @@ func covers(entry string, group Group) bool {
 	if entry == Standard {
 		return group != Passthrough && group != Admin
 	}
+	if group == Info && impliesInfo(entry) {
+		return true
+	}
 	return entry == string(group) && group != Extension
+}
+
+// impliesInfo reports whether a named entry also opens the Info routes.
+func impliesInfo(entry string) bool {
+	switch Group(entry) {
+	case OpenAI, Anthropic, Gemini, MCP:
+		return true
+	}
+	return false
 }
 
 // Privileged reports whether entry reaches past the model endpoints: the

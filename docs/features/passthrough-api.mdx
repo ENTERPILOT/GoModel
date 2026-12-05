@@ -114,7 +114,8 @@ key with `"api_access": ["POST /p/openrouter/v1/chat/completions"]` and
 `"allowed_models": ["openrouter/openai/gpt-4o"]` can send chat completions for
 that one model and call nothing else, through passthrough or any other
 endpoint. A pattern matches the path as the client sends it, so
-`/p/openrouter/chat/completions` is a different route.
+`/p/openrouter/chat/completions` is a different route. A pattern under `/p/`
+is passthrough access, so only a global admin credential can add one.
 
 ## Anthropic SDK example
 

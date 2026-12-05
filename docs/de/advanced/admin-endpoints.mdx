@@ -113,9 +113,9 @@ Request-Body gelesen wird, mit dem Code `api_access_denied`
 | `anthropic` | `/v1/messages...` |
 | `gemini` | `/v1beta/...` |
 | `mcp` | `/mcp...` |
-| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. In `openai`, `anthropic`, `gemini` und `mcp` enthalten; für einen Key, der nur Muster hält, eigens aufführen. |
 | `passthrough` | `/p/...` (siehe [Passthrough-Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle)) |
-| `admin` | Das Dashboard und `/admin/...` |
+| `admin` | `/admin/...`, woraus das Dashboard seine Daten liest. Die Seiten und Assets des Dashboards selbst brauchen keine Anmeldedaten. |
 
 Ein Muster ist `/pfad` oder `METHODE /pfad`, ohne `BASE_PATH` geschrieben. `*`
 als ganzes Segment passt auf genau ein Segment, ein abschließendes `/*` auf
@@ -152,6 +152,12 @@ enthält), `true` beim Erstellen fügt die Gruppe hinzu, und
 oder entfernen sie. Das Entziehen des Passthrough-Zugriffs entfernt auch Muster
 unter `/p/`; ein Entzug, der die Liste leeren würde, wird mit `400` abgelehnt.
 Keys, die vor `api_access` erstellt wurden, behalten, was ihre Flags erlaubten.
+
+Eine Version vor `api_access` liest nur die beiden Flags. Nach einem Rollback
+auf eine solche Version kann ein unter `standard` eingeschränkter Key wieder
+jeden Standard-Endpunkt aufrufen, und ein auf Muster unter `/p/` beschränkter
+Key hat keinen Passthrough-Zugriff. Behandeln Sie ein solches Rollback als
+Erweiterung des Zugriffs.
 
 ### Keys aus LiteLLM importieren
 

@@ -99,6 +99,7 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
 `"api_access": ["POST /p/openrouter/v1/chat/completions"]` 和 `"allowed_models": ["openrouter/openai/gpt-4o"]`
 的密钥只能为这一个模型发送 chat completions，无法通过透传或任何其他端点调用别的内容。
 模式按客户端发送的路径匹配，因此 `/p/openrouter/chat/completions` 是另一条路由。
+`/p/` 下的模式属于透传访问权限，因此只有全局管理员凭据才能添加。
 
 ## Anthropic SDK 示例
 

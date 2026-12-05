@@ -3,6 +3,7 @@ package authkeys
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -314,21 +315,21 @@ func TestServiceImportAsksAgainWhenTheStoredAccessChanged(t *testing.T) {
 	store.keys[first.ID] = stored
 
 	refused := errors.New("refused")
-	var asked []bool
+	var asked [][]string
 	_, _, err = service.Import(context.Background(), ImportInput{
 		Name: "k", UserPath: "/",
 		ImportedFrom: ImportedFromLiteLLM,
 		SecretHash:   hashSecret(liteLLMToken),
 		AuthorizeUpdate: func(existing AuthKey) error {
-			asked = append(asked, existing.DashboardAccess)
-			if existing.DashboardAccess {
+			asked = append(asked, existing.APIAccess)
+			if slices.Contains(existing.APIAccess, "admin") {
 				return refused
 			}
 			return nil
 		},
 	})
 	require.ErrorIs(t, err, refused)
-	assert.Equal(t, []bool{false, true}, asked, "asked again with the stored access")
+	assert.Equal(t, [][]string{{"standard"}, {"standard", "admin"}}, asked, "asked again with the stored access")
 	assert.Equal(t, "/team/alpha", store.keys[first.ID].UserPath, "the key stays where it was")
 }
 
