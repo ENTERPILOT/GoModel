@@ -2,8 +2,8 @@
 // managed key bound to a user path only administers that subtree: pages that
 // expose gateway-wide configuration are hidden (see navigation.js), lists
 // arrive filtered from the server, and editors default their user path to
-// the scope root. A missing endpoint or a failed load means global, so older
-// backends keep the full dashboard. Pages that must not fire global-only
+// the scope root. A missing endpoint means global, so older backends keep the
+// full dashboard. Pages that must not fire global-only
 // requests wait for `loaded` before fetching.
 //
 // A credential with a role also carries per-permission grants (see
@@ -36,6 +36,8 @@ class AccessStore {
   #inflight = null;
   // The last answer the server gave, with the key generation it was for.
   #answered = null;
+  // The last load ended without an answer and without one to fall back on.
+  #unanswered = false;
 
   get scope() {
     return this.#state.scope;
@@ -134,22 +136,31 @@ class AccessStore {
       await this.#inflight;
       return;
     }
-    if (this.loaded) {
+    if (this.loaded && !this.#unanswered) {
       return;
     }
     await this.fetch();
   }
 
-  #previousAnswer(generation) {
-    return this.#answered && this.#answered.generation === generation ? this.#answered.state : null;
+  // #standIn is the state to show when the request failed for a passing
+  // reason: the last answer for this same key, or, when there is none, no
+  // permission at all, which the next ensureLoaded asks about again.
+  #standIn(generation) {
+    if (this.#answered && this.#answered.generation === generation) {
+      return this.#answered.state;
+    }
+    this.#unanswered = true;
+    return PENDING_ACCESS;
   }
 
   async #load() {
     // A server that answers without the endpoint (an older backend) or
-    // refuses the key means global. A request that fails for a passing
-    // reason says nothing new, so the last answer for this same key stands: a
-    // restricted role is not shown the whole dashboard over a network blip.
+    // refuses the key means global, and that is an answer too. A request
+    // that fails for a passing reason says nothing new, so the last answer
+    // for this same key stands: a restricted role is not shown the whole
+    // dashboard over a network blip.
     const generation = auth.generation;
+    this.#unanswered = false;
     let parsed = parseAccessScope(null);
     try {
       const result = await getJSON("/admin/access", { label: "access scope" });
@@ -160,10 +171,12 @@ class AccessStore {
       }
       if (result.ok) {
         parsed = parseAccessScope(result.data);
+      }
+      if (result.ok || [401, 403, 404].includes(result.status)) {
         this.#answered = { generation, state: parsed };
-      } else if (![401, 403, 404].includes(result.status)) {
+      } else {
         // Throttled, timed out, or a server error: nothing new was said.
-        parsed = this.#previousAnswer(generation) || parsed;
+        parsed = this.#standIn(generation);
       }
     } catch (e) {
       console.error("Failed to fetch access scope:", e);
@@ -171,7 +184,7 @@ class AccessStore {
         // The key changed while the request was failing: ask for the new one.
         return this.#load();
       }
-      parsed = this.#previousAnswer(generation) || parsed;
+      parsed = this.#standIn(generation);
     }
     this.#state = parsed;
     this.loaded = true;

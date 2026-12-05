@@ -178,8 +178,9 @@
                   <Icon icon={key.dashboard_access ? ShieldOff : ShieldCheck} class="table-icon-svg" />
                 </TableActionButton>
                 {/if}
-                <!-- Granting passthrough is gateway-wide; revoking is not. -->
-                {#if canGrant && (key.passthrough_access || access.canAttemptGlobally("keys:grant_access"))}
+                <!-- Granting passthrough needs both permissions over the
+                     whole gateway; revoking does not. -->
+                {#if canGrant && (key.passthrough_access || (access.canAttemptGlobally("keys:write") && access.canAttemptGlobally("keys:grant_access")))}
                 <TableActionButton
                   label={key.passthrough_access
                     ? m.api_keys_revoke_passthrough_action({ name: store.displayName(key) })

@@ -129,10 +129,11 @@ func (s *SQLStore) UpdateImported(ctx context.Context, key AuthKey) error {
 			redacted_value = ?,
 			expires_at = ?,
 			updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND dashboard_access = ? AND passthrough_access = ?
 	`, key.Name, key.Description, sqlutil.NullableString(key.UserPath),
 		sqlutil.NullableJSONStrings(key.Labels, key.ID), sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
-		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID))
+		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID),
+		key.DashboardAccess, key.PassthroughAccess)
 	if err != nil {
 		return fmt.Errorf("update imported auth key: %w", err)
 	}

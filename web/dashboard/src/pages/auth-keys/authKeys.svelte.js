@@ -180,6 +180,9 @@ class AuthKeysStore {
   }
 
   async submitForm() {
+    // What follows reads the credential's permissions, which a reload leaves
+    // empty until it lands.
+    await access.ensureLoaded();
     // The server rejects a path outside the key's scope; say so before the
     // round trip. An empty path binds to the scope root server-side.
     const userPath = normalizeScopePath(this.form.user_path);

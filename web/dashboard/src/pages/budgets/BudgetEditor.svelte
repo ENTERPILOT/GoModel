@@ -29,8 +29,11 @@
   );
 
   // The scope select only offers user_path once the credential turns out to
-  // be scoped; a form opened before that answer arrived must follow suit.
+  // be scoped; a create form opened before that answer arrived must follow
+  // suit. An edit keeps the identity of the budget it opened, and nothing
+  // is decided while the answer is still loading.
   $effect(() => {
+    if (!access.loaded || store.editing) return;
     if (access.scopedFor("budgets:write") && store.form.scope !== "user_path") {
       // The subject was a label: it does not carry over as a user path.
       store.form.scope = "user_path";

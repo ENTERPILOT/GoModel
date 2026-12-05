@@ -299,13 +299,27 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
 	}
-	if input.AuthorizeUpdate != nil {
-		if err := input.AuthorizeUpdate(existing); err != nil {
+	// The update keeps the key's access flags, so the caller authorizes it
+	// for the flags this instance knows, and the store applies it only while
+	// they are still the stored ones. When another instance changed them
+	// since, reload and ask again, once.
+	for attempt := 0; ; attempt++ {
+		if input.AuthorizeUpdate != nil {
+			if err := input.AuthorizeUpdate(existing); err != nil {
+				return nil, ImportSkipped, err
+			}
+		}
+		view, err := s.updateImported(ctx, existing, normalized)
+		if !errors.Is(err, ErrNotFound) || attempt > 0 {
+			return view, ImportUpdated, err
+		}
+		if err := s.Refresh(ctx); err != nil {
 			return nil, ImportSkipped, err
 		}
+		if existing, exists = s.keyBySecretHash(normalized.SecretHash); !exists {
+			return nil, ImportSkipped, ErrNotFound
+		}
 	}
-	view, err := s.updateImported(ctx, existing, normalized)
-	return view, ImportUpdated, err
 }
 
 // IDBySecretHash returns the id of the key stored under hash, the SHA-256 of
