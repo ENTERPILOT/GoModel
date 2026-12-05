@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
@@ -30,12 +31,13 @@ type snapshot struct {
 
 // AuthenticationResult describes one successful managed auth key lookup.
 type AuthenticationResult struct {
-	ID                string
-	UserPath          string
-	Labels            []string
-	AllowedModels     []string
-	DashboardAccess   bool
-	PassthroughAccess bool
+	ID            string
+	UserPath      string
+	Labels        []string
+	AllowedModels []string
+	// APIAccess lists the endpoints the key may call, as apiaccess entries.
+	// A result without entries may call none.
+	APIAccess []string
 }
 
 // Service keeps managed auth keys cached in memory for request authentication.
@@ -221,7 +223,7 @@ func (s *Service) ListViews() []View {
 	for _, id := range s.snapshot.order {
 		key := s.snapshot.byID[id]
 		result = append(result, View{
-			AuthKey: key,
+			AuthKey: key.effective(),
 			Active:  key.Active(now),
 		})
 	}
@@ -253,6 +255,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*IssuedKey, er
 		UserPath:          normalized.UserPath,
 		Labels:            normalized.Labels,
 		AllowedModels:     normalized.AllowedModels,
+		APIAccess:         normalized.APIAccess,
 		DashboardAccess:   normalized.DashboardAccess,
 		PassthroughAccess: normalized.PassthroughAccess,
 		RedactedValue:     redactedValue,
@@ -328,13 +331,13 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
 	}
-	// The update keeps the key's access flags, so the caller authorizes it
-	// for the flags this instance knows, and the store applies it only while
-	// they are still the stored ones. When another instance changed them
-	// since, reload and ask again, once.
+	// The update keeps the key's access, so the caller authorizes it for the
+	// access this instance knows, and the store applies it only while that
+	// is still the stored one. When another instance changed it since,
+	// reload and ask again, once.
 	for attempt := 0; ; attempt++ {
 		if input.AuthorizeUpdate != nil {
-			if err := input.AuthorizeUpdate(existing); err != nil {
+			if err := input.AuthorizeUpdate(existing.effective()); err != nil {
 				return nil, ImportSkipped, err
 			}
 		}
@@ -374,6 +377,7 @@ func (s *Service) createImported(ctx context.Context, input ImportInput) (*View,
 		UserPath:          input.UserPath,
 		Labels:            input.Labels,
 		AllowedModels:     input.AllowedModels,
+		APIAccess:         input.APIAccess,
 		DashboardAccess:   input.DashboardAccess,
 		PassthroughAccess: input.PassthroughAccess,
 		RedactedValue:     input.RedactedValue,
@@ -395,9 +399,9 @@ func (s *Service) createImported(ctx context.Context, input ImportInput) (*View,
 	return &View{AuthKey: key, Active: key.Active(now)}, nil
 }
 
-// updateImported brings an earlier import up to date. Dashboard access,
-// passthrough access, and a deactivation made in GoModel are kept: the import never widens access an
-// administrator narrowed.
+// updateImported brings an earlier import up to date. The key's API access
+// and a deactivation made in GoModel are kept: the import never widens access
+// an administrator narrowed.
 func (s *Service) updateImported(ctx context.Context, key AuthKey, input ImportInput) (*View, error) {
 	now := time.Now().UTC()
 	key.Name = input.Name
@@ -505,48 +509,68 @@ func (s *Service) UpdateAllowedModels(ctx context.Context, id string, allowedMod
 	return s.viewByID(id)
 }
 
-// UpdateDashboardAccess grants or revokes a managed auth key's admin API and
-// dashboard access, updates the in-memory snapshot immediately, best-effort
-// reconciles from storage, and returns the updated admin-facing view.
+// UpdateAPIAccess replaces a managed auth key's API access, updates the
+// in-memory snapshot immediately, best-effort reconciles from storage, and
+// returns the updated admin-facing view. An empty list resets the key to
+// apiaccess.Standard.
 //
-// authorize, when set, is asked about the key the flag is written to: the
-// write only lands while the key is still at the user path authorize saw, so
-// a key another instance moved is asked about again.
+// authorize, when set, is asked about the key the list is written to: the
+// write only lands while the key still has the user path and access authorize
+// saw, so a key another instance changed is asked about again.
+func (s *Service) UpdateAPIAccess(ctx context.Context, id string, access []string, authorize func(AuthKey) error) (*View, error) {
+	if s == nil {
+		return nil, fmt.Errorf("auth key service is required")
+	}
+	access, err := NormalizeAPIAccess(access)
+	if err != nil {
+		return nil, err
+	}
+	return s.updateAccess(ctx, id, "api access", authorize, func([]string) []string { return access })
+}
+
+// UpdateDashboardAccess grants or revokes a managed auth key's admin API and
+// dashboard access: it adds or removes the admin group of its API access,
+// the same way UpdateAPIAccess replaces the list.
 func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "dashboard access", allowed, authorize, s.store.UpdateDashboardAccess, func(key *AuthKey) {
-		key.DashboardAccess = allowed
-	})
+	return s.updateAccess(ctx, id, "dashboard access", authorize, groupChange(apiaccess.Admin, allowed))
 }
 
 // UpdatePassthroughAccess grants or revokes a managed auth key's access to the
-// provider passthrough routes, the same way UpdateDashboardAccess does for
-// dashboard access.
+// provider passthrough routes: it adds the passthrough group to its API
+// access, or removes the group and every pattern under /p.
 func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "passthrough access", allowed, authorize, s.store.UpdatePassthroughAccess, func(key *AuthKey) {
-		key.PassthroughAccess = allowed
-	})
+	return s.updateAccess(ctx, id, "passthrough access", authorize, groupChange(apiaccess.Passthrough, allowed))
 }
 
-// updateAccess persists one access flag with save, mirrors it into the cached
-// key with apply, best-effort reconciles from storage, and returns the
-// updated view. name labels errors and the reconcile operation.
+func groupChange(group apiaccess.Group, allowed bool) func([]string) []string {
+	return func(access []string) []string {
+		if allowed {
+			return apiaccess.Grant(access, group)
+		}
+		return apiaccess.Revoke(access, group)
+	}
+}
+
+// updateAccess persists the list change returns for the key's current API
+// access, mirrors it into the cached key, best-effort reconciles from
+// storage, and returns the updated view. name labels errors and the
+// reconcile operation.
 //
-// The write is tied to the user path of the cached key authorize accepted.
-// When storage holds the key at another path, the cache is behind: it is
-// refreshed and the key is authorized and written once more.
+// The write is tied to the user path and access of the cached key authorize
+// accepted and change started from. When storage holds the key with another,
+// the cache is behind: it is refreshed and the key is authorized and written
+// once more.
 func (s *Service) updateAccess(
 	ctx context.Context,
 	id, name string,
-	allowed bool,
 	authorize func(AuthKey) error,
-	save func(ctx context.Context, id, userPath string, allowed bool, now time.Time) error,
-	apply func(*AuthKey),
+	change func(access []string) []string,
 ) (*View, error) {
 	id = normalizeID(id)
 	if id == "" {
@@ -554,18 +578,25 @@ func (s *Service) updateAccess(
 	}
 
 	now := time.Now().UTC()
+	var access []string
 	for attempt := 0; ; attempt++ {
 		s.mu.RLock()
-		key, exists := s.snapshot.byID[id]
+		stored, exists := s.snapshot.byID[id]
 		s.mu.RUnlock()
 		err := ErrNotFound
 		if exists {
+			key := stored.effective()
 			if authorize != nil {
 				if err := authorize(key); err != nil {
 					return nil, err
 				}
 			}
-			err = save(ctx, id, key.UserPath, allowed, now)
+			if access = change(key.APIAccess); len(access) == 0 {
+				// No list reads as the standard access, which would widen a
+				// key that held nothing but what is being taken away.
+				return nil, newValidationError("revoking "+name+" would leave the key without API access; set api_access instead", nil)
+			}
+			err = s.store.UpdateAPIAccess(ctx, stored, access, now)
 		}
 		if err == nil {
 			break
@@ -580,7 +611,9 @@ func (s *Service) updateAccess(
 			return nil, fmt.Errorf("update auth key %s: %w", name, err)
 		}
 	}
-	s.applyKeyUpdate(id, now, apply)
+	s.applyKeyUpdate(id, now, func(key *AuthKey) {
+		key.setAPIAccess(access)
+	})
 	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(name, " ", "-"))
 	return s.viewByID(id)
 }
@@ -602,7 +635,7 @@ func (s *Service) viewByID(id string) (*View, error) {
 		return nil, ErrNotFound
 	}
 	return &View{
-		AuthKey: key,
+		AuthKey: key.effective(),
 		Active:  key.Active(time.Now().UTC()),
 	}, nil
 }
@@ -800,12 +833,11 @@ func authenticateKey(key AuthKey, now time.Time) (AuthenticationResult, error) {
 		return AuthenticationResult{}, ErrInvalidToken
 	}
 	return AuthenticationResult{
-		ID:                key.ID,
-		UserPath:          strings.TrimSpace(key.UserPath),
-		Labels:            key.Labels,
-		AllowedModels:     key.AllowedModels,
-		DashboardAccess:   key.DashboardAccess,
-		PassthroughAccess: key.PassthroughAccess,
+		ID:            key.ID,
+		UserPath:      strings.TrimSpace(key.UserPath),
+		Labels:        key.Labels,
+		AllowedModels: key.AllowedModels,
+		APIAccess:     key.effective().APIAccess,
 	}, nil
 }
 

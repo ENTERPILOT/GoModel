@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
@@ -20,14 +21,35 @@ import (
 )
 
 type createAuthKeyRequest struct {
-	Name              string     `json:"name"`
-	Description       string     `json:"description,omitempty"`
-	UserPath          string     `json:"user_path,omitempty"`
-	Labels            []string   `json:"labels,omitempty"`
-	AllowedModels     []string   `json:"allowed_models,omitempty"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	UserPath      string   `json:"user_path,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+	AllowedModels []string `json:"allowed_models,omitempty"`
+	// APIAccess lists the endpoints the key may call: route groups and
+	// endpoint patterns. Omitted or empty means "standard".
+	APIAccess []string `json:"api_access,omitempty"`
+	// DashboardAccess and PassthroughAccess predate APIAccess; true adds the
+	// "admin" or "passthrough" group to it.
 	DashboardAccess   bool       `json:"dashboard_access,omitempty"`
 	PassthroughAccess bool       `json:"passthrough_access,omitempty"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+}
+
+// apiAccess returns the canonical API access the request asks for: its list,
+// plus the groups its two flags name.
+func (r createAuthKeyRequest) apiAccess() ([]string, error) {
+	access, err := authkeys.NormalizeAPIAccess(r.APIAccess)
+	if err != nil {
+		return nil, authKeyWriteError(err)
+	}
+	if r.PassthroughAccess {
+		access = apiaccess.Grant(access, apiaccess.Passthrough)
+	}
+	if r.DashboardAccess {
+		access = apiaccess.Grant(access, apiaccess.Admin)
+	}
+	return access, nil
 }
 
 // authKeyResponse is one API key row plus the model access it resolves to.
@@ -125,22 +147,22 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
-	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
+	access, err := req.apiAccess()
+	if err != nil {
 		return handleError(c, err)
 	}
-	if err := requireAccessFlagsGrant(c, userPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+	if err := requireAPIAccessGrant(c, userPath, nil, access); err != nil {
 		return handleError(c, err)
 	}
 
 	issued, err := h.authKeys.Create(c.Request().Context(), authkeys.CreateInput{
-		Name:              req.Name,
-		Description:       req.Description,
-		UserPath:          userPath,
-		Labels:            req.Labels,
-		AllowedModels:     allowedModels,
-		DashboardAccess:   req.DashboardAccess,
-		PassthroughAccess: req.PassthroughAccess,
-		ExpiresAt:         req.ExpiresAt,
+		Name:          req.Name,
+		Description:   req.Description,
+		UserPath:      userPath,
+		Labels:        req.Labels,
+		AllowedModels: allowedModels,
+		APIAccess:     access,
+		ExpiresAt:     req.ExpiresAt,
 	})
 	if err != nil {
 		return handleError(c, authKeyWriteError(err))
@@ -189,49 +211,50 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	access, err := req.apiAccess()
+	if err != nil {
+		return handleError(c, err)
+	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models and the access flags it may hand
+	// must stay within the caller's models and the API access it may hand
 	// out.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
-		if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+		if err := requireAPIAccessGrant(c, req.UserPath, nil, access); err != nil {
 			return handleError(c, err)
 		}
 	}
 	// Importing a token again updates the key stored under its hash, so that
-	// key must not be the caller. The update keeps the access flags the key
-	// has and moves it to the path in the request, so the flags it ends up
-	// with count, not only the ones the request names: otherwise moving a
+	// key must not be the caller. The update keeps the API access the key
+	// has and moves it to the path in the request, so the access it ends up
+	// with counts, not only what the request names: otherwise moving a
 	// subtree's dashboard key to "/" would make it a gateway admin. The
 	// service asks at the write, with the key as stored, because the key may
 	// be one another instance imported that this one has not loaded yet.
 	var refused error
 	authorizeUpdate := func(existing authkeys.AuthKey) error {
 		if refused = requireNotOwnAuthKey(c, existing.ID); refused == nil {
-			refused = requireAccessFlagsGrant(c, req.UserPath,
-				req.DashboardAccess || existing.DashboardAccess,
-				req.PassthroughAccess || existing.PassthroughAccess)
+			refused = requireAPIAccessGrant(c, req.UserPath, nil, slices.Concat(access, existing.APIAccess))
 		}
 		return refused
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
-		Name:              req.Name,
-		Description:       req.Description,
-		UserPath:          req.UserPath,
-		Labels:            req.Labels,
-		AllowedModels:     allowedModels,
-		DashboardAccess:   req.DashboardAccess,
-		PassthroughAccess: req.PassthroughAccess,
-		ExpiresAt:         req.ExpiresAt,
-		ImportedFrom:      req.ImportedFrom,
-		SecretHash:        req.SecretHash,
-		RedactedValue:     req.RedactedValue,
-		Disabled:          req.Enabled != nil && !*req.Enabled,
-		AuthorizeUpdate:   authorizeUpdate,
+		Name:            req.Name,
+		Description:     req.Description,
+		UserPath:        req.UserPath,
+		Labels:          req.Labels,
+		AllowedModels:   allowedModels,
+		APIAccess:       access,
+		ExpiresAt:       req.ExpiresAt,
+		ImportedFrom:    req.ImportedFrom,
+		SecretHash:      req.SecretHash,
+		RedactedValue:   req.RedactedValue,
+		Disabled:        req.Enabled != nil && !*req.Enabled,
+		AuthorizeUpdate: authorizeUpdate,
 	})
 	if refused != nil {
 		return handleError(c, refused)
@@ -360,6 +383,36 @@ func (h *Handler) normalizeAllowedModels(raw []string) ([]string, error) {
 	return allowed, nil
 }
 
+type updateAuthKeyAPIAccessRequest struct {
+	// Pointer so an omitted or null value is rejected instead of being
+	// treated as a reset to the standard access.
+	APIAccess *[]string `json:"api_access"`
+}
+
+// UpdateAuthKeyAPIAccess handles PUT /admin/auth-keys/:id/api-access. The
+// request entries replace the key's API access; an explicit empty list resets
+// it to "standard". A change to the key's privileged entries needs
+// keys:grant_access besides the route's keys:write.
+func (h *Handler) UpdateAuthKeyAPIAccess(c *echo.Context) error {
+	var req updateAuthKeyAPIAccessRequest
+	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
+		if req.APIAccess == nil {
+			return nil, validation.NewError("api_access is required", nil)
+		}
+		access, err := authkeys.NormalizeAPIAccess(*req.APIAccess)
+		if err != nil {
+			return nil, err
+		}
+		inScope := authKeyInScope(c)
+		return h.authKeys.UpdateAPIAccess(ctx, id, access, func(key authkeys.AuthKey) error {
+			if err := inScope(key); err != nil {
+				return err
+			}
+			return requireAPIAccessGrant(c, key.UserPath, key.APIAccess, access)
+		})
+	})
+}
+
 type updateAuthKeyDashboardAccessRequest struct {
 	// Pointer so an omitted or null value is rejected instead of being
 	// treated as an implicit revoke.
@@ -367,7 +420,8 @@ type updateAuthKeyDashboardAccessRequest struct {
 }
 
 // UpdateAuthKeyDashboardAccess handles PUT /admin/auth-keys/:id/dashboard-access.
-// It grants or revokes the key's access to the admin API and dashboard.
+// It grants or revokes the key's access to the admin API and dashboard by
+// adding or removing the "admin" group of its API access.
 func (h *Handler) UpdateAuthKeyDashboardAccess(c *echo.Context) error {
 	var req updateAuthKeyDashboardAccessRequest
 	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
@@ -385,8 +439,9 @@ type updateAuthKeyPassthroughAccessRequest struct {
 }
 
 // UpdateAuthKeyPassthroughAccess handles PUT
-// /admin/auth-keys/:id/passthrough-access. It grants or revokes the key's
-// access to the provider passthrough routes.
+// /admin/auth-keys/:id/passthrough-access. It grants the key the provider
+// passthrough routes by adding the "passthrough" group to its API access, or
+// revokes them by removing the group and every pattern under /p.
 func (h *Handler) UpdateAuthKeyPassthroughAccess(c *echo.Context) error {
 	var req updateAuthKeyPassthroughAccessRequest
 	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
@@ -410,17 +465,24 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 	return nil
 }
 
-// requireAccessFlagsGrant lets an identity limited to named permissions hand
-// out dashboard or passthrough access only when it holds keys:grant_access:
-// over the key's user path for dashboard access, since such a key is an
-// admin of that subtree, and over the whole gateway for passthrough access,
-// which reaches the shared provider account past any user path. keys:write
-// alone must not give either away.
-func requireAccessFlagsGrant(c *echo.Context, userPath string, dashboardAccess, passthroughAccess bool) error {
-	if passthroughAccess {
+// requireAPIAccessGrant checks a write that takes a key at userPath from the
+// API access before to after; a new key has no before. Entries that reach
+// only model endpoints are the route's keys:write to give and take. A write
+// that adds or removes a privileged entry, the admin group or anything that
+// reaches a passthrough route, also needs keys:grant_access over the key's
+// user path: such a key is an admin of that subtree, or reaches the provider
+// account. Adding passthrough reach needs it over the whole gateway, from a
+// credential that is not scoped to a user path, because the provider account
+// is shared past any user path.
+func requireAPIAccessGrant(c *echo.Context, userPath string, before, after []string) error {
+	added, removed := apiaccess.PrivilegedChange(before, after)
+	if slices.ContainsFunc(added, apiaccess.ReachesPassthrough) {
+		if err := requirePassthroughGrantScope(c, true); err != nil {
+			return err
+		}
 		return requirePermissionOver(c, ext.AdminKeysGrantAccess, "")
 	}
-	if dashboardAccess {
+	if len(added) > 0 || removed {
 		return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
 	}
 	return nil
@@ -460,7 +522,7 @@ func allowedModelsOutOfScopeError() error {
 }
 
 // requireNotOwnAuthKey stops a managed key from changing its own name,
-// labels, model allowlist, or access flags, so it cannot lift restrictions placed on
+// labels, model allowlist, or API access, so it cannot lift restrictions placed on
 // it. Deactivating itself stays allowed.
 func requireNotOwnAuthKey(c *echo.Context, id string) error {
 	if own := core.GetAuthKeyID(c.Request().Context()); own != "" && own == id {
@@ -526,7 +588,7 @@ func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", deactivate, authKeyWriteError)
 }
 
-// authKeyInScope is the check an access-flag write runs on the key it is
+// authKeyInScope is the check an API access write runs on the key it is
 // about to change: a key outside the caller's scope is not found. It runs
 // again when another instance moved the key since this one last read it.
 func authKeyInScope(c *echo.Context) func(authkeys.AuthKey) error {

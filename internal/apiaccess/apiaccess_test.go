@@ -1,0 +1,327 @@
+package apiaccess
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNormalize(t *testing.T) {
+	tests := []struct {
+		name    string
+		entries []string
+		want    []string
+		wantErr string
+	}{
+		{name: "no list is standard", want: []string{"standard"}},
+		{name: "empty list is standard", entries: []string{}, want: []string{"standard"}},
+		{name: "blank entries are dropped", entries: []string{" ", ""}, want: []string{"standard"}},
+		{name: "names are lowercased and ordered", entries: []string{"Admin", " gemini ", "OPENAI"}, want: []string{"openai", "gemini", "admin"}},
+		{name: "duplicates collapse", entries: []string{"mcp", "mcp", "/v1/files", "/v1/files"}, want: []string{"mcp", "/v1/files"}},
+		{name: "standard drops the groups it covers", entries: []string{"info", "openai", "standard", "passthrough", "admin"}, want: []string{"standard", "passthrough", "admin"}},
+		{name: "patterns follow names in the order given", entries: []string{"/v1/files/*", "info", "POST /v1/embeddings"}, want: []string{"info", "/v1/files/*", "POST /v1/embeddings"}},
+		{name: "a method is uppercased", entries: []string{"post  /p/openrouter/v1/chat/completions"}, want: []string{"POST /p/openrouter/v1/chat/completions"}},
+		{name: "a wildcard segment and a trailing wildcard", entries: []string{"GET /v1/files/*/content", "/p/openai/*"}, want: []string{"GET /v1/files/*/content", "/p/openai/*"}},
+		{name: "an escaped segment is kept as written", entries: []string{"/v1/models/ft%3Agpt-4o"}, want: []string{"/v1/models/ft%3Agpt-4o"}},
+		{name: "a colon and a dot inside a segment", entries: []string{"POST /v1beta/models/gemini-2.5-pro:generateContent"}, want: []string{"POST /v1beta/models/gemini-2.5-pro:generateContent"}},
+
+		{name: "unknown group", entries: []string{"embeddings"}, wantErr: `unknown API access group "embeddings"`},
+		{name: "the extension group cannot be named", entries: []string{"extension"}, wantErr: "unknown API access group"},
+		{name: "unknown method", entries: []string{"FETCH /v1/models"}, wantErr: "unknown method"},
+		{name: "too many fields", entries: []string{"GET /v1/models now"}, wantErr: "expected"},
+		{name: "method without a path", entries: []string{"GET v1/models"}, wantErr: "must start with /"},
+		{name: "root", entries: []string{"/"}, wantErr: "empty segment"},
+		{name: "leading double slash", entries: []string{"//v1/models"}, wantErr: "empty segment"},
+		{name: "trailing slash", entries: []string{"/v1/models/"}, wantErr: "empty segment"},
+		{name: "wildcard first segment", entries: []string{"/*"}, wantErr: "first path segment"},
+		{name: "wildcard first segment with more below", entries: []string{"GET /*/models"}, wantErr: "first path segment"},
+		{name: "wildcard inside a segment", entries: []string{"/v1/files/file-*"}, wantErr: "whole path segment"},
+		{name: "dot segment", entries: []string{"/v1/../admin/users"}, wantErr: "dot segment"},
+		{name: "encoded dot segment", entries: []string{"/v1/%2e%2e/admin"}, wantErr: "dot segment"},
+		{name: "encoded slash", entries: []string{"/v1/files/a%2Fb"}, wantErr: "encoded slash"},
+		{name: "invalid escape", entries: []string{"/v1/files/%zz"}, wantErr: "invalid escape"},
+		{name: "query string", entries: []string{"/v1/files?purpose=batch"}, wantErr: "percent-encode"},
+		{name: "space inside the path", entries: []string{"/v1/my%20file", "/v1/my file"}, wantErr: "unknown method"},
+		{name: "admin route", entries: []string{"/admin/auth-keys"}, wantErr: `"admin" group`},
+		{name: "admin route with a method", entries: []string{"GET /admin/*"}, wantErr: `"admin" group`},
+		{name: "admin route spelled another way", entries: []string{"/%61dmin/users"}, wantErr: `"admin" group`},
+		{name: "admin route in upper case", entries: []string{"/ADMIN/users"}, wantErr: `"admin" group`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Normalize(tt.entries)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+
+			again, err := Normalize(got)
+			require.NoError(t, err)
+			assert.Equal(t, got, again, "a canonical list is its own canonical form")
+		})
+	}
+}
+
+func TestAllowsGroups(t *testing.T) {
+	all := append(Groups(), Extension)
+	tests := []struct {
+		name   string
+		access []string
+		want   []Group
+	}{
+		{name: "no entries", access: nil},
+		{name: "standard", access: []string{"standard"}, want: []Group{OpenAI, Anthropic, Gemini, MCP, Info, Extension}},
+		{name: "one group", access: []string{"gemini"}, want: []Group{Gemini}},
+		{name: "two groups", access: []string{"anthropic", "info"}, want: []Group{Anthropic, Info}},
+		{name: "passthrough only", access: []string{"passthrough"}, want: []Group{Passthrough}},
+		{name: "admin only", access: []string{"admin"}, want: []Group{Admin}},
+		{name: "everything", access: []string{"standard", "passthrough", "admin"}, want: all},
+		{name: "an unknown entry opens nothing", access: []string{"batch", "Standard", "extension", ""}},
+		{name: "an unknown entry beside a known one", access: []string{"realtime", "mcp"}, want: []Group{MCP}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, group := range all {
+				got := Allows(tt.access, group, http.MethodPost, "/some/route")
+				assert.Equal(t, slices.Contains(tt.want, group), got, "group %s", group)
+			}
+			assert.False(t, Allows(tt.access, "", http.MethodPost, "/some/route"), "a route without a group")
+		})
+	}
+}
+
+func TestAllowsPatterns(t *testing.T) {
+	const chat = "/p/openrouter/v1/chat/completions"
+	tests := []struct {
+		name    string
+		pattern string
+		method  string
+		path    string
+		want    bool
+	}{
+		{name: "exact path, any method", pattern: chat, method: http.MethodGet, path: chat, want: true},
+		{name: "exact path and method", pattern: "POST " + chat, method: http.MethodPost, path: chat, want: true},
+		{name: "another method", pattern: "POST " + chat, method: http.MethodGet, path: chat},
+		{name: "a method is matched as written", pattern: "POST " + chat, method: "post", path: chat},
+		{name: "a longer path", pattern: chat, method: http.MethodPost, path: chat + "/extra"},
+		{name: "a shorter path", pattern: chat, method: http.MethodPost, path: "/p/openrouter/v1/chat"},
+		{name: "a prefix of a segment", pattern: chat, method: http.MethodPost, path: chat + "s"},
+		{name: "another provider", pattern: chat, method: http.MethodPost, path: "/p/openai/v1/chat/completions"},
+		{name: "case differs", pattern: chat, method: http.MethodPost, path: "/p/OpenRouter/v1/chat/completions"},
+
+		{name: "wildcard segment", pattern: "/v1/files/*/content", method: http.MethodGet, path: "/v1/files/file-1/content", want: true},
+		{name: "wildcard segment takes exactly one", pattern: "/v1/files/*/content", method: http.MethodGet, path: "/v1/files/a/b/content"},
+		{name: "wildcard segment takes at least one", pattern: "/v1/files/*/content", method: http.MethodGet, path: "/v1/files/content"},
+		{name: "wildcard provider", pattern: "POST /p/*/v1/chat/completions", method: http.MethodPost, path: chat, want: true},
+
+		{name: "trailing wildcard, one below", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/models", want: true},
+		{name: "trailing wildcard, many below", pattern: "/p/openrouter/*", method: http.MethodPost, path: chat, want: true},
+		{name: "trailing wildcard needs something below", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter"},
+		{name: "trailing wildcard and a trailing slash", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/"},
+		{name: "trailing wildcard stays under its prefix", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter2/models"},
+
+		{name: "escaped spelling of a literal", pattern: chat, method: http.MethodPost, path: "/p/openrouter/v1/chat/completion%73"},
+		{name: "escaped segment matched as written", pattern: "/v1/models/ft%3Agpt-4o", method: http.MethodGet, path: "/v1/models/ft%3Agpt-4o", want: true},
+		{name: "escaped segment in another case", pattern: "/v1/models/ft%3Agpt-4o", method: http.MethodGet, path: "/v1/models/ft%3agpt-4o"},
+		{name: "escaped characters under a wildcard", pattern: "/v1/files/*", method: http.MethodGet, path: "/v1/files/a%20b%3Ac", want: true},
+
+		{name: "dot-dot segment", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/../admin/users"},
+		{name: "dot segment", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/./models"},
+		{name: "encoded dot-dot segment", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/%2e%2e/admin"},
+		{name: "encoded dot-dot in upper case", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/%2E%2E/admin"},
+		{name: "half-encoded dot-dot", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/.%2e/admin"},
+		{name: "dot-dot before the matched part", pattern: chat, method: http.MethodPost, path: "/v1/.." + chat},
+		{name: "dot-dot under a wildcard segment", pattern: "/p/*/v1/chat/completions", method: http.MethodPost, path: "/p/../v1/chat/completions"},
+		{name: "leading double slash", pattern: chat, method: http.MethodPost, path: "/" + chat},
+		{name: "empty segment in the middle", pattern: "/p/*/v1/chat/completions", method: http.MethodPost, path: "/p//v1/chat/completions"},
+		{name: "empty segment under a trailing wildcard", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/a//b"},
+		{name: "trailing slash", pattern: chat, method: http.MethodPost, path: chat + "/"},
+		{name: "encoded slash under a wildcard segment", pattern: "/p/*/v1/chat/completions", method: http.MethodPost, path: "/p/a%2Fb/v1/chat/completions"},
+		{name: "encoded slash under a trailing wildcard", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/a%2f..%2fb"},
+		{name: "invalid escape", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/%zz"},
+		{name: "truncated escape", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/a%2"},
+		{name: "dotted name is not a dot segment", pattern: "/p/openrouter/*", method: http.MethodGet, path: "/p/openrouter/files/a..b", want: true},
+		{name: "path without a leading slash", pattern: chat, method: http.MethodPost, path: chat[1:]},
+		{name: "empty path", pattern: chat, method: http.MethodPost, path: ""},
+
+		// Patterns no write accepts, as another version might have stored them.
+		{name: "stored wildcard-first pattern", pattern: "/*", method: http.MethodGet, path: "/v1/models"},
+		{name: "stored wildcard-first pattern with more", pattern: "/*/models", method: http.MethodGet, path: "/v1/models"},
+		{name: "stored lower-case method", pattern: "post " + chat, method: http.MethodPost, path: chat},
+		{name: "stored pattern without a leading slash", pattern: chat[1:], method: http.MethodPost, path: chat},
+		{name: "stored pattern with two spaces", pattern: "POST  " + chat, method: http.MethodPost, path: chat},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The route's group plays no part: none of these is named.
+			for _, group := range []Group{Passthrough, OpenAI, Extension, ""} {
+				assert.Equal(t, tt.want, Allows([]string{tt.pattern}, group, tt.method, tt.path), "group %q", group)
+			}
+		})
+	}
+}
+
+func TestAllowsNeverOpensAdminByPattern(t *testing.T) {
+	// No write accepts these; a stored one must still open nothing.
+	for _, pattern := range []string{"/admin/*", "/admin/auth-keys", "GET /admin/auth-keys"} {
+		assert.False(t, Allows([]string{pattern}, Admin, http.MethodGet, "/admin/auth-keys"), pattern)
+	}
+	assert.True(t, Allows([]string{"admin"}, Admin, http.MethodGet, "/admin/auth-keys"))
+}
+
+func TestAllowsAnyEntry(t *testing.T) {
+	seat := []string{"info", "POST /p/openrouter/v1/chat/completions"}
+	assert.True(t, Allows(seat, Passthrough, http.MethodPost, "/p/openrouter/v1/chat/completions"))
+	assert.True(t, Allows(seat, Info, http.MethodGet, "/v1/models"))
+	assert.False(t, Allows(seat, Passthrough, http.MethodGet, "/p/openrouter/v1/models"))
+	assert.False(t, Allows(seat, OpenAI, http.MethodPost, "/v1/chat/completions"))
+	assert.False(t, Allows(seat, Admin, http.MethodGet, "/admin/auth-keys"))
+}
+
+func TestPrivileged(t *testing.T) {
+	privileged := []string{"admin", "passthrough", "/p", "/p/openai/*", "POST /p/openrouter/v1/chat/completions"}
+	plain := []string{"standard", "openai", "anthropic", "gemini", "mcp", "info", "/v1/files/*", "POST /v1/embeddings", "/pp/x", "/v1/p/x"}
+	for _, entry := range privileged {
+		assert.True(t, Privileged(entry), entry)
+	}
+	for _, entry := range plain {
+		assert.False(t, Privileged(entry), entry)
+	}
+	assert.False(t, ReachesPassthrough("admin"))
+	assert.True(t, ReachesPassthrough("passthrough"))
+	assert.True(t, ReachesPassthrough("GET /p/openai/models"))
+}
+
+func TestPrivilegedChange(t *testing.T) {
+	tests := []struct {
+		name        string
+		before      []string
+		after       []string
+		wantAdded   []string
+		wantRemoved bool
+	}{
+		{name: "plain entries only", before: []string{"standard"}, after: []string{"openai", "POST /v1/embeddings"}},
+		{name: "privileged entries kept", before: []string{"standard", "admin", "/p/openai/*"}, after: []string{"gemini", "admin", "/p/openai/*"}},
+		{name: "admin added", before: []string{"standard"}, after: []string{"standard", "admin"}, wantAdded: []string{"admin"}},
+		{name: "new key", after: []string{"standard", "passthrough"}, wantAdded: []string{"passthrough"}},
+		{name: "admin removed", before: []string{"standard", "admin"}, after: []string{"standard"}, wantRemoved: true},
+		{name: "passthrough narrowed to a path", before: []string{"passthrough"}, after: []string{"POST /p/openai/v1/responses"}, wantAdded: []string{"POST /p/openai/v1/responses"}, wantRemoved: true},
+		{name: "pattern swapped", before: []string{"/p/openai/*"}, after: []string{"/p/anthropic/*"}, wantAdded: []string{"/p/anthropic/*"}, wantRemoved: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			added, removed := PrivilegedChange(tt.before, tt.after)
+			assert.Equal(t, tt.wantAdded, added)
+			assert.Equal(t, tt.wantRemoved, removed)
+		})
+	}
+}
+
+func TestLegacyFlags(t *testing.T) {
+	tests := []struct {
+		access          []string
+		wantDashboard   bool
+		wantPassthrough bool
+	}{
+		{access: []string{"standard"}},
+		{access: []string{"standard", "admin"}, wantDashboard: true},
+		{access: []string{"passthrough"}, wantPassthrough: true},
+		{access: []string{"openai", "passthrough", "admin"}, wantDashboard: true, wantPassthrough: true},
+		// Part of the passthrough routes is not the passthrough flag.
+		{access: []string{"standard", "/p/openai/*", "POST /p/openrouter/v1/chat/completions"}},
+	}
+	for _, tt := range tests {
+		dashboard, passthrough := Flags(tt.access)
+		assert.Equal(t, tt.wantDashboard, dashboard, "dashboard flag of %v", tt.access)
+		assert.Equal(t, tt.wantPassthrough, passthrough, "passthrough flag of %v", tt.access)
+	}
+}
+
+func TestStored(t *testing.T) {
+	tests := []struct {
+		name        string
+		access      []string
+		dashboard   bool
+		passthrough bool
+		want        []string
+	}{
+		{name: "record without a list", want: []string{"standard"}},
+		{name: "record without a list, both flags", dashboard: true, passthrough: true, want: []string{"standard", "passthrough", "admin"}},
+		{name: "record without a list, dashboard flag", dashboard: true, want: []string{"standard", "admin"}},
+		{name: "record without a list, passthrough flag", passthrough: true, want: []string{"standard", "passthrough"}},
+		{name: "list with its flags", access: []string{"openai", "passthrough", "admin"}, dashboard: true, passthrough: true, want: []string{"openai", "passthrough", "admin"}},
+		{name: "narrowed passthrough has no flag", access: []string{"POST /p/openrouter/v1/chat/completions"}, want: []string{"POST /p/openrouter/v1/chat/completions"}},
+		{name: "unknown entries are kept, so they open nothing", access: []string{"realtime"}, want: []string{"realtime"}},
+		{name: "a flag alone grants nothing to a key with a list", access: []string{"openai"}, dashboard: true, passthrough: true, want: []string{"openai"}},
+		{name: "dashboard flag revoked by an older version", access: []string{"standard", "passthrough", "admin"}, passthrough: true, want: []string{"standard", "passthrough"}},
+		{name: "passthrough flag revoked by an older version", access: []string{"standard", "passthrough", "admin"}, dashboard: true, want: []string{"standard", "admin"}},
+		{name: "nothing left is no access, not the default", access: []string{"admin"}, want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stored := append([]string(nil), tt.access...)
+			got := Stored(stored, tt.dashboard, tt.passthrough)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.access, stored, "the stored list is not changed in place")
+		})
+	}
+	assert.False(t, Allows(Stored([]string{"admin"}, false, false), OpenAI, http.MethodPost, "/v1/chat/completions"))
+}
+
+func TestGrantAndRevoke(t *testing.T) {
+	seat := "POST /p/openrouter/v1/chat/completions"
+	tests := []struct {
+		name   string
+		access []string
+		group  Group
+		grant  bool
+		want   []string
+	}{
+		{name: "grant admin", access: []string{"standard"}, group: Admin, grant: true, want: []string{"standard", "admin"}},
+		{name: "grant admin before patterns", access: []string{"openai", "/v1/files/*"}, group: Admin, grant: true, want: []string{"openai", "admin", "/v1/files/*"}},
+		{name: "grant passthrough before admin", access: []string{"standard", "admin", "GET /v1/files"}, group: Passthrough, grant: true, want: []string{"standard", "passthrough", "admin", "GET /v1/files"}},
+		{name: "grant what is held", access: []string{"standard", "admin"}, group: Admin, grant: true, want: []string{"standard", "admin"}},
+		{name: "grant passthrough keeps its patterns", access: []string{"info", seat}, group: Passthrough, grant: true, want: []string{"info", "passthrough", seat}},
+		{name: "revoke admin", access: []string{"standard", "passthrough", "admin"}, group: Admin, want: []string{"standard", "passthrough"}},
+		{name: "revoke what is not held", access: []string{"standard"}, group: Admin, want: []string{"standard"}},
+		{name: "revoke passthrough takes the patterns under /p", access: []string{"info", "passthrough", seat, "/p/openai/*", "/v1/files/*"}, group: Passthrough, want: []string{"info", "/v1/files/*"}},
+		{name: "revoke the only entry", access: []string{seat}, group: Passthrough, want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := append([]string(nil), tt.access...)
+			var got []string
+			if tt.grant {
+				got = Grant(before, tt.group)
+			} else {
+				got = Revoke(before, tt.group)
+			}
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.access, before, "the list is not changed in place")
+			if len(got) > 0 {
+				canonical, err := Normalize(got)
+				require.NoError(t, err)
+				assert.Equal(t, canonical, got, "the result is canonical")
+			}
+		})
+	}
+}
+
+func TestFromFlagsIsCanonical(t *testing.T) {
+	for _, dashboard := range []bool{false, true} {
+		for _, passthrough := range []bool{false, true} {
+			access := FromFlags(dashboard, passthrough)
+			canonical, err := Normalize(access)
+			require.NoError(t, err)
+			assert.Equal(t, canonical, access)
+			gotDashboard, gotPassthrough := Flags(access)
+			assert.Equal(t, dashboard, gotDashboard)
+			assert.Equal(t, passthrough, gotPassthrough)
+		}
+	}
+}

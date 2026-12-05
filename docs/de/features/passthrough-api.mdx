@@ -89,10 +89,11 @@ Provider-Konto zu, einschließlich Routen, die das Gateway keinem Aufrufer
 zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
 
 - **`GOMODEL_MASTER_KEY`** – hat immer Passthrough-Zugriff.
-- **Verwaltete API-Keys** – werden standardmäßig *ohne* Passthrough-Zugriff
-  erstellt. Keys, die bereits vor Einführung des Passthrough-Zugriffs existierten,
-  behalten ihn. Ein Key ohne Zugriff erhält `403` mit dem Fehlercode
-  `passthrough_access_denied`.
+- **Verwaltete API-Keys** – brauchen `passthrough` oder ein Muster, das die
+  Route abdeckt, in ihrem [API-Zugriff](/de/advanced/admin-endpoints#api-zugriff).
+  Keys werden standardmäßig *ohne* ihn erstellt; Keys, die bereits vor Einführung
+  des Passthrough-Zugriffs existierten, behalten ihn. Ein Key ohne Zugriff erhält
+  `403` mit dem Fehlercode `passthrough_access_denied`.
 - **Modell-Allowlists** – ein Body, der ein `model` nennt, wird gegen die
   Allowlist des Aufrufers geprüft. Ein Request, der kein Modell nennt, wirkt auf
   den gesamten Provider, daher muss die Allowlist den gesamten Provider
@@ -102,18 +103,27 @@ zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
   `GET /p/anthropic/v1/models`.
 
 Gewähren Sie Passthrough-Zugriff beim Erstellen eines Keys
-(`"passthrough_access": true` bei `POST /admin/auth-keys`), auf der Seite API Keys
-im Dashboard oder später. Nur ein globales Admin-Credential (der Master-Key oder
+(`"api_access": ["standard", "passthrough"]` bei `POST /admin/auth-keys`), auf
+der Seite API Keys im Dashboard oder später. `"passthrough_access": true` und
+`PUT /admin/auth-keys/{id}/passthrough-access` funktionieren weiterhin. Nur ein globales Admin-Credential (der Master-Key oder
 ein Dashboard-Key ohne User Path) kann ihn gewähren, da ein Passthrough-Key über
 jeden User Path hinausreicht; ein auf einen User Path beschränkter Admin erhält
 `403 admin_scope_denied`, kann den Zugriff aber entziehen.
 
 ```bash
-curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access" \
+curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"passthrough_access": true}'
+  -d '{"api_access": ["standard", "passthrough"]}'
 ```
+
+Um einzelne Routen statt der gesamten Passthrough-API zu öffnen, listen Sie
+Muster auf. Ein Key mit
+`"api_access": ["POST /p/openrouter/v1/chat/completions"]` und
+`"allowed_models": ["openrouter/openai/gpt-4o"]` kann Chat Completions für
+dieses eine Modell senden und sonst nichts aufrufen, weder über Passthrough
+noch über einen anderen Endpunkt. Ein Muster passt auf den Pfad, wie der Client
+ihn sendet; `/p/openrouter/chat/completions` ist also eine andere Route.
 
 ## Beispiel mit dem Anthropic SDK
 
@@ -197,7 +207,7 @@ befindet.
   [Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle)).
 - Das Upstream-Konto wird gemeinsam genutzt. Ein Key mit Passthrough-Zugriff
   kann dort Objekte erreichen, etwa Dateien oder Batches, die andere Keys erstellt
-  haben. Gewähren Sie `passthrough_access` nur Keys, denen Sie das gesamte
+  haben. Gewähren Sie die Gruppe `passthrough` nur Keys, denen Sie das gesamte
   Provider-Konto anvertrauen.
 - Provider-native Fehler-Bodys und Statuscodes werden weitergereicht, statt in
   OpenAI-kompatible Responses umgewandelt zu werden, sodass Provider-SDKs ihre

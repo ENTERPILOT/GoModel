@@ -3,6 +3,7 @@ package authkeys
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func (s *testStore) Create(_ context.Context, key AuthKey) error {
 
 func (s *testStore) UpdateImported(_ context.Context, key AuthKey) error {
 	stored, ok := s.keys[key.ID]
-	if !ok || stored.DashboardAccess != key.DashboardAccess || stored.PassthroughAccess != key.PassthroughAccess {
+	if !ok || !sameStoredAccess(stored, key) {
 		return ErrNotFound
 	}
 	s.keys[key.ID] = key
@@ -91,26 +92,22 @@ func (s *testStore) UpdateAllowedModels(_ context.Context, id string, allowedMod
 	return nil
 }
 
-func (s *testStore) UpdateDashboardAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok || key.UserPath != userPath {
+func (s *testStore) UpdateAPIAccess(_ context.Context, seen AuthKey, apiAccess []string, now time.Time) error {
+	key, ok := s.keys[seen.ID]
+	if !ok || key.UserPath != seen.UserPath || !sameStoredAccess(key, seen) {
 		return ErrNotFound
 	}
-	key.DashboardAccess = allowed
+	key.setAPIAccess(apiAccess)
 	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
+	s.keys[seen.ID] = key
 	return nil
 }
 
-func (s *testStore) UpdatePassthroughAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok || key.UserPath != userPath {
-		return ErrNotFound
-	}
-	key.PassthroughAccess = allowed
-	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
-	return nil
+// sameStoredAccess reports whether two records hold the same list and flags,
+// which is what the stores' conditional writes compare.
+func sameStoredAccess(a, b AuthKey) bool {
+	return a.DashboardAccess == b.DashboardAccess && a.PassthroughAccess == b.PassthroughAccess &&
+		slices.Equal(a.APIAccess, b.APIAccess)
 }
 
 func (s *testStore) Deactivate(_ context.Context, id string, now time.Time) error {
@@ -341,10 +338,11 @@ func TestServiceDashboardAccessLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, issued.DashboardAccess)
+	require.Equal(t, []string{"standard", "admin"}, issued.APIAccess)
 
 	authenticated, err := service.Authenticate(context.Background(), issued.Value)
 	require.NoError(t, err)
-	require.True(t, authenticated.DashboardAccess)
+	require.Equal(t, []string{"standard", "admin"}, authenticated.APIAccess)
 
 	view, err := service.UpdateDashboardAccess(context.Background(), issued.ID, false, nil)
 	require.NoError(t, err)
@@ -352,22 +350,24 @@ func TestServiceDashboardAccessLifecycle(t *testing.T) {
 
 	authenticated, err = service.Authenticate(context.Background(), issued.Value)
 	require.NoError(t, err)
-	require.False(t, authenticated.DashboardAccess)
+	require.Equal(t, []string{"standard"}, authenticated.APIAccess)
 	_, err = service.UpdateDashboardAccess(context.Background(), "missing", true, nil)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestServiceCreateDefaultsToNoDashboardAccess(t *testing.T) {
+func TestServiceCreateDefaultsToStandardAccess(t *testing.T) {
 	service, err := NewService(newTestStore())
 	require.NoError(t, err)
 
 	issued, err := service.Create(context.Background(), CreateInput{Name: "plain"})
 	require.NoError(t, err)
 	require.False(t, issued.DashboardAccess)
+	require.False(t, issued.PassthroughAccess, "new keys start without passthrough")
+	require.Equal(t, []string{"standard"}, issued.APIAccess)
 
 	authenticated, err := service.Authenticate(context.Background(), issued.Value)
 	require.NoError(t, err)
-	require.False(t, authenticated.DashboardAccess)
+	require.Equal(t, []string{"standard"}, authenticated.APIAccess)
 }
 
 func TestServicePassthroughAccessLifecycle(t *testing.T) {
@@ -377,27 +377,23 @@ func TestServicePassthroughAccessLifecycle(t *testing.T) {
 
 	plain, err := service.Create(ctx, CreateInput{Name: "plain"})
 	require.NoError(t, err)
-	require.False(t, plain.PassthroughAccess, "new keys start without passthrough")
 	granted, err := service.Create(ctx, CreateInput{Name: "proxy", PassthroughAccess: true})
 	require.NoError(t, err)
 	require.True(t, granted.PassthroughAccess)
-
-	authenticated, err := service.Authenticate(ctx, plain.Value)
-	require.NoError(t, err)
-	require.False(t, authenticated.PassthroughAccess)
+	require.Equal(t, []string{"standard", "passthrough"}, granted.APIAccess)
 
 	view, err := service.UpdatePassthroughAccess(ctx, plain.ID, true, nil)
 	require.NoError(t, err)
 	require.True(t, view.PassthroughAccess)
-	authenticated, err = service.Authenticate(ctx, plain.Value)
+	authenticated, err := service.Authenticate(ctx, plain.Value)
 	require.NoError(t, err)
-	require.True(t, authenticated.PassthroughAccess)
+	require.Equal(t, []string{"standard", "passthrough"}, authenticated.APIAccess)
 
 	_, err = service.UpdatePassthroughAccess(ctx, granted.ID, false, nil)
 	require.NoError(t, err)
 	authenticated, err = service.Authenticate(ctx, granted.Value)
 	require.NoError(t, err)
-	require.False(t, authenticated.PassthroughAccess)
+	require.Equal(t, []string{"standard"}, authenticated.APIAccess)
 
 	_, err = service.UpdatePassthroughAccess(ctx, "missing", true, nil)
 	require.ErrorIs(t, err, ErrNotFound)

@@ -83,9 +83,11 @@ credential, including routes the gateway cannot scope to a caller, such as
 `GET /files`. Access is therefore limited:
 
 - **`GOMODEL_MASTER_KEY`** — always has passthrough access.
-- **Managed API keys** — created *without* passthrough access by default. Keys
-  that existed before passthrough access was introduced keep it. A key without
-  access gets `403` with error code `passthrough_access_denied`.
+- **Managed API keys** — need `passthrough`, or a pattern that covers the
+  route, in their [API access](/advanced/admin-endpoints#api-access). Keys are
+  created *without* it by default; keys that existed before passthrough access
+  was introduced keep it. A key without access gets `403` with error code
+  `passthrough_access_denied`.
 - **Model allowlists** — a body that names a `model` is checked against the
   caller's allowlist. A request that names no model acts on the whole provider,
   so the allowlist must grant the whole provider (`anthropic/`) or everything
@@ -93,18 +95,26 @@ credential, including routes the gateway cannot scope to a caller, such as
   `POST /p/anthropic/v1/messages` for that model, but not
   `GET /p/anthropic/v1/models`.
 
-Grant passthrough access when you create a key (`"passthrough_access": true`
-on `POST /admin/auth-keys`), on the dashboard's API Keys page, or later.
-Only a global admin credential (the master key or a dashboard key without a
+Grant passthrough access when you create a key
+(`"api_access": ["standard", "passthrough"]` on `POST /admin/auth-keys`), on
+the dashboard's API Keys page, or later. `"passthrough_access": true` and
+`PUT /admin/auth-keys/{id}/passthrough-access` still work. Only a global admin credential (the master key or a dashboard key without a
 user path) can grant it, because a passthrough key reaches beyond any user
 path; a user-path scoped admin gets `403 admin_scope_denied` but can revoke it.
 
 ```bash
-curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access" \
+curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/api-access" \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"passthrough_access": true}'
+  -d '{"api_access": ["standard", "passthrough"]}'
 ```
+
+To open single routes instead of the whole passthrough API, list patterns. A
+key with `"api_access": ["POST /p/openrouter/v1/chat/completions"]` and
+`"allowed_models": ["openrouter/openai/gpt-4o"]` can send chat completions for
+that one model and call nothing else, through passthrough or any other
+endpoint. A pattern matches the path as the client sends it, so
+`/p/openrouter/chat/completions` is a different route.
 
 ## Anthropic SDK example
 
@@ -183,7 +193,7 @@ Passthrough is intentionally narrow while the API is in beta.
   (see [Access control](#access-control)).
 - The upstream account is shared. A key with passthrough access can reach
   objects on it, such as files or batches, that other keys created. Grant
-  `passthrough_access` only to keys you trust with the whole provider account.
+  the `passthrough` group only to keys you trust with the whole provider account.
 - Provider-native error bodies and status codes are proxied instead of converted
   into OpenAI-compatible responses, so provider SDKs raise their own typed
   errors. Errors raised by GoModel itself (authentication, rate limits, budgets,
