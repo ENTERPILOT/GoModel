@@ -1448,9 +1448,6 @@ func requireNormalizedResponsesStream(t *testing.T, events []testSSEEvent) {
 	}
 }
 
-// TestOpenAIResponsesStreamConverter_NormalizedTextStream pins the full
-// event lifecycle of a streamed text message to the shape OpenAI emits, so a
-// strict typed SDK sees the same stream whichever provider was routed.
 // TestOpenAIResponsesStreamConverter_DataLineSpacing covers both SSE spellings
 // of a data line. No chunk carries a finish_reason, so the response completes
 // only when the [DONE] marker is recognised too.
@@ -1486,6 +1483,9 @@ func TestOpenAIResponsesStreamConverter_DataLineSpacing(t *testing.T) {
 	}
 }
 
+// TestOpenAIResponsesStreamConverter_NormalizedTextStream pins the full
+// event lifecycle of a streamed text message to the shape OpenAI emits, so a
+// strict typed SDK sees the same stream whichever provider was routed.
 func TestOpenAIResponsesStreamConverter_NormalizedTextStream(t *testing.T) {
 	mockStream := `data: {"id":"chatcmpl-123","object":"chat.completion.chunk","created":1677652288,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"},"finish_reason":null}]}
 
