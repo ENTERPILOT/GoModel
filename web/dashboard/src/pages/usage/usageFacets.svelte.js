@@ -131,11 +131,13 @@ class UsageFacetsState {
   }
 
   // Key names change rarely, so they load when the page opens rather than on
-  // every filter change. The list is already scoped to the caller.
+  // every filter change. The list is already scoped to the caller. Hidden keys
+  // are included so past usage keeps their names; they are inactive, so the
+  // filter leaves them out like any other inactive key.
   async fetchAuthKeyNames() {
     const controller = this.#start("authKeys");
     try {
-      const result = await getJSON("/admin/auth-keys", {
+      const result = await getJSON("/admin/auth-keys?include_hidden=true", {
         label: "usage auth key names",
         signal: controller.signal,
       });

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   authKeyActive,
   authKeyDeactivated,
+  authKeyDeletable,
   authKeyExpired,
   authKeyUnderPath,
   authKeyUserPathValidationError,
@@ -232,6 +233,23 @@ test("authKeyActive never reports a deactivated key as active", () => {
   assert.deepEqual(filterAuthKeys(keys, { now: NOW }).map((k) => k.name), ["live"]);
   assert.equal(countInactiveAuthKeys(keys, NOW), 2);
   assert.equal(sortAuthKeys(keys, NOW)[0].name, "live");
+});
+
+test("authKeyDeletable offers deletion only for inactive keys under a deleting policy", () => {
+  const active = authKey({});
+  const deactivated = authKey({ enabled: false, active: false, deactivated_at: "2026-07-01T00:00:00Z" });
+  const expired = authKey({ active: false, expires_at: "2026-07-01T00:00:00Z" });
+
+  for (const policy of ["soft-and-hide", "hard"]) {
+    assert.equal(authKeyDeletable(active, policy, NOW), false, policy + ": active key");
+    assert.equal(authKeyDeletable(deactivated, policy, NOW), true, policy + ": deactivated key");
+    assert.equal(authKeyDeletable(expired, policy, NOW), true, policy + ": expired key");
+  }
+  // Soft deletion only deactivates, which the Deactivate action covers.
+  for (const policy of ["soft", "", undefined, "unknown"]) {
+    assert.equal(authKeyDeletable(deactivated, policy, NOW), false, String(policy));
+  }
+  assert.equal(authKeyDeletable(null, "hard", NOW), false);
 });
 
 test("filterAuthKeys hides inactive keys unless they are requested", () => {

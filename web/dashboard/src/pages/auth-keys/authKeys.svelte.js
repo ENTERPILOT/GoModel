@@ -1,4 +1,4 @@
-// State module for the API Keys page: fetch/create/labels/deactivate flows
+// State module for the API Keys page: fetch/create/labels/deactivate/delete flows
 // on top of the shared admin API client (401s and stale-auth are handled by
 // the client).
 
@@ -14,6 +14,7 @@ import { createCopyState } from "$lib/utils/clipboard.svelte.js";
 import { displayModelSelector } from "$lib/utils/modelSelectors.js";
 import { authKeyLabels } from "$lib/utils/authKeyLabels.js";
 import {
+  authKeyDeletable,
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
   defaultAuthKeyForm,
@@ -74,6 +75,9 @@ class AuthKeysStore {
   formSubmitting = $state(false);
   issuedValue = $state("");
   deactivatingID = $state("");
+  deletingID = $state("");
+  // What the delete action does, from API_KEY_DELETION_POLICY.
+  deletionPolicy = $derived(runtimeConfig.apiKeyDeletionPolicy());
   dashboardAccessID = $state("");
   passthroughAccessID = $state("");
   form = $state(defaultAuthKeyForm());
@@ -91,6 +95,9 @@ class AuthKeysStore {
   async fetchKeys() {
     this.loading = true;
     this.error = "";
+    // The delete action and the last-used column read runtime flags; load
+    // them here too, since a load that failed before unlocking is not retried.
+    void runtimeConfig.ensureLoaded();
     try {
       const outcome = await loadAdminList("/admin/auth-keys", {
         label: "auth keys",
@@ -541,6 +548,59 @@ class AuthKeysStore {
       void this.fetchKeys();
     } finally {
       this.deactivatingID = "";
+    }
+  }
+
+  canDelete(key) {
+    return authKeyDeletable(key, this.deletionPolicy);
+  }
+
+  // deleteKey hides or removes an inactive key, as API_KEY_DELETION_POLICY
+  // says, after a confirmation that names what happens to it.
+  async deleteKey(key) {
+    if (!this.canDelete(key) || this.deletingID) {
+      return;
+    }
+    const name = this.displayName(key);
+    const confirmMessage =
+      this.deletionPolicy === "hard"
+        ? m.api_keys_delete_confirm_hard({ name })
+        : m.api_keys_delete_confirm_hide({ name });
+    if (!window.confirm(confirmMessage)) {
+      return;
+    }
+
+    this.deletingID = key.id;
+    try {
+      const outcome = await sendAdminMutation(
+        "/admin/auth-keys/" + encodeURIComponent(key.id),
+        "DELETE",
+        undefined,
+        {
+          label: "delete API key",
+          errorFallback: m.api_keys_delete_failed(),
+          unavailableMessage: m.api_keys_feature_unavailable(),
+        },
+      );
+      if (outcome.status === "stale") {
+        return;
+      }
+      if (outcome.status === "unavailable") {
+        this.available = false;
+        flash.error(outcome.error);
+        return;
+      }
+      if (outcome.status === "error") {
+        if (outcome.result && outcome.result.status !== 401) {
+          console.error("Failed to delete auth key:", outcome.result.status, outcome.error);
+        }
+        flash.error(outcome.error);
+        return;
+      }
+      flash.success(m.api_keys_delete_success({ name }));
+      void this.fetchKeys();
+    } finally {
+      this.deletingID = "";
     }
   }
 }

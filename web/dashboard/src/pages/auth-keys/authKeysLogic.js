@@ -161,6 +161,18 @@ export function authKeyActive(key, now = Date.now()) {
   return !authKeyExpired(key, now);
 }
 
+// authKeyDeletable reports whether the row offers the delete action under
+// the gateway's API_KEY_DELETION_POLICY. Under "soft" deleting only
+// deactivates, which the Deactivate action already does, so there is none.
+// Otherwise only an inactive key offers it: an active key is deactivated
+// first, and a hard deletion of an active key is refused anyway.
+export function authKeyDeletable(key, policy, now = Date.now()) {
+  if (!key || (policy !== "soft-and-hide" && policy !== "hard")) {
+    return false;
+  }
+  return !authKeyActive(key, now);
+}
+
 // duplicateNameWarning returns a non-blocking warning when `name` (trimmed,
 // case kept, as the backend compares it) is already another key's name, or
 // "" when it is free. Names need not be unique, so the warning never blocks
