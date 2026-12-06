@@ -383,32 +383,131 @@ func TestConcurrentAdmissionSharesOneRead(t *testing.T) {
 	})
 }
 
-// The shared read runs on the context of the request that started it. When
-// that request is cancelled, the ones waiting on it read again instead of
-// failing with it.
-func TestAdmissionSurvivesCancelledLeader(t *testing.T) {
+// The shared read does not run on the context of the request that started
+// it: when that request is cancelled it stops waiting, and the ones still
+// waiting get the same read.
+func TestAdmissionReadOutlivesCancelledLeader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, store := newBlockingService(t)
 		leaderCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
 		var leaderErr, waiterErr error
-		var wg sync.WaitGroup
-		wg.Go(func() { leaderErr = service.Check(leaderCtx, path("/team/app"), time.Time{}) })
+		var leader, waiter sync.WaitGroup
+		leader.Go(func() { leaderErr = service.Check(leaderCtx, path("/team/app"), time.Time{}) })
 		synctest.Wait()
-		wg.Go(func() { waiterErr = service.Check(context.Background(), path("/team/app"), time.Time{}) })
+		waiter.Go(func() { waiterErr = service.Check(context.Background(), path("/team/app"), time.Time{}) })
 		synctest.Wait()
 		require.EqualValues(t, 1, store.calls.Load())
 
 		cancel()
+		leader.Wait()
+		require.ErrorIs(t, leaderErr, context.Canceled)
 		synctest.Wait()
-		require.EqualValues(t, 2, store.calls.Load(), "the waiting request reads for itself")
+		require.EqualValues(t, 1, store.calls.Load(), "the read goes on for the waiting request")
 
 		close(store.release)
-		wg.Wait()
-		require.ErrorIs(t, leaderErr, context.Canceled)
+		waiter.Wait()
 		require.NoError(t, waiterErr)
+		assert.EqualValues(t, 1, store.calls.Load())
 	})
+}
+
+// A request waiting on a read another one started leaves when its own
+// context ends, without waiting for that read.
+func TestAdmissionWaiterLeavesWhenCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service, store := newBlockingService(t)
+		waiterCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var leaderErr, waiterErr error
+		var leader, waiter sync.WaitGroup
+		leader.Go(func() { leaderErr = service.Check(context.Background(), path("/team/app"), time.Time{}) })
+		synctest.Wait()
+		waiter.Go(func() { waiterErr = service.Check(waiterCtx, path("/team/app"), time.Time{}) })
+		synctest.Wait()
+
+		cancel()
+		waiter.Wait()
+		require.ErrorIs(t, waiterErr, context.Canceled)
+
+		close(store.release)
+		leader.Wait()
+		require.NoError(t, leaderErr)
+		assert.EqualValues(t, 1, store.calls.Load())
+	})
+}
+
+// A read that no request waits for any more still ends: it has a deadline of
+// its own.
+func TestAbandonedAdmissionReadTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service, store := newBlockingService(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		wg.Go(func() { _ = service.Check(ctx, path("/team/app"), time.Time{}) })
+		synctest.Wait()
+		cancel()
+		wg.Wait()
+
+		time.Sleep(spendReadTimeout)
+		synctest.Wait()
+		// The abandoned read is over, so this one starts its own.
+		wg.Go(func() { assert.NoError(t, service.Check(context.Background(), path("/team/app"), time.Time{})) })
+		synctest.Wait()
+		require.EqualValues(t, 2, store.calls.Load())
+		close(store.release)
+		wg.Wait()
+	})
+}
+
+// A read that was running when the budgets changed is not joined by a check
+// made after the change, and its result is not cached.
+func TestBudgetChangeDuringReadIsNotCached(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service, store := newBlockingService(t)
+		var before, after sync.WaitGroup
+		before.Go(func() { assert.NoError(t, service.Check(context.Background(), path("/team/app"), time.Time{})) })
+		synctest.Wait()
+		require.EqualValues(t, 1, store.calls.Load())
+
+		require.NoError(t, service.Refresh(context.Background()))
+		after.Go(func() { assert.NoError(t, service.Check(context.Background(), path("/team/app"), time.Time{})) })
+		synctest.Wait()
+		require.EqualValues(t, 2, store.calls.Load(), "the check after the change reads for itself")
+
+		close(store.release)
+		before.Wait()
+		after.Wait()
+		require.NoError(t, service.Check(context.Background(), path("/team/app"), time.Time{}))
+		assert.EqualValues(t, 2, store.calls.Load(), "the later read is the one cached")
+	})
+}
+
+// A read that finishes after a reset leaves the cache empty.
+func TestSpendCacheDropsReadFromBeforeReset(t *testing.T) {
+	cache := &spendCache{}
+	window := spendKey(SpendWindow{Scope: ScopeUserPath, Subject: "/team"})
+	cache.put(cache.generation, []SpendWindow{window}, []Spend{{Total: 1}}, time.Now().Add(time.Minute))
+	require.Len(t, cache.entries, 1)
+
+	stale := cache.generation
+	cache.reset()
+	cache.put(stale, []SpendWindow{window}, []Spend{{Total: 1}}, time.Now().Add(time.Minute))
+	assert.Empty(t, cache.entries)
+}
+
+// One read of more windows than the cache holds does not push it past its
+// bound.
+func TestSpendCacheBoundHoldsForOneLargeRead(t *testing.T) {
+	cache := &spendCache{}
+	keys := make([]SpendWindow, spendCacheMaxEntries+10)
+	for i := range keys {
+		keys[i] = spendKey(SpendWindow{Scope: ScopeUserPath, Subject: fmt.Sprintf("/users/%d", i)})
+	}
+	cache.put(cache.generation, keys, make([]Spend, len(keys)), time.Now().Add(time.Minute))
+	assert.Len(t, cache.entries, spendCacheMaxEntries)
 }
 
 // Per-child budgets have a window per child, so the cache drops lapsed

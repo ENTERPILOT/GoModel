@@ -2,7 +2,6 @@ package budget
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -21,6 +20,10 @@ const (
 	// spendCacheMaxEntries bounds the cache: per-child budgets have a window
 	// per child.
 	spendCacheMaxEntries = 10_000
+
+	// spendReadTimeout bounds a store read. Requests share it, so it does not
+	// end with the request that started it and needs a deadline of its own.
+	spendReadTimeout = 30 * time.Second
 )
 
 // spendCache is a short-lived read-through cache of spend for admission.
@@ -32,6 +35,9 @@ type spendCache struct {
 
 	mu      sync.Mutex
 	entries map[SpendWindow]spendEntry
+	// generation counts resets: a read started before one is neither joined
+	// nor cached after it.
+	generation uint64
 	// flights shares one store read between concurrent misses of the same
 	// windows.
 	flights singleflight.Group
@@ -92,43 +98,47 @@ func (c *spendCache) sum(ctx context.Context, store Store, windows []SpendWindow
 }
 
 // read sums windows in the store and caches the result, sharing the query
-// with every concurrent caller missing the same windows.
+// with every concurrent caller missing the same windows. A caller whose
+// request ends stops waiting; the read goes on for the others.
 func (c *spendCache) read(ctx context.Context, store Store, windows []SpendWindow) ([]Spend, error) {
 	keys := make([]SpendWindow, len(windows))
 	for i, window := range windows {
 		keys[i] = spendKey(window)
 	}
+	c.mu.Lock()
+	generation := c.generation
+	c.mu.Unlock()
 	// %#v quotes every string, so distinct windows never share a flight.
-	flight := fmt.Sprintf("%#v", keys)
-	for {
-		led := false
-		value, err, _ := c.flights.Do(flight, func() (any, error) {
-			led = true
-			spends, err := sumSpend(ctx, store, windows)
-			if err != nil {
-				return nil, err
-			}
-			// Counted from the end of the read, so one slower than the TTL
-			// is still reused.
-			c.put(keys, spends, c.clock().Add(SpendCacheTTL))
-			return spends, nil
-		})
-		if err == nil {
-			return value.([]Spend), nil
+	flight := fmt.Sprintf("%d %#v", generation, keys)
+	result := c.flights.DoChan(flight, func() (any, error) {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spendReadTimeout)
+		defer cancel()
+		spends, err := sumSpend(readCtx, store, windows)
+		if err != nil {
+			return nil, err
 		}
-		// The query ran on the context of the request that led it. When that
-		// request was cancelled, the ones waiting on it ask again rather than
-		// fail for a client that is not theirs.
-		if !led && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			continue
+		// Counted from the end of the read, so one slower than the TTL is
+		// still reused.
+		c.put(generation, keys, spends, c.clock().Add(SpendCacheTTL))
+		return spends, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case read := <-result:
+		if read.Err != nil {
+			return nil, read.Err
 		}
-		return nil, err
+		return read.Val.([]Spend), nil
 	}
 }
 
-func (c *spendCache) put(keys []SpendWindow, spends []Spend, expires time.Time) {
+func (c *spendCache) put(generation uint64, keys []SpendWindow, spends []Spend, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
 	if len(c.entries)+len(keys) > spendCacheMaxEntries {
 		now := c.clock()
 		for key, entry := range c.entries {
@@ -146,6 +156,9 @@ func (c *spendCache) put(keys []SpendWindow, spends []Spend, expires time.Time) 
 		c.entries = make(map[SpendWindow]spendEntry)
 	}
 	for i, key := range keys {
+		if _, cached := c.entries[key]; !cached && len(c.entries) >= spendCacheMaxEntries {
+			continue
+		}
 		c.entries[key] = spendEntry{spend: spends[i], expires: expires}
 	}
 }
@@ -154,6 +167,7 @@ func (c *spendCache) put(keys []SpendWindow, spends []Spend, expires time.Time) 
 func (c *spendCache) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	clear(c.entries)
 }
 
