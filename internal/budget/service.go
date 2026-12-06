@@ -116,6 +116,9 @@ type Service struct {
 	alertDefaults []int
 	alertsEnabled atomic.Bool
 
+	// spend serves the spend admission reads; see spendCache.
+	spend spendCache
+
 	// optionErr is set by an option given a value it cannot use; NewService
 	// returns it.
 	optionErr error
@@ -217,6 +220,12 @@ func (s *Service) Refresh(ctx context.Context) error {
 	s.billedConsumerBudgets = slices.ContainsFunc(budgets, func(b Budget) bool {
 		return b.EnforcedBasis() == CostBasisBilled && b.Scope != ScopeProvider
 	})
+	// A cached spend stays right for its window whatever was written: a reset
+	// and new reset settings move the window start instead. Dropping them all
+	// still has the first check after a budget change read the store, and
+	// doing it under the lock leaves no check that sees the new budgets with
+	// an older spend.
+	s.spend.reset()
 	s.mu.Unlock()
 	return nil
 }
@@ -454,7 +463,7 @@ func (s *Service) CheckWithResults(ctx context.Context, subjects Subjects, now t
 	if len(matching) == 0 {
 		return nil, nil
 	}
-	results, err := s.evaluate(ctx, matching, now, settings)
+	results, err := s.evaluateAdmission(ctx, matching, now, settings)
 	if err != nil {
 		return results, err
 	}
@@ -499,7 +508,7 @@ func (s *Service) CheckCacheHit(ctx context.Context, subjects Subjects, now time
 	if len(matching) == 0 {
 		return nil
 	}
-	results, err := s.evaluate(ctx, matching, now, settings)
+	results, err := s.evaluateAdmission(ctx, matching, now, settings)
 	if err != nil {
 		return err
 	}
@@ -538,7 +547,7 @@ func (s *Service) FailoverWithinBudget(ctx context.Context, primary, target stri
 	if len(matching) == 0 {
 		return true
 	}
-	results, err := s.evaluate(ctx, matching, now, settings)
+	results, err := s.evaluateAdmission(ctx, matching, now, settings)
 	if err != nil {
 		return false
 	}
@@ -575,7 +584,7 @@ func (s *Service) ProviderWithinBudget(ctx context.Context, providerName string)
 	if len(matching) == 0 {
 		return true
 	}
-	results, err := s.evaluate(ctx, matching, now, settings)
+	results, err := s.evaluateAdmission(ctx, matching, now, settings)
 	if err != nil {
 		return false
 	}
@@ -636,16 +645,34 @@ func activePeriod(budget Budget, now time.Time, settings Settings) (time.Time, t
 }
 
 // evaluate resolves the active period of every budget and asks the store for
-// all their spends in one round trip. Enforcement runs on every request, so the
-// batched lookup is what keeps a wide match set from costing a query each.
+// all their spends in one round trip, so a wide match set does not cost a
+// query each. It reports spend as stored; enforcement uses evaluateAdmission.
 func (s *Service) evaluate(ctx context.Context, budgets []Budget, now time.Time, settings Settings) ([]CheckResult, error) {
 	return s.evaluatePeriod(ctx, budgets, now, now, settings)
+}
+
+// evaluateAdmission is evaluate for enforcement, which runs on every request:
+// it reuses a spend read within SpendCacheTTL instead of summing the period
+// again, so a budget can admit requests for that long after stored spend
+// reaches its limit.
+func (s *Service) evaluateAdmission(ctx context.Context, budgets []Budget, now time.Time, settings Settings) ([]CheckResult, error) {
+	return s.evaluateSpend(budgets, now, now, settings, func(windows []SpendWindow) ([]Spend, error) {
+		return s.spend.sum(ctx, s.store, windows)
+	})
 }
 
 // evaluatePeriod is evaluate for the period every budget was in at the
 // instant at, with spend counted up to until. Alerting reads a period that
 // has ended with it.
 func (s *Service) evaluatePeriod(ctx context.Context, budgets []Budget, at, until time.Time, settings Settings) ([]CheckResult, error) {
+	return s.evaluateSpend(budgets, at, until, settings, func(windows []SpendWindow) ([]Spend, error) {
+		return sumSpend(ctx, s.store, windows)
+	})
+}
+
+// evaluateSpend builds the spend window of every budget and fills the results
+// from what sum returns for them, one spend per window.
+func (s *Service) evaluateSpend(budgets []Budget, at, until time.Time, settings Settings, sum func([]SpendWindow) ([]Spend, error)) ([]CheckResult, error) {
 	if len(budgets) == 0 {
 		return []CheckResult{}, nil
 	}
@@ -674,12 +701,9 @@ func (s *Service) evaluatePeriod(ctx context.Context, budgets []Budget, at, unti
 		return results, nil
 	}
 
-	spends, err := s.store.SumSpend(ctx, windows)
+	spends, err := sum(windows)
 	if err != nil {
 		return nil, err
-	}
-	if len(spends) != len(windows) {
-		return nil, fmt.Errorf("budget store returned %d spends for %d windows", len(spends), len(windows))
 	}
 	for i, spend := range spends {
 		result := &results[windowIndexes[i]]
