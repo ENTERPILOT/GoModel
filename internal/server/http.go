@@ -556,6 +556,9 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	e.GET("/v1beta/models", handler.ListGeminiModels)
 	e.GET("/v1beta/models/*", handler.GetGeminiModel)
 	e.POST("/v1beta/models/*", handler.GeminiModelMethod)
+	// The same methods at API version v1, which recent Gemini SDKs default to.
+	// The OpenAI-compatible API has no POST route under /v1/models.
+	e.POST("/v1/models/*", handler.GeminiModelMethod)
 	e.POST("/v1/responses/input_tokens", handler.ResponseInputTokens)
 	e.POST("/v1/responses/compact", handler.CompactResponse)
 	e.GET("/v1/responses/:id/input_items", handler.ListResponseInputItems)

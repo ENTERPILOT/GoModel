@@ -8460,6 +8460,20 @@ const docTemplate = `{
                     "models"
                 ],
                 "summary": "List available models",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Anthropic API version, e.g. 2023-06-01. When present, the list and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
+                        "name": "anthropic-version",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+                        "name": "x-goog-api-client",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -8508,6 +8522,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Anthropic API version, e.g. 2023-06-01. When present, the model and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
                         "name": "anthropic-version",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+                        "name": "x-goog-api-client",
                         "in": "header"
                     }
                 ],
@@ -8564,6 +8584,164 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/models/{model}:generateContent": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Generate content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1/models/{model}:streamGenerateContent": {
+            "post": {
+                "description": "Streams the answer as server-sent events, one GenerateContentResponse per event. alt=sse is required, as the Gemini SDKs send it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Stream generated content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Must be sse",
+                        "name": "alt",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE stream of GenerateContentResponse events",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }

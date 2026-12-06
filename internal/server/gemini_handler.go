@@ -12,7 +12,8 @@ import (
 	"github.com/enterpilot/gomodel/internal/geminiapi"
 )
 
-// GeminiModelMethod handles POST /v1beta/models/{model}:{method}. The Gemini
+// GeminiModelMethod handles POST /v1beta/models/{model}:{method}, and the same
+// methods under /v1/models, where recent Gemini SDKs send them. The Gemini
 // API names the model and the method in the last path segment, and a model ID
 // may itself contain slashes (openai/gpt-4o), so one wildcard route serves
 // every method and dispatches here.
@@ -53,6 +54,7 @@ func (h *Handler) GeminiModelMethod(c *echo.Context) error {
 // @Failure      429      {object}  geminiapi.ErrorResponse
 // @Failure      502      {object}  geminiapi.ErrorResponse
 // @Router       /v1beta/models/{model}:generateContent [post]
+// @Router       /v1/models/{model}:generateContent [post]
 func (h *Handler) GeminiGenerateContent(c *echo.Context) error {
 	return h.translatedInference().GenerateContent(c, false)
 }
@@ -77,6 +79,7 @@ func (h *Handler) GeminiGenerateContent(c *echo.Context) error {
 // @Failure      429      {object}  geminiapi.ErrorResponse
 // @Failure      502      {object}  geminiapi.ErrorResponse
 // @Router       /v1beta/models/{model}:streamGenerateContent [post]
+// @Router       /v1/models/{model}:streamGenerateContent [post]
 func (h *Handler) GeminiStreamGenerateContent(c *echo.Context) error {
 	return h.translatedInference().GenerateContent(c, true)
 }

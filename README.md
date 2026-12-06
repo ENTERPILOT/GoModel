@@ -100,13 +100,13 @@ GoModel accepts requests in three compatible formats:
 
 - OpenAI-compatible at `/v1`
 - Anthropic-compatible at `/v1/messages`
-- Gemini-compatible at `/v1beta/models/{model}:generateContent` (beta)
+- Gemini-compatible at `/v1beta/models/{model}:generateContent` and `/v1/models/{model}:generateContent` (beta)
 
 The official SDKs therefore work unchanged. Configure their base URLs as follows:
 
 - OpenAI SDK: `http://localhost:8080/v1`
 - Anthropic SDK: `http://localhost:8080` (the SDK appends `/v1/messages`)
-- Google Gen AI SDK: `http://localhost:8080` with the API version set to `v1beta` (recent SDKs default to `v1`)
+- Google Gen AI SDK: `http://localhost:8080` (the SDK appends `/v1/models/...` or `/v1beta/models/...`)
 
 ## List of Supported LLM Providers
 

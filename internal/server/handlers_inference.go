@@ -9,6 +9,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 )
 
 // ChatCompletion handles POST /v1/chat/completions
@@ -47,6 +48,8 @@ func (h *Handler) Health(c *echo.Context) error {
 // @Tags         models
 // @Produce      json
 // @Security     BearerAuth
+// @Param        anthropic-version header  string  false  "Anthropic API version, e.g. 2023-06-01. When present, the list and error bodies use the Anthropic envelopes instead of the OpenAI ones."
+// @Param        x-goog-api-client header  string  false  "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse)."
 // @Success      200  {object}  core.ModelsResponse
 // @Failure      401  {object}  core.OpenAIErrorEnvelope
 // @Failure      502  {object}  core.OpenAIErrorEnvelope
@@ -63,7 +66,8 @@ func (h *Handler) ListModels(c *echo.Context) error {
 
 	resp, err := h.visibleModels(c)
 	if err != nil {
-		return handleError(c, err)
+		// In the caller's dialect, like the list itself.
+		return respondModelError(c, err)
 	}
 
 	// The models route is shared by both wire dialects. Anthropic SDK clients
@@ -79,6 +83,15 @@ func (h *Handler) ListModels(c *echo.Context) error {
 			return respondModelError(c, err)
 		}
 		return c.JSON(http.StatusOK, list)
+	}
+	// Google Gen AI SDKs read the list here when they default to API version
+	// v1; they are identified by the headers they always send.
+	if core.IsGeminiClient(c.Request().Header) {
+		var models []core.Model
+		if resp != nil {
+			models = resp.Data
+		}
+		return c.JSON(http.StatusOK, geminiapi.FromModels(models))
 	}
 
 	// The compatibility shape is endpoint-owned: the shared core.Model has no

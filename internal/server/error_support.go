@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
@@ -235,16 +236,24 @@ func handleRouteNotFound(c *echo.Context) error {
 // requestDialect reports the ingress wire dialect classified for the request
 // path (e.g. "anthropic", "openai_compat"), or "" when unclassified. Every
 // /v1beta path is the Gemini dialect, classified or not: its model routes and
-// unknown methods answer Gemini SDK clients too.
+// unknown methods answer Gemini SDK clients too. Under /v1/models, shared with
+// the OpenAI-compatible API, a Gemini SDK client gets the Gemini dialect.
 func requestDialect(c *echo.Context) string {
 	if c == nil || c.Request() == nil {
 		return ""
 	}
-	path := c.Request().URL.Path
-	if core.IsGeminiAPIPath(path) {
+	r := c.Request()
+	path := r.URL.Path
+	if core.IsGeminiAPIPath(path) || (isModelsPath(path) && core.IsGeminiClient(r.Header)) {
 		return "gemini"
 	}
 	return core.DescribeEndpointPath(path).Dialect
+}
+
+// isModelsPath reports whether path is under /v1/models, the model list and
+// retrieve routes every dialect shares, plus the Gemini methods served there.
+func isModelsPath(path string) bool {
+	return path == "/v1/models" || strings.HasPrefix(path, "/v1/models/")
 }
 
 // invalidRequestBodyError renders a request-body decode failure for the client.

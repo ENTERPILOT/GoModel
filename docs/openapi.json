@@ -12395,6 +12395,24 @@
           "models"
         ],
         "summary": "List available models",
+        "parameters": [
+          {
+            "description": "Anthropic API version, e.g. 2023-06-01. When present, the list and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
+            "name": "anthropic-version",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+            "name": "x-goog-api-client",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -12460,6 +12478,14 @@
           {
             "description": "Anthropic API version, e.g. 2023-06-01. When present, the model and error bodies use the Anthropic envelopes instead of the OpenAI ones.",
             "name": "anthropic-version",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sent by the Google Gen AI SDKs, e.g. google-genai-sdk/3.7.0 gl-python/3.11. A google-genai-sdk/ value, or an x-goog-api-key header, selects the Gemini model and error bodies (geminiapi.ModelsList, geminiapi.ModelInfo, geminiapi.ErrorResponse).",
+            "name": "x-goog-api-client",
             "in": "header",
             "schema": {
               "type": "string"
@@ -12542,6 +12568,200 @@
             "sidebarTitle": "/v1/models/{model}",
             "title": "Retrieve a model",
             "description": "GoModel API reference for GET /v1/models/{model}: Retrieve a model."
+          }
+        }
+      }
+    },
+    "/v1/models/{model}:generateContent": {
+      "post": {
+        "tags": [
+          "gemini"
+        ],
+        "summary": "Generate content (Gemini API)",
+        "parameters": [
+          {
+            "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/geminiapi.GenerateContentRequest"
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.GenerateContentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "GeminiApiKey": []
+          },
+          {
+            "GeminiQueryKey": []
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "sidebarTitle": "/v1/models/{model}:generateContent",
+            "title": "POST Generate content (Gemini API)",
+            "description": "GoModel API reference for POST /v1/models/{model}:generateContent: Generate content (Gemini API)."
+          }
+        }
+      }
+    },
+    "/v1/models/{model}:streamGenerateContent": {
+      "post": {
+        "description": "Streams the answer as server-sent events, one GenerateContentResponse per event. alt=sse is required, as the Gemini SDKs send it.",
+        "tags": [
+          "gemini"
+        ],
+        "summary": "Stream generated content (Gemini API)",
+        "parameters": [
+          {
+            "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must be sse",
+            "name": "alt",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/geminiapi.GenerateContentRequest"
+        },
+        "responses": {
+          "200": {
+            "description": "SSE stream of GenerateContentResponse events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.GenerateContentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/geminiapi.ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "GeminiApiKey": []
+          },
+          {
+            "GeminiQueryKey": []
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "sidebarTitle": "/v1/models/{model}:streamGenerateContent",
+            "title": "POST Stream generated content (Gemini API)",
+            "description": "GoModel API reference for POST /v1/models/{model}:streamGenerateContent: Stream generated content (Gemini API)."
           }
         }
       }
@@ -14648,7 +14868,7 @@
         "x-mint": {
           "metadata": {
             "sidebarTitle": "/v1beta/models/{model}:generateContent",
-            "title": "Generate content (Gemini API)",
+            "title": "POST Generate content (Gemini API)",
             "description": "GoModel API reference for POST /v1beta/models/{model}:generateContent: Generate content (Gemini API)."
           }
         }
@@ -14750,7 +14970,7 @@
         "x-mint": {
           "metadata": {
             "sidebarTitle": "/v1beta/models/{model}:streamGenerateContent",
-            "title": "Stream generated content (Gemini API)",
+            "title": "POST Stream generated content (Gemini API)",
             "description": "GoModel API reference for POST /v1beta/models/{model}:streamGenerateContent: Stream generated content (Gemini API)."
           }
         }
