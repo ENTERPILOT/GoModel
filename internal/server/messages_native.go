@@ -3,18 +3,18 @@ package server
 import (
 	"bytes"
 	"context"
-	// encoding/json rather than goccy (ADR-0015): replaceTopLevelMember
-	// splices a value in place at the decoder's InputOffset and relies on
-	// the standard library's documented offset contract.
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unsafe"
 
+	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
+	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
@@ -194,41 +194,43 @@ func replaceTopLevelMember(body []byte, key string, value []byte) ([]byte, error
 // spliceTopLevelMember is replaceTopLevelMember that, when add is set, puts
 // an absent member first in the object instead of leaving the body as it is.
 func spliceTopLevelMember(body []byte, key string, value []byte, add bool) ([]byte, error) {
-	return editTopLevelMember(body, key, add, func(json.RawMessage) ([]byte, error) { return value, nil })
+	return editTopLevelMember(body, key, add, func([]byte) ([]byte, error) { return value, nil })
 }
 
 // editTopLevelMember is spliceTopLevelMember whose value comes from edit,
-// which is given the member's current value, nil when it is absent.
-func editTopLevelMember(body []byte, key string, add bool, edit func(found json.RawMessage) ([]byte, error)) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
+// which is given the member's current value, nil when it is absent. That
+// value is a sub-slice of body: edit must not change it or keep it. A member
+// matches by its decoded name, so "mod\u0065l" is model. A body that is not
+// one valid JSON object is refused.
+func editTopLevelMember(body []byte, key string, add bool, edit func(found []byte) ([]byte, error)) ([]byte, error) {
+	// The Messages decoder trims Unicode space around the body before it
+	// decodes, so a body it accepted may end in space that is not JSON
+	// whitespace (a form feed, a no-break space). That tail is left out of
+	// the check and is forwarded as it came.
+	if !gjson.ValidBytes(bytes.TrimRightFunc(body, unicode.IsSpace)) {
+		return nil, errors.New("request body is not valid JSON")
 	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+	// The body is viewed as a string without copying it, and the walk below
+	// keeps offsets only, so its cost does not grow with a copy of every
+	// member (a long messages array) the way decoding them would.
+	root := gjson.Parse(unsafe.String(unsafe.SliceData(body), len(body)))
+	if !root.IsObject() {
 		return nil, errors.New("request body is not a JSON object")
 	}
 	// Walk every top-level member and remember the span of the last matching
 	// value: decoders keep the last duplicate member, so that is the one the
 	// gateway read and the one to rewrite.
-	var found json.RawMessage
-	var foundEnd int64
-	open, empty := dec.InputOffset(), !dec.More()
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil, err
+	start, end, empty := -1, 0, true
+	root.ForEach(func(name, value gjson.Result) bool {
+		empty = false
+		if name.Str == key {
+			start, end = value.Index, value.Index+len(value.Raw)
 		}
-		name, _ := keyTok.(string)
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return nil, err
-		}
-		if name != key {
-			continue
-		}
-		found = raw
-		foundEnd = dec.InputOffset()
+		return true
+	})
+	var found []byte
+	if start >= 0 {
+		found = body[start:end]
 	}
 	if found == nil && !add {
 		return body, nil
@@ -246,19 +248,13 @@ func editTopLevelMember(body []byte, key string, add bool, edit func(found json.
 		if !empty {
 			member = append(member, ',')
 		}
+		open := root.Index + 1
 		return slices.Concat(body[:open], member, body[open:]), nil
 	}
 	if bytes.Equal(found, value) {
 		return body, nil
 	}
-	// The decoder hands back the value's exact source bytes, and foundEnd
-	// points just past them.
-	start := foundEnd - int64(len(found))
-	rewritten := make([]byte, 0, int64(len(body))-int64(len(found))+int64(len(value)))
-	rewritten = append(rewritten, body[:start]...)
-	rewritten = append(rewritten, value...)
-	rewritten = append(rewritten, body[foundEnd:]...)
-	return rewritten, nil
+	return slices.Concat(body[:start], value, body[end:]), nil
 }
 
 // slowDownNativeMessages applies the resolved slowdown to a natively relayed
