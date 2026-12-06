@@ -334,6 +334,7 @@ func TestSystemOne_GeminiDecisionModelsAnswer(t *testing.T) {
 	require.NoError(t, handler.SystemOnePermute(c))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "this route is served by Kev servers")
+	assert.Contains(t, rec.Body.String(), "so use a model of a jev provider that points at a Kev server")
 }
 
 // A gemini provider serves chat models too, so on /v1/decisions its model
