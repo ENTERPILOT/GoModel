@@ -261,12 +261,14 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			if !isOpenAICompatModel {
 				continue
 			}
-			models = append(models, core.Model{
-				ID:      modelID,
-				Object:  "model",
-				OwnedBy: "google",
-				Created: now,
-			})
+			model := core.Model{ID: modelID, Object: "model", OwnedBy: "google", Created: now}
+			if isGeminiDecisionModelID(normalizeGeminiModelID(modelID)) {
+				if p.backend == geminiBackendVertex {
+					continue
+				}
+				model.Metadata = geminiDecisionMetadata(geminiModel{})
+			}
+			models = append(models, model)
 		}
 		return &core.ModelsResponse{
 			Object: "list",

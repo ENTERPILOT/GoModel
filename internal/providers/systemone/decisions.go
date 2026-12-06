@@ -43,8 +43,9 @@ type Options struct {
 // shapes. Members System One has no place for (prompt caching,
 // safety_identifier) are dropped. Images become System One image assets,
 // which TypeSafe serves only with the TypeSafe-Danger-Zone-Images header;
-// the gateway does not fetch images, so they must arrive inline as base64
-// data URLs.
+// the gateway does not fetch images, so by default they must arrive inline
+// as base64 PNG or JPEG data URLs. Options.ImageAsset replaces that rule for
+// an upstream that reads more.
 func AnswerDecisions(ctx context.Context, req *core.PassthroughRequest, send Sender, opts Options) (*core.PassthroughResponse, error) {
 	if req == nil || req.Body == nil {
 		return nil, core.NewInvalidRequestError("decisions request is required", nil)

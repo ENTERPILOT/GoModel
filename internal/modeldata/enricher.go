@@ -35,7 +35,9 @@ type EnrichStats struct {
 // field: a running provider describes its actual deployment (a local server's
 // real context window, an API's live capability flags) better than a static
 // registry can, while the catalog still supplies everything the provider never
-// reports — display names, pricing, rankings.
+// reports — display names, pricing, rankings. The one field the catalog may
+// lose is its modes, for a model the provider lists as having none; see
+// hasNoGenerationMode.
 func Enrich(accessor ModelInfoAccessor, list *ModelList) EnrichStats {
 	if list == nil || accessor == nil {
 		return EnrichStats{}

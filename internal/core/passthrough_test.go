@@ -19,6 +19,7 @@ func TestPassthroughResponse_WithJSONBody(t *testing.T) {
 			"Content-Type":     {"text/plain"},
 			"Content-Length":   {"7"},
 			"Content-Encoding": {"gzip"},
+			"Etag":             {`"abc"`},
 			"X-Request-Id":     {"req-1"},
 		},
 		Body: io.NopCloser(strings.NewReader("ignored")),
@@ -34,6 +35,7 @@ func TestPassthroughResponse_WithJSONBody(t *testing.T) {
 	assert.Equal(t, "application/json", headers.Get("Content-Type"))
 	assert.Empty(t, headers.Values("Content-Length"))
 	assert.Empty(t, headers.Values("Content-Encoding"))
+	assert.Empty(t, headers.Values("ETag"))
 	assert.Equal(t, "req-1", headers.Get("X-Request-Id"))
 	assert.Equal(t, []string{"7"}, upstream.Headers["Content-Length"], "the upstream response must not change")
 }

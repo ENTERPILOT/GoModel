@@ -168,15 +168,16 @@ Failover darauf ausweichen kann:
 | System One | Gemini Decisions |
 | --- | --- |
 | `state`-String | `input` |
-| `state` mit Bild-`assets` | Text- und Bildblöcke, jedes Bild an der Stelle, an der seine Referenz stand |
-| Jeder andere JSON-`state` | `input`, als dessen JSON-Text |
+| `state`-Liste mit Bild-`assets` | Text- und Bildblöcke, jedes Bild an der Stelle, an der seine Referenz stand |
+| Jeder andere JSON-`state` | `input`, als dessen JSON-Text; mit Bild-`assets` steht ein Bildblock überall dort, wo der State auf eines verweist |
 | `questions`-Map, in Reihenfolge | `questions`-Map; ein Schlüssel, den Gemini nicht akzeptiert (alles außer Buchstaben, Ziffern, `_` und `-` oder länger als 64 Zeichen), wird für den Request ersetzt und in der Antwort wiederhergestellt |
 | Score-Stufen in `criteria` mit `label` und `description` | Strings der Form `"label: description"` |
 | `usage.input_tokens`, `output_tokens` der Antwort | `total_input_tokens`, `total_output_tokens` von Gemini |
 
 Das `model` der Antwort ist der Name, zu dem der Request aufgelöst wurde, da
 Gemini keinen zurückgibt. Bild-Assets werden inline (`data_base64`) oder als
-Link (`url`) gesendet; Gemini benötigt keinen Header
+Link (`url`) gesendet; ein Inline-Asset ohne `format` erhält seinen Typ aus den
+Bytes des Bildes. Gemini benötigt keinen Header
 `TypeSafe-Danger-Zone-Images`, und das Gateway leitet ihn nicht an Google
 weiter. Nur die Gemini API bedient Decisions, daher liefert ein
 `gemini`-Provider auf dem Vertex-AI-Backend `400`.

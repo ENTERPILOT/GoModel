@@ -256,7 +256,7 @@ equivalent are therefore not available yet:
 - **Not served:** `countTokens`, `embedContent`, `batchGenerateContent`, the
   Files and cached-content APIs, and the Vertex AI path layout; unknown methods
   answer `404`. `streamGenerateContent` without `alt=sse` answers `400`.
-- **The response cache** is not consulted on these routes.
+- **The response cache** is not consulted on the generation routes.
 
 See [ADR-0017](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0017-gemini-api-ingress.md)
 for the design rationale and what a native path to Gemini would add.

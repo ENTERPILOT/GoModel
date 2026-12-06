@@ -528,7 +528,7 @@ czatowy albo model decyzyjny:
 | Klucz | Wymagane | Wartość domyślna | Opis |
 | --- | -------- | ------- | ----------- |
 | `model` | Tak | | Model sędziego: `provider/model`, alias lub model wirtualny; model czatowy albo model decyzyjny. Jego użycie jest rozliczane z pochodzeniem `plugin`. |
-| `engine` | Nie | `auto` | Sposób odpytywania sędziego: `chat`, `decision` lub `auto`, które używa `decision` dla modelu odpowiadającego tylko na decyzje (każdy model `jev`, modele decyzyjne OpenRouter albo model wirtualny, którego wszystkie cele są takie), a w pozostałych przypadkach `chat`. |
+| `engine` | Nie | `auto` | Sposób odpytywania sędziego: `chat`, `decision` lub `auto`, które używa `decision` dla modelu odpowiadającego tylko na decyzje (każdy model `jev`, modele decyzyjne OpenRouter lub Gemini albo model wirtualny, którego wszystkie cele są takie), a w pozostałych przypadkach `chat`. |
 | `user_path` | Nie | ścieżka bieżącego requestu | Ścieżka użytkownika, do której przypisywane jest wywołanie sędziego na potrzeby budżetów i logu requestów. |
 | `prompt` | Nie | wbudowana polityka | Silnik `chat`: system prompt dla sędziego. |
 | `decision_question` | Nie | wbudowana polityka | Silnik `decision`: pytanie tak/nie zadawane o treść. „Tak” oznacza naruszenie polityki. |
@@ -949,7 +949,7 @@ odbywa się automatycznie:
 | `/v1/messages` | pole `system` | tablica `messages` |
 | `/v1/decisions` | — | `input` (części tekstowe i obrazowe) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (bloki tekstowe, obrazowe i audio) |
+| `/v1beta/decisions` | — | `input` (bloki tekstowe, obrazowe i audio; bloki wideo i dokumentów są przekazywane bez wglądu) |
 
 <Tip>
   Nie musisz się zastanawiać, który endpoint wywołują Twoi użytkownicy. Jedna

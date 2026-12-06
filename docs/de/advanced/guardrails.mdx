@@ -546,7 +546,7 @@ ist entweder ein Chat-Modell oder ein Decision-Modell:
 | Schlüssel | Erforderlich | Standard | Beschreibung |
 | --- | -------- | ------- | ----------- |
 | `model` | Ja | | Judge-Modell: `provider/model`, ein Alias oder ein virtuelles Modell; ein Chat-Modell oder ein Decision-Modell. Seine Nutzung wird mit dem Ursprung `plugin` erfasst. |
-| `engine` | Nein | `auto` | Wie der Judge befragt wird: `chat`, `decision` oder `auto`, das `decision` für ein Modell verwendet, das ausschließlich Decisions beantwortet (jedes `jev`-Modell, die Decision-Modelle von OpenRouter oder ein virtuelles Modell, dessen Ziele alle solche Modelle sind), und andernfalls `chat`. |
+| `engine` | Nein | `auto` | Wie der Judge befragt wird: `chat`, `decision` oder `auto`, das `decision` für ein Modell verwendet, das ausschließlich Decisions beantwortet (jedes `jev`-Modell, die Decision-Modelle von OpenRouter oder Gemini oder ein virtuelles Modell, dessen Ziele alle solche Modelle sind), und andernfalls `chat`. |
 | `user_path` | Nein | Pfad des aktuellen Requests | User Path, auf den der Judge-Aufruf für Budgets und Request-Log eingegrenzt wird. |
 | `prompt` | Nein | eingebaute Richtlinie | Chat-Engine: System-Prompt für den Judge. |
 | `decision_question` | Nein | eingebaute Richtlinie | Decision-Engine: die Ja-oder-Nein-Frage, die zum Inhalt gestellt wird. Ja bedeutet, dass er gegen die Richtlinie verstößt. |
@@ -995,7 +995,7 @@ automatisch:
 | `/v1/messages` | Feld `system` | Array `messages` |
 | `/v1/decisions` | — | `input` (Text- und Bild-Parts) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (Text-, Bild- und Audioblöcke) |
+| `/v1beta/decisions` | — | `input` (Text-, Bild- und Audioblöcke; Video- und Dokumentblöcke werden ungesehen durchgereicht) |
 
 <Tip>
   Sie müssen sich keine Gedanken darüber machen, welchen Endpunkt Ihre Benutzer

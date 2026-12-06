@@ -155,15 +155,16 @@ lets a System One client use `gemini-decision-1`, or fail over to it:
 | System One | Gemini Decisions |
 | --- | --- |
 | `state` string | `input` |
-| `state` with image `assets` | Text and image blocks, each image where its reference stood |
-| Any other JSON `state` | `input`, as its JSON text |
+| `state` list with image `assets` | Text and image blocks, each image where its reference stood |
+| Any other JSON `state` | `input`, as its JSON text; with image `assets`, an image block stands wherever the state refers to one |
 | `questions` map, in order | `questions` map; a key Gemini does not accept (anything but letters, digits, `_`, and `-`, or longer than 64 characters) is replaced for the request and restored in the answer |
 | Score `criteria` levels with a `label` and `description` | `"label: description"` strings |
 | Answer `usage.input_tokens`, `output_tokens` | Gemini's `total_input_tokens`, `total_output_tokens` |
 
 The answer's `model` is the name the request resolved to, since Gemini returns
-none. Image assets are sent inline (`data_base64`) or as a link (`url`);
-Gemini needs no `TypeSafe-Danger-Zone-Images` header, and the gateway does not
+none. Image assets are sent inline (`data_base64`) or as a link (`url`); an
+inline asset without a `format` gets its type from the image's bytes. Gemini
+needs no `TypeSafe-Danger-Zone-Images` header, and the gateway does not
 forward it to Google. Only the Gemini API serves decisions, so a `gemini`
 provider on the Vertex AI backend returns `400`.
 

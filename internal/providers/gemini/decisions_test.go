@@ -127,14 +127,14 @@ func TestDecisions_CarriesImagesToGemini(t *testing.T) {
 		{"type": "text", "text": "Return request photos."},
 		{"type": "image", "data": "UklGRg==", "mime_type": "image/webp"},
 		{"type": "image", "uri": "https://example.com/parcel.jpg?size=large", "mime_type": "image/jpeg"},
-		{"type": "image", "uri": "https://example.com/photo"}
+		{"type": "image", "uri": "https://example.com/photo", "mime_type": "image/jpeg"}
 	]`, gjson.GetBytes(sent.Body, "input").Raw)
 }
 
 func TestDecisions_RefusesImagesGeminiCannotFetch(t *testing.T) {
 	provider, capture := decisionProvider(t, http.StatusOK, `{}`)
 
-	for _, imageURL := range []string{"parcel.jpg", "data:image/png,rawbytes", "data:;base64,AAAA"} {
+	for _, imageURL := range []string{"parcel.jpg", "data:image/png,rawbytes", "data:;base64,AAAA", "data:application/pdf;base64,JVBERi0="} {
 		_, err := provider.Decisions(context.Background(), decisionRequest("decisions", `{
 			"model": "gemini-decision-1",
 			"input": [{"role": "user", "content": [{"type": "input_image", "image_url": "`+imageURL+`"}]}],
@@ -248,4 +248,23 @@ func TestListModels_ListsDecisionModelsAsUtility(t *testing.T) {
 	require.NotNil(t, decision.Metadata.ContextWindow)
 	assert.Equal(t, 262144, *decision.Metadata.ContextWindow)
 	assert.Equal(t, []string{"chat"}, resp.Data[1].Metadata.Modes)
+}
+
+// A listing in the OpenAI-compatible shape says nothing about methods; a
+// decision model is still told apart by its ID.
+func TestListModels_OpenAICompatibleListingKeepsDecisionModelsUtility(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"object": "list", "data": [
+		{"id": "models/gemini-decision-1", "object": "model"},
+		{"id": "models/gemini-2.5-flash", "object": "model"}
+	]}`)
+	provider := newTestProvider("gemini-key", server.Client(), llmclient.Hooks{})
+	provider.SetModelsURL(server.URL)
+
+	resp, err := provider.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 2)
+	require.NotNil(t, resp.Data[0].Metadata)
+	assert.Equal(t, []core.ModelCategory{core.CategoryUtility}, resp.Data[0].Metadata.Categories)
+	assert.Empty(t, resp.Data[0].Metadata.Modes)
+	assert.Nil(t, resp.Data[1].Metadata)
 }

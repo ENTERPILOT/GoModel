@@ -165,7 +165,7 @@ func TestGeminiDecisions_TranslatesForSystemOneModels(t *testing.T) {
 	assert.NotContains(t, body, "input")
 
 	assert.JSONEq(t, `{"answers":{"refund":{"type":"noul","noul":0.98,"confidence":0.98}},"usage":{"total_input_tokens":275,"total_output_tokens":20,"total_tokens":295}}`, rec.Body.String())
-	assert.NotEqual(t, "7", rec.Header().Get("Content-Length"), "the upstream's length describes the body it sent, not the translated one")
+	assert.Empty(t, rec.Header().Get("Content-Length"), "the upstream's length describes the body it sent, not the translated one")
 }
 
 // Only decision models answer: a chat model, on Gemini or elsewhere, is

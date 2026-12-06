@@ -2,9 +2,11 @@ package geminiapi
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -108,41 +110,103 @@ func inputFromSystemOne(state, assets gjson.Result) ([]byte, error) {
 	if state.Type == gjson.String {
 		return []byte(state.Raw), nil
 	}
-	if !state.IsArray() || !assets.IsObject() {
-		// A record: Gemini reads structured state as JSON text.
-		return json.Marshal(state.Raw)
+	writer := stateWriter{assets: map[string]gjson.Result{}}
+	if assets.IsObject() {
+		assets.ForEach(func(ref, asset gjson.Result) bool {
+			writer.assets[ref.String()] = asset
+			return true
+		})
 	}
-	byRef := map[string]gjson.Result{}
-	assets.ForEach(func(ref, asset gjson.Result) bool {
-		byRef[ref.String()] = asset
-		return true
-	})
-	var (
-		blocks  blockList
-		failure error
-	)
+	// A record: Gemini reads structured state as JSON text.
+	asText := func() ([]byte, error) { return json.Marshal(state.Raw) }
+	if len(writer.assets) == 0 {
+		return asText()
+	}
+	if !state.IsArray() {
+		if err := writer.write(state); err != nil {
+			return nil, err
+		}
+		if writer.images == 0 {
+			return asText()
+		}
+		return writer.blocks.bytes(), nil
+	}
+	// A list beside assets is content in order: its strings are paragraphs.
+	var failure error
 	state.ForEach(func(_, item gjson.Result) bool {
-		if item.Type != gjson.String {
-			blocks.addText(item.Raw, "\n\n")
-			return true
+		_, isAsset := writer.assets[item.String()]
+		switch {
+		case item.Type == gjson.String && !isAsset:
+			writer.blocks.addText(item.String(), "\n\n")
+		case item.Type == gjson.String:
+			failure = writer.write(item)
+		default:
+			writer.blocks.addText("", "\n\n")
+			failure = writer.write(item)
 		}
-		asset, ok := byRef[item.String()]
-		if !ok {
-			blocks.addText(item.String(), "\n\n")
-			return true
-		}
-		block, err := imageBlockFromAsset(item.String(), asset)
-		if err != nil {
-			failure = err
-			return false
-		}
-		blocks.raw(block)
-		return true
+		return failure == nil
 	})
 	if failure != nil {
 		return nil, failure
 	}
-	return blocks.bytes(), nil
+	if len(writer.blocks.blocks) == 0 && !writer.blocks.open {
+		return asText()
+	}
+	return writer.blocks.bytes(), nil
+}
+
+// stateWriter writes a System One state as Gemini blocks: its JSON text, with
+// an image block in place of every string that names an image asset, so the
+// model sees each image where the state refers to it.
+type stateWriter struct {
+	assets map[string]gjson.Result
+	blocks blockList
+	images int
+}
+
+func (w *stateWriter) write(value gjson.Result) error {
+	switch {
+	case value.Type == gjson.String:
+		asset, ok := w.assets[value.String()]
+		if !ok {
+			w.blocks.addText(value.Raw, "")
+			return nil
+		}
+		block, err := imageBlockFromAsset(value.String(), asset)
+		if err != nil {
+			return err
+		}
+		w.blocks.raw(block)
+		w.images++
+	case value.IsObject(), value.IsArray():
+		opening, closing := "[", "]"
+		if value.IsObject() {
+			opening, closing = "{", "}"
+		}
+		w.blocks.addText(opening, "")
+		var (
+			failure error
+			written bool
+		)
+		value.ForEach(func(key, member gjson.Result) bool {
+			if written {
+				w.blocks.addText(",", "")
+			}
+			written = true
+			if value.IsObject() {
+				w.blocks.addText(key.Raw+":", "")
+			}
+			failure = w.write(member)
+			return failure == nil
+		})
+		if failure != nil {
+			return failure
+		}
+		w.blocks.addText(closing, "")
+	default:
+		w.blocks.addText(value.Raw, "")
+	}
+	return nil
 }
 
 // imageBlockFromAsset turns a System One image asset into a Gemini image
@@ -161,18 +225,40 @@ func imageBlockFromAsset(ref string, asset gjson.Result) ([]byte, error) {
 	switch data, link := asset.Get("data_base64").String(), asset.Get("url").String(); {
 	case data != "":
 		if mimeType == "" {
+			// TypeSafe reads the type from the bytes; so does the gateway.
+			mimeType = sniffedImageType(data)
+		}
+		if mimeType == "" {
 			return nil, refuse("an inline image needs a format, such as png or jpg")
 		}
 		block.value("data", data)
 	case link != "":
+		if mimeType == "" {
+			// Gemini refuses a link without a type, but reads the image's
+			// real type from its bytes whatever the block says.
+			mimeType = "image/jpeg"
+		}
 		block.value("uri", link)
 	default:
 		return nil, refuse("an image asset needs data_base64 or url")
 	}
-	if mimeType != "" {
-		block.value("mime_type", mimeType)
-	}
+	block.value("mime_type", mimeType)
 	return block.bytes(), nil
+}
+
+// sniffedImageType reads an inline image's MIME type from its first bytes;
+// "" when they are not an image's.
+func sniffedImageType(data string) string {
+	// 684 base64 characters hold the 512 bytes the detection reads.
+	head := data[:min(len(data), 684)]
+	raw, err := base64.StdEncoding.DecodeString(head[:len(head)/4*4])
+	if err != nil {
+		return ""
+	}
+	if detected := http.DetectContentType(raw); strings.HasPrefix(detected, "image/") {
+		return detected
+	}
+	return ""
 }
 
 // imageMIMEType is the MIME type of a System One image format; "" when the

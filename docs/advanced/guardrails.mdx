@@ -516,7 +516,7 @@ model or a decision model:
 | Key | Required | Default | Description |
 | --- | -------- | ------- | ----------- |
 | `model` | Yes | | Judge model: `provider/model`, an alias, or a virtual model; a chat model or a decision model. Its usage is accounted with origin `plugin`. |
-| `engine` | No | `auto` | How the judge is asked: `chat`, `decision`, or `auto`, which uses `decision` for a model that answers decisions only (any `jev` model, OpenRouter's decision models, or a virtual model whose targets all are) and `chat` otherwise. |
+| `engine` | No | `auto` | How the judge is asked: `chat`, `decision`, or `auto`, which uses `decision` for a model that answers decisions only (any `jev` model, OpenRouter's or Gemini's decision models, or a virtual model whose targets all are) and `chat` otherwise. |
 | `user_path` | No | current request's path | User path the judge call is scoped to for budgets and request logs. |
 | `prompt` | No | built-in policy | Chat engine: system prompt for the judge. |
 | `decision_question` | No | built-in policy | Decision engine: the yes-or-no question asked about the content. Yes means it violates the policy. |
@@ -940,7 +940,7 @@ Guardrails operate on a unified message format internally. The adaptation betwee
 | `/v1/messages` | `system` field | `messages` array |
 | `/v1/decisions` | — | `input` (text and image parts) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (text, image, and audio blocks) |
+| `/v1beta/decisions` | — | `input` (text, image, and audio blocks; video and document blocks pass through unseen) |
 
 <Tip>
   You don't need to think about which endpoint your users call. A single

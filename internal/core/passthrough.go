@@ -33,15 +33,16 @@ type PassthroughResponse struct {
 
 // WithJSONBody returns the response carrying body, a JSON document the gateway
 // wrote from the upstream's, in place of the upstream body: the same status
-// and headers, without the length and encoding that described the replaced
-// bytes. The upstream body is the caller's to close.
+// and headers, without the ones that described the replaced bytes (length,
+// encoding, digests, validators). The upstream body is the caller's to close.
 func (r *PassthroughResponse) WithJSONBody(body []byte) *PassthroughResponse {
 	headers := make(http.Header, len(r.Headers)+1)
 	for key, values := range r.Headers {
 		headers[key] = append([]string(nil), values...)
 	}
-	headers.Del("Content-Length")
-	headers.Del("Content-Encoding")
+	for _, name := range []string{"Content-Length", "Content-Encoding", "Content-MD5", "Digest", "ETag"} {
+		headers.Del(name)
+	}
 	headers.Set("Content-Type", "application/json")
 	return &PassthroughResponse{
 		StatusCode: r.StatusCode,

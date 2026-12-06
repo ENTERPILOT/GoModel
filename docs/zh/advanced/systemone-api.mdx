@@ -122,13 +122,13 @@ Gemini 的 Decisions API 提出的是同样三类问题，因此 `gemini` 决策
 | System One | Gemini Decisions |
 | --- | --- |
 | 字符串类型的 `state` | `input` |
-| 带有图像 `assets` 的 `state` | 文本块和图像块，每张图像位于其引用原本所在的位置 |
-| 其他任何 JSON `state` | `input`，以其 JSON 文本形式 |
+| 带有图像 `assets` 的列表 `state` | 文本块和图像块，每张图像位于其引用原本所在的位置 |
+| 其他任何 JSON `state` | `input`，以其 JSON 文本形式；带有图像 `assets` 时，state 引用图像的每个位置都会放入一个图像块 |
 | `questions` 映射，按顺序 | `questions` 映射；Gemini 不接受的键（包含字母、数字、`_` 和 `-` 以外的字符，或长度超过 64 个字符）会在请求中被替换，并在回答中还原 |
 | 带有 `label` 和 `description` 的 Score `criteria` 等级 | `"label: description"` 字符串 |
 | 回答中的 `usage.input_tokens`、`output_tokens` | Gemini 的 `total_input_tokens`、`total_output_tokens` |
 
-回答中的 `model` 是请求解析后的名称，因为 Gemini 不返回该字段。图像 asset 以内联方式（`data_base64`）或链接方式（`url`）发送；Gemini 不需要
+回答中的 `model` 是请求解析后的名称，因为 Gemini 不返回该字段。图像 asset 以内联方式（`data_base64`）或链接方式（`url`）发送；未声明 `format` 的内联 asset 会根据图像字节确定类型。Gemini 不需要
 `TypeSafe-Danger-Zone-Images` 请求头，网关也不会将其转发给 Google。只有 Gemini API 提供决策功能，因此使用 Vertex AI 后端的 `gemini` 提供商会返回 `400`。
 
 ## 缓存

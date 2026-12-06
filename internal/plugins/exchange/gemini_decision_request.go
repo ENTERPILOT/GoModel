@@ -169,7 +169,7 @@ func geminiDecisionBlock(block gjson.Result, was, now pluginapi.Part) json.RawMe
 		} else {
 			set["uri"] = now.URL
 		}
-	case now.Kind == pluginapi.PartAudio && !bytes.Equal(now.Data, was.Data):
+	case now.Kind == pluginapi.PartAudio && (!bytes.Equal(now.Data, was.Data) || now.MediaType != was.MediaType):
 		set["data"], set["mime_type"] = string(now.Data), now.MediaType
 	default:
 		return json.RawMessage(block.Raw)
