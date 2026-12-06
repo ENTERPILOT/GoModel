@@ -133,7 +133,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, azure, or gemini provider")
 	assert.Empty(t, provider.calls)
 }
 

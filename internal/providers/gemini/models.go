@@ -46,6 +46,10 @@ const maxModelListPages = 20
 
 func geminiModelSupportedMethods(modelID string, methods []string) (supportsGenerate, supportsEmbed, supportsImage bool) {
 	normalized := normalizeGeminiModelID(modelID)
+	if isGeminiDecisionModelID(normalized) {
+		// A decision model generates nothing, whatever methods it lists.
+		return false, false, false
+	}
 	if len(methods) == 0 {
 		isEmbedding := strings.HasPrefix(normalized, "text-embedding-") || strings.HasPrefix(normalized, "gemini-embedding-")
 		isGenerate := (strings.HasPrefix(normalized, "gemini-") && !isEmbedding) || strings.HasPrefix(normalized, "gemma-")
@@ -68,6 +72,29 @@ func isGeminiImageModelID(normalized string) bool {
 	return strings.HasPrefix(normalized, "gemini-") &&
 		(strings.Contains(normalized, "-image-") || strings.HasSuffix(normalized, "-image") ||
 			strings.Contains(normalized, "nano-banana"))
+}
+
+// isGeminiDecisionModelID recognizes the models of Gemini's Decisions API
+// (gemini-decision-1), which answer typed questions with probabilities and
+// serve no generation method.
+func isGeminiDecisionModelID(normalized string) bool {
+	return strings.HasPrefix(normalized, "gemini-decision-")
+}
+
+// geminiDecisionMetadata describes a decision model. It has no generation
+// mode to claim, so like the jev provider's models it is a utility model
+// that only the decision endpoints route to. It reads images.
+func geminiDecisionMetadata(gm geminiModel) *core.ModelMetadata {
+	metadata := &core.ModelMetadata{
+		DisplayName:  strings.TrimSpace(gm.DisplayName),
+		Description:  strings.TrimSpace(gm.Description),
+		Categories:   []core.ModelCategory{core.CategoryUtility},
+		Capabilities: map[string]bool{"vision": true},
+	}
+	if gm.InputTokenLimit > 0 {
+		metadata.ContextWindow = new(gm.InputTokenLimit)
+	}
+	return metadata
 }
 
 // geminiDiscoveredMetadata stamps what the native listing says about a model:
@@ -197,6 +224,15 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			// session type for them.
 			supportsLiveTranslate := p.backend != geminiBackendVertex && isLiveTranslateModel(modelID) &&
 				slices.Contains(gm.SupportedMethods, "bidiGenerateContent")
+
+			// Decision models answer the Decisions API, which only the Gemini
+			// API serves.
+			if isGeminiDecisionModelID(normalizeGeminiModelID(modelID)) {
+				if p.backend != geminiBackendVertex {
+					models = append(models, core.Model{ID: modelID, Object: "model", OwnedBy: "google", Created: now, Metadata: geminiDecisionMetadata(gm)})
+				}
+				continue
+			}
 
 			if (supportsGenerate || supportsEmbed || supportsImage || supportsLiveTranslate) && isGeminiExposedModel(modelID) {
 				models = append(models, core.Model{

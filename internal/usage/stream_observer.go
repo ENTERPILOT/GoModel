@@ -297,6 +297,13 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	if v, ok := usageMap["output_tokens"].(float64); ok {
 		outputTokens = int(v)
 	}
+	// Gemini's Decisions API names its totals this way.
+	if v, ok := usageMap["total_input_tokens"].(float64); ok {
+		inputTokens = int(v)
+	}
+	if v, ok := usageMap["total_output_tokens"].(float64); ok {
+		outputTokens = int(v)
+	}
 	if v, ok := usageMap["total_tokens"].(float64); ok {
 		totalTokens = int(v)
 	}
@@ -396,6 +403,7 @@ func copyExtendedUsageFields(rawData map[string]any, usageMap map[string]any) {
 	for key, value := range usageMap {
 		switch key {
 		case "prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens",
+			"total_input_tokens", "total_output_tokens",
 			"prompt_tokens_details", "completion_tokens_details", "input_tokens_details", "output_tokens_details":
 			continue
 		case "is_byok":

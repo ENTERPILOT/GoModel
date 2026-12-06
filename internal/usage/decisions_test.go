@@ -62,3 +62,22 @@ func TestDecisionsPricing_OnlyAppliesToDecisions(t *testing.T) {
 	require.NotNil(t, entry.OutputCost)
 	assert.InDelta(t, 0.05, *entry.OutputCost, 1e-9)
 }
+
+// Gemini's Decisions API names its totals total_input_tokens and
+// total_output_tokens. They are read as the entry's tokens, not kept as raw
+// members a cost rule would have to account for.
+func TestGeminiDecisionUsage_ReadsTotals(t *testing.T) {
+	body := []byte(`{"answers":{"refund":{"type":"noul","noul":0.9,"confidence":0.9}},` +
+		`"usage":{"total_input_tokens":100000,"input_tokens_by_modality":[{"modality":"text","tokens":100000}],"total_output_tokens":0,"total_tokens":100000}}`)
+
+	entry := extractFromCachedJSONBody(body, "req-1", "gemini-decision-1", "gemini", "/v1beta/decisions",
+		&core.ModelPricing{Currency: "USD", InputPerMtok: new(0.10), OutputPerMtok: new(0.0)})
+	require.NotNil(t, entry)
+	assert.Equal(t, 100000, entry.InputTokens)
+	assert.Zero(t, entry.OutputTokens)
+	assert.Equal(t, 100000, entry.TotalTokens)
+	assert.Equal(t, "gemini-decision-1", entry.Model)
+	assert.Empty(t, entry.RawData)
+	require.NotNil(t, entry.InputCost)
+	assert.InDelta(t, 0.01, *entry.InputCost, 1e-9)
+}

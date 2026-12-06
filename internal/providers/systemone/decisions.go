@@ -14,7 +14,6 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/internal/core"
-	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // maxSystemOneAnswerBytes caps the System One answer read for translation. A
@@ -32,6 +31,10 @@ type Options struct {
 	// ImagesRefusal, when set, refuses a request with images with this
 	// message: the upstream reads text only.
 	ImagesRefusal string
+	// ImageAsset, when set, builds the asset an input_image is sent as, in
+	// place of TypeSafe's inline PNG or JPEG asset: for an upstream that
+	// reads other formats or fetches linked images itself.
+	ImageAsset func(imageURL string) (any, error)
 }
 
 // AnswerDecisions answers an OpenAI Decisions request with System One. The
@@ -54,7 +57,7 @@ func AnswerDecisions(ctx context.Context, req *core.PassthroughRequest, send Sen
 	if err := json.Unmarshal(raw, &decision); err != nil {
 		return nil, core.NewInvalidRequestError("invalid request body: "+err.Error(), err)
 	}
-	plan, err := planSystemOne(&decision)
+	plan, err := planSystemOne(&decision, opts.ImageAsset)
 	if err != nil {
 		return nil, err
 	}
@@ -94,18 +97,5 @@ func AnswerDecisions(ctx context.Context, req *core.PassthroughRequest, send Sen
 		return nil, core.NewProviderError(opts.ProviderType, http.StatusBadGateway, "failed to translate System One answer: "+err.Error(), err)
 	}
 
-	// The body is rewritten, so the upstream's length and encoding no longer
-	// describe it.
-	headers := http.Header(providers.CloneHTTPHeaders(resp.Headers))
-	headers.Del("Content-Length")
-	headers.Del("Content-Encoding")
-	if headers == nil {
-		headers = http.Header{}
-	}
-	headers.Set("Content-Type", "application/json")
-	return &core.PassthroughResponse{
-		StatusCode: resp.StatusCode,
-		Headers:    headers,
-		Body:       io.NopCloser(bytes.NewReader(translated)),
-	}, nil
+	return resp.WithJSONBody(translated), nil
 }

@@ -92,6 +92,13 @@ type SystemOneRequestPatcher interface {
 	PatchSystemOneRequest(ctx context.Context, req *core.SystemOneRequest) (*core.SystemOneRequest, error)
 }
 
+// GeminiDecisionRequestPatcher is an optional TranslatedRequestPatcher
+// capability: it runs the prompt phase over a Gemini Decisions request's
+// input.
+type GeminiDecisionRequestPatcher interface {
+	PatchGeminiDecisionRequest(ctx context.Context, req *core.GeminiDecisionRequest) (*core.GeminiDecisionRequest, error)
+}
+
 // DecisionRequestPatcher is an optional TranslatedRequestPatcher capability:
 // it runs the prompt phase over an OpenAI Decisions request's input.
 type DecisionRequestPatcher interface {

@@ -203,6 +203,17 @@ func describeEndpointPath(path string) EndpointDescriptor {
 			Dialect:          "openai_compat",
 			Operation:        OperationDecisions,
 		}
+	case path == GeminiDecisionsPath:
+		// Gemini's Decisions API. Like System One it has no canonical
+		// translation: the body reaches a Gemini decision model unchanged,
+		// apart from the routed model and guardrail edits to the input, and
+		// is translated to System One for the models that answer that.
+		return EndpointDescriptor{
+			ModelInteraction: true,
+			IngressManaged:   true,
+			Dialect:          "gemini",
+			Operation:        OperationDecisions,
+		}
 	case isRealtimePath(path):
 		// The realtime endpoints relay the provider's schema verbatim: /v1/realtime
 		// upgrades to a websocket, /v1/realtime/calls exchanges WebRTC SDP, and

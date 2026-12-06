@@ -19,6 +19,10 @@ const (
 	GeminiGenerateContentEndpoint       = geminiModelsPathPrefix + "{model}:" + GeminiMethodGenerateContent
 	GeminiStreamGenerateContentEndpoint = geminiModelsPathPrefix + "{model}:" + GeminiMethodStreamGenerateContent
 
+	// GeminiDecisionsPath is Gemini's Decisions API. Unlike the inference
+	// routes it names the model in the body.
+	GeminiDecisionsPath = "/v1beta/decisions"
+
 	geminiModelsPathPrefix = "/v1beta/models/"
 )
 
