@@ -107,7 +107,7 @@ print(decision.answers[0].probability)
 
 Gemini 决策模型提出的是 System One 的那三类问题，因此请求会按 [Jev 和 Kev](#jev-和-kev) 的方式转换，然后发送到 Gemini 的 Decisions API。不同之处在于：
 
-- **图像**可以是 Gemini 能读取的任意图像类型，以 base64 data URL 或 `https` 链接形式发送，链接由 Gemini 自行获取。`detail` 会被忽略。
+- **图像**可以是 Gemini 能读取的任意图像类型，以 base64 data URL 或链接形式发送，链接由 Gemini 自行获取。`detail` 会被忽略。
 - Gemini 不接受的**问题名称**（包含字母、数字、`_` 和 `-` 以外的字符，或长度超过 64 个字符）会在请求中被替换，并在回答中还原。
 - 只有 Gemini API 提供决策功能。使用 [Vertex AI 后端](/zh/providers/vertex)的 `gemini`
   提供商不会列出决策模型，对决策模型的请求会返回 `400`。

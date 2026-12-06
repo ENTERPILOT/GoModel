@@ -140,8 +140,8 @@ type decisionImage struct {
 }
 
 // decisionImageAsset turns an input_image URL into an image asset Gemini
-// reads: a base64 data URL inline, in any image type, and an HTTPS link as a
-// link, with the type its extension names when it names one.
+// reads: a base64 data URL inline, in any image type, and a link as a link,
+// with the type its extension names when it names one.
 func decisionImageAsset(imageURL string) (any, error) {
 	imageURL = strings.TrimSpace(imageURL)
 	rest, inline := strings.CutPrefix(imageURL, "data:")
@@ -158,8 +158,9 @@ func decisionImageAsset(imageURL string) (any, error) {
 	}
 	meta, data, ok := strings.Cut(rest, ",")
 	mediaType, encoding, _ := strings.Cut(meta, ";")
-	if !ok || !strings.EqualFold(encoding, "base64") || data == "" || mediaType == "" {
-		return nil, errors.New("image_url must be a base64 data URL (data:image/png;base64,...)")
+	mediaType = strings.ToLower(mediaType)
+	if !ok || !strings.EqualFold(encoding, "base64") || data == "" || !strings.HasPrefix(mediaType, "image/") {
+		return nil, errors.New("image_url must be a base64 data URL of an image (data:image/png;base64,...)")
 	}
-	return decisionImage{Type: "image", Format: strings.ToLower(mediaType), DataBase64: data}, nil
+	return decisionImage{Type: "image", Format: mediaType, DataBase64: data}, nil
 }

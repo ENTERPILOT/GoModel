@@ -123,7 +123,7 @@ request is translated as for [Jev and Kev](#jev-and-kev) and then sent to
 Gemini's Decisions API. The differences:
 
 - **Images** are sent in any image type Gemini reads, as a base64 data URL or
-  as an `https` link, which Gemini fetches itself. `detail` is ignored.
+  as a link, which Gemini fetches itself. `detail` is ignored.
 - **Question names** Gemini does not accept (anything but letters, digits,
   `_`, and `-`, or longer than 64 characters) are replaced for the request and
   restored in the answer.

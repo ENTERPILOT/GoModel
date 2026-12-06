@@ -433,7 +433,7 @@ prompt 阶段只运行一次，因此故障转移尝试会收到相同的文本�
 | 键 | 必填 | 默认值 | 说明 |
 | --- | -------- | ------- | ----------- |
 | `model` | 是 | | 评判模型：`provider/model`、别名或虚拟模型；可以是聊天模型或决策模型。其用量以来源 `plugin` 计入。 |
-| `engine` | 否 | `auto` | 评判模型的询问方式：`chat`、`decision` 或 `auto`。`auto` 对只回答决策的模型（任何 `jev` 模型、OpenRouter 的决策模型，或所有目标都属于此类的虚拟模型）使用 `decision`，其他情况使用 `chat`。 |
+| `engine` | 否 | `auto` | 评判模型的询问方式：`chat`、`decision` 或 `auto`。`auto` 对只回答决策的模型（任何 `jev` 模型、OpenRouter 或 Gemini 的决策模型，或所有目标都属于此类的虚拟模型）使用 `decision`，其他情况使用 `chat`。 |
 | `user_path` | 否 | 当前请求的路径 | 评判调用在预算和请求日志上所归属的用户路径。 |
 | `prompt` | 否 | 内置策略 | 聊天引擎：评判模型的系统提示词。 |
 | `decision_question` | 否 | 内置策略 | 决策引擎：针对内容提出的“是或否”问题。“是”表示内容违反策略。 |
@@ -743,7 +743,7 @@ guardrails:
 | `/v1/messages` | `system` 字段 | `messages` 数组 |
 | `/v1/decisions` | — | `input`（文本和图像部分） |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input`（文本、图像和音频块） |
+| `/v1beta/decisions` | — | `input`（文本、图像和音频块；视频和文档块会原样透传，护栏无法查看） |
 
 <Tip>
   您无需关心用户调用的是哪个端点。一条护栏规则在所有支持的文本端点上的行为完全一致。

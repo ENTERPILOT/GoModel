@@ -121,6 +121,14 @@ func TestApplyToGeminiDecisionRequest(t *testing.T) {
 			wantInput: `[{"type":"text","text":"John wrote: "},{"type":"image","data":"Ymx1cnJlZA==","mime_type":"image/jpeg","resolution":"low"},{"type":"image","uri":"https://example.com/a.jpg","mime_type":"image/jpeg"},{"type":"text","text":"refund me"}]`,
 		},
 		{
+			name:  "replaced audio keeps the block's other members",
+			input: `[{"type":"text","text":"Call: "},{"type":"audio","data":"UklGRg==","mime_type":"audio/wav","label":"call"}]`,
+			edit: func(p *pluginapi.Prompt) error {
+				return p.SetMedia(GeminiDecisionInputMessageID, 1, "audio/mpeg", []byte("bleeped"))
+			},
+			wantInput: `[{"type":"text","text":"Call: "},{"type":"audio","data":"YmxlZXBlZA==","mime_type":"audio/mpeg","label":"call"}]`,
+		},
+		{
 			name:  "a replaced linked image carries bytes instead of the link",
 			input: blocks,
 			edit: func(p *pluginapi.Prompt) error {

@@ -72,6 +72,45 @@ func TestDecisionFromSystemOne_State(t *testing.T) {
 				{"type": "image", "uri": "https://example.com/box.webp", "mime_type": "image/webp"}
 			]`,
 		},
+		{
+			name:      "a linked image of unstated type is sent with the type Gemini requires",
+			request:   `{"state": ["img"], "assets": {"img": {"type": "image", "url": "https://example.com/photo"}}, "questions": {}}`,
+			wantInput: `[{"type": "image", "uri": "https://example.com/photo", "mime_type": "image/jpeg"}]`,
+		},
+		{
+			name: "a record keeps its images where it refers to them",
+			request: `{"state": {"door": "ref-door", "note": "ref-door is the front door", "tags": ["a", "ref-door"]},
+			           "assets": {"ref-door": {"type": "image", "data_base64": "iVBORw0KGgo="}},
+			           "questions": {}}`,
+			wantInput: `[
+				{"type": "text", "text": "{\"door\":"},
+				{"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"},
+				{"type": "text", "text": ",\"note\":\"ref-door is the front door\",\"tags\":[\"a\","},
+				{"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"},
+				{"type": "text", "text": "]}"}
+			]`,
+		},
+		{
+			name: "a record beside assets it does not use is JSON text",
+			request: `{"state": {"ticket": "late"}, "assets": {"img": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+			           "questions": {}}`,
+			wantInput: `"{\"ticket\": \"late\"}"`,
+		},
+		{
+			name: "records in a list are read for references too",
+			request: `{"state": ["Compare:", {"before": "img"}, 3],
+			           "assets": {"img": {"type": "image", "format": "png", "data_base64": "AAAA"}}, "questions": {}}`,
+			wantInput: `[
+				{"type": "text", "text": "Compare:\n\n{\"before\":"},
+				{"type": "image", "data": "AAAA", "mime_type": "image/png"},
+				{"type": "text", "text": "}\n\n3"}
+			]`,
+		},
+		{
+			name:      "an empty list beside assets is still a state",
+			request:   `{"state": [], "assets": {"img": {"type": "image", "format": "png", "data_base64": "AAAA"}}, "questions": {}}`,
+			wantInput: `"[]"`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,7 +139,7 @@ func TestDecisionFromSystemOne_RefusesWhatGeminiCannotRead(t *testing.T) {
 			want:    `not "audio"`, param: "assets",
 		},
 		{
-			name:    "an inline image without a format",
+			name:    "an inline image without a format whose bytes are no image's",
 			request: `{"state": ["img"], "assets": {"img": {"type": "image", "data_base64": "AAAA"}}, "questions": {}}`,
 			want:    "needs a format", param: "assets",
 		},

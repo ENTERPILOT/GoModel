@@ -190,6 +190,6 @@ curl -s "https://your-gateway/v1beta/decisions" \
 - **Gemini 模型的思考摘要**不会返回，精确的 `thinkingBudget` 会变为上述推理强度级别之一。
 - **生成的图片**不会返回；图片模型请使用 [`/v1/images/generations`](/zh/advanced/images-api)。
 - **不提供：** `countTokens`、`embedContent`、`batchGenerateContent`、Files 和缓存内容 API，以及 Vertex AI 的路径布局；未知方法返回 `404`。不带 `alt=sse` 的 `streamGenerateContent` 返回 `400`。
-- 这些路由**不会查询响应缓存**。
+- 生成路由**不会查询响应缓存**。
 
 设计依据以及通往 Gemini 的原生路径会带来什么，参见 [ADR-0017](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0017-gemini-api-ingress.md)。
