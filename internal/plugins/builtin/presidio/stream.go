@@ -76,17 +76,13 @@ func (p *Plugin) OnStreamEvent(ctx context.Context, x *pluginapi.Exchange, ev *p
 	if rep.blocked != "" {
 		return pluginapi.Terminate(p.enforcement.Reject(CodeBlocked, rep.detail())), nil
 	}
+	// Whether or not this window changed, a placeholder may straddle two
+	// windows, which no window counts: the end of what went out last is
+	// the tail, and both are read together before the tail moves on.
+	p.countAcross(x, ev, m, rep, out)
 	if out == ev.Text {
-		// Nothing changed: a placeholder may still straddle two windows,
-		// which no window counts — the tail of the last one is kept and
-		// both are read together.
-		p.countAcross(x, ev, m, rep)
 		return pluginapi.Pass(), nil
 	}
-	// Rewritten: the end of what was written out is the tail, so a
-	// placeholder that begins after a rewritten entity is read with the
-	// next window too.
-	p.keepTail(x, ev, out)
 	return pluginapi.Replace(out), nil
 }
 
@@ -225,9 +221,11 @@ func tailKey(ev *pluginapi.StreamEvent) string {
 }
 
 // countAcross counts the placeholders in the tail of the window before
-// and this one, without the overlap the host shows again. The count is
-// for the cache only — a placeholder whole in the tail counts twice.
-func (p *Plugin) countAcross(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping, rep *report) {
+// and this one's output, without the overlap the host shows again — the
+// tail of what went out last. The count is for the cache only: a
+// placeholder whole in the tail counts twice. The end of the output is
+// the next tail.
+func (p *Plugin) countAcross(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m *mapping, rep *report, out string) {
 	t := p.tails(x)
 	if t == nil {
 		return
@@ -236,33 +234,18 @@ func (p *Plugin) countAcross(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, m
 	t.mu.Lock()
 	before := t.tail[k]
 	t.mu.Unlock()
-	combined := before + ev.Text[runeBytes(ev.Text, ev.Overlap):]
+	combined := before + out[runeBytes(out, ev.Overlap):]
 	if n := m.format.countIn(combined, ev.Kind == pluginapi.EventToolCallDelta); n > 0 {
 		rep.mu.Lock()
 		rep.left += n
 		rep.mu.Unlock()
 	}
-	if len(combined) > windowTail {
-		combined = combined[len(combined)-windowTail:]
+	tail := out
+	if len(tail) > windowTail {
+		tail = tail[len(tail)-windowTail:]
 	}
 	t.mu.Lock()
-	t.tail[k] = combined
-	t.mu.Unlock()
-}
-
-// keepTail keeps the end of a rewritten window: the host shows the tail
-// of what was written out as the next window's overlap, so the next
-// window's new text continues it.
-func (p *Plugin) keepTail(x *pluginapi.Exchange, ev *pluginapi.StreamEvent, out string) {
-	t := p.tails(x)
-	if t == nil {
-		return
-	}
-	if len(out) > windowTail {
-		out = out[len(out)-windowTail:]
-	}
-	t.mu.Lock()
-	t.tail[tailKey(ev)] = out
+	t.tail[k] = tail
 	t.mu.Unlock()
 }
 

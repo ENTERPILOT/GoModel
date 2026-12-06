@@ -114,6 +114,37 @@ func TestUnmappedArgumentKeys(t *testing.T) {
 	assert.True(t, d.NoStore, "a key the client receives as it is")
 	assert.NotContains(t, d.Detail, "unmapped", "allow counts nothing, as for a value")
 
+	// Arguments that are not an object or array — a string the host
+	// wrapped around bare text — are never rewritten, but counted.
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "block"}`)
+	d, err = p.OnResponse(context.Background(), call(`"lookup <PERSON_9>"`))
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action, "bare-text arguments are counted as they are")
+
+	// A placeholder split across two text parts of one choice.
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "block"}`)
+	x = plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{
+		{Kind: pluginapi.PartText, Text: "Hi <PERSON_"},
+		{Kind: pluginapi.PartText, Text: "9>."},
+	}
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionBlock, d.Action, "whole in the choice, in no part")
+
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "replace", "unmapped_text": "[Name]"}`)
+	x = plugintest.Exchange(nil, plugintest.Completion(""))
+	x.Response.Choices[0].Message.Parts = []pluginapi.Part{
+		{Kind: pluginapi.PartText, Text: "Hi <PERSON_"},
+		{Kind: pluginapi.PartText, Text: "9>."},
+	}
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, pluginapi.ActionAllow, d.Action)
+	assert.Equal(t, "Hi <PERSON_9>.", x.Response.Text(0), "no part matches, so nothing is replaced")
+	assert.True(t, d.NoStore, "but counted")
+	assert.Equal(t, 1, d.Detail.(map[string]any)["unmapped"], "once")
+
 	// With a blocking entity and action: respond, the unmapped block wins.
 	p = newPlugin(t, a, `{"restore": true, "unmapped": "block", "block_entities": ["PERSON"], "action": "respond", "message": "No."}`)
 	d, err = p.OnResponse(context.Background(), call(`{"q": "Ann <PERSON_9>"}`))
@@ -178,7 +209,6 @@ func TestUnmappedStream(t *testing.T) {
 	assert.Equal(t, `{"<PERSON_7>":1,"<PERSON_8>":2}`, res.ToolArguments[0][0], "streamed arguments stay as they are")
 	assert.True(t, res.End.NoStore, "counted, and kept out of the cache")
 
-
 	// A placeholder split across two text windows, which no window
 	// matches: read with the tail of the window before, for the cache.
 	split := newPlugin(t, a, `{"restore": true, "unmapped": "replace", "unmapped_text": "[Name]", "stream_chunk": 0, "stream_lookbehind": 0}`)
@@ -200,6 +230,17 @@ func TestUnmappedStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Hi [Name] <PERSON_8>.", res.Text[0], "the first is replaced, the split one passes as it is")
 	assert.True(t, res.End.NoStore, "seen with the rewritten window's end")
+
+	// A window rewritten for another entity: the placeholder that began
+	// in the window before is still read with it.
+	sq := plugintest.Exchange(nil, nil)
+	res, err = plugintest.RunStream(context.Background(), split, sq, []*pluginapi.StreamEvent{
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "Hi <PERSON_"},
+		{Kind: pluginapi.EventTextDelta, Choice: 0, Text: "7>. Ann"},
+		{Kind: pluginapi.EventFinish, Choice: 0}})
+	require.NoError(t, err)
+	assert.Equal(t, "Hi <PERSON_7>. [Name]", res.Text[0])
+	assert.True(t, res.End.NoStore, "counted across the rewritten window")
 }
 
 func TestUnmappedConfigErrors(t *testing.T) {

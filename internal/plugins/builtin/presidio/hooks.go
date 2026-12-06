@@ -258,6 +258,16 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}); ok {
 				j.keep = keep
 				jobs = append(jobs, j)
+			} else if n := m.format.countIn(string(part.ToolCall.Arguments), true); n > 0 {
+				// Neither object nor array — a string the host wrapped around
+				// bare text, or raw bytes: counted as the text it is, and
+				// never rewritten (the client would not run it as JSON).
+				rep.mu.Lock()
+				rep.left += n
+				rep.mu.Unlock()
+				if !keep && p.unmapped != UnmappedAllow {
+					rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
+				}
 			}
 		}
 	}
@@ -287,6 +297,26 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 	}
 	if err := p.run(ctx, jobs, m, rep, pass{restore: p.restore, requestID: x.Meta.RequestID}); err != nil {
 		return pluginapi.Decision{}, err
+	}
+	// After the parts were rewritten: a placeholder split across two text
+	// parts of one choice is whole in the choice and in no part — what
+	// the choice holds beyond its parts was counted nowhere.
+	for i := range x.Response.Choices {
+		whole := m.format.countIn(x.Response.Text(i), false)
+		sum := 0
+		for _, part := range x.Response.Choices[i].Message.Parts {
+			if part.Kind == pluginapi.PartText {
+				sum += m.format.countIn(part.Text, false)
+			}
+		}
+		if extra := whole - sum; extra > 0 {
+			rep.mu.Lock()
+			rep.left += extra
+			rep.mu.Unlock()
+			if p.unmapped != UnmappedAllow {
+				rep.recordUnmapped(unit{choice: i}, extra, p.unmapped == UnmappedBlock)
+			}
+		}
 	}
 	return p.decide(rep), nil
 }
