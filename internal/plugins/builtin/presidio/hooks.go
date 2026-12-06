@@ -258,15 +258,18 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}); ok {
 				j.keep = keep
 				jobs = append(jobs, j)
-			} else if n := m.format.countIn(string(part.ToolCall.Arguments), true); n > 0 {
-				// Neither object nor array — a string the host wrapped around
-				// bare text, or raw bytes: counted as the text it is, and
-				// never rewritten (the client would not run it as JSON).
-				rep.mu.Lock()
-				rep.left += n
-				rep.mu.Unlock()
-				if !keep && p.unmapped != UnmappedAllow {
-					rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
+			} else if _, _, ok := argStrings(part.ToolCall.Arguments); !ok {
+				// Not decodable as an object or array — a string the host
+				// wrapped around bare text, or raw bytes: counted as the
+				// text it is, and never rewritten. An object without string
+				// values is decodable: its keys were counted above.
+				if n := m.format.countIn(string(part.ToolCall.Arguments), true); n > 0 {
+					rep.mu.Lock()
+					rep.left += n
+					rep.mu.Unlock()
+					if !keep && p.unmapped != UnmappedAllow {
+						rep.recordUnmapped(unit{choice: i}, n, p.unmapped == UnmappedBlock)
+					}
 				}
 			}
 		}

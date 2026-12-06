@@ -121,6 +121,14 @@ func TestUnmappedArgumentKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pluginapi.ActionBlock, d.Action, "bare-text arguments are counted as they are")
 
+	// An object without string values is decodable: its key counts once.
+	p = newPlugin(t, a, `{"restore": true, "unmapped": "replace", "unmapped_text": "[Name]"}`)
+	x = call(`{"<PERSON_9>": 1}`)
+	d, err = p.OnResponse(context.Background(), x)
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.Detail.(map[string]any)["unmapped"], "the key, once")
+	assert.True(t, d.NoStore)
+
 	// A placeholder split across two text parts of one choice.
 	p = newPlugin(t, a, `{"restore": true, "unmapped": "block"}`)
 	x = plugintest.Exchange(nil, plugintest.Completion(""))
