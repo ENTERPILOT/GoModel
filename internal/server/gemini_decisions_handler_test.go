@@ -10,6 +10,7 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -243,6 +244,7 @@ func TestGeminiDecisions_RefusesMediaTheModelCannotRead(t *testing.T) {
 		{name: "audio", input: `[{"type":"audio","uri":"https://example.com/call.wav","mime_type":"audio/wav"}]`, want: "does not read audio blocks"},
 		{name: "a document", input: `{"type":"document","data":"JVBERi0=","mime_type":"application/pdf"}`, want: "does not read document blocks"},
 		{name: "a linked image", input: `[{"type":"image","uri":"https://example.com/a.png","mime_type":"image/png"}]`, want: "does not read linked images"},
+		{name: "an image that is not a PNG or JPEG", input: `[{"type":"image","data":"UklGRg==","mime_type":"image/webp"}]`, want: "does not read image/webp images"},
 		{name: "an image on a text-only server", input: `[{"type":"image","data":"iVBORw0KGgo=","mime_type":"image/png"}]`, want: "does not read images"},
 	}
 	for _, tt := range tests {
@@ -263,6 +265,23 @@ func TestGeminiDecisions_RefusesMediaTheModelCannotRead(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+// A request whose first target cannot read its media starts at the first
+// failover target that can, as on /v1/decisions: a System One model in front
+// of Gemini does not cost the caller an image only Gemini reads.
+func TestGeminiDecisions_StartsAtTheTargetThatReadsTheMedia(t *testing.T) {
+	provider := newGeminiDecisionsProvider()
+	failovers := failoverResolverStub{selectors: []core.ModelSelector{{Provider: "gemini", Model: "gemini-decision-1"}}}
+	handler := newHandler(provider, nil, nil, nil, nil, nil, failovers, nil)
+
+	c, rec := echotest.Post(t, "/v1beta/decisions", `{"model":"kev/kev-latest","input":[{"type":"image","data":"UklGRg==","mime_type":"image/webp"}],"questions":`+geminiDecisionQuestions+`}`)
+	require.NoError(t, handler.GeminiDecisions(c))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, provider.lastPassthroughReq, "the System One model is skipped")
+	require.Equal(t, []string{"decisions"}, provider.endpoints)
+	assert.Equal(t, "image/webp", gjson.Get(provider.bodies[0], "input.0.mime_type").String())
 }
 
 // geminiInputRedactingPatcher stands in for an anonymizing guardrail.
@@ -352,8 +371,10 @@ func TestGeminiDecisionBodyMedia(t *testing.T) {
 		{name: "a string", input: `"late"`},
 		{name: "text blocks", input: `[{"type":"text","text":"late"}]`},
 		{name: "an inline image", input: `[{"type":"image","data":"AAAA","mime_type":"image/png"}]`, want: geminiDecisionMedia{images: decisionImages{any: true}}},
+		{name: "an inline image System One cannot read", input: `[{"type":"image","data":"AAAA","mime_type":"image/webp"},{"type":"image","data":"AAAA"}]`,
+			want: geminiDecisionMedia{images: decisionImages{any: true}, imageType: "image/webp"}},
 		{name: "a linked image", input: `{"type":"image","uri":"https://example.com/a.png"}`, want: geminiDecisionMedia{images: decisionImages{any: true, links: true}}},
-		{name: "video beside an image", input: `[{"type":"image","data":"AAAA"},{"type":"video","uri":"https://example.com/a.mp4"},{"type":"audio","data":"AAAA"}]`,
+		{name: "video beside an image", input: `[{"type":"image","data":"AAAA","mime_type":"image/jpeg"},{"type":"video","uri":"https://example.com/a.mp4"},{"type":"audio","data":"AAAA"}]`,
 			want: geminiDecisionMedia{images: decisionImages{any: true}, other: "video"}},
 	}
 	for _, tt := range tests {

@@ -166,6 +166,10 @@ func (s *translatedInferenceService) sendGeminiDecision(
 // geminiDecisionMedia describes the media a Gemini Decisions input holds.
 type geminiDecisionMedia struct {
 	images decisionImages
+	// imageType is the MIME type of the first inline image that is not a
+	// PNG or JPEG, which only Gemini's own models read; "" when there is
+	// none.
+	imageType string
 	// other names the first block of a kind only Gemini's own models read
 	// (audio, video, document); "" when the input holds none.
 	other string
@@ -182,6 +186,13 @@ func geminiDecisionBodyMedia(body []byte) geminiDecisionMedia {
 			media.images.any = true
 			if block.Get("data").String() == "" {
 				media.images.links = true
+			} else if mimeType := block.Get("mime_type").String(); media.imageType == "" {
+				if _, ok := geminiapi.SystemOneImageFormat(mimeType); !ok {
+					media.imageType = strings.TrimSpace(mimeType)
+					if media.imageType == "" {
+						media.imageType = "untyped"
+					}
+				}
 			}
 		default:
 			if media.other == "" {
@@ -203,12 +214,13 @@ func geminiDecisionBodyMedia(body []byte) geminiDecisionMedia {
 
 // readsGeminiDecisionMedia reports whether the model may read the input's
 // media. Gemini's own models read every block. A System One model reads
-// text, and an inline image when its provider reads images; see readsImages.
+// text, and an inline PNG or JPEG image when its provider reads images; see
+// readsImages.
 func (s *translatedInferenceService) readsGeminiDecisionMedia(selector core.ModelSelector, providerType string, media geminiDecisionMedia) bool {
 	if strings.TrimSpace(providerType) == geminiProviderType {
 		return true
 	}
-	if media.other != "" || media.images.links {
+	if media.other != "" || media.images.links || media.imageType != "" {
 		return false
 	}
 	if !media.images.any {
@@ -226,6 +238,8 @@ func unreadableGeminiDecisionMediaError(resolution *core.RequestModelResolution,
 		what = media.other + " blocks"
 	case media.images.links:
 		what = "linked images; send each image inline as base64 data"
+	case media.imageType != "":
+		what = media.imageType + " images; send each image as a PNG or JPEG"
 	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
 		"model %q does not read %s; send text only, or use a model that reads them, such as gemini-decision-1",

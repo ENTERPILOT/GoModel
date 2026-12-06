@@ -528,6 +528,19 @@ func stateFromInput(input gjson.Result) (state, assets []byte, err error) {
 	return state, assetsOut.bytes(), err
 }
 
+// SystemOneImageFormat returns the System One asset format for an image
+// block's MIME type, and false for a type System One does not read: it takes
+// PNG and JPEG only.
+func SystemOneImageFormat(mimeType string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/png":
+		return "png", true
+	case "image/jpeg", "image/jpg":
+		return "jpg", true
+	}
+	return "", false
+}
+
 // assetFromImageBlock turns a Gemini image block into a System One image
 // asset. System One takes PNG or JPEG bytes inline; the gateway does not
 // fetch a linked image for it.
@@ -536,13 +549,9 @@ func assetFromImageBlock(block gjson.Result) ([]byte, error) {
 	if data == "" {
 		return nil, errors.New("a System One model takes images inline: send the image as base64 data, not a uri")
 	}
-	var format string
-	switch mimeType := strings.ToLower(strings.TrimSpace(block.Get("mime_type").String())); mimeType {
-	case "image/png":
-		format = "png"
-	case "image/jpeg", "image/jpg":
-		format = "jpg"
-	default:
+	mimeType := block.Get("mime_type").String()
+	format, ok := SystemOneImageFormat(mimeType)
+	if !ok {
 		return nil, fmt.Errorf("a System One model reads PNG and JPEG images, not %q", mimeType)
 	}
 	var asset objectWriter
