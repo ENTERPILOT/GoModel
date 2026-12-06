@@ -588,7 +588,10 @@ func BenchmarkRequestBodyBytes_PastCaptureLimit(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(reqBody)))
 	for b.Loop() {
+		// Building the request is not what is measured.
+		b.StopTimer()
 		c := largeBodyTestContext(b, bytes.NewReader(reqBody))
+		b.StartTimer()
 		// One request reads its body several times: tag stripping, model
 		// validation, then the handler's decode.
 		for range 3 {
