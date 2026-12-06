@@ -147,12 +147,19 @@ func TestDecisionFromSystemOne_RenamesKeysGeminiRefuses(t *testing.T) {
 	})
 	assert.Equal(t, []string{"question_1", "question_2", "question_3"}, keys)
 
+	// Gemini answers in an order of its own; the caller's is restored.
 	answer, err := plan.Answer([]byte(`{"answers": {
+		"question_3": {"type": "noul", "noul": 0.5, "confidence": 0.5},
 		"question_1": {"type": "noul", "noul": 0.9, "confidence": 0.9},
-		"question_2": {"type": "noul", "noul": 0.2, "confidence": 0.8},
-		"question_3": {"type": "noul", "noul": 0.5, "confidence": 0.5}
+		"question_2": {"type": "noul", "noul": 0.2, "confidence": 0.8}
 	}, "usage": {"total_input_tokens": 30, "total_output_tokens": 0, "total_tokens": 30}}`))
 	require.NoError(t, err)
+	var answered []string
+	gjson.GetBytes(answer, "answers").ForEach(func(key, _ gjson.Result) bool {
+		answered = append(answered, key.String())
+		return true
+	})
+	assert.Equal(t, []string{"is damaged?", "question_2", "zwrot.towaru"}, answered)
 	assert.JSONEq(t, `{
 		"model": "gemini-decision-1",
 		"answers": {

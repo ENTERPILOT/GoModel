@@ -32,6 +32,7 @@ type geminiDecisionsProvider struct {
 	*mockProvider
 	endpoints []string
 	bodies    []string
+	headers   []http.Header
 }
 
 func newGeminiDecisionsProvider() *geminiDecisionsProvider {
@@ -79,6 +80,7 @@ func (p *geminiDecisionsProvider) GeminiDecisions(_ context.Context, _ string, r
 	}
 	p.endpoints = append(p.endpoints, req.Endpoint)
 	p.bodies = append(p.bodies, string(raw))
+	p.headers = append(p.headers, req.Headers)
 	answer := geminiDecisionAnswer
 	if req.Endpoint == core.DecisionsSystemOneEndpoint {
 		answer = systemOneAnswer
@@ -92,6 +94,33 @@ func (p *geminiDecisionsProvider) GeminiDecisions(_ context.Context, _ string, r
 
 var geminiDecisionAliases = systemOneAliasResolver{
 	"classifier": {Provider: "gemini", Model: "gemini-decision-1"},
+}
+
+// Gemini clients send the gateway's key as x-goog-api-key. It authenticates
+// them to the gateway and goes no further, whichever provider answers; other
+// request headers are forwarded.
+func TestGeminiDecisions_KeepsTheGatewayKeyFromProviders(t *testing.T) {
+	for _, model := range []string{"gemini/gemini-decision-1", "kev/kev-latest"} {
+		t.Run(model, func(t *testing.T) {
+			provider := newGeminiDecisionsProvider()
+			handler := NewHandler(provider, nil, nil, nil)
+
+			c, rec := echotest.Post(t, "/v1beta/decisions", geminiDecisionBody(model),
+				echotest.WithHeader("x-goog-api-key", "gateway-key"), echotest.WithHeader("X-Trace", "t-1"))
+			require.NoError(t, handler.GeminiDecisions(c))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			var sent http.Header
+			if len(provider.headers) > 0 {
+				sent = provider.headers[0]
+			} else {
+				require.NotNil(t, provider.lastPassthroughReq)
+				sent = provider.lastPassthroughReq.Headers
+			}
+			assert.Empty(t, sent.Values("x-goog-api-key"))
+			assert.Equal(t, "t-1", sent.Get("X-Trace"))
+		})
+	}
 }
 
 // A Gemini Decisions request for a Gemini decision model reaches the

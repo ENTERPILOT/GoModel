@@ -1,9 +1,9 @@
 ---
 title: "Gemini API"
-description: "将 Google Gen AI SDK 客户端指向 GoModel：generateContent 和 streamGenerateContent 请求会被路由到任意已配置的提供商，同时应用预算、护栏、故障转移和用量追踪。"
+description: "将 Google Gen AI SDK 客户端指向 GoModel：generateContent 和 streamGenerateContent 请求会被路由到任意已配置的提供商，Gemini Decisions 请求则会被路由到决策模型，同时应用预算、护栏、故障转移和用量追踪。"
 icon: "sparkles"
 tag: "Beta"
-keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API 转换", "API translation"]
+keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API 转换", "API translation", "Gemini Decisions API", "gemini-decision-1"]
 ---
 
 ## 概览
@@ -25,6 +25,7 @@ keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-gen
 | `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | 以 SSE 流式返回响应，每个事件一个 `GenerateContentResponse`。必须带 `alt=sse`；SDK 会发送它。 |
 | `GET /v1beta/models` | 以 Gemini 列表格式返回与 `GET /v1/models` 相同的目录，一页返回全部。 |
 | `GET /v1beta/models/{model}` | 以 Gemini 模型格式返回单个模型。 |
+| `POST /v1beta/decisions` | 由决策模型回答类型化问题；参见 [Decisions](#decisions)。 |
 
 `{model}` 是 GoModel 提供的任意模型 ID：`gemini-2.5-flash`、`openai/gpt-4o-mini`、虚拟模型名称。模型列表返回的是资源名称（`models/openai/gpt-4o-mini`）：可以原样传给 SDK，在 REST 路径中则将其接在 `/v1beta/` 之后。
 
@@ -113,13 +114,76 @@ console.log(response.text);
 | `store` | 作为 Chat Completions 的 `store` 标志转发，含义相同：提供商是否可以保留该请求。 |
 | `usageMetadata` | `promptTokenCount`（整个提示词，包含缓存的 Token）、`cachedContentTokenCount`、`candidatesTokenCount`、`thoughtsTokenCount`、`totalTokenCount`，适用于所有提供商。 |
 
+## Decisions
+
+`POST /v1beta/decisions` 提供 [Gemini 的 Decisions API](https://aistudio.google.com/docs/decisions-api)：请求包含一个 `input` 和一个由类型化问题组成的映射（`noul`、`choice`、`score`），每个回答都是经过校准的概率，而不是文本。它不会被转换为聊天请求，因此只有决策模型才能回答：
+
+| 模型 | 作答方式 |
+| --- | --- |
+| [`gemini` 提供商](/zh/providers/gemini#决策模型)上的 `gemini-decision-1` | 原生方式：请求体到达 Google 时，只有 `model`（解析后的名称）和 `input`（如果护栏修改了它）会有变化 |
+| [System One](/zh/advanced/systemone-api#模型) 模型：Jev、Kev、OpenRouter 的决策模型、Azure 的 Microsoft-Decision-1 | 通过 System One，双向转换 |
+
+只要配置了 `gemini`、`jev`、`openrouter` 或 `azure` 提供商，该端点即可使用。否则，它会返回 `404`。
+
+```bash
+curl -s "https://your-gateway/v1beta/decisions" \
+  -H "x-goog-api-key: $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-decision-1",
+    "input": "Shoes arrived two weeks late and in the wrong size. Also I see two charges on my card.",
+    "questions": {
+      "escalate":    {"type": "noul", "instructions": "Does this need urgent human attention?"},
+      "department":  {"type": "choice", "instructions": "Which team should handle this?",
+                      "criteria": {"returns": "Exchanges, wrong items",
+                                   "shipping": "Delivery status, delays",
+                                   "billing": "Charges, invoices"}},
+      "frustration": {"type": "score", "instructions": "How frustrated is the customer?",
+                      "criteria": ["Calm", "Frustrated", "Very angry"]}
+    }
+  }'
+```
+
+```json
+{
+  "answers": {
+    "escalate":    {"type": "noul", "noul": 0.93, "confidence": 0.93},
+    "department":  {"type": "choice", "choice": "returns", "confidence": 0.21,
+                    "probabilities": {"billing": 0.25, "returns": 0.47, "shipping": 0.28}},
+    "frustration": {"type": "score", "score": 1.44, "confidence": 0.78,
+                    "legend": {"0": "Calm", "1": "Frustrated", "2": "Very angry"},
+                    "probabilities": {"0": 0.0, "1": 0.56, "2": 0.44}}
+  },
+  "usage": {"total_input_tokens": 101, "total_output_tokens": 0, "total_tokens": 101}
+}
+```
+
+网关会解析 `model`（包括[虚拟模型](/zh/features/virtual-models)），应用调用方的允许列表、速率限制和预算，对 `input` 运行提示词[护栏](/zh/advanced/guardrails)，通过精确[响应缓存](/zh/features/cache)响应相同的请求，在出现可用性错误时故障转移到下一个目标，并以实际作答的模型记录请求日志条目（请求类型为 **Decisions**）和用量。用量按该模型自身的费率计算成本。
+
+`gemini-decision-1` 可以读取 Google 文档中列出的所有输入块：文本、图片、音频、视频和 PDF 文档。System One 模型收到的是转换后的请求，并存在以下限制：
+
+| Gemini Decisions | System One |
+| --- | --- |
+| `input` 字符串或文本块，按 Gemini 的方式拼接 | `state` |
+| 内联的 PNG 或 JPEG 图片块（`data`） | 图片资源，放在 state 中该块原本所在的位置；仅限托管版 Jev |
+| 链接图片（`uri`）、其他图片类型、音频、视频或文档块 | 无法表达：返回 `400` 并指明 `input` |
+| `noul` 的 `criteria`（`true_description`、`false_description`） | 追加到该问题的 `instructions` 之后 |
+| `choice` 和 `score` 的 `criteria` | `criteria`，保持不变，只是空的选项描述会变为 `null` |
+| 以文本块形式给出的 `instructions` | 单个字符串 |
+
+转换后的回答采用 Gemini 的格式：没有 `model`，每个 `noul` 都带有 `confidence`，每个 `score` 都带有 `legend`，`usage` 只包含总数，不含按模态的细分。
+
+[故障转移](/zh/features/failover)链可以混合这两类模型。无法读取请求中媒体的目标会被跳过，且不消耗尝试次数；如果第一个目标无法读取，请求会从第一个可以读取的目标开始，因此一个虚拟模型就可以将文本发送给 Kev，将其余所有内容发送给 `gemini-decision-1`。
+
+如需以其他请求格式访问相同的模型，请使用 OpenAI 的 [Decisions API](/zh/advanced/decisions-api) 或 [System One API](/zh/advanced/systemone-api)；GoModel 会在这三者之间相互转换。
+
 ## 成本追踪与请求日志
 
 请求的追踪和日志记录方式与兼容 OpenAI 的路由相同，成本根据处理请求的提供商计算。由于请求路径中包含模型，用量和请求日志都将这些路由记录在路径模板下，即 `/v1beta/models/{model}:generateContent` 和 `/v1beta/models/{model}:streamGenerateContent`，因此一个筛选条件即可覆盖所有模型。模型记录在单独的字段中。
 
 ## 限制
 
-每个请求都会经由 GoModel 的规范聊天类型进行转换，路由到 Gemini 模型的请求也不例外。因此，没有规范对应项的 Gemini 功能目前尚不可用：
+每个生成请求都会经由 GoModel 的规范聊天类型进行转换，路由到 Gemini 模型的请求也不例外。因此，没有规范对应项的 Gemini 功能目前尚不可用：
 
 - **以 `400` 拒绝：** `cachedContent`、内置工具（`googleSearch`、`codeExecution`、`urlContext` 等）、`fileData` 部分（Files API 和 YouTube URI）、`executableCode` 和 `codeExecutionResult` 部分、非空的 `functionResponse.parts`、模型轮次或系统指令中的媒体、大于 1 的 `candidateCount`、`TEXT` 以外的 `responseModalities`，以及 `text/plain` 和 `application/json` 以外的 `responseMimeType` 值。
 - **忽略：** `topK`、`safetySettings`（处理请求的提供商自身的安全默认设置生效），以及其他没有可移植对应项的调优参数，例如 `logprobs`、`mediaResolution` 和 `videoMetadata`。

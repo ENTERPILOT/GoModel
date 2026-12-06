@@ -1,8 +1,8 @@
 ---
 title: "Decisions API"
-description: "Ask typed predicate, choice, and score questions through GoModel with OpenAI's Decisions API, answered by OpenAI, Jev / Kev, OpenRouter's decision models, or Azure's gpt-6-luna and Microsoft-Decision-1."
+description: "Ask typed predicate, choice, and score questions through GoModel with OpenAI's Decisions API, answered by OpenAI, Jev / Kev, OpenRouter's decision models, Azure's gpt-6-luna and Microsoft-Decision-1, or Gemini's gemini-decision-1."
 icon: "list-check"
-keywords: ["Decisions", "decisions API", "gpt-6-luna", "predicate", "choice", "score", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["Decisions", "decisions API", "gpt-6-luna", "predicate", "choice", "score", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/decisions` serves [OpenAI's Decisions API](https://developers.openai.com/api/docs/guides/decisions):
@@ -11,8 +11,9 @@ list of typed questions, and each answer is a probability, a choice, or a
 score instead of free text.
 
 The endpoint is available once an `openai`, [`jev`](/providers/jev),
-`openrouter`, or [`azure`](/providers/azure#decision-models)
-provider is configured. Without one, it answers `404`.
+`openrouter`, [`azure`](/providers/azure#decision-models), or
+[`gemini`](/providers/gemini#decision-models) provider is configured. Without
+one, it answers `404`.
 
 | Provider | How it answers |
 | --- | --- |
@@ -20,6 +21,7 @@ provider is configured. Without one, it answers `404`.
 | `jev` (hosted Jev, self-hosted Kev) | Through [System One](/advanced/systemone-api), translated both ways; images on hosted Jev only |
 | `openrouter` | Its System One decision models (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), translated the same way; text only. OpenRouter's chat models do not answer it |
 | `azure` | `gpt-6-luna` deployments natively, at Foundry's `/openai/v1/decisions`; Microsoft-Decision-1 deployments through Foundry's System One endpoint, translated like `jev`, text and JSON only |
+| `gemini` | Its decision models (`gemini/gemini-decision-1`) through [Gemini's Decisions API](/advanced/gemini-api#decisions), translated both ways; text and images, inline or linked. Gemini's chat models do not answer it |
 
 Either way the answer is OpenAI's shape, so the OpenAI SDKs work unchanged.
 
@@ -114,6 +116,21 @@ Some parts of a request translate with limits:
 - Upstream errors keep TypeSafe's status and message; a malformed question
   names its System One key.
 
+## Gemini
+
+A Gemini decision model asks System One's three kinds of question, so the
+request is translated as for [Jev and Kev](#jev-and-kev) and then sent to
+Gemini's Decisions API. The differences:
+
+- **Images** are sent in any image type Gemini reads, as a base64 data URL or
+  as an `https` link, which Gemini fetches itself. `detail` is ignored.
+- **Question names** Gemini does not accept (anything but letters, digits,
+  `_`, and `-`, or longer than 64 characters) are replaced for the request and
+  restored in the answer.
+- Only the Gemini API serves decisions. A `gemini` provider on the
+  [Vertex AI backend](/providers/vertex) does not list decision models, and a
+  request for one returns `400`.
+
 ## What the gateway does
 
 Like [System One](/advanced/systemone-api#what-the-gateway-does), the endpoint
@@ -167,8 +184,8 @@ virtual_models:
 
 | Situation | Result |
 | --- | --- |
-| No `openai`, `jev`, `openrouter`, or `azure` provider configured | `404` |
-| A chat model on OpenRouter | `400 invalid_request_error`: only its decision models answer Decisions |
+| No `openai`, `jev`, `openrouter`, `azure`, or `gemini` provider configured | `404` |
+| A chat model on OpenRouter or Gemini | `400 invalid_request_error`: only their decision models answer Decisions |
 | `model` missing | `400` |
 | Model on a provider without a Decisions API (including through a virtual model) | `400 invalid_request_error`; the gateway logs a warning |
 | An image sent to a text-only model (Kev), an image link or a non-PNG/JPEG image sent to a `jev` model, or another request System One cannot express | `400 invalid_request_error` naming the field |

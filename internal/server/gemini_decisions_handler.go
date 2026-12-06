@@ -107,6 +107,10 @@ func (s *translatedInferenceService) serveGeminiDecisions(c *echo.Context) error
 	return s.dispatchNativeJSONWithCache(c, geminiDecisionsRoute, workflow, body, func() error {
 		return s.dispatchNativeJSON(c, geminiDecisionsRoute, workflow, eligible,
 			func(ctx context.Context, selector core.ModelSelector, providerType, providerName string, headers http.Header) (*core.PassthroughResponse, error) {
+				// Gemini clients send the gateway's own key in this header.
+				// It must not reach a provider, where it would also replace
+				// the provider's key.
+				headers.Del("x-goog-api-key")
 				return s.sendGeminiDecision(ctx, selector, providerType, providerName, headers, body)
 			})
 	})

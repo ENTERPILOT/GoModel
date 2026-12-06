@@ -41,7 +41,8 @@ func decisionRequest(endpoint, body string) *core.PassthroughRequest {
 		Operation: "decisions",
 		Model:     "gemini-decision-1",
 		Body:      io.NopCloser(strings.NewReader(body)),
-		Headers:   http.Header{"Content-Type": {"application/json"}, "X-Trace": {"t-1"}},
+		// A caller's key in Gemini's header must never replace the provider's.
+		Headers: http.Header{"Content-Type": {"application/json"}, "X-Trace": {"t-1"}, "X-Goog-Api-Key": {"callers-gateway-key"}},
 	}
 }
 
