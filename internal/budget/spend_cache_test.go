@@ -529,6 +529,31 @@ func TestSpendCacheKeepsTheLaterSpend(t *testing.T) {
 	assert.InDelta(t, 9, cache.entries[key].spend.Total, 0)
 }
 
+// A cache full of live entries keeps them: a late read of a window it holds
+// still cannot replace the later spend, and a window it has no room for is
+// left out.
+func TestSpendCacheKeepsTheLaterSpendWhenFull(t *testing.T) {
+	cache := &spendCache{}
+	start := time.Date(2026, time.April, 25, 0, 0, 0, 0, time.UTC)
+	expires := time.Now().Add(time.Minute)
+	live := make([]SpendWindow, spendCacheMaxEntries)
+	for i := range live {
+		live[i] = SpendWindow{Scope: ScopeUserPath, Subject: fmt.Sprintf("/users/%d", i), Start: start, End: start.Add(2 * time.Second)}
+	}
+	cache.put(cache.generation, live, make([]Spend, len(live)), expires)
+	cache.put(cache.generation, live[:1], []Spend{{Total: 10}}, expires)
+	require.Len(t, cache.entries, spendCacheMaxEntries)
+
+	older := live[0]
+	older.End = start.Add(time.Second)
+	other := SpendWindow{Scope: ScopeProvider, Subject: "openai", Start: start, End: older.End}
+	cache.put(cache.generation, []SpendWindow{older, other}, []Spend{{Total: 9}, {Total: 1}}, expires)
+
+	assert.Len(t, cache.entries, spendCacheMaxEntries)
+	assert.InDelta(t, 10, cache.entries[spendKey(older)].spend.Total, 0, "the later spend stays cached")
+	assert.NotContains(t, cache.entries, spendKey(other))
+}
+
 // One read of more windows than the cache holds does not push it past its
 // bound.
 func TestSpendCacheBoundHoldsForOneLargeRead(t *testing.T) {
@@ -542,7 +567,7 @@ func TestSpendCacheBoundHoldsForOneLargeRead(t *testing.T) {
 }
 
 // Per-child budgets have a window per child, so the cache drops lapsed
-// entries, and everything if that is not enough, before it outgrows its bound.
+// entries, and takes no new window while it is full of live ones.
 func TestSpendCacheIsBounded(t *testing.T) {
 	ctx := context.Background()
 	evalAt := time.Date(2026, time.April, 25, 12, 0, 0, 0, time.UTC)
