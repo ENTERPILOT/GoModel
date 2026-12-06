@@ -185,25 +185,27 @@ class VirtualModelsStore {
         this.virtualModelsAvailable = false;
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
+        return false;
       }
       if (result.stale) {
-        return;
+        return false;
       }
       this.virtualModelsAvailable = true;
       if (!result.ok) {
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
+        return false;
       }
       const { aliases, policies } = splitVirtualModelViews(result.data);
       this.aliases = aliases;
       this.modelOverrideViews = policies;
+      return true;
     } catch (e) {
       console.error("Failed to fetch virtual models:", e);
       this.aliases = [];
       this.modelOverrideViews = [];
       this.aliasError = m.models_load_failed();
+      return false;
     } finally {
       this.aliasLoading = false;
     }
@@ -479,11 +481,52 @@ class VirtualModelsStore {
     });
   }
 
+  async cloneVirtualModelRow(row) {
+    if (!(row && row.is_alias && row.alias && row.alias.name && !row.alias.managed)) {
+      return;
+    }
+    const base = String(row.alias.name || "").trim();
+    if (!base) {
+      return;
+    }
+
+
+    const ok = await this.fetchVirtualModels();
+    if (!ok) {
+      flash.error(m.models_load_failed());
+      return;
+    }
+
+    const hash = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join("");
+    let n = 1;
+    while (
+      this.aliases.some(
+        a => a.name.startsWith(base + "-clone-" + String(n).padStart(3, "0") + "-") 
+      )
+    ) {
+      n++;
+    }
+    const candidate = base + "-clone-" + String(n).padStart(3, "0") + "-" + hash;   
+
+    const payload = { ...row.alias };
+    payload.source = candidate;
+
+    await this.mutateVirtualModelRow({
+      rowKey: row.key,
+      method: "PUT",
+      payload: payload,
+      confirm: false,
+      operation: "virtual model",
+      failureMessage: m.models_clone_failed(),
+      notice: m.models_clone_success({ source: base, target: candidate }),
+    });
+  }
+
   async mutateVirtualModelRow(options) {
     if (this.rowDeletingKey) {
       return;
     }
-    if (!window.confirm(options.confirmMessage)) {
+    if (options.confirm !== false && !window.confirm(options.confirmMessage)) {
       return;
     }
 

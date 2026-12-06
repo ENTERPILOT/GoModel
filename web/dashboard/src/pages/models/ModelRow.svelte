@@ -47,6 +47,7 @@ import {
     ShieldCheck,
     Split,
     Trash2,
+    Copy,
   } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -217,6 +218,16 @@ import {
       <div class="alias-actions-cell model-list-actions">
         <AccessToggle {row} />
         {#if virtualModels.editable && aliasRowCanRemove(row)}
+          <TableActionButton
+            label={m.models_clone_alias({ name: row.alias.name })}
+            class="table-icon-btn"
+            onclick={() => virtualModels.cloneVirtualModelRow(row)}
+            disabled={Boolean(virtualModels.rowDeletingKey)}
+          >
+            <Icon icon={Copy} class="table-icon-svg" />
+          </TableActionButton>
+        {/if}
+        {#if virtualModels.virtualModelsAvailable && aliasRowCanRemove(row)}
           <TableActionButton
             label={virtualModels.rowDeletingKey === row.key
               ? m.models_removing_alias({ name: row.alias.name })
