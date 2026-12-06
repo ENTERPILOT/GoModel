@@ -26,6 +26,9 @@ var Registration = providers.Registration{
 
 const (
 	defaultBaseURL = "https://api.openai.com/v1"
+	// maxEmbeddingInputs is the most inputs OpenAI's /embeddings accepts per
+	// call ("array must be 2048 dimensions or less"); larger arrays are split.
+	maxEmbeddingInputs = 2048
 )
 
 // Provider implements the core.Provider interface for OpenAI.
@@ -46,6 +49,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 			SetHeaders:          setHeaders,
 			AdaptChatRequest:    adaptChatRequest,
 			ForwardAllowedTools: true,
+			MaxEmbeddingInputs:  maxEmbeddingInputs,
 		}),
 	}
 }
