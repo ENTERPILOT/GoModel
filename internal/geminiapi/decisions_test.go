@@ -1,6 +1,7 @@
 package geminiapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,6 +122,26 @@ func TestDecisionFromSystemOne_State(t *testing.T) {
 	}
 }
 
+// Gemini's input repeats an image at every reference to it, so a state that
+// refers to one large image many times is refused before it is expanded.
+func TestDecisionFromSystemOne_BoundsRepeatedImages(t *testing.T) {
+	image := strings.Repeat("A", 1<<20)
+	request := func(references int) []byte {
+		return []byte(`{"state": [` + strings.TrimSuffix(strings.Repeat(`"img",`, references), ",") + `],
+			"assets": {"img": {"type": "image", "format": "png", "data_base64": "` + image + `"}}, "questions": {}}`)
+	}
+
+	plan, err := DecisionFromSystemOne(request(3))
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), gjson.GetBytes(plan.Body, "input.#").Int())
+
+	_, err = DecisionFromSystemOne(request(40))
+	gatewayErr, ok := err.(*core.GatewayError)
+	require.True(t, ok, "want a gateway error, got %v", err)
+	assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+	assert.Contains(t, gatewayErr.Message, "refers to image assets too often")
+}
+
 func TestDecisionFromSystemOne_RefusesWhatGeminiCannotRead(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -218,7 +239,7 @@ func TestDecisionFromSystemOne_ReplacementKeysAvoidCallerKeys(t *testing.T) {
 	}}`))
 	require.NoError(t, err)
 	questions := gjson.GetBytes(plan.Body, "questions")
-	assert.True(t, questions.Get("question_1_").Exists())
+	assert.True(t, questions.Get("question_1_2").Exists())
 	assert.True(t, questions.Get("question_1").Exists())
 }
 

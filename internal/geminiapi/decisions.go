@@ -155,6 +155,13 @@ func inputFromSystemOne(state, assets gjson.Result) ([]byte, error) {
 	return writer.blocks.bytes(), nil
 }
 
+// maxStateImageBytes caps the image data one translated state may carry. A
+// System One request holds each image once however often the state refers to
+// it, while Gemini's input repeats it at every reference, so a small request
+// could otherwise grow without bound. The cap is several times the default
+// request body limit.
+const maxStateImageBytes = 32 << 20
+
 // stateWriter writes a System One state as Gemini blocks: its JSON text, with
 // an image block in place of every string that names an image asset, so the
 // model sees each image where the state refers to it.
@@ -162,6 +169,8 @@ type stateWriter struct {
 	assets map[string]gjson.Result
 	blocks blockList
 	images int
+	// imageBytes is the size of the image blocks written so far.
+	imageBytes int
 }
 
 func (w *stateWriter) write(value gjson.Result) error {
@@ -171,6 +180,11 @@ func (w *stateWriter) write(value gjson.Result) error {
 		if !ok {
 			w.blocks.addText(value.Raw, "")
 			return nil
+		}
+		if w.imageBytes += len(asset.Raw); w.imageBytes > maxStateImageBytes {
+			return core.NewInvalidRequestError(fmt.Sprintf(
+				"state refers to image assets too often for a Gemini decision model: the images it would send exceed %d MiB",
+				maxStateImageBytes>>20), nil).WithParam("state")
 		}
 		block, err := imageBlockFromAsset(value.String(), asset)
 		if err != nil {
@@ -312,14 +326,16 @@ func questionsFromSystemOne(questions gjson.Result) (body []byte, asked []string
 	return out.bytes(), asked, renamed, nil
 }
 
-// unusedKey returns key, lengthened until no question uses it.
+// unusedKey returns key, or key with the first numeric suffix no question
+// uses, which keeps it well within the 64 characters Gemini accepts.
 func unusedKey(key string, taken map[string]struct{}) string {
-	for {
-		if _, used := taken[key]; !used {
-			taken[key] = struct{}{}
-			return key
+	candidate := key
+	for suffix := 2; ; suffix++ {
+		if _, used := taken[candidate]; !used {
+			taken[candidate] = struct{}{}
+			return candidate
 		}
-		key += "_"
+		candidate = key + "_" + strconv.Itoa(suffix)
 	}
 }
 

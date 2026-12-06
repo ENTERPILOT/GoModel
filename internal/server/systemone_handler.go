@@ -332,9 +332,13 @@ func systemOneUnsupportedModelError(c *echo.Context, route systemOneRoute, resol
 	if resolved != requested {
 		target += fmt.Sprintf(" (resolved to %q)", resolved)
 	}
+	advice := "a jev model, OpenRouter's typesafe/jev-1.13, an Azure Microsoft-Decision-1 deployment, or Gemini's gemini-decision-1"
+	if route.kevOnly {
+		advice = "a model of a jev provider that points at a Kev server"
+	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %s %s; %s answers with decision models only and does not translate requests to chat, so use a jev model, OpenRouter's typesafe/jev-1.13, an Azure Microsoft-Decision-1 deployment, or Gemini's gemini-decision-1",
-		target, reason, route.path,
+		"model %s %s; %s answers with decision models only and does not translate requests to chat, so use %s",
+		target, reason, route.path, advice,
 	), nil).WithParam("model")
 }
 
