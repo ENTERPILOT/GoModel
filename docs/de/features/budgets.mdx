@@ -42,9 +42,10 @@ Budget die Requests des gerade gesammelten Batches noch nicht sieht, ebenso
 wenig noch laufende Requests wie lange Streams. Diese Requests werden
 abgeschlossen, und ihre Ausgaben zählen zum Budget, sobald sie geschrieben sind,
 gemäß der Kostenbasis des Budgets und den Regeln für
-[nicht abrechenbare Provider](#nicht-abrechenbare-provider). Die gespeicherten
-Ausgaben werden je Budget höchstens einmal pro Sekunde gelesen, sodass ein Limit
-bis zu eine Sekunde nach dem Speichern der Ausgaben greift, die es erreichen.
+[nicht abrechenbare Provider](#nicht-abrechenbare-provider). Jede
+Gateway-Instanz verwendet gelesene Ausgaben beim Zulassen von Anfragen bis zu
+einer Sekunde lang wieder, sodass ein Limit bis zu einer Sekunde nach dem
+Speichern der Ausgaben greifen kann, die es erreichen.
 Wie weit die
 Ausgaben ein Limit überschreiten können, hängt von Traffic und Request-Dauer ab
 und wächst, solange Schreibvorgänge in den Speicher langsam sind; lassen Sie
