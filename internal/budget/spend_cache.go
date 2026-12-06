@@ -138,6 +138,7 @@ func (c *spendCache) read(ctx context.Context, store Store, windows []SpendWindo
 // put caches the spend read for windows. A read from before a reset is
 // dropped, and so is a spend older than the live one a window already has:
 // reads of different sets of windows overlap and can finish out of order.
+// A window the full cache has no room for is not cached.
 func (c *spendCache) put(generation uint64, windows []SpendWindow, spends []Spend, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -146,15 +147,13 @@ func (c *spendCache) put(generation uint64, windows []SpendWindow, spends []Spen
 	}
 	now := c.clock()
 	if len(c.entries)+len(windows) > spendCacheMaxEntries {
+		// Lapsed entries make room. Live ones stay, so a full cache takes no
+		// new window until some lapse, which is at most a TTL away, and a
+		// late read still cannot replace a later spend.
 		for key, entry := range c.entries {
 			if !now.Before(entry.expires) {
 				delete(c.entries, key)
 			}
-		}
-		// Still full of live entries: start over rather than scan on every
-		// write.
-		if len(c.entries)+len(windows) > spendCacheMaxEntries {
-			clear(c.entries)
 		}
 	}
 	if c.entries == nil {
