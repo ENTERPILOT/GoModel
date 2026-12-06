@@ -41,9 +41,9 @@ jeszcze requestów z partii, która jest właśnie zbierana, ani requestów wci�
 trwających, takich jak długie streamy. Te requesty kończą się, a ich wydatki
 liczą się do budżetu po zapisaniu, według podstawy kosztu budżetu i zasad dla
 [providerów nierozliczanych](#providerzy-nierozliczani). Każda instancja
-bramy, dopuszczając żądania, korzysta z odczytanych wydatków ponownie przez
-najwyżej sekundę, więc limit może zacząć działać najpóźniej w ciągu sekundy od
-zapisania wydatków, które go osiągają. To, jak daleko wydatki
+bramy, dopuszczając żądania, korzysta z wydatków ponownie przez najwyżej
+sekundę od ich odczytania, więc limit może zacząć działać dopiero po sekundzie
+powiększonej o czas tego odczytu od zapisania wydatków, które go osiągają. To, jak daleko wydatki
 mogą przekroczyć limit, zależy od ruchu i długości requestów, i rośnie, gdy
 zapisy do magazynu są wolne, więc zostaw zapas, gdy budżet jest limitem
 kredytowym klienta. Wpisy użycia, które nigdy nie zostają zapisane, bo bufor

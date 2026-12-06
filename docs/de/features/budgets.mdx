@@ -43,9 +43,10 @@ wenig noch laufende Requests wie lange Streams. Diese Requests werden
 abgeschlossen, und ihre Ausgaben zählen zum Budget, sobald sie geschrieben sind,
 gemäß der Kostenbasis des Budgets und den Regeln für
 [nicht abrechenbare Provider](#nicht-abrechenbare-provider). Jede
-Gateway-Instanz verwendet gelesene Ausgaben beim Zulassen von Anfragen bis zu
-einer Sekunde lang wieder, sodass ein Limit bis zu einer Sekunde nach dem
-Speichern der Ausgaben greifen kann, die es erreichen.
+Gateway-Instanz verwendet Ausgaben beim Zulassen von Anfragen nach dem Lesen
+bis zu einer Sekunde lang wieder, sodass ein Limit erst eine Sekunde zuzüglich
+der Dauer dieses Lesens nach dem Speichern der Ausgaben greifen kann, die es
+erreichen.
 Wie weit die
 Ausgaben ein Limit überschreiten können, hängt von Traffic und Request-Dauer ab
 und wächst, solange Schreibvorgänge in den Speicher langsam sind; lassen Sie

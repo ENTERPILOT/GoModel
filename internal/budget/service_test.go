@@ -282,7 +282,7 @@ func TestServiceCheckRejectsExceededBudgetForMatchingUserPath(t *testing.T) {
 			{Scope: ScopeUserPath, Subject: "/team", PeriodSeconds: PeriodDailySeconds, Amount: 10},
 		},
 		sum: func(window SpendWindow) (float64, bool, error) {
-			require.Equal(t, "/team", window.Subject)
+			assert.Equal(t, "/team", window.Subject)
 
 			return 10, true, nil
 		},
@@ -357,8 +357,8 @@ func TestServiceCheckRejectsExceededLabelBudget(t *testing.T) {
 			{Scope: ScopeLabel, Subject: "iOS", PeriodSeconds: PeriodMonthlySeconds, Amount: 100},
 		},
 		sum: func(window SpendWindow) (float64, bool, error) {
-			require.Equal(t, ScopeLabel, window.Scope)
-			require.Equal(t, "iOS", window.Subject)
+			assert.Equal(t, ScopeLabel, window.Scope)
+			assert.Equal(t, "iOS", window.Subject)
 
 			return 120, true, nil
 		},
@@ -503,7 +503,7 @@ func TestServiceCheckDoesNotEnforceBudgetWithoutUsage(t *testing.T) {
 			{Scope: ScopeUserPath, Subject: "/team", PeriodSeconds: PeriodDailySeconds, Amount: 10},
 		},
 		sum: func(window SpendWindow) (float64, bool, error) {
-			require.Equal(t, "/team", window.Subject)
+			assert.Equal(t, "/team", window.Subject)
 
 			return 100, false, nil
 		},
@@ -580,8 +580,8 @@ func TestServiceCheckRejectsExceededProviderBudget(t *testing.T) {
 			{Scope: ScopeProvider, Subject: "openai-prod", PeriodSeconds: PeriodDailySeconds, Amount: 100},
 		},
 		sum: func(window SpendWindow) (float64, bool, error) {
-			require.Equal(t, ScopeProvider, window.Scope)
-			require.Equal(t, "openai-prod", window.Subject)
+			assert.Equal(t, ScopeProvider, window.Scope)
+			assert.Equal(t, "openai-prod", window.Subject)
 
 			return 120, true, nil
 		},
@@ -636,7 +636,7 @@ func TestServiceProviderWithinBudget(t *testing.T) {
 			{Scope: ScopeUserPath, Subject: "/", PeriodSeconds: PeriodDailySeconds, Amount: 1},
 		},
 		sum: func(window SpendWindow) (float64, bool, error) {
-			require.Equal(t, ScopeProvider, window.Scope)
+			assert.Equal(t, ScopeProvider, window.Scope)
 			return spent[window.Subject], true, nil
 		},
 	}
