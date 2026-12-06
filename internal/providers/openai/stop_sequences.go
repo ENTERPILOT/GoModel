@@ -27,6 +27,18 @@ func takeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, erro
 	if req == nil || !isReasoningChatModel(req.Model) {
 		return req, nil, nil
 	}
+	return TakeStopSequences(req)
+}
+
+// TakeStopSequences removes stop from a request and returns the sequences to
+// emulate with ApplyStopSequences or NewStopSequenceStream. It is for
+// OpenAI-compatible providers whose models reject the stop parameter; the
+// caller decides which models those are. A request without stop is returned
+// unchanged.
+func TakeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, error) {
+	if req == nil {
+		return req, nil, nil
+	}
 	raw := bytes.TrimSpace(req.ExtraFields.Lookup("stop"))
 	if len(raw) == 0 {
 		return req, nil, nil
@@ -118,6 +130,18 @@ type stopChoiceState struct {
 	pending      string
 	stop         string // the matched stop sequence, once the text is cut
 	sawToolCalls bool
+}
+
+// ApplyStopSequences cuts a chat response at the stop sequences returned by
+// TakeStopSequences.
+func ApplyStopSequences(resp *core.ChatResponse, stops []string) {
+	applyStopSequences(resp, stops)
+}
+
+// NewStopSequenceStream wraps a chat completion SSE body so its text ends at
+// the first of the stop sequences returned by TakeStopSequences.
+func NewStopSequenceStream(body io.ReadCloser, stops []string) io.ReadCloser {
+	return newStopSequenceStream(body, stops)
 }
 
 func newStopSequenceStream(body io.ReadCloser, stops []string) io.ReadCloser {
