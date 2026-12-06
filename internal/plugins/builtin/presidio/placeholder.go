@@ -1,6 +1,7 @@
 package presidio
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -44,6 +45,53 @@ type placeholderFormat struct {
 	// edges holds the punctuation that bounds the entity type, which the
 	// type itself cannot contain (see entityClass).
 	edges string
+	// open and close are what the format writes before the entity and
+	// after the number: "<" and ">" for "<{entity}_{n}>"; openings and
+	// closings are the spellings text may carry instead: a Markdown
+	// backslash before it, an HTML entity.
+	open, close        string
+	openings, closings []string
+}
+
+// spellings lists how a literal of the format appears in plain text: as
+// itself, after a Markdown backslash, and as its HTML entity.
+func spellings(c string) []string {
+	if c == "" {
+		return nil
+	}
+	out := []string{c, `\` + c}
+	if entity, ok := htmlEntities[c[0]]; ok && len(c) == 1 {
+		out = append(out, entity)
+	}
+	return out
+}
+
+// lastSpelling returns the byte position of the latest of spellings in s,
+// or -1 — compared without regard to case, as the pattern matches one.
+func lastSpelling(s string, spellings []string) int {
+	at := -1
+	for _, sp := range spellings {
+		for i := len(s) - len(sp); i > at; i-- {
+			if i >= 0 && strings.EqualFold(s[i:i+len(sp)], sp) {
+				at = i
+				break
+			}
+		}
+	}
+	return at
+}
+
+// hasSpelling reports whether s contains any of spellings, without
+// regard to case.
+func hasSpelling(s string, spellings []string) bool {
+	for _, sp := range spellings {
+		for i := 0; i+len(sp) <= len(s); i++ {
+			if strings.EqualFold(s[i:i+len(sp)], sp) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type patternMode int
@@ -97,6 +145,17 @@ func parsePlaceholderFormat(format string) (*placeholderFormat, error) {
 	f := &placeholderFormat{format: format, hashed: id == 1, hints: string(format[0]) + `\\&`}
 	f.numberFirst = strings.Index(format, f.numberTok()) < strings.Index(format, entityToken)
 	f.edges = f.entityEdges()
+	// What precedes the first token and follows the last one — not the
+	// text before the entity, which for a number-first format still
+	// holds the number token and never appears rendered.
+	if i := strings.IndexByte(format, '{'); i >= 0 {
+		f.open = format[:i]
+	}
+	if i := strings.LastIndexAny(format, "}"); i >= 0 && i+1 <= len(format) {
+		f.close = format[i+1:]
+	}
+	f.openings = spellings(f.open)
+	f.closings = spellings(f.close)
 	f.text = regexp.MustCompile(f.pattern(modeText))
 	f.json = regexp.MustCompile(f.pattern(modeJSON))
 	f.any = regexp.MustCompile(f.pattern(modeAny))
@@ -237,4 +296,72 @@ func (f *placeholderFormat) matchKey(text string, loc []int) string {
 // mayContain reports whether text may hold a placeholder, cheaply.
 func (f *placeholderFormat) mayContain(text string) bool {
 	return strings.ContainsAny(text, f.hints)
+}
+
+// rx is the placeholder pattern for text, or for raw JSON text where the
+// punctuation may be \u-escaped.
+func (f *placeholderFormat) rx(raw bool) *regexp.Regexp {
+	if raw {
+		return f.json
+	}
+	return f.text
+}
+
+// escapedLiteral reports whether a match in raw JSON starts with a
+// backslash that is itself escaped: that is literal text, not a placeholder
+// the restore, a count or a replacement may touch.
+func escapedLiteral(text string, loc []int) bool {
+	return text[loc[0]] == '\\' && escapedAt(text, loc[0])
+}
+
+// countIn counts the placeholders the restore would find in text, in the
+// spellings its pattern matches; in raw JSON an escaped literal does not
+// count.
+func (f *placeholderFormat) countIn(text string, raw bool) int {
+	if !f.mayContain(text) {
+		return 0
+	}
+	n := 0
+	for _, loc := range f.rx(raw).FindAllStringSubmatchIndex(text, -1) {
+		if raw && escapedLiteral(text, loc) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// replaceAll swaps every placeholder in text for replacement, in the
+// spellings the restore would find. raw writes the replacement JSON-escaped
+// and leaves an escaped literal alone.
+func (f *placeholderFormat) replaceAll(text, replacement string, raw bool) string {
+	if !f.mayContain(text) {
+		return text
+	}
+	matches := f.rx(raw).FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	if raw {
+		encoded, err := json.Marshal(replacement)
+		if err != nil {
+			return text
+		}
+		replacement = string(encoded[1 : len(encoded)-1])
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range matches {
+		if raw && escapedLiteral(text, loc) {
+			continue
+		}
+		b.WriteString(text[last:loc[0]])
+		b.WriteString(replacement)
+		last = loc[1]
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
