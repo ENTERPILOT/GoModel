@@ -485,17 +485,48 @@ func TestBudgetChangeDuringReadIsNotCached(t *testing.T) {
 	})
 }
 
-// A read that finishes after a reset leaves the cache empty.
+// A read from before a reset that finishes after it does not replace, or
+// stand in for, what was read since.
 func TestSpendCacheDropsReadFromBeforeReset(t *testing.T) {
 	cache := &spendCache{}
-	window := spendKey(SpendWindow{Scope: ScopeUserPath, Subject: "/team"})
-	cache.put(cache.generation, []SpendWindow{window}, []Spend{{Total: 1}}, time.Now().Add(time.Minute))
+	window := SpendWindow{Scope: ScopeUserPath, Subject: "/team"}
+	key := spendKey(window)
+	expires := time.Now().Add(time.Minute)
+	cache.put(cache.generation, []SpendWindow{window}, []Spend{{Total: 1}}, expires)
 	require.Len(t, cache.entries, 1)
 
 	stale := cache.generation
 	cache.reset()
-	cache.put(stale, []SpendWindow{window}, []Spend{{Total: 1}}, time.Now().Add(time.Minute))
-	assert.Empty(t, cache.entries)
+	cache.put(stale, []SpendWindow{window}, []Spend{{Total: 1}}, expires)
+	require.Empty(t, cache.entries)
+
+	cache.put(cache.generation, []SpendWindow{window}, []Spend{{Total: 2}}, expires)
+	cache.put(stale, []SpendWindow{window}, []Spend{{Total: 1}}, expires)
+	assert.InDelta(t, 2, cache.entries[key].spend.Total, 0, "the read made after the reset stays cached")
+}
+
+// Reads of different sets of windows overlap. One that summed a window up to
+// an earlier moment and finishes last does not replace the later spend.
+func TestSpendCacheKeepsTheLaterSpend(t *testing.T) {
+	cache := &spendCache{}
+	start := time.Date(2026, time.April, 25, 0, 0, 0, 0, time.UTC)
+	window := func(end time.Duration) SpendWindow {
+		return SpendWindow{Scope: ScopeUserPath, Subject: "/team", Start: start, End: start.Add(end)}
+	}
+	key := spendKey(window(0))
+	expires := time.Now().Add(time.Minute)
+
+	cache.put(cache.generation, []SpendWindow{window(2 * time.Second)}, []Spend{{Total: 10}}, expires)
+	cache.put(cache.generation, []SpendWindow{window(time.Second)}, []Spend{{Total: 9}}, expires)
+	require.InDelta(t, 10, cache.entries[key].spend.Total, 0, "an earlier sum does not replace a later one")
+
+	cache.put(cache.generation, []SpendWindow{window(3 * time.Second)}, []Spend{{Total: 11}}, expires)
+	require.InDelta(t, 11, cache.entries[key].spend.Total, 0, "a later sum does")
+
+	// A lapsed entry is replaced whatever it was summed up to.
+	cache.put(cache.generation, []SpendWindow{window(4 * time.Second)}, []Spend{{Total: 12}}, time.Now().Add(-time.Second))
+	cache.put(cache.generation, []SpendWindow{window(time.Second)}, []Spend{{Total: 9}}, expires)
+	assert.InDelta(t, 9, cache.entries[key].spend.Total, 0)
 }
 
 // One read of more windows than the cache holds does not push it past its

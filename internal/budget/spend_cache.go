@@ -44,7 +44,9 @@ type spendCache struct {
 }
 
 type spendEntry struct {
-	spend   Spend
+	spend Spend
+	// asOf is the end of the window the spend was summed up to.
+	asOf    time.Time
 	expires time.Time
 }
 
@@ -119,7 +121,7 @@ func (c *spendCache) read(ctx context.Context, store Store, windows []SpendWindo
 		}
 		// Counted from the end of the read, so one slower than the TTL is
 		// still reused.
-		c.put(generation, keys, spends, c.clock().Add(SpendCacheTTL))
+		c.put(generation, windows, spends, c.clock().Add(SpendCacheTTL))
 		return spends, nil
 	})
 	select {
@@ -133,14 +135,17 @@ func (c *spendCache) read(ctx context.Context, store Store, windows []SpendWindo
 	}
 }
 
-func (c *spendCache) put(generation uint64, keys []SpendWindow, spends []Spend, expires time.Time) {
+// put caches the spend read for windows. A read from before a reset is
+// dropped, and so is a spend older than the live one a window already has:
+// reads of different sets of windows overlap and can finish out of order.
+func (c *spendCache) put(generation uint64, windows []SpendWindow, spends []Spend, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if generation != c.generation {
 		return
 	}
-	if len(c.entries)+len(keys) > spendCacheMaxEntries {
-		now := c.clock()
+	now := c.clock()
+	if len(c.entries)+len(windows) > spendCacheMaxEntries {
 		for key, entry := range c.entries {
 			if !now.Before(entry.expires) {
 				delete(c.entries, key)
@@ -148,18 +153,23 @@ func (c *spendCache) put(generation uint64, keys []SpendWindow, spends []Spend, 
 		}
 		// Still full of live entries: start over rather than scan on every
 		// write.
-		if len(c.entries)+len(keys) > spendCacheMaxEntries {
+		if len(c.entries)+len(windows) > spendCacheMaxEntries {
 			clear(c.entries)
 		}
 	}
 	if c.entries == nil {
 		c.entries = make(map[SpendWindow]spendEntry)
 	}
-	for i, key := range keys {
-		if _, cached := c.entries[key]; !cached && len(c.entries) >= spendCacheMaxEntries {
+	for i, window := range windows {
+		key := spendKey(window)
+		cached, ok := c.entries[key]
+		if !ok && len(c.entries) >= spendCacheMaxEntries {
 			continue
 		}
-		c.entries[key] = spendEntry{spend: spends[i], expires: expires}
+		if ok && now.Before(cached.expires) && cached.asOf.After(window.End) {
+			continue
+		}
+		c.entries[key] = spendEntry{spend: spends[i], asOf: window.End, expires: expires}
 	}
 }
 

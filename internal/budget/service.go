@@ -220,11 +220,13 @@ func (s *Service) Refresh(ctx context.Context) error {
 	s.billedConsumerBudgets = slices.ContainsFunc(budgets, func(b Budget) bool {
 		return b.EnforcedBasis() == CostBasisBilled && b.Scope != ScopeProvider
 	})
-	s.mu.Unlock()
 	// A cached spend stays right for its window whatever was written: a reset
 	// and new reset settings move the window start instead. Dropping them all
-	// still has the first check after a budget change read the store.
+	// still has the first check after a budget change read the store, and
+	// doing it under the lock leaves no check that sees the new budgets with
+	// an older spend.
 	s.spend.reset()
+	s.mu.Unlock()
 	return nil
 }
 
