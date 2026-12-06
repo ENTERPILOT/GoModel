@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -18,9 +19,8 @@ import (
 
 // Result holds the initialized guardrail service and any owned resources.
 type Result struct {
-	Service       *Service
-	Store         Store
-	RefreshErrors <-chan error
+	Service *Service
+	Store   Store
 
 	stopRefresh func()
 	closeOnce   sync.Once
@@ -82,12 +82,10 @@ func New(ctx context.Context, shared storage.Storage, box *encryption.Box, refre
 	if err := service.Refresh(ctx); err != nil {
 		return nil, err
 	}
-	stopRefresh, refreshErrors := startGuardrailRefreshLoop(ctx, service, refreshInterval)
 	return &Result{
-		Service:       service,
-		Store:         store,
-		RefreshErrors: refreshErrors,
-		stopRefresh:   stopRefresh,
+		Service:     service,
+		Store:       store,
+		stopRefresh: startGuardrailRefreshLoop(ctx, service, refreshInterval),
 	}, nil
 }
 
@@ -117,11 +115,11 @@ func createStore(ctx context.Context, store storage.Storage) (Store, error) {
 	)
 }
 
-func startGuardrailRefreshLoop(parent context.Context, service *Service, interval time.Duration) (func(), <-chan error) {
+// startGuardrailRefreshLoop periodically reloads guardrails until stopped. A
+// failed refresh is logged and the service keeps its last good snapshot.
+func startGuardrailRefreshLoop(parent context.Context, service *Service, interval time.Duration) func() {
 	if parent == nil || service == nil {
-		errs := make(chan error)
-		close(errs)
-		return func() {}, errs
+		return func() {}
 	}
 	if interval <= 0 {
 		interval = time.Minute
@@ -129,12 +127,10 @@ func startGuardrailRefreshLoop(parent context.Context, service *Service, interva
 
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
-	errs := make(chan error, 1)
 	var once sync.Once
 
 	go func() {
 		defer close(done)
-		defer close(errs)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -143,11 +139,8 @@ func startGuardrailRefreshLoop(parent context.Context, service *Service, interva
 				return
 			case <-ticker.C:
 				refreshCtx, refreshCancel := context.WithTimeout(ctx, 30*time.Second)
-				if err := service.Refresh(refreshCtx); err != nil {
-					select {
-					case errs <- err:
-					default:
-					}
+				if err := service.Refresh(refreshCtx); err != nil && ctx.Err() == nil {
+					slog.Warn("guardrail refresh failed", "error", err)
 				}
 				refreshCancel()
 			}
@@ -159,5 +152,5 @@ func startGuardrailRefreshLoop(parent context.Context, service *Service, interva
 			cancel()
 			<-done
 		})
-	}, errs
+	}
 }
