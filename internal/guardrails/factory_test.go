@@ -55,6 +55,7 @@ func TestRefreshLoopLogsFailuresAndKeepsRunning(t *testing.T) {
 
 		store.fail.Store(true)
 		stop := startGuardrailRefreshLoop(context.Background(), service, time.Minute)
+		defer stop()
 		time.Sleep(2*time.Minute + 30*time.Second)
 		synctest.Wait()
 		require.Equal(t, loaded+2, store.lists.Load())
@@ -81,6 +82,7 @@ func TestRefreshLoopDoesNotLogARefreshInterruptedByStop(t *testing.T) {
 
 		store.stall.Store(true)
 		stop := startGuardrailRefreshLoop(context.Background(), service, time.Minute)
+		defer stop()
 		time.Sleep(time.Minute + time.Second)
 		synctest.Wait()
 		require.Equal(t, loaded+1, store.lists.Load(), "a refresh is in flight")
