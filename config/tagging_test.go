@@ -149,3 +149,40 @@ func TestLoad_LiteLLMTagsEnabled(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_CaptureBodyFields(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     string
+		want    []string
+		wantErr string
+	}{
+		{name: "default"},
+		{name: "yaml", yaml: "tagging:\n  capture_body_fields: [app_context, ' trace ']\n", want: []string{"app_context", "trace"}},
+		{name: "env", env: "app_context, trace", want: []string{"app_context", "trace"}},
+		{name: "env wins over yaml", yaml: "tagging:\n  capture_body_fields: [app_context]\n", env: "trace", want: []string{"trace"}},
+		{name: "empty name", yaml: "tagging:\n  capture_body_fields: [app_context, '']\n", wantErr: "tagging.capture_body_fields[1]: field name is empty"},
+		{name: "duplicate", yaml: "tagging:\n  capture_body_fields: [trace, trace]\n", wantErr: `tagging.capture_body_fields: duplicate field "trace"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.yaml != "" {
+					writeConfigYAML(t, dir, tt.yaml)
+				}
+				if tt.env != "" {
+					t.Setenv("CAPTURE_BODY_FIELDS", tt.env)
+				}
+				result, err := Load()
+				if tt.wantErr != "" {
+					require.ErrorContains(t, err, tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tt.want, result.Config.Tagging.CaptureBodyFields)
+			})
+		})
+	}
+}

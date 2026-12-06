@@ -2,7 +2,7 @@
 title: "标签"
 description: "通过 HTTP 请求头或 API 密钥为请求附加标签，并按标签细分用量和请求日志。"
 icon: "tags"
-keywords: ["标签", "labels", "打标签", "tagging", "请求标签", "request labels", "请求头标签", "header tagging", "成本归属", "cost attribution"]
+keywords: ["标签", "labels", "打标签", "tagging", "请求标签", "request labels", "请求头标签", "header tagging", "成本归属", "cost attribution", "请求元数据", "捕获的请求体字段"]
 ---
 
 ## 概览
@@ -211,6 +211,53 @@ tagging:
 
 关闭后，GoModel 既不读取也不移除标签：请求会按客户端发送的原样到达提供商，因此拒绝 `tags` 的提供商会返回错误。
 
+## 捕获的请求体字段
+
+标签是扁平的字符串。当客户端需要为请求附加结构化对象（例如会话、应用上下文或 trace）时，请列出它们使用的请求体字段。GoModel
+会把每个字段作为 JSON 随请求一起存储，并在请求到达提供商之前将其移除：
+
+```bash
+CAPTURE_BODY_FIELDS=app_context,trace
+```
+
+```yaml config.yaml
+tagging:
+  capture_body_fields:
+    - app_context
+    - trace
+```
+
+```json
+{
+  "model": "gpt-5",
+  "messages": [{"role": "user", "content": "Hello"}],
+  "app_context": {"session": "s-42", "feature": "search", "step": 3}
+}
+```
+
+提供商收到的请求不包含 `app_context`。GoModel 将该值存储在 `captured_fields` 下：
+
+- **请求日志** — 每条记录的 `data.captured_fields`，在「请求」页面展开的记录中显示。即使关闭了请求体日志，也会存储。
+- **用量日志** — `GET /admin/usage/log` 每条记录的 `captured_fields`。
+
+```json
+{"captured_fields": {"app_context": {"session": "s-42", "feature": "search", "step": 3}}}
+```
+
+默认不捕获任何字段：未配置时，所有字段都会像以前一样被转发。
+
+- GoModel 只取 JSON 请求体的顶层字段，适用于所有模型端点以及以 JSON `Content-Type` 发送的提供商透传请求。字段名必须完全匹配。Multipart
+  上传、MCP 调用和批处理输入文件中的各行不受影响。
+- 单个请求最多存储 **16 KiB** 的捕获值，按字段列出的顺序计数。放不下、嵌套超过 **32** 层或包含 NUL
+  字符的值会从请求中移除，但不会被存储；GoModel 会记录一条包含该字段名的警告日志。
+- 数字按 JSON 数字存储。超过 15 位的 ID 请以字符串发送。
+- [LiteLLM 标签](#litellm-标签)会先被读取，因此捕获到的 `metadata` 不再包含列表形式的 `metadata.tags`。
+- 列出的字段总会被移除。不要列出提供商需要的字段，例如 `model` 或 `messages`。
+
+<Warning>
+  捕获的值会按客户端发送的原样，随每条请求日志记录和用量记录一起存储，无论是否记录请求体。只列出其内容可以与用量数据保留同样长时间的字段。
+</Warning>
+
 ## 标签的展示位置
 
 - **用量控制台**——用量页面显示按标签细分的统计（`GET /admin/usage/labels`）。带有多个标签的请求会在每个标签下各计一次。
@@ -285,3 +332,4 @@ curl "http://localhost:8080/admin/usage/summary?label=pr-1234&days=30" \
 | 设置 | 默认值 | 何时修改 |
 | --- | --- | --- |
 | `LITELLM_TAGS_ENABLED` / `tagging.litellm_tags_enabled` | `true` | 标签预算不得由客户端自选的标签扣费时。 |
+| `CAPTURE_BODY_FIELDS` / `tagging.capture_body_fields` | 无 | 客户端在请求体字段中发送自己的元数据，而您希望存储这些数据且不让提供商看到时。 |

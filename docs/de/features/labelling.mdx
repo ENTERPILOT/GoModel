@@ -2,7 +2,7 @@
 title: "Labeling"
 description: "Versehen Sie Requests über HTTP-Header oder API-Keys mit Labels und schlüsseln Sie Nutzung und Request-Logs nach Label auf."
 icon: "tags"
-keywords: ["Labels", "labels", "Tagging", "Request-Labels", "Header-Tagging", "Kostenzuordnung", "cost attribution"]
+keywords: ["Labels", "labels", "Tagging", "Request-Labels", "Header-Tagging", "Kostenzuordnung", "cost attribution", "Request-Metadaten", "erfasste Body-Felder"]
 ---
 
 ## Übersicht
@@ -247,6 +247,72 @@ Wenn sie abgeschaltet sind, liest GoModel Tags weder aus noch entfernt es sie:
 Requests erreichen den Provider so, wie der Client sie gesendet hat, und ein
 Provider, der `tags` ablehnt, gibt seinen Fehler zurück.
 
+## Erfasste Body-Felder
+
+Labels sind einfache Strings. Wenn Clients ein strukturiertes Objekt an einen
+Request hängen müssen, etwa eine Session, App-Kontext oder einen Trace, listen
+Sie die Body-Felder auf, die sie dafür verwenden. GoModel speichert jedes Feld
+als JSON zum Request und entfernt es, bevor der Request den Provider erreicht:
+
+```bash
+CAPTURE_BODY_FIELDS=app_context,trace
+```
+
+```yaml config.yaml
+tagging:
+  capture_body_fields:
+    - app_context
+    - trace
+```
+
+```json
+{
+  "model": "gpt-5",
+  "messages": [{"role": "user", "content": "Hello"}],
+  "app_context": {"session": "s-42", "feature": "search", "step": 3}
+}
+```
+
+Der Provider erhält diesen Request ohne `app_context`. GoModel speichert den
+Wert unter `captured_fields`:
+
+- **Request-Logs** — `data.captured_fields` in jedem Eintrag, sichtbar im
+  aufgeklappten Eintrag auf der Seite „Anfragen“. Der Wert wird auch
+  gespeichert, wenn das Body-Logging abgeschaltet ist.
+- **Usage-Log** — `captured_fields` in jedem Datensatz von
+  `GET /admin/usage/log`.
+
+```json
+{"captured_fields": {"app_context": {"session": "s-42", "feature": "search", "step": 3}}}
+```
+
+Standardmäßig wird kein Feld erfasst: Ohne die Einstellung wird jedes Feld wie
+bisher weitergeleitet.
+
+- GoModel nimmt Felder der obersten Ebene eines JSON-Request-Bodys, auf jedem
+  Modell-Endpunkt und bei Provider-Passthrough-Requests, die mit einem
+  JSON-`Content-Type` gesendet werden. Namen müssen exakt übereinstimmen.
+  Multipart-Uploads, MCP-Aufrufe und die Zeilen einer Batch-Eingabedatei
+  bleiben unverändert.
+- Ein Request speichert höchstens **16 KiB** an erfassten Werten, gezählt in
+  der Reihenfolge, in der die Felder aufgelistet sind. Ein Wert, der nicht
+  mehr passt, tiefer als **32** Ebenen verschachtelt ist oder ein NUL-Zeichen
+  enthält, wird aus dem Request entfernt, aber nicht gespeichert; GoModel
+  schreibt eine Warnung ins Log, die das Feld nennt.
+- Zahlen werden als JSON-Zahlen gespeichert. Senden Sie IDs mit mehr als 15
+  Stellen als Strings.
+- [LiteLLM-Tags](/de/features/labelling#litellm-tags) werden zuerst gelesen,
+  sodass ein erfasstes `metadata` keine Liste `metadata.tags` mehr enthält.
+- Ein aufgelistetes Feld wird immer entfernt. Listen Sie kein Feld auf, das
+  der Provider braucht, etwa `model` oder `messages`.
+
+<Warning>
+  Erfasste Werte werden so gespeichert, wie der Client sie gesendet hat, mit
+  jedem Request-Log-Eintrag und jedem Usage-Datensatz, unabhängig davon, ob
+  Bodys geloggt werden. Listen Sie nur Felder auf, deren Inhalt Sie so lange
+  aufbewahren dürfen wie Ihre Usage-Daten.
+</Warning>
+
 ## Wo Labels erscheinen
 
 - **Nutzungs-Dashboard** – die Nutzungsseite zeigt eine Aufschlüsselung nach
@@ -347,3 +413,4 @@ LiteLLM-Tags sendet. Requests ohne Labels werden wie bisher erfasst.
 | Einstellung | Standardwert | Ändern, wenn |
 | --- | --- | --- |
 | `LITELLM_TAGS_ENABLED` / `tagging.litellm_tags_enabled` | `true` | Label-Budgets nicht durch vom Client gewählte Tags belastet werden dürfen. |
+| `CAPTURE_BODY_FIELDS` / `tagging.capture_body_fields` | keine | Clients eigene Metadaten in Body-Feldern senden, die gespeichert und vom Provider ferngehalten werden sollen. |

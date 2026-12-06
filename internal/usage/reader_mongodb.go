@@ -30,6 +30,7 @@ type mongoUsageLogRow struct {
 	AuthKeyID              string         `bson:"auth_key_id"`
 	CacheType              string         `bson:"cache_type"`
 	Labels                 []string       `bson:"labels"`
+	CapturedFields         map[string]any `bson:"captured_fields"`
 	InputTokens            int            `bson:"input_tokens"`
 	OutputTokens           int            `bson:"output_tokens"`
 	TotalTokens            int            `bson:"total_tokens"`
@@ -83,6 +84,7 @@ func (row mongoUsageLogRow) toUsageLogEntry() UsageLogEntry {
 		AuthKeyID:              row.AuthKeyID,
 		CacheType:              normalizeCacheType(row.CacheType),
 		Labels:                 row.Labels,
+		CapturedFields:         row.CapturedFields,
 		InputTokens:            row.InputTokens,
 		OutputTokens:           row.OutputTokens,
 		TotalTokens:            row.TotalTokens,

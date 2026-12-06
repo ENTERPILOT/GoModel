@@ -2,6 +2,7 @@
   // Metadata badge strip under an expanded request log entry.
   import { providerDisplayValue, qualifiedResolvedModelDisplay } from "$lib/utils/format.js";
   import { requestGuardrailVerdict, workflowFailoverTarget } from "./request-log-logic.js";
+  import { requestEntryCapturedFields } from "./request-columns.js";
   import { usagePage } from "../usage/usage.svelte.js";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -9,6 +10,9 @@
 
   // The guardrail that stopped the request (or the first that warned).
   const guardrail = $derived(requestGuardrailVerdict(entry));
+
+  // Body fields captured from the request (tagging.capture_body_fields).
+  const capturedFields = $derived(requestEntryCapturedFields(entry));
 
   // Badges in render order. `mono` marks machine values; entries with a falsy
   // text are dropped, so optional fields simply disappear.
@@ -72,6 +76,18 @@
     {/each}
   </div>
 </div>
+{#if capturedFields.length > 0}
+  <div class="request-log-entry-metadata">
+    <span class="request-log-entry-metadata-label">{m.requests_captured_fields_label()}</span>
+    <div class="request-log-entry-context">
+      {#each capturedFields as field (field.name)}
+        <span class="provider-badge request-log-captured-field mono" title={field.full}
+          >{field.name}: {field.text}</span
+        >
+      {/each}
+    </div>
+  </div>
+{/if}
 
 <style>
   .request-log-entry-metadata {
@@ -95,6 +111,7 @@
   .request-log-entry-context {
     display: flex;
     flex: 1 1 auto;
+    min-width: 0;
     flex-wrap: wrap;
     gap: 8px;
   }
@@ -117,6 +134,15 @@
     background: color-mix(in srgb, var(--warning) 12%, var(--bg));
     border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
     color: var(--warning);
+  }
+
+  /* A captured value can be long: the badge shows one line of it and the
+     tooltip the whole value. */
+  .request-log-captured-field {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .request-log-session-usage-link {

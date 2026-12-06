@@ -46,3 +46,16 @@ export function requestEntryLabels(entry) {
   const labels = entry && entry.data && entry.data.labels;
   return Array.isArray(labels) ? labels : [];
 }
+
+// requestEntryCapturedFields returns the captured body fields of a list entry
+// as { name, text, full } rows: text is the value as compact JSON for a badge,
+// full the indented value for its tooltip.
+export function requestEntryCapturedFields(entry) {
+  const fields = entry && entry.data && entry.data.captured_fields;
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return [];
+  return Object.entries(fields).map(([name, value]) => ({
+    name,
+    text: JSON.stringify(value),
+    full: JSON.stringify(value, null, 2),
+  }));
+}

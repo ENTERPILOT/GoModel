@@ -408,6 +408,9 @@ type UsageLogEntry struct {
 	CostsCalculationCaveat string         `json:"costs_calculation_caveat,omitempty"`
 	RewriteTokensSaved     int64          `json:"rewrite_tokens_saved,omitempty"`
 	RewriteCostSaved       *float64       `json:"rewrite_cost_saved,omitempty"`
+	// CapturedFields are the request body fields listed in
+	// tagging.capture_body_fields, keyed by field name.
+	CapturedFields map[string]any `json:"captured_fields,omitempty"`
 }
 
 // EnrichUsageLogEntry populates the derived provider-cache fields on entry

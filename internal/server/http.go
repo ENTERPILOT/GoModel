@@ -115,6 +115,7 @@ type Config struct {
 	LogOnlyModelInteractions        bool                                   // Only log AI model endpoints (default: true)
 	DisablePassthroughRoutes        bool                                   // Disable /p/{provider}/{endpoint} route registration
 	DisableLiteLLMTags              bool                                   // Leave LiteLLM tags alone: no labels from them and no stripping
+	CaptureBodyFields               []string                               // Top-level request body fields stored with request log and usage entries and removed before the provider
 	RealtimeEnabled                 bool                                   // Enable the realtime websocket routes (/v1/realtime, /v1/realtime/translations) and passthrough upgrades
 	AuthVerifyEnabled               bool                                   // Enable the credential check route (GET /v1/auth/verify); off by default
 	MCPEnabled                      bool                                   // Enable the MCP gateway routes /mcp and /mcp/{server}
@@ -484,6 +485,13 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// the body without them. Turned off, requests keep their tags untouched.
 	if cfg == nil || !cfg.DisableLiteLLMTags {
 		e.Use(LiteLLMTags(requestLogger))
+	}
+
+	// Captured body fields are taken after LiteLLM tags, so a captured
+	// "metadata" no longer holds the tags that became labels, and before
+	// request rewriters, which see the body without them.
+	if cfg != nil && len(cfg.CaptureBodyFields) > 0 {
+		e.Use(CaptureBodyFields(cfg.CaptureBodyFields, requestLogger))
 	}
 
 	// Request rewriters run post-auth (rewriters only see authenticated

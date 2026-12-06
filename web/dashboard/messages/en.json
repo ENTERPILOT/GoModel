@@ -447,6 +447,7 @@
   "requests_loading_session_requests": "Loading session requests",
   "requests_thread_summary": "Showing the latest {shown} of {total} requests in this session.",
   "requests_metadata_label": "Metadata:",
+  "requests_captured_fields_label": "Captured fields:",
   "requests_view_session_usage": "View total usage for this session",
   "requests_error_message_title": "Error Message",
   "requests_headers_title": "Headers",

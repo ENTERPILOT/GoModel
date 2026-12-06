@@ -10153,6 +10153,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"
@@ -14846,6 +14850,11 @@ const docTemplate = `{
                         "$ref": "#/definitions/requestlog.AttemptSnapshot"
                     }
                 },
+                "captured_fields": {
+                    "description": "CapturedFields are the request body fields listed in\ntagging.capture_body_fields, keyed by field name, as the client sent\nthem. They are stored whether or not bodies are logged, and removed\nfrom the request before it goes upstream.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "error_code": {
                     "type": "string"
                 },
@@ -16108,6 +16117,11 @@ const docTemplate = `{
                 },
                 "cached_input_tokens": {
                     "type": "integer"
+                },
+                "captured_fields": {
+                    "description": "CapturedFields are the request body fields listed in\ntagging.capture_body_fields, keyed by field name.",
+                    "type": "object",
+                    "additionalProperties": {}
                 },
                 "cost_source": {
                     "type": "string"

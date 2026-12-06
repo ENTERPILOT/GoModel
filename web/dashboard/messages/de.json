@@ -447,6 +447,7 @@
   "requests_loading_session_requests": "Sitzungsanfragen werden geladen",
   "requests_thread_summary": "Die neuesten {shown} von {total} Anfragen dieser Sitzung werden angezeigt.",
   "requests_metadata_label": "Metadaten:",
+  "requests_captured_fields_label": "Erfasste Felder:",
   "requests_view_session_usage": "Gesamtnutzung dieser Sitzung anzeigen",
   "requests_error_message_title": "Fehlermeldung",
   "requests_headers_title": "Header",
