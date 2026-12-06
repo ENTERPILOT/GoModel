@@ -360,6 +360,41 @@ Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
 Auf diese Weise werden nur Live-Translate-Modelle bedient, und nur über das AI-Studio-Backend.
 Andere Gemini-Live-Modelle, WebRTC-Calls und Client-Secrets werden nicht unterstützt.
 
+## Decision-Modelle
+
+`gemini-decision-1` beantwortet typisierte Fragen mit kalibrierten
+Wahrscheinlichkeiten über die
+[Decisions API von Gemini](https://aistudio.google.com/docs/decisions-api),
+statt Text zu generieren. GoModel führt es in `GET /v1/models` als
+Utility-Modell ohne Generierungsmodus auf und bedient es auf drei Routen, je
+nachdem, welche Form Ihr Client spricht:
+
+| Route | Request-Form |
+| --- | --- |
+| [`POST /v1beta/decisions`](/de/advanced/gemini-api#decisions) | Die von Gemini, wie gesendet weitergeleitet |
+| [`POST /v1/decisions`](/de/advanced/decisions-api#gemini) | Decisions API von OpenAI, übersetzt |
+| [`POST /v1/systemone`](/de/advanced/systemone-api#gemini-decision-modelle) | System One von TypeSafe, übersetzt |
+
+```bash
+curl -s http://localhost:8080/v1/decisions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini/gemini-decision-1",
+    "input": "I was charged twice. Please fix this ASAP.",
+    "questions": [{"type": "predicate", "name": "billing", "instructions": "Is this ticket about billing?"}]
+  }'
+```
+
+Decision-Modelle benötigen über `GEMINI_API_KEY` hinaus keine Konfiguration, in
+beiden Routing-Modi. Chat-, Responses- und Embeddings-Requests für eines werden
+mit einem `400` abgelehnt, das die Decision-Routen nennt. Nur die Gemini API
+bedient sie: Das [Vertex AI](/de/providers/vertex)-Backend listet keine
+Decision-Modelle auf und lehnt Requests für eines ab.
+
+Ein [`llm_judge`](/de/advanced/guardrails#mit-einem-decision-modell-urteilen)-Guardrail
+kann `gemini/gemini-decision-1` als Judge verwenden.
+
 ## Noch nicht integriert
 
 - Automatisches Abrufen entfernter `image_url`-Werte im nativen Modus.
@@ -370,3 +405,4 @@ Andere Gemini-Live-Modelle, WebRTC-Calls und Client-Secrets werden nicht unterst
 - [Bildverständnis mit Gemini](https://ai.google.dev/gemini-api/docs/image-understanding)
 - [Videoverständnis mit Gemini](https://ai.google.dev/gemini-api/docs/video-understanding)
 - [OpenAI-Kompatibilität von Gemini](https://ai.google.dev/gemini-api/docs/openai)
+- [Decisions API von Gemini](https://aistudio.google.com/docs/decisions-api)

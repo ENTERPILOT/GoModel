@@ -333,6 +333,40 @@ Defaults, and what differs from an OpenAI translation session:
 Only Live Translate models are served this way, on the AI Studio backend. Other
 Gemini Live models, WebRTC calls, and client secrets are not supported.
 
+## Decision models
+
+`gemini-decision-1` answers typed questions with calibrated probabilities
+through [Gemini's Decisions API](https://aistudio.google.com/docs/decisions-api)
+instead of generating text. GoModel lists it in `GET /v1/models` as a utility
+model with no generation mode and serves it on three routes, whichever shape
+your client speaks:
+
+| Route | Request shape |
+| --- | --- |
+| [`POST /v1beta/decisions`](/advanced/gemini-api#decisions) | Gemini's, forwarded as sent |
+| [`POST /v1/decisions`](/advanced/decisions-api#gemini) | OpenAI's Decisions API, translated |
+| [`POST /v1/systemone`](/advanced/systemone-api#gemini-decision-models) | TypeSafe's System One, translated |
+
+```bash
+curl -s http://localhost:8080/v1/decisions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini/gemini-decision-1",
+    "input": "I was charged twice. Please fix this ASAP.",
+    "questions": [{"type": "predicate", "name": "billing", "instructions": "Is this ticket about billing?"}]
+  }'
+```
+
+Decision models need no configuration beyond `GEMINI_API_KEY`, in either
+routing mode. Chat, Responses, and embeddings requests for one are refused
+with a `400` that names the decision routes. Only the Gemini API serves them:
+the [Vertex AI](/providers/vertex) backend does not list decision models and
+refuses requests for one.
+
+An [`llm_judge`](/advanced/guardrails#judging-with-a-decision-model)
+guardrail can use `gemini/gemini-decision-1` as its judge.
+
 ## Not yet integrated
 
 - Automatic fetching of remote `image_url` values in native mode.
@@ -343,3 +377,4 @@ Gemini Live models, WebRTC calls, and client secrets are not supported.
 - [Gemini image understanding](https://ai.google.dev/gemini-api/docs/image-understanding)
 - [Gemini video understanding](https://ai.google.dev/gemini-api/docs/video-understanding)
 - [Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)
+- [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api)

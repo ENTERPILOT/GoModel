@@ -117,19 +117,20 @@ Beta；参见 [Gemini API](/zh/advanced/gemini-api)。
 | `/v1beta/models/{model}:streamGenerateContent` | POST | 以 SSE（`alt=sse`）流式返回 `generateContent` |
 | `/v1beta/models` | GET | 以 Gemini 列表格式返回模型目录 |
 | `/v1beta/models/{model}` | GET | 以 Gemini 模型格式返回单个模型 |
+| `/v1beta/decisions` | POST | [Gemini Decisions](/zh/advanced/gemini-api#decisions)：由决策模型回答类型化问题 |
 
 ## Decisions API
 
-在配置了 `openai`、`jev` 或 `openrouter` 提供商时可用；请参阅
+在配置了 `openai`、`jev`、`openrouter`、`azure` 或 `gemini` 提供商时可用；请参阅
 [Decisions API](/zh/advanced/decisions-api)。
 
 | 端点 | 方法 | 说明 |
 | --------------- | ------ | ------------------------------------------------------------------------------------- |
-| `/v1/decisions` | POST   | 回答关于输入的类型化问题（OpenAI 为原生实现，Jev / Kev 通过 System One 实现） |
+| `/v1/decisions` | POST   | 回答关于输入的类型化问题（OpenAI 为原生实现，Jev / Kev 和 Gemini 通过转换实现） |
 
 ## System One API
 
-在配置了 `jev` 或 `openrouter` 提供商时可用；请参阅
+在配置了 `jev`、`openrouter`、`azure` 或 `gemini` 提供商时可用；请参阅
 [System One API](/zh/advanced/systemone-api)。
 
 | 端点 | 方法 | 说明 |

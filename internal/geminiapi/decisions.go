@@ -37,6 +37,8 @@ type SystemOneDecision struct {
 	// renamed maps a question key sent to Gemini back to the System One key
 	// it stands for, for keys Gemini would refuse.
 	renamed map[string]string
+	// asked holds the question keys sent to Gemini, in the caller's order.
+	asked []string
 }
 
 // DecisionFromSystemOne translates a System One request into a Gemini
@@ -53,7 +55,7 @@ func DecisionFromSystemOne(body []byte) (*SystemOneDecision, error) {
 	if err != nil {
 		return nil, err
 	}
-	questions, renamed, err := questionsFromSystemOne(root.Get("questions"))
+	questions, asked, renamed, err := questionsFromSystemOne(root.Get("questions"))
 	if err != nil {
 		return nil, err
 	}
@@ -62,26 +64,30 @@ func DecisionFromSystemOne(body []byte) (*SystemOneDecision, error) {
 	out.member("model", model.Raw)
 	out.member("input", string(input))
 	out.member("questions", string(questions))
-	return &SystemOneDecision{Body: out.bytes(), model: model.String(), renamed: renamed}, nil
+	return &SystemOneDecision{Body: out.bytes(), model: model.String(), renamed: renamed, asked: asked}, nil
 }
 
 // Answer translates Gemini's answer into a System One answer: the answers
-// under the keys the caller sent, the routed model, and System One's usage
-// members.
+// under the keys the caller sent and in the order asked, which Gemini does
+// not keep, the routed model, and System One's usage members.
 func (d *SystemOneDecision) Answer(answer []byte) ([]byte, error) {
 	root, err := decisionAnswerObject(answer)
 	if err != nil {
 		return nil, err
 	}
+	given := root.Get("answers").Map()
 	var answers objectWriter
-	root.Get("answers").ForEach(func(key, value gjson.Result) bool {
-		name := key.String()
-		if original, ok := d.renamed[name]; ok {
+	for _, key := range d.asked {
+		value, ok := given[key]
+		if !ok {
+			continue
+		}
+		name := key
+		if original, renamed := d.renamed[key]; renamed {
 			name = original
 		}
 		answers.member(name, value.Raw)
-		return true
-	})
+	}
 	usage := root.Get("usage")
 	var usageOut objectWriter
 	usageOut.member("input_tokens", strconv.FormatInt(usage.Get("total_input_tokens").Int(), 10))
@@ -189,9 +195,9 @@ func imageMIMEType(format string) string {
 // choice description becomes the empty string Gemini uses for an option whose
 // name says it all, and a score level sent as a label and description
 // becomes one string. Other members are kept as sent.
-func questionsFromSystemOne(questions gjson.Result) ([]byte, map[string]string, error) {
+func questionsFromSystemOne(questions gjson.Result) (body []byte, asked []string, renamed map[string]string, err error) {
 	if !questions.IsObject() {
-		return nil, nil, core.NewInvalidRequestError("questions must map question names to questions", nil).WithParam("questions")
+		return nil, nil, nil, core.NewInvalidRequestError("questions must map question names to questions", nil).WithParam("questions")
 	}
 	taken := map[string]struct{}{}
 	questions.ForEach(func(key, _ gjson.Result) bool {
@@ -199,9 +205,8 @@ func questionsFromSystemOne(questions gjson.Result) ([]byte, map[string]string, 
 		return true
 	})
 	var (
-		out     objectWriter
-		renamed map[string]string
-		index   int
+		out   objectWriter
+		index int
 	)
 	questions.ForEach(func(key, question gjson.Result) bool {
 		index++
@@ -214,10 +219,11 @@ func questionsFromSystemOne(questions gjson.Result) ([]byte, map[string]string, 
 			renamed[safe] = name
 			name = safe
 		}
+		asked = append(asked, name)
 		out.member(name, string(geminiQuestion(question)))
 		return true
 	})
-	return out.bytes(), renamed, nil
+	return out.bytes(), asked, renamed, nil
 }
 
 // unusedKey returns key, lengthened until no question uses it.

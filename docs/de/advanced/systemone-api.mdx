@@ -1,8 +1,8 @@
 ---
 title: "System One API"
-description: "Senden Sie Entscheidungs-Requests an TypeSafe System One (Jev, Kev) über GoModel – nativ weitergeleitet, mit virtuellen Modellen, Guardrails, Caching, Failover, Request-Logging und Nutzungserfassung."
+description: "Senden Sie Entscheidungs-Requests an TypeSafe System One (Jev, Kev) über GoModel – nativ weitergeleitet, mit virtuellen Modellen, Guardrails, Caching, Failover, Request-Logging und Nutzungserfassung, oder beantwortet von den Decision-Modellen von Gemini."
 icon: "scale"
-keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "Entscheidungsmodell", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "Entscheidungsmodell", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/systemone` bedient die System One API von TypeSafe: Ein Request
@@ -11,15 +11,20 @@ typisierter Fragen, und die Antwort ist eine kalibrierte Wahrscheinlichkeit pro
 Frage. Es handelt sich um eine Entscheidungs-API, nicht um einen Textgenerator,
 daher leitet GoModel sie **nativ** weiter und übersetzt sie nie in Chat oder aus
 Chat. Um dieselben Modelle mit den Request- und Antwortformaten von OpenAI zu
-erreichen, verwenden Sie die [Decisions API](/de/advanced/decisions-api), die
-GoModel in System One übersetzt.
+erreichen, verwenden Sie die [Decisions API](/de/advanced/decisions-api), und
+mit denen von Gemini
+[`POST /v1beta/decisions`](/de/advanced/gemini-api#decisions); GoModel übersetzt
+beide in System One.
 
 Der Endpunkt ist verfügbar, sobald ein [`jev`-Provider](/de/providers/jev)
 (gehostetes Jev oder ein selbst gehosteter Kev-Server), ein
-`openrouter`-Provider oder ein
+`openrouter`-Provider, ein
 [`azure`-Provider](/de/providers/azure#decision-modelle)
-(Microsoft-Decision-1) konfiguriert ist. Ohne einen solchen antwortet er mit
-`404`.
+(Microsoft-Decision-1) oder ein
+[`gemini`-Provider](/de/providers/gemini#decision-modelle) konfiguriert ist.
+Ohne einen solchen antwortet er mit `404`. Ein Gemini-Decision-Modell ist das
+einzige Ziel, das nicht wie gesendet weitergeleitet wird: siehe
+[Gemini-Decision-Modelle](#gemini-decision-modelle).
 
 ## Request und Antwort
 
@@ -71,9 +76,9 @@ aus; siehe [Jev / Kev](/de/providers/jev#die-typesafe-sdks-verwenden).
 | `POST /v1/systemone/permute` | Nur Kev: führt eine Choice-Frage mit mehreren Optionsreihenfolgen aus (`n_perm`, 1 bis 64, Standard 6) |
 | `POST /v1/systemone/separate` | Nur Kev: führt jede Frage in einem eigenen Forward Pass aus |
 
-Die Kev-Routen verhalten sich wie `/v1/systemone`. Für OpenRouter und Azure
-werden sie abgelehnt, da beide nur die Bewertungsroute bedienen; ein gehosteter
-TypeSafe-`jev`-Provider liefert für sie sein eigenes `404`.
+Die Kev-Routen verhalten sich wie `/v1/systemone`. Für OpenRouter, Azure und
+Gemini werden sie abgelehnt, da diese nur die Bewertungsroute bedienen; ein
+gehosteter TypeSafe-`jev`-Provider liefert für sie sein eigenes `404`.
 
 ## Was das Gateway tut
 
@@ -130,6 +135,7 @@ curl -s http://localhost:8080/v1/systemone \
 | `jev` (Kev-Server) | `kev/kev-latest` und die Aliase des Checkpoints, für einen Provider namens `kev` |
 | `openrouter` | `openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest` und die anderen Decision-Modelle von OpenRouter, etwa `openrouter/jaredpalmer/kev-4b` |
 | `azure` | Der Name Ihres Microsoft-Decision-1-Deployments, etwa `azure/ms-decision-1` |
+| `gemini` | `gemini/gemini-decision-1`, per [Übersetzung](#gemini-decision-modelle) beantwortet |
 
 System-One-Modelle werden in `GET /v1/models` als Utility-Modelle ohne
 Generierungsmodus aufgeführt.
@@ -150,6 +156,30 @@ virtual_models:
   - source: jev-latest
     target: openrouter/~typesafe/jev-latest
 ```
+
+## Gemini-Decision-Modelle
+
+Die Decisions API von Gemini kennt dieselben drei Fragearten, daher beantwortet
+ein `gemini`-Decision-Modell auch `/v1/systemone`. GoModel übersetzt den Request
+in die [Form von Gemini](/de/advanced/gemini-api#decisions) und die Antwort
+zurück, sodass ein System-One-Client `gemini-decision-1` verwenden oder per
+Failover darauf ausweichen kann:
+
+| System One | Gemini Decisions |
+| --- | --- |
+| `state`-String | `input` |
+| `state` mit Bild-`assets` | Text- und Bildblöcke, jedes Bild an der Stelle, an der seine Referenz stand |
+| Jeder andere JSON-`state` | `input`, als dessen JSON-Text |
+| `questions`-Map, in Reihenfolge | `questions`-Map; ein Schlüssel, den Gemini nicht akzeptiert (alles außer Buchstaben, Ziffern, `_` und `-` oder länger als 64 Zeichen), wird für den Request ersetzt und in der Antwort wiederhergestellt |
+| Score-Stufen in `criteria` mit `label` und `description` | Strings der Form `"label: description"` |
+| `usage.input_tokens`, `output_tokens` der Antwort | `total_input_tokens`, `total_output_tokens` von Gemini |
+
+Das `model` der Antwort ist der Name, zu dem der Request aufgelöst wurde, da
+Gemini keinen zurückgibt. Bild-Assets werden inline (`data_base64`) oder als
+Link (`url`) gesendet; Gemini benötigt keinen Header
+`TypeSafe-Danger-Zone-Images`, und das Gateway leitet ihn nicht an Google
+weiter. Nur die Gemini API bedient Decisions, daher liefert ein
+`gemini`-Provider auf dem Vertex-AI-Backend `400`.
 
 ## Caching
 
@@ -208,15 +238,15 @@ eine Warnung.
 
 ## Fehler und Fehlbedienung
 
-Der Endpunkt übersetzt nie und meldet es, wenn ein Request nicht funktionieren
-kann:
+Der Endpunkt übersetzt nie in Chat und meldet es, wenn ein Request nicht
+funktionieren kann:
 
 | Situation | Ergebnis |
 | --- | --- |
-| Kein `jev`-, `openrouter`- oder `azure`-Provider konfiguriert | `404` |
+| Kein `jev`-, `openrouter`-, `azure`- oder `gemini`-Provider konfiguriert | `404` |
 | `model` fehlt | `400` |
 | Modell auf einem Provider ohne System One oder ein Chat-, Embedding- oder anderes Generierungsmodell (auch über ein virtuelles Modell) | `400 invalid_request_error` mit Begründung; das Gateway protokolliert eine Warnung |
-| Ein System-One-Modell, das an `/v1/chat/completions`, `/v1/responses` oder `/v1/embeddings` gesendet wird | `400 invalid_request_error` mit Verweis auf `/v1/decisions` und `/v1/systemone` |
+| Ein System-One-Modell, das an `/v1/chat/completions`, `/v1/responses` oder `/v1/embeddings` gesendet wird | `400 invalid_request_error` mit Verweis auf `/v1/decisions`, `/v1/systemone` und `/v1beta/decisions` |
 | Upstream-Fehler, etwa eine fehlerhafte Frage | Der Status des Providers mit dessen Meldung |
 
 ## Request-Log, Nutzung und Kosten

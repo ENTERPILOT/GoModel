@@ -55,7 +55,11 @@ func Enrich(accessor ModelInfoAccessor, list *ModelList) EnrichStats {
 			accessor.SetMetadata(modelID, discovered.Clone())
 			continue
 		}
-		accessor.SetMetadata(modelID, MergeMetadata(catalog, discovered))
+		merged := MergeMetadata(catalog, discovered)
+		if hasNoGenerationMode(discovered) {
+			merged.Modes = nil
+		}
+		accessor.SetMetadata(modelID, merged)
 		enriched++
 	}
 
@@ -63,4 +67,15 @@ func Enrich(accessor ModelInfoAccessor, list *ModelList) EnrichStats {
 		Enriched: enriched,
 		Total:    len(ids),
 	}
+}
+
+// hasNoGenerationMode reports whether the provider listed the model as a
+// utility model with no mode, as decision models are: they answer the
+// decision APIs only. That report has no mode to override the catalog's with,
+// and a catalog that files such a model under chat would route chat requests
+// to it and keep the decision endpoints from recognising it, so the catalog's
+// modes are dropped instead.
+func hasNoGenerationMode(discovered *core.ModelMetadata) bool {
+	return discovered != nil && len(discovered.Modes) == 0 &&
+		len(discovered.Categories) == 1 && discovered.Categories[0] == core.CategoryUtility
 }

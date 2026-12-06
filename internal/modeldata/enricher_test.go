@@ -186,6 +186,40 @@ func TestEnrich_ProviderDiscoveryWinsFieldWiseOverCatalog(t *testing.T) {
 	require.Equal(t, "Gemma 3 4B IT", got.DisplayName)
 }
 
+// A provider lists a decision model as a utility model with no mode. A
+// catalog that files it under chat must not give it one: the decision
+// endpoints route to models without a generation mode only.
+func TestEnrich_ProviderUtilityModelKeepsNoCatalogModes(t *testing.T) {
+	list := &ModelList{
+		Models: map[string]ModelEntry{
+			"gemini-decision-1": {
+				DisplayName: "Gemini Decision 1",
+				Modes:       []string{"chat"},
+				Pricing:     &core.ModelPricing{Currency: "USD", InputPerMtok: new(0.10)},
+			},
+			"copilot-chat": {Modes: []string{"chat"}},
+		},
+		ProviderModels: map[string]ProviderModelEntry{},
+	}
+	accessor := newMockAccessor(map[string]string{"gemini-decision-1": "gemini", "copilot-chat": "github_copilot"})
+	accessor.discovered["gemini-decision-1"] = &core.ModelMetadata{Categories: []core.ModelCategory{core.CategoryUtility}}
+	// Any other category without modes still takes the catalog's modes.
+	accessor.discovered["copilot-chat"] = &core.ModelMetadata{Categories: []core.ModelCategory{core.CategoryTextGeneration}}
+
+	Enrich(accessor, list)
+
+	decision := accessor.metadata["gemini-decision-1"]
+	require.NotNil(t, decision)
+	assert.Empty(t, decision.Modes)
+	assert.Equal(t, []core.ModelCategory{core.CategoryUtility}, decision.Categories)
+	require.NotNil(t, decision.Pricing, "the catalog still supplies what the provider never reports")
+	assert.Equal(t, "Gemini Decision 1", decision.DisplayName)
+
+	chat := accessor.metadata["copilot-chat"]
+	require.NotNil(t, chat)
+	assert.Equal(t, []string{"chat"}, chat.Modes)
+}
+
 func TestEnrich_RepeatedPassesTrackCatalogUpdates(t *testing.T) {
 	accessor := newMockAccessor(map[string]string{"gpt-4o": "openai"})
 	list := &ModelList{Models: map[string]ModelEntry{

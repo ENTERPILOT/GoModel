@@ -1,14 +1,16 @@
 ---
 title: "System One API"
-description: "通过 GoModel 发送 TypeSafe System One 决策请求（Jev、Kev），以原生方式转发，并支持虚拟模型、护栏、缓存、故障转移、请求日志和用量统计。"
+description: "通过 GoModel 发送 TypeSafe System One 决策请求（Jev、Kev），以原生方式转发，并支持虚拟模型、护栏、缓存、故障转移、请求日志和用量统计，也可由 Gemini 的决策模型作答。"
 icon: "scale"
-keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "决策模型", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "决策模型", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/systemone` 提供 TypeSafe 的 System One API：请求携带一个
-`state`（要评估的文本或记录）和一组类型化问题，回答则是每个问题经过校准的概率。它是决策 API，而不是文本生成器，因此 GoModel 会以**原生**方式转发它，从不在它与聊天格式之间进行翻译。如需使用 OpenAI 的请求和回答结构访问相同的模型，请使用 [Decisions API](/zh/advanced/decisions-api)，GoModel 会将其翻译为 System One。
+`state`（要评估的文本或记录）和一组类型化问题，回答则是每个问题经过校准的概率。它是决策 API，而不是文本生成器，因此 GoModel 会以**原生**方式转发它，从不在它与聊天格式之间进行翻译。如需使用 OpenAI 的请求和回答结构访问相同的模型，请使用 [Decisions API](/zh/advanced/decisions-api)；如需使用 Gemini 的结构，请使用
+[`POST /v1beta/decisions`](/zh/advanced/gemini-api#decisions)；GoModel 会将两者都翻译为 System One。
 
-配置了 [`jev` 提供商](/zh/providers/jev)（托管的 Jev 或自托管的 Kev 服务器）、`openrouter` 提供商或 [`azure` 提供商](/zh/providers/azure#决策模型)（Microsoft-Decision-1）后，该端点即可使用。否则，它会返回 `404`。
+配置了 [`jev` 提供商](/zh/providers/jev)（托管的 Jev 或自托管的 Kev 服务器）、`openrouter` 提供商、[`azure` 提供商](/zh/providers/azure#决策模型)（Microsoft-Decision-1）或
+[`gemini` 提供商](/zh/providers/gemini#决策模型)后，该端点即可使用。否则，它会返回 `404`。Gemini 决策模型是唯一不按原样转发的目标：参见 [Gemini 决策模型](#gemini-决策模型)。
 
 ## 请求与回答
 
@@ -59,7 +61,7 @@ TypeSafe SDK 会发送 `POST {base_url}/v1/systemone`，因此请将它们指向
 | `POST /v1/systemone/permute` | 仅限 Kev：以多种选项顺序运行一个 Choice 问题（`n_perm`，1 到 64，默认 6） |
 | `POST /v1/systemone/separate` | 仅限 Kev：每个问题各自单独执行一次前向传播 |
 
-Kev 路由的行为与 `/v1/systemone` 相同。OpenRouter 和 Azure 只支持评估路由，因此这些路由对 OpenRouter 和 Azure 会被拒绝；托管的 TypeSafe `jev` 提供商会自行返回 `404`。
+Kev 路由的行为与 `/v1/systemone` 相同。OpenRouter、Azure 和 Gemini 只支持评估路由，因此这些路由对 OpenRouter、Azure 和 Gemini 会被拒绝；托管的 TypeSafe `jev` 提供商会自行返回 `404`。
 
 ## 网关的处理过程
 
@@ -96,6 +98,7 @@ curl -s http://localhost:8080/v1/systemone \
 | `jev`（Kev 服务器） | 对于名为 `kev` 的提供商，为 `kev/kev-latest` 以及该检查点的别名 |
 | `openrouter` | `openrouter/typesafe/jev-1.13`、`openrouter/~typesafe/jev-latest`，以及 OpenRouter 的其他决策模型，例如 `openrouter/jaredpalmer/kev-4b` |
 | `azure` | 您的 Microsoft-Decision-1 部署名称，例如 `azure/ms-decision-1` |
+| `gemini` | `gemini/gemini-decision-1`，通过[翻译](#gemini-决策模型)作答 |
 
 System One 模型在 `GET /v1/models` 中被列为不带生成模式的工具类模型。
 
@@ -109,6 +112,24 @@ virtual_models:
   - source: jev-latest
     target: openrouter/~typesafe/jev-latest
 ```
+
+## Gemini 决策模型
+
+Gemini 的 Decisions API 提出的是同样三类问题，因此 `gemini` 决策模型也能回答 `/v1/systemone`。GoModel 会将请求翻译为
+[Gemini 的结构](/zh/advanced/gemini-api#decisions)，并将回答翻译回来，这样 System One 客户端就可以使用
+`gemini-decision-1`，或故障转移到它：
+
+| System One | Gemini Decisions |
+| --- | --- |
+| 字符串类型的 `state` | `input` |
+| 带有图像 `assets` 的 `state` | 文本块和图像块，每张图像位于其引用原本所在的位置 |
+| 其他任何 JSON `state` | `input`，以其 JSON 文本形式 |
+| `questions` 映射，按顺序 | `questions` 映射；Gemini 不接受的键（包含字母、数字、`_` 和 `-` 以外的字符，或长度超过 64 个字符）会在请求中被替换，并在回答中还原 |
+| 带有 `label` 和 `description` 的 Score `criteria` 等级 | `"label: description"` 字符串 |
+| 回答中的 `usage.input_tokens`、`output_tokens` | Gemini 的 `total_input_tokens`、`total_output_tokens` |
+
+回答中的 `model` 是请求解析后的名称，因为 Gemini 不返回该字段。图像 asset 以内联方式（`data_base64`）或链接方式（`url`）发送；Gemini 不需要
+`TypeSafe-Danger-Zone-Images` 请求头，网关也不会将其转发给 Google。只有 Gemini API 提供决策功能，因此使用 Vertex AI 后端的 `gemini` 提供商会返回 `400`。
 
 ## 缓存
 
@@ -142,14 +163,14 @@ One 的调用方期望得到类型化的回答，而不是文本。
 
 ## 错误与误用
 
-该端点从不进行翻译，当请求无法工作时会明确告知：
+该端点从不翻译为聊天格式，当请求无法工作时会明确告知：
 
 | 情况 | 结果 |
 | --- | --- |
-| 未配置 `jev`、`openrouter` 或 `azure` 提供商 | `404` |
+| 未配置 `jev`、`openrouter`、`azure` 或 `gemini` 提供商 | `404` |
 | 缺少 `model` | `400` |
 | 模型所在的提供商不支持 System One，或者是聊天、嵌入或其他生成类模型（包括通过虚拟模型） | `400 invalid_request_error` 并说明原因；网关会输出一条警告 |
-| System One 模型被发送到 `/v1/chat/completions`、`/v1/responses` 或 `/v1/embeddings` | `400 invalid_request_error`，并指向 `/v1/decisions` 和 `/v1/systemone` |
+| System One 模型被发送到 `/v1/chat/completions`、`/v1/responses` 或 `/v1/embeddings` | `400 invalid_request_error`，并指向 `/v1/decisions`、`/v1/systemone` 和 `/v1beta/decisions` |
 | 上游错误，例如格式错误的问题 | 提供商的状态码及其消息 |
 
 ## 请求日志、用量与成本

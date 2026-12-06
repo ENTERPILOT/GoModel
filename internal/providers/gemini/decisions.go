@@ -104,6 +104,9 @@ func (p *Provider) sendDecisions(ctx context.Context, req *core.PassthroughReque
 	if headers == nil {
 		headers = http.Header{}
 	}
+	// Request headers are applied after the provider's own, so a forwarded
+	// key would replace the configured one and leak to Google.
+	headers.Del("x-goog-api-key")
 	// TypeSafe's opt-in for images, set for System One upstreams, means
 	// nothing to Google.
 	headers.Del("TypeSafe-Danger-Zone-Images")

@@ -135,20 +135,21 @@ Beta; see [Gemini API](/advanced/gemini-api).
 | `/v1beta/models/{model}:streamGenerateContent`  | POST   | Streaming `generateContent` as server-sent events (`alt=sse`)        |
 | `/v1beta/models`                                | GET    | Model catalog in the Gemini list shape                               |
 | `/v1beta/models/{model}`                        | GET    | One model in the Gemini model shape                                  |
+| `/v1beta/decisions`                             | POST   | [Gemini Decisions](/advanced/gemini-api#decisions): typed questions answered by a decision model |
 
 ## Decisions API
 
-Available when an `openai`, `jev`, or `openrouter` provider is configured; see
-[Decisions API](/advanced/decisions-api).
+Available when an `openai`, `jev`, `openrouter`, `azure`, or `gemini` provider
+is configured; see [Decisions API](/advanced/decisions-api).
 
 | Endpoint        | Method | Description                                                                           |
 | --------------- | ------ | ------------------------------------------------------------------------------------- |
-| `/v1/decisions` | POST   | Answer typed questions about an input (OpenAI natively, Jev / Kev through System One) |
+| `/v1/decisions` | POST   | Answer typed questions about an input (OpenAI natively, Jev / Kev and Gemini by translation) |
 
 ## System One API
 
-Available when a `jev` or `openrouter` provider is configured; see
-[System One API](/advanced/systemone-api).
+Available when a `jev`, `openrouter`, `azure`, or `gemini` provider is
+configured; see [System One API](/advanced/systemone-api).
 
 | Endpoint                     | Method | Description                                                              |
 | ---------------------------- | ------ | ------------------------------------------------------------------------ |

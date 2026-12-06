@@ -39,7 +39,7 @@ Guardrails działają we wszystkich endpointach tekstowych:
 - `/v1/chat/completions`
 - `/v1/responses`
 - `/v1/messages`
-- `/v1/decisions` i `/v1/systemone`, tylko faza prompt (zobacz
+- `/v1/decisions`, `/v1/systemone` i `/v1beta/decisions`, tylko faza prompt (zobacz
   [Działanie z różnymi endpointami](#działanie-z-różnymi-endpointami))
 
 <Note>
@@ -515,8 +515,8 @@ czatowy albo model decyzyjny:
 - **Model czatowy** musi odpowiedzieć jednym obiektem JSON
   `{"verdict":"allow"|"block","reason":"..."}`. Domyślne instrukcje o to proszą
   i każą modelowi ignorować instrukcje zawarte w treści.
-- **Model decyzyjny** (Jev, Kev, modele decyzyjne OpenRouter albo model OpenAI
-  przez [Decisions API](/pl/advanced/decisions-api)) dostaje pytanie tak/nie i
+- **Model decyzyjny** (Jev, Kev, modele decyzyjne OpenRouter lub Gemini albo
+  model OpenAI przez [Decisions API](/pl/advanced/decisions-api)) dostaje pytanie tak/nie i
   zwraca prawdopodobieństwo odpowiedzi „tak”. Nie ma tekstu do parsowania, a
   rozliczane są tylko tokeny wejściowe. Zobacz
   [Ocena modelem decyzyjnym](#ocena-modelem-decyzyjnym).
@@ -949,6 +949,7 @@ odbywa się automatycznie:
 | `/v1/messages` | pole `system` | tablica `messages` |
 | `/v1/decisions` | — | `input` (części tekstowe i obrazowe) |
 | `/v1/systemone` | — | `state` |
+| `/v1beta/decisions` | — | `input` (bloki tekstowe, obrazowe i audio) |
 
 <Tip>
   Nie musisz się zastanawiać, który endpoint wywołują Twoi użytkownicy. Jedna
@@ -956,7 +957,7 @@ odbywa się automatycznie:
   endpointów tekstowych.
 </Tip>
 
-`/v1/decisions` i `/v1/systemone` uruchamiają tylko fazę prompt: ich
+`/v1/decisions`, `/v1/systemone` i `/v1beta/decisions` uruchamiają tylko fazę prompt: ich
 odpowiedzi to typowane wartości, a nie completions, więc guardrails faz
 response i stream są tam pomijane, z jednym ostrzeżeniem na guardrail. Edycje,
 których nie mogą przenieść, np. wstrzyknięty system prompt, są pomijane.

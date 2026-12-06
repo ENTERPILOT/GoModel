@@ -1,8 +1,8 @@
 ---
 title: "Decisions API"
-description: "Stellen Sie über GoModel typisierte Fragen (Prädikat, Auswahl, Bewertung) mit der Decisions API von OpenAI, beantwortet von OpenAI, Jev / Kev, den Decision-Modellen von OpenRouter oder gpt-6-luna und Microsoft-Decision-1 von Azure."
+description: "Stellen Sie über GoModel typisierte Fragen (Prädikat, Auswahl, Bewertung) mit der Decisions API von OpenAI, beantwortet von OpenAI, Jev / Kev, den Decision-Modellen von OpenRouter, gpt-6-luna und Microsoft-Decision-1 von Azure oder gemini-decision-1 von Gemini."
 icon: "list-check"
-keywords: ["Decisions", "Decisions API", "gpt-6-luna", "Prädikat", "predicate", "choice", "score", "Klassifizierung", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["Decisions", "Decisions API", "gpt-6-luna", "Prädikat", "predicate", "choice", "score", "Klassifizierung", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/decisions` bedient die [Decisions API von OpenAI](https://developers.openai.com/api/docs/guides/decisions):
@@ -11,8 +11,9 @@ Liste typisierter Fragen, und jede Antwort ist eine Wahrscheinlichkeit, eine Aus
 Bewertung statt Freitext.
 
 Der Endpunkt ist verfügbar, sobald ein `openai`-, [`jev`](/de/providers/jev)-,
-`openrouter`- oder [`azure`](/de/providers/azure#decision-modelle)-Provider
-konfiguriert ist. Ohne einen solchen antwortet er mit `404`.
+`openrouter`-, [`azure`](/de/providers/azure#decision-modelle)- oder
+[`gemini`](/de/providers/gemini#decision-modelle)-Provider konfiguriert ist.
+Ohne einen solchen antwortet er mit `404`.
 
 | Provider | Wie er antwortet |
 | --- | --- |
@@ -20,6 +21,7 @@ konfiguriert ist. Ohne einen solchen antwortet er mit `404`.
 | `jev` (gehostetes Jev, selbst gehostetes Kev) | Über [System One](/de/advanced/systemone-api), in beide Richtungen übersetzt; Bilder nur bei gehostetem Jev |
 | `openrouter` | Seine System-One-Decision-Modelle (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), auf dieselbe Weise übersetzt; nur Text. Die Chat-Modelle von OpenRouter beantworten ihn nicht |
 | `azure` | `gpt-6-luna`-Deployments nativ, über `/openai/v1/decisions` von Foundry; Microsoft-Decision-1-Deployments über den System-One-Endpunkt von Foundry, übersetzt wie bei `jev`, nur Text und JSON |
+| `gemini` | Seine Decision-Modelle (`gemini/gemini-decision-1`) über die [Decisions API von Gemini](/de/advanced/gemini-api#decisions), in beide Richtungen übersetzt; Text und Bilder, inline oder verlinkt. Die Chat-Modelle von Gemini beantworten ihn nicht |
 
 In jedem Fall hat die Antwort das Format von OpenAI, sodass die OpenAI-SDKs unverändert funktionieren.
 
@@ -114,6 +116,22 @@ Einige Teile eines Requests lassen sich nur eingeschränkt übersetzen:
 - Upstream-Fehler behalten Status und Meldung von TypeSafe; eine fehlerhafte Frage
   wird mit ihrem System-One-Schlüssel benannt.
 
+## Gemini
+
+Ein Gemini-Decision-Modell kennt die drei Fragearten von System One, daher wird
+der Request wie bei [Jev und Kev](#jev-und-kev) übersetzt und dann an die
+Decisions API von Gemini gesendet. Die Unterschiede:
+
+- **Bilder** werden in jedem Bildtyp gesendet, den Gemini liest, als
+  Base64-Data-URL oder als `https`-Link, den Gemini selbst abruft. `detail` wird
+  ignoriert.
+- **Fragenamen**, die Gemini nicht akzeptiert (alles außer Buchstaben, Ziffern,
+  `_` und `-` oder länger als 64 Zeichen), werden für den Request ersetzt und in
+  der Antwort wiederhergestellt.
+- Nur die Gemini API bedient Decisions. Ein `gemini`-Provider auf dem
+  [Vertex-AI-Backend](/de/providers/vertex) listet keine Decision-Modelle auf, und
+  ein Request für eines liefert `400`.
+
 ## Was das Gateway tut
 
 Wie bei [System One](/de/advanced/systemone-api#was-das-gateway-tut)
@@ -167,8 +185,8 @@ virtual_models:
 
 | Situation | Ergebnis |
 | --- | --- |
-| Kein `openai`-, `jev`-, `openrouter`- oder `azure`-Provider konfiguriert | `404` |
-| Ein Chat-Modell bei OpenRouter | `400 invalid_request_error`: Nur seine Decision-Modelle beantworten Decisions |
+| Kein `openai`-, `jev`-, `openrouter`-, `azure`- oder `gemini`-Provider konfiguriert | `404` |
+| Ein Chat-Modell bei OpenRouter oder Gemini | `400 invalid_request_error`: Nur deren Decision-Modelle beantworten Decisions |
 | `model` fehlt | `400` |
 | Modell bei einem Provider ohne Decisions API (auch über ein virtuelles Modell) | `400 invalid_request_error`; das Gateway protokolliert eine Warnung |
 | Ein Bild an ein reines Textmodell (Kev), ein Bildlink oder ein Nicht-PNG/JPEG-Bild an ein `jev`-Modell oder ein anderer Request, den System One nicht abbilden kann | `400 invalid_request_error` mit Angabe des Felds |
