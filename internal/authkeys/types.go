@@ -1,6 +1,10 @@
 package authkeys
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const (
 	// DefaultTokenPrefix is the managed API key prefix used when none is
@@ -22,6 +26,33 @@ const (
 	ImportedFromLiteLLM = "litellm"
 	liteLLMTokenPrefix  = "sk-"
 )
+
+// DeletionPolicy decides what deleting a managed key does to its record.
+type DeletionPolicy string
+
+const (
+	// DeletionPolicySoft deactivates the key and keeps its record, so the
+	// dashboard still lists it as inactive. The default.
+	DeletionPolicySoft DeletionPolicy = "soft"
+	// DeletionPolicySoftAndHide deactivates the key and keeps its record, but
+	// the dashboard no longer lists it. The admin API still returns it.
+	DeletionPolicySoftAndHide DeletionPolicy = "soft-and-hide"
+	// DeletionPolicyHard removes the record from storage.
+	DeletionPolicyHard DeletionPolicy = "hard"
+)
+
+// ParseDeletionPolicy trims and lowercases value and checks it names a
+// policy. Empty means DeletionPolicySoft.
+func ParseDeletionPolicy(value string) (DeletionPolicy, error) {
+	switch policy := DeletionPolicy(strings.ToLower(strings.TrimSpace(value))); policy {
+	case "":
+		return DeletionPolicySoft, nil
+	case DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard:
+		return policy, nil
+	default:
+		return "", fmt.Errorf("must be one of: %s, %s, %s", DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard)
+	}
+}
 
 // AuthKey is the persisted auth key record.
 type AuthKey struct {
@@ -90,6 +121,12 @@ type ImportInput struct {
 	// Disabled marks a key the source gateway blocked or expired: an
 	// existing import is deactivated, and a missing one is not created.
 	Disabled bool
+	// AuthorizeUpdate, when set, is asked before an import rewrites a key
+	// that already exists, with that key as stored. An error stops the
+	// import and is returned as is. The caller cannot ask beforehand: the
+	// key may be one another instance imported, which this one learns of
+	// only when its own insert is refused.
+	AuthorizeUpdate func(existing AuthKey) error
 }
 
 // ImportOutcome reports what Import did with a key.

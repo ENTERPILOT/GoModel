@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -269,9 +270,14 @@ func applyExtensionAuthResult(c *echo.Context, result *ext.Authentication, userP
 	if err != nil {
 		return err
 	}
+	adminAccess, err := normalizeAdminAccess(result.AdminAccess)
+	if err != nil {
+		return err
+	}
 	normalized := *result
 	normalized.PrincipalID = principalID
 	normalized.UserPath = userPath
+	normalized.AdminAccess = adminAccess
 	normalized.Method = requestlog.NormalizeAuthMethod(result.Method)
 	if normalized.Method == "" {
 		normalized.Method = requestlog.AuthMethodExtension
@@ -299,6 +305,36 @@ func applyExtensionAuthResult(c *echo.Context, result *ext.Authentication, userP
 	requestlog.EnrichEntryWithAuthMethod(c, normalized.Method)
 	requestlog.EnrichEntryWithPrincipalID(c, normalized.PrincipalID)
 	return nil
+}
+
+// normalizeAdminAccess canonicalizes the paths of an extension identity's
+// admin grants. A grant on an empty or malformed path fails the
+// authentication instead of being dropped or read as the global scope: the
+// extension meant to grant something, and guessing what would be unsafe.
+// A permission this build does not know is dropped, so an extension built
+// against a newer Core loses that permission and nothing else.
+func normalizeAdminAccess(access *ext.AdminAccess) (*ext.AdminAccess, error) {
+	if access == nil {
+		return nil, nil
+	}
+	normalized := &ext.AdminAccess{
+		Role:   strings.TrimSpace(access.Role),
+		Grants: make(map[ext.AdminPermission]string, len(access.Grants)),
+	}
+	for permission, raw := range access.Grants {
+		if !permission.Known() {
+			continue
+		}
+		userPath, err := core.NormalizeUserPath(raw)
+		if err != nil {
+			return nil, fmt.Errorf("extension authenticator returned an invalid path for admin permission %q: %w", permission, err)
+		}
+		if userPath == "" {
+			return nil, fmt.Errorf("extension authenticator returned an empty path for admin permission %q", permission)
+		}
+		normalized.Grants[permission] = userPath
+	}
+	return normalized, nil
 }
 
 // AdminAccessMiddleware denies admin API requests authenticated with a

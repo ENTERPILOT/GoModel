@@ -500,6 +500,61 @@ func TestEmbeddingsSupportsBase64(t *testing.T) {
 	assert.Equal(t, `"BBBB"`, string(resp.Data[1].Embedding))
 }
 
+func TestEmbeddingsSplitsInputsIntoCohereBatches(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Texts []string `json:"texts"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Texts) > 96 {
+			http.Error(w, `{"message":"invalid request: total number of texts must be at most 96"}`, http.StatusBadRequest)
+			return
+		}
+		vectors := make([][]float64, 0, len(body.Texts))
+		for _, text := range body.Texts {
+			n, err := strconv.Atoi(strings.TrimPrefix(text, "input-"))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			vectors = append(vectors, []float64{float64(n)})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embeddings": map[string]any{"float": vectors},
+			"meta":       map[string]any{"billed_units": map[string]any{"input_tokens": len(body.Texts)}},
+		})
+	})
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+
+	inputs := make([]string, 150)
+	for i := range inputs {
+		inputs[i] = "input-" + strconv.Itoa(i)
+	}
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "embed-v4.0",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		texts, ok := sent.JSON(t)["texts"].([]any)
+		require.True(t, ok, "texts must be an array")
+		batchSizes = append(batchSizes, len(texts))
+	}
+	assert.Equal(t, []int{96, 54}, batchSizes)
+	require.Len(t, resp.Data, 150)
+	for i, data := range resp.Data {
+		assert.Equal(t, i, data.Index)
+		assert.Equal(t, "["+strconv.Itoa(i)+"]", string(data.Embedding))
+	}
+	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 150, TotalTokens: 150}, resp.Usage)
+}
+
 func TestListModelsFiltersUnsupportedEndpointsAndRotatesKeys(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, `{"models":[
 		{"name":"command-a","endpoints":["chat"],"context_length":128000,"features":["json_mode","json_schema","tools","strict_tools","safety_modes"],"supports_vision":true},

@@ -2,6 +2,7 @@ package authkeys
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -97,9 +98,9 @@ func TestServiceImportUpdatesAnEarlierImport(t *testing.T) {
 	require.NoError(t, err)
 	first := importLiteLLMKey(t, service, ImportInput{
 		Name: "old", UserPath: "/old", Labels: []string{"a"}, AllowedModels: []string{"gpt-4o", "smart"}})
-	_, err = service.UpdateDashboardAccess(ctx, first.ID, true)
+	_, err = service.UpdateDashboardAccess(ctx, first.ID, true, nil)
 	require.NoError(t, err)
-	_, err = service.UpdatePassthroughAccess(ctx, first.ID, true)
+	_, err = service.UpdatePassthroughAccess(ctx, first.ID, true, nil)
 	require.NoError(t, err)
 
 	view, outcome, err := service.Import(ctx, ImportInput{
@@ -273,4 +274,90 @@ func TestServiceImportValidatesInput(t *testing.T) {
 			assert.Zero(t, service.Total())
 		})
 	}
+}
+
+// The caller authorizes an update against the key as stored, which may be
+// one this instance had not loaded when the import began.
+func TestServiceImportAsksBeforeUpdatingAKeyAnotherInstanceStored(t *testing.T) {
+	now := time.Now().UTC()
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	store.keys["elsewhere"] = AuthKey{ID: "elsewhere", Name: "elsewhere", UserPath: "/team/alpha", DashboardAccess: true, SecretHash: hashSecret(liteLLMToken), ImportedFrom: ImportedFromLiteLLM, Enabled: true, CreatedAt: now, UpdatedAt: now}
+
+	refused := errors.New("refused")
+	var asked AuthKey
+	_, _, err = service.Import(context.Background(), ImportInput{
+		Name:         "again",
+		UserPath:     "/",
+		ImportedFrom: ImportedFromLiteLLM,
+		SecretHash:   hashSecret(liteLLMToken),
+		AuthorizeUpdate: func(existing AuthKey) error {
+			asked = existing
+			return refused
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.True(t, asked.DashboardAccess, "asked with the stored key")
+	assert.Equal(t, "/team/alpha", store.keys["elsewhere"].UserPath, "the key stays where it was")
+}
+
+// Another instance gave the key dashboard access after this one loaded it:
+// the update must not go through on the strength of the stale copy.
+func TestServiceImportAsksAgainWhenTheStoredAccessFlagsChanged(t *testing.T) {
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k", UserPath: "/team/alpha"})
+	stored := store.keys[first.ID]
+	stored.DashboardAccess = true
+	store.keys[first.ID] = stored
+
+	refused := errors.New("refused")
+	var asked []bool
+	_, _, err = service.Import(context.Background(), ImportInput{
+		Name: "k", UserPath: "/",
+		ImportedFrom: ImportedFromLiteLLM,
+		SecretHash:   hashSecret(liteLLMToken),
+		AuthorizeUpdate: func(existing AuthKey) error {
+			asked = append(asked, existing.DashboardAccess)
+			if existing.DashboardAccess {
+				return refused
+			}
+			return nil
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.Equal(t, []bool{false, true}, asked, "asked again with the stored flags")
+	assert.Equal(t, "/team/alpha", store.keys[first.ID].UserPath, "the key stays where it was")
+}
+
+func TestServiceAccessFlagWriteAsksAgainAboutAKeyAnotherInstanceMoved(t *testing.T) {
+	store := newTestStore()
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k", UserPath: "/team/alpha"})
+	// Another instance moved the key; this one still caches the old path.
+	stored := store.keys[first.ID]
+	stored.UserPath = "/"
+	store.keys[first.ID] = stored
+
+	var asked []string
+	inTeam := func(key AuthKey) error {
+		asked = append(asked, key.UserPath)
+		if key.UserPath != "/team/alpha" {
+			return ErrNotFound
+		}
+		return nil
+	}
+	_, err = service.UpdateDashboardAccess(context.Background(), first.ID, true, inTeam)
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Equal(t, []string{"/team/alpha", "/"}, asked, "asked again with the stored path")
+	assert.False(t, store.keys[first.ID].DashboardAccess, "the moved key keeps its flag")
+
+	// Without a check the write follows the key to where it is stored.
+	view, err := service.UpdatePassthroughAccess(context.Background(), first.ID, true, nil)
+	require.NoError(t, err)
+	assert.True(t, view.PassthroughAccess)
+	assert.True(t, store.keys[first.ID].PassthroughAccess)
 }

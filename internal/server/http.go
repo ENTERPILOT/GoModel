@@ -634,10 +634,12 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		adminGroup := e.Group("/admin", adminGate, adminGzip)
 		cfg.AdminHandler.RegisterRoutes(adminGroup)
 		// Extension admin routes share the group, so they get exactly the
-		// built-in admin API's authorization. They are not mirrored onto the
-		// deprecated legacy alias below.
+		// built-in admin API's authorization; an identity limited to named
+		// admin permissions needs the settings permissions for them. They
+		// are not mirrored onto the deprecated legacy alias below.
+		extensionAdminGroup := adminGroup.Group("", admin.RequireExtensionRoutePermission())
 		for _, register := range cfg.ExtraAdminRoutes {
-			register(adminGroup)
+			register(extensionAdminGroup)
 		}
 
 		// Legacy alias under /admin/api/v1/* — accepted until adminLegacySunset
