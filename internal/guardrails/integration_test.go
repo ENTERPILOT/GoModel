@@ -359,6 +359,36 @@ func TestWorkflowRequestPatcherSystemOneGuardsState(t *testing.T) {
 	require.Len(t, state.Snapshot(), 2)
 }
 
+// A Gemini Decisions request exposes only its input, like a System One
+// request its state: the text is rewritten in place, in the shape sent, and
+// an injected system prompt is dropped.
+func TestWorkflowRequestPatcherGeminiDecisionGuardsInput(t *testing.T) {
+	store := newTestStore(
+		systemPromptDefinition("safety", "be safe"),
+		Definition{Name: "privacy", Type: "llm_based_altering", Config: rawConfig(t, map[string]any{"model": "openai/gpt-4o-mini", "roles": []string{"user"}})},
+	)
+	service := newService(t, store, chatFunc(func(_ context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
+		text := core.ExtractTextContent(req.Messages[1].Content)
+		inner := strings.TrimSuffix(strings.TrimPrefix(text, "<TEXT_TO_ALTER>\n"), "\n</TEXT_TO_ALTER>")
+		return replyChat(strings.ReplaceAll(inner, "John", "[PERSON]"))(context.Background(), req)
+	}))
+	patcher := NewWorkflowRequestPatcher(staticChains{chainsFor(t, service,
+		StepReference{Ref: "privacy", Step: 10},
+		StepReference{Ref: "safety", Step: 20},
+	)})
+
+	req := &core.GeminiDecisionRequest{Model: "gemini-decision-1", Input: json.RawMessage(`[{"type":"text","text":"John was charged twice"}]`)}
+	got, err := patcher.PatchGeminiDecisionRequest(context.Background(), req)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"text","text":"[PERSON] was charged twice"}]`, string(got.Input))
+	assert.Equal(t, "gemini-decision-1", got.Model)
+	assert.JSONEq(t, `[{"type":"text","text":"John was charged twice"}]`, string(req.Input), "the original request must not change")
+
+	none, err := patcher.PatchGeminiDecisionRequest(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Nil(t, none)
+}
+
 // A Decisions request exposes its input as user messages: an anonymizing
 // guardrail rewrites the text, while a system prompt a workflow injects for
 // chat models has no place in a decision request and is dropped.
