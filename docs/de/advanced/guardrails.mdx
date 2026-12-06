@@ -831,11 +831,14 @@ Client bekommt das erste Token also erst, wenn die Antwort vollständig ist. Ein
 Objektschlüssel von Tool-Argumenten wird nie analysiert oder umgeschrieben. Für ein Tool,
 dessen Werte restauriert werden, zählt ein Platzhalter darin unter `warn`, `block` oder
 `replace` für `unmapped` — unter `allow` nicht —, und `replace` erreicht ihn nicht; für ein
-Tool, das seine Platzhalter behält, hält er die Antwort nur aus dem Cache fern. Im Stream
-ist ein Tool-Argument-Fenster Rohtext: eine konfigurierte Entität in einem Schlüssel wird dort
-wie jeder Text umgeschrieben, während `replace` solche Fenster gar nicht erreicht — weder
-Werte noch Schlüssel — und ihre Platzhalter gezählt und die Antwort aus dem Cache
-ferngehalten werden, wie bei `warn`.
+Tool, das seine Platzhalter behält, hält er die Antwort nur aus dem Cache fern — in der
+Response und in einem gepufferten Stream (durch das eigene `warn` oder `block`, oder durch die
+Puffer-Policy eines anderen Plugins), wo der Host den Response-Pfad auf der zusammengesetzten
+Antwort nimmt. Ein im Flug umgeformter Stream arbeitet stattdessen auf
+Argumentfenstern aus Rohtext: eine konfigurierte Entität in einem Schlüssel wird dort wie jeder
+Text umgeschrieben, während `replace` solche Fenster gar nicht erreicht — weder Werte noch
+Schlüssel — und ihre Platzhalter gezählt und die Antwort aus dem Cache ferngehalten werden,
+wie bei `warn`.
 
 **Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
 `<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter

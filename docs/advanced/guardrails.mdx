@@ -781,10 +781,12 @@ gets its first token only once the reply is complete. An object key of tool-call
 arguments is neither analyzed nor rewritten. For a tool whose values are restored, a
 placeholder in one counts for `unmapped` under `warn`, `block` or `replace` — not under
 `allow` — and `replace` does not reach it; for a tool that keeps its placeholders, it only
-keeps the reply out of the cache. In a stream, a tool-call argument window is raw text: a
-configured entity in a key is rewritten there like any text, while `replace` does not reach
-such windows at all — values or keys — and their placeholders are counted and the reply
-kept out of the cache, as with `warn`.
+keeps the reply out of the cache — in the response, and in a stream that is buffered (this
+instance's own `warn` or `block`, or another plugin's buffer policy), where the host takes the
+response path on the assembled reply. A stream transformed in flight works on argument windows
+of raw text instead: a configured entity in a key is rewritten there like any text, while
+`replace` does not reach such windows at all — values or keys — and their placeholders are
+counted and the reply kept out of the cache, as with `warn`.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
