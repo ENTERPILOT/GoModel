@@ -2,8 +2,11 @@ apiVersion: v2
 name: gomodel
 description: GoModel is a lightweight AI gateway that routes OpenAI-compatible requests to many LLM providers.
 type: application
-version: 0.2.10
-appVersion: "0.2.10"
+# Placeholders. The release workflow packages the chart with the tag's version
+# and publishes it to oci://ghcr.io/enterpilot/charts; installed from a
+# checkout, the chart runs the latest published image.
+version: 0.0.0-dev
+appVersion: "latest"
 kubeVersion: ">=1.25.0-0"
 
 keywords:

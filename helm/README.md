@@ -5,13 +5,18 @@ Deploys [GoModel](https://gomodel.enterpilot.io), an OpenAI-compatible AI gatewa
 ## Quick start
 
 ```bash
-helm install gomodel ./helm -n gomodel --create-namespace \
+helm install gomodel oci://ghcr.io/enterpilot/charts/gomodel -n gomodel --create-namespace \
   --set secretEnv.GOMODEL_MASTER_KEY=change-me \
   --set secretEnv.OPENAI_API_KEY=sk-...
 
 kubectl -n gomodel port-forward svc/gomodel 8080:8080
 curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 ```
+
+Every GoModel release publishes the chart under the same version, and the chart
+runs that release's image. Add `--version 0.2.11` to pin one; without it Helm
+installs the newest stable release. Installed from a checkout (`./helm`), the
+chart runs the `latest` image instead.
 
 The default install runs one pod with SQLite on a 1Gi PersistentVolumeClaim,
 Prometheus metrics on `/metrics`, a read-only root filesystem, and the image's
@@ -161,7 +166,8 @@ serviceAccount:
 | --- | --- | --- |
 | `replicaCount` | `1` | Pods. More than one needs `storage.type` postgresql or mongodb. |
 | `image.repository` | `enterpilot/gomodel` | |
-| `image.tag` | `""` | Defaults to the chart `appVersion`. |
+| `image.tag` | `""` | Defaults to the chart `appVersion`, the release the chart was published with. |
+| `image.digest` | `""` | `sha256:...` digest. Pins the image and takes precedence over `image.tag`. |
 | `env` | `{}` | Plain environment variables. |
 | `secretEnv` | `{}` | Secret environment variables. |
 | `extraEnvFrom` | `[]` | Existing Secrets/ConfigMaps loaded as env vars. |
@@ -223,4 +229,6 @@ helm test gomodel -n gomodel
 ```
 
 The `ci/*-values.yaml` profiles are what the CI workflow lints, validates,
-and installs on a kind cluster.
+and installs on a kind cluster, with an image built from the same commit. The
+release workflow installs the packaged chart with the release image before it
+publishes either.

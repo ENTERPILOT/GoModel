@@ -12,6 +12,8 @@ image:
   repository: enterpilot/gomodel
   # -- Image tag. Defaults to the chart appVersion.
   tag: ""
+  # -- Image digest (sha256:...). Pins the image and takes precedence over tag.
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
