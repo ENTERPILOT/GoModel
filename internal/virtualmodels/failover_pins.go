@@ -17,10 +17,11 @@ import (
 // primary. A redirect without session affinity, or whose route selector owns
 // affinity (adaptive, plugin), is left alone.
 //
-// The pins are written unconditionally: the target that most recently
-// rescued the session wins. Two requests of one session failing over at once
-// to different targets leave it on the one recorded last, which costs at
-// most one more failover if that target is the weaker choice.
+// The pins are written unconditionally, one redirect at a time: the target
+// that most recently rescued the session wins. Two requests of one session
+// failing over at once to different targets leave it on one of them — each
+// redirect keeps the leg written last — which costs at most one more
+// failover if that target is the weaker choice.
 func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestModelResolution, served core.ModelSelector) {
 	if s == nil || resolution == nil || !resolution.AliasApplied || resolution.Requested.ExplicitProvider {
 		return
