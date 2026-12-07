@@ -33,6 +33,13 @@ type UsageConfig struct {
 	// Default: 5
 	FlushInterval int `yaml:"flush_interval" env:"USAGE_FLUSH_INTERVAL"`
 
+	// StreamDisconnectGrace is how long (in seconds) a provider stream may keep
+	// running after its client disconnected, so the usage the provider reports
+	// at the end of the stream is still recorded. 0 closes the provider stream
+	// together with the client, and such a request records no usage.
+	// Default: 0
+	StreamDisconnectGrace int `yaml:"stream_disconnect_grace" env:"USAGE_STREAM_DISCONNECT_GRACE"`
+
 	// RetentionDays is how long to keep usage data (0 = forever)
 	// Default: 90
 	RetentionDays int `yaml:"retention_days" env:"USAGE_RETENTION_DAYS"`

@@ -88,7 +88,7 @@ func clearAllConfigEnvVars(t *testing.T) {
 		"USAGE_PRICING_RECALCULATION_ENABLED", "USAGE_RESPONSE_COST_ENABLED",
 		"PRICING_BILL_CACHE_HITS",
 		"PRICING_MARKUPS_ENABLED",
-		"USAGE_BUFFER_SIZE", "USAGE_FLUSH_INTERVAL", "USAGE_RETENTION_DAYS",
+		"USAGE_BUFFER_SIZE", "USAGE_FLUSH_INTERVAL", "USAGE_RETENTION_DAYS", "USAGE_STREAM_DISCONNECT_GRACE",
 		"BUDGETS_ENABLED", "BUDGETS_PROVIDER_BILLED_CACHE_HITS",
 		"BUDGETS_ALERTS_THRESHOLDS", "BUDGETS_ALERTS_INTERVAL", "BUDGETS_ALERTS_WEBHOOK_URL", "BUDGETS_ALERTS_WEBHOOK_SECRET",
 		"BUDGETS_ALERTS_WEBHOOK_TIMEOUT", "BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES",
@@ -161,6 +161,7 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.Equal(t, 1000, cfg.Usage.BufferSize)
 	assert.Equal(t, 5, cfg.Usage.FlushInterval)
 	assert.Equal(t, 90, cfg.Usage.RetentionDays)
+	assert.Zero(t, cfg.Usage.StreamDisconnectGrace)
 	assert.True(t, cfg.Budgets.Enabled)
 	assert.True(t, cfg.Budgets.ProviderBilledCacheHits)
 	assert.Equal(t, "/metrics", cfg.Metrics.Endpoint)
@@ -544,6 +545,18 @@ budgets:
 			})
 		})
 	}
+}
+
+func TestLoadUsageStreamDisconnectGraceFromEnv(t *testing.T) {
+	clearAllConfigEnvVars(t)
+
+	withTempDir(t, func(string) {
+		t.Setenv("USAGE_STREAM_DISCONNECT_GRACE", "120")
+
+		result, err := Load()
+		require.NoError(t, err)
+		require.Equal(t, 120, result.Config.Usage.StreamDisconnectGrace)
+	})
 }
 
 func TestLoadBudgetEnvDisablesBudgetsWhenUsageTrackingDisabled(t *testing.T) {

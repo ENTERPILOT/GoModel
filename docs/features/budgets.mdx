@@ -46,6 +46,12 @@ entries that are never stored, because the buffer (`USAGE_BUFFER_SIZE`) is
 full or a write fails, are logged and counted in
 `gomodel_usage_entries_dropped_total`, and never reach a budget.
 
+A stream whose client disconnects before the provider's last event records no
+usage either, because that event carries it, so its spend never reaches a
+budget. Set `USAGE_STREAM_DISCONNECT_GRACE` to keep reading the provider stream
+for up to that many seconds after the client is gone: the provider finishes
+the response and its usage is recorded.
+
 ## Enable budgets
 
 Budgets are enabled by default:

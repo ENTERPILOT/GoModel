@@ -166,6 +166,11 @@ type Config struct {
 	// FlushInterval is how often to flush buffered entries
 	FlushInterval time.Duration
 
+	// StreamDisconnectGrace is how long a provider stream may keep running
+	// after its client disconnected, so the usage reported at its end is still
+	// recorded. Zero closes the provider stream together with the client.
+	StreamDisconnectGrace time.Duration
+
 	// RetentionDays is how long to keep usage data (0 = forever)
 	RetentionDays int
 }

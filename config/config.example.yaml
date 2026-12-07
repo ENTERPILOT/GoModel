@@ -326,6 +326,7 @@ usage:
   # response_cost_enabled: false # env: USAGE_RESPONSE_COST_ENABLED; true returns the cost calculated for a request to its caller, when it is known, as usage.cost (OpenRouter's shape) and in the X-GoModel-Cost and X-GoModel-Cost-Currency headers on buffered responses: billed cost with markups enabled, provider cost otherwise; requires enabled: true
   buffer_size: 1000
   flush_interval: 5
+  # stream_disconnect_grace: 0 # seconds; env: USAGE_STREAM_DISCONNECT_GRACE. A provider reports a stream's usage in its last event, so a stream whose client disconnects first records no usage and never reaches a budget. Above 0, the gateway keeps reading the provider stream for up to that long after the client is gone and records the usage; the provider finishes the response meanwhile. 0 closes the provider stream with the client.
   retention_days: 90
 
 # Billed cost = provider cost + markup, recorded per usage row. Provider cost,

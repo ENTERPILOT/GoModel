@@ -158,6 +158,7 @@ func buildLoggerConfig(usageCfg config.UsageConfig) Config {
 		EnforceReturningUsageData: usageCfg.EnforceReturningUsageData,
 		BufferSize:                usageCfg.BufferSize,
 		FlushInterval:             time.Duration(usageCfg.FlushInterval) * time.Second,
+		StreamDisconnectGrace:     time.Duration(max(usageCfg.StreamDisconnectGrace, 0)) * time.Second,
 		RetentionDays:             usageCfg.RetentionDays,
 	}
 

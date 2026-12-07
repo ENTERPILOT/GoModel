@@ -660,6 +660,9 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 	endpoint := core.RecordedEndpoint(c.Request().URL.Path)
 	observers := make([]streaming.Observer, 0, 4+len(extra))
 	observers = append(observers, extra...)
+	// readOnForUsage is set when the provider stream is read on after the
+	// client is gone: usage.stream_disconnect_grace.
+	readOnForUsage := false
 	if generation != nil {
 		observers = append(observers, generation)
 	}
@@ -677,6 +680,7 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			usageObserver.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
 			usageObserver.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 			observers = append(observers, usageObserver)
+			readOnForUsage = s.usageLogger.Config().StreamDisconnectGrace > 0
 		}
 	}
 	if hasResponseFeedbackObservers(c) {
@@ -692,9 +696,10 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 		})
 	}
 	stream = guardStreamCompletion(endpoint, stream)
-	wrappedStream := streaming.NewObservedSSEStream(paceForResponseCost(c, stream), observers...)
+	observed := streaming.NewObservedSSEStream(paceForResponseCost(c, stream), observers...)
+	wrappedStream := observed
 	if outerWrap != nil {
-		wrappedStream = outerWrap(wrappedStream)
+		wrappedStream = outerWrap(observed)
 	}
 
 	defer func() {
@@ -718,9 +723,21 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 
 	c.Response().WriteHeader(http.StatusOK)
 	if err := flushStream(c.Response(), wrappedStream); err != nil {
+		if readOnForUsage && clientGone(c.Request().Context(), err) {
+			// The provider reports the stream's usage in its last event, so
+			// the rest is read for the observers without being relayed. The
+			// provider context ends the read once the grace has passed.
+			_, _ = io.Copy(io.Discard, observed)
+		}
 		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
 	}
 	return nil
+}
+
+// clientGone reports whether relaying a stream stopped because its client
+// went away, rather than because the client stalled or the provider failed.
+func clientGone(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || isClientDisconnect(ctx, err)
 }
 
 // handleStreamingDispatchError records request log context for a streaming request
