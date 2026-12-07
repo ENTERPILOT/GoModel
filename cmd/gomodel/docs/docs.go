@@ -7398,7 +7398,7 @@ const docTemplate = `{
         },
         "/v1/decisions": {
             "post": {
-                "description": "Available when an openai, jev, openrouter, or azure provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, translated both ways. Hosted Jev reads images sent as base64 data URLs; Kev, OpenRouter, and Microsoft-Decision-1 read text only.",
+                "description": "Available when an openai, jev, openrouter, azure, or gemini provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, and Gemini's decision models (gemini-decision-1) through Gemini's Decisions API, translated both ways. Hosted Jev reads images sent as base64 data URLs and Gemini reads them inline or linked; Kev, OpenRouter, and Microsoft-Decision-1 read text only.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9594,7 +9594,7 @@ const docTemplate = `{
         },
         "/v1/systemone": {
             "post": {
-                "description": "Available when a jev, openrouter, or azure provider is configured. The request and answer follow TypeSafe's System One API; models on providers without that API are rejected rather than translated.",
+                "description": "Available when a jev, openrouter, azure, or gemini provider is configured. The request and answer follow TypeSafe's System One API. Gemini's decision models (gemini-decision-1) answer through Gemini's Decisions API, translated both ways; chat models are rejected rather than translated.",
                 "consumes": [
                     "application/json",
                     "multipart/form-data"
@@ -9867,6 +9867,81 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/decisions": {
+            "post": {
+                "description": "Available when a gemini, jev, openrouter, or azure provider is configured. Gemini's decision models (gemini-decision-1) answer natively and read text, images, audio, video, and PDF documents. System One models (Jev, Kev, OpenRouter's decision models, Azure Microsoft-Decision-1) answer through System One, translated both ways; they read text, and hosted Jev inline PNG and JPEG images.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Answer typed questions about an input (Gemini Decisions)",
+                "parameters": [
+                    {
+                        "description": "Decisions request: model, input, and questions",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Answers keyed by question name, and usage",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
                     }
                 ]
             }
@@ -10153,6 +10228,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"

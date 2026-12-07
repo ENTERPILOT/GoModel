@@ -265,10 +265,12 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   unübersetzt unter `POST /v1/systemone` weiter (mit virtuellen Modellen, Guardrails, Request-Logging und
   Nutzung) sowie über Passthrough unter `/p/jev/...`, und beantwortet damit OpenAIs
   [Decisions API](/de/advanced/decisions-api) unter `POST /v1/decisions`, indem es in beide
-  Richtungen übersetzt. `/v1/decisions` ist verfügbar, sobald ein `openai`-, `jev`- oder
-  `openrouter`-Provider konfiguriert ist, und `/v1/systemone`, sobald ein `jev`- oder
-  `openrouter`-Provider konfiguriert ist; OpenRouter bedient Jev nativ, und seine Decision-Modelle
-  werden als Utility-Modelle aufgeführt. `JEV_API_KEY` konfiguriert die gehostete API; für einen
+  Richtungen übersetzt. `/v1/decisions` ist verfügbar, sobald ein `openai`-, `jev`-,
+  `openrouter`-, `azure`- oder `gemini`-Provider konfiguriert ist, und `/v1/systemone`, sobald ein
+  `jev`-, `openrouter`-, `azure`- oder `gemini`-Provider konfiguriert ist; OpenRouter bedient Jev
+  nativ, und seine Decision-Modelle werden als Utility-Modelle aufgeführt. `gemini-decision-1` von
+  Gemini beantwortet beide per Übersetzung und nativ unter `POST /v1beta/decisions`; siehe
+  [Google Gemini](/de/providers/gemini#decision-modelle). `JEV_API_KEY` konfiguriert die gehostete API; für einen
   selbst gehosteten Kev-Server, der dieselbe API ohne Authentifizierung spricht, setzen Sie
   `JEV_BASE_URL` und lassen den Key ungesetzt. Siehe [Jev](/de/providers/jev).
 - **llama.cpp / LM Studio** – `LLAMACPP_BASE_URL` ist erforderlich (der Standardport von

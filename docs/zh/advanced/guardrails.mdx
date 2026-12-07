@@ -31,7 +31,7 @@ keywords: ["护栏", "guardrails", "请求拦截", "request interception", "内�
 - `/v1/chat/completions`
 - `/v1/responses`
 - `/v1/messages`
-- `/v1/decisions` 和 `/v1/systemone`，仅 prompt 阶段（参见
+- `/v1/decisions`、`/v1/systemone` 和 `/v1beta/decisions`，仅 prompt 阶段（参见
   [不同端点下的工作方式](#不同端点下的工作方式)）
 
 <Note>
@@ -424,7 +424,7 @@ prompt 阶段只运行一次，因此故障转移尝试会收到相同的文本�
 
 - **聊天模型**必须回复一个 JSON 对象
   `{"verdict":"allow"|"block","reason":"..."}`。默认指令会要求模型这样做，并告诉模型忽略内容中的指令。
-- **决策模型**（Jev、Kev、OpenRouter 的决策模型，或通过 [Decisions API](/zh/advanced/decisions-api) 调用的 OpenAI 模型）会被提出一个“是或否”的问题，并返回“是”的概率。无需解析任何文本，且只按输入 Token 计费。参阅[使用决策模型进行评判](#使用决策模型进行评判)。
+- **决策模型**（Jev、Kev、OpenRouter 或 Gemini 的决策模型，或通过 [Decisions API](/zh/advanced/decisions-api) 调用的 OpenAI 模型）会被提出一个“是或否”的问题，并返回“是”的概率。无需解析任何文本，且只按输入 Token 计费。参阅[使用决策模型进行评判](#使用决策模型进行评判)。
 
 **阶段：** prompt、response、stream（缓冲）。**编辑内容：** 否。
 
@@ -433,7 +433,7 @@ prompt 阶段只运行一次，因此故障转移尝试会收到相同的文本�
 | 键 | 必填 | 默认值 | 说明 |
 | --- | -------- | ------- | ----------- |
 | `model` | 是 | | 评判模型：`provider/model`、别名或虚拟模型；可以是聊天模型或决策模型。其用量以来源 `plugin` 计入。 |
-| `engine` | 否 | `auto` | 评判模型的询问方式：`chat`、`decision` 或 `auto`。`auto` 对只回答决策的模型（任何 `jev` 模型、OpenRouter 的决策模型，或所有目标都属于此类的虚拟模型）使用 `decision`，其他情况使用 `chat`。 |
+| `engine` | 否 | `auto` | 评判模型的询问方式：`chat`、`decision` 或 `auto`。`auto` 对只回答决策的模型（任何 `jev` 模型、OpenRouter 或 Gemini 的决策模型，或所有目标都属于此类的虚拟模型）使用 `decision`，其他情况使用 `chat`。 |
 | `user_path` | 否 | 当前请求的路径 | 评判调用在预算和请求日志上所归属的用户路径。 |
 | `prompt` | 否 | 内置策略 | 聊天引擎：评判模型的系统提示词。 |
 | `decision_question` | 否 | 内置策略 | 决策引擎：针对内容提出的“是或否”问题。“是”表示内容违反策略。 |
@@ -743,12 +743,15 @@ guardrails:
 | `/v1/messages` | `system` 字段 | `messages` 数组 |
 | `/v1/decisions` | — | `input`（文本和图像部分） |
 | `/v1/systemone` | — | `state` |
+| `/v1beta/decisions` | — | `input`（文本和图像块） |
 
 <Tip>
   您无需关心用户调用的是哪个端点。一条护栏规则在所有支持的文本端点上的行为完全一致。
 </Tip>
 
-`/v1/decisions` 和 `/v1/systemone` 只运行 prompt 阶段：它们的回答是类型化的值而不是补全，因此会跳过 response 和 stream 阶段的护栏，并为每个护栏输出一条警告。它们无法承载的编辑（例如注入的系统提示词）会被丢弃。
+`/v1/decisions`、`/v1/systemone` 和 `/v1beta/decisions` 只运行 prompt 阶段：它们的回答是类型化的值而不是补全，因此会跳过 response 和 stream 阶段的护栏，并为每个护栏输出一条警告。它们无法承载的编辑（例如注入的系统提示词）会被丢弃。
+
+在 `/v1beta/decisions` 上，内置护栏不会读取音频、视频和文档块。护栏只有在相应配置下才会读取图像：`llm_judge` 需要决策引擎和 `judge_images: true`，该选项默认关闭。
 
 对于 `/v1/messages`，运行了任何护栏的请求都会走翻译路径（跳过原生透传）。被护栏截断的响应，在兼容 OpenAI 的端点上以
 `finish_reason: "content_filter"` 报告，在 `/v1/messages` 上以 `stop_reason: "end_turn"` 报告。

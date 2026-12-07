@@ -1,8 +1,8 @@
 ---
 title: "System One API"
-description: "Send TypeSafe System One decision requests (Jev, Kev) through GoModel, forwarded natively with virtual models, guardrails, caching, failover, request logging, and usage."
+description: "Send TypeSafe System One decision requests (Jev, Kev) through GoModel, forwarded natively with virtual models, guardrails, caching, failover, request logging, and usage, or answered by Gemini's decision models."
 icon: "scale"
-keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "decision model", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/systemone` serves TypeSafe's System One API: a request carries a
@@ -10,13 +10,17 @@ keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "decision model"
 answer is a calibrated probability per question. It is a decision API, not a
 text generator, so GoModel forwards it **natively** and never translates it to
 or from chat. To reach the same models with OpenAI's request and answer
-shapes, use the [Decisions API](/advanced/decisions-api), which GoModel
-translates to System One.
+shapes, use the [Decisions API](/advanced/decisions-api), and with Gemini's,
+[`POST /v1beta/decisions`](/advanced/gemini-api#decisions); GoModel translates
+both to System One.
 
 The endpoint is available once a [`jev` provider](/providers/jev) (hosted Jev
-or a self-hosted Kev server), an `openrouter` provider, or an
+or a self-hosted Kev server), an `openrouter` provider, an
 [`azure` provider](/providers/azure#decision-models)
-(Microsoft-Decision-1) is configured. Without one, it answers `404`.
+(Microsoft-Decision-1), or a
+[`gemini` provider](/providers/gemini#decision-models) is configured. Without
+one, it answers `404`. A Gemini decision model is the one target that is not
+forwarded as sent: see [Gemini decision models](#gemini-decision-models).
 
 ## Request and answer
 
@@ -68,8 +72,8 @@ gateway root (`base_url="http://localhost:8080"`) with your GoModel key; see
 | `POST /v1/systemone/permute` | Kev only: run one Choice question with several option orders (`n_perm`, 1 to 64, default 6) |
 | `POST /v1/systemone/separate` | Kev only: run each question in its own forward pass |
 
-The Kev routes behave like `/v1/systemone`. They are refused for OpenRouter
-and Azure, which answer only the evaluation route; a hosted TypeSafe `jev` provider
+The Kev routes behave like `/v1/systemone`. They are refused for OpenRouter,
+Azure, and Gemini, which answer only the evaluation route; a hosted TypeSafe `jev` provider
 returns its own `404` for them.
 
 ## What the gateway does
@@ -120,6 +124,7 @@ curl -s http://localhost:8080/v1/systemone \
 | `jev` (Kev server) | `kev/kev-latest` and the checkpoint's aliases, for a provider named `kev` |
 | `openrouter` | `openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, and OpenRouter's other decision models, such as `openrouter/jaredpalmer/kev-4b` |
 | `azure` | Your Microsoft-Decision-1 deployment name, such as `azure/ms-decision-1` |
+| `gemini` | `gemini/gemini-decision-1`, answered by [translation](#gemini-decision-models) |
 
 System One models are listed in `GET /v1/models` as utility models with no
 generation mode.
@@ -139,6 +144,29 @@ virtual_models:
   - source: jev-latest
     target: openrouter/~typesafe/jev-latest
 ```
+
+## Gemini decision models
+
+Gemini's Decisions API asks the same three kinds of question, so a `gemini`
+decision model answers `/v1/systemone` too. GoModel translates the request to
+[Gemini's shape](/advanced/gemini-api#decisions) and the answer back, which
+lets a System One client use `gemini-decision-1`, or fail over to it:
+
+| System One | Gemini Decisions |
+| --- | --- |
+| `state` string | `input` |
+| `state` list with image `assets` | Text and image blocks, each image where its reference stood |
+| Any other JSON `state` | `input`, as its JSON text; with image `assets`, an image block stands wherever the state refers to one |
+| `questions` map, in order | `questions` map; a key Gemini does not accept (anything but letters, digits, `_`, and `-`, or longer than 64 characters) is replaced for the request and restored in the answer |
+| Score `criteria` levels with a `label` and `description` | `"label: description"` strings |
+| Answer `usage.input_tokens`, `output_tokens` | Gemini's `total_input_tokens`, `total_output_tokens` |
+
+The answer's `model` is the name the request resolved to, since Gemini returns
+none. Image assets are sent inline (`data_base64`) or as a link (`url`); an
+inline asset without a `format` gets its type from the image's bytes. Gemini
+needs no `TypeSafe-Danger-Zone-Images` header, and the gateway does not
+forward it to Google. Only the Gemini API serves decisions, so a `gemini`
+provider on the Vertex AI backend returns `400`.
 
 ## Caching
 
@@ -193,14 +221,15 @@ warning per guardrail.
 
 ## Errors and misuse
 
-The endpoint never translates, and it says so when a request cannot work:
+The endpoint never translates to chat, and it says so when a request cannot
+work:
 
 | Situation | Result |
 | --- | --- |
-| No `jev`, `openrouter`, or `azure` provider configured | `404` |
+| No `jev`, `openrouter`, `azure`, or `gemini` provider configured | `404` |
 | `model` missing | `400` |
 | Model on a provider without System One, or a chat, embedding, or other generation model (including through a virtual model) | `400 invalid_request_error` explaining why; the gateway logs a warning |
-| A System One model sent to `/v1/chat/completions`, `/v1/responses`, or `/v1/embeddings` | `400 invalid_request_error` pointing at `/v1/decisions` and `/v1/systemone` |
+| A System One model sent to `/v1/chat/completions`, `/v1/responses`, or `/v1/embeddings` | `400 invalid_request_error` pointing at `/v1/decisions`, `/v1/systemone`, and `/v1beta/decisions` |
 | Upstream error, such as a malformed question | The provider's status, with its message |
 
 ## Request log, usage, and cost

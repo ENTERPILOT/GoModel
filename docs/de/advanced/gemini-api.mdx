@@ -1,9 +1,9 @@
 ---
 title: "Gemini API"
-description: "Clients der Google Gen AI SDKs auf GoModel richten: generateContent- und streamGenerateContent-Requests werden zu jedem konfigurierten Provider geroutet, mit Budgets, Guardrails, Failover und Nutzungserfassung."
+description: "Clients der Google Gen AI SDKs auf GoModel richten: generateContent- und streamGenerateContent-Requests werden zu jedem konfigurierten Provider geroutet und Gemini-Decisions-Requests zu Decision-Modellen, mit Budgets, Guardrails, Failover und Nutzungserfassung."
 icon: "sparkles"
 tag: "Beta"
-keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API-Übersetzung", "API translation"]
+keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "API-Übersetzung", "API translation", "Gemini Decisions API", "gemini-decision-1"]
 ---
 
 ## Übersicht
@@ -36,6 +36,7 @@ Gemini.
 | `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | Streamt die Response als Server-Sent Events, eine `GenerateContentResponse` pro Event. `alt=sse` ist erforderlich; die SDKs senden es. |
 | `GET /v1beta/models` | Gibt denselben Katalog wie `GET /v1/models` in der Gemini-Listenform zurück, auf einer Seite. |
 | `GET /v1beta/models/{model}` | Ruft ein Modell in der Gemini-Modellform ab. |
+| `POST /v1beta/decisions` | Beantwortet typisierte Fragen mit einem Decision-Modell; siehe [Decisions](#decisions). |
 
 `{model}` ist jede Modell-ID, die GoModel bedient: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, der Name eines virtuellen Modells. Die Modellliste gibt
@@ -139,6 +140,94 @@ eigenen typisierten Fehler auslösen.
 | `store` | Wird als `store`-Flag von Chat Completions weitergegeben, das dasselbe bedeutet: ob der Provider die Anfrage aufbewahren darf. |
 | `usageMetadata` | `promptTokenCount` (der gesamte Prompt, einschließlich gecachter Tokens), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, für jeden Provider. |
 
+## Decisions
+
+`POST /v1beta/decisions` bedient die
+[Decisions API von Gemini](https://aistudio.google.com/docs/decisions-api): Ein
+Request enthält einen `input` und eine Map typisierter Fragen (`noul`, `choice`,
+`score`), und jede Antwort ist eine kalibrierte Wahrscheinlichkeit statt Text. Er
+wird nicht in Chat übersetzt, daher beantworten ihn nur Decision-Modelle:
+
+| Modell | Wie es antwortet |
+| --- | --- |
+| `gemini-decision-1` bei einem [`gemini`-Provider](/de/providers/gemini#decision-modelle) | Nativ: Der Body erreicht Google, wobei nur `model` (der aufgelöste Name) und `input` (falls ein Guardrail ihn bearbeitet hat) geändert werden |
+| Ein [System-One](/de/advanced/systemone-api#modelle)-Modell: Jev, Kev, die Decision-Modelle von OpenRouter, Microsoft-Decision-1 von Azure | Über System One, in beide Richtungen übersetzt |
+
+Der Endpunkt ist verfügbar, sobald ein `gemini`-, `jev`-, `openrouter`- oder
+`azure`-Provider konfiguriert ist. Ohne einen solchen antwortet er mit `404`.
+
+```bash
+curl -s "https://your-gateway/v1beta/decisions" \
+  -H "x-goog-api-key: $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-decision-1",
+    "input": "Shoes arrived two weeks late and in the wrong size. Also I see two charges on my card.",
+    "questions": {
+      "escalate":    {"type": "noul", "instructions": "Does this need urgent human attention?"},
+      "department":  {"type": "choice", "instructions": "Which team should handle this?",
+                      "criteria": {"returns": "Exchanges, wrong items",
+                                   "shipping": "Delivery status, delays",
+                                   "billing": "Charges, invoices"}},
+      "frustration": {"type": "score", "instructions": "How frustrated is the customer?",
+                      "criteria": ["Calm", "Frustrated", "Very angry"]}
+    }
+  }'
+```
+
+```json
+{
+  "answers": {
+    "escalate":    {"type": "noul", "noul": 0.93, "confidence": 0.93},
+    "department":  {"type": "choice", "choice": "returns", "confidence": 0.21,
+                    "probabilities": {"billing": 0.25, "returns": 0.47, "shipping": 0.28}},
+    "frustration": {"type": "score", "score": 1.44, "confidence": 0.78,
+                    "legend": {"0": "Calm", "1": "Frustrated", "2": "Very angry"},
+                    "probabilities": {"0": 0.0, "1": 0.56, "2": 0.44}}
+  },
+  "usage": {"total_input_tokens": 101, "total_output_tokens": 0, "total_tokens": 101}
+}
+```
+
+Das Gateway löst `model` auf (einschließlich
+[virtueller Modelle](/de/features/virtual-models)), wendet Allowlist,
+Rate-Limits und Budgets des Aufrufers an, führt
+Prompt-[Guardrails](/de/advanced/guardrails) über `input` aus, beantwortet
+identische Requests aus dem exakten [Response-Cache](/de/features/cache), weicht
+bei Verfügbarkeitsfehlern per Failover auf das nächste Ziel aus und erfasst den
+Request-Log-Eintrag (Request-Typ **Decisions**) und die Nutzung unter dem Modell,
+das geantwortet hat. Die Nutzung wird zu den eigenen Tarifen des Modells
+berechnet.
+
+`gemini-decision-1` liest jeden Input-Block, den Google dokumentiert: Text,
+Bilder, Audio, Video und PDF-Dokumente. Ein System-One-Modell erhält den Request
+übersetzt, mit diesen Einschränkungen:
+
+| Gemini Decisions | System One |
+| --- | --- |
+| `input`-String oder Textblöcke, so verbunden, wie Gemini sie verbindet | `state` |
+| Inline-Bildblock im PNG- oder JPEG-Format (`data`) | Bild-Asset, im State an der Stelle platziert, an der der Block stand; nur bei gehostetem Jev |
+| Verlinktes Bild (`uri`), ein anderer Bildtyp oder ein Audio-, Video- oder Dokumentblock | Nicht abbildbar: `400` mit Angabe von `input` |
+| `criteria` einer `noul`-Frage (`true_description`, `false_description`) | An die `instructions` der Frage angehängt |
+| `criteria` von `choice` und `score` | `criteria`, unverändert, außer dass eine leere Optionsbeschreibung zu `null` wird |
+| `instructions` als Textblöcke | Ein String |
+
+Die übersetzte Antwort hat die Form von Gemini: kein `model`, eine `confidence`
+bei jedem `noul`, eine `legend` bei jedem `score` und `usage`-Summen ohne die
+Aufschlüsselung nach Modalität.
+
+Eine [Failover](/de/features/failover)-Kette darf beide Arten von Modellen
+mischen. Ein Ziel, das die Medien des Requests nicht lesen kann, wird
+übersprungen, ohne einen Versuch zu verbrauchen, und kann das erste Ziel sie
+nicht lesen, beginnt der Request beim ersten Ziel, das dazu in der Lage ist. Ein
+einziges virtuelles Modell kann so Text an Kev und alles andere an
+`gemini-decision-1` senden.
+
+Um dieselben Modelle mit anderen Request-Formen zu erreichen, verwenden Sie die
+[Decisions API](/de/advanced/decisions-api) von OpenAI oder die
+[System One API](/de/advanced/systemone-api); GoModel übersetzt zwischen allen
+dreien.
+
 ## Kostenerfassung und Request-Logs
 
 Requests werden wie die OpenAI-kompatiblen Routen erfasst und protokolliert, und
@@ -150,8 +239,9 @@ abdeckt. Das Modell wird in einem eigenen Feld erfasst.
 
 ## Einschränkungen
 
-Jeder Request wird über den kanonischen Chat-Typ von GoModel übersetzt, auch
-Requests, die zu einem Gemini-Modell geroutet werden. Gemini-Features ohne
+Jeder Generierungs-Request wird über den kanonischen Chat-Typ von GoModel
+übersetzt, auch Requests, die zu einem Gemini-Modell geroutet werden.
+Gemini-Features ohne
 kanonische Entsprechung sind daher noch nicht verfügbar:
 
 - **Mit `400` abgelehnt:** `cachedContent`, eingebaute Tools (`googleSearch`,
@@ -172,7 +262,7 @@ kanonische Entsprechung sind daher noch nicht verfügbar:
   Files- und Cached-Content-APIs und das Pfad-Layout von Vertex AI; unbekannte
   Methoden antworten mit `404`. `streamGenerateContent` ohne `alt=sse` antwortet
   mit `400`.
-- **Der Response-Cache** wird auf diesen Routen nicht abgefragt.
+- **Der Response-Cache** wird auf den Generierungsrouten nicht abgefragt.
 
 Die Designbegründung und was ein nativer Pfad zu Gemini ergänzen würde, steht in
 [ADR-0017](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0017-gemini-api-ingress.md).

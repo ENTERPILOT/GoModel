@@ -370,7 +370,7 @@ is_parallel_safe() {
     || (number >= 245 && number <= 246) \
     || number == 248 \
     || (number >= 250 && number <= 256) \
-    || (number >= 266 && number <= 270) ))
+    || (number >= 266 && number <= 272) ))
 }
 
 if (( JOBS > 1 )); then

@@ -202,6 +202,33 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 只有 Live Translate 模型以这种方式提供服务，且仅限 AI Studio 后端。其他 Gemini Live 模型、WebRTC 通话和客户端密钥均不支持。
 
+## 决策模型
+
+`gemini-decision-1` 通过 [Gemini 的 Decisions API](https://aistudio.google.com/docs/decisions-api)
+以经过校准的概率回答类型化问题，而不是生成文本。GoModel 在 `GET /v1/models` 中将其列为不带生成模式的工具类模型，并在三条路由上提供它，无论您的客户端使用哪种格式：
+
+| 路由 | 请求格式 |
+| --- | --- |
+| [`POST /v1beta/decisions`](/zh/advanced/gemini-api#decisions) | Gemini 的格式，原样转发 |
+| [`POST /v1/decisions`](/zh/advanced/decisions-api#gemini) | OpenAI 的 Decisions API，经过转换 |
+| [`POST /v1/systemone`](/zh/advanced/systemone-api#gemini-决策模型) | TypeSafe 的 System One，经过转换 |
+
+```bash
+curl -s http://localhost:8080/v1/decisions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini/gemini-decision-1",
+    "input": "I was charged twice. Please fix this ASAP.",
+    "questions": [{"type": "predicate", "name": "billing", "instructions": "Is this ticket about billing?"}]
+  }'
+```
+
+除 `GEMINI_API_KEY` 外，决策模型无需任何其他配置，两种路由模式下均是如此。针对决策模型的聊天、Responses 和嵌入请求会以 `400` 被拒绝，错误中会指明决策路由。只有 Gemini API 提供决策模型：[Vertex AI](/zh/providers/vertex) 后端不会列出决策模型，并会拒绝对决策模型的请求。
+
+[`llm_judge`](/zh/advanced/guardrails#使用决策模型进行评判) 护栏可以使用
+`gemini/gemini-decision-1` 作为评判模型。
+
 ## 尚未集成
 
 - 在原生模式下自动获取远程 `image_url` 值。
@@ -212,3 +239,4 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 - [Gemini image understanding](https://ai.google.dev/gemini-api/docs/image-understanding)
 - [Gemini video understanding](https://ai.google.dev/gemini-api/docs/video-understanding)
 - [Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)
+- [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api)

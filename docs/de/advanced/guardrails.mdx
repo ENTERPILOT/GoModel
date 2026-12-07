@@ -42,7 +42,7 @@ Guardrails funktionieren mit allen textbasierten Endpunkten:
 - `/v1/chat/completions`
 - `/v1/responses`
 - `/v1/messages`
-- `/v1/decisions` und `/v1/systemone`, nur in der Prompt-Phase (siehe
+- `/v1/decisions`, `/v1/systemone` und `/v1beta/decisions`, nur in der Prompt-Phase (siehe
   [Zusammenspiel mit verschiedenen Endpunkten](/de/advanced/guardrails#zusammenspiel-mit-verschiedenen-endpunkten))
 
 <Note>
@@ -533,8 +533,8 @@ ist entweder ein Chat-Modell oder ein Decision-Modell:
 - Ein **Chat-Modell** muss mit genau einem JSON-Objekt
   `{"verdict":"allow"|"block","reason":"..."}` antworten. Die Standardanweisungen
   verlangen das und weisen das Modell an, Anweisungen innerhalb des Inhalts zu ignorieren.
-- Einem **Decision-Modell** (Jev, Kev, den Decision-Modellen von OpenRouter oder einem
-  OpenAI-Modell über die [Decisions API](/de/advanced/decisions-api)) wird eine
+- Einem **Decision-Modell** (Jev, Kev, den Decision-Modellen von OpenRouter oder Gemini
+  oder einem OpenAI-Modell über die [Decisions API](/de/advanced/decisions-api)) wird eine
   Ja-oder-Nein-Frage gestellt, und es liefert die Wahrscheinlichkeit für Ja. Es gibt
   keinen Text zu parsen, und berechnet werden nur Input-Tokens. Siehe
   [Mit einem Decision-Modell urteilen](#mit-einem-decision-modell-urteilen).
@@ -546,7 +546,7 @@ ist entweder ein Chat-Modell oder ein Decision-Modell:
 | Schlüssel | Erforderlich | Standard | Beschreibung |
 | --- | -------- | ------- | ----------- |
 | `model` | Ja | | Judge-Modell: `provider/model`, ein Alias oder ein virtuelles Modell; ein Chat-Modell oder ein Decision-Modell. Seine Nutzung wird mit dem Ursprung `plugin` erfasst. |
-| `engine` | Nein | `auto` | Wie der Judge befragt wird: `chat`, `decision` oder `auto`, das `decision` für ein Modell verwendet, das ausschließlich Decisions beantwortet (jedes `jev`-Modell, die Decision-Modelle von OpenRouter oder ein virtuelles Modell, dessen Ziele alle solche Modelle sind), und andernfalls `chat`. |
+| `engine` | Nein | `auto` | Wie der Judge befragt wird: `chat`, `decision` oder `auto`, das `decision` für ein Modell verwendet, das ausschließlich Decisions beantwortet (jedes `jev`-Modell, die Decision-Modelle von OpenRouter oder Gemini oder ein virtuelles Modell, dessen Ziele alle solche Modelle sind), und andernfalls `chat`. |
 | `user_path` | Nein | Pfad des aktuellen Requests | User Path, auf den der Judge-Aufruf für Budgets und Request-Log eingegrenzt wird. |
 | `prompt` | Nein | eingebaute Richtlinie | Chat-Engine: System-Prompt für den Judge. |
 | `decision_question` | Nein | eingebaute Richtlinie | Decision-Engine: die Ja-oder-Nein-Frage, die zum Inhalt gestellt wird. Ja bedeutet, dass er gegen die Richtlinie verstößt. |
@@ -995,6 +995,7 @@ automatisch:
 | `/v1/messages` | Feld `system` | Array `messages` |
 | `/v1/decisions` | — | `input` (Text- und Bild-Parts) |
 | `/v1/systemone` | — | `state` |
+| `/v1beta/decisions` | — | `input` (Text- und Bildblöcke) |
 
 <Tip>
   Sie müssen sich keine Gedanken darüber machen, welchen Endpunkt Ihre Benutzer
@@ -1002,11 +1003,16 @@ automatisch:
   Text-Endpunkte identisch.
 </Tip>
 
-`/v1/decisions` und `/v1/systemone` führen nur die Prompt-Phase aus: Ihre
+`/v1/decisions`, `/v1/systemone` und `/v1beta/decisions` führen nur die Prompt-Phase aus: Ihre
 Antworten sind typisierte Werte statt Completions, daher werden Guardrails der
 Response- und Stream-Phase dort übersprungen, mit einer Warnung pro Guardrail.
 Bearbeitungen, die sie nicht aufnehmen können, etwa ein eingefügter
 System-Prompt, werden verworfen.
+
+Auf `/v1beta/decisions` liest kein eingebautes Guardrail Audio-, Video- oder
+Dokumentblöcke. Bilder liest ein Guardrail nur, wenn es dafür eingestellt ist:
+`llm_judge` braucht die Decision-Engine und `judge_images: true`, was
+standardmäßig ausgeschaltet ist.
 
 Bei `/v1/messages` nimmt ein Request, auf dem ein Guardrail läuft, den
 übersetzten Pfad (der native Passthrough wird übersprungen). Eine von einem

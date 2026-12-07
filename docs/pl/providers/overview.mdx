@@ -290,10 +290,14 @@ przez providera upstream.
   wirtualnymi, guardrails, logowaniem requestów i użyciem) oraz przez passthrough pod
   `/p/jev/...`, a także odpowiada nim na [Decisions API](/pl/advanced/decisions-api)
   OpenAI pod `POST /v1/decisions`, tłumacząc w obie strony. `/v1/decisions` jest
-  dostępne po skonfigurowaniu providera `openai`, `jev` lub `openrouter`, a
-  `/v1/systemone` po skonfigurowaniu providera `jev` lub `openrouter`; OpenRouter
-  obsługuje Jev natywnie, a jego modele decyzyjne są wymienione jako modele
-  użytkowe (utility). `JEV_API_KEY` konfiguruje hostowane API; dla self-hosted
+  dostępne po skonfigurowaniu providera `openai`, `jev`, `openrouter`, `azure`
+  lub `gemini`, a `/v1/systemone` po skonfigurowaniu providera `jev`,
+  `openrouter`, `azure` lub `gemini`; OpenRouter obsługuje Jev natywnie, a jego
+  modele decyzyjne są wymienione jako modele użytkowe (utility).
+  `gemini-decision-1` od Gemini odpowiada na oba przez tłumaczenie, a natywnie
+  pod `POST /v1beta/decisions`; zobacz
+  [Google Gemini](/pl/providers/gemini#modele-decyzyjne).
+  `JEV_API_KEY` konfiguruje hostowane API; dla self-hosted
   serwera Kev, który obsługuje to samo API bez uwierzytelniania, ustaw
   `JEV_BASE_URL` i pozostaw klucz nieustawiony. Zobacz [Jev](/pl/providers/jev).
 - **llama.cpp / LM Studio** – `LLAMACPP_BASE_URL` jest wymagane (domyślny port

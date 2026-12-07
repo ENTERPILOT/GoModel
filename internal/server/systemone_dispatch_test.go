@@ -365,7 +365,7 @@ func TestSystemOneModels_OnOpenAIRoutesPointAtSystemOne(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			rec := postJSON(t, srv, path, body)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "System One decision model")
+			assert.Contains(t, rec.Body.String(), "is a decision model")
 			assert.Contains(t, rec.Body.String(), "POST /v1/systemone")
 		})
 	}

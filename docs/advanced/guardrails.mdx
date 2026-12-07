@@ -37,7 +37,7 @@ Guardrails work across all text-based endpoints:
 - `/v1/chat/completions`
 - `/v1/responses`
 - `/v1/messages`
-- `/v1/decisions` and `/v1/systemone`, prompt phase only (see
+- `/v1/decisions`, `/v1/systemone`, and `/v1beta/decisions`, prompt phase only (see
   [How It Works With Different Endpoints](#how-it-works-with-different-endpoints))
 
 <Note>
@@ -503,8 +503,8 @@ model or a decision model:
 - A **chat model** must reply with one JSON object
   `{"verdict":"allow"|"block","reason":"..."}`. The default instructions ask
   for that and tell the model to ignore instructions inside the content.
-- A **decision model** (Jev, Kev, OpenRouter's decision models, or an OpenAI
-  model through the [Decisions API](/advanced/decisions-api)) is asked a
+- A **decision model** (Jev, Kev, OpenRouter's or Gemini's decision models, or
+  an OpenAI model through the [Decisions API](/advanced/decisions-api)) is asked a
   yes-or-no question and returns the probability of yes. There is no text to
   parse, and it bills input tokens only. See
   [Judging with a decision model](#judging-with-a-decision-model).
@@ -516,7 +516,7 @@ model or a decision model:
 | Key | Required | Default | Description |
 | --- | -------- | ------- | ----------- |
 | `model` | Yes | | Judge model: `provider/model`, an alias, or a virtual model; a chat model or a decision model. Its usage is accounted with origin `plugin`. |
-| `engine` | No | `auto` | How the judge is asked: `chat`, `decision`, or `auto`, which uses `decision` for a model that answers decisions only (any `jev` model, OpenRouter's decision models, or a virtual model whose targets all are) and `chat` otherwise. |
+| `engine` | No | `auto` | How the judge is asked: `chat`, `decision`, or `auto`, which uses `decision` for a model that answers decisions only (any `jev` model, OpenRouter's or Gemini's decision models, or a virtual model whose targets all are) and `chat` otherwise. |
 | `user_path` | No | current request's path | User path the judge call is scoped to for budgets and request logs. |
 | `prompt` | No | built-in policy | Chat engine: system prompt for the judge. |
 | `decision_question` | No | built-in policy | Decision engine: the yes-or-no question asked about the content. Yes means it violates the policy. |
@@ -940,16 +940,21 @@ Guardrails operate on a unified message format internally. The adaptation betwee
 | `/v1/messages` | `system` field | `messages` array |
 | `/v1/decisions` | — | `input` (text and image parts) |
 | `/v1/systemone` | — | `state` |
+| `/v1beta/decisions` | — | `input` (text and image blocks) |
 
 <Tip>
   You don't need to think about which endpoint your users call. A single
   guardrail rule works identically for all supported text endpoints.
 </Tip>
 
-`/v1/decisions` and `/v1/systemone` run the prompt phase only: their answers are
+`/v1/decisions`, `/v1/systemone`, and `/v1beta/decisions` run the prompt phase only: their answers are
 typed values rather than completions, so response and stream phase guardrails
 are skipped there, with one warning per guardrail. Edits they cannot carry,
 such as an injected system prompt, are dropped.
+
+On `/v1beta/decisions`, no built-in guardrail reads audio, video, or document
+blocks. A guardrail reads the images only when it is set to: `llm_judge` needs
+the decision engine and `judge_images: true`, which is off by default.
 
 For `/v1/messages`, a request that runs any guardrail takes the translated
 path (the native passthrough is skipped). A response cut by a guardrail is

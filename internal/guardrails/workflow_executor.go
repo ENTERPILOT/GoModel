@@ -91,6 +91,23 @@ func applyDecisionEdits(req *core.DecisionRequest, prompt *pluginapi.Prompt) (*c
 	return exchange.ApplyToDecisionRequest(req, prompt)
 }
 
+// PatchGeminiDecisionRequest runs the prompt chain over a Gemini Decisions
+// request's input. As with System One, edits a decision request has no place
+// for are dropped with a warning rather than failing the request.
+func (p *WorkflowRequestPatcher) PatchGeminiDecisionRequest(ctx context.Context, req *core.GeminiDecisionRequest) (*core.GeminiDecisionRequest, error) {
+	if req == nil {
+		return nil, nil
+	}
+	return processGuarded(ctx, p.chain(ctx), req, "Gemini decision", exchange.FromGeminiDecisionRequest, applyGeminiDecisionEdits)
+}
+
+func applyGeminiDecisionEdits(req *core.GeminiDecisionRequest, prompt *pluginapi.Prompt) (*core.GeminiDecisionRequest, error) {
+	if dropped := exchange.GeminiDecisionUncarriedEdits(prompt); len(dropped) > 0 {
+		warnDroppedDecisionEdits("guardrail edits a Gemini decision request cannot carry were dropped; only the input is guarded", req.Model, dropped)
+	}
+	return exchange.ApplyToGeminiDecisionRequest(req, prompt)
+}
+
 // EditsPromptContent reports whether the request's prompt chain holds an
 // instance that edits content, such as an anonymizing guardrail. A chained
 // Responses request only needs its stored history expanded into the input

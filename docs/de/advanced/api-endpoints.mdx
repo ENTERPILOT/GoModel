@@ -132,24 +132,25 @@ Beta; siehe [Gemini API](/de/advanced/gemini-api).
 | `/v1beta/models/{model}:streamGenerateContent`  | POST    | Streaming-`generateContent` als Server-Sent Events (`alt=sse`)     |
 | `/v1beta/models`                                | GET     | Modellkatalog in der Gemini-Listenform                             |
 | `/v1beta/models/{model}`                        | GET     | Ein Modell in der Gemini-Modellform                                |
+| `/v1beta/decisions`                             | POST    | [Gemini Decisions](/de/advanced/gemini-api#decisions): typisierte Fragen, beantwortet von einem Decision-Modell |
 
 ## Decisions API
 
-Verfügbar, wenn ein Provider vom Typ `openai`, `jev` oder `openrouter` konfiguriert ist; siehe
-[Decisions API](/de/advanced/decisions-api).
+Verfügbar, wenn ein Provider vom Typ `openai`, `jev`, `openrouter`, `azure` oder `gemini`
+konfiguriert ist; siehe [Decisions API](/de/advanced/decisions-api).
 
 | Endpunkt        | Methode | Beschreibung                                                                           |
 | --------------- | ------ | ------------------------------------------------------------------------------------- |
-| `/v1/decisions` | POST   | Typisierte Fragen zu einem Input beantworten (OpenAI nativ, Jev / Kev über System One) |
+| `/v1/decisions` | POST   | Typisierte Fragen zu einem Input beantworten (OpenAI und Azure `gpt-6-luna` nativ; Jev / Kev, die Decision-Modelle von OpenRouter, Microsoft-Decision-1 und Gemini per Übersetzung) |
 
 ## System One API
 
-Verfügbar, wenn ein Provider vom Typ `jev` oder `openrouter` konfiguriert ist; siehe
-[System One API](/de/advanced/systemone-api).
+Verfügbar, wenn ein Provider vom Typ `jev`, `openrouter`, `azure` oder `gemini` konfiguriert
+ist; siehe [System One API](/de/advanced/systemone-api).
 
 | Endpunkt                     | Methode | Beschreibung                                                              |
 | ---------------------------- | ------ | ------------------------------------------------------------------------ |
-| `/v1/systemone`              | POST   | Einen Zustand anhand typisierter Fragen auswerten (Jev, Kev), nativ weitergeleitet |
+| `/v1/systemone`              | POST   | Einen Zustand anhand typisierter Fragen auswerten: nativ weitergeleitet (Jev, Kev, OpenRouter, Azure), für Gemini übersetzt |
 | `/v1/systemone/permute`      | POST   | Nur Kev: eine Choice-Frage mit mehreren Reihenfolgen der Optionen ausführen            |
 | `/v1/systemone/separate`     | POST   | Nur Kev: jede Frage in einem eigenen Forward Pass ausführen                     |
 

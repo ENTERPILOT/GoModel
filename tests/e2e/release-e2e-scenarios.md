@@ -229,6 +229,11 @@ Stateful note:
   DeepSeek and Anthropic (`S269`, which creates and deletes its own redirect). Per-customer markups, billed budgets, and
   invoices with a license need a GoModel Pro build, and the SGLang `api_mode`
   routing an SGLang upstream; both are covered by unit tests
+- `S271`-`S272` exercise Gemini's Decisions API on the real
+  `gemini/gemini-decision-1`: the native `/v1beta/decisions` route with its
+  usage row, and the same model behind `/v1/decisions` and `/v1/systemone` by
+  translation, with chat refused. Both print `SKIPPED:` when the model is not
+  listed and are read-only and rerunnable in any order
 - `S218` exercises Gemini's native `batchEmbedContents` path (batch input,
   `dimensions`); read-only and rerunnable in any order
 - `S219` asserts the effective resilience configuration on
@@ -8844,4 +8849,111 @@ jq -e '([.voices[:9][].id] | sort) == (["alloy","ash","coral","echo","fable","no
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" "$BASE_URL/v1/audio/voices"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BODY_FILE" >/dev/null
+```
+
+### S271 Gemini answers its Decisions API natively
+
+`POST /v1beta/decisions` forwards Gemini's request shape to
+`gemini-decision-1` as sent and records usage under the route. The
+`x-goog-api-key` header Gemini clients send is the gateway's credential (this
+gateway requires none) and must not reach Google, which would refuse it. A
+chat model is refused in Gemini's error envelope.
+
+```bash
+if ! curl -fsS "$BASE_URL/v1/models" | jq -e 'any(.data[]; .id == "gemini/gemini-decision-1")' >/dev/null; then
+  echo "SKIPPED: gemini/gemini-decision-1 is not listed"
+  exit 0
+fi
+curl -fsS "$BASE_URL/v1/models" | jq -e '.data[] | select(.id == "gemini/gemini-decision-1")
+  | ((.metadata.modes // []) | length == 0) and (.metadata.categories == ["utility"])' >/dev/null
+
+RID="qa-gemini-dec-$QA_SUFFIX"
+F="$QA_RUN_DIR/s271.json"
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1beta/decisions" -H 'Content-Type: application/json' \
+  -H "x-goog-api-key: qa-gateway-key-$QA_SUFFIX" -H "X-Request-ID: $RID" -d '{
+    "model": "gemini-decision-1",
+    "input": [{"type": "text", "text": "I was charged twice. Please fix this ASAP."}],
+    "questions": {
+      "billing": {"type": "noul", "instructions": "Is this about billing?",
+                  "criteria": {"true_description": "Charges or invoices", "false_description": "Anything else"}},
+      "team": {"type": "choice", "instructions": "Which team?", "criteria": {"billing": "Charges", "shipping": "", "other": ""}},
+      "urgency": {"type": "score", "instructions": "How urgent?", "criteria": ["Low", "Medium", "High"]}}}')
+assert_http_status 200 "$CODE" "$F"
+jq -c '{answers: (.answers | map_values(.type)), usage}' "$F"
+jq -e '
+  (.answers | keys | sort) == ["billing","team","urgency"]
+  and .answers.billing.type == "noul" and .answers.team.type == "choice" and .answers.urgency.type == "score"
+  and .usage.total_input_tokens > 0
+' "$F" >/dev/null
+
+USAGE_FILE="$QA_RUN_DIR/s271.usage.json"
+wait_log_entry "$BASE_URL" usage "$RID" "$USAGE_FILE"
+jq -e --arg rid "$RID" '
+  any(.entries[]; .request_id == $rid and .endpoint == "/v1beta/decisions"
+    and .model == "gemini-decision-1" and .input_tokens > 0)
+' "$USAGE_FILE" >/dev/null
+
+CHAT_MODEL=$(curl -fsS "$BASE_URL/v1/models" | jq -r '[.data[] | select((.id | startswith("gemini/")) and ((.metadata.modes // []) | index("chat")))][0].id // empty')
+if [ -n "$CHAT_MODEL" ]; then
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1beta/decisions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$CHAT_MODEL\",\"input\":\"x\",\"questions\":{\"q\":{\"type\":\"noul\",\"instructions\":\"?\"}}}")
+  assert_http_status 400 "$CODE" "$F"
+  jq -e '.error.status == "INVALID_ARGUMENT" and (.error.message | contains("not a decision model"))' "$F" >/dev/null
+fi
+```
+
+### S272 Gemini's decision model answers Decisions and System One by translation
+
+The same model answers OpenAI's Decisions API and TypeSafe's System One: the
+request is translated to Gemini's shape and the answer back, question names
+Gemini would refuse included. Chat requests for it are refused.
+
+```bash
+if ! curl -fsS "$BASE_URL/v1/models" | jq -e 'any(.data[]; .id == "gemini/gemini-decision-1")' >/dev/null; then
+  echo "SKIPPED: gemini/gemini-decision-1 is not listed"
+  exit 0
+fi
+PNG="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+F="$QA_RUN_DIR/s272.json"
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/decisions" -H 'Content-Type: application/json' \
+  -d "$(jq -nc --arg url "$PNG" '{model: "gemini/gemini-decision-1",
+    input: [{role: "user", content: [{type: "input_text", text: "I was charged twice. Here is the receipt."}, {type: "input_image", image_url: $url}]}],
+    questions: [
+      {type: "predicate", name: "is billing?", instructions: "Is this about billing?"},
+      {type: "choice", name: "team", instructions: "Which team?", choices: [{value: "billing"}, {value: "shipping"}, {value: "other"}]},
+      {type: "score", name: "urgency", instructions: "How urgent?", levels: [{label: "Low"}, {label: "Medium"}, {label: "High"}]}]}')")
+assert_http_status 200 "$CODE" "$F"
+jq -c '{model, answers: [.answers[] | {name, type}], usage}' "$F"
+jq -e '
+  .model == "gemini-decision-1"
+  and ([.answers[].name] == ["is billing?","team","urgency"])
+  and ([.answers[].type] == ["predicate","choice","score"])
+  and ([.answers[1].probabilities[].value] == ["billing","shipping","other"])
+  and .usage.input_tokens > 0
+' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/systemone" -H 'Content-Type: application/json' -d '{
+  "model": "gemini-decision-1",
+  "state": {"ticket": "I was charged twice", "plan": "pro"},
+  "questions": {
+    "billing issue?": {"type": "noul", "instructions": "Is this about billing?"},
+    "team": {"type": "choice", "instructions": "Which team?", "criteria": {"shipping": null, "billing": "Charges"}},
+    "urgency": {"type": "score", "instructions": "How urgent?", "criteria": [{"label": "Low", "description": "can wait"}, "High"]}}}')
+assert_http_status 200 "$CODE" "$F"
+jq -c '{model, answers: (.answers | map_values(.type)), usage}' "$F"
+jq -e '
+  .model == "gemini-decision-1"
+  and (.answers | keys_unsorted) == ["billing issue?","team","urgency"]
+  and (.answers["billing issue?"].noul | type == "number")
+  and .usage.input_tokens > 0
+' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/systemone/permute" -H 'Content-Type: application/json' \
+  -d '{"model":"gemini-decision-1","state":"x","questions":{"q":{"type":"choice","instructions":"?","criteria":{"a":null,"b":null}}}}')
+assert_http_status 400 "$CODE" "$F"
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+  -d '{"model":"gemini/gemini-decision-1","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 400 "$CODE" "$F"
+jq -e '.error.message | contains("is a decision model") and contains("/v1beta/decisions")' "$F" >/dev/null
 ```

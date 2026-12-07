@@ -1,8 +1,8 @@
 ---
 title: "System One API"
-description: "Wysyłaj requesty decyzyjne TypeSafe System One (Jev, Kev) przez GoModel – przekazywane natywnie, z modelami wirtualnymi, guardrails, cache’em, failoverem, logowaniem requestów i rejestrowaniem użycia."
+description: "Wysyłaj requesty decyzyjne TypeSafe System One (Jev, Kev) przez GoModel – przekazywane natywnie, z modelami wirtualnymi, guardrails, cache’em, failoverem, logowaniem requestów i rejestrowaniem użycia albo obsługiwane przez modele decyzyjne Gemini."
 icon: "scale"
-keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "decision model", "model decyzyjny", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["System One", "systemone", "Jev", "Kev", "TypeSafe", "decision model", "model decyzyjny", "noul", "choice", "score", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/systemone` obsługuje System One API od TypeSafe: request niesie
@@ -11,13 +11,18 @@ jest skalibrowane prawdopodobieństwo dla każdego pytania. To API decyzyjne, a
 nie generator tekstu, więc GoModel przekazuje je **natywnie** i nigdy nie
 tłumaczy go na czat ani z czatu. Aby korzystać z tych samych modeli przy
 strukturach requestów i odpowiedzi OpenAI, użyj
-[Decisions API](/pl/advanced/decisions-api), które GoModel tłumaczy na System
-One.
+[Decisions API](/pl/advanced/decisions-api), a przy strukturach Gemini –
+[`POST /v1beta/decisions`](/pl/advanced/gemini-api#decisions); GoModel tłumaczy
+oba na System One.
 
 Endpoint jest dostępny, gdy skonfigurowano [providera `jev`](/pl/providers/jev)
-(hostowany Jev lub self-hosted serwer Kev), providera `openrouter` albo
+(hostowany Jev lub self-hosted serwer Kev), providera `openrouter`,
 [providera `azure`](/pl/providers/azure#modele-decyzyjne)
-(Microsoft-Decision-1). Bez nich odpowiada `404`.
+(Microsoft-Decision-1) albo
+[providera `gemini`](/pl/providers/gemini#modele-decyzyjne). Bez nich odpowiada
+`404`. Model decyzyjny Gemini to jedyny target, do którego request nie jest
+przekazywany w wysłanej postaci: zobacz
+[Modele decyzyjne Gemini](#modele-decyzyjne-gemini).
 
 ## Request i odpowiedź
 
@@ -69,8 +74,8 @@ GoModel; zobacz [Jev / Kev](/pl/providers/jev#korzystanie-z-sdk-typesafe).
 | `POST /v1/systemone/permute` | Tylko Kev: uruchamia jedno pytanie Choice z kilkoma kolejnościami opcji (`n_perm`, od 1 do 64, domyślnie 6) |
 | `POST /v1/systemone/separate` | Tylko Kev: uruchamia każde pytanie w osobnym przebiegu w przód |
 
-Trasy Kev zachowują się jak `/v1/systemone`. Są odrzucane dla OpenRoutera
-i Azure, które obsługują tylko trasę oceny; hostowany provider TypeSafe `jev` zwraca dla
+Trasy Kev zachowują się jak `/v1/systemone`. Są odrzucane dla OpenRoutera,
+Azure i Gemini, które obsługują tylko trasę oceny; hostowany provider TypeSafe `jev` zwraca dla
 nich własne `404`.
 
 ## Co robi gateway
@@ -124,6 +129,7 @@ curl -s http://localhost:8080/v1/systemone \
 | `jev` (serwer Kev) | `kev/kev-latest` i aliasy checkpointu, dla providera o nazwie `kev` |
 | `openrouter` | `openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest` i inne modele decyzyjne OpenRoutera, np. `openrouter/jaredpalmer/kev-4b` |
 | `azure` | Nazwa Twojego deploymentu Microsoft-Decision-1, np. `azure/ms-decision-1` |
+| `gemini` | `gemini/gemini-decision-1`, obsługiwany przez [tłumaczenie](#modele-decyzyjne-gemini) |
 
 Modele System One są wymienione w `GET /v1/models` jako modele narzędziowe bez
 trybu generowania.
@@ -143,6 +149,30 @@ virtual_models:
   - source: jev-latest
     target: openrouter/~typesafe/jev-latest
 ```
+
+## Modele decyzyjne Gemini
+
+Decisions API od Gemini zadaje te same trzy rodzaje pytań, więc model decyzyjny
+`gemini` odpowiada także na `/v1/systemone`. GoModel tłumaczy request na
+[strukturę Gemini](/pl/advanced/gemini-api#decisions), a odpowiedź z powrotem,
+dzięki czemu klient System One może używać `gemini-decision-1` albo robić na
+niego failover:
+
+| System One | Gemini Decisions |
+| --- | --- |
+| `state` będący stringiem | `input` |
+| `state` będący listą, z `assets` obrazów | Bloki tekstu i obrazów, każdy obraz w miejscu, w którym stało jego odwołanie |
+| Każdy inny `state` JSON | `input`, jako jego tekst JSON; z `assets` obrazów blok obrazu stoi wszędzie tam, gdzie state się do niego odwołuje |
+| Mapa `questions`, w kolejności | Mapa `questions`; klucz, którego Gemini nie przyjmuje (zawierający cokolwiek poza literami, cyframi, `_` i `-` albo dłuższy niż 64 znaki), jest zastępowany na czas requestu i przywracany w odpowiedzi |
+| Poziomy `criteria` pytania Score z `label` i `description` | Stringi `"label: description"` |
+| `usage.input_tokens`, `output_tokens` w odpowiedzi | `total_input_tokens`, `total_output_tokens` Gemini |
+
+`model` w odpowiedzi to nazwa, do której rozwiązano request, ponieważ Gemini
+nie zwraca żadnej. Assety obrazów są wysyłane inline (`data_base64`) albo jako
+link (`url`); asset inline bez `format` otrzymuje typ z bajtów obrazu. Gemini
+nie wymaga nagłówka `TypeSafe-Danger-Zone-Images`, a
+gateway nie przekazuje go do Google. Decyzje obsługuje tylko Gemini API, więc
+provider `gemini` na backendzie Vertex AI zwraca `400`.
 
 ## Cache
 
@@ -197,14 +227,15 @@ One, loguje jedno ostrzeżenie na guardrail.
 
 ## Błędy i niewłaściwe użycie
 
-Endpoint nigdy nie tłumaczy i informuje o tym, gdy request nie może zadziałać:
+Endpoint nigdy nie tłumaczy na czat i informuje o tym, gdy request nie może
+zadziałać:
 
 | Sytuacja | Wynik |
 | --- | --- |
-| Nie skonfigurowano providera `jev`, `openrouter` ani `azure` | `404` |
+| Nie skonfigurowano providera `jev`, `openrouter`, `azure` ani `gemini` | `404` |
 | Brak `model` | `400` |
 | Model u providera bez System One albo model czatu, embeddingów lub inny model generujący (także przez model wirtualny) | `400 invalid_request_error` z wyjaśnieniem przyczyny; gateway loguje ostrzeżenie |
-| Model System One wysłany do `/v1/chat/completions`, `/v1/responses` lub `/v1/embeddings` | `400 invalid_request_error` wskazujący na `/v1/decisions` i `/v1/systemone` |
+| Model System One wysłany do `/v1/chat/completions`, `/v1/responses` lub `/v1/embeddings` | `400 invalid_request_error` wskazujący na `/v1/decisions`, `/v1/systemone` i `/v1beta/decisions` |
 | Błąd upstreamu, np. źle sformułowane pytanie | Status providera wraz z jego komunikatem |
 
 ## Log requestów, użycie i koszt

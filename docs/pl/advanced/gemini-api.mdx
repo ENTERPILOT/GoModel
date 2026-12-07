@@ -1,9 +1,9 @@
 ---
 title: "Gemini API"
-description: "Skieruj klienty Google Gen AI SDK na GoModel: requesty generateContent i streamGenerateContent trafiają do dowolnego skonfigurowanego providera, z budżetami, guardrails, failoverem i śledzeniem użycia."
+description: "Skieruj klienty Google Gen AI SDK na GoModel: requesty generateContent i streamGenerateContent trafiają do dowolnego skonfigurowanego providera, a requesty Gemini Decisions do modeli decyzyjnych, z budżetami, guardrails, failoverem i śledzeniem użycia."
 icon: "sparkles"
 tag: "Beta"
-keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "tłumaczenie API", "API translation"]
+keywords: ["Gemini API", "generateContent", "streamGenerateContent", "google-genai", "Google Gen AI SDK", "x-goog-api-key", "tłumaczenie API", "API translation", "Gemini Decisions API", "gemini-decision-1"]
 ---
 
 ## Przegląd
@@ -35,6 +35,7 @@ i innych), nie tylko do Gemini.
 | `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | Streamuje odpowiedź jako server-sent events, po jednym `GenerateContentResponse` na zdarzenie. `alt=sse` jest wymagane; SDK je wysyłają. |
 | `GET /v1beta/models` | Zwraca ten sam katalog co `GET /v1/models` w kształcie listy Gemini, na jednej stronie. |
 | `GET /v1beta/models/{model}` | Pobiera jeden model w kształcie modelu Gemini. |
+| `POST /v1beta/decisions` | Odpowiada na typowane pytania modelem decyzyjnym; zobacz [Decisions](#decisions). |
 
 `{model}` to dowolne ID modelu obsługiwane przez GoModel: `gemini-2.5-flash`,
 `openai/gpt-4o-mini`, nazwa modelu wirtualnego. Lista modeli zwraca nazwy zasobów
@@ -137,6 +138,93 @@ typowane błędy.
 | `store` | Przekazywane jako flaga `store` z Chat Completions, która znaczy to samo: czy provider może zachować żądanie. |
 | `usageMetadata` | `promptTokenCount` (cały prompt, łącznie z tokenami z cache'u), `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`, dla każdego providera. |
 
+## Decisions
+
+`POST /v1beta/decisions` obsługuje
+[Decisions API od Gemini](https://aistudio.google.com/docs/decisions-api):
+request zawiera `input` oraz mapę typowanych pytań (`noul`, `choice`,
+`score`), a każda odpowiedź jest skalibrowanym prawdopodobieństwem zamiast
+tekstu. Nie jest tłumaczony na czat, więc odpowiadają na niego tylko modele
+decyzyjne:
+
+| Model | Jak odpowiada |
+| --- | --- |
+| `gemini-decision-1` u [providera `gemini`](/pl/providers/gemini#modele-decyzyjne) | Natywnie: body trafia do Google ze zmienionymi jedynie `model` (rozwiązana nazwa) i `input` (jeśli edytował je guardrail) |
+| Model [System One](/pl/advanced/systemone-api#modele): Jev, Kev, modele decyzyjne OpenRoutera, Microsoft-Decision-1 w Azure | Przez System One, z tłumaczeniem w obie strony |
+
+Endpoint jest dostępny, gdy skonfigurowany jest provider `gemini`, `jev`,
+`openrouter` lub `azure`. Bez żadnego z nich odpowiada `404`.
+
+```bash
+curl -s "https://your-gateway/v1beta/decisions" \
+  -H "x-goog-api-key: $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-decision-1",
+    "input": "Shoes arrived two weeks late and in the wrong size. Also I see two charges on my card.",
+    "questions": {
+      "escalate":    {"type": "noul", "instructions": "Does this need urgent human attention?"},
+      "department":  {"type": "choice", "instructions": "Which team should handle this?",
+                      "criteria": {"returns": "Exchanges, wrong items",
+                                   "shipping": "Delivery status, delays",
+                                   "billing": "Charges, invoices"}},
+      "frustration": {"type": "score", "instructions": "How frustrated is the customer?",
+                      "criteria": ["Calm", "Frustrated", "Very angry"]}
+    }
+  }'
+```
+
+```json
+{
+  "answers": {
+    "escalate":    {"type": "noul", "noul": 0.93, "confidence": 0.93},
+    "department":  {"type": "choice", "choice": "returns", "confidence": 0.21,
+                    "probabilities": {"billing": 0.25, "returns": 0.47, "shipping": 0.28}},
+    "frustration": {"type": "score", "score": 1.44, "confidence": 0.78,
+                    "legend": {"0": "Calm", "1": "Frustrated", "2": "Very angry"},
+                    "probabilities": {"0": 0.0, "1": 0.56, "2": 0.44}}
+  },
+  "usage": {"total_input_tokens": 101, "total_output_tokens": 0, "total_tokens": 101}
+}
+```
+
+Gateway rozwiązuje `model` (w tym
+[modele wirtualne](/pl/features/virtual-models)), stosuje listę dozwolonych
+modeli wywołującego, rate limity i budżety, uruchamia
+[guardrails](/pl/advanced/guardrails) promptu na `input`, obsługuje identyczne
+requesty z dokładnego [cache'u odpowiedzi](/pl/features/cache), robi failover
+na kolejny cel przy błędach dostępności i zapisuje wpis logu requestów (typ
+requestu **Decisions**) oraz użycie pod modelem, który odpowiedział. Użycie
+jest wyceniane według własnych stawek modelu.
+
+`gemini-decision-1` czyta każdy blok wejściowy udokumentowany przez Google:
+tekst, obrazy, audio, wideo i dokumenty PDF. Model System One otrzymuje request
+przetłumaczony, z następującymi ograniczeniami:
+
+| Gemini Decisions | System One |
+| --- | --- |
+| String `input` lub bloki tekstowe, łączone tak, jak łączy je Gemini | `state` |
+| Blok obrazu inline w formacie PNG lub JPEG (`data`) | Zasób obrazu, umieszczony w stanie w miejscu, w którym stał blok; tylko hostowany Jev |
+| Obraz z linku (`uri`), inny typ obrazu albo blok audio, wideo lub dokumentu | Nie da się wyrazić: `400` ze wskazaniem `input` |
+| `criteria` pytania `noul` (`true_description`, `false_description`) | Dopisywane do `instructions` pytania |
+| `criteria` pytań `choice` i `score` | `criteria`, bez zmian poza tym, że pusty opis opcji staje się `null` |
+| `instructions` jako bloki tekstowe | Jeden string |
+
+Przetłumaczona odpowiedź ma kształt Gemini: bez `model`, z `confidence` przy
+każdym `noul`, z `legend` przy każdym `score` i z sumami `usage` bez podziału
+na modalności.
+
+Łańcuch [failoveru](/pl/features/failover) może mieszać oba rodzaje modeli.
+Cel, który nie potrafi odczytać mediów z requestu, jest pomijany bez zużywania
+próby, a gdy pierwszy cel nie potrafi ich odczytać, request zaczyna się od
+pierwszego, który to potrafi, więc jeden model wirtualny może wysyłać tekst do
+Kev, a wszystko inne do `gemini-decision-1`.
+
+Aby korzystać z tych samych modeli przy innych kształtach requestu, użyj
+[Decisions API](/pl/advanced/decisions-api) od OpenAI albo
+[System One API](/pl/advanced/systemone-api); GoModel tłumaczy między
+wszystkimi trzema.
+
 ## Śledzenie kosztów i logi requestów
 
 Requesty są śledzone i logowane tak jak trasy kompatybilne z OpenAI, a koszt jest
@@ -148,8 +236,8 @@ modele. Model jest zapisywany w osobnym polu.
 
 ## Ograniczenia
 
-Każdy request jest tłumaczony przez kanoniczny typ czatu GoModel, także requesty
-kierowane do modelu Gemini. Funkcje Gemini bez kanonicznego odpowiednika nie są więc
+Każdy request generowania jest tłumaczony przez kanoniczny typ czatu GoModel, także
+requesty kierowane do modelu Gemini. Funkcje Gemini bez kanonicznego odpowiednika nie są więc
 jeszcze dostępne:
 
 - **Odrzucane z `400`:** `cachedContent`, wbudowane narzędzia (`googleSearch`,
@@ -170,7 +258,7 @@ jeszcze dostępne:
 - **Nieobsługiwane:** `countTokens`, `embedContent`, `batchGenerateContent`, API
   Files i cached content oraz układ ścieżek Vertex AI; nieznane metody odpowiadają
   `404`. `streamGenerateContent` bez `alt=sse` odpowiada `400`.
-- **Cache odpowiedzi** nie jest używany na tych trasach.
+- **Cache odpowiedzi** nie jest używany na trasach generowania.
 
 Uzasadnienie projektu i to, co dodałaby natywna ścieżka do Gemini, opisuje
 [ADR-0017](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0017-gemini-api-ingress.md).

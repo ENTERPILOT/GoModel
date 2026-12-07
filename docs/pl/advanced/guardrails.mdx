@@ -39,7 +39,7 @@ Guardrails działają we wszystkich endpointach tekstowych:
 - `/v1/chat/completions`
 - `/v1/responses`
 - `/v1/messages`
-- `/v1/decisions` i `/v1/systemone`, tylko faza prompt (zobacz
+- `/v1/decisions`, `/v1/systemone` i `/v1beta/decisions`, tylko faza prompt (zobacz
   [Działanie z różnymi endpointami](#działanie-z-różnymi-endpointami))
 
 <Note>
@@ -515,8 +515,8 @@ czatowy albo model decyzyjny:
 - **Model czatowy** musi odpowiedzieć jednym obiektem JSON
   `{"verdict":"allow"|"block","reason":"..."}`. Domyślne instrukcje o to proszą
   i każą modelowi ignorować instrukcje zawarte w treści.
-- **Model decyzyjny** (Jev, Kev, modele decyzyjne OpenRouter albo model OpenAI
-  przez [Decisions API](/pl/advanced/decisions-api)) dostaje pytanie tak/nie i
+- **Model decyzyjny** (Jev, Kev, modele decyzyjne OpenRouter lub Gemini albo
+  model OpenAI przez [Decisions API](/pl/advanced/decisions-api)) dostaje pytanie tak/nie i
   zwraca prawdopodobieństwo odpowiedzi „tak”. Nie ma tekstu do parsowania, a
   rozliczane są tylko tokeny wejściowe. Zobacz
   [Ocena modelem decyzyjnym](#ocena-modelem-decyzyjnym).
@@ -528,7 +528,7 @@ czatowy albo model decyzyjny:
 | Klucz | Wymagane | Wartość domyślna | Opis |
 | --- | -------- | ------- | ----------- |
 | `model` | Tak | | Model sędziego: `provider/model`, alias lub model wirtualny; model czatowy albo model decyzyjny. Jego użycie jest rozliczane z pochodzeniem `plugin`. |
-| `engine` | Nie | `auto` | Sposób odpytywania sędziego: `chat`, `decision` lub `auto`, które używa `decision` dla modelu odpowiadającego tylko na decyzje (każdy model `jev`, modele decyzyjne OpenRouter albo model wirtualny, którego wszystkie cele są takie), a w pozostałych przypadkach `chat`. |
+| `engine` | Nie | `auto` | Sposób odpytywania sędziego: `chat`, `decision` lub `auto`, które używa `decision` dla modelu odpowiadającego tylko na decyzje (każdy model `jev`, modele decyzyjne OpenRouter lub Gemini albo model wirtualny, którego wszystkie cele są takie), a w pozostałych przypadkach `chat`. |
 | `user_path` | Nie | ścieżka bieżącego requestu | Ścieżka użytkownika, do której przypisywane jest wywołanie sędziego na potrzeby budżetów i logu requestów. |
 | `prompt` | Nie | wbudowana polityka | Silnik `chat`: system prompt dla sędziego. |
 | `decision_question` | Nie | wbudowana polityka | Silnik `decision`: pytanie tak/nie zadawane o treść. „Tak” oznacza naruszenie polityki. |
@@ -949,6 +949,7 @@ odbywa się automatycznie:
 | `/v1/messages` | pole `system` | tablica `messages` |
 | `/v1/decisions` | — | `input` (części tekstowe i obrazowe) |
 | `/v1/systemone` | — | `state` |
+| `/v1beta/decisions` | — | `input` (bloki tekstowe i obrazowe) |
 
 <Tip>
   Nie musisz się zastanawiać, który endpoint wywołują Twoi użytkownicy. Jedna
@@ -956,10 +957,15 @@ odbywa się automatycznie:
   endpointów tekstowych.
 </Tip>
 
-`/v1/decisions` i `/v1/systemone` uruchamiają tylko fazę prompt: ich
+`/v1/decisions`, `/v1/systemone` i `/v1beta/decisions` uruchamiają tylko fazę prompt: ich
 odpowiedzi to typowane wartości, a nie completions, więc guardrails faz
 response i stream są tam pomijane, z jednym ostrzeżeniem na guardrail. Edycje,
 których nie mogą przenieść, np. wstrzyknięty system prompt, są pomijane.
+
+Na `/v1beta/decisions` żaden wbudowany guardrail nie czyta bloków audio, wideo
+ani dokumentów. Guardrail czyta obrazy tylko wtedy, gdy jest tak ustawiony:
+`llm_judge` wymaga silnika `decision` i `judge_images: true`, które domyślnie
+jest wyłączone.
 
 W `/v1/messages` request, który uruchamia jakikolwiek guardrail, idzie ścieżką
 tłumaczoną (natywny passthrough jest pomijany). Odpowiedź ucięta przez

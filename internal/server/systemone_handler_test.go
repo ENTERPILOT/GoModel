@@ -92,7 +92,7 @@ func TestSystemOne_UnavailableWithoutSystemOneProvider(t *testing.T) {
 	require.NoError(t, handler.SystemOne(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "jev, openrouter, azure, or gemini provider")
 	assert.Nil(t, provider.lastPassthroughReq)
 }
 
@@ -361,7 +361,7 @@ func TestSystemOne_UnavailableBeforeModelResolution(t *testing.T) {
 	for _, body := range []string{`{"state":"hi","questions":{}}`, systemOneBody("no-such-model")} {
 		rec := postJSON(t, srv, "/v1/systemone", body)
 		assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
-		assert.Contains(t, rec.Body.String(), "jev, openrouter, or azure provider")
+		assert.Contains(t, rec.Body.String(), "jev, openrouter, azure, or gemini provider")
 	}
 }
 
