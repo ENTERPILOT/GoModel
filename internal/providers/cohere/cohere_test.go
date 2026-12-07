@@ -257,6 +257,34 @@ func TestStreamChatCompletionConvertsCohereEvents(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletionKeepsLengthFinishAfterToolCall(t *testing.T) {
+	server, _ := providertest.SSEServer(t, sseBody(
+		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
+		``,
+		`data: {"type":"tool-call-start","index":0,"delta":{"message":{"tool_calls":{"id":"call-1","type":"function","function":{"name":"lookup","arguments":""}}}}}`,
+		``,
+		`data: {"type":"tool-call-delta","index":0,"delta":{"message":{"tool_calls":{"function":{"arguments":"{\"q\":"}}}}}`,
+		``,
+		`data: {"type":"message-end","delta":{"finish_reason":"MAX_TOKENS"}}`,
+		``,
+	))
+
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+	stream, err := provider.StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "command-a",
+		Messages: []core.Message{{Role: "user", Content: "hello"}},
+	})
+	require.NoError(t, err)
+	defer stream.Close()
+
+	body, err := io.ReadAll(stream)
+	require.NoError(t, err)
+
+	output := string(body)
+	assert.Contains(t, output, `"finish_reason":"length"`)
+	assert.NotContains(t, output, `"finish_reason":"tool_calls"`, "truncated tool call reported as complete")
+}
+
 func TestStreamChatCompletionReturnsGenerationFailure(t *testing.T) {
 	server, _ := providertest.SSEServer(t, sseBody(
 		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
@@ -470,6 +498,61 @@ func TestEmbeddingsSupportsBase64(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.Data, 2)
 	assert.Equal(t, `"BBBB"`, string(resp.Data[1].Embedding))
+}
+
+func TestEmbeddingsSplitsInputsIntoCohereBatches(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Texts []string `json:"texts"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Texts) > 96 {
+			http.Error(w, `{"message":"invalid request: total number of texts must be at most 96"}`, http.StatusBadRequest)
+			return
+		}
+		vectors := make([][]float64, 0, len(body.Texts))
+		for _, text := range body.Texts {
+			n, err := strconv.Atoi(strings.TrimPrefix(text, "input-"))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			vectors = append(vectors, []float64{float64(n)})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embeddings": map[string]any{"float": vectors},
+			"meta":       map[string]any{"billed_units": map[string]any{"input_tokens": len(body.Texts)}},
+		})
+	})
+	provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+
+	inputs := make([]string, 150)
+	for i := range inputs {
+		inputs[i] = "input-" + strconv.Itoa(i)
+	}
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "embed-v4.0",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		texts, ok := sent.JSON(t)["texts"].([]any)
+		require.True(t, ok, "texts must be an array")
+		batchSizes = append(batchSizes, len(texts))
+	}
+	assert.Equal(t, []int{96, 54}, batchSizes)
+	require.Len(t, resp.Data, 150)
+	for i, data := range resp.Data {
+		assert.Equal(t, i, data.Index)
+		assert.Equal(t, "["+strconv.Itoa(i)+"]", string(data.Embedding))
+	}
+	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 150, TotalTokens: 150}, resp.Usage)
 }
 
 func TestListModelsFiltersUnsupportedEndpointsAndRotatesKeys(t *testing.T) {

@@ -147,8 +147,8 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 	keys := make(map[string][]sourcedKey, len(merged))
 	for name, p := range merged {
 		declared := raw[name]
-		if len(declared.APIKeyProxyURLs) > len(declared.APIKeys) {
-			return providerSources{}, fmt.Errorf("providers.%s.api_key_proxy_urls: %d proxies for %d api_keys; each entry is the proxy of the api_keys entry at the same position", name, len(declared.APIKeyProxyURLs), len(declared.APIKeys))
+		if len(declared.Proxy.KeyURLs) > len(declared.APIKeys) {
+			return providerSources{}, fmt.Errorf("providers.%s.proxy_url: %d proxies for %d api_keys; each entry of the list is the proxy of the api_keys entry at the same position", name, len(declared.Proxy.KeyURLs), len(declared.APIKeys))
 		}
 		sourced, fromEnv := envKeys[name]
 		if !fromEnv {
@@ -162,7 +162,7 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 	candidates := filterProviders(merged, discovery, providerValueSet)
 	for name, p := range candidates {
 		// Keys and their proxies are resolved below, under their own sources.
-		p.APIKey, p.APIKeys, p.APIKeyProxyURLs = "", nil, nil
+		p.APIKey, p.APIKeys, p.Proxy.KeyURLs = "", nil, nil
 		candidates[name] = p
 	}
 	if err := secrets.ResolveFields(ctx, "providers", &candidates); err != nil {
@@ -198,7 +198,7 @@ func finishProviders(sources providerSources, global config.ResilienceConfig, di
 	for name, p := range sources.providers {
 		keys[name] = dedupeKeys(sources.keys[name], resolvedValueSet)
 		p.APIKey, p.APIKeys = keyValues(keys[name])
-		p.APIKeyProxyURLs = keyProxyURLs(keys[name])
+		p.Proxy.KeyURLs = keyProxyURLs(keys[name])
 		candidates[name] = p
 	}
 	filtered := filterProviders(candidates, discovery, resolvedValueSet)
@@ -359,8 +359,8 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		ServiceAccountJSONBase64: raw.ServiceAccountJSONBase64,
 		GCPScope:                 raw.GCPScope,
 		VertexLabels:             raw.VertexLabels,
-		ProxyURL:                 strings.TrimSpace(raw.ProxyURL),
-		APIKeyProxyURLs:          raw.APIKeyProxyURLs,
+		ProxyURL:                 strings.TrimSpace(raw.Proxy.URL),
+		APIKeyProxyURLs:          raw.Proxy.KeyURLs,
 		Models:                   config.ProviderModelIDs(raw.Models),
 		ModelsMode:               config.NormalizeConfiguredProviderModelsMode(raw.ModelsMode),
 		ModelMetadataOverrides:   config.ProviderModelMetadataOverrides(raw.Models),

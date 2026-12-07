@@ -192,6 +192,11 @@ skonfigurowanej listy zależy od [trybu modeli](/pl/advanced/config-yaml#tryby-m
 tylko skonfigurowane modele). Aby zmienić tryb tylko dla
 Bedrocka, ustaw `BEDROCK_MODELS_MODE` (YAML: `providers.<name>.models_mode`).
 
+Uprawnienie `bedrock:ListFoundationModels` jest opcjonalne, gdy modele są
+skonfigurowane: bez niego GoModel udostępnia skonfigurowaną listę i pomija
+jedynie metadane z upstreamu. Tryby `fallback` i `merge` nadal go wymagają, aby
+dodać modele z upstreamu.
+
 ## Wielu providerów Bedrock
 
 Użyj zmiennych środowiskowych z sufiksem, żeby zarejestrować osobne instancje Bedrocka:

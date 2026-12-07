@@ -14,6 +14,8 @@ import (
 type UsageStore interface {
 	// WriteBatch writes multiple usage entries to storage.
 	// This is called by the Logger when flushing buffered entries.
+	// An error with a FailedEntryIDs() ([]string, bool) method names the
+	// entries that were not stored; the Logger treats the rest as stored.
 	WriteBatch(ctx context.Context, entries []*UsageEntry) error
 
 	// Flush forces any pending writes to complete.

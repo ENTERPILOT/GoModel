@@ -43,12 +43,13 @@ func providerHTTPClient(cfg ProviderConfig, selector ext.ProxySelector, keys *Ke
 			return nil, fmt.Errorf("invalid proxy_url: %w", err)
 		}
 		clientCfg.Proxy = http.ProxyURL(proxy)
-	case selector != nil:
-		clientCfg.Proxy = selectedProxy(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, http.ProxyFromEnvironment)
-	case keyProxies == nil:
+	case selector == nil && keyProxies == nil:
 		return nil, nil
 	}
 	client := httpclient.NewHTTPClient(&clientCfg)
+	if cfg.ProxyURL == "" && selector != nil {
+		client.Transport = newSelectorTransport(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, client.Transport)
+	}
 	if keyProxies != nil {
 		client.Transport = newKeyProxyTransport(keys, keyProxies, client.Transport)
 	}
@@ -78,6 +79,14 @@ func parseKeyProxies(raw []string) ([]*url.URL, error) {
 // errUnplacedKey fails a request whose credential cannot be matched to one of
 // the provider's keys. It never names the credential.
 var errUnplacedKey = errors.New("the request's credential is not one of the provider's current API keys, so its proxy is unknown")
+
+// proxiedTransport builds a transport, with a connection pool of its own,
+// that sends every request through proxy.
+func proxiedTransport(proxy *url.URL) http.RoundTripper {
+	cfg := httpclient.DefaultConfig()
+	cfg.Proxy = http.ProxyURL(proxy)
+	return httpclient.NewHTTPClient(&cfg).Transport
+}
 
 // keyProxyTransport sends each request through the proxy of the API key it
 // carries (see Keyring.Position). A key without a proxy of its own, and a
@@ -111,9 +120,7 @@ func newKeyProxyTransport(keys *Keyring, proxies []*url.URL, route http.RoundTri
 		}
 		id := proxy.String()
 		if byProxy[id] == nil {
-			cfg := httpclient.DefaultConfig()
-			cfg.Proxy = http.ProxyURL(proxy)
-			byProxy[id] = httpclient.NewHTTPClient(&cfg).Transport
+			byProxy[id] = proxiedTransport(proxy)
 		}
 		t.proxied[i] = byProxy[id]
 	}
@@ -168,32 +175,4 @@ func hasCredentialHeader(header http.Header) bool {
 		}
 	}
 	return false
-}
-
-// selectedProxy adapts the extension selector to Transport.Proxy for one
-// provider instance. "No opinion" (nil, nil) defers to fallback -- the
-// process environment in production -- so a selector that only knows some
-// providers leaves the rest untouched.
-//
-// The transport calls it with the request as it goes on the wire, so the key
-// is read from the headers it carries (see Keyring.Position) rather than
-// tracked from where it was picked: header hooks, pinned multi-request
-// operations, SDK clients and realtime handshakes all report the key they
-// really send.
-func selectedProxy(selector ext.ProxySelector, providerName, providerType string, keys *Keyring, fallback func(*http.Request) (*url.URL, error)) func(*http.Request) (*url.URL, error) {
-	return func(req *http.Request) (*url.URL, error) {
-		proxy, err := selector.SelectProxy(ext.ProxyRequest{
-			Provider:     providerName,
-			ProviderType: providerType,
-			URL:          req.URL,
-			KeyPosition:  keys.Position(req.Header),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("proxy selector %q: %w", selector.Name(), err)
-		}
-		if proxy != nil {
-			return proxy, nil
-		}
-		return fallback(req)
-	}
 }

@@ -468,6 +468,122 @@ func TestFiles_LookupOutageFailsClosedForScopedCredential(t *testing.T) {
 	}
 }
 
+// TestBatches_InputFileFollowsAccessScope pins that a batch can only read an
+// input file its caller could fetch from /v1/files, and that naming the
+// provider in metadata neither skips nor redirects that check. The provider
+// probe would resolve any ID to openai, so a 404 also shows it was not asked.
+func TestBatches_InputFileFollowsAccessScope(t *testing.T) {
+	const tail = `,"endpoint":"/v1/chat/completions","completion_window":"24h"}`
+	file := func(id string) string { return `{"input_file_id":"` + id + `"` + tail }
+	hinted := func(id, provider string) string {
+		return `{"input_file_id":"` + id + `","metadata":{"provider":"` + provider + `"}` + tail
+	}
+	tests := []struct {
+		name         string
+		token        string
+		body         string
+		outage       bool
+		want         int
+		wantProvider string
+		wantFileID   string
+	}{
+		{name: "own file", token: scopeTokenAlpha, body: file("file_alpha"), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_alpha"},
+		{name: "descendant file", token: scopeTokenAlpha, body: file("file_child"), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_child"},
+		{name: "own file keeps its provider", token: scopeTokenAlpha, body: hinted("file_alpha", "anthropic"), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_alpha"},
+		{name: "padded id is checked and forwarded trimmed", token: scopeTokenAlpha, body: file(`  file_alpha\n`), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_alpha"},
+		{name: "sibling tenant hidden", token: scopeTokenBeta, body: file("file_alpha"), want: http.StatusNotFound},
+		{name: "sibling tenant hidden with provider hint", token: scopeTokenBeta, body: hinted("file_alpha", "openai"), want: http.StatusNotFound},
+		{name: "sibling tenant hidden beside inline requests", token: scopeTokenBeta, body: `{"input_file_id":"file_alpha","requests":[{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[]}}]` + tail, want: http.StatusNotFound},
+		{name: "legacy mapping hidden from scoped", token: scopeTokenBeta, body: file("file_legacy"), want: http.StatusNotFound},
+		{name: "untracked file hidden from scoped", token: scopeTokenBeta, body: file("file_untracked"), want: http.StatusNotFound},
+		{name: "untracked file hidden with provider hint", token: scopeTokenBeta, body: hinted("file_untracked", "openai"), want: http.StatusNotFound},
+		{name: "case variant decides the file that is checked", token: scopeTokenBeta, body: `{"input_file_id":"file_beta","Input_File_Id":"file_alpha"` + tail, want: http.StatusNotFound},
+		{name: "case variant is not forwarded beside the checked file", token: scopeTokenBeta, body: `{"Input_File_Id":"file_alpha","input_file_id":"file_beta"` + tail, want: http.StatusOK, wantProvider: "openai", wantFileID: "file_beta"},
+		{name: "scoped caller fails closed on lookup outage", token: scopeTokenAlpha, body: hinted("file_alpha", "openai"), outage: true, want: http.StatusInternalServerError},
+		{name: "master key uses tenant file", token: scopeTokenMaster, body: file("file_alpha"), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_alpha"},
+		{name: "unscoped key picks the provider for untracked file", token: scopeTokenGlobal, body: hinted("file_untracked", "anthropic"), want: http.StatusOK, wantProvider: "anthropic", wantFileID: "file_untracked"},
+		{name: "unscoped key falls back to the provider probe", token: scopeTokenGlobal, body: file("file_untracked"), want: http.StatusOK, wantProvider: "openai", wantFileID: "file_untracked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := filestore.NewMemoryStore()
+			for id, userPath := range map[string]string{
+				"file_alpha":  "/team/alpha",
+				"file_child":  "/team/alpha/service",
+				"file_beta":   "/team/beta",
+				"file_legacy": "",
+			} {
+				require.NoError(t, memory.Upsert(context.Background(), &filestore.StoredFile{ID: id, ProviderType: "openai", UserPath: userPath}))
+			}
+			var fileStore filestore.Store = memory
+			if tt.outage {
+				fileStore = outageFileStore{Store: memory}
+			}
+			provider := &mockProvider{
+				providerTypes:       map[string]string{"gpt-4o-mini": "openai", "claude-3-haiku": "anthropic"},
+				fileErrByProvider:   map[string]error{"anthropic": core.NewNotFoundError("file not found")},
+				batchCreateResponse: &core.BatchResponse{ID: "provider-batch-1", Object: "batch", Status: "validating"},
+			}
+			srv := scopedObjectServer(provider, &Config{FileStore: fileStore, BatchStore: batchstore.NewMemoryStore()})
+
+			rec := scopedRequest(t, srv, http.MethodPost, "/v1/batches", tt.token, tt.body)
+
+			require.Equal(t, tt.want, rec.Code, rec.Body.String())
+			if tt.want != http.StatusOK {
+				assert.Nil(t, provider.capturedBatchReq, "a denied batch must not reach the provider")
+				return
+			}
+			require.NotNil(t, provider.capturedBatchReq)
+			assert.Equal(t, tt.wantProvider, provider.capturedBatchProvider)
+			assert.Equal(t, tt.wantFileID, provider.capturedBatchReq.InputFileID)
+			forwarded, err := json.Marshal(provider.capturedBatchReq)
+			require.NoError(t, err)
+			assert.Equal(t, 1, strings.Count(string(forwarded), `"file_`), "only the checked file is forwarded: %s", forwarded)
+		})
+	}
+}
+
+// TestBatches_ForeignAndUntrackedInputFilesLookAlike pins that the response
+// does not tell a scoped caller whether another tenant's file exists.
+func TestBatches_ForeignAndUntrackedInputFilesLookAlike(t *testing.T) {
+	memory := filestore.NewMemoryStore()
+	require.NoError(t, memory.Upsert(context.Background(), &filestore.StoredFile{ID: "file_aaaaa", ProviderType: "openai", UserPath: "/team/alpha"}))
+	provider := &mockProvider{providerTypes: map[string]string{"gpt-4o-mini": "openai"}}
+	srv := scopedObjectServer(provider, &Config{FileStore: memory, BatchStore: batchstore.NewMemoryStore()})
+	body := func(id string) string {
+		return `{"input_file_id":"` + id + `","endpoint":"/v1/chat/completions","completion_window":"24h"}`
+	}
+
+	foreign := scopedRequest(t, srv, http.MethodPost, "/v1/batches", scopeTokenBeta, body("file_aaaaa"))
+	untracked := scopedRequest(t, srv, http.MethodPost, "/v1/batches", scopeTokenBeta, body("file_bbbbb"))
+
+	require.Equal(t, http.StatusNotFound, foreign.Code, foreign.Body.String())
+	require.Equal(t, http.StatusNotFound, untracked.Code, untracked.Body.String())
+	assert.Equal(t, strings.ReplaceAll(foreign.Body.String(), "file_aaaaa", "file_bbbbb"), untracked.Body.String())
+}
+
+// TestBatchInputFileResolver_ScopedCallerNeedsTheFileStore pins that without
+// a file store, where ownership cannot be established, a scoped caller sees no
+// input file, while a global caller keeps the provider fallback.
+func TestBatchInputFileResolver_ScopedCallerNeedsTheFileStore(t *testing.T) {
+	provider := &mockProvider{providerTypes: map[string]string{"gpt-4o-mini": "openai"}}
+	resolver := newBatchInputFileProviderResolver(provider, nil)
+	scoped := core.WithAccessScope(context.Background(), core.AccessScope{UserPath: "/team/alpha"})
+
+	_, ok, err := resolver.ResolveBatchInputFileProvider(scoped, "file_alpha")
+
+	var gatewayErr *core.GatewayError
+	require.ErrorAs(t, err, &gatewayErr)
+	assert.Equal(t, http.StatusNotFound, gatewayErr.HTTPStatusCode())
+	assert.False(t, ok)
+
+	providerType, ok, err := resolver.ResolveBatchInputFileProvider(context.Background(), "file_alpha")
+
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "openai", providerType)
+}
+
 // TestResponses_UntrackedIDHiddenFromScopedCredential pins that a scoped
 // caller cannot reach the tenancy-blind provider lookup for an id the gateway
 // has no record of, while global callers keep that fallback.

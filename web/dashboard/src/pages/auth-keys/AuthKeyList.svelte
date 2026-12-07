@@ -3,12 +3,13 @@
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import { formatDateUTC, formatTimestampUTC } from "$lib/utils/format.js";
   import { displayModelSelector } from "$lib/utils/modelSelectors.js";
-  import { authKeyDeactivated, authKeyExpired, labelChipStyle, lastUsedCellState } from "./authKeysLogic.js";
+  import { apiAccessEntryPrivileged, authKeyDeactivated, authKeyExpired, labelChipStyle, lastUsedCellState } from "./authKeysLogic.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
-  import { Boxes, Info, Pencil, Plug, Power, ShieldCheck, ShieldOff, TextCursorInput, TriangleAlert, Unplug } from "lucide";
+  import { Boxes, Info, Pencil, Power, ShieldCheck, TextCursorInput, Trash2, TriangleAlert } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 </script>
 
@@ -29,20 +30,8 @@
         </th>
         <th>{m.api_keys_column_token()}</th>
         <th>
-          <span
-            class="auth-key-th-help"
-            title={m.api_keys_dashboard_access_help()}
-          >
-            {m.api_keys_dashboard_access()}
-            <Icon icon={Info} width="13" height="13" />
-          </span>
-        </th>
-        <th>
-          <span
-            class="auth-key-th-help"
-            title={m.api_keys_passthrough_access_help()}
-          >
-            {m.api_keys_passthrough_access()}
+          <span class="auth-key-th-help" title={m.api_keys_api_access_column_help()}>
+            {m.api_keys_api_access()}
             <Icon icon={Info} width="13" height="13" />
           </span>
         </th>
@@ -54,6 +43,7 @@
     </thead>
     <tbody>
       {#each store.visibleKeys as key (key.id)}
+        {@const canWrite = access.allowsListed(key.user_path, "keys:write")}
         <tr class:auth-key-row-deactivated={authKeyDeactivated(key)}>
           <td><HighlightText text={key.name} needle={store.filter} /></td>
           <td class="auth-key-description"><HighlightText text={key.description || "—"} needle={store.filter} /></td>
@@ -101,18 +91,18 @@
           </td>
           <td><code class="auth-key-redacted"><HighlightText text={key.redacted_value} needle={store.filter} /></code></td>
           <td>
-            <span
-              class="auth-key-status-badge"
-              class:auth-key-status-active={key.dashboard_access}
-              class:auth-key-status-inactive={!key.dashboard_access}
-            >{key.dashboard_access ? m.api_keys_allowed() : m.api_keys_denied()}</span>
-          </td>
-          <td>
-            <span
-              class="auth-key-status-badge"
-              class:auth-key-status-active={key.passthrough_access}
-              class:auth-key-status-inactive={!key.passthrough_access}
-            >{key.passthrough_access ? m.api_keys_allowed() : m.api_keys_denied()}</span>
+            {#if (key.api_access || []).length > 0}
+              <div class="auth-key-selector-list">
+                {#each key.api_access as entry (entry)}
+                  <code
+                    class="auth-key-selector"
+                    class:auth-key-access-privileged={apiAccessEntryPrivileged(entry)}
+                  >{entry}</code>
+                {/each}
+              </div>
+            {:else}
+              <span class="auth-key-status-badge auth-key-status-inactive">{m.api_keys_api_access_none()}</span>
+            {/if}
           </td>
           <td title={key.expires_at ? formatTimestampUTC(key.expires_at) : ""}>
             {#if key.expires_at}
@@ -153,34 +143,17 @@
             <div class="auth-key-row-actions">
               <!-- Renaming stays available on inactive keys, so an old key
                    can give up its name to a new one. -->
-              <TableActionButton
-                label={m.api_keys_edit_name_action({ name: store.displayName(key) })}
-                class="table-icon-btn"
-                onclick={() => store.openNameEditor(key)}
-              >
-                <Icon icon={TextCursorInput} class="table-icon-svg" />
-              </TableActionButton>
+              {#if canWrite}
+                <TableActionButton
+                  label={m.api_keys_edit_name_action({ name: store.displayName(key) })}
+                  class="table-icon-btn"
+                  onclick={() => store.openNameEditor(key)}
+                >
+                  <Icon icon={TextCursorInput} class="table-icon-svg" />
+                </TableActionButton>
+              {/if}
               {#if key.active}
-                <TableActionButton
-                  label={key.dashboard_access
-                    ? m.api_keys_revoke_access_action({ name: store.displayName(key) })
-                    : m.api_keys_grant_access_action({ name: store.displayName(key) })}
-                  class="table-icon-btn"
-                  onclick={() => store.toggleDashboardAccess(key)}
-                  disabled={Boolean(store.dashboardAccessID)}
-                >
-                  <Icon icon={key.dashboard_access ? ShieldOff : ShieldCheck} class="table-icon-svg" />
-                </TableActionButton>
-                <TableActionButton
-                  label={key.passthrough_access
-                    ? m.api_keys_revoke_passthrough_action({ name: store.displayName(key) })
-                    : m.api_keys_grant_passthrough_action({ name: store.displayName(key) })}
-                  class="table-icon-btn"
-                  onclick={() => store.togglePassthroughAccess(key)}
-                  disabled={Boolean(store.passthroughAccessID)}
-                >
-                  <Icon icon={key.passthrough_access ? Unplug : Plug} class="table-icon-svg" />
-                </TableActionButton>
+                {#if canWrite}
                 <TableActionButton
                   label={m.api_keys_edit_labels_action({ name: store.displayName(key) })}
                   class="table-icon-btn"
@@ -195,16 +168,28 @@
                 >
                   <Icon icon={Boxes} class="table-icon-svg" />
                 </TableActionButton>
+                <!-- The dialog offers the privileged groups only to a
+                     credential that may grant them. -->
                 <TableActionButton
-                  label={store.deactivatingID === key.id
-                    ? m.api_keys_deactivating_action({ name: store.displayName(key) })
-                    : m.api_keys_deactivate_action({ name: store.displayName(key) })}
-                  class="table-action-btn-danger table-icon-btn"
-                  onclick={() => store.deactivateKey(key)}
-                  disabled={store.deactivatingID === key.id}
+                  label={m.api_keys_edit_api_access_action({ name: store.displayName(key) })}
+                  class="table-icon-btn"
+                  onclick={() => store.openAPIAccessEditor(key)}
                 >
-                  <Icon icon={Power} class="table-icon-svg" />
+                  <Icon icon={ShieldCheck} class="table-icon-svg" />
                 </TableActionButton>
+                {#if !store.hardDelete}
+                  <TableActionButton
+                    label={store.deactivatingID === key.id
+                      ? m.api_keys_deactivating_action({ name: store.displayName(key) })
+                      : m.api_keys_deactivate_action({ name: store.displayName(key) })}
+                    class="table-action-btn-danger table-icon-btn"
+                    onclick={() => store.deactivateKey(key)}
+                    disabled={store.deactivatingID === key.id}
+                  >
+                    <Icon icon={Power} class="table-icon-svg" />
+                  </TableActionButton>
+                {/if}
+                {/if}
               {:else if authKeyDeactivated(key)}
                 <span
                   class="auth-key-status-badge auth-key-status-inactive"
@@ -212,6 +197,20 @@
                     ? m.api_keys_deactivated_on({ date: formatTimestampUTC(key.deactivated_at) })
                     : m.api_keys_deactivated()}
                 >{m.api_keys_deactivated()}</span>
+              {/if}
+              <!-- Under the "hard" deletion policy every key, inactive ones
+                   included, can be removed for good. -->
+              {#if store.hardDelete && canWrite}
+                <TableActionButton
+                  label={store.deactivatingID === key.id
+                    ? m.api_keys_deleting_action({ name: store.displayName(key) })
+                    : m.api_keys_delete_action({ name: store.displayName(key) })}
+                  class="table-action-btn-danger table-icon-btn"
+                  onclick={() => store.deactivateKey(key)}
+                  disabled={store.deactivatingID === key.id}
+                >
+                  <Icon icon={Trash2} class="table-icon-svg" />
+                </TableActionButton>
               {/if}
             </div>
           </td>
@@ -252,6 +251,11 @@
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--accent) 10%, var(--bg));
     white-space: nowrap;
+  }
+
+  /* Entries that open the admin API or reach a provider account directly. */
+  .auth-key-access-privileged {
+    background: color-mix(in srgb, var(--warning, #b7791f) 18%, var(--bg));
   }
 
   .auth-key-unrestricted {

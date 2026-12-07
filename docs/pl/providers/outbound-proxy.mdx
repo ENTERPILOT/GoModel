@@ -58,7 +58,8 @@ kont, z których każde musi wychodzić z własnego adresu, na przykład dwa kon
 z osobnymi allowlistami IP. Jeden provider obsługuje wtedy wszystkie konta,
 z jedną listą modeli i jednym zestawem budżetów.
 
-W `config.yaml` pole `api_key_proxy_urls` podaje proxy w kolejności `api_keys`:
+W `config.yaml` zapisz `proxy_url` jako listę zamiast jednego URL-a. Podaje ona
+proxy w kolejności `api_keys`:
 
 ```yaml
 providers:
@@ -67,7 +68,7 @@ providers:
     api_keys:
       - "${GROQ_ACCOUNT_A_KEY}"
       - "${GROQ_ACCOUNT_B_KEY}"
-    api_key_proxy_urls:
+    proxy_url:
       - "socks5://user:pass@10.0.0.1:1080"
       - "socks5://user:pass@10.0.0.2:1080"
 ```
@@ -83,16 +84,20 @@ GROQ_API_KEY_2=gsk-account-b
 GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
-- Klucz bez własnego proxy używa `proxy_url` providera, a potem ustawień proxy
-  całego gatewaya. Zostaw wpis pusty (`""`) dla takiego klucza; `api_key` nigdy
-  nie ma własnego proxy, więc wpisz wszystkie klucze w `api_keys`.
+- Jeden URL to proxy wszystkich kluczy; lista to jedno proxy na klucz, także
+  gdy zawiera tylko jeden wpis. Zostaw wpis pusty (`""`) dla klucza bez
+  własnego proxy. Lista odpowiada pozycjom `api_keys`, więc wpisz wszystkie
+  klucze tam, a nie w `api_key`.
+- Klucz bez własnego proxy używa `<PROVIDER>_PROXY_URL`, gdy jest ustawiona,
+  a potem ustawień proxy całego gatewaya.
 - Każdy request wychodzi przez proxy klucza, z którym jest wysyłany, także
   wykrywanie modeli.
 - Request, którego klucz został wymieniony w trakcie wysyłania, kończy się
   błędem, zamiast wyjść przez proxy innego konta.
-- Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
-  serwery MCP providera są wysyłane poza własnymi połączeniami providera:
-  używają ustawień proxy całego gatewaya, a nie `proxy_url` ani proxy klucza.
+- Embeddingi semantic cache i wbudowane serwery MCP providera są wysyłane poza
+  własnymi połączeniami providera: używają ustawień proxy całego gatewaya, a nie
+  `proxy_url` ani proxy klucza. GoModel loguje ostrzeżenie przy starcie, gdy
+  taki provider ma proxy.
 - Nieprawidłowy URL proxy powoduje pominięcie providera przy starcie, tak jak
   nieprawidłowy `proxy_url`. Tak samo działa proxy zapisane jako `${VAR}`, gdy
   `VAR` nie jest ustawiona: klucz nigdy nie wychodzi bez swojego proxy.
@@ -103,8 +108,10 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   w `config.yaml` zostaje przy swoim kluczu, gdy środowisko dostarcza ten sam
   klucz, a start zatrzymuje się, gdy go nie dostarcza.
 
-Proxy per klucz ustawia się w `config.yaml` lub w środowisku; dashboard
-pokazuje jedno proxy na providera.
+Dla providera zapisanego w dashboardzie przełącz pole **Adres URL proxy
+wychodzącego** wśród pól zaawansowanych edytora providera na **Osobno dla
+każdego klucza API**: pokazuje ono wtedy jeden wiersz na każdy klucz API.
+Przełącznik pojawia się, gdy provider ma kilka kluczy.
 
 ## Obsługiwane proxy
 
@@ -123,9 +130,10 @@ query lub fragment są odrzucane przy starcie i w dashboardzie.
 ## Zasady
 
 - `proxy_url` providera dotyczy tego, co ten provider wysyła własnymi
-  połączeniami: wykrywania modeli, inferencji, streamingu, plików i batchy.
-  Zestawianie sesji Realtime WebRTC, embeddingi semantic cache i wbudowane
-  serwery MCP używają zamiast tego ustawień proxy całego gatewaya.
+  połączeniami: wykrywania modeli, inferencji, streamingu, realtime (również
+  WebRTC), plików i batchy. Embeddingi semantic cache i wbudowane serwery MCP
+  używają zamiast tego ustawień proxy całego gatewaya, z ostrzeżeniem przy
+  starcie, gdy provider ma proxy.
 - Provider z `proxy_url` ignoruje `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY`.
   Provider bez niego zachowuje zachowanie obowiązujące dla całego procesu.
 - Nieprawidłowy `proxy_url` to błąd konfiguracji: provider jest pomijany przy
@@ -137,7 +145,8 @@ query lub fragment są odrzucane przy starcie i w dashboardzie.
 
 ## Weryfikacja
 
-Endpoint statusu providerów raportuje zamaskowane proxy dla każdego providera:
+Endpoint statusu providerów raportuje zamaskowane proxy dla każdego providera,
+jako listę z jednym wpisem na klucz API, gdy którykolwiek klucz ma własne:
 
 ```bash
 curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \

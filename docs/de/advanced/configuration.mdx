@@ -46,6 +46,7 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
 | `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Was das Deaktivieren eines [verwalteten Keys](/de/features/users) mit seinem Eintrag macht: `soft`, `soft-and-hide` oder `hard`; siehe [Löschrichtlinie für API-Keys](#löschrichtlinie-für-api-keys) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
@@ -207,6 +208,47 @@ andere verhindert den Start, ein leerer Wert behält den Standard. Nur danach
 ausgestellte Keys erhalten das neue Präfix. Bestehende Keys, auch solche unter
 einem früheren eigenen Präfix, funktionieren weiter und behalten ihren
 gekürzten Anzeigewert.
+
+#### Löschrichtlinie für API-Keys
+
+Ein deaktivierter verwalteter Key authentifiziert dauerhaft nicht mehr.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) legt fest,
+was mit seinem Eintrag geschieht:
+
+| Wert            | Eintrag im Speicher | Seite API Keys                          |
+| --------------- | ------------------- | --------------------------------------- |
+| `soft`          | bleibt              | unter **Inaktive anzeigen** aufgeführt  |
+| `soft-and-hide` | bleibt              | nicht aufgeführt                        |
+| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
+
+Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+`soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
+`GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
+erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+Mit `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` entfernt den Key, und das Dashboard
+  bietet **Löschen** für jeden Key an, auch für früher deaktivierte oder
+  abgelaufene. Beim Einschalten der Richtlinie wird nichts von selbst entfernt.
+- Einträge in Nutzung und Request-Logs behalten die Key-ID, verlieren aber den
+  Namen.
+- Ein endgültig gelöschter [importierter LiteLLM-Key](/de/advanced/admin-endpoints)
+  hinterlässt keine Spur, sodass ein erneuter Import desselben Tokens ihn
+  wieder gültig macht. Ein Key, den der Import selbst deaktiviert
+  (`"enabled": false`), bleibt deshalb gespeichert.
+- Ohne Master-Key, `MASTER_KEY_DISABLED=true` oder eine
+  Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
+  Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
+  solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
+  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
+  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
 
 #### HTTPS ausliefern
 
