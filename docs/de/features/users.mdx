@@ -386,8 +386,8 @@ Pfad.
 - Die Admin-API wird durch einen Pfad nicht begrenzt, und die Liste eines
   Pfads kann `admin` nicht nennen. Dashboard- und Admin-Zugriff bleiben Sache
   der eigenen Liste jedes Keys und seiner Admin-Berechtigungen.
-- Der Master-Key ist nie eingeschränkt, ebenso wenig Routen, die keine
-  Zugangsdaten verlangen, etwa `/health`.
+- Der Master-Key ist nie eingeschränkt, ebenso wenig die öffentlichen Routen,
+  etwa `/health` und die Seiten des Dashboards.
 - Ein Key ohne gebundenen `user_path` wählt seinen Pfad über den Header, daher
   gilt für ihn nur die Liste auf `/` sicher. Binden Sie einen Key an einen
   Pfad, um ihn an dessen Grenze zu halten.

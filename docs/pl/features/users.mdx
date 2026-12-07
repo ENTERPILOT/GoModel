@@ -366,8 +366,8 @@ nie wywoła `/p/...`. Request odrzucony przez ścieżkę dostaje `403` z kodem
 - Ścieżka nie ogranicza admin API, a lista ścieżki nie może zawierać `admin`.
   Dostęp do dashboardu i admin API pozostaje kwestią własnej listy każdego
   klucza i jego uprawnień administracyjnych.
-- Master key nigdy nie jest ograniczony, podobnie jak trasy, które nie
-  wymagają poświadczeń, na przykład `/health`.
+- Master key nigdy nie jest ograniczony, podobnie jak trasy publiczne, na
+  przykład `/health` i strony dashboardu.
 - Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek, więc na
   pewno obowiązuje go tylko lista na `/`. Przypisz klucz do ścieżki, żeby
   trzymał się jej limitu.

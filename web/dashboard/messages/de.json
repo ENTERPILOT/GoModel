@@ -1609,7 +1609,7 @@
   "users_max_output_tokens_help": "Ein höheres Ausgabe-Token-Limit (max_tokens, max_completion_tokens oder max_output_tokens) wird auf diesen Wert gesenkt. Eine Anfrage ohne Limit erhält diesen Wert oder das eigene Maximum des Modells, wenn es bekannt und niedriger ist. Es gilt die niedrigste Obergrenze dieses Pfads und seiner Eltern.",
   "users_api_access": "API-Zugriffsgrenze",
   "users_api_access_help_label": "Hilfe zur API-Zugriffsgrenze",
-  "users_api_access_help": "Die Gateway-Endpoints, die Anfragen unter diesem Pfad aufrufen dürfen. Eine Anfrage muss auch die Liste jeder übergeordneten Gruppe und ihres API-Schlüssels erfüllen, daher engt eine Liste hier den Zugriff ein und erweitert ihn nie. Nichts auswählen, auch keine Endpoint-Muster, um keine Grenze zu setzen. Eine Liste auf / begrenzt auch Anfragen ohne Nutzerpfad. Die Admin-API wird durch einen Pfad nicht begrenzt.",
+  "users_api_access_help": "Die Gateway-Endpoints, die Anfragen unter diesem Pfad aufrufen dürfen. Eine Anfrage muss auch die Liste jeder übergeordneten Gruppe und ihres API-Schlüssels erfüllen, daher engt eine Liste hier den Zugriff ein und erweitert ihn nie. Nichts auswählen, auch keine Endpoint-Muster, um keine Grenze zu setzen. Eine Liste auf / begrenzt auch Anfragen ohne Nutzerpfad. Die Admin-API und der Master-Key werden durch einen Pfad nicht begrenzt.",
   "users_column_api_access": "API-Zugriff",
   "users_api_access_no_limit": "Keine Grenze",
   "users_max_output_tokens_invalid": "Maximale Ausgabe-Tokens müssen eine positive ganze Zahl sein.",

@@ -158,8 +158,10 @@ może ich używać, może obejść swoją politykę requestów.
 </Warning>
 
 Węzeł może w ten sam sposób ograniczyć endpointy gatewaya: lista `api_access`
-na ścieżce ogranicza każdy klucz pod nią, także batche i passthrough pod
-`/p/`, a dziecko może ją zawęzić, ale nie poszerzyć. Zobacz
+na ścieżce ogranicza każdy klucz pod nią, a dziecko może ją zawęzić, ale nie
+poszerzyć. Lista, która pomija endpointy batchy albo `/p/`, trzyma te klucze
+z dala od nich; pozycje przyjętego batcha nie są sprawdzane z listą jedna po
+drugiej. Zobacz
 [Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
 
 ## Udostępniane modele

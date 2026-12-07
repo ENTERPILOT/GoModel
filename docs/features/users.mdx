@@ -361,8 +361,8 @@ A request refused by a path receives `403` with code
 - The admin API is not limited by a path, and a path's list cannot name
   `admin`. Dashboard and admin access stay a matter of each key's own list and
   its admin permissions.
-- The master key is never limited, and neither are routes that take no
-  credential, such as `/health`.
+- The master key is never limited, and neither are the public routes, such as
+  `/health` and the dashboard's pages.
 - A key without a bound `user_path` picks its path through the header, so only
   the list on `/` is certain to bind it. Bind a key to a path to hold it to
   that path's limit.
