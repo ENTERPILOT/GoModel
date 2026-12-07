@@ -19,7 +19,7 @@ func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 		return inlineBatchItemError(data, err)
 	}
 
-	extraFields, err := extractUnknownJSONFields(data,
+	extraFields, err := extractUnknownJSONFieldsFold(data,
 		"input_file_id",
 		"endpoint",
 		"completion_window",

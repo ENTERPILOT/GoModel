@@ -85,7 +85,8 @@ eines solchen Objekts per ID gelingt nur, wenn dieser Pfad im Bereich des Aufruf
 andernfalls antwortet das Gateway mit `404`, genau wie bei einer unbekannten ID. Ein
 `/v1/responses`-Aufruf, der auf eine Conversation oder eine
 `previous_response_id` aus einem anderen Teilbaum verweist, schlägt auf dieselbe Weise fehl – auch bei
-Providern, die `previous_response_id` selbst auflösen.
+Providern, die `previous_response_id` selbst auflösen. Dasselbe gilt für einen
+`/v1/batches`-Aufruf, dessen `input_file_id` zu einem anderen Teilbaum gehört.
 
 Bereichsbeschränkte Zugangsdaten können nur Objekte ansprechen, die das Gateway nachverfolgt: Eine ID, zu der das
 Gateway keinen Eintrag hat, wird als fehlend gemeldet, und `GET /v1/files` listet die

@@ -32,6 +32,9 @@ func (r *batchInputFileProviderResolver) ResolveBatchInputFileProvider(ctx conte
 	if fileID == "" {
 		return "", false, nil
 	}
+	if scope := core.AccessScopeFromContext(ctx); !scope.Global() {
+		return r.resolveScoped(ctx, scope, fileID)
+	}
 	var lookupErr error
 	if r.fileStore != nil {
 		stored, err := r.fileStore.Get(ctx, fileID)
@@ -62,6 +65,31 @@ func (r *batchInputFileProviderResolver) ResolveBatchInputFileProvider(ctx conte
 		return "", false, core.NewProviderError("file_store", http.StatusInternalServerError, "failed to look up input file provider and fallback provider probing did not resolve the file", lookupErr)
 	}
 	return "", false, nil
+}
+
+// resolveScoped applies the /v1/files ownership rule to a batch input file: a
+// scoped caller may only use a file the gateway tracks inside its scope.
+// Anything else is reported like a missing file and no provider is consulted.
+func (r *batchInputFileProviderResolver) resolveScoped(ctx context.Context, scope core.AccessScope, fileID string) (string, bool, error) {
+	notFound := core.NewNotFoundError("file not found: " + fileID)
+	if r.fileStore == nil {
+		return "", false, notFound
+	}
+	stored, err := r.fileStore.Get(ctx, fileID)
+	if errors.Is(err, filestore.ErrNotFound) {
+		return "", false, notFound
+	}
+	if err != nil {
+		return "", false, core.NewProviderError("file_store", http.StatusInternalServerError, "failed to look up file provider mapping", err)
+	}
+	providerType := ""
+	if stored != nil {
+		providerType = strings.TrimSpace(stored.ProviderType)
+	}
+	if providerType == "" || !scope.Allows(stored.UserPath) {
+		return "", false, notFound
+	}
+	return providerType, true, nil
 }
 
 func isClientGatewayError(err error) bool {
