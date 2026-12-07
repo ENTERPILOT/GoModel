@@ -743,13 +743,15 @@ guardrails:
 | `/v1/messages` | `system` 字段 | `messages` 数组 |
 | `/v1/decisions` | — | `input`（文本和图像部分） |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input`（文本和图像块；音频、视频和文档块不会被检查） |
+| `/v1beta/decisions` | — | `input`（文本和图像块） |
 
 <Tip>
   您无需关心用户调用的是哪个端点。一条护栏规则在所有支持的文本端点上的行为完全一致。
 </Tip>
 
 `/v1/decisions`、`/v1/systemone` 和 `/v1beta/decisions` 只运行 prompt 阶段：它们的回答是类型化的值而不是补全，因此会跳过 response 和 stream 阶段的护栏，并为每个护栏输出一条警告。它们无法承载的编辑（例如注入的系统提示词）会被丢弃。
+
+在 `/v1beta/decisions` 上，内置护栏不会读取音频、视频和文档块。护栏只有在相应配置下才会读取图像：`llm_judge` 需要决策引擎和 `judge_images: true`，该选项默认关闭。
 
 对于 `/v1/messages`，运行了任何护栏的请求都会走翻译路径（跳过原生透传）。被护栏截断的响应，在兼容 OpenAI 的端点上以
 `finish_reason: "content_filter"` 报告，在 `/v1/messages` 上以 `stop_reason: "end_turn"` 报告。

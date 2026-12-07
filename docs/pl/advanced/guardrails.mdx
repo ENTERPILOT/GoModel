@@ -949,7 +949,7 @@ odbywa się automatycznie:
 | `/v1/messages` | pole `system` | tablica `messages` |
 | `/v1/decisions` | — | `input` (części tekstowe i obrazowe) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (bloki tekstowe i obrazowe; bloki audio, wideo i dokumentów nie są sprawdzane) |
+| `/v1beta/decisions` | — | `input` (bloki tekstowe i obrazowe) |
 
 <Tip>
   Nie musisz się zastanawiać, który endpoint wywołują Twoi użytkownicy. Jedna
@@ -961,6 +961,11 @@ odbywa się automatycznie:
 odpowiedzi to typowane wartości, a nie completions, więc guardrails faz
 response i stream są tam pomijane, z jednym ostrzeżeniem na guardrail. Edycje,
 których nie mogą przenieść, np. wstrzyknięty system prompt, są pomijane.
+
+Na `/v1beta/decisions` żaden wbudowany guardrail nie czyta bloków audio, wideo
+ani dokumentów. Guardrail czyta obrazy tylko wtedy, gdy jest tak ustawiony:
+`llm_judge` wymaga silnika `decision` i `judge_images: true`, które domyślnie
+jest wyłączone.
 
 W `/v1/messages` request, który uruchamia jakikolwiek guardrail, idzie ścieżką
 tłumaczoną (natywny passthrough jest pomijany). Odpowiedź ucięta przez

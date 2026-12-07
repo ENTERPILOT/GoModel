@@ -995,7 +995,7 @@ automatisch:
 | `/v1/messages` | Feld `system` | Array `messages` |
 | `/v1/decisions` | — | `input` (Text- und Bild-Parts) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (Text- und Bildblöcke; Audio-, Video- und Dokumentblöcke werden nicht geprüft) |
+| `/v1beta/decisions` | — | `input` (Text- und Bildblöcke) |
 
 <Tip>
   Sie müssen sich keine Gedanken darüber machen, welchen Endpunkt Ihre Benutzer
@@ -1008,6 +1008,11 @@ Antworten sind typisierte Werte statt Completions, daher werden Guardrails der
 Response- und Stream-Phase dort übersprungen, mit einer Warnung pro Guardrail.
 Bearbeitungen, die sie nicht aufnehmen können, etwa ein eingefügter
 System-Prompt, werden verworfen.
+
+Auf `/v1beta/decisions` liest kein eingebautes Guardrail Audio-, Video- oder
+Dokumentblöcke. Bilder liest ein Guardrail nur, wenn es dafür eingestellt ist:
+`llm_judge` braucht die Decision-Engine und `judge_images: true`, was
+standardmäßig ausgeschaltet ist.
 
 Bei `/v1/messages` nimmt ein Request, auf dem ein Guardrail läuft, den
 übersetzten Pfad (der native Passthrough wird übersprungen). Eine von einem
