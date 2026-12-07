@@ -237,16 +237,11 @@ func (c *Client) failAfterRetries(scope requestScope) error {
 	return err
 }
 
-// waitForRetryAttempt sleeps for the per-attempt backoff (a no-op for
-// attempt 0) and finalises the scope if the context cancels mid-wait. The
-// caller should return early when this returns a non-nil error.
-func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, attempt int) error {
-	return c.waitForRetryAttemptWithDelay(ctx, scope, attempt, 0)
-}
-
-// waitForRetryAttemptWithDelay is waitForRetryAttempt with a fixed delay from
-// a per-status retry rule. A non-positive delay falls back to the configured
-// exponential backoff.
+// waitForRetryAttemptWithDelay sleeps before a retry (a no-op for attempt 0)
+// and finalises the scope if the context cancels mid-wait. A positive delay
+// comes from a per-status retry rule; a non-positive delay falls back to the
+// configured exponential backoff. The caller should return early when this
+// returns a non-nil error.
 func (c *Client) waitForRetryAttemptWithDelay(ctx context.Context, scope requestScope, attempt int, delay time.Duration) error {
 	if err := c.waitForRetryWithDelay(ctx, attempt, delay); err != nil {
 		c.finishRequest(scope, 0, err)
