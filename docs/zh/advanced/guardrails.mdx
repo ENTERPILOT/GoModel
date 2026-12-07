@@ -743,7 +743,7 @@ guardrails:
 | `/v1/messages` | `system` 字段 | `messages` 数组 |
 | `/v1/decisions` | — | `input`（文本和图像部分） |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input`（文本、图像和内联音频块；链接音频、视频和文档块会原样透传，护栏无法查看） |
+| `/v1beta/decisions` | — | `input`（文本和图像块；音频、视频和文档块不会被检查） |
 
 <Tip>
   您无需关心用户调用的是哪个端点。一条护栏规则在所有支持的文本端点上的行为完全一致。

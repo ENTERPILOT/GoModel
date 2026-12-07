@@ -1,7 +1,6 @@
 package exchange
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -76,6 +75,19 @@ func TestFromGeminiDecisionRequestInputShapes(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// A repeated member name must not carry the text a guardrail replaced. The
+// bytes are compared: a JSON comparison would keep only one of the repeats.
+func TestApplyToGeminiDecisionRequest_EditLeavesNoRepeatedMember(t *testing.T) {
+	original := geminiDecision(`[{"type":"text","text":"card 4111","text":"card 4222"}]`)
+	p, err := FromGeminiDecisionRequest(original)
+	require.NoError(t, err)
+	require.NoError(t, p.SetText(GeminiDecisionInputMessageID, 0, "card [redacted]"))
+
+	applied, err := ApplyToGeminiDecisionRequest(original, p)
+	require.NoError(t, err)
+	assert.Equal(t, `[{"type":"text","text":"card [redacted]"}]`, string(applied.Input))
+}
+
 func TestApplyToGeminiDecisionRequest(t *testing.T) {
 	const blocks = `[{"type":"text","text":"John wrote: "},{"type":"image","data":"iVBORw0KGgo=","mime_type":"image/png","resolution":"low"},{"type":"image","uri":"https://example.com/a.jpg","mime_type":"image/jpeg"},{"type":"text","text":"refund me"}]`
 	tests := []struct {
@@ -120,19 +132,6 @@ func TestApplyToGeminiDecisionRequest(t *testing.T) {
 				return p.SetMedia(GeminiDecisionInputMessageID, 1, "image/jpeg", []byte("blurred"))
 			},
 			wantInput: `[{"type":"text","text":"John wrote: "},{"type":"image","data":"Ymx1cnJlZA==","mime_type":"image/jpeg","resolution":"low"},{"type":"image","uri":"https://example.com/a.jpg","mime_type":"image/jpeg"},{"type":"text","text":"refund me"}]`,
-		},
-		{
-			// A repeated name must not carry the text a guardrail replaced:
-			// the guardrail reads the last one, and no copy survives the edit.
-			name:  "edited text leaves no repeated member behind",
-			input: `[{"type":"text","text":"card 4111","text":"card 4222"}]`,
-			edit: func(p *pluginapi.Prompt) error {
-				if got := p.Message(GeminiDecisionInputMessageID).Text(); got != "card 4222" {
-					return fmt.Errorf("guardrail read %q", got)
-				}
-				return p.SetText(GeminiDecisionInputMessageID, 0, "card [redacted]")
-			},
-			wantInput: `[{"type":"text","text":"card [redacted]"}]`,
 		},
 		{
 			name:  "replaced audio keeps the block's other members",

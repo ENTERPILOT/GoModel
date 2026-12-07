@@ -70,6 +70,10 @@ func (s *translatedInferenceService) serveGeminiDecisions(c *echo.Context) error
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
+	// Guardrails, the translation, and the provider must read one input.
+	if name := geminiapi.RepeatedInputMember(req.Input); name != "" {
+		return handleError(c, core.NewInvalidRequestError(fmt.Sprintf("input: a block repeats the member %q; send each member once", name), nil).WithParam("input"))
+	}
 
 	workflow, err := s.decisionWorkflow(c, req.Model)
 	if err != nil {
