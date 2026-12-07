@@ -29,4 +29,9 @@
     held={store.apiAccessEditor.held}
     grants={store.apiAccessEditor.grants}
   />
+  {#each store.apiAccessEditor.limits as limit (limit.user_path)}
+    <p class="form-hint">
+      {m.api_keys_api_access_limit_hint({ path: limit.user_path, entries: (limit.api_access || []).join(", ") })}
+    </p>
+  {/each}
 </EditorDialog>

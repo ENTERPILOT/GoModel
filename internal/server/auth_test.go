@@ -328,7 +328,7 @@ func TestAuthMiddlewareWithRequestAuthenticatorsFailurePaths(t *testing.T) {
 			}
 			next := echo.HandlerFunc(func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })
 			if tt.adminGate {
-				routes := newRouteAccess(echo.New())
+				routes := newRouteAccess(echo.New(), nil)
 				routes.declare(apiaccess.Admin, echo.RouteInfo{Method: http.MethodGet, Path: "/admin/auth-keys"})
 				next = routes.guard()(next)
 			}

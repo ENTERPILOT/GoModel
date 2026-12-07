@@ -153,6 +153,7 @@ func (b *bootstrap) initServerConfig() error {
 		PricingResolver:                 b.pricingResolver,
 		ModelResolver:                   vm,
 		ModelAuthorizer:                 vm,
+		UserPathAPIAccess:               app.users.Service,
 		FailoverResolver:                failoverResolver(appCfg, vm),
 		FailoverPolicy:                  gateway.NewFailoverPolicy(appCfg.Failover),
 		WorkflowPolicyResolver:          app.workflows.Service,

@@ -25,10 +25,20 @@ type routeAccess struct {
 	e *echo.Echo
 	// groups maps a route's path, then its method, to its group.
 	groups map[string]map[string]apiaccess.Group
+	// userPaths holds the limits user paths set; nil when there are none.
+	userPaths UserPathAPIAccess
 }
 
-func newRouteAccess(e *echo.Echo) *routeAccess {
-	return &routeAccess{e: e, groups: map[string]map[string]apiaccess.Group{}}
+// UserPathAPIAccess is the API access limits user paths set on the requests
+// under them.
+type UserPathAPIAccess interface {
+	// DeniedAPIAccess returns the user path whose list keeps a request on
+	// userPath from a route of group, or "" when none does.
+	DeniedAPIAccess(userPath string, group apiaccess.Group, method, escapedPath string) string
+}
+
+func newRouteAccess(e *echo.Echo, userPaths UserPathAPIAccess) *routeAccess {
+	return &routeAccess{e: e, groups: map[string]map[string]apiaccess.Group{}, userPaths: userPaths}
 }
 
 func (a *routeAccess) declare(group apiaccess.Group, route echo.RouteInfo) {
@@ -171,9 +181,11 @@ var (
 )
 
 // guard is the one place that decides whether a credential may call the route
-// its request matched. It runs after authentication, which puts the
-// credential's API access in the request context, and before the request body
-// is read. Handlers still apply the model checks of the route they serve.
+// its request matched: its own API access must open the route, and so must
+// the list of every user path the request is under. It runs after
+// authentication, which puts the credential's API access and bound user path
+// in the request context, and before the request body is read. Handlers
+// still apply the model checks of the route they serve.
 func (a *routeAccess) guard() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -188,10 +200,16 @@ func (a *routeAccess) guard() echo.MiddlewareFunc {
 			// The escaped path is the one the router matched, as the client
 			// sent it.
 			req := c.Request()
-			if apiaccess.Allows(access, group, req.Method, req.URL.EscapedPath()) {
-				return next(c)
+			if !apiaccess.Allows(access, group, req.Method, req.URL.EscapedPath()) {
+				return apiAccessDenied(c, group)
 			}
-			return apiAccessDenied(c, group)
+			if a.userPaths != nil {
+				userPath := core.UserPathFromContext(req.Context())
+				if by := a.userPaths.DeniedAPIAccess(userPath, group, req.Method, req.URL.EscapedPath()); by != "" {
+					return handleError(c, core.NewPermissionError("user path "+by+" does not allow this endpoint").WithCode("user_path_api_access_denied"))
+				}
+			}
+			return next(c)
 		}
 	}
 }

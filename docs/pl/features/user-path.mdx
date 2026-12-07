@@ -152,6 +152,10 @@ Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek powyżej,
 nią politykę własnego poddrzewa. Ustawiaj limity na kluczach ze stałym
 `user_path` albo na `/`.
 
+Węzeł może w ten sam sposób ograniczyć endpointy gatewaya: lista `api_access`
+na ścieżce ogranicza każdy klucz pod nią, a dziecko może ją zawęzić, ale nie
+poszerzyć. Zobacz [Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
+
 <Warning>
 Batche i passthrough pod `/p/` nie są ograniczane. Ograniczony klucz, który
 może ich używać, może obejść swoją politykę requestów.

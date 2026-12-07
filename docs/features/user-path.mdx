@@ -149,6 +149,10 @@ A key without a bound `user_path` picks its path through the header above, and
 with it its own subtree's policy. Put caps on keys with a fixed `user_path`, or
 on `/`.
 
+A node can limit the gateway endpoints the same way: an `api_access` list on a
+path bounds every key under it, and a child can narrow it but not widen it. See
+[API access limit](/features/users#api-access-limit).
+
 <Warning>
 Batches and passthrough under `/p/` are not capped. A capped key that may use
 them can bypass its request policy.

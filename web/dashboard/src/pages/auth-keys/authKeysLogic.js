@@ -64,9 +64,10 @@ export function splitAPIAccess(access) {
 
 // buildAPIAccess builds the `api_access` list from the form's two inputs.
 // Returns { error } for a line that is not a pattern, or when nothing is
-// selected: the gateway reads an empty list as "standard", which is not what
-// an emptied form asks for.
-export function buildAPIAccess(groups, patterns) {
+// selected: the gateway reads a key's empty list as "standard", which is not
+// what an emptied form asks for. `optional` is for a user path, whose empty
+// list sets no limit.
+export function buildAPIAccess(groups, patterns, { optional = false } = {}) {
   const selected = Array.isArray(groups) ? groups : [];
   const access = API_ACCESS_GROUPS.filter(
     (group) => selected.includes(group) && !apiAccessGroupCovered(selected, group),
@@ -83,7 +84,7 @@ export function buildAPIAccess(groups, patterns) {
       access.push(pattern);
     }
   }
-  if (!access.length) {
+  if (!access.length && !optional) {
     return { error: m.api_keys_api_access_required() };
   }
   return { access };
@@ -109,6 +110,12 @@ export function apiAccessGroupState(group, groups, held, grants = {}) {
     return "open";
   }
   return holds ? "locked" : "hidden";
+}
+
+// apiAccessLimitsTitle lists the API access lists of the user paths a key is
+// under, one per line, for a tooltip.
+export function apiAccessLimitsTitle(limits) {
+  return (limits || []).map((limit) => `${limit.user_path}: ${(limit.api_access || []).join(", ")}`).join("\n");
 }
 
 // grantableAPIAccessGroups drops the privileged groups the form would not

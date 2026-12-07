@@ -62,6 +62,10 @@ type authKeyResponse struct {
 	// use — its user path, its allowlist, and the model-side policies applied
 	// through the same authorizer inference uses. Nil without a catalog.
 	EffectiveModels []string `json:"effective_models"`
+	// APIAccessLimits lists the API access lists of the user paths the key
+	// is under, root first. A request with the key must pass each of them as
+	// well as the key's own list.
+	APIAccessLimits []users.APIAccessLimit `json:"api_access_limits,omitempty"`
 	// LastUsedAvailable reports whether the last-used lookup ran successfully
 	// for this response (even when it found no entries). Without it the
 	// dashboard cannot tell "the request log has nothing for this key" from "request log data
@@ -91,8 +95,9 @@ func (h *Handler) ListAuthKeys(c *echo.Context) error {
 		if len(view.AllowedModels) > 0 {
 			ctx = core.WithCredentialAllowedModels(ctx, view.AllowedModels)
 		}
-		if h.users != nil && len(h.users.Constraints(view.UserPath)) > 0 {
-			row.Restricted = true
+		if h.users != nil {
+			row.Restricted = row.Restricted || len(h.users.Constraints(view.UserPath)) > 0
+			row.APIAccessLimits = h.users.APIAccessLimits(view.UserPath)
 		}
 		row.EffectiveModels = h.effectiveModels(ctx, catalog)
 	}

@@ -104,7 +104,11 @@ darf. Jeder Eintrag ist eine Gruppe oder ein Endpunkt-Muster; der Key darf
 aufrufen, was irgendein Eintrag abdeckt. Alles andere liefert `403`, bevor der
 Request-Body gelesen wird, mit dem Code `api_access_denied`
 (`passthrough_access_denied` für `/p/...`, `dashboard_access_denied` für
-`/admin/...`). Der Master-Key ist nie eingeschränkt.
+`/admin/...`). Der Master-Key ist nie eingeschränkt. Auch ein User Path kann
+eine Liste tragen, die jeden Key darunter begrenzt; siehe
+[API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze).
+`GET /admin/auth-keys` liefert die Listen der Pfade, unter denen ein Key liegt,
+als `api_access_limits`.
 
 | Gruppe | Endpunkte |
 | --- | --- |
@@ -1026,7 +1030,10 @@ ausgelassenes davon wird geleert. `default_model`,
 aufheben. Senden Sie `""` oder `0`, um eines zu leeren. Ein Knoten in
 `GET /admin/users` trägt in diesen Feldern seine eigenen Werte und in `request_policy` die Werte, die nach dem
 Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie stammen (zum Beispiel
-`max_output_tokens_from`). Selektoren werden gegen die konfigurierten
+`max_output_tokens_from`). `api_access` ist die
+[API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze) des Knotens: die Einträge, die die Liste eines Keys
+nimmt, ohne `admin`. Ausgelassen bleibt sie ebenso erhalten, und `[]` leert sie; `api_access_limits` an einem
+Knoten listet die dort geltenden Listen, Wurzel zuerst, jede mit ihrem `user_path`. Selektoren werden gegen die konfigurierten
 Provider validiert. Die Abgleichsregeln finden Sie unter [Benutzer](/de/features/users).
 
 ### GET /admin/models

@@ -103,6 +103,9 @@ a group or an endpoint pattern; the key may call what any entry covers.
 Anything else returns `403` before the request body is read, with code
 `api_access_denied` (`passthrough_access_denied` for `/p/...`,
 `dashboard_access_denied` for `/admin/...`). The master key is never limited.
+A user path can carry a list too, which limits every key under it; see
+[API access limit](/features/users#api-access-limit). `GET /admin/auth-keys`
+returns the lists of the paths a key is under as `api_access_limits`.
 
 | Group | Endpoints |
 | --- | --- |
@@ -1040,7 +1043,11 @@ and returns the updated tree. It replaces the node's `allowed_models` and
 lift a ceiling by saving the node. Send `""` or `0` to clear one. A node in
 `GET /admin/users` carries its own values in those fields and, in
 `request_policy`, the values in force once its ancestors' are combined, each
-with the path it comes from (`max_output_tokens_from`, for example). Selectors
+with the path it comes from (`max_output_tokens_from`, for example).
+`api_access` is the node's [API access limit](/features/users#api-access-limit):
+the entries a key's list takes, without `admin`. It is kept the same way when
+left out, and `[]` clears it; `api_access_limits` on a node lists the lists in
+force on it, root first, each with its `user_path`. Selectors
 are validated against the configured providers. See [Users](/features/users)
 for the matching rules.
 

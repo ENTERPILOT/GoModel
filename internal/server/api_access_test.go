@@ -30,6 +30,8 @@ var apiAccessDenials = map[string]string{
 	"api_access_denied":         "does not have access to this endpoint",
 	"passthrough_access_denied": "does not have passthrough access",
 	"dashboard_access_denied":   "does not have dashboard access",
+	// A user path's list refused, not the credential's own.
+	"user_path_api_access_denied": "does not allow this endpoint",
 }
 
 // denialOf returns the code of the guard's refusal in rec, or "" when the
@@ -648,6 +650,80 @@ func TestAPIAccessLeavesExtensionIdentitiesAlone(t *testing.T) {
 				rec := httptest.NewRecorder()
 				srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 				assert.Equal(t, want, rec.Code, "%s: %s", path, rec.Body.String())
+			}
+		})
+	}
+}
+
+// pathLimits is the API access list each user path sets.
+type pathLimits map[string][]string
+
+func (p pathLimits) DeniedAPIAccess(userPath string, group apiaccess.Group, method, escapedPath string) string {
+	for _, ancestor := range core.UserPathAncestors(userPath) {
+		if !apiaccess.WithinLimit(p[ancestor], group, method, escapedPath) {
+			return ancestor
+		}
+	}
+	return ""
+}
+
+// A request must pass the list of every user path it is under as well as its
+// key's: a key bound below a limited path cannot reach more than the path
+// allows, whatever its own list says.
+func TestUserPathAPIAccessLimitsWhatACredentialMayCall(t *testing.T) {
+	const chat = `{"model":"openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	tests := []struct {
+		name     string
+		bearer   string
+		header   string
+		method   string
+		target   string
+		wantCode string
+	}{
+		{name: "what the key and the path both allow", bearer: "alice", method: http.MethodPost, target: "/v1/chat/completions"},
+		{name: "a group the path leaves out", bearer: "alice", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied"},
+		{name: "passthrough the key holds and the path leaves out", bearer: "alice", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
+		{name: "the key's own list is checked first", bearer: "narrow", method: http.MethodPost, target: "/v1/chat/completions", wantCode: "api_access_denied"},
+		{name: "a key bound to another path", bearer: "other", method: http.MethodPost, target: seatChat},
+		{name: "an unbound key that names the path", bearer: "unbound", header: "/team/bob", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
+		{name: "an unbound key that names no path", bearer: "unbound", method: http.MethodPost, target: seatChat},
+		{name: "a bound key cannot leave its path by header", bearer: "alice", header: "/other", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
+		{name: "the master key is never limited", bearer: "master-key", header: "/team/bob", method: http.MethodPost, target: seatChat},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockProvider{passthroughResponse: okPassthroughResponse()}
+			everything := []string{apiaccess.Standard, string(apiaccess.Passthrough)}
+			authenticator := accessKeys(map[string][]string{
+				"alice": everything, "other": everything, "unbound": everything, "narrow": {"gemini"},
+			})
+			authenticator.tokenPath = map[string]string{"alice": "/team/alice", "narrow": "/team/alice", "other": "/other"}
+			srv := New(mock, &Config{
+				MasterKey:         "master-key",
+				Authenticator:     authenticator,
+				UserPathAPIAccess: pathLimits{"/team": {"openai"}},
+			})
+			tracked := &readTracker{Reader: strings.NewReader(chat)}
+			req := httptest.NewRequest(tt.method, tt.target, tracked)
+			req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			req.Header.Set("Content-Type", "application/json")
+			if tt.header != "" {
+				req.Header.Set(core.UserPathHeader, tt.header)
+			}
+			rec := httptest.NewRecorder()
+
+			srv.ServeHTTP(rec, req)
+
+			if tt.wantCode == "" {
+				assert.NotEqual(t, http.StatusForbidden, rec.Code, rec.Body.String())
+				return
+			}
+			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.wantCode, denialOf(rec))
+			assert.Nil(t, mock.lastPassthroughReq, "a denied request must not reach the provider")
+			assert.False(t, tracked.read, "a denied request's body is not read")
+			if tt.wantCode == "user_path_api_access_denied" {
+				assert.Contains(t, rec.Body.String(), "user path /team does not allow this endpoint")
 			}
 		})
 	}

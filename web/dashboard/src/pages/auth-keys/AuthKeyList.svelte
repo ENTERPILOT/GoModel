@@ -7,7 +7,14 @@
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import { formatDateUTC, formatTimestampUTC } from "$lib/utils/format.js";
   import { displayModelSelector } from "$lib/utils/modelSelectors.js";
-  import { apiAccessEntryPrivileged, authKeyDeactivated, authKeyExpired, labelChipStyle, lastUsedCellState } from "./authKeysLogic.js";
+  import {
+    apiAccessEntryPrivileged,
+    apiAccessLimitsTitle,
+    authKeyDeactivated,
+    authKeyExpired,
+    labelChipStyle,
+    lastUsedCellState,
+  } from "./authKeysLogic.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
   import { Boxes, Info, Pencil, Power, ShieldCheck, TextCursorInput, Trash2, TriangleAlert } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
@@ -102,6 +109,13 @@
               </div>
             {:else}
               <span class="auth-key-status-badge auth-key-status-inactive">{m.api_keys_api_access_none()}</span>
+            {/if}
+            {#if (key.api_access_limits || []).length > 0}
+              <span class="auth-key-access-limited" title={apiAccessLimitsTitle(key.api_access_limits)}>
+                {m.api_keys_api_access_limited_by({
+                  path: key.api_access_limits[key.api_access_limits.length - 1].user_path,
+                })}
+              </span>
             {/if}
           </td>
           <td title={key.expires_at ? formatTimestampUTC(key.expires_at) : ""}>
@@ -267,6 +281,15 @@
     cursor: help;
     text-decoration: underline dotted;
     text-underline-offset: 3px;
+  }
+
+  /* The user paths above the key bound it too; the tooltip lists them. */
+  .auth-key-access-limited {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: help;
   }
 
   .auth-key-effective-none {
