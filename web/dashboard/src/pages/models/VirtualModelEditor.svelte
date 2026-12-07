@@ -12,7 +12,7 @@
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import {
     vmFormHasPrimaryTarget,
-    vmFormShowBalancingOptions,
+    vmFormShowFailoverOption,
     vmFormStrategyPending,
     vmFormTargetColumns,
     vmFormSupportsSlowdown,
@@ -202,17 +202,17 @@
       />
     </div>
   {/if}
-  {#if vmFormShowBalancingOptions(vm.vmForm)}
-    <div class="form-field">
-      <label class="vm-option-checkbox">
-        <input
-          type="checkbox"
-          bind:checked={vm.vmForm.session_affinity}
-          disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
-        />
-        <span>{m.models_session_keeping()}</span>
-      </label>
-    </div>
+  <div class="form-field">
+    <label class="vm-option-checkbox">
+      <input
+        type="checkbox"
+        bind:checked={vm.vmForm.session_affinity}
+        disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+      />
+      <span>{m.models_session_keeping()}</span>
+    </label>
+  </div>
+  {#if vmFormShowFailoverOption(vm.vmForm)}
     <div class="form-field">
       <label class="vm-option-checkbox">
         <input

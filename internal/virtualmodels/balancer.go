@@ -46,7 +46,8 @@ func (r *roundRobin) prune(active map[string]*redirectEntry) {
 // level of a chain balances independently. When the request carries a session
 // id and the redirect keeps session affinity (the default), the target that
 // served the session before is preferred while it stays viable; otherwise the
-// strategy picks and the choice is re-pinned. Under the adaptive strategy the
+// strategy picks and the choice is re-pinned (the failover strategy pins only
+// a fallback, see pinCandidate). Under the adaptive strategy the
 // installed route selector owns that judgement — it receives the pin and
 // answers with the target to use — because it, and not core, knows whether
 // the pinned target is still healthy. The plugin strategy works the same way
@@ -132,9 +133,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	// currently available: with only one target momentarily supported (provider
 	// outage, startup) the session must still pin its serving target, or the
 	// strategy could move an active conversation once the others come back.
-	// Failover is deterministic (always the primary), so it never pins.
-	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1 &&
-		normalizeStrategy(entry.strategy) != StrategyFailover
+	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1
 	if affinity {
 		viable := func(candidate string) bool {
 			_, ok := poolTarget(pool, candidate)
@@ -182,7 +181,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		choice := pick()
 		qualified := s.sticky.resolve(entry.vm.Source, sessionID,
 			viable,
-			choice.qualified,
+			pinCandidate(entry, choice.qualified),
 		)
 		if target, ok := poolTarget(pool, qualified); ok {
 			return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
@@ -193,6 +192,20 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
 	}
 	return s.concreteTarget(ctx, snap, requested, entry, pick(), sessionID, path)
+}
+
+// pinCandidate returns the target a session starting on choice is pinned to.
+// The failover strategy does not pin its primary: a session with no pin goes
+// to the primary anyway, and a pin would only outlive a configuration change
+// that reorders the targets. It pins a fallback — one chosen because the
+// primary is unavailable or saturated, or one that served the session after
+// the primary failed (see RecordFailover) — so the session stays on the cache
+// it warmed there instead of returning to a cold primary once it recovers.
+func pinCandidate(entry *redirectEntry, choice string) string {
+	if normalizeStrategy(entry.strategy) == StrategyFailover && choice == entry.targets[0].qualified {
+		return ""
+	}
+	return choice
 }
 
 // concreteTarget turns a chosen target of entry into the concrete model to
