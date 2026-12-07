@@ -475,7 +475,7 @@ to `LOGGING_FLUSH_INTERVAL` seconds to appear through the stored-log API.
 | `USAGE_RESPONSE_COST_ENABLED`  | Return the cost GoModel calculated for a request to its caller, when it is known, as `usage.cost` (OpenRouter's shape), plus the `X-GoModel-Cost` and `X-GoModel-Cost-Currency` headers on buffered responses. Requires `USAGE_ENABLED=true`. See [Response cost](/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | In-memory buffer before flush                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Flush interval in seconds                      | `5`     |
-| `USAGE_STREAM_DISCONNECT_GRACE` | Seconds a provider stream may keep running after its client disconnected, so the usage it reports in its last event is still recorded; the provider finishes the response meanwhile. `0` closes it with the client, and such a request records no usage | `0` |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Seconds the gateway keeps reading a translated chat or Responses stream after its client disconnected, so the usage the provider reports in its last event is still recorded. The provider keeps generating meanwhile, and the stream is cut off once that long has passed since the disconnect. Requires `USAGE_ENABLED=true`; passthrough routes (`/p/{provider}/...`) are not covered. `0` closes the provider stream with the client, and such a request records no usage | `0` |
 | `USAGE_RETENTION_DAYS`         | Auto-delete after N days (0 = forever)         | `90`    |
 
 #### Budgets

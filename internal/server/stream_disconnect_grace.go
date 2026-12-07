@@ -32,7 +32,12 @@ func (s *translatedInferenceService) outliveClient(ctx context.Context, workflow
 		return ctx, func() {}
 	}
 	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stopWatch := context.AfterFunc(ctx, func() { time.AfterFunc(grace, cancel) })
+	stopWatch := context.AfterFunc(ctx, func() {
+		// The timer goes with the stream context: a stream released
+		// before the grace has passed does not leave it pending.
+		timer := time.AfterFunc(grace, cancel)
+		context.AfterFunc(streamCtx, func() { timer.Stop() })
+	})
 	return streamCtx, func() {
 		stopWatch()
 		cancel()
