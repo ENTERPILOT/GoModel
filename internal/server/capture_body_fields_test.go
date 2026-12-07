@@ -20,6 +20,7 @@ func TestTakeBodyFields(t *testing.T) {
 	big := `"` + strings.Repeat("x", maxCapturedFieldsBytes) + `"`
 	deep := strings.Repeat("[", maxCapturedFieldDepth+1) + strings.Repeat("]", maxCapturedFieldDepth+1)
 	deepest := strings.Repeat("[", maxCapturedFieldDepth) + strings.Repeat("]", maxCapturedFieldDepth)
+	deepestScalar := strings.Repeat("[", maxCapturedFieldDepth) + "0" + strings.Repeat("]", maxCapturedFieldDepth)
 
 	tests := []struct {
 		name         string
@@ -44,6 +45,12 @@ func TestTakeBodyFields(t *testing.T) {
 		{name: "value at the depth limit", fields: []string{"app"}, body: `{"app":` + deepest + `}`, wantBody: `{}`, wantCaptured: `{"app":` + deepest + `}`, wantChanged: true},
 		{name: "value past the depth limit", fields: []string{"app"}, body: `{"app":` + deep + `}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "NUL in a string", fields: []string{"app"}, body: `{"app":{"k":"a\u0000b"}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "scalar inside the deepest array", fields: []string{"app"}, body: `{"app":` + deepestScalar + `}`, wantBody: `{}`, wantCaptured: `{"app":` + deepestScalar + `}`, wantChanged: true},
+		{name: "invalid UTF-8", fields: []string{"app"}, body: "{\"app\":\"a\xffb\"}", wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "number too small for a float64", fields: []string{"app"}, body: `{"app":[1e-400]}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "number PostgreSQL cannot store", fields: []string{"app"}, body: `{"app":1e-20000}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "number with an overlong literal", fields: []string{"app"}, body: `{"app":1.` + strings.Repeat("1", maxCapturedNumberBytes) + `}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "zero in any spelling", fields: []string{"app"}, body: `{"app":[0,-0.0,0e5]}`, wantBody: `{}`, wantCaptured: `{"app":[0,-0.0,0e5]}`, wantChanged: true},
 		{name: "number outside the float64 range", fields: []string{"app"}, body: `{"app":{"n":1e400}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "NUL in a key", fields: []string{"app"}, body: `{"app":{"k\u0000":1}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 	}
@@ -246,7 +253,7 @@ func TestCarriesCapturableBody(t *testing.T) {
 		{name: "responses", method: http.MethodPost, path: "/v1/responses", contentType: "application/json", want: true},
 		{name: "embeddings", method: http.MethodPost, path: "/v1/embeddings", contentType: "application/json", want: true},
 		{name: "multipart upload", method: http.MethodPost, path: "/v1/audio/transcriptions", contentType: "multipart/form-data; boundary=x"},
-		{name: "multipart sent to a JSON endpoint", method: http.MethodPost, path: "/v1/chat/completions", contentType: "Multipart/Form-Data; boundary=x"},
+		{name: "JSON endpoint whatever content type is declared", method: http.MethodPost, path: "/v1/chat/completions", contentType: "Multipart/Form-Data; boundary=x", want: true},
 		{name: "passthrough JSON", method: http.MethodPost, path: "/p/openai/responses", contentType: "application/json; charset=utf-8", want: true},
 		{name: "passthrough JSON sent with PATCH", method: http.MethodPatch, path: "/p/openai/responses/resp_1", contentType: "application/json", want: true},
 		{name: "passthrough upload", method: http.MethodPost, path: "/p/openai/files", contentType: "multipart/form-data; boundary=x"},

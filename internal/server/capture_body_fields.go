@@ -19,10 +19,13 @@ import (
 // Clients choose the captured values, and they are stored with every usage
 // record, so one request stores at most maxCapturedFieldsBytes of them, as
 // sent. A value nested deeper than maxCapturedFieldDepth is not stored
-// either: MongoDB rejects a document nested past 100 levels.
+// either: MongoDB rejects a document nested past 100 levels. Nor is a number
+// written with more than maxCapturedNumberBytes characters, which no id or
+// amount needs.
 const (
 	maxCapturedFieldsBytes = 16 << 10
 	maxCapturedFieldDepth  = 32
+	maxCapturedNumberBytes = 1 << 10
 )
 
 // CaptureBodyFields stores the listed top-level request body fields with the
@@ -67,10 +70,11 @@ func CaptureBodyFields(fields []string, requestLogger requestlog.LoggerInterface
 }
 
 // carriesCapturableBody reports whether a request is a model call with a JSON
-// body. A provider passthrough body counts only when it is declared as JSON,
-// so an upload is never buffered; its method does not matter, since PUT and
-// PATCH bodies are forwarded like POST ones. MCP bodies are JSON-RPC
-// envelopes, which carry no client fields.
+// body. A JSON endpoint decodes its body whatever Content-Type the client
+// declares, so that header does not decide there. A provider passthrough body
+// counts only when it is declared as JSON, so an upload is never buffered;
+// its method does not matter, since PUT and PATCH bodies are forwarded like
+// POST ones. MCP bodies are JSON-RPC envelopes, which carry no client fields.
 func carriesCapturableBody(req *http.Request) bool {
 	desc := core.DescribeEndpoint(req.Method, req.URL.Path)
 	if !desc.ModelInteraction || desc.Operation == core.OperationMCP {
@@ -78,7 +82,7 @@ func carriesCapturableBody(req *http.Request) bool {
 	}
 	switch desc.BodyMode {
 	case core.BodyModeJSON:
-		return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Type"))), "multipart/")
+		return true
 	case core.BodyModeOpaque:
 		return isJSONContentType(req.Header)
 	default:
@@ -139,7 +143,8 @@ func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core
 // value larger than budget or one a database would reject. Numbers stay
 // json.Number, so a long id is stored as sent.
 func capturedValue(raw json.RawMessage, budget int) (any, bool) {
-	if len(raw) > budget {
+	// Checked before decoding, which replaces an invalid byte with U+FFFD.
+	if len(raw) > budget || !utf8.Valid(raw) {
 		return nil, false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -151,27 +156,29 @@ func capturedValue(raw json.RawMessage, budget int) (any, bool) {
 	return value, storableJSON(value, 1)
 }
 
-// storableJSON reports whether every database takes a decoded JSON value:
-// PostgreSQL and MongoDB reject a NUL character and invalid UTF-8 in text,
-// MongoDB limits how deep a document nests, and it has no number beyond the
-// float64 range.
+// storableJSON reports whether every database takes a decoded JSON value.
+// PostgreSQL and MongoDB reject a NUL character in text, and MongoDB limits
+// how deep a document nests: depth is the level of value when it is an array
+// or an object.
 func storableJSON(value any, depth int) bool {
-	if depth > maxCapturedFieldDepth {
-		return false
-	}
 	switch value := value.(type) {
 	case string:
 		return storableText(value)
 	case json.Number:
-		_, err := value.Float64()
-		return err == nil
+		return storableNumber(value)
 	case []any:
+		if depth > maxCapturedFieldDepth {
+			return false
+		}
 		for _, item := range value {
 			if !storableJSON(item, depth+1) {
 				return false
 			}
 		}
 	case map[string]any:
+		if depth > maxCapturedFieldDepth {
+			return false
+		}
 		for key, item := range value {
 			if !storableText(key) || !storableJSON(item, depth+1) {
 				return false
@@ -182,5 +189,25 @@ func storableJSON(value any, depth int) bool {
 }
 
 func storableText(text string) bool {
-	return utf8.ValidString(text) && !strings.ContainsRune(text, 0)
+	return !strings.ContainsRune(text, 0)
+}
+
+// storableNumber reports whether every database takes a number as written.
+// MongoDB stores one that is no int64 as a float64, so it has to be in the
+// float64 range: one past it fails the write, one too small becomes 0.
+// PostgreSQL keeps 16383 digits after the decimal point, which a number in
+// that range only exceeds with a very long literal.
+func storableNumber(number json.Number) bool {
+	if len(number) > maxCapturedNumberBytes {
+		return false
+	}
+	value, err := number.Float64()
+	if err != nil {
+		return false
+	}
+	if value != 0 {
+		return true
+	}
+	mantissa, _, _ := strings.Cut(strings.ToLower(number.String()), "e")
+	return !strings.ContainsAny(mantissa, "123456789")
 }

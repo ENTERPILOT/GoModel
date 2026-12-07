@@ -294,13 +294,15 @@ jest przekazywane dalej tak jak dotąd.
 - Jeden request zapisuje najwyżej **16 KiB** przechwyconych wartości,
   liczonych w kolejności, w jakiej pola są wymienione. Wartość, która się nie
   mieści, jest zagnieżdżona głębiej niż **32** poziomy albo zawiera znak NUL,
-  jest usuwana z requestu, ale nie jest zapisywana; GoModel loguje ostrzeżenie
+  niepoprawny UTF-8 lub liczbę spoza zakresu double, jest usuwana z requestu, ale nie jest zapisywana; GoModel loguje ostrzeżenie
   z nazwą pola.
 - Liczby są zapisywane tak, jak zostały wysłane, więc długi identyfikator nie
   jest zaokrąglany. MongoDB przechowuje dokładnie liczby całkowite do 64 bitów,
   a pozostałe jako liczby double.
-- [Tagi LiteLLM](#tagi-litellm) są odczytywane wcześniej, więc przechwycone
-  `metadata` nie zawiera już listy `metadata.tags`.
+- Tam, gdzie działają [tagi LiteLLM](#tagi-litellm), są one odczytywane
+  wcześniej, więc przechwycone `metadata` nie zawiera już listy
+  `metadata.tags`. W pozostałych requestach, np. provider passthrough, lista
+  zostaje w przechwyconej wartości.
 - Wymienione pole jest zawsze usuwane. Nie wymieniaj pola, którego potrzebuje
   provider, takiego jak `model` czy `messages`.
 

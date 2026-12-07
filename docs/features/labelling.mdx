@@ -290,12 +290,14 @@ as before.
   lines of a batch input file are left alone.
 - One request stores at most **16 KiB** of captured values, counted in the
   order the fields are listed. A value that does not fit, nests deeper than
-  **32** levels, or holds a NUL character is removed from the request but not
-  stored; GoModel logs a warning that names the field.
+  **32** levels, or holds a NUL character, invalid UTF-8 or a number outside
+  the double range is removed from the request but not stored; GoModel logs a
+  warning that names the field.
 - Numbers are stored as sent, so a long id is not rounded. MongoDB keeps
   whole numbers up to 64 bits exactly and stores other numbers as doubles.
-- [LiteLLM tags](#litellm-tags) are read first, so a captured `metadata` holds
-  no list `metadata.tags`.
+- Where [LiteLLM tags](#litellm-tags) apply, they are read first, so a
+  captured `metadata` holds no list `metadata.tags`. On other requests, such
+  as provider passthrough, the list stays in the captured value.
 - A listed field is always removed. Do not list a field the provider needs,
   such as `model` or `messages`.
 
