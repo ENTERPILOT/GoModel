@@ -46,7 +46,8 @@ jobs:
           name: helm-chart
           path: chart/*.tgz
           if-no-files-found: error
-          retention-days: 1
+          # Long enough to re-run publish-chart after a registry outage.
+          retention-days: 30
 
   # Builds the dashboard embedded in every release artifact below. No secrets
   # and no git credentials here; see docs/adr/0010-dashboard-built-in-ci.md.
@@ -300,9 +301,9 @@ jobs:
     runs-on: ubuntu-latest
     # The chart deploys the versioned image tag, so that tag must exist first.
     needs: docker-promote
-    # Best-effort: a registry outage must not fail the release. Re-run the job
-    # to publish the chart later.
-    continue-on-error: true
+    # No job depends on this one, so a registry outage does not stop the
+    # release; it fails the run so the missing chart is noticed. Re-run the job
+    # to publish it.
     permissions:
       packages: write
     steps:
