@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -26,6 +27,9 @@ const (
 	maxCapturedFieldsBytes = 16 << 10
 	maxCapturedFieldDepth  = 32
 	maxCapturedNumberBytes = 1 << 10
+	// maxZeroExponent is the largest exponent a zero may be written with,
+	// the decimal exponent range of a float64.
+	maxZeroExponent = 308
 )
 
 // CaptureBodyFields stores the listed top-level request body fields with the
@@ -208,6 +212,15 @@ func storableNumber(number json.Number) bool {
 	if value != 0 {
 		return true
 	}
-	mantissa, _, _ := strings.Cut(strings.ToLower(number.String()), "e")
-	return !strings.ContainsAny(mantissa, "123456789")
+	// A zero says nothing about how the number is written: 1e-400 underflows
+	// to it, and PostgreSQL rejects 0e-20000 for its exponent.
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(number.String()), "e")
+	if strings.ContainsAny(mantissa, "123456789") {
+		return false
+	}
+	if exponent == "" {
+		return true
+	}
+	power, err := strconv.Atoi(exponent)
+	return err == nil && power >= -maxZeroExponent && power <= maxZeroExponent
 }

@@ -294,7 +294,8 @@ jest przekazywane dalej tak jak dotąd.
 - Jeden request zapisuje najwyżej **16 KiB** przechwyconych wartości,
   liczonych w kolejności, w jakiej pola są wymienione. Wartość, która się nie
   mieści, jest zagnieżdżona głębiej niż **32** poziomy albo zawiera znak NUL,
-  niepoprawny UTF-8 lub liczbę spoza zakresu double, jest usuwana z requestu, ale nie jest zapisywana; GoModel loguje ostrzeżenie
+  niepoprawny UTF-8 lub liczbę spoza zakresu double albo dłuższą niż 1024
+  znaki, jest usuwana z requestu, ale nie jest zapisywana; GoModel loguje ostrzeżenie
   z nazwą pola.
 - Liczby są zapisywane tak, jak zostały wysłane, więc długi identyfikator nie
   jest zaokrąglany. MongoDB przechowuje dokładnie liczby całkowite do 64 bitów,

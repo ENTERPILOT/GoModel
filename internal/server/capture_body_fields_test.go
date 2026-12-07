@@ -50,7 +50,8 @@ func TestTakeBodyFields(t *testing.T) {
 		{name: "number too small for a float64", fields: []string{"app"}, body: `{"app":[1e-400]}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "number PostgreSQL cannot store", fields: []string{"app"}, body: `{"app":1e-20000}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "number with an overlong literal", fields: []string{"app"}, body: `{"app":1.` + strings.Repeat("1", maxCapturedNumberBytes) + `}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
-		{name: "zero in any spelling", fields: []string{"app"}, body: `{"app":[0,-0.0,0e5]}`, wantBody: `{}`, wantCaptured: `{"app":[0,-0.0,0e5]}`, wantChanged: true},
+		{name: "zero with an exponent PostgreSQL cannot store", fields: []string{"app"}, body: `{"app":0e-20000}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "zero in any spelling", fields: []string{"app"}, body: `{"app":[0,-0.0,0e5,0E-308]}`, wantBody: `{}`, wantCaptured: `{"app":[0,-0.0,0e5,0E-308]}`, wantChanged: true},
 		{name: "number outside the float64 range", fields: []string{"app"}, body: `{"app":{"n":1e400}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "NUL in a key", fields: []string{"app"}, body: `{"app":{"k\u0000":1}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 	}

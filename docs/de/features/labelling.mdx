@@ -297,7 +297,8 @@ bisher weitergeleitet.
 - Ein Request speichert höchstens **16 KiB** an erfassten Werten, gezählt in
   der Reihenfolge, in der die Felder aufgelistet sind. Ein Wert, der nicht
   mehr passt, tiefer als **32** Ebenen verschachtelt ist oder ein NUL-Zeichen,
-  ungültiges UTF-8 oder eine Zahl außerhalb des Double-Bereichs enthält, wird
+  ungültiges UTF-8 oder eine Zahl außerhalb des Double-Bereichs oder mit mehr
+  als 1024 Zeichen enthält, wird
   aus dem Request entfernt, aber nicht gespeichert; GoModel
   schreibt eine Warnung ins Log, die das Feld nennt.
 - Zahlen werden wie gesendet gespeichert, eine lange ID wird also nicht
