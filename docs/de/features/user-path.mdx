@@ -164,6 +164,13 @@ Batches und Passthrough unter `/p/` werden nicht begrenzt. Ein begrenzter Key,
 der sie nutzen darf, kann seine Request-Policy umgehen.
 </Warning>
 
+Ein Knoten kann die Gateway-Endpunkte auf dieselbe Weise begrenzen: Eine
+`api_access`-Liste auf einem Pfad begrenzt jeden Key darunter, und ein Kind
+kann sie einengen, aber nicht erweitern. Eine Liste, die die Batch-Endpunkte
+oder `/p/` auslässt, hält diese Keys davon fern; die Einträge eines
+angenommenen Batches werden nicht einzeln gegen die Liste geprüft. Siehe
+[API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze).
+
 ## Bereitgestellte Modelle
 
 `GET /v1/models` verwendet ebenfalls den effektiven `user_path`.

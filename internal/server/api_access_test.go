@@ -30,6 +30,8 @@ var apiAccessDenials = map[string]string{
 	"api_access_denied":         "does not have access to this endpoint",
 	"passthrough_access_denied": "does not have passthrough access",
 	"dashboard_access_denied":   "does not have dashboard access",
+	// A user path's list refused, not the credential's own.
+	"user_path_api_access_denied": "does not allow this endpoint",
 }
 
 // denialOf returns the code of the guard's refusal in rec, or "" when the
@@ -648,6 +650,107 @@ func TestAPIAccessLeavesExtensionIdentitiesAlone(t *testing.T) {
 				rec := httptest.NewRecorder()
 				srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 				assert.Equal(t, want, rec.Code, "%s: %s", path, rec.Body.String())
+			}
+		})
+	}
+}
+
+// pathLimits is the API access list each user path sets.
+type pathLimits map[string][]string
+
+func (p pathLimits) DeniedAPIAccess(userPath string, group apiaccess.Group, method, escapedPath string) string {
+	ancestors := core.UserPathAncestors(userPath)
+	if len(ancestors) == 0 {
+		ancestors = []string{"/"}
+	}
+	for _, ancestor := range ancestors {
+		if !apiaccess.WithinLimit(p[ancestor], group, method, escapedPath) {
+			return ancestor
+		}
+	}
+	return ""
+}
+
+// A request must pass the list of every user path it is under as well as its
+// key's: a key bound below a limited path cannot reach more than the path
+// allows, whatever its own list says. A request without a path answers to the
+// root, and so does one sent to a gateway that asks for no credential.
+func TestUserPathAPIAccessLimitsWhatACredentialMayCall(t *testing.T) {
+	const chat = `{"model":"openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	team := pathLimits{"/team": {"openai"}}
+	root := pathLimits{"/": {"openai"}}
+	tests := []struct {
+		name   string
+		limits pathLimits
+		// open serves the request from a gateway without authentication.
+		open     bool
+		bearer   string
+		header   string
+		method   string
+		target   string
+		wantCode string
+		wantBy   string
+	}{
+		{name: "what the key and the path both allow", limits: team, bearer: "alice", method: http.MethodPost, target: "/v1/chat/completions"},
+		{name: "a group the path leaves out", limits: team, bearer: "alice", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "passthrough the key holds and the path leaves out", limits: team, bearer: "alice", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "the key's own list is checked first", limits: team, bearer: "narrow", method: http.MethodPost, target: "/v1/chat/completions", wantCode: "api_access_denied"},
+		{name: "a key bound to another path", limits: team, bearer: "other", method: http.MethodPost, target: seatChat},
+		{name: "an unbound key that names the path", limits: team, bearer: "unbound", header: "/team/bob", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "an unbound key that names the path on a route without a snapshot", limits: pathLimits{"/team": {seatPattern}}, bearer: "unbound", header: "/team/bob", method: http.MethodGet, target: "/v1/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "an unbound key that names no path", limits: team, bearer: "unbound", method: http.MethodPost, target: seatChat},
+		{name: "a bound key cannot leave its path by header", limits: team, bearer: "alice", header: "/other", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "the master key is never limited", limits: team, bearer: "master-key", header: "/team/bob", method: http.MethodPost, target: seatChat},
+		{name: "the root limits a key without a path", limits: root, bearer: "unbound", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/"},
+		{name: "the root does not limit the master key", limits: root, bearer: "master-key", method: http.MethodPost, target: seatChat},
+		{name: "the root does not limit a public route", limits: root, method: http.MethodGet, target: "/health"},
+		{name: "the root limits a gateway without authentication", limits: root, open: true, method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/"},
+		{name: "a path named to a gateway without authentication", limits: team, open: true, header: "/team/bob", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "what the root allows on a gateway without authentication", limits: root, open: true, method: http.MethodPost, target: "/v1/chat/completions"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockProvider{passthroughResponse: okPassthroughResponse()}
+			cfg := &Config{UserPathAPIAccess: tt.limits}
+			if !tt.open {
+				everything := []string{apiaccess.Standard, string(apiaccess.Passthrough)}
+				authenticator := accessKeys(map[string][]string{
+					"alice": everything, "other": everything, "unbound": everything, "narrow": {"gemini"},
+				})
+				authenticator.tokenPath = map[string]string{"alice": "/team/alice", "narrow": "/team/alice", "other": "/other"}
+				cfg.MasterKey = "master-key"
+				cfg.Authenticator = authenticator
+			}
+			srv := New(mock, cfg)
+			tracked := &readTracker{Reader: strings.NewReader(chat)}
+			req := httptest.NewRequest(tt.method, tt.target, tracked)
+			if tt.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if tt.header != "" {
+				req.Header.Set(core.UserPathHeader, tt.header)
+			}
+			rec := httptest.NewRecorder()
+
+			srv.ServeHTTP(rec, req)
+
+			if tt.wantCode == "" {
+				assert.NotEqual(t, http.StatusForbidden, rec.Code, rec.Body.String())
+				return
+			}
+			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			// The Gemini error envelope carries no code; its message names
+			// the denial instead.
+			code := deniedCodeOf(rec)
+			if code == "" {
+				code = denialOf(rec)
+			}
+			assert.Equal(t, tt.wantCode, code)
+			assert.Nil(t, mock.lastPassthroughReq, "a denied request must not reach the provider")
+			assert.False(t, tracked.read, "a denied request's body is not read")
+			if tt.wantBy != "" {
+				assert.Contains(t, rec.Body.String(), "user path "+tt.wantBy+" does not allow this endpoint")
 			}
 		})
 	}

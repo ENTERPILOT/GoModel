@@ -100,6 +100,7 @@ type Config struct {
 	PricingResolver                 usage.PricingResolver                  // Optional: Resolves pricing for cost calculation
 	ModelResolver                   RequestModelResolver                   // Optional: explicit model resolver used during workflow resolution
 	ModelAuthorizer                 RequestModelAuthorizer                 // Optional: request-scoped concrete model access controller
+	UserPathAPIAccess               UserPathAPIAccess                      // Optional: the API access limits user paths set on the requests under them
 	WorkflowPolicyResolver          RequestWorkflowPolicyResolver          // Optional: persisted workflow resolver used during workflow resolution
 	FailoverResolver                RequestFailoverResolver                // Optional: translated-route failover resolver
 	FailoverPolicy                  *gateway.FailoverPolicy                // Optional: which errors trigger failover and how many targets to try; nil applies the defaults
@@ -231,9 +232,11 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	var workflowPolicyResolver RequestWorkflowPolicyResolver
 	var failoverResolver RequestFailoverResolver
 	var translatedRequestPatcher TranslatedRequestPatcher
+	var userPathAPIAccess UserPathAPIAccess
 	if cfg != nil {
 		modelResolver = cfg.ModelResolver
 		modelAuthorizer = cfg.ModelAuthorizer
+		userPathAPIAccess = cfg.UserPathAPIAccess
 		workflowPolicyResolver = cfg.WorkflowPolicyResolver
 		failoverResolver = cfg.FailoverResolver
 		translatedRequestPatcher = cfg.TranslatedRequestPatcher
@@ -470,7 +473,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// API access: which routes the authenticated credential may call. Every
 	// route below declares the group it belongs to by registering through
 	// routes; the guard denies before the body is read.
-	routes := newRouteAccess(e)
+	routes := newRouteAccess(e, userPathAPIAccess)
 	e.Use(routes.guard())
 
 	// The body is read only once the caller is authenticated: a request

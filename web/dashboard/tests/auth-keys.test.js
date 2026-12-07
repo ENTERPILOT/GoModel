@@ -9,6 +9,7 @@ import {
   authKeyExpired,
   authKeyUnderPath,
   authKeyUserPathValidationError,
+  apiAccessLimitsTitle,
   buildAPIAccess,
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
@@ -102,6 +103,23 @@ test("buildAPIAccess rejects a line that is not a pattern, so a group cannot be 
     assert.equal(built.access, undefined, line);
     assert.match(built.error, /is not an endpoint pattern/, line);
   }
+});
+
+test("buildAPIAccess takes an empty list only where one is optional", () => {
+  assert.match(buildAPIAccess([], "").error, /Select at least one group/);
+  assert.deepEqual(buildAPIAccess([], " \n", { optional: true }), { access: [] });
+  assert.match(buildAPIAccess([], "embeddings", { optional: true }).error, /is not an endpoint pattern/);
+});
+
+test("apiAccessLimitsTitle lists each limiting path with its entries", () => {
+  assert.equal(apiAccessLimitsTitle(undefined), "");
+  assert.equal(
+    apiAccessLimitsTitle([
+      { user_path: "/", api_access: ["standard"] },
+      { user_path: "/team", api_access: ["openai", "POST /v1beta/models/*"] },
+    ]),
+    "/: standard\n/team: openai, POST /v1beta/models/*",
+  );
 });
 
 test("splitAPIAccess is the inverse of buildAPIAccess for a canonical list", () => {

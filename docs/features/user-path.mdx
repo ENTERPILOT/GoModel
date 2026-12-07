@@ -164,6 +164,12 @@ Batches and passthrough under `/p/` are not capped. A capped key that may use
 them can bypass its request policy.
 </Warning>
 
+A node can limit the gateway endpoints the same way: an `api_access` list on a
+path bounds every key under it, and a child can narrow it but not widen it. A
+list that leaves out the batch endpoints or `/p/` keeps those keys off them;
+the items of an accepted batch are not checked against the list one by one. See
+[API access limit](/features/users#api-access-limit).
+
 ## Exposed models
 
 `GET /v1/models` uses the effective `user_path` too.
