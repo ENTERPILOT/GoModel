@@ -267,6 +267,25 @@ func TestGeminiDecisions_RefusesMediaTheModelCannotRead(t *testing.T) {
 	}
 }
 
+// A block that names a member twice is ambiguous: a guardrail could judge one
+// value while the model reads the other. It is refused before either.
+func TestGeminiDecisions_RefusesBlocksThatRepeatAMember(t *testing.T) {
+	for _, model := range []string{"gemini/gemini-decision-1", "kev/kev-latest"} {
+		t.Run(model, func(t *testing.T) {
+			provider := newGeminiDecisionsProvider()
+			handler := NewHandler(provider, nil, nil, nil)
+
+			c, rec := echotest.Post(t, "/v1beta/decisions", `{"model":"`+model+`","input":[{"type":"text","text":"blocked","text":"safe"}],"questions":`+geminiDecisionQuestions+`}`)
+			require.NoError(t, handler.GeminiDecisions(c))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), `repeats the member \"text\"`)
+			assert.Nil(t, provider.lastPassthroughReq)
+			assert.Empty(t, provider.endpoints)
+		})
+	}
+}
+
 // A request whose first target cannot read its media starts at the first
 // failover target that can, as on /v1/decisions: a System One model in front
 // of Gemini does not cost the caller an image only Gemini reads.

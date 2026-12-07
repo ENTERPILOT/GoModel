@@ -84,36 +84,22 @@ func geminiDecisionPart(block gjson.Result) pluginapi.Part {
 		// A string input, or a value Gemini will refuse; text either way.
 		return pluginapi.Part{Kind: pluginapi.PartText, Text: block.String()}
 	}
-	mediaType := lastMember(block, "mime_type").String()
-	switch lastMember(block, "type").String() {
+	mediaType := block.Get("mime_type").String()
+	switch block.Get("type").String() {
 	case "text":
-		return pluginapi.Part{Kind: pluginapi.PartText, Text: lastMember(block, "text").String()}
+		return pluginapi.Part{Kind: pluginapi.PartText, Text: block.Get("text").String()}
 	case "image":
-		link := lastMember(block, "uri").String()
-		if data := lastMember(block, "data").String(); data != "" {
+		link := block.Get("uri").String()
+		if data := block.Get("data").String(); data != "" {
 			link = "data:" + mediaType + ";base64," + data
 		}
 		return pluginapi.Part{Kind: pluginapi.PartImage, MediaType: mediaType, URL: link, Raw: json.RawMessage(block.Raw)}
 	case "audio":
-		if data := lastMember(block, "data").String(); data != "" {
+		if data := block.Get("data").String(); data != "" {
 			return pluginapi.Part{Kind: pluginapi.PartAudio, MediaType: mediaType, Data: []byte(data), Raw: json.RawMessage(block.Raw)}
 		}
 	}
 	return pluginapi.Part{Kind: pluginapi.PartOpaque, Raw: json.RawMessage(block.Raw)}
-}
-
-// lastMember returns the block's last member of that name. A block may
-// repeat a name, and a parser that keeps one value per name keeps the last,
-// so that is the value a guardrail must judge.
-func lastMember(block gjson.Result, name string) gjson.Result {
-	var found gjson.Result
-	block.ForEach(func(key, value gjson.Result) bool {
-		if key.String() == name {
-			found = value
-		}
-		return true
-	})
-	return found
 }
 
 // ApplyToGeminiDecisionRequest returns a copy of original with the edits to
@@ -202,7 +188,8 @@ func geminiDecisionBlock(block gjson.Result, was, now pluginapi.Part) json.RawMe
 		out.Write(value)
 	}
 	// A replaced member is written once: a repeat of its name would carry
-	// the value the guardrail replaced.
+	// the value the guardrail replaced. The route refuses such blocks; this
+	// keeps the edit safe for any other caller.
 	written := map[string]bool{}
 	block.ForEach(func(key, value gjson.Result) bool {
 		name := key.String()

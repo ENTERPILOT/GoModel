@@ -122,6 +122,26 @@ func TestDecisionFromSystemOne_State(t *testing.T) {
 	}
 }
 
+func TestRepeatedInputMember(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "a string", input: `"late"`},
+		{name: "no input", input: ``},
+		{name: "one block", input: `{"type": "text", "text": "late"}`},
+		{name: "blocks", input: `[{"type": "text", "text": "late"}, {"type": "image", "data": "AAAA", "mime_type": "image/png"}]`},
+		{name: "one block repeating a member", input: `{"type": "text", "text": "blocked", "text": "safe"}`, want: "text"},
+		{name: "a later block repeating a member", input: `[{"type": "text", "text": "late"}, {"type": "image", "uri": "https://a", "uri": "https://b"}]`, want: "uri"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RepeatedInputMember([]byte(tt.input)))
+		})
+	}
+}
+
 // Gemini's input repeats an image at every reference to it, so a state that
 // refers to one large image many times is refused before it is expanded.
 func TestDecisionFromSystemOne_BoundsRepeatedImages(t *testing.T) {

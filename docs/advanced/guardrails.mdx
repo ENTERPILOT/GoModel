@@ -940,7 +940,7 @@ Guardrails operate on a unified message format internally. The adaptation betwee
 | `/v1/messages` | `system` field | `messages` array |
 | `/v1/decisions` | — | `input` (text and image parts) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (text, image, and inline audio blocks; linked audio, video, and document blocks pass through unseen) |
+| `/v1beta/decisions` | — | `input` (text and image blocks; audio, video, and document blocks are not inspected) |
 
 <Tip>
   You don't need to think about which endpoint your users call. A single
