@@ -89,7 +89,9 @@ otherwise the gateway answers `404`, exactly as for an unknown ID. A
 `/v1/responses` call that references a conversation, or a
 `previous_response_id`, from another subtree fails the same way — including on
 providers that resolve `previous_response_id` themselves. So does a `/v1/batches`
-call whose `input_file_id` belongs to another subtree.
+call whose `input_file_id` belongs to another subtree, and a model call (chat,
+Responses, Messages, or a batch item) that hands the model a `file_id` from
+another subtree.
 
 Scoped credentials can only address objects the gateway tracks: an ID the
 gateway has no record of is reported as missing, and `GET /v1/files` lists the

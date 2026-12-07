@@ -503,6 +503,10 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		e.Use(RequestRewriteMiddleware(cfg.RequestRewriters, requestLogger))
 	}
 
+	// File references are checked on the body the handlers will read, so
+	// after the rewriters, and before routing spends anything on the request.
+	e.Use(fileReferenceScope(routes, func() filestore.Store { return handler.fileStore }))
+
 	// Workflow resolution resolves the request-scoped workflow after auth so
 	// managed auth key user-path overrides are visible to policy resolution while
 	// still keeping workflow resolution failures loggable through the request log middleware.

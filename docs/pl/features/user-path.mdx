@@ -89,7 +89,9 @@ w przeciwnym razie gateway odpowiada `404`, dokładnie tak jak dla nieznanego ID
 Wywołanie `/v1/responses`, które odwołuje się do konwersacji lub
 `previous_response_id` z innego poddrzewa, kończy się tak samo – także u
 providerów, które same rozwiązują `previous_response_id`. Tak samo kończy się
-wywołanie `/v1/batches`, którego `input_file_id` należy do innego poddrzewa.
+wywołanie `/v1/batches`, którego `input_file_id` należy do innego poddrzewa, oraz
+wywołanie modelu (chat, Responses, Messages lub element batcha), które przekazuje
+modelowi `file_id` z innego poddrzewa.
 
 Zakresowe dane uwierzytelniające mogą odwoływać się tylko do obiektów śledzonych przez gateway: ID, którego
 gateway nie ma w rejestrze, jest raportowane jako nieistniejące, a `GET /v1/files` listuje
