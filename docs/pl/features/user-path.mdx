@@ -1,6 +1,6 @@
 ---
 title: "User Path"
-description: "Używaj user_path do ograniczania zakresu kluczy, dostępu do modeli, list modeli, workflow, użycia i logów audytowych."
+description: "Używaj user_path do ograniczania zakresu kluczy, dostępu do modeli, list modeli, workflow, użycia i logów requestów."
 icon: "route"
 keywords: ["user_path", "ścieżka użytkownika", "multi-tenancy", "wielodostępność", "scoping", "kontrola dostępu", "access control", "izolacja zespołów", "team isolation"]
 ---
@@ -10,7 +10,7 @@ keywords: ["user_path", "ścieżka użytkownika", "multi-tenancy", "wielodostęp
 `user_path` to znormalizowana hierarchia wywołującego, na przykład
 `/team/alpha` lub `/team/alpha/service`.
 
-GoModel używa jej, aby dostęp do modeli, workflow, budżety, użycie i dane audytowe
+GoModel używa jej, aby dostęp do modeli, workflow, budżety, użycie i dane z logu requestów
 były przypisane do właściwego zespołu, tenanta, usługi lub klienta.
 
 ## Klucze API
@@ -45,8 +45,11 @@ Nazwę nagłówka możesz zmienić przez `USER_PATH_HEADER` lub
 `X-GoModel-User-Path`.
 
 Jeśli klucz API ma własny `user_path`, wygrywa klucz. GoModel nadpisuje
-wartość nagłówka ścieżką przypisaną do klucza, zanim zostaną uruchomione dopasowanie workflow, logowanie audytowe,
+wartość nagłówka ścieżką przypisaną do klucza, zanim zostaną uruchomione dopasowanie workflow, logowanie requestów,
 śledzenie użycia i kontrole dostępu do modeli.
+
+Request, który nie przeszedł uwierzytelnienia, jest zapisywany w logu requestów pod ścieżką `/`
+i bez etykiet, niezależnie od ścieżki i etykiet podanych w nagłówkach.
 
 ## Zakres dostępu
 
@@ -105,6 +108,12 @@ wyłączona, aby całkowicie wyłączyć selektor. Selektory mogą wskazywać:
 - `{provider_name}/{model}` dla jednego modelu u jednego providera
 - ID modelu bez nazwy providera
 
+`*` nie jest symbolem wieloznacznym w selektorze polityki: selektor `*` albo
+kończący się na `/*`, np. `openai/*`, zwraca `400` w Admin API i nie zostanie
+wczytany z `config.yaml` ani `VIRTUAL_MODELS`, niezależnie od tego, czy taki
+provider istnieje. Użyj `openai/` dla wszystkich modeli providera albo `/` dla
+wszystkich modeli.
+
 Na przykład:
 
 - selektor: `openai/gpt-5`
@@ -121,6 +130,32 @@ może wywołać grupa, użytkownik lub klucz API. Każdy węzeł ścieżki użyt
 opcjonalną listę `allowed_models`; listy są przecinane w dół drzewa, więc potomek może
 jedynie zawęzić to, na co pozwala jego grupa. Zobacz [Użytkownicy](/pl/features/users).
 
+## Polityka requestów
+
+Węzeł drzewa ścieżek użytkownika może też ustawić `default_model` dla
+requestów chat, Responses i Messages, które nie wskazują ani modelu, ani
+providera, oraz limity reasoning effort (`max_reasoning_effort`) i tokenów
+wyjściowych (`max_output_tokens`) dla każdego modelu. Wszystko pod węzłem je
+dziedziczy: wygrywa najbliższy domyślny model, a obowiązuje
+najniższy limit aż do `/`, więc dziecko nie może poluzować limitu swojej grupy.
+Limit effortu tylko obniża effort, który request niesie, więc nigdy nie włącza
+reasoningu; limit tokenów ustawia też limit w requeście, który go nie wysyła.
+Polityka na `/` obowiązuje każdy request, także bez ścieżki użytkownika. W
+odróżnieniu od `reasoning_effort` modelu wirtualnego, który wymusza jedną
+wartość dla jednego modelu, te limity obejmują każdy model używany przez
+ścieżkę; tylko model, który nie potrafi rozumować poniżej minimalnego poziomu,
+zachowuje to minimum także przy niższym limicie effortu. Zobacz
+[Użytkownicy](/pl/features/users#polityka-requestów).
+
+Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek powyżej, a z
+nią politykę własnego poddrzewa. Ustawiaj limity na kluczach ze stałym
+`user_path` albo na `/`.
+
+<Warning>
+Batche i passthrough pod `/p/` nie są ograniczane. Ograniczony klucz, który
+może ich używać, może obejść swoją politykę requestów.
+</Warning>
+
 ## Udostępniane modele
 
 `GET /v1/models` również używa efektywnego `user_path`.
@@ -131,7 +166,7 @@ różne reguły dostępu do modeli.
 ## Workflow
 
 Workflow mogą też zawierać `scope_user_path`, dzięki czemu różne zespoły lub usługi mogą
-korzystać z różnych ustawień budżetu, cache’u, audytu, użycia, guardrails i failoveru.
+korzystać z różnych ustawień budżetu, cache’u, logowania requestów, użycia, guardrails i failoveru.
 
 Ścieżkę użytkownika możesz łączyć z zakresem providera i modelu, na przykład:
 

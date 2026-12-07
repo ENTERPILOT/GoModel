@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,6 +135,7 @@ func TestModelRegistry(t *testing.T) {
 
 	t.Run("ConfiguredModelsFallbackModeKeepsUpstreamWhenAvailable", func(t *testing.T) {
 		registry := NewModelRegistry()
+		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
 		mock := &registryMockProvider{
 			name: "test",
 			modelsResponse: &core.ModelsResponse{
@@ -155,6 +157,7 @@ func TestModelRegistry(t *testing.T) {
 
 	t.Run("ConfiguredModelsFallbackModeUsesConfiguredWhenUpstreamFails", func(t *testing.T) {
 		registry := NewModelRegistry()
+		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
 		mock := &registryMockProvider{
 			name: "test",
 			err:  errors.New("models unavailable"),
@@ -182,6 +185,7 @@ func TestModelRegistry(t *testing.T) {
 
 	t.Run("ConfiguredModelsWithoutModelsEndpointAreHealthy", func(t *testing.T) {
 		registry := NewModelRegistry()
+		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
 		mock := &registryMockProvider{
 			name: "stt",
 			err:  core.MarkModelListingUnsupported(core.ParseProviderError("openai", http.StatusNotFound, []byte("<html>404 Not Found</html>"), nil)),
@@ -261,7 +265,7 @@ func TestModelRegistry(t *testing.T) {
 		require.True(t, registry.ModelAvailable("ollama/qwen3:8b"))
 	})
 
-	t.Run("ConfiguredModelsAllowlistModeSkipsUpstreamAndUsesConfiguredModels", func(t *testing.T) {
+	t.Run("ConfiguredModelsAllowlistModeServesConfiguredModelsWithUpstreamMetadata", func(t *testing.T) {
 		registry := NewModelRegistry()
 		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeAllowlist)
 		var listCount atomic.Int32
@@ -283,14 +287,14 @@ func TestModelRegistry(t *testing.T) {
 
 		err := registry.Initialize(context.Background())
 		require.NoError(t, err)
-		require.Equal(t, int32(0), listCount.Load())
+		require.Equal(t, int32(1), listCount.Load(), "allowlist lists upstream for metadata")
 		require.Equal(t, 2, registry.ModelCount())
-		require.False(t, registry.Supports("upstream-extra"))
+		require.False(t, registry.Supports("upstream-extra"), "upstream never widens an allowlist")
 
 		configured := registry.GetModel("configured-model")
 		require.NotNil(t, configured)
-		require.Positive(t, configured.Model.Created)
-		require.Equal(t, "test-type", configured.Model.OwnedBy)
+		require.Equal(t, int64(123), configured.Model.Created, "upstream entry is used for a configured model")
+		require.Equal(t, "upstream", configured.Model.OwnedBy)
 
 		snapshots := registry.ProviderRuntimeSnapshots()
 		require.Len(t, snapshots, 1)
@@ -1222,6 +1226,7 @@ func (p *availabilityFailingProvider) CheckAvailability(context.Context) error {
 func TestRefreshProviderModels_MissingModelsEndpointPassesAvailabilityGate(t *testing.T) {
 	notFound := core.MarkModelListingUnsupported(core.ParseProviderError("ollama", http.StatusNotFound, []byte("404 page not found"), nil))
 	registry := NewModelRegistry()
+	registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
 	stt := &availabilityFailingProvider{
 		registryMockProvider: &registryMockProvider{name: "stt", err: notFound},
 		availabilityErr:      notFound,
@@ -1372,6 +1377,50 @@ func TestInitialize_SlowProviderDoesNotStarveOthers(t *testing.T) {
 		require.Equal(t, fast, provider)
 		provider = registry.GetProvider("slow-model")
 		require.Nil(t, provider)
+	})
+}
+
+// A caller without a deadline of its own (an admin-triggered refresh) must not
+// wait on a provider whose listing never answers: each listing is bounded by
+// providerListingTimeout, the other providers of the sweep are still
+// discovered, and the hanging one keeps the inventory it already had.
+func TestInitialize_HangingProviderIsBoundedByTheListingTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewModelRegistry()
+		hanging := &registryMockProvider{
+			name: "hanging",
+			modelsResponse: &core.ModelsResponse{
+				Object: "list",
+				Data:   []core.Model{{ID: "hanging-model", Object: "model", OwnedBy: "hanging"}},
+			},
+		}
+		healthy := &registryMockProvider{
+			name: "healthy",
+			modelsResponse: &core.ModelsResponse{
+				Object: "list",
+				Data:   []core.Model{{ID: "healthy-model", Object: "model", OwnedBy: "healthy"}},
+			},
+		}
+		registry.RegisterProviderWithNameAndType(hanging, "hanging", "hanging")
+		registry.RegisterProviderWithNameAndType(healthy, "healthy", "healthy")
+		require.NoError(t, registry.Initialize(context.Background()))
+
+		hanging.listModelsDelay = time.Hour
+		healthy.modelsResponse = &core.ModelsResponse{
+			Object: "list",
+			Data:   []core.Model{{ID: "healthy-model-2", Object: "model", OwnedBy: "healthy"}},
+		}
+
+		start := time.Now()
+		require.NoError(t, registry.Initialize(context.Background()))
+		assert.Equal(t, providerListingTimeout, time.Since(start), "the sweep waits for the hanging listing no longer than its timeout")
+
+		assert.True(t, registry.ModelAvailable("healthy/healthy-model-2"), "the healthy provider of the same sweep is refreshed")
+		assert.Same(t, hanging, registry.GetProvider("hanging-model"), "the hanging provider keeps its previous inventory")
+		snapshots := registry.ProviderRuntimeSnapshots()
+		index := slices.IndexFunc(snapshots, func(s ProviderRuntimeSnapshot) bool { return s.Name == "hanging" })
+		require.GreaterOrEqual(t, index, 0)
+		assert.Contains(t, snapshots[index].LastModelFetchError, context.DeadlineExceeded.Error())
 	})
 }
 
@@ -2429,4 +2478,25 @@ func TestModelRegistryAcceptsUnlistedModel(t *testing.T) {
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, registry.AcceptsUnlistedModel(tt.model), tt.model)
 	}
+}
+
+// A provider whose inventory is stale drops out of listings but stays
+// routable, so RoutableModelSelectors keeps its models.
+func TestRoutableModelSelectors_KeepsStaleProviders(t *testing.T) {
+	registry := NewModelRegistry()
+	for name, id := range map[string]string{"openai": "gpt-4o", "anthropic": "claude-3"} {
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{
+			name:           name,
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: id, Object: "model"}}},
+		}, name, name)
+	}
+	require.NoError(t, registry.Initialize(context.Background()))
+	registry.RecordAvailabilityCheck("anthropic", nil)
+	registry.markProviderInventoryStale("openai")
+	require.Len(t, registry.ListModelsWithProvider(), 1, "the stale provider is no longer listed")
+
+	assert.ElementsMatch(t, []core.ModelSelector{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "claude-3"},
+	}, registry.RoutableModelSelectors())
 }

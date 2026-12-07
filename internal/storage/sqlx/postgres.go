@@ -10,10 +10,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// postgresDB adapts a pgx connection pool to DB. Queries arrive with `?`
-// placeholders and are rebound to $1, $2, ... on the way through.
+// postgresDB adapts a pgx connection pool, or one connection of it, to DB.
+// Queries arrive with `?` placeholders and are rebound to $1, $2, ... on the
+// way through.
 type postgresDB struct {
-	pool *pgxpool.Pool
+	session  pgSession
+	lockWait lockWait
+}
+
+// pgSession is the part of *pgxpool.Pool and *pgxpool.Conn postgresDB uses.
+type pgSession interface {
+	pgExecutor
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // NewPostgreSQL wraps a pgx pool. The caller retains ownership of the pool.
@@ -21,7 +29,18 @@ func NewPostgreSQL(pool *pgxpool.Pool) (DB, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("connection pool is required")
 	}
-	return &postgresDB{pool: pool}, nil
+	return &postgresDB{session: pool, lockWait: defaultLockWait}, nil
+}
+
+// NewPostgreSQLConn wraps one pooled connection, for store code that must
+// stay on a single session: schema changes made while that session holds an
+// advisory lock. Statements run one at a time, so a caller closes its Rows
+// before the next one. The caller retains ownership of the connection.
+func NewPostgreSQLConn(conn *pgxpool.Conn) (DB, error) {
+	if conn == nil {
+		return nil, fmt.Errorf("connection is required")
+	}
+	return &postgresDB{session: conn, lockWait: defaultLockWait}, nil
 }
 
 func (p *postgresDB) Dialect() Dialect { return PostgreSQL }
@@ -32,24 +51,26 @@ func (p *postgresDB) Dialect() Dialect { return PostgreSQL }
 // advisory lock while an index builds.
 func PostgreSQLPool(db DB) *pgxpool.Pool {
 	if p, ok := db.(*postgresDB); ok {
-		return p.pool
+		pool, _ := p.session.(*pgxpool.Pool)
+		return pool
 	}
 	return nil
 }
 
 func (p *postgresDB) Exec(ctx context.Context, query string, args ...any) (int64, error) {
-	return pgExec(ctx, p.pool, query, args...)
+	return pgExec(ctx, p.session, query, args...)
 }
 
 func (p *postgresDB) Query(ctx context.Context, query string, args ...any) (Rows, error) {
-	return pgQuery(ctx, p.pool, query, args...)
+	return pgQuery(ctx, p.session, query, args...)
 }
 
 func (p *postgresDB) QueryRow(ctx context.Context, query string, args ...any) Row {
-	return pgQueryRow(ctx, p.pool, query, args...)
+	return pgQueryRow(ctx, p.session, query, args...)
 }
 
-// postgresSchemaLockKey is the advisory lock every Schema call takes. One key
+// postgresSchemaLockKey is the advisory lock every schema change takes; a
+// Schema call that finds nothing to change takes none. One key
 // for the whole gateway is deliberate: each store's DDL is short, and the
 // alternative (a key per store) buys nothing while making the lock easy to
 // forget in a new store.
@@ -63,17 +84,30 @@ const postgresSchemaLockKey int64 = 0x676f6d6f64656c
 // fresh database hit exactly that. The transaction-scoped lock serializes
 // them: the second replica waits, then finds every table present.
 // PostgreSQL DDL is transactional, so a failure leaves nothing half-applied.
+//
+// Indexes that already exist are skipped, and the rest wait only briefly for
+// a table lock; see postgres_schema.go.
 func (p *postgresDB) Schema(ctx context.Context, statements ...string) error {
-	return p.InTx(ctx, func(q Querier) error {
-		if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock(?)", postgresSchemaLockKey); err != nil {
-			return fmt.Errorf("acquire schema lock: %w", err)
+	// Checked without the lock first, so that a start against an up-to-date
+	// schema takes none.
+	pending, err := pendingSchema(ctx, p, statements)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	return p.changeSchema(ctx, func(q Querier) error {
+		// Checked again under the lock, on every attempt: a replica that
+		// queued here behind another one finds the index built, and must not
+		// queue for the table to create nothing.
+		pending, err := pendingSchema(ctx, q, statements)
+		if err != nil {
+			return err
 		}
-		return execSchema(ctx, q, PostgreSQL, statements)
+		return execSchema(ctx, q, PostgreSQL, pending)
 	})
 }
 
 func (p *postgresDB) InTx(ctx context.Context, fn func(Querier) error) error {
-	tx, err := p.pool.Begin(ctx)
+	tx, err := p.session.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}

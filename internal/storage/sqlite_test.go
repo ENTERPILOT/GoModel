@@ -33,8 +33,8 @@ func TestSQLiteConcurrentWriteSafety(t *testing.T) {
 
 	db := store.DB()
 
-	// Create two tables to simulate audit log and usage tracking writing concurrently.
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS test_audit (id TEXT PRIMARY KEY, data TEXT)`)
+	// Create two tables to simulate request log and usage tracking writing concurrently.
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS test_request_log (id TEXT PRIMARY KEY, data TEXT)`)
 	require.NoError(t, err)
 
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS test_usage (id TEXT PRIMARY KEY, data TEXT)`)
@@ -46,12 +46,12 @@ func TestSQLiteConcurrentWriteSafety(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, goroutines*insertsPerGoroutine*2)
 
-	// Half the goroutines write to test_audit, half to test_usage — mirrors real workload.
+	// Half the goroutines write to test_request_log, half to test_usage — mirrors real workload.
 	for i := range goroutines {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			table := "test_audit"
+			table := "test_request_log"
 			if id%2 == 1 {
 				table = "test_usage"
 			}
@@ -75,13 +75,72 @@ func TestSQLiteConcurrentWriteSafety(t *testing.T) {
 	}
 
 	// Verify all rows were inserted.
-	var auditCount, usageCount int
-	err = db.QueryRow("SELECT COUNT(*) FROM test_audit").Scan(&auditCount)
+	var requestLogCount, usageCount int
+	err = db.QueryRow("SELECT COUNT(*) FROM test_request_log").Scan(&requestLogCount)
 	require.NoError(t, err)
 	err = db.QueryRow("SELECT COUNT(*) FROM test_usage").Scan(&usageCount)
 	require.NoError(t, err)
 
 	expectedPerTable := (goroutines / 2) * insertsPerGoroutine
-	assert.Equal(t, expectedPerTable, auditCount)
+	assert.Equal(t, expectedPerTable, requestLogCount)
 	assert.Equal(t, expectedPerTable, usageCount)
+}
+
+func TestSQLiteTuningPragmas(t *testing.T) {
+	store, err := NewSQLite(SQLiteConfig{Path: filepath.Join(t.TempDir(), "pragmas.db")})
+	require.NoError(t, err)
+	defer store.Close()
+
+	tests := []struct {
+		pragma string
+		want   string
+	}{
+		{pragma: "journal_mode", want: "wal"},
+		{pragma: "synchronous", want: "1"},
+		{pragma: "busy_timeout", want: "5000"},
+		{pragma: "cache_size", want: "-65536"},
+		{pragma: "mmap_size", want: "268435456"},
+		{pragma: "journal_size_limit", want: "67108864"},
+		{pragma: "analysis_limit", want: "100000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pragma, func(t *testing.T) {
+			var got string
+			require.NoError(t, store.DB().QueryRow("PRAGMA "+tt.pragma).Scan(&got))
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSQLiteMaintenanceAnalyzesTables(t *testing.T) {
+	store, err := NewSQLite(SQLiteConfig{Path: filepath.Join(t.TempDir(), "analyze.db")})
+	require.NoError(t, err)
+	db := store.DB()
+
+	_, err = db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, model TEXT)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE INDEX idx_items_model ON items(model)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+		INSERT INTO items (model) SELECT 'model-' || (i % 5) FROM n`)
+	require.NoError(t, err)
+
+	StartMaintenance(store)
+	StartMaintenance(store) // only the first call does anything
+
+	// The first check completes before StartMaintenance returns.
+	var rows int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'items'`).Scan(&rows))
+	assert.Positive(t, rows)
+
+	require.NoError(t, store.Close())
+}
+
+func TestSQLiteMaintenanceAfterClose(t *testing.T) {
+	store, err := NewSQLite(SQLiteConfig{Path: filepath.Join(t.TempDir(), "closed.db")})
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	// Returns at once without touching the closed database or panicking.
+	assert.NotPanics(t, func() { StartMaintenance(store) })
 }

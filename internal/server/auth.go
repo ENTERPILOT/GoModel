@@ -4,18 +4,20 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/ext"
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
 // BearerTokenAuthenticator authenticates managed bearer tokens and returns
@@ -53,6 +55,8 @@ type AuthMiddlewareConfig struct {
 	Authenticator         BearerTokenAuthenticator   // Optional: managed API key authenticator
 	RequestAuthenticators []ext.RequestAuthenticator // Optional: extension authenticators such as OIDC sessions
 	SkipPaths             []string                   // Paths that bypass authentication; a "/*" suffix matches by prefix
+	RequiredPaths         []string                   // Paths that always need a credential, even when SkipPaths covers them
+	SkipRouteNames        []string                   // Names of routes that bypass authentication, whatever their path
 	UserPathHeader        string                     // Header carrying the request user path
 	// RequireCredential rejects requests that carry no valid credential even
 	// when no auth mechanism is configured, instead of allowing them. It is
@@ -86,6 +90,8 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 	authenticator := cfg.Authenticator
 	requestAuthenticators := cfg.RequestAuthenticators
 	skipPaths := escapedSkipPaths(cfg.SkipPaths)
+	requiredPaths := escapedSkipPaths(cfg.RequiredPaths)
+	skipRouteNames := cfg.SkipRouteNames
 	userPathHeaderName := configuredUserPathHeaderName(cfg.UserPathHeader)
 	hasRequestAuthenticator := hasRequestAuthenticators(requestAuthenticators)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -93,8 +99,19 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			// If no auth mechanism is configured, allow all requests unless the
 			// deployment asked for a credential regardless.
 			if !cfg.RequireCredential && masterKey == "" && (authenticator == nil || !authenticator.Enabled()) && !hasRequestAuthenticator {
-				auditlog.EnrichEntryWithAuthMethod(c, auditlog.AuthMethodNoKey)
+				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 				setInteractionContinuationAllowed(c, true)
+				// A Gemini client sends its key whether or not the gateway
+				// checks one, and it still must not travel on in the URL.
+				stripGeminiQueryKey(c.Request())
+				return next(c)
+			}
+
+			// A route named to skip authentication is matched by the router,
+			// so a handler registered at the same path under another name, or
+			// for another method, is not exempt.
+			if name := c.RouteInfo().Name; name != "" && slices.Contains(skipRouteNames, name) {
+				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 				return next(c)
 			}
 
@@ -103,21 +120,29 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			// path is the one the router matches, so /%68ealth cannot reach a
 			// catch-all route as /health.
 			requestPath := c.Request().URL.EscapedPath()
-			for _, skipPath := range skipPaths {
+			skippable := skipPaths
+			if slices.Contains(requiredPaths, requestPath) {
+				skippable = nil
+			}
+			for _, skipPath := range skippable {
 				if strings.HasSuffix(skipPath, "/*") {
 					prefix := strings.TrimSuffix(skipPath, "*")
 					if strings.HasPrefix(requestPath, prefix) {
-						auditlog.EnrichEntryWithAuthMethod(c, auditlog.AuthMethodNoKey)
+						requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 						return next(c)
 					}
 				} else if requestPath == skipPath {
-					auditlog.EnrichEntryWithAuthMethod(c, auditlog.AuthMethodNoKey)
+					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 					return next(c)
 				}
 			}
 
 			token, tokenErr := requestAuthToken(c.Request())
-			hasExplicitCredential := c.Request().Header.Get("Authorization") != "" || c.Request().Header.Get("x-api-key") != ""
+			hasExplicitCredential := c.Request().Header.Get("Authorization") != "" || c.Request().Header.Get("x-api-key") != "" ||
+				geminiCredential(c.Request()) != ""
+			// The key is consumed here; nothing later in the chain may read
+			// it back out of the URL.
+			stripGeminiQueryKey(c.Request())
 			if hasExplicitCredential {
 				// Explicit credentials take precedence over ambient extension
 				// sessions. Hide every identity value installed by outer extension
@@ -136,13 +161,13 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 					return writeGatewayError(c, authErr)
 				}
 				if masterKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterKey)) == 1 {
-					auditlog.EnrichEntryWithAuthMethod(c, auditlog.AuthMethodMasterKey)
+					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodMasterKey)
 					setInteractionContinuationAllowed(c, true)
 					return next(c)
 				}
 
 				if authenticator != nil && authenticator.Enabled() {
-					auditlog.EnrichEntryWithAuthMethod(c, auditlog.AuthMethodAPIKey)
+					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodAPIKey)
 					authResult, err := authenticator.Authenticate(c.Request().Context(), token)
 					if err == nil {
 						applyAuthKeyResult(c, authResult, userPathHeaderName)
@@ -150,7 +175,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 						return next(c)
 					}
 
-					authErr := authenticationErrorWithAudit(c, authFailureMessage(err), "authentication failed")
+					authErr := authenticationErrorWithRequestLog(c, authFailureMessage(err), "authentication failed")
 					return writeGatewayError(c, authErr)
 				}
 				message := "invalid credentials"
@@ -245,12 +270,17 @@ func applyExtensionAuthResult(c *echo.Context, result *ext.Authentication, userP
 	if err != nil {
 		return err
 	}
+	adminAccess, err := normalizeAdminAccess(result.AdminAccess)
+	if err != nil {
+		return err
+	}
 	normalized := *result
 	normalized.PrincipalID = principalID
 	normalized.UserPath = userPath
-	normalized.Method = auditlog.NormalizeAuthMethod(result.Method)
+	normalized.AdminAccess = adminAccess
+	normalized.Method = requestlog.NormalizeAuthMethod(result.Method)
 	if normalized.Method == "" {
-		normalized.Method = auditlog.AuthMethodExtension
+		normalized.Method = requestlog.AuthMethodExtension
 	}
 	ctx := context.WithValue(c.Request().Context(), managedDashboardAccessKey{}, normalized.DashboardAccess)
 	ctx = context.WithValue(ctx, interactionContinuationAllowedKey{}, normalized.DashboardAccess)
@@ -268,13 +298,43 @@ func applyExtensionAuthResult(c *echo.Context, result *ext.Authentication, userP
 			ctx = core.WithRequestSnapshot(ctx, snapshot.WithUserPathHeader(userPath, userPathHeaderName))
 		}
 		c.Request().Header.Set(userPathHeaderName, userPath)
-		auditlog.EnrichEntryWithUserPath(c, userPath)
+		requestlog.EnrichEntryWithUserPath(c, userPath)
 	}
 	c.SetRequest(c.Request().WithContext(ctx))
 	setAuthenticationUserHeader(c, userPath)
-	auditlog.EnrichEntryWithAuthMethod(c, normalized.Method)
-	auditlog.EnrichEntryWithPrincipalID(c, normalized.PrincipalID)
+	requestlog.EnrichEntryWithAuthMethod(c, normalized.Method)
+	requestlog.EnrichEntryWithPrincipalID(c, normalized.PrincipalID)
 	return nil
+}
+
+// normalizeAdminAccess canonicalizes the paths of an extension identity's
+// admin grants. A grant on an empty or malformed path fails the
+// authentication instead of being dropped or read as the global scope: the
+// extension meant to grant something, and guessing what would be unsafe.
+// A permission this build does not know is dropped, so an extension built
+// against a newer Core loses that permission and nothing else.
+func normalizeAdminAccess(access *ext.AdminAccess) (*ext.AdminAccess, error) {
+	if access == nil {
+		return nil, nil
+	}
+	normalized := &ext.AdminAccess{
+		Role:   strings.TrimSpace(access.Role),
+		Grants: make(map[ext.AdminPermission]string, len(access.Grants)),
+	}
+	for permission, raw := range access.Grants {
+		if !permission.Known() {
+			continue
+		}
+		userPath, err := core.NormalizeUserPath(raw)
+		if err != nil {
+			return nil, fmt.Errorf("extension authenticator returned an invalid path for admin permission %q: %w", permission, err)
+		}
+		if userPath == "" {
+			return nil, fmt.Errorf("extension authenticator returned an empty path for admin permission %q", permission)
+		}
+		normalized.Grants[permission] = userPath
+	}
+	return normalized, nil
 }
 
 // AdminAccessMiddleware denies admin API requests authenticated with a
@@ -285,7 +345,7 @@ func AdminAccessMiddleware() echo.MiddlewareFunc {
 		return func(c *echo.Context) error {
 			if allowed, isManagedKey := managedDashboardAccess(c.Request().Context()); isManagedKey && !allowed {
 				const message = "identity does not have dashboard access"
-				auditlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
+				requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
 				gatewayErr := (&core.GatewayError{
 					Type:       core.ErrorTypeAuthentication,
 					Message:    message,
@@ -315,15 +375,17 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 		message = "authentication failed"
 		code    = "extension_authentication_failed"
 	)
-	auditlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message, code)
+	disownCallerClaims(c)
+	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message, code)
 	return core.NewAuthenticationError("", message).WithCode(code)
 }
 
 // requestAuthToken extracts the caller's credential from the request. The
 // primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
 // "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
-// clients work without switching their auth configuration. A non-empty
-// errMessage describes why no token could be extracted.
+// clients work without switching their auth configuration, and so are the
+// Gemini credentials on the Gemini API routes (see geminiCredential). A
+// non-empty errMessage describes why no token could be extracted.
 func requestAuthToken(r *http.Request) (token, errMessage string) {
 	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 		const prefix = "Bearer "
@@ -335,7 +397,51 @@ func requestAuthToken(r *http.Request) (token, errMessage string) {
 	if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
 		return apiKey, ""
 	}
+	if key := geminiCredential(r); key != "" {
+		return key, ""
+	}
+	if core.IsGeminiAPIPath(r.URL.Path) {
+		return "", "missing credentials: send 'x-goog-api-key: <token>' or 'Authorization: Bearer <token>'"
+	}
 	return "", "missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'"
+}
+
+// geminiQueryKeyParam is the query parameter Gemini REST clients put the API
+// key in.
+const geminiQueryKeyParam = "key"
+
+// geminiCredential returns the credential a Gemini client sent the way the
+// Gemini API takes it: the "x-goog-api-key" header the SDKs use, or the
+// "?key=" query parameter of plain REST calls. Both are read on the Gemini
+// API routes only, so no other route starts accepting a credential in its
+// URL.
+func geminiCredential(r *http.Request) string {
+	if !core.IsGeminiAPIPath(r.URL.Path) {
+		return ""
+	}
+	if key := r.Header.Get("x-goog-api-key"); key != "" {
+		return key
+	}
+	if r.URL.RawQuery == "" {
+		return ""
+	}
+	return r.URL.Query().Get(geminiQueryKeyParam)
+}
+
+// stripGeminiQueryKey removes the "?key=" credential from the request URL of
+// a Gemini API route, leaving every other parameter (alt=sse) in place. The
+// access log already sees a redacted RequestURI; this keeps the key away from
+// handlers, plugins and anything else that reads the URL after authentication.
+func stripGeminiQueryKey(r *http.Request) {
+	if r.URL.RawQuery == "" || !core.IsGeminiAPIPath(r.URL.Path) {
+		return
+	}
+	query := r.URL.Query()
+	if !query.Has(geminiQueryKeyParam) {
+		return
+	}
+	query.Del(geminiQueryKeyParam)
+	r.URL.RawQuery = query.Encode()
 }
 
 // managedDashboardAccessKey marks requests authenticated with a managed key.
@@ -380,7 +486,7 @@ func interactionContinuationAllowed(ctx context.Context) bool {
 	return allowed
 }
 
-// applyAuthKeyResult enriches the request context and audit entry with the
+// applyAuthKeyResult enriches the request context and request log entry with the
 // authenticated managed key's identity, labels, and bound user path.
 func applyAuthKeyResult(c *echo.Context, authResult authkeys.AuthenticationResult, userPathHeaderName string) {
 	ctx := core.WithAuthKeyID(c.Request().Context(), authResult.ID)
@@ -405,11 +511,11 @@ func applyAuthKeyResult(c *echo.Context, authResult authkeys.AuthenticationResul
 			ctx = core.WithRequestSnapshot(ctx, snapshot.WithUserPathHeader(userPath, userPathHeaderName))
 		}
 		c.Request().Header.Set(userPathHeaderName, userPath)
-		auditlog.EnrichEntryWithUserPath(c, userPath)
+		requestlog.EnrichEntryWithUserPath(c, userPath)
 	}
 	c.SetRequest(c.Request().WithContext(ctx))
 	setAuthenticationUserHeader(c, strings.TrimSpace(authResult.UserPath))
-	auditlog.EnrichEntryWithAuthKeyID(c, authResult.ID)
+	requestlog.EnrichEntryWithAuthKeyID(c, authResult.ID)
 }
 
 // setAuthenticationUserHeader publishes the authenticated identity's user path
@@ -430,6 +536,24 @@ func setAuthenticationUserHeader(c *echo.Context, userPath string) {
 	header.Set(ext.AuthenticationUserHeader, trimmed)
 }
 
+// unauthenticatedUserPath is the user path of a request whose caller was not
+// identified.
+const unauthenticatedUserPath = "/"
+
+// disownCallerClaims resets the user path and drops the labels of a request
+// that failed authentication. Until a caller is identified both are only
+// what its headers claimed, and a rejected request must not be recorded
+// under a path or with labels its caller merely named. A deployment without
+// authentication never rejects a request, so the headers stay their source
+// there.
+func disownCallerClaims(c *echo.Context) {
+	ctx := core.WithEffectiveUserPath(c.Request().Context(), unauthenticatedUserPath)
+	ctx = core.WithoutRequestLabels(ctx)
+	c.SetRequest(c.Request().WithContext(ctx))
+	requestlog.EnrichEntryWithUserPath(c, unauthenticatedUserPath)
+	requestlog.ClearEntryLabels(c)
+}
+
 func authFailureMessage(err error) string {
 	if err == nil {
 		return "invalid API key"
@@ -445,11 +569,13 @@ func authFailureMessage(err error) string {
 }
 
 func authenticationError(c *echo.Context, message string) *core.GatewayError {
-	auditlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
+	disownCallerClaims(c)
+	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
 	return core.NewAuthenticationError("", message)
 }
 
-func authenticationErrorWithAudit(c *echo.Context, auditMessage, responseMessage string) *core.GatewayError {
-	auditlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), auditMessage)
+func authenticationErrorWithRequestLog(c *echo.Context, requestLogMessage, responseMessage string) *core.GatewayError {
+	disownCallerClaims(c)
+	requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), requestLogMessage)
 	return core.NewAuthenticationError("", responseMessage)
 }

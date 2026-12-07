@@ -11,9 +11,10 @@ Bedrock Runtime und normalisiert die Responses über alle Modellfamilien
 hinweg (Anthropic, Amazon Nova, Meta Llama, Mistral, Cohere, AI21 und weitere)
 in OpenAI-kompatible Chat Completions.
 
-Bedrock hat keinen eigenen API-Key – GoModel ermittelt AWS-Zugangsdaten zur
-Laufzeit über die Standard-Credential-Chain von AWS (Umgebung, `AWS_PROFILE`,
-IAM Identity Center, Instanz- und Container-Rollen).
+Authentifizieren Sie sich mit einem Amazon-Bedrock-API-Key oder mit
+AWS-Zugangsdaten, die GoModel zur Laufzeit über die Standard-Credential-Chain
+von AWS ermittelt (Umgebung, `AWS_PROFILE`, IAM Identity Center, Instanz- und
+Container-Rollen).
 
 ## Konfigurieren
 
@@ -28,6 +29,19 @@ GOMODEL_MASTER_KEY=change-me
 Bevorzugen Sie im Produktivbetrieb Instanzrollen, IRSA oder IAM Identity
 Center gegenüber langlebigen Access Keys. Ist `BEDROCK_BASE_URL` leer, greift
 GoModel auf `AWS_REGION` / `AWS_DEFAULT_REGION` zurück.
+
+So verwenden Sie statt AWS-Zugangsdaten einen Amazon-Bedrock-API-Key:
+
+```bash
+BEDROCK_BASE_URL=us-east-1
+BEDROCK_API_KEY=ABSK...
+```
+
+Ein konfigurierter Key hat Vorrang vor AWS-Zugangsdaten und vor
+`AWS_BEARER_TOKEN_BEDROCK`. Legen Sie im Dashboard einen Provider vom Typ
+`bedrock` an, setzen Sie **Region oder Endpunkt** und fügen Sie den Key unter
+**API-Schlüssel** ein. Leer gelassen, nutzt das Gateway `AWS_BEARER_TOKEN_BEDROCK`
+seines Hosts, falls gesetzt, und sonst die AWS-Credential-Chain des Hosts.
 
 ## GoModel starten
 
@@ -110,11 +124,54 @@ console.log(completion.choices[0].message.content);
 ursprünglichen Hersteller gesetzt ist (z. B. `anthropic`, `amazon`). Streaming
 (`stream: true`) und die Responses API werden intern auf Converse abgebildet.
 
+## Reasoning
+
+Claude-Modelle auf Bedrock akzeptieren dieselben Reasoning-Steuerungen wie beim
+Anthropic-Provider: `reasoning_effort` bei Chat Completions, `reasoning.effort`
+bei der Responses API und `thinking` bei `/v1/messages`. GoModel sendet sie als
+Claudes Thinking-Konfiguration an Converse und gibt das Reasoning als
+`reasoning_content`, als Reasoning-Items der Responses API oder als
+`thinking`-Blöcke zurück.
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "messages": [{"role": "user", "content": "What is 17 * 23?"}],
+    "reasoning_effort": "medium"
+  }'
+```
+
+- Reasoning ist aus, solange die Anfrage es nicht verlangt, außer bei Modellen,
+  die standardmäßig denken. `reasoning_effort: "none"` schaltet es ab, wo das
+  Modell das zulässt.
+- Signierte Thinking-Blöcke kommen als `extra_content.anthropic.thinking_blocks`
+  zurück: bei Chat Completions an der Assistant-Nachricht, bei Responses am
+  Reasoning-Item; `/v1/messages` liefert native `thinking`-Blöcke. Senden Sie
+  Assistant-Turns unverändert zurück, damit Tool-Use-Turns fortgesetzt werden
+  können.
+- Ein Thinking-Budget muss unter dem Ausgabelimit liegen. Bei Modellen mit
+  Budget hebt GoModel `max_tokens` darüber an, wenn das Limit fehlt oder zu
+  niedrig ist. Unter einer Obergrenze für Ausgabetokens verkleinert es
+  stattdessen das Budget und lässt Thinking weg, wenn kein Budget passt.
+- Während Claude denkt, akzeptiert es keine `temperature` außer 1 und kein
+  `top_p` unter 0.95; GoModel verwirft diese Werte. Ein erzwungenes
+  `tool_choice` lässt sich ebenfalls nicht mit Thinking kombinieren; der
+  Tool-Aufruf bleibt, Thinking entfällt.
+- GoModel erkennt Claude an der Modell-ID. Der ARN eines Application Inference
+  Profile nennt sein Modell nicht, daher tragen Anfragen darüber keine
+  Thinking-Konfiguration.
+- Andere Modellfamilien liefern ihr Reasoning als `reasoning_content`, wenn
+  Converse es meldet; ihre Reasoning-Steuerungen werden nicht abgebildet.
+
 ## Die Modellliste einschränken oder erweitern
 
-Standardmäßig fragt GoModel die Control Plane von Bedrock ab und listet alle
-On-Demand-Textmodelle auf, auf die das Konto Zugriff hat. Um IDs von
-Inference-Profilen oder ARNs eigener Modelle festzulegen:
+Ohne konfigurierte Liste fragt GoModel die Control Plane von Bedrock ab und
+listet alle On-Demand-Textmodelle auf, auf die das Konto Zugriff hat. Um IDs von
+Inference-Profilen oder ARNs eigener Modelle festzulegen, setzen Sie eine Liste;
+im Standard-Modellmodus werden dann nur diese Modelle angeboten:
 
 ```bash
 BEDROCK_MODELS=anthropic.claude-3-5-haiku-20241022-v1:0,amazon.nova-lite-v1:0
@@ -132,10 +189,16 @@ providers:
       - amazon.nova-lite-v1:0
 ```
 
-Das Verhalten folgt der globalen Einstellung `CONFIGURED_PROVIDER_MODELS_MODE`
-– `fallback` (Standard) verwendet die Liste nur, wenn `ListFoundationModels`
-nicht verfügbar oder leer ist; `allowlist` stellt nur die konfigurierten
-Modelle bereit und überspringt den Upstream-Aufruf.
+Die Upstream-Liste von Bedrock ist `ListFoundationModels`; wie die konfigurierte
+Liste damit kombiniert wird, folgt dem [Modellmodus](/de/advanced/config-yaml#modellmodi) (standardmäßig werden
+nur die konfigurierten Modelle bereitgestellt). Um den Modus nur
+für Bedrock zu ändern, setzen Sie `BEDROCK_MODELS_MODE` (YAML:
+`providers.<name>.models_mode`).
+
+Die Berechtigung `bedrock:ListFoundationModels` ist optional, wenn Modelle
+konfiguriert sind: Ohne sie stellt GoModel die konfigurierte Liste bereit und
+verzichtet lediglich auf die Upstream-Metadaten. Die Modi `fallback` und `merge`
+benötigen sie weiterhin, um Upstream-Modelle hinzuzufügen.
 
 ## Mehrere Bedrock-Provider
 
@@ -153,6 +216,43 @@ BEDROCK_EU_MODELS=amazon.nova-lite-v1:0
 Dadurch werden die Provider `bedrock-us` und `bedrock-eu` registriert. Die
 Bedrock-Zugangsdaten stammen weiterhin aus der Standard-Credential-Chain von
 AWS.
+
+## Abrechnungszuordnung
+
+Bedrock kennt kein Abrechnungslabel pro Request. Um Bedrock-Kosten im AWS Cost
+Explorer aufzuteilen, rufen Sie das Modell über ein getaggtes
+[Application Inference Profile](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html)
+auf: AWS ordnet die Kosten jedes Requests, der über das Profil läuft, den Tags
+des Profils zu.
+
+Legen Sie ein Profil für das Modell an und stellen Sie anschließend dessen ARN
+bereit:
+
+```bash
+aws bedrock create-inference-profile \
+  --inference-profile-name search-nova-micro \
+  --model-source copyFrom=arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0 \
+  --tags key=team,value=search
+```
+
+```bash
+BEDROCK_MODELS=arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123example
+```
+
+Clients senden den ARN als `model`. Chat, Streaming und die Responses API
+funktionieren wie bei jedem anderen Bedrock-Modell.
+
+- Ein Profil deckt ein Modell ab. Legen Sie eines pro Modell und pro Tag-Satz
+  an.
+- Aktivieren Sie die Tags in AWS Billing als Kostenzuordnungs-Tags; vorher
+  erscheinen sie nicht im Cost Explorer.
+- Der ARN nennt das Modell nicht. GoModel hat dafür keinen Katalogpreis und
+  erfasst die Nutzung ohne Kosten. Legen Sie für den ARN ein
+  [Preis-Override](/de/features/cost-tracking#preise-überschreiben) fest, damit
+  die Kostenerfassung von GoModel erhalten bleibt.
+- Für einen lesbaren Namen richten Sie ein
+  [virtuelles Modell](/de/features/virtual-models#stabile-namen-verwenden) auf
+  `bedrock/<Profil-ARN>`.
 
 ## Erlaubte Tools
 

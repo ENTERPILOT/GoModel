@@ -2,7 +2,9 @@ package tagging
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -79,6 +81,46 @@ func TestExtractLabels(t *testing.T) {
 	}
 }
 
+func TestExtractLabelsBoundsCallerChosenLabels(t *testing.T) {
+	rules := []Rule{{Header: "X-Team"}, {Header: "X-Cost-Center"}}
+	many := make([]string, 100000)
+	for i := range many {
+		many[i] = fmt.Sprintf("l%06d", i)
+	}
+	atLimit := strings.Repeat("a", MaxLabelLength)
+	tests := []struct {
+		name    string
+		headers http.Header
+		want    []string
+	}{
+		{
+			name:    "labels past the count limit are left out",
+			headers: http.Header{"X-Team": {strings.Join(many, ",")}, "X-Cost-Center": {"late"}},
+			want:    many[:MaxLabels],
+		},
+		{
+			name:    "a duplicate does not use up the limit",
+			headers: http.Header{"X-Team": {strings.Repeat("dup,", 1000) + "last"}},
+			want:    []string{"dup", "last"},
+		},
+		{
+			name:    "a label at the length limit is kept and a longer one dropped whole",
+			headers: http.Header{"X-Team": {atLimit + "a,keep," + atLimit}},
+			want:    []string{"keep", atLimit},
+		},
+		{
+			name:    "a label that is not valid UTF-8 is dropped",
+			headers: http.Header{"X-Team": {"a\xffb,keep"}},
+			want:    []string{"keep"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, ExtractLabels(rules, tt.headers))
+		})
+	}
+}
+
 func TestNormalizeRules(t *testing.T) {
 	rules := []Rule{
 		{Header: "x-team "},
@@ -126,6 +168,17 @@ func (f *fakeStore) SaveRules(_ context.Context, rules []Rule) error {
 	return nil
 }
 func (f *fakeStore) Close() error { return nil }
+
+func TestRefreshSkipsStoredCredentialHeaderRules(t *testing.T) {
+	store := &fakeStore{rules: []Rule{{Header: "Helicone-Auth"}, {Header: "X_Api_Key"}, {Header: "X-Env"}}}
+	service := NewService(nil, store)
+	require.NoError(t, service.Refresh(context.Background()))
+
+	rules := service.Rules()
+	require.Len(t, rules, 1)
+	require.Equal(t, "X-Env", rules[0].Header)
+	require.Empty(t, service.ExtractLabels(http.Header{"Helicone-Auth": {"sk-secret"}}))
+}
 
 func TestServiceMergesConfigOverStore(t *testing.T) {
 	store := &fakeStore{rules: []Rule{

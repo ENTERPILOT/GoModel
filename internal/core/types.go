@@ -23,8 +23,12 @@ type Reasoning struct {
 	// providers downgrade unsupported levels to their nearest equivalent.
 	Effort string `json:"effort,omitempty"`
 	// Summary requests a reasoning summary from the model (OpenAI Responses
-	// API: "auto", "concise", "detailed"). Empty asks for no summary; the
-	// Responses API never emits summaries unprompted.
+	// API: "auto", "concise", "detailed"). The Responses API never emits
+	// summaries unprompted, so empty asks for none there. A chat request the
+	// gateway serves through the Responses API sends a summary only while
+	// reasoning is on: the client's, or "auto" when it set none. With effort
+	// "none", or without an effort on a model that does not reason, none is
+	// sent.
 	Summary string `json:"summary,omitempty"`
 }
 
@@ -304,9 +308,8 @@ type ModelPricing struct {
 	AudioInputPerMtok      *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
 	AudioOutputPerMtok     *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
 	// OutputImagePerMtok prices generated image tokens, which providers bill at a
-	// different rate from text output (OpenAI gpt-image-1: $40/Mtok image output
-	// and no text output rate at all; Gemini 3 Pro Image: $120/Mtok image output
-	// versus $12/Mtok text). It is the output rate on the image endpoints.
+	// different rate from text output (Gemini 3 Pro Image: $120/Mtok image
+	// output versus $12/Mtok text). It is the output rate on the image endpoints.
 	OutputImagePerMtok *float64 `json:"output_image_per_mtok,omitempty" yaml:"output_image_per_mtok,omitempty"`
 	// PerImage prices a returned image as a flat unit, for models that report no
 	// token usage at all (DALL·E, Imagen, grok-imagine). It is an alternative

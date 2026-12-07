@@ -150,6 +150,9 @@ func TestCredentialsService_UpsertKeepsInheritedModelsWhenReplacementFetchFails(
 	other := &registryMockProvider{modelsResponse: modelsList("other-model")}
 	registry := NewModelRegistry()
 	registry.RegisterProviderWithNameAndType(other, "other", "test")
+	// A save fetches only the saved provider, so the alternative gets its
+	// inventory the way a running gateway's does: from the startup sweep.
+	require.NoError(t, registry.Initialize(ctx))
 	svc, err := NewCredentialsService(ctx, keyedProviderFactory(map[string]core.Provider{"sk-one": first, "sk-two": second}),
 		registry, newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
 	require.NoError(t, err)
@@ -234,6 +237,53 @@ func TestModelRegistry_ReplaceProvider(t *testing.T) {
 		assert.False(t, registry.Supports("swap/b"), "excluded by the filter")
 		assert.False(t, registry.Supports("swap/c"), "not on the allowlist")
 		assert.Same(t, replacement, registry.GetProvider("swap/d"))
+	})
+
+	t.Run("applies a per-provider allowlist mode to the inherited inventory", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
+		previous := &registryMockProvider{modelsResponse: modelsList("a", "b", "c")}
+		registry.RegisterProviderWithNameAndType(previous, "swap", "test")
+		registry.SetProviderConfiguredModels("swap", []string{"a"})
+		require.NoError(t, registry.Initialize(t.Context()))
+		require.True(t, registry.Supports("swap/b"), "global fallback serves the listing")
+
+		replacement := &registryMockProvider{}
+		registry.replaceProvider(replacement, "swap", "test", providerSettings{
+			configuredModels: []string{"a"},
+			modelsMode:       config.ConfiguredProviderModelsModeAllowlist,
+		})
+
+		assert.Same(t, replacement, registry.GetProvider("swap/a"))
+		assert.False(t, registry.Supports("swap/b"))
+		assert.False(t, registry.Supports("swap/c"))
+
+		// Clearing the override restores the global fallback on the next fetch.
+		replacement.modelsResponse = modelsList("a", "b", "c")
+		registry.replaceProvider(replacement, "swap", "test", providerSettings{configuredModels: []string{"a"}})
+		require.NoError(t, registry.Initialize(t.Context()))
+		assert.True(t, registry.Supports("swap/b"))
+	})
+
+	t.Run("a merge-to-fallback edit does not count as a listing for the next edit", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.SetConfiguredProviderModelsMode(config.ConfiguredProviderModelsModeFallback)
+		previous := &registryMockProvider{modelsResponse: modelsList("a")}
+		registry.RegisterProviderWithNameAndType(previous, "swap", "test")
+		registry.SetProviderConfiguredModels("swap", []string{"extra"})
+		registry.SetProviderModelsMode("swap", config.ConfiguredProviderModelsModeMerge)
+		require.NoError(t, registry.Initialize(t.Context()))
+		require.True(t, registry.Supports("swap/extra"))
+
+		// Switch to fallback; no fetch runs before the next edit.
+		registry.replaceProvider(&registryMockProvider{}, "swap", "test", providerSettings{configuredModels: []string{"extra"}})
+		require.True(t, registry.Supports("swap/extra"))
+
+		// The next edit removes "extra": the inherited inventory is not a
+		// plain listing, so the removed configured model must go.
+		registry.replaceProvider(&registryMockProvider{}, "swap", "test", providerSettings{})
+		assert.False(t, registry.Supports("swap/extra"))
+		assert.True(t, registry.Supports("swap/a"))
 	})
 
 	t.Run("applies the new metadata overrides to the inherited inventory", func(t *testing.T) {

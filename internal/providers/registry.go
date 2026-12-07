@@ -89,6 +89,12 @@ type ModelRegistry struct {
 	// are fallback-only or an allowlist over the discovered upstream inventory.
 	configuredProviderModels     map[string][]string
 	configuredProviderModelsMode config.ConfiguredProviderModelsMode
+	// providerModelsModes holds per-provider overrides of
+	// configuredProviderModelsMode, keyed by provider instance name.
+	providerModelsModes map[string]config.ConfiguredProviderModelsMode
+	// allowlistMetadata lets allowlist providers call /models for metadata
+	// (models.allowlist_upstream_metadata).
+	allowlistMetadata bool
 	// providerModelFilters holds operator-supplied inventory filters keyed by
 	// configured provider instance name. Applied after metadata enrichment;
 	// providers without a filter are absent from the map.
@@ -111,6 +117,11 @@ type ModelRegistry struct {
 	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
 	qualifiedByName map[string]core.ModelSelector
 	qualifiedByType map[string]core.ModelSelector
+
+	// slashModelIndex resolves raw model IDs that themselves contain a slash.
+	// nil means the index needs rebuilding; it is built lazily and cleared by
+	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
+	slashModelIndex *slashModelIndex
 }
 
 type metadataEnrichmentStats struct {
@@ -137,7 +148,8 @@ func NewModelRegistry() *ModelRegistry {
 		providerNames:                make(map[core.Provider]string),
 		providerRuntime:              make(map[string]providerRuntimeState),
 		refreshCh:                    make(chan struct{}, 1),
-		configuredProviderModelsMode: config.ConfiguredProviderModelsModeFallback,
+		configuredProviderModelsMode: config.DefaultConfiguredProviderModelsMode,
+		allowlistMetadata:            true,
 	}
 }
 
@@ -157,6 +169,7 @@ func (r *ModelRegistry) invalidateSortedCaches() {
 	r.categoryCache = nil
 	r.qualifiedByName = nil
 	r.qualifiedByType = nil
+	r.slashModelIndex = nil
 }
 
 // RegisterProvider adds a provider to the registry
@@ -202,6 +215,36 @@ func (r *ModelRegistry) SetConfiguredProviderModelsMode(mode config.ConfiguredPr
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.configuredProviderModelsMode = config.ResolveConfiguredProviderModelsMode(mode)
+}
+
+// SetProviderModelsMode overrides the configured provider models mode for one
+// provider instance. An empty mode clears the override, so the global mode applies.
+func (r *ModelRegistry) SetProviderModelsMode(providerName string, mode config.ConfiguredProviderModelsMode) {
+	providerName = strings.TrimSpace(providerName)
+	if providerName == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.setProviderModelsModeLocked(providerName, mode)
+}
+
+// setProviderModelsModeLocked stores providerName's override normalized, or
+// clears it when mode is empty. Caller must hold r.mu for writing.
+func (r *ModelRegistry) setProviderModelsModeLocked(providerName string, mode config.ConfiguredProviderModelsMode) {
+	mode = config.NormalizeConfiguredProviderModelsMode(mode)
+	setOrDelete(&r.providerModelsModes, providerName, mode, mode != "")
+}
+
+// providerModelsModeLocked returns the mode that applies to providerName: its
+// override when set, the global mode otherwise. Both are stored normalized
+// (the global one resolved), so neither needs normalizing here. Caller must
+// hold r.mu.
+func (r *ModelRegistry) providerModelsModeLocked(providerName string) config.ConfiguredProviderModelsMode {
+	if mode, ok := r.providerModelsModes[providerName]; ok {
+		return mode
+	}
+	return r.configuredProviderModelsMode
 }
 
 // SetProviderConfiguredModels records the explicit model inventory declared for
@@ -322,6 +365,7 @@ func (r *ModelRegistry) UnregisterProvider(providerName string) {
 	delete(r.providerRuntime, providerName)
 	delete(r.configMetadataOverrides, providerName)
 	delete(r.configuredProviderModels, providerName)
+	delete(r.providerModelsModes, providerName)
 	delete(r.providerModelFilters, providerName)
 	// nonBillableProviders is kept: a replacement is unregistered and
 	// re-registered in separate steps, and usage written for the outgoing

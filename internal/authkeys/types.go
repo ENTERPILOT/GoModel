@@ -1,11 +1,24 @@
 package authkeys
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const (
-	// TokenPrefix is the managed API key prefix returned to clients.
-	TokenPrefix = "sk_gom_"
-	secretBytes = 32
+	// DefaultTokenPrefix is the managed API key prefix used when none is
+	// configured.
+	DefaultTokenPrefix = "sk_gom_"
+	// MaxTokenPrefixLength bounds a configured prefix. Authentication applies
+	// the same bound to the prefix of a presented token, so never lower it:
+	// keys issued under a longer prefix would stop authenticating.
+	MaxTokenPrefixLength = 32
+	secretBytes          = 32
+	// secretLength is the length of the base64url (unpadded) secret every
+	// issued key ends with. It is what lets authentication find the secret
+	// without knowing which prefix the key was issued under.
+	secretLength = (secretBytes*8 + 5) / 6
 
 	// ImportedFromLiteLLM marks a key imported from a LiteLLM proxy. Its
 	// SecretHash is the SHA-256 of the whole "sk-..." token, as LiteLLM stores
@@ -13,6 +26,33 @@ const (
 	ImportedFromLiteLLM = "litellm"
 	liteLLMTokenPrefix  = "sk-"
 )
+
+// DeletionPolicy decides what deleting a managed key does to its record.
+type DeletionPolicy string
+
+const (
+	// DeletionPolicySoft deactivates the key and keeps its record, so the
+	// dashboard still lists it as inactive. The default.
+	DeletionPolicySoft DeletionPolicy = "soft"
+	// DeletionPolicySoftAndHide deactivates the key and keeps its record, but
+	// the dashboard no longer lists it. The admin API still returns it.
+	DeletionPolicySoftAndHide DeletionPolicy = "soft-and-hide"
+	// DeletionPolicyHard removes the record from storage.
+	DeletionPolicyHard DeletionPolicy = "hard"
+)
+
+// ParseDeletionPolicy trims and lowercases value and checks it names a
+// policy. Empty means DeletionPolicySoft.
+func ParseDeletionPolicy(value string) (DeletionPolicy, error) {
+	switch policy := DeletionPolicy(strings.ToLower(strings.TrimSpace(value))); policy {
+	case "":
+		return DeletionPolicySoft, nil
+	case DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard:
+		return policy, nil
+	default:
+		return "", fmt.Errorf("must be one of: %s, %s, %s", DeletionPolicySoft, DeletionPolicySoftAndHide, DeletionPolicyHard)
+	}
+}
 
 // AuthKey is the persisted auth key record.
 type AuthKey struct {
@@ -48,7 +88,7 @@ type AuthKey struct {
 type View struct {
 	AuthKey
 	Active bool `json:"active"`
-	// LastUsedAt is the key's newest audit-log activity, overlaid by the admin
+	// LastUsedAt is the key's newest request-log activity, overlaid by the admin
 	// list handler; presentation-only and never persisted.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
@@ -81,6 +121,12 @@ type ImportInput struct {
 	// Disabled marks a key the source gateway blocked or expired: an
 	// existing import is deactivated, and a missing one is not created.
 	Disabled bool
+	// AuthorizeUpdate, when set, is asked before an import rewrites a key
+	// that already exists, with that key as stored. An error stops the
+	// import and is returned as is. The caller cannot ask beforehand: the
+	// key may be one another instance imported, which this one learns of
+	// only when its own insert is refused.
+	AuthorizeUpdate func(existing AuthKey) error
 }
 
 // ImportOutcome reports what Import did with a key.

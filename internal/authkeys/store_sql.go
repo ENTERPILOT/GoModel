@@ -129,12 +129,29 @@ func (s *SQLStore) UpdateImported(ctx context.Context, key AuthKey) error {
 			redacted_value = ?,
 			expires_at = ?,
 			updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND dashboard_access = ? AND passthrough_access = ?
 	`, key.Name, key.Description, sqlutil.NullableString(key.UserPath),
 		sqlutil.NullableJSONStrings(key.Labels, key.ID), sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
-		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID))
+		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID),
+		key.DashboardAccess, key.PassthroughAccess)
 	if err != nil {
 		return fmt.Errorf("update imported auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) UpdateName(ctx context.Context, id, name string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `
+		UPDATE auth_keys
+		SET name = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, name, now.Unix(), normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("update auth key name: %w", err)
 	}
 	if affected == 0 {
 		return ErrNotFound
@@ -174,13 +191,13 @@ func (s *SQLStore) UpdateAllowedModels(ctx context.Context, id string, allowedMo
 	return nil
 }
 
-func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
+func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
 		SET dashboard_access = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
+		WHERE id = ? AND COALESCE(user_path, '') = ?
+	`, allowed, now.Unix(), normalizeID(id), userPath)
 	if err != nil {
 		return fmt.Errorf("update auth key dashboard access: %w", err)
 	}
@@ -190,13 +207,13 @@ func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed
 	return nil
 }
 
-func (s *SQLStore) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
+func (s *SQLStore) UpdatePassthroughAccess(ctx context.Context, id, userPath string, allowed bool, now time.Time) error {
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
 		SET passthrough_access = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
+		WHERE id = ? AND COALESCE(user_path, '') = ?
+	`, allowed, now.Unix(), normalizeID(id), userPath)
 	if err != nil {
 		return fmt.Errorf("update auth key passthrough access: %w", err)
 	}
@@ -216,6 +233,17 @@ func (s *SQLStore) Deactivate(ctx context.Context, id string, now time.Time) err
 	`, now.Unix(), now.Unix(), normalizeID(id))
 	if err != nil {
 		return fmt.Errorf("deactivate auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) Delete(ctx context.Context, id string) error {
+	affected, err := s.db.Exec(ctx, `DELETE FROM auth_keys WHERE id = ?`, normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
 	}
 	if affected == 0 {
 		return ErrNotFound

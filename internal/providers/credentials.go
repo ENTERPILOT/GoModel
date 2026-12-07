@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,15 @@ type ManagedProviderCredential struct {
 	// the gateway-wide default. It may carry credentials, so the admin API
 	// masks it on the way out.
 	ProxyURL string
-	Models   []string
+	// APIKeyProxyURLs[i] is the proxy of APIKeys[i] alone; an empty or
+	// missing entry leaves that key on ProxyURL. Like ProxyURL an entry may
+	// carry credentials.
+	APIKeyProxyURLs []string
+	Models          []string
+	// ModelsMode overrides the global configured provider models mode for
+	// this provider: "fallback", "allowlist", or "merge". Empty uses the
+	// global mode.
+	ModelsMode string
 
 	// Enabled controls whether this credential is applied to the running
 	// registry. Disabling one keeps the row (and its keys) on file without
@@ -89,8 +98,9 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		ServiceAccountJSON:       m.ServiceAccountJSON,
 		ServiceAccountJSONBase64: m.ServiceAccountJSONBase64,
 		GCPScope:                 m.GCPScope,
-		ProxyURL:                 m.ProxyURL,
+		Proxy:                    config.ProviderProxy{URL: m.ProxyURL},
 		Models:                   rawProviderModelsFromIDs(m.Models),
+		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
 	}
 	if len(m.APIKeys) > 0 {
 		raw.APIKey = m.APIKeys[0]
@@ -113,6 +123,11 @@ type CredentialStore interface {
 // mcpgateway.Service. Declarative names are read-only here (shadowed),
 // mirroring every other config-store precedence rule in the gateway.
 type CredentialsService struct {
+	// lifetime is the context the service was created with. Background work
+	// such as a model fetch after a refresh is bounded by it, not by the
+	// caller's, so a poll deadline cannot cut the fetch short while shutdown
+	// still ends it.
+	lifetime context.Context
 	factory  *ProviderFactory
 	registry *ModelRegistry
 	store    CredentialStore
@@ -192,6 +207,7 @@ func NewCredentialsService(ctx context.Context, factory *ProviderFactory, regist
 	}
 
 	s := &CredentialsService{
+		lifetime:     ctx,
 		factory:      factory,
 		registry:     registry,
 		store:        store,
@@ -253,16 +269,18 @@ func (s *CredentialsService) Reload(ctx context.Context) error {
 // gateway instance sharing the database may have changed: it installs new
 // and edited credentials, and unregisters deleted and disabled ones.
 // Unchanged credentials keep their running provider. The model inventory of
-// newly installed providers is fetched in the background, bounded by ctx,
-// even when a later pass fails: the next Refresh sees them as running and
-// would not fetch it again.
+// newly installed providers is fetched in the background, even when a later
+// pass fails: the next Refresh sees them as running and would not fetch it
+// again. The fetch is bounded by the service's lifetime and its own timeout
+// rather than by ctx, since a caller such as the cluster syncer bounds ctx by
+// its poll and the fetch can outlast that.
 func (s *CredentialsService) Refresh(ctx context.Context) error {
 	installed, err := s.reconcile(ctx)
 	if installed {
 		go func() {
-			refreshCtx, cancel := context.WithTimeout(ctx, credentialModelRefreshTimeout)
+			refreshCtx, cancel := context.WithTimeout(s.lifetime, credentialModelRefreshTimeout)
 			defer cancel()
-			if err := s.registry.Refresh(refreshCtx); err != nil && ctx.Err() == nil {
+			if err := s.registry.Refresh(refreshCtx); err != nil {
 				slog.Warn("provider credentials reconciled but the model catalog refresh failed", "error", err)
 			}
 		}()
@@ -273,6 +291,13 @@ func (s *CredentialsService) Refresh(ctx context.Context) error {
 // credentialModelRefreshTimeout bounds the background model fetch after a
 // Refresh, as InitializeAsync bounds the one at startup.
 const credentialModelRefreshTimeout = 60 * time.Second
+
+// credentialSaveRefreshTimeout bounds the saved provider's model fetch inside
+// a save request, the wait for a refresh already in flight included. It must
+// stay well under the inbound write timeout, so a slow fetch degrades to a
+// warn instead of dropping the response of an already-persisted save. A var rather than a const so tests can shorten
+// it instead of waiting out the full budget.
+var credentialSaveRefreshTimeout = 20 * time.Second
 
 // reconcile applies the stored rows to the registry, reporting whether it
 // installed a provider. A credential that no longer builds keeps whatever is
@@ -447,6 +472,12 @@ func (s *CredentialsService) Upsert(ctx context.Context, cred ManagedProviderCre
 		return &CredentialFieldError{Field: "type", Message: "unknown provider type: " + cred.Type}
 	}
 	cred.Name = name
+	// The refresh budget starts here rather than at the model fetch, so time
+	// spent on persistence and notification shortens the fetch instead of
+	// adding to it. Persistence itself still runs on ctx and is not bounded by
+	// it.
+	refreshCtx, cancel := context.WithTimeout(ctx, credentialSaveRefreshTimeout)
+	defer cancel()
 	// ErrSealUnconfirmed means the row was written and applied: refresh like
 	// any other save, then report the error.
 	saveErr := s.apply(ctx, cred)
@@ -454,14 +485,26 @@ func (s *CredentialsService) Upsert(ctx context.Context, cred ManagedProviderCre
 		return saveErr
 	}
 	s.notifyChanged(ctx)
-	// A Refresh error here means the provider's /models call itself failed
-	// (bad key, unreachable host, ...) -- registration still succeeded, and
-	// the provider correctly shows Unhealthy on the status endpoint instead
-	// of silently vanishing. That is not a save failure: an admin fixing a
-	// typo'd API key should see "saved", not a scary error on every attempt
-	// until the key happens to be valid.
-	if err := s.registry.Refresh(ctx); err != nil {
-		slog.Warn("provider credential saved but its model catalog refresh failed", "provider", name, "error", err)
+	if cred.Enabled {
+		// Only the saved provider is fetched: the others did not change, and a
+		// sweep over all of them would make every save as slow as the slowest
+		// upstream. A disabled provider has nothing to fetch; removing it
+		// already dropped its models.
+		//
+		// An error here means the provider's /models call itself failed (bad
+		// key, unreachable host, ...) -- registration still succeeded, and the
+		// provider correctly shows Unhealthy on the status endpoint instead of
+		// silently vanishing. That is not a save failure: an admin fixing a
+		// typo'd API key should see "saved", not a scary error on every attempt
+		// until the key happens to be valid.
+		//
+		// The fetch is bounded by credentialSaveRefreshTimeout: unbounded, an
+		// unreachable base_url would delay the save by the upstream's timeout x
+		// retries and, past the inbound write timeout, silently drop the
+		// response of an already-persisted save.
+		if _, err := s.registry.refreshSavedProviderModels(refreshCtx, name); err != nil {
+			slog.Warn("provider credential saved but its model catalog refresh failed", "provider", name, "error", err)
+		}
 	}
 	return saveErr
 }
@@ -476,12 +519,10 @@ func (s *CredentialsService) Delete(ctx context.Context, name string) error {
 	if err := s.deleteStored(ctx, name); err != nil {
 		return err
 	}
+	// Unregistering already removed the provider's models from the live
+	// catalog, and the remaining providers did not change, so there is nothing
+	// to fetch.
 	s.notifyChanged(ctx)
-	// See the matching comment in Upsert: a Refresh failure here reflects a
-	// remaining provider's own health, not whether the delete succeeded.
-	if err := s.registry.Refresh(ctx); err != nil {
-		slog.Warn("provider credential deleted but the model catalog refresh failed", "provider", name, "error", err)
-	}
 	return nil
 }
 
@@ -602,6 +643,28 @@ func sameStoredCredential(a, b *ManagedProviderCredential) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+// KeyProxies returns the proxy each API key leaves through, one entry per
+// key: the first proxy named for that key or, for a key without one, the
+// provider's. A key listed twice has one proxy, as it has when the provider
+// is built.
+func (m ManagedProviderCredential) KeyProxies() []string {
+	own := make(map[string]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		key = strings.TrimSpace(key)
+		if own[key] == "" && i < len(m.APIKeyProxyURLs) {
+			own[key] = strings.TrimSpace(m.APIKeyProxyURLs[i])
+		}
+	}
+	proxies := make([]string, len(m.APIKeys))
+	for i, key := range m.APIKeys {
+		proxies[i] = own[strings.TrimSpace(key)]
+		if proxies[i] == "" {
+			proxies[i] = strings.TrimSpace(m.ProxyURL)
+		}
+	}
+	return proxies
+}
+
 // comparableCredential clears what a store round trip may change without
 // changing the credential: the timestamps, an unset session stickiness read
 // back as its enabled default, and an empty list read back as nil or empty.
@@ -616,6 +679,9 @@ func comparableCredential(c ManagedProviderCredential) ManagedProviderCredential
 	}
 	if len(c.Models) == 0 {
 		c.Models = nil
+	}
+	if len(c.APIKeyProxyURLs) == 0 {
+		c.APIKeyProxyURLs = nil
 	}
 	return c
 }
@@ -703,13 +769,28 @@ func (s *CredentialsService) buildProvider(stored, resolved ManagedProviderCrede
 func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCredential) (ProviderConfig, error) {
 	name := strings.TrimSpace(resolved.Name)
 	discovery := s.factory.discoveryConfigsSnapshot()
-	var storedKeys, resolvedKeys []string
+	var storedKeys []string
+	var resolvedKeys []sourcedKey
 	for i, key := range stored.APIKeys {
 		if providerValueSet(key) && i < len(resolved.APIKeys) {
 			storedKeys = append(storedKeys, key)
-			resolvedKeys = append(resolvedKeys, resolved.APIKeys[i])
+			resolvedKey := sourcedKey{Value: resolved.APIKeys[i]}
+			if i < len(resolved.APIKeyProxyURLs) && strings.TrimSpace(resolved.APIKeyProxyURLs[i]) != "" {
+				resolvedKey.ProxyURL = strings.TrimSpace(resolved.APIKeyProxyURLs[i])
+				resolvedKey.ProxySource = CredentialFieldProxyURL + "[" + strconv.Itoa(i) + "]"
+			}
+			resolvedKeys = append(resolvedKeys, resolvedKey)
 		}
 	}
+	// A save rejects one key listed with two proxies
+	// (validateCredentialAPIKeyProxyURLs), but two references can resolve to
+	// one key later, at startup or on rotation. That fails too, so rotation
+	// keeps the running provider rather than send a key through the other
+	// key's proxy.
+	if err := checkKeyProxies(resolvedKeys); err != nil {
+		return ProviderConfig{}, err
+	}
+	resolvedKeys = dedupeKeys(resolvedKeys, resolvedValueSet)
 
 	before := stored.toRawProviderConfig()
 	before.APIKey, before.APIKeys = firstAndAll(storedKeys)
@@ -717,28 +798,20 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 		return ProviderConfig{}, errCredentialsDidNotResolve
 	}
 	after := resolved.toRawProviderConfig()
-	after.APIKey, after.APIKeys = firstAndAll(dedupeResolvedKeys(resolvedKeys))
+	_, after.APIKeys = keyValues(resolvedKeys)
+	after.APIKey, after.APIKeys = firstAndAll(after.APIKeys)
+	after.Proxy.KeyURLs = keyProxyURLs(resolvedKeys)
 	rawCfg, ok := filterProviders(map[string]config.RawProviderConfig{name: after}, discovery, resolvedValueSet)[name]
 	if !ok {
 		return ProviderConfig{}, errCredentialsDidNotResolve
 	}
 	cfg := buildProviderConfig(rawCfg, s.resilience)
 	cfg.Name = name
+	cfg.Managed = true
 	return cfg, nil
 }
 
 var errCredentialsDidNotResolve = errors.New("credentials did not resolve (missing API key or required fields)")
-
-// dedupeResolvedKeys trims resolved API keys, drops empty ones, and collapses
-// repeats into the first occurrence. A "${" in a resolved key is kept.
-func dedupeResolvedKeys(keys []string) []string {
-	sourced := make([]sourcedKey, len(keys))
-	for i, key := range keys {
-		sourced[i] = sourcedKey{Value: key}
-	}
-	_, values := keyValues(dedupeKeys(sourced, resolvedValueSet))
-	return values
-}
 
 // firstAndAll returns keys as RawProviderConfig holds them: the first in
 // APIKey, every one in APIKeys.
@@ -764,6 +837,7 @@ func (s *CredentialsService) install(name string, built builtCredential) {
 		configuredModels:  cfg.Models,
 		metadataOverrides: cfg.ModelMetadataOverrides,
 		modelFilter:       cfg.ModelFilter,
+		modelsMode:        cfg.ModelsMode,
 	})
 
 	s.mu.Lock()

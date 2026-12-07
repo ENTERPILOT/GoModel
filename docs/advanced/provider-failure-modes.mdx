@@ -65,6 +65,27 @@ non-failing rows appear.
   neither output nor usage, and is never reported as empty.
 </Note>
 
+### Gemini turns with nothing usable
+
+Gemini's native API (the default for Gemini and Vertex AI) can end a turn with
+`MALFORMED_FUNCTION_CALL` or `MALFORMED_RESPONSE`, output Gemini could not
+encode (usually a broken tool call), or with `STOP` and no output at all.
+Passed through, these read as a finished turn, and an agent such as Claude
+Code stops mid-task. GoModel fails them instead, with
+`502 Gemini returned no usable output: <reason>` and at most 240 bytes of
+Gemini's finish message, so the client retries:
+
+- **Not streaming:** the `502` replaces the response and fails over under the
+  default `5xx` rule. Its usage is not recorded.
+- **Streaming:** the turn is judged when the stream ends, so it fails even
+  after text has streamed. The stream ends with a usage chunk, when usage
+  was requested and Gemini reported some, then an in-band provider error
+  event (`"type": "provider_error"`, with the same message) instead of a
+  finish reason, and no `[DONE]`. The response is already committed to
+  `200`, so the error carries no status, and it does not fail over.
+
+A turn with several candidates fails only when none of them is usable.
+
 ## Streaming failures
 
 A stream that has already sent bytes cannot be retried — the client has part
@@ -145,18 +166,26 @@ keeps routing with, in order:
 3. For a provider on its default base URL, the
    [model catalog's](/advanced/configuration) list for its provider type.
 
+This ordering, and the rechecks below, apply to every provider without a
+configured model list, and in `fallback` and `merge` modes.
+Under the default `allowlist`, a provider with a configured list serves only
+models from that list (subject to `model_filter`); its `/models` is read only for metadata, and only while
+`ALLOWLIST_UPSTREAM_METADATA` is on and offline mode is off. A failed metadata listing keeps
+the last metadata and never degrades the provider's health (see
+[Models modes](/advanced/config-yaml#models-modes)).
+
 Failed providers are rechecked every `PROVIDER_RECHECK_INTERVAL` seconds
 (default `60`), and the live list replaces the stand-in once a listing
 succeeds. With nothing to serve, requests return `503` so clients retry, and
 `/health/ready` reports `degraded` with `"models": "down"` while the instance
 stays in rotation.
 
-To never depend on discovery, list the models yourself and set
-`CONFIGURED_PROVIDER_MODELS_MODE=allowlist`:
+To never depend on discovery, list the models yourself. The default
+`CONFIGURED_PROVIDER_MODELS_MODE=allowlist` then serves only that list, using
+`/models` for metadata alone:
 
 ```bash
 export OPENAI_MODELS=gpt-6-sol,gpt-6-luna
-export CONFIGURED_PROVIDER_MODELS_MODE=allowlist
 ```
 
 ## If GoModel itself is down
@@ -177,9 +206,13 @@ long-lived traffic, drain connections at the load balancer, keep replicas
 overlapping long enough to cover a generation, and let clients retry.
 
 What is per-instance and therefore not shared between replicas: circuit
-breaker state, rate-limit counters, request-health windows, and sticky
-sessions. The [production guide](/guides/production) covers what that means
-for your topology.
+breaker state, request-health windows, and sticky sessions. Rate-limit
+counters are shared through the database, approximately: at the default
+`RATE_LIMITS_FLUSH_INTERVAL=1`, each replica sees the others' counts within
+about two seconds; with `0`, replicas stop seeing each other's new counts
+after startup. The
+[production guide](/guides/production) covers what that means for your
+topology.
 
 If GoModel is down and you need traffic flowing immediately, point
 `base_url` back at the provider directly — the API is OpenAI-compatible in

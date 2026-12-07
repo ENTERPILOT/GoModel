@@ -15,8 +15,12 @@
 #
 #   usage: tests/e2e/upgrade-compat.sh [sqlite|postgresql|mongodb|all]
 #
-#   UPGRADE_BASELINE_REF   git ref to compare against  (default: origin/main)
+#   UPGRADE_BASELINE_REF   git ref to upgrade from     (default: the newest
+#                          v* release tag HEAD contains)
 #   UPGRADE_PORT           gateway port                (default: 18190)
+#
+# The baseline must be an ancestor of HEAD. A branch that is behind its
+# baseline would otherwise test a downgrade and still report a pass.
 #
 # Needs .env with provider credentials (two scenarios call a real model), plus
 # the docker infra from `make infra` for the postgresql and mongodb backends.
@@ -26,7 +30,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 BACKEND="${1:-all}"
-BASELINE_REF="${UPGRADE_BASELINE_REF:-origin/main}"
 GW_PORT="${UPGRADE_PORT:-18190}"
 BASE="http://localhost:$GW_PORT"
 
@@ -39,6 +42,19 @@ MONGO_DB="${UPGRADE_MONGO_DATABASE:-gomodel_upgrade_compat}"
 MONGO_CONTAINER="${UPGRADE_MONGO_CONTAINER:-gomodel-mongodb-1}"
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# The default is the release a user would upgrade from. Describing HEAD, rather
+# than taking the newest tag in the repository, keeps it an ancestor of HEAD.
+BASELINE_REF="${UPGRADE_BASELINE_REF:-$(git -C "$REPO_ROOT" describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)}"
+[[ -n "$BASELINE_REF" ]] \
+  || die "no v* release tag is reachable from HEAD; fetch tags or set UPGRADE_BASELINE_REF"
+git -C "$REPO_ROOT" rev-parse --verify --quiet "$BASELINE_REF^{commit}" >/dev/null \
+  || die "baseline ref $BASELINE_REF does not name a commit"
+# A baseline holding commits HEAD lacks (origin/main seen from a branch that is
+# behind it) makes the working tree the older side: a downgrade, not an upgrade.
+git -C "$REPO_ROOT" merge-base --is-ancestor "$BASELINE_REF^{commit}" HEAD \
+  || die "baseline $BASELINE_REF is not an ancestor of HEAD, so this would not test an upgrade; update the branch or set UPGRADE_BASELINE_REF to a ref HEAD contains"
+export UPGRADE_BASELINE_REF="$BASELINE_REF"
 
 if [[ "$BACKEND" == "all" ]]; then
   status=0
@@ -69,8 +85,26 @@ build_binaries() {
   if [[ ! -d "$BASELINE_TREE" ]]; then
     git -C "$REPO_ROOT" worktree add --detach "$BASELINE_TREE" "$BASELINE_REF" >/dev/null
   else
-    git -C "$BASELINE_TREE" checkout --detach "$BASELINE_REF" >/dev/null 2>&1 \
-      || die "cannot move the baseline worktree to $BASELINE_REF"
+    # A directory git does not see as a repository at all (its worktree
+    # registration was pruned, or an older run left it half-made) holds
+    # nothing to keep, so it is recreated. This repository's worktree is only
+    # moved: local edits or a missing ref stop the run with git's message.
+    # Anything else is not this script's to touch.
+    local top common
+    top="$(git -C "$BASELINE_TREE" rev-parse --show-toplevel 2>/dev/null || true)"
+    common="$(git -C "$BASELINE_TREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    if [[ -z "$top" ]]; then
+      rm -rf "$BASELINE_TREE"
+      git -C "$REPO_ROOT" worktree prune
+      git -C "$REPO_ROOT" worktree add --detach "$BASELINE_TREE" "$BASELINE_REF" >/dev/null \
+        || die "cannot create the baseline worktree at $BASELINE_REF"
+    elif [[ "$(cd "$top" && pwd -P)" == "$(cd "$BASELINE_TREE" && pwd -P)" \
+        && "$common" == "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)" ]]; then
+      git -C "$BASELINE_TREE" checkout --detach "$BASELINE_REF" >/dev/null \
+        || die "cannot move the baseline worktree to $BASELINE_REF"
+    else
+      die "$BASELINE_TREE is inside another git checkout; set UPGRADE_WORK_DIR elsewhere"
+    fi
   fi
   (cd "$BASELINE_TREE" && go build -o "$OLD_BIN" ./cmd/gomodel)
 }
@@ -108,10 +142,15 @@ start_gw() {
   local bin="$1" tag="$2" env_args=()
   while IFS= read -r line; do [[ -n "$line" ]] && env_args+=("$line"); done < <(storage_env)
 
+  # With no Redis the model cache is a file, by default the per-user one that
+  # every other gateway on the machine reads and writes. The baseline and the
+  # upgraded binary share this private directory instead, as an upgrade in
+  # place would; it starts empty because $WORK does.
   (
     cd "$WORK"
     nohup env PORT="$GW_PORT" BASE_PATH= \
       "${env_args[@]}" \
+      GOMODEL_CACHE_DIR="$WORK/cache" \
       LOGGING_ENABLED=true LOGGING_LOG_BODIES=true LOGGING_LOG_HEADERS=true \
       GUARDRAILS_ENABLED=true \
       RESPONSE_CACHE_SIMPLE_ENABLED=false SEMANTIC_CACHE_ENABLED=false \
@@ -218,11 +257,13 @@ seed() {
     '{"name":"compat-key","description":"upgrade compat key","user_path":"/compat","labels":["compat-label"]}' \
     > "$WORK/authkey.json"
 
+  # "audit" is the request_logs feature flag under the only name releases up to
+  # v0.2.5 know; the upgraded binary must read it as request logs switched on.
   jpost /admin/workflows \
     '{"scope_provider":"openai","scope_model":"gpt-4.1-mini","scope_user_path":"/compat","name":"compat-workflow","description":"upgrade compat workflow","workflow_payload":{"schema_version":1,"features":{"cache":false,"audit":true,"usage":true,"guardrails":false,"failover":false},"guardrails":[]}}' \
     > "$WORK/workflow.json"
 
-  # A real chat call fills the usage and audit-log stores.
+  # A real chat call fills the usage and request-log stores.
   vpost /v1/chat/completions \
     '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly COMPAT_OK"}],"max_tokens":16,"temperature":0}' \
     > "$WORK/chat.json"
@@ -236,6 +277,36 @@ seed() {
     > "$WORK/batch.jsonl"
   curl -fsS -X POST "$BASE/v1/files?provider=openai" -H "Authorization: Bearer $(api_key)" \
     -F purpose=batch -F "file=@$WORK/batch.jsonl" > "$WORK/file.json"
+}
+
+# The openai provider rule's sliding request count. The seed's calls are its
+# only traffic, and with nothing new counted it can only fall as time passes.
+rate_limit_used() {
+  curl -fsS "$BASE/admin/rate-limits" \
+    | jq -r '[.rate_limits[] | select(.subject == "openai") | .requests_used] | first // 0'
+}
+
+# Drops from an upgraded read every object member the baseline read lacks,
+# recursively, so a field this release adds is not reported as a change.
+# usage: without_added_fields BASELINE_FILE UPGRADED_FILE
+without_added_fields() {
+  jq -S --slurpfile base "$1" '
+    def prune($b):
+      if type == "object" and ($b | type) == "object" then
+        with_entries(select(.key as $k | $b | has($k)) | .key as $k | .value |= prune($b[$k]))
+      elif type == "array" and ($b | type) == "array" then
+        [range(0; length) as $i | .[$i] | prune($b[$i])]
+      else . end;
+    prune($base[0])' "$2"
+}
+
+# Lists the member paths the upgraded read added, for the log.
+# usage: added_fields BASELINE_FILE UPGRADED_FILE
+added_fields() {
+  jq -r --slurpfile base "$1" '
+    [paths(type != "object" and type != "array")] as $all
+    | $all[] | select(. as $p | $base[0] | try (getpath($p) == null and ([paths] | index([$p]) == null)) catch true)
+    | map(tostring) | join(".")' "$2" | sort -u | head -20
 }
 
 # ----------------------------------------------------------------- snapshot --
@@ -267,10 +338,13 @@ snapshot() {
   curl -fsS "$BASE/admin/mcp-servers" \
     | jq -S 'map(select(.name|startswith("compat")) | del(.status, .last_error, .connected_at, .last_listed_at, .tool_count, .prompt_count, .resource_count))' \
     > "$out/mcp-servers.json"
+  # API key masks gained visible characters and a "#N" stored-key suffix;
+  # compare count and order only.
   curl -fsS "$BASE/admin/provider-credentials" \
-    | jq -S 'map(select(.name|startswith("compat")))' > "$out/provider-credentials.json"
+    | jq -S 'map(select(.name|startswith("compat")) | if .api_keys then .api_keys |= map(if test("[*]{3}") then "***********" else . end) else . end)' \
+    > "$out/provider-credentials.json"
   curl -fsS "$BASE/admin/model-pricing-overrides" | jq -S '.' > "$out/pricing-overrides.json"
-  # last_used_at comes from the newest audit entry for the key, and the vget
+  # last_used_at comes from the newest request log entry for the key, and the vget
   # reads below add one, so only its presence is compared.
   curl -fsS "$BASE/admin/auth-keys" \
     | jq -S 'if type=="array" then map(select(.name|startswith("compat")) | .last_used_at |= (. != null)) else . end' > "$out/auth-keys.json"
@@ -292,10 +366,11 @@ snapshot() {
   curl -fsS "$BASE/admin/usage/summary?days=7" \
     | jq -S 'del(.server_time, .generated_at)' > "$out/usage-summary.json"
   # Only the POSTs the seed made are compared: snapshot itself reads back the
-  # conversation, response and file over /v1, and those GETs are audited too, so
+  # conversation, response and file over /v1, and those GETs are logged too, so
   # counting every entry would measure the snapshot rather than the upgrade.
-  # The model lives on requested_model/resolved_model — an audit entry has no
+  # The model lives on requested_model/resolved_model — a request log entry has no
   # .model field.
+  # The pre-rename path, so the snapshot also works against older releases.
   curl -fsS "$BASE/admin/audit/log?limit=20" \
     | jq -S '[(.entries // .logs // [])[] | select(.method == "POST")
               | [.path, .requested_model, .resolved_model, .status_code]] | sort' \
@@ -351,6 +426,7 @@ stop_gw
 # rather than the store. Restarting makes the baseline snapshot a storage read,
 # so a difference later means storage, not caching.
 start_gw "$OLD_BIN" baseline-reread
+RATE_LIMIT_USED_BEFORE="$(rate_limit_used)"
 snapshot "$WORK/baseline"
 stop_gw
 echo "-- database now holds rows written by $BASELINE_REF"
@@ -366,11 +442,24 @@ else
   report "startup is free of storage errors" 0
 fi
 
+# The baseline restarted once, so its counters sit in two writers' rows. Read
+# as one count they must not grow; read as a sum they double.
+RATE_LIMIT_USED_AFTER="$(rate_limit_used)"
+rc=0
+awk -v before="$RATE_LIMIT_USED_BEFORE" -v after="$RATE_LIMIT_USED_AFTER" \
+  'BEGIN { exit !(before > 0 && after > 0 && after <= before) }' || rc=$?
+report "rate-limit counters carry over once ($RATE_LIMIT_USED_BEFORE before, $RATE_LIMIT_USED_AFTER after)" "$rc"
+
 snapshot "$WORK/upgraded"
+# Every value the baseline read must read back unchanged; members this
+# release adds are listed, not failed.
 for baseline_file in "$WORK/baseline"/*.json; do
   name="$(basename "$baseline_file")"
-  if diff -u "$baseline_file" "$WORK/upgraded/$name" > "$WORK/diff-$name.txt"; then
+  upgraded_file="$WORK/upgraded/$name"
+  if diff -u "$baseline_file" <(without_added_fields "$baseline_file" "$upgraded_file") > "$WORK/diff-$name.txt"; then
     report "reads identical: $name" 0
+    added="$(added_fields "$baseline_file" "$upgraded_file")"
+    [[ -n "$added" ]] && echo "   .. $name gained: $(tr '\n' ' ' <<<"$added")"
   else
     report "reads identical: $name" 1
     head -40 "$WORK/diff-$name.txt"
@@ -383,8 +472,9 @@ done
 if [[ "${SEEDED_FAILOVER:-0}" == 1 ]]; then
   migrated="$(curl -fsS "$BASE/admin/virtual-models" \
     | jq -c '.[] | select(.source == "compat-failover-src") | [.strategy, (.targets | map(.model))]')"
-  [[ "$migrated" == '["failover",["compat-failover-src","groq/openai/gpt-oss-20b","gemini/gemini-2.5-flash-lite"]]' ]]
-  report "failover mapping converted into a failover-strategy virtual model" "$?"
+  rc=0
+  [[ "$migrated" == '["failover",["compat-failover-src","groq/openai/gpt-oss-20b","gemini/gemini-2.5-flash-lite"]]' ]] || rc=$?
+  report "failover mapping converted into a failover-strategy virtual model" "$rc"
 fi
 
 echo "-- exercising writes on the upgraded database"
@@ -407,8 +497,8 @@ write_check "mcp-server upsert" jput /admin/mcp-servers '{"name":"compat-mcp","u
 write_check "provider-credential upsert" jput /admin/provider-credentials '{"name":"compat-prov","type":"openai","api_keys":["***********"],"base_url":"https://example.invalid/v2","models":["compat-cred-model"]}'
 write_check "pricing override upsert" jput /admin/model-pricing-overrides '{"selector":"openai/gpt-4.1-mini","pricing":{"input_per_mtok":2.25,"output_per_mtok":9.75}}'
 write_check "auth-key create" jpost /admin/auth-keys '{"name":"compat-key-2","user_path":"/compat"}'
-write_check "workflow create" jpost /admin/workflows '{"scope_provider":"openai","scope_model":"gpt-4.1","scope_user_path":"/compat","name":"compat-workflow-2","workflow_payload":{"schema_version":1,"features":{"cache":false,"audit":true,"usage":true,"guardrails":false,"failover":false},"guardrails":[]}}'
-write_check "chat completion (usage + audit)" vpost /v1/chat/completions '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly UPGRADE_OK"}],"max_tokens":16,"temperature":0}'
+write_check "workflow create" jpost /admin/workflows '{"scope_provider":"openai","scope_model":"gpt-4.1","scope_user_path":"/compat","name":"compat-workflow-2","workflow_payload":{"schema_version":1,"features":{"cache":false,"request_logs":true,"usage":true,"guardrails":false,"failover":false},"guardrails":[]}}'
+write_check "chat completion (usage + request log)" vpost /v1/chat/completions '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly UPGRADE_OK"}],"max_tokens":16,"temperature":0}'
 write_check "response snapshot" vpost /v1/responses '{"model":"gpt-4.1-mini","input":"Reply with exactly UPGRADE_RESP_OK","store":true,"max_output_tokens":16}'
 write_check "conversation create" vpost /v1/conversations '{"metadata":{"purpose":"post-upgrade"}}'
 

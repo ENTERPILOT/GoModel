@@ -82,6 +82,49 @@ function applyResponseConversationOneOf(name) {
   properties.conversation = conversation;
 }
 
+// OpenAI takes a speech voice as a name or as a custom-voice object with an id.
+function applySpeechVoiceOneOf() {
+  const properties = schema("core.AudioSpeechRequest").properties;
+  if (!properties?.voice) {
+    throw new Error("missing voice property on definition: core.AudioSpeechRequest");
+  }
+
+  const voice = {};
+  if (properties.voice.description) {
+    voice.description = properties.voice.description;
+  }
+  voice.oneOf = [
+    { type: "string" },
+    {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string", pattern: "\\S" } },
+      additionalProperties: true,
+    },
+  ];
+  properties.voice = voice;
+}
+
+// proxy_url is one proxy URL or an array with one per API key. It is written
+// by a custom marshaler (config.ProviderProxy), which swag cannot see.
+function applyProxyURLOneOf() {
+  for (const name of [
+    "admin.upsertProviderCredentialRequest",
+    "admin.providerCredentialViewResponse",
+  ]) {
+    const properties = schema(name).properties;
+    if (!properties?.proxy_url) {
+      throw new Error(`missing proxy_url property on definition: ${name}`);
+    }
+    const proxy = {};
+    if (properties.proxy_url.description) {
+      proxy.description = properties.proxy_url.description;
+    }
+    proxy.oneOf = [{ type: "string" }, { type: "array", items: { type: "string" } }];
+    properties.proxy_url = proxy;
+  }
+}
+
 function ensureRequiredProperty(schemaName, propertyName) {
   const target = schema(schemaName);
   if (!target.properties?.[propertyName]) {
@@ -198,9 +241,30 @@ function applyRetrieveModelDialects() {
   }
 }
 
+// The workflow feature snapshot of a request log entry still carries its
+// request_logs flag under the name it had through v0.2.5 as well. That alias is
+// written by a custom marshaler (internal/requestlog), which swag cannot see.
+function applyDeprecatedAuditFeatureAlias() {
+  const target = schema("requestlog.WorkflowFeaturesSnapshot");
+  if (!target.properties?.request_logs) {
+    throw new Error("missing request_logs property on schema: requestlog.WorkflowFeaturesSnapshot");
+  }
+  target.properties.audit = {
+    description: "Deprecated alias of request_logs, which was named audit through v0.2.5. Always equal to request_logs.",
+    type: "boolean",
+    "x-deprecated": true,
+  };
+  target.properties = Object.fromEntries(
+    Object.entries(target.properties).sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 applyAnthropicMessageSchemas();
 applyResponsesReplayStateSchema();
 applyRetrieveModelDialects();
+applyDeprecatedAuditFeatureAlias();
+applySpeechVoiceOneOf();
+applyProxyURLOneOf();
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
 
 // Virtual-models admin contract: mirror the required field and array bounds the

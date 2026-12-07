@@ -33,7 +33,7 @@ func (r *ModelRegistry) Initialize(ctx context.Context) error {
 
 func (r *ModelRegistry) initialize(ctx context.Context) error {
 	providers, providerTypes, providerNames := r.snapshotProviders()
-	configuredProviderModels, configuredProviderModelsMode := r.snapshotConfiguredProviderModels()
+	configuredProviderModels, configuredProviderModelsModes := r.snapshotConfiguredProviderModels()
 
 	fetched := r.fetchAllProviderModels(
 		ctx,
@@ -41,7 +41,8 @@ func (r *ModelRegistry) initialize(ctx context.Context) error {
 		providerTypes,
 		providerNames,
 		configuredProviderModels,
-		configuredProviderModelsMode,
+		configuredProviderModelsModes,
+		providerListingTimeout,
 	)
 
 	if len(providers) == 0 {
@@ -99,17 +100,28 @@ type fetchedInventory struct {
 	failedProviders  int
 }
 
-// fetchAllProviderModels runs ListModels (or applies a configured allowlist)
-// for every registered provider and aggregates the results. Network calls
-// happen outside any registry lock so live readers keep serving the previous
+// providerListingTimeout bounds one provider's model listing within a full
+// sweep, retries included. A provider whose /models never answers would
+// otherwise hold the sweep until the caller's deadline, or, for a caller
+// without one, for as long as the upstream HTTP timeouts allow. A listing
+// that times out is a failed fetch like any other: the provider serves its
+// configured models when it has any, and otherwise keeps its previous
 // inventory.
+const providerListingTimeout = 10 * time.Second
+
+// fetchAllProviderModels runs ListModels (or applies a configured allowlist)
+// for every given provider and aggregates the results. Network calls happen
+// outside any registry lock so live readers keep serving the previous
+// inventory. A positive listingTimeout bounds each provider's listing on its
+// own; zero leaves that to ctx.
 func (r *ModelRegistry) fetchAllProviderModels(
 	ctx context.Context,
 	providers []core.Provider,
 	providerTypes map[core.Provider]string,
 	providerNames map[core.Provider]string,
 	configuredProviderModels map[string][]string,
-	configuredProviderModelsMode config.ConfiguredProviderModelsMode,
+	configuredProviderModelsModes map[string]config.ConfiguredProviderModelsMode,
+	listingTimeout time.Duration,
 ) fetchedInventory {
 	out := fetchedInventory{
 		models:           make(map[string]*ModelInfo),
@@ -134,6 +146,9 @@ func (r *ModelRegistry) fetchAllProviderModels(
 	// (30s on background refresh), so a sequential loop would let a single
 	// slow upstream starve every provider after it — and a starved provider
 	// is recorded as failed, dropping its models from the registry.
+	// A full sweep also bounds each listing on its own (listingTimeout), so it
+	// ends without waiting on the caller's deadline, which an admin-triggered
+	// refresh does not have.
 	// Aggregation below stays sequential in registration order so
 	// first-provider-wins dedup remains deterministic.
 	type fetchResult struct {
@@ -142,6 +157,8 @@ func (r *ModelRegistry) fetchAllProviderModels(
 		fetchAt          time.Time
 		err              error
 	}
+	allowlistMetadata := r.allowlistMetadataEnabled()
+	lastListings := r.lastProviderListings(names, configuredProviderModels)
 	catalogModels := r.catalogFallbackModels(providers, providerTypes, names, configuredProviderModels)
 	results := make([]fetchResult, len(providers))
 	var wg sync.WaitGroup
@@ -149,15 +166,21 @@ func (r *ModelRegistry) fetchAllProviderModels(
 		wg.Add(1)
 		go func(i int, provider core.Provider) {
 			defer wg.Done()
-			resp, configuredReason, fetchAt, err := fetchProviderInventory(
-				ctx,
-				provider,
-				names[i],
-				providerTypes[provider],
-				configuredProviderModelsMode,
-				configuredProviderModels[names[i]],
-				catalogModels[names[i]],
-			)
+			fetchCtx := ctx
+			if listingTimeout > 0 {
+				var cancel context.CancelFunc
+				fetchCtx, cancel = context.WithTimeout(ctx, listingTimeout)
+				defer cancel()
+			}
+			resp, configuredReason, fetchAt, err := fetchProviderInventory(fetchCtx, provider, providerInventoryInput{
+				name:              names[i],
+				providerType:      providerTypes[provider],
+				mode:              configuredProviderModelsModes[names[i]],
+				configuredModels:  configuredProviderModels[names[i]],
+				catalogModels:     catalogModels[names[i]],
+				allowlistMetadata: allowlistMetadata,
+				lastListing:       lastListings[names[i]],
+			})
 			results[i] = fetchResult{resp: resp, configuredReason: configuredReason, fetchAt: fetchAt, err: err}
 		}(i, provider)
 	}
@@ -437,45 +460,53 @@ func (r *ModelRegistry) enrichFetchedProviderModelMaps(
 	return metadataStats
 }
 
-func fetchProviderInventory(
-	ctx context.Context,
-	provider core.Provider,
-	providerName string,
-	providerType string,
-	mode config.ConfiguredProviderModelsMode,
-	configuredModels []string,
-	catalogModels []string,
-) (*core.ModelsResponse, configuredProviderModelsApplyReason, time.Time, error) {
+// providerInventoryInput is what one provider's inventory fetch needs to
+// know besides the provider itself.
+type providerInventoryInput struct {
+	name             string
+	providerType     string
+	mode             config.ConfiguredProviderModelsMode
+	configuredModels []string
+	catalogModels    []string
+	// allowlistMetadata enables the metadata-only /models call in allowlist
+	// mode; lastListing is what the provider reported last time, used when
+	// that call fails so a failed refresh keeps the metadata it had.
+	allowlistMetadata bool
+	lastListing       *core.ModelsResponse
+}
+
+func fetchProviderInventory(ctx context.Context, provider core.Provider, in providerInventoryInput) (*core.ModelsResponse, configuredProviderModelsApplyReason, time.Time, error) {
 	fetchAt := time.Now().UTC()
-	if mode == config.ConfiguredProviderModelsModeAllowlist && len(configuredModels) > 0 {
-		resp, reason := applyConfiguredProviderModels(
-			providerName,
-			providerType,
-			mode,
-			configuredModels,
-			nil,
-			nil,
-			fetchAt.Unix(),
-		)
+	if in.mode == config.ConfiguredProviderModelsModeAllowlist && len(in.configuredModels) > 0 {
+		var upstream *core.ModelsResponse
+		if in.allowlistMetadata {
+			upstream = fetchAllowlistMetadata(ctx, provider, in.name)
+			fetchAt = time.Now().UTC()
+			if upstream == nil {
+				upstream = in.lastListing
+			}
+		}
+		resp, reason := applyConfiguredProviderModels(in.name, in.providerType, in.mode, in.configuredModels, upstream, nil, fetchAt.Unix())
 		return resp, reason, fetchAt, nil
 	}
 
-	resp, err := provider.ListModels(llmclient.WithoutCircuitBreaker(ctx))
+	resp, err := listModels(llmclient.WithoutCircuitBreaker(ctx), provider, in.name)
 	fetchAt = time.Now().UTC()
-	resp, reason := applyConfiguredProviderModels(
-		providerName,
-		providerType,
-		mode,
-		configuredModels,
-		resp,
-		err,
-		fetchAt.Unix(),
-	)
-	if err != nil && reason == configuredProviderModelsNotApplied && len(catalogModels) > 0 {
-		resp = configuredProviderModelsResponse(providerName, providerType, catalogModels, nil, fetchAt.Unix())
+	resp, reason := applyConfiguredProviderModels(in.name, in.providerType, in.mode, in.configuredModels, resp, err, fetchAt.Unix())
+	if err != nil && reason == configuredProviderModelsNotApplied && len(in.catalogModels) > 0 {
+		resp = configuredProviderModelsResponse(in.name, in.providerType, in.catalogModels, nil, fetchAt.Unix())
 		reason = catalogProviderModelsUpstreamError
 	}
 	return resp, reason, fetchAt, err
+}
+
+// listModels calls provider.ListModels and turns a panic into an error, so
+// the configured-model and catalog fallbacks apply as for any failed listing.
+// Listings run on their own goroutines during startup and refreshes, where no
+// request's recover middleware is above them and a panic would end the process.
+func listModels(ctx context.Context, provider core.Provider, providerName string) (resp *core.ModelsResponse, err error) {
+	defer recoverProviderPanic(&err, "list models", providerName)
+	return provider.ListModels(ctx)
 }
 
 // catalogFallbackModels returns, per provider name, the model catalog's model
@@ -557,6 +588,9 @@ func (r *ModelRegistry) applyProviderRuntimeUpdatesLocked(updates map[string]pro
 				current.catalogStandIn = true
 			} else if update.lastModelFetchError == "" {
 				current.catalogStandIn = false
+			}
+			if update.lastModelFetchError == "" {
+				current.inheritedUnlisted = false
 			}
 		}
 		if !update.lastModelFetchSuccessAt.IsZero() {

@@ -8,12 +8,14 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/plugins"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
 
@@ -320,6 +322,31 @@ func TestSystemOne_GuardrailsEditState(t *testing.T) {
 	}
 }
 
+// A header a prompt-phase plugin wrote to Exchange.Headers.Upstream reaches
+// the provider on every System One route, also when the guardrails leave the
+// state unchanged.
+func TestSystemOne_CarriesPluginUpstreamHeaders(t *testing.T) {
+	routes := map[string]func(*Handler, *echo.Context) error{
+		"/v1/systemone":          (*Handler).SystemOne,
+		"/v1/systemone/permute":  (*Handler).SystemOnePermute,
+		"/v1/systemone/separate": (*Handler).SystemOneSeparate,
+	}
+	for path, serve := range routes {
+		t.Run(path, func(t *testing.T) {
+			provider := newSystemOneProvider(systemOneAnswer)
+			handler := newHandlerWithAuthorizer(provider, nil, nil, nil, systemOneAliases, nil, nil, nil, upstreamHeaderPatcher{})
+
+			c, rec := echotest.Post(t, path, systemOneBody("decider"))
+			ctx, _ := plugins.WithRequestState(c.Request().Context())
+			c.SetRequest(c.Request().WithContext(ctx))
+			require.NoError(t, serve(handler, c))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			assert.Equal(t, "acme", provider.lastPassthroughUpstream.Get("Helicone-Property-Tenant"))
+		})
+	}
+}
+
 // Through the full middleware stack an unavailable endpoint answers 404
 // before the model is resolved, so a missing or unknown model is not
 // reported for a route that is not there.
@@ -338,14 +365,14 @@ func TestSystemOne_UnavailableBeforeModelResolution(t *testing.T) {
 	}
 }
 
-// Through the full middleware stack a System One call is audited under its
+// Through the full middleware stack a System One call is logged under its
 // own path with the requested and resolved routes, and its usage recorded.
-func TestSystemOne_AuditsAndRecordsUsageThroughServer(t *testing.T) {
+func TestSystemOne_LogsAndRecordsUsageThroughServer(t *testing.T) {
 	provider := newSystemOneProvider(systemOneAnswer)
-	auditLogger := &capturingAuditLogger{config: auditlog.Config{Enabled: true, LogBodies: true}}
+	requestLogger := &capturingRequestLogger{config: requestlog.Config{Enabled: true, LogBodies: true}}
 	usageLogger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
 	srv := New(provider, &Config{
-		AuditLogger:   auditLogger,
+		RequestLogger: requestLogger,
 		UsageLogger:   usageLogger,
 		ModelResolver: systemOneAliases,
 	})
@@ -353,8 +380,8 @@ func TestSystemOne_AuditsAndRecordsUsageThroughServer(t *testing.T) {
 	rec := postJSON(t, srv, "/v1/systemone", systemOneBody("decider"))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	require.Len(t, auditLogger.entries, 1)
-	entry := auditLogger.entries[0]
+	require.Len(t, requestLogger.entries, 1)
+	entry := requestLogger.entries[0]
 	assert.Equal(t, "/v1/systemone", entry.Path)
 	assert.Equal(t, http.StatusOK, entry.StatusCode)
 	assert.Equal(t, "decider", entry.RequestedModel)

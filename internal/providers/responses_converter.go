@@ -29,8 +29,11 @@ type OpenAIResponsesStreamConverter struct {
 	toolCalls            map[int]*ResponsesOutputToolCallState
 	assistantOutputIndex int
 	nextOutputIndex      int
+	imageAfterMessage    bool // an image followed the message item; later text opens a new one
+	extraAwaitsMessage   bool // replay state that followed an image waits for the next message item
 	buffer               streaming.StreamBuffer
 	lineBuffer           streaming.StreamBuffer
+	lineScanned          int // leading unread bytes of lineBuffer known to hold no newline
 	readBuf              []byte
 	closed               bool
 	sentCreate           bool
@@ -71,6 +74,9 @@ type openAIStreamChunk struct {
 			Reasoning        string                `json:"reasoning"`
 			ToolCalls        []openAIChunkToolCall `json:"tool_calls"`
 			ExtraContent     json.RawMessage       `json:"extra_content"`
+			Images           json.RawMessage       `json:"images"`
+			// ContentChunks is the MistralContentChunksField member.
+			ContentChunks []json.RawMessage `json:"mistral_content_chunks"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -120,7 +126,7 @@ func (sc *OpenAIResponsesStreamConverter) reserveReasoningOutput() {
 }
 
 func (sc *OpenAIResponsesStreamConverter) outputAlreadyStarted() bool {
-	if sc.output.AssistantStarted() {
+	if sc.output.AssistantStarted() || sc.output.HasClosedItems() {
 		return true
 	}
 	for _, state := range sc.toolCalls {
@@ -192,10 +198,7 @@ func (sc *OpenAIResponsesStreamConverter) finishPendingToolCalls(status string) 
 func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openAIChunkToolCall) string {
 	var out bytes.Buffer
 
-	out.WriteString(sc.output.CompleteReasoningOutput(reasoningOutputIndex))
-	if sc.output.AssistantStarted() && !sc.output.AssistantDone() {
-		out.WriteString(sc.output.CompleteAssistantOutput(sc.assistantOutputIndex))
-	}
+	out.WriteString(sc.closeReasoningAndMessage())
 
 	for _, toolCall := range toolCalls {
 		if toolCall.Index == nil {
@@ -250,6 +253,11 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 // processChunk translates one chat.completion.chunk payload into Responses
 // API events appended to the output buffer.
 func (sc *OpenAIResponsesStreamConverter) processChunk(data []byte) {
+	// The terminal event already declared the full output; a stray chunk
+	// after it must not emit events the response does not contain.
+	if sc.sentDone {
+		return
+	}
 	var chunk openAIStreamChunk
 	if err := json.Unmarshal(data, &chunk); err != nil {
 		// One off-spec member type aborts the whole typed decode; re-parse
@@ -282,7 +290,12 @@ func (sc *OpenAIResponsesStreamConverter) processChunk(data []byte) {
 
 	// Recorded before the text and tool calls of the same delta: a tool call
 	// closes the message item on the spot, and its output_item.done must
-	// already carry the state.
+	// already carry the state. Text after an image opens its new item first,
+	// so the state lands on the item it arrived with; so do chunks that
+	// follow a closed message, which is why they come before the replay
+	// state of the same delta.
+	sc.openMessageAfterImage(choice.Delta.Content != "", choice.Delta.ExtraContent)
+	sc.appendContentChunks(choice.Delta.ContentChunks)
 	sc.setMessageExtraContent(choice.Delta.ExtraContent)
 	// "reasoning_content" wins over the vendor "reasoning" member (Groq,
 	// OpenRouter), the same precedence the streaming codec applies.
@@ -292,6 +305,7 @@ func (sc *OpenAIResponsesStreamConverter) processChunk(data []byte) {
 	if choice.Delta.Content != "" {
 		sc.appendTextDelta(choice.Delta.Content)
 	}
+	sc.appendImages(choice.Delta.Images)
 	if len(choice.Delta.ToolCalls) > 0 {
 		sc.buffer.AppendString(sc.handleToolCallDeltas(choice.Delta.ToolCalls))
 	}
@@ -307,14 +321,59 @@ func (sc *OpenAIResponsesStreamConverter) processChunk(data []byte) {
 // record it before the rest of the delta so an item closed by that same delta
 // carries it. A null delta leaves the value alone.
 func (sc *OpenAIResponsesStreamConverter) setMessageExtraContent(raw json.RawMessage) {
-	if extra := bytes.TrimSpace(raw); len(extra) > 0 && !bytes.Equal(extra, []byte("null")) {
-		sc.output.SetAssistantExtraContent(extra)
+	extra := bytes.TrimSpace(raw)
+	if len(extra) == 0 || bytes.Equal(extra, []byte("null")) {
+		return
 	}
+	if sc.reasoningOwnsExtraContent(extra) {
+		sc.reserveReasoningOutput()
+		sc.output.SetReasoningExtraContent(extra)
+		return
+	}
+	sc.output.SetAssistantExtraContent(extra)
+}
+
+// reasoningOwnsExtraContent reports whether message-level replay state
+// belongs on the reasoning item instead of the message item. Thinking blocks
+// (extra_content.anthropic.thinking_blocks, which the bedrock adapter streams
+// as each block closes) describe the turn's reasoning, and a turn that goes
+// straight to a tool call has no message item to carry them, so they ride on
+// the reasoning item, where the buffered translation puts them too. A turn
+// whose thinking is all redacted has no reasoning text, so the state itself
+// opens the item, unless a later item has already taken its place. Any other
+// state, such as a Gemini text-turn signature, stays on the message.
+func (sc *OpenAIResponsesStreamConverter) reasoningOwnsExtraContent(extra json.RawMessage) bool {
+	fields := core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{core.ExtraContentField: extra})
+	var vendor map[string]json.RawMessage
+	if json.Unmarshal(fields.ExtraContent(core.ExtraContentVendorAnthropic), &vendor) != nil || len(vendor[core.ThinkingBlocksField]) == 0 {
+		return false
+	}
+	return sc.output.ReasoningReserved() || !sc.outputAlreadyStarted()
+}
+
+// appendContentChunks records the content chunks of a delta
+// (MistralContentChunksField) for the message item. Callers record them
+// before the rest of the delta, so a tool call in the same delta closes the
+// item with them, and before the delta's replay state, so that state follows
+// them to a new item. Chunks that arrive after the item closed go to a new
+// message item, opened at the end of the stream at the latest, instead of
+// changing one whose output_item.done is already out.
+func (sc *OpenAIResponsesStreamConverter) appendContentChunks(chunks []json.RawMessage) {
+	if len(chunks) == 0 {
+		return
+	}
+	if sc.output.AssistantDone() {
+		sc.output.StartNextAssistantMessage(sc.assistantOutputIndex)
+	}
+	sc.output.AppendAssistantContentChunks(chunks)
 }
 
 // processChunkTolerant mirrors processChunk with per-field type assertions, so
 // a single off-spec member only skips itself instead of the whole chunk.
 func (sc *OpenAIResponsesStreamConverter) processChunkTolerant(data []byte) {
+	if sc.sentDone {
+		return
+	}
 	var chunk map[string]any
 	if err := json.Unmarshal(data, &chunk); err != nil {
 		return
@@ -342,11 +401,16 @@ func (sc *OpenAIResponsesStreamConverter) processChunkTolerant(data []byte) {
 		return
 	}
 	if delta, ok := choice["delta"].(map[string]any); ok {
-		if extra, ok := delta["extra_content"]; ok && extra != nil {
-			if raw, err := json.Marshal(extra); err == nil {
-				sc.setMessageExtraContent(raw)
-			}
+		content, _ := delta["content"].(string)
+		var extra json.RawMessage
+		if value, ok := delta["extra_content"]; ok && value != nil {
+			extra, _ = json.Marshal(value)
 		}
+		sc.openMessageAfterImage(content != "", extra)
+		if _, ok := delta[MistralContentChunksField]; ok {
+			sc.appendContentChunks(rawDeltaContentChunks(data))
+		}
+		sc.setMessageExtraContent(extra)
 		reasoning, _ := delta["reasoning_content"].(string)
 		if reasoning == "" {
 			reasoning, _ = delta["reasoning"].(string)
@@ -354,8 +418,13 @@ func (sc *OpenAIResponsesStreamConverter) processChunkTolerant(data []byte) {
 		if reasoning != "" {
 			sc.appendReasoningDelta(reasoning)
 		}
-		if content, ok := delta["content"].(string); ok && content != "" {
+		if content != "" {
 			sc.appendTextDelta(content)
+		}
+		if images, ok := delta[core.ChatImagesField].([]any); ok && len(images) > 0 {
+			if raw, err := json.Marshal(images); err == nil {
+				sc.appendImages(raw)
+			}
 		}
 		if toolCalls, ok := delta["tool_calls"].([]any); ok && len(toolCalls) > 0 {
 			sc.buffer.AppendString(sc.handleToolCallDeltas(chunkToolCallsFromAny(toolCalls)))
@@ -368,6 +437,23 @@ func (sc *OpenAIResponsesStreamConverter) processChunkTolerant(data []byte) {
 	if finishReason == "tool_calls" {
 		sc.buffer.AppendString(sc.completePendingToolCalls())
 	}
+}
+
+// rawDeltaContentChunks decodes only the MistralContentChunksField member of
+// a chunk's first delta. The tolerant path uses it instead of the generic
+// map, which would round a reference id above 2^53 to a float.
+func rawDeltaContentChunks(data []byte) []json.RawMessage {
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				ContentChunks []json.RawMessage `json:"mistral_content_chunks"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(data, &chunk); err != nil || len(chunk.Choices) == 0 {
+		return nil
+	}
+	return chunk.Choices[0].Delta.ContentChunks
 }
 
 // chunkToolCallsFromAny converts generically parsed tool-call deltas into the
@@ -429,6 +515,56 @@ func (sc *OpenAIResponsesStreamConverter) appendTextDelta(content string) {
 	sc.buffer.AppendString(sc.output.AppendAssistantDelta(sc.assistantOutputIndex, content))
 }
 
+// openMessageAfterImage sets aside the message item an image followed, so the
+// text or replay state that follows goes in a new message item after the
+// image instead of changing one whose output_item.done is already out. Replay
+// state without text (Gemini's trailing empty part carrying a signature)
+// still gets its message item at the end of the stream. Text after a tool
+// call alone keeps its existing handling.
+func (sc *OpenAIResponsesStreamConverter) openMessageAfterImage(hasText bool, extra json.RawMessage) {
+	hasExtra := !core.IsJSONNull(bytes.TrimSpace(extra))
+	if !sc.imageAfterMessage || (!hasText && !hasExtra) {
+		return
+	}
+	sc.imageAfterMessage = false
+	sc.output.StartNextAssistantMessage(sc.assistantOutputIndex)
+	sc.extraAwaitsMessage = !hasText
+}
+
+// closeReasoningAndMessage finishes the reasoning and message items before a
+// new item opens, so item lifecycles never overlap.
+func (sc *OpenAIResponsesStreamConverter) closeReasoningAndMessage() string {
+	out := sc.output.CompleteReasoningOutput(reasoningOutputIndex)
+	if sc.output.AssistantStarted() && !sc.output.AssistantDone() {
+		out += sc.output.CompleteAssistantOutput(sc.assistantOutputIndex)
+	}
+	return out
+}
+
+// appendImages emits the generated images of a delta (the OpenRouter-style
+// "images" member) as image_generation_call items, the shape non-streaming
+// Responses use. Images without a base64 data URL and malformed entries are
+// skipped, and a malformed member is ignored rather than failing the stream.
+func (sc *OpenAIResponsesStreamConverter) appendImages(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	images := core.ChatImageParts(raw)
+	for _, image := range images {
+		fields, ok := imageGenerationCallFields(image)
+		if !ok {
+			continue
+		}
+		sc.buffer.AppendString(sc.closeReasoningAndMessage())
+		if sc.output.AssistantStarted() {
+			sc.imageAfterMessage = true
+		}
+		index := sc.nextOutputIndex
+		sc.nextOutputIndex++
+		sc.buffer.AppendString(sc.output.AppendImageGenerationCall(index, fields))
+	}
+}
+
 // recordFinishReason marks the upstream turn finished and keeps the first
 // finish reason, which decides whether the response completed or stopped
 // early.
@@ -461,6 +597,12 @@ func (sc *OpenAIResponsesStreamConverter) appendTerminalEvents() {
 		eventName = "response.incomplete"
 	}
 	sc.buffer.AppendString(sc.output.FinishReasoningOutput(reasoningOutputIndex, status))
+	// Content chunks that arrived without any text still need a message item
+	// to ride on. It is reserved here, not on arrival, so it cannot take the
+	// reasoning item's slot.
+	if sc.extraAwaitsMessage || sc.output.HasAssistantContentChunks() {
+		sc.reserveAssistantOutput()
+	}
 	sc.buffer.AppendString(sc.output.FinishAssistantOutput(sc.assistantOutputIndex, status))
 	sc.buffer.AppendString(sc.finishPendingToolCalls(status))
 	responseData := map[string]any{
@@ -595,65 +737,78 @@ func (sc *OpenAIResponsesStreamConverter) Read(p []byte) (n int, err error) {
 		return sc.buffer.Read(p), nil
 	}
 
-	// Read from the underlying stream
-	nr, readErr := sc.reader.Read(sc.readBuf)
-	if nr > 0 {
-		sc.lineBuffer.AppendBytes(sc.readBuf[:nr])
+	// Read from the underlying stream until there is output. A large line
+	// (a multi-MB image) spans many reads; returning an empty read for each
+	// would make readers such as bufio fail with io.ErrNoProgress.
+	for {
+		nr, readErr := sc.reader.Read(sc.readBuf)
+		if nr > 0 {
+			sc.lineBuffer.AppendBytes(sc.readBuf[:nr])
 
-		// Process complete lines
-		for {
-			unread := sc.lineBuffer.Unread()
-			idx := bytes.IndexByte(unread, '\n')
-			if idx == -1 {
-				break
-			}
+			// Process complete lines. A partial line is not rescanned on every
+			// read: a multi-MB image line arrives in many small reads, and
+			// searching it from the start each time is quadratic.
+			for {
+				unread := sc.lineBuffer.Unread()
+				idx := bytes.IndexByte(unread[sc.lineScanned:], '\n')
+				if idx == -1 {
+					sc.lineScanned = len(unread)
+					break
+				}
+				idx += sc.lineScanned
+				sc.lineScanned = 0
 
-			line := unread[:idx]
-			sc.lineBuffer.Consume(idx + 1)
+				line := unread[:idx]
+				sc.lineBuffer.Consume(idx + 1)
 
-			line = bytes.TrimSpace(line)
-			if len(line) == 0 {
-				continue
-			}
-
-			if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
-				if bytes.Equal(data, []byte("[DONE]")) {
-					sc.sawFinish = true
-					sc.appendTerminalEvents()
+				line = bytes.TrimSpace(line)
+				if len(line) == 0 {
 					continue
 				}
-				sc.processChunk(data)
+
+				// SSE allows the field name with or without a space before
+				// the value; both spellings carry a chunk.
+				if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+					data = bytes.TrimLeft(data, " ")
+					if bytes.Equal(data, []byte("[DONE]")) {
+						sc.sawFinish = true
+						sc.appendTerminalEvents()
+						continue
+					}
+					sc.processChunk(data)
+				}
 			}
 		}
-	}
 
-	if readErr != nil {
-		// Any upstream read failure — clean EOF, io.ErrUnexpectedEOF from a
-		// chunked body cut mid-transfer, a connection reset — ends the
-		// upstream stream, so emit the terminal events (response.incomplete
-		// unless completion was signalled) before surfacing a non-EOF error.
-		sc.appendTerminalEvents()
+		if readErr != nil {
+			// Any upstream read failure — clean EOF, io.ErrUnexpectedEOF from a
+			// chunked body cut mid-transfer, a connection reset — ends the
+			// upstream stream, so emit the terminal events (response.incomplete
+			// unless completion was signalled) before surfacing a non-EOF error.
+			sc.appendTerminalEvents()
+
+			if sc.buffer.Len() > 0 {
+				sc.pendingErr = readErr
+				return sc.buffer.Read(p), nil
+			}
+
+			sc.closed = true
+			sc.releaseBuffers()
+			_ = sc.reader.Close()
+			if readErr == io.EOF {
+				return 0, io.EOF
+			}
+			return 0, readErr
+		}
 
 		if sc.buffer.Len() > 0 {
-			sc.pendingErr = readErr
 			return sc.buffer.Read(p), nil
 		}
-
-		sc.closed = true
-		sc.releaseBuffers()
-		_ = sc.reader.Close()
-		if readErr == io.EOF {
-			return 0, io.EOF
+		if nr == 0 {
+			// The upstream read returned nothing; let the caller retry.
+			return 0, nil
 		}
-		return 0, readErr
 	}
-
-	if sc.buffer.Len() > 0 {
-		return sc.buffer.Read(p), nil
-	}
-
-	// No data yet, try again
-	return 0, nil
 }
 
 func (sc *OpenAIResponsesStreamConverter) Close() error {

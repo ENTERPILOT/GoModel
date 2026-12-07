@@ -54,6 +54,12 @@ func invoiceExportUnavailableError() error {
 	).WithCode("invoice_export_not_entitled")
 }
 
+// markupsDisabledError reports that a usage view needs billed cost while
+// pricing markups are off.
+func markupsDisabledError(message string) error {
+	return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, message, nil).WithCode("markups_disabled")
+}
+
 func billedBudgetsUnavailableError() error {
 	return core.NewInvalidRequestErrorWithStatus(
 		http.StatusForbidden,
@@ -81,10 +87,19 @@ func validationWriter(isValidation func(error) bool) func(error) error {
 	}
 }
 
-var (
-	workflowWriteError = validationWriter(workflows.IsValidationError)
-	authKeyWriteError  = validationWriter(authkeys.IsValidationError)
-)
+var workflowWriteError = validationWriter(workflows.IsValidationError)
+
+const codeAuthKeyLastKey = "auth_key_last_key"
+
+// authKeyWriteError surfaces validation errors as 400 and a refused delete of
+// the last stored key as 409.
+func authKeyWriteError(err error) error {
+	if errors.Is(err, authkeys.ErrLastKey) {
+		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error()+"; create another API key first, or set GOMODEL_MASTER_KEY and restart", err).
+			WithCode(codeAuthKeyLastKey)
+	}
+	return validationWriter(authkeys.IsValidationError)(err)
+}
 
 func guardrailWriteError(err error) error {
 	if restricted := secretReferenceRestrictedError(err); restricted != nil {

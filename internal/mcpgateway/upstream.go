@@ -29,6 +29,26 @@ const connectTimeout = 15 * time.Second
 // listTimeout bounds one full catalog listing pass.
 const listTimeout = 30 * time.Second
 
+// ctxMutex is a mutex whose lock can give up when a context ends.
+type ctxMutex chan struct{}
+
+func (m ctxMutex) Lock() { m <- struct{}{} }
+
+func (m ctxMutex) Unlock() { <-m }
+
+// LockContext locks m, or returns ctx's error when ctx ends first.
+func (m ctxMutex) LockContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case m <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // ErrToolExcluded rejects a call to a tool the operator filters hide.
 var ErrToolExcluded = errors.New("tool is excluded by the gateway tool filters")
 
@@ -42,14 +62,15 @@ type upstream struct {
 
 	// connectMu serializes dial/refresh so concurrent callers cannot race a
 	// reconnect. stateMu guards the fields below and is never held across IO.
-	connectMu sync.Mutex
+	connectMu ctxMutex
 	stateMu   sync.Mutex
 
-	session     *mcp.ClientSession
-	catalog     *catalog
-	status      ServerStatus
-	lastErr     string
-	connectedAt time.Time
+	session      *mcp.ClientSession
+	catalog      *catalog
+	status       ServerStatus
+	lastErr      string
+	connectedAt  time.Time
+	authRequired bool
 	// closed marks a permanently disposed upstream (removed or replaced by a
 	// reconcile). A stale background refresh must not redial it and leak an
 	// untracked session.
@@ -61,7 +82,7 @@ type upstream struct {
 }
 
 func newUpstream(spec ServerSpec, httpClient *http.Client) *upstream {
-	u := &upstream{spec: spec, httpClient: httpClient, status: StatusConnecting}
+	u := &upstream{spec: spec, httpClient: httpClient, status: StatusConnecting, connectMu: make(ctxMutex, 1)}
 	u.life, u.lifeCancel = context.WithCancel(context.Background())
 	if !spec.Enabled {
 		u.status = StatusDisabled
@@ -82,6 +103,7 @@ func (u *upstream) view() ServerView {
 		PromptCount:       u.catalog.promptCount(),
 		ResourceCount:     u.catalog.resourceCount(),
 		ConnectedAt:       u.connectedAt,
+		AuthRequired:      u.authRequired,
 	}
 }
 
@@ -127,8 +149,30 @@ func (u *upstream) snapshot() (*catalog, ServerStatus) {
 // a transient upstream hiccup does not blank out tools that were working — a
 // failed listing must never register an "empty but connected" server.
 func (u *upstream) refresh(ctx context.Context) error {
-	u.connectMu.Lock()
+	// Another dial or listing may hold the lock for longer than this caller
+	// can wait. Its outcome decides the server's status, not this wait, so
+	// giving up leaves the upstream as it is.
+	if err := u.connectMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer u.connectMu.Unlock()
+	return u.refreshLocked(ctx)
+}
+
+// reconnect drops the shared session and refreshes on a fresh dial. The
+// session is dropped only once the lock is held, so a reconnect that gives up
+// waiting leaves the session, and the status reported for it, untouched.
+func (u *upstream) reconnect(ctx context.Context) error {
+	if err := u.connectMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer u.connectMu.Unlock()
+	u.reset()
+	return u.refreshLocked(ctx)
+}
+
+// refreshLocked is refresh for a caller holding connectMu.
+func (u *upstream) refreshLocked(ctx context.Context) error {
 	if !u.spec.Enabled || u.isClosed() {
 		return nil
 	}
@@ -202,6 +246,9 @@ func (u *upstream) ensureSessionLocked(ctx context.Context) (*mcp.ClientSession,
 		_ = session.Close()
 		err = dialCtx.Err()
 	}
+	u.stateMu.Lock()
+	u.authRequired = err != nil && probe.unauthorized()
+	u.stateMu.Unlock()
 	if err != nil {
 		abort()
 		return nil, u.connectError(err, probe)
@@ -296,6 +343,15 @@ func (u *upstream) dialClient(probe *connectProbe, requests context.Context) *ht
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
+	// The OAuth transport sits inside the static headers so it runs last: a
+	// signed-in token replaces a configured Authorization header.
+	if u.spec.oauth != nil {
+		transport = &bearerRoundTripper{
+			base:   transport,
+			source: u.spec.oauth,
+			origin: requestOrigin(u.spec.URL),
+		}
+	}
 	if len(u.spec.Headers) > 0 {
 		transport = &headerRoundTripper{
 			base:    transport,
@@ -353,6 +409,9 @@ func (b *releasingBody) Close() error {
 // the URL. Only that first request counts: a later 404 on a request carrying
 // a session ID is the server dropping that session, not a missing endpoint,
 // and stateless servers legitimately answer the standalone SSE GET with 405.
+// A 401 there means the server wants a credential, which the admin view
+// reports as AuthRequired so the dashboard can offer an OAuth sign-in. A
+// redirect is not an answer: the request it leads to is.
 type connectProbe struct {
 	base    http.RoundTripper
 	method  string
@@ -362,18 +421,30 @@ type connectProbe struct {
 
 func (p *connectProbe) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := p.base.RoundTrip(req)
-	if err != nil || req.Method != p.method || !p.decided.CompareAndSwap(false, true) {
+	if err != nil || req.Method != p.method || isRedirect(resp.StatusCode) || !p.decided.CompareAndSwap(false, true) {
 		return resp, err
 	}
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUnauthorized:
 		p.status.Store(int32(resp.StatusCode))
 	}
 	return resp, err
 }
 
-// missingEndpoint returns the status of the dial's first handshake request
-// when it showed no MCP endpoint at the URL, and 0 otherwise.
-func (p *connectProbe) missingEndpoint() int {
+func isRedirect(status int) bool {
+	return status >= 300 && status < 400
+}
+
+// unauthorized reports whether the dial's first handshake request was
+// answered 401 Unauthorized.
+func (p *connectProbe) unauthorized() bool {
+	return p != nil && p.status.Load() == http.StatusUnauthorized
+}
+
+// handshakeStatus returns the status of the dial's first handshake request
+// when it showed no MCP endpoint at the URL or asked for credentials, and 0
+// otherwise.
+func (p *connectProbe) handshakeStatus() int {
 	if p == nil {
 		return 0
 	}
@@ -390,13 +461,16 @@ func (p *connectProbe) missingEndpoint() int {
 // credentials in them.
 func (u *upstream) connectError(err error, probe *connectProbe) error {
 	err = redactDialError(err)
-	switch status := probe.missingEndpoint(); status {
+	switch status := probe.handshakeStatus(); status {
 	case http.StatusNotFound:
 		return fmt.Errorf("connect to mcp server %q: %s answered HTTP 404 Not Found; no MCP endpoint at that path, check the url: %w",
 			u.spec.Name, requestOrigin(u.spec.URL), err)
 	case http.StatusMethodNotAllowed:
 		return fmt.Errorf("connect to mcp server %q: %s answered HTTP 405 Method Not Allowed to the %s handshake; the endpoint likely speaks the other transport, check the transport and the url: %w",
 			u.spec.Name, requestOrigin(u.spec.URL), u.transportName(), err)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("connect to mcp server %q: %s answered HTTP 401 Unauthorized; sign in from the dashboard or configure an Authorization header: %w",
+			u.spec.Name, requestOrigin(u.spec.URL), err)
 	}
 	return fmt.Errorf("connect to mcp server %q: %w", u.spec.Name, err)
 }
@@ -619,7 +693,15 @@ func (u *upstream) dropSession(session *mcp.ClientSession) {
 		u.session = nil
 	}
 	u.stateMu.Unlock()
-	_ = session.Close()
+	closeInBackground(session)
+}
+
+// closeInBackground closes a session the upstream no longer uses without
+// waiting for it. The SDK's Close waits for the calls still in flight on the
+// session, which can take a server's whole tool timeout, and then for the
+// server to acknowledge the session's end, which a stalled server never does.
+func closeInBackground(session *mcp.ClientSession) {
+	go func() { _ = session.Close() }()
 }
 
 func (u *upstream) markDegraded(err error) {
@@ -643,7 +725,7 @@ func (u *upstream) reset() {
 	u.session = nil
 	u.stateMu.Unlock()
 	if session != nil {
-		_ = session.Close()
+		closeInBackground(session)
 	}
 }
 

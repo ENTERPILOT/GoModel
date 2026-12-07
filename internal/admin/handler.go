@@ -13,7 +13,6 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -25,6 +24,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/health"
 	"github.com/enterpilot/gomodel/internal/ratelimit"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/runtimesettings"
 	"github.com/enterpilot/gomodel/internal/tagging"
 	"github.com/enterpilot/gomodel/internal/usage"
@@ -37,7 +37,7 @@ import (
 type Handler struct {
 	usageReader         usage.UsageReader
 	usageRecalculator   usage.PricingRecalculator
-	auditReader         auditlog.Reader
+	requestLogReader    requestlog.Reader
 	registry            *providers.ModelRegistry
 	pricingResolver     usage.PricingResolver
 	billing             usage.Billing
@@ -143,6 +143,9 @@ type DashboardConfigResponse struct {
 	// reads user paths from (server.user_path_header), so the Playground sends
 	// the header this deployment actually honors.
 	UserPathHeader string `json:"USER_PATH_HEADER,omitempty"`
+	// APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API
+	// Keys page hides deactivated keys or offers a permanent delete to match.
+	APIKeyDeletionPolicy string `json:"API_KEY_DELETION_POLICY,omitempty"`
 	// The license a distribution registered (ext.License), so the sidebar
 	// shows its badge and the days left. Times are RFC 3339 in UTC, windows
 	// whole days; all are empty for open-source builds.
@@ -182,13 +185,13 @@ type providerStatusResponse struct {
 	Providers []providerStatusItemResponse  `json:"providers"`
 }
 
-type auditLogEntryResponse struct {
-	auditlog.LogEntry
+type requestLogEntryResponse struct {
+	requestlog.LogEntry
 	Usage *usage.RequestUsageSummary `json:"usage,omitempty"`
 
 	// BodiesOmitted marks a list entry whose request/response bodies (and
 	// other heavy payloads) were stripped server-side; the full entry is
-	// available from GET /admin/audit/detail. It also tells the dashboard
+	// available from GET /admin/request-logs/detail. It also tells the dashboard
 	// the entry is persisted — a slim entry is never an in-flight request.
 	BodiesOmitted bool `json:"bodies_omitted,omitempty"`
 
@@ -198,37 +201,37 @@ type auditLogEntryResponse struct {
 	ConversationPayload bool `json:"conversation_payload,omitempty"`
 }
 
-type auditLogListResponse struct {
-	Entries []auditLogEntryResponse `json:"entries"`
-	Total   int                     `json:"total"`
-	Limit   int                     `json:"limit"`
-	Offset  int                     `json:"offset"`
+type requestLogListResponse struct {
+	Entries []requestLogEntryResponse `json:"entries"`
+	Total   int                       `json:"total"`
+	Limit   int                       `json:"limit"`
+	Offset  int                       `json:"offset"`
 	// AsOf is when the server read the page, in unix microseconds on its
 	// clock. A dashboard compares it with the write stamp of another
 	// replica's live entry to tell whether this page already counted it.
 	AsOf int64 `json:"as_of,omitempty"`
 }
 
-type auditConversationResponse struct {
-	AnchorID string                  `json:"anchor_id"`
-	Entries  []auditLogEntryResponse `json:"entries"`
+type requestLogConversationResponse struct {
+	AnchorID string                    `json:"anchor_id"`
+	Entries  []requestLogEntryResponse `json:"entries"`
 
 	// Truncated reports that more session or linkage entries exist than were
 	// returned.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-type auditSessionResponse struct {
-	RequestCount int                   `json:"request_count"`
-	Latest       auditLogEntryResponse `json:"latest"`
+type requestLogSessionResponse struct {
+	RequestCount int                     `json:"request_count"`
+	Latest       requestLogEntryResponse `json:"latest"`
 }
 
-type auditSessionsListResponse struct {
-	Sessions []auditSessionResponse `json:"sessions"`
-	Total    int                    `json:"total"`
-	Limit    int                    `json:"limit"`
-	Offset   int                    `json:"offset"`
-	// AsOf: see auditLogListResponse.AsOf.
+type requestLogSessionsListResponse struct {
+	Sessions []requestLogSessionResponse `json:"sessions"`
+	Total    int                         `json:"total"`
+	Limit    int                         `json:"limit"`
+	Offset   int                         `json:"offset"`
+	// AsOf: see requestLogListResponse.AsOf.
 	AsOf int64 `json:"as_of,omitempty"`
 }
 
@@ -264,10 +267,10 @@ type RuntimeRefresher interface {
 	RefreshRuntime(ctx context.Context) (RuntimeRefreshReport, error)
 }
 
-// WithAuditReader enables audit log read endpoints.
-func WithAuditReader(reader auditlog.Reader) Option {
+// WithRequestLogReader enables request log read endpoints.
+func WithRequestLogReader(reader requestlog.Reader) Option {
 	return func(h *Handler) {
-		h.auditReader = reader
+		h.requestLogReader = reader
 	}
 }
 
@@ -507,6 +510,7 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		MCPToolDiscovery:       strings.TrimSpace(values.MCPToolDiscovery),
 		VirtualModelStrategies: strings.TrimSpace(values.VirtualModelStrategies),
 		UserPathHeader:         strings.TrimSpace(values.UserPathHeader),
+		APIKeyDeletionPolicy:   strings.TrimSpace(values.APIKeyDeletionPolicy),
 		LicenseBadge:           strings.TrimSpace(values.LicenseBadge),
 		LicenseTrial:           strings.TrimSpace(values.LicenseTrial),
 		LicenseExpiresAt:       strings.TrimSpace(values.LicenseExpiresAt),
@@ -564,6 +568,12 @@ func parseUsageParams(c *echo.Context) (usage.UsageQueryParams, error) {
 		params.Interval = "daily"
 	}
 	params.CacheMode = c.QueryParam("cache_mode")
+	return parseUsageFilterParams(c, params)
+}
+
+// parseUsageFilterParams adds the data filters and the credential's user
+// path scope to params; it reads no date range, interval or cache mode.
+func parseUsageFilterParams(c *echo.Context, params usage.UsageQueryParams) (usage.UsageQueryParams, error) {
 	// Multi-value filters repeat the parameter (model=a&model=b). Values that
 	// cannot hold a comma also accept a comma-separated list, like endpoint
 	// always has; labels and user paths may contain commas, so they do not.
@@ -654,8 +664,10 @@ func dashboardTimeZone(c *echo.Context) (string, *time.Location) {
 		return defaultDashboardTZ, time.UTC
 	}
 
+	// "Local" is the host's zone, which replicas need not share, so the same
+	// request could cover different hours on different replicas.
 	location, err := time.LoadLocation(value)
-	if err != nil {
+	if err != nil || location == time.Local {
 		return defaultDashboardTZ, time.UTC
 	}
 

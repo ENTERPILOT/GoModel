@@ -1,6 +1,6 @@
 ---
 title: "Session Keeping"
-description: "Group requests from one client session for sticky load balancing and threaded audit logs"
+description: "Group requests from one client session for sticky load balancing and threaded request logs"
 icon: "pin"
 ---
 
@@ -14,7 +14,7 @@ uses it throughout routing and observability:
 - **Sticky API-key selection** — when one provider has several keys, every
   request in a detected session uses the same key, preserving provider
   prompt-cache affinity.
-- **Threaded audit logs** — the dashboard's Audit Logs page groups a session's
+- **Threaded request logs** — the dashboard's Requests page groups a session's
   requests into one thread: the latest request as the row, with an expander
   that unfolds the older requests beneath it.
 - **Per-session usage and cost** — usage records carry the same scoped session
@@ -46,14 +46,18 @@ The first matching signal wins:
    both current and legacy formats are parsed), `session_id` (OpenRouter
    convention), `litellm_session_id`, `prompt_cache_key` (Zed and other OpenAI
    clients that reuse a cache key per conversation), and `/v1/responses`
-   `conversation` references.
+   `conversation` references. A `/v1/responses` request that continues a
+   stored response with `previous_response_id` and sends no other signal
+   inherits the session GoModel recorded for that response under the same
+   user path; without one, automatic detection applies.
 
 3. **Automatic detection** — chat and responses requests with no explicit
    signal are grouped by their conversation opening: the model, system
    context, tools, and the messages through the first user turn. Follow-up
    requests resend that prefix unchanged, so an agent that simply replays its
    history (Aider, Cline, Continue, …) still gets a stable session id
-   (`auto-…`) with no client changes.
+   (`auto-…`) with no client changes. Prompt cache markers (`cache_control`)
+   are ignored, because clients move them to the newest message on every turn.
 
 Body-based signals and automatic detection read the complete JSON body of
 chat, responses, and messages requests (chunked requests included), so a long
@@ -103,9 +107,9 @@ The same flag is available in the dashboard's virtual model editor ("Session
 keeping") and on the admin API (`session_affinity` on
 `PUT /admin/virtual-models`).
 
-Pins are in-memory per instance (like rate-limit counters): after a restart or
-on another replica, the next request of a session simply re-pins. Idle
-sessions expire after 6 hours.
+Pins are in-memory per instance and not shared through the database: after a
+restart or on another replica, the next request of a session simply re-pins.
+Idle sessions expire after 6 hours.
 
 API-key affinity is deterministic rather than stored, so the same ordered key
 set selects the same key across replicas and restarts. Disable it per provider
@@ -114,15 +118,15 @@ with `session_sticky_keys: false`,
 **Session-sticky API keys**
 checkbox. Requests with no detected session remain round robin.
 
-## Threaded audit logs
+## Threaded request logs
 
-Audit entries record the session id (`session_id`), and the Audit Logs page
+Request log entries record the session id (`session_id`), and the Requests page
 groups them by default ("Group by session" toggle). Each thread shows its
 latest request with a count badge; the expander on the left unfolds the older
 requests. The badge counts the complete session. Filters select which sessions
 appear and which matching request represents each thread.
-`GET /admin/audit/sessions` returns each thread's `request_count` and latest
-matching audit-log entry. `GET /admin/audit/log?session_id=…` returns all
+`GET /admin/request-logs/sessions` returns each thread's `request_count` and latest
+matching request log entry. `GET /admin/request-logs?session_id=…` returns all
 requests in an expanded session.
 
 Each grouped thread also has a usage-chart action. It opens Usage Analytics
@@ -200,7 +204,7 @@ session:
 ```
 
 Credential-bearing headers (`Authorization`, API-key headers, …) are rejected
-as session sources, since the session id is persisted on audit and usage
+as session sources, since the session id is persisted on request log and usage
 records.
 
 **When to change the defaults:** set `SESSION_AUTO_DETECT=false` if you only

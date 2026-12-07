@@ -139,7 +139,7 @@ func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route syste
 	}
 	resolution := workflow.Resolution
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.ResolvedSelector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.Requested, resolution.ResolvedSelector); err != nil {
 			return handleError(c, err)
 		}
 	}
@@ -183,7 +183,7 @@ func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model str
 	requested := core.NewRequestedModelSelector(model, "")
 	resolution, ok := s.unlistedJevResolution(c.Request().Context(), requested)
 	if ok {
-		enrichAuditEntryWithRequestedModel(c, requested)
+		enrichRequestLogEntryWithRequestedModel(c, requested)
 	} else {
 		var err error
 		resolution, err = resolveAndStoreRequestModelResolution(c, s.provider, s.modelResolver, nil, model, "")
@@ -373,6 +373,7 @@ func guardNativeMember[Req any](
 		}
 		return nil, err
 	}
+	applyPluginRequestHeaders(c)
 	if patched == nil || bytes.Equal(valueOf(patched), original) {
 		return body, nil
 	}

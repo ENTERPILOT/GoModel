@@ -29,10 +29,14 @@ type Authentication struct {
 	UserPath        string
 	Labels          []string
 	DashboardAccess bool
-	// Method is a short, stable audit identifier such as "oidc" or "saml".
+	// Method is a short, stable identifier recorded in the request log, such as
+	// "oidc" or "saml".
 	// Core normalizes safe identifiers and records "extension" when it is empty
 	// or invalid.
 	Method string
+	// AdminAccess narrows the identity to named admin permissions. Nil keeps
+	// every permission over UserPath, which DashboardAccess still gates.
+	AdminAccess *AdminAccess
 }
 
 // RequestAuthenticator authenticates requests using a mechanism other than
@@ -44,9 +48,10 @@ type RequestAuthenticator interface {
 	AuthenticateRequest(ctx context.Context, request *http.Request) (*Authentication, error)
 }
 
-// AuthenticationEvent is a security-audit record emitted by an extension
-// authentication flow. Reason must be a short, stable machine identifier; it
-// must not contain provider responses, tokens, claims, or other secrets.
+// AuthenticationEvent is a security event emitted by an extension
+// authentication flow, which Core records in its request log. Reason must be
+// a short, stable machine identifier; it must not contain provider responses,
+// tokens, claims, or other secrets.
 type AuthenticationEvent struct {
 	Timestamp   time.Time
 	Type        string
@@ -63,7 +68,7 @@ type AuthenticationEvent struct {
 }
 
 // AuthenticationEventRecorder persists authentication lifecycle events in
-// Core's audit trail. Implementations must be safe for concurrent use and
+// Core's request log. Implementations must be safe for concurrent use and
 // must not block the authentication flow on durable storage I/O.
 type AuthenticationEventRecorder interface {
 	RecordAuthenticationEvent(AuthenticationEvent)
@@ -71,7 +76,7 @@ type AuthenticationEventRecorder interface {
 
 // AuthenticationEventRecorderAware is optionally implemented by a request
 // authenticator that emits login, rejection, and logout lifecycle events.
-// Core installs the recorder after its audit subsystem has initialized.
+// Core installs the recorder after its request log subsystem has initialized.
 type AuthenticationEventRecorderAware interface {
 	SetAuthenticationEventRecorder(AuthenticationEventRecorder)
 }
@@ -80,6 +85,7 @@ type AuthenticationEventRecorderAware interface {
 // context. Core calls this after accepting an authenticator result.
 func WithAuthentication(ctx context.Context, authentication Authentication) context.Context {
 	authentication.Labels = slices.Clone(authentication.Labels)
+	authentication.AdminAccess = authentication.AdminAccess.Clone()
 	return context.WithValue(ctx, authenticationContextKey{}, authentication)
 }
 
@@ -98,5 +104,6 @@ func AuthenticationFromContext(ctx context.Context) (Authentication, bool) {
 	}
 	authentication, ok := ctx.Value(authenticationContextKey{}).(Authentication)
 	authentication.Labels = slices.Clone(authentication.Labels)
+	authentication.AdminAccess = authentication.AdminAccess.Clone()
 	return authentication, ok
 }

@@ -7,9 +7,9 @@
 // response shape across model families, and normalizes the result into
 // OpenAI-compatible chat completions.
 //
-// Authentication relies on the AWS SDK's default credential chain — env vars,
-// shared config/credentials files, IAM Identity Center, container and
-// instance roles. The provider has no API key of its own.
+// Authentication uses a Bedrock API key when one is configured, and the AWS
+// SDK's default credential chain otherwise — env vars, shared
+// config/credentials files, IAM Identity Center, container and instance roles.
 package bedrock
 
 import (
@@ -27,6 +27,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrock"
 	bedrocktypes "github.com/aws/aws-sdk-go-v2/service/bedrock/types"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/smithy-go/auth/bearer"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
@@ -36,16 +37,19 @@ import (
 
 const providerName = "bedrock"
 
+// bearerAuthScheme is the SDK's scheme ID for Bedrock API keys.
+const bearerAuthScheme = "httpBearerAuth" //nolint:gosec // Auth scheme name, not a credential.
+
 // Registration provides factory registration for the Amazon Bedrock provider.
 var Registration = providers.Registration{
 	Type: providerName,
 	New:  New,
 	Discovery: providers.DiscoveryConfig{
 		AllowAPIKeyless: true,
-		// Bedrock authenticates through the AWS SDK credential chain, never an
-		// API key, so the only thing to configure is which region or endpoint
-		// to call.
+		// An optional Bedrock API key takes precedence over the AWS SDK
+		// credential chain; the region or endpoint is the other setting.
 		CredentialFields: []providers.CredentialField{
+			{Name: providers.CredentialFieldAPIKeys},
 			{Name: providers.CredentialFieldBaseURL},
 		},
 	},
@@ -78,7 +82,8 @@ func (p *Provider) responseProviderName() string {
 //
 // BaseURL is interpreted as either an AWS region ("us-east-1") or a fully
 // qualified endpoint URL. When empty, the region is resolved from the
-// standard AWS environment variables / shared config.
+// standard AWS environment variables / shared config. Configured API keys are
+// sent as Bedrock bearer tokens (rotated per request) instead of SigV4.
 func New(providerCfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	p := &Provider{hooks: opts.Hooks, instanceName: opts.ClientName(providerName)}
 
@@ -86,6 +91,24 @@ func New(providerCfg providers.ProviderConfig, opts providers.ProviderOptions) c
 	var loadOpts []func(*awsconfig.LoadOptions) error
 	if region != "" {
 		loadOpts = append(loadOpts, awsconfig.WithRegion(region))
+	}
+
+	// A configured key overrides both the SigV4 chain and the SDK's own
+	// AWS_BEARER_TOKEN_BEDROCK lookup, which still applies when none is set.
+	// The client option functions below run after that lookup, so they win.
+	// The SigV4 chain is skipped too: with a key it is never used, and a
+	// profile it cannot resolve (an MFA assume-role) must not fail the load.
+	var token bearer.TokenProvider
+	keys := opts.Keyring(providerCfg.APIKey)
+	if providers.HostAWSCredentialsWithheld(providerCfg, keys) {
+		p.configErr = providers.ErrHostAWSCredentialsWithheld
+		return p
+	}
+	if keys.Len() > 0 {
+		token = bearer.TokenProviderFunc(func(ctx context.Context) (bearer.Token, error) {
+			return bearer.Token{Value: keys.NextForContext(ctx)}, nil
+		})
+		loadOpts = append(loadOpts, awsconfig.WithCredentialsProvider(awssdk.AnonymousCredentials{}))
 	}
 
 	// The SDK's own client would ignore the gateway's proxy and TLS trust. The
@@ -105,10 +128,18 @@ func New(providerCfg providers.ProviderConfig, opts providers.ProviderOptions) c
 		if endpoint != "" {
 			o.BaseEndpoint = awssdk.String(runtimePlaneEndpoint(endpoint))
 		}
+		if token != nil {
+			o.BearerAuthTokenProvider = token
+			o.AuthSchemePreference = []string{bearerAuthScheme}
+		}
 	}
 	controlOpts := func(o *bedrock.Options) {
 		if endpoint != "" {
 			o.BaseEndpoint = awssdk.String(controlPlaneEndpoint(endpoint))
+		}
+		if token != nil {
+			o.BearerAuthTokenProvider = token
+			o.AuthSchemePreference = []string{bearerAuthScheme}
 		}
 	}
 
@@ -192,13 +223,29 @@ func (p *Provider) CheckAvailability(ctx context.Context) error {
 	if err := p.ready(); err != nil {
 		return err
 	}
-	_, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
+	_, err := p.listFoundationModels(ctx)
+	return err
+}
+
+// listFoundationModels lists the on-demand foundation models. A principal
+// that is authenticated but lacks the bedrock:ListFoundationModels grant gets
+// an error marked core.ErrModelListingUnsupported: AWS answered and accepted
+// the credentials, so a provider with configured models is reachable and
+// serves that list, as for an upstream without a /models endpoint. Only an
+// IAM authorization denial qualifies: rejected or expired credentials, which
+// can share the status and even the error code, stay plain failures.
+func (p *Provider) listFoundationModels(ctx context.Context) (*bedrock.ListFoundationModelsOutput, error) {
+	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
 		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
 	})
-	if err != nil {
-		return mapAWSError(err)
+	if err == nil {
+		return out, nil
 	}
-	return nil
+	if denied, ok := errors.AsType[*bedrocktypes.AccessDeniedException](err); ok &&
+		strings.Contains(denied.ErrorMessage(), "not authorized to perform") {
+		return nil, fmt.Errorf("%w: %w", core.ErrModelListingUnsupported, mapAWSError(err))
+	}
+	return nil, mapAWSError(err)
 }
 
 // ListModels returns Bedrock foundation models that support on-demand text
@@ -209,11 +256,9 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
-		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
-	})
+	out, err := p.listFoundationModels(ctx)
 	if err != nil {
-		return nil, mapAWSError(err)
+		return nil, err
 	}
 	models := make([]core.Model, 0, len(out.ModelSummaries))
 	for _, m := range out.ModelSummaries {

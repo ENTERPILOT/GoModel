@@ -3,13 +3,16 @@ package usage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // mockStore implements UsageStore for testing
@@ -135,6 +138,75 @@ func TestLoggerFlushBatchPublishesFailedLiveEvent(t *testing.T) {
 	require.Same(t, entry, events[0].entry)
 }
 
+// A store error that names the entries it lost marks only those as failed;
+// the rest of the batch was stored.
+func TestLoggerFlushBatchMarksOnlyLostEntriesAsFailed(t *testing.T) {
+	refused := errors.New("refused")
+	tests := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{
+			name: "whole batch failed",
+			err:  errors.New("database unavailable"),
+			want: []string{LiveEventUsageFailed, LiveEventUsageFailed, LiveEventUsageFailed},
+		},
+		{
+			name: "SQL store names the refused entry",
+			err:  &FailedEntriesError{FailedIDs: []string{"bad"}, errs: []error{refused}},
+			want: []string{LiveEventUsageFlushed, LiveEventUsageFailed, LiveEventUsageFlushed},
+		},
+		{
+			name: "SQL store names every entry",
+			err:  &FailedEntriesError{FailedIDs: []string{"before", "bad", "after"}, errs: []error{refused}},
+			want: []string{LiveEventUsageFailed, LiveEventUsageFailed, LiveEventUsageFailed},
+		},
+		{
+			name: "MongoDB names the rejected entry",
+			err:  &PartialWriteError{TotalEntries: 3, FailedCount: 1, FailedIDs: []string{"bad"}},
+			want: []string{LiveEventUsageFlushed, LiveEventUsageFailed, LiveEventUsageFlushed},
+		},
+		{
+			name: "MongoDB rejected only a replayed id",
+			err:  &PartialWriteError{TotalEntries: 3, FailedCount: 1},
+			want: []string{LiveEventUsageFlushed, LiveEventUsageFlushed, LiveEventUsageFlushed},
+		},
+		{
+			name: "MongoDB write concern error leaves every entry unknown",
+			err: &PartialWriteError{
+				TotalEntries: 3, FailedIDs: []string{"bad"},
+				Cause: mongo.BulkWriteException{WriteConcernError: &mongo.WriteConcernError{}},
+			},
+			want: []string{LiveEventUsageFailed, LiveEventUsageFailed, LiveEventUsageFailed},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &capturingUsageLivePublisher{}
+			logger := &Logger{store: &mockStore{writeErr: tt.err}}
+			logger.SetLivePublisher(publisher)
+			counter := usageEntriesDropped.WithLabelValues(dropWriteFailed)
+			before := testutil.ToFloat64(counter)
+
+			batch := []*UsageEntry{{ID: "before"}, {ID: "bad"}, {ID: "after"}}
+			logger.flushBatch(batch)
+
+			events := publisher.snapshot()
+			require.Len(t, events, len(tt.want))
+			wantDropped := 0.0
+			for i, want := range tt.want {
+				assert.Equal(t, want, events[i].eventType)
+				assert.Same(t, batch[i], events[i].entry)
+				if want == LiveEventUsageFailed {
+					wantDropped++
+				}
+			}
+			assert.Equal(t, wantDropped, testutil.ToFloat64(counter)-before)
+		})
+	}
+}
+
 func TestLoggerClose(t *testing.T) {
 	store := &mockStore{}
 	cfg := Config{
@@ -231,4 +303,37 @@ func TestLoggerBufferFull(t *testing.T) {
 
 	// Some entries may be dropped
 	// Just verify it doesn't panic/deadlock
+}
+
+func TestLoggerCountsEntriesItFailsToStore(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want float64
+	}{
+		{name: "failed batch", err: errors.New("database unavailable"), want: 3},
+		{name: "partial write", err: &PartialWriteError{TotalEntries: 3, FailedCount: 1, FailedIDs: []string{"drop-1"}}, want: 1},
+		{name: "one entry refused", err: &FailedEntriesError{FailedIDs: []string{"drop-1"}, errs: []error{errors.New("refused")}}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			counter := usageEntriesDropped.WithLabelValues("write_failed")
+			before := testutil.ToFloat64(counter)
+			logger := NewLogger(&mockStore{writeErr: tt.err}, Config{Enabled: true, BufferSize: 100, FlushInterval: time.Hour})
+			for i := range 3 {
+				logger.Write(&UsageEntry{ID: fmt.Sprintf("drop-%d", i)})
+			}
+			require.NoError(t, logger.Close())
+			assert.Equal(t, tt.want, testutil.ToFloat64(counter)-before)
+		})
+	}
+}
+
+func TestLoggerCountsEntriesWrittenAfterClose(t *testing.T) {
+	counter := usageEntriesDropped.WithLabelValues("logger_closed")
+	before := testutil.ToFloat64(counter)
+	logger := NewLogger(&mockStore{}, Config{Enabled: true, BufferSize: 10, FlushInterval: time.Hour})
+	require.NoError(t, logger.Close())
+	logger.Write(&UsageEntry{ID: "late"})
+	assert.Equal(t, 1.0, testutil.ToFloat64(counter)-before)
 }

@@ -1,8 +1,8 @@
 <script>
   // Provider credential editor modal (create + edit), built on the shared
   // EditorDialog shell. Name and Type are immutable once a provider exists;
-  // API keys and service-account secrets round-trip as "***********" masks
-  // that preserve the stored value.
+  // API keys ("sk-pr***********7Qa#N") and service-account secrets ("***********")
+  // round-trip as masks that preserve the stored value.
   //
   // Everything below Name is rendered from the selected type's credential
   // schema, so an operator only ever sees the fields that type actually uses.
@@ -11,6 +11,7 @@
   import ProviderCredentialField from "./ProviderCredentialField.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
   import {
+    providerCredentialTypeLabel,
     providerCredentialTypeOptions,
     suggestProviderCredentialName,
   } from "./providersConfigLogic.js";
@@ -85,7 +86,7 @@
     >
       <option value="" disabled>{m.providers_select_type()}</option>
       {#each typeOptions as type (type)}
-        <option value={type}>{type}</option>
+        <option value={type}>{providerCredentialTypeLabel(type)}</option>
       {/each}
     </select>
     {#if typeError}
@@ -152,7 +153,7 @@
 
       <div class="mcp-server-advanced-fields">
         {#each fields.advanced as field (field.name)}
-          <ProviderCredentialField {field} />
+          <ProviderCredentialField {field} collapsed />
         {/each}
       </div>
     </details>

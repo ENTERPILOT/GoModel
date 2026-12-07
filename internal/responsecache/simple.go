@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +21,18 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
-const embeddingsPath = "/v1/embeddings"
+const (
+	embeddingsPath = "/v1/embeddings"
+	messagesPath   = "/v1/messages"
+)
 
+// cacheablePaths lists the paths whose request body the semantic layer can
+// read. /v1/messages is one of them because it reaches the cache as the chat
+// translation of the Anthropic request.
 var cacheablePaths = map[string]bool{
 	"/v1/chat/completions": true,
 	"/v1/responses":        true,
+	messagesPath:           true,
 	embeddingsPath:         true,
 }
 
@@ -39,6 +47,11 @@ func semanticCacheablePath(path string) bool {
 const (
 	cacheWriteWorkerCount = 8
 	cacheWriteQueueSize   = 256
+
+	// maxCapturedStreamBytes caps how much of one event stream is buffered for
+	// the cache, matching the 4 MiB limits of internal/streaming. A longer
+	// stream still reaches the client in full; it is just not cached.
+	maxCapturedStreamBytes = 4 * 1024 * 1024
 )
 
 type cacheWriteJob struct {
@@ -54,7 +67,7 @@ type simpleCacheMiddleware struct {
 
 	partitionByUserPath bool
 
-	hitRecorder func(exchange, []byte, string)
+	hitRecorder hitRecorder
 
 	workers sync.WaitGroup
 	mu      sync.RWMutex
@@ -69,7 +82,7 @@ type exactMissCall struct {
 	err  error
 }
 
-func newSimpleCacheMiddleware(store cache.Store, ttl time.Duration, hitRecorder func(exchange, []byte, string)) *simpleCacheMiddleware {
+func newSimpleCacheMiddleware(store cache.Store, ttl time.Duration, hitRecorder hitRecorder) *simpleCacheMiddleware {
 	m := &simpleCacheMiddleware{
 		store:       store,
 		ttl:         ttl,
@@ -80,28 +93,27 @@ func newSimpleCacheMiddleware(store cache.Store, ttl time.Duration, hitRecorder 
 	return m
 }
 
-// TryHit checks the exact-match cache. Returns (true, nil) and replays the
-// cached response if found. Returns (false, nil) on a miss.
-func (m *simpleCacheMiddleware) TryHit(ex exchange, body []byte) (bool, error) {
+// TryHit checks the exact-match cache under key (from exactCacheKey). Returns
+// (true, nil) and replays the cached response if found. Returns (false, nil)
+// on a miss.
+func (m *simpleCacheMiddleware) TryHit(ex exchange, key string, body []byte) (bool, error) {
 	if m == nil || m.store == nil {
 		return false, nil
 	}
 	path := ex.Path()
-	key := m.exactCacheKey(ex, body)
 	cached, err := m.store.Get(ex.Context(), key)
 	if err != nil {
 		return false, nil
 	}
 	if len(cached) > 0 {
+		recordHit := m.hitRecorder.prepare(ex, cached, CacheTypeExact)
 		err := ex.ReplayHit(body, cached, CacheTypeExact)
 		if err != nil && !replayCommitted(err) {
 			slog.Warn("response cache replay failed", "path", path, "cache_type", CacheTypeExact, "err", err)
 			return false, nil
 		}
 		ex.MarkHit(CacheTypeExact)
-		if m.hitRecorder != nil {
-			m.hitRecorder(ex, cached, CacheTypeExact)
-		}
+		recordHit()
 		slog.Info("response cache hit (exact)",
 			"path", path,
 			"request_id", core.GetRequestID(ex.Context()),
@@ -111,13 +123,12 @@ func (m *simpleCacheMiddleware) TryHit(ex exchange, body []byte) (bool, error) {
 	return false, nil
 }
 
-// StoreAfter calls next, captures the response, and asynchronously stores it on
-// a cacheable success response.
-func (m *simpleCacheMiddleware) StoreAfter(ex exchange, body []byte, next func() error) error {
+// StoreAfter calls next, captures the response, and asynchronously stores it
+// under key (from exactCacheKey) on a cacheable success response.
+func (m *simpleCacheMiddleware) StoreAfter(ex exchange, key string, body []byte, next func() error) error {
 	if m == nil || m.store == nil {
 		return next()
 	}
-	key := m.exactCacheKey(ex, body)
 
 	call, leader := m.joinMiss(key)
 	if leader {
@@ -140,23 +151,25 @@ func (m *simpleCacheMiddleware) StoreAfter(ex exchange, body []byte, next func()
 		_, err := m.captureAndStore(ex, key, next)
 		return err
 	}
+	recordHit := m.hitRecorder.prepare(ex, call.data, CacheTypeExact)
 	err := ex.ReplayHit(body, call.data, CacheTypeExact)
 	if err != nil && !replayCommitted(err) {
 		return next()
 	}
 	ex.MarkHit(CacheTypeExact)
-	if m.hitRecorder != nil {
-		m.hitRecorder(ex, call.data, CacheTypeExact)
-	}
+	recordHit()
 	return err
 }
 
 // exactCacheKey derives the exact-cache key for one exchange, scoping the entry
-// to the request's guardrail chain identity and, when partitioning is on, to its
-// effective user path. Lookups, writes and in-flight coalescing all use this key.
+// to the request's guardrail chain identity, to the caller's request ceilings
+// and, when partitioning is on, to its effective user path. Lookups, writes and
+// in-flight coalescing all use this key; it is costly for large bodies, so
+// handle derives it once per request.
 func (m *simpleCacheMiddleware) exactCacheKey(ex exchange, body []byte) string {
 	ctx := ex.Context()
 	key := hashRequest(ex.Path(), body, core.GetWorkflow(ctx), core.GetGuardrailsHash(ctx))
+	key = requestCeilingsScopedHash(key, core.RequestCeilingsFromContext(ctx))
 	if m.partitionByUserPath {
 		return userPathPartitionedHash(key, core.UserPathFromContext(ctx))
 	}
@@ -304,6 +317,20 @@ func hashRequest(path string, body []byte, plan *core.Workflow, chainHash string
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// requestCeilingsScopedHash scopes a cache identity (an exact-cache key or a
+// semantic params hash) to the ceilings the caller's policy puts on the
+// request. A provider adapter applies them after the body the identity is
+// built from (it clamps a token limit it raises or defaults, and an effort it
+// injects), so two requests with one body and different ceilings are answered
+// differently upstream and must not share an entry. Without ceilings the
+// identity is unchanged.
+func requestCeilingsScopedHash(hash string, ceilings core.RequestCeilings) string {
+	if ceilings == (core.RequestCeilings{}) {
+		return hash
+	}
+	return sha256HexOf("request_ceilings\x00" + ceilings.ReasoningEffort + "\x00" + strconv.Itoa(ceilings.OutputTokens) + "\x00" + hash)
+}
+
 // userPathPartitionedHash scopes a cache identity (an exact-cache key or a
 // semantic params hash) to one effective user path. The result never equals an
 // unpartitioned identity, even for the empty path, so requests without a user
@@ -318,13 +345,19 @@ type responseCapture struct {
 	http.ResponseWriter
 	body   *bytes.Buffer
 	status int
+	// overflowed is set once an event stream outgrows maxCapturedStreamBytes;
+	// capture stops and the response is not cached.
+	overflowed bool
 }
 
+// cachedBody returns the captured bytes without copying: the buffer is only
+// ever appended to, so the returned slice stays stable even when both cache
+// layers read the same capture.
 func (r *responseCapture) cachedBody(contentType string) ([]byte, bool) {
 	if r == nil || r.body == nil || r.body.Len() == 0 {
 		return nil, false
 	}
-	return cacheableResponseBody(bytes.Clone(r.body.Bytes()), contentType)
+	return cacheableResponseBody(r.body.Bytes(), contentType)
 }
 
 // cacheableResponseBody validates that raw is storable: well-formed SSE for
@@ -365,13 +398,23 @@ func shouldStoreCapturedResponse(status int) bool {
 }
 
 func captureResponseForCache(c *echo.Context, path, warnMessage string, next func() error) ([]byte, bool, error) {
-	capture := &responseCapture{
-		ResponseWriter: c.Response(),
-		body:           &bytes.Buffer{},
+	// On a full miss with both cache layers on, the exact layer runs inside the
+	// semantic layer's capture. Reuse that untouched outer capture instead of
+	// buffering a second copy of the same response.
+	capture, nested := c.Response().(*responseCapture)
+	if !nested || capture.status != 0 || capture.overflowed || capture.body.Len() > 0 {
+		capture = &responseCapture{
+			ResponseWriter: c.Response(),
+			body:           &bytes.Buffer{},
+		}
+		c.SetResponse(capture)
 	}
-	c.SetResponse(capture)
 	if err := next(); err != nil {
 		return nil, false, err
+	}
+	if capture.overflowed {
+		slog.Debug("response cache: stream exceeds capture limit, not caching", "path", path, "limit_bytes", maxCapturedStreamBytes)
+		return nil, false, nil
 	}
 	if !shouldStoreCapturedResponse(capture.effectiveStatusCode()) || capture.body.Len() == 0 {
 		return nil, false, nil
@@ -412,8 +455,13 @@ func (r *responseCapture) Write(b []byte) (int, error) {
 		}
 	}
 	n, err := r.ResponseWriter.Write(b)
-	if n > 0 {
-		r.body.Write(b[:n])
+	if n > 0 && !r.overflowed {
+		if r.body.Len()+n > maxCapturedStreamBytes && isEventStreamContentType(r.Header().Get("Content-Type")) {
+			r.overflowed = true
+			*r.body = bytes.Buffer{} // release the partial capture
+		} else {
+			r.body.Write(b[:n])
+		}
 	}
 	return n, err
 }

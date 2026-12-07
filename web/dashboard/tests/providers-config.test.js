@@ -8,6 +8,7 @@ import { overwriteGetLocale } from "../src/lib/paraglide/runtime.js";
 import {
   defaultProviderCredentialForm,
   filterProviderCredentials,
+  providerCredentialTypeLabel,
   providerCredentialTypeOptions,
   providerCredentialSchema,
   providerCredentialFormFields,
@@ -18,6 +19,8 @@ import {
   providerCredentialKeyRowsToArray,
   suggestProviderCredentialName,
   providerCredentialRowToForm,
+  providerCredentialProxyPerKey,
+  switchProviderCredentialProxyMode,
   resetProviderCredentialFields,
   validateProviderCredentialForm,
   buildProviderCredentialPayload,
@@ -199,6 +202,90 @@ test("payload preserves untouched masked API key positions on edit", () => {
   const body = buildProviderCredentialPayload(form, OPENAI_SCHEMA);
   assert.deepEqual(body.api_keys, ["***********", "***********", "sk-new-key"]);
   assert.equal(body.name, "my-openai");
+});
+
+test("payload keeps each remaining stored key's mask after a middle key is removed", () => {
+  const form = providerCredentialRowToForm({
+    name: "my-openai",
+    type: "openai",
+    api_keys: ["***********#1", "***********#2", "***********#3"],
+  });
+  form.api_keys.splice(1, 1);
+
+  const body = buildProviderCredentialPayload(form, OPENAI_SCHEMA);
+  assert.deepEqual(body.api_keys, ["***********#1", "***********#3"]);
+});
+
+test("a proxy_url list puts each proxy on its key row, where it follows the key when a row is removed", () => {
+  const schema = {
+    type: "groq",
+    fields: [
+      { name: "api_keys", required: true, advanced: false },
+      { name: "proxy_url", required: false, advanced: true },
+    ],
+  };
+  const form = providerCredentialRowToForm({
+    name: "groq",
+    type: "groq",
+    api_keys: ["***********#1", "***********#2", "***********#3"],
+    proxy_url: [null, "socks5://user:xxxxx@10.0.0.2:1080", "http://egress-c:3128"],
+  });
+  assert.equal(form.proxy_per_key, true);
+  assert.equal(form.proxy_url, "");
+  assert.equal(form.api_keys[1].proxy, "socks5://user:xxxxx@10.0.0.2:1080");
+
+  form.api_keys.splice(0, 1);
+  form.api_keys[1].proxy = "  ";
+  const body = buildProviderCredentialPayload(form, schema);
+
+  assert.deepEqual(body.api_keys, ["***********#2", "***********#3"]);
+  assert.deepEqual(body.proxy_url, ["socks5://user:xxxxx@10.0.0.2:1080"]);
+
+  // Key rows without any proxy clear it, as an empty field does.
+  form.api_keys[0].proxy = "";
+  assert.equal(buildProviderCredentialPayload(form, schema).proxy_url, "");
+});
+
+test("one proxy_url is sent as a string, also for a provider with several keys", () => {
+  const form = providerCredentialRowToForm({
+    name: "my-openai",
+    type: "openai",
+    api_keys: ["***********#1", "***********#2"],
+    proxy_url: "http://user:xxxxx@egress:3128",
+  });
+  assert.equal(form.proxy_per_key, false);
+  assert.equal(buildProviderCredentialPayload(form, OPENAI_SCHEMA).proxy_url, "http://user:xxxxx@egress:3128");
+
+  // A provider without key rows has no rows to hold a proxy per key.
+  const keyless = { ...defaultProviderCredentialForm(), proxy_url: "http://egress:3128", proxy_per_key: true };
+  assert.equal(providerCredentialProxyPerKey(keyless), false);
+  assert.equal(buildProviderCredentialPayload(keyless, OPENAI_SCHEMA).proxy_url, "http://egress:3128");
+});
+
+test("switching the proxy between one and one per key carries the entered proxy over", () => {
+  const one = providerCredentialRowToForm({
+    name: "my-openai",
+    type: "openai",
+    api_keys: ["***********#1", "***********#2"],
+    proxy_url: "http://user:xxxxx@egress:3128",
+  });
+
+  const perKey = switchProviderCredentialProxyMode(one, true);
+  assert.deepEqual(buildProviderCredentialPayload(perKey, OPENAI_SCHEMA).proxy_url, [
+    "http://user:xxxxx@egress:3128",
+    "http://user:xxxxx@egress:3128",
+  ]);
+  assert.equal(one.api_keys[0].proxy, "", "the form switched from is left as it was");
+
+  // Proxies already on the rows are kept rather than overwritten.
+  perKey.api_keys[1].proxy = "socks5://10.0.0.2:1080";
+  const back = switchProviderCredentialProxyMode(perKey, false);
+  assert.equal(buildProviderCredentialPayload(back, OPENAI_SCHEMA).proxy_url, "http://user:xxxxx@egress:3128");
+  assert.equal(switchProviderCredentialProxyMode(back, true).api_keys[1].proxy, "socks5://10.0.0.2:1080");
+
+  // With no proxy for the provider yet, it takes the first a key row has.
+  const fromRows = switchProviderCredentialProxyMode({ ...perKey, proxy_url: "" }, false);
+  assert.equal(fromRows.proxy_url, "http://user:xxxxx@egress:3128");
 });
 
 test("service_account_json is sent verbatim while other fields are trimmed", () => {
@@ -520,14 +607,17 @@ test("providerCredentialRowToForm prefills the form from a view row", () => {
 
   assert.equal(form.name, "my-openai");
   assert.equal(form.type, "openai");
-  assert.deepEqual(form.api_keys, [{ value: "***********" }]);
+  assert.deepEqual(form.api_keys, [{ value: "***********", proxy: "" }]);
   assert.deepEqual(form.models, [{ value: "gpt-4o" }, { value: "gpt-4o-mini" }]);
   assert.equal(form.enabled, false);
 });
 
 test("providerCredentialKeysToRows and back round-trip without trimming", () => {
   const rows = providerCredentialKeysToRows(["***********", " sk-raw "]);
-  assert.deepEqual(rows, [{ value: "***********" }, { value: " sk-raw " }]);
+  assert.deepEqual(rows, [
+    { value: "***********", proxy: "" },
+    { value: " sk-raw ", proxy: "" },
+  ]);
   assert.deepEqual(providerCredentialKeyRowsToArray(rows), [
     "***********",
     " sk-raw ",
@@ -610,7 +700,7 @@ test("proxy_url round-trips through the form and is trimmed in the payload", () 
     proxy_url: "socks5://user:xxxxx@proxy:1080",
   });
   assert.equal(form.proxy_url, "socks5://user:xxxxx@proxy:1080");
-  assert.equal(providerCredentialFieldMeta("proxy_url").control, "text");
+  assert.equal(providerCredentialFieldMeta("proxy_url").control, "proxy");
 
   form.proxy_url = "  http://proxy.internal:3128  ";
   const body = buildProviderCredentialPayload(form, schema);
@@ -634,4 +724,78 @@ test("a service-account JSON secret reference is not parsed as JSON", () => {
     validateProviderCredentialForm(invalid, "create", [], VERTEX_SCHEMA).service_account_json,
     "Paste the service account JSON file's contents — this is not valid JSON.",
   );
+});
+
+test("models_mode renders as a select and round-trips through the payload", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [
+      ...OPENAI_SCHEMA.fields,
+      { name: "models_mode", required: false, advanced: true, options: ["fallback", "allowlist", "merge"] },
+    ],
+  };
+  const { advanced } = providerCredentialFormFields(schema);
+  const field = advanced.find((entry) => entry.name === "models_mode");
+  assert.ok(field);
+  assert.equal(field.control, "select");
+  assert.deepEqual(field.options, ["fallback", "allowlist", "merge"]);
+
+  const form = providerCredentialRowToForm({
+    name: "openrouter",
+    type: "openai",
+    api_keys: ["***********"],
+    models: ["qwen/qwen3-vl-8b-instruct"],
+    models_mode: "allowlist",
+  });
+  assert.equal(form.models_mode, "allowlist");
+  assert.equal(buildProviderCredentialPayload(form, schema).models_mode, "allowlist");
+
+  // Default (empty) means the gateway-wide mode applies.
+  assert.equal(defaultProviderCredentialForm().models_mode, "");
+  assert.equal(
+    buildProviderCredentialPayload({ ...form, models_mode: "" }, schema).models_mode,
+    "",
+  );
+});
+
+test("the schema-less fallback form still offers the models_mode values", () => {
+  const { advanced } = providerCredentialFormFields(null);
+  const field = advanced.find((entry) => entry.name === "models_mode");
+  assert.ok(field);
+  assert.equal(field.control, "select");
+  assert.deepEqual(field.options, ["fallback", "allowlist", "merge"]);
+});
+
+test("models_mode links to the docs table comparing the modes", () => {
+  const meta = providerCredentialFieldMeta("models_mode");
+  assert.equal(
+    meta.docsUrl,
+    "https://gomodel.enterpilot.io/docs/advanced/config-yaml?utm_source=gomodel_dashboard#models-modes",
+  );
+  assert.ok(meta.docsLabel);
+  assert.equal(providerCredentialFieldMeta("proxy_url").docsUrl, undefined);
+});
+
+test("AWS types word Base URL as a region and say which API each Bedrock type calls", () => {
+  for (const type of ["bedrock", "bedrock-mantle"]) {
+    const { primary } = providerCredentialFormFields({
+      type,
+      fields: [
+        { name: "api_keys", required: false, advanced: false },
+        { name: "base_url", required: false, advanced: false },
+      ],
+    });
+    const baseURL = primary.find((field) => field.name === "base_url");
+    assert.equal(baseURL.label, "Region or endpoint", type);
+    assert.equal(baseURL.placeholder, "", type);
+    assert.match(baseURL.hint, /AWS credentials/, type);
+    assert.match(primary.find((field) => field.name === "api_keys").hint, /Optional Amazon Bedrock API key/, type);
+  }
+
+  const { primary, advanced } = providerCredentialFormFields(OPENAI_SCHEMA);
+  assert.equal([...primary, ...advanced].find((field) => field.name === "base_url").label, "Base URL");
+
+  assert.equal(providerCredentialTypeLabel("bedrock"), "bedrock (Converse API)");
+  assert.equal(providerCredentialTypeLabel("bedrock-mantle"), "bedrock-mantle (OpenAI-compatible API)");
+  assert.equal(providerCredentialTypeLabel("openai"), "openai");
 });

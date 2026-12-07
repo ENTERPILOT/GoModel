@@ -45,6 +45,10 @@ type ResponsesOutputEventState struct {
 	// on the message itself, such as a Gemini 3 text-turn thought signature.
 	// Clients echo the message item back with it.
 	assistantExtraContent json.RawMessage
+	// assistantContentChunks are the content chunks the provider could not
+	// map to standard output (MistralContentChunksField), in arrival order.
+	// The message item carries them at extra_content.mistral.content_chunks.
+	assistantContentChunks []json.RawMessage
 
 	reasoningReserved    bool
 	reasoningStarted     bool
@@ -55,6 +59,17 @@ type ResponsesOutputEventState struct {
 	// reasoningExtraContent is provider replay state for the reasoning item,
 	// such as Anthropic thinking-block signatures. Clients echo it back.
 	reasoningExtraContent json.RawMessage
+
+	// closedItems holds output items already finished on the stream that the
+	// state no longer tracks (image_generation_call items, and message items
+	// set aside for a new one), for the terminal output.
+	closedItems []indexedOutputItem
+}
+
+// indexedOutputItem is a rendered output item and its output_index.
+type indexedOutputItem struct {
+	index int
+	item  map[string]any
 }
 
 // finalStatusOrCompleted defaults an unset item status to "completed" so items
@@ -298,10 +313,39 @@ func (s *ResponsesOutputEventState) AssistantMessageItem(status string, includeC
 	if includeContent {
 		item["content"] = []map[string]any{assistantPart(s.assistantText.String())}
 	}
-	if len(s.assistantExtraContent) > 0 {
-		item[core.ExtraContentField] = s.assistantExtraContent
+	if extra := s.assistantItemExtraContent(); len(extra) > 0 {
+		item[core.ExtraContentField] = extra
 	}
 	return item
+}
+
+// assistantItemExtraContent returns the message item's extra_content: the
+// replay state the stream carried, plus the collected content chunks under
+// the mistral vendor.
+func (s *ResponsesOutputEventState) assistantItemExtraContent() json.RawMessage {
+	if len(s.assistantContentChunks) == 0 {
+		return s.assistantExtraContent
+	}
+	chunks, err := json.Marshal(s.assistantContentChunks)
+	if err != nil {
+		return s.assistantExtraContent
+	}
+	return withMistralContentChunks(s.assistantExtraContent, chunks)
+}
+
+// AppendAssistantContentChunks records content chunks with no standard
+// Responses shape (Mistral citation references) for the assistant message
+// item. They arrive between text deltas and have no stream event of their
+// own, so they are rendered in the extra_content of every message item
+// written from here on: its output_item.done event and the terminal output.
+func (s *ResponsesOutputEventState) AppendAssistantContentChunks(chunks []json.RawMessage) {
+	s.assistantContentChunks = append(s.assistantContentChunks, chunks...)
+}
+
+// HasAssistantContentChunks reports whether content chunks are waiting for
+// the current message item. A turn without text has to open one for them.
+func (s *ResponsesOutputEventState) HasAssistantContentChunks() bool {
+	return len(s.assistantContentChunks) > 0
 }
 
 // SetAssistantExtraContent attaches provider replay state to the assistant
@@ -472,29 +516,72 @@ func (s *ResponsesOutputEventState) FinishReasoningOutput(outputIndex int, statu
 // event declared, and only tool calls whose output_item.done has been emitted
 // are included — callers must finalize pending tool calls first.
 func (s *ResponsesOutputEventState) FinalOutputItems(reasoningIndex, assistantIndex int, toolCalls map[int]*ResponsesOutputToolCallState, includePlaceholder bool) []map[string]any {
-	type indexedItem struct {
-		index int
-		item  map[string]any
-	}
-	items := make([]indexedItem, 0, 2+len(toolCalls))
+	items := make([]indexedOutputItem, 0, 2+len(toolCalls)+len(s.closedItems))
 	if s.reasoningStarted {
-		items = append(items, indexedItem{reasoningIndex, s.ReasoningItem(finalStatusOrCompleted(s.reasoningFinalStatus), true)})
+		items = append(items, indexedOutputItem{reasoningIndex, s.ReasoningItem(finalStatusOrCompleted(s.reasoningFinalStatus), true)})
 	}
 	if s.assistantStarted {
-		items = append(items, indexedItem{assistantIndex, s.AssistantMessageItem(finalStatusOrCompleted(s.assistantFinalStatus), true)})
+		items = append(items, indexedOutputItem{assistantIndex, s.AssistantMessageItem(finalStatusOrCompleted(s.assistantFinalStatus), true)})
 	}
+	items = append(items, s.closedItems...)
 	for _, state := range toolCalls {
 		if state == nil || !state.Started || !state.Completed {
 			continue
 		}
-		items = append(items, indexedItem{state.OutputIndex, s.RenderToolCallItem(state, finalStatusOrCompleted(state.FinalStatus), includePlaceholder)})
+		items = append(items, indexedOutputItem{state.OutputIndex, s.RenderToolCallItem(state, finalStatusOrCompleted(state.FinalStatus), includePlaceholder)})
 	}
-	slices.SortStableFunc(items, func(a, b indexedItem) int { return a.index - b.index })
+	slices.SortStableFunc(items, func(a, b indexedOutputItem) int { return a.index - b.index })
 	output := make([]map[string]any, 0, len(items))
 	for _, entry := range items {
 		output = append(output, entry.item)
 	}
 	return output
+}
+
+// HasClosedItems reports whether an image_generation_call item, or a message
+// item set aside for a new one, has been emitted.
+func (s *ResponsesOutputEventState) HasClosedItems() bool {
+	return len(s.closedItems) > 0
+}
+
+// StartNextAssistantMessage sets the finished message item at outputIndex
+// aside for the terminal output and resets the assistant state, so text that
+// follows an image opens a new message item instead of writing into a closed
+// one. Its replay state stays with it: the new item carries only state that
+// arrives with or after its own text.
+func (s *ResponsesOutputEventState) StartNextAssistantMessage(outputIndex int) {
+	if !s.assistantDone {
+		return
+	}
+	s.closedItems = append(s.closedItems, indexedOutputItem{outputIndex, s.AssistantMessageItem(finalStatusOrCompleted(s.assistantFinalStatus), true)})
+	s.assistantReserved, s.assistantStarted, s.assistantPartStarted, s.assistantDone = false, false, false, false
+	s.assistantMessageID, s.assistantFinalStatus = "", ""
+	s.assistantExtraContent = nil
+	s.assistantContentChunks = nil
+	s.assistantText.Reset()
+}
+
+// AppendImageGenerationCall emits one generated image as a finished
+// image_generation_call item: output_item.added, then output_item.done
+// carrying the image. The image arrives whole, so the item opens and closes
+// at once, with no response.image_generation_call.* progress events between:
+// there is no partial image or in-progress state to report.
+func (s *ResponsesOutputEventState) AppendImageGenerationCall(outputIndex int, fields map[string]json.RawMessage) string {
+	id := "ig_" + uuid.New().String()
+	item := map[string]any{"id": id, "type": "image_generation_call", "status": "completed"}
+	for name, value := range fields {
+		item[name] = value
+	}
+	s.closedItems = append(s.closedItems, indexedOutputItem{outputIndex, item})
+	return s.WriteEvent("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"item":         map[string]any{"id": id, "type": "image_generation_call", "status": "in_progress"},
+		"output_index": outputIndex,
+	}) + s.WriteEvent("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"item":         item,
+		"output_index": outputIndex,
+	})
 }
 
 // ToolCallArguments returns the serialized argument payload for a function_call item.

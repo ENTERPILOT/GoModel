@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/responsestore"
+	"github.com/enterpilot/gomodel/internal/session"
 )
 
 // translatedResponsesProvider routes every model to a provider type without
@@ -461,6 +464,39 @@ func TestResponsesWithPreviousResponseID_StreamedTerminalEventsAreStored(t *test
 	}
 }
 
+// TestResponsesWithPreviousResponseID_StreamedImageTurnIsStored covers a
+// streamed image generation: its terminal event repeats the image's base64,
+// so it is megabytes long, and must still be stored whole and chainable.
+func TestResponsesWithPreviousResponseID_StreamedImageTurnIsStored(t *testing.T) {
+	image := strings.Repeat("A", 2<<20)
+	provider := previousResponseTestProvider(t, "anthropic")
+	provider.streamData = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_img\"," +
+		"\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"id\":\"ig_1\",\"type\":\"image_generation_call\"," +
+		"\"status\":\"completed\",\"result\":\"" + image + "\"}],\"usage\":{\"input_tokens\":15,\"output_tokens\":1300,\"total_tokens\":1315}}}\n\n" +
+		"data: [DONE]\n\n"
+	srv := New(provider, nil)
+	store := srv.handler.currentResponseStore()
+
+	rec := postResponses(t, srv, `{"model":"gpt-5-mini","input":"draw a square","stream":true}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String()[:min(rec.Body.Len(), 512)])
+	require.Contains(t, rec.Body.String(), `"result":"`+image+`"`, "the client stream carries the image")
+
+	waitForStoredResponse(t, store, "resp_img")
+	stored, err := store.Get(context.Background(), "resp_img")
+	require.NoError(t, err)
+	require.Len(t, stored.Response.Output, 1)
+	assert.Equal(t, "image_generation_call", stored.Response.Output[0].Type)
+	assert.JSONEq(t, `"`+image+`"`, string(stored.Response.Output[0].ExtraFields.Lookup("result")))
+
+	provider.capturedResponsesReq = nil
+	rec = postResponses(t, srv, `{"model":"gpt-5-mini","input":"make it blue","previous_response_id":"resp_img"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	items := forwardedInputItems(t, provider.capturingProvider)
+	require.Len(t, items, 3)
+	assert.Equal(t, "image_generation_call", items[1]["type"])
+	assert.Equal(t, image, items[1]["result"], "the image turn is replayed whole")
+}
+
 func TestResponsesWithPreviousResponseID_StreamedWithStoreFalseIsNotStored(t *testing.T) {
 	provider := previousResponseTestProvider(t, "anthropic")
 	provider.streamData = streamedResponseData("resp_s", "not kept")
@@ -685,6 +721,62 @@ func TestPatchResponsesAttempt_PendingSnapshotWaitFollowsAccessScope(t *testing.
 				s.finishPendingSnapshot("resp_t", done)
 				<-finished
 			})
+		})
+	}
+}
+
+// A chained turn resends only its new input, so it carries nothing the
+// session detector can anchor on: it inherits the session of the response it
+// continues, and that session is stored again for the turn after it.
+func TestResponsesWithPreviousResponseID_InheritsSession(t *testing.T) {
+	provider := previousResponseTestProvider(t, "anthropic")
+	srv := New(provider, &Config{SessionDetector: session.NewDetector(session.BuiltinRules(), true)})
+	store := srv.handler.currentResponseStore()
+
+	rec := postResponses(t, srv, `{"model":"gpt-5-mini","input":"remember: zebra"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	waitForStoredResponse(t, store, "resp_conv_1")
+	first, err := store.Get(context.Background(), "resp_conv_1")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(first.SessionID, "auto-"), "stored session = %q, want auto- prefix", first.SessionID)
+
+	rec = postResponses(t, srv, `{"model":"gpt-5-mini","input":"what is the word?","previous_response_id":"resp_conv_1"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	// The test provider reuses one response id, so the chained turn replaces
+	// the stored snapshot.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		chained, err := store.Get(context.Background(), "resp_conv_1")
+		require.NoError(c, err)
+		require.Equal(c, "resp_conv_1", chained.Response.PreviousResponseID)
+		assert.Equal(c, first.SessionID, chained.SessionID)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestPreviousResponseSession_OnlyOwnerInherits(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	err := store.Create(context.Background(), &responsestore.StoredResponse{
+		Response:  &core.ResponsesResponse{ID: "resp_owned", Object: "response", Status: "completed"},
+		UserPath:  "/tenant-a",
+		SessionID: "scoped-a",
+	})
+	require.NoError(t, err)
+	s := &translatedInferenceService{responseStore: store}
+
+	tests := []struct {
+		name     string
+		userPath string
+		id       string
+		want     string
+	}{
+		{name: "owner inherits", userPath: "/tenant-a", id: "resp_owned", want: "scoped-a"},
+		{name: "another tenant does not", userPath: "/tenant-b", id: "resp_owned"},
+		{name: "a parent scope does not", userPath: "/", id: "resp_owned"},
+		{name: "unknown response", userPath: "/tenant-a", id: "resp_missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := core.WithEffectiveUserPath(context.Background(), tt.userPath)
+			assert.Equal(t, tt.want, s.previousResponseSession(ctx, tt.id))
 		})
 	}
 }

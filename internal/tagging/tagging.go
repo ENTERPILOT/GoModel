@@ -1,6 +1,6 @@
 // Package tagging labels requests based on configurable HTTP headers. Each
 // rule names one header whose value carries request labels; labels flow into
-// usage tracking and audit logs, and rules can mark their header as
+// usage tracking and request logs, and rules can mark their header as
 // do-not-pass so it is never forwarded to upstream providers.
 package tagging
 
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -83,10 +84,21 @@ func NormalizeRules(rules []Rule) error {
 	return nil
 }
 
+// Callers choose the value of a tagging header, so one request contributes at
+// most MaxLabels labels, each at most MaxLabelLength bytes of valid UTF-8.
+// Other labels are dropped rather than cut, so a cut label never lands on
+// another label's name. The labels of a request reach request logs, usage
+// records, budgets and metrics, and this is where all of them are bounded.
+const (
+	MaxLabels      = 64
+	MaxLabelLength = 256
+)
+
 // ExtractLabels reads every rule's header and returns the deduplicated labels
 // in rule order. Each header value is split by the rule's delimiter and each
 // piece is whitespace-trimmed; when the rule has a prefix, it is trimmed from
-// pieces that carry it, and pieces without it are kept as-is.
+// pieces that carry it, and pieces without it are kept as-is. Labels past
+// MaxLabels and labels longer than MaxLabelLength are left out.
 func ExtractLabels(rules []Rule, headers http.Header) []string {
 	if len(rules) == 0 || len(headers) == 0 {
 		return nil
@@ -104,11 +116,14 @@ func ExtractLabels(rules []Rule, headers http.Header) []string {
 				if rule.Prefix != "" {
 					label = strings.TrimSpace(strings.TrimPrefix(label, rule.Prefix))
 				}
-				if label == "" {
+				if label == "" || len(label) > MaxLabelLength || !utf8.ValidString(label) {
 					continue
 				}
 				if _, dup := seen[label]; dup {
 					continue
+				}
+				if len(labels) == MaxLabels {
+					return labels
 				}
 				seen[label] = struct{}{}
 				labels = append(labels, label)

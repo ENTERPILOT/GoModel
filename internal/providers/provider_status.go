@@ -38,17 +38,22 @@ type SanitizedResilienceConfig struct {
 
 // SanitizedProviderConfig is the admin-safe provider configuration view.
 type SanitizedProviderConfig struct {
-	Name              string   `json:"name"`
-	Type              string   `json:"type"`
-	BaseURL           string   `json:"base_url,omitempty"`
-	APIVersion        string   `json:"api_version,omitempty"`
-	Models            []string `json:"models,omitempty"`
-	SessionStickyKeys bool     `json:"session_sticky_keys"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	BaseURL    string   `json:"base_url,omitempty"`
+	APIVersion string   `json:"api_version,omitempty"`
+	Models     []string `json:"models,omitempty"`
+	// ModelsMode is the provider's override of the global configured
+	// provider models mode; empty when the global mode applies.
+	ModelsMode        string `json:"models_mode,omitempty"`
+	SessionStickyKeys bool   `json:"session_sticky_keys"`
 	// Billable is false for a provider whose cost the caller does not owe the
 	// operator; see config.RawProviderConfig.Billable.
 	Billable bool `json:"billable"`
-	// ProxyURL is the provider's outbound proxy with any password masked.
-	ProxyURL   string                    `json:"proxy_url,omitempty"`
+	// ProxyURL is the provider's outbound proxy, or an array with the proxy
+	// each API key leaves through, entry i for the provider's key i+1.
+	// Passwords are masked.
+	ProxyURL   config.ProviderProxy      `json:"proxy_url,omitzero" swaggertype:"string"`
 	Resilience SanitizedResilienceConfig `json:"resilience"`
 }
 
@@ -92,6 +97,11 @@ type providerRuntimeState struct {
 	// confirmed by the provider, so it is not cached and is replaced as soon
 	// as a listing succeeds.
 	catalogStandIn bool
+	// inheritedUnlisted marks an inventory a replacement inherited that may
+	// hold configured models the upstream never listed (the previous one was
+	// not a plain listing). A later replacement must not mistake it for one,
+	// so it lasts until a fetch succeeds.
+	inheritedUnlisted bool
 }
 
 // SanitizeProviderConfigs converts effective provider configs into a stable,
@@ -125,9 +135,10 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 			BaseURL:           strings.TrimSpace(cfg.BaseURL),
 			APIVersion:        strings.TrimSpace(cfg.APIVersion),
 			Models:            models,
+			ModelsMode:        string(cfg.ModelsMode),
 			SessionStickyKeys: cfg.SessionStickyKeys,
 			Billable:          cfg.Billable,
-			ProxyURL:          httpclient.RedactProxyURL(cfg.ProxyURL),
+			ProxyURL:          sanitizedProxy(cfg),
 			Resilience: SanitizedResilienceConfig{
 				Retry: SanitizedRetryConfig{
 					RetryOnStatuses: cfg.Resilience.Retry.RetryOnStatuses,
@@ -159,4 +170,17 @@ func timePtrUTC(t time.Time) *time.Time {
 	}
 	value := t.UTC()
 	return &value
+}
+
+// sanitizedProxy returns the proxies of cfg with passwords masked: the
+// provider's, or one per API key when any key has its own.
+func sanitizedProxy(cfg ProviderConfig) config.ProviderProxy {
+	if len(cfg.APIKeyProxyURLs) == 0 {
+		return config.ProviderProxy{URL: httpclient.RedactProxyURL(cfg.ProxyURL)}
+	}
+	proxies := keyProxyList(cfg.ProxyURL, cfg.APIKeyProxyURLs, len(cfg.APIKeys))
+	for i, proxy := range proxies {
+		proxies[i] = httpclient.RedactProxyURL(proxy)
+	}
+	return config.ProviderProxy{KeyURLs: proxies}
 }

@@ -23,6 +23,11 @@ func (h *Handler) RefreshRuntime(c *echo.Context) error {
 		return handleError(c, featureUnavailableError("runtime refresh is unavailable"))
 	}
 
+	// The refresh downloads the model catalog and lists every provider's
+	// models; each step is bounded on its own, but together they can outlast
+	// the server-wide write timeout, and the report is the point of the call.
+	clearWriteDeadline(c)
+
 	report, err := h.runtimeRefresher.RefreshRuntime(c.Request().Context())
 	if err != nil {
 		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok {
@@ -181,8 +186,8 @@ func requestHealthFor(healthByName map[string]health.ProviderHealth, name string
 	return nil
 }
 
-// applyRequestHealth folds real-traffic signals (circuit breaker state and
-// flagged models) into the discovery-based classification. Signals only
+// applyRequestHealth folds real-traffic signals (provider and per-model
+// circuit breaker state and flagged models) into the discovery-based classification. Signals only
 // worsen a status, never improve it, and an equally severe base status keeps
 // its more specific label and reason.
 func applyRequestHealth(status, label, reason, lastError string, rh *health.ProviderHealth) (string, string, string, string) {
@@ -202,6 +207,10 @@ func applyRequestHealth(status, label, reason, lastError string, rh *health.Prov
 			status, label = "degraded", "Recovering"
 			reason = "circuit breaker is half-open; probing recovery"
 		}
+	}
+	if open := rh.OpenCircuitModels(); len(open) > 0 && status == "healthy" {
+		status, label = "degraded", "Degraded"
+		reason = "circuit breaker is open for: " + strings.Join(open, ", ")
 	}
 	if len(flagged) > 0 && status == "healthy" {
 		status, label = "degraded", "Degraded"
@@ -267,7 +276,12 @@ func classifyProviderStatus(cfg providers.SanitizedProviderConfig, runtime provi
 		if runtime.ModelListingUnsupported {
 			return "healthy", "Healthy", "provider does not list models; serving configured models", lastError
 		}
-		return "healthy", "Healthy", "configured and model discovery succeeded", lastError
+		// An allowlist inventory comes from configuration, so no model fetch
+		// clears a failed availability probe; only the next probe does.
+		if availabilityError != "" {
+			return "degraded", "Unreachable", "availability check failed; serving configured models", lastError
+		}
+		return "healthy", "Healthy", "configured and its models are available", lastError
 	case modelFetchError != "" && runtime.DiscoveredModelCount > 0:
 		// Refresh failed but the inventory was deliberately kept fresh (no
 		// healthy alternative exists, e.g. a total sweep failure), so models

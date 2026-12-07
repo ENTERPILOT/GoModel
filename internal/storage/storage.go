@@ -1,5 +1,5 @@
 // Package storage provides shared database connections for all features.
-// This abstraction allows multiple features (audit logging, IAM, guardrails)
+// This abstraction allows multiple features (request logging, IAM, guardrails)
 // to share a single database connection.
 package storage
 
@@ -143,5 +143,15 @@ func New(ctx context.Context, cfg Config) (Storage, error) {
 		return NewMongoDB(ctx, cfg.MongoDB)
 	default:
 		return nil, fmt.Errorf("unknown storage type: %s (valid: sqlite, postgresql, mongodb)", cfg.Type)
+	}
+}
+
+// StartMaintenance starts the backend's periodic upkeep, if it has any; Close
+// stops it. Call it once every subsystem has created its schema. Only SQLite
+// has upkeep: it keeps its query planner statistics fresh, which PostgreSQL
+// and MongoDB do on their own.
+func StartMaintenance(store Storage) {
+	if m, ok := store.(interface{ startMaintenance() }); ok {
+		m.startMaintenance()
 	}
 }

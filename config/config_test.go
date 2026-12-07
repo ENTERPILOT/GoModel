@@ -63,9 +63,9 @@ func clearAllConfigEnvVars(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"CONFIG_STRICT",
-		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
+		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "AUTH_KEY_PREFIX", "API_KEY_DELETION_POLICY", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
 		"SERVER_TRUSTED_PROXIES", "SERVER_CLIENT_IP_HEADER", "SERVER_TRUSTED_HOPS", "SERVER_TLS_CERT_FILE", "SERVER_TLS_KEY_FILE", "SERVER_TLS_CLIENT_CA_FILE",
-		"GOMODEL_CACHE_DIR", "CACHE_REFRESH_INTERVAL", "MODEL_LIST_URL", "GOMODEL_OFFLINE", "GOMODEL_VERSION_CHECK_ENABLED",
+		"GOMODEL_CACHE_DIR", "CACHE_REFRESH_INTERVAL", "MODEL_LIST_URL", "GOMODEL_OFFLINE", "GOMODEL_VERSION_CHECK_ENABLED", "ALLOWLIST_UPSTREAM_METADATA",
 		"REDIS_URL", "REDIS_KEY_MODELS", "REDIS_KEY_RESPONSES", "REDIS_TTL_MODELS", "REDIS_TTL_RESPONSES",
 		"RESPONSE_CACHE_SIMPLE_ENABLED", "RESPONSE_CACHE_PARTITION_BY_USER_PATH",
 		"SEMANTIC_CACHE_ENABLED", "SEMANTIC_CACHE_THRESHOLD", "SEMANTIC_CACHE_TTL", "SEMANTIC_CACHE_MAX_CONV_MESSAGES",
@@ -77,24 +77,28 @@ func clearAllConfigEnvVars(t *testing.T) {
 		"SEMANTIC_CACHE_WEAVIATE_URL", "SEMANTIC_CACHE_WEAVIATE_CLASS", "SEMANTIC_CACHE_WEAVIATE_API_KEY",
 		"STORAGE_TYPE", "SQLITE_PATH", "POSTGRES_URL", "POSTGRES_MAX_CONNS",
 		"MONGODB_URL", "MONGODB_DATABASE", "GOMODEL_ENCRYPTION_KEY", "GOMODEL_ENCRYPTION_KEY_PREVIOUS",
-		"METRICS_ENABLED", "METRICS_ENDPOINT",
+		"METRICS_ENABLED", "METRICS_ENDPOINT", "METRICS_REQUIRE_AUTH",
+		"METRICS_CALLER_USER_PATH", "METRICS_CALLER_USER_PATH_DEPTH", "METRICS_CALLER_AUTH_KEY",
+		"METRICS_CALLER_REQUEST_LABELS", "METRICS_CALLER_MAX_VALUES",
 		"LOGGING_ENABLED", "LOGGING_LOG_BODIES", "LOGGING_LOG_REVISION_BODIES", "LOGGING_LOG_GUARDRAIL_STEPS", "LOGGING_LOG_HEADERS",
-		"LOGGING_LOG_AUDIO_BODIES", "LOGGING_LOG_IMAGE_BODIES", "LOGGING_LOG_IMAGE_BODIES_SCOPE",
+		"LOGGING_LOG_AUDIO_BODIES", "LOGGING_LOG_EMBEDDING_BODIES", "LOGGING_LOG_IMAGE_BODIES", "LOGGING_LOG_IMAGE_BODIES_SCOPE",
 		"LOGGING_ONLY_MODEL_INTERACTIONS", "LOGGING_BUFFER_SIZE",
 		"LOGGING_FLUSH_INTERVAL", "LOGGING_RETENTION_DAYS",
 		"USAGE_ENABLED", "ENFORCE_RETURNING_USAGE_DATA",
-		"USAGE_PRICING_RECALCULATION_ENABLED",
+		"USAGE_PRICING_RECALCULATION_ENABLED", "USAGE_RESPONSE_COST_ENABLED",
 		"PRICING_BILL_CACHE_HITS",
 		"PRICING_MARKUPS_ENABLED",
 		"USAGE_BUFFER_SIZE", "USAGE_FLUSH_INTERVAL", "USAGE_RETENTION_DAYS",
 		"BUDGETS_ENABLED", "BUDGETS_PROVIDER_BILLED_CACHE_HITS",
+		"BUDGETS_ALERTS_THRESHOLDS", "BUDGETS_ALERTS_INTERVAL", "BUDGETS_ALERTS_WEBHOOK_URL", "BUDGETS_ALERTS_WEBHOOK_SECRET",
+		"BUDGETS_ALERTS_WEBHOOK_TIMEOUT", "BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES",
 		"RATE_LIMITS_ENABLED", "RATE_LIMITS_FLUSH_INTERVAL",
 		"DASHBOARD_LIVE_LOGS_ENABLED", "DASHBOARD_LIVE_LOGS_BUFFER_SIZE",
 		"DASHBOARD_LIVE_LOGS_REPLAY_LIMIT", "DASHBOARD_LIVE_LOGS_HEARTBEAT_SECONDS",
 		"GUARDRAILS_ENABLED", "ENABLE_GUARDRAILS_FOR_BATCH_PROCESSING", "PLUGINS_ENABLED", "PLUGINS_LOAD",
 		"FAILOVER_MODE", "FAILOVER_MANUAL_RULES_PATH", "FAILOVER_ENABLED", "FAILOVER_RULES_JSON", "FAILOVER_DISABLED_MODELS", "FAILOVER_DISABLED_MODELS_JSON",
 		"MODELS_ENABLED_BY_DEFAULT", "KEEP_ONLY_ALIASES_AT_MODELS_ENDPOINT", "MODELS_VLLM_DISCOVERY_COMPAT", "UNQUALIFIED_MODEL_IDS_AT_MODELS_ENDPOINT", "CONFIGURED_PROVIDER_MODELS_MODE",
-		"HTTP_TIMEOUT", "HTTP_RESPONSE_HEADER_TIMEOUT", "HTTP_TLS_CA_FILE", "HTTP_TLS_CLIENT_CERT_FILE", "HTTP_TLS_CLIENT_KEY_FILE", "HTTP_TLS_INSECURE_SKIP_VERIFY",
+		"HTTP_TIMEOUT", "HTTP_RESPONSE_HEADER_TIMEOUT", "HTTP_MAX_IDLE_CONNS_PER_HOST", "HTTP_TLS_CA_FILE", "HTTP_TLS_CLIENT_CERT_FILE", "HTTP_TLS_CLIENT_KEY_FILE", "HTTP_TLS_INSECURE_SKIP_VERIFY",
 		"WORKFLOW_REFRESH_INTERVAL",
 		"LITELLM_TAGS_ENABLED",
 	} {
@@ -135,8 +139,8 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.Equal(t, DefaultStreamStallTimeoutSeconds, cfg.Server.StreamStallTimeout)
 	assert.True(t, cfg.Server.EnablePassthroughRoutes)
 	assert.True(t, cfg.Server.AllowPassthroughV1Alias)
-	assert.Equal(t, []string{"openai", "anthropic", "openrouter", "kilo", "zai", "sglang", "vllm", "llamacpp", "llmd", "deepseek", "edenai", "jev"}, cfg.Server.EnabledPassthroughProviders)
-	assert.Equal(t, ConfiguredProviderModelsModeFallback, cfg.Models.ConfiguredProviderModelsMode)
+	assert.Equal(t, []string{"openai", "anthropic", "openrouter", "kilo", "zai", "sglang", "vllm", "llamacpp", "llmd", "deepseek", "hetzner", "edenai", "jev"}, cfg.Server.EnabledPassthroughProviders)
+	assert.Equal(t, ConfiguredProviderModelsModeAllowlist, cfg.Models.ConfiguredProviderModelsMode)
 	assert.Nil(t, cfg.Cache.Model.Local)
 	assert.Equal(t, 3600, cfg.Cache.Model.RefreshInterval)
 	assert.Equal(t, "sqlite", cfg.Storage.Type)
@@ -153,6 +157,7 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.True(t, cfg.Usage.Enabled)
 	assert.True(t, cfg.Usage.EnforceReturningUsageData)
 	assert.True(t, cfg.Usage.PricingRecalculationEnabled)
+	assert.False(t, cfg.Usage.ResponseCostEnabled)
 	assert.Equal(t, 1000, cfg.Usage.BufferSize)
 	assert.Equal(t, 5, cfg.Usage.FlushInterval)
 	assert.Equal(t, 90, cfg.Usage.RetentionDays)
@@ -160,8 +165,10 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.True(t, cfg.Budgets.ProviderBilledCacheHits)
 	assert.Equal(t, "/metrics", cfg.Metrics.Endpoint)
 	assert.False(t, cfg.Metrics.Enabled)
+	assert.Equal(t, MetricsCallerDimensionsConfig{UserPathDepth: 2, MaxValues: 100}, cfg.Metrics.CallerDimensions)
 	assert.Equal(t, 600, cfg.HTTP.Timeout)
 	assert.Equal(t, 600, cfg.HTTP.ResponseHeaderTimeout)
+	assert.Equal(t, 512, cfg.HTTP.MaxIdleConnsPerHost)
 	assert.Equal(t, time.Minute, cfg.Workflows.RefreshInterval)
 	assert.True(t, cfg.Admin.EndpointsEnabled)
 	assert.True(t, cfg.Admin.UIEnabled)
@@ -563,6 +570,32 @@ func TestLoadBudgetsEnabledDisablesBudgetsWhenUsageTrackingDisabledWithoutSeedBu
 		require.NoError(t, err)
 		require.False(t, result.Config.Budgets.Enabled)
 	})
+}
+
+func TestLoadUsageResponseCost(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		env  string
+		want bool
+	}{
+		{name: "off by default"},
+		{name: "yaml", yaml: "usage:\n  response_cost_enabled: true\n", want: true},
+		{name: "env", env: "true", want: true},
+		{name: "env overrides yaml", yaml: "usage:\n  response_cost_enabled: true\n", env: "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.env != "" {
+					t.Setenv("USAGE_RESPONSE_COST_ENABLED", tt.env)
+				}
+				result := loadConfigYAML(t, dir, tt.yaml)
+				assert.Equal(t, tt.want, result.Config.Usage.ResponseCostEnabled)
+			})
+		})
+	}
 }
 
 func TestLoadUsagePricingRecalculationFromYAML(t *testing.T) {
@@ -1020,9 +1053,8 @@ func TestLoad_ConfigExample_UsesNestedModelCacheSettings(t *testing.T) {
 		require.Equal(t, ".cache", result.Config.Cache.Model.Local.CacheDir)
 		require.Nil(t, result.Config.Cache.Model.Redis)
 
-		gotProviders := result.Config.Server.EnabledPassthroughProviders
-		wantProviders := []string{"openai", "anthropic", "cohere", "openrouter", "kilo", "zai", "sglang", "vllm", "llmd", "deepseek", "bailian"}
-		require.Equal(t, wantProviders, gotProviders)
+		// The example shows the default allowlist, so it must not drift from it.
+		require.Equal(t, buildDefaultConfig().Server.EnabledPassthroughProviders, result.Config.Server.EnabledPassthroughProviders)
 	})
 }
 
@@ -1073,6 +1105,29 @@ server:
 		require.NoError(t, err)
 		got := result.Config.Server.UserPathHeader
 		require.Equal(t, "X-Env-Path", got)
+	})
+}
+
+func TestLoad_MetricsRequireAuth(t *testing.T) {
+	clearAllConfigEnvVars(t)
+
+	withTempDir(t, func(string) {
+		result, err := Load()
+		require.NoError(t, err)
+		require.False(t, result.Config.Metrics.RequireAuth)
+	})
+
+	withTempDir(t, func(dir string) {
+		result := loadConfigYAML(t, dir, "metrics:\n  require_auth: true\n")
+		require.True(t, result.Config.Metrics.RequireAuth)
+	})
+
+	withTempDir(t, func(string) {
+		t.Setenv("METRICS_REQUIRE_AUTH", "true")
+
+		result, err := Load()
+		require.NoError(t, err)
+		require.True(t, result.Config.Metrics.RequireAuth)
 	})
 }
 
@@ -1225,6 +1280,8 @@ providers:
     type: openai
     api_key: "sk-yaml-key"
     base_url: "https://custom.openai.com"
+    api_keys: ["sk-a", "sk-b"]
+    proxy_url: ["", "socks5://10.0.0.2:1080"]
 `
 		result := loadConfigYAML(t, dir, yaml)
 
@@ -1232,6 +1289,32 @@ providers:
 		require.True(t, exists)
 		assert.Equal(t, "sk-yaml-key", provider.APIKey)
 		assert.Equal(t, "https://custom.openai.com", provider.BaseURL)
+		assert.Equal(t, []string{"", "socks5://10.0.0.2:1080"}, provider.Proxy.KeyURLs)
+	})
+}
+
+// A vertex_labels value can come from the environment through config.yaml's
+// ordinary expansion, apart from VERTEX_LABELS.
+func TestLoad_VertexLabelsFromYAML(t *testing.T) {
+	clearAllConfigEnvVars(t)
+	t.Setenv("REVIEW_TIER", "private")
+
+	withTempDir(t, func(dir string) {
+		yaml := `
+providers:
+  vertex:
+    type: vertex
+    vertex_project: my-project
+    vertex_location: global
+    vertex_labels:
+      code-review: "${REVIEW_TIER}"
+      team: reviewbot
+`
+		result := loadConfigYAML(t, dir, yaml)
+
+		provider, exists := result.RawProviders["vertex"]
+		require.True(t, exists)
+		assert.Equal(t, map[string]string{"code-review": "private", "team": "reviewbot"}, provider.VertexLabels)
 	})
 }
 
@@ -1281,11 +1364,13 @@ func TestLoad_HTTPConfig(t *testing.T) {
 	withTempDir(t, func(_ string) {
 		t.Setenv("HTTP_TIMEOUT", "30")
 		t.Setenv("HTTP_RESPONSE_HEADER_TIMEOUT", "60")
+		t.Setenv("HTTP_MAX_IDLE_CONNS_PER_HOST", "2048")
 
 		result, err := Load()
 		require.NoError(t, err)
 		assert.Equal(t, 30, result.Config.HTTP.Timeout)
 		assert.Equal(t, 60, result.Config.HTTP.ResponseHeaderTimeout)
+		assert.Equal(t, 2048, result.Config.HTTP.MaxIdleConnsPerHost)
 	})
 
 	withTempDir(t, func(_ string) {
@@ -1798,9 +1883,21 @@ func TestOfflineModeDisablesEveryUnsolicitedOutboundCall(t *testing.T) {
 				got := result.Config.Cache.Model.ModelList.URL
 				assert.Equal(t, tt.wantList, got)
 				assert.Equal(t, tt.wantVersion, result.Config.VersionCheck.Enabled)
+				assert.False(t, result.Config.Models.AllowlistUpstreamMetadata)
 			})
 		})
 	}
+
+	t.Run("OfflineWinsOverExplicitAllowlistMetadataEnable", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(_ string) {
+			t.Setenv("GOMODEL_OFFLINE", "true")
+			t.Setenv("ALLOWLIST_UPSTREAM_METADATA", "true")
+			result, err := Load()
+			require.NoError(t, err)
+			assert.False(t, result.Config.Models.AllowlistUpstreamMetadata)
+		})
+	})
 
 	t.Run("OfflineWinsOverExplicitVersionCheckEnable", func(t *testing.T) {
 		clearAllConfigEnvVars(t)
@@ -1824,7 +1921,19 @@ func TestOfflineModeDisablesEveryUnsolicitedOutboundCall(t *testing.T) {
 			assert.False(t, result.Config.Offline)
 			assert.True(t, result.Config.VersionCheck.Enabled)
 			assert.NotEmpty(t, result.Config.Cache.Model.ModelList.URL)
+			assert.True(t, result.Config.Models.AllowlistUpstreamMetadata)
 		})
+	})
+}
+
+func TestAllowlistUpstreamMetadataCanBeDisabled(t *testing.T) {
+	clearAllConfigEnvVars(t)
+	withTempDir(t, func(_ string) {
+		t.Setenv("ALLOWLIST_UPSTREAM_METADATA", "false")
+		result, err := Load()
+		require.NoError(t, err)
+		assert.False(t, result.Config.Offline)
+		assert.False(t, result.Config.Models.AllowlistUpstreamMetadata)
 	})
 }
 
@@ -1845,6 +1954,90 @@ func TestIsLocalModelListSource(t *testing.T) {
 	for _, tt := range tests {
 		got := IsLocalModelListSource(tt.in)
 		assert.Equal(t, tt.want, got, "IsLocalModelListSource(%q)", tt.in)
+	}
+}
+
+func TestLoad_APIKeyDeletionPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     string
+		want    string
+		wantErr string
+	}{
+		{name: "default", want: "soft"},
+		{name: "yaml", yaml: `"soft-and-hide"`, want: "soft-and-hide"},
+		{name: "yaml empty keeps default", yaml: `""`, want: "soft"},
+		{name: "env", env: "hard", want: "hard"},
+		{name: "env normalized", env: "  Soft-And-Hide ", want: "soft-and-hide"},
+		{name: "env overrides yaml", yaml: `"hard"`, env: "soft", want: "soft"},
+		{name: "yaml invalid", yaml: `"purge"`, wantErr: "invalid server.api_key_deletion_policy"},
+		{name: "env invalid", env: "soft_and_hide", wantErr: "invalid server.api_key_deletion_policy (API_KEY_DELETION_POLICY): must be one of: soft, soft-and-hide, hard"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.yaml != "" {
+					writeConfigYAML(t, dir, "server:\n  api_key_deletion_policy: "+tt.yaml+"\n")
+				}
+				if tt.env != "" {
+					t.Setenv("API_KEY_DELETION_POLICY", tt.env)
+				}
+
+				result, err := Load()
+				if tt.wantErr != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, result.Config.Server.APIKeyDeletionPolicy)
+			})
+		})
+	}
+}
+
+func TestLoad_AuthKeyPrefix(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     string
+		want    string
+		wantErr string
+	}{
+		{name: "default", want: "sk_gom_"},
+		{name: "yaml", yaml: `"sk-acme-"`, want: "sk-acme-"},
+		{name: "yaml empty keeps default", yaml: `""`, want: "sk_gom_"},
+		{name: "env", env: "acme_", want: "acme_"},
+		{name: "env trimmed", env: "  acme_  ", want: "acme_"},
+		{name: "env blank is default", env: "   ", want: "sk_gom_"},
+		{name: "env overrides yaml", yaml: `"sk-acme-"`, env: "sk-customnamehere-", want: "sk-customnamehere-"},
+		{name: "yaml invalid", yaml: `"sk acme"`, wantErr: "invalid server.auth_key_prefix"},
+		{name: "env invalid charset", env: "sk.acme", wantErr: "invalid server.auth_key_prefix (AUTH_KEY_PREFIX)"},
+		{name: "env too long", env: strings.Repeat("a", 33), wantErr: "at most 32 characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.yaml != "" {
+					writeConfigYAML(t, dir, "server:\n  auth_key_prefix: "+tt.yaml+"\n")
+				}
+				if tt.env != "" {
+					t.Setenv("AUTH_KEY_PREFIX", tt.env)
+				}
+
+				result, err := Load()
+				if tt.wantErr != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, result.Config.Server.AuthKeyPrefix)
+			})
+		})
 	}
 }
 

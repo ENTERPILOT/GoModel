@@ -54,10 +54,10 @@ klienta). Manifest może je deklarować; GoModel sprawdza, czy
 interfejsy są zaimplementowane, i ignoruje je w runtime. Rodzaj `route` jest
 używany przez modele wirtualne, zobacz [Pluginy strategii routingu](#pluginy-strategii-routingu).
 
-Fazy dotyczą `/v1/chat/completions`, `/v1/responses` i `/v1/messages`.
-Requesty Anthropic są tłumaczone na format czatu przed uruchomieniem jakiegokolwiek hooka,
-więc plugin widzi jeden kształt; `Meta.Dialect` zwraca `anthropic_messages`, gdy ma to
-znaczenie. Elementy inline `/v1/batches` przechodzą przez fazę `prompt`, gdy
+Fazy dotyczą `/v1/chat/completions`, `/v1/responses`, `/v1/messages` oraz tras Gemini API.
+Requesty Anthropic i Gemini są tłumaczone na format czatu przed uruchomieniem jakiegokolwiek
+hooka, więc plugin widzi jeden kształt; `Meta.Dialect` zwraca `anthropic_messages` albo
+`gemini_generate_content`, gdy ma to znaczenie. Elementy inline `/v1/batches` przechodzą przez fazę `prompt`, gdy
 włączone jest `guardrails.enable_for_batch_processing`.
 
 ## Wykonywanie łańcucha
@@ -82,13 +82,13 @@ Każdy hook zwraca `pluginapi.Decision`:
 | `allow` | kontynuuj z edycjami już wprowadzonymi do wymiany | zerowa wartość `Decision` |
 | `block` | odrzuć z `Status`, `Code` i `Message` w natywnym formacie błędu endpointu | `Status` 400 w fazie prompt, 502 w fazach response i stream; `Code` `guardrail_blocked` |
 | `respond` | odpowiedz na request treścią `Response` jako zwykłą turą asystenta, HTTP 200 (dla requestów ze streamingiem – syntetyczny stream z jedną turą); w fazach response i stream `usage` providera zostaje zachowane w odpowiedzi, bo inferencja już się odbyła | `pluginapi.Respond(text)` buduje completion z jednym choice |
-| `warn` | kontynuuj; zapisz `Code`, `Message` i `Detail` w ścieżce audytu i dodaj `X-GoModel-Guardrail: warn; code=<code>` do odpowiedzi dla klienta | `Code` `guardrail_warning` |
+| `warn` | kontynuuj; zapisz `Code`, `Message` i `Detail` w logu requestów i dodaj `X-GoModel-Guardrail: warn; code=<code>` do odpowiedzi dla klienta | `Code` `guardrail_warning` |
 
 `respond` to „blokada z bezpiecznym komunikatem”, którą oferuje większość produktów
 typu guardrail: pętle agentów działają dalej, zamiast zwracać 4xx. Użyj `block`, gdy
 wywołujący powinien zobaczyć błąd.
 
-`Detail` jest zapisywane w rekordzie audytu i nie może zawierać sekretów.
+`Detail` jest zapisywane we wpisie logu requestów i nie może zawierać sekretów.
 
 `NoStore` w dowolnej decyzji wyłącza odpowiedź z
 [cache'u odpowiedzi](/pl/features/cache), dokładnego i semantycznego, więc następny request
@@ -99,10 +99,10 @@ wywołującego z powrotem do tekstu asystenta: kopia w cache przekazałaby ten t
 każdemu, kto wyśle następnym razem pasujący prompt. Flaga jest respektowana w każdej fazie
 i z każdej instancji requestu, niezależnie od scalonej decyzji.
 
-### Ścieżka audytu
+### Log requestów
 
 Każda instancja, która się wykonała, zostawia wynik na liście `data.guardrails`
-wpisu audytowego, w kolejności wykonania w fazach prompt, response i
+wpisu logu requestów, w kolejności wykonania w fazach prompt, response i
 stream, łącznie z cichymi decyzjami allow:
 
 | Pole | Znaczenie |
@@ -117,7 +117,7 @@ stream, łącznie z cichymi decyzjami allow:
 
 Skonfigurowany krok bez wyniku się nie wykonał: wcześniejsza blokada lub odpowiedź
 zakończyła request albo cache hit pominął wywołanie modelu. Dashboard
-koloruje wykres workflow wpisu audytowego na podstawie tej listy, a jego
+koloruje wykres workflow wpisu logu requestów na podstawie tej listy, a jego
 zakładka „Guardrails” wyświetla wyniki. Lista to ścieżka decyzji; opisane niżej
 rewizje requestu to ścieżka treści.
 
@@ -145,8 +145,8 @@ Każda instancja ma `fail_mode` i `timeout_ms`:
 | `fail_mode` | `closed`: błąd, panic lub timeout odrzuca request z HTTP 500 i kodem `plugin_failure`; `open`: zaloguj i kontynuuj tak, jakby instancja zwróciła allow | `closed` dla `prompt`, `response` i `stream` |
 | `timeout_ms` | górny limit dla każdego wywołania hooka instancji | `0` (brak timeoutu dla instancji) |
 
-Nazwa instancji przy błędzie fail-closed trafia do logów i rekordu
-audytu, nigdy do klienta. Panic wewnątrz pluginu jest przechwytywany i
+Nazwa instancji przy błędzie fail-closed trafia do logów i wpisu
+logu requestów, nigdy do klienta. Panic wewnątrz pluginu jest przechwytywany i
 traktowany jako błąd.
 
 **Timeouty są egzekwowane w momencie upływu terminu.** Hook dostaje kontekst, który
@@ -271,7 +271,7 @@ nagłówki HTTP razem z pierwszymi bajtami treści, a nie z góry, więc
 nagłówek `X-GoModel-Guardrail`, o ile buforowanie zakończyło się przed pierwszym
 komentarzem keep-alive (15 s). Ostrzeżenie podjęte później (w `OnStreamEnd` streamu
 `transform` albo po wysłaniu keep-alive) nie może zmienić już wysłanych nagłówków;
-nadal jest zapisywane w ścieżce audytu i logach.
+nadal jest zapisywane w logu requestów i logach.
 
 **Przerwanie streamu**: decyzja `terminate` w trybie `transform` albo
 `block`/`respond` z `OnStreamEnd` kończy stream z
@@ -291,7 +291,7 @@ requestu:
 | `Prompt` | `*Prompt` | konwersacja (`Messages` ze stabilnymi ID i typowanymi `Parts`: tekst, obraz, audio, plik, wywołanie narzędzia, wynik narzędzia, reasoning, odmowa, nieprzezroczysta część), `Tools`, `Params`, surowa treść. Edytuj przez `SetText`, `SetMedia`, `SetToolArguments`, `SetToolResult`, `Insert`, `Append`, `Remove`, `SetParam`; `TextTargets(roles...)` wyświetla każdą część tekstową, łącznie z tekstem wyników narzędzi, a `SetTargetText` zapisuje ją z powrotem |
 | `Response` | `*Completion` | odpowiedź, `nil` do fazy response: `Choices` z tym samym modelem `Part`, `Usage`, surowa treść. Edytuj przez `SetText`, `ReplaceText`, `SetFinishReason`, `SetToolArguments`; `TextTargets` i `SetTargetText` działają jak w `Prompt` |
 | `Stream` | `*StreamState` | dotychczas zebrany tekst dla każdego choice i liczba zdarzeń; `nil` dla requestów bez streamingu |
-| `Headers` | `*Headers` | `Request` (przychodzące, z zamaskowanymi danymi uwierzytelniającymi; edycje w fazie prompt dotyczą bieżącego requestu dla kolejnych pluginów i logowania requestu, a nie wywołania providera), `Response` (stosowane do odpowiedzi dla klienta; nagłówek ustawiony na pusty string jest usuwany, łącznie z tymi dodawanymi przez gateway, jak `X-Request-Id`), `Upstream` (zapisywane, w tym release nieprzekazywane dalej) |
+| `Headers` | `*Headers` | `Request` (przychodzące, z zamaskowanymi danymi uwierzytelniającymi; edycje w fazie prompt dotyczą bieżącego requestu dla kolejnych pluginów i logowania requestu, a nie wywołania providera), `Response` (stosowane do odpowiedzi dla klienta; nagłówek ustawiony na pusty string jest usuwany, łącznie z tymi dodawanymi przez gateway, jak `X-Request-Id`), `Upstream` (wysyłane z każdym wywołaniem providera w ramach requestu, które przechodzi przez klienta HTTP gatewaya; zobacz [Nagłówki upstream](#nagłówki-upstream)) |
 | `Values` | `Values` | zbiór danych na request współdzielony przez wszystkie hooki requestu; poprzedzaj klucze nazwą pluginu |
 
 Edycje przechodzą przez metody, a nie przypisania pól, więc GoModel ponownie koduje tylko
@@ -321,6 +321,77 @@ zastępuje się przez `SetToolResult`.
 `Meta.Cache.PlannedPrefixMessages` informuje plugin fazy prompt, ile początkowych
 wiadomości planer cache providera oznaczy jako prefiks w cache. Dopisywanie
 zachowuje cache; edycja wewnątrz prefiksu unieważnia go dla sesji.
+
+### Nagłówki upstream
+
+`Headers.Upstream` umieszcza nagłówek w samym wywołaniu providera: właściwość
+routingu lub rozliczeń na poziomie requestu, której oczekuje upstream, taka jak
+w Helicone, albo tag organizacyjny, po którym routuje gateway przed providerem.
+Dane uwierzytelniające providera nie należą tutaj: nagłówki z danymi
+uwierzytelniającymi są odrzucane, podobnie jak pozostałe nazwy należące do gatewaya,
+wymienione poniżej. Raz na request, na poziomie Debug, host loguje, ile nagłówków upstream
+zapisał pierwszy łańcuch, który je ustawia, nigdy ich wartości.
+Ustaw nagłówki w hooku fazy prompt, zanim wykona się wywołanie providera. Mapa
+już istnieje: wywołaj na niej `Set` zamiast przypisywać nową, aby nagłówki zapisane
+pod innymi nazwami przez wcześniejsze pluginy w łańcuchu zostały zachowane:
+
+```go
+func (p *tenantHint) OnPrompt(_ context.Context, x *pluginapi.Exchange) (pluginapi.Decision, error) {
+	x.Headers.Upstream.Set("Helicone-Property-Tenant", x.Meta.UserPath)
+	x.Headers.Upstream.Set("Helicone-Property-Request", x.Meta.RequestID)
+	return pluginapi.Allow(), nil
+}
+```
+
+Co gateway z nimi robi:
+
+- Każda próba providera w ramach requestu je przenosi, łącznie z failoverem do
+  innego providera. Trasy Responses `input_tokens` i `compact` same przechodzą fazę
+  prompt, więc ich wywołania providera też je przenoszą; `/v1/messages/count_tokens`
+  nie przechodzi żadnej fazy pluginów i nie przenosi żadnych. Każda próba wysyła je do upstreamu wybranego dla tej próby: failover może
+  rozwiązać się na innego providera i inny base URL, a nagłówki idą za nim. Każde
+  wywołanie, które przechodzi przez klienta HTTP gatewaya — provider `bedrock`, który
+  wywołuje Bedrock Runtime przez SDK AWS, ich nie przenosi, a `bedrock-mantle` tak.
+  Trafienie w cache odpowiedzi pomija wywołanie inferencji, więc nagłówki upstream
+  nie są wysyłane; wywołanie embeddingu przy wyszukiwaniu w cache semantycznym
+  należy do samego gatewaya i też ich nie przenosi. Nie są też wysyłane nagłówki elementów inline
+  w `/v1/batches`, które przechodzą fazę prompt, gdy
+  `guardrails.enable_for_batch_processing` jest włączone: jedno zgłoszenie batcha
+  obejmuje wiele elementów.
+- Inferencja, którą gateway wykonuje na własne potrzeby, ich nie przenosi. Sędzia
+  LLM guardraila wywołuje providera przez pluginowe `Host` w kontekście requestu,
+  a to wywołanie odrzuca te nagłówki: opisują providera klienta, a nie model, który
+  gateway wybrał dla guardraila.
+- Te nazwy są odrzucane, a nie scalane: nagłówki z danymi uwierzytelniającymi
+  (`Authorization`, `Proxy-Authorization`, `x-api-key`, `api-key`, `x-goog-api-key`,
+  `x-anthropic-api-key`, `xi-api-key`, `x-auth-token`, `x-access-token`,
+  `x-gomodel-key`, `Cookie`, `Set-Cookie` oraz klucze gatewayów AI, na które może
+  wskazywać base URL: `Helicone-Auth`, `cf-aig-authorization`, `x-portkey-api-key`,
+  `Ocp-Apim-Subscription-Key`), te, które określają połączenie (`Host`,
+  `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
+  `Proxy-Connection`, `Proxy-Authenticate`, `Te`, `Trailer`, `Upgrade`, `Expect`),
+  te, które opisują ciało zakodowane przez gateway (`Content-Type`,
+  `Content-Encoding`), `Accept-Encoding`, które negocjuje kompresję odpowiedzi,
+  `anthropic-beta`, które wybiera funkcje providera i musi zachować flagę
+  `oauth-2025-04-20` wymaganą przez dane uwierzytelniające subskrypcji, oraz
+  `Idempotency-Key`, który niesie własny klucz klienta. Nazwy są porównywane bez
+  rozróżniania wielkości liter, a `_` jest traktowane jak `-`, więc `X_Api_Key` też
+  jest odrzucany.
+- Każda inna nazwa trafia na wire z wartością pluginu, zastępując nagłówek
+  przenoszony przez request oraz ten, który provider ustawił sam. Nazwa bez wartości
+  usuwa ten nagłówek z wywołania; `Set(name, "")` wysyła go pusty. Chronione są tylko
+  nazwy wymienione powyżej; pozostałe nagłówki providera nie. Nazwa lub wartość,
+  która nie jest poprawnym HTTP, na przykład zawierająca znak nowej linii, jest
+  odrzucana z ostrzeżeniem; log nigdy nie zawiera wartości ani nazwy, jeśli to
+  ona jest niepoprawna.
+- Host scala nagłówki hooka ze stanem requestu, gdy faza się kończy, więc wartość
+  zapisana po wykonaniu wywołania providera — z hooka fazy response — już na nie nie
+  wpływa.
+
+**Aktualizacja z wydania, które te nagłówki rejestrowało, ale nie wysyłało.** Plugin,
+który ustawił `Headers.Upstream` już na takim wydaniu, miał wartości zapisane
+i odrzucone. Po aktualizacji po raz pierwszy docierają do providera lub proxy przed
+nim: sprawdź, czy upstream je akceptuje, zanim wdrożysz aktualizację.
 
 ## Konfiguracja
 
@@ -509,7 +580,7 @@ func (p *wordBlock) Manifest() pluginapi.Manifest {
 				Help: "Block rejects, respond answers with the message, warn records the match.",
 				Options: []pluginapi.Option{{Value: "block", Label: "Block"}, {Value: "respond", Label: "Respond"}, {Value: "warn", Label: "Warn"}},
 			},
-			{Key: "message", Label: "Message", Input: pluginapi.InputText, Default: "request blocked by policy", Help: "Error, reply, or audit note."},
+			{Key: "message", Label: "Message", Input: pluginapi.InputText, Default: "request blocked by policy", Help: "Error, reply, or request log note."},
 			pluginapi.BlockStatusField(),
 		},
 	}
@@ -591,7 +662,7 @@ Uwagi dla autorów:
 - `Host` przekazany do `Init` oferuje `Logger()` (wstępnie oznaczony pluginem i
   instancją), `Inference().Complete(...)` (chat completion przez
   gateway z originem `plugin`, w scope `<user path>/guardrails/<instance>`
-  na potrzeby budżetów i audytu), `Metrics()` (nazwy z prefiksem `plugin_<name>_`) oraz
+  na potrzeby budżetów i logu requestów), `Metrics()` (nazwy z prefiksem `plugin_<name>_`) oraz
   `HTTPClient()` do wywołań usług zewnętrznych, takich jak klasyfikator lub
   detektor PII. Klient jest współdzielony przez wszystkie instancje, korzysta ze
   zmiennych środowiskowych proxy i puli połączeń gatewaya i ma timeout 60 s jako

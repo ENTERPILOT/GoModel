@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/storage"
 )
 
@@ -52,8 +53,9 @@ type Config struct {
 	VersionCheck VersionCheckConfig `yaml:"version_check"`
 
 	// Offline is the one switch for air-gapped installs. It turns off every
-	// outbound call the gateway makes on its own: the update check and the
-	// remote model catalog download. Calls to configured providers and to
+	// outbound call the gateway makes on its own: the update check, the
+	// remote model catalog download, and the /models call allowlist providers
+	// make only for metadata. Inference calls to configured providers and to
 	// anything else the operator declared (OTLP, MCP upstreams, vector
 	// stores) are untouched. A catalog served from a local file keeps working.
 	// Default: false
@@ -84,6 +86,12 @@ type LoadResult struct {
 	// generation. Load leaves references in place; a distribution may Register
 	// more schemes in its configuration hook before ResolveSecrets runs.
 	Secrets *Secrets
+
+	// expanded holds the config.yaml strings environment expansion rewrote,
+	// as written, for ExportYAML. expandedUnknown reports that config.yaml
+	// parses only once expanded, so they are not known.
+	expanded        map[string]writtenScalar
+	expandedUnknown bool
 
 	secretsResolved bool
 	secretsErr      error
@@ -136,6 +144,8 @@ func buildDefaultConfig() *Config {
 			AllowPassthroughV1Alias: true,
 			RealtimeEnabled:         true,
 			AuthVerifyEnabled:       false,
+			AuthKeyPrefix:           authkeys.DefaultTokenPrefix,
+			APIKeyDeletionPolicy:    string(authkeys.DeletionPolicySoft),
 			StreamStallTimeout:      DefaultStreamStallTimeoutSeconds,
 			EnabledPassthroughProviders: []string{
 				"openai",
@@ -148,6 +158,7 @@ func buildDefaultConfig() *Config {
 				"llamacpp",
 				"llmd",
 				"deepseek",
+				"hetzner",
 				"edenai",
 				"jev",
 			},
@@ -157,7 +168,8 @@ func buildDefaultConfig() *Config {
 			KeepOnlyAliasesAtModelsEndpoint:     false,
 			VLLMDiscoveryCompat:                 false,
 			UnqualifiedModelIDsAtModelsEndpoint: false,
-			ConfiguredProviderModelsMode:        ConfiguredProviderModelsModeFallback,
+			ConfiguredProviderModelsMode:        DefaultConfiguredProviderModelsMode,
+			AllowlistUpstreamMetadata:           true,
 		},
 		Cache: CacheConfig{
 			Model: ModelCacheConfig{
@@ -189,6 +201,7 @@ func buildDefaultConfig() *Config {
 		Logging: LogConfig{
 			Enabled:               true,
 			LogBodies:             true,
+			LogEmbeddingBodies:    true,
 			LogImageBodiesScope:   ImageBodyScopeAll,
 			LogRevisionBodies:     true,
 			LogGuardrailSteps:     true,
@@ -212,6 +225,7 @@ func buildDefaultConfig() *Config {
 		Budgets: BudgetsConfig{
 			Enabled:                 true,
 			ProviderBilledCacheHits: true,
+			Alerts:                  defaultBudgetAlertsConfig(),
 		},
 		RateLimits: RateLimitsConfig{
 			Enabled:       true,
@@ -219,11 +233,16 @@ func buildDefaultConfig() *Config {
 		},
 		Metrics: MetricsConfig{
 			Endpoint: "/metrics",
+			CallerDimensions: MetricsCallerDimensionsConfig{
+				UserPathDepth: DefaultMetricsUserPathDepth,
+				MaxValues:     DefaultMetricsCallerMaxValues,
+			},
 		},
 		HTTP: HTTPConfig{
 			Timeout:               600,
 			ResponseHeaderTimeout: 600,
 			StreamIdleTimeout:     300,
+			MaxIdleConnsPerHost:   512,
 		},
 		Failover: FailoverConfig{
 			Enabled:     true,
@@ -254,7 +273,8 @@ func buildDefaultConfig() *Config {
 			BuiltinRules: true,
 		},
 		MCP: MCPConfig{
-			Enabled: true,
+			Enabled:       true,
+			ToolDiscovery: MCPToolDiscoveryOff,
 		},
 		VersionCheck: VersionCheckConfig{
 			Enabled:        true,
@@ -284,10 +304,11 @@ func Load() (*LoadResult, error) {
 		return nil, err
 	}
 
-	rawProviders, masterKeyUnresolved, err := applyYAML(cfg, strict)
+	layer, err := applyYAML(cfg, strict)
 	if err != nil {
 		return nil, err
 	}
+	rawProviders := layer.providers
 	yamlMasterKey := cfg.Server.MasterKey
 
 	if err := applyResponseSimpleEnv(&cfg.Cache.Response); err != nil {
@@ -354,7 +375,7 @@ func Load() (*LoadResult, error) {
 	// Expansion leaves an unset ${NAME} in config.yaml verbatim. As a master
 	// key, that text would be a password anyone who reads the file knows. A
 	// key from GOMODEL_MASTER_KEY replaces it and is used as-is.
-	if masterKeyUnresolved && cfg.Server.MasterKey != "" && cfg.Server.MasterKey == yamlMasterKey {
+	if layer.masterKeyUnresolved && cfg.Server.MasterKey != "" && cfg.Server.MasterKey == yamlMasterKey {
 		return nil, errors.New("server.master_key reads an environment variable that is not set; set it or remove server.master_key")
 	}
 	cfg.Server.BasePath = NormalizeBasePath(cfg.Server.BasePath)
@@ -362,6 +383,15 @@ func Load() (*LoadResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server.user_path_header: %w", err)
 	}
+	cfg.Server.AuthKeyPrefix, err = authkeys.NormalizeTokenPrefix(cfg.Server.AuthKeyPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server.auth_key_prefix (AUTH_KEY_PREFIX): %w", err)
+	}
+	deletionPolicy, err := authkeys.ParseDeletionPolicy(cfg.Server.APIKeyDeletionPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server.api_key_deletion_policy (API_KEY_DELETION_POLICY): %w", err)
+	}
+	cfg.Server.APIKeyDeletionPolicy = string(deletionPolicy)
 	cfg.Models.ConfiguredProviderModelsMode = ResolveConfiguredProviderModelsMode(cfg.Models.ConfiguredProviderModelsMode)
 	if !cfg.Models.ConfiguredProviderModelsMode.Valid() {
 		return nil, fmt.Errorf("models.configured_provider_models_mode must be one of: fallback, allowlist, merge")
@@ -409,9 +439,11 @@ func Load() (*LoadResult, error) {
 	}
 
 	return &LoadResult{
-		Config:       cfg,
-		RawProviders: rawProviders,
-		Secrets:      NewSecrets(),
+		Config:          cfg,
+		RawProviders:    rawProviders,
+		Secrets:         NewSecrets(),
+		expanded:        layer.expanded,
+		expandedUnknown: layer.expandedUnknown,
 	}, nil
 }
 
@@ -419,6 +451,17 @@ func Load() (*LoadResult, error) {
 var configFilePaths = []string{
 	"config/config.yaml",
 	"config.yaml",
+}
+
+// IsConfigFile reports whether info describes one of the config files Load
+// searches for.
+func IsConfigFile(info os.FileInfo) bool {
+	for _, path := range configFilePaths {
+		if candidate, err := os.Stat(path); err == nil && os.SameFile(info, candidate) {
+			return true
+		}
+	}
+	return false
 }
 
 const envConfigStrict = "CONFIG_STRICT"
@@ -446,8 +489,20 @@ func resolveConfigStrict() (bool, error) {
 	return strict, nil
 }
 
+// yamlLayer is what applyYAML read besides the settings it overlaid.
+type yamlLayer struct {
+	// providers is the raw provider map parsed from the providers: section.
+	providers map[string]RawProviderConfig
+	// masterKeyUnresolved reports whether server.master_key reads an unset
+	// variable.
+	masterKeyUnresolved bool
+	// expanded holds the strings environment expansion rewrote, as written;
+	// expandedUnknown reports that the file does not parse unexpanded.
+	expanded        map[string]writtenScalar
+	expandedUnknown bool
+}
+
 // applyYAML reads an optional config file and overlays it onto cfg.
-// Returns the raw provider map parsed from the providers: YAML section.
 // If no config file is found, this is a no-op (not an error).
 //
 // When strict, an unknown key is an error rather than a silently ignored one. A
@@ -455,14 +510,14 @@ func resolveConfigStrict() (bool, error) {
 // zero — otherwise parses as a null section plus unknown top-level keys, and the
 // gateway boots with none of the operator's providers. CONFIG_STRICT=false
 // downgrades unknown keys to warnings; malformed values stay fatal either way.
-func applyYAML(cfg *Config, strict bool) (map[string]RawProviderConfig, bool, error) {
+func applyYAML(cfg *Config, strict bool) (yamlLayer, error) {
 	path, data, err := readConfigFile()
 	if err != nil {
-		return nil, false, err
+		return yamlLayer{}, err
 	}
 	if data == nil {
 		slog.Info("no config file found; using defaults and environment", "searched", configFilePaths)
-		return map[string]RawProviderConfig{}, false, nil
+		return yamlLayer{providers: map[string]RawProviderConfig{}}, nil
 	}
 
 	// yamlTarget is a local struct that mirrors Config for YAML unmarshaling,
@@ -482,11 +537,11 @@ func applyYAML(cfg *Config, strict bool) (map[string]RawProviderConfig, bool, er
 	decodeErr := decoder.Decode(&target)
 	if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
 		if err := reportYAMLDecodeError(path, decodeErr, strict); err != nil {
-			return nil, false, err
+			return yamlLayer{}, err
 		}
 	}
 	if err := ensureSingleDocument(path, decoder); err != nil {
-		return nil, false, err
+		return yamlLayer{}, err
 	}
 
 	slog.Info("config file loaded", "path", path, "providers", len(target.RawProviders))
@@ -494,7 +549,13 @@ func applyYAML(cfg *Config, strict bool) (map[string]RawProviderConfig, bool, er
 	if target.RawProviders == nil {
 		target.RawProviders = map[string]RawProviderConfig{}
 	}
-	return target.RawProviders, masterKeyReadsUnsetVariable(data, cfg.Server.MasterKey), nil
+	expanded, ok := expandedScalars(data)
+	return yamlLayer{
+		providers:           target.RawProviders,
+		masterKeyUnresolved: masterKeyReadsUnsetVariable(data, cfg.Server.MasterKey),
+		expanded:            expanded,
+		expandedUnknown:     !ok,
+	}, nil
 }
 
 // masterKeyReadsUnsetVariable reports whether the master key decoded from

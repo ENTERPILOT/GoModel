@@ -1,6 +1,7 @@
 // Pure logic for the API Keys page.
 
 import * as m from "../../lib/paraglide/messages.js";
+import { authKeysNamed } from "../../lib/utils/authKeyLabels.js";
 import { modelSelectorOptions, parseModelSelectors } from "../../lib/utils/modelSelectors.js";
 import { filterFields } from "../../lib/utils/textMatch.js";
 
@@ -24,9 +25,15 @@ export function parseAuthKeyAllowedModels(value) {
   return parseModelSelectors(value);
 }
 
-// authKeySelectorOptions builds the allowed-models picker from the inventory.
-export function authKeySelectorOptions(models) {
-  return modelSelectorOptions(models, (name) => m.model_selectors_provider_all({ name }));
+// authKeySelectorOptions builds the allowed-models picker from the inventory
+// and the virtual models.
+export function authKeySelectorOptions(models, virtualModels = []) {
+  return modelSelectorOptions(
+    models,
+    (name) => m.model_selectors_provider_all({ name }),
+    virtualModels,
+    m.models_virtual_model(),
+  );
 }
 
 // parseAuthKeyLabels splits a comma-separated label string into a trimmed,
@@ -154,6 +161,30 @@ export function authKeyActive(key, now = Date.now()) {
   return !authKeyExpired(key, now);
 }
 
+// listedAuthKeys returns the keys the API Keys page lists under the gateway's
+// API_KEY_DELETION_POLICY: "soft-and-hide" drops deactivated keys, which stay
+// stored and in the admin API. Expired keys were never deleted, so they stay.
+export function listedAuthKeys(keys, deletionPolicy) {
+  const list = Array.isArray(keys) ? keys : [];
+  return deletionPolicy === "soft-and-hide" ? list.filter((key) => !authKeyDeactivated(key)) : list;
+}
+
+// duplicateNameWarning returns a non-blocking warning when `name` (trimmed,
+// case kept, as the backend compares it) is already another key's name, or
+// "" when it is free. Names need not be unique, so the warning never blocks
+// saving; it says whether the existing key is still active. `exceptID` leaves
+// out the key being renamed.
+export function duplicateNameWarning(keys, name, exceptID = "", now = Date.now()) {
+  const matches = authKeysNamed(keys, name, exceptID);
+  if (!matches.length) {
+    return "";
+  }
+  const trimmed = String(name).trim();
+  return matches.some((key) => authKeyActive(key, now))
+    ? m.api_keys_name_in_use_active({ name: trimmed })
+    : m.api_keys_name_in_use_inactive({ name: trimmed });
+}
+
 // authKeySearchFields lists the text the toolbar query matches against, one
 // entry per field so a fuzzy match cannot span two of them.
 function authKeySearchFields(key) {
@@ -254,9 +285,9 @@ export function countInactiveAuthKeys(keys, now = Date.now()) {
 export { labelChipStyle, labelColor } from "../../lib/utils/chartTheme.js";
 
 // lastUsedCellState picks the Last used column's state for one key. A key
-// with an audit entry shows its timestamp; an unavailable lookup yields
+// with a request log entry shows its timestamp; an unavailable lookup yields
 // "unavailable"; a successful lookup (even empty) with retention disabled
-// (0 days = keep audit data forever) means the key was never used; with a
+// (0 days = keep request log data forever) means the key was never used; with a
 // retention window the entry may have been purged; with a known lookup but
 // unknown window the state is "no_records".
 export function lastUsedCellState(lastUsedAt, retentionDays, lastUsedAvailable) {
@@ -267,9 +298,9 @@ export function lastUsedCellState(lastUsedAt, retentionDays, lastUsedAvailable) 
   return "no_records";
 }
 
-// retentionDaysFromConfig parses the audit retention window from the runtime
+// retentionDaysFromConfig parses the request log retention window from the runtime
 // config's LOGGING_RETENTION_DAYS value. Unknown or invalid values yield null;
-// 0 is meaningful — retention is disabled and audit data is kept forever.
+// 0 is meaningful — retention is disabled and request log data is kept forever.
 export function retentionDaysFromConfig(value) {
   const n = Math.trunc(Number(value));
   if (value === undefined || value === null || value === "" || !Number.isFinite(n) || n < 0) {

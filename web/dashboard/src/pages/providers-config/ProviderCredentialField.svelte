@@ -3,19 +3,30 @@
   // gateway serves for the selected provider type: label and hint from the
   // field's presentation, control from its shape (key list, enumeration,
   // multi-line secret, model list, plain text), and an inline message when it
-  // is at fault.
+  // is at fault. `collapsed` (the Advanced section) folds the hint and docs
+  // link behind a "?" toggle beside the label so the section stays scannable.
+  import EnabledToggle from "$lib/components/atoms/EnabledToggle.svelte";
+  import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
+  import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import ProviderModelsControl from "./ProviderModelsControl.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
+  import { providerCredentialProxyPerKey } from "./providersConfigLogic.js";
   import { Plus, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  let { field } = $props();
+  let { field, collapsed = false } = $props();
+
+  let helpOpen = $state(false);
 
   const id = $derived("provider-credential-" + field.name);
   const error = $derived(providersConfig.fieldErrors[field.name] || "");
-  const describedBy = $derived(error ? id + "-error" : field.hint ? id + "-hint" : undefined);
+  const hasHelp = $derived(Boolean(field.hint || field.docsUrl));
+  const showHelp = $derived(hasHelp && (!collapsed || helpOpen));
+  const describedBy = $derived(
+    error ? id + "-error" : showHelp && field.hint ? id + "-hint" : undefined,
+  );
 
   // The schema lists a field's canonical values, not every value its provider
   // accepts (`openai_compatible` and `compat` mean the same thing to Gemini).
@@ -30,16 +41,45 @@
     return [...field.options, stored];
   });
 
+  // The proxy field is one proxy for the provider, or one per API key once
+  // there are several keys to tell apart.
+  const proxyPerKey = $derived(providerCredentialProxyPerKey(providersConfig.form));
+  const proxyModeOptions = $derived([
+    { value: "all", label: m.providers_proxy_url_mode_all() },
+    { value: "keys", label: m.providers_proxy_url_mode_keys() },
+  ]);
+
   function onInput() {
     providersConfig.clearFieldError(field.name);
   }
 </script>
 
 <div class="form-field">
-  <label class="form-field-label" for={id}>
-    {field.label}
-    {#if field.required}<span class="form-field-required" aria-hidden="true">*</span>{/if}
-  </label>
+  <div class="form-field-label-row">
+    <label class="form-field-label" for={id}>
+      {field.label}
+      {#if field.required}<span class="form-field-required" aria-hidden="true">*</span>{/if}
+    </label>
+    {#if collapsed && hasHelp}
+      <InlineHelpSection
+        copyId={id + "-hint"}
+        label={field.label + " help"}
+        external
+        bind:open={helpOpen}
+      />
+    {:else if field.docsUrl}
+      <a
+        class="inline-help-toggle form-field-docs-help"
+        href={field.docsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={field.docsLabel}
+        title={field.docsLabel}
+      >
+        <span class="inline-help-toggle-icon" aria-hidden="true">?</span>
+      </a>
+    {/if}
+  </div>
 
   {#if field.control === "keys"}
     <div class="vm-target-list">
@@ -77,6 +117,50 @@
         <span>{m.providers_add_key()}</span>
       </button>
     </div>
+  {:else if field.control === "proxy"}
+    {#if proxyPerKey}
+      <div class="vm-target-list">
+        {#each providersConfig.form.api_keys as key, index (index)}
+          <div class="vm-target-row">
+            <span class="mono provider-proxy-key" title={key.value.trim()}>
+              {key.value.trim() || m.providers_api_key({ number: index + 1 })}
+            </span>
+            <input
+              id={index === 0 ? id : id + "-" + index}
+              type="text"
+              class="mono vm-target-model"
+              placeholder={field.placeholder || ""}
+              aria-label={m.providers_proxy_url_for_key({ number: index + 1 })}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={index === 0 ? describedBy : undefined}
+              bind:value={key.proxy}
+              oninput={onInput}
+            />
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <input
+        {id}
+        type="text"
+        class="mono"
+        placeholder={field.placeholder || ""}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={describedBy}
+        bind:value={providersConfig.form.proxy_url}
+        oninput={onInput}
+      />
+    {/if}
+    {#if proxyPerKey || providersConfig.form.api_keys.length > 1}
+      <div class="failover-target-actions">
+        <SegmentedControl
+          options={proxyModeOptions}
+          value={proxyPerKey ? "keys" : "all"}
+          ariaLabel={m.providers_proxy_url_mode()}
+          onchange={(mode) => providersConfig.setProxyPerKey(mode === "keys")}
+        />
+      </div>
+    {/if}
   {:else if field.control === "models"}
     <ProviderModelsControl {id} invalid={Boolean(error)} {describedBy} />
   {:else if field.control === "select"}
@@ -94,14 +178,19 @@
       {/each}
     </select>
   {:else if field.control === "checkbox"}
-    <input
-      {id}
-      type="checkbox"
-      aria-invalid={error ? "true" : undefined}
-      aria-describedby={describedBy}
-      bind:checked={providersConfig.form[field.name]}
-      onchange={onInput}
-    />
+    <div class="form-field-switch">
+      <EnabledToggle
+        {id}
+        enabled={Boolean(providersConfig.form[field.name])}
+        label={field.label}
+        text={providersConfig.form[field.name] ? m.common_enabled() : m.common_disabled()}
+        aria-describedby={describedBy}
+        onclick={() => {
+          providersConfig.form[field.name] = !providersConfig.form[field.name];
+          onInput();
+        }}
+      />
+    </div>
   {:else if field.control === "textarea"}
     <textarea
       {id}
@@ -128,7 +217,43 @@
 
   {#if error}
     <small class="form-field-error" id={id + "-error"} role="alert">{error}</small>
-  {:else if field.hint}
-    <small class="form-hint" id={id + "-hint"}>{field.hint}</small>
+  {/if}
+  <!-- Collapsed help stays in the DOM (hidden) so the toggle's aria-controls
+       resolves, and an opened toggle shows it even beside an error. -->
+  {#if hasHelp && (collapsed || !error)}
+    <small class="form-hint" id={id + "-hint"} hidden={!showHelp}>
+      {field.hint}
+      {#if collapsed && field.docsUrl}
+        <a href={field.docsUrl} target="_blank" rel="noopener noreferrer">{field.docsLabel}</a>
+      {/if}
+    </small>
   {/if}
 </div>
+
+<style>
+  /* Keeps the docs "?" beside the label: .form-field stacks its children. */
+  .form-field-label-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* .form-field stretches its children; keep the switch at its own width. */
+  .form-field-switch {
+    display: flex;
+  }
+
+  .form-field-docs-help {
+    text-decoration: none;
+  }
+
+  /* Names the key a proxy row belongs to; a long key is cut, not wrapped. */
+  .provider-proxy-key {
+    flex: 0 0 11rem;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>

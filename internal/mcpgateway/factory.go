@@ -2,7 +2,6 @@ package mcpgateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,14 +37,10 @@ func (r *Result) Close() error {
 		if r.Service != nil {
 			r.Service.Close()
 		}
-		var errs []error
 		if r.Store != nil {
 			if err := r.Store.Close(); err != nil {
-				errs = append(errs, fmt.Errorf("store close: %w", err))
+				r.closeErr = fmt.Errorf("store close: %w", err)
 			}
-		}
-		if len(errs) > 0 {
-			r.closeErr = fmt.Errorf("close errors: %w", errors.Join(errs...))
 		}
 	})
 	return r.closeErr
@@ -83,6 +78,21 @@ func Reencrypt(ctx context.Context, shared storage.Storage, box *encryption.Box)
 	return (&sealedStore{Store: store, box: box, swap: swap}).reencrypt(ctx, swap)
 }
 
+// ReencryptOAuth seals every stored MCP OAuth sign-in that is in plaintext
+// or sealed with a data key other than box's active one.
+func ReencryptOAuth(ctx context.Context, shared storage.Storage, box *encryption.Box) (encryption.Report, error) {
+	store, err := createStore(ctx, shared)
+	if err != nil {
+		return encryption.Report{Entity: "mcp_server_oauth"}, err
+	}
+	defer func() { _ = store.Close() }()
+	oauth := newOAuthStore(store, box)
+	if oauth == nil {
+		return encryption.Report{Entity: "mcp_server_oauth"}, fmt.Errorf("mcp server store %T cannot hold oauth records", store)
+	}
+	return oauth.reencrypt(ctx)
+}
+
 func newResult(ctx context.Context, cfg *config.Config, storeConn storage.Storage, box *encryption.Box, httpClient *http.Client, usageLogger usage.LoggerInterface, secrets *config.Secrets, providerServers map[string]config.MCPServerConfig, sessions ext.SharedStore) (*Result, error) {
 	rawStore, err := createStore(ctx, storeConn)
 	if err != nil {
@@ -118,6 +128,9 @@ func newResult(ctx context.Context, cfg *config.Config, storeConn storage.Storag
 		ToolDiscovery:   cfg.MCP.ToolDiscovery,
 		Secrets:         secrets,
 		SharedStore:     sessions,
+		// OAuth records are sealed as a whole: they hold tokens and client
+		// secrets.
+		oauthStore: newOAuthStore(rawStore, box),
 	})
 	if err != nil {
 		return nil, err
@@ -171,4 +184,27 @@ func createStore(ctx context.Context, store storage.Storage) (Store, error) {
 func virtualStoreOf(store Store) VirtualStore {
 	virtualStore, _ := store.(VirtualStore)
 	return virtualStore
+}
+
+// ListStored returns the MCP servers and virtual servers saved in the
+// dashboard, header secrets unsealed with box and references unresolved.
+func ListStored(ctx context.Context, shared storage.Storage, box *encryption.Box) ([]ManagedServer, []ManagedVirtualServer, error) {
+	rawStore, err := createStore(ctx, shared)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rawStore.Close() }()
+	servers, err := sealStore(rawStore, box).List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	virtualStore := virtualStoreOf(rawStore)
+	if virtualStore == nil {
+		return servers, nil, nil
+	}
+	virtual, err := virtualStore.ListVirtual(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return servers, virtual, nil
 }

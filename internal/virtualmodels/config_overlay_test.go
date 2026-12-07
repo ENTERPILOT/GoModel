@@ -22,13 +22,13 @@ func TestConfigModels_Conversion(t *testing.T) {
 	t.Parallel()
 	enabled := false
 	got := mustConfigModels(t, []config.VirtualModelConfig{
-		{Source: "alias", Target: "openai/gpt-4o", Slowdown: new(0.5)},
+		{Source: "alias", Target: "openai/gpt-4o", Slowdown: new(0.5), Timeout: new(300), ResponseHeaderTimeout: new(20)},
 		{
 			Source:   "smart",
 			Strategy: StrategyCost,
 			Targets: []config.VirtualModelTargetConfig{
 				{Provider: "openai", Model: "gpt-4o", Weight: 2},
-				{Model: "groq/llama"},
+				{Model: "groq/llama", ReasoningEffort: "low"},
 			},
 		},
 		{Source: "off", Target: "openai/gpt-4o", Enabled: &enabled},
@@ -38,11 +38,16 @@ func TestConfigModels_Conversion(t *testing.T) {
 	require.Equal(t, "openai/gpt-4o", got[0].Targets[0].Model)
 	require.NotNil(t, got[0].Slowdown)
 	require.Equal(t, 0.5, *got[0].Slowdown)
+	require.NotNil(t, got[0].Timeout)
+	require.Equal(t, 300, *got[0].Timeout)
+	require.NotNil(t, got[0].ResponseHeaderTimeout)
+	require.Equal(t, 20, *got[0].ResponseHeaderTimeout)
 	require.True(t, got[0].Enabled)
 	require.True(t, got[0].Managed, "shorthand target conversion = %#v", got[0])
 	require.Len(t, got[1].Targets, 2)
 	require.Equal(t, StrategyCost, got[1].Strategy)
 	require.Equal(t, float64(2), got[1].Targets[0].Weight, "multi-target conversion = %#v", got[1])
+	require.Equal(t, "low", got[1].Targets[1].ReasoningEffort)
 	require.False(t, got[2].Enabled, "explicit enabled=false not honored: %#v", got[2])
 }
 

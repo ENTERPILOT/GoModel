@@ -25,6 +25,7 @@ type MCPServerAdmin interface {
 	Delete(ctx context.Context, name string) error
 	Reconnect(ctx context.Context, name string) (mcpgateway.ServerView, error)
 	Catalog(name string) (mcpgateway.CatalogView, bool)
+	ToolCatalog(filter mcpgateway.ToolCatalogFilter) (mcpgateway.ToolCatalog, error)
 	IsVirtual(name string) bool
 	IsManagedVirtual(name string) bool
 	VirtualViews() []mcpgateway.VirtualServerView
@@ -82,6 +83,10 @@ type mcpServerViewResponse struct {
 	PromptCount         int               `json:"prompt_count"`
 	ResourceCount       int               `json:"resource_count"`
 	ConnectedAt         *time.Time        `json:"connected_at,omitempty"`
+	// AuthRequired reports that the server answered 401 to the last connect.
+	AuthRequired bool `json:"auth_required,omitempty"`
+	// OAuth is the operator sign-in state; absent when never signed in.
+	OAuth *mcpOAuthViewResponse `json:"oauth,omitempty"`
 }
 
 // ListMCPServers handles GET /admin/mcp-servers.
@@ -206,7 +211,7 @@ func (h *Handler) ReconnectMCPServer(c *echo.Context) error {
 		return handleError(c, featureUnavailableError("mcp gateway feature is unavailable"))
 	}
 
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
@@ -237,7 +242,7 @@ func (h *Handler) MCPServerCatalog(c *echo.Context) error {
 	if h.mcpServers == nil {
 		return handleError(c, featureUnavailableError("mcp gateway feature is unavailable"))
 	}
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
@@ -351,6 +356,8 @@ func (h *Handler) mcpServerView(view mcpgateway.ServerView) mcpServerViewRespons
 		ExcludedToolCount:   view.ExcludedToolCount,
 		PromptCount:         view.PromptCount,
 		ResourceCount:       view.ResourceCount,
+		AuthRequired:        view.AuthRequired,
+		OAuth:               mcpOAuthView(view.OAuth),
 	}
 	if !view.ConnectedAt.IsZero() {
 		connectedAt := view.ConnectedAt

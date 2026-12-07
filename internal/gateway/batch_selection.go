@@ -88,7 +88,7 @@ func DetermineBatchExecutionSelectionWithAuthorizerAndInputFileResolver(
 			return BatchExecutionSelection{}, core.NewModelNotFoundError(model)
 		}
 		if authorizer != nil {
-			if err := authorizer.ValidateModelAccess(ctx, resolvedSelector); err != nil {
+			if err := authorizer.ValidateModelAccess(ctx, requested, resolvedSelector); err != nil {
 				return BatchExecutionSelection{}, err
 			}
 		}

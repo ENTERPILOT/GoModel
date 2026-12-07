@@ -3,13 +3,16 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
@@ -39,7 +42,7 @@ type authKeyResponse struct {
 	EffectiveModels []string `json:"effective_models"`
 	// LastUsedAvailable reports whether the last-used lookup ran successfully
 	// for this response (even when it found no entries). Without it the
-	// dashboard cannot tell "audit has nothing for this key" from "audit data
+	// dashboard cannot tell "the request log has nothing for this key" from "request log data
 	// was unavailable".
 	LastUsedAvailable bool `json:"last_used_available,omitempty"`
 }
@@ -71,14 +74,14 @@ func (h *Handler) ListAuthKeys(c *echo.Context) error {
 		}
 		row.EffectiveModels = h.effectiveModels(ctx, catalog)
 	}
-	// Last-used timestamps come from the audit log (the only write-time record
+	// Last-used timestamps come from the request log (the only write-time record
 	// of key activity). The availability flag distinguishes a successful
-	// lookup with no entries from an unavailable audit store: a lookup failure
+	// lookup with no entries from an unavailable request log store: a lookup failure
 	// degrades to no last_used_at fields — the dashboard shows its honest
 	// fallback states instead.
 	lastUsedAvailable := false
-	if h.auditReader != nil && len(keyIDs) > 0 {
-		lastUsed, err := h.auditReader.GetLastUsedByAuthKeys(c.Request().Context(), keyIDs)
+	if h.requestLogReader != nil && len(keyIDs) > 0 {
+		lastUsed, err := h.requestLogReader.GetLastUsedByAuthKeys(c.Request().Context(), keyIDs)
 		if err != nil {
 			slog.Warn("failed to load auth key last used", "error", err)
 		} else {
@@ -119,10 +122,13 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
-	if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
 	if err := requirePassthroughGrantScope(c, req.PassthroughAccess); err != nil {
+		return handleError(c, err)
+	}
+	if err := requireAccessFlagsGrant(c, userPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
 		return handleError(c, err)
 	}
 
@@ -175,23 +181,41 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
 
-	allowedModels, err := h.normalizeAllowedModels(h.virtualModelTargets(req.AllowedModels))
+	imported, err := h.importAllowedModels(req.AllowedModels)
+	if err != nil {
+		return handleError(c, err)
+	}
+	allowedModels, err := h.normalizeAllowedModels(imported)
 	if err != nil {
 		return handleError(c, err)
 	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models, and since importing a token again
-	// updates the key stored under its hash, that key must not be the caller.
+	// must stay within the caller's models and the access flags it may hand
+	// out.
 	if req.Enabled == nil || *req.Enabled {
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
-		if id, ok := h.authKeys.IDBySecretHash(req.SecretHash); ok {
-			if err := requireNotOwnAuthKey(c, id); err != nil {
-				return handleError(c, err)
-			}
+		if err := requireAccessFlagsGrant(c, req.UserPath, req.DashboardAccess, req.PassthroughAccess); err != nil {
+			return handleError(c, err)
 		}
+	}
+	// Importing a token again updates the key stored under its hash, so that
+	// key must not be the caller. The update keeps the access flags the key
+	// has and moves it to the path in the request, so the flags it ends up
+	// with count, not only the ones the request names: otherwise moving a
+	// subtree's dashboard key to "/" would make it a gateway admin. The
+	// service asks at the write, with the key as stored, because the key may
+	// be one another instance imported that this one has not loaded yet.
+	var refused error
+	authorizeUpdate := func(existing authkeys.AuthKey) error {
+		if refused = requireNotOwnAuthKey(c, existing.ID); refused == nil {
+			refused = requireAccessFlagsGrant(c, req.UserPath,
+				req.DashboardAccess || existing.DashboardAccess,
+				req.PassthroughAccess || existing.PassthroughAccess)
+		}
+		return refused
 	}
 
 	view, outcome, err := h.authKeys.Import(c.Request().Context(), authkeys.ImportInput{
@@ -207,7 +231,11 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 		SecretHash:        req.SecretHash,
 		RedactedValue:     req.RedactedValue,
 		Disabled:          req.Enabled != nil && !*req.Enabled,
+		AuthorizeUpdate:   authorizeUpdate,
 	})
+	if refused != nil {
+		return handleError(c, refused)
+	}
 	if errors.Is(err, authkeys.ErrSecretHashExists) {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusConflict, err.Error(), err).WithCode("auth_key_exists"))
 	}
@@ -223,25 +251,61 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, view)
 }
 
-// virtualModelTargets replaces each virtual model name with the concrete
-// models it routes to. A LiteLLM key's model list names model groups, which
-// the config converter turned into virtual models, while allowlists match
-// the model a virtual model resolves to.
-func (h *Handler) virtualModelTargets(selectors []string) []string {
+// importAllowedModels prepares an imported key's model list. A LiteLLM key
+// names model groups, which the config converter turned into virtual models.
+// Such a name stays as it is, so the key may call the virtual model but not
+// the models behind it, as in LiteLLM. A name that also matches a routable
+// model, such as a group called gpt-4o, would grant that model and any other
+// provider's model of that name, so it is replaced with the models the
+// virtual model routes to instead. With no target to put in its place, the
+// import is refused rather than granting the colliding model.
+func (h *Handler) importAllowedModels(selectors []string) ([]string, error) {
 	if h.virtualModels == nil {
-		return selectors
+		return selectors, nil
+	}
+	var routable []core.ModelSelector
+	if h.registry != nil {
+		// Every routable model, so a provider that is briefly down still
+		// counts: its models stay reachable by a direct request.
+		routable = h.registry.RoutableModelSelectors()
 	}
 	out := make([]string, 0, len(selectors))
 	for _, selector := range selectors {
-		// A virtual model with no target keeps its name, which matches
-		// nothing, so the key never ends up with an empty, unrestricted list.
-		if targets, ok := h.virtualModels.TargetModels(selector); ok && len(targets) > 0 {
-			out = append(out, targets...)
+		targets, ok := h.virtualModels.TargetModels(selector)
+		if !ok || !matchesAny(selector, routable) {
+			// A virtual model with no target keeps its name, which matches
+			// nothing, so the key never ends up with an empty, unrestricted
+			// list.
+			out = append(out, selector)
 			continue
 		}
-		out = append(out, selector)
+		if len(targets) == 0 {
+			return nil, core.NewInvalidRequestError(fmt.Sprintf(
+				"allowed model %q names a virtual model with no target and also matches a provider model", selector), nil)
+		}
+		out = append(out, targets...)
 	}
-	return out
+	return out, nil
+}
+
+// matchesAny reports whether the allowlist entry matches a catalog model.
+func matchesAny(entry string, catalog []core.ModelSelector) bool {
+	return slices.ContainsFunc(catalog, func(selector core.ModelSelector) bool {
+		return users.Matches([]string{entry}, selector)
+	})
+}
+
+type updateAuthKeyNameRequest struct {
+	Name string `json:"name"`
+}
+
+// UpdateAuthKeyName handles PUT /admin/auth-keys/:id/name. The name is
+// trimmed, must not be empty, and need not be unique.
+func (h *Handler) UpdateAuthKeyName(c *echo.Context) error {
+	var req updateAuthKeyNameRequest
+	return h.updateAuthKey(c, &req, func(ctx context.Context, id string) (*authkeys.View, error) {
+		return h.authKeys.UpdateName(ctx, id, req.Name)
+	})
 }
 
 type updateAuthKeyLabelsRequest struct {
@@ -276,7 +340,7 @@ func (h *Handler) UpdateAuthKeyAllowedModels(c *echo.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
+		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return nil, err
 		}
 		return h.authKeys.UpdateAllowedModels(ctx, id, allowedModels)
@@ -310,7 +374,7 @@ func (h *Handler) UpdateAuthKeyDashboardAccess(c *echo.Context) error {
 		if req.DashboardAccess == nil {
 			return nil, validation.NewError("dashboard_access is required", nil)
 		}
-		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess)
+		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess, authKeyInScope(c))
 	})
 }
 
@@ -332,7 +396,7 @@ func (h *Handler) UpdateAuthKeyPassthroughAccess(c *echo.Context) error {
 		if err := requirePassthroughGrantScope(c, *req.PassthroughAccess); err != nil {
 			return nil, err
 		}
-		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess)
+		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess, authKeyInScope(c))
 	})
 }
 
@@ -346,11 +410,29 @@ func requirePassthroughGrantScope(c *echo.Context, grant bool) error {
 	return nil
 }
 
+// requireAccessFlagsGrant lets an identity limited to named permissions hand
+// out dashboard or passthrough access only when it holds keys:grant_access:
+// over the key's user path for dashboard access, since such a key is an
+// admin of that subtree, and over the whole gateway for passthrough access,
+// which reaches the shared provider account past any user path. keys:write
+// alone must not give either away.
+func requireAccessFlagsGrant(c *echo.Context, userPath string, dashboardAccess, passthroughAccess bool) error {
+	if passthroughAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, "")
+	}
+	if dashboardAccess {
+		return requirePermissionOver(c, ext.AdminKeysGrantAccess, userPath)
+	}
+	return nil
+}
+
 // requireAllowedModelsWithinCaller keeps a credential that is itself limited
 // to a model allowlist from issuing broader keys: every selector in the
 // target allowlist must permit only models the caller's own allowlist
-// permits, and an empty target allowlist counts as every model.
-func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
+// permits, and an empty target allowlist counts as every model. A virtual
+// model may route anywhere, now or after an edit, so only a caller whose own
+// list names it, or allows every model, may grant it.
+func (h *Handler) requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) error {
 	callerModels := core.GetCredentialAllowedModels(c.Request().Context())
 	if len(callerModels) == 0 {
 		return nil
@@ -361,7 +443,11 @@ func requireAllowedModelsWithinCaller(c *echo.Context, allowedModels []string) e
 		allowedModels = []string{"/"}
 	}
 	for _, model := range allowedModels {
-		if !users.Covers(callerModels, model) {
+		covered := users.Covers(callerModels, model)
+		if h.virtualModels != nil && h.virtualModels.IsVirtualModel(model) {
+			covered = users.Covers(callerModels, "/") || users.Names(callerModels, model)
+		}
+		if !covered {
 			return allowedModelsOutOfScopeError()
 		}
 	}
@@ -373,8 +459,8 @@ func allowedModelsOutOfScopeError() error {
 		WithCode(codeAllowedModelsOutOfScope)
 }
 
-// requireNotOwnAuthKey stops a managed key from changing its own labels,
-// model allowlist, or access flags, so it cannot lift restrictions placed on
+// requireNotOwnAuthKey stops a managed key from changing its own name,
+// labels, model allowlist, or access flags, so it cannot lift restrictions placed on
 // it. Deactivating itself stays allowed.
 func requireNotOwnAuthKey(c *echo.Context, id string) error {
 	if own := core.GetAuthKeyID(c.Request().Context()); own != "" && own == id {
@@ -413,10 +499,17 @@ func (h *Handler) updateAuthKey(c *echo.Context, req any, update func(ctx contex
 		}
 		return handleError(c, authKeyWriteError(err))
 	}
+	// An import running alongside may have moved the key out of the caller's
+	// scope; the write stands, but its new place is not the caller's to see.
+	if view != nil && !requestScope(c).Allows(view.UserPath) {
+		return handleError(c, core.NewNotFoundError("auth key not found: "+id))
+	}
 	return c.JSON(http.StatusOK, view)
 }
 
-// DeactivateAuthKey handles POST /admin/auth-keys/:id/deactivate
+// DeactivateAuthKey handles POST /admin/auth-keys/:id/deactivate. The key
+// stops authenticating; the deletion policy (API_KEY_DELETION_POLICY) decides
+// whether its record is kept or removed.
 func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 	var unavailableErr error
 	var deactivate func(context.Context, string) error
@@ -427,10 +520,23 @@ func (h *Handler) DeactivateAuthKey(c *echo.Context) error {
 			if err := h.requireAuthKeyInScope(c, id); err != nil {
 				return err
 			}
-			return h.authKeys.Deactivate(ctx, id)
+			return h.authKeys.Delete(ctx, id)
 		}
 	}
 	return deactivateByID(c, unavailableErr, "auth key", authkeys.ErrNotFound, "auth key not found: ", deactivate, authKeyWriteError)
+}
+
+// authKeyInScope is the check an access-flag write runs on the key it is
+// about to change: a key outside the caller's scope is not found. It runs
+// again when another instance moved the key since this one last read it.
+func authKeyInScope(c *echo.Context) func(authkeys.AuthKey) error {
+	scope := requestScope(c)
+	return func(key authkeys.AuthKey) error {
+		if !scope.Allows(key.UserPath) {
+			return authkeys.ErrNotFound
+		}
+		return nil
+	}
 }
 
 // requireAuthKeyInScope hides keys bound outside the caller's scope behind

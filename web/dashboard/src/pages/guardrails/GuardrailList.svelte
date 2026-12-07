@@ -7,12 +7,15 @@
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { guardrailsStore as store } from "./guardrails.svelte.js";
   import { guardrailDegraded } from "./guardrails-logic.js";
   import { phaseLabel } from "$lib/utils/pluginPhases.js";
   import { formatNumber } from "$lib/utils/format.js";
   import { Pencil, Plus, ShieldCheck, X } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
+
+  const canWrite = $derived(access.canGlobally("guardrails:write"));
 </script>
 
 <section class="settings-panel settings-guardrails-list">
@@ -26,6 +29,7 @@
         {m.guardrails_instances_help()}
       </p>
     </div>
+    {#if canWrite}
     <button
       type="button"
       class="btn btn-primary btn-with-icon guardrail-create-btn"
@@ -35,6 +39,7 @@
       <Icon icon={Plus} class="form-action-icon" />
       <span>{m.guardrails_create()}</span>
     </button>
+    {/if}
   </div>
 
   {#if store.available}
@@ -107,6 +112,7 @@
               </td>
               <td class="col-actions">
                 <div class="alias-actions-cell model-list-actions">
+                  {#if canWrite}
                   <TableActionButton
                     label={m.guardrails_edit_action({ name: guardrail.name })}
                     class="table-icon-btn"
@@ -124,6 +130,7 @@
                   >
                     <Icon icon={X} class="table-icon-svg" />
                   </TableActionButton>
+                  {/if}
                 </div>
               </td>
             </tr>

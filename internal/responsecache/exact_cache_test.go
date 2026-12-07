@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/cache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -38,15 +39,22 @@ type blockingMissExchange struct {
 	contextCalls atomic.Int32
 }
 
-// Context deliberately signals on StoreAfter's second Context call: the first
-// reads the workflow and the second occurs after a follower joins the wait.
-// Update this helper if StoreAfter's pre-wait call count changes.
+// Context deliberately signals on the second Context call of storeAfter: the
+// first reads the workflow while deriving the key and the second occurs after
+// a follower joins the wait. Update this helper if that pre-wait call count
+// changes.
 func (e *blockingMissExchange) Context() context.Context {
 	if e.joined != nil && e.contextCalls.Add(1) == 2 {
 		close(e.joined)
 	}
 	return e.ctx
 }
+
+// storeAfter runs StoreAfter under the key handle derives for ex.
+func storeAfter(m *simpleCacheMiddleware, ex exchange, body []byte, next func() error) error {
+	return m.StoreAfter(ex, m.exactCacheKey(ex, body), body, next)
+}
+
 func (e *blockingMissExchange) Path() string                           { return "/v1/chat/completions" }
 func (e *blockingMissExchange) Method() string                         { return http.MethodPost }
 func (e *blockingMissExchange) RequestHeader(string) string            { return "" }
@@ -209,7 +217,7 @@ func TestStoreAfter_CoalescesConcurrentIdenticalMisses(t *testing.T) {
 	errs := make([]error, requests)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		errs[0] = m.StoreAfter(&blockingMissExchange{
+		errs[0] = storeAfter(m, &blockingMissExchange{
 			ctx: context.Background(), started: started, release: release,
 		}, body, func() error {
 			calls.Add(1)
@@ -222,7 +230,7 @@ func TestStoreAfter_CoalescesConcurrentIdenticalMisses(t *testing.T) {
 	for i := 1; i < requests; i++ {
 		joined[i-1] = make(chan struct{})
 		wg.Go(func() {
-			errs[i] = m.StoreAfter(&blockingMissExchange{
+			errs[i] = storeAfter(m, &blockingMissExchange{
 				ctx: context.Background(), joined: joined[i-1],
 			}, body, func() error {
 				calls.Add(1)
@@ -251,7 +259,7 @@ func TestStoreAfter_CanceledFollowerDoesNotWaitForLeader(t *testing.T) {
 	release := make(chan struct{})
 	leaderDone := make(chan error, 1)
 	go func() {
-		leaderDone <- m.StoreAfter(&blockingMissExchange{
+		leaderDone <- storeAfter(m, &blockingMissExchange{
 			ctx: context.Background(), started: started, release: release,
 		}, body, func() error { return nil })
 	}()
@@ -260,7 +268,7 @@ func TestStoreAfter_CanceledFollowerDoesNotWaitForLeader(t *testing.T) {
 	followerCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	follower := &blockingMissExchange{ctx: followerCtx}
-	err := m.StoreAfter(follower, body, func() error { return nil })
+	err := storeAfter(m, follower, body, func() error { return nil })
 	require.ErrorIs(t, err, context.Canceled)
 
 	close(release)
@@ -277,7 +285,7 @@ func TestStoreAfter_LeaderErrorIsNotFannedOut(t *testing.T) {
 	leaderErr := errors.New("first provider failed")
 	leaderDone := make(chan error, 1)
 	go func() {
-		leaderDone <- m.StoreAfter(&blockingMissExchange{
+		leaderDone <- storeAfter(m, &blockingMissExchange{
 			ctx: context.Background(), started: started, release: release,
 		}, body, func() error { return leaderErr })
 	}()
@@ -291,7 +299,7 @@ func TestStoreAfter_LeaderErrorIsNotFannedOut(t *testing.T) {
 	for i := range followers {
 		joined[i] = make(chan struct{})
 		wg.Go(func() {
-			errs[i] = m.StoreAfter(&blockingMissExchange{
+			errs[i] = storeAfter(m, &blockingMissExchange{
 				ctx: context.Background(), joined: joined[i],
 			}, body, func() error {
 				followerCalls.Add(1)
@@ -322,7 +330,7 @@ func TestStoreAfter_CacheableFollowerStoresAfterNonCacheableLeader(t *testing.T)
 	release := make(chan struct{})
 	leaderDone := make(chan error, 1)
 	go func() {
-		leaderDone <- m.StoreAfter(&blockingMissExchange{
+		leaderDone <- storeAfter(m, &blockingMissExchange{
 			ctx: context.Background(), started: started, release: release, nonCacheable: true,
 		}, body, func() error { return nil })
 	}()
@@ -331,7 +339,7 @@ func TestStoreAfter_CacheableFollowerStoresAfterNonCacheableLeader(t *testing.T)
 	joined := make(chan struct{})
 	followerDone := make(chan error, 1)
 	go func() {
-		followerDone <- m.StoreAfter(&blockingMissExchange{
+		followerDone <- storeAfter(m, &blockingMissExchange{
 			ctx: context.Background(), joined: joined,
 		}, body, func() error { return nil })
 	}()
@@ -356,7 +364,7 @@ func TestStoreAfter_LeaderPanicReleasesMiss(t *testing.T) {
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
-		_ = m.StoreAfter(&blockingMissExchange{ctx: context.Background()}, body, func() error {
+		_ = storeAfter(m, &blockingMissExchange{ctx: context.Background()}, body, func() error {
 			panic("provider panic")
 		})
 	}()
@@ -365,7 +373,7 @@ func TestStoreAfter_LeaderPanicReleasesMiss(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	var calls atomic.Int32
-	err := m.StoreAfter(&blockingMissExchange{ctx: ctx}, body, func() error {
+	err := storeAfter(m, &blockingMissExchange{ctx: ctx}, body, func() error {
 		calls.Add(1)
 		return nil
 	})
@@ -415,6 +423,74 @@ func TestHashRequest_DuplicateNamesDoNotCollideAfterTypedDecoding(t *testing.T) 
 			require.NotEqual(t, second, first)
 		})
 	}
+}
+
+// Caller fields identify who asked, not what was asked, so they stay out of
+// the key wherever the response does not echo them back.
+func TestHashRequest_CallerFields(t *testing.T) {
+	plan := resolvedWorkflow("openai", "gpt-4")
+	const chatBase = `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
+	for _, tt := range []struct {
+		name  string
+		path  string
+		first string
+		other string
+		equal bool
+	}{
+		{name: "chat user", path: "/v1/chat/completions", first: chatBase, other: `{"model":"m","user":"u1","messages":[{"role":"user","content":"hi"}]}`, equal: true},
+		{name: "chat users differ", path: "/v1/chat/completions", first: `{"model":"m","user":"u1","messages":[{"role":"user","content":"hi"}]}`, other: `{"model":"m","user":"u2","messages":[{"role":"user","content":"hi"}]}`, equal: true},
+		{name: "chat identity and prompt cache hints", path: "/v1/chat/completions", first: chatBase, other: `{"model":"m","safety_identifier":"s1","metadata":{"team":"a"},"prompt_cache_key":"k","prompt_cache_retention":"24h","messages":[{"role":"user","content":"hi"}]}`, equal: true},
+		{name: "chat streamed user", path: "/v1/chat/completions", first: `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`, other: `{"model":"m","stream":true,"user":"u1","messages":[{"role":"user","content":"hi"}]}`, equal: true},
+		{name: "chat unknown field still counts", path: "/v1/chat/completions", first: chatBase, other: `{"model":"m","seed":7,"messages":[{"role":"user","content":"hi"}]}`},
+		{name: "chat prompt still counts", path: "/v1/chat/completions", first: chatBase, other: `{"model":"m","user":"u1","messages":[{"role":"user","content":"bye"}]}`},
+		{name: "messages user", path: "/v1/messages", first: chatBase, other: `{"model":"m","user":"u1","messages":[{"role":"user","content":"hi"}]}`, equal: true},
+		{name: "responses echo caller fields", path: "/v1/responses", first: `{"model":"m","input":"hi"}`, other: `{"model":"m","user":"u1","input":"hi"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first := hashRequest(tt.path, []byte(tt.first), plan, "")
+			other := hashRequest(tt.path, []byte(tt.other), plan, "")
+			assert.Equal(t, tt.equal, first == other)
+		})
+	}
+}
+
+// Claude Code sends a new session id in metadata.user_id for every session.
+// A repeated request from a fresh session has to hit the entry an earlier
+// session stored.
+func TestHandleRequest_MessagesHitAcrossMetadataUserIDs(t *testing.T) {
+	translated := func(t *testing.T, sessionID string) []byte {
+		t.Helper()
+		userID, err := json.Marshal(`{"device_id":"d1","account_uuid":"","session_id":"` + sessionID + `"}`)
+		require.NoError(t, err)
+		decoded, err := anthropicapi.DecodeMessagesRequest([]byte(`{"model":"claude-test","max_tokens":64,"metadata":{"user_id":` + string(userID) + `},"messages":[{"role":"user","content":"ping"}]}`))
+		require.NoError(t, err)
+		req, err := anthropicapi.ToChatRequest(decoded)
+		require.NoError(t, err)
+		require.Contains(t, req.User, sessionID)
+		body, err := json.Marshal(req)
+		require.NoError(t, err)
+		return body
+	}
+
+	store := cache.NewMapStore()
+	defer store.Close()
+	mw := NewResponseCacheMiddlewareWithStore(store, time.Hour)
+	workflow := resolvedWorkflow("anthropic", "claude-test")
+	calls := 0
+	serve := func(body []byte) string {
+		c, rec := postWithWorkflow(t, "/v1/messages", body, workflow)
+		require.NoError(t, mw.HandleRequest(c, body, func() error {
+			calls++
+			return c.JSON(http.StatusOK, map[string]string{"type": "message"})
+		}))
+		return rec.Header().Get("X-Cache")
+	}
+
+	require.Empty(t, serve(translated(t, "session-1")))
+	mw.simple.wg.Wait()
+
+	assert.Equal(t, "HIT (exact)", serve(translated(t, "session-2")))
+	assert.Equal(t, 1, calls)
 }
 
 func TestHashRequest_ResolvedModelChangesKey(t *testing.T) {

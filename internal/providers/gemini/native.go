@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"maps"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -13,6 +15,9 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
+
+	"github.com/google/uuid"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -25,6 +30,9 @@ type geminiGenerateContentRequest struct {
 	GenerationConfig  map[string]any    `json:"generationConfig,omitempty"`
 	SafetySettings    []map[string]any  `json:"safetySettings,omitempty"`
 	CachedContent     string            `json:"cachedContent,omitempty"`
+	// Labels are Vertex AI request labels, for attributing billed usage.
+	// Only the Vertex AI backend sets them (see Provider.vertexLabels).
+	Labels map[string]string `json:"labels,omitempty"`
 	// Store is the Gemini API's per-request opt-out of Google's request
 	// storage, which is on by default for new paid-tier projects since
 	// October 2026. Only the AI Studio backend sets it: Vertex has no such
@@ -409,10 +417,12 @@ func geminiPartsFromContent(content core.MessageContent) ([]geminiPart, error) {
 
 // toolCallIDs hands out tool call IDs. Gemini may omit function call IDs, and a
 // client matches tool results to calls by ID, so a missing or repeated ID is
-// replaced with an unused call_<n>.
+// replaced with a generated one. A toolCallIDs lives for one response, but the
+// IDs must stay unique across the whole conversation: a client such as Claude
+// Code keeps every earlier tool call in its history, and a counter restarting
+// at call_0 on each response would collide with them.
 type toolCallIDs struct {
 	used map[string]struct{}
-	next int
 }
 
 // assign returns id when it is unused, otherwise a generated ID that avoids
@@ -426,8 +436,7 @@ func (g *toolCallIDs) assign(id string, supplied map[string]struct{}) string {
 		return id
 	}
 	for {
-		candidate := "call_" + strconv.Itoa(g.next)
-		g.next++
+		candidate := "call_" + uuid.New().String()
 		_, taken := g.used[candidate]
 		_, reserved := supplied[candidate]
 		if !taken && !reserved {
@@ -435,6 +444,17 @@ func (g *toolCallIDs) assign(id string, supplied map[string]struct{}) string {
 			return candidate
 		}
 	}
+}
+
+// suppliedToolCallIDs returns the tool call IDs Gemini gives in parts.
+func suppliedToolCallIDs(parts []geminiPart) map[string]struct{} {
+	supplied := make(map[string]struct{})
+	for _, part := range parts {
+		if call := part.functionCall(); call != nil && call.ID != "" {
+			supplied[call.ID] = struct{}{}
+		}
+	}
+	return supplied
 }
 
 func isFunctionResponseContent(content geminiContent) bool {
@@ -841,12 +861,13 @@ func geminiGenerationConfig(req *core.ChatRequest) map[string]any {
 		copyJSONNumber(req.ExtraFields.Lookup("top_k"), cfg, "topK")
 		copyJSONNumber(req.ExtraFields.Lookup("candidate_count"), cfg, "candidateCount")
 	}
+	copyGeminiSeed(req.ExtraFields.Lookup("seed"), cfg)
 	// presence_penalty and frequency_penalty are never forwarded: every
 	// current generateContent model (Gemini 2.5, 3.x, 4, Gemma 4, the image
 	// models) answers HTTP 400 "Penalty is not enabled for this model", and
 	// Google's Gemini 4 migration guide lists both among the parameters to
 	// remove because they error.
-	copyStopSequences(req.ExtraFields.Lookup("stop"), cfg)
+	copyStopSequences(req.Model, req.ExtraFields.Lookup("stop"), cfg)
 	copyResponseFormat(req.ExtraFields.Lookup("response_format"), cfg)
 	copyGoogleThinkingConfig(req.ExtraFields.Lookup("extra_body"), cfg)
 	if effort := nativeReasoningEffort(req); effort != "" {
@@ -937,7 +958,27 @@ func copyJSONNumber(raw json.RawMessage, cfg map[string]any, key string) {
 	}
 }
 
-func copyStopSequences(raw json.RawMessage, cfg map[string]any) {
+// copyGeminiSeed forwards seed as generationConfig.seed. Gemini declares it
+// int32 and answers HTTP 400 for anything else, while OpenAI clients may send
+// any integer, so a seed that is not a whole number in the int32 range is
+// dropped rather than failing the request. Whole numbers written as 42.0 or
+// 1e2 are accepted.
+func copyGeminiSeed(raw json.RawMessage, cfg map[string]any) {
+	text := strings.Trim(string(bytes.TrimSpace(raw)), `"`)
+	seed, err := strconv.ParseFloat(text, 64)
+	if err != nil || seed != math.Trunc(seed) || seed < math.MinInt32 || seed > math.MaxInt32 {
+		return
+	}
+	cfg["seed"] = int32(seed)
+}
+
+// maxStopSequences is the longest stop list Gemini accepts, on the native
+// generateContent API and the OpenAI-compatible endpoint alike: a sixth entry
+// answers HTTP 400 "the number of stop_sequences must not exceed 5". A longer
+// client list is truncated rather than failed upstream.
+const maxStopSequences = 5
+
+func copyStopSequences(model string, raw json.RawMessage, cfg map[string]any) {
 	if len(raw) == 0 {
 		return
 	}
@@ -948,37 +989,57 @@ func copyStopSequences(raw json.RawMessage, cfg map[string]any) {
 	}
 	var many []string
 	if err := json.Unmarshal(raw, &many); err == nil && len(many) > 0 {
+		if len(many) > maxStopSequences {
+			// Same message as providers.CapStopSequences, which caps the
+			// OpenAI-compatible mode: the dropped stops stay visible to
+			// operators, without logging the sequences themselves.
+			slog.Warn("truncated stop sequences to the provider limit",
+				"model", model, "limit", maxStopSequences, "requested", len(many))
+			many = many[:maxStopSequences]
+		}
 		cfg["stopSequences"] = many
 	}
 }
 
 func copyResponseFormat(raw json.RawMessage, cfg map[string]any) {
-	if len(raw) == 0 {
+	if !json.Valid(raw) {
 		return
 	}
-	var responseFormat map[string]any
-	if err := json.Unmarshal(raw, &responseFormat); err != nil {
-		return
-	}
-	formatType, _ := responseFormat["type"].(string)
-	switch formatType {
+	switch gjson.GetBytes(raw, "type").String() {
 	case "json_object":
 		cfg["responseMimeType"] = "application/json"
 	case "json_schema":
 		cfg["responseMimeType"] = "application/json"
-		if schemaObj, ok := responseFormat["json_schema"].(map[string]any); ok {
-			if schema, ok := schemaObj["schema"]; ok {
-				// responseJsonSchema accepts standard JSON Schema (like the
-				// tools' parametersJsonSchema), while responseSchema is an
-				// OpenAPI subset that rejects common keywords such as
-				// additionalProperties, which OpenAI strict schemas require.
-				if schemaMap, isMap := schema.(map[string]any); isMap {
-					delete(schemaMap, "$schema")
-				}
-				cfg["responseJsonSchema"] = schema
-			}
+		// responseJsonSchema accepts standard JSON Schema (like the tools'
+		// parametersJsonSchema), while responseSchema is an OpenAPI subset
+		// that rejects common keywords such as additionalProperties, which
+		// OpenAI strict schemas require.
+		if schema := gjson.GetBytes(raw, "json_schema.schema"); schema.Exists() {
+			cfg["responseJsonSchema"] = responseJSONSchema(schema)
 		}
 	}
+}
+
+// responseJSONSchema returns a response schema as the client wrote it, without
+// the $schema keyword Gemini rejects. The schema is not decoded: Gemini writes
+// the properties of its answer in the order the schema lists them, and a map
+// would sort them and round integer bounds above 2^53.
+func responseJSONSchema(schema gjson.Result) json.RawMessage {
+	if !schema.IsObject() {
+		return json.RawMessage(schema.Raw)
+	}
+	out := []byte{'{'}
+	schema.ForEach(func(key, value gjson.Result) bool {
+		if key.String() == "$schema" {
+			return true
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		out = append(append(append(out, key.Raw...), ':'), value.Raw...)
+		return true
+	})
+	return append(out, '}')
 }
 
 func copyGoogleThinkingConfig(raw json.RawMessage, cfg map[string]any) {
@@ -1045,17 +1106,22 @@ func thinkingConfigForEffort(model, effort string) map[string]any {
 			return map[string]any{"thinkingBudget": 1024}
 		case "medium":
 			return map[string]any{"thinkingBudget": 8192}
-		case "high":
+		case "high", "xhigh":
 			return map[string]any{"thinkingBudget": 24576}
 		default:
 			return nil
 		}
 	}
-	if effort == "none" || effort == "minimal" {
+	switch effort {
+	case "none", "minimal":
 		if supportsMinimalThinking(model) {
 			effort = "minimal"
 		} else {
 			effort = "low"
+		}
+	case "xhigh":
+		if !supportsXHighThinking(model) {
+			effort = "high"
 		}
 	}
 	return map[string]any{"thinkingLevel": effort}
@@ -1087,6 +1153,9 @@ func supportsMinimalThinking(model string) bool {
 	if major, _, ok := geminiGeneration(model); ok && major >= 4 {
 		return false
 	}
+	if isLatestAlias(model) {
+		return false
+	}
 	model = strings.ToLower(strings.TrimSpace(model))
 	if idx := strings.LastIndex(model, "/"); idx >= 0 {
 		model = model[idx+1:]
@@ -1097,6 +1166,37 @@ func supportsMinimalThinking(model string) bool {
 		}
 	}
 	return true
+}
+
+// isLatestAlias reports whether model is one of Google's moving aliases such
+// as "gemini-pro-latest" or "gemini-flash-latest". They carry no generation to
+// read a thinking-level set from and point at whatever is current, so they get
+// the levels every thinking-level model accepts: both aliases answer HTTP 400
+// to "minimal" and "xhigh" (verified November 2026).
+func isLatestAlias(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(model, "/"); idx >= 0 {
+		model = model[idx+1:]
+	}
+	return strings.HasPrefix(model, "gemini-") && strings.HasSuffix(model, "-latest")
+}
+
+// supportsXHighThinking reports whether the model accepts the "xhigh"
+// thinkingLevel. Only Gemini 4 Hydrogen does: Gemini 4 Argon and Carbon, the
+// Gemini 3 Pro and Flash models and gemini-pro-latest answer HTTP 400
+// "Thinking level XHIGH is not supported for this model" (verified November
+// 2026), so "high" is sent instead. A model not known to accept it is clamped
+// too, because every thinking-level model accepts "high". The family matches
+// only as a whole dash-delimited prefix of the model ID (after any
+// "publisher/" prefix), so "gemini-4-hydrogen-preview" matches while
+// "gemini-4-hydrogenx" does not.
+func supportsXHighThinking(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(model, "/"); idx >= 0 {
+		model = model[idx+1:]
+	}
+	rest, ok := strings.CutPrefix(model, "gemini-4-hydrogen")
+	return ok && (rest == "" || rest[0] == '-')
 }
 
 func geminiSafetySettings(req *core.ChatRequest) []map[string]any {
@@ -1128,6 +1228,9 @@ func nativeChatResponse(req *core.ChatRequest, geminiResp *geminiGenerateContent
 	if err := geminiBlockedPromptError(geminiResp, providerName); err != nil {
 		return nil, err
 	}
+	if err := unusableTurnError(geminiResp.turnEndings(), geminiResp.UsageMetadata.CandidatesTokenCount, providerName); err != nil {
+		return nil, err
+	}
 
 	created := time.Now().Unix()
 	respID := geminiResp.ResponseID
@@ -1148,7 +1251,7 @@ func nativeChatResponse(req *core.ChatRequest, geminiResp *geminiGenerateContent
 		if index == 0 && i > 0 {
 			index = i
 		}
-		content, toolCalls, signature := openAIMessageFromGeminiParts(candidate.Content.Parts, &toolCallIDs{})
+		content, toolCalls, signature := openAIMessageFromGeminiParts(candidate.Content.Parts, &toolCallIDs{}, suppliedToolCallIDs(candidate.Content.Parts))
 		// A tool-call-only turn carries content: null in OpenAI responses; an
 		// empty string would surface as an empty Responses message item that
 		// clients cannot echo back.
@@ -1179,27 +1282,7 @@ func nativeChatResponse(req *core.ChatRequest, geminiResp *geminiGenerateContent
 // string. Each image_url part carries a base64 data URL and the image's thought
 // signature, which Gemini needs back to edit the image in a later turn.
 func withGeneratedImages(fields core.UnknownJSONFields, parts []geminiPart) (core.UnknownJSONFields, error) {
-	var images []core.ContentPart
-	for _, part := range parts {
-		blob := part.inlineData()
-		if blob == nil || blob.Data == "" || part.Thought {
-			continue
-		}
-		mimeType := blob.MimeType
-		if mimeType == "" {
-			mimeType = blob.MimeTypeAlt
-		}
-		if !strings.HasPrefix(mimeType, "image/") {
-			continue
-		}
-		images = append(images, core.ContentPart{
-			Type: "image_url",
-			ImageURL: &core.ImageURLContent{
-				URL:         "data:" + mimeType + ";base64," + blob.Data,
-				ExtraFields: thoughtSignatureExtraFields(part.ThoughtSignature),
-			},
-		})
-	}
+	images := generatedImages(parts)
 	if len(images) == 0 {
 		return fields, nil
 	}
@@ -1208,6 +1291,41 @@ func withGeneratedImages(fields core.UnknownJSONFields, parts []geminiPart) (cor
 		return fields, core.NewProviderError("gemini", http.StatusBadGateway, "failed to encode generated images", err)
 	}
 	return core.MergeUnknownJSONFields(fields, map[string]json.RawMessage{core.ChatImagesField: encoded})
+}
+
+// generatedImages returns the image_url parts for a candidate's generated
+// images (inline image blobs that are not thoughts).
+func generatedImages(parts []geminiPart) []core.ContentPart {
+	var images []core.ContentPart
+	for _, part := range parts {
+		if image, ok := generatedImage(part); ok {
+			images = append(images, image)
+		}
+	}
+	return images
+}
+
+// generatedImage returns the image_url part for a generated image: an inline
+// image blob that is not a thought.
+func generatedImage(part geminiPart) (core.ContentPart, bool) {
+	blob := part.inlineData()
+	if blob == nil || blob.Data == "" || part.Thought {
+		return core.ContentPart{}, false
+	}
+	mimeType := blob.MimeType
+	if mimeType == "" {
+		mimeType = blob.MimeTypeAlt
+	}
+	if !strings.HasPrefix(mimeType, "image/") {
+		return core.ContentPart{}, false
+	}
+	return core.ContentPart{
+		Type: "image_url",
+		ImageURL: &core.ImageURLContent{
+			URL:         "data:" + mimeType + ";base64," + blob.Data,
+			ExtraFields: thoughtSignatureExtraFields(part.ThoughtSignature),
+		},
+	}, true
 }
 
 func geminiBlockedPromptError(resp *geminiGenerateContentResponse, providerName string) *core.GatewayError {
@@ -1245,17 +1363,12 @@ func geminiPromptBlockReason(raw json.RawMessage) string {
 // tool calls. A functionCall part's thought signature rides on its tool call;
 // the signature of a text turn (Gemini puts it on the last part) is returned
 // separately for the message. ids keeps tool call IDs unique across calls, so a
-// stream shares one per choice.
-func openAIMessageFromGeminiParts(parts []geminiPart, ids *toolCallIDs) (string, []core.ToolCall, string) {
+// stream shares one per choice; supplied holds the IDs Gemini gives in the
+// same response, which generated IDs avoid.
+func openAIMessageFromGeminiParts(parts []geminiPart, ids *toolCallIDs, supplied map[string]struct{}) (string, []core.ToolCall, string) {
 	var text strings.Builder
 	var signature string
 	toolCalls := make([]core.ToolCall, 0)
-	supplied := make(map[string]struct{})
-	for _, part := range parts {
-		if call := part.functionCall(); call != nil && call.ID != "" {
-			supplied[call.ID] = struct{}{}
-		}
-	}
 	for _, part := range parts {
 		if part.Text != "" && !part.Thought {
 			text.WriteString(part.Text)
@@ -1293,7 +1406,10 @@ func openAIMessageFromGeminiParts(parts []geminiPart, ids *toolCallIDs) (string,
 func usageFromGemini(usage geminiUsageMetadata) core.Usage {
 	completionTokens := usage.CandidatesTokenCount + usage.ThoughtsTokenCount
 	out := core.Usage{
-		PromptTokens:     usage.PromptTokenCount,
+		// Tokens fed back by built-in tools (search, url_context, code
+		// execution) are billed as input and counted in totalTokenCount, but
+		// reported apart from promptTokenCount.
+		PromptTokens:     usage.PromptTokenCount + usage.ToolUsePromptTokenCount,
 		CompletionTokens: completionTokens,
 		TotalTokens:      usage.TotalTokenCount,
 	}
@@ -1387,15 +1503,15 @@ type geminiModalityTokenCount struct {
 	TokenCount int    `json:"tokenCount"`
 }
 
+// finishReasonFromGemini maps a Gemini finish reason to an OpenAI finish_reason.
+//
+// MAX_TOKENS, CONTINUATION, and the safety reasons keep their mapping even when
+// the candidate also produced tool calls. Those turns were cut off or filtered,
+// so a tool call may hold incomplete arguments and must not look ready to run.
+// Any other reason with tool calls is "tool_calls".
 func finishReasonFromGemini(reason string, hasToolCalls bool) string {
-	if hasToolCalls {
-		return "tool_calls"
-	}
-	switch strings.ToUpper(strings.TrimSpace(reason)) {
-	case "", "FINISH_REASON_UNSPECIFIED":
-		return ""
-	case "STOP":
-		return "stop"
+	normalized := strings.ToUpper(strings.TrimSpace(reason))
+	switch normalized {
 	case "MAX_TOKENS", "CONTINUATION":
 		// CONTINUATION is Gemini 4's long-decode cut: the per-request output
 		// cap was hit and the candidate carries a continuationToken to resume
@@ -1403,6 +1519,15 @@ func finishReasonFromGemini(reason string, hasToolCalls bool) string {
 		return "length"
 	case "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return "content_filter"
+	}
+	if hasToolCalls {
+		return "tool_calls"
+	}
+	switch normalized {
+	case "", "FINISH_REASON_UNSPECIFIED":
+		return ""
+	case "STOP":
+		return "stop"
 	default:
 		return strings.ToLower(reason)
 	}

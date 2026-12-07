@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,7 +17,7 @@ func newTestKey(id string, createdAt time.Time) AuthKey {
 	return AuthKey{
 		ID:            id,
 		Name:          id,
-		RedactedValue: TokenPrefix + "..." + id,
+		RedactedValue: DefaultTokenPrefix + "..." + id,
 		SecretHash:    "hash-" + id,
 		Enabled:       true,
 		CreatedAt:     createdAt,
@@ -52,7 +53,7 @@ func TestStore_RoundTrip(t *testing.T) {
 			AllowedModels:     []string{"anthropic/", "openai/gpt-4o"},
 			DashboardAccess:   true,
 			PassthroughAccess: true,
-			RedactedValue:     TokenPrefix + "...full",
+			RedactedValue:     DefaultTokenPrefix + "...full",
 			SecretHash:        "hash-full",
 			ImportedFrom:      ImportedFromLiteLLM,
 			Enabled:           false,
@@ -165,6 +166,34 @@ func TestStore_CreateRejectsDuplicates(t *testing.T) {
 	})
 }
 
+func TestStore_UpdateName(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		now := storeTestNow
+		// Both keys share a name that differs from their ids, so an update
+		// matched by name instead of id would rename both.
+		for _, key := range []AuthKey{newTestKey("key-a", now), newTestKey("key-b", now.Add(-time.Hour))} {
+			key.Name = "shared"
+			require.NoError(t, store.Create(ctx, key))
+		}
+
+		later := now.Add(time.Hour)
+		require.NoError(t, store.UpdateName(ctx, "key-a", "renamed", later))
+		require.ErrorIs(t, store.UpdateName(ctx, "missing", "x", later), ErrNotFound)
+
+		byID := listByID(t, store)
+		assert.Equal(t, "renamed", byID["key-a"].Name)
+		assert.True(t, byID["key-a"].UpdatedAt.Equal(later), "key-a UpdatedAt = %v, want %v", byID["key-a"].UpdatedAt, later)
+		assert.Equal(t, "hash-key-a", byID["key-a"].SecretHash, "key-a keeps its secret hash")
+		assert.Equal(t, "shared", byID["key-b"].Name, "only the addressed key is renamed")
+		assert.True(t, byID["key-b"].UpdatedAt.Equal(now.Add(-time.Hour)), "key-b UpdatedAt = %v, want unchanged", byID["key-b"].UpdatedAt)
+
+		// Names are not unique: a second key may take the same one.
+		require.NoError(t, store.UpdateName(ctx, "key-b", "renamed", later))
+		assert.Equal(t, "renamed", listByID(t, store)["key-b"].Name)
+	})
+}
+
 func TestStore_UpdateLabels(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()
@@ -245,9 +274,23 @@ func TestStore_UpdateDashboardAccess(t *testing.T) {
 		assertAccess(map[string]bool{"key-admin": true, "key-plain": false})
 
 		later := now.Add(time.Hour)
-		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-plain", true, later))
-		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-admin", false, later))
-		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "missing", true, later), ErrNotFound)
+		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-plain", "", true, later))
+		require.NoError(t, store.UpdateDashboardAccess(ctx, "key-admin", "", false, later))
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "missing", "", true, later), ErrNotFound)
+
+		// The write is for the key at the path it was authorized at.
+		team := newTestKey("key-team", now)
+		team.UserPath = "/team/alpha"
+		require.NoError(t, store.Create(ctx, team))
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-team", "", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-team", "/team", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "key-team", "/", true, later), ErrNotFound)
+		require.ErrorIs(t, store.UpdateDashboardAccess(ctx, "key-plain", "/team/alpha", false, later), ErrNotFound)
+		require.False(t, listByID(t, store)["key-team"].DashboardAccess)
+		require.False(t, listByID(t, store)["key-team"].PassthroughAccess)
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-team", "/team/alpha", true, later))
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-team", "/team/alpha", false, later))
+		require.NoError(t, store.Delete(ctx, "key-team"))
 
 		assertAccess(map[string]bool{"key-admin": false, "key-plain": true})
 		byID := listByID(t, store)
@@ -265,9 +308,9 @@ func TestStore_UpdatePassthroughAccess(t *testing.T) {
 		require.NoError(t, store.Create(ctx, newTestKey("key-plain", now)))
 
 		later := now.Add(time.Hour)
-		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-plain", true, later))
-		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-granted", false, later))
-		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "missing", true, later), ErrNotFound)
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-plain", "", true, later))
+		require.NoError(t, store.UpdatePassthroughAccess(ctx, "key-granted", "", false, later))
+		require.ErrorIs(t, store.UpdatePassthroughAccess(ctx, "missing", "", true, later), ErrNotFound)
 
 		byID := listByID(t, store)
 		require.True(t, byID["key-plain"].PassthroughAccess)
@@ -308,6 +351,25 @@ func TestStore_Deactivate(t *testing.T) {
 	})
 }
 
+func TestStore_Delete(t *testing.T) {
+	runStoreSuite(t, func(t *testing.T, store Store) {
+		ctx := context.Background()
+		require.NoError(t, store.Create(ctx, newTestKey("key-gone", storeTestNow)))
+		require.NoError(t, store.Create(ctx, newTestKey("key-kept", storeTestNow)))
+
+		require.NoError(t, store.Delete(ctx, " key-gone "))
+		require.ErrorIs(t, store.Delete(ctx, "key-gone"), ErrNotFound)
+		require.ErrorIs(t, store.Delete(ctx, "missing"), ErrNotFound)
+
+		byID := listByID(t, store)
+		require.Len(t, byID, 1)
+		require.Contains(t, byID, "key-kept")
+
+		// The deleted key's secret hash is free again.
+		require.NoError(t, store.Create(ctx, newTestKey("key-gone", storeTestNow)))
+	})
+}
+
 func TestStore_UpdateImported(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()
@@ -331,9 +393,17 @@ func TestStore_UpdateImported(t *testing.T) {
 		updated.AllowedModels = []string{"openai/gpt-4o-mini"}
 		updated.RedactedValue = "sk-...wxyz"
 		updated.ExpiresAt = nil
-		updated.DashboardAccess = false
-		updated.PassthroughAccess = false
 		updated.UpdatedAt = storeTestNow.Add(time.Hour)
+
+		// The update applies only for the access flags the key has.
+		stale := updated
+		stale.DashboardAccess = false
+		require.ErrorIs(t, store.UpdateImported(ctx, stale), ErrNotFound)
+		stale = updated
+		stale.PassthroughAccess = false
+		require.ErrorIs(t, store.UpdateImported(ctx, stale), ErrNotFound)
+		require.Equal(t, "/old", listByID(t, store)["key-imported"].UserPath)
+
 		require.NoError(t, store.UpdateImported(ctx, updated))
 
 		got := listByID(t, store)["key-imported"]
@@ -346,6 +416,15 @@ func TestStore_UpdateImported(t *testing.T) {
 		require.Nil(t, got.ExpiresAt)
 		require.True(t, got.DashboardAccess, "dashboard access is not an import field")
 		require.True(t, got.PassthroughAccess, "passthrough access is not an import field")
+
+		// A flag stored as false matches too.
+		plain := newTestKey("key-plain", storeTestNow)
+		plain.ImportedFrom = ImportedFromLiteLLM
+		plain.SecretHash = hashSecret("sk-plain")
+		require.NoError(t, store.Create(ctx, plain))
+		plain.UserPath = "/moved"
+		require.NoError(t, store.UpdateImported(ctx, plain))
+		require.Equal(t, "/moved", listByID(t, store)["key-plain"].UserPath)
 		require.Equal(t, key.SecretHash, got.SecretHash)
 		require.True(t, got.UpdatedAt.Equal(updated.UpdatedAt))
 

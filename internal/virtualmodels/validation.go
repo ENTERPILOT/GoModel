@@ -15,6 +15,8 @@ import (
 const (
 	MinSlowdownFactor = 0.1
 	MaxSlowdownFactor = 10.0
+	// MaxTimeoutSeconds caps the per-attempt upstream timeouts (one day).
+	MaxTimeoutSeconds = 86400
 )
 
 // IsValidationError reports whether err is a validation error.
@@ -35,6 +37,9 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 	vm.Strategy = normalizeStrategy(vm.Strategy)
 	vm.StrategyPlugin = strings.TrimSpace(vm.StrategyPlugin)
 	if err := validateSlowdown(vm.Slowdown); err != nil {
+		return VirtualModel{}, nil, err
+	}
+	if err := validateTimeouts(vm); err != nil {
 		return VirtualModel{}, nil, err
 	}
 	if err := normalizeOverrides(&vm); err != nil {
@@ -77,6 +82,11 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 		if target.Weight < 0 {
 			return VirtualModel{}, nil, newValidationError("target weight cannot be negative", nil)
 		}
+		effort, err := normalizeReasoningEffort(target.ReasoningEffort)
+		if err != nil {
+			return VirtualModel{}, nil, err
+		}
+		target.ReasoningEffort = effort
 		selector, err := target.selector()
 		if err != nil {
 			return VirtualModel{}, nil, newValidationError("invalid target selector: "+err.Error(), err)
@@ -108,11 +118,17 @@ func normalizePolicyInput(catalog Catalog, vm VirtualModel) (VirtualModel, error
 	if err := validateSlowdown(vm.Slowdown); err != nil {
 		return VirtualModel{}, err
 	}
+	if err := validateTimeouts(vm); err != nil {
+		return VirtualModel{}, err
+	}
 	if err := normalizeOverrides(&vm); err != nil {
 		return VirtualModel{}, err
 	}
 	parts, err := modelselectors.NormalizeInput(catalog, vm.Source)
 	if err != nil {
+		return VirtualModel{}, err
+	}
+	if err := validatePolicyModel(vm.Source, parts.ProviderName, parts.Model); err != nil {
 		return VirtualModel{}, err
 	}
 	vm.Source = parts.Selector
@@ -134,9 +150,30 @@ func normalizePolicyInput(catalog Catalog, vm VirtualModel) (VirtualModel, error
 	return vm, nil
 }
 
+// validatePolicyModel rejects a policy whose model is a "*" wildcard, with or
+// without a provider name the catalog knows ("openai/*", "foo/*", "*"). No
+// model is named that way, so the policy would be stored and match nothing;
+// users' allowed_models do read "openai/*" as a wildcard, so the message
+// names the policy forms instead. Rows already stored are left to load.
+func validatePolicyModel(source, providerName, model string) error {
+	if model != "*" && !strings.HasSuffix(model, "/*") {
+		return nil
+	}
+	hint := "provider/"
+	if providerName != "" {
+		hint = providerName + "/"
+	} else if prefix, ok := strings.CutSuffix(model, "/*"); ok && !strings.Contains(prefix, "/") {
+		hint = prefix + "/"
+	}
+	return newValidationError(fmt.Sprintf("%q is not a wildcard here: use %q for every model of a provider, or %q for all models", source, hint, "/"), nil)
+}
+
 // normalizeStoredPolicy normalizes a policy row loaded from storage.
 func normalizeStoredPolicy(vm VirtualModel) (VirtualModel, error) {
 	if err := validateSlowdown(vm.Slowdown); err != nil {
+		return VirtualModel{}, err
+	}
+	if err := validateTimeouts(vm); err != nil {
 		return VirtualModel{}, err
 	}
 	if err := normalizeOverrides(&vm); err != nil {
@@ -188,6 +225,8 @@ func validatePolicyOverrideScope(vm VirtualModel, model string) error {
 		return nil
 	}
 	switch {
+	case vm.setsTimeouts():
+		return newValidationError("timeout and response_header_timeout can only be configured for a model or redirect", nil)
 	case vm.ReasoningEffort != "":
 		return newValidationError("reasoning_effort can only be configured for a model or redirect", nil)
 	case len(vm.Params) > 0:
@@ -205,6 +244,21 @@ func validateSlowdown(configured *float64) error {
 	factor := *configured
 	if math.IsNaN(factor) || math.IsInf(factor, 0) || factor < MinSlowdownFactor || factor > MaxSlowdownFactor {
 		return newValidationError(fmt.Sprintf("slowdown must be 0 (disabled) or between %.1f and %.0f", MinSlowdownFactor, MaxSlowdownFactor), nil)
+	}
+	return nil
+}
+
+func validateTimeouts(vm VirtualModel) error {
+	for _, field := range []struct {
+		name  string
+		value *int
+	}{
+		{"timeout", vm.Timeout},
+		{"response_header_timeout", vm.ResponseHeaderTimeout},
+	} {
+		if field.value != nil && (*field.value < 1 || *field.value > MaxTimeoutSeconds) {
+			return newValidationError(fmt.Sprintf("%s must be between 1 and %d seconds", field.name, MaxTimeoutSeconds), nil)
+		}
 	}
 	return nil
 }

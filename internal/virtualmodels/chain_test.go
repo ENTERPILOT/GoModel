@@ -103,7 +103,7 @@ func TestChain_ExposedModelsProjectLeafMetadata(t *testing.T) {
 	require.True(t, found)
 
 	// The exposure filter sees the concrete leaf, not the alias name.
-	filtered := svc.ExposedModelsFiltered(func(sel core.ModelSelector) bool { return sel.Provider != "groq" })
+	filtered := svc.ExposedModelsFiltered(func(_ string, sel core.ModelSelector) bool { return sel.Provider != "groq" })
 	for _, model := range filtered {
 		require.NotEqual(t, "production", model.ID)
 	}

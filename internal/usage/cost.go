@@ -18,6 +18,7 @@ const (
 	CostSourceOpenRouterCredits = "openrouter_credits"
 	CostSourceXAITicks          = "xai_cost_in_usd_ticks"
 	CostSourceEdenAICost        = "edenai_cost"
+	CostSourceTrustedRouterCost = "trustedrouter_cost_microdollars"
 )
 
 // xAI reports usage.cost_in_usd_ticks as USD-denominated ticks, where 10^10
@@ -239,9 +240,12 @@ var providerMappings = map[string][]tokenCostMapping{
 	"xai": {
 		{rawDataKey: "cached_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CachedInputPerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
 		{rawDataKey: "prompt_cached_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CachedInputPerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
-		// xAI reports reasoning tokens separately from completion_tokens.
-		{rawDataKey: "reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok},
-		{rawDataKey: "completion_reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok},
+		// xAI's chat completions report reasoning tokens beside
+		// completion_tokens, its Responses API inside output_tokens. Callers
+		// pass the complete output count (see completeOutputTokens), so both
+		// are priced as part of it.
+		{rawDataKey: "reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
+		{rawDataKey: "completion_reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
 		{rawDataKey: "image_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.InputPerImage }, side: sideInput, unit: unitPerItem},
 	},
 }
@@ -262,6 +266,8 @@ var informationalFields = map[string]struct{}{
 	// Anthropic's 5-minute share of cache_creation_input_tokens, already
 	// priced at the cache-write rate.
 	"cache_creation_ephemeral_5m_input_tokens": {},
+	// TrustedRouter's non-cached remainder of prompt_tokens.
+	"uncached_input_tokens": {},
 }
 
 // CalculateGranularCost computes input, output, and total costs from token counts,
@@ -593,6 +599,9 @@ func CalculateUsageCost(inputTokens, outputTokens int, rawData map[string]any, p
 	if result, ok := edenAICost(rawData, providerType); ok {
 		return result
 	}
+	if result, ok := trustedRouterCost(rawData, providerType); ok {
+		return result
+	}
 	return CalculateGranularCost(inputTokens, outputTokens, rawData, providerType, pricing)
 }
 
@@ -600,7 +609,7 @@ func openRouterCreditCost(rawData map[string]any, providerType string) (CostResu
 	if !isOpenRouterProvider(providerType) {
 		return CostResult{}, false
 	}
-	total, ok := extractFloat(rawData, "cost")
+	total, ok := extractFloat(rawData, providerCostMember)
 	if !ok || !isFiniteCost(total) || total < 0 {
 		return CostResult{}, false
 	}
@@ -626,7 +635,7 @@ func xaiTicksCost(rawData map[string]any, providerType string) (CostResult, bool
 	if !isXAIProvider(providerType) {
 		return CostResult{}, false
 	}
-	ticks, ok := extractFloat(rawData, "cost_in_usd_ticks")
+	ticks, ok := extractFloat(rawData, providerCostTicksMember)
 	if !ok || !isFiniteCost(ticks) || ticks < 0 {
 		return CostResult{}, false
 	}
@@ -655,7 +664,7 @@ func edenAICost(rawData map[string]any, providerType string) (CostResult, bool) 
 	if !isEdenAIProvider(providerType) {
 		return CostResult{}, false
 	}
-	total, ok := extractFloat(rawData, "cost")
+	total, ok := extractFloat(rawData, providerCostMember)
 	if !ok || !isFiniteCost(total) || total < 0 {
 		return CostResult{}, false
 	}
@@ -670,6 +679,26 @@ func isEdenAIProvider(providerType string) bool {
 	return strings.EqualFold(strings.TrimSpace(providerType), "edenai")
 }
 
+// trustedRouterCost uses the charge TrustedRouter reports in
+// usage.cost_microdollars, millionths of a USD. Its catalog lists a routing
+// preset such as trustedrouter/zdr at the lowest price the preset can route
+// to, so a rate-card reconstruction understates what the request cost.
+func trustedRouterCost(rawData map[string]any, providerType string) (CostResult, bool) {
+	if !strings.EqualFold(strings.TrimSpace(providerType), "trustedrouter") {
+		return CostResult{}, false
+	}
+	micros, ok := extractFloat(rawData, providerCostMicrosMember)
+	if !ok || !isFiniteCost(micros) || micros < 0 {
+		return CostResult{}, false
+	}
+
+	total := micros / 1_000_000
+	return CostResult{
+		TotalCost: &total,
+		Source:    CostSourceTrustedRouterCost,
+	}, true
+}
+
 // isProviderReportedCostSource reports whether a CostSource names a charge the
 // provider itself returned, rather than one reconstructed from token counts and
 // a rate card. Callers use it to suppress caveats that only make sense for a
@@ -677,7 +706,7 @@ func isEdenAIProvider(providerType string) bool {
 // matter what token counts came with it.
 func isProviderReportedCostSource(source string) bool {
 	switch strings.TrimSpace(source) {
-	case CostSourceOpenRouterCredits, CostSourceXAITicks, CostSourceEdenAICost:
+	case CostSourceOpenRouterCredits, CostSourceXAITicks, CostSourceEdenAICost, CostSourceTrustedRouterCost:
 		return true
 	default:
 		return false
@@ -685,7 +714,7 @@ func isProviderReportedCostSource(source string) bool {
 }
 
 func openRouterCreditCostSplit(rawData map[string]any, total float64) (float64, float64, bool) {
-	details, ok := nestedUsageMap(rawData["cost_details"])
+	details, ok := nestedUsageMap(rawData[providerCostDetailsMember])
 	if !ok {
 		return 0, 0, false
 	}

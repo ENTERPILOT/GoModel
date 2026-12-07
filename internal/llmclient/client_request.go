@@ -15,12 +15,14 @@ import (
 	"syscall"
 
 	"github.com/goccy/go-json"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
 // maxErrorBodyBytes caps how much of an upstream error body is read into
-// memory. It matches core's audit capture cap; a misbehaving upstream that
+// memory. It matches core's request log capture cap; a misbehaving upstream that
 // answers an error status with an endless body must not be buffered whole.
 const maxErrorBodyBytes = 64 * 1024
 
@@ -70,7 +72,7 @@ func extractStatusCode(err error) int {
 // live upstream response. Metrics hooks are called at the logical request
 // level, not here, to avoid counting each attempt separately.
 func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response, error) {
-	httpReq, err := c.buildRequest(ctx, req)
+	httpReq, err := c.buildRequest(withUpstreamTimeouts(ctx), req)
 	if err != nil {
 		// The transport owns closing the body once the request reaches it;
 		// a request that never gets there must release the reader here.
@@ -78,12 +80,39 @@ func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response
 		return nil, err
 	}
 
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpclient.Do(c.httpClient, httpReq)
 	if err != nil {
 		logTransportError("provider request failed", c.config.ProviderName, req.Endpoint, err)
 		return nil, core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), transportErrorMessage(err), err)
 	}
 	return resp, nil
+}
+
+// withUpstreamTimeouts applies the per-attempt timeouts resolved for the
+// request's model (see core.RequestModelResolution.Timeouts) unless the
+// context already carries explicit overrides.
+func withUpstreamTimeouts(ctx context.Context) context.Context {
+	if !httpclient.AttemptTimeoutsFromContext(ctx).IsZero() {
+		return ctx
+	}
+	return httpclient.WithAttemptTimeouts(ctx, upstreamTimeouts(ctx))
+}
+
+// upstreamTimeouts returns the per-attempt timeouts in effect for ctx:
+// explicit overrides first, then the ones resolved for the request's model.
+func upstreamTimeouts(ctx context.Context) httpclient.AttemptTimeouts {
+	if timeouts := httpclient.AttemptTimeoutsFromContext(ctx); !timeouts.IsZero() {
+		return timeouts
+	}
+	workflow := core.GetWorkflow(ctx)
+	if workflow == nil || workflow.Resolution == nil {
+		return httpclient.AttemptTimeouts{}
+	}
+	timeouts := workflow.Resolution.Timeouts
+	return httpclient.AttemptTimeouts{
+		Timeout:               timeouts.Timeout,
+		ResponseHeaderTimeout: timeouts.ResponseHeaderTimeout,
+	}
 }
 
 // logTransportError records the transport error for operators, including the
@@ -203,7 +232,7 @@ func (c *Client) doRequest(ctx context.Context, req Request) (*Response, error) 
 	}()
 
 	// Successful responses are read whole (large results are legitimate);
-	// error bodies are bounded — they only feed error parsing and audit
+	// error bodies are bounded — they only feed error parsing and request log
 	// capture, both of which cap at the same size.
 	reader := io.Reader(resp.Body)
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -284,8 +313,13 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 		c.headerSetter(httpReq)
 	}
 
-	// Apply request-specific headers
-	for key, values := range req.Headers {
+	// Apply request-specific headers, including the ones prompt-phase plugins
+	// asked to add. A plugin may not set a credential header, one that frames the
+	// connection or describes the body, or one the provider or the gateway owns
+	// (core.IsPluginUpstreamHeaderDenied). For every other name its value
+	// replaces both the one the request carried and the one the provider's
+	// header hook set above: the provider wins only on the denied names.
+	for key, values := range requestHeadersWithPluginOverrides(ctx, req.Headers) {
 		httpReq.Header.Del(key)
 		for _, value := range values {
 			httpReq.Header.Add(key, value)
@@ -303,6 +337,65 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	}
 
 	return httpReq, nil
+}
+
+// requestHeadersWithPluginOverrides merges the headers plugins wrote to
+// Exchange.Headers.Upstream into the request headers. It returns reqHeaders
+// unchanged when no plugin set any header.
+//
+// Only external traffic carries them. Gateway-internal inference issued by a
+// plugin — its Host on behalf of an LLM-based guardrail, for example — is built
+// on a context derived from the request that triggered it, so it would
+// otherwise inherit headers chosen for the client's provider and send them to
+// the model the gateway picked for itself. Origin is the same signal the
+// idempotency-key forwarding above uses to tell the two apart.
+func requestHeadersWithPluginOverrides(ctx context.Context, reqHeaders http.Header) http.Header {
+	if core.GetRequestOrigin(ctx) != core.RequestOriginExternal {
+		return reqHeaders
+	}
+	extra := core.PluginUpstreamHeaders(ctx)
+	if len(extra) == 0 {
+		return reqHeaders
+	}
+	merged := reqHeaders.Clone()
+	if merged == nil {
+		merged = http.Header{}
+	}
+	for key, values := range extra {
+		canonical := http.CanonicalHeaderKey(key)
+		if core.IsPluginUpstreamHeaderDenied(canonical) {
+			continue
+		}
+		// A name or value the transport would refuse fails the whole call, so
+		// a plugin bug would read as a provider outage on every attempt. Drop
+		// the header instead, and never log the value.
+		if !httpguts.ValidHeaderFieldName(canonical) {
+			slog.Warn("dropped plugin upstream header with an invalid name", "request_id", core.GetRequestID(ctx))
+			continue
+		}
+		if !validHeaderValues(values) {
+			slog.Warn("dropped plugin upstream header with an invalid value", "request_id", core.GetRequestID(ctx), "header", canonical)
+			continue
+		}
+		// The request headers may spell the name differently. Leaving that
+		// copy would let map order decide which value reaches the wire.
+		for existing := range merged {
+			if existing != canonical && strings.EqualFold(existing, canonical) {
+				delete(merged, existing)
+			}
+		}
+		merged[canonical] = append([]string(nil), values...)
+	}
+	return merged
+}
+
+func validHeaderValues(values []string) bool {
+	for _, value := range values {
+		if !httpguts.ValidHeaderFieldValue(value) {
+			return false
+		}
+	}
+	return true
 }
 
 func providerErrorStatusCode(err error) int {

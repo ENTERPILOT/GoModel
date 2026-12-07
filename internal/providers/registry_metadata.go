@@ -182,10 +182,11 @@ func (r *ModelRegistry) getProviderModelMetadata(providerSelector, model string)
 	if providerSelector == "" {
 		return nil
 	}
-	if meta := metadataFromProviderModel(r.modelsByProvider[providerSelector], model); meta != nil {
-		return meta
-	}
-	return nil
+	// A provider may prefix its own model IDs with its name, as TrustedRouter
+	// does with "trustedrouter/auto". A caller that stripped the provider name
+	// from the selector then asks for "auto", so the provider's entry is tried
+	// under the qualified ID too before another catalog's "auto" is used.
+	return metadataFromProviderModel(r.modelsByProvider[providerSelector], model, providerSelector+"/"+model)
 }
 
 func metadataFromProviderModel(providerModels map[string]*ModelInfo, model string, alternates ...string) *core.ModelMetadata {
@@ -263,18 +264,22 @@ func (r *ModelRegistry) snapshotConfigOverrides() map[string]map[string]*core.Mo
 	return out
 }
 
-func (r *ModelRegistry) snapshotConfiguredProviderModels() (map[string][]string, config.ConfiguredProviderModelsMode) {
+// snapshotConfiguredProviderModels copies the configured model lists together
+// with the resolved mode of each provider that has one. A provider without a
+// configured list needs no mode: applyConfiguredProviderModels ignores it.
+func (r *ModelRegistry) snapshotConfiguredProviderModels() (map[string][]string, map[string]config.ConfiguredProviderModelsMode) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	mode := config.ResolveConfiguredProviderModelsMode(r.configuredProviderModelsMode)
 	if len(r.configuredProviderModels) == 0 {
-		return nil, mode
+		return nil, nil
 	}
 	out := make(map[string][]string, len(r.configuredProviderModels))
+	modes := make(map[string]config.ConfiguredProviderModelsMode, len(r.configuredProviderModels))
 	for provider, models := range r.configuredProviderModels {
 		out[provider] = slices.Clone(models)
+		modes[provider] = r.providerModelsModeLocked(provider)
 	}
-	return out, mode
+	return out, modes
 }
 
 // collectionEmpty reports whether a reflect.Value representing a slice, array,
@@ -409,8 +414,9 @@ func applyConfigMetadataOverrides(
 // applyInferredModelMetadata is the last enrichment step: models that ended up
 // with no modes and no categories — neither the remote model registry nor
 // operator config knows them, the common case for local llama.cpp/LM Studio/
-// Ollama models — get modes inferred from their ID so obvious embedding models
-// are categorized as such instead of falling out of every category listing.
+// Ollama models — get modes inferred from their ID so obvious embedding and
+// audio models are categorized as such instead of falling out of every
+// category listing.
 // Runs after enrichProviderModelMaps and applyConfigMetadataOverrides so both
 // real sources always win; uses the same replacements protocol (nil for fresh,
 // unpublished maps). Returns the number of models that received inferred modes.

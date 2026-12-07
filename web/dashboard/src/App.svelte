@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from "svelte";
   import Sidebar from "$lib/components/organisms/Sidebar.svelte";
   import AuthDialog from "$lib/components/organisms/AuthDialog.svelte";
   import TypedConfirmationDialog from "$lib/components/organisms/TypedConfirmationDialog.svelte";
@@ -11,7 +12,6 @@
   import { dateRange } from "$lib/stores/dateRange.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { access } from "$lib/stores/access.svelte.js";
-  import { pageVisibleForScope } from "$lib/stores/accessScope.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { versionStore } from "$lib/stores/version.svelte.js";
   import { syncDocumentLocale } from "$lib/i18n/locale.js";
@@ -23,15 +23,15 @@
   import ModelsPage from "$pages/models/ModelsPage.svelte";
   import PlaygroundPage from "$pages/playground/PlaygroundPage.svelte";
   import WorkflowsPage from "$pages/workflows/WorkflowsPage.svelte";
-  import AuditLogsPage from "$pages/audit-logs/AuditLogsPage.svelte";
+  import RequestsPage from "$pages/requests/RequestsPage.svelte";
   import GuardrailsPage from "$pages/guardrails/GuardrailsPage.svelte";
   import McpServersPage from "$pages/mcp-servers/McpServersPage.svelte";
   import ProvidersConfigPage from "$pages/providers-config/ProvidersConfigPage.svelte";
   import AuthKeysPage from "$pages/auth-keys/AuthKeysPage.svelte";
   import UsersPage from "$pages/users/UsersPage.svelte";
   import SettingsPage from "$pages/settings/SettingsPage.svelte";
-  import ConversationDrawer from "$pages/audit-logs/ConversationDrawer.svelte";
-  import { conversationDrawer } from "$pages/audit-logs/conversationDrawer.svelte.js";
+  import ConversationDrawer from "$pages/requests/ConversationDrawer.svelte";
+  import { conversationDrawer } from "$pages/requests/conversationDrawer.svelte.js";
 
   const pageComponents = {
     overview: OverviewPage,
@@ -41,7 +41,7 @@
     models: ModelsPage,
     playground: PlaygroundPage,
     workflows: WorkflowsPage,
-    "audit-logs": AuditLogsPage,
+    requests: RequestsPage,
     guardrails: GuardrailsPage,
     "mcp-servers": McpServersPage,
     "providers-config": ProvidersConfigPage,
@@ -68,10 +68,18 @@
     modelsStore.fetchCategories();
   });
 
-  // A scoped admin cannot use the gateway-wide pages (their endpoints answer
-  // 403), so a deep link to one lands on the overview instead.
+  // Permissions belong to the credential, so every change of it loads them
+  // again, also one that refreshes nothing else (signing in externally).
+  // untrack: only the credential is a dependency, not what the request reads.
   $effect(() => {
-    if (access.loaded && !pageVisibleForScope(router.page, access.scoped)) {
+    void auth.generation;
+    untrack(() => access.fetch());
+  });
+
+  // A credential cannot use a page whose read permission it lacks (the
+  // endpoints answer 403), so a deep link to one lands on the overview instead.
+  $effect(() => {
+    if (access.loaded && !access.pageVisible(router.page)) {
       router.navigate("overview");
     }
   });

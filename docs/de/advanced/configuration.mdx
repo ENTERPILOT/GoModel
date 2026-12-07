@@ -45,6 +45,8 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `BASE_PATH`          | Präfix des Mount-Pfads, zum Beispiel `/g`                   | `/`                    |
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
+| `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Was das Deaktivieren eines [verwalteten Keys](/de/features/users) mit seinem Eintrag macht: `soft`, `soft-and-hide` oder `hard`; siehe [Löschrichtlinie für API-Keys](#löschrichtlinie-für-api-keys) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
@@ -61,13 +63,13 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 
 Request-Bodys dürfen mit `Content-Encoding: gzip` (oder `x-gzip`) oder `zstd`
 komprimiert sein; die TypeSafe-SDKs komprimieren Bodys ab 1 KiB standardmäßig
-mit zstd. Das Gateway dekodiert sie vor dem Routing, sodass Guardrails, Audit
+mit zstd. Das Gateway dekodiert sie vor dem Routing, sodass Guardrails, Request-Logging
 und Provider den unkomprimierten Body sehen, und `BODY_SIZE_LIMIT` gilt sowohl
 für die komprimierte als auch für die dekodierte Größe (`413`, wenn eine davon
 überschritten wird). Andere Kodierungen liefern `415`. Ein Body wird erst
 gelesen und dekodiert, nachdem der Request authentifiziert ist. Vom Body eines
 Requests ohne gültige Zugangsdaten wird daher nichts gelesen, und sein
-Audit-Eintrag enthält keinen Request-Body. Ein solcher Request erhält `401`,
+Request-Log-Eintrag enthält keinen Request-Body. Ein solcher Request erhält `401`,
 auch wenn sein Body dekodiert über dem Limit läge; nur eine angegebene Größe über
 dem Limit liefert weiterhin `413`.
 
@@ -77,14 +79,14 @@ zu lesen. Jeder Schreibvorgang zum Client erhält eine neue Frist. Der Timeout
 greift daher nur, wenn der Socket des Clients so lange voll bleibt, niemals
 während ein langsames Modell nichts zu senden hat. Greift er, wird die
 Verbindung geschlossen, der Upstream-Request an den Provider abgebrochen und
-der Audit-Eintrag vermerkt `client_stalled`, auch wenn der Stream aus dem
+der Request-Log-Eintrag vermerkt `client_stalled`, auch wenn der Stream aus dem
 Response-Cache bedient wurde. Erhöhen Sie den Wert für Clients, die das Lesen
 eines Streams berechtigterweise länger als eine Minute pausieren; setzen Sie
 `0`, um ihn zu deaktivieren.
 
 #### Client-Adressen hinter einem Proxy
 
-Jede Client-Adresse, die GoModel meldet – in Audit-Einträgen, Rate-Limit-Keys,
+Jede Client-Adresse, die GoModel meldet – in Request-Log-Einträgen, Rate-Limit-Keys,
 Logs –, ist die Adresse der Verbindung, die das Gateway erreicht hat. Hinter
 einem Reverse Proxy zeigen daher alle den Proxy. Setzen Sie
 `SERVER_TRUSTED_PROXIES` auf die Netzwerke, in denen Ihre eigenen Proxys
@@ -162,7 +164,7 @@ ausgegeben sind, setzen Sie `MASTER_KEY_DISABLED=true`
 (`server.master_key_disabled` in YAML), um ihn stillzulegen. Dann bleiben diese
 Keys – zusammen mit einer eventuell betriebenen Authentifizierungserweiterung
 wie SSO – der einzige Zugang. User Paths, Budgets, Rate-Limits und
-Audit-Trails pro Key gelten dann für jeden Request, einschließlich der Admin
+Request-Logs pro Key gelten dann für jeden Request, einschließlich der Admin
 API.
 
 ```bash
@@ -189,6 +191,64 @@ und die Admin API bleibt hinter Zugangsdaten mit Dashboard-Zugriff. Geben Sie
 diese Zugangsdaten aus, bevor Sie den Schalter umlegen – ohne Master-Key, ohne
 verwalteten Key und ohne Authentifizierungserweiterung lehnt das Gateway jeden
 Request ab und protokolliert beim Start eine entsprechende Warnung.
+
+#### Präfix verwalteter Keys
+
+Standardmäßig beginnen verwaltete Keys mit `sk_gom_`. Setzen Sie `AUTH_KEY_PREFIX`
+(`server.auth_key_prefix` in YAML), um sie mit Ihrer eigenen Marke zu versehen
+oder an das Key-Format Ihrer Organisation bzw. an die Muster Ihres
+Secret-Scanners anzupassen:
+
+```bash
+AUTH_KEY_PREFIX=sk-acme-
+```
+
+Das Präfix besteht aus bis zu 32 ASCII-Buchstaben, Ziffern, `_` und `-`; alles
+andere verhindert den Start, ein leerer Wert behält den Standard. Nur danach
+ausgestellte Keys erhalten das neue Präfix. Bestehende Keys, auch solche unter
+einem früheren eigenen Präfix, funktionieren weiter und behalten ihren
+gekürzten Anzeigewert.
+
+#### Löschrichtlinie für API-Keys
+
+Ein deaktivierter verwalteter Key authentifiziert dauerhaft nicht mehr.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) legt fest,
+was mit seinem Eintrag geschieht:
+
+| Wert            | Eintrag im Speicher | Seite API Keys                          |
+| --------------- | ------------------- | --------------------------------------- |
+| `soft`          | bleibt              | unter **Inaktive anzeigen** aufgeführt  |
+| `soft-and-hide` | bleibt              | nicht aufgeführt                        |
+| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
+
+Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+`soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
+`GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
+erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+Mit `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` entfernt den Key, und das Dashboard
+  bietet **Löschen** für jeden Key an, auch für früher deaktivierte oder
+  abgelaufene. Beim Einschalten der Richtlinie wird nichts von selbst entfernt.
+- Einträge in Nutzung und Request-Logs behalten die Key-ID, verlieren aber den
+  Namen.
+- Ein endgültig gelöschter [importierter LiteLLM-Key](/de/advanced/admin-endpoints)
+  hinterlässt keine Spur, sodass ein erneuter Import desselben Tokens ihn
+  wieder gültig macht. Ein Key, den der Import selbst deaktiviert
+  (`"enabled": false`), bleibt deshalb gespeichert.
+- Ohne Master-Key, `MASTER_KEY_DISABLED=true` oder eine
+  Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
+  Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
+  solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
+  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
+  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
 
 #### HTTPS ausliefern
 
@@ -233,8 +293,8 @@ Den vollständigen Leitfaden finden Sie unter [MCP Gateway](/de/features/mcp-gat
 
 #### Logging
 
-Ausgabe des Laufzeit-Loggers. Für den persistierten API-Audit-Trail
-(Request-/Response-Bodys, Header) siehe [Audit-Logging](/de/advanced/configuration#audit-logging) weiter
+Ausgabe des Laufzeit-Loggers. Für das persistierte API-Request-Log
+(Request-/Response-Bodys, Header) siehe [Request-Logging](/de/advanced/configuration#request-logging) weiter
 unten.
 
 | Variable     | Beschreibung                                                                                                                                                                       | Standardwert              |
@@ -250,7 +310,8 @@ unten.
 | `CACHE_REFRESH_INTERVAL` | Sekunden zwischen zwei Durchläufen der Modellerkennung bei den Providern | `3600` (1h) |
 | `PROVIDER_RECHECK_INTERVAL` | Sekunden zwischen erneuten Prüfungen von Providern, deren letzte Aktualisierung fehlgeschlagen ist (`0` deaktiviert) | `60` |
 | `MODEL_LIST_URL`    | Katalog mit Modell-Metadaten: eine HTTP-URL, ein lokaler Dateipfad (`/etc/gomodel/models.json` oder `file://...`) oder `off` | öffentlicher Katalog auf GitHub |
-| `GOMODEL_OFFLINE`   | Schalter für Air-Gap-Umgebungen: deaktiviert die Update-Prüfung und verwirft HTTP-Katalog-URLs. Lokale Katalogdateien und konfigurierte Provider sind nicht betroffen | `false` |
+| `GOMODEL_OFFLINE`   | Schalter für Air-Gap-Umgebungen: deaktiviert die Update-Prüfung, verwirft HTTP-Katalog-URLs und stoppt die Metadaten-Abfrage von `/models` bei allowlist-Providern. Lokale Katalogdateien und Inferenz-Requests an konfigurierte Provider sind nicht betroffen | `false` |
+| `ALLOWLIST_UPSTREAM_METADATA` | Im Modus `allowlist` das `/models` eines Providers nur lesen, um Metadaten (Kontextfenster, maximale Ausgabe-Tokens, Preise, Anzeigename, Modelltyp) für seine konfigurierten Modelle zu ergänzen; fügt nie Modelle hinzu. `false` schaltet diesen Aufruf ab; der Offline-Modus erzwingt das | `true` |
 | `REDIS_URL`         | Redis-Verbindungs-URL              | _(leer)_        |
 | `REDIS_KEY_MODELS`     | Redis-Key für den Modell-Cache           | `gomodel:models`    |
 | `REDIS_KEY_RESPONSES`  | Redis-Key für den Response-Cache        | `gomodel:response:` |
@@ -274,7 +335,7 @@ unten.
 
 #### Speicher
 
-Der Speicher wird gemeinsam von Audit-Logging, Nutzungserfassung und künftigen Features wie IAM verwendet.
+Der Speicher wird gemeinsam von Request-Logging, Nutzungserfassung und künftigen Features wie IAM verwendet.
 
 | Variable             | Beschreibung                                   | Standardwert           |
 | -------------------- | --------------------------------------------- | ----------------- |
@@ -303,7 +364,7 @@ Der Speicher wird gemeinsam von Audit-Logging, Nutzungserfassung und künftigen 
 
 #### Medienspeicher
 
-Mediendateien – die Audio- und Bilddaten, die für das Audit-Log erfasst werden,
+Mediendateien – die Audio- und Bilddaten, die für das Request-Log erfasst werden,
 wenn `LOGGING_LOG_AUDIO_BODIES` oder `LOGGING_LOG_IMAGE_BODIES` aktiv ist –
 werden außerhalb der Datenbank abgelegt. Ihre Metadaten liegen im oben
 beschriebenen Speicher-Backend; nur die Bytes landen hier. So sind sie in der
@@ -320,42 +381,43 @@ ein `./data`-Verzeichnis existiert, andernfalls das benutzerspezifische
 Datenverzeichnis des Betriebssystems. Binden Sie in Containern dort ein Volume
 ein; bei mehreren Replikas verwenden Sie einen gemeinsamen Mount (EFS, einen
 S3-FUSE-Mount), damit jede Instanz jede Datei ausliefern kann. Dateien werden so
-lange aufbewahrt wie die Audit-Einträge, die auf sie verweisen
+lange aufbewahrt wie die Request-Log-Einträge, die auf sie verweisen
 (`LOGGING_RETENTION_DAYS`), und durch einen stündlichen Bereinigungslauf
 entfernt.
 
-#### Audit-Logging
+#### Request-Logging
 
 | Variable                          | Beschreibung                                | Standardwert |
 | --------------------------------- | ------------------------------------------ | ------- |
-| `LOGGING_ENABLED`                 | Aktiviert das Audit-Logging                       | `true`  |
+| `LOGGING_ENABLED`                 | Aktiviert das Request-Logging                     | `true`  |
 | `LOGGING_LOG_BODIES`              | Protokolliert Request-/Response-Bodys                | `true`  |
 | `LOGGING_LOG_REVISION_BODIES`     | Protokolliert umgeschriebene Bodys von Request-Rewritern und Prompt-Guardrails | `true`  |
-| `LOGGING_LOG_GUARDRAIL_STEPS`     | Eine Audit-Revision pro bearbeitender Prompt-Guardrail (aus: eine pro Kette) | `true`  |
+| `LOGGING_LOG_GUARDRAIL_STEPS`     | Eine Request-Revision pro bearbeitender Prompt-Guardrail (aus: eine pro Kette) | `true`  |
 | `LOGGING_LOG_AUDIO_BODIES`        | Protokolliert Ein- und Ausgaben der Audio-Endpunkte          | `false` |
 | `LOGGING_LOG_IMAGE_BODIES`        | Protokolliert Ein- und Ausgaben der Bild-Endpunkte          | `false` |
 | `LOGGING_LOG_IMAGE_BODIES_SCOPE`  | Welche Bild-Bytes gespeichert werden: `all`, `input`, `output` | `all` |
+| `LOGGING_LOG_EMBEDDING_BODIES`    | Protokolliert Request-/Response-Bodys von Embeddings (aus: nur Metadaten) | `true`  |
 | `LOGGING_LOG_HEADERS`             | Protokolliert Header (sensible werden automatisch geschwärzt) | `true`  |
 | `LOGGING_ONLY_MODEL_INTERACTIONS` | Protokolliert nur Endpunkte von KI-Modellen                | `true`  |
 | `LOGGING_BUFFER_SIZE`             | Puffer im Arbeitsspeicher vor dem Schreiben              | `1000`  |
 | `LOGGING_FLUSH_INTERVAL`          | Schreibintervall in Sekunden                  | `5`     |
 | `LOGGING_RETENTION_DAYS`          | Automatisches Löschen nach N Tagen (0 = nie)     | `30`    |
 
-Audit-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.
+Request-Log-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.
 Hinter einem Reverse Proxy ist das der Proxy, bis Sie dessen Netzwerk in
 `SERVER_TRUSTED_PROXIES` eintragen – siehe [Client-Adressen hinter einem
 Proxy](/de/advanced/configuration#client-adressen-hinter-einem-proxy).
 
-Echtzeit-Vorschauen im Dashboard und persistierte Audit-Logs sind getrennte
+Echtzeit-Vorschauen im Dashboard und persistierte Request-Logs sind getrennte
 Features. Mit `DASHBOARD_LIVE_LOGS_ENABLED=true` und `LOGGING_ENABLED=false`
 können Requests live erscheinen, werden aber nicht gespeichert und
-verschwinden nach dem Neuladen der Seite. Ist das Audit-Logging aktiviert,
+verschwinden nach dem Neuladen der Seite. Ist das Request-Logging aktiviert,
 erfolgen die Schreibvorgänge asynchron, und es kann bis zu
 `LOGGING_FLUSH_INTERVAL` Sekunden dauern, bis Einträge über die API für
 gespeicherte Logs sichtbar sind.
 
 <Note>
-  Unter PostgreSQL nutzt die Volltextsuche des Audit-Logs einen Trigramm-Index
+  Unter PostgreSQL nutzt die Volltextsuche des Request-Logs einen Trigramm-Index
   aus der mitgelieferten Erweiterung `pg_trgm`. GoModel installiert die
   Erweiterung und baut den Index beim Start auf, sofern seine Datenbankrolle das
   darf. Andernfalls funktioniert die Suche weiterhin, durchsucht aber jeden
@@ -365,7 +427,7 @@ gespeicherte Logs sichtbar sind.
 </Note>
 
 <Tip>
-  Wählen Sie bei großen Audit-Tabellen neben dem Suchfeld der Audit-Logs im
+  Wählen Sie bei großen Request-Log-Tabellen neben dem Suchfeld der Seite „Anfragen“ im
   Dashboard ein Feld statt **Alle Felder**. **Nutzerpfad** und **Modell** finden
   Werte, die mit der Eingabe beginnen (Groß-/Kleinschreibung zählt, `voxina`
   findet also `/voxinate/events/…`; **Modell** prüft das angefragte und das
@@ -377,7 +439,9 @@ gespeicherte Logs sichtbar sind.
 
 <Warning>
   Wenn `LOGGING_LOG_BODIES` aktiviert ist, werden Request- und Response-Bodys
-  vollständig gespeichert. Diese können sensible Daten enthalten, etwa
+  vollständig gespeichert, außer wo die endpunktspezifischen Einstellungen
+  unten sie verwerfen oder durch Platzhalter ersetzen. Diese können sensible
+  Daten enthalten, etwa
   personenbezogene Daten (PII) oder in Prompts eingebettete API-Keys.
 </Warning>
 
@@ -388,7 +452,7 @@ gespeicherte Logs sichtbar sind.
   geändert hat (zum Beispiel die Token-Komprimierung von GoModel Pro), und jede
   Prompt-Guardrail, die den Prompt bearbeitet hat, den Request in dem Zustand,
   in dem sie ihn weitergegeben haben, zusammen mit dem ursprünglichen
-  Client-Body im Audit-Eintrag. So lässt sich eine Kette von Änderungen Schritt
+  Client-Body im Request-Log-Eintrag. So lässt sich eine Kette von Änderungen Schritt
   für Schritt nachvollziehen. `LOGGING_LOG_GUARDRAIL_STEPS` steuert diese
   Erfassung pro Schritt (die Request-Bodys werden außerhalb des Request-Pfads
   kodiert): Schalten Sie es ab, um die Änderungen einer Kette als eine einzige
@@ -396,7 +460,7 @@ gespeicherte Logs sichtbar sind.
   Schritt. Wenn Sie `LOGGING_LOG_REVISION_BODIES` deaktivieren, bleiben die
   Revisions-Metadaten (Name des Rewriters, Bytegrößen, eingesparte Tokens,
   Details der Änderung) erhalten, die zusätzlichen Body-Kopien entfallen aber.
-  Das halbiert den Audit-Speicher pro umgeschriebenem Request ungefähr.
+  Das halbiert den Request-Log-Speicher pro umgeschriebenem Request ungefähr.
 </Note>
 
 <Note>
@@ -406,12 +470,27 @@ gespeicherte Logs sichtbar sind.
   Audio (Base64, begrenzt auf 8 MB), damit das Dashboard es abspielen kann, und
   `/v1/audio/transcriptions` speichert das hochgeladene Audio (Base64, begrenzt
   auf 8 MB, ebenfalls abspielbar) samt Upload-Metadaten. Der Standardwert ist
-  `false`, weil Audio-Payloads groß sind und den Audit-Speicher schnell
+  `false`, weil Audio-Payloads groß sind und den Request-Log-Speicher schnell
   wachsen lassen. Ist Body-Logging aktiv, diese Option aber nicht, werden
   Audio-Bodys (die Speech-Response und der Transkriptions-Upload, der seine
   Metadaten behält) als schlanker Platzhalter
   `{__audio__, content_type, bytes, stored: false}` erfasst; ist Body-Logging
   deaktiviert, wird überhaupt kein Audio-Body gespeichert.
+</Note>
+
+<Note>
+  `LOGGING_LOG_EMBEDDING_BODIES` verfeinert `LOGGING_LOG_BODIES` für
+  Embeddings – ohne aktiviertes Body-Logging hat es keine Wirkung. Es gilt für
+  `/v1/embeddings` und für Provider-Passthrough-Aufrufe an einen
+  Embeddings-Endpunkt (`/p/{provider}/.../embeddings`, llama.cpp
+  `/embedding`, Cohere und Ollama
+  `.../embed`, Gemini `:embedContent` und `:batchEmbedContents`).
+  Embedding-Eingaben können ganze Dokumente oder Base64-Bilder sein und die
+  Responses sind Float-Vektoren, sodass Massen-Indexierungsjobs den
+  Request-Log-Speicher schnell wachsen lassen. Ist Body-Logging aktiv, diese Option
+  aber nicht, behalten Embedding-Einträge ihre Metadaten (Modell, Provider,
+  Status, Timing, User-Pfad, Usage) und verwerfen Request- und Response-Body.
+  Der Standardwert ist `true`, was das bisherige Verhalten beibehält.
 </Note>
 
 <Note>
@@ -424,7 +503,7 @@ gespeicherte Logs sichtbar sind.
   sie anzeigen kann. `LOGGING_LOG_IMAGE_BODIES_SCOPE` schränkt dies auf `input`
   (nur Uploads) oder `output` (nur Ergebnisse) ein; der Standardwert `all`
   speichert beides. Der Standardwert ist `false`, weil Bild-Payloads groß sind
-  und den Audit-Speicher schnell wachsen lassen. Ist Body-Logging aktiv, diese
+  und den Request-Log-Speicher schnell wachsen lassen. Ist Body-Logging aktiv, diese
   Option aber nicht, behalten Bildeinträge alles außer den Pixeln: Prompt und
   Parameter, die Response-Hülle (`usage`, `size`, `quality`), gehostete URLs
   und pro Bild einen Platzhalter mit Größenangabe
@@ -438,6 +517,7 @@ gespeicherte Logs sichtbar sind.
 | `USAGE_ENABLED`                | Aktiviert die Erfassung der Token-Nutzung                    | `true`  |
 | `USAGE_PRICING_RECALCULATION_ENABLED` | Aktiviert die Admin-Aktion zur Neuberechnung der Nutzungspreise, sofern unterstützt | `true` |
 | `ENFORCE_RETURNING_USAGE_DATA` | Ergänzt Streaming-Requests automatisch um `include_usage` | `true`  |
+| `USAGE_RESPONSE_COST_ENABLED`  | Gibt die Kosten, die GoModel für einen Request berechnet hat, an den Aufrufer zurück, sofern sie bekannt sind: `usage.cost` (Form von OpenRouter), dazu die Header `X-GoModel-Cost` und `X-GoModel-Cost-Currency` bei gepufferten Antworten. Erfordert `USAGE_ENABLED=true`. Siehe [Kosten in der Antwort](/de/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | Puffer im Arbeitsspeicher vor dem Schreiben                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Schreibintervall in Sekunden                      | `5`     |
 | `USAGE_RETENTION_DAYS`         | Automatisches Löschen nach N Tagen (0 = nie)         | `90`    |
@@ -454,6 +534,12 @@ Budgetverwaltung und protokolliert eine Warnung.
 | `BUDGETS_PROVIDER_BILLED_CACHE_HITS` | Zählt abgerechnete Cache-Treffer in Provider-Budgets auf abgerechneten Kosten (GoModel Pro) | `true` |
 | `SET_BUDGET_<PATH>`          | Legt anfängliche Budgetlimits für einen User Path fest, etwa `daily=10`                             | _(leer)_ |
 | `SET_PROVIDER_BUDGET_<NAME>` | Legt anfängliche Budgetlimits für eine Provider-Instanz fest, etwa `daily=100`                    | _(leer)_ |
+| `BUDGETS_ALERTS_WEBHOOK_URL` | Webhook, der [Budget-Warnungen](/de/features/budgets#warnungen) als JSON erhält. Warnungen setzen `BUDGETS_ENABLED` und die Nutzungserfassung voraus und werden erst ausgewertet, wenn ein Webhook gesetzt ist oder ein eigener Build einen `ext.AlertSink` registriert | _(leer)_ |
+| `BUDGETS_ALERTS_WEBHOOK_SECRET` | Signiert jede Zustellung: `X-GoModel-Signature` trägt einen Zeitstempel und den HMAC-SHA256 von `<Zeitstempel>.<Body>` | _(leer)_ |
+| `BUDGETS_ALERTS_THRESHOLDS`  | Standard-Warnschwellen, Prozentwerte des Budgetbetrags, jeweils `1`-`100`                        | `80,100` |
+| `BUDGETS_ALERTS_INTERVAL`    | Sekunden zwischen den Auswertungen der Warnungen                                                 | `60`     |
+| `BUDGETS_ALERTS_WEBHOOK_TIMEOUT` | Sekunden pro Zustellversuch an den Webhook                                                   | `10`     |
+| `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | Wiederholungen einer fehlgeschlagenen Webhook-Zustellung, mit exponentiellem Backoff; `0`-`10` | `3`      |
 
 `SET_BUDGET_<PATH>` unterstützt die Standardzeiträume `hourly`, `daily`,
 `weekly` und `monthly`. Das Suffix `<PATH>` wird in Kleinbuchstaben
@@ -493,6 +579,12 @@ Zuordnungsregeln und die Durchsetzung in Workflows.
 | ------------------ | ---------------------------------------- | ---------- |
 | `METRICS_ENABLED`  | Aktiviert Prometheus-Metriken (experimentell) | `false`    |
 | `METRICS_ENDPOINT` | HTTP-Pfad für Metriken                    | `/metrics` |
+| `METRICS_REQUIRE_AUTH` | Metrik-Endpunkt hinter der Bearer-Authentifizierung des Gateways; ohne konfigurierte Authentifizierung wirkungslos | `false` |
+| `METRICS_CALLER_USER_PATH` | Fügt den User Path zu den Token- und Kostenmetriken hinzu, für Prometheus und OpenTelemetry, sowie zum Aufrufer-Request-Zähler in Prometheus (siehe [Aufrufer-Dimensionen](/de/guides/prometheus-metrics#aufrufer-dimensionen)) | `false` |
+| `METRICS_CALLER_USER_PATH_DEPTH` | Führende User-Path-Segmente, die auf Metriken erhalten bleiben; ein Wert unter 1 verwendet den Standard | `2` |
+| `METRICS_CALLER_AUTH_KEY` | Fügt diesen Metriken den Namen des verwalteten API-Keys hinzu | `false` |
+| `METRICS_CALLER_REQUEST_LABELS` | Fügt diesen Metriken die Request-Labels hinzu | `false` |
+| `METRICS_CALLER_MAX_VALUES` | Unterschiedliche Werte je Aufrufer-Dimension; spätere Werte, Werte über 256 Bytes oder ohne gültiges UTF-8 und reservierte Namen werden als `{other}` gemeldet (`/{other}` bei User Paths). Ein Wert unter 1 verwendet den Standard | `100` |
 | `OTEL_ENABLED`     | Exportiert OpenTelemetry-Traces und -Metriken über OTLP (siehe [OpenTelemetry](/de/guides/opentelemetry)) | `false`    |
 
 #### Admin
@@ -501,14 +593,14 @@ Zuordnungsregeln und die Durchsetzung in Workflows.
 | ------------------------------------- | ------------------------------------------------ | ------- |
 | `ADMIN_ENDPOINTS_ENABLED`             | Aktiviert die Admin-REST-API                        | `true`  |
 | `ADMIN_UI_ENABLED`                    | Aktiviert die Oberfläche des Admin-Dashboards                    | `true`  |
-| `DASHBOARD_LIVE_LOGS_ENABLED`         | Streamt Echtzeit-Vorschauen von Audit und Nutzung ins Dashboard   | `true`  |
+| `DASHBOARD_LIVE_LOGS_ENABLED`         | Streamt Echtzeit-Vorschauen von Request-Logs und Nutzung ins Dashboard | `true`  |
 | `DASHBOARD_LIVE_LOGS_BUFFER_SIZE`     | Replay-Fenster im Arbeitsspeicher für Live-Ereignisse im Dashboard | `10000` |
 | `DASHBOARD_LIVE_LOGS_REPLAY_LIMIT`    | Maximale Anzahl an Ereignissen, die einem sich neu verbindenden Client erneut gesendet werden   | `1000`  |
 | `DASHBOARD_LIVE_LOGS_HEARTBEAT_SECONDS` | Heartbeat-Intervall eines inaktiven Streams in Sekunden      | `15`    |
 
-Live-Logs im Dashboard sind kompakte Vorschauen für die Seiten Audit Logs und
-Usage. Sie aktualisieren Zeilen, bevor das asynchrone Schreiben in die
-Datenbank abgeschlossen ist. Die gespeicherten Audit- und Nutzungstabellen
+Live-Logs im Dashboard sind kompakte Vorschauen für die Seiten „Anfragen“ und
+„Usage“. Sie aktualisieren Zeilen, bevor das asynchrone Schreiben in die
+Datenbank abgeschlossen ist. Die gespeicherten Request-Log- und Nutzungstabellen
 bleiben die maßgebliche Quelle; verbindet sich ein Browser mit einem Cursor
 außerhalb des Replay-Fensters neu, lädt das Dashboard die Daten über die
 regulären REST-APIs neu.
@@ -594,16 +686,22 @@ Die meisten Provider können über `<PROVIDER>_BASE_URL` (zum Beispiel `OPENAI_B
 Jeder Provider-Typ akzeptiert außerdem über `<PROVIDER>_MODELS` eine
 kommagetrennte Liste konfigurierter Modelle, zum Beispiel
 `OPENROUTER_MODELS`, `ORACLE_MODELS`, `AZURE_MODELS`, `SGLANG_MODELS`,
-`VLLM_MODELS` oder `LLMD_MODELS`. Standardmäßig verwendet
-`CONFIGURED_PROVIDER_MODELS_MODE=fallback` die konfigurierten Listen nur, wenn
-Upstream `/models` fehlschlägt, nil oder eine leere Liste zurückgibt. Ein
-OpenAI-kompatibler Provider ohne `/models`-Endpunkt (404 oder 405) wird aus
-seiner konfigurierten Liste bedient und als gesund gemeldet. Das passt zu
-Servern mit nur einer API, etwa für Speech-to-Text. Setzen Sie
-`CONFIGURED_PROVIDER_MODELS_MODE=allowlist`, um bei Providern mit definierter
-Liste nur die konfigurierten Modelle bereitzustellen und deren
-Upstream-Aufrufe von `/models` zu überspringen. In YAML liefert
+`VLLM_MODELS` oder `LLMD_MODELS`. Wie eine Liste mit dem `/models` des
+Providers kombiniert wird, legt `CONFIGURED_PROVIDER_MODELS_MODE` fest (Standard
+`allowlist`), für einen einzelnen Provider `<PROVIDER>[_SUFFIX]_MODELS_MODE`
+(YAML: `providers.<name>.models_mode`), zum Beispiel
+`OPENROUTER_MODELS_MODE=fallback`; siehe [Modellmodi](/de/advanced/config-yaml#modellmodi). Ein OpenAI-kompatibler
+Provider ohne `/models`-Endpunkt (404 oder 405) wird aus seiner konfigurierten
+Liste bedient und als gesund gemeldet. Das passt zu Servern mit nur einer API,
+etwa für Speech-to-Text. In YAML liefert
 `providers.<name>.models` dieselbe Modellliste für benannte Provider-Blöcke.
+
+<Warning>
+**Breaking Change:** Früher war `fallback` der Standard. Provider mit einer
+konfigurierten Liste bieten jetzt nur diese Modelle an, andere Modelle liefern
+404. Unter [Modellmodi](/de/advanced/config-yaml#modellmodi) steht, wie Sie das bisherige Verhalten
+wiederherstellen.
+</Warning>
 
 `GET /v1/models` listet standardmäßig Provider-qualifizierte IDs
 (`openai/gpt-5`). Setzen Sie `UNQUALIFIED_MODEL_IDS_AT_MODELS_ENDPOINT=true`
@@ -814,7 +912,7 @@ export ORACLE_BASE_URL="https://inference.generativeai.us-chicago-1.oci.oraclecl
 export ORACLE_MODELS="openai.gpt-oss-120b,xai.grok-3" # Optionale konfigurierte Modellliste
 export OPENROUTER_MODELS="openai/gpt-oss-120b,anthropic/claude-sonnet-4"
 export KILO_MODELS="anthropic/claude-sonnet-4.5,openai/gpt-5.5"
-export CONFIGURED_PROVIDER_MODELS_MODE="fallback" # fallback oder allowlist
+export CONFIGURED_PROVIDER_MODELS_MODE="allowlist" # allowlist (Standard), fallback oder merge
 export OLLAMA_BASE_URL="http://localhost:11434/v1" # Registriert den Provider "ollama"
 export SGLANG_BASE_URL="http://localhost:30000/v1" # Registriert den Provider "sglang" ohne Key
 # Optional: export SGLANG_API_KEY="token-abc123"
@@ -872,12 +970,12 @@ strukturierte Einstellungen) verwenden Sie die YAML-Datei:
 
 ```yaml
 models:
-  # fallback ist der Standardwert. Verwenden Sie allowlist, wenn konfigurierte
-  # Modelllisten der Provider Upstream-Modelle ausblenden und Upstream-Aufrufe von
-  # /models überspringen sollen, oder merge, um konfigurierte Modelle zusätzlich
-  # zum erkannten Modellangebot hinzuzufügen (Modelle, die ein Provider bereitstellt,
-  # aber nicht auflistet).
-  configured_provider_models_mode: fallback
+  # Verwendung konfigurierter Modelllisten: allowlist (Standard), fallback oder
+  # merge. Siehe die Tabelle Modellmodi im config.yaml-Leitfaden.
+  configured_provider_models_mode: allowlist
+  # allowlist liest Upstream /models nur für Metadaten; false schaltet diesen
+  # Aufruf ab (GOMODEL_OFFLINE=true ebenfalls).
+  allowlist_upstream_metadata: true
   # Reine Modell-IDs (gpt-5) statt Provider-qualifizierter IDs (openai/gpt-5) aus
   # GET /v1/models auflisten. Bieten zwei Provider dieselbe ID an, wird nur der
   # Provider aufgelistet, an den ein nicht qualifizierter Request geroutet wird
@@ -928,7 +1026,7 @@ providers:
     # api_key ist optional; setzen Sie ihn nur, wenn launch_server --api-key verwendet.
     # api_key: "token-abc123"
 
-  # Eine Modellliste für den fallback- oder allowlist-Modus konfigurieren
+  # Eine Modellliste konfigurieren (Verwendung hängt vom Modellmodus ab)
   gemini:
     type: gemini
     api_key: "..."
@@ -948,10 +1046,8 @@ providers:
 ```
 
 <Note>
-  `models:` funktioniert in jedem Provider-Block. Im fallback-Modus dient es als
-  Sicherheitsnetz, wenn Upstream `/models` nicht verfügbar oder leer ist. Im
-  allowlist-Modus wird es zum bereitgestellten Modellangebot dieses Providers
-  und überspringt Upstream `/models`. Für Oracle GenAI finden Sie im
+  `models:` funktioniert in jedem Provider-Block; wie es mit Upstream `/models`
+  kombiniert wird, hängt vom [Modellmodus](/de/advanced/config-yaml#modellmodi) ab. Für Oracle GenAI finden Sie im
   [Oracle-GenAI-Leitfaden](/de/providers/oracle) die erforderliche OCI-Policy und
   eine getestete Konfiguration.
 </Note>

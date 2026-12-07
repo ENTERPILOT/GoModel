@@ -1,6 +1,10 @@
 package providers
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/enterpilot/gomodel/config"
+)
 
 // Credential form field names. They match the admin API's upsert payload keys
 // and the ManagedProviderCredential fields they fill, so a schema entry can be
@@ -22,6 +26,7 @@ const (
 	CredentialFieldGCPScope                 = "gcp_scope"
 	CredentialFieldProxyURL                 = "proxy_url"
 	CredentialFieldModels                   = "models"
+	CredentialFieldModelsMode               = "models_mode"
 )
 
 // CredentialField describes one field of a provider type's credential form.
@@ -98,7 +103,7 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 		fields = defaultCredentialFields(spec)
 	}
 	schema := CredentialSchema{Type: providerType, DefaultBaseURL: spec.DefaultBaseURL,
-		Fields: make([]CredentialField, 0, len(fields)+3)}
+		Fields: make([]CredentialField, 0, len(fields)+5)}
 	schema.Fields = append(schema.Fields, fields...)
 	for _, field := range fields {
 		if field.Name == CredentialFieldAPIKeys {
@@ -109,6 +114,11 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 	schema.Fields = append(schema.Fields,
 		CredentialField{Name: CredentialFieldProxyURL, Advanced: true},
 		CredentialField{Name: CredentialFieldModels, Advanced: true},
+		CredentialField{Name: CredentialFieldModelsMode, Advanced: true, Options: []string{
+			string(config.ConfiguredProviderModelsModeFallback),
+			string(config.ConfiguredProviderModelsModeAllowlist),
+			string(config.ConfiguredProviderModelsModeMerge),
+		}},
 		CredentialField{Name: CredentialFieldBillable, Advanced: true})
 	return schema
 }
@@ -163,12 +173,20 @@ func credentialFieldValue(cred ManagedProviderCredential, name string) string {
 	case CredentialFieldGCPScope:
 		return cred.GCPScope
 	case CredentialFieldProxyURL:
-		return cred.ProxyURL
+		// The provider's proxy, or the first one a key has of its own.
+		for _, proxy := range append([]string{cred.ProxyURL}, cred.APIKeyProxyURLs...) {
+			if proxy != "" {
+				return proxy
+			}
+		}
+		return ""
 	case CredentialFieldModels:
 		if len(cred.Models) == 0 {
 			return ""
 		}
 		return cred.Models[0]
+	case CredentialFieldModelsMode:
+		return cred.ModelsMode
 	default:
 		return ""
 	}

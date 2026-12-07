@@ -2,7 +2,6 @@ package users
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -35,7 +34,7 @@ func (r *Result) Close() error {
 		}
 		if r.Store != nil {
 			if err := r.Store.Close(); err != nil {
-				r.closeErr = fmt.Errorf("close errors: %w", errors.Join(fmt.Errorf("store close: %w", err)))
+				r.closeErr = fmt.Errorf("store close: %w", err)
 			}
 		}
 	})
@@ -51,12 +50,7 @@ func New(ctx context.Context, cfg *config.Config, shared storage.Storage, catalo
 	if cfg == nil {
 		return nil, fmt.Errorf("config is required")
 	}
-	store, err := storage.ResolveSQLBackend[Store](
-		ctx,
-		shared,
-		func(db sqlx.DB) (Store, error) { return NewSQLStore(ctx, db) },
-		func(db *mongo.Database) (Store, error) { return NewMongoDBStore(db) },
-	)
+	store, err := createStore(ctx, shared)
 	if err != nil {
 		return nil, err
 	}
@@ -86,10 +80,32 @@ func ConfigUsers(entries []config.UserConfig) []User {
 	result := make([]User, 0, len(entries))
 	for _, entry := range entries {
 		result = append(result, User{
-			UserPath:      entry.Path,
-			AllowedModels: entry.AllowedModels,
-			Description:   entry.Description,
+			UserPath:           entry.Path,
+			AllowedModels:      entry.AllowedModels,
+			DefaultModel:       entry.DefaultModel,
+			MaxReasoningEffort: entry.MaxReasoningEffort,
+			MaxOutputTokens:    entry.MaxOutputTokens,
+			Description:        entry.Description,
 		})
 	}
 	return result
+}
+
+// ListStored returns the user policies saved in the dashboard.
+func ListStored(ctx context.Context, shared storage.Storage) ([]User, error) {
+	store, err := createStore(ctx, shared)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = store.Close() }()
+	return store.List(ctx)
+}
+
+func createStore(ctx context.Context, shared storage.Storage) (Store, error) {
+	return storage.ResolveSQLBackend[Store](
+		ctx,
+		shared,
+		func(db sqlx.DB) (Store, error) { return NewSQLStore(ctx, db) },
+		func(db *mongo.Database) (Store, error) { return NewMongoDBStore(db) },
+	)
 }

@@ -41,7 +41,7 @@ Lambdas, or a small VM next to your app. It does not need a dedicated node pool.
 
 ## Choose a storage backend
 
-GoModel persists audit logs, usage records, budgets, virtual models, managed API
+GoModel persists request logs, usage records, budgets, virtual models, managed API
 keys, and other admin state through `STORAGE_TYPE`.
 
 | Backend | `STORAGE_TYPE` | Use it when |
@@ -49,6 +49,15 @@ keys, and other admin state through `STORAGE_TYPE`.
 | SQLite (default) | `sqlite` | A single instance with a durable local disk or a mounted volume. |
 | PostgreSQL | `postgresql` | More than one replica, or you already operate Postgres. The usual production choice. |
 | MongoDB | `mongodb` | You already operate MongoDB and prefer it over Postgres. |
+
+With MongoDB, prefer a replica set, even a single-node one like the repository's
+`docker-compose.yaml` starts. A standalone `mongod` works too, but it has no
+transactions: GoModel logs a warning and runs multi-document changes (budget and
+rate limit config, guardrails, workflow versions, usage pricing recalculation) as
+separate writes. An interrupted change can apply only in part; run it again to
+complete it. If a workflow save is interrupted while it activates the new
+version, the scope can be left with no active workflow (for the global scope,
+workflow reloads fail) until you save that workflow again.
 
 SQLite is the default so GoModel works with zero configuration, and it is a real
 production option for a single instance with a persistent volume. It removes a
@@ -60,8 +69,13 @@ database, they each get their own, so usage, budgets, and managed API keys
 diverge silently. A key created on one pod does not exist on the other.
 
 SQLite also runs with a single open connection by design, to keep one writer and
-avoid lock contention. Every audit flush, usage flush, and budget check
+avoid lock contention. Every request log flush, usage flush, and budget check
 serializes through it, which is a throughput ceiling under sustained load.
+
+The connection uses a 64 MiB page cache and memory-maps up to 256 MiB of the
+database file, and GoModel refreshes the query planner statistics at startup and
+hourly. Mapped pages are reclaimable file cache, but container memory metrics may
+count them.
 
 For Postgres, `POSTGRES_MAX_CONNS` defaults to `10`. Raise it first if you run
 high concurrency with budgets or rate limits enabled.
@@ -69,7 +83,7 @@ high concurrency with budgets or rate limits enabled.
 <Warning>
   **The Docker image does not declare a volume.** The default database path
   resolves to `/app/data/gomodel.db` inside the image, which is an image-layer
-  directory. Without an explicit volume mount, every audit log, usage record,
+  directory. Without an explicit volume mount, every request log entry, usage record,
   budget, managed API key, and stored credential is lost when the container is
   replaced. Always mount a volume at `/app/data`, or move to Postgres/MongoDB.
   The gateway logs a warning at startup when it detects this situation, and the
@@ -167,7 +181,18 @@ volume, restrict access, and classify backups accordingly.
 - **Client credential headers are redacted before they are persisted.** With
   `LOGGING_LOG_HEADERS=true`, `Authorization`, `x-api-key`, `Cookie`, and the
   other credential headers are replaced with `[REDACTED]` on the write path, so
-  the audit store never receives them.
+  the request log never receives them. So is any header whose name looks like a
+  credential: one ending in `token`, `-key` or `-auth`, or containing
+  `authorization`, `api-key`, `apikey`, `secret`, `password`, `signature` or
+  `jwt`. `Idempotency-Key` and `Sec-WebSocket-Key` are kept.
+- **Stored request metadata is bounded.** A request log entry keeps at most
+  8 KiB of each header value and 32 KiB of headers per request or response. A
+  longer value ends in `... [truncated]`, and a `[truncated]` entry counts the
+  headers left out. The same 8 KiB limit applies to the user agent and the
+  error message, 2 KiB to the path and the user path, and 32 bytes to the
+  method. NUL bytes are removed and invalid UTF-8 is replaced. A request that
+  fails authentication stores at most about 90 KB, and none of the labels or
+  the user path its headers named.
 - **Set `GOMODEL_MASTER_KEY`.** If it is empty and no managed keys exist, every
   request is allowed through unauthenticated, and `/admin/*` is added to the
   auth skip list as a lockout-recovery path. An internet-reachable gateway in
@@ -210,6 +235,10 @@ SERVER_TLS_CLIENT_CA_FILE=/etc/gomodel/tls/ca.crt
 - Once TLS is on, the port no longer answers plain HTTP. `gomodel --health` and
   `gomodel --ready`, which the Docker `HEALTHCHECK` runs, switch to HTTPS
   automatically.
+- Responses carry `Strict-Transport-Security: max-age=15552000` (180 days,
+  without `includeSubDomains` or `preload`), so browsers keep using HTTPS for
+  this host. Plain HTTP behind a TLS-terminating proxy sends no HSTS header;
+  set it at the proxy.
 
 **Kubernetes with cert-manager.** Issue the certificate into a Secret and mount
 it as a volume. Do not use `subPath`: the kubelet does not update `subPath`
@@ -297,22 +326,29 @@ GOMODEL_OFFLINE=true
 | [Model catalog](/advanced/model-metadata) at `MODEL_LIST_URL` | Pricing, context windows, and capabilities, fetched at startup and on each cache refresh | on |
 
 `GOMODEL_OFFLINE=true` (or `offline: true` in `config.yaml`) disables the
-update check and drops any HTTP catalog URL. It is applied after every other
+update check, drops any HTTP catalog URL, and stops providers in `allowlist`
+mode from listing `/models` for metadata. It is applied after every other
 setting, so nothing in `config.yaml` or the environment can re-enable an
-outbound call underneath it. Calls to configured providers and to anything you
-declared yourself, such as an OTLP collector, MCP upstreams, or a vector
+outbound call underneath it. Inference calls to configured providers and to
+anything you declared yourself, such as an OTLP collector, MCP upstreams, or a vector
 store, are untouched. The startup log confirms the mode.
 
-You can also control the two calls individually with
-`GOMODEL_VERSION_CHECK_ENABLED=false` and `MODEL_LIST_URL=off`.
+You can also control these calls individually with
+`GOMODEL_VERSION_CHECK_ENABLED=false`, `MODEL_LIST_URL=off`, and
+`ALLOWLIST_UPSTREAM_METADATA=false`.
 
 The catalog fetch is best-effort. When it is off or fails, the gateway boots
-normally, `/health` and `/health/ready` return `200`, provider discovery still
-works because model lists come from each provider's own `/models` endpoint,
-and requests route normally. What you lose is metadata enrichment.
+normally, `/health` and `/health/ready` return `200`, model lists still come
+from each provider's own `/models` endpoint (or, for `allowlist` providers,
+from their configured list, which needs no upstream discovery), and requests
+route normally. What you lose is catalog enrichment; metadata a provider
+reports in its own `/models` (including the allowlist metadata call, unless
+`ALLOWLIST_UPSTREAM_METADATA=false`) still applies.
 
 <Warning>
-  Without metadata enrichment, models have **no pricing**. Cost tracking then
+  Without catalog enrichment, a model has **no pricing** unless its provider
+  reports prices in `/models` or you declare them (`models[].metadata.pricing`
+  in `config.yaml`, or a dashboard pricing override). Cost tracking then
   reports no cost, and since [budgets](/features/budgets) read spend from usage
   cost records, budgets have nothing to charge against and will not enforce
   spend limits.
@@ -403,13 +439,14 @@ coordinate across instances.
 | --- | --- | --- |
 | [Budgets](/features/budgets) enforcement | Durable (database) | Correct across replicas. Spend is read from the shared usage table. |
 | [Usage and cost records](/features/cost-tracking) | Durable (database) | Aggregated correctly. |
-| Audit logs | Durable (database) | Complete across replicas. |
+| Request logs | Durable (database) | Complete across replicas. |
 | [SSO](/pro/sso) sign-out (Pro) | Durable (database) | A signed-out session is rejected on every replica within about 2 seconds. |
-| [Rate limits](/features/rate-limits) | In memory, shared through the database | Replicas enforce one limit together, approximately: each sees the others' counts within about two flush intervals. Counters survive a restart, and a reset clears every replica. |
+| [Rate limits](/features/rate-limits) | In memory, shared through the database | Replicas enforce one limit together, approximately: each sees the others' counts within about two flush intervals. A restart restores the last saved request and token counts once; a crash can lose those since the last flush. A reset clears those windows on every replica; active concurrency slots stay held until their requests finish. |
 | Circuit breakers | In-memory, per process | Each replica learns an outage separately, so upstream sees up to `N x failure_threshold` failures before any breaker opens. |
 | [Session affinity](/features/session-keeping) pins | In-memory, per instance | Sessions stick per replica, not globally, unless the load balancer is sticky. |
 | [Live logs](/advanced/admin-endpoints#admin-dashboard) | Local events in memory, other replicas' from the database | A dashboard sees its own replica's requests instantly and every other replica's typically within 7 seconds, once they are persisted. See [live logs across replicas](#live-logs-across-replicas). |
-| MCP downstream sessions | Durable (database) | A session opened on one replica continues on any other, so [MCP](/features/mcp-gateway#sessions-across-replicas) clients need no sticky sessions. After a `DELETE`, every replica refuses its requests within about 2 seconds; an open `GET` stream is not closed early. A response stream in flight stays on the replica serving it. |
+| MCP downstream sessions | Durable (database) | A session opened on one replica continues on any other, so [MCP](/features/mcp-gateway#sessions-across-replicas) clients need no sticky sessions. After a `DELETE`, every replica refuses its requests within about 2 seconds; an open `GET` stream is not closed early. A `DELETE` that arrives while the database cannot be written ends the session only on the replica that receives it; until its record expires, up to 30 minutes later, the same client can still resume it on another replica, and the resumed session continues as usual. A response stream in flight stays on the replica serving it. |
+| [MCP OAuth](/features/mcp-gateway#sign-in-with-oauth) sign-in | Pending sign-ins in memory, per instance; tokens durable (database) | The dashboard sign-in callback must reach the replica that started it, so route `/admin` with session affinity while signing in. Stored and refreshed tokens are shared with every replica through the database. |
 | Provider request health | In-memory, per instance | Dashboard provider status reflects the replica that answered. |
 
 The one that surprises people is rate limits: admission is in memory, so a
@@ -429,7 +466,7 @@ together they can again admit up to about `N x` the limit.
 A dashboard streams live logs from the replica it is connected to. That
 replica shows its own requests the moment they start, with in-flight and
 streaming previews. While at least one dashboard is connected, it also reads
-the audit and usage rows the other replicas persisted, every 2 seconds, and
+the request log and usage rows the other replicas persisted, every 2 seconds, and
 streams them into the same view. It adds no database writes: each replica
 stamps the batches it already writes with its own id, and with no dashboard
 open no replica reads anything.
@@ -443,17 +480,17 @@ Requests served by another replica:
 - appear as completed entries, with status, duration, model, provider, usage
   and cost, but no in-flight or per-chunk streaming preview; bodies load from
   the database when you expand the entry;
-- appear only if they were persisted. Audit entries and usage entries come
-  from separate features: a replica with audit logging off contributes no
-  audit entries, and one with usage tracking off no usage entries. The
-  replica your dashboard is connected to shows another replica's audit
-  entries only with audit logging on itself, and its usage entries only with
+- appear only if they were persisted. Request log entries and usage entries come
+  from separate features: a replica with request logging off contributes no
+  request log entries, and one with usage tracking off no usage entries. The
+  replica your dashboard is connected to shows another replica's request log
+  entries only with request logging on itself, and its usage entries only with
   usage tracking on;
 - are slotted into the list by request time, below anything newer.
 
-Under heavy traffic, at most 200 audit and 200 usage entries from other
-replicas are streamed per poll, the newest first. The rest are still in the
-list after a refresh. A dashboard that reconnects, or a replica whose reads
+Under heavy traffic, at most 200 request log and 200 usage entries from other
+replicas are streamed per poll; when there are more, the newest 200 are
+selected. The rest are still in the list after a refresh. A dashboard that reconnects, or a replica whose reads
 failed for a while, catches up on what the other replicas persisted in the
 meantime, up to 5 minutes back and within the same 200-entry limit per poll. Replica clocks should agree within a few
 seconds, which NTP gives you.
@@ -485,7 +522,9 @@ but model listings and virtual-model load balancing leave them out. A provider
 whose type changes starts routing once its new model list has been fetched.
 
 A replica that fails to apply a change logs a warning once and retries on every
-poll until it applies. One exception: a stored provider that fails to build on a
+poll until it applies. A poll waits at most 5 seconds for the revisions and 30
+seconds for each reload, so a database that stops answering fails the poll
+instead of stalling it. One exception: a stored provider that fails to build on a
 replica keeps whatever was already running under its name and is retried on the
 next change to any stored provider, since each change reloads all of them, or on
 restart. A replica that cannot record a change in `config_revisions` also
@@ -521,7 +560,7 @@ volume, and refuses more than one replica until you switch `storage.type` to
 </Note>
 
 On `SIGTERM` the gateway drains in-flight HTTP work for 10 seconds, then
-finishes teardown within 30 seconds, flushing buffered usage and audit entries
+finishes teardown within 30 seconds, flushing buffered usage and request log entries
 on the way out. Neither timeout is configurable. In-flight streamed responses
 are cut at the 10-second mark, so a long completion in progress during a rolling
 deploy will be truncated. Set `terminationGracePeriodSeconds` above 30 (45 is a
@@ -529,11 +568,11 @@ reasonable choice) so the teardown is not racing SIGKILL.
 
 ## Data retention and disk growth
 
-Audit logging and usage tracking write a row per request, and both sweep hourly.
+Request logging and usage tracking write a row per request, and both sweep hourly.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `LOGGING_RETENTION_DAYS` | `30` | Audit entries older than this are removed. |
+| `LOGGING_RETENTION_DAYS` | `30` | Request log entries older than this are removed. |
 | `USAGE_RETENTION_DAYS` | `90` | Usage records older than this are removed. |
 | `LOGGING_LOG_BODIES` | `true` | Captures full request and response bodies, up to 1 MB each. |
 
@@ -545,27 +584,35 @@ Audit logging and usage tracking write a row per request, and both sweep hourly.
   prompt is persisted for the full retention window.
 
   In regulated environments, or anywhere prompts carry personal data, set
-  `LOGGING_LOG_BODIES=false` and keep the metadata-only audit trail.
+  `LOGGING_LOG_BODIES=false` and keep the metadata-only request log.
 </Warning>
 
 Two further points at volume:
 
-- **Usage and audit writes are buffered and dropped, not blocked, when the
+- **Usage and request log writes are buffered and dropped, not blocked, when the
   buffer fills.** A burst or a slow database can silently lose usage entries,
-  which means lost cost data and under-charged budgets. The only signal is a
-  `usage log buffer full` warning in the logs, so alert on it.
+  which means lost cost data and under-charged budgets. Alert on
+  `gomodel_usage_entries_dropped_total` (see
+  [Alerting on Lost Usage](/guides/prometheus-metrics#alerting-on-lost-usage)),
+  or, without metrics, on the `usage log buffer full`,
+  `usage logger closed` and `failed to write usage batch` log messages. A
+  dropped request log entry logs `request log buffer full`.
 - **Budget checks query the usage table on every request.** Keep
   `USAGE_RETENTION_DAYS` tight when budgets are enabled, and prefer Postgres
   over SQLite, whose single connection makes this the dominant cost.
 
 Retention deletes rows but does not shrink a SQLite file. Vacuum it separately
-if the file size matters.
+if the file size matters. SQLite truncates the WAL file to 64 MiB when it
+resets the WAL; a long-lived reader can delay that reset and leave the file
+larger.
 
 ## Observability
 
 - **Metrics are off by default.** Set `METRICS_ENABLED=true` to expose
   Prometheus metrics at `METRICS_ENDPOINT` (`/metrics`). The endpoint is
-  unauthenticated, so keep it inside your perimeter. See the
+  unauthenticated unless `METRICS_REQUIRE_AUTH=true`, which only takes effect
+  when gateway authentication is configured, so keep it inside your perimeter
+  or require a credential. See the
   [Prometheus guide](/guides/prometheus-metrics).
 - **OpenTelemetry export is off by default.** Set `OTEL_ENABLED=true` and
   `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces and GenAI metrics to your
@@ -595,6 +642,11 @@ if the file size matters.
   and the database file with default permissions, so on a shared host it can be
   world-readable. Run GoModel as a dedicated user and tighten permissions,
   especially if any credentials are stored through the dashboard.
+- **Give a read-only root filesystem a writable `/tmp`.** SQLite writes temp
+  files there. Without it, audit log batches of two or more entries fail with
+  `disk I/O error (6410)` and are dropped. Add `--tmpfs /tmp` to
+  `docker run --read-only`, or mount an `emptyDir` at `/tmp` in Kubernetes. The
+  Helm chart already does.
 - **Keep `BODY_SIZE_LIMIT` sane.** It defaults to `10M` and is what stops an
   oversized body becoming a memory-exhaustion vector. An unparseable value falls
   back to the default with only a warning, so check the spelling.
@@ -624,7 +676,7 @@ if the file size matters.
 - Point readiness at `/health/ready` and set
   `terminationGracePeriodSeconds` above 30.
 - Enable metrics and alert on `gomodel_circuit_breaker_state` and on
-  `usage log buffer full`.
+  `gomodel_usage_entries_dropped_total`.
 - For air-gapped installs, set `GOMODEL_OFFLINE=true`, then ship the model
   catalog as a file or declare model pricing in config so cost tracking and
   budgets keep working.

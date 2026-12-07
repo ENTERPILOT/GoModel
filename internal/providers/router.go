@@ -31,6 +31,9 @@ type Router struct {
 	// onEmptyResponse observes 200 responses without choices, output, or
 	// usage; nil disables the hook (the warning log still fires).
 	onEmptyResponse func(context.Context, llmclient.EmptyResponseInfo)
+	// onDemand throttles the request-time model refreshes that requests for
+	// unknown provider-qualified models trigger.
+	onDemand onDemandRefresher
 }
 
 // lookupCaps records which optional interfaces the lookup implements. A nil
@@ -47,6 +50,7 @@ type lookupCaps struct {
 	unqualifiedPublicModels unqualifiedPublicModelLister
 	modelsWithProvider      modelWithProviderLister
 	selectorResolver        qualifiedSelectorResolver
+	slashModels             slashModelIndexer
 	modelInfo               modelInfoLookup
 	selectorModelInfo       selectorModelInfoLookup
 	refresher               providerModelRefresher
@@ -64,6 +68,7 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.unqualifiedPublicModels, _ = lookup.(unqualifiedPublicModelLister)
 	caps.modelsWithProvider, _ = lookup.(modelWithProviderLister)
 	caps.selectorResolver, _ = lookup.(qualifiedSelectorResolver)
+	caps.slashModels, _ = lookup.(slashModelIndexer)
 	caps.modelInfo, _ = lookup.(modelInfoLookup)
 	caps.selectorModelInfo, _ = lookup.(selectorModelInfoLookup)
 	caps.refresher, _ = lookup.(providerModelRefresher)
@@ -114,6 +119,13 @@ type modelWithProviderLister interface {
 // fall back to the slower catalog scan for raw/edge-case selectors.
 type qualifiedSelectorResolver interface {
 	ResolveProviderSelector(segment, modelID string) (core.ModelSelector, bool)
+}
+
+// slashModelIndexer is an optional fast path for raw model IDs that themselves
+// contain a slash (e.g. "meta-llama/Llama-3.3-70B-Instruct"). Implementations
+// hand back an O(1) index, so the router does not scan the catalog for them.
+type slashModelIndexer interface {
+	slashModels() *slashModelIndex
 }
 
 // modelInfoLookup is an optional fast path: the registry hands back provider,
@@ -227,11 +239,15 @@ func (r *Router) resolveQualifiedSelector(requested core.RequestedModelSelector,
 		return core.ModelSelector{}, false
 	}
 
-	// O(1) fast path: direct provider name/type match. Falls through to the
-	// catalog scan only for raw slash-shaped IDs and other edge cases.
+	// O(1) fast path: direct provider name/type match. Raw slash-shaped IDs
+	// are answered from the slash-model index when the lookup has one, and by
+	// the catalog scan below otherwise.
 	if r.caps.selectorResolver != nil {
 		if concrete, ok := r.caps.selectorResolver.ResolveProviderSelector(providerSegment, modelID); ok {
 			return concrete, true
+		}
+		if r.caps.slashModels != nil {
+			return r.resolveSlashModelSelector(requested, providerSegment)
 		}
 	}
 
@@ -275,6 +291,46 @@ func (r *Router) resolveQualifiedSelector(requested core.RequestedModelSelector,
 	}
 
 	return core.ModelSelector{}, false
+}
+
+// resolveSlashModelSelector resolves a selector whose requested model is a raw
+// model ID containing a slash. It applies the catalog scan's passes and guards
+// in the same order, answering them from the slash-model index instead of the
+// catalog. The parsed-modelID pass is absent: the qualified selector index
+// covers it, and the caller has already missed there.
+func (r *Router) resolveSlashModelSelector(requested core.RequestedModelSelector, providerSegment string) (core.ModelSelector, bool) {
+	rawModelID := requested.Model
+	index := r.caps.slashModels.slashModels()
+	owners := index.owners[rawModelID]
+	if len(owners) == 0 {
+		return core.ModelSelector{}, false
+	}
+
+	for _, owner := range owners {
+		if owner.providerName == providerSegment {
+			return core.ModelSelector{Provider: owner.providerName, Model: rawModelID}, true
+		}
+	}
+	for _, owner := range owners {
+		if owner.providerType == providerSegment {
+			return core.ModelSelector{Provider: owner.providerName, Model: rawModelID}, true
+		}
+	}
+
+	if requested.ExplicitProvider {
+		return core.ModelSelector{}, false
+	}
+	if r.hasConfiguredProviderName(providerSegment) {
+		return core.ModelSelector{}, false
+	}
+	// providerByTypeRegistry, with its catalog scan read from the index.
+	if r.caps.typeRegistry != nil && r.caps.typeRegistry.ProviderByType(providerSegment) != nil {
+		return core.ModelSelector{}, false
+	}
+	if _, ok := index.providerTypes[providerSegment]; ok {
+		return core.ModelSelector{}, false
+	}
+	return core.ModelSelector{Provider: owners[0].providerName, Model: rawModelID}, true
 }
 
 // resolveProviderOwnedRawSelector scans the catalog for a trimmed provider
@@ -409,12 +465,14 @@ func (r *Router) refreshProviderModelsForRequest(ctx context.Context, requested 
 		return false, nil
 	}
 
-	_, err = r.caps.refresher.RefreshProviderModels(ctx, providerSelector)
+	_, err = r.onDemand.refresh(ctx, providerSelector, r.caps.refresher.RefreshProviderModels)
 	return true, err
 }
 
 // RefreshProviderModels refreshes a configured provider's model inventory when
-// the backing lookup supports request-time provider refreshes.
+// the backing lookup supports request-time provider refreshes. Concurrent
+// calls for one selector share a fetch, and a selector refreshed within
+// onDemandRefreshCooldown returns that result without calling the provider.
 func (r *Router) RefreshProviderModels(ctx context.Context, providerSelector string) (int, error) {
 	providerSelector = strings.TrimSpace(providerSelector)
 	if !r.hasRegisteredProviderSelector(providerSelector) {
@@ -423,7 +481,7 @@ func (r *Router) RefreshProviderModels(ctx context.Context, providerSelector str
 	if r.caps.refresher == nil {
 		return 0, nil
 	}
-	return r.caps.refresher.RefreshProviderModels(ctx, providerSelector)
+	return r.onDemand.refresh(ctx, providerSelector, r.caps.refresher.RefreshProviderModels)
 }
 
 // hasRegisteredProviderSelector reports whether a trimmed selector names a

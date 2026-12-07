@@ -2,14 +2,13 @@ package authkeys
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +41,13 @@ type AuthenticationResult struct {
 // Service keeps managed auth keys cached in memory for request authentication.
 type Service struct {
 	store Store
+	// tokenPrefix starts every key Create issues. Authentication does not
+	// depend on it, so changing it never invalidates an existing key.
+	tokenPrefix string
+	// deletionPolicy decides what Delete does; see DeletionPolicy.
+	deletionPolicy DeletionPolicy
+	// keepLastKey stops hard deletes from emptying storage; see WithKeepLastKey.
+	keepLastKey bool
 
 	mu       sync.RWMutex
 	snapshot snapshot
@@ -63,12 +69,43 @@ func (s *Service) SetChangeNotifier(fn func(context.Context)) {
 	}
 }
 
+// Option configures a Service.
+type Option func(*Service)
+
+// WithTokenPrefix sets the prefix of newly issued keys. Empty keeps
+// DefaultTokenPrefix; NewService rejects a prefix NormalizeTokenPrefix does
+// not accept.
+func WithTokenPrefix(prefix string) Option {
+	return func(s *Service) {
+		s.tokenPrefix = prefix
+	}
+}
+
+// WithDeletionPolicy sets what Delete does to a key. Empty keeps
+// DeletionPolicySoft; NewService rejects a value ParseDeletionPolicy does not
+// accept.
+func WithDeletionPolicy(policy DeletionPolicy) Option {
+	return func(s *Service) {
+		s.deletionPolicy = policy
+	}
+}
+
+// WithKeepLastKey makes a hard delete keep a key's record unless another key
+// that is not deactivated stays stored; see Service.Delete. Set it when
+// nothing but the stored keys makes the gateway require a credential: with
+// none left, Enabled turns false and every endpoint opens.
+func WithKeepLastKey(keep bool) Option {
+	return func(s *Service) {
+		s.keepLastKey = keep
+	}
+}
+
 // NewService creates a managed auth key service backed by storage.
-func NewService(store Store) (*Service, error) {
+func NewService(store Store, opts ...Option) (*Service, error) {
 	if store == nil {
 		return nil, fmt.Errorf("store is required")
 	}
-	return &Service{
+	s := &Service{
 		store: store,
 		snapshot: snapshot{
 			order:        []string{},
@@ -76,7 +113,21 @@ func NewService(store Store) (*Service, error) {
 			bySecretHash: map[string]AuthKey{},
 			activeByHash: map[string]AuthKey{},
 		},
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	prefix, err := NormalizeTokenPrefix(s.tokenPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("auth key prefix %w", err)
+	}
+	s.tokenPrefix = prefix
+	policy, err := ParseDeletionPolicy(string(s.deletionPolicy))
+	if err != nil {
+		return nil, fmt.Errorf("auth key deletion policy %w", err)
+	}
+	s.deletionPolicy = policy
+	return s, nil
 }
 
 // Refresh reloads keys from storage and atomically swaps the in-memory snapshot.
@@ -189,7 +240,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*IssuedKey, er
 		return nil, err
 	}
 
-	value, redactedValue, secretHash, err := generateTokenMaterial()
+	value, redactedValue, secretHash, err := generateTokenMaterial(s.tokenPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("generate auth key: %w", err)
 	}
@@ -277,8 +328,27 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (*View, ImportO
 		view, err := s.viewByID(existing.ID)
 		return view, ImportUpdated, err
 	}
-	view, err := s.updateImported(ctx, existing, normalized)
-	return view, ImportUpdated, err
+	// The update keeps the key's access flags, so the caller authorizes it
+	// for the flags this instance knows, and the store applies it only while
+	// they are still the stored ones. When another instance changed them
+	// since, reload and ask again, once.
+	for attempt := 0; ; attempt++ {
+		if input.AuthorizeUpdate != nil {
+			if err := input.AuthorizeUpdate(existing); err != nil {
+				return nil, ImportSkipped, err
+			}
+		}
+		view, err := s.updateImported(ctx, existing, normalized)
+		if !errors.Is(err, ErrNotFound) || attempt > 0 {
+			return view, ImportUpdated, err
+		}
+		if err := s.Refresh(ctx); err != nil {
+			return nil, ImportSkipped, err
+		}
+		if existing, exists = s.keyBySecretHash(normalized.SecretHash); !exists {
+			return nil, ImportSkipped, ErrNotFound
+		}
+	}
 }
 
 // IDBySecretHash returns the id of the key stored under hash, the SHA-256 of
@@ -349,6 +419,37 @@ func (s *Service) updateImported(ctx context.Context, key AuthKey, input ImportI
 	return s.viewByID(key.ID)
 }
 
+// UpdateName renames a managed auth key, updates the in-memory snapshot
+// immediately, best-effort reconciles from storage, and returns the updated
+// admin-facing view. The name is normalized as on create and need not be
+// unique.
+func (s *Service) UpdateName(ctx context.Context, id, name string) (*View, error) {
+	if s == nil {
+		return nil, fmt.Errorf("auth key service is required")
+	}
+	id = normalizeID(id)
+	if id == "" {
+		return nil, newValidationError("auth key id is required", nil)
+	}
+	name, err := normalizeName(name)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	if err := s.store.UpdateName(ctx, id, name, now); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("update auth key name: %w", err)
+	}
+	s.applyKeyUpdate(id, now, func(key *AuthKey) {
+		key.Name = name
+	})
+	s.refreshBestEffort(ctx, "update-name")
+	return s.viewByID(id)
+}
+
 // UpdateLabels replaces a managed auth key's labels, updates the in-memory
 // snapshot immediately, best-effort reconciles from storage, and returns the
 // updated admin-facing view. Passing no labels clears them.
@@ -407,11 +508,15 @@ func (s *Service) UpdateAllowedModels(ctx context.Context, id string, allowedMod
 // UpdateDashboardAccess grants or revokes a managed auth key's admin API and
 // dashboard access, updates the in-memory snapshot immediately, best-effort
 // reconciles from storage, and returns the updated admin-facing view.
-func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed bool) (*View, error) {
+//
+// authorize, when set, is asked about the key the flag is written to: the
+// write only lands while the key is still at the user path authorize saw, so
+// a key another instance moved is asked about again.
+func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "dashboard access", allowed, s.store.UpdateDashboardAccess, func(key *AuthKey) {
+	return s.updateAccess(ctx, id, "dashboard access", allowed, authorize, s.store.UpdateDashboardAccess, func(key *AuthKey) {
 		key.DashboardAccess = allowed
 	})
 }
@@ -419,11 +524,11 @@ func (s *Service) UpdateDashboardAccess(ctx context.Context, id string, allowed 
 // UpdatePassthroughAccess grants or revokes a managed auth key's access to the
 // provider passthrough routes, the same way UpdateDashboardAccess does for
 // dashboard access.
-func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool) (*View, error) {
+func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, authorize func(AuthKey) error) (*View, error) {
 	if s == nil {
 		return nil, fmt.Errorf("auth key service is required")
 	}
-	return s.updateAccess(ctx, id, "passthrough access", allowed, s.store.UpdatePassthroughAccess, func(key *AuthKey) {
+	return s.updateAccess(ctx, id, "passthrough access", allowed, authorize, s.store.UpdatePassthroughAccess, func(key *AuthKey) {
 		key.PassthroughAccess = allowed
 	})
 }
@@ -431,11 +536,16 @@ func (s *Service) UpdatePassthroughAccess(ctx context.Context, id string, allowe
 // updateAccess persists one access flag with save, mirrors it into the cached
 // key with apply, best-effort reconciles from storage, and returns the
 // updated view. name labels errors and the reconcile operation.
+//
+// The write is tied to the user path of the cached key authorize accepted.
+// When storage holds the key at another path, the cache is behind: it is
+// refreshed and the key is authorized and written once more.
 func (s *Service) updateAccess(
 	ctx context.Context,
 	id, name string,
 	allowed bool,
-	save func(ctx context.Context, id string, allowed bool, now time.Time) error,
+	authorize func(AuthKey) error,
+	save func(ctx context.Context, id, userPath string, allowed bool, now time.Time) error,
 	apply func(*AuthKey),
 ) (*View, error) {
 	id = normalizeID(id)
@@ -444,11 +554,31 @@ func (s *Service) updateAccess(
 	}
 
 	now := time.Now().UTC()
-	if err := save(ctx, id, allowed, now); err != nil {
-		if errors.Is(err, ErrNotFound) {
+	for attempt := 0; ; attempt++ {
+		s.mu.RLock()
+		key, exists := s.snapshot.byID[id]
+		s.mu.RUnlock()
+		err := ErrNotFound
+		if exists {
+			if authorize != nil {
+				if err := authorize(key); err != nil {
+					return nil, err
+				}
+			}
+			err = save(ctx, id, key.UserPath, allowed, now)
+		}
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		}
+		if attempt > 0 {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		if err := s.Refresh(ctx); err != nil {
+			return nil, fmt.Errorf("update auth key %s: %w", name, err)
+		}
 	}
 	s.applyKeyUpdate(id, now, apply)
 	s.refreshBestEffort(ctx, "update-"+strings.ReplaceAll(name, " ", "-"))
@@ -497,6 +627,103 @@ func (s *Service) Deactivate(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeletionPolicy returns what Delete does to a key.
+func (s *Service) DeletionPolicy() DeletionPolicy {
+	if s == nil {
+		return DeletionPolicySoft
+	}
+	return s.deletionPolicy
+}
+
+// Delete applies the deletion policy to a key: DeletionPolicyHard removes its
+// record, the other policies deactivate it. Under WithKeepLastKey a hard
+// delete removes the record only while another key that is not deactivated
+// stays stored. Otherwise the key is deactivated and kept, so a leaked key can
+// always be revoked, and Delete returns ErrLastKey once it is already inactive.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if s == nil {
+		return fmt.Errorf("auth key service is required")
+	}
+	if s.deletionPolicy != DeletionPolicyHard {
+		return s.Deactivate(ctx, id)
+	}
+	id = normalizeID(id)
+	if id == "" {
+		return newValidationError("auth key id is required", nil)
+	}
+	if s.keepLastKey {
+		if kept, err := s.keepAsLastKey(ctx, id); kept || err != nil {
+			return err
+		}
+	}
+
+	if err := s.store.Delete(ctx, id); err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	s.applyDelete(id)
+	s.refreshBestEffort(ctx, "delete")
+	return nil
+}
+
+// keepAsLastKey reports whether the record under id has to stay stored. It
+// deactivates the key first and only then reads storage for another key that
+// is not deactivated. Deactivation is permanent, so of two deletes racing for
+// the last two keys, on this or another gateway instance, at least one sees
+// the other's key already deactivated and keeps its own record. Counting the
+// records before deleting would let both through.
+//
+// Both decisions use what storage returned to this call, never the shared
+// snapshot, which a concurrent write may update from an older read.
+func (s *Service) keepAsLastKey(ctx context.Context, id string) (bool, error) {
+	// Another instance may have deactivated the key already, so ask storage
+	// whether this call is what revokes it.
+	before, readErr := s.store.List(ctx)
+
+	now := time.Now().UTC()
+	if err := s.store.Deactivate(ctx, id, now); err != nil {
+		return false, fmt.Errorf("deactivate auth key: %w", err)
+	}
+	s.applyDeactivate(id, now)
+	if readErr != nil {
+		// The key is revoked; without a read its record cannot be judged.
+		s.refreshBestEffort(ctx, "deactivate")
+		return true, fmt.Errorf("list auth keys: %w", readErr)
+	}
+
+	after, readErr := s.store.List(ctx)
+	// The snapshot has to hold every stored key before this record leaves it,
+	// or this instance could briefly see none and stop requiring credentials.
+	refreshErr := s.Refresh(ctx)
+	if s.changed != nil {
+		s.changed(ctx)
+	}
+	if readErr != nil {
+		return true, fmt.Errorf("list auth keys: %w", readErr)
+	}
+	if refreshErr != nil {
+		return true, refreshErr
+	}
+	if hasLiveRecord(after, func(key AuthKey) bool { return normalizeID(key.ID) != id }) {
+		return false, nil
+	}
+	if hasLiveRecord(before, func(key AuthKey) bool { return normalizeID(key.ID) == id }) {
+		return true, nil
+	}
+	return true, ErrLastKey
+}
+
+// hasLiveRecord reports whether keys holds a matching key that was never
+// deactivated. An expired key counts: its record cannot be removed without
+// being deactivated first.
+func hasLiveRecord(keys []AuthKey, match func(AuthKey) bool) bool {
+	for _, key := range keys {
+		if match(key) && key.Enabled && key.DeactivatedAt == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Authenticate validates a presented bearer token against the in-memory snapshot
 // and returns the matched auth key metadata on success.
 func (s *Service) Authenticate(_ context.Context, token string) (AuthenticationResult, error) {
@@ -504,21 +731,28 @@ func (s *Service) Authenticate(_ context.Context, token string) (AuthenticationR
 		return AuthenticationResult{}, ErrInvalidToken
 	}
 
-	secretHash, importedFrom, err := tokenSecretHash(token)
-	if err != nil {
-		return AuthenticationResult{}, err
-	}
+	token = strings.TrimSpace(token)
 	now := time.Now().UTC()
 
-	s.mu.RLock()
-	key, exists := s.snapshot.bySecretHash[secretHash]
-	s.mu.RUnlock()
-	// A token only matches keys hashed the way its own format is, so a
-	// GoModel token can never match an imported hash or the other way round.
-	if !exists || key.ImportedFrom != importedFrom {
-		return AuthenticationResult{}, ErrInvalidToken
+	// A token only matches keys hashed the way the candidate was: a GoModel
+	// secret only keys GoModel issued, a whole LiteLLM token only imported
+	// keys. So neither kind can ever pass for the other, even when a custom
+	// prefix starts with "sk-" like LiteLLM tokens do.
+	legacy, fixed := issuedTokenSecrets(token)
+	for _, secret := range [...]string{legacy, fixed} {
+		if secret == "" {
+			continue
+		}
+		if key, ok := s.keyBySecretHash(hashSecret(secret)); ok && key.ImportedFrom == "" {
+			return authenticateKey(key, now)
+		}
 	}
-	return authenticateKey(key, now)
+	if looksLikeLiteLLMToken(token) {
+		if key, ok := s.keyBySecretHash(hashSecret(token)); ok && key.ImportedFrom == ImportedFromLiteLLM {
+			return authenticateKey(key, now)
+		}
+	}
+	return AuthenticationResult{}, ErrInvalidToken
 }
 
 // StartBackgroundRefresh periodically reloads auth keys from storage until stopped.
@@ -541,7 +775,9 @@ func (s *Service) StartBackgroundRefresh(interval time.Duration) func() {
 				return
 			case <-ticker.C:
 				refreshCtx, refreshCancel := context.WithTimeout(ctx, 30*time.Second)
-				_ = s.Refresh(refreshCtx)
+				if err := s.Refresh(refreshCtx); err != nil && ctx.Err() == nil {
+					slog.Warn("auth key refresh failed", "error", err)
+				}
 				refreshCancel()
 			}
 		}
@@ -667,6 +903,22 @@ func (s *Service) applyDeactivate(id string, now time.Time) {
 	s.snapshot = next
 }
 
+func (s *Service) applyDelete(id string) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := cloneSnapshot(s.snapshot)
+	if key, exists := next.byID[id]; exists {
+		delete(next.byID, id)
+		delete(next.bySecretHash, key.SecretHash)
+		delete(next.activeByHash, key.SecretHash)
+		next.order = slices.DeleteFunc(next.order, func(other string) bool { return other == id })
+	}
+	s.snapshot = next
+}
+
 func cloneSnapshot(src snapshot) snapshot {
 	next := snapshot{
 		order:        append([]string(nil), src.order...),
@@ -694,41 +946,7 @@ func sortSnapshotOrder(next *snapshot) {
 	})
 }
 
-func generateTokenMaterial() (value string, redactedValue string, secretHash string, err error) {
-	secretBytesBuf := make([]byte, secretBytes)
-	if _, err := rand.Read(secretBytesBuf); err != nil {
-		return "", "", "", err
-	}
-	secret := base64.RawURLEncoding.EncodeToString(secretBytesBuf)
-	value = TokenPrefix + secret
-	return value, redactTokenValue(value), hashSecret(secret), nil
-}
-
-// tokenSecretHash returns the hash a presented token is stored under and the
-// ImportedFrom value of the keys it may match: GoModel hashes the secret after
-// its prefix, LiteLLM hashes the whole "sk-..." token.
-func tokenSecretHash(token string) (secretHash, importedFrom string, err error) {
-	token = strings.TrimSpace(token)
-	if secret, ok := strings.CutPrefix(token, TokenPrefix); ok {
-		if secret == "" {
-			return "", "", ErrInvalidToken
-		}
-		return hashSecret(secret), "", nil
-	}
-	if len(token) > len(liteLLMTokenPrefix) && strings.HasPrefix(token, liteLLMTokenPrefix) {
-		return hashSecret(token), ImportedFromLiteLLM, nil
-	}
-	return "", "", ErrInvalidToken
-}
-
 func hashSecret(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
-}
-
-func redactTokenValue(value string) string {
-	if len(value) <= len(TokenPrefix)+4 {
-		return TokenPrefix + "..."
-	}
-	return TokenPrefix + "..." + value[len(value)-4:]
 }

@@ -12,23 +12,45 @@ import (
 	"github.com/enterpilot/gomodel/internal/llmclient"
 )
 
+// maxEmbedBatchSize is the most texts Cohere's /v2/embed accepts per call;
+// larger OpenAI inputs are split across calls.
+const maxEmbedBatchSize = 96
+
 // Embeddings translates OpenAI-compatible embedding requests to Cohere v2.
 func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	upstreamReq, err := toCohereEmbedRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	var upstream embedResponse
-	if err := p.client.Do(ctx, llmclient.Request{
-		Method:    http.MethodPost,
-		Endpoint:  "/v2/embed",
-		Operation: llmclient.OperationEmbeddings,
-		Model:     req.Model,
-		Body:      upstreamReq,
-	}, &upstream); err != nil {
-		return nil, err
+	base64Format := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
+	var merged embedResponse
+	texts := upstreamReq.Texts
+	for start := 0; ; start += maxEmbedBatchSize {
+		end := min(start+maxEmbedBatchSize, len(texts))
+		batch := *upstreamReq
+		batch.Texts = texts[start:end]
+		var upstream embedResponse
+		if err := p.client.Do(ctx, llmclient.Request{
+			Method:    http.MethodPost,
+			Endpoint:  "/v2/embed",
+			Operation: llmclient.OperationEmbeddings,
+			Model:     req.Model,
+			Body:      &batch,
+		}, &upstream); err != nil {
+			return nil, err
+		}
+		// A mismatched count would silently misalign indexes with inputs.
+		if err := checkEmbedCount(&upstream, base64Format, len(batch.Texts), p.providerName); err != nil {
+			return nil, err
+		}
+		merged.Embeddings.Float = append(merged.Embeddings.Float, upstream.Embeddings.Float...)
+		merged.Embeddings.Base64 = append(merged.Embeddings.Base64, upstream.Embeddings.Base64...)
+		merged.Meta.BilledUnits.InputTokens += upstream.Meta.BilledUnits.InputTokens
+		if end == len(texts) {
+			break
+		}
 	}
-	return fromCohereEmbedResponse(&upstream, req), nil
+	return fromCohereEmbedResponse(&merged, req, len(texts), p.providerName)
 }
 
 func toCohereEmbedRequest(req *core.EmbeddingRequest) (*embedRequest, error) {
@@ -84,12 +106,24 @@ func embeddingTexts(input any) ([]string, error) {
 	}
 }
 
-func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest) *core.EmbeddingResponse {
-	base64Format := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
+func checkEmbedCount(resp *embedResponse, base64Format bool, inputCount int, providerName string) error {
 	count := len(resp.Embeddings.Float)
 	if base64Format {
 		count = len(resp.Embeddings.Base64)
 	}
+	if count != inputCount {
+		return core.NewProviderError(providerName, http.StatusBadGateway,
+			fmt.Sprintf("Cohere returned %d embeddings for %d inputs", count, inputCount), nil)
+	}
+	return nil
+}
+
+func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest, inputCount int, providerName string) (*core.EmbeddingResponse, error) {
+	base64Format := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
+	if err := checkEmbedCount(resp, base64Format, inputCount, providerName); err != nil {
+		return nil, err
+	}
+	count := inputCount
 	data := make([]core.EmbeddingData, 0, count)
 	for i := 0; i < count; i++ {
 		var encoded json.RawMessage
@@ -114,5 +148,5 @@ func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest) *c
 			PromptTokens: inputTokens,
 			TotalTokens:  inputTokens,
 		},
-	}
+	}, nil
 }

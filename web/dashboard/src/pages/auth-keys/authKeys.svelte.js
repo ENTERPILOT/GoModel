@@ -12,16 +12,23 @@ import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { createCopyState } from "$lib/utils/clipboard.svelte.js";
 import { displayModelSelector } from "$lib/utils/modelSelectors.js";
+import { authKeyLabels } from "$lib/utils/authKeyLabels.js";
 import {
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
+  listedAuthKeys,
   defaultAuthKeyForm,
+  duplicateNameWarning,
   filterAuthKeys,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
   retentionDaysFromConfig,
   sortAuthKeys,
 } from "./authKeysLogic.js";
+
+function emptyNameEditor() {
+  return { open: false, id: "", name: "", value: "", submitting: false, error: "" };
+}
 
 function emptyLabelsEditor() {
   return { open: false, id: "", name: "", value: "", submitting: false, error: "" };
@@ -38,8 +45,8 @@ class AuthKeysStore {
   // Load and in-form errors only; row-action feedback goes through the
   // flash store.
   error = $state("");
-  // Audit retention window in days, from the runtime-config store (0 means
-  // retention is disabled and audit entries are kept forever, so a missing
+  // Request log retention window in days, from the runtime-config store (0 means
+  // retention is disabled and request log entries are kept forever, so a missing
   // entry really means the key was never used). null means unknown.
   retentionDays = $derived(retentionDaysFromConfig(runtimeConfig.config.LOGGING_RETENTION_DAYS));
 
@@ -50,16 +57,26 @@ class AuthKeysStore {
   // set when arriving from the Users page and cleared from the toolbar chip.
   userPathFilter = $state("");
 
+  // API_KEY_DELETION_POLICY: "soft-and-hide" keeps deactivated keys out of
+  // the table, and "hard" turns deactivating into a permanent delete that is
+  // also offered on keys that are already inactive.
+  deletionPolicy = $derived(runtimeConfig.flag("API_KEY_DELETION_POLICY"));
+  hardDelete = $derived(this.deletionPolicy === "hard");
+  listedKeys = $derived(listedAuthKeys(this.keys, this.deletionPolicy));
+
   visibleKeys = $derived(
     sortAuthKeys(
-      filterAuthKeys(this.keys, {
+      filterAuthKeys(this.listedKeys, {
         query: this.filter,
         showInactive: this.showInactive,
         userPath: this.userPathFilter,
       }),
     ),
   );
-  inactiveCount = $derived(countInactiveAuthKeys(this.keys));
+  inactiveCount = $derived(countInactiveAuthKeys(this.listedKeys));
+  // Names by id, with the redacted token appended where two keys share a
+  // name, for confirmations, flashes, and action labels.
+  keyLabels = $derived(authKeyLabels(this.keys));
 
   formOpen = $state(false);
   formSubmitting = $state(false);
@@ -68,11 +85,18 @@ class AuthKeysStore {
   dashboardAccessID = $state("");
   passthroughAccessID = $state("");
   form = $state(defaultAuthKeyForm());
+  // Non-blocking: a name already in use is allowed, the form only says so.
+  formNameWarning = $derived(duplicateNameWarning(this.keys, this.form.name));
+  nameEditor = $state(emptyNameEditor());
+  nameEditorWarning = $derived(
+    duplicateNameWarning(this.keys, this.nameEditor.value, this.nameEditor.id),
+  );
   labelsEditor = $state(emptyLabelsEditor());
   allowedModelsEditor = $state(emptyAllowedModelsEditor());
 
   copyState = createCopyState({ logPrefix: "Failed to copy auth key:" });
 
+  // Resolves true only when the list was reloaded.
   async fetchKeys() {
     this.loading = true;
     this.error = "";
@@ -82,12 +106,12 @@ class AuthKeysStore {
         errorFallback: m.api_keys_load_failed(),
       });
       if (outcome.status === "stale") {
-        return;
+        return false;
       }
       if (outcome.status === "unavailable") {
         this.available = false;
         this.keys = [];
-        return;
+        return false;
       }
       if (outcome.status === "error") {
         // Any load failure keeps the last-known rows next to the inline
@@ -96,10 +120,11 @@ class AuthKeysStore {
           this.available = true;
         }
         this.error = outcome.error;
-        return;
+        return false;
       }
       this.available = true;
       this.keys = outcome.items;
+      return true;
     } finally {
       this.loading = false;
     }
@@ -136,8 +161,9 @@ class AuthKeysStore {
     if (!this.issuedValue) {
       this.copyState.reset();
       this.form = defaultAuthKeyForm();
-      // A scoped key can only issue keys inside its own subtree: start there.
-      this.form.user_path = access.defaultPath(this.form.user_path);
+      // A credential limited to a subtree can only issue keys inside it:
+      // start there.
+      this.form.user_path = access.defaultPath(this.form.user_path, "keys:write");
     }
   }
 
@@ -164,12 +190,38 @@ class AuthKeysStore {
   }
 
   async submitForm() {
+    // Take the lock before the first await, so a second click cannot start a
+    // second submission and issue a second key.
+    if (this.formSubmitting) {
+      return;
+    }
+    this.formSubmitting = true;
+    try {
+      await this.#submitForm();
+    } finally {
+      this.formSubmitting = false;
+    }
+  }
+
+  async #submitForm() {
+    // What follows reads the credential's permissions, which a reload leaves
+    // empty until it lands.
+    await access.ensureLoaded();
     // The server rejects a path outside the key's scope; say so before the
     // round trip. An empty path binds to the scope root server-side.
     const userPath = normalizeScopePath(this.form.user_path);
-    if (userPath && !access.allows(userPath)) {
-      this.error = m.access_scope_path_outside({ root: access.userPath });
+    if (userPath && !access.allows(userPath, "keys:write")) {
+      this.error = m.access_scope_path_outside({ root: access.scopeFor("keys:write") });
       return;
+    }
+    // A flag ticked for a path the credential may grant on stays set when
+    // the path changes to one it may not, where its checkbox is hidden: drop
+    // it rather than send a request the server refuses.
+    if (!access.allows(userPath || access.defaultPath("/", "keys:write"), "keys:grant_access")) {
+      this.form.dashboard_access = false;
+    }
+    if (!access.canGlobally("keys:write") || !access.canGlobally("keys:grant_access")) {
+      this.form.passthrough_access = false;
     }
     const built = buildCreateAuthKeyPayload(this.form);
     if (built.error) {
@@ -178,38 +230,108 @@ class AuthKeysStore {
     }
 
     this.error = "";
-    this.formSubmitting = true;
+    const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
+      label: "create API key",
+      errorFallback: m.api_keys_create_failed(),
+      unavailableMessage: m.api_keys_feature_unavailable(),
+    });
+    if (outcome.status === "stale") {
+      return;
+    }
+    if (outcome.status === "unavailable") {
+      this.available = false;
+      this.error = outcome.error;
+      return;
+    }
+    if (outcome.status === "error") {
+      this.error = outcome.error;
+      if (outcome.result && outcome.result.status !== 401) {
+        console.error("Failed to create API key:", outcome.result.status, this.error);
+      }
+      return;
+    }
+    const issued = outcome.result.data || {};
+    this.issuedValue = issued.value || "";
+    // Reopen the editor if issuance finished after a manual close so the
+    // one-time secret is always shown.
+    this.formOpen = true;
+    this.copyState.reset();
+    this.form = defaultAuthKeyForm();
+    void this.fetchKeys();
+  }
+
+  // displayName is the key's name, with its redacted token when another key
+  // shares the name.
+  displayName(key) {
+    return (key && this.keyLabels[key.id]) || (key && key.name) || "";
+  }
+
+  openNameEditor(key) {
+    if (!key || this.nameEditor.submitting) {
+      return;
+    }
+    this.nameEditor = {
+      open: true,
+      id: key.id,
+      name: this.displayName(key),
+      value: key.name || "",
+      submitting: false,
+      error: "",
+    };
+  }
+
+  closeNameEditor() {
+    if (!this.nameEditor.open || this.nameEditor.submitting) {
+      return;
+    }
+    this.nameEditor = emptyNameEditor();
+  }
+
+  async submitNameEditor() {
+    const editor = this.nameEditor;
+    if (!editor.open || editor.submitting || !editor.id) {
+      return;
+    }
+    const name = String(editor.value || "").trim();
+    if (!name) {
+      editor.error = m.api_keys_name_required();
+      return;
+    }
+    editor.submitting = true;
+    editor.error = "";
+
     try {
-      const outcome = await sendAdminMutation("/admin/auth-keys", "POST", built.payload, {
-        label: "create API key",
-        errorFallback: m.api_keys_create_failed(),
-        unavailableMessage: m.api_keys_feature_unavailable(),
-      });
+      const outcome = await sendAdminMutation(
+        "/admin/auth-keys/" + encodeURIComponent(editor.id) + "/name",
+        "PUT",
+        { name },
+        {
+          label: "rename API key",
+          errorFallback: m.api_keys_name_update_failed(),
+          unavailableMessage: m.api_keys_feature_unavailable(),
+        },
+      );
       if (outcome.status === "stale") {
         return;
       }
       if (outcome.status === "unavailable") {
         this.available = false;
-        this.error = outcome.error;
+        editor.error = outcome.error;
         return;
       }
       if (outcome.status === "error") {
-        this.error = outcome.error;
+        editor.error = outcome.error;
         if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to create API key:", outcome.result.status, this.error);
+          console.error("Failed to rename auth key:", outcome.result.status, editor.error);
         }
         return;
       }
-      const issued = outcome.result.data || {};
-      this.issuedValue = issued.value || "";
-      // Reopen the editor if issuance finished after a manual close so the
-      // one-time secret is always shown.
-      this.formOpen = true;
-      this.copyState.reset();
-      this.form = defaultAuthKeyForm();
+      flash.success(m.api_keys_name_updated({ name }));
+      editor.submitting = false;
+      this.closeNameEditor();
       void this.fetchKeys();
     } finally {
-      this.formSubmitting = false;
+      editor.submitting = false;
     }
   }
 
@@ -220,7 +342,7 @@ class AuthKeysStore {
     this.labelsEditor = {
       open: true,
       id: key.id,
-      name: key.name || "",
+      name: this.displayName(key),
       value: (key.labels || []).join(", "),
       submitting: false,
       error: "",
@@ -285,7 +407,7 @@ class AuthKeysStore {
     this.allowedModelsEditor = {
       open: true,
       id: key.id,
-      name: key.name || "",
+      name: this.displayName(key),
       value: (key.allowed_models || []).map(displayModelSelector),
       submitting: false,
       error: "",
@@ -351,8 +473,8 @@ class AuthKeysStore {
     try {
       await this.updateKeyAccess(key, "dashboard_access", "dashboard-access", {
         failed: m.api_keys_access_update_failed(),
-        granted: m.api_keys_access_granted({ name: key.name }),
-        revoked: m.api_keys_access_revoked({ name: key.name }),
+        granted: m.api_keys_access_granted({ name: this.displayName(key) }),
+        revoked: m.api_keys_access_revoked({ name: this.displayName(key) }),
       });
     } finally {
       this.dashboardAccessID = "";
@@ -367,8 +489,8 @@ class AuthKeysStore {
     try {
       await this.updateKeyAccess(key, "passthrough_access", "passthrough-access", {
         failed: m.api_keys_passthrough_update_failed(),
-        granted: m.api_keys_passthrough_granted({ name: key.name }),
-        revoked: m.api_keys_passthrough_revoked({ name: key.name }),
+        granted: m.api_keys_passthrough_granted({ name: this.displayName(key) }),
+        revoked: m.api_keys_passthrough_revoked({ name: this.displayName(key) }),
       });
     } finally {
       this.passthroughAccessID = "";
@@ -413,22 +535,38 @@ class AuthKeysStore {
   }
 
   async deactivateKey(key) {
-    if (!key || !key.active) {
+    if (!key || this.deactivatingID === key.id) {
       return;
     }
-    if (!window.confirm(m.api_keys_deactivate_confirm({ name: key.name }))) {
-      return;
-    }
-
+    // Set before the first await, so a second click while the policy loads
+    // cannot queue a second confirmation and request.
     this.deactivatingID = key.id;
     try {
+      // The gateway applies its deletion policy whatever this page believes,
+      // so never confirm a "deactivate" before knowing it is not a permanent
+      // delete.
+      await runtimeConfig.ensureLoaded();
+      if (!runtimeConfig.loaded) {
+        flash.error(m.api_keys_deletion_policy_unknown());
+        return;
+      }
+      // Captured up front so the confirmation, the request, and the flash agree.
+      const hard = this.hardDelete;
+      if (!key.active && !hard) {
+        return;
+      }
+      const name = this.displayName(key);
+      if (!window.confirm(hard ? m.api_keys_delete_confirm({ name }) : m.api_keys_deactivate_confirm({ name }))) {
+        return;
+      }
+
       const outcome = await sendAdminMutation(
         "/admin/auth-keys/" + encodeURIComponent(key.id) + "/deactivate",
         "POST",
         undefined,
         {
-          label: "deactivate API key",
-          errorFallback: m.api_keys_deactivate_failed(),
+          label: hard ? "delete API key" : "deactivate API key",
+          errorFallback: hard ? m.api_keys_delete_failed() : m.api_keys_deactivate_failed(),
           unavailableMessage: m.api_keys_feature_unavailable(),
         },
       );
@@ -442,13 +580,28 @@ class AuthKeysStore {
       }
       if (outcome.status === "error") {
         if (outcome.result && outcome.result.status !== 401) {
-          console.error("Failed to deactivate auth key:", outcome.result.status, outcome.error);
+          console.error(
+            hard ? "Failed to delete auth key:" : "Failed to deactivate auth key:",
+            outcome.result.status,
+            outcome.error,
+          );
         }
         flash.error(outcome.error);
         return;
       }
-      flash.success(m.api_keys_deactivate_success({ name: key.name }));
-      void this.fetchKeys();
+      const reloaded = await this.fetchKeys();
+      // Without a master key the gateway keeps the record of a key it cannot
+      // safely remove and only deactivates it, so claim a delete, or a kept
+      // record, only when a fresh list shows which one happened.
+      if (!hard) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else if (!reloaded) {
+        flash.success(m.api_keys_revoke_success({ name }));
+      } else if (this.keys.some((other) => other.id === key.id)) {
+        flash.success(m.api_keys_deactivate_success({ name }));
+      } else {
+        flash.success(m.api_keys_delete_success({ name }));
+      }
     } finally {
       this.deactivatingID = "";
     }

@@ -48,6 +48,7 @@ test("providerDocsUrl links every documented provider to its own page", () => {
     "llamacpp",
     "llmd",
     "minimax",
+    "mistral",
     "opencode-go",
     "oracle",
     "sglang",
@@ -75,6 +76,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "groq",
     "kilo",
     "meta",
+    "trustedrouter",
     "zai",
   ];
   for (const type of fallback) {

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 )
 
 func TestCallObservationCoversBedrockSDKAndFirstChunk(t *testing.T) {
@@ -129,6 +132,8 @@ func TestMapStopReason(t *testing.T) {
 		{"context_window_exceeded", brtypes.StopReasonModelContextWindowExceeded, false, "length"},
 		{"tool_use_with_calls", brtypes.StopReasonToolUse, true, "tool_calls"},
 		{"tool_use_no_calls", brtypes.StopReasonToolUse, false, "tool_use"},
+		{"guardrail_intervened", brtypes.StopReasonGuardrailIntervened, false, "content_filter"},
+		{"content_filtered", brtypes.StopReasonContentFiltered, false, "content_filter"},
 		{"unknown", "weird_reason", false, "weird_reason"},
 	}
 	for _, tc := range cases {
@@ -151,7 +156,7 @@ func TestBuildConverseParts_BasicRequest(t *testing.T) {
 		},
 	}
 
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, req.Model, awssdk.ToString(parts.modelID))
 	require.Len(t, parts.system, 1)
@@ -172,7 +177,7 @@ func TestBuildConverseParts_MaxCompletionTokensFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("256"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
@@ -189,14 +194,14 @@ func TestBuildConverseParts_MaxTokensWinsOverFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("999"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
 	assert.Equal(t, int32(128), got)
 }
 
 func TestBuildConverseParts_RejectsEmptyModel(t *testing.T) {
-	_, err := buildConverseParts(&core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
+	_, err := buildConverseParts(t.Context(), &core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -224,7 +229,7 @@ func TestBuildConverseParts_MergesParallelToolResults(t *testing.T) {
 			{Role: "tool", ToolCallID: "call_2", Content: "Tokyo 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	// Expect: user(text), assistant(2 tool_use), user(2 tool_result) — three messages.
@@ -250,7 +255,7 @@ func TestBuildConverseParts_TopPFromExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.7"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -265,7 +270,7 @@ func TestBuildConverseParts_TopPFromTypedField(t *testing.T) {
 		Messages: []core.Message{{Role: "user", Content: "hi"}},
 		TopP:     &topP,
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -283,7 +288,7 @@ func TestBuildConverseParts_TypedTopPWinsOverExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.2"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -298,7 +303,7 @@ func TestBuildConverseParts_RejectsMaxTokensOverflow(t *testing.T) {
 		MaxTokens: &overflow,
 		Messages:  []core.Message{{Role: "user", Content: "hi"}},
 	}
-	_, err := buildConverseParts(req)
+	_, err := buildConverseParts(t.Context(), req)
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -327,7 +332,7 @@ func TestBuildConverseParts_ToolResultBatchesDoNotAliasAcrossTurns(t *testing.T)
 			{Role: "tool", ToolCallID: "c3", Content: "C: snowy"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	collectIDs := func(content []brtypes.ContentBlock) []string {
@@ -374,7 +379,7 @@ func TestBuildConverseParts_MergesUserTextAfterToolResult(t *testing.T) {
 			{Role: "user", Content: "thanks!"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -410,7 +415,7 @@ func TestBuildConverseParts_AssistantToolCallsRoundtrip(t *testing.T) {
 			{Role: "tool", ToolCallID: "tool_call_1", Content: "Sunny, 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -569,6 +574,111 @@ func TestNew_BearerTokenOnly(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// authEchoBody answers both Bedrock clients: the control plane reads
+// modelSummaries, Converse reads output/stopReason/usage, and each ignores the
+// other's fields.
+const authEchoBody = `{"modelSummaries":[],"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2}}`
+
+// assertBothClientsAuth sends one control-plane and one Converse request and
+// checks the Authorization header of each: the provider configures the two
+// SDK clients separately.
+func assertBothClientsAuth(t *testing.T, p *Provider, capture *providertest.Capture, want string) {
+	t.Helper()
+	_, err := p.ListModels(context.Background())
+	require.NoError(t, err)
+	_, err = p.ChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "amazon.nova-micro-v1:0",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+	})
+	require.NoError(t, err)
+	requests := capture.All()
+	require.Len(t, requests, 2)
+	for _, req := range requests {
+		auth := req.Header.Get("Authorization")
+		assert.True(t, strings.HasPrefix(auth, want), "%s Authorization = %q", req.Path, auth)
+	}
+}
+
+// TestNew_AuthScheme pins which credential reaches Bedrock: a configured API
+// key beats both AWS_BEARER_TOKEN_BEDROCK and SigV4, the env token beats
+// SigV4, and SigV4 signs when neither is set.
+func TestNew_AuthScheme(t *testing.T) {
+	tests := []struct {
+		name     string
+		apiKeys  []string
+		envToken string
+		want     string
+	}{
+		{name: "configured key wins over env token", apiKeys: []string{"ABSK-configured"}, envToken: "ABSK-env", want: "Bearer ABSK-configured"},
+		{name: "env token without configured key", envToken: "ABSK-env", want: "Bearer ABSK-env"},
+		{name: "sigv4 without any key", want: "AWS4-HMAC-SHA256"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AWS_BEARER_TOKEN_BEDROCK", tt.envToken)
+			t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+			t.Setenv("AWS_SESSION_TOKEN", "")
+			t.Setenv("AWS_PROFILE", "")
+			t.Setenv("AWS_REGION", "us-east-1")
+			t.Setenv("AWS_CONFIG_FILE", "/dev/null")
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
+
+			// Bearer tokens require HTTPS.
+			server, capture := providertest.TLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, authEchoBody)
+			})
+			opts := providers.ProviderOptions{HTTPClient: server.Client()}
+			if len(tt.apiKeys) > 0 {
+				opts.Keys = providers.NewKeyring(tt.apiKeys...)
+			}
+			p := New(providers.ProviderConfig{BaseURL: server.URL}, opts).(*Provider)
+			require.NoError(t, p.configErr)
+
+			assertBothClientsAuth(t, p, capture, tt.want)
+		})
+	}
+}
+
+// TestNew_APIKeySkipsUnresolvableProfile keeps a configured key usable when
+// AWS_PROFILE names an assume-role profile the SDK cannot resolve without an
+// MFA token provider: bearer auth never needs that profile.
+func TestNew_APIKeySkipsUnresolvableProfile(t *testing.T) {
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(configFile, []byte(`[profile base]
+aws_access_key_id = AKIDEXAMPLE
+aws_secret_access_key = secret
+
+[profile mfa]
+role_arn = arn:aws:iam::123456789012:role/example
+source_profile = base
+mfa_serial = arn:aws:iam::123456789012:mfa/example
+`), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", configFile)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "missing"))
+	t.Setenv("AWS_PROFILE", "mfa")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "")
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	keyless := New(providers.ProviderConfig{BaseURL: "us-east-1"}, providers.ProviderOptions{}).(*Provider)
+	require.Error(t, keyless.configErr, "precondition: the MFA profile fails the SigV4 chain")
+
+	server, capture := providertest.TLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, authEchoBody)
+	})
+	withKey := New(providers.ProviderConfig{BaseURL: server.URL}, providers.ProviderOptions{
+		Keys:       providers.NewKeyring("ABSK-configured"),
+		HTTPClient: server.Client(),
+	}).(*Provider)
+	require.NoError(t, withKey.configErr)
+	assertBothClientsAuth(t, withKey, capture, "Bearer ABSK-configured")
+}
+
 func TestRegistration(t *testing.T) {
 	assert.Equal(t, providerName, Registration.Type)
 	assert.True(t, Registration.Discovery.AllowAPIKeyless)
@@ -687,7 +797,7 @@ func TestGatewayCachePointUsesJSONBooleanAndNeverCreatesEmptyMessage(t *testing.
 	})
 	require.False(t, isGatewayCachePoint(falseFields))
 
-	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}})
+	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}}, false)
 	require.NoError(t, err)
 	require.Empty(t, messages)
 }
@@ -855,4 +965,37 @@ func TestConvertTools_AllowedToolsNarrowsDeclaredTools(t *testing.T) {
 	_, err = convertTools(nil, allowed("required", "tool_a"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_choice.allowed_tools.tools")
+}
+
+func TestBuildConverseParts_StopSequences(t *testing.T) {
+	tests := []struct {
+		name string
+		stop string
+		want []string
+	}{
+		{name: "string", stop: `"END"`, want: []string{"END"}},
+		{name: "array", stop: `["a","b"]`, want: []string{"a", "b"}},
+		{name: "empty items dropped", stop: `["a",""]`, want: []string{"a"}},
+		{name: "null", stop: `null`, want: nil},
+		{name: "malformed", stop: `42`, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &core.ChatRequest{
+				Model:    "anthropic.claude-3-5-haiku-20241022-v1:0",
+				Messages: []core.Message{{Role: "user", Content: "hi"}},
+				ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"stop": json.RawMessage(tt.stop),
+				}),
+			}
+			parts, err := buildConverseParts(t.Context(), req)
+			require.NoError(t, err)
+			if tt.want == nil {
+				assert.Nil(t, parts.infCfg)
+				return
+			}
+			require.NotNil(t, parts.infCfg)
+			assert.Equal(t, tt.want, parts.infCfg.StopSequences)
+		})
+	}
 }

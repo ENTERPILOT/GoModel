@@ -41,6 +41,11 @@ type CompatibleProviderConfig struct {
 	// context and body (e.g. conversation affinity headers). Nil results are
 	// ignored.
 	ChatRequestHeaders func(context.Context, *core.ChatRequest) http.Header
+	// NormalizeChatResponse rewrites the raw body of a buffered chat
+	// completion before the typed decode, for upstreams whose response shape
+	// the core types reject (e.g. Mistral's content chunk arrays). It returns
+	// the body to decode; returning its input unchanged is a no-op.
+	NormalizeChatResponse func([]byte) []byte
 	// ForwardAllowedTools sends an allowed_tools tool_choice upstream
 	// unchanged. Set it only for upstreams documented to honor the choice.
 	// When unset, the declared tools are narrowed to the allowed subset
@@ -70,8 +75,8 @@ type CompatibleProviderConfig struct {
 //     interface assertion).
 //
 // Provider quirks belong in CompatibleProviderConfig hooks (SetHeaders,
-// AdaptChatRequest, ChatRequestHeaders, RequestMutator), not in copies of
-// the transport methods.
+// AdaptChatRequest, ChatRequestHeaders, NormalizeChatResponse,
+// RequestMutator), not in copies of the transport methods.
 type CompatibleProvider struct {
 	client *llmclient.Client
 	// keys resolves the credential for each outbound request. Providers in this
@@ -83,21 +88,23 @@ type CompatibleProvider struct {
 	// configured instance name when the factory supplied one (so two
 	// instances of one type stay distinguishable), the provider type
 	// otherwise.
-	providerName        string
-	requestMutator      RequestMutator
-	adaptChatRequest    func(*core.ChatRequest) (*core.ChatRequest, error)
-	chatRequestHeaders  func(context.Context, *core.ChatRequest) http.Header
-	forwardAllowedTools bool
+	providerName          string
+	requestMutator        RequestMutator
+	adaptChatRequest      func(*core.ChatRequest) (*core.ChatRequest, error)
+	chatRequestHeaders    func(context.Context, *core.ChatRequest) http.Header
+	normalizeChatResponse func([]byte) []byte
+	forwardAllowedTools   bool
 }
 
 func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg CompatibleProviderConfig) *CompatibleProvider {
 	p := &CompatibleProvider{
-		keys:                opts.Keyring(apiKey),
-		providerName:        opts.ClientName(cfg.ProviderName),
-		requestMutator:      cfg.RequestMutator,
-		adaptChatRequest:    cfg.AdaptChatRequest,
-		chatRequestHeaders:  cfg.ChatRequestHeaders,
-		forwardAllowedTools: cfg.ForwardAllowedTools,
+		keys:                  opts.Keyring(apiKey),
+		providerName:          opts.ClientName(cfg.ProviderName),
+		requestMutator:        cfg.RequestMutator,
+		adaptChatRequest:      cfg.AdaptChatRequest,
+		chatRequestHeaders:    cfg.ChatRequestHeaders,
+		normalizeChatResponse: cfg.NormalizeChatResponse,
+		forwardAllowedTools:   cfg.ForwardAllowedTools,
 	}
 	clientCfg := llmclient.Config{
 		ProviderName:   opts.ClientName(cfg.ProviderName),
@@ -109,9 +116,14 @@ func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg Co
 	// Resolved per request, not captured: with several keys configured this is
 	// what spreads successive calls across them.
 	headerSetter := func(req *http.Request) {
-		if cfg.SetHeaders != nil {
-			cfg.SetHeaders(req, p.keys.NextForContext(req.Context()))
+		if cfg.SetHeaders == nil {
+			return
 		}
+		key, pinned := req.Context().Value(pinnedKeyContextKey{}).(string)
+		if !pinned {
+			key = p.keys.NextForContext(req.Context())
+		}
+		cfg.SetHeaders(req, key)
 	}
 	// cfg wins over opts: a provider that sets one is doing it for a
 	// transport-level concern of its own, such as request signing.
@@ -121,6 +133,15 @@ func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg Co
 	}
 	p.client = llmclient.NewWithOptionalHTTPClient(httpClient, clientCfg, headerSetter)
 	return p
+}
+
+// pinnedKeyContextKey carries the API key a multi-request operation must keep
+// using, so key rotation cannot split it across keys.
+type pinnedKeyContextKey struct{}
+
+// withPinnedKey returns a context whose requests all use the next API key.
+func (p *CompatibleProvider) withPinnedKey(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinnedKeyContextKey{}, p.keys.NextForContext(ctx))
 }
 
 func (p *CompatibleProvider) SetBaseURL(url string) {
@@ -175,23 +196,28 @@ func (p *CompatibleProvider) ChatCompletion(ctx context.Context, req *core.ChatR
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
-	adapted, err := p.adaptedChatRequest(req)
+	adapted, err := p.adaptedChatRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	var resp core.ChatResponse
 	body, err := chatRequestBody(adapted)
 	if err != nil {
 		return nil, err
 	}
-	err = p.Do(ctx, llmclient.Request{
+	request := llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/chat/completions",
 		Operation: llmclient.OperationChat,
 		Model:     req.Model,
 		Body:      body,
 		Headers:   p.chatHeaders(ctx, adapted),
-	}, &resp)
+	}
+	var resp core.ChatResponse
+	if p.normalizeChatResponse == nil {
+		err = p.Do(ctx, request, &resp)
+	} else {
+		err = p.doNormalizedChat(ctx, request, &resp)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -199,11 +225,24 @@ func (p *CompatibleProvider) ChatCompletion(ctx context.Context, req *core.ChatR
 	return &resp, nil
 }
 
+// doNormalizedChat sends a buffered chat request and decodes the response
+// through the NormalizeChatResponse hook.
+func (p *CompatibleProvider) doNormalizedChat(ctx context.Context, request llmclient.Request, resp *core.ChatResponse) error {
+	var raw json.RawMessage
+	if err := p.Do(ctx, request, &raw); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(p.normalizeChatResponse(raw), resp); err != nil {
+		return core.NewProviderError(p.providerName, http.StatusBadGateway, "failed to decode chat completion response", err)
+	}
+	return nil
+}
+
 func (p *CompatibleProvider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
-	adapted, err := p.adaptedChatRequest(req)
+	adapted, err := p.adaptedChatRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -230,9 +269,9 @@ func (p *CompatibleProvider) StreamChatCompletion(ctx context.Context, req *core
 	return providers.EnsureChatCompletionSSE(stream), nil
 }
 
-func (p *CompatibleProvider) adaptedChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+func (p *CompatibleProvider) adaptedChatRequest(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
 	if p.adaptChatRequest != nil {
-		adapted, err := p.adaptChatRequest(req)
+		adapted, err := p.adaptWithinEffortCeiling(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -242,6 +281,33 @@ func (p *CompatibleProvider) adaptedChatRequest(req *core.ChatRequest) (*core.Ch
 		return req, nil
 	}
 	return narrowAllowedTools(req)
+}
+
+// adaptWithinEffortCeiling runs the provider's AdaptChatRequest hook, and
+// keeps the reasoning effort the hook sends within the effort ceiling of the
+// caller's policy: a hook that rounds the gateway's level up to one its model
+// takes gets the request again with a lower effort (see
+// providers.ChatWithinEffortCeiling). The hook runs once for a request under
+// no ceiling or within it.
+func (p *CompatibleProvider) adaptWithinEffortCeiling(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+	adapted, err := p.adaptChatRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	lowered := providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
+		if candidate == req {
+			return providers.SentEffort(adapted)
+		}
+		probe, err := p.adaptChatRequest(candidate)
+		if err != nil {
+			return ""
+		}
+		return providers.SentEffort(probe)
+	})
+	if lowered == req {
+		return adapted, nil
+	}
+	return p.adaptChatRequest(lowered)
 }
 
 // narrowAllowedTools rewrites an allowed_tools tool_choice for an upstream not
