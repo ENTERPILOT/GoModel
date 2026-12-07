@@ -93,6 +93,13 @@ wywołanie `/v1/batches`, którego `input_file_id` należy do innego poddrzewa, 
 wywołanie modelu (chat, Responses, Messages lub element batcha), które przekazuje
 modelowi `file_id` z innego poddrzewa.
 
+Połączenia realtime podlegają tej samej regule: `GET /v1/realtime?call_id=...` podłącza
+poświadczenie z zakresem tylko do połączenia utworzonego w jego zakresie. Połączenia są
+przechowywane w pamięci instancji gatewaya, która je utworzyła, niezależnie od backendu
+storage. Poświadczenie z zakresem nie podłączy się więc na innej replice, po restarcie ani do
+połączenia, które nie powstało przez `/v1/realtime/calls` (na przykład otwartego przez
+przeglądarkę z client secret); w takich przypadkach użyj poświadczenia globalnego.
+
 Zakresowe dane uwierzytelniające mogą odwoływać się tylko do obiektów śledzonych przez gateway: ID, którego
 gateway nie ma w rejestrze, jest raportowane jako nieistniejące, a `GET /v1/files` listuje
 śledzone pliki wywołującego z własnych rekordów gatewaya, a nie od

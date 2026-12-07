@@ -7,7 +7,7 @@ import (
 // Realtime handles GET /v1/realtime.
 //
 // @Summary      Open a realtime session
-// @Description  Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.
+// @Description  Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.
 // @Tags         realtime
 // @Security     BearerAuth
 // @Param        model     query     string  false  "Model that owns the realtime session (required unless call_id names a call created through this gateway instance)"

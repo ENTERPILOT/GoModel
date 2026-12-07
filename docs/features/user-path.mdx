@@ -93,6 +93,14 @@ call whose `input_file_id` belongs to another subtree, and a model call (chat,
 Responses, Messages, or a batch item) that hands the model a `file_id` from
 another subtree.
 
+Realtime calls follow the same rule: `GET /v1/realtime?call_id=...` attaches a
+scoped credential only to a call created inside its scope. Calls are kept in
+the memory of the gateway instance that created them, whatever the storage
+backend. A scoped credential therefore cannot attach on another replica, after
+a restart, or to a call that was not created through `/v1/realtime/calls` (for
+example one a browser opened with a client secret); use a global credential
+for those.
+
 Scoped credentials can only address objects the gateway tracks: an ID the
 gateway has no record of is reported as missing, and `GET /v1/files` lists the
 caller's tracked files from the gateway's own records rather than from the

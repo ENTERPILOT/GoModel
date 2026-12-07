@@ -90,6 +90,14 @@ Providern, die `previous_response_id` selbst auflösen. Dasselbe gilt für einen
 einen Modellaufruf (Chat, Responses, Messages oder ein Batch-Item), der dem Modell eine
 `file_id` aus einem anderen Teilbaum übergibt.
 
+Für Realtime-Calls gilt dieselbe Regel: `GET /v1/realtime?call_id=...` verbindet
+bereichsbeschränkte Zugangsdaten nur mit einem Call, der in ihrem Bereich erstellt wurde. Calls
+liegen im Arbeitsspeicher der Gateway-Instanz, die sie erstellt hat, unabhängig vom
+Storage-Backend. Bereichsbeschränkte Zugangsdaten können sich daher nicht auf einem anderen
+Replikat, nach einem Neustart oder mit einem Call verbinden, der nicht über
+`/v1/realtime/calls` erstellt wurde (zum Beispiel einem, den ein Browser mit einem Client
+Secret geöffnet hat); verwende dafür globale Zugangsdaten.
+
 Bereichsbeschränkte Zugangsdaten können nur Objekte ansprechen, die das Gateway nachverfolgt: Eine ID, zu der das
 Gateway keinen Eintrag hat, wird als fehlend gemeldet, und `GET /v1/files` listet die
 nachverfolgten Dateien des Aufrufers aus den eigenen Einträgen des Gateways statt vom
