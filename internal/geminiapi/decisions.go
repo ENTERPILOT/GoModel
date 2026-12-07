@@ -631,26 +631,25 @@ func stateFromInput(input gjson.Result) (state, assets []byte, err error) {
 }
 
 // RepeatedInputMember returns the first member name a block of a Gemini
-// Decisions input repeats, or "". JSON readers disagree on which of two
-// members of one name counts, so a guardrail could judge one text and the
-// model read another; such an input is refused instead.
-func RepeatedInputMember(input []byte) string {
-	var repeated string
+// Decisions input repeats, and whether one does. JSON readers disagree on
+// which of two members of one name counts, so a guardrail could judge one
+// text and the model read another; such an input is refused instead.
+func RepeatedInputMember(input []byte) (name string, repeated bool) {
 	check := func(block gjson.Result) bool {
 		if !block.IsObject() {
 			return true
 		}
 		seen := map[string]struct{}{}
 		block.ForEach(func(key, _ gjson.Result) bool {
-			name := key.String()
-			if _, dup := seen[name]; dup {
-				repeated = name
+			member := key.String()
+			if _, dup := seen[member]; dup {
+				name, repeated = member, true
 				return false
 			}
-			seen[name] = struct{}{}
+			seen[member] = struct{}{}
 			return true
 		})
-		return repeated == ""
+		return !repeated
 	}
 	switch value := gjson.ParseBytes(input); {
 	case value.IsArray():
@@ -658,7 +657,7 @@ func RepeatedInputMember(input []byte) string {
 	default:
 		check(value)
 	}
-	return repeated
+	return name, repeated
 }
 
 // SystemOneImageFormat returns the System One asset format for an image
