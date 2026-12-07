@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -89,7 +90,7 @@ func carriesCapturableBody(req *http.Request) bool {
 // captured holds the removed values that can be stored, dropped names the
 // ones that cannot. changed is false, and body is returned as is, when the
 // body carries none of the fields or is not a JSON object.
-func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured map[string]any, dropped []string, changed bool) {
+func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core.CapturedFields, dropped []string, changed bool) {
 	// A scan first: most bodies carry none of the fields and are never decoded.
 	found := false
 	gjson.ParseBytes(body).ForEach(func(key, _ gjson.Result) bool {
@@ -120,7 +121,7 @@ func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured map[
 		}
 		budget -= len(raw)
 		if captured == nil {
-			captured = make(map[string]any, len(fields))
+			captured = make(core.CapturedFields, len(fields))
 		}
 		captured[name] = value
 	}
@@ -135,13 +136,16 @@ func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured map[
 }
 
 // capturedValue decodes one field value for storage. It reports false for a
-// value larger than budget or one a database would reject.
+// value larger than budget or one a database would reject. Numbers stay
+// json.Number, so a long id is stored as sent.
 func capturedValue(raw json.RawMessage, budget int) (any, bool) {
 	if len(raw) > budget {
 		return nil, false
 	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if err := decoder.Decode(&value); err != nil {
 		return nil, false
 	}
 	return value, storableJSON(value, 1)
@@ -149,7 +153,8 @@ func capturedValue(raw json.RawMessage, budget int) (any, bool) {
 
 // storableJSON reports whether every database takes a decoded JSON value:
 // PostgreSQL and MongoDB reject a NUL character and invalid UTF-8 in text,
-// and MongoDB limits how deep a document nests.
+// MongoDB limits how deep a document nests, and it has no number beyond the
+// float64 range.
 func storableJSON(value any, depth int) bool {
 	if depth > maxCapturedFieldDepth {
 		return false
@@ -157,6 +162,9 @@ func storableJSON(value any, depth int) bool {
 	switch value := value.(type) {
 	case string:
 		return storableText(value)
+	case json.Number:
+		_, err := value.Float64()
+		return err == nil
 	case []any:
 		for _, item := range value {
 			if !storableJSON(item, depth+1) {

@@ -44,6 +44,7 @@ func TestTakeBodyFields(t *testing.T) {
 		{name: "value at the depth limit", fields: []string{"app"}, body: `{"app":` + deepest + `}`, wantBody: `{}`, wantCaptured: `{"app":` + deepest + `}`, wantChanged: true},
 		{name: "value past the depth limit", fields: []string{"app"}, body: `{"app":` + deep + `}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "NUL in a string", fields: []string{"app"}, body: `{"app":{"k":"a\u0000b"}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
+		{name: "number outside the float64 range", fields: []string{"app"}, body: `{"app":{"n":1e400}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "NUL in a key", fields: []string{"app"}, body: `{"app":{"k\u0000":1}}`, wantBody: `{}`, wantDropped: []string{"app"}, wantChanged: true},
 	}
 	for _, tt := range tests {
@@ -78,6 +79,17 @@ func newCaptureTestProvider() *capturingProvider {
 	return provider
 }
 
+// A float64 holds about 15 digits, so numbers are stored as the client wrote
+// them: a 19-digit id is not rounded and a decimal keeps its trailing zero.
+func TestTakeBodyFields_KeepsNumbersAsSent(t *testing.T) {
+	_, captured, _, changed := takeBodyFields([]byte(`{"model":"m","app":{"id":1234567890123456789,"price":0.10}}`), []string{"app"})
+	require.True(t, changed)
+
+	encoded, err := json.Marshal(captured)
+	require.NoError(t, err)
+	assert.Equal(t, `{"app":{"id":1234567890123456789,"price":0.10}}`, string(encoded))
+}
+
 func TestCaptureBodyFields_StoredAndRemovedBeforeProvider(t *testing.T) {
 	provider := newCaptureTestProvider()
 	// Bodies are not logged: the captured fields are stored all the same.
@@ -92,7 +104,7 @@ func TestCaptureBodyFields_StoredAndRemovedBeforeProvider(t *testing.T) {
 	rec := postJSON(t, srv, "/v1/chat/completions", capturedFieldsChatBody)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	want := map[string]any{"app_context": map[string]any{"session": "s1", "step": float64(2)}, "trace": "t-1"}
+	want := core.CapturedFields{"app_context": map[string]any{"session": "s1", "step": json.Number("2")}, "trace": "t-1"}
 
 	require.NotNil(t, provider.capturedChatReq)
 	forwarded, err := json.Marshal(provider.capturedChatReq)
@@ -140,7 +152,7 @@ func TestCaptureBodyFields_Streaming(t *testing.T) {
 	rec := postJSON(t, srv, "/v1/chat/completions", `{"model":"gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"hi"}],"trace":"t-1"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	want := map[string]any{"trace": "t-1"}
+	want := core.CapturedFields{"trace": "t-1"}
 	require.Len(t, requestLogger.entries, 1)
 	require.NotNil(t, requestLogger.entries[0].Data)
 	assert.Equal(t, want, requestLogger.entries[0].Data.CapturedFields)
@@ -174,7 +186,7 @@ func TestCaptureBodyFields_MetadataAfterLiteLLMTags(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	assert.Equal(t, []string{"eu"}, core.RequestLabelsFromContext(provider.capturedChatCtx))
-	assert.Equal(t, map[string]any{"metadata": map[string]any{"env": "prod"}}, core.CapturedFieldsFromContext(provider.capturedChatCtx))
+	assert.Equal(t, core.CapturedFields{"metadata": map[string]any{"env": "prod"}}, core.CapturedFieldsFromContext(provider.capturedChatCtx))
 	forwarded, err := json.Marshal(provider.capturedChatReq)
 	require.NoError(t, err)
 	assert.NotContains(t, string(forwarded), "metadata")
@@ -187,11 +199,11 @@ func TestCaptureBodyFields_Passthrough(t *testing.T) {
 		method      string
 		contentType string
 		wantBody    string
-		wantFields  map[string]any
+		wantFields  core.CapturedFields
 	}{
-		{name: "JSON body", method: http.MethodPost, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
-		{name: "JSON body sent with PATCH", method: http.MethodPatch, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
-		{name: "JSON body sent with PUT", method: http.MethodPut, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
+		{name: "JSON body", method: http.MethodPost, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: core.CapturedFields{"trace": "t-1"}},
+		{name: "JSON body sent with PATCH", method: http.MethodPatch, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: core.CapturedFields{"trace": "t-1"}},
+		{name: "JSON body sent with PUT", method: http.MethodPut, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: core.CapturedFields{"trace": "t-1"}},
 		{name: "body not declared as JSON is forwarded as sent", method: http.MethodPost, contentType: "application/octet-stream", wantBody: body},
 	}
 	for _, tt := range tests {

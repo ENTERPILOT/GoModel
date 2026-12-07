@@ -120,6 +120,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		capturedFields, err := json.Marshal(got.CapturedFields)
 		require.NoError(t, err)
 		assert.JSONEq(t, capturedFieldsFixtureJSON, string(capturedFields))
+		assert.Contains(t, string(capturedFields), capturedFieldsLongID, "a long id is read back as stored")
 
 		minimal := byID["minimal"]
 		assert.True(t, now.Add(time.Minute).Equal(minimal.Timestamp))

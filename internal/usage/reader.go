@@ -410,7 +410,7 @@ type UsageLogEntry struct {
 	RewriteCostSaved       *float64       `json:"rewrite_cost_saved,omitempty"`
 	// CapturedFields are the request body fields listed in
 	// tagging.capture_body_fields, keyed by field name.
-	CapturedFields map[string]any `json:"captured_fields,omitempty"`
+	CapturedFields core.CapturedFields `json:"captured_fields,omitempty"`
 }
 
 // EnrichUsageLogEntry populates the derived provider-cache fields on entry

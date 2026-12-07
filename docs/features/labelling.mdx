@@ -292,8 +292,8 @@ as before.
   order the fields are listed. A value that does not fit, nests deeper than
   **32** levels, or holds a NUL character is removed from the request but not
   stored; GoModel logs a warning that names the field.
-- Numbers are stored as JSON numbers. Send ids longer than 15 digits as
-  strings.
+- Numbers are stored as sent, so a long id is not rounded. MongoDB keeps
+  whole numbers up to 64 bits exactly and stores other numbers as doubles.
 - [LiteLLM tags](#litellm-tags) are read first, so a captured `metadata` holds
   no list `metadata.tags`.
 - A listed field is always removed. Do not list a field the provider needs,

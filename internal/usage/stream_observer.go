@@ -22,7 +22,7 @@ type StreamUsageObserver struct {
 	sessionID       string
 	authKeyID       string
 	labels          []string
-	capturedFields  map[string]any
+	capturedFields  core.CapturedFields
 	operation       *core.GenAIOperation
 	rewriteSaved    int
 	costReport      *CostReport
@@ -90,7 +90,7 @@ func (o *StreamUsageObserver) SetLabels(labels []string) {
 }
 
 // SetCapturedFields attaches the request body fields captured for storage.
-func (o *StreamUsageObserver) SetCapturedFields(fields map[string]any) {
+func (o *StreamUsageObserver) SetCapturedFields(fields core.CapturedFields) {
 	if o == nil {
 		return
 	}

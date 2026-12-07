@@ -407,7 +407,7 @@ func TestHandleRequest_ExactHitUsageKeepsCapturedFields(t *testing.T) {
 	}
 
 	body := []byte(`{"model":"gpt-4","messages":[{"role":"user","content":"cache-captured-fields"}]}`)
-	captured := map[string]any{"trace": "t-1"}
+	captured := core.CapturedFields{"trace": "t-1"}
 
 	run := func() *httptest.ResponseRecorder {
 		t.Helper()

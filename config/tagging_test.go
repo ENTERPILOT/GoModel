@@ -164,6 +164,7 @@ func TestLoad_CaptureBodyFields(t *testing.T) {
 		{name: "env wins over yaml", yaml: "tagging:\n  capture_body_fields: [app_context]\n", env: "trace", want: []string{"trace"}},
 		{name: "empty name", yaml: "tagging:\n  capture_body_fields: [app_context, '']\n", wantErr: "tagging.capture_body_fields[1]: field name is empty"},
 		{name: "duplicate", yaml: "tagging:\n  capture_body_fields: [trace, trace]\n", wantErr: `tagging.capture_body_fields: duplicate field "trace"`},
+		{name: "NUL in a name", yaml: "tagging:\n  capture_body_fields: [\"tr\\0ace\"]\n", wantErr: "tagging.capture_body_fields[0]: field name \"tr\\x00ace\" holds a NUL character or invalid UTF-8"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

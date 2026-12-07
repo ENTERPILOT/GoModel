@@ -1,12 +1,34 @@
 package core
 
-import "context"
+import (
+	"bytes"
+	"context"
 
-// WithCapturedFields returns a new context carrying the request body fields
-// the gateway captured for storage (tagging.capture_body_fields), keyed by
-// field name. They are stored with the request log entry and the usage
-// record; the request forwarded upstream no longer has them.
-func WithCapturedFields(ctx context.Context, fields map[string]any) context.Context {
+	"github.com/goccy/go-json"
+)
+
+// CapturedFields holds the request body fields the gateway captured for
+// storage (tagging.capture_body_fields), keyed by field name. Numbers are
+// kept as json.Number, so an id or an amount is stored as the client wrote
+// it instead of being rounded to a float64.
+type CapturedFields map[string]any
+
+// UnmarshalJSON decodes stored captured fields without rounding numbers.
+func (f *CapturedFields) UnmarshalJSON(data []byte) error {
+	var fields map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&fields); err != nil {
+		return err
+	}
+	*f = fields
+	return nil
+}
+
+// WithCapturedFields returns a new context carrying the captured request body
+// fields. They are stored with the request log entry and the usage record;
+// the request forwarded upstream no longer has them.
+func WithCapturedFields(ctx context.Context, fields CapturedFields) context.Context {
 	if len(fields) == 0 {
 		return ctx
 	}
@@ -15,10 +37,10 @@ func WithCapturedFields(ctx context.Context, fields map[string]any) context.Cont
 
 // CapturedFieldsFromContext returns the request body fields captured for this
 // request. Callers must treat the returned map as read-only.
-func CapturedFieldsFromContext(ctx context.Context) map[string]any {
+func CapturedFieldsFromContext(ctx context.Context) CapturedFields {
 	if ctx == nil {
 		return nil
 	}
-	fields, _ := ctx.Value(capturedFieldsKey).(map[string]any)
+	fields, _ := ctx.Value(capturedFieldsKey).(CapturedFields)
 	return fields
 }

@@ -78,7 +78,8 @@ models:
 #   litellm_tags_enabled: true # env: LITELLM_TAGS_ENABLED
 #   # Top-level request body fields clients use for their own metadata. Each is
 #   # stored as JSON with the request log entry and the usage record, and removed
-#   # before the request reaches the provider; at most 16 KiB per request.
+#   # before the request reaches the provider. One request stores at most 16 KiB;
+#   # a value over the limit is removed but not stored.
 #   capture_body_fields: [app_context, trace] # env: CAPTURE_BODY_FIELDS
 
 # Session keeping: identify which requests belong to one client session, for

@@ -1174,6 +1174,7 @@ func usagePreviewFromEntry(entry *usage.UsageEntry) usage.UsageLogEntry {
 		CostSource:             entry.CostSource,
 		RawData:                copyRawData(entry.RawData),
 		CostsCalculationCaveat: entry.CostsCalculationCaveat,
+		CapturedFields:         copyRawData(entry.CapturedFields),
 	}
 	usage.EnrichUsageLogEntry(&preview)
 	return preview

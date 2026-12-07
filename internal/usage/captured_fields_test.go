@@ -9,18 +9,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 )
 
-const capturedFieldsFixtureJSON = `{"app_context":{"session":"s1","step":2,"tags":["a",{"k":null}],"ok":true},"trace":"t-1"}`
+// capturedFieldsLongID does not fit a float64: a store that rounds it reads
+// back 1234567890123456800.
+const (
+	capturedFieldsLongID      = "1234567890123456789"
+	capturedFieldsFixtureJSON = `{"app_context":{"session":"s1","step":2,"id":` + capturedFieldsLongID + `,"tags":["a",{"k":null}],"ok":true},"trace":"t-1"}`
+)
 
 // capturedFieldsFixture is a nested value as the capture middleware decodes it.
-func capturedFieldsFixture() map[string]any {
-	return map[string]any{
+func capturedFieldsFixture() core.CapturedFields {
+	return core.CapturedFields{
 		"app_context": map[string]any{
 			"session": "s1",
-			"step":    float64(2),
+			"step":    json.Number("2"),
+			"id":      json.Number(capturedFieldsLongID),
 			"tags":    []any{"a", map[string]any{"k": nil}},
 			"ok":      true,
 		},
@@ -59,6 +66,7 @@ func TestSQLUsageCapturedFieldsRoundTrip(t *testing.T) {
 		captured, err := json.Marshal(byID[capturedID].CapturedFields)
 		require.NoError(t, err)
 		assert.JSONEq(t, capturedFieldsFixtureJSON, string(captured))
+		assert.Contains(t, string(captured), capturedFieldsLongID, "a long id is read back as stored")
 		assert.Nil(t, byID[plainID].CapturedFields)
 	})
 }

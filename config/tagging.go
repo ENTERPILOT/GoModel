@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -130,6 +131,11 @@ func normalizeTaggingConfig(cfg *TaggingConfig) error {
 		field = strings.TrimSpace(field)
 		if field == "" {
 			return fmt.Errorf("tagging.capture_body_fields[%d]: field name is empty", i)
+		}
+		// The name becomes a key of the stored document, and no database
+		// takes a NUL or invalid UTF-8 there.
+		if !utf8.ValidString(field) || strings.ContainsRune(field, 0) {
+			return fmt.Errorf("tagging.capture_body_fields[%d]: field name %q holds a NUL character or invalid UTF-8", i, field)
 		}
 		if _, dup := fields[field]; dup {
 			return fmt.Errorf("tagging.capture_body_fields: duplicate field %q", field)

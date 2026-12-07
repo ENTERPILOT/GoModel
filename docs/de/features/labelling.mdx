@@ -299,8 +299,9 @@ bisher weitergeleitet.
   mehr passt, tiefer als **32** Ebenen verschachtelt ist oder ein NUL-Zeichen
   enthält, wird aus dem Request entfernt, aber nicht gespeichert; GoModel
   schreibt eine Warnung ins Log, die das Feld nennt.
-- Zahlen werden als JSON-Zahlen gespeichert. Senden Sie IDs mit mehr als 15
-  Stellen als Strings.
+- Zahlen werden wie gesendet gespeichert, eine lange ID wird also nicht
+  gerundet. MongoDB speichert ganze Zahlen bis 64 Bit exakt und andere Zahlen
+  als Double.
 - [LiteLLM-Tags](/de/features/labelling#litellm-tags) werden zuerst gelesen,
   sodass ein erfasstes `metadata` keine Liste `metadata.tags` mehr enthält.
 - Ein aufgelistetes Feld wird immer entfernt. Listen Sie kein Feld auf, das

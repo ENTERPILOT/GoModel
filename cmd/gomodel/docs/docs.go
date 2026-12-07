@@ -12306,6 +12306,10 @@ const docTemplate = `{
                 }
             }
         },
+        "core.CapturedFields": {
+            "type": "object",
+            "additionalProperties": {}
+        },
         "core.ChatRequest": {
             "type": "object",
             "properties": {
@@ -14852,8 +14856,11 @@ const docTemplate = `{
                 },
                 "captured_fields": {
                     "description": "CapturedFields are the request body fields listed in\ntagging.capture_body_fields, keyed by field name, as the client sent\nthem. They are stored whether or not bodies are logged, and removed\nfrom the request before it goes upstream.",
-                    "type": "object",
-                    "additionalProperties": {}
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/core.CapturedFields"
+                        }
+                    ]
                 },
                 "error_code": {
                     "type": "string"
@@ -16120,8 +16127,11 @@ const docTemplate = `{
                 },
                 "captured_fields": {
                     "description": "CapturedFields are the request body fields listed in\ntagging.capture_body_fields, keyed by field name.",
-                    "type": "object",
-                    "additionalProperties": {}
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/core.CapturedFields"
+                        }
+                    ]
                 },
                 "cost_source": {
                     "type": "string"

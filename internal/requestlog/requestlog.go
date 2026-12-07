@@ -168,7 +168,7 @@ type LogData struct {
 	// tagging.capture_body_fields, keyed by field name, as the client sent
 	// them. They are stored whether or not bodies are logged, and removed
 	// from the request before it goes upstream.
-	CapturedFields map[string]any `json:"captured_fields,omitempty" bson:"captured_fields,omitempty"`
+	CapturedFields core.CapturedFields `json:"captured_fields,omitempty" bson:"captured_fields,omitempty"`
 
 	// WorkflowFeatures captures the request-time effective workflow features
 	// after runtime caps were applied. This keeps request log views historically accurate

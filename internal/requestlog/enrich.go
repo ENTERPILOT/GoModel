@@ -182,7 +182,7 @@ func EnrichEntryWithRequestRevision(c *echo.Context, revision RequestRevisionSna
 // EnrichEntryWithCapturedFields attaches the request body fields captured for
 // storage to the live request log entry. The map is shared and read-only. A
 // missing entry is a no-op.
-func EnrichEntryWithCapturedFields(c *echo.Context, fields map[string]any) {
+func EnrichEntryWithCapturedFields(c *echo.Context, fields core.CapturedFields) {
 	entry := entryFromContext(c)
 	if entry == nil || len(fields) == 0 {
 		return
