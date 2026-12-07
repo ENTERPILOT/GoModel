@@ -40,22 +40,27 @@ func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 }
 
 // inlineBatchItemError names the first inline item of the batch request data
-// that does not decode, so the caller learns which one to fix. It returns err
-// when no item is at fault. It runs only once decoding has failed.
+// that does not decode, so the caller learns which one to fix. Every requests
+// member is read, as the decoder reads every one. It returns err when no item
+// is at fault. It runs only once decoding has failed.
 func inlineBatchItemError(data []byte, err error) error {
-	requests := parseJSONInPlace(lastMatchingJSONMember(data, "requests"))
-	if !requests.IsArray() {
-		return err
-	}
 	index := 0
-	var itemErr error
-	requests.ForEach(func(_, item gjson.Result) bool {
-		var decoded BatchRequestItem
-		if itemErr = json.Unmarshal(jsonResultBytes(item), &decoded); itemErr != nil {
-			return false
+	itemErr := forEachMatchingJSONMember(data, "requests", func(value []byte) error {
+		requests := parseJSONInPlace(value)
+		if !requests.IsArray() {
+			return nil
 		}
-		index++
-		return true
+		index = 0
+		var itemErr error
+		requests.ForEach(func(_, item gjson.Result) bool {
+			var decoded BatchRequestItem
+			if itemErr = json.Unmarshal(jsonResultBytes(item), &decoded); itemErr != nil {
+				return false
+			}
+			index++
+			return true
+		})
+		return itemErr
 	})
 	if itemErr == nil {
 		return err

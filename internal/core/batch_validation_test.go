@@ -297,6 +297,7 @@ func TestBatchRequestJSON_NamesTheInlineItemThatDoesNotDecode(t *testing.T) {
 	}{
 		{name: "repeated key in the second item", body: `{"requests":[` + valid + `,{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"a","model":"b","messages":[]}}]}`, wantItem: `batch item 1: key "model" is repeated`},
 		{name: "wrong type in the first item", body: `{"requests":[{"custom_id":1},` + valid + `]}`, wantItem: "batch item 0: "},
+		{name: "bad item in an earlier requests member", body: `{"requests":[` + valid + `,{"custom_id":1}],"requests":[` + valid + `]}`, wantItem: "batch item 1: "},
 		{name: "error outside the items", body: `{"requests":"none"}`},
 	}
 	for _, tt := range tests {
