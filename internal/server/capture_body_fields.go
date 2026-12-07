@@ -54,7 +54,7 @@ func CaptureBodyFields(fields []string, requestLogger requestlog.LoggerInterface
 			applyRewrittenBody(c, cleaned)
 			if len(dropped) > 0 {
 				slog.Warn("captured body fields removed but not stored: over the size or depth limit, or not storable text",
-					"fields", dropped, "request_id", c.Request().Header.Get(core.RequestIDHeader))
+					"fields", dropped, "request_id", requestIDFromContextOrHeader(c.Request()))
 			}
 			if len(captured) > 0 {
 				c.SetRequest(c.Request().WithContext(core.WithCapturedFields(c.Request().Context(), captured)))
@@ -67,12 +67,10 @@ func CaptureBodyFields(fields []string, requestLogger requestlog.LoggerInterface
 
 // carriesCapturableBody reports whether a request is a model call with a JSON
 // body. A provider passthrough body counts only when it is declared as JSON,
-// so an upload is never buffered. MCP bodies are JSON-RPC envelopes, which
-// carry no client fields.
+// so an upload is never buffered; its method does not matter, since PUT and
+// PATCH bodies are forwarded like POST ones. MCP bodies are JSON-RPC
+// envelopes, which carry no client fields.
 func carriesCapturableBody(req *http.Request) bool {
-	if req.Method != http.MethodPost {
-		return false
-	}
 	desc := core.DescribeEndpoint(req.Method, req.URL.Path)
 	if !desc.ModelInteraction || desc.Operation == core.OperationMCP {
 		return false

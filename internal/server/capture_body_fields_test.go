@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -180,15 +181,18 @@ func TestCaptureBodyFields_MetadataAfterLiteLLMTags(t *testing.T) {
 }
 
 func TestCaptureBodyFields_Passthrough(t *testing.T) {
+	const body = `{"model":"gpt-5","input":"hi","trace":"t-1"}`
 	tests := []struct {
 		name        string
+		method      string
 		contentType string
-		body        string
 		wantBody    string
 		wantFields  map[string]any
 	}{
-		{name: "JSON body", contentType: "application/json", body: `{"model":"gpt-5","input":"hi","trace":"t-1"}`, wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
-		{name: "body not declared as JSON is forwarded as sent", contentType: "application/octet-stream", body: `{"model":"gpt-5","input":"hi","trace":"t-1"}`, wantBody: `{"model":"gpt-5","input":"hi","trace":"t-1"}`},
+		{name: "JSON body", method: http.MethodPost, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
+		{name: "JSON body sent with PATCH", method: http.MethodPatch, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
+		{name: "JSON body sent with PUT", method: http.MethodPut, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: map[string]any{"trace": "t-1"}},
+		{name: "body not declared as JSON is forwarded as sent", method: http.MethodPost, contentType: "application/octet-stream", wantBody: body},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -200,7 +204,10 @@ func TestCaptureBodyFields_Passthrough(t *testing.T) {
 			requestLogger := &capturingRequestLogger{config: requestlog.Config{Enabled: true}}
 			srv := New(mock, &Config{RequestLogger: requestLogger, CaptureBodyFields: []string{"trace"}})
 
-			rec := postWithHeaders(t, srv, "/p/openai/responses", tt.body, http.Header{"Content-Type": {tt.contentType}})
+			req := httptest.NewRequest(tt.method, "/p/openai/responses", strings.NewReader(body))
+			req.Header.Set("Content-Type", tt.contentType)
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 			require.NotNil(t, mock.lastPassthroughReq)
@@ -229,6 +236,7 @@ func TestCarriesCapturableBody(t *testing.T) {
 		{name: "multipart upload", method: http.MethodPost, path: "/v1/audio/transcriptions", contentType: "multipart/form-data; boundary=x"},
 		{name: "multipart sent to a JSON endpoint", method: http.MethodPost, path: "/v1/chat/completions", contentType: "Multipart/Form-Data; boundary=x"},
 		{name: "passthrough JSON", method: http.MethodPost, path: "/p/openai/responses", contentType: "application/json; charset=utf-8", want: true},
+		{name: "passthrough JSON sent with PATCH", method: http.MethodPatch, path: "/p/openai/responses/resp_1", contentType: "application/json", want: true},
 		{name: "passthrough upload", method: http.MethodPost, path: "/p/openai/files", contentType: "multipart/form-data; boundary=x"},
 		{name: "passthrough without a content type", method: http.MethodPost, path: "/p/openai/responses"},
 		{name: "MCP", method: http.MethodPost, path: "/mcp", contentType: "application/json"},

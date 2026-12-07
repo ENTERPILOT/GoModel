@@ -395,6 +395,39 @@ func TestHandleRequest_ExactHitWritesSyntheticUsageEntry(t *testing.T) {
 	require.Equal(t, 16, entry.TotalTokens)
 }
 
+// A cache hit records its usage outside the provider call path, so it has to
+// pick up the request's captured body fields itself.
+func TestHandleRequest_ExactHitUsageKeepsCapturedFields(t *testing.T) {
+	store := cache.NewMapStore()
+	defer store.Close()
+
+	logger := &recordingUsageLogger{}
+	m := &ResponseCacheMiddleware{
+		simple: newSimpleCacheMiddleware(store, time.Hour, newUsageHitRecorder(logger, nil)),
+	}
+
+	body := []byte(`{"model":"gpt-4","messages":[{"role":"user","content":"cache-captured-fields"}]}`)
+	captured := map[string]any{"trace": "t-1"}
+
+	run := func() *httptest.ResponseRecorder {
+		t.Helper()
+		c, rec := postWithWorkflow(t, "/v1/chat/completions", body, resolvedWorkflow("openai", "gpt-4"))
+		c.SetRequest(c.Request().WithContext(core.WithCapturedFields(c.Request().Context(), captured)))
+		require.NoError(t, m.HandleRequest(c, body, func() error {
+			return c.JSON(http.StatusOK, &core.ChatResponse{ID: "chatcmpl-captured", Model: "gpt-4", Usage: core.Usage{TotalTokens: 16}})
+		}))
+		return rec
+	}
+
+	run()
+	m.simple.wg.Wait()
+
+	rec := run()
+	require.Equal(t, "HIT (exact)", rec.Header().Get("X-Cache"))
+	require.Len(t, logger.entries, 1)
+	require.Equal(t, captured, logger.entries[0].CapturedFields)
+}
+
 // TestHandleRequest_EmbeddingsExactHitWritesUsageEntry covers /v1/embeddings on
 // the exact layer: the hit replays the stored vector and records the usage row
 // a cached chat hit records, with the embeddings token shape.
