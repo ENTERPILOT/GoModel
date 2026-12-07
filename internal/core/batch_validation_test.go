@@ -182,6 +182,28 @@ func TestRewriteBatchSource_ForwardsTheCheckedPath(t *testing.T) {
 	assert.Equal(t, "/v1/responses", forwarded.URL)
 }
 
+// The rewrite callback gets a file line as it was written, as it does an
+// inline item; the path and method are normalized only in what is forwarded.
+func TestRewriteBatchSource_PassesTheWrittenLineToTheRewrite(t *testing.T) {
+	const url = "https://provider.example/v1/responses/?trace=1"
+	file := &batchInputFile{data: []byte(`{"custom_id":"1","method":"post","url":"` + url + `","body":{"model":"gpt-4o-mini","input":"hi"}}` + "\n")}
+	var seen BatchRequestItem
+
+	_, err := RewriteBatchSource(context.Background(), "openai", &BatchRequest{InputFileID: "file-in"}, file, []Operation{OperationResponses},
+		func(_ context.Context, item BatchRequestItem, _ *DecodedBatchItemRequest) (json.RawMessage, error) {
+			seen = item
+			return item.Body, nil
+		})
+
+	require.NoError(t, err)
+	assert.Equal(t, url, seen.URL)
+	assert.Equal(t, "post", seen.Method)
+	var forwarded BatchRequestItem
+	require.NoError(t, json.Unmarshal(file.created, &forwarded))
+	assert.Equal(t, "/v1/responses", forwarded.URL)
+	assert.Equal(t, "POST", forwarded.Method)
+}
+
 // A method accepted generously is forwarded as POST, the method that was
 // checked; an item that leaves it out is forwarded as written.
 func TestRewriteBatchSource_ForwardsPOSTAsTheMethod(t *testing.T) {

@@ -241,14 +241,6 @@ func rewriteBatchJSONLContent(
 			return nil, nil, false, wrapBatchInputFileLineError(lineNo, err)
 		}
 		lineChanged := false
-		if path := BatchItemPath(item.URL); path != item.URL {
-			item.URL = path
-			lineChanged = true
-		}
-		if method := batchItemMethod(item.Method); method != item.Method {
-			item.Method = method
-			lineChanged = true
-		}
 		if handled {
 			body, err := rewrite(ctx, item, decoded)
 			if err != nil {
@@ -258,6 +250,14 @@ func rewriteBatchJSONLContent(
 				item.Body = CloneRawJSON(body)
 				lineChanged = true
 			}
+		}
+		if path := BatchItemPath(item.URL); path != item.URL {
+			item.URL = path
+			lineChanged = true
+		}
+		if method := batchItemMethod(item.Method); method != item.Method {
+			item.Method = method
+			lineChanged = true
 		}
 		if !lineChanged {
 			out.Write(rawLine)

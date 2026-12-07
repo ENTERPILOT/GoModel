@@ -63,13 +63,14 @@ and [Usage API](/advanced/usage-api).
 Every batch item, inline or a line of the input file, must `POST` to
 `/v1/chat/completions`, `/v1/responses`, or `/v1/embeddings` (the unversioned
 Azure forms such as `/chat/completions` work too), so the gateway can check
-its model access and guardrails before the provider runs it. Any other item is
-rejected with `400`: `/v1/completions`, `/v1/moderations`, and image or audio
-endpoints are not accepted in a batch. So is an item whose JSON repeats a key,
-spells an item field in another case (`Body`), or has top-level body keys that
-differ only in case. The batch `endpoint` follows the same rule. A full URL, a
-query, or a trailing slash is accepted, and the item is forwarded with the
-normalized path, e.g. `/v1/responses`.
+its model access and applicable guardrails before the provider runs it. An
+item may omit `method`. Any other item is rejected with `400`:
+`/v1/completions`, `/v1/moderations`, and image or audio endpoints are not
+accepted in a batch. So is an item whose JSON repeats a key, spells an item
+field in another case (`Body`), or has top-level body keys that differ only in
+case. The batch `endpoint` follows the same rule. A full URL, a query, or a
+trailing slash is accepted, and the item is forwarded with the normalized path,
+e.g. `/v1/responses`.
 
 ### Realtime translation sessions
 
