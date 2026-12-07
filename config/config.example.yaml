@@ -779,6 +779,11 @@ providers:
     api_key: "${TRUSTEDROUTER_API_KEY}"
     # base_url defaults to "https://api.trustedrouter.com/v1".
 
+  worldrouter:
+    type: worldrouter
+    api_key: "${WORLDROUTER_API_KEY}"
+    # base_url defaults to "https://inference-api.worldrouter.ai/v1".
+
   chutes:
     type: chutes
     api_key: "${CHUTES_API_KEY}"
