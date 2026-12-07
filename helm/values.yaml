@@ -14,7 +14,9 @@ image:
   tag: ""
   # -- Image digest (sha256:...). Pins the image and takes precedence over tag.
   digest: ""
-  pullPolicy: IfNotPresent
+  # -- Pull policy. Empty uses the Kubernetes default: Always for the latest
+  # tag, IfNotPresent for a versioned tag or a digest.
+  pullPolicy: ""
 
 imagePullSecrets: []
 nameOverride: ""

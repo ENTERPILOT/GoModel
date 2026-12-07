@@ -167,6 +167,7 @@ serviceAccount:
 | `replicaCount` | `1` | Pods. More than one needs `storage.type` postgresql or mongodb. |
 | `image.repository` | `enterpilot/gomodel` | |
 | `image.tag` | `""` | Defaults to the chart `appVersion`, the release the chart was published with. |
+| `image.pullPolicy` | `""` | Empty uses the Kubernetes default: `Always` for the `latest` tag, `IfNotPresent` otherwise. |
 | `image.digest` | `""` | `sha256:...` digest. Pins the image and takes precedence over `image.tag`. |
 | `env` | `{}` | Plain environment variables. |
 | `secretEnv` | `{}` | Secret environment variables. |
