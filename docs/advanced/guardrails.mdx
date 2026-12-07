@@ -940,7 +940,7 @@ Guardrails operate on a unified message format internally. The adaptation betwee
 | `/v1/messages` | `system` field | `messages` array |
 | `/v1/decisions` | — | `input` (text and image parts) |
 | `/v1/systemone` | — | `state` |
-| `/v1beta/decisions` | — | `input` (text and image blocks; audio, video, and document blocks are not inspected) |
+| `/v1beta/decisions` | — | `input` (text and image blocks) |
 
 <Tip>
   You don't need to think about which endpoint your users call. A single
@@ -951,6 +951,10 @@ Guardrails operate on a unified message format internally. The adaptation betwee
 typed values rather than completions, so response and stream phase guardrails
 are skipped there, with one warning per guardrail. Edits they cannot carry,
 such as an injected system prompt, are dropped.
+
+On `/v1beta/decisions`, no built-in guardrail reads audio, video, or document
+blocks. A guardrail reads the images only when it is set to: `llm_judge` needs
+the decision engine and `judge_images: true`, which is off by default.
 
 For `/v1/messages`, a request that runs any guardrail takes the translated
 path (the native passthrough is skipped). A response cut by a guardrail is
