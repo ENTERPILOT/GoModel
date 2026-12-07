@@ -56,7 +56,9 @@ spec:
       containers:
         - name: gomodel
           image: {{ include "gomodel.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           ports:
