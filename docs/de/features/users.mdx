@@ -381,11 +381,13 @@ aber nie erweitern: Ein Key unter `/acme`, der `passthrough` hält, kann
 `403` mit dem Code `user_path_api_access_denied`, und die Meldung nennt den
 Pfad.
 
-- Die Liste auf `/` gilt für jeden Request, auch für einen ohne User Path.
+- Die Liste auf `/` gilt für jeden Request, auch für einen ohne User Path und
+  für einen an ein Gateway, das keine Zugangsdaten verlangt.
 - Die Admin-API wird durch einen Pfad nicht begrenzt, und die Liste eines
   Pfads kann `admin` nicht nennen. Dashboard- und Admin-Zugriff bleiben Sache
   der eigenen Liste jedes Keys und seiner Admin-Berechtigungen.
-- Der Master-Key ist nie eingeschränkt.
+- Der Master-Key ist nie eingeschränkt, ebenso wenig Routen, die keine
+  Zugangsdaten verlangen, etwa `/health`.
 - Ein Key ohne gebundenen `user_path` wählt seinen Pfad über den Header, daher
   gilt für ihn nur die Liste auf `/` sicher. Binden Sie einen Key an einen
   Pfad, um ihn an dessen Grenze zu halten.

@@ -113,6 +113,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			// for another method, is not exempt.
 			if name := c.RouteInfo().Name; name != "" && slices.Contains(skipRouteNames, name) {
 				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+				setUnlimitedAPIAccess(c)
 				return next(c)
 			}
 
@@ -130,10 +131,12 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 					prefix := strings.TrimSuffix(skipPath, "*")
 					if strings.HasPrefix(requestPath, prefix) {
 						requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+						setUnlimitedAPIAccess(c)
 						return next(c)
 					}
 				} else if requestPath == skipPath {
 					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+					setUnlimitedAPIAccess(c)
 					return next(c)
 				}
 			}
@@ -164,6 +167,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				if masterKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterKey)) == 1 {
 					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodMasterKey)
 					setInteractionContinuationAllowed(c, true)
+					setUnlimitedAPIAccess(c)
 					return next(c)
 				}
 

@@ -340,8 +340,8 @@ modelu z `/`, jeśli jest ustawiony; ścieżki bez domyślnego modelu nadal dost
 
 ## Limit dostępu do API
 
-Węzeł może też ograniczyć, które endpointy gatewaya mogą wywoływać requesty pod
-nim. `api_access` przyjmuje te same wpisy co
+Węzeł może też ograniczyć, które endpointy gatewaya mogą być wywoływane przez
+requesty pod nim. `api_access` przyjmuje te same wpisy co
 [lista dostępu do API](/pl/advanced/admin-endpoints#dostęp-do-api)
 zarządzanego klucza: grupy `standard`, `openai`, `anthropic`, `gemini`, `mcp`,
 `info` i `passthrough` oraz wzorce endpointów, takie jak `POST /v1/embeddings`.
@@ -361,11 +361,13 @@ ale nigdy tego nie poszerzy: klucz pod `/acme`, który ma `passthrough`, i tak
 nie wywoła `/p/...`. Request odrzucony przez ścieżkę dostaje `403` z kodem
 `user_path_api_access_denied`, a komunikat podaje tę ścieżkę.
 
-- Lista na `/` obowiązuje każdy request, także ten bez ścieżki użytkownika.
+- Lista na `/` obowiązuje każdy request, także ten bez ścieżki użytkownika i
+  ten wysłany do gatewaya, który nie wymaga poświadczeń.
 - Ścieżka nie ogranicza admin API, a lista ścieżki nie może zawierać `admin`.
   Dostęp do dashboardu i admin API pozostaje kwestią własnej listy każdego
   klucza i jego uprawnień administracyjnych.
-- Master key nigdy nie jest ograniczony.
+- Master key nigdy nie jest ograniczony, podobnie jak trasy, które nie
+  wymagają poświadczeń, na przykład `/health`.
 - Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek, więc na
   pewno obowiązuje go tylko lista na `/`. Przypisz klucz do ścieżki, żeby
   trzymał się jej limitu.

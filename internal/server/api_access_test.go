@@ -659,7 +659,11 @@ func TestAPIAccessLeavesExtensionIdentitiesAlone(t *testing.T) {
 type pathLimits map[string][]string
 
 func (p pathLimits) DeniedAPIAccess(userPath string, group apiaccess.Group, method, escapedPath string) string {
-	for _, ancestor := range core.UserPathAncestors(userPath) {
+	ancestors := core.UserPathAncestors(userPath)
+	if len(ancestors) == 0 {
+		ancestors = []string{"/"}
+	}
+	for _, ancestor := range ancestors {
 		if !apiaccess.WithinLimit(p[ancestor], group, method, escapedPath) {
 			return ancestor
 		}
@@ -669,43 +673,60 @@ func (p pathLimits) DeniedAPIAccess(userPath string, group apiaccess.Group, meth
 
 // A request must pass the list of every user path it is under as well as its
 // key's: a key bound below a limited path cannot reach more than the path
-// allows, whatever its own list says.
+// allows, whatever its own list says. A request without a path answers to the
+// root, and so does one sent to a gateway that asks for no credential.
 func TestUserPathAPIAccessLimitsWhatACredentialMayCall(t *testing.T) {
 	const chat = `{"model":"openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	team := pathLimits{"/team": {"openai"}}
+	root := pathLimits{"/": {"openai"}}
 	tests := []struct {
-		name     string
+		name   string
+		limits pathLimits
+		// open serves the request from a gateway without authentication.
+		open     bool
 		bearer   string
 		header   string
 		method   string
 		target   string
 		wantCode string
+		wantBy   string
 	}{
-		{name: "what the key and the path both allow", bearer: "alice", method: http.MethodPost, target: "/v1/chat/completions"},
-		{name: "a group the path leaves out", bearer: "alice", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied"},
-		{name: "passthrough the key holds and the path leaves out", bearer: "alice", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
-		{name: "the key's own list is checked first", bearer: "narrow", method: http.MethodPost, target: "/v1/chat/completions", wantCode: "api_access_denied"},
-		{name: "a key bound to another path", bearer: "other", method: http.MethodPost, target: seatChat},
-		{name: "an unbound key that names the path", bearer: "unbound", header: "/team/bob", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
-		{name: "an unbound key that names no path", bearer: "unbound", method: http.MethodPost, target: seatChat},
-		{name: "a bound key cannot leave its path by header", bearer: "alice", header: "/other", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied"},
-		{name: "the master key is never limited", bearer: "master-key", header: "/team/bob", method: http.MethodPost, target: seatChat},
+		{name: "what the key and the path both allow", limits: team, bearer: "alice", method: http.MethodPost, target: "/v1/chat/completions"},
+		{name: "a group the path leaves out", limits: team, bearer: "alice", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "passthrough the key holds and the path leaves out", limits: team, bearer: "alice", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "the key's own list is checked first", limits: team, bearer: "narrow", method: http.MethodPost, target: "/v1/chat/completions", wantCode: "api_access_denied"},
+		{name: "a key bound to another path", limits: team, bearer: "other", method: http.MethodPost, target: seatChat},
+		{name: "an unbound key that names the path", limits: team, bearer: "unbound", header: "/team/bob", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "an unbound key that names the path on a route without a snapshot", limits: pathLimits{"/team": {seatPattern}}, bearer: "unbound", header: "/team/bob", method: http.MethodGet, target: "/v1/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "an unbound key that names no path", limits: team, bearer: "unbound", method: http.MethodPost, target: seatChat},
+		{name: "a bound key cannot leave its path by header", limits: team, bearer: "alice", header: "/other", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "the master key is never limited", limits: team, bearer: "master-key", header: "/team/bob", method: http.MethodPost, target: seatChat},
+		{name: "the root limits a key without a path", limits: root, bearer: "unbound", method: http.MethodPost, target: seatChat, wantCode: "user_path_api_access_denied", wantBy: "/"},
+		{name: "the root does not limit the master key", limits: root, bearer: "master-key", method: http.MethodPost, target: seatChat},
+		{name: "the root does not limit a public route", limits: root, method: http.MethodGet, target: "/health"},
+		{name: "the root limits a gateway without authentication", limits: root, open: true, method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/"},
+		{name: "a path named to a gateway without authentication", limits: team, open: true, header: "/team/bob", method: http.MethodGet, target: "/v1beta/models", wantCode: "user_path_api_access_denied", wantBy: "/team"},
+		{name: "what the root allows on a gateway without authentication", limits: root, open: true, method: http.MethodPost, target: "/v1/chat/completions"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := &mockProvider{passthroughResponse: okPassthroughResponse()}
-			everything := []string{apiaccess.Standard, string(apiaccess.Passthrough)}
-			authenticator := accessKeys(map[string][]string{
-				"alice": everything, "other": everything, "unbound": everything, "narrow": {"gemini"},
-			})
-			authenticator.tokenPath = map[string]string{"alice": "/team/alice", "narrow": "/team/alice", "other": "/other"}
-			srv := New(mock, &Config{
-				MasterKey:         "master-key",
-				Authenticator:     authenticator,
-				UserPathAPIAccess: pathLimits{"/team": {"openai"}},
-			})
+			cfg := &Config{UserPathAPIAccess: tt.limits}
+			if !tt.open {
+				everything := []string{apiaccess.Standard, string(apiaccess.Passthrough)}
+				authenticator := accessKeys(map[string][]string{
+					"alice": everything, "other": everything, "unbound": everything, "narrow": {"gemini"},
+				})
+				authenticator.tokenPath = map[string]string{"alice": "/team/alice", "narrow": "/team/alice", "other": "/other"}
+				cfg.MasterKey = "master-key"
+				cfg.Authenticator = authenticator
+			}
+			srv := New(mock, cfg)
 			tracked := &readTracker{Reader: strings.NewReader(chat)}
 			req := httptest.NewRequest(tt.method, tt.target, tracked)
-			req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			if tt.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			}
 			req.Header.Set("Content-Type", "application/json")
 			if tt.header != "" {
 				req.Header.Set(core.UserPathHeader, tt.header)
@@ -719,11 +740,17 @@ func TestUserPathAPIAccessLimitsWhatACredentialMayCall(t *testing.T) {
 				return
 			}
 			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-			assert.Equal(t, tt.wantCode, denialOf(rec))
+			// The Gemini error envelope carries no code; its message names
+			// the denial instead.
+			code := deniedCodeOf(rec)
+			if code == "" {
+				code = denialOf(rec)
+			}
+			assert.Equal(t, tt.wantCode, code)
 			assert.Nil(t, mock.lastPassthroughReq, "a denied request must not reach the provider")
 			assert.False(t, tracked.read, "a denied request's body is not read")
-			if tt.wantCode == "user_path_api_access_denied" {
-				assert.Contains(t, rec.Body.String(), "user path /team does not allow this endpoint")
+			if tt.wantBy != "" {
+				assert.Contains(t, rec.Body.String(), "user path "+tt.wantBy+" does not allow this endpoint")
 			}
 		})
 	}

@@ -35,9 +35,8 @@ func (s *Service) APIAccessLimits(userPath string) []APIAccessLimit {
 // child can narrow but never widen what its group permits; the nearest path
 // that refuses is the one returned. A request without a user path answers to
 // the root, as it does for the request policy: a key bound to no path would
-// otherwise step around every limit by sending no path. A path limits the
-// model and passthrough endpoints, never the admin API; see
-// apiaccess.WithinLimit.
+// otherwise step around every limit by sending no path. A path limits every
+// group but the admin API; see apiaccess.WithinLimit.
 func (s *Service) DeniedAPIAccess(userPath string, group apiaccess.Group, method, escapedPath string) string {
 	snap := s.snapshot()
 	if !snap.apiAccess {

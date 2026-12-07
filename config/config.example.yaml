@@ -171,8 +171,9 @@ models:
 # standard, openai, anthropic, gemini, mcp, info and passthrough, and endpoint
 # patterns such as "POST /v1/embeddings". A request must pass the list of its
 # key and of every path up to the root, so a child can narrow its group's
-# limit but not widen it. Unset by default, which sets no limit; the admin API
-# and the master key are never limited by a path.
+# limit but not widen it. The list on / also binds requests without a user
+# path, with or without authentication. Unset by default, which sets no limit;
+# the admin API and the master key are never limited by a path.
 # users:
 #   - path: /acme
 #     allowed_models: [openai/*, anthropic/*]

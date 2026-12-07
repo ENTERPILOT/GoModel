@@ -61,12 +61,14 @@ func (s *MongoDBStore) List(ctx context.Context) ([]User, error) {
 			DefaultModel:       doc.DefaultModel,
 			MaxReasoningEffort: doc.MaxReasoningEffort,
 			MaxOutputTokens:    doc.MaxOutputTokens,
-			APIAccess:          doc.APIAccess,
 			CreatedAt:          doc.CreatedAt.UTC(),
 			UpdatedAt:          doc.UpdatedAt.UTC(),
 		}
 		if len(doc.AllowedModels) > 0 {
 			user.AllowedModels = doc.AllowedModels
+		}
+		if len(doc.APIAccess) > 0 {
+			user.APIAccess = doc.APIAccess
 		}
 		result = append(result, user)
 	}

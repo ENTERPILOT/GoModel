@@ -159,8 +159,7 @@ func (a *routeAccess) matchedGroup(c *echo.Context) (group apiaccess.Group, matc
 
 // credentialAPIAccessKey holds the API access of the request's credential: a
 // managed key's own list, or what an extension identity may call. The master
-// key and requests that skipped authentication carry none and are not
-// limited.
+// key and requests that took no credential carry none.
 type credentialAPIAccessKey struct{}
 
 func withCredentialAPIAccess(ctx context.Context, access []string) context.Context {
@@ -172,6 +171,22 @@ func credentialAPIAccess(ctx context.Context) (access []string, limited bool) {
 	return access, limited
 }
 
+// unlimitedAPIAccessKey marks a request no API access list applies to: one
+// the master key sent, or one for a route that skips authentication. A
+// request without the mark and without a credential comes from a gateway that
+// asks for none, and still answers to the lists user paths set.
+type unlimitedAPIAccessKey struct{}
+
+func setUnlimitedAPIAccess(c *echo.Context) {
+	req := c.Request()
+	c.SetRequest(req.WithContext(context.WithValue(req.Context(), unlimitedAPIAccessKey{}, true)))
+}
+
+func unlimitedAPIAccess(ctx context.Context) bool {
+	unlimited, _ := ctx.Value(unlimitedAPIAccessKey{}).(bool)
+	return unlimited
+}
+
 // An extension identity may call every endpoint but the admin API, which
 // takes dashboard access. API access lists are a managed key's; these two
 // only put that rule in the guard's terms.
@@ -180,17 +195,18 @@ var (
 	extensionDashboardAPIAccess = apiaccess.FromFlags(true, true)
 )
 
-// guard is the one place that decides whether a credential may call the route
-// its request matched: its own API access must open the route, and so must
-// the list of every user path the request is under. It runs after
-// authentication, which puts the credential's API access and bound user path
-// in the request context, and before the request body is read. Handlers
-// still apply the model checks of the route they serve.
+// guard is the one place that decides whether a request may call the route it
+// matched: its credential's API access must open the route, and so must the
+// list of every user path the request is under. It runs after authentication,
+// which puts the credential's API access and bound user path in the request
+// context, and before the request body is read. Handlers still apply the
+// model checks of the route they serve.
 func (a *routeAccess) guard() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			access, limited := credentialAPIAccess(c.Request().Context())
-			if !limited {
+			req := c.Request()
+			access, limited := credentialAPIAccess(req.Context())
+			if !limited && unlimitedAPIAccess(req.Context()) {
 				return next(c)
 			}
 			group, matched := a.matchedGroup(c)
@@ -199,19 +215,34 @@ func (a *routeAccess) guard() echo.MiddlewareFunc {
 			}
 			// The escaped path is the one the router matched, as the client
 			// sent it.
-			req := c.Request()
-			if !apiaccess.Allows(access, group, req.Method, req.URL.EscapedPath()) {
+			if limited && !apiaccess.Allows(access, group, req.Method, req.URL.EscapedPath()) {
 				return apiAccessDenied(c, group)
 			}
 			if a.userPaths != nil {
-				userPath := core.UserPathFromContext(req.Context())
-				if by := a.userPaths.DeniedAPIAccess(userPath, group, req.Method, req.URL.EscapedPath()); by != "" {
+				if by := a.userPaths.DeniedAPIAccess(requestUserPath(req), group, req.Method, req.URL.EscapedPath()); by != "" {
 					return handleError(c, core.NewPermissionError("user path "+by+" does not allow this endpoint").WithCode("user_path_api_access_denied"))
 				}
 			}
 			return next(c)
 		}
 	}
+}
+
+// requestUserPath returns the user path the request runs under: the one its
+// credential is bound to or its snapshot holds, else the one its header names.
+// Handlers of routes that take no snapshot (GET /v1/models) lift the header
+// only later, see applyUserPathHeaderToContext, and they are the ones that
+// reject a malformed header; such a request answers to the root here.
+func requestUserPath(req *http.Request) string {
+	ctx := req.Context()
+	if userPath := core.UserPathFromContext(ctx); userPath != "" {
+		return userPath
+	}
+	userPath, err := core.NormalizeUserPath(req.Header.Get(core.UserPathHeaderNameFromContext(ctx)))
+	if err != nil {
+		return ""
+	}
+	return userPath
 }
 
 // apiAccessDenied answers 403. The admin API and the passthrough routes keep

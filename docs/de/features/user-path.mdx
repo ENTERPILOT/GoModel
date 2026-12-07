@@ -149,15 +149,16 @@ Ein Key ohne gebundenen `user_path` wählt seinen Pfad über den Header oben und
 damit die Policy seines eigenen Teilbaums. Setzen Sie Obergrenzen auf Keys mit
 festem `user_path` oder auf `/`.
 
-Ein Knoten kann die Gateway-Endpunkte auf dieselbe Weise begrenzen: Eine
-`api_access`-Liste auf einem Pfad begrenzt jeden Key darunter, und ein Kind
-kann sie einengen, aber nicht erweitern. Siehe
-[API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze).
-
 <Warning>
 Batches und Passthrough unter `/p/` werden nicht begrenzt. Ein begrenzter Key,
 der sie nutzen darf, kann seine Request-Policy umgehen.
 </Warning>
+
+Ein Knoten kann die Gateway-Endpunkte auf dieselbe Weise begrenzen: Eine
+`api_access`-Liste auf einem Pfad begrenzt jeden Key darunter, Batches und
+Passthrough unter `/p/` eingeschlossen, und ein Kind kann sie einengen, aber
+nicht erweitern. Siehe
+[API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze).
 
 ## Bereitgestellte Modelle
 
