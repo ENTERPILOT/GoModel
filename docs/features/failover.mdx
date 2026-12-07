@@ -163,7 +163,7 @@ to their route selector. Pins are kept in memory per instance; see
 virtual_models:
   - source: resilient-chat
     strategy: failover
-    session_affinity: false   # default: true; false always starts at kimi-k2
+    session_affinity: false   # default: true; false uses the first available target
     targets:
       - { model: kimicode/kimi-k2 }
       - { model: openai/gpt-4o }

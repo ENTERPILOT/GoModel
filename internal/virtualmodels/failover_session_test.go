@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/stretchr/testify/assert"
@@ -163,43 +162,6 @@ func TestRecordFailover_IgnoresExplicitProviderRequests(t *testing.T) {
 	require.Empty(t, svc.sticky.entries, "a request that bypassed the redirect is not routed by its pins")
 }
 
-// Two requests of one session, both routed to the primary, fail over
-// concurrently to different targets and reach the commit together: the
-// first committed pin must stand rather than the last written one.
-func TestRecordFailover_ConcurrentFailoversKeepFirstPin(t *testing.T) {
-	t.Parallel()
-	for range 50 {
-		svc := newBalancingService(t)
-		upsertBalancedVM(t, svc, StrategyFailover, nil)
-		ctx, resolution := sessionRequest(t, svc, "smart", "sess-a")
-
-		// The clock is read under the pin lock once per commit, so what the
-		// pin holds at the second read is what the first commit left.
-		key := stickyKey{source: "smart", session: "sess-a"}
-		var seen []string
-		svc.sticky.now = func() time.Time {
-			seen = append(seen, svc.sticky.entries[key].qualified)
-			return time.Now()
-		}
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for _, served := range []core.ModelSelector{{Provider: "anthropic", Model: "claude"}, {Provider: "groq", Model: "llama"}} {
-			wg.Go(func() {
-				<-start
-				svc.RecordFailover(ctx, resolution, served)
-			})
-		}
-		close(start)
-		wg.Wait()
-		svc.sticky.now = nil
-
-		require.Len(t, seen, 2)
-		require.Empty(t, seen[0])
-		require.NotEmpty(t, seen[1])
-		require.Equal(t, seen[1], svc.sticky.entries[key].qualified, "the first committed pin wins")
-	}
-}
-
 func TestRecordFailover_RacingFailoversSettleOnOneTarget(t *testing.T) {
 	t.Parallel()
 	other := newBalancingService(t)
@@ -337,6 +299,23 @@ func TestRecordFailover_MovesStaleInnerPin(t *testing.T) {
 	failOver(t, svc, "outer", "sess-a", "local/mistral")
 	require.Equal(t, "local/mistral", svc.sticky.entries[innerKey].qualified)
 	require.Equal(t, "local/mistral", resolveSession(t, svc, "outer", "sess-a"))
+}
+
+// A single-target redirect between two balancing levels keeps no pin of its
+// own and must not stop the level below it from following the failover.
+func TestRecordFailover_MovesStaleInnerPinBelowSingleTargetRedirect(t *testing.T) {
+	t.Parallel()
+	svc := newBalancingService(t)
+	upsertRedirect(t, svc, "inner", StrategyRoundRobin, "groq/llama", "local/mistral")
+	upsertRedirect(t, svc, "bridge", StrategyRoundRobin, "inner")
+	upsertRedirect(t, svc, "outer", StrategyFailover, "openai/gpt-4o", "bridge")
+
+	failOver(t, svc, "outer", "sess-a", "groq/llama")
+	failOver(t, svc, "outer", "sess-a", "openai/gpt-4o")
+	failOver(t, svc, "outer", "sess-a", "local/mistral")
+
+	require.Equal(t, "local/mistral", resolveSession(t, svc, "outer", "sess-a"))
+	require.NotContains(t, svc.sticky.entries, stickyKey{source: "bridge", session: "sess-a"})
 }
 
 // Failing back to a failover-strategy redirect's primary releases the pin

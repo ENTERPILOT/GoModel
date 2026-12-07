@@ -84,8 +84,9 @@ The pin follows the target that actually answered. When the pinned target
 fails and a [failover](/features/failover#sessions-stay-on-the-fallback)
 target serves the request, the session re-pins to that target and stays there
 after the original target recovers, so it keeps the prompt cache it warmed
-instead of returning to a cold one. Two concurrent requests of one session
-that fail over to different targets settle on the first re-pin.
+instead of returning to a cold one. When two concurrent requests of one
+session fail over to different targets, the session stays on the one recorded
+last.
 
 Under the `failover` strategy a session with no pin starts at the first
 available target, and the first target is never pinned. A session is pinned

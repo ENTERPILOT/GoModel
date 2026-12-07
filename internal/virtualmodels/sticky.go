@@ -130,27 +130,18 @@ func (s *stickySessions) repin(source, session, observed, chosen string) string 
 	return chosen
 }
 
-// follow moves a session's pin to chosen after a failover target served the
-// session there — or releases it when chosen is "" — and reports whether it
-// did. It commits only while there is no live pin or the live pin is still
-// observed, the pin the request was routed by: a pin another request
-// committed meanwhile wins, so two requests of one session failing over to
-// different targets leave it on one. force commits whatever pin is live, for
-// a caller that knows that pin predates the request.
-func (s *stickySessions) follow(source, session, observed, chosen string, force bool) bool {
+// set pins a session to chosen, or releases its pin when chosen is "",
+// whatever pin it holds. It is for a caller that has seen chosen serve the
+// session, which outranks a pin recorded when a target was merely picked.
+func (s *stickySessions) set(source, session, chosen string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := stickyKey{source: source, session: session}
-	now := s.clock()
-	if existing, ok := s.entries[key]; ok && !force && existing.expires.After(now) && existing.qualified != observed {
-		return false
-	}
 	if chosen == "" {
 		delete(s.entries, key)
-		return true
+		return
 	}
-	s.setLocked(key, chosen, now)
-	return true
+	s.setLocked(key, chosen, s.clock())
 }
 
 // setLocked writes a pin, making room for it first. The caller holds mu.
