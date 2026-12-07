@@ -37,7 +37,13 @@ func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestMo
 	}
 	// When several branches reach served, the first declared one is taken:
 	// that is the branch ResolveFailovers listed it under.
-	route := snap.routeTo(entry, func(target resolvedTarget) bool { return targetMatches(target, served) })
+	// The target as declared is preferred over a providerless target of the
+	// same model name, which stands for whichever provider the router picks.
+	qualified := served.QualifiedModel()
+	route := snap.routeTo(entry, func(target resolvedTarget) bool { return target.qualified == qualified })
+	if route == nil {
+		route = snap.routeTo(entry, func(target resolvedTarget) bool { return targetMatches(target, served) })
+	}
 	for _, hop := range route {
 		if hop.entry.followsFailover() {
 			s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, hop.leg))

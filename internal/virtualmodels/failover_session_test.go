@@ -257,6 +257,28 @@ func TestRecordFailover_ProviderlessTargets(t *testing.T) {
 	require.Equal(t, "llama", resolveSession(t, svc, "resilient", "sess-a"))
 }
 
+// A redirect lists one model both without a provider and on a named one.
+// The named target answered, so it is the one pinned — not the providerless
+// target above it, which matches any provider of that model name.
+func TestRecordFailover_SameModelWithAndWithoutProvider(t *testing.T) {
+	t.Parallel()
+	catalog := fakeCatalog{supported: map[string]core.Model{
+		"gpt-4o":       {ID: "gpt-4o"},
+		"azure/gpt-4o": {ID: "gpt-4o"},
+	}}
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+	upsertRedirect(t, svc, "resilient", StrategyFailover, "gpt-4o", "azure/gpt-4o")
+
+	ctx, resolution := sessionRequest(t, svc, "resilient", "sess-a")
+	require.Equal(t, "gpt-4o", resolution.ResolvedQualifiedModel())
+	chain := svc.ResolveFailovers(resolution, core.OperationChatCompletions)
+	require.Len(t, chain, 1)
+	svc.RecordFailover(ctx, resolution, chain[0])
+
+	require.Equal(t, "azure/gpt-4o", resolveSession(t, svc, "resilient", "sess-a"))
+}
+
 // Two branches reach the same concrete model. The session was routed through
 // the second; the pin must move off it even though the first declared branch
 // also leads to the model that failed.
