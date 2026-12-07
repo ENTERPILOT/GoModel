@@ -30,12 +30,10 @@ var batchItemURLs = map[string]string{
 // shadow.
 var batchItemFields = []string{"custom_id", "method", "url", "body"}
 
-// batchItemMethod is the method a batch item is forwarded with: POST, or none
-// when the item leaves it out.
-func batchItemMethod(method string) string {
-	if strings.TrimSpace(method) == "" {
-		return ""
-	}
+// batchItemMethod is the method a batch item is forwarded with. Only POST
+// items pass validation and an item may omit its method, so it is always POST:
+// OpenAI rejects a batch line without one.
+func batchItemMethod(string) string {
 	return http.MethodPost
 }
 
