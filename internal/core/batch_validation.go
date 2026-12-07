@@ -1,10 +1,14 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 	"strings"
+	"unicode"
 
 	"github.com/tidwall/gjson"
 )
@@ -25,6 +29,15 @@ var batchItemURLs = map[string]string{
 // batchItemFields are the keys of a batch item, which a case variant must not
 // shadow.
 var batchItemFields = []string{"custom_id", "method", "url", "body"}
+
+// batchItemMethod is the method a batch item is forwarded with: POST, or none
+// when the item leaves it out.
+func batchItemMethod(method string) string {
+	if strings.TrimSpace(method) == "" {
+		return ""
+	}
+	return http.MethodPost
+}
 
 // batchItemEndpoint returns the canonical endpoint for a batch item URL. The
 // URL is accepted generously (a full URL, a query, or a trailing slash), but
@@ -56,35 +69,26 @@ func ValidateBatchEndpoint(endpoint string) error {
 // validateBatchItem checks that a batch item is a request the gateway can
 // check before the provider runs it, and that its JSON reads the same to
 // every parser: no key is repeated, and none differs from another, or from a
-// batch item field, only in case.
-func validateBatchItem(defaultEndpoint string, item BatchRequestItem) error {
+// batch item field, only in case. It returns the item's canonical endpoint.
+func validateBatchItem(defaultEndpoint string, item BatchRequestItem) (string, error) {
 	if method := strings.TrimSpace(item.Method); method != "" && !strings.EqualFold(method, http.MethodPost) {
-		return fmt.Errorf("method %s is not supported; batch items must use POST", method)
+		return "", fmt.Errorf("method %s is not supported; batch items must use POST", method)
 	}
 	url := ResolveBatchItemEndpoint(defaultEndpoint, item.URL)
 	if url == "" {
-		return errors.New("url is required")
+		return "", errors.New("url is required")
 	}
-	if _, ok := batchItemEndpoint(url); !ok {
-		return errors.New(unsupportedBatchURLMessage("url", url))
+	endpoint, ok := batchItemEndpoint(url)
+	if !ok {
+		return "", errors.New(unsupportedBatchURLMessage("url", url))
 	}
 	if len(strings.TrimSpace(string(item.Body))) == 0 {
-		return errors.New("body is required")
+		return "", errors.New("body is required")
 	}
-	var shadowed string
-	item.ExtraFields.forEachMember(func(name string, _ gjson.Result) bool {
-		for _, field := range batchItemFields {
-			if strings.EqualFold(name, field) {
-				shadowed = name
-				return false
-			}
-		}
-		return true
-	})
-	if shadowed != "" {
-		return fmt.Errorf("key %q is not a batch item field; use lowercase keys", shadowed)
+	if respelled := item.ExtraFields.Respelled(batchItemFields...); len(respelled) > 0 {
+		return "", fmt.Errorf("key %q is not a batch item field; use lowercase keys", respelled[0])
 	}
-	return checkBatchJSONKeys(item.Body)
+	return endpoint, checkBatchJSONKeys(item.Body)
 }
 
 // checkBatchJSONKeys rejects a JSON object that repeats a key at any depth, or
@@ -93,19 +97,19 @@ func validateBatchItem(defaultEndpoint string, item BatchRequestItem) error {
 // upstream as another. Nested keys may differ in case, as a tool schema's
 // properties legitimately can.
 func checkBatchJSONKeys(data []byte) error {
-	root := gjson.ParseBytes(data)
+	root := parseJSONInPlace(bytes.TrimSpace(data))
 	if !root.IsObject() {
 		return errors.New("expected a JSON object")
 	}
-	if key, ok := repeatedJSONKey(root); ok {
-		return fmt.Errorf("key %q is repeated", key)
+	if err := checkRepeatedJSONKeys(data); err != nil {
+		return err
 	}
 	seen := map[string]string{}
 	var first, second string
 	found := false
 	root.ForEach(func(key, _ gjson.Result) bool {
 		name := key.String()
-		folded := strings.ToLower(name)
+		folded := foldJSONKey(name)
 		if prior, ok := seen[folded]; ok {
 			first, second, found = prior, name, true
 			return false
@@ -119,33 +123,41 @@ func checkBatchJSONKeys(data []byte) error {
 	return nil
 }
 
-// repeatedJSONKey returns the first key an object in value repeats, at any
-// depth. Keys are compared unescaped, so "model" repeats "model".
-func repeatedJSONKey(value gjson.Result) (string, bool) {
-	var repeated string
-	found := false
-	switch {
-	case value.IsObject():
-		seen := map[string]struct{}{}
-		value.ForEach(func(key, member gjson.Result) bool {
-			name := key.String()
-			if _, ok := seen[name]; ok {
-				repeated, found = name, true
-				return false
-			}
-			seen[name] = struct{}{}
-			repeated, found = repeatedJSONKey(member)
-			return !found
-		})
-	case value.IsArray():
-		value.ForEach(func(_, element gjson.Result) bool {
-			repeated, found = repeatedJSONKey(element)
-			return !found
-		})
-	}
-	return repeated, found
+// foldJSONKey maps name to a form that is equal for exactly the names
+// strings.EqualFold treats as equal, which is how decoders match member names.
+func foldJSONKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		folded := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			folded = min(folded, next)
+		}
+		return folded
+	}, name)
 }
 
+// checkRepeatedJSONKeys rejects JSON in which an object repeats a key, at any
+// depth. Keys are compared unescaped, so "model" repeats "mo\u0064el". It
+// reads data once however deep the value nests, and reads it strictly: JSON
+// the request decoder accepted but this reader cannot follow is refused too,
+// as a repeated key could hide behind it.
+func checkRepeatedJSONKeys(data []byte) error {
+	lenient := jsontext.AllowInvalidUTF8(true)
+	if jsontext.Value(data).IsValid(lenient) {
+		return nil
+	}
+	_, err := jsontext.NewDecoder(bytes.NewBuffer(data), lenient).ReadValue()
+	if syntactic, ok := errors.AsType[*jsontext.SyntacticError](err); ok && syntactic.Err == jsontext.ErrDuplicateName {
+		return fmt.Errorf("key %q is repeated", syntactic.JSONPointer.LastToken())
+	}
+	return errors.New("invalid JSON")
+}
+
+// unsupportedBatchURLMessage names the path of the refused URL only: its query
+// can carry a credential, as Azure's api-key does.
 func unsupportedBatchURLMessage(field, url string) string {
-	return fmt.Sprintf("unsupported batch %s %q; use /v1/chat/completions, /v1/responses, or /v1/embeddings", field, url)
+	path := ""
+	if parsed, err := neturl.Parse(strings.TrimSpace(url)); err == nil {
+		path = parsed.Path
+	}
+	return fmt.Sprintf("unsupported batch %s %q; use /v1/chat/completions, /v1/responses, or /v1/embeddings", field, path)
 }

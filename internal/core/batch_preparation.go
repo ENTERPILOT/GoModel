@@ -121,6 +121,7 @@ func rewriteInlineBatchItems(ctx context.Context, req *BatchRequest, operations 
 			return nil, NewInvalidRequestError(fmt.Sprintf("batch item %d: %s", i, err.Error()), err)
 		}
 		req.Requests[i].URL = BatchItemPath(item.URL)
+		req.Requests[i].Method = batchItemMethod(item.Method)
 		if !handled {
 			continue
 		}
@@ -242,6 +243,10 @@ func rewriteBatchJSONLContent(
 		lineChanged := false
 		if path := BatchItemPath(item.URL); path != item.URL {
 			item.URL = path
+			lineChanged = true
+		}
+		if method := batchItemMethod(item.Method); method != item.Method {
+			item.Method = method
 			lineChanged = true
 		}
 		if handled {

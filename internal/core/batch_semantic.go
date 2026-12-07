@@ -104,10 +104,10 @@ func ResolveBatchItemEndpoint(defaultEndpoint, itemURL string) string {
 // body, or ambiguous JSON) is an error rather than skipped, so it never
 // reaches the provider unchecked.
 func MaybeDecodeKnownBatchItemRequest(defaultEndpoint string, item BatchRequestItem, operations ...Operation) (*DecodedBatchItemRequest, bool, error) {
-	if err := validateBatchItem(defaultEndpoint, item); err != nil {
+	endpoint, err := validateBatchItem(defaultEndpoint, item)
+	if err != nil {
 		return nil, true, err
 	}
-	endpoint, _ := batchItemEndpoint(ResolveBatchItemEndpoint(defaultEndpoint, item.URL))
 	if len(operations) > 0 && !slices.Contains(operations, DescribeEndpointPath(endpoint).Operation) {
 		return nil, false, nil
 	}
@@ -120,10 +120,10 @@ func MaybeDecodeKnownBatchItemRequest(defaultEndpoint string, item BatchRequestI
 
 // DecodeKnownBatchItemRequest validates and decodes a batch subrequest.
 func DecodeKnownBatchItemRequest(defaultEndpoint string, item BatchRequestItem) (*DecodedBatchItemRequest, error) {
-	if err := validateBatchItem(defaultEndpoint, item); err != nil {
+	endpoint, err := validateBatchItem(defaultEndpoint, item)
+	if err != nil {
 		return nil, err
 	}
-	endpoint, _ := batchItemEndpoint(ResolveBatchItemEndpoint(defaultEndpoint, item.URL))
 	return decodeBatchItem(endpoint, item)
 }
 

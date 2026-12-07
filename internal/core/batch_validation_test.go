@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -62,6 +63,7 @@ func TestRewriteBatchSource_RefusesLinesItCannotCheck(t *testing.T) {
 		{name: "repeat after a repeated empty key", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"":0,"":1,"model":"forbidden","model":"gpt-4o-mini","messages":[]}}`, wantErr: `key "" is repeated`},
 		{name: "model and Model", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"forbidden","Model":"gpt-4o-mini","messages":[]}}`, wantErr: `keys "model" and "Model" differ only in case`},
 		{name: "nested key repeated", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[{"role":"user","content":"x","content":"y"}]}}`, wantErr: `key "content" is repeated`},
+		{name: "keys equal under Unicode case folding", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[],"meſſages":[{"role":"user","content":"x"}]}}`, wantErr: "differ only in case"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,6 +94,57 @@ func TestRewriteBatchSource_RefusesAnUnsupportedBatchEndpoint(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unsupported batch endpoint "/v1/completions"`)
+}
+
+// A refused URL is named by its path alone: its query or user info can carry
+// a credential, and the message is returned to the caller and logged.
+func TestRewriteBatchSource_KeepsCredentialsOutOfTheURLError(t *testing.T) {
+	tests := []struct {
+		name     string
+		endpoint string
+		url      string
+		wantErr  string
+	}{
+		{name: "query on an item", endpoint: "/v1/chat/completions", url: "/openai/deployments/d/chat/completions?api-key=hunter2", wantErr: `unsupported batch url "/openai/deployments/d/chat/completions"`},
+		{name: "user info on an item", endpoint: "/v1/chat/completions", url: "https://user:hunter2@provider.example/v1/completions", wantErr: `unsupported batch url "/v1/completions"`},
+		{name: "query without a path", endpoint: "/v1/chat/completions", url: "?api-key=hunter2", wantErr: `unsupported batch url ""`},
+		{name: "query on the batch endpoint", endpoint: "/v1/completions?api-key=hunter2", url: "/v1/chat/completions", wantErr: `unsupported batch endpoint "/v1/completions"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			line, err := json.Marshal(BatchRequestItem{CustomID: "1", URL: tt.url, Body: json.RawMessage(batchChatBody)})
+			require.NoError(t, err)
+
+			_, err = checkedBatchItems(t, tt.endpoint, &batchInputFile{data: append(line, '\n')}, OperationChatCompletions)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.NotContains(t, err.Error(), "hunter2")
+		})
+	}
+}
+
+// A repeated key is found in one read of the body however deep it nests, so
+// a small, deeply nested line cannot hold a core for seconds.
+func TestCheckBatchJSONKeys_ReadsDeeplyNestedBodiesOnce(t *testing.T) {
+	const depth = 9000
+	body := func(value string) []byte {
+		return []byte(`{"model":"gpt-4o-mini","messages":[],"metadata":` + strings.Repeat("[", depth) + value + strings.Repeat("]", depth) + `}`)
+	}
+
+	start := time.Now()
+	err := checkBatchJSONKeys(body(`"` + strings.Repeat("a", 1<<20) + `"`))
+	elapsed := time.Since(start)
+
+	require.NoError(t, err)
+	// Rescanning the value at every level took seconds here; one read takes
+	// about a millisecond, so the bound holds on a slow, race-enabled run.
+	assert.Less(t, elapsed, time.Second)
+
+	err = checkBatchJSONKeys(body(`{"k":1,"k":2}`))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `key "k" is repeated`)
 }
 
 // Supported lines are checked and forwarded unchanged, including the
@@ -127,6 +180,47 @@ func TestRewriteBatchSource_ForwardsTheCheckedPath(t *testing.T) {
 	var forwarded BatchRequestItem
 	require.NoError(t, json.Unmarshal(file.created, &forwarded))
 	assert.Equal(t, "/v1/responses", forwarded.URL)
+}
+
+// A method accepted generously is forwarded as POST, the method that was
+// checked; an item that leaves it out is forwarded as written.
+func TestRewriteBatchSource_ForwardsPOSTAsTheMethod(t *testing.T) {
+	tests := []struct {
+		name          string
+		method        string
+		wantMethod    string
+		wantRewritten bool
+	}{
+		{name: "lower case", method: `"method":"post",`, wantMethod: "POST", wantRewritten: true},
+		{name: "padded", method: `"method":" POST ",`, wantMethod: "POST", wantRewritten: true},
+		{name: "canonical", method: `"method":"POST",`, wantMethod: "POST"},
+		{name: "omitted"},
+	}
+	identity := func(_ context.Context, item BatchRequestItem, _ *DecodedBatchItemRequest) (json.RawMessage, error) {
+		return item.Body, nil
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := `{"custom_id":"1",` + tt.method + `"url":"/v1/chat/completions","body":` + batchChatBody + `}`
+
+			file := &batchInputFile{data: []byte(item + "\n")}
+			_, err := checkedBatchItems(t, "", file, OperationChatCompletions)
+			require.NoError(t, err)
+			if tt.wantRewritten {
+				var forwarded BatchRequestItem
+				require.NoError(t, json.Unmarshal(file.created, &forwarded))
+				assert.Equal(t, tt.wantMethod, forwarded.Method)
+			} else {
+				assert.Nil(t, file.created, "the line is forwarded as written")
+			}
+
+			var req BatchRequest
+			require.NoError(t, json.Unmarshal([]byte(`{"requests":[`+item+`]}`), &req))
+			result, err := RewriteBatchSource(context.Background(), "openai", &req, nil, []Operation{OperationChatCompletions}, identity)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantMethod, result.Request.Requests[0].Method)
+		})
+	}
 }
 
 // Inline items follow the same rules, including a case variant of an item

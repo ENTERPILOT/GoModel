@@ -64,12 +64,13 @@ Każdy element batcha, inline lub linia pliku wejściowego, musi wysyłać `POST
 do `/v1/chat/completions`, `/v1/responses` albo `/v1/embeddings` (działają też
 niewersjonowane formy Azure, np. `/chat/completions`), aby gateway mógł
 sprawdzić dostęp do modelu i guardrails, zanim provider go wykona. Każdy inny
-element jest odrzucany z `400`, podobnie jak element, którego JSON powtarza
-klucz albo którego body ma klucze najwyższego poziomu różniące się tylko
-wielkością liter (odrzucane są np. `/v1/completions` czy `/v1/moderations`).
-Batchowy `endpoint` podlega tej samej regule. Pełny URL, query lub końcowy
-ukośnik są akceptowane, a element jest przekazywany ze znormalizowaną ścieżką,
-np. `/v1/responses`.
+element jest odrzucany z `400`: `/v1/completions`, `/v1/moderations` oraz
+endpointy obrazów i audio nie są akceptowane w batchu. Odrzucany jest też
+element, którego JSON powtarza klucz, zapisuje pole elementu inną wielkością
+liter (`Body`) albo którego body ma klucze najwyższego poziomu różniące się
+tylko wielkością liter. Batchowy `endpoint` podlega tej samej regule. Pełny
+URL, query lub końcowy ukośnik są akceptowane, a element jest przekazywany ze
+znormalizowaną ścieżką, np. `/v1/responses`.
 
 ### Sesje tłumaczenia w czasie rzeczywistym
 

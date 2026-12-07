@@ -1,11 +1,6 @@
 package core
 
-import (
-	"fmt"
-
-	"github.com/goccy/go-json"
-	"github.com/tidwall/gjson"
-)
+import "github.com/goccy/go-json"
 
 func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
@@ -47,11 +42,6 @@ func (r BatchRequest) MarshalJSON() ([]byte, error) {
 }
 
 func (r *BatchRequestItem) UnmarshalJSON(data []byte) error {
-	// Decoding keeps one of each repeated key, but the item may be forwarded
-	// as written, where the provider's parser could keep another.
-	if key, repeated := repeatedJSONKey(gjson.ParseBytes(data)); repeated {
-		return fmt.Errorf("key %q is repeated", key)
-	}
 	var raw struct {
 		CustomID string          `json:"custom_id,omitempty"`
 		Method   string          `json:"method,omitempty"`
@@ -59,6 +49,11 @@ func (r *BatchRequestItem) UnmarshalJSON(data []byte) error {
 		Body     json.RawMessage `json:"body"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	// Decoding keeps one of each repeated key, but the item may be forwarded
+	// as written, where the provider's parser could keep another.
+	if err := checkRepeatedJSONKeys(data); err != nil {
 		return err
 	}
 
