@@ -34,7 +34,7 @@ variables, defaults, and the equivalent `admin:` YAML block.
 The admin REST API endpoints (`/admin/*`) accept two credentials as a Bearer token:
 
 - **`GOMODEL_MASTER_KEY`** — always has admin access.
-- **A managed API key with dashboard access** — managed keys are created *without* dashboard access by default, so a key handed out for model traffic cannot read the request log, issue new keys, or change gateway settings. Requests made with a managed key that lacks access return `403` with error code `dashboard_access_denied`.
+- **A managed API key with dashboard access** — the `admin` group in its [API access](#api-access). Managed keys are created *without* it by default, so a key handed out for model traffic cannot read the request log, issue new keys, or change gateway settings. Requests made with a managed key that lacks access return `403` with error code `dashboard_access_denied`.
 
 <CodeGroup>
 
@@ -72,54 +72,6 @@ console.log(summary);
 
 </CodeGroup>
 
-Grant or revoke dashboard access per key on the dashboard's API Keys page, at creation time (`"dashboard_access": true` on `POST /admin/auth-keys`), or later:
-
-<CodeGroup>
-
-```bash curl
-curl -X PUT http://localhost:8080/admin/auth-keys/<key-id>/dashboard-access \
-  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"dashboard_access": true}'
-```
-
-```python Python
-import os
-
-import httpx
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:8080",
-    api_key=os.environ["GOMODEL_MASTER_KEY"],
-)
-auth_key = client.put(
-    "/admin/auth-keys/<key-id>/dashboard-access",
-    cast_to=httpx.Response,
-    body={"dashboard_access": True},
-)
-
-print(auth_key.json())
-```
-
-```javascript JavaScript
-import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "http://localhost:8080",
-  apiKey: process.env.GOMODEL_MASTER_KEY,
-});
-
-const authKey = await client.put(
-  "/admin/auth-keys/<key-id>/dashboard-access",
-  { body: { dashboard_access: true } },
-);
-
-console.log(authKey);
-```
-
-</CodeGroup>
-
 `GET /admin/auth-keys` rows carry `restricted` and `effective_models` — the
 catalog models a request with that key can actually call, with its user path
 policies, its own allowlist, and model-side policies applied. A virtual model
@@ -133,8 +85,6 @@ other optional creation field) or later with
 an explicit empty list lifts the key-level restriction; omitting the field is rejected). Group- and user-level
 allowlists are managed through the [user endpoints](#user-endpoints).
 
-Dashboard access only gates `/admin/*`. Model endpoints and the self-service [`GET /v1/usage`](/advanced/usage-api) endpoint stay available to every managed key, except the provider passthrough routes (`/p/{provider}/...`): managed keys are created without passthrough access, and you grant it with `"passthrough_access": true` on `POST /admin/auth-keys` or `PUT /admin/auth-keys/<key-id>/passthrough-access` (see [Passthrough access control](/features/passthrough-api#access-control)).
-
 Key names need not be unique; only the token is. Rename a key with
 `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`), which
 answers with the updated key. The name is trimmed and must not be empty, as on
@@ -145,6 +95,66 @@ its name from the import again. Where two keys share a name, the dashboard
 shows each key's redacted token next to it, adding a short key id where the
 tokens match or are missing. The create form and the rename dialog warn when a
 name is already in use.
+
+### API access
+
+`api_access` lists the gateway endpoints a managed key may call. Each entry is
+a group or an endpoint pattern; the key may call what any entry covers.
+Anything else returns `403` before the request body is read, with code
+`api_access_denied` (`passthrough_access_denied` for `/p/...`,
+`dashboard_access_denied` for `/admin/...`). The master key is never limited.
+
+| Group | Endpoints |
+| --- | --- |
+| `standard` | Every group below except `passthrough` and `admin`, plus routes added by extensions and groups added later. The default. |
+| `openai` | The OpenAI-compatible `/v1/...` routes that are in no other group |
+| `anthropic` | `/v1/messages...` |
+| `gemini` | `/v1beta/...` |
+| `mcp` | `/mcp...` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. Included with `openai`, `anthropic`, `gemini`, and `mcp`; list it for a key that holds only patterns. |
+| `passthrough` | `/p/...` (see [Passthrough access control](/features/passthrough-api#access-control)) |
+| `admin` | `/admin/...`, which the dashboard reads its data from. The dashboard pages and assets themselves take no credential. |
+
+A pattern is `/path` or `METHOD /path`, written without `BASE_PATH`. `*` as a
+whole segment matches exactly one segment, and a trailing `/*` matches
+everything below. The first segment is literal and cannot be `admin`. A request
+path with `.`, `..`, or empty segments matches no pattern.
+
+Set the list with `api_access` on `POST /admin/auth-keys` (omitted or empty
+means `["standard"]`), on the dashboard's API Keys page, or later with
+`PUT /admin/auth-keys/<key-id>/api-access`, which replaces it
+(`{"api_access": ["standard", "admin"]}`; an empty list resets to `standard`,
+omitting the field is rejected). To keep an edit from overwriting someone
+else's change, also send the list you read as `expected_api_access`; the
+request returns `409 api_access_changed` when the key holds a different list
+by then. An unknown group or a malformed pattern returns `400`. This seat key can call one model on one endpoint and nothing
+else:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "seat-anna",
+    "allowed_models": ["openrouter/openai/gpt-4o"],
+    "api_access": ["POST /p/openrouter/v1/chat/completions"]
+  }'
+```
+
+`allowed_models` is still checked on every request the list lets through.
+
+`dashboard_access` and `passthrough_access` still work: key responses derive
+them from the list (`true` when it holds the whole group), `true` on creation
+adds the group, and `PUT /admin/auth-keys/<key-id>/dashboard-access`
+(`{"dashboard_access": true}`) and `/passthrough-access` add or remove it.
+Revoking passthrough access also removes patterns under `/p/`; a revoke that
+would leave the list empty is refused with `400`. Keys created before
+`api_access` existed keep what their flags allowed.
+
+A version older than `api_access` reads only the two flags. After a rollback
+to one, a key narrowed below `standard` can call every standard endpoint
+again, and a key limited to patterns under `/p/` has no passthrough access.
+Treat such a rollback as widening access.
 
 ### Importing keys from LiteLLM
 
@@ -166,7 +176,7 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 It takes the same optional fields as `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) and
+`user_path`, `labels`, `allowed_models`, `api_access`, `expires_at`) and
 answers `201` with the key, which then shows `"imported_from": "litellm"`.
 `redacted_value` is LiteLLM's `key_name`, such as `sk-...k6Hd`, and defaults to
 `sk-...`. An `allowed_models` entry naming a virtual model stays as it is, so the
@@ -178,7 +188,7 @@ also allow that model from any provider. Only such an entry is resolved once; a
 kept name follows the virtual model when its targets change. If that virtual
 model routes nowhere, the import is refused with `400`.
 Importing a token that was imported before updates that key instead and
-answers `200`: its name, path, labels, allowed models, and expiry. Dashboard
+answers `200`: its name, path, labels, allowed models, and expiry. API
 access and a deactivation stay as they are. `"enabled": false` marks a key the
 source blocked: an earlier import is deactivated and otherwise left unchanged,
 and a key never imported is not created (`204`). A hash that belongs to a key GoModel issued answers `409`
@@ -266,7 +276,7 @@ only.
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/api-access` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
@@ -289,12 +299,14 @@ prompts and responses.
   endpoint, and the rules of [Scoped admin access](#scoped-admin-access) apply
   to it. A gateway-wide endpoint therefore needs the permission over `/`;
   held over a subtree, it returns `403 admin_scope_denied`.
-- Giving a key `dashboard_access` or `passthrough_access` needs
-  `keys:grant_access` besides `keys:write`, at creation, on import, and on the
-  two flag endpoints: over the key's user path for dashboard access, since
-  such a key is an admin of that subtree, and with both permissions over `/`
-  for passthrough access, which reaches the provider account directly. An
-  import that moves a key which already has either flag needs it too.
+- Adding or removing a privileged `api_access` entry (`admin`, `passthrough`,
+  or a pattern under `/p/`) needs `keys:grant_access` besides `keys:write`, at
+  creation, on import, on `/api-access`, and on the two flag endpoints: over
+  the key's user path for `admin` and for taking passthrough away, since an
+  `admin` key is an admin of that subtree, and with both permissions over `/`
+  for adding `passthrough` or a `/p/` pattern, which reach the provider
+  account directly. An import that moves a key which already holds such an
+  entry needs it too.
 - Saving, deleting, or resetting one user, budget, or rate limit answers with
   the list its `GET` returns. That list follows the read permission: it covers the subtree the
   read permission is held over, and without the read permission the write
