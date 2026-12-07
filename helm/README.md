@@ -231,5 +231,5 @@ helm test gomodel -n gomodel
 
 The `ci/*-values.yaml` profiles are what the CI workflow lints, validates,
 and installs on a kind cluster, with an image built from the same commit. The
-release workflow installs the packaged chart with the release image before it
-publishes either.
+release workflow installs the packaged chart with the release image digest
+before it promotes the image tags or publishes the chart.

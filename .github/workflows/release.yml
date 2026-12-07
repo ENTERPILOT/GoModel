@@ -303,7 +303,8 @@ jobs:
     needs: docker-promote
     # No job depends on this one, so a registry outage does not stop the
     # release; it fails the run so the missing chart is noticed. Re-run the job
-    # to publish it.
+    # to publish it. GHCR creates the package private on the first push; make
+    # it public once in the organization's package settings.
     permissions:
       packages: write
     steps:
