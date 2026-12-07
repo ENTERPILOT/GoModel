@@ -316,6 +316,8 @@ func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *cor
 		if hasResponseFeedbackObservers(c) {
 			ctx = core.WithEnforceReturningUsageData(ctx, true)
 		}
+		ctx, release := s.outliveClient(ctx, workflow)
+		defer release()
 		result, err := s.inference().StreamResponses(ctx, workflow, req)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
@@ -660,9 +662,6 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 	endpoint := core.RecordedEndpoint(c.Request().URL.Path)
 	observers := make([]streaming.Observer, 0, 4+len(extra))
 	observers = append(observers, extra...)
-	// readOnForUsage is set when the provider stream is read on after the
-	// client is gone: usage.stream_disconnect_grace.
-	readOnForUsage := false
 	if generation != nil {
 		observers = append(observers, generation)
 	}
@@ -680,7 +679,6 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			usageObserver.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
 			usageObserver.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 			observers = append(observers, usageObserver)
-			readOnForUsage = s.usageLogger.Config().StreamDisconnectGrace > 0
 		}
 	}
 	if hasResponseFeedbackObservers(c) {
@@ -696,10 +694,9 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 		})
 	}
 	stream = guardStreamCompletion(endpoint, stream)
-	observed := streaming.NewObservedSSEStream(paceForResponseCost(c, stream), observers...)
-	wrappedStream := observed
+	wrappedStream := streaming.NewObservedSSEStream(paceForResponseCost(c, stream), observers...)
 	if outerWrap != nil {
-		wrappedStream = outerWrap(observed)
+		wrappedStream = outerWrap(wrappedStream)
 	}
 
 	defer func() {
@@ -723,11 +720,12 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 
 	c.Response().WriteHeader(http.StatusOK)
 	if err := flushStream(c.Response(), wrappedStream); err != nil {
-		if readOnForUsage && clientGone(c.Request().Context(), err) {
+		if s.streamDisconnectGrace(workflow) > 0 && clientGone(c.Request().Context(), err) {
 			// The provider reports the stream's usage in its last event, so
 			// the rest is read for the observers without being relayed. The
-			// provider context ends the read once the grace has passed.
-			_, _ = io.Copy(io.Discard, observed)
+			// stream runs under a context that outlives the client by the
+			// grace (see outliveClient), which ends the read once it passed.
+			_, _ = io.Copy(io.Discard, wrappedStream)
 		}
 		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
 	}

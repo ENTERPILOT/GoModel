@@ -44,6 +44,8 @@ func (s *translatedInferenceService) dispatchTranslatedChat(c *echo.Context, req
 	ctx = adm.dispatchContext(ctx)
 
 	if req.Stream {
+		ctx, release := s.outliveClient(ctx, workflow)
+		defer release()
 		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
