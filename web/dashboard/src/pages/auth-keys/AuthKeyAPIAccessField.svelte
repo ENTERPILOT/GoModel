@@ -1,6 +1,8 @@
 <script>
   // API access control shared by the create form and the edit dialog: one
-  // checkbox per endpoint group and a textarea of endpoint patterns.
+  // checkbox per endpoint group, and a last one that opens a textarea of
+  // endpoint patterns.
+  import { untrack } from "svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import { API_ACCESS_GROUPS, apiAccessGroupState } from "./authKeysLogic.js";
   import * as m from "$lib/paraglide/messages.js";
@@ -32,8 +34,23 @@
     ),
   );
 
+  // Ticked for a key that holds patterns. Unticking it drops them, and keeps
+  // the text in case it is ticked again.
+  let custom = $state(untrack(() => patterns.trim() !== ""));
+  let dropped = "";
+
   function toggle(group, checked) {
     groups = checked ? [...groups.filter((one) => one !== group), group] : groups.filter((one) => one !== group);
+  }
+
+  function toggleCustom(checked) {
+    custom = checked;
+    if (checked) {
+      patterns = dropped;
+    } else {
+      dropped = patterns;
+      patterns = "";
+    }
   }
 </script>
 
@@ -59,21 +76,33 @@
         <span>{groupLabels[group]()}</span>
       </label>
     {/each}
+    <label class="auth-key-api-access-group">
+      <input
+        id="{id}-custom"
+        type="checkbox"
+        checked={custom}
+        onchange={(event) => toggleCustom(event.currentTarget.checked)}
+      />
+      <span>{m.api_keys_api_access_patterns()}</span>
+    </label>
   </div>
-  <label class="form-field-label" for="{id}-patterns">
-    {m.api_keys_api_access_patterns()}
-  </label>
-  <textarea
-    id="{id}-patterns"
-    class="auth-key-api-access-patterns"
-    rows="2"
-    spellcheck="false"
-    autocomplete="off"
-    placeholder="ex. POST /v1/embeddings"
-    aria-describedby="{id}-patterns-help"
-    bind:value={patterns}
-  ></textarea>
-  <p class="form-hint" id="{id}-patterns-help">{m.api_keys_api_access_patterns_help()}</p>
+  {#if custom}
+    <textarea
+      id="{id}-patterns"
+      class="auth-key-api-access-patterns"
+      rows="2"
+      spellcheck="false"
+      autocomplete="off"
+      placeholder="ex. POST /p/openrouter/v1/chat/completions"
+      aria-label={m.api_keys_api_access_patterns()}
+      aria-describedby="{id}-patterns-help"
+      bind:value={patterns}
+    ></textarea>
+    <p class="form-hint" id="{id}-patterns-help">
+      {m.api_keys_api_access_patterns_help()}
+      {#if groups.length}{m.api_keys_api_access_patterns_added()}{/if}
+    </p>
+  {/if}
 </div>
 
 <style>
