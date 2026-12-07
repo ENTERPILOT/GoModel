@@ -1,6 +1,11 @@
 package core
 
-import "github.com/goccy/go-json"
+import (
+	"fmt"
+
+	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
+)
 
 func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
@@ -11,7 +16,7 @@ func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 		Requests         []BatchRequestItem `json:"requests,omitempty"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
+		return inlineBatchItemError(data, err)
 	}
 
 	extraFields, err := extractUnknownJSONFields(data,
@@ -32,6 +37,30 @@ func (r *BatchRequest) UnmarshalJSON(data []byte) error {
 	r.Requests = raw.Requests
 	r.ExtraFields = extraFields
 	return nil
+}
+
+// inlineBatchItemError names the first inline item of the batch request data
+// that does not decode, so the caller learns which one to fix. It returns err
+// when no item is at fault. It runs only once decoding has failed.
+func inlineBatchItemError(data []byte, err error) error {
+	requests := parseJSONInPlace(lastMatchingJSONMember(data, "requests"))
+	if !requests.IsArray() {
+		return err
+	}
+	index := 0
+	var itemErr error
+	requests.ForEach(func(_, item gjson.Result) bool {
+		var decoded BatchRequestItem
+		if itemErr = json.Unmarshal(jsonResultBytes(item), &decoded); itemErr != nil {
+			return false
+		}
+		index++
+		return true
+	})
+	if itemErr == nil {
+		return err
+	}
+	return fmt.Errorf("batch item %d: %w", index, itemErr)
 }
 
 func (r BatchRequest) MarshalJSON() ([]byte, error) {

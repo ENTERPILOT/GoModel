@@ -263,3 +263,32 @@ func TestRewriteBatchSource_ChecksInlineItems(t *testing.T) {
 		})
 	}
 }
+
+// An inline item that does not decode is named by its index, like the items
+// refused later, so the caller learns which one to fix.
+func TestBatchRequestJSON_NamesTheInlineItemThatDoesNotDecode(t *testing.T) {
+	valid := `{"custom_id":"0","url":"/v1/chat/completions","body":` + batchChatBody + `}`
+	tests := []struct {
+		name     string
+		body     string
+		wantItem string
+	}{
+		{name: "repeated key in the second item", body: `{"requests":[` + valid + `,{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"a","model":"b","messages":[]}}]}`, wantItem: `batch item 1: key "model" is repeated`},
+		{name: "wrong type in the first item", body: `{"requests":[{"custom_id":1},` + valid + `]}`, wantItem: "batch item 0: "},
+		{name: "error outside the items", body: `{"requests":"none"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req BatchRequest
+
+			err := json.Unmarshal([]byte(tt.body), &req)
+
+			require.Error(t, err)
+			if tt.wantItem == "" {
+				assert.NotContains(t, err.Error(), "batch item")
+				return
+			}
+			assert.Contains(t, err.Error(), tt.wantItem)
+		})
+	}
+}
