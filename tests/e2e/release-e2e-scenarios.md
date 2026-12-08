@@ -8905,10 +8905,11 @@ CODE=$(call "$INFO_KEY" /v1/messages -H 'Content-Type: application/json' -H 'ant
   -d '{"model":"gpt-4.1-mini","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}')
 assert_http_status 403 "$CODE" "$F"
 jq -e '.type == "error"' "$F" >/dev/null
-# Path spellings that are not the route match no pattern and reach no handler.
+# Path spellings that are not the route reach no handler.
+# --path-as-is keeps curl from folding the dot segment before it is sent.
 for P in /v1//chat/completions /v1/./chat/completions /V1/chat/completions; do
-  CODE=$(call "$INFO_KEY" "$P" -H 'Content-Type: application/json' -d "$CHAT_BODY")
-  [ "$CODE" != 200 ] || { echo "error: $P answered 200 for an info-only key" >&2; exit 1; }
+  CODE=$(call "$INFO_KEY" "$P" --path-as-is -H 'Content-Type: application/json' -d "$CHAT_BODY")
+  assert_http_status 404 "$CODE" "$F"
 done
 
 CODE=$(create_key "{\"name\":\"qa-api-embed-$QA_SUFFIX\",\"user_path\":\"/qa/api-access/$QA_SUFFIX\",\"api_access\":[\"POST /v1/embeddings\"]}")
@@ -8998,7 +8999,7 @@ PARENT_ID=$(jq -er '.id' "$KEYS_DIR/parent.json")
 curl -fsS "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" > "$F"
 jq -e --arg id "$PARENT_ID" --arg p "$LIMIT_PATH" '
   [(if type == "array" then . else (.auth_keys // .keys // .data // []) end)[] | select(.id == $id)][0]
-  | any(.api_access_limits[]?; .user_path == $p)
+  | any(.api_access_limits[]?; .user_path == $p and ((.api_access | sort) == (["info", "POST /v1/embeddings"] | sort)))
 ' "$F" >/dev/null
 
 # [] clears the path's list.
@@ -9084,6 +9085,9 @@ FILE_ID=""
 Runs on the main gateway with a one-request concurrency limit on a QA path.
 While a stream is open, a second request is refused with `429`; once the
 client drops the stream, the slot is released and the next request passes.
+The stream asks for far more output than the scenario needs, and the scenario
+fails if it ended before the client dropped it, so a stream that completed on
+its own cannot pass for a released slot.
 
 ```bash
 RL_PATH="/qa/ratelimit/concurrent/$QA_SUFFIX"
@@ -9106,7 +9110,7 @@ chat() {
 
 curl -sS --no-buffer "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
   -H "X-GoModel-User-Path: $RL_PATH" \
-  -d "{\"model\":\"gpt-4.1-mini\",\"stream\":true,\"max_tokens\":1500,\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 400, one number per line. ($QA_SUFFIX)\"}]}" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"stream\":true,\"max_tokens\":8000,\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 3000, one number per line. ($QA_SUFFIX)\"}]}" \
   > "$SSE_FILE" 2>/dev/null &
 STREAM_PID=$!
 for _ in $(seq 1 100); do
@@ -9115,13 +9119,23 @@ for _ in $(seq 1 100); do
 done
 grep -q '^data: ' "$SSE_FILE"
 
+stream_open() {
+  kill -0 "$STREAM_PID" 2>/dev/null && ! grep -q '^data: \[DONE\]' "$SSE_FILE"
+}
+stream_open || { echo "error: the stream ended before the saturation check" >&2; exit 1; }
+
 CODE=$(chat "$QA_SUFFIX-blocked")
 assert_http_status 429 "$CODE" "$F"
 jq -e '.error.type == "rate_limit_error"' "$F" >/dev/null
 
-kill "$STREAM_PID"
+stream_open || { echo "error: the stream ended before the client dropped it" >&2; exit 1; }
+kill "$STREAM_PID" 2>/dev/null || true
 wait "$STREAM_PID" 2>/dev/null || true
 STREAM_PID=""
+if grep -q '^data: \[DONE\]' "$SSE_FILE"; then
+  echo "error: the stream completed before the client dropped it" >&2
+  exit 1
+fi
 for _ in $(seq 1 30); do
   CODE=$(chat "$QA_SUFFIX-after")
   [ "$CODE" != 429 ] && break
