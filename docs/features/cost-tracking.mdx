@@ -187,9 +187,9 @@ Each row is priced by the model GoModel resolved the request to, then by the mod
 
 <Warning>
   Recalculation **overwrites** the cost fields of every matching row that
-  current pricing can price. A row that no pricing matches **keeps** its stored
-  cost and is not rewritten; the result reports how many rows lack pricing.
-  Token counts are never modified.
+  current pricing can price. A row with a stored cost that no pricing matches
+  **keeps** that cost and is not rewritten; the result reports how many rows
+  lack pricing. Token counts are never modified.
 </Warning>
 
 ## Cost per active user (benchmark)

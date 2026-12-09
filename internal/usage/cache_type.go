@@ -55,7 +55,7 @@ func normalizedUsageEntryForStorage(entry *UsageEntry) *UsageEntry {
 	userPath := normalizeUsageEntryUserPath(entry.UserPath)
 	sessionID := strings.TrimSpace(entry.SessionID)
 	authKeyID := strings.TrimSpace(entry.AuthKeyID)
-	resolvedModel := storedResolvedModel(entry.ResolvedModel, entry.Model)
+	resolvedModel := DistinctResolvedModel(entry.ResolvedModel, entry.Model)
 	if normalized == entry.CacheType && providerName == entry.ProviderName && costSource == entry.CostSource && userPath == entry.UserPath && sessionID == entry.SessionID && authKeyID == entry.AuthKeyID && resolvedModel == entry.ResolvedModel {
 		return entry
 	}
@@ -71,9 +71,9 @@ func normalizedUsageEntryForStorage(entry *UsageEntry) *UsageEntry {
 	return &cloned
 }
 
-// storedResolvedModel returns the resolved model to store with a row: empty
+// DistinctResolvedModel returns the resolved model a usage row carries: empty
 // when it only repeats the answering model, so most rows carry one name.
-func storedResolvedModel(resolvedModel, model string) string {
+func DistinctResolvedModel(resolvedModel, model string) string {
 	resolvedModel = strings.TrimSpace(resolvedModel)
 	if resolvedModel == strings.TrimSpace(model) {
 		return ""
