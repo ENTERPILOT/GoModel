@@ -3,6 +3,8 @@ package requestlog
 import (
 	"bytes"
 	encjson "encoding/json"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/goccy/go-json"
@@ -65,20 +67,20 @@ func BodyDocument(body any) any {
 
 // withBodyDocuments returns a copy of the entry whose captured JSON bodies
 // (request, response, per-attempt responses, and per-revision bodies) are
-// decoded documents, for stores that need structure. The receiver is left
-// untouched.
+// decoded BSON-storable documents, for stores that need structure. The
+// receiver is left untouched.
 func (e *LogEntry) withBodyDocuments() *LogEntry {
 	if e == nil || e.Data == nil {
 		return e
 	}
 	entry := *e
 	data := *e.Data
-	data.RequestBody = BodyDocument(data.RequestBody)
-	data.ResponseBody = BodyDocument(data.ResponseBody)
+	data.RequestBody = bsonBodyDocument(data.RequestBody)
+	data.ResponseBody = bsonBodyDocument(data.ResponseBody)
 	if len(data.Attempts) > 0 {
 		attempts := make([]AttemptSnapshot, len(data.Attempts))
 		for i, attempt := range data.Attempts {
-			attempt.ResponseBody = BodyDocument(attempt.ResponseBody)
+			attempt.ResponseBody = bsonBodyDocument(attempt.ResponseBody)
 			attempts[i] = attempt
 		}
 		data.Attempts = attempts
@@ -86,11 +88,89 @@ func (e *LogEntry) withBodyDocuments() *LogEntry {
 	if len(data.RequestRevisions) > 0 {
 		revisions := make([]RequestRevisionSnapshot, len(data.RequestRevisions))
 		for i, revision := range data.RequestRevisions {
-			revision.Body = BodyDocument(revision.Body)
+			revision.Body = bsonBodyDocument(revision.Body)
 			revisions[i] = revision
 		}
 		data.RequestRevisions = revisions
 	}
 	entry.Data = &data
 	return &entry
+}
+
+// bsonBodyDocument is BodyDocument for BSON, which rejects a NUL byte in a
+// key: one such key would fail the entry's whole log batch. Keys lose their
+// NUL bytes, as sqlutil.PostgresJSON drops them. In valid JSON a NUL can
+// only be the \u0000 escape, so raw bodies without one are not walked. A
+// body the gateway built, such as a streamed response rebuilt from its
+// events, is checked first and copied only when it holds such a key.
+func bsonBodyDocument(body any) any {
+	if raw, ok := body.(json.RawMessage); ok {
+		document := BodyDocument(body)
+		if bytes.Contains(raw, []byte(`\u0000`)) {
+			return withoutNULKeys(document)
+		}
+		return document
+	}
+	if hasNULKey(body) {
+		return withoutNULKeys(body)
+	}
+	return body
+}
+
+// withoutNULKeys returns a copy of a document whose keys lack NUL bytes. A
+// key that had none keeps its value; among keys that differ only in NUL
+// bytes, the first in byte order wins.
+func withoutNULKeys(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		clean := make(map[string]any, len(v))
+		var nulKeys []string
+		for key, value := range v {
+			if strings.Contains(key, "\x00") {
+				nulKeys = append(nulKeys, key)
+				continue
+			}
+			clean[key] = withoutNULKeys(value)
+		}
+		slices.Sort(nulKeys)
+		for _, key := range nulKeys {
+			stripped := strings.ReplaceAll(key, "\x00", "")
+			if _, taken := clean[stripped]; !taken {
+				clean[stripped] = withoutNULKeys(v[key])
+			}
+		}
+		return clean
+	case []any:
+		clean := make([]any, len(v))
+		for i, value := range v {
+			clean[i] = withoutNULKeys(value)
+		}
+		return clean
+	case []map[string]any:
+		clean := make([]map[string]any, len(v))
+		for i, value := range v {
+			if value != nil {
+				clean[i], _ = withoutNULKeys(value).(map[string]any)
+			}
+		}
+		return clean
+	}
+	return v
+}
+
+// hasNULKey reports whether a document has a key with a NUL byte.
+func hasNULKey(v any) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if strings.Contains(key, "\x00") || hasNULKey(value) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, hasNULKey)
+	case []map[string]any:
+		return slices.ContainsFunc(v, func(m map[string]any) bool { return hasNULKey(m) })
+	}
+	return false
 }

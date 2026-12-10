@@ -11,7 +11,7 @@ import (
 
 // This file is the enrichment API handlers use to attach data to the live
 // request log entry stored on the request context. Every context-based Enrich*
-// helper publishes an audit.updated live event so connected dashboards see
+// helper publishes an request_log.updated live event so connected dashboards see
 // the entry evolve in realtime; the EnrichLogEntry* variants mutate an entry
 // directly for executors that run outside Echo middleware state.
 
@@ -41,7 +41,7 @@ func publishLiveRequestLogUpdate(c *echo.Context, entry *LogEntry) {
 
 // EnrichEntryWithSessionID makes the detected session visible to realtime
 // request log subscribers as soon as SessionCapture resolves it. Request log middleware
-// starts outside authentication/session middleware, so audit.started cannot
+// starts outside authentication/session middleware, so request_log.started cannot
 // carry the final scoped ID.
 func EnrichEntryWithSessionID(c *echo.Context, sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -388,7 +388,19 @@ func EnrichEntryWithUserPath(c *echo.Context, userPath string) {
 	if userPath == "" {
 		return
 	}
-	entry.UserPath = userPath
+	entry.UserPath = boundedIndexedText(userPath)
+	publishLiveRequestLogUpdate(c, entry)
+}
+
+// ClearEntryLabels removes the labels from the live request log entry. A
+// request that fails authentication keeps none: until its caller is
+// identified they are only what its headers claimed.
+func ClearEntryLabels(c *echo.Context) {
+	entry := entryFromContext(c)
+	if entry == nil || entry.Data == nil || len(entry.Data.Labels) == 0 {
+		return
+	}
+	entry.Data.Labels = nil
 	publishLiveRequestLogUpdate(c, entry)
 }
 
@@ -406,10 +418,10 @@ func EnrichEntryWithError(c *echo.Context, errorType, errorMessage string, error
 	}
 	entry.ErrorType = errorType
 	data := ensureLogData(entry)
-	data.ErrorMessage = errorMessage
+	data.ErrorMessage = boundedHeaderValue(errorMessage)
 	if len(errorCode) > 0 {
 		if code := strings.TrimSpace(errorCode[0]); code != "" {
-			data.ErrorCode = code
+			data.ErrorCode = boundedHeaderValue(code)
 		}
 	}
 	publishLiveRequestLogUpdate(c, entry)
@@ -440,9 +452,9 @@ func EnrichEntryWithGatewayError(c *echo.Context, gatewayErr *core.GatewayError)
 	}
 	entry.ErrorType = string(gatewayErr.Type)
 	data := ensureLogData(entry)
-	data.ErrorMessage = gatewayErr.Message
+	data.ErrorMessage = boundedHeaderValue(gatewayErr.Message)
 	if code = strings.TrimSpace(code); code != "" {
-		data.ErrorCode = code
+		data.ErrorCode = boundedHeaderValue(code)
 	}
 	data.ErrorProvider = strings.TrimSpace(gatewayErr.Provider)
 	publishLiveRequestLogUpdate(c, entry)
@@ -526,12 +538,12 @@ func enrichEntryWithWorkflow(entry *LogEntry, workflow *core.Workflow) {
 	}
 	if workflow.Policy != nil {
 		ensureLogData(entry).WorkflowFeatures = &WorkflowFeaturesSnapshot{
-			Cache:      workflow.Policy.Features.Cache,
-			Audit:      workflow.Policy.Features.Audit,
-			Usage:      workflow.Policy.Features.Usage,
-			Budget:     workflow.Policy.Features.Budget,
-			Guardrails: workflow.Policy.Features.Guardrails,
-			Failover:   workflow.Policy.Features.Failover,
+			Cache:       workflow.Policy.Features.Cache,
+			RequestLogs: workflow.Policy.Features.RequestLogs,
+			Usage:       workflow.Policy.Features.Usage,
+			Budget:      workflow.Policy.Features.Budget,
+			Guardrails:  workflow.Policy.Features.Guardrails,
+			Failover:    workflow.Policy.Features.Failover,
 		}
 	}
 }

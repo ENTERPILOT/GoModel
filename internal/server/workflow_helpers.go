@@ -30,7 +30,7 @@ func ensureTranslatedRequestWorkflowWithAuthorizer(
 
 	resolution := translatedWorkflowResolution(workflow)
 	if resolution != nil && authorizer != nil {
-		if err := authorizer.ValidateModelAccess(c.Request().Context(), resolution.ResolvedSelector); err != nil {
+		if err := authorizer.ValidateModelAccess(c.Request().Context(), resolution.Requested, resolution.ResolvedSelector); err != nil {
 			return nil, err
 		}
 	}

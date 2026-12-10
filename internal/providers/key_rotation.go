@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/enterpilot/gomodel/config"
@@ -77,8 +78,9 @@ func (k *KeyRotation) Apply() {
 // PlanKeyRotation works out whether the fields a secret recheck found changed
 // can be applied by swapping provider API keys in place. It returns nil when
 // they cannot, and the generation has to be rebuilt instead: a changed field is
-// not a provider API key, a provider would gain or lose its last key, or the
-// change alters anything about a provider besides its keys.
+// not a provider API key, a provider would gain or lose its last key, a key
+// carries a proxy config.yaml declares for its old value, or the change alters
+// anything about a provider besides its keys.
 func (r *InitResult) PlanKeyRotation(recheck *config.SecretRecheck) *KeyRotation {
 	if r == nil || r.keys == nil {
 		return nil
@@ -135,17 +137,28 @@ func (s *keyRotation) keySwaps(next map[string]ProviderConfig) ([]string, bool) 
 }
 
 // setKeyBySource sets the key resolved under source field, reporting false
-// when no key was.
+// when no key was, or when the key's proxy is one config.yaml declares for
+// another key value (see adoptDeclaredKeyProxies): which key that proxy is
+// for is decided at startup, so a reload has to decide it again.
 func setKeyBySource(keys map[string][]sourcedKey, field, value string) bool {
 	for _, sourced := range keys {
 		for i := range sourced {
 			if sourced[i].Sources[0] == field {
+				if adoptedProxy(sourced[i]) {
+					return false
+				}
 				sourced[i].Value = value
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// adoptedProxy reports whether an environment-supplied key carries a proxy
+// config.yaml declares for a key of the same value.
+func adoptedProxy(key sourcedKey) bool {
+	return strings.HasPrefix(key.ProxySource, "providers.") && !strings.HasPrefix(key.Sources[0], "providers.")
 }
 
 // cloneKeySources copies the key slices, so patching one entry leaves the

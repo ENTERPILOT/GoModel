@@ -46,6 +46,7 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
 | `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Was das Deaktivieren eines [verwalteten Keys](/de/features/users) mit seinem Eintrag macht: `soft`, `soft-and-hide` oder `hard`; siehe [Löschrichtlinie für API-Keys](#löschrichtlinie-für-api-keys) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
@@ -207,6 +208,47 @@ andere verhindert den Start, ein leerer Wert behält den Standard. Nur danach
 ausgestellte Keys erhalten das neue Präfix. Bestehende Keys, auch solche unter
 einem früheren eigenen Präfix, funktionieren weiter und behalten ihren
 gekürzten Anzeigewert.
+
+#### Löschrichtlinie für API-Keys
+
+Ein deaktivierter verwalteter Key authentifiziert dauerhaft nicht mehr.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) legt fest,
+was mit seinem Eintrag geschieht:
+
+| Wert            | Eintrag im Speicher | Seite API Keys                          |
+| --------------- | ------------------- | --------------------------------------- |
+| `soft`          | bleibt              | unter **Inaktive anzeigen** aufgeführt  |
+| `soft-and-hide` | bleibt              | nicht aufgeführt                        |
+| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
+
+Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+`soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
+`GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
+erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+Mit `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` entfernt den Key, und das Dashboard
+  bietet **Löschen** für jeden Key an, auch für früher deaktivierte oder
+  abgelaufene. Beim Einschalten der Richtlinie wird nichts von selbst entfernt.
+- Einträge in Nutzung und Request-Logs behalten die Key-ID, verlieren aber den
+  Namen.
+- Ein endgültig gelöschter [importierter LiteLLM-Key](/de/advanced/admin-endpoints)
+  hinterlässt keine Spur, sodass ein erneuter Import desselben Tokens ihn
+  wieder gültig macht. Ein Key, den der Import selbst deaktiviert
+  (`"enabled": false`), bleibt deshalb gespeichert.
+- Ohne Master-Key, `MASTER_KEY_DISABLED=true` oder eine
+  Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
+  Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
+  solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
+  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
+  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
 
 #### HTTPS ausliefern
 
@@ -476,6 +518,7 @@ gespeicherte Logs sichtbar sind.
 | `USAGE_ENABLED`                | Aktiviert die Erfassung der Token-Nutzung                    | `true`  |
 | `USAGE_PRICING_RECALCULATION_ENABLED` | Aktiviert die Admin-Aktion zur Neuberechnung der Nutzungspreise, sofern unterstützt | `true` |
 | `ENFORCE_RETURNING_USAGE_DATA` | Ergänzt Streaming-Requests automatisch um `include_usage` | `true`  |
+| `USAGE_RESPONSE_COST_ENABLED`  | Gibt die Kosten, die GoModel für einen Request berechnet hat, an den Aufrufer zurück, sofern sie bekannt sind: `usage.cost` (Form von OpenRouter), dazu die Header `X-GoModel-Cost` und `X-GoModel-Cost-Currency` bei gepufferten Antworten. Erfordert `USAGE_ENABLED=true`. Siehe [Kosten in der Antwort](/de/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | Puffer im Arbeitsspeicher vor dem Schreiben                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Schreibintervall in Sekunden                      | `5`     |
 | `USAGE_RETENTION_DAYS`         | Automatisches Löschen nach N Tagen (0 = nie)         | `90`    |
@@ -492,6 +535,12 @@ Budgetverwaltung und protokolliert eine Warnung.
 | `BUDGETS_PROVIDER_BILLED_CACHE_HITS` | Zählt abgerechnete Cache-Treffer in Provider-Budgets auf abgerechneten Kosten (GoModel Pro) | `true` |
 | `SET_BUDGET_<PATH>`          | Legt anfängliche Budgetlimits für einen User Path fest, etwa `daily=10`                             | _(leer)_ |
 | `SET_PROVIDER_BUDGET_<NAME>` | Legt anfängliche Budgetlimits für eine Provider-Instanz fest, etwa `daily=100`                    | _(leer)_ |
+| `BUDGETS_ALERTS_WEBHOOK_URL` | Webhook, der [Budget-Warnungen](/de/features/budgets#warnungen) als JSON erhält. Warnungen setzen `BUDGETS_ENABLED` und die Nutzungserfassung voraus und werden erst ausgewertet, wenn ein Webhook gesetzt ist oder ein eigener Build einen `ext.AlertSink` registriert | _(leer)_ |
+| `BUDGETS_ALERTS_WEBHOOK_SECRET` | Signiert jede Zustellung: `X-GoModel-Signature` trägt einen Zeitstempel und den HMAC-SHA256 von `<Zeitstempel>.<Body>` | _(leer)_ |
+| `BUDGETS_ALERTS_THRESHOLDS`  | Standard-Warnschwellen, Prozentwerte des Budgetbetrags, jeweils `1`-`100`                        | `80,100` |
+| `BUDGETS_ALERTS_INTERVAL`    | Sekunden zwischen den Auswertungen der Warnungen                                                 | `60`     |
+| `BUDGETS_ALERTS_WEBHOOK_TIMEOUT` | Sekunden pro Zustellversuch an den Webhook                                                   | `10`     |
+| `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | Wiederholungen einer fehlgeschlagenen Webhook-Zustellung, mit exponentiellem Backoff; `0`-`10` | `3`      |
 
 `SET_BUDGET_<PATH>` unterstützt die Standardzeiträume `hourly`, `daily`,
 `weekly` und `monthly`. Das Suffix `<PATH>` wird in Kleinbuchstaben
@@ -531,6 +580,7 @@ Zuordnungsregeln und die Durchsetzung in Workflows.
 | ------------------ | ---------------------------------------- | ---------- |
 | `METRICS_ENABLED`  | Aktiviert Prometheus-Metriken (experimentell) | `false`    |
 | `METRICS_ENDPOINT` | HTTP-Pfad für Metriken                    | `/metrics` |
+| `METRICS_REQUIRE_AUTH` | Metrik-Endpunkt hinter der Bearer-Authentifizierung des Gateways; ohne konfigurierte Authentifizierung wirkungslos | `false` |
 | `METRICS_CALLER_USER_PATH` | Fügt den User Path zu den Token- und Kostenmetriken hinzu, für Prometheus und OpenTelemetry, sowie zum Aufrufer-Request-Zähler in Prometheus (siehe [Aufrufer-Dimensionen](/de/guides/prometheus-metrics#aufrufer-dimensionen)) | `false` |
 | `METRICS_CALLER_USER_PATH_DEPTH` | Führende User-Path-Segmente, die auf Metriken erhalten bleiben; ein Wert unter 1 verwendet den Standard | `2` |
 | `METRICS_CALLER_AUTH_KEY` | Fügt diesen Metriken den Namen des verwalteten API-Keys hinzu | `false` |
