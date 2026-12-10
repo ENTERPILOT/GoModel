@@ -196,6 +196,28 @@ func TestListModels_ScopedCallerSeesOnlyItsUserPaths(t *testing.T) {
 	}
 }
 
+func TestListModels_ScopedCallerGetsNoModelWidePolicy(t *testing.T) {
+	registry := newVMModelRegistry(t)
+	service := newVMServiceForRegistry(t, registry, true, virtualmodels.VirtualModel{
+		Source:      "gpt-4o",
+		UserPaths:   []string{"/team/beta"},
+		Description: "policy note",
+		Enabled:     true,
+	})
+
+	h := NewHandler(nil, registry, WithVirtualModels(service))
+	c, rec := scopedRequest(t, http.MethodGet, "/admin/models", "", scopeAlpha)
+	require.NoError(t, h.ListModels(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	body := echotest.Decode[[]modelInventoryResponse](t, rec)
+	require.Len(t, body, 1)
+	assert.Nil(t, body[0].Access.ModelPolicy)
+	assert.False(t, body[0].Access.EffectiveEnabled)
+	assert.NotContains(t, rec.Body.String(), "/team/beta")
+	assert.NotContains(t, rec.Body.String(), "policy note")
+}
+
 func newLayeredModelRegistry(t *testing.T) *providers.ModelRegistry {
 	t.Helper()
 	registry := providers.NewModelRegistry()

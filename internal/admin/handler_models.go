@@ -82,7 +82,7 @@ func (h *Handler) ListModels(c *echo.Context) error {
 
 // scopedModelAccess narrows a model's access view to what a user-path scoped
 // credential may see. Access rows are gateway-wide configuration and name
-// other tenants' user paths, so a scoped caller gets neither the policy row
+// other tenants' user paths, so a scoped caller gets neither the policy rows
 // nor those paths: only the paths inside its subtree remain, and a path that
 // grants the whole subtree (the scope root or an ancestor) is reported as the
 // scope root. A model restricted to paths that never reach the subtree is
@@ -91,7 +91,7 @@ func scopedModelAccess(scope core.AccessScope, access modelAccessResponse) model
 	if scope.Global() {
 		return access
 	}
-	access.Override = nil
+	access.Override, access.ModelPolicy = nil, nil
 	if len(access.UserPaths) == 0 {
 		return access
 	}
