@@ -910,6 +910,35 @@ func TestCalculateUsageCost_EdenAIAcceptsZeroCost(t *testing.T) {
 	require.Equal(t, CostSourceEdenAICost, result.Source)
 }
 
+// TrustedRouter lists a routing preset at the lowest price it can route to and
+// reports what the request was charged in usage.cost_microdollars, so the
+// reported charge wins over the catalog rate. Without it the catalog prices
+// the request, and uncached_input_tokens raises no caveat.
+func TestCalculateUsageCost_TrustedRouterCostMicrodollars(t *testing.T) {
+	pricing := &core.ModelPricing{
+		InputPerMtok:  new(0.05),
+		OutputPerMtok: new(0.05),
+	}
+
+	reported := CalculateUsageCost(32, 8, map[string]any{"cost_microdollars": 32.0, "uncached_input_tokens": 32}, "trustedrouter", pricing)
+	assertCostNear(t, "TotalCost", reported.TotalCost, 0.000032)
+	require.Equal(t, CostSourceTrustedRouterCost, reported.Source)
+	require.Empty(t, reported.Caveat)
+
+	for name, rawData := range map[string]map[string]any{
+		"absent":   {"uncached_input_tokens": 32},
+		"negative": {"cost_microdollars": -1.0, "uncached_input_tokens": 32},
+	} {
+		priced := CalculateUsageCost(32, 8, rawData, "trustedrouter", pricing)
+		assertCostNear(t, name+" TotalCost", priced.TotalCost, 0.000002)
+		require.Equal(t, CostSourceModelPricing, priced.Source, name)
+		require.Empty(t, priced.Caveat, name)
+	}
+
+	other := CalculateUsageCost(32, 8, map[string]any{"cost_microdollars": 32.0}, "openai", pricing)
+	require.Equal(t, CostSourceModelPricing, other.Source, "another provider's member of that name is not a cost")
+}
+
 // Without a usable cost the request must fall back to the ordinary token math
 // rather than recording nothing or a corrupt figure.
 func TestCalculateUsageCost_EdenAIFallsBackToModelPricingWhenCostUnusable(t *testing.T) {

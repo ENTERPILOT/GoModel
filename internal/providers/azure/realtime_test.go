@@ -154,8 +154,8 @@ func TestRealtimeTargetAttachesByCallID(t *testing.T) {
 	assert.False(t, u.Query().Has("deployment"), "query = %q, want only call_id", u.RawQuery)
 }
 
-// The websocket dial must go through the provider's own client so its
-// proxy_url, an extension's proxy selection, and the TLS trust apply.
+// The websocket dial and WebRTC signaling must go through the provider's own
+// client so its proxies, an extension's proxy selection, and the TLS trust apply.
 func TestRealtimeTargetCarriesProviderHTTPClient(t *testing.T) {
 	client := &http.Client{}
 	p := New(providers.ProviderConfig{APIKey: "k", BaseURL: "https://myres.openai.azure.com", APIVersion: "2025-04-01-preview"}, providers.ProviderOptions{HTTPClient: client})
@@ -164,4 +164,13 @@ func TestRealtimeTargetCarriesProviderHTTPClient(t *testing.T) {
 	target, err := rp.RealtimeTarget(context.Background(), &core.RealtimeRequest{Model: "gpt-realtime"})
 	require.NoError(t, err)
 	assert.Same(t, client, target.HTTPClient)
+
+	cp, ok := p.(core.RealtimeCallProvider)
+	require.True(t, ok)
+	call, err := cp.RealtimeCallTarget(context.Background(), &core.RealtimeRequest{Model: "gpt-realtime"})
+	require.NoError(t, err)
+	assert.Same(t, client, call.HTTPClient, "WebRTC signaling must use the provider's client too")
+	secret, err := cp.RealtimeClientSecretTarget(context.Background(), &core.RealtimeRequest{Model: "gpt-realtime"})
+	require.NoError(t, err)
+	assert.Same(t, client, secret.HTTPClient)
 }

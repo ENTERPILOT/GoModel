@@ -86,7 +86,7 @@ func TestResolveProvidersResolvesSecretReferences(t *testing.T) {
 		{
 			name:        "a provider dropped for lack of credentials is never looked up",
 			env:         map[string]string{"ANTHROPIC_API_KEY": "sk-ant"},
-			raw:         map[string]config.RawProviderConfig{"openai": {Type: "openai", ProxyURL: "http://u:${vault:missing}@proxy:3128"}},
+			raw:         map[string]config.RawProviderConfig{"openai": {Type: "openai", Proxy: config.ProviderProxy{URL: "http://u:${vault:missing}@proxy:3128"}}},
 			wantKeys:    map[string][]string{"anthropic": {"sk-ant"}},
 			wantLookups: []string{},
 		},
