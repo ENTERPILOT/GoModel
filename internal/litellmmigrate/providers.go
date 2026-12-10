@@ -67,7 +67,7 @@ var providerKinds = map[string]providerKind{
 	"perplexity":             {Type: "openai", Name: "perplexity", BaseURL: "https://api.perplexity.ai", KeyEnv: "PERPLEXITYAI_API_KEY"},
 	"deepinfra":              {Type: "openai", Name: "deepinfra", BaseURL: "https://api.deepinfra.com/v1/openai", KeyEnv: "DEEPINFRA_API_KEY"},
 	"cerebras":               {Type: "openai", Name: "cerebras", BaseURL: "https://api.cerebras.ai/v1", KeyEnv: "CEREBRAS_API_KEY"},
-	"nvidia_nim":             {Type: "openai", Name: "nvidia-nim", BaseURL: "https://integrate.api.nvidia.com/v1", KeyEnv: "NVIDIA_NIM_API_KEY"},
+	"nvidia_nim":             {Type: "nvidia-nim", KeyEnv: "NVIDIA_NIM_API_KEY"},
 	"sambanova":              {Type: "openai", Name: "sambanova", BaseURL: "https://api.sambanova.ai/v1", KeyEnv: "SAMBANOVA_API_KEY"},
 	"moonshot":               {Type: "openai", Name: "moonshot", BaseURL: "https://api.moonshot.ai/v1", KeyEnv: "MOONSHOT_API_KEY"},
 }

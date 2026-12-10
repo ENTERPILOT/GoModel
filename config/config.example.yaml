@@ -772,6 +772,11 @@ providers:
     api_key: "${COREWEAVE_API_KEY}"
     # base_url defaults to "https://api.inference.wandb.ai/v1".
 
+  nvidia-nim:
+    type: nvidia-nim
+    api_key: "${NVIDIA_NIM_API_KEY}"
+    # base_url defaults to "https://integrate.api.nvidia.com/v1".
+
   assetfeed:
     type: assetfeed
     api_key: "${ASSETFEED_API_KEY}"
