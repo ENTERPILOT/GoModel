@@ -196,10 +196,11 @@ var openAICompatibleTokenCostMappings = []tokenCostMapping{
 // mappings. Providers not listed here fall back to
 // openAICompatibleTokenCostMappings (see tokenCostMappingsForProvider): every
 // other registered provider type (xiaomi, deepseek, zai, minimax, bailian,
-// oracle, azure, sglang, vllm, ollama, opencode_go, …) speaks the OpenAI usage schema,
+// oracle, azure, sglang, vllm, ollama, …) speaks the OpenAI usage schema,
 // so its cached/reasoning/audio token breakdowns must be priced the same way.
 // Only providers whose usage schema differs (anthropic, gemini) or that report
-// extra token types (xai) need an explicit entry.
+// extra token types (xai) need an explicit entry. Types that host Anthropic's
+// usage schema for some of their models are in anthropicUsageHosts.
 var providerMappings = map[string][]tokenCostMapping{
 	"openai":     openAICompatibleTokenCostMappings,
 	"openrouter": openAICompatibleTokenCostMappings,
@@ -211,6 +212,9 @@ var providerMappings = map[string][]tokenCostMapping{
 		// a cache hit replayed from a stored response body keeps its rate.
 		{rawDataKey: "prompt_cached_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CachedInputPerMtok }, side: sideInput, unit: unitPerMtok},
 		{rawDataKey: "cache_creation_input_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CacheWritePerMtok }, side: sideInput, unit: unitPerMtok},
+		// Bedrock Converse's name for the same count; a row carrying both is
+		// charged once.
+		{rawDataKey: "cache_write_input_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CacheWritePerMtok }, side: sideInput, unit: unitPerMtok},
 		// usage.cache_creation splits cache_creation_input_tokens by TTL.
 		// 1-hour writes cost more than the 5-minute writes the total was
 		// already priced at, so only the surcharge is added here.
@@ -248,6 +252,20 @@ var providerMappings = map[string][]tokenCostMapping{
 		{rawDataKey: "completion_reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
 		{rawDataKey: "image_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.InputPerImage }, side: sideInput, unit: unitPerItem},
 	},
+}
+
+// anthropicUsageHosts are provider types that serve some models through an
+// adapter reporting Anthropic's usage schema, where cache reads and writes are
+// counted beside the input tokens instead of inside them: bedrock (Converse),
+// vertex (api_mode: anthropic) and opencode_go (/messages models). Their other
+// models speak the OpenAI schema, so the cache keys of each row pick its
+// mappings (see tokenCostMappingsForProvider). Other types stay out: an
+// OpenAI-compatible upstream may repeat these keys for tokens that are already
+// part of prompt_tokens.
+var anthropicUsageHosts = map[string]struct{}{
+	"bedrock":     {},
+	"vertex":      {},
+	"opencode_go": {},
 }
 
 // informationalFields are token fields that are known breakdowns of the base
@@ -306,7 +324,7 @@ func CalculateGranularCost(inputTokens, outputTokens int, rawData map[string]any
 	// rawData keys map to the same pricing field (e.g. cached_tokens and prompt_cached_tokens
 	// both map to CachedInputPerMtok).
 	appliedFields := make(map[*float64]bool)
-	for _, m := range tokenCostMappingsForProvider(providerType) {
+	for _, m := range tokenCostMappingsForProvider(providerType, rawData) {
 		count := extractInt(rawData, m.rawDataKey)
 		if count == 0 {
 			continue
@@ -539,10 +557,19 @@ func tierLimitTokens(tier core.ModelPricingTier) (float64, bool) {
 // that speak the OpenAI usage schema but are not listed in providerMappings.
 // Without this default their cached/reasoning token breakdowns would be billed
 // at the full input/output rate (see issue #435: Xiaomi cached tokens
-// over-charged ~4x for cache-heavy workloads).
-func tokenCostMappingsForProvider(providerType string) []tokenCostMapping {
+// over-charged ~4x for cache-heavy workloads). A row of an anthropicUsageHosts
+// type that reports Anthropic's cache counts gets the anthropic mappings;
+// without them its cache tokens would be priced at $0.
+func tokenCostMappingsForProvider(providerType string, rawData map[string]any) []tokenCostMapping {
 	if mappings, ok := providerMappings[providerType]; ok {
 		return mappings
+	}
+	if _, ok := anthropicUsageHosts[providerType]; ok {
+		for _, key := range []string{"cache_read_input_tokens", "cache_creation_input_tokens", "cache_write_input_tokens"} {
+			if extractInt(rawData, key) > 0 {
+				return providerMappings["anthropic"]
+			}
+		}
 	}
 	return openAICompatibleTokenCostMappings
 }

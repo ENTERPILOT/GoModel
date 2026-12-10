@@ -26,7 +26,7 @@ func EntryReasoningTokens(entry UsageLogEntry) (tokens int64, includedInOutput b
 // pricing mappings know; aliases of one count are not added up.
 func reasoningTokens(providerType string, rawData map[string]any) int {
 	tokens := 0
-	for _, m := range tokenCostMappingsForProvider(providerType) {
+	for _, m := range tokenCostMappingsForProvider(providerType, rawData) {
 		if _, ok := reasoningRawDataKeys[m.rawDataKey]; ok {
 			tokens = max(tokens, extractInt(rawData, m.rawDataKey))
 		}
