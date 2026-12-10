@@ -1,17 +1,21 @@
 package presidio
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/enterpilot/gomodel/pluginapi"
 )
 
-// mapping is the per-request table of numbered placeholders. The same
-// value of one entity type gets the same placeholder everywhere in the
-// request ("<PERSON_1>" for every "John Smith"), so the model sees a
-// coherent conversation, and restore can put the values back. It lives in
+// mapping is the per-request table of placeholders. The same value of one
+// entity type gets the same placeholder everywhere in the request
+// ("<PERSON_1>" for every "John Smith"), so the model sees a coherent
+// conversation, and restore can put the values back. It lives in
 // Exchange.Values from OnPrompt to the end of the stream. Placeholders are
 // keyed by [placeholderFormat.key], so every spelling of one finds it.
 type mapping struct {
@@ -19,6 +23,8 @@ type mapping struct {
 	// format renders and finds the placeholders: the format of the
 	// instance that created the table.
 	format *placeholderFormat
+	// salt keys the IDs of a hashed format ({id}); unused with {n}.
+	salt []byte
 	// seq counts placeholders per entity type.
 	seq map[string]int
 	// byValue maps entity type + "\x00" + value to its placeholder.
@@ -37,8 +43,8 @@ type mapping struct {
 	taken map[string]bool
 }
 
-func newMapping(format *placeholderFormat) *mapping {
-	return &mapping{format: format, seq: map[string]int{}, byValue: map[string]string{}, byPlaceholder: map[string]string{}, restorable: map[string]map[pluginapi.Role]bool{}, taken: map[string]bool{}}
+func newMapping(format *placeholderFormat, salt []byte) *mapping {
+	return &mapping{format: format, salt: salt, seq: map[string]int{}, byValue: map[string]string{}, byPlaceholder: map[string]string{}, restorable: map[string]map[pluginapi.Role]bool{}, taken: map[string]bool{}}
 }
 
 // grant makes the placeholders of one prompt role's values restorable. role
@@ -85,24 +91,31 @@ func (m *mapping) reserve(text string) {
 	}
 }
 
-// placeholder returns the placeholder for value as entity, allocating the
-// next free number of the type on first sight: one neither taken nor
-// already standing for another value, which a type differing only in case
-// would otherwise share. g makes it restorable for its role; a value first
-// seen where it is not restorable (a system message) becomes restorable
-// once the user sends it too.
+// placeholder returns the placeholder for value as entity. With {n} it
+// allocates the next free number of the type on first sight: one neither
+// taken nor already standing for another value, which a type differing
+// only in case would otherwise share. With {id} the placeholder is the
+// keyed hash of the value: the same in every request that shares the salt,
+// so a placeholder a client carries back resolves again, and an ID the
+// model makes up cannot stand for a value. g makes it restorable for its
+// role; a value first seen where it is not restorable (a system message)
+// becomes restorable once the user sends it too.
 func (m *mapping) placeholder(entity, value string, g grant) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := entity + "\x00" + value
 	p, ok := m.byValue[key]
 	if !ok {
-		for {
-			m.seq[entity]++
-			p = m.format.render(entity, m.seq[entity])
-			_, used := m.byPlaceholder[m.format.key(p)]
-			if !used && !m.taken[m.format.key(p)] {
-				break
+		if m.format.hashed {
+			p = m.format.render(entity, placeholderID(m.salt, entity, value))
+		} else {
+			for {
+				m.seq[entity]++
+				p = m.format.render(entity, strconv.Itoa(m.seq[entity]))
+				_, used := m.byPlaceholder[m.format.key(p)]
+				if !used && !m.taken[m.format.key(p)] {
+					break
+				}
 			}
 		}
 		m.byValue[key] = p
@@ -208,4 +221,17 @@ func (m *mapping) hasRestorable() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.restorable) > 0
+}
+
+// placeholderID is the {id} of a value: HMAC-SHA256 under salt over the
+// entity type and the value, in base32, cut to idLength characters. Keyed,
+// so a dictionary cannot recover the value from a placeholder; and
+// deterministic, so the same value keeps its ID across requests.
+func placeholderID(salt []byte, entity, value string) string {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(entity))
+	mac.Write([]byte{0})
+	mac.Write([]byte(value))
+	sum := mac.Sum(nil)
+	return strings.ToLower(base32.StdEncoding.EncodeToString(sum[:8])[:idLength])
 }

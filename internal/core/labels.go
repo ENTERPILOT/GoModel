@@ -38,6 +38,14 @@ func WithRequestLabels(ctx context.Context, labels []string) context.Context {
 	return context.WithValue(ctx, requestLabelsKey, labels)
 }
 
+// WithoutRequestLabels returns a context that carries no request labels.
+func WithoutRequestLabels(ctx context.Context) context.Context {
+	if len(RequestLabelsFromContext(ctx)) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, requestLabelsKey, []string(nil))
+}
+
 // RequestLabelsFromContext returns the labels extracted for this request.
 // Callers must treat the returned slice as read-only.
 func RequestLabelsFromContext(ctx context.Context) []string {
