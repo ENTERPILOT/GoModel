@@ -1674,7 +1674,7 @@
   "models_test_model": "向 {name} 发送测试提示词",
   "models_testing_model": "正在测试 {name}…",
   "models_test_running": "正在发送测试提示词…",
-  "models_test_ok": "{seconds} 秒内响应",
+  "models_test_ok": "响应耗时 {seconds} 秒",
   "models_test_ok_empty": "未返回文本",
   "models_test_ok_empty_reason": "未返回文本（结束原因：{reason}）",
   "models_test_failed": "测试失败：{message}",
