@@ -17,6 +17,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/admin"
 	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/dashboardlogin"
 )
 
 const (
@@ -66,6 +67,8 @@ func extensionPing(e *echo.Echo) {
 // extension route of each kind.
 func newEveryRouteServer(t *testing.T, authenticator BearerTokenAuthenticator) *Server {
 	t.Helper()
+	login, err := dashboardlogin.New(dashboardTestUsername, dashboardTestPassword)
+	require.NoError(t, err)
 	return New(&mockProvider{passthroughResponse: okPassthroughResponse()}, &Config{
 		MasterKey:             "master-key",
 		Authenticator:         authenticator,
@@ -80,6 +83,7 @@ func newEveryRouteServer(t *testing.T, authenticator BearerTokenAuthenticator) *
 		AdminUIEnabled:        true,
 		AdminHandler:          admin.NewHandler(nil, nil),
 		DashboardHandler:      newDashboardHandler(t),
+		DashboardLogin:        dashboardlogin.NewHandler(login, "/"),
 		ExtraRoutes:           []func(*echo.Echo){extensionPing},
 		ExtraAdminRoutes:      []func(*echo.Group){vaultsStatusRoute},
 	})
@@ -94,7 +98,7 @@ func specGroup(route echo.RouteInfo) apiaccess.Group {
 	case route.Method == echo.RouteNotFound:
 		// The admin API's catch-all, for paths below /admin no route serves.
 		return apiaccess.Admin
-	case under("/admin/dashboard"), under("/admin/static"), path == admin.MCPOAuthCallbackPath, path == "/admin/":
+	case under("/admin/dashboard"), under("/admin/static"), path == admin.MCPOAuthCallbackPath, path == dashboardlogin.SessionPath, path == "/admin/":
 		return publicRoutes
 	case path == "/", path == "/admin", under("/health"), under("/version"), under("/metrics"), under("/debug"), under("/swagger"):
 		return publicRoutes
