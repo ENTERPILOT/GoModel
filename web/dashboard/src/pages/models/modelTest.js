@@ -8,6 +8,7 @@
 
 import { errorPayloadMessage } from "../../lib/api/errors.js";
 import {
+  TEXT_MODES,
   buildPlaygroundRequest,
   endpointById,
   extractResponseText,
@@ -22,9 +23,6 @@ export const MODEL_TEST_MAX_TOKENS = 64;
 export const MODEL_TEST_TIMEOUT_MS = 60_000;
 // Longest reply excerpt shown inline in the row.
 export const MODEL_TEST_SNIPPET_LENGTH = 120;
-
-// Modes advertised in model metadata that a chat request can exercise.
-const CHAT_MODES = new Set(["chat", "completion", "responses", "messages"]);
 
 // The selector the row stands for: the virtual model name for alias rows,
 // the provider-qualified selector for concrete models.
@@ -43,11 +41,12 @@ export function rowCanTestModel(row) {
   if (row.is_alias && row.alias?.enabled === false) return false;
   if (!row.is_alias && row.access?.effective_enabled === false) return false;
   const metadata = row.model?.metadata;
-  const categories = Array.isArray(metadata?.categories) ? metadata.categories : [];
-  if (categories.length > 0) return categories.includes("text_generation");
+  // Modes first: a completion-only model is text_generation too, but it
+  // rejects a chat request (the Playground leaves it out the same way).
   const modes = Array.isArray(metadata?.modes) ? metadata.modes : [];
-  if (modes.length > 0) return modes.some((mode) => CHAT_MODES.has(mode));
-  return true;
+  if (modes.length > 0 && !modes.some((mode) => TEXT_MODES.has(mode))) return false;
+  const categories = Array.isArray(metadata?.categories) ? metadata.categories : [];
+  return categories.length === 0 || categories.includes("text_generation");
 }
 
 // First user path a restricted model allows, sent on the user-path header so

@@ -65,6 +65,7 @@ test("rowCanTestModel offers the test only where a chat prompt makes sense", () 
     { name: "video only", row: modelRow({ model: meta({ categories: ["video"] }) }), want: false },
     { name: "utility only", row: modelRow({ model: meta({ categories: ["utility"], modes: ["moderation"] }) }), want: false },
     { name: "modes without categories", row: modelRow({ model: meta({ modes: ["responses"] }) }), want: true },
+    { name: "completion only", row: modelRow({ model: meta({ categories: ["text_generation"], modes: ["completion"] }) }), want: false },
     { name: "non-chat modes without categories", row: modelRow({ model: meta({ modes: ["audio_speech"] }) }), want: false },
     { name: "no metadata", row: modelRow({ model: { id: "llama3" } }), want: true },
     { name: "disabled model", row: modelRow({ access: { effective_enabled: false } }), want: false },
