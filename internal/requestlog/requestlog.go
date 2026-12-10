@@ -567,10 +567,9 @@ func redactHeaderValue(key, value string) string {
 	if isSensitiveHeader(key) {
 		return "[REDACTED]"
 	}
-	if strings.EqualFold(key, "Location") {
-		return core.RedactSensitiveURLQuery(value)
-	}
-	return value
+	// Any header can carry a URL: proxies copy the original path and query into
+	// X-Original-URL, X-Forwarded-Uri and similar. Values without "?" return as is.
+	return core.RedactSensitiveURLQuery(value)
 }
 
 // Config holds request logging configuration
