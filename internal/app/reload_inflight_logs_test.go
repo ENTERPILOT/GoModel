@@ -25,7 +25,8 @@ import (
 
 // A request that runs past the drain window of a reload finishes after its
 // generation closed its loggers. The generation that replaced it must store
-// the usage and request log entries of that request.
+// the usage and request log entries of that request, and count its tokens in
+// the rate limit windows.
 func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 	const usageJSON = `"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}`
 	arrived := make(chan struct{}, 2)
@@ -60,6 +61,8 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 	t.Setenv("GOMODEL_MASTER_KEY", "")
 	t.Setenv("LOGGING_ENABLED", "true")
 	t.Setenv("USAGE_ENABLED", "true")
+	t.Setenv("RATE_LIMITS_ENABLED", "true")
+	t.Setenv("SET_RATE_LIMIT_", "tpm=1000")
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 	t.Setenv("OPENAI_BASE_URL", upstream.URL)
 
@@ -93,6 +96,7 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(core.RequestIDHeader, id)
+		req.Header.Set(core.UserPathHeader, "/team")
 		go func() {
 			resp, err := http.DefaultClient.Do(req)
 			if !assert.NoError(t, err) {
@@ -126,6 +130,10 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 		assert.Contains(t, <-answers, "late", "the client still gets its answer")
 	}
 	require.NoError(t, <-served)
+
+	statuses := second.rateLimits.Service.Statuses(time.Time{})
+	require.Len(t, statuses, 1)
+	assert.EqualValues(t, 10, statuses[0].TokensUsed, "both requests count in the new token window")
 
 	// Shutting down flushes what the replacement buffered.
 	require.NoError(t, second.Shutdown(ctx))
