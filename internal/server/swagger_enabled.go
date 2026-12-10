@@ -3,7 +3,6 @@
 package server
 
 import (
-	"github.com/labstack/echo/v5"
 	echoswagger "github.com/swaggo/echo-swagger"
 )
 
@@ -12,8 +11,8 @@ func SwaggerAvailable() bool {
 	return true
 }
 
-func registerSwagger(e *echo.Echo, cfg *Config) {
+func registerSwagger(public groupRoutes, cfg *Config) {
 	if cfg != nil && cfg.SwaggerEnabled {
-		e.GET("/swagger/*", echoswagger.WrapHandlerV3)
+		public.GET("/swagger/*", echoswagger.WrapHandlerV3)
 	}
 }

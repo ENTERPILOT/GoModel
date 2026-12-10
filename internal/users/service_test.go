@@ -41,8 +41,8 @@ func TestService_NoPoliciesAllowEverything(t *testing.T) {
 	svc := newTestService(t)
 	gpt := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
 
-	require.True(t, svc.AllowsModel(context.Background(), gpt))
-	require.True(t, svc.AllowsModel(requestCtx("/acme/eng/alice"), gpt))
+	require.True(t, svc.AllowsModel(context.Background(), gpt, ""))
+	require.True(t, svc.AllowsModel(requestCtx("/acme/eng/alice"), gpt, ""))
 }
 
 func TestService_PathAllowlistsIntersectDownTheChain(t *testing.T) {
@@ -83,7 +83,7 @@ func TestService_PathAllowlistsIntersectDownTheChain(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := svc.AllowsModel(tc.ctx, tc.selector)
+			got := svc.AllowsModel(tc.ctx, tc.selector, "")
 			require.Equal(t, tc.want, got, "AllowsModel(%s) = %v, want %v", tc.selector.QualifiedModel(), got, tc.want)
 		})
 	}
@@ -95,6 +95,44 @@ func TestService_PathAllowlistsIntersectDownTheChain(t *testing.T) {
 	}
 	want := []string{"/acme", "/acme/eng", "/acme/eng/bob"}
 	require.Equal(t, want, paths)
+}
+
+// A list passes a request by the virtual model it names, but every list on
+// the chain must pass on its own: a name on a key does not get past a group
+// that allows neither the name nor the model behind it.
+func TestService_AllowlistNamingVirtualModel(t *testing.T) {
+	t.Parallel()
+	svc := newTestService(t)
+	ctx := context.Background()
+	_, err := svc.Upsert(ctx, User{UserPath: "/acme", AllowedModels: []string{"anthropic/*", "smart"}})
+	require.NoError(t, err)
+	_, err = svc.Upsert(ctx, User{UserPath: "/acme/eng", AllowedModels: []string{"openai/*"}})
+	require.NoError(t, err)
+	_, err = svc.Upsert(ctx, User{UserPath: "/strict", AllowedModels: []string{"anthropic/*"}})
+	require.NoError(t, err)
+
+	gpt := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
+
+	tests := []struct {
+		name         string
+		ctx          context.Context
+		virtualModel string
+		want         bool
+	}{
+		{"path names the virtual model", requestCtx("/acme"), "smart", true},
+		{"the model behind it requested directly", requestCtx("/acme"), "", false},
+		{"another virtual model", requestCtx("/acme"), "other", false},
+		{"one list by name, the next by target", requestCtx("/acme/eng"), "smart", true},
+		{"key names it, path allows the target", requestCtx("/acme/eng", "smart"), "smart", true},
+		{"key names it, no path restricts", requestCtx("/other", "smart"), "smart", true},
+		{"key names it, path allows neither", requestCtx("/strict", "smart"), "smart", false},
+		{"path names it, key allows neither", requestCtx("/acme", "anthropic/"), "smart", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, svc.AllowsModel(tc.ctx, gpt, tc.virtualModel))
+		})
+	}
 }
 
 func TestService_UpsertValidatesAndDeleteRemoves(t *testing.T) {
@@ -154,11 +192,11 @@ func TestService_FailedRefreshStillAppliesMutation(t *testing.T) {
 	store.failList = true
 	_, err = svc.Upsert(ctx, User{UserPath: "/acme", AllowedModels: []string{"anthropic/*"}})
 	require.NoError(t, err)
-	require.False(t, svc.AllowsModel(requestCtx("/acme"), gpt))
-	require.True(t, svc.AllowsModel(requestCtx("/acme"), claude))
+	require.False(t, svc.AllowsModel(requestCtx("/acme"), gpt, ""))
+	require.True(t, svc.AllowsModel(requestCtx("/acme"), claude, ""))
 	err = svc.Delete(ctx, "/acme")
 	require.NoError(t, err)
-	require.True(t, svc.AllowsModel(requestCtx("/acme"), gpt))
+	require.True(t, svc.AllowsModel(requestCtx("/acme"), gpt, ""))
 	got := svc.List()
 	require.Empty(t, got)
 }

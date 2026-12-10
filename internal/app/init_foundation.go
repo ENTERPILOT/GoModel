@@ -221,6 +221,9 @@ func (b *bootstrap) initTracking() error {
 		// provider budgets only; see providers.ModelRegistry.ProviderBillable.
 		app.budgets.Service.SetProviderBillable(app.providers.Registry.ProviderBillable)
 	}
+	if err := b.initBudgetAlerts(); err != nil {
+		return err
+	}
 
 	var rateLimitResult *ratelimit.Result
 	if appCfg.RateLimits.Enabled {
@@ -247,21 +250,20 @@ func (b *bootstrap) initTracking() error {
 // Files, Responses, and Conversations surfaces.
 func (b *bootstrap) initStores() error {
 	app := b.app
+	var err error
 
 	// Initialize batch lifecycle storage.
-	batchResult, err := batch.New(b.ctx, app.storage)
+	app.batch, err = batch.New(b.ctx, app.storage)
 	if err != nil {
 		return fmt.Errorf("failed to initialize batch storage: %w", err)
 	}
-	app.batch = batchResult
 	app.register(subsystemBatch, ownedByShutdown, app.batch.Close)
 
 	// Initialize file provider mapping storage for OpenAI-compatible Files/Batches workflows.
-	fileStoreResult, err := filestore.New(b.ctx, app.storage)
+	app.fileStore, err = filestore.New(b.ctx, app.storage)
 	if err != nil {
 		return fmt.Errorf("failed to initialize file mapping storage: %w", err)
 	}
-	app.fileStore = fileStoreResult
 	app.register(subsystemFileStore, ownedByShutdown, app.fileStore.Close)
 
 	// Initialize media storage: records on the shared storage, bytes in the
@@ -294,18 +296,16 @@ func (b *bootstrap) initStores() error {
 	// Initialize Responses/Conversations lifecycle persistence so agentic
 	// response chains and conversation history land in storage instead of
 	// accumulating in process memory.
-	responseStoreResult, err := responsestore.New(b.ctx, app.storage)
+	app.responseStore, err = responsestore.New(b.ctx, app.storage)
 	if err != nil {
 		return fmt.Errorf("failed to initialize response snapshot storage: %w", err)
 	}
-	app.responseStore = responseStoreResult
 	app.register(subsystemResponseStore, ownedByServer, app.responseStore.Close)
 
-	conversationStoreResult, err := conversationstore.New(b.ctx, app.storage)
+	app.conversations, err = conversationstore.New(b.ctx, app.storage)
 	if err != nil {
 		return fmt.Errorf("failed to initialize conversation storage: %w", err)
 	}
-	app.conversations = conversationStoreResult
 	app.register(subsystemConversationStore, ownedByServer, app.conversations.Close)
 	return nil
 }

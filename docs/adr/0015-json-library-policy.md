@@ -35,8 +35,6 @@ whichever library the neighbouring file happened to use. That left the same
    examples:
    - `internal/auditlog/body.go` uses stdlib `Valid`, an allocation-free scan;
      goccy's `Valid` decodes the document.
-   - `internal/server/messages_native.go` splices by the decoder's
-     `InputOffset`, whose position stdlib documents precisely.
    - `config/merge.go` uses `json.NewDecoder` to reject trailing data.
    - Code that exchanges values with an API built on stdlib types (echo's
      binder, the MCP SDK, the public `pluginapi` package and the built-in

@@ -669,8 +669,10 @@ separat ein VACUUM aus, wenn die Dateigröße wichtig ist.
 
 - **Metriken sind standardmäßig deaktiviert.** Setzen Sie
   `METRICS_ENABLED=true`, um Prometheus-Metriken unter `METRICS_ENDPOINT`
-  (`/metrics`) bereitzustellen. Der Endpunkt ist nicht authentifiziert, halten
-  Sie ihn also innerhalb Ihres Perimeters. Siehe den
+  (`/metrics`) bereitzustellen. Der Endpunkt ist ohne `METRICS_REQUIRE_AUTH=true`
+  (wirkt nur mit konfigurierter Gateway-Authentifizierung) nicht
+  authentifiziert, halten Sie ihn also innerhalb Ihres Perimeters oder
+  verlangen Sie ein Credential. Siehe den
   [Prometheus-Leitfaden](/de/guides/prometheus-metrics).
 - **Der OpenTelemetry-Export ist standardmäßig deaktiviert.** Setzen Sie
   `OTEL_ENABLED=true` und `OTEL_EXPORTER_OTLP_ENDPOINT`, um Traces und
@@ -706,6 +708,12 @@ separat ein VACUUM aus, wenn die Dateigröße wichtig ist.
   Host für alle lesbar sein kann. Führen Sie GoModel unter einem eigenen
   Benutzer aus und verschärfen Sie die Berechtigungen, insbesondere wenn
   Zugangsdaten über das Dashboard gespeichert werden.
+- **Geben Sie einem schreibgeschützten Root-Dateisystem ein beschreibbares
+  `/tmp`.** SQLite legt dort temporäre Dateien an. Ohne `/tmp` schlagen
+  Audit-Log-Batches mit zwei oder mehr Einträgen mit `disk I/O error (6410)`
+  fehl und werden verworfen. Ergänzen Sie `docker run --read-only` um
+  `--tmpfs /tmp`, oder binden Sie in Kubernetes ein `emptyDir` unter `/tmp`
+  ein. Das Helm-Chart erledigt das bereits.
 - **Halten Sie `BODY_SIZE_LIMIT` vernünftig.** Der Standardwert ist `10M`, und
   diese Einstellung verhindert, dass ein übergroßer Body zum Vektor für
   Speichererschöpfung wird. Ein nicht parsbarer Wert fällt nur mit einer
@@ -721,8 +729,8 @@ separat ein VACUUM aus, wenn die Dateigröße wichtig ist.
 - **Grenzen Sie verwaltete API-Keys ein.** Geben Sie jedem Verbraucher einen
   eigenen Key mit eigenem [User Path](/de/features/user-path); das ermöglicht
   auch Rate-Limits und Budgets pro Verbraucher. Vergeben Sie
-  `dashboard_access` und
-  [`passthrough_access`](/de/features/passthrough-api#zugriffskontrolle) nur, wo
+  die [API-Zugriff](/de/advanced/admin-endpoints#api-zugriff)-Gruppen `admin` und
+  [`passthrough`](/de/features/passthrough-api#zugriffskontrolle) nur, wo
   sie benötigt werden.
 
 ## Checkliste für den Produktivbetrieb
