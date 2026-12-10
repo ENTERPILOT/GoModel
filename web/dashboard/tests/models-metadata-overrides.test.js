@@ -108,6 +108,17 @@ test("editing waits for the stored overrides and ignores retired list responses"
   assert.ok(fetchOverrides.includes('this.loaded = outcome.status === "ok";'), "only a successful load enables editing");
 });
 
+// Regression: reopening the editor right after a save, before the refetch
+// landed, built the form from the old list and saved it back over the write.
+test("editing waits for the refetch after a save or removal", () => {
+  const SRC = fileURLToPath(new URL("../src", import.meta.url));
+  const store = readFileSync(join(SRC, "pages/models/metadataOverrides.svelte.js"), "utf8");
+  const mutate = (store.match(/async #mutate\([\s\S]*?\n  \}\n/) || [""])[0];
+  const disabled = mutate.indexOf("this.loaded = false;\n      this.close();");
+  const refetch = mutate.indexOf("this.fetchOverrides()");
+  assert.ok(disabled >= 0 && refetch >= 0 && disabled < refetch, "editing must be disabled before the refetch starts");
+});
+
 // Regression: closing the editor during a save and opening another model let
 // the first save's completion close the second editor.
 test("the metadata editor cannot be closed while a save is in flight", () => {

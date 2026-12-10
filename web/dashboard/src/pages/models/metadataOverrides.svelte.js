@@ -125,6 +125,9 @@ class MetadataOverridesStore {
         this.error = outcome.error;
         return;
       }
+      // The cached list is stale until the refetch lands; a form opened on
+      // it would save the old fields back over this write.
+      this.loaded = false;
       this.close();
       flash.success(successMessage);
       void Promise.all([this.fetchOverrides(), modelsStore.fetchModels(), modelsStore.fetchCategories()]);
