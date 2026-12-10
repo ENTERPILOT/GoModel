@@ -69,6 +69,33 @@ test("a rebuild reads only the request bodies it has not seen", () => {
   assert.ok(latest.count > 0);
 });
 
+test("a rebuild behind a selected request step reads no body again", () => {
+  const reads = { count: 0 };
+  const entries = sessionEntries(30, () => reads);
+  // A guardrail rewrote the opened request; the 25 requests after it repeat
+  // it as the client sent it.
+  entries[4].data.request_revisions = [{
+    seq: 1,
+    rewriter: "safety-prompt",
+    body: {
+      messages: [
+        { role: "system", content: "Stay safe" },
+        ...entries[4].data.request_body.messages.slice(1),
+      ],
+    },
+  }];
+  const build = () =>
+    buildConversationView(entries, "entry-005", { anchorRequestStep: "final" });
+
+  const first = build();
+  const firstBuild = reads.count;
+  assert.equal(first.messages[0].text, "Stay safe");
+  assert.equal(first.messages.length, 2 * 30 + 1);
+
+  assert.deepEqual(build(), first);
+  assert.equal(reads.count, firstBuild);
+});
+
 test("a rebuild returns what a first build of the same records returns", () => {
   const entries = sessionEntries(12);
 
