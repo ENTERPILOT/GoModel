@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/tidwall/gjson"
@@ -33,29 +34,51 @@ func RequestHasImageInput(ctx context.Context) bool {
 
 // imagePartTypes are the content-part types that carry an image in the
 // request dialects the gateway accepts: Chat Completions (image_url),
-// Responses (input_image), and Anthropic Messages (image).
+// Responses (input_image, and the computer_screenshot a computer call
+// returns), and Anthropic Messages (image).
 var imagePartTypes = map[string]struct{}{
-	"image_url":   {},
-	"input_image": {},
-	"image":       {},
+	"image_url":           {},
+	"input_image":         {},
+	"image":               {},
+	"computer_screenshot": {},
 }
 
 // maxImagePartDepth bounds the walk below messages/input: message, content
 // list, part, and one nested level for tool results that return images.
 const maxImagePartDepth = 6
 
-// BodyHasImageInput reports whether a Chat Completions, Responses, or
-// Anthropic Messages JSON body carries an image content part. It scans the
-// raw bytes without decoding the request.
+// BodyHasImageInput reports whether a Chat Completions, Responses,
+// Anthropic Messages, or Gemini generateContent JSON body carries an image
+// content part. It scans the raw bytes without decoding the request.
 func BodyHasImageInput(body []byte) bool {
-	// Every image part type spells "image". JSON escapes can hide it from a
-	// byte search, and each of its letters escapes to \u006x, so a body with
-	// such an escape is walked too.
-	if !bytes.Contains(body, []byte(`image`)) && !bytes.Contains(body, []byte(`\u006`)) {
+	// Every image part spells "image" or "screenshot". JSON escapes can hide
+	// "image" from a byte search, and each of its letters escapes to \u006x,
+	// so a body with such an escape is walked too.
+	if !bytes.Contains(body, []byte(`image`)) && !bytes.Contains(body, []byte(`screenshot`)) && !bytes.Contains(body, []byte(`\u006`)) {
 		return false
 	}
 	root := gjson.ParseBytes(body)
-	return hasImagePart(root.Get("messages"), 0) || hasImagePart(root.Get("input"), 0)
+	return hasImagePart(root.Get("messages"), 0) || hasImagePart(root.Get("input"), 0) || hasGeminiImage(root.Get("contents"))
+}
+
+// hasGeminiImage reports whether Gemini contents carry inline image data.
+// Gemini parts have no type: an image is an inlineData blob (inline_data in
+// the REST spelling) with an image MIME type.
+func hasGeminiImage(contents gjson.Result) bool {
+	found := false
+	contents.ForEach(func(_, content gjson.Result) bool {
+		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+			for _, path := range []string{"inlineData.mimeType", "inlineData.mime_type", "inline_data.mimeType", "inline_data.mime_type"} {
+				if strings.HasPrefix(part.Get(path).String(), "image/") {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+		return !found
+	})
+	return found
 }
 
 // hasImagePart walks message and content lists looking for an image part.

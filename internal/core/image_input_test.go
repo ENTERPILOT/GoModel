@@ -46,6 +46,26 @@ func TestBodyHasImageInput(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "responses computer screenshot by file id",
+			body: `{"model":"m","input":[{"type":"computer_call_output","call_id":"c1","output":{"type":"computer_screenshot","file_id":"file-1"}}]}`,
+			want: true,
+		},
+		{
+			name: "gemini inlineData image",
+			body: `{"contents":[{"role":"user","parts":[{"text":"what is this"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]}]}`,
+			want: true,
+		},
+		{
+			name: "gemini inline_data image",
+			body: `{"contents":[{"parts":[{"inline_data":{"mime_type":"image/jpeg","data":"AAAA"}}]}]}`,
+			want: true,
+		},
+		{
+			name: "gemini inlineData audio",
+			body: `{"contents":[{"parts":[{"text":"an image?"},{"inlineData":{"mimeType":"audio/wav","data":"AAAA"}}]}]}`,
+			want: false,
+		},
+		{
 			name: "anthropic image block",
 			body: `{"model":"m","max_tokens":10,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}`,
 			want: true,

@@ -89,6 +89,12 @@ func TestVisionRoutingSkipsTextOnlyTargets_E2E(t *testing.T) {
 			map[string]any{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
 		}}},
 	}
+	geminiImage := map[string]any{
+		"contents": []any{map[string]any{"role": "user", "parts": []any{
+			map[string]any{"text": "what is this?"},
+			map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": "iVBORw0KGgo="}},
+		}}},
+	}
 	chatText := map[string]any{
 		"model":    "vision-chat",
 		"messages": []any{map[string]any{"role": "user", "content": "hello"}},
@@ -103,6 +109,7 @@ func TestVisionRoutingSkipsTextOnlyTargets_E2E(t *testing.T) {
 		{name: "chat image", path: chatCompletionsPath, payload: chatImage("vision-chat"), want: "gpt-4.1"},
 		{name: "messages image", path: messagesPath, payload: messagesImage, want: "gpt-4.1"},
 		{name: "responses image", path: responsesPath, payload: responsesImage, want: "gpt-4.1"},
+		{name: "gemini image", path: "/v1beta/models/vision-chat:generateContent", payload: geminiImage, want: "gpt-4.1"},
 		{name: "chat text", path: chatCompletionsPath, payload: chatText, want: "gpt-4"},
 		{name: "vision routing off", path: chatCompletionsPath, payload: chatImage("plain-chat"), want: "gpt-4"},
 	}
