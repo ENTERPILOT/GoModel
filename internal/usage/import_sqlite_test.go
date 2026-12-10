@@ -152,3 +152,30 @@ func TestOnlyDuplicateKeys(t *testing.T) {
 		})
 	}
 }
+
+// A column added to the usage table must be imported or named here, or the
+// import drops it without a word.
+func TestImportColumnsCoverUsageTable(t *testing.T) {
+	_, dst := newImportSQLite(t, "schema.db")
+	_, err := newSQLiteStore(dst.DB(), 0)
+	require.NoError(t, err)
+
+	// The write stamp belongs to the process that wrote a row; imported rows
+	// carry none, so replicas' live log views do not replay them.
+	covered := map[string]bool{"writer_id": true, "written_at": true}
+	for _, col := range importColumns {
+		covered[col.name] = true
+	}
+	rows, err := dst.DB().Query("SELECT name FROM pragma_table_info('usage')")
+	require.NoError(t, err)
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		assert.True(t, covered[name], "usage column %q is not imported", name)
+		seen++
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, len(covered), seen, "importColumns names a column the usage table does not have")
+}
