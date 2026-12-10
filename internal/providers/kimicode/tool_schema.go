@@ -3,6 +3,7 @@ package kimicode
 import (
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -234,6 +235,12 @@ func repairEnum(e *schemaEdit) {
 		return
 	}
 	declared := typeNames(e.node["type"])
+	// null goes first: validators before v0.1.15 fail a null literal against
+	// a numeric type listed ahead of it.
+	if len(declared) == 2 && declared[1] == "null" && (declared[0] == "integer" || declared[0] == "number") &&
+		slices.ContainsFunc(values, func(value any) bool { return value == nil }) {
+		e.set("type", []any{"null", declared[0]})
+	}
 	ruledOut := func(value any) bool {
 		kind := enumType(value)
 		return len(declared) != 0 && !slices.Contains(declared, kind) &&
@@ -304,9 +311,7 @@ func repairEnum(e *schemaEdit) {
 	case !nullable:
 		e.set("type", types[0])
 	default:
-		// null goes first: validators before v0.1.15 fail a null literal
-		// against a numeric type listed ahead of it.
-		e.set("type", []any{"null", types[0]})
+		e.set("type", []any{"null", types[0]}) // null first, as above
 	}
 }
 
@@ -371,9 +376,9 @@ func enumTypeDeclared(declared []string) bool {
 // repairAnyOfSiblings moves a type and an enum from beside anyOf into the
 // branches: older validators reject a type there, and an enum needs one.
 // JSON Schema applies both together with whichever branch matches, so every
-// branch is limited by them. A branch whose own type shares nothing with the
-// outer one can never match and is dropped. A branch that is a reference is
-// left to its definition, and a branch keeps an enum of its own.
+// branch is limited by them: its own type and enum are cut down to what the
+// outer ones share. A branch that shares nothing can never match and is
+// dropped. A branch that is a reference is left to its definition.
 func repairAnyOfSiblings(e *schemaEdit) {
 	branches, ok := e.node["anyOf"].([]any)
 	if !ok {
@@ -403,8 +408,19 @@ func repairAnyOfSiblings(e *schemaEdit) {
 			}
 			branch["type"] = narrowed
 		}
-		if enumerated && branch["enum"] == nil {
-			branch["enum"] = values
+		if enumerated {
+			switch own := branch["enum"].(type) {
+			case nil:
+				branch["enum"] = values
+			case []any:
+				shared := slices.DeleteFunc(slices.Clone(own), func(value any) bool {
+					return !slices.ContainsFunc(values, func(outer any) bool { return reflect.DeepEqual(value, outer) })
+				})
+				if len(shared) == 0 {
+					continue
+				}
+				branch["enum"] = shared
+			}
 		}
 		limited = append(limited, branch)
 	}

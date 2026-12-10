@@ -45,6 +45,15 @@ var sanitizeCases = []struct {
 			"count":{"type":["null","integer"],"enum":[1,null]}}}`,
 	},
 	{
+		name: "null moves ahead of a numeric type beside an enum",
+		in: `{"type":"object","properties":{
+			"count":{"type":["integer","null"],"enum":[1,null]},
+			"ratio":{"type":["number","null"],"enum":[1.5,null,"x"]}}}`,
+		want: `{"type":"object","properties":{
+			"count":{"type":["null","integer"],"enum":[1,null]},
+			"ratio":{"type":["null","number"],"enum":[1.5,null]}}}`,
+	},
+	{
 		name: "enum of several types is split into typed branches",
 		in:   `{"type":"object","properties":{"size":{"description":"d","enum":["auto",1,2,null]}}}`,
 		want: `{"type":"object","properties":{"size":{"description":"d","anyOf":[
@@ -151,14 +160,14 @@ var sanitizeCases = []struct {
 	{
 		name: "enum beside anyOf moves into the branches",
 		in: `{"type":"object","properties":{
-			"value":{"enum":["a",1],"anyOf":[{"type":"string"},{"minimum":0},{"enum":["b"]},{"$ref":"#/$defs/Name"}]},
+			"value":{"enum":["a",1],"anyOf":[{"type":"string"},{"minimum":0},{"enum":["a","b"]},{"enum":["c"]},{"$ref":"#/$defs/Name"}]},
 			"typed":{"type":"string","enum":["a","b"],"anyOf":[{"maxLength":1},{"type":"null"}]}},
 			"$defs":{"Name":{"type":"string"}}}`,
 		want: `{"type":"object","properties":{
 			"value":{"anyOf":[
 				{"type":"string","enum":["a"]},
 				{"minimum":0,"anyOf":[{"type":"string","enum":["a"]},{"type":"integer","enum":[1]}]},
-				{"type":"string","enum":["b"]},
+				{"type":"string","enum":["a"]},
 				{"$ref":"#/$defs/Name"}]},
 			"typed":{"anyOf":[{"type":"string","enum":["a","b"],"maxLength":1}]}},
 			"$defs":{"Name":{"type":"string"}}}`,
@@ -242,7 +251,7 @@ func TestSanitizeSchema_LeavesAcceptedSchemasAlone(t *testing.T) {
 	for name, raw := range map[string]string{
 		"plain object":         `{"type":"object","properties":{"q":{"type":"string","description":"d"}},"required":["q"],"additionalProperties":false}`,
 		"empty":                `{}`,
-		"typed enums":          `{"type":"object","properties":{"a":{"type":"string","enum":["x"]},"b":{"type":["integer","null"],"enum":[1,null]},"c":{"type":"array","enum":[[1]]}}}`,
+		"typed enums":          `{"type":"object","properties":{"a":{"type":"string","enum":["x"]},"b":{"type":["null","integer"],"enum":[1,null]},"c":{"type":"array","enum":[[1]]},"d":{"type":["string","null"],"enum":["x",null]},"e":{"type":["integer","null"],"enum":[1]}}}`,
 		"nullable union":       `{"type":"object","properties":{"a":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null,"title":"A"}}}`,
 		"references":           `{"type":"object","properties":{"a":{"$ref":"#/$defs/A","description":"d"}},"$defs":{"A":{"type":"object","properties":{"next":{"$ref":"#/$defs/A"}}}}}`,
 		"untyped property":     `{"type":"object","properties":{"a":{"description":"anything"},"b":{}}}`,
