@@ -10601,7 +10601,10 @@ const docTemplate = `{
                 "selector": {
                     "type": "string"
                 }
-            }
+            },
+            "required": [
+                "selector"
+            ]
         },
         "admin.deleteModelPricingOverrideRequest": {
             "type": "object",
@@ -11539,7 +11542,11 @@ const docTemplate = `{
                 "selector": {
                     "type": "string"
                 }
-            }
+            },
+            "required": [
+                "metadata",
+                "selector"
+            ]
         },
         "admin.upsertModelPricingOverrideRequest": {
             "type": "object",
