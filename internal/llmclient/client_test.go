@@ -2373,3 +2373,28 @@ func TestFirstNonSpaceByte(t *testing.T) {
 		})
 	}
 }
+
+// The endpoint labels metrics and logs, so a query that carries client values
+// travels in Query and reaches only the upstream URL.
+func TestClient_Do_SendsQueryOutsideTheObservedEndpoint(t *testing.T) {
+	var receivedQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedQuery = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	var observed string
+	cfg := DefaultConfig("test", server.URL)
+	cfg.Hooks.OnRequestEnd = func(_ context.Context, info ResponseInfo) { observed = info.Endpoint }
+
+	err := New(cfg, nil).Do(context.Background(), Request{
+		Method:   http.MethodGet,
+		Endpoint: "/listen",
+		Query:    map[string][]string{"keyterm": {"a b", "c"}, "model": {"nova-3"}},
+	}, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "keyterm=a+b&keyterm=c&model=nova-3", receivedQuery)
+	assert.Equal(t, "/listen", observed)
+}

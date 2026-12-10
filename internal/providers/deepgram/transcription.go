@@ -147,7 +147,8 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 
 	upstream := llmclient.Request{
 		Method:   http.MethodPost,
-		Endpoint: "/listen?" + query.Encode(),
+		Endpoint: "/listen",
+		Query:    query,
 		Model:    req.Model,
 		Headers:  http.Header{"Content-Type": {uploadContentType(req.FileContentType)}},
 	}

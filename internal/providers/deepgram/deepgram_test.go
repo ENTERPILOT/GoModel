@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
 )
@@ -149,4 +150,30 @@ func TestRefineError_ReadsDeepgramErrorShapes(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, gatewayErr.StatusCode)
 		})
 	}
+}
+
+// The endpoint labels metrics and logs. Deepgram takes every option, client
+// values included, in the query, so the query must stay out of it.
+func TestAudio_KeepsClientOptionsOutOfTheObservedEndpoint(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, listenBody)
+	var observed []string
+	opts := providertest.Options(llmclient.Hooks{
+		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+			observed = append(observed, info.Endpoint)
+			return ctx
+		},
+	})
+	opts.HTTPClient = server.Client()
+	provider := New(providers.ProviderConfig{APIKey: "dg_test", BaseURL: server.URL}, opts).(*Provider)
+
+	_, err := provider.CreateTranscription(context.Background(), &core.AudioTranscriptionRequest{
+		Model: "nova-3", File: []byte("audio"), Fields: []core.FormField{{Name: "keyterm", Value: "GoModel"}},
+	})
+	require.NoError(t, err)
+	speech, err := provider.CreateSpeech(context.Background(),
+		decodeSpeechRequest(t, `{"model":"aura-2-thalia-en","input":"hi","tag":"team-a"}`))
+	require.NoError(t, err)
+	require.NoError(t, speech.Stream.Close())
+
+	assert.Equal(t, []string{"/listen", "/speak"}, observed)
 }

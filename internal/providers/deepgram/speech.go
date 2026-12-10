@@ -228,7 +228,8 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *core.AudioSpeechReques
 
 	raw, err := p.client.DoStreamResponse(ctx, llmclient.Request{
 		Method:   http.MethodPost,
-		Endpoint: "/speak?" + query.Encode(),
+		Endpoint: "/speak",
+		Query:    query,
 		Model:    req.Model,
 		Body:     map[string]string{"text": req.Input},
 	})
