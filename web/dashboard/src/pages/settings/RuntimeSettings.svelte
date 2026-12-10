@@ -3,6 +3,7 @@
   // supplies labels, descriptions and allowed values; the dashboard never
   // needs Pro-specific configuration knowledge.
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { flash } from "$lib/stores/flash.svelte.js";
   import { getJSON, sendJSON } from "$lib/api/client.js";
   import * as m from "$lib/paraglide/messages.js";
@@ -103,7 +104,7 @@
             id={`runtime-setting-${setting.key}`}
             class="form-select settings-select"
             value={setting.value}
-            disabled={setting.locked || savingKey !== ""}
+            disabled={setting.locked || savingKey !== "" || !access.canGlobally("settings:write")}
             onchange={(event) =>
               save(setting, event.currentTarget.value, event.currentTarget)}
           >
