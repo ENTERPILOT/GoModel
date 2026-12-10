@@ -17,6 +17,7 @@ import (
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/cache"
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
 
@@ -196,6 +197,34 @@ func TestToolCacheHitRespectsToolFilters(t *testing.T) {
 	_, cached, err = service.manager.CallTool(ctx, "docs", "search", nil)
 	require.ErrorIs(t, err, ErrToolExcluded)
 	assert.False(t, cached)
+}
+
+// Entries are shared between callers, so the user path is the only thing
+// between a caller and another caller's result: it is checked before the
+// cache is read, also for a session opened while the path still had access.
+func TestToolCacheHitRespectsUserPaths(t *testing.T) {
+	var calls atomic.Int32
+	url := newTestUpstream(t, "docs", addCountingTool("search", true, &calls))
+	spec := cachingSpec("docs", url)
+	service, gatewayURL := newCachingService(t, nil, cache.NewMemoryStore(1<<20), spec)
+	ctx := context.Background()
+	call := &mcp.CallToolParams{Name: "docs_search", Arguments: json.RawMessage(`{"q":"go"}`)}
+
+	staff := connectClient(t, gatewayURL+"/mcp", map[string]string{core.UserPathHeader: "/staff"})
+	contractor := connectClient(t, gatewayURL+"/mcp", map[string]string{core.UserPathHeader: "/contractors"})
+	_, err := staff.CallTool(ctx, call)
+	require.NoError(t, err)
+
+	spec.DisallowedUserPaths = []string{"/contractors"}
+	service.manager.Apply([]ServerSpec{spec})
+
+	_, err = contractor.CallTool(ctx, call)
+	require.Error(t, err, "a cached result must not reach a user path the server excludes")
+	assert.Contains(t, err.Error(), "not available for this user path")
+
+	_, err = staff.CallTool(ctx, call)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), calls.Load(), "the entry the contractor was refused is still there for the staff")
 }
 
 // failingStore is a cache backend that is down.
