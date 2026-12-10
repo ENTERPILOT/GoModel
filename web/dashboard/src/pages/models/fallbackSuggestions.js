@@ -179,7 +179,8 @@ export function suggestFallbackTargets(form, models, aliases) {
   };
   const listed = new Set();
   for (const row of [{ model: source }, ...flattenFormTargets(form)]) {
-    const selector = String(row.model || "").trim();
+    // Rows hold the qualified name, but a pinned provider may ride apart.
+    const selector = qualifyTarget(row);
     if (!selector) continue;
     listed.add(selector);
     noteProvider(selector, String(row.provider || "").trim(), new Set());

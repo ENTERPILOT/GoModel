@@ -90,6 +90,13 @@ test("suggestions skip the source, listed targets, disabled models and other mod
   );
 });
 
+test("a listed target that keeps its provider apart from the model is not suggested again", () => {
+  const models = [GPT_4O, model("azure", "gpt-4o", { price: [2.5, 10] })];
+  const form = failoverForm(SOURCE);
+  form.targets = [{ provider: "azure", model: "gpt-4o", weight: 1, reasoning_effort: "" }];
+  assert.deepEqual(suggestFallbackTargets(form, models, []), []);
+});
+
 test("a provider prefers its exact copy of the model and is not suggested twice", () => {
   const models = [
     GPT_4O,
