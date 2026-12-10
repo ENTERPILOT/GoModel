@@ -229,8 +229,15 @@ func (r *ModelRegistry) ListModelsWithProvider() []ModelWithProvider {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return append([]ModelWithProvider(nil), r.sortedModelsWithProviderLocked()...)
+}
+
+// sortedModelsWithProviderLocked returns the cached catalog behind
+// ListModelsWithProvider, building it first when needed. The result is the
+// shared cache: callers must not mutate it. Caller must hold the write lock.
+func (r *ModelRegistry) sortedModelsWithProviderLocked() []ModelWithProvider {
 	if r.sortedModelsWithProvider != nil {
-		return append([]ModelWithProvider(nil), r.sortedModelsWithProvider...)
+		return r.sortedModelsWithProvider
 	}
 
 	total := 0
@@ -259,7 +266,28 @@ func (r *ModelRegistry) ListModelsWithProvider() []ModelWithProvider {
 	sort.Slice(result, func(i, j int) bool { return result[i].Selector < result[j].Selector })
 
 	r.sortedModelsWithProvider = result
-	return append([]ModelWithProvider(nil), result...)
+	return result
+}
+
+// RoutableModelSelectors returns every model a direct request can reach,
+// unsorted. Unlike ListModelsWithProvider it keeps the models of providers
+// whose inventory is stale: they are left out of listings, but a request that
+// names one still routes to its provider.
+func (r *ModelRegistry) RoutableModelSelectors() []core.ModelSelector {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var result []core.ModelSelector
+	for providerName, providerModels := range r.modelsByProvider {
+		for modelID, info := range providerModels {
+			name := providerName
+			if info.ProviderName != "" {
+				name = info.ProviderName
+			}
+			result = append(result, core.ModelSelector{Provider: name, Model: modelID})
+		}
+	}
+	return result
 }
 
 // cacheableCategory reports whether category is a known value that should be cached.

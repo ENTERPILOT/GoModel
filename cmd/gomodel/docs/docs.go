@@ -18,7 +18,7 @@ const docTemplate = `{
     "paths": {
         "/admin/access": {
             "get": {
-                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, so clients can adapt what\nthey offer before hitting scoped endpoints.",
+                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, and which admin permissions it\nis limited to, so clients can adapt what they offer before\nhitting endpoints that would refuse them.",
                 "produces": [
                     "application/json"
                 ],
@@ -7868,13 +7868,13 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "file",
-                        "description": "Source image to edit (single-image form; gpt-image-1 and DALL·E 2). At least one of image or image[] is required",
+                        "description": "Source image to edit (single-image form). At least one of image or image[] is required",
                         "name": "image",
                         "in": "formData"
                     },
                     {
                         "type": "file",
-                        "description": "Repeatable field carrying several source images (gpt-image-1, up to 16). At least one of image or image[] is required",
+                        "description": "Repeatable field carrying several source images, for models that accept more than one. At least one of image or image[] is required",
                         "name": "image[]",
                         "in": "formData"
                     },
@@ -7919,7 +7919,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "url or b64_json (DALL·E 2 only; gpt-image-1 always returns b64_json)",
+                        "description": "url or b64_json (DALL·E 2 only; GPT Image models return b64_json)",
                         "name": "response_format",
                         "in": "formData"
                     },
@@ -8639,7 +8639,7 @@ const docTemplate = `{
         },
         "/v1/realtime": {
             "get": {
-                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.",
+                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.",
                 "tags": [
                     "realtime"
                 ],
@@ -9940,6 +9940,264 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1beta/models": {
+            "get": {
+                "description": "Returns the same catalog as GET /v1/models in the Gemini list shape. The whole catalog is one page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "List available models (Gemini API)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ModelsList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Retrieve a model (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ModelInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}:generateContent": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Generate content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}:streamGenerateContent": {
+            "post": {
+                "description": "Streams the answer as server-sent events, one GenerateContentResponse per event. alt=sse is required, as the Gemini SDKs send it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Stream generated content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Must be sse",
+                        "name": "alt",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE stream of GenerateContentResponse events",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
         "/version": {
             "get": {
                 "produces": [
@@ -9964,6 +10222,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"
@@ -10059,6 +10321,17 @@ const docTemplate = `{
         "admin.accessResponse": {
             "type": "object",
             "properties": {
+                "permissions": {
+                    "description": "Permissions is set only for an identity limited to named permissions:\neach one it holds, mapped to the user path it is held over (\"/\" for\nthe whole gateway). They replace Scope for the endpoints they govern.\nWhen absent, the credential holds every permission over Scope; an\nidentity that holds none reports an empty object, hence omitzero.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "role": {
+                    "description": "Role names the permission set of an identity limited to one, such as\nan SSO login with a role.",
+                    "type": "string"
+                },
                 "scope": {
                     "description": "Scope is \"global\" for the master key and unscoped credentials, or\n\"user_path\" for a credential confined to one user-path subtree.",
                     "type": "string"
@@ -10066,6 +10339,22 @@ const docTemplate = `{
                 "user_path": {
                     "description": "UserPath is the subtree root of a user_path-scoped credential.",
                     "type": "string"
+                }
+            }
+        },
+        "admin.budgetAlertsResponse": {
+            "type": "object",
+            "properties": {
+                "default_thresholds": {
+                    "description": "DefaultThresholds are the alert thresholds, as percentages of the\namount, of every budget without alert_thresholds of its own.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "enabled": {
+                    "description": "Enabled reports that an alert destination exists (a webhook under\nbudgets.alerts.webhooks, or a registered alert sink), so thresholds are\nevaluated. Without one no alert is ever raised.",
+                    "type": "boolean"
                 }
             }
         },
@@ -10083,6 +10372,14 @@ const docTemplate = `{
         "admin.budgetListResponse": {
             "type": "object",
             "properties": {
+                "alerts": {
+                    "description": "Alerts describes soft budget alerts for the deployment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/admin.budgetAlertsResponse"
+                        }
+                    ]
+                },
                 "budgets": {
                     "type": "array",
                     "items": {
@@ -10097,6 +10394,13 @@ const docTemplate = `{
         "admin.budgetStatusResponse": {
             "type": "object",
             "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds are this budget's own alert thresholds, as percentages\nof the amount. Omitted when it uses alerts.default_thresholds.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "amount": {
                     "type": "number"
                 },
@@ -10144,6 +10448,14 @@ const docTemplate = `{
                 },
                 "period_start": {
                     "type": "string"
+                },
+                "projected_exhaustion_at": {
+                    "description": "ProjectedExhaustionAt is when the budget runs out at that rate. Omitted\nwhen the budget lasts the period or is already spent.",
+                    "type": "string"
+                },
+                "projected_spend": {
+                    "description": "ProjectedSpend is the spend the period ends on at the rate seen so far\n(spent / period_ratio). Omitted while less than 5% of the period has\nelapsed, and for a per-child template.",
+                    "type": "number"
                 },
                 "remaining": {
                     "type": "number"
@@ -10387,6 +10699,14 @@ const docTemplate = `{
                 "effective_enabled": {
                     "type": "boolean"
                 },
+                "model_policy": {
+                    "description": "ModelPolicy is the model-wide policy row (source \"gpt-4o\"), if any. Its\nper-model values (slowdown, upstream timeouts) apply wherever Override\nleaves them unset.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/virtualmodels.VirtualModel"
+                        }
+                    ]
+                },
                 "override": {
                     "$ref": "#/definitions/virtualmodels.VirtualModel"
                 },
@@ -10512,8 +10832,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL is the provider's outbound proxy with any password masked.",
-                    "type": "string"
+                    "description": "ProxyURL is the provider's outbound proxy, or an array with the proxy\nof each API key, entry i for api_keys entry i. Passwords are masked.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
@@ -10986,6 +11316,13 @@ const docTemplate = `{
         "admin.upsertBudgetRequest": {
             "type": "object",
             "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds overrides the default alert thresholds for this budget:\npercentages of the amount, each 1-100. Empty or omitted uses the\ndefaults.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "amount": {
                     "type": "number"
                 },
@@ -11149,8 +11486,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL may be sent back with the password masked, as the view rendered\nit, to keep the stored proxy password, also when the rest of the URL is\nedited.",
-                    "type": "string"
+                    "description": "ProxyURL is the outbound proxy of the provider, or an array that gives\nAPI keys their own: entry i is the proxy of api_keys entry i, and an\nempty or missing entry leaves that key without one. A proxy may be sent\nback with the password masked, as the view rendered it, to keep the\nstored password, also when the rest of the URL is edited; in an array it\nis kept from the proxy stored for the same key.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
@@ -11228,6 +11575,10 @@ const docTemplate = `{
                     "description": "ReasoningEffort forces the reasoning effort sent upstream (\"none\",\n\"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", or \"max\"); empty keeps the\nclient's value.",
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in\nseconds (1 to 86400), for every upstream attempt. Omitted inherits.",
+                    "type": "integer"
+                },
                 "session_affinity": {
                     "description": "SessionAffinity keeps a detected session on the target that served it\nbefore. Omitted means enabled; false restores stateless balancing.",
                     "type": "boolean"
@@ -11262,6 +11613,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/admin.virtualModelTargetRequest"
                     }
+                },
+                "timeout": {
+                    "description": "Timeout overrides HTTP_TIMEOUT, in seconds (1 to 86400), for every\nupstream attempt of a request through this row. Omitted inherits.",
+                    "type": "integer"
                 },
                 "user_paths": {
                     "type": "array",
@@ -12489,7 +12844,13 @@ const docTemplate = `{
                 "b64_json": {
                     "type": "string"
                 },
+                "error": {
+                    "$ref": "#/definitions/core.ImageItemError"
+                },
                 "revised_prompt": {
+                    "type": "string"
+                },
+                "size": {
                     "type": "string"
                 },
                 "url": {
@@ -12561,11 +12922,25 @@ const docTemplate = `{
                 "quality": {
                     "type": "string"
                 },
+                "request_id": {
+                    "type": "string"
+                },
                 "size": {
                     "type": "string"
                 },
                 "usage": {
                     "$ref": "#/definitions/core.ImageUsage"
+                }
+            }
+        },
+        "core.ImageItemError": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
                 }
             }
         },
@@ -12790,7 +13165,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "output_image_per_mtok": {
-                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (OpenAI gpt-image-1: $40/Mtok image output\nand no text output rate at all; Gemini 3 Pro Image: $120/Mtok image output\nversus $12/Mtok text). It is the output rate on the image endpoints.",
+                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (Gemini 3 Pro Image: $120/Mtok image\noutput versus $12/Mtok text). It is the output rate on the image endpoints.",
                     "type": "number"
                 },
                 "output_per_mtok": {
@@ -13767,6 +14142,394 @@ const docTemplate = `{
                 }
             }
         },
+        "geminiapi.Blob": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "string"
+                },
+                "mimeType": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Candidate": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "$ref": "#/definitions/geminiapi.ResponseContent"
+                },
+                "finishReason": {
+                    "type": "string"
+                },
+                "index": {
+                    "type": "integer"
+                }
+            }
+        },
+        "geminiapi.Content": {
+            "type": "object",
+            "properties": {
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Part"
+                    }
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ErrorObject": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is the HTTP status code.",
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is the canonical gRPC status name, e.g. INVALID_ARGUMENT.",
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "$ref": "#/definitions/geminiapi.ErrorObject"
+                }
+            }
+        },
+        "geminiapi.FunctionCall": {
+            "type": "object",
+            "properties": {
+                "args": {
+                    "type": "object"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.FunctionCallingConfig": {
+            "type": "object",
+            "properties": {
+                "allowedFunctionNames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.FunctionDeclaration": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parameters": {
+                    "type": "object"
+                },
+                "parametersJsonSchema": {
+                    "type": "object"
+                }
+            }
+        },
+        "geminiapi.FunctionResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "response": {
+                    "type": "object"
+                }
+            }
+        },
+        "geminiapi.GenerateContentRequest": {
+            "type": "object",
+            "required": [
+                "contents"
+            ],
+            "properties": {
+                "cachedContent": {
+                    "description": "CachedContent is not supported: a request that sets it is refused\nwith a 400.",
+                    "type": "string"
+                },
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Content"
+                    }
+                },
+                "generationConfig": {
+                    "$ref": "#/definitions/geminiapi.GenerationConfig"
+                },
+                "safetySettings": {
+                    "description": "SafetySettings are accepted and ignored: they have no portable\nequivalent, and a provider's own defaults apply.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "store": {
+                    "description": "Store is whether the provider may retain the request. It is carried\nas the Chat Completions store flag, which means the same.",
+                    "type": "boolean"
+                },
+                "systemInstruction": {
+                    "$ref": "#/definitions/geminiapi.Content"
+                },
+                "toolConfig": {
+                    "$ref": "#/definitions/geminiapi.ToolConfig"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Tool"
+                    }
+                }
+            }
+        },
+        "geminiapi.GenerateContentResponse": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Candidate"
+                    }
+                },
+                "modelVersion": {
+                    "type": "string"
+                },
+                "responseId": {
+                    "type": "string"
+                },
+                "usageMetadata": {
+                    "$ref": "#/definitions/geminiapi.UsageMetadata"
+                }
+            }
+        },
+        "geminiapi.GenerationConfig": {
+            "type": "object",
+            "properties": {
+                "candidateCount": {
+                    "description": "CandidateCount above 1 is refused with a 400.",
+                    "type": "integer"
+                },
+                "frequencyPenalty": {
+                    "type": "number"
+                },
+                "maxOutputTokens": {
+                    "type": "integer"
+                },
+                "presencePenalty": {
+                    "type": "number"
+                },
+                "responseJsonSchema": {
+                    "type": "object"
+                },
+                "responseMimeType": {
+                    "type": "string"
+                },
+                "responseModalities": {
+                    "description": "ResponseModalities other than TEXT are refused with a 400.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "responseSchema": {
+                    "type": "object"
+                },
+                "seed": {
+                    "type": "integer"
+                },
+                "stopSequences": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "temperature": {
+                    "type": "number"
+                },
+                "thinkingConfig": {
+                    "$ref": "#/definitions/geminiapi.ThinkingConfig"
+                },
+                "topP": {
+                    "type": "number"
+                }
+            }
+        },
+        "geminiapi.ModelInfo": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "displayName": {
+                    "type": "string"
+                },
+                "inputTokenLimit": {
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name is the resource name: \"models/\" followed by the model ID.",
+                    "type": "string"
+                },
+                "outputTokenLimit": {
+                    "type": "integer"
+                },
+                "supportedGenerationMethods": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "geminiapi.ModelsList": {
+            "type": "object",
+            "properties": {
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.ModelInfo"
+                    }
+                },
+                "nextPageToken": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Part": {
+            "type": "object",
+            "properties": {
+                "functionCall": {
+                    "$ref": "#/definitions/geminiapi.FunctionCall"
+                },
+                "functionResponse": {
+                    "$ref": "#/definitions/geminiapi.FunctionResponse"
+                },
+                "inlineData": {
+                    "$ref": "#/definitions/geminiapi.Blob"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "thought": {
+                    "description": "Thought marks model reasoning, as opposed to the answer.",
+                    "type": "boolean"
+                },
+                "thoughtSignature": {
+                    "description": "ThoughtSignature is opaque state Gemini 3 and later return on a part and\nrequire back unchanged when the conversation continues.",
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ResponseContent": {
+            "type": "object",
+            "properties": {
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.ResponsePart"
+                    }
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ResponsePart": {
+            "type": "object",
+            "properties": {
+                "functionCall": {
+                    "$ref": "#/definitions/geminiapi.FunctionCall"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "thought": {
+                    "type": "boolean"
+                },
+                "thoughtSignature": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ThinkingConfig": {
+            "type": "object",
+            "properties": {
+                "includeThoughts": {
+                    "type": "boolean"
+                },
+                "thinkingBudget": {
+                    "type": "integer"
+                },
+                "thinkingLevel": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Tool": {
+            "type": "object",
+            "properties": {
+                "functionDeclarations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.FunctionDeclaration"
+                    }
+                }
+            }
+        },
+        "geminiapi.ToolConfig": {
+            "type": "object",
+            "properties": {
+                "functionCallingConfig": {
+                    "$ref": "#/definitions/geminiapi.FunctionCallingConfig"
+                }
+            }
+        },
+        "geminiapi.UsageMetadata": {
+            "type": "object",
+            "properties": {
+                "cachedContentTokenCount": {
+                    "type": "integer"
+                },
+                "candidatesTokenCount": {
+                    "type": "integer"
+                },
+                "promptTokenCount": {
+                    "type": "integer"
+                },
+                "thoughtsTokenCount": {
+                    "type": "integer"
+                },
+                "totalTokenCount": {
+                    "type": "integer"
+                }
+            }
+        },
         "mcpgateway.CatalogFeature": {
             "type": "object",
             "properties": {
@@ -14282,7 +15045,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "attempts": {
-                    "description": "Attempts captures provider calls made for this logical request. SQL\nstores split this into audit_log_attempts; Mongo stores it embedded.",
+                    "description": "Attempts captures provider calls made for this logical request. SQL\nstores split this into request_log_attempts; Mongo stores it embedded.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/requestlog.AttemptSnapshot"
@@ -14504,7 +15267,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "audit": {
-                    "type": "boolean"
+                    "description": "Deprecated alias of request_logs, which was named audit through v0.2.5. Always equal to request_logs.",
+                    "type": "boolean",
+                    "x-deprecated": true
                 },
                 "budget": {
                     "type": "boolean"
@@ -14516,6 +15281,9 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "guardrails": {
+                    "type": "boolean"
+                },
+                "request_logs": {
                     "type": "boolean"
                 },
                 "usage": {
@@ -15832,6 +16600,10 @@ const docTemplate = `{
                 "resolved_model": {
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout is the per-attempt wait for upstream response\nheaders in seconds; omitted inherits.",
+                    "type": "integer"
+                },
                 "scope_kind": {
                     "type": "string"
                 },
@@ -15860,6 +16632,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/virtualmodels.Target"
                     }
+                },
+                "timeout": {
+                    "description": "Timeout is the per-attempt upstream timeout in seconds; omitted inherits.",
+                    "type": "integer"
                 },
                 "updated_at": {
                     "type": "string"
@@ -15912,6 +16688,10 @@ const docTemplate = `{
                     "description": "ReasoningEffort, when set, replaces the reasoning effort of every\nrequest sent upstream through this redirect or to this model, whatever\nthe client asked for. Empty leaves the client's value untouched.",
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in\nseconds, for every upstream attempt. Nil inherits.",
+                    "type": "integer"
+                },
                 "session_affinity": {
                     "description": "SessionAffinity keeps requests of one detected session on the target that\nserved it before, while that target stays available. Tri-state: nil means\nenabled (the default); explicit false restores stateless balancing.",
                     "type": "boolean"
@@ -15939,6 +16719,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/virtualmodels.Target"
                     }
+                },
+                "timeout": {
+                    "description": "Timeout overrides HTTP_TIMEOUT, in seconds, for every upstream attempt\nof a request routed through this redirect or to this model. Nil\ninherits (from the target model's policy, then the gateway default).",
+                    "type": "integer"
                 },
                 "updated_at": {
                     "type": "string"
@@ -16048,6 +16832,18 @@ const docTemplate = `{
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
+        },
+        "GeminiApiKey": {
+            "description": "A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only.",
+            "type": "apiKey",
+            "name": "x-goog-api-key",
+            "in": "header"
+        },
+        "GeminiQueryKey": {
+            "description": "A GoModel key in the query, as plain Gemini REST calls send theirs. Accepted on /v1beta routes only; prefer the header, since a URL can end up in the logs of a proxy.",
+            "type": "apiKey",
+            "name": "key",
+            "in": "query"
         }
     }
 }`

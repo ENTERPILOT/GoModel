@@ -2516,3 +2516,24 @@ func TestListPublicModels_HidesModerationModelsFromProvidersWithoutModerationSup
 	assert.True(t, got["openrouter/bare-model"])
 	assert.False(t, got["openrouter/omni-moderation-latest"], "moderation model should be hidden (provider has no moderation support)")
 }
+
+// A provider whose inventory is stale drops out of listings but stays
+// routable, so RoutableModelSelectors keeps its models.
+func TestRoutableModelSelectors_KeepsStaleProviders(t *testing.T) {
+	registry := NewModelRegistry()
+	for name, id := range map[string]string{"openai": "gpt-4o", "anthropic": "claude-3"} {
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{
+			name:           name,
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: id, Object: "model"}}},
+		}, name, name)
+	}
+	require.NoError(t, registry.Initialize(context.Background()))
+	registry.RecordAvailabilityCheck("anthropic", nil)
+	registry.markProviderInventoryStale("openai")
+	require.Len(t, registry.ListModelsWithProvider(), 1, "the stale provider is no longer listed")
+
+	assert.ElementsMatch(t, []core.ModelSelector{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "claude-3"},
+	}, registry.RoutableModelSelectors())
+}

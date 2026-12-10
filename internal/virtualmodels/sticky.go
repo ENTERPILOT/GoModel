@@ -130,6 +130,20 @@ func (s *stickySessions) repin(source, session, observed, chosen string) string 
 	return chosen
 }
 
+// set pins a session to chosen, or releases its pin when chosen is "",
+// whatever pin it holds. It is for a caller that has seen chosen serve the
+// session, which outranks a pin recorded when a target was merely picked.
+func (s *stickySessions) set(source, session, chosen string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := stickyKey{source: source, session: session}
+	if chosen == "" {
+		delete(s.entries, key)
+		return
+	}
+	s.setLocked(key, chosen, s.clock())
+}
+
 // setLocked writes a pin, making room for it first. The caller holds mu.
 func (s *stickySessions) setLocked(key stickyKey, qualified string, now time.Time) {
 	if _, exists := s.entries[key]; exists {

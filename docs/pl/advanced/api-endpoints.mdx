@@ -41,13 +41,13 @@ i [Usage API](/pl/advanced/usage-api).
 | `/v1/models/{model}`              | GET    | Pobiera jeden model po ID (`openai/gpt-4.1-mini`; ukośniki można wysłać bez zmian lub zakodowane procentowo). ID działające przy inferencji, takie jak samo `gpt-4.1-mini`, zwraca model, na który się rozwiązuje |
 | `/v1/audio/speech`                | POST   | Zamiana tekstu na mowę, zwraca binarne audio                                                                 |
 | `/v1/audio/transcriptions`        | POST   | Zamiana mowy na tekst z przesłanego pliku multipart                                                          |
-| `/v1/images/generations`          | POST   | Generowanie obrazów z promptu tekstowego (DALL·E, gpt-image-1, grok-2-image, Imagen, modele obrazów Gemini)                                     |
+| `/v1/images/generations`          | POST   | Generowanie obrazów z promptu tekstowego (DALL·E, gpt-image-2, grok-2-image, Imagen, modele obrazów Gemini)                                     |
 | `/v1/images/edits`                | POST   | Edycja obrazów / inpainting z przesłanego pliku multipart (obraz, opcjonalna maska, prompt)                  |
 | `/v1/moderations`                 | POST   | Moderacja treści dla tekstu i obrazów (OpenAI omni-moderation, Mistral moderation); `model` domyślnie `omni-moderation-latest` |
 | `/v1/realtime`                    | GET    | Upgrade do websocketa realtime speech-to-speech; `?call_id=` dołącza do istniejącego połączenia WebRTC/SIP jako kanał poboczny (gdy `REALTIME_ENABLED`) |
 | `/v1/realtime/calls`              | POST   | Wymiana SDP WebRTC dla realtime: oferta `application/sdp` z `?model=` albo pola multipart `sdp` + `session` (gdy `REALTIME_ENABLED`)            |
 | `/v1/realtime/client_secrets`     | POST   | Generuje efemeryczny sekret klienta realtime dla klientów przeglądarkowych, kierowany według `session.model` (gdy `REALTIME_ENABLED`)            |
-| `/v1/realtime/translations`       | GET    | Upgrade do websocketa tłumaczenia mowy w czasie rzeczywistym (np. `gpt-realtime-translate`); to samo co `/v1/realtime?intent=translation` (gdy `REALTIME_ENABLED`) |
+| `/v1/realtime/translations`       | GET    | Upgrade do websocketa tłumaczenia mowy w czasie rzeczywistym (np. `gpt-realtime-translate`, `gemini-3.5-live-translate-preview`); to samo co `/v1/realtime?intent=translation` (gdy `REALTIME_ENABLED`) |
 | `/v1/realtime/translations/calls` | POST   | Wymiana SDP WebRTC dla sesji tłumaczenia (gdy `REALTIME_ENABLED`)                                                                                |
 | `/v1/realtime/translations/client_secrets` | POST | Generuje efemeryczny sekret klienta dla sesji tłumaczenia (gdy `REALTIME_ENABLED`)                                                      |
 | `/v1/files`                       | POST   | Przesyła plik (multipart kompatybilny z OpenAI)                                                              |
@@ -61,9 +61,23 @@ i [Usage API](/pl/advanced/usage-api).
 | `/v1/batches/{id}/cancel`         | POST   | Anuluje oczekujący batch                                                                                     |
 | `/v1/batches/{id}/results`        | GET    | Pobiera natywne wyniki batcha, gdy są dostępne                                                               |
 
+Każdy element batcha, inline lub linia pliku wejściowego, musi wysyłać `POST`
+do `/v1/chat/completions`, `/v1/responses` albo `/v1/embeddings` (działają też
+niewersjonowane formy Azure, np. `/chat/completions`), aby gateway mógł
+sprawdzić dostęp do modelu i mające zastosowanie guardrails, zanim provider
+go wykona. Pole `method` można pominąć. Każdy inny element jest odrzucany z
+`400`: `/v1/completions`, `/v1/moderations` oraz endpointy obrazów i audio nie
+są akceptowane w batchu. Odrzucany jest też element, którego JSON powtarza
+klucz, zapisuje pole elementu inną wielkością liter (`Body`) albo którego body
+ma klucze najwyższego poziomu różniące się tylko wielkością liter. Batchowy
+`endpoint` podlega tej samej regule. Pełny URL, query lub końcowy ukośnik są
+akceptowane, a element jest przekazywany ze znormalizowaną ścieżką, np.
+`/v1/responses`.
+
 ### Sesje tłumaczenia w czasie rzeczywistym
 
-Modele tłumaczenia mowy (OpenAI `gpt-realtime-translate`) działają na własnym
+Modele tłumaczenia mowy (OpenAI `gpt-realtime-translate`, Gemini
+`gemini-3.5-live-translate-preview`) działają na własnym
 interfejsie sesji, więc gateway go odzwierciedla. Połącz się z `/v1/realtime/translations`
 – albo z `/v1/realtime?intent=translation`, co jest tą samą sesją – i ustaw
 język docelowy po otwarciu socketu:
@@ -79,17 +93,22 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 Sesje tłumaczenia używają własnych nazw zdarzeń (`session.input_audio_buffer.append`
 na wejściu, `session.output_audio.delta` i `session.output_transcript.delta` na wyjściu)
-i przyjmują audio PCM16 24 kHz. Ramki są przekazywane dosłownie, więc każdy klient napisany
-pod API tłumaczenia providera działa bez zmian.
+i przyjmują audio PCM16 24 kHz. Ramki OpenAI są przekazywane dosłownie, więc każdy klient
+napisany pod API tłumaczenia OpenAI działa bez zmian.
 
-Tłumaczenie jest obecnie interfejsem OpenAI. Skierowanie sesji tłumaczenia do
-providera, który go nie obsługuje, kończy się błędem 400, zamiast po cichu otworzyć
-w jej miejsce zwykłą sesję konwersacji.
+Gemini Live Translate ma własny protokół websocket. Gateway tłumaczy go na te zdarzenia
+i z powrotem, więc ten sam klient działa z
+`/v1/realtime/translations?model=gemini-3.5-live-translate-preview`; mapowanie zdarzeń
+i jego ograniczenia opisuje strona [Gemini](/pl/providers/gemini#tłumaczenie-w-czasie-rzeczywistym).
 
-Te sesje nie raportują zdarzeń użycia, więc gateway wycenia je na podstawie
+Skierowanie sesji tłumaczenia do providera lub modelu, który jej nie obsługuje, kończy się
+błędem 400, zamiast po cichu otworzyć w jej miejsce zwykłą sesję konwersacji.
+
+Sesje tłumaczenia OpenAI nie raportują zdarzeń użycia, więc gateway wycenia je na podstawie
 przekazanego audio wejściowego, według stawki modelu za sekundę wejścia. Wyjątkiem są
 połączenia tłumaczenia przez WebRTC: ich media nigdy nie przechodzą przez gateway,
-więc nie są mierzone.
+więc nie są mierzone. Sesje Gemini raportują użycie w tokenach, zapisywane raz,
+po zakończeniu sesji.
 
 ### Sesje transkrypcji w czasie rzeczywistym
 
@@ -106,12 +125,28 @@ tylko wtedy, gdy sesja nie zaraportowała własnego użycia, więc sesja nigdy n
 rozliczana dwukrotnie. Podobnie jak przy tłumaczeniu, połączenia WebRTC przesyłają
 media poza gatewayem i nie są mierzone.
 
+ElevenLabs Scribe Realtime (`scribe_v2_realtime`, `scribe_v3_live`) ma własny protokół
+WebSocket. Gateway tłumaczy go na te zdarzenia i z powrotem, więc ten sam klient działa
+z `/v1/realtime?model=scribe_v2_realtime`; mapowanie zdarzeń i jego ograniczenia opisuje
+strona [ElevenLabs](/pl/providers/elevenlabs).
+
 ## API kompatybilne z Anthropic
 
 | Endpoint                    | Metoda | Opis                                                                          |
 | --------------------------- | ------ | ----------------------------------------------------------------------------- |
 | `/v1/messages`              | POST   | Anthropic Messages API z tłumaczonym routingiem modeli (obsługa streamingu)   |
 | `/v1/messages/count_tokens` | POST   | Heurystyczne oszacowanie tokenów wejściowych Anthropic Messages               |
+
+## API kompatybilne z Gemini
+
+Beta; zobacz [Gemini API](/pl/advanced/gemini-api).
+
+| Endpoint                                        | Metoda | Opis                                                                 |
+| ----------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| `/v1beta/models/{model}:generateContent`        | POST   | Gemini `generateContent` z tłumaczonym routingiem modeli             |
+| `/v1beta/models/{model}:streamGenerateContent`  | POST   | Streaming `generateContent` jako server-sent events (`alt=sse`)      |
+| `/v1beta/models`                                | GET    | Katalog modeli w kształcie listy Gemini                              |
+| `/v1beta/models/{model}`                        | GET    | Jeden model w kształcie modelu Gemini                                |
 
 ## Decisions API
 
@@ -229,6 +264,18 @@ skonfigurowane upstreamowe serwery MCP (gdy `MCP_ENABLED`, domyślnie włączone
 | --------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `/mcp`          | POST, GET, DELETE | Zagregowany endpoint MCP; narzędzia/prompty w przestrzeniach nazw jako `{server}_{name}` |
 | `/mcp/{server}` | POST, GET, DELETE | Pojedynczy skonfigurowany serwer MCP z oryginalnymi nazwami narzędzi            |
+
+## Koszt w odpowiedzi
+
+Przy `USAGE_RESPONSE_COST_ENABLED=true` (domyślnie `false`) endpointy modeli
+zwracają koszt wyliczony przez GoModel dla requestu w kształcie OpenRouter:
+`usage.cost`, liczbę w USD zaokrągloną do 12 miejsc po przecinku, w obiekcie
+usage odpowiedzi buforowanych i każdego strumieniowanego eventu z usage
+(skumulowany dla dotychczasowego requestu: używaj ostatniego). Odpowiedzi
+buforowane niosą go też w nagłówkach `X-GoModel-Cost` i
+`X-GoModel-Cost-Currency`. Własny `usage.cost` upstreamu jest zastępowany, a gdy
+koszt jest nieznany – usuwany. Strona [Koszt w odpowiedzi](/pl/features/response-cost)
+opisuje obsługiwane endpointy, `cost_details` i to, co zwraca trafienie w cache.
 
 ## Endpointy administracyjne
 

@@ -611,7 +611,7 @@ run_release_budget_enforcement() {
   local req2="qa-budget-$artifact_prefix-$QA_SUFFIX-2"
   local budget_json_file="$QA_RUN_DIR/$artifact_prefix.budget.json"
   local usage_json_file="$QA_RUN_DIR/$artifact_prefix.usage.json"
-  local audit_json_file="$QA_RUN_DIR/$artifact_prefix.audit.json"
+  local request_log_json_file="$QA_RUN_DIR/$artifact_prefix.request-log.json"
   local headers_file="$QA_RUN_DIR/$artifact_prefix.headers"
   local body_file="$QA_RUN_DIR/$artifact_prefix.body"
 
@@ -647,17 +647,17 @@ run_release_budget_enforcement() {
   jq -e '.error.type == "rate_limit_error" and .error.code == "budget_exceeded" and (.error.message | test("budget exceeded"))' "$body_file" >/dev/null
 
   for _ in $(seq 1 10); do
-    curl -fsS "$base_url/admin/request-logs?search=$req2&limit=5" > "$audit_json_file"
+    curl -fsS "$base_url/admin/request-logs?search=$req2&limit=5" > "$request_log_json_file"
     if jq -e --arg request_id "$req2" --arg user_path "$leaf_path" '
       any(.entries[]?; .request_id == $request_id and .user_path == $user_path and .status_code == 429 and .error_type == "rate_limit_error")
-    ' "$audit_json_file" >/dev/null; then
+    ' "$request_log_json_file" >/dev/null; then
       break
     fi
     sleep 1
   done
   jq -e --arg request_id "$req2" --arg user_path "$leaf_path" '
     any(.entries[]?; .request_id == $request_id and .user_path == $user_path and .status_code == 429 and .error_type == "rate_limit_error")
-  ' "$audit_json_file" >/dev/null
+  ' "$request_log_json_file" >/dev/null
 
   curl -fsS -X POST "$base_url/admin/budgets/reset-one" \
     -H 'Content-Type: application/json' \
@@ -994,7 +994,7 @@ waits for it to be flushed before anchoring.
 if ! curl -fsS "$BASE_URL/admin/request-logs?limit=1" | jq -e '.entries | length >= 1' >/dev/null; then
   curl -fsS "$BASE_URL/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly QA_AUDIT_SEED_OK"}],"max_tokens":20}' >/dev/null
+    -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly QA_REQUEST_LOG_SEED_OK"}],"max_tokens":20}' >/dev/null
   for _ in $(seq 1 10); do
     if curl -fsS "$BASE_URL/admin/request-logs?limit=1" | jq -e '.entries | length >= 1' >/dev/null; then
       break
@@ -1002,9 +1002,9 @@ if ! curl -fsS "$BASE_URL/admin/request-logs?limit=1" | jq -e '.entries | length
     sleep 1
   done
 fi
-AUDIT_ID=$(curl -fsS "$BASE_URL/admin/request-logs?limit=1" | jq -er '.entries[0].id')
-curl -fsS "$BASE_URL/admin/request-logs/conversation?log_id=$AUDIT_ID&limit=5" \
-  | jq -e --arg audit_id "$AUDIT_ID" '.anchor_id == $audit_id and (.entries | type == "array" and length >= 1)' >/dev/null
+REQUEST_LOG_ID=$(curl -fsS "$BASE_URL/admin/request-logs?limit=1" | jq -er '.entries[0].id')
+curl -fsS "$BASE_URL/admin/request-logs/conversation?log_id=$REQUEST_LOG_ID&limit=5" \
+  | jq -e --arg log_id "$REQUEST_LOG_ID" '.anchor_id == $log_id and (.entries | type == "array" and length >= 1)' >/dev/null
 ```
 
 ### S12 Alias list endpoint
@@ -1736,9 +1736,9 @@ jq '.' "$BODY_FILE"
 grep -Eiq '^HTTP/.* 404 ' "$HEADERS_FILE"
 jq -e '.error.type == "not_found_error" and .error.code == "model_not_found"' "$BODY_FILE" >/dev/null
 sleep 6
-AUDIT_JSON_FILE="$QA_RUN_DIR/s61.audit.json"
-curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$AUDIT_JSON_FILE"
-jq --arg request_id "$REQUEST_ID" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,path,requested_model,resolved_model,provider,status_code,error_type}))}' "$AUDIT_JSON_FILE"
+REQUEST_LOG_JSON_FILE="$QA_RUN_DIR/s61.request-log.json"
+curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$REQUEST_LOG_JSON_FILE"
+jq --arg request_id "$REQUEST_ID" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,path,requested_model,resolved_model,provider,status_code,error_type}))}' "$REQUEST_LOG_JSON_FILE"
 jq -e --arg request_id "$REQUEST_ID" '
     any(.entries[]?;
       .request_id == $request_id
@@ -1747,7 +1747,7 @@ jq -e --arg request_id "$REQUEST_ID" '
       and .status_code == 404
       and .error_type == "not_found_error"
     )
-  ' "$AUDIT_JSON_FILE" >/dev/null
+  ' "$REQUEST_LOG_JSON_FILE" >/dev/null
 ```
 
 ### S62 Unsupported passthrough provider is still visible in request log search
@@ -1767,9 +1767,9 @@ jq '.' "$BODY_FILE"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error"' "$BODY_FILE" >/dev/null
 sleep 6
-AUDIT_JSON_FILE="$QA_RUN_DIR/s62.audit.json"
-curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$AUDIT_JSON_FILE"
-jq --arg request_id "$REQUEST_ID" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,path,requested_model,provider,status_code,error_type}))}' "$AUDIT_JSON_FILE"
+REQUEST_LOG_JSON_FILE="$QA_RUN_DIR/s62.request-log.json"
+curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$REQUEST_LOG_JSON_FILE"
+jq --arg request_id "$REQUEST_ID" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,path,requested_model,provider,status_code,error_type}))}' "$REQUEST_LOG_JSON_FILE"
 jq -e --arg request_id "$REQUEST_ID" '
     any(.entries[]?;
       .request_id == $request_id
@@ -1779,7 +1779,7 @@ jq -e --arg request_id "$REQUEST_ID" '
       and .status_code == 400
       and .error_type == "invalid_request_error"
     )
-  ' "$AUDIT_JSON_FILE" >/dev/null
+  ' "$REQUEST_LOG_JSON_FILE" >/dev/null
 ```
 
 ## 12. Authenticated runtime features
@@ -1951,11 +1951,11 @@ if ! AUTH_KEY_ID=$(jq -er '.id' "$QA_AUTH_KEY_JSON"); then
   exit 1
 fi
 WORKFLOW_ID=$(<"$QA_WORKFLOW_ID_FILE")
-AUDIT_JSON_FILE="$QA_RUN_DIR/s70.audit.json"
+REQUEST_LOG_JSON_FILE="$QA_RUN_DIR/s70.request-log.json"
 curl -fsS "$AUTH_BASE_URL/admin/request-logs?search=$QA_AUTH_REQ2&limit=5" \
   -H "$ADMIN_AUTH_HEADER" \
-  > "$AUDIT_JSON_FILE"
-jq --arg request_id "$QA_AUTH_REQ2" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,status_code,auth_method,auth_key_id,user_path,workflow_version_id,cache_type,bodies_omitted}))}' "$AUDIT_JSON_FILE"
+  > "$REQUEST_LOG_JSON_FILE"
+jq --arg request_id "$QA_AUTH_REQ2" '{total:(.entries|map(select(.request_id==$request_id))|length),entries:(.entries|map(select(.request_id==$request_id))|map({request_id,status_code,auth_method,auth_key_id,user_path,workflow_version_id,cache_type,bodies_omitted}))}' "$REQUEST_LOG_JSON_FILE"
 jq -e \
     --arg request_id "$QA_AUTH_REQ2" \
     --arg auth_key_id "$AUTH_KEY_ID" \
@@ -1971,10 +1971,10 @@ jq -e \
       and .cache_type == null
       and .bodies_omitted == true
     )
-  ' "$AUDIT_JSON_FILE" >/dev/null
-AUDIT_ID=$(jq -er --arg request_id "$QA_AUTH_REQ2" '[.entries[] | select(.request_id == $request_id)][0].id' "$AUDIT_JSON_FILE")
+  ' "$REQUEST_LOG_JSON_FILE" >/dev/null
+REQUEST_LOG_ID=$(jq -er --arg request_id "$QA_AUTH_REQ2" '[.entries[] | select(.request_id == $request_id)][0].id' "$REQUEST_LOG_JSON_FILE")
 DETAIL_JSON_FILE="$QA_RUN_DIR/s70.detail.json"
-curl -fsS "$AUTH_BASE_URL/admin/request-logs/detail?log_id=$AUDIT_ID" \
+curl -fsS "$AUTH_BASE_URL/admin/request-logs/detail?log_id=$REQUEST_LOG_ID" \
   -H "$ADMIN_AUTH_HEADER" \
   > "$DETAIL_JSON_FILE"
 jq -e '.data.response_body.choices[0].message.content == "QA_AUTH_CACHE_OFF_OK"' "$DETAIL_JSON_FILE" >/dev/null
@@ -2078,7 +2078,7 @@ BODY_FILE=$(mktemp "$QA_RUN_DIR/s76.body.XXXXXX")
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" -X POST "$AUTH_BASE_URL/admin/workflows" \
   -H "$ADMIN_AUTH_HEADER" \
   -H 'Content-Type: application/json' \
-  -d '{"scope_provider":"openai","scope_model":"gpt-4.1-mini","scope_user_path":"/team/../alpha","name":"qa-invalid-workflow-path","workflow_payload":{"schema_version":1,"features":{"cache":true,"audit":true,"usage":true,"guardrails":false},"guardrails":[]}}'
+  -d '{"scope_provider":"openai","scope_model":"gpt-4.1-mini","scope_user_path":"/team/../alpha","name":"qa-invalid-workflow-path","workflow_payload":{"schema_version":1,"features":{"cache":true,"request_logs":true,"usage":true,"guardrails":false},"guardrails":[]}}'
 sed -n '1,24p' "$HEADERS_FILE"
 sed -n '1,24p' "$BODY_FILE"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
@@ -2379,7 +2379,7 @@ Subscribes with a future cursor (no replay), waits past one heartbeat interval, 
 
 ```bash
 LIVE_OUT="$QA_RUN_DIR/s91.live.sse"
-curl -sS --no-buffer -N "$AUTH_BASE_URL/admin/live/logs?types=audit,usage&cursor=999999999" \
+curl -sS --no-buffer -N "$AUTH_BASE_URL/admin/live/logs?types=request_log,usage&cursor=999999999" \
   -H "$ADMIN_AUTH_HEADER" \
   --max-time 20 > "$LIVE_OUT" || true
 grep -cE '^event: reset' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
@@ -2388,15 +2388,20 @@ grep -cE '^event: heartbeat' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
 
 ### S92 Live preview emits request log + usage events for a fresh chat
 
-Opens an SSE subscription, triggers one chat completion with a unique request id, then asserts the captured stream contains an `audit.*` event whose JSON payload references that request id and at least one `usage.*` event.
+Opens an SSE subscription, triggers one chat completion with a unique request id, then asserts the captured stream contains a `request_log.*` event whose JSON payload references that request id and at least one `usage.*` event. A second subscription uses the deprecated `types=audit` alias and must get the same events under their old `audit.*` names.
 
 ```bash
 LIVE_OUT="$QA_RUN_DIR/s92.live.sse"
+LEGACY_LIVE_OUT="$QA_RUN_DIR/s92.live.legacy.sse"
 RID="qa-live-preview-$QA_SUFFIX"
-curl -sS --no-buffer -N "$AUTH_BASE_URL/admin/live/logs?types=audit,usage" \
+curl -sS --no-buffer -N "$AUTH_BASE_URL/admin/live/logs?types=request_log,usage" \
   -H "$ADMIN_AUTH_HEADER" \
   --max-time 18 > "$LIVE_OUT" &
 LIVE_PID=$!
+curl -sS --no-buffer -N "$AUTH_BASE_URL/admin/live/logs?types=audit,usage" \
+  -H "$ADMIN_AUTH_HEADER" \
+  --max-time 18 > "$LEGACY_LIVE_OUT" &
+LEGACY_LIVE_PID=$!
 sleep 1
 curl -fsS "$AUTH_BASE_URL/v1/chat/completions" \
   -H "$ADMIN_AUTH_HEADER" \
@@ -2405,11 +2410,21 @@ curl -fsS "$AUTH_BASE_URL/v1/chat/completions" \
   -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly QA_LIVE_PREVIEW_OK"}],"max_tokens":20}' \
   > "$QA_RUN_DIR/s92.chat.json"
 sleep 8
-kill "$LIVE_PID" 2>/dev/null || true
-wait "$LIVE_PID" 2>/dev/null || true
+kill "$LIVE_PID" "$LEGACY_LIVE_PID" 2>/dev/null || true
+wait "$LIVE_PID" "$LEGACY_LIVE_PID" 2>/dev/null || true
 assert_chat_response_contains "$QA_RUN_DIR/s92.chat.json" "openai" "QA_LIVE_PREVIEW_OK"
-grep -cE '^event: audit\.' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
+grep -cE '^event: request_log\.' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
 grep -cE '^event: usage\.' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
+if grep -qE '"audit\.[a-z]+"' "$LIVE_OUT"; then
+  echo "error: a types=request_log subscriber received a legacy audit.* name" >&2
+  exit 1
+fi
+grep -cE '^event: audit\.' "$LEGACY_LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
+grep -cE '"_live_state":"audit\.[a-z]+"' "$LEGACY_LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
+if grep -qE '^event: request_log\.|"_live_state":"request_log\.' "$LEGACY_LIVE_OUT"; then
+  echo "error: a types=audit subscriber received a request_log.* name" >&2
+  exit 1
+fi
 grep '^data: {' "$LIVE_OUT" | sed 's/^data: //' \
   | jq -e --arg rid "$RID" 'select(.. | strings? | tostring | contains($rid)) | .seq | type == "number"' \
   | head -n1 >/dev/null
@@ -2417,7 +2432,7 @@ grep '^data: {' "$LIVE_OUT" | sed 's/^data: //' \
 
 ### S93 Live preview type filter excludes off-list categories
 
-Subscribes with `types=usage` only, fires another chat, and asserts the captured stream contains `usage.*` events with no `audit.*` events leaking through.
+Subscribes with `types=usage` only, fires another chat, and asserts the captured stream contains `usage.*` events with no request log events leaking through, under either their `request_log.*` or their deprecated `audit.*` names.
 
 ```bash
 LIVE_OUT="$QA_RUN_DIR/s93.live.sse"
@@ -2438,8 +2453,8 @@ kill "$LIVE_PID" 2>/dev/null || true
 wait "$LIVE_PID" 2>/dev/null || true
 assert_chat_response_contains "$QA_RUN_DIR/s93.chat.json" "openai" "QA_LIVE_FILTER_OK"
 grep -cE '^event: usage\.' "$LIVE_OUT" | jq -R -e 'tonumber >= 1' >/dev/null
-if grep -qE '^event: audit\.' "$LIVE_OUT"; then
-  echo "error: audit.* event leaked through types=usage filter" >&2
+if grep -qE '^event: (request_log|audit)\.' "$LIVE_OUT"; then
+  echo "error: a request log event leaked through types=usage filter" >&2
   exit 1
 fi
 ```
@@ -2471,9 +2486,9 @@ timeout 0.4 curl -sS --no-buffer "$BASE_URL/v1/chat/completions" \
   -d '{"model":"gpt-4.1-mini","stream":true,"messages":[{"role":"user","content":"Write a 200 word poem about caches."}],"max_tokens":256}' \
   > "$QA_RUN_DIR/s95.partial.sse" 2>/dev/null || true
 sleep 6
-AUDIT_JSON_FILE="$QA_RUN_DIR/s95.audit.json"
-curl -fsS "$BASE_URL/admin/request-logs?search=$RID&limit=5" > "$AUDIT_JSON_FILE"
-jq --arg rid "$RID" '{entries:(.entries|map(select(.request_id==$rid))|map({request_id,status_code,stream,error_type,path}))}' "$AUDIT_JSON_FILE"
+REQUEST_LOG_JSON_FILE="$QA_RUN_DIR/s95.request-log.json"
+curl -fsS "$BASE_URL/admin/request-logs?search=$RID&limit=5" > "$REQUEST_LOG_JSON_FILE"
+jq --arg rid "$RID" '{entries:(.entries|map(select(.request_id==$rid))|map({request_id,status_code,stream,error_type,path}))}' "$REQUEST_LOG_JSON_FILE"
 jq -e --arg rid "$RID" '
     any(.entries[]?;
       .request_id == $rid
@@ -2481,7 +2496,7 @@ jq -e --arg rid "$RID" '
       and .stream == true
       and .error_type == "client_disconnected"
     )
-  ' "$AUDIT_JSON_FILE" >/dev/null
+  ' "$REQUEST_LOG_JSON_FILE" >/dev/null
 ```
 
 ## 18. Anthropic Messages API ingress
@@ -2735,25 +2750,25 @@ Checks that a `/v1/messages` request is recorded in the request log under the
 `/v1/messages` path and is searchable by request ID.
 
 ```bash
-REQUEST_ID="qa-messages-audit-$QA_SUFFIX"
+REQUEST_ID="qa-messages-request-log-$QA_SUFFIX"
 RESP_FILE="$QA_RUN_DIR/s109.messages.json"
 curl -fsS "$BASE_URL/v1/messages" \
   -H 'Content-Type: application/json' \
   -H "X-Request-ID: $REQUEST_ID" \
-  -d '{"model":"gpt-4.1-mini","max_tokens":24,"messages":[{"role":"user","content":"Reply with exactly QA_MESSAGES_AUDIT_OK"}]}' \
+  -d '{"model":"gpt-4.1-mini","max_tokens":24,"messages":[{"role":"user","content":"Reply with exactly QA_MESSAGES_REQUEST_LOG_OK"}]}' \
   > "$RESP_FILE"
-jq -e 'any(.content[]; .type == "text" and (.text | contains("QA_MESSAGES_AUDIT_OK")))' "$RESP_FILE" >/dev/null
+jq -e 'any(.content[]; .type == "text" and (.text | contains("QA_MESSAGES_REQUEST_LOG_OK")))' "$RESP_FILE" >/dev/null
 sleep 6
-AUDIT_JSON_FILE="$QA_RUN_DIR/s109.audit.json"
-curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$AUDIT_JSON_FILE"
-jq --arg rid "$REQUEST_ID" '{entries:(.entries|map(select(.request_id==$rid))|map({request_id,path,requested_model,provider,status_code,error_type}))}' "$AUDIT_JSON_FILE"
+REQUEST_LOG_JSON_FILE="$QA_RUN_DIR/s109.request-log.json"
+curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$REQUEST_LOG_JSON_FILE"
+jq --arg rid "$REQUEST_ID" '{entries:(.entries|map(select(.request_id==$rid))|map({request_id,path,requested_model,provider,status_code,error_type}))}' "$REQUEST_LOG_JSON_FILE"
 jq -e --arg rid "$REQUEST_ID" '
     any(.entries[]?;
       .request_id == $rid
       and .path == "/v1/messages"
       and .status_code == 200
     )
-  ' "$AUDIT_JSON_FILE" >/dev/null
+  ' "$REQUEST_LOG_JSON_FILE" >/dev/null
 ```
 
 ### S110 Text-to-speech returns binary audio
@@ -3548,25 +3563,25 @@ The request log entry for a labelled request carries the extracted labels in
 
 ```bash
 AUD_HDR="X-Qa-Audit-$QA_SUFFIX"
-RID="qa-tag-audit-$QA_SUFFIX"
+RID="qa-tag-request-log-$QA_SUFFIX"
 curl -fsS -X PUT "$BASE_URL/admin/tagging/settings" \
   -H 'Content-Type: application/json' \
   -d "{\"headers\":[{\"header\":\"$AUD_HDR\",\"prefix\":\"aud-\"}]}" >/dev/null
 curl -fsS "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
   -H "X-Request-ID: $RID" \
   -H "$AUD_HDR: aud-billing, aud-experiment" \
-  -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly QA_TAG_AUDIT_OK"}],"max_tokens":20}' >/dev/null
-AUDIT_FILE="$QA_RUN_DIR/s144.audit.json"
+  -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly QA_TAG_REQUEST_LOG_OK"}],"max_tokens":20}' >/dev/null
+REQUEST_LOG_FILE="$QA_RUN_DIR/s144.request-log.json"
 for _ in $(seq 1 15); do
-  curl -fsS "$BASE_URL/admin/request-logs?search=$RID&limit=3" > "$AUDIT_FILE"
-  if jq -e --arg r "$RID" 'any(.entries[]?; .request_id == $r)' "$AUDIT_FILE" >/dev/null; then
+  curl -fsS "$BASE_URL/admin/request-logs?search=$RID&limit=3" > "$REQUEST_LOG_FILE"
+  if jq -e --arg r "$RID" 'any(.entries[]?; .request_id == $r)' "$REQUEST_LOG_FILE" >/dev/null; then
     break
   fi
   sleep 1
 done
 jq -e --arg r "$RID" '
   any(.entries[]?; .request_id == $r and .data.labels == ["billing","experiment"])
-' "$AUDIT_FILE" >/dev/null
+' "$REQUEST_LOG_FILE" >/dev/null
 curl -fsS -X PUT "$BASE_URL/admin/tagging/settings" \
   -H 'Content-Type: application/json' -d '{"headers":[]}' >/dev/null
 ```
@@ -3794,7 +3809,7 @@ if jq -e '.providers[] | select(.name == "fireworks") | (.status != "healthy") a
   exit 0
 fi
 FIREWORKS_MODEL=$(curl -fsS "$BASE_URL/v1/models" \
-  | jq -er '[.data[].id | select(startswith("fireworks/"))] | (map(select(test("gpt-oss-120b$"))) + .)[0]')
+  | jq -er '[.data[].id | select(startswith("fireworks/"))] | (map(select(test("deepseek-v4p1-flash$"))) + .)[0]')
 RESP_FILE="$QA_RUN_DIR/s153.chat.json"
 curl -fsS "$BASE_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
@@ -3818,7 +3833,7 @@ if jq -e '.providers[] | select(.name == "fireworks") | (.status != "healthy") a
   exit 0
 fi
 FIREWORKS_MODEL=$(curl -fsS "$BASE_URL/v1/models" \
-  | jq -er '[.data[].id | select(startswith("fireworks/"))] | (map(select(test("gpt-oss-120b$"))) + .)[0]')
+  | jq -er '[.data[].id | select(startswith("fireworks/"))] | (map(select(test("deepseek-v4p1-flash$"))) + .)[0]')
 SSE_FILE="$QA_RUN_DIR/s154.chat.sse"
 curl -fsS --no-buffer "$BASE_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
@@ -4331,42 +4346,42 @@ SID=$(mcp_initialize "$BASE_URL/mcp" "$HEADERS_FILE" "$INIT_FILE")
 grep -Eiq '^x-content-type-options: *nosniff' "$HEADERS_FILE"
 mcp_initialized "$BASE_URL/mcp" "$SID"
 
-REQ_ID="qa-mcp-audit-$QA_SUFFIX"
+REQ_ID="qa-mcp-request-log-$QA_SUFFIX"
 CALL_HEADERS="$QA_RUN_DIR/s167.call.headers"
 mcp_post "$BASE_URL/mcp" "$SID" \
-  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"${QA_MCP_ALPHA_SLUG}_echo\",\"arguments\":{\"marker\":\"QA_MCP_AUDIT_BODY_OK\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"${QA_MCP_ALPHA_SLUG}_echo\",\"arguments\":{\"marker\":\"QA_MCP_REQUEST_LOG_BODY_OK\"}}}" \
   -H "X-Request-ID: $REQ_ID" \
   -D "$CALL_HEADERS" \
   > "$QA_RUN_DIR/s167.call.json"
 grep -Eiq '^x-content-type-options: *nosniff' "$CALL_HEADERS"
 
-AUDIT_FILE="$QA_RUN_DIR/s167.audit.json"
+REQUEST_LOG_FILE="$QA_RUN_DIR/s167.request-log.json"
 FOUND=0
 for _ in $(seq 1 15); do
-  curl -fsS "$BASE_URL/admin/request-logs?search=$REQ_ID&limit=5" > "$AUDIT_FILE"
+  curl -fsS "$BASE_URL/admin/request-logs?search=$REQ_ID&limit=5" > "$REQUEST_LOG_FILE"
   if jq -e --arg rid "$REQ_ID" --arg tool "${QA_MCP_ALPHA_SLUG}_echo" '
     any(.entries[]?;
       .request_id == $rid
       and .provider == "mcp"
       and .requested_model == $tool
       and .status_code == 200)
-  ' "$AUDIT_FILE" >/dev/null; then
+  ' "$REQUEST_LOG_FILE" >/dev/null; then
     FOUND=1
     break
   fi
   sleep 1
 done
 if [ "$FOUND" -ne 1 ]; then
-  jq '.' "$AUDIT_FILE" >&2 || true
+  jq '.' "$REQUEST_LOG_FILE" >&2 || true
   echo "error: MCP request log entry was not flushed for $REQ_ID" >&2
   exit 1
 fi
-AUDIT_ID=$(jq -er --arg rid "$REQ_ID" '[.entries[] | select(.request_id == $rid)][0].id' "$AUDIT_FILE")
+REQUEST_LOG_ID=$(jq -er --arg rid "$REQ_ID" '[.entries[] | select(.request_id == $rid)][0].id' "$REQUEST_LOG_FILE")
 DETAIL_FILE="$QA_RUN_DIR/s167.detail.json"
-curl -fsS "$BASE_URL/admin/request-logs/detail?log_id=$AUDIT_ID" > "$DETAIL_FILE"
+curl -fsS "$BASE_URL/admin/request-logs/detail?log_id=$REQUEST_LOG_ID" > "$DETAIL_FILE"
 jq -e '
-  ((.data.request_body | tojson) | contains("QA_MCP_AUDIT_BODY_OK"))
-  and ((.data.response_body | tojson) | (contains("echo:") and contains("QA_MCP_AUDIT_BODY_OK")))
+  ((.data.request_body | tojson) | contains("QA_MCP_REQUEST_LOG_BODY_OK"))
+  and ((.data.response_body | tojson) | (contains("echo:") and contains("QA_MCP_REQUEST_LOG_BODY_OK")))
 ' "$DETAIL_FILE" >/dev/null
 ```
 
@@ -5038,24 +5053,29 @@ curl -fsS -X PUT "$BASE_URL/admin/provider-credentials" \
   -H 'Content-Type: application/json' \
   -d "{\"name\":\"$PC_NAME\",\"type\":\"openai\",\"api_keys\":[\"sk-qa-secret-$QA_SUFFIX\"],\"base_url\":\"https://example.invalid/v1\",\"models\":[\"qa-cred-model-$QA_SUFFIX\"]}" \
   > "$BODY_FILE"
-jq -e --arg n "$PC_NAME" --arg m "qa-cred-model-$QA_SUFFIX" '
+PC_KEY="sk-qa-secret-$QA_SUFFIX"
+PC_MASK="${PC_KEY:0:5}***********${PC_KEY: -3}#1"
+jq -e --arg n "$PC_NAME" --arg m "qa-cred-model-$QA_SUFFIX" --arg mask "$PC_MASK" '
   .name == $n and .type == "openai" and .managed == false and .enabled == true
-  and (.api_keys | length == 1 and .[0] == "***********")
+  and (.api_keys == [$mask])
   and (.base_url == "https://example.invalid/v1")
   and (.models | index($m) != null)
 ' "$BODY_FILE" >/dev/null
 
 curl -fsS "$BASE_URL/admin/provider-credentials" \
-  | jq -e --arg n "$PC_NAME" 'any(.[]?; .name == $n and .managed == false and (.api_keys[0] == "***********"))' >/dev/null
+  | jq -e --arg n "$PC_NAME" --arg mask "$PC_MASK" 'any(.[]?; .name == $n and .managed == false and .api_keys == [$mask])' >/dev/null
 
 curl -fsS "$BASE_URL/admin/models" \
   | jq -e --arg n "$PC_NAME" --arg m "qa-cred-model-$QA_SUFFIX" 'any(.[]?; .provider_name == $n and .model.id == $m)' >/dev/null
 
-# Re-submitting the mask preserves the stored key (older dashboards send "***").
-curl -fsS -X PUT "$BASE_URL/admin/provider-credentials" \
-  -H 'Content-Type: application/json' \
-  -d "{\"name\":\"$PC_NAME\",\"type\":\"openai\",\"api_keys\":[\"***********\"],\"base_url\":\"https://example.invalid/v1\",\"models\":[\"qa-cred-model-$QA_SUFFIX\"]}" \
-  | jq -e --arg n "$PC_NAME" '.name == $n and (.api_keys[0] == "***********")' >/dev/null
+# Re-submitting a mask preserves the stored key: the slot-numbered mask the
+# API returns, and the bare mask older dashboards send.
+for MASK in "$PC_MASK" "***********"; do
+  curl -fsS -X PUT "$BASE_URL/admin/provider-credentials" \
+    -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$PC_NAME\",\"type\":\"openai\",\"api_keys\":[\"$MASK\"],\"base_url\":\"https://example.invalid/v1\",\"models\":[\"qa-cred-model-$QA_SUFFIX\"]}" \
+    | jq -e --arg n "$PC_NAME" --arg mask "$PC_MASK" '.name == $n and .api_keys == [$mask]' >/dev/null
+done
 
 curl -fsS -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/admin/provider-credentials/$PC_NAME" \
   | jq -R -e '. == "204"' >/dev/null
@@ -5169,15 +5189,17 @@ list with redaction, and delete.
 
 ```bash
 PC_NAME="qa-cred-parity-$QA_SUFFIX"
+PC_KEY="sk-qa-parity-$QA_SUFFIX"
+PC_MASK="${PC_KEY:0:5}***********${PC_KEY: -3}#1"
 
 for URL in "$PG_BASE_URL" "$MONGO_BASE_URL"; do
   curl -fsS -X PUT "$URL/admin/provider-credentials" \
     -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$PC_NAME\",\"type\":\"openai\",\"api_keys\":[\"sk-qa-parity-$QA_SUFFIX\"],\"models\":[\"qa-cred-parity-model-$QA_SUFFIX\"]}" \
-    | jq -e --arg n "$PC_NAME" '.name == $n and .managed == false and (.api_keys[0] == "***********")' >/dev/null
+    -d "{\"name\":\"$PC_NAME\",\"type\":\"openai\",\"api_keys\":[\"$PC_KEY\"],\"models\":[\"qa-cred-parity-model-$QA_SUFFIX\"]}" \
+    | jq -e --arg n "$PC_NAME" --arg mask "$PC_MASK" '.name == $n and .managed == false and .api_keys == [$mask]' >/dev/null
 
   curl -fsS "$URL/admin/provider-credentials" \
-    | jq -e --arg n "$PC_NAME" 'any(.[]?; .name == $n and .managed == false and (.api_keys[0] == "***********"))' >/dev/null
+    | jq -e --arg n "$PC_NAME" --arg mask "$PC_MASK" 'any(.[]?; .name == $n and .managed == false and .api_keys == [$mask])' >/dev/null
 
   curl -fsS -o /dev/null -w '%{http_code}' -X DELETE "$URL/admin/provider-credentials/$PC_NAME" \
     | jq -R -e '. == "204"' >/dev/null
@@ -5742,13 +5764,13 @@ another's output.
 
 Checks `POST /v1/images/generations`: a JSON request returns the OpenAI images
 envelope with inline base64 pixels, the `provider` field GoModel adds, and the
-token usage `gpt-image-1`-family models report.
+token usage `gpt-image`-family models report.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s208.images.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
+  -d '{"model":"gpt-image-2","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
 jq '{created,provider,size,quality,usage,data_count:(.data|length)}' "$RESP_FILE"
 [ "$HTTP" = "200" ]
 jq -e '
@@ -5802,7 +5824,7 @@ providers serve.
 SRC="qa-img-alias-$QA_SUFFIX"
 curl -fsS -X PUT "$BASE_URL/admin/virtual-models" \
   -H 'Content-Type: application/json' \
-  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-1-mini\",\"description\":\"qa images alias\"}" \
+  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-2\",\"description\":\"qa images alias\"}" \
   | jq -e --arg s "$SRC" '.source == $s and .kind == "redirect"' >/dev/null
 
 RESP_FILE="$QA_RUN_DIR/s210.alias.json"
@@ -5824,12 +5846,12 @@ jq -e '.provider == "gemini" and (.data[0].b64_json | type == "string" and lengt
 ### S211 Edit an uploaded image on OpenAI
 
 Checks `POST /v1/images/edits`: a multipart upload returns the same envelope,
-and `gpt-image-1`-family usage counts the uploaded pixels as input image tokens.
+and `gpt-image`-family usage counts the uploaded pixels as input image tokens.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s211.edits.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/edits" \
-  -F model=gpt-image-1-mini \
+  -F model=gpt-image-2 \
   -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=Paint the whole canvas solid blue' \
   -F size=1024x1024 \
@@ -5893,13 +5915,13 @@ img_gen_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_gen_error stream '{"model":"gpt-image-1-mini","prompt":"a circle","stream":true}' 400
+img_gen_error stream '{"model":"gpt-image-2","prompt":"a circle","stream":true}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unknown '{"model":"this-model-does-not-exist","prompt":"a circle"}' 404
 jq -e '.error.type == "not_found_error"' "$IMG_BODY" >/dev/null
 
-img_gen_error noprompt '{"model":"gpt-image-1-mini"}' 400
+img_gen_error noprompt '{"model":"gpt-image-2"}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("prompt"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unsupported '{"model":"anthropic/claude-sonnet-5","prompt":"a circle"}' 400
@@ -5924,11 +5946,11 @@ img_edit_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_edit_error noimage 400 -F model=gpt-image-1-mini -F 'prompt=a circle'
+img_edit_error noimage 400 -F model=gpt-image-2 -F 'prompt=a circle'
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("image"))' "$IMG_BODY" >/dev/null
 
 img_edit_error stream 400 \
-  -F model=gpt-image-1-mini -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
+  -F model=gpt-image-2 -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=a circle' -F stream=true
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
@@ -5964,7 +5986,7 @@ curl -fsS -o "$RESP_FILE" "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
   -H "X-Request-ID: $REQUEST_ID" \
   -H "X-GoModel-User-Path: $USER_PATH" \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
+  -d '{"model":"gpt-image-2","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
 jq -e '(.data[0].b64_json | length) > 0' "$RESP_FILE" >/dev/null
 
 USAGE_FILE="$QA_RUN_DIR/s215.usage.json"
@@ -5974,19 +5996,19 @@ jq -e --arg request_id "$REQUEST_ID" '
     .request_id == $request_id
     and .endpoint == "/v1/images/generations"
     and .provider == "openai"
-    and (.model | test("gpt-image-1-mini")))
+    and (.model | test("gpt-image-2")))
 ' "$USAGE_FILE" >/dev/null
 
-AUDIT_FILE="$QA_RUN_DIR/s215.audit.json"
+REQUEST_LOG_FILE="$QA_RUN_DIR/s215.request-log.json"
 DETAIL_FILE="$QA_RUN_DIR/s215.detail.json"
 for _ in $(seq 1 15); do
-  curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$AUDIT_FILE"
-  if jq -e --arg request_id "$REQUEST_ID" 'any(.entries[]?; .request_id == $request_id)' "$AUDIT_FILE" >/dev/null; then
+  curl -fsS "$BASE_URL/admin/request-logs?search=$REQUEST_ID&limit=5" > "$REQUEST_LOG_FILE"
+  if jq -e --arg request_id "$REQUEST_ID" 'any(.entries[]?; .request_id == $request_id)' "$REQUEST_LOG_FILE" >/dev/null; then
     break
   fi
   sleep 1
 done
-LOG_ID=$(jq -er --arg request_id "$REQUEST_ID" 'first(.entries[]? | select(.request_id == $request_id) | .id)' "$AUDIT_FILE")
+LOG_ID=$(jq -er --arg request_id "$REQUEST_ID" 'first(.entries[]? | select(.request_id == $request_id) | .id)' "$REQUEST_LOG_FILE")
 curl -fsS "$BASE_URL/admin/request-logs/detail?log_id=$LOG_ID" > "$DETAIL_FILE"
 jq '{path,status_code,response_images:.data.response_body.images}' "$DETAIL_FILE"
 jq -e '
@@ -6754,22 +6776,22 @@ curl -fsS -X PUT "$BASE_URL/admin/model-pricing-overrides" -H 'Content-Type: app
 curl -fsS -X PUT "$BASE_URL/admin/model-pricing-overrides" -H 'Content-Type: application/json' \
   -d "{\"selector\":\"$PROVIDER_SELECTOR\",\"pricing\":{\"input_per_mtok\":1,\"output_per_mtok\":1}}" >/dev/null
 
-RID="qa-s1-audit-$QA_SUFFIX"
+RID="qa-s1-request-log-$QA_SUFFIX"
 ANSWER_FILE="$QA_RUN_DIR/s237.answer.json"
 curl -fsS "$BASE_URL/v1/systemone" -H 'Content-Type: application/json' -H "X-Request-ID: $RID" \
   -d "{\"model\":\"jev/jev-latest\",\"state\":\"audit me\",\"questions\":$QA_SYSTEMONE_QUESTIONS}" > "$ANSWER_FILE"
 IN=$(jq -er '.usage.input_tokens' "$ANSWER_FILE")
 OUT=$(jq -er '.usage.output_tokens' "$ANSWER_FILE")
 
-AUDIT_FILE="$QA_RUN_DIR/s237.audit.json"
-wait_log_entry "$BASE_URL" audit "$RID" "$AUDIT_FILE"
+REQUEST_LOG_FILE="$QA_RUN_DIR/s237.request-log.json"
+wait_log_entry "$BASE_URL" audit "$RID" "$REQUEST_LOG_FILE"
 jq -e --arg rid "$RID" '
   any(.entries[]; .request_id == $rid
     and .path == "/v1/systemone" and .method == "POST" and .status_code == 200
     and .requested_model == "jev/jev-latest" and .resolved_model == "jev/jev-latest"
     and .provider == "jev" and .provider_name == "jev"
     and ([.data.attempts[]? | {kind, provider_name, success}] == [{"kind":"primary","provider_name":"jev","success":true}]))
-' "$AUDIT_FILE" >/dev/null
+' "$REQUEST_LOG_FILE" >/dev/null
 
 curl -fsS "$BASE_URL/admin/request-logs?search=$RID&limit=5&exclude_operation=systemone" \
   | jq -e '(.entries // []) | length == 0' >/dev/null
@@ -6845,16 +6867,16 @@ CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/systemone" -H 'Content-T
 assert_http_status 200 "$CODE" "$F"
 jq -e '.model == "kev-4b-e2e" and .mock.upstream == "kev" and .mock.received_model == "kev-latest"' "$F" >/dev/null
 
-AUDIT_FILE="$QA_RUN_DIR/s238.audit.json"
-wait_log_entry "$BASE_URL" audit "$RID" "$AUDIT_FILE"
-jq -c --arg rid "$RID" '.entries[] | select(.request_id == $rid) | [.data.attempts[] | {kind, provider_name, status_code, success}]' "$AUDIT_FILE"
+REQUEST_LOG_FILE="$QA_RUN_DIR/s238.request-log.json"
+wait_log_entry "$BASE_URL" audit "$RID" "$REQUEST_LOG_FILE"
+jq -c --arg rid "$RID" '.entries[] | select(.request_id == $rid) | [.data.attempts[] | {kind, provider_name, status_code, success}]' "$REQUEST_LOG_FILE"
 jq -e --arg rid "$RID" --arg fo "$FO" '
   any(.entries[]; .request_id == $rid
     and .requested_model == $fo and .resolved_model == "jev-kev/kev-latest" and .provider_name == "jev-kev"
     and .data.failover != null
     and ([.data.attempts[] | .provider_name] == ["jev-down","jev-kev"])
     and .data.attempts[0].success == false and .data.attempts[1].kind == "failover" and .data.attempts[1].success == true)
-' "$AUDIT_FILE" >/dev/null
+' "$REQUEST_LOG_FILE" >/dev/null
 
 USAGE_FILE="$QA_RUN_DIR/s238.usage.json"
 wait_log_entry "$BASE_URL" usage "$RID" "$USAGE_FILE"
@@ -6876,10 +6898,10 @@ CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/systemone" -H 'Content-T
   -H "X-Request-ID: $RID422" \
   -d "{\"model\":\"$FO422\",\"state\":\"x\",\"questions\":{\"q\":{\"type\":\"maybe\",\"instructions\":\"?\"}}}")
 assert_http_status 422 "$CODE" "$F"
-wait_log_entry "$BASE_URL" audit "$RID422" "$AUDIT_FILE"
+wait_log_entry "$BASE_URL" audit "$RID422" "$REQUEST_LOG_FILE"
 jq -e --arg rid "$RID422" '
   any(.entries[]; .request_id == $rid and .status_code == 422 and ([.data.attempts[] | .provider_name] == ["jev-kev"]))
-' "$AUDIT_FILE" >/dev/null
+' "$REQUEST_LOG_FILE" >/dev/null
 ```
 
 ### S239 Identical System One requests hit the exact response cache
@@ -6922,9 +6944,9 @@ for n in 3 4; do
   jq -e --argjson seq "$SEQ1" '.mock.request_seq > $seq' "$QA_RUN_DIR/s239.$n.json" >/dev/null
 done
 
-AUDIT_FILE="$QA_RUN_DIR/s239.audit.json"
-wait_log_entry "$AUTH_BASE_URL" audit "$RID2" "$AUDIT_FILE" -H "$ADMIN_AUTH_HEADER"
-jq -e --arg rid "$RID2" 'any(.entries[]; .request_id == $rid and .cache_type == "exact" and .status_code == 200 and .path == "/v1/systemone")' "$AUDIT_FILE" >/dev/null
+REQUEST_LOG_FILE="$QA_RUN_DIR/s239.request-log.json"
+wait_log_entry "$AUTH_BASE_URL" audit "$RID2" "$REQUEST_LOG_FILE" -H "$ADMIN_AUTH_HEADER"
+jq -e --arg rid "$RID2" 'any(.entries[]; .request_id == $rid and .cache_type == "exact" and .status_code == 200 and .path == "/v1/systemone")' "$REQUEST_LOG_FILE" >/dev/null
 
 USAGE_FILE="$QA_RUN_DIR/s239.usage.json"
 wait_log_entry "$AUTH_BASE_URL" usage "$RID1" "$USAGE_FILE" -H "$ADMIN_AUTH_HEADER"
@@ -6990,7 +7012,7 @@ jq -n --arg mask "$MASK" --arg block "$BLOCK" --arg path "$SCOPE_PATH" --arg nam
   description: "release e2e: System One state guardrails",
   workflow_payload: {
     schema_version: 2,
-    features: {cache: false, audit: true, usage: true, guardrails: true, failover: false},
+    features: {cache: false, request_logs: true, usage: true, guardrails: true, failover: false},
     steps: [{ref: $mask, phase: "prompt", step: 10}, {ref: $block, phase: "prompt", step: 20}]
   }
 }' | curl -fsS -X POST "$GR_BASE_URL/admin/workflows" -H 'Content-Type: application/json' -d @- \
@@ -7544,7 +7566,9 @@ done
 ### S250 LiteLLM virtual keys import by hash and keep working
 
 Runs on the auth gateway. The key is imported by the SHA-256 of its `sk-...`
-token, so the gateway never sees the token until a client sends it.
+token, so the gateway never sees the token until a client sends it. Its
+allowlist keeps the LiteLLM model group's name, so the key reaches the models
+behind the group only through the group.
 
 ```bash
 TOKEN="sk-qa$(openssl rand -hex 16)"
@@ -7574,15 +7598,15 @@ chat_as() {
     -d "{\"model\":\"$2\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($(openssl rand -hex 6))\"}],\"max_tokens\":64}"
 }
 
-# A LiteLLM model group is a virtual model; the allowlist stores what it routes to.
+# A LiteLLM model group is a virtual model; the allowlist keeps its name.
 curl -fsS -X PUT "$AUTH_BASE_URL/admin/virtual-models" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
   -d "{\"source\":\"$GROUP\",\"strategy\":\"round_robin\",\"targets\":[{\"model\":\"openai/gpt-6-luna\"},{\"model\":\"gemini/gemini-3.5-flash-lite\"}]}" >/dev/null
 CODE=$(import_key "{\"name\":\"qa-litellm-$QA_SUFFIX\",\"imported_from\":\"litellm\",\"secret_hash\":\"$HASH\",\"redacted_value\":\"sk-...${TOKEN: -4}\",\"user_path\":\"$IMPORT_PATH\",\"allowed_models\":[\"$GROUP\"]}" -H "$ADMIN_AUTH_HEADER")
 assert_http_status 201 "$CODE" "$F"
 cp "$F" "$QA_RUN_DIR/s250.created.json"
-jq -e --arg p "$IMPORT_PATH" --arg r "sk-...${TOKEN: -4}" '
+jq -e --arg p "$IMPORT_PATH" --arg r "sk-...${TOKEN: -4}" --arg g "$GROUP" '
   .imported_from == "litellm" and .active == true and .user_path == $p and .redacted_value == $r
-  and (.allowed_models | sort) == ["gemini/gemini-3.5-flash-lite", "openai/gpt-6-luna"]
+  and .allowed_models == [$g]
   and (has("value") | not)
 ' "$F" >/dev/null
 KEY_ID=$(jq -r '.id' "$F")
@@ -7594,11 +7618,14 @@ wait_log_entry "$AUTH_BASE_URL" usage "$RID" "$QA_RUN_DIR/s250.usage.json" -H "$
 jq -e --arg rid "$RID" --arg p "$IMPORT_PATH" 'any(.entries[]; .request_id == $rid and .user_path == $p)' "$QA_RUN_DIR/s250.usage.json" >/dev/null
 # Anthropic SDKs send the same token as x-api-key.
 curl -fsS "$AUTH_BASE_URL/v1/messages" -H "x-api-key: $TOKEN" -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
-  -d '{"model":"gpt-6-luna","max_tokens":64,"messages":[{"role":"user","content":"Reply with exactly OK"}]}' \
+  -d "{\"model\":\"$GROUP\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK\"}]}" \
   | jq -e '.type == "message"' >/dev/null
-CODE=$(chat_as "$TOKEN" "claude-haiku-4-5-20251001")
-assert_http_status 400 "$CODE" "$QA_RUN_DIR/s250.chat.json"
-jq -e '.error.code == "model_access_denied"' "$QA_RUN_DIR/s250.chat.json" >/dev/null
+# Neither a model behind the group nor any other model is reachable directly.
+for MODEL in openai/gpt-6-luna claude-haiku-4-5-20251001; do
+  CODE=$(chat_as "$TOKEN" "$MODEL")
+  assert_http_status 400 "$CODE" "$QA_RUN_DIR/s250.chat.json"
+  jq -e '.error.code == "model_access_denied"' "$QA_RUN_DIR/s250.chat.json" >/dev/null
+done
 CODE=$(chat_as "sk-qa-never-imported-$QA_SUFFIX" "gpt-6-luna")
 assert_http_status 401 "$CODE" "$QA_RUN_DIR/s250.chat.json"
 
@@ -7879,7 +7906,7 @@ reencrypt() {
 scratch_gateway_start "$DIR" 18087
 curl -fsS -X PUT "$GW/admin/provider-credentials" -H 'Content-Type: application/json' \
   -d "{\"name\":\"qa-enc-gem\",\"type\":\"gemini\",\"api_keys\":[\"$GEMINI_API_KEY\"],\"models\":[\"gemini-3.5-flash-lite\"]}" \
-  | jq -e '.api_keys == ["***********"]' >/dev/null
+  | jq -e '.api_keys | length == 1 and (.[0] | test("^.{5}[*]{11}.{3}#1$"))' >/dev/null
 [ "$(holds provider_credentials api_keys "$GEMINI_API_KEY")" = 1 ]
 scratch_gateway_stop "$DIR"
 
@@ -8520,7 +8547,7 @@ jq -n --arg judge "$JUDGE" --arg path "$SCOPE_PATH" --arg name "qa-judge-$S" '{
   scope_user_path: $path, name: $name, description: "release e2e: Jev judge",
   workflow_payload: {
     schema_version: 2,
-    features: {cache: false, audit: true, usage: true, guardrails: true, failover: false},
+    features: {cache: false, request_logs: true, usage: true, guardrails: true, failover: false},
     steps: [{ref: $judge, phase: "prompt", step: 10}]
   }
 }' | curl -fsS -X POST "$GR_BASE_URL/admin/workflows" -H 'Content-Type: application/json' -d @- \
@@ -8559,10 +8586,10 @@ jq -e --arg path "$SCOPE_PATH/agent/guardrails/$JUDGE" '
   any(.entries[]; .endpoint == "/v1/decisions" and .provider_name == "jev" and .user_path == $path and .input_tokens > 0)
 ' "$USAGE_FILE" >/dev/null
 
-AUDIT_FILE="$QA_RUN_DIR/s264.audit.json"
+REQUEST_LOG_FILE="$QA_RUN_DIR/s264.request-log.json"
 for _ in $(seq 1 20); do
-  curl -fsS "$GR_BASE_URL/admin/request-logs?search=$RID&limit=10" > "$AUDIT_FILE"
-  if jq -e '[.entries[]? | .path] | (index("/v1/decisions") != null and index("/v1/chat/completions") != null)' "$AUDIT_FILE" >/dev/null; then
+  curl -fsS "$GR_BASE_URL/admin/request-logs?search=$RID&limit=10" > "$REQUEST_LOG_FILE"
+  if jq -e '[.entries[]? | .path] | (index("/v1/decisions") != null and index("/v1/chat/completions") != null)' "$REQUEST_LOG_FILE" >/dev/null; then
     break
   fi
   sleep 1
@@ -8570,7 +8597,7 @@ done
 jq -e '
   any(.entries[]; .path == "/v1/decisions" and .status_code == 200 and .requested_model == "jev/jev-latest")
   and any(.entries[]; .path == "/v1/chat/completions" and .status_code == 400)
-' "$AUDIT_FILE" >/dev/null
+' "$REQUEST_LOG_FILE" >/dev/null
 
 # 0.93 is below a 0.95 threshold: the prompt reaches the chat model.
 put_judge 0.95
@@ -8822,4 +8849,297 @@ jq -e '([.voices[:9][].id] | sort) == (["alloy","ash","coral","echo","fable","no
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" "$BASE_URL/v1/audio/voices"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BODY_FILE" >/dev/null
+```
+
+## 46. API access limits and cross-tenant objects
+
+These scenarios cover endpoint limits on managed keys and user paths, the
+ownership checks on file references, and a concurrency slot released by a
+client that disconnects mid-stream.
+
+### S271 Managed key `api_access` limits endpoint groups and patterns
+
+Runs on the auth gateway. A key limited to `info` lists models but is refused
+chat and Messages with `403`. A key limited to one endpoint pattern calls only
+that endpoint, and not `/v1/models` either, since patterns do not include
+`info`. Unknown groups and `/admin` patterns are rejected, and an edit that
+sends a stale `expected_api_access` returns `409`.
+
+```bash
+KEYS_DIR="$QA_RUN_DIR/s271.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+cleanup_s271() {
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s271 EXIT
+F="$QA_RUN_DIR/s271.body.json"
+create_key() {
+  curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" \
+    -H 'Content-Type: application/json' -d "$1"
+}
+call() {
+  local key="$1" path="$2"
+  shift 2
+  curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+CHAT_BODY='{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly OK"}],"max_tokens":5}'
+EMBED_BODY='{"model":"text-embedding-3-small","input":"qa api access"}'
+
+CODE=$(create_key "{\"name\":\"qa-api-info-$QA_SUFFIX\",\"user_path\":\"/qa/api-access/$QA_SUFFIX\",\"api_access\":[\"info\"]}")
+assert_http_status 201 "$CODE" "$F"
+cp "$F" "$KEYS_DIR/info.json"
+jq -e '.api_access == ["info"] and .passthrough_access == false and .dashboard_access == false' "$F" >/dev/null
+INFO_ID=$(jq -er '.id' "$KEYS_DIR/info.json")
+INFO_KEY=$(jq -er '.value' "$KEYS_DIR/info.json")
+
+CODE=$(call "$INFO_KEY" /v1/models)
+assert_http_status 200 "$CODE" "$F"
+CODE=$(call "$INFO_KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 403 "$CODE" "$F"
+jq -e '.error.code == "api_access_denied"' "$F" >/dev/null
+CODE=$(call "$INFO_KEY" /v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+  -d '{"model":"gpt-4.1-mini","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 403 "$CODE" "$F"
+jq -e '.type == "error"' "$F" >/dev/null
+# Path spellings that are not the route reach no handler.
+# --path-as-is keeps curl from folding the dot segment before it is sent.
+for P in /v1//chat/completions /v1/./chat/completions /V1/chat/completions; do
+  CODE=$(call "$INFO_KEY" "$P" --path-as-is -H 'Content-Type: application/json' -d "$CHAT_BODY")
+  assert_http_status 404 "$CODE" "$F"
+done
+
+CODE=$(create_key "{\"name\":\"qa-api-embed-$QA_SUFFIX\",\"user_path\":\"/qa/api-access/$QA_SUFFIX\",\"api_access\":[\"POST /v1/embeddings\"]}")
+assert_http_status 201 "$CODE" "$F"
+cp "$F" "$KEYS_DIR/embed.json"
+EMBED_KEY=$(jq -er '.value' "$KEYS_DIR/embed.json")
+CODE=$(call "$EMBED_KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.data[0].embedding | length > 0' "$F" >/dev/null
+CODE=$(call "$EMBED_KEY" /v1/models)
+assert_http_status 403 "$CODE" "$F"
+CODE=$(call "$EMBED_KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 403 "$CODE" "$F"
+jq -e '.error.code == "api_access_denied"' "$F" >/dev/null
+
+for ACCESS in '["nope"]' '["/admin/auth-keys"]' '["GET /v1/../admin"]'; do
+  CODE=$(create_key "{\"name\":\"qa-api-bad-$QA_SUFFIX\",\"api_access\":$ACCESS}")
+  assert_http_status 400 "$CODE" "$F"
+done
+
+# A stale expected list is refused; the current one replaces the list.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/auth-keys/$INFO_ID/api-access" -H "$ADMIN_AUTH_HEADER" \
+  -H 'Content-Type: application/json' -d '{"api_access":["openai"],"expected_api_access":["standard"]}')
+assert_http_status 409 "$CODE" "$F"
+jq -e '.error.code == "api_access_changed"' "$F" >/dev/null
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/auth-keys/$INFO_ID/api-access" -H "$ADMIN_AUTH_HEADER" \
+  -H 'Content-Type: application/json' -d '{"api_access":["openai"],"expected_api_access":["info"]}')
+assert_http_status 200 "$CODE" "$F"
+jq -e '.api_access == ["openai"]' "$F" >/dev/null
+CODE=$(call "$INFO_KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S272 A user path's `api_access` limits every key under it
+
+Runs on the auth gateway. A user path limited to `info` and embeddings refuses
+chat to a `standard` key under it, and to a key in a child path, with
+`403 user_path_api_access_denied`. The key listing reports the path's list in
+`api_access_limits`. Clearing the path's list lifts the limit.
+
+```bash
+LIMIT_PATH="/qa/api-access-path/$QA_SUFFIX"
+KEYS_DIR="$QA_RUN_DIR/s272.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+cleanup_s272() {
+  curl -sS -o /dev/null -X DELETE "$AUTH_BASE_URL/admin/users?user_path=$LIMIT_PATH" -H "$ADMIN_AUTH_HEADER" || true
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s272 EXIT
+F="$QA_RUN_DIR/s272.body.json"
+call() {
+  local key="$1" path="$2"
+  shift 2
+  curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+CHAT_BODY="{\"model\":\"gpt-4.1-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($QA_SUFFIX)\"}],\"max_tokens\":5}"
+EMBED_BODY='{"model":"text-embedding-3-small","input":"qa path api access"}'
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH\",\"api_access\":[\"info\",\"POST /v1/embeddings\"]}")
+assert_http_status 200 "$CODE" "$F"
+# A path's list cannot name admin.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH/admin\",\"api_access\":[\"admin\"]}")
+assert_http_status 400 "$CODE" "$F"
+
+for NAME in parent child; do
+  KEY_PATH="$LIMIT_PATH"
+  [ "$NAME" = child ] && KEY_PATH="$LIMIT_PATH/child"
+  curl -fsS -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-path-$NAME-$QA_SUFFIX\",\"user_path\":\"$KEY_PATH\",\"api_access\":[\"standard\"]}" > "$KEYS_DIR/$NAME.json"
+  KEY=$(jq -er '.value' "$KEYS_DIR/$NAME.json")
+  CODE=$(call "$KEY" /v1/models)
+  assert_http_status 200 "$CODE" "$F"
+  CODE=$(call "$KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+  assert_http_status 200 "$CODE" "$F"
+  CODE=$(call "$KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+  assert_http_status 403 "$CODE" "$F"
+  jq -e --arg p "$LIMIT_PATH" '.error.code == "user_path_api_access_denied" and (.error.message | contains($p))' "$F" >/dev/null
+done
+
+PARENT_ID=$(jq -er '.id' "$KEYS_DIR/parent.json")
+curl -fsS "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" > "$F"
+jq -e --arg id "$PARENT_ID" --arg p "$LIMIT_PATH" '
+  [(if type == "array" then . else (.auth_keys // .keys // .data // []) end)[] | select(.id == $id)][0]
+  | any(.api_access_limits[]?; .user_path == $p and ((.api_access | sort) == (["info", "POST /v1/embeddings"] | sort)))
+' "$F" >/dev/null
+
+# [] clears the path's list.
+curl -fsS -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH\",\"api_access\":[]}" >/dev/null
+CODE=$(call "$(jq -er '.value' "$KEYS_DIR/child.json")" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S273 Files and file references stay inside their user path
+
+Runs on the auth gateway with two keys bound to sibling user paths. The owner
+uploads a batch input file; the other key cannot read it, start a batch from
+it, or hand its id to a model through chat, Responses, or Messages. Each
+attempt answers `404`, exactly as for an unknown id, before any provider runs.
+
+```bash
+OWNER_PATH="/qa/files/$QA_SUFFIX/owner"
+OTHER_PATH="/qa/files/$QA_SUFFIX/other"
+KEYS_DIR="$QA_RUN_DIR/s273.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+FILE_ID=""
+cleanup_s273() {
+  [ -z "$FILE_ID" ] || curl -sS -o /dev/null -X DELETE "$AUTH_BASE_URL/v1/files/$FILE_ID" -H "$ADMIN_AUTH_HEADER" || true
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s273 EXIT
+F="$QA_RUN_DIR/s273.body.json"
+for NAME in owner other; do
+  KEY_PATH="$OWNER_PATH"
+  [ "$NAME" = other ] && KEY_PATH="$OTHER_PATH"
+  curl -fsS -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-files-$NAME-$QA_SUFFIX\",\"user_path\":\"$KEY_PATH\"}" > "$KEYS_DIR/$NAME.json"
+done
+OWNER_KEY=$(jq -er '.value' "$KEYS_DIR/owner.json")
+OTHER_KEY=$(jq -er '.value' "$KEYS_DIR/other.json")
+as() {
+  local key="$1" method="$2" path="$3"
+  shift 3
+  curl -sS -o "$F" -w '%{http_code}' -X "$method" "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+
+CODE=$(as "$OWNER_KEY" POST '/v1/files?provider=openai' -F purpose=batch -F "file=@$QA_RUN_DIR/qa-openai-batch.jsonl")
+assert_http_status 200 "$CODE" "$F"
+FILE_ID=$(jq -er '.id' "$F")
+
+CODE=$(as "$OWNER_KEY" GET "/v1/files/$FILE_ID")
+assert_http_status 200 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" GET "/v1/files/$FILE_ID")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" GET /v1/files)
+assert_http_status 200 "$CODE" "$F"
+jq -e --arg id "$FILE_ID" 'all(.data[]?; .id != $id)' "$F" >/dev/null
+
+JSON=(-H 'Content-Type: application/json')
+CODE=$(as "$OTHER_KEY" POST /v1/batches "${JSON[@]}" \
+  -d "{\"input_file_id\":\"$FILE_ID\",\"endpoint\":\"/v1/chat/completions\",\"completion_window\":\"24h\"}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/chat/completions "${JSON[@]}" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Summarize\"},{\"type\":\"file\",\"file\":{\"file_id\":\"$FILE_ID\"}}]}]}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/responses "${JSON[@]}" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_output_tokens\":16,\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize\"},{\"type\":\"input_file\",\"file_id\":\"$FILE_ID\"}]}]}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/messages "${JSON[@]}" -H 'anthropic-version: 2023-06-01' \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"document\",\"source\":{\"type\":\"file\",\"file_id\":\"$FILE_ID\"}},{\"type\":\"text\",\"text\":\"Summarize\"}]}]}")
+assert_http_status 404 "$CODE" "$F"
+
+# The other key cannot delete it either; the owner can.
+CODE=$(as "$OTHER_KEY" DELETE "/v1/files/$FILE_ID")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OWNER_KEY" DELETE "/v1/files/$FILE_ID")
+assert_http_status 200 "$CODE" "$F"
+FILE_ID=""
+```
+
+### S274 A client that disconnects mid-stream frees its concurrency slot
+
+Runs on the main gateway with a one-request concurrency limit on a QA path.
+While a stream is open, a second request is refused with `429`; once the
+client drops the stream, the slot is released and the next request passes.
+The stream asks for far more output than the scenario needs, and the scenario
+fails if it ended before the client dropped it, so a stream that completed on
+its own cannot pass for a released slot.
+
+```bash
+RL_PATH="/qa/ratelimit/concurrent/$QA_SUFFIX"
+SSE_FILE="$QA_RUN_DIR/s274.stream.sse"
+F="$QA_RUN_DIR/s274.body.json"
+STREAM_PID=""
+cleanup_s274() {
+  [ -z "$STREAM_PID" ] || kill "$STREAM_PID" 2>/dev/null || true
+  curl -sS -o /dev/null -X DELETE "$BASE_URL/admin/rate-limits" -H 'Content-Type: application/json' \
+    -d "{\"user_path\":\"$RL_PATH\",\"limit_key\":{\"period\":\"concurrent\"}}" || true
+}
+trap cleanup_s274 EXIT
+curl -fsS -X PUT "$BASE_URL/admin/rate-limits" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$RL_PATH\",\"limit_key\":{\"period\":\"concurrent\"},\"max_requests\":1}" >/dev/null
+chat() {
+  curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -H "X-GoModel-User-Path: $RL_PATH" \
+    -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($1)\"}]}"
+}
+
+curl -sS --no-buffer "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+  -H "X-GoModel-User-Path: $RL_PATH" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"stream\":true,\"max_tokens\":8000,\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 3000, one number per line. ($QA_SUFFIX)\"}]}" \
+  > "$SSE_FILE" 2>/dev/null &
+STREAM_PID=$!
+for _ in $(seq 1 100); do
+  grep -q '^data: ' "$SSE_FILE" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q '^data: ' "$SSE_FILE"
+
+stream_open() {
+  kill -0 "$STREAM_PID" 2>/dev/null && ! grep -q '^data: \[DONE\]' "$SSE_FILE"
+}
+stream_open || { echo "error: the stream ended before the saturation check" >&2; exit 1; }
+
+CODE=$(chat "$QA_SUFFIX-blocked")
+assert_http_status 429 "$CODE" "$F"
+jq -e '.error.type == "rate_limit_error"' "$F" >/dev/null
+
+stream_open || { echo "error: the stream ended before the client dropped it" >&2; exit 1; }
+kill "$STREAM_PID" 2>/dev/null || true
+wait "$STREAM_PID" 2>/dev/null || true
+STREAM_PID=""
+if grep -q '^data: \[DONE\]' "$SSE_FILE"; then
+  echo "error: the stream completed before the client dropped it" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  CODE=$(chat "$QA_SUFFIX-after")
+  [ "$CODE" != 429 ] && break
+  sleep 0.1
+done
+assert_http_status 200 "$CODE" "$F"
 ```

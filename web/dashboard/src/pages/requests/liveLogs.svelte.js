@@ -26,7 +26,7 @@ import { untrack } from "svelte";
 import { apiFetch, getJSON, isAbortError } from "$lib/api/client.js";
 import { nextReconnect } from "$lib/api/eventStream.js";
 import { access } from "$lib/stores/access.svelte.js";
-import { readStored } from "$lib/utils/storage.js";
+import { readStoredRenamed } from "$lib/utils/storage.js";
 import { normalizeHiddenTypes } from "./request-operations.js";
 import { auth } from "$lib/stores/auth.svelte.js";
 import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
@@ -72,7 +72,7 @@ class LiveLogsStore {
   // Both live here so the live merge engine can fold displaced heads into a
   // thread's children.
   requestLogGroupSessions = $state(
-    readStored("gomodel_audit_group_sessions", "true") !== "false",
+    readStoredRenamed("gomodel_requests_group_sessions", "gomodel_audit_group_sessions", "true") !== "false",
   );
   requestThreadChildren = $state({});
   usageLogSearch = $state("");
@@ -168,12 +168,20 @@ class LiveLogsStore {
   }
 
   // DASHBOARD_LIVE_LOGS_ENABLED gates the stream (default true), and so does
-  // the credential: the stream is gateway-wide, so a key scoped to a user
-  // path gets no live entries. Request logging being off does not stop the
+  // the credential: the stream is gateway-wide and carries bodies, so only
+  // a credential reading request bodies over the whole gateway gets live
+  // entries (a key scoped to a user path gets none). Request logging being off does not stop the
   // stream — live entries are exactly what the dashboard shows when
   // persistence is off.
   liveLogsEnabled() {
-    return runtimeConfig.liveLogsVisible() && !access.scoped;
+    return runtimeConfig.liveLogsVisible() && access.canGlobally("request_bodies:read");
+  }
+
+  // canReadBodies reports whether the credential may load an entry's detail,
+  // conversation, and media (request_bodies:read over the entry's user
+  // path). The list itself needs only request_logs:read.
+  canReadBodies(entry) {
+    return access.allowsListed(entry && entry.user_path, "request_bodies:read");
   }
 
   async startLiveLogs() {
@@ -280,7 +288,7 @@ class LiveLogsStore {
   }
 
   async fetchRequestEntryDetail(entry) {
-    if (!this.requestEntryShouldFetchDetail(entry)) return;
+    if (!this.canReadBodies(entry) || !this.requestEntryShouldFetchDetail(entry)) return;
     const id = String(entry.id || "").trim();
     if (!id) return;
     entry._detail_loading = true;
@@ -296,7 +304,7 @@ class LiveLogsStore {
       if (!result.ok) {
         return;
       }
-      detailEntry = this.mergeLiveRequestEntry(result.data, "audit.detail") || detailEntry;
+      detailEntry = this.mergeLiveRequestEntry(result.data, "request_log.detail") || detailEntry;
     } catch (e) {
       console.error("Failed to fetch request log detail:", e);
     } finally {
@@ -350,7 +358,7 @@ $effect.root(() => {
 
 function readStoredHiddenTypes() {
   try {
-    return normalizeHiddenTypes(JSON.parse(readStored("gomodel_audit_hidden_types", "[]")));
+    return normalizeHiddenTypes(JSON.parse(readStoredRenamed("gomodel_requests_hidden_types", "gomodel_audit_hidden_types", "[]")));
   } catch {
     return [];
   }

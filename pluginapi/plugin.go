@@ -23,6 +23,9 @@ type Plugin interface {
 // RequestHook runs after authentication and session detection, before model
 // resolution. Edits made to x.Prompt affect routing; Meta routing fields are
 // still empty at this point.
+//
+// The host does not call this hook yet: a plugin that implements it loads and
+// is listed, but OnRequest never runs. See docs/adr/0012-plugin-system.md §10.
 type RequestHook interface {
 	OnRequest(ctx context.Context, x *Exchange) (Decision, error)
 }
@@ -60,6 +63,9 @@ type RouteStrategy interface {
 
 // CompleteHook runs after the client response is fully written. It never
 // blocks the client; panics and slow calls are logged only.
+//
+// The host does not call this hook yet: a plugin that implements it loads and
+// is listed, but OnComplete never runs. See docs/adr/0012-plugin-system.md §10.
 type CompleteHook interface {
 	OnComplete(ctx context.Context, x *Exchange)
 }

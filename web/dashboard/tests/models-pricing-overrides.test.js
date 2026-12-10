@@ -105,3 +105,10 @@ test("payload parses valid rows into a selector-ready pricing patch", () => {
     pricing: { input_per_mtok: 1.25 },
   });
 });
+
+test("payload accepts numeric 0 as a valid price", () => {
+  assert.deepEqual(
+    buildPricingOverridePayload([{ id: "1", field: "input_per_mtok", value: 0 }], []),
+    { pricing: { input_per_mtok: 0 } },
+  );
+});

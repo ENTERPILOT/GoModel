@@ -4,6 +4,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   aliasRowCanRemove,
@@ -16,6 +18,10 @@ import {
   rowIsManaged,
   rowRedirectCanRemove,
   rowAnchorID,
+  rowSlowdown,
+  rowUpstreamTimeouts,
+  slowdownLabel,
+  upstreamTimeoutsLabel,
 } from "../src/pages/models/displayRows.js";
 import {
   qualifiedModelName,
@@ -25,6 +31,7 @@ import {
   initialRenderStep,
 } from "../src/pages/models/renderBatching.js";
 import {
+  aliasRouting,
   aliasTargetLabel,
   mapRedirectView,
   maskingFailsOver,
@@ -41,18 +48,20 @@ import {
   defaultVirtualModelForm,
   formatParamsJSON,
   parseParamsJSON,
+  parseTimeoutSeconds,
   removePrimaryTarget,
   virtualModelTargetOptions,
   vmFormHasPrimaryTarget,
   vmFormIsRedirect,
   vmFormParamsValid,
   vmFormSelfOnly,
-  vmFormShowBalancingOptions,
+  vmFormShowFailoverOption,
   vmFormShowTargetEffort,
   vmFormShowWeights,
   vmFormTargetColumns,
   vmFormStrategyPending,
   vmFormSupportsSlowdown,
+  vmFormTimeoutsValid,
   vmRoutingSummary,
 } from "../src/pages/models/vmForm.js";
 
@@ -219,6 +228,48 @@ test("mapRedirectView keeps load-balanced targets, strategy, and labels them", (
   assert.equal(alias.targets[1].weight, 2);
   assert.equal(alias.strategy, "round_robin");
   assert.equal(aliasTargetLabel(alias), "openai/gpt-4o, groq/llama · Round-robin");
+});
+
+test("aliasRouting names two targets in the row and keeps the full list", () => {
+  const pool = mapRedirectView({
+    source: "cheap",
+    kind: "redirect",
+    targets: [
+      { provider: "groq", model: "llama" },
+      { provider: "gemini", model: "flash-lite" },
+      { provider: "bailian", model: "qwen-flash" },
+      { provider: "openai", model: "gpt-luna" },
+    ],
+    strategy: "cost",
+    enabled: true,
+    valid: true,
+  });
+  assert.deepEqual(aliasRouting(pool), {
+    kind: "cost",
+    label: "Lowest cost",
+    targets: "groq/llama, gemini/flash-lite +2",
+    all: "groq/llama, gemini/flash-lite, bailian/qwen-flash, openai/gpt-luna",
+  });
+
+  // The filter still finds the row by a target the row has no room to show.
+  const rows = buildDisplayModels({ models: [], aliases: [pool], virtualModelsAvailable: true });
+  assert.equal(filterDisplayModels(rows, "gpt-luna").length, 1);
+
+  // A plain alias has one target and no strategy to show.
+  const plain = mapRedirectView({
+    source: "default",
+    kind: "redirect",
+    targets: [{ provider: "openai", model: "gpt-luna" }],
+    strategy: "round_robin",
+    enabled: true,
+    valid: true,
+  });
+  assert.deepEqual(aliasRouting(plain), {
+    kind: "",
+    label: "",
+    targets: "openai/gpt-luna",
+    all: "openai/gpt-luna",
+  });
 });
 
 test("buildDisplayModels combines source-backed redirects with the concrete model row", () => {
@@ -993,7 +1044,7 @@ test("removePrimaryTarget clears the primary when it is the only target", () => 
   assert.equal(vmFormIsRedirect(form), false);
 });
 
-test("strategy is always shown; weights and balancing options follow targets and strategy", () => {
+test("strategy is always shown; weights and the failover option follow targets and strategy", () => {
   // Single target: nothing balances yet, so the strategy carries a hint.
   let form = { target_model: "openai/gpt-4o", targets: [], strategy: "round_robin" };
   assert.equal(vmFormStrategyPending(form), true);
@@ -1007,23 +1058,39 @@ test("strategy is always shown; weights and balancing options follow targets and
   };
   assert.equal(vmFormStrategyPending(form), false);
   assert.equal(vmFormShowWeights(form), true);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Cost: weights disappear, the balancing options stay.
+  // Cost: weights disappear, the failover option stays.
   form.strategy = "cost";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Failover is a priority list: no weights, no session keeping (the primary
-  // is always retried first) and no failover opt-out (it always fails over).
+  // Failover is a priority list: no weights and no failover opt-out (it
+  // always fails over). Session keeping stays: it holds a session on the
+  // fallback that served it.
   form.strategy = "failover";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), false);
+  assert.equal(vmFormShowFailoverOption(form), false);
 
   // A blank second row already counts as a second target for the hint.
   const blank = defaultVirtualModelForm();
   blank.targets = [{ model: "", weight: 1 }];
   assert.equal(vmFormStrategyPending(blank), false);
+});
+
+test("session keeping is offered for every strategy, failover included", () => {
+  // Under failover it keeps a session on the fallback that served it, so the
+  // checkbox must not sit inside any conditional block of the editor.
+  const source = readFileSync(
+    fileURLToPath(new URL("../src/pages/models/VirtualModelEditor.svelte", import.meta.url)),
+    "utf8",
+  );
+  const at = source.indexOf("bind:checked={vm.vmForm.session_affinity}");
+  assert.ok(at > 0, "editor renders the session keeping checkbox");
+  const before = source.slice(0, at);
+  const opened = (before.match(/\{#if /g) || []).length;
+  const closed = (before.match(/\{\/if\}/g) || []).length;
+  assert.equal(opened, closed, "session keeping checkbox is not conditional");
 });
 
 test("vmRoutingSummary spells out the effect on the source, warning when a real model is replaced", () => {
@@ -1656,4 +1723,279 @@ test("buildDisplayModels matches a virtual model to a row by its exact, case-sen
   const exactRow = exact.find((row) => row.key === "model:openai/gpt-5");
   assert.equal(exactRow.masking_alias.name, " openai/gpt-5 ");
   assert.equal(exact.filter((row) => row.is_alias).length, 0);
+});
+
+test("parseTimeoutSeconds accepts blank or whole seconds from 1 to 86400", () => {
+  const cases = [
+    { input: "", want: null },
+    { input: null, want: null },
+    { input: undefined, want: null },
+    { input: "  ", want: null },
+    { input: 1, want: 1 },
+    { input: "30", want: 30 },
+    { input: 86400, want: 86400 },
+    { input: 0, want: NaN },
+    { input: -5, want: NaN },
+    { input: 86401, want: NaN },
+    { input: 1.5, want: NaN },
+    { input: "abc", want: NaN },
+  ];
+  for (const { input, want } of cases) {
+    assert.equal(parseTimeoutSeconds(input), want, `input ${JSON.stringify(input)}`);
+  }
+});
+
+test("default form leaves timeouts empty so they inherit", () => {
+  const form = defaultVirtualModelForm();
+  assert.equal(form.timeout, "");
+  assert.equal(form.response_header_timeout, "");
+});
+
+test("save payload carries timeouts only when set", () => {
+  const configured = buildVirtualModelSavePayload(
+    {
+      source: "extract",
+      target_model: "openai/gpt-4o",
+      targets: [],
+      timeout: 600,
+      response_header_timeout: "120",
+      enabled: true,
+    },
+    "",
+    "create",
+  );
+  assert.equal(configured.payload.timeout, 600);
+  assert.equal(configured.payload.response_header_timeout, 120);
+
+  const inherited = buildVirtualModelSavePayload(
+    {
+      source: "extract",
+      target_model: "openai/gpt-4o",
+      targets: [],
+      timeout: "",
+      response_header_timeout: null,
+      enabled: true,
+    },
+    "",
+    "create",
+  );
+  assert.equal(Object.hasOwn(inherited.payload, "timeout"), false);
+  assert.equal(Object.hasOwn(inherited.payload, "response_header_timeout"), false);
+
+  const policy = buildVirtualModelSavePayload(
+    { source: "openai/text-embedding-3-small", target_model: "", timeout: 10, enabled: true },
+    "",
+    "create",
+  );
+  assert.equal(policy.payload.timeout, 10);
+});
+
+test("save payload drops timeouts on provider-wide and global policies", () => {
+  for (const source of ["openai/", "/"]) {
+    const { payload } = buildVirtualModelSavePayload(
+      { source, target_model: "", timeout: 30, response_header_timeout: 10, enabled: true },
+      "",
+      "create",
+    );
+    assert.equal(Object.hasOwn(payload, "timeout"), false, source);
+    assert.equal(Object.hasOwn(payload, "response_header_timeout"), false, source);
+  }
+});
+
+test("vmFormTimeoutsValid rejects out-of-range timeouts on models and redirects only", () => {
+  const cases = [
+    { form: { source: "fast", target_model: "openai/gpt-4o", timeout: 30 }, want: true },
+    { form: { source: "fast", target_model: "openai/gpt-4o", timeout: "" }, want: true },
+    { form: { source: "fast", target_model: "openai/gpt-4o", timeout: 0 }, want: false },
+    {
+      form: { source: "fast", target_model: "openai/gpt-4o", response_header_timeout: 86401 },
+      want: false,
+    },
+    { form: { source: "openai/gpt-4o", target_model: "", timeout: 2.5 }, want: false },
+    // Hidden on provider-wide policies, so a stale value never blocks a save.
+    { form: { source: "openai/", target_model: "", timeout: 0 }, want: true },
+  ];
+  for (const { form, want } of cases) {
+    assert.equal(vmFormTimeoutsValid(form), want, JSON.stringify(form));
+  }
+});
+
+test("splitVirtualModelViews parses timeouts on redirects and policies", () => {
+  const { aliases, policies } = splitVirtualModelViews([
+    { kind: "redirect", source: "fast", target: { model: "gpt-4o" }, timeout: 15 },
+    {
+      kind: "policy",
+      source: "openai/gpt-4o",
+      response_header_timeout: 20,
+    },
+  ]);
+  assert.equal(aliases[0].timeout, 15);
+  assert.equal(aliases[0].response_header_timeout, null);
+  assert.equal(policies[0].timeout, null);
+  assert.equal(policies[0].response_header_timeout, 20);
+});
+
+test("toggle payloads preserve configured timeouts", () => {
+  const alias = buildAliasTogglePayload({
+    name: "fast",
+    target_model: "openai/gpt-4o",
+    timeout: 15,
+    response_header_timeout: null,
+    enabled: true,
+  });
+  assert.equal(alias.timeout, 15);
+  assert.equal(Object.hasOwn(alias, "response_header_timeout"), false);
+
+  const { method, payload } = buildModelTogglePayload(
+    "openai/gpt-4o",
+    { selector: "openai/gpt-4o", user_paths: [], enabled: false, response_header_timeout: 20 },
+    { selector: "openai/gpt-4o", default_enabled: true, effective_enabled: false },
+  );
+  assert.equal(method, "PUT");
+  assert.equal(payload.enabled, true);
+  assert.equal(payload.response_header_timeout, 20);
+});
+
+test("rowUpstreamTimeouts shows a masking redirect's timeouts before the model's policies", () => {
+  const modelPolicy = { source: "gpt-4o", timeout: 120, response_header_timeout: 30 };
+  const elsewhere = { name: "openai/gpt-4o", targets: [{ provider: "azure", model: "gpt-4o" }] };
+  const failover = {
+    name: "openai/gpt-4o",
+    strategy: "failover",
+    targets: [{ provider: "openai", model: "gpt-4o" }, { provider: "azure", model: "gpt-4o" }],
+  };
+  const none = { timeout_source: "", response_header_timeout_source: "" };
+  const cases = [
+    {
+      name: "alias row",
+      row: { is_alias: true, alias: { timeout: 30, response_header_timeout: null } },
+      want: { ...none, timeout: 30, response_header_timeout: null },
+    },
+    {
+      name: "a redirect elsewhere replaces the model's own policies",
+      row: {
+        masking_alias: { ...elsewhere, timeout: 30 },
+        access: { override: { timeout: 60, response_header_timeout: 10 }, model_policy: modelPolicy },
+      },
+      want: { ...none, timeout: 30, response_header_timeout: null },
+    },
+    {
+      name: "a failover redirect that serves the model keeps its policies",
+      row: {
+        masking_alias: { ...failover, timeout: 30 },
+        access: { override: {}, model_policy: modelPolicy },
+      },
+      want: {
+        timeout: 30,
+        timeout_source: "",
+        response_header_timeout: 30,
+        response_header_timeout_source: "gpt-4o",
+      },
+    },
+    {
+      name: "exact policy without a masking redirect",
+      row: { access: { override: { timeout: 60, response_header_timeout: 10 } } },
+      want: { ...none, timeout: 60, response_header_timeout: 10 },
+    },
+    {
+      name: "the model-wide policy fills what the exact policy leaves unset",
+      row: { access: { override: { timeout: 60 }, model_policy: modelPolicy } },
+      want: {
+        timeout: 60,
+        timeout_source: "",
+        response_header_timeout: 30,
+        response_header_timeout_source: "gpt-4o",
+      },
+    },
+    {
+      name: "model-wide policy alone",
+      row: { access: { model_policy: modelPolicy } },
+      want: {
+        timeout: 120,
+        timeout_source: "gpt-4o",
+        response_header_timeout: 30,
+        response_header_timeout_source: "gpt-4o",
+      },
+    },
+    {
+      name: "nothing configured",
+      row: { access: {} },
+      want: { ...none, timeout: null, response_header_timeout: null },
+    },
+  ];
+  for (const { name, row, want } of cases) {
+    assert.deepEqual(rowUpstreamTimeouts(row), want, name);
+  }
+});
+
+test("rowSlowdown shows a masking redirect's slowdown before the model's policies", () => {
+  const modelPolicy = { source: "gpt-4o", slowdown: 0.5 };
+  const elsewhere = { name: "openai/gpt-4o", targets: [{ provider: "azure", model: "gpt-4o" }] };
+  const failover = {
+    name: "openai/gpt-4o",
+    strategy: "failover",
+    targets: [{ provider: "openai", model: "gpt-4o" }, { provider: "azure", model: "gpt-4o" }],
+  };
+  const cases = [
+    { name: "alias row", row: { is_alias: true, alias: { slowdown: 2 } }, want: { value: 2, source: "" } },
+    {
+      name: "masking redirect",
+      row: { masking_alias: { ...elsewhere, slowdown: 1 }, access: { override: { slowdown: 2 } } },
+      want: { value: 1, source: "" },
+    },
+    {
+      name: "a redirect elsewhere replaces the model's own policies",
+      row: { masking_alias: elsewhere, access: { override: { slowdown: 2 }, model_policy: modelPolicy } },
+      want: { value: null, source: "" },
+    },
+    {
+      name: "a failover redirect that serves the model keeps its policies",
+      row: { masking_alias: failover, access: { override: {}, model_policy: modelPolicy } },
+      want: { value: 0.5, source: "gpt-4o" },
+    },
+    {
+      name: "exact policy",
+      row: { access: { override: { slowdown: 2 }, model_policy: modelPolicy } },
+      want: { value: 2, source: "" },
+    },
+    {
+      name: "an exact zero disables the model-wide slowdown",
+      row: { access: { override: { slowdown: 0 }, model_policy: modelPolicy } },
+      want: { value: 0, source: "" },
+    },
+    {
+      name: "model-wide policy",
+      row: { access: { override: {}, model_policy: modelPolicy } },
+      want: { value: 0.5, source: "gpt-4o" },
+    },
+    { name: "nothing configured", row: { access: {} }, want: { value: null, source: "" } },
+  ];
+  for (const { name, row, want } of cases) {
+    assert.deepEqual(rowSlowdown(row), want, name);
+  }
+});
+
+test("slowdownLabel names the policy an inherited factor comes from", () => {
+  assert.equal(slowdownLabel({ value: null, source: "" }), "");
+  assert.equal(slowdownLabel({ value: 0, source: "" }), "");
+  assert.equal(slowdownLabel({ value: 2, source: "" }), "+2× inference time");
+  assert.equal(slowdownLabel({ value: 0.5, source: "gpt-4o" }), "+0.5× inference time (from gpt-4o)");
+});
+
+test("upstreamTimeoutsLabel lists only configured timeouts", () => {
+  assert.equal(upstreamTimeoutsLabel({ timeout: null, response_header_timeout: null }), "");
+  assert.equal(
+    upstreamTimeoutsLabel({ timeout: 30, response_header_timeout: 10 }),
+    "30s per attempt · 10s to headers",
+  );
+  assert.equal(upstreamTimeoutsLabel({ timeout: null, response_header_timeout: 10 }), "10s to headers");
+  assert.equal(
+    upstreamTimeoutsLabel({
+      timeout: 120,
+      timeout_source: "gpt-4o",
+      response_header_timeout: 10,
+      response_header_timeout_source: "",
+    }),
+    "120s per attempt (from gpt-4o) · 10s to headers",
+  );
 });
