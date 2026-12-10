@@ -274,8 +274,9 @@ features that have no canonical equivalent are not preserved end to end:
 - **`stop_sequences`** are honored on every provider. Providers that report the
   matched sequence natively (Anthropic) get the full contract back:
   `stop_reason: "stop_sequence"` plus the `stop_sequence` value, and so do
-  OpenAI reasoning models (GPT-5 and later, o-series), where GoModel cuts the
-  output itself because OpenAI rejects `stop` for them. Other OpenAI-family
+  OpenAI reasoning models (GPT-5 and later, o-series) and xAI Grok models,
+  where GoModel cuts the output itself because the provider rejects `stop`
+  for them. Other OpenAI-family
   models conflate stop-parameter hits with natural stops in `finish_reason`,
   so completions there report `stop_reason: "end_turn"` (output is still
   truncated correctly). OpenAI (other than the reasoning models above), Azure

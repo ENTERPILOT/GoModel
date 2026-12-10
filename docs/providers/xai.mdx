@@ -61,15 +61,19 @@ forwarding it, so the same request works across the catalog: the
 `grok-3` (only `grok-3-mini` takes an effort). Unknown model IDs keep the
 field, so a new reasoning model works before GoModel learns about it.
 
-## Stop sequences and penalties on reasoning models
+## Stop sequences and penalties
 
-Grok reasoning models (`grok-3-mini` and the `grok-4` family, except its
-`-non-reasoning` variants) reject `stop`, `presence_penalty` and
-`frequency_penalty` with a 400. On Chat Completions GoModel drops the two
-penalties for them and emulates `stop`: the sequences are taken off the
-request and the answer (buffered or streamed) is cut at the first one, with
-`finish_reason` `stop`. Anthropic Messages clients sending `stop_sequences`
-get `stop_reason` `stop_sequence`. Other models receive all three unchanged.
+Grok models reject `presence_penalty` and `frequency_penalty` with a 400, and
+nearly all of them reject `stop` too, the `-non-reasoning` variants included.
+On Chat Completions GoModel drops the two penalties and emulates `stop` for
+every xAI model: the sequences are taken off the request and the answer
+(buffered or streamed) is cut at the first one, with `finish_reason` `stop`.
+Anthropic Messages clients sending `stop_sequences` get `stop_reason`
+`stop_sequence`. A choice that calls tools is not cut.
+
+The model does not see the stop sequence, so it keeps generating after it and
+xAI bills those tokens: `stop` shortens the answer, not the cost. Use
+`max_tokens` to cap spend.
 
 ## Prompt-cache affinity
 

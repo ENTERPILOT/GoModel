@@ -277,32 +277,28 @@ func TestChatCompletion_DropsEmptyReasoningObject(t *testing.T) {
 	}
 }
 
-// xAI reasoning models reject stop, presence_penalty and frequency_penalty
-// with a 400. The penalties are dropped and stop is emulated, as for OpenAI's
-// reasoning models; the other models keep all three.
-func TestChatCompletion_AdaptsStopAndPenaltiesForReasoningModels(t *testing.T) {
-	tests := []struct {
-		model     string
-		reasoning bool
-	}{
-		{model: "grok-4.5", reasoning: true},
-		{model: "grok-4-1-fast-reasoning", reasoning: true},
-		{model: "xai/grok-4-0709", reasoning: true},
-		{model: "grok-3-mini", reasoning: true},
-		{model: "grok-4-fast-non-reasoning"},
-		{model: "grok-3"},
-		{model: "grok-build-0.1"},
-		{model: "grok-99-new"},
+// xAI answers 400 to presence_penalty and frequency_penalty on every Grok
+// chat model, and to stop on nearly all of them, "-non-reasoning" ids
+// included. The penalties are dropped and stop is emulated for every model.
+func TestChatCompletion_AdaptsStopAndPenalties(t *testing.T) {
+	models := []string{
+		"grok-4.5",
+		"xai/grok-4-0709",
+		"grok-3-mini",
+		"grok-4-fast-non-reasoning",
+		"grok-3",
+		"grok-build-0.1",
+		"grok-99-new",
 	}
-	for _, tt := range tests {
-		t.Run(tt.model, func(t *testing.T) {
+	for _, model := range models {
+		t.Run(model, func(t *testing.T) {
 			server, capture := providertest.JSONServer(t, http.StatusOK, `{"id":"chatcmpl-1","object":"chat.completion","model":"grok",
 				"choices":[{"index":0,"message":{"role":"assistant","content":"1 2 3 4 5"},"finish_reason":"stop"}],
 				"usage":{"prompt_tokens":5,"completion_tokens":5,"total_tokens":10}}`)
 			provider := newTestProvider(server.URL)
 
 			resp, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
-				Model:    tt.model,
+				Model:    model,
 				Messages: []core.Message{{Role: "user", Content: "count"}},
 				ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
 					"stop":              json.RawMessage(`["4"]`),
@@ -314,13 +310,6 @@ func TestChatCompletion_AdaptsStopAndPenaltiesForReasoningModels(t *testing.T) {
 
 			sent := capture.Last(t).JSON(t)
 			choice := resp.Choices[0]
-			if !tt.reasoning {
-				assert.Contains(t, sent, "stop")
-				assert.Contains(t, sent, "presence_penalty")
-				assert.Contains(t, sent, "frequency_penalty")
-				assert.Equal(t, "1 2 3 4 5", choice.Message.Content)
-				return
-			}
 			assert.NotContains(t, sent, "stop")
 			assert.NotContains(t, sent, "presence_penalty")
 			assert.NotContains(t, sent, "frequency_penalty")
@@ -331,7 +320,7 @@ func TestChatCompletion_AdaptsStopAndPenaltiesForReasoningModels(t *testing.T) {
 	}
 }
 
-func TestStreamChatCompletion_EmulatesStopForReasoningModels(t *testing.T) {
+func TestStreamChatCompletion_EmulatesStop(t *testing.T) {
 	chunk := func(content string, finish string) string {
 		f := "null"
 		if finish != "" {

@@ -80,10 +80,10 @@ func compatibleConfig(baseURL string) openai.CompatibleProviderConfig {
 // Models that do not take a configurable effort reject the parameter
 // outright, so it is dropped for them instead of forwarded.
 //
-// Reasoning models also reject presence_penalty and frequency_penalty, so
-// those are dropped for them (stop is emulated, see ChatCompletion).
+// Every Grok chat model also rejects presence_penalty and frequency_penalty,
+// so those are dropped (stop is emulated, see ChatCompletion).
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
-	if req != nil && isReasoningModel(req.Model) && req.ExtraFields.HasAny(rejectedPenalties...) {
+	if req != nil && req.ExtraFields.HasAny(rejectedPenalties...) {
 		adapted := *req
 		adapted.ExtraFields = req.ExtraFields.Without(rejectedPenalties...)
 		req = &adapted
@@ -98,24 +98,10 @@ func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
 	return providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(req.Model, effort))
 }
 
-// rejectedPenalties are the sampling penalties xAI reasoning models answer
-// with 400 "Argument not supported".
+// rejectedPenalties are the sampling penalties xAI answers with 400 "Model
+// ... does not support parameter" on every Grok chat model, reasoning or not
+// (checked live against grok-3, grok-3-mini and the grok-4 family).
 var rejectedPenalties = []string{"presence_penalty", "frequency_penalty"}
-
-// isReasoningModel reports whether the model follows xAI's reasoning model
-// parameter rules, which reject stop, presence_penalty and frequency_penalty:
-// grok-3-mini and the grok-4 family, except its "-non-reasoning" variants.
-// Unknown ids are not included, so they keep every parameter.
-func isReasoningModel(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndex(m, "/"); i >= 0 {
-		m = m[i+1:]
-	}
-	if strings.Contains(m, "non-reasoning") {
-		return false
-	}
-	return strings.HasPrefix(m, "grok-3-mini") || strings.HasPrefix(m, "grok-4")
-}
 
 // rejectsReasoningEffort reports whether an xAI chat model answers 400
 // "Model ... does not support parameter reasoningEffort": the explicit
@@ -285,11 +271,12 @@ func cleanXGrokConversationID(value string) string {
 	return value
 }
 
-// ChatCompletion sends a chat completion request to xAI. Reasoning models
-// reject stop, so it is emulated: the sequences are taken off the request and
-// the answer is cut at the first one.
+// ChatCompletion sends a chat completion request to xAI. Nearly every Grok
+// model rejects stop, and the model name does not say which ("-non-reasoning"
+// ids reject it too), so it is emulated for all of them: the sequences are
+// taken off the request and the answer is cut at the first one.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := openai.TakeStopSequences(req)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +290,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 
 // StreamChatCompletion returns a raw response body for streaming (caller must close)
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := openai.TakeStopSequences(req)
 	if err != nil {
 		return nil, err
 	}
@@ -312,15 +299,6 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 		return body, err
 	}
 	return openai.NewStopSequenceStream(body, stops), nil
-}
-
-// takeStopSequences removes stop from a request to a reasoning model and
-// returns the sequences to emulate. Other requests are returned unchanged.
-func takeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, error) {
-	if req == nil || !isReasoningModel(req.Model) {
-		return req, nil, nil
-	}
-	return openai.TakeStopSequences(req)
 }
 
 // adaptResponsesRequest drops Responses members xAI's native /responses
