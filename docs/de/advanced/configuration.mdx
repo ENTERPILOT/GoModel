@@ -644,8 +644,12 @@ hinzuzufügen, solange ein Master-Key konfiguriert ist.
   authentifiziert außerdem die Modell-Requests, die der Playground des
   Dashboards sendet.
 - Zehn fehlgeschlagene Anmeldungen von einer Client-Adresse sperren diese
-  Adresse für bis zu 15 Minuten; jedes Replikat zählt für sich. An- und
-  Abmeldungen werden im Request-Log festgehalten.
+  Adresse für bis zu 15 Minuten; jedes Replikat zählt für sich. Setzen Sie
+  hinter einem Reverse Proxy `SERVER_TRUSTED_PROXIES` (siehe [Client-Adressen
+  hinter einem Proxy](/de/advanced/configuration#client-adressen-hinter-einem-proxy)):
+  Ohne diese Einstellung zählt jeder Besucher als die Adresse des Proxys, und
+  zehn Fehlversuche sperren alle aus. An- und Abmeldungen werden im
+  Request-Log festgehalten.
 - Sitzungen sind zustandslos: Replikate, die mit demselben Benutzernamen und
   Passwort gestartet wurden, akzeptieren die Sitzungen der anderen. Eine
   Änderung eines der beiden Werte beendet alle Sitzungen. Die Abmeldung löscht

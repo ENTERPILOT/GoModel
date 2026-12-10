@@ -598,8 +598,11 @@ gdy skonfigurowany jest master key.
   obsługuje requesty do modeli bez uwierzytelniania. Sesja uwierzytelnia też
   requesty do modeli wysyłane z Playgroundu w dashboardzie.
 - Dziesięć nieudanych prób logowania z jednego adresu klienta blokuje ten adres
-  na maksymalnie 15 minut; każda replika liczy osobno. Zalogowania i
-  wylogowania są zapisywane w logu requestów.
+  na maksymalnie 15 minut; każda replika liczy osobno. Za reverse proxy ustaw
+  `SERVER_TRUSTED_PROXIES` (zobacz [adresy klientów za
+  proxy](#adresy-klientów-za-proxy)): bez tego każdy odwiedzający liczy się
+  jako adres proxy, a dziesięć nieudanych prób blokuje wszystkich. Zalogowania
+  i wylogowania są zapisywane w logu requestów.
 - Sesje są bezstanowe: repliki uruchomione z tą samą nazwą użytkownika i hasłem
   akceptują nawzajem swoje sesje. Zmiana którejkolwiek z tych wartości kończy
   wszystkie sesje. Wylogowanie usuwa ciasteczko tylko w danej przeglądarce.
