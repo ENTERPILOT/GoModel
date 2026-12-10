@@ -109,7 +109,8 @@ func (b *bootstrap) initAdmin() error {
 			if adminCfg.UIEnabled && dashHandler != nil {
 				serverCfg.AdminUIEnabled = true
 				serverCfg.DashboardHandler = dashHandler
-				slog.Info("admin UI enabled", "url", fmt.Sprintf("%s://localhost:%s%s", appCfg.Server.Scheme(), appCfg.Server.Port, config.JoinBasePath(appCfg.Server.BasePath, "/admin/dashboard")))
+				app.dashboardURL = fmt.Sprintf("%s://localhost:%s%s", appCfg.Server.Scheme(), appCfg.Server.Port, config.JoinBasePath(appCfg.Server.BasePath, "/admin/dashboard"))
+				slog.Info("admin UI enabled", "url", app.dashboardURL)
 			}
 		}
 	} else {
@@ -269,6 +270,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptive
 		MCPToolDiscovery:       dashboardMCPToolDiscovery(cfg),
 		VirtualModelStrategies: dashboardVirtualModelStrategies(adaptiveRouting, nil),
 		UserPathHeader:         dashboardUserPathHeader(cfg),
+		APIKeyDeletionPolicy:   dashboardAPIKeyDeletionPolicy(cfg),
 	}
 }
 
@@ -310,6 +312,13 @@ func dashboardMCPToolDiscovery(cfg *config.Config) string {
 		return config.MCPToolDiscoveryOff
 	}
 	return cfg.MCP.ToolDiscovery
+}
+
+func dashboardAPIKeyDeletionPolicy(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.Server.APIKeyDeletionPolicy
 }
 
 // dashboardUserPathHeader is the canonical user-path header name the public

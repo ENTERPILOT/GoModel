@@ -28,12 +28,13 @@ func (p *BatchPreparer) PrepareBatchRequest(ctx context.Context, providerType st
 	return rewriteBatchSource(ctx, providerType, req, p.service, p.provider, p.batchFileTransport(), p.validateAccess)
 }
 
-// validateAccess enforces the access policy for one resolved batch selector.
-func (p *BatchPreparer) validateAccess(ctx context.Context, resolved core.ModelSelector) error {
+// validateAccess enforces the access policy for one batch item's requested
+// and resolved selectors.
+func (p *BatchPreparer) validateAccess(ctx context.Context, requested core.RequestedModelSelector, resolved core.ModelSelector) error {
 	if p.service == nil {
 		return nil
 	}
-	return p.service.ValidateModelAccess(ctx, resolved)
+	return p.service.ValidateModelAccess(ctx, requested, resolved)
 }
 
 // batchFileTransport returns the provider's native file transport when it can
@@ -59,7 +60,7 @@ func rewriteBatchSource(
 	service *Service,
 	checker modelSupportChecker,
 	fileTransport core.BatchFileTransport,
-	validate func(context.Context, core.ModelSelector) error,
+	validate func(context.Context, core.RequestedModelSelector, core.ModelSelector) error,
 ) (*core.BatchRewriteResult, error) {
 	return core.RewriteBatchSource(
 		ctx,
@@ -83,7 +84,7 @@ func rewriteBatchItem(
 	checker modelSupportChecker,
 	providerType string,
 	decoded *core.DecodedBatchItemRequest,
-	validate func(context.Context, core.ModelSelector) error,
+	validate func(context.Context, core.RequestedModelSelector, core.ModelSelector) error,
 ) (json.RawMessage, error) {
 	requested, err := decoded.RequestedModelSelector()
 	if err != nil {
@@ -96,7 +97,7 @@ func rewriteBatchItem(
 		return nil, err
 	}
 	if validate != nil {
-		if err := validate(ctx, resolved); err != nil {
+		if err := validate(ctx, requested, resolved); err != nil {
 			return nil, err
 		}
 	}

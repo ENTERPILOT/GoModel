@@ -26,11 +26,16 @@ var googleCompatRejectedFields = []string{
 }
 
 // adaptChatRequest rewrites a ChatRequest for Gemini's OpenAI-compatible
-// endpoint: members it rejects are dropped, unsigned Gemini 3+ tool calls get
+// endpoint: members it rejects are dropped, a "stop" list is capped at the
+// five entries the endpoint accepts, unsigned Gemini 3+ tool calls get
 // the validator placeholder, and the reasoning effort becomes the top-level
 // "reasoning_effort" string the endpoint reads (not the nested
 // "reasoning": {"effort": "..."} object), clamped to a level the model has.
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+	req, err := providers.CapStopSequences(req, maxStopSequences)
+	if err != nil {
+		return nil, err
+	}
 	adapted := *req
 	adapted.ExtraFields = req.ExtraFields.Without(googleCompatRejectedFields...)
 	adapted.Messages = withCompatThoughtSignatures(req.Model, req.Messages)
@@ -191,8 +196,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 
 // prepareNativeRequest applies the backend-specific members a translated
 // generateContent request gets before it is sent: the AI Studio-only store
-// flag and the cached-content prefix.
+// flag, the Vertex AI-only request labels, and the cached-content prefix.
 func (p *Provider) prepareNativeRequest(ctx context.Context, req *core.ChatRequest, body *geminiGenerateContentRequest) error {
+	body.Labels = p.vertexLabels
 	if p.backend == geminiBackendAIStudio {
 		store, err := chatStore(req)
 		if err != nil {

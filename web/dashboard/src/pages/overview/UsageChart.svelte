@@ -8,6 +8,7 @@
   import { auth } from "$lib/stores/auth.svelte.js";
   import { dateRange } from "$lib/stores/dateRange.svelte.js";
   import { usageData } from "$lib/stores/usageData.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import * as m from "$lib/paraglide/messages.js";
   import {
     fillMissingDays,
@@ -36,8 +37,12 @@
     const start = dateRange.rangeStart();
     const end = dateRange.rangeEnd();
     const filled = fillMissingDays(daily, dateRange.interval, start, end);
+    // The cache overview is gateway-wide: without usage:read over the whole
+    // gateway it is not fetched, and what an earlier credential loaded must
+    // not be added to this one's usage.
+    const cacheEnabled = usageData.cacheAnalyticsEnabled() && access.canGlobally("usage:read");
     const cacheDaily = fillMissingDays(
-      Array.isArray(usageData.cacheOverview.daily)
+      cacheEnabled && Array.isArray(usageData.cacheOverview.daily)
         ? usageData.cacheOverview.daily
         : [],
       dateRange.interval,
@@ -46,7 +51,7 @@
     );
     const series = buildOverviewSeries(filled, cacheDaily);
     return overviewChartConfig(chartColors(), series, {
-      cacheEnabled: usageData.cacheAnalyticsEnabled(),
+      cacheEnabled,
       resolve: resolveColor,
     });
   }

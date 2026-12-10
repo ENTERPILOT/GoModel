@@ -1,0 +1,126 @@
+---
+title: "OpenCode：使用每个 Claude 和 GPT 模型的完整推理强度"
+sidebarTitle: "OpenCode"
+description: "每个提供商只需一个配置块，即可把 GoModel 放在 OpenCode 和提供商之间。OpenCode 自行列出模型，并提供直到 max 的每个推理强度级别。"
+icon: "code"
+keywords: ["OpenCode", "opencode.json", "推理强度", "reasoning effort", "xhigh", "max", "Claude", "GPT", "编程智能体", "配置指南"]
+---
+
+`OpenCode -> GoModel -> Anthropic / OpenAI`
+
+将 OpenCode 内置的 `anthropic` 和 `openai` 提供商指向 GoModel。您无需列出模型：OpenCode 已经知道它们，并且您可以获得每个模型完整的推理强度范围（当前 Claude 模型为 `low` 到 `max`，GPT 最高到 `xhigh`），而不是自定义 OpenAI 兼容提供商只能使用的 `low`/`medium`/`high`。
+
+## 1. 运行 GoModel
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e ANTHROPIC_API_KEY="sk-ant-..." \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+只需配置您使用的提供商。
+
+## 2. 配置 OpenCode
+
+将以下内容添加到 `~/.config/opencode/opencode.json`，或项目中的 `opencode.json`：
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "anthropic": {
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      }
+    },
+    "openai": {
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+```bash
+export GOMODEL_API_KEY=change-me
+```
+
+使用主密钥或 GoModel API 密钥（`sk_gom_...`）。只保留您需要的提供商配置块。
+
+现在 OpenCode 会把 Claude 请求发送到 GoModel 的 `/v1/messages`，把 GPT 请求发送到 `/v1/responses`。两者都会显示在控制台的“请求”页面中。
+
+## 3. 选择模型和推理强度
+
+```bash
+opencode models
+opencode run -m 'anthropic/claude-opus-4-7#max' 'Reply with exactly ok'
+```
+
+在 TUI 中，使用 `/models` 选择模型，并使用 `variant_cycle` 快捷键切换推理强度。在命令行中，在模型后加上 `#<effort>`。
+
+| OpenCode | 推理强度级别 | 发送到 GoModel 的形式 |
+| -------- | ------------ | --------------------- |
+| `anthropic/claude-opus-4-7` 及更新模型 | `low`、`medium`、`high`、`xhigh`、`max` | 带自适应 thinking 的 `output_config.effort` |
+| `anthropic/claude-opus-4-6`、`claude-sonnet-4-6` | `low`、`medium`、`high`、`max` | 带自适应 thinking 的 `output_config.effort` |
+| 较早的 Claude 模型 | `high`、`max` | `thinking.budget_tokens` |
+| `openai/gpt-5.x` | 模型支持的级别，最高到 `xhigh` | `reasoning.effort` |
+
+GoModel 会原样转发推理强度。如需在网关上限制或固定它，请使用[用户的 `max_reasoning_effort`](/zh/features/users#请求策略)或[强制推理强度](/zh/features/virtual-models#强制推理强度)。
+
+## 故障排除
+
+**`unsupported model: claude-haiku-4-5`。** OpenCode 会列出它知道的每个模型，包括不带日期的别名。GoModel 提供的是提供商报告的 ID，而 Anthropic 的 ID 通常带日期（`claude-haiku-4-5-20251001`）。请用[虚拟模型](/zh/features/virtual-models#以代码定义虚拟模型)映射该别名：
+
+```yaml
+virtual_models:
+  - source: claude-haiku-4-5
+    target: anthropic/claude-haiku-4-5-20251001
+```
+
+运行 `curl -s localhost:8080/v1/models -H "Authorization: Bearer change-me"` 查看 GoModel 提供哪些模型。
+
+**发往其他模型的后台请求。** OpenCode 使用一个小模型生成会话标题，例如 `claude-haiku-5-5` 或某个小型 GPT 模型。如果 GoModel 不提供该模型，请在 `opencode.json` 中设置 `"small_model": "anthropic/claude-sonnet-4-6"`。
+
+**`GET /v1/responses` 返回 `405`。** OpenCode 会先尝试 Responses WebSocket。GoModel 返回 `405` 后，OpenCode 会回退到 HTTP。可以忽略它。
+
+## 其他提供商
+
+Anthropic 和 OpenAI 以外的模型需要一个自定义提供商，并列出每个模型。此时 OpenCode 只提供 `low`、`medium` 和 `high`，并且仅适用于标记了 `"reasoning": true` 的模型：
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "gomodel": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "GoModel",
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      },
+      "models": {
+        "deepseek/deepseek-reasoner": {
+          "name": "DeepSeek Reasoner",
+          "reasoning": true,
+          "limit": { "context": 128000, "output": 64000 }
+        }
+      }
+    }
+  }
+}
+```
+
+如需提供模型接受的其他级别，请将其添加到模型条目中，例如 `"variants": { "max": { "reasoningEffort": "max" } }`。使用 `"high": { "disabled": true }` 隐藏某个级别。OpenCode 以 `reasoning_effort` 发送所选级别。
+
+## 验证日期：2026 年 12 月 10 日
+
+使用 OpenCode 2.5.1 连接本地 GoModel：
+
+- `claude-opus-4-7` 从 `low` 到 `max` 的每个级别以及 `claude-sonnet-4-6#max`，都以对应的 `output_config.effort` 到达 `/v1/messages`
+- `gpt-5.5#low` 和 `#xhigh` 以对应的 `reasoning.effort` 到达 `/v1/responses`
+- 读取文件的工具调用在 `claude-opus-4-7#xhigh` 和 `gpt-5.5#high` 下均正常工作
