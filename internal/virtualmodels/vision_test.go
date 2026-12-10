@@ -132,6 +132,26 @@ func TestVisionRouting_FiltersTargetsBeforeStrategy(t *testing.T) {
 	}
 }
 
+// A session that sent an image stays on the vision target that served it:
+// session keeping pins it there, under the failover strategy too, where a
+// target below the primary is a fallback.
+func TestVisionRouting_SessionStaysOnVisionTarget(t *testing.T) {
+	t.Parallel()
+
+	svc, err := NewService(newSQLVMStore(t), visionCatalog(), true)
+	require.NoError(t, err)
+	upsertVisionRedirect(t, svc, "smart", StrategyFailover, true, "groq/llama", "openai/gpt-4o")
+
+	calls := 0
+	session := func(images bool) context.Context {
+		return core.WithSessionID(imageContext(images, &calls), "sess-a")
+	}
+	assert.Equal(t, []string{"groq/llama"}, resolveWithContext(t, svc, session(false), "smart", 1))
+	assert.Equal(t, []string{"openai/gpt-4o"}, resolveWithContext(t, svc, session(true), "smart", 1))
+	assert.Equal(t, []string{"openai/gpt-4o"}, resolveWithContext(t, svc, session(false), "smart", 1),
+		"later text requests keep the vision target the session warmed")
+}
+
 func TestVisionRouting_CarriesDownChains(t *testing.T) {
 	t.Parallel()
 	svc, err := NewService(newSQLVMStore(t), visionCatalog(), true)
