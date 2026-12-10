@@ -1277,12 +1277,15 @@ test("the vision routing checkbox does not wait for a second target", () => {
     "utf8",
   );
   const checkbox = editor.match(
-    /bind:checked=\{vm\.vmForm\.vision_routing\}\s+disabled=\{([^}]+)\}/,
+    /\{#if ([^}]+)\}\s+<div class="form-field">\s+<label class="vm-option-checkbox">\s+<input\s+type="checkbox"\s+bind:checked=\{vm\.vmForm\.vision_routing\}\s+disabled=\{([^}]+)\}/,
   );
   assert.ok(checkbox, "vision routing checkbox missing");
+  // An access policy has no targets and its save drops the flag, so the
+  // checkbox shows for redirects only.
+  assert.equal(checkbox[1], "vmFormIsRedirect(vm.vmForm)");
   // The flag is saved for a single target and applies when that target is
   // another virtual model, so it must stay editable there.
-  assert.equal(checkbox[1], "vm.vmFormManaged");
+  assert.equal(checkbox[2], "vm.vmFormManaged");
 });
 
 test("virtualModelTargetOptions lists catalog models and other virtual models", () => {
