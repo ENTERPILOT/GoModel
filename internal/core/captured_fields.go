@@ -9,8 +9,10 @@ import (
 
 // CapturedFields holds the request body fields the gateway captured for
 // storage (tagging.capture_body_fields), keyed by field name. Numbers are
-// kept as json.Number, so an id or an amount is stored as the client wrote
-// it instead of being rounded to a float64.
+// kept as json.Number, so the SQL stores keep an id or an amount as the
+// client wrote it instead of rounding it to a float64. MongoDB has no such
+// number: it keeps whole numbers up to 64 bits exactly and the rest as
+// doubles.
 type CapturedFields map[string]any
 
 // UnmarshalJSON decodes stored captured fields without rounding numbers.
