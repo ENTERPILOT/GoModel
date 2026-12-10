@@ -18,7 +18,7 @@ const docTemplate = `{
     "paths": {
         "/admin/access": {
             "get": {
-                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, so clients can adapt what\nthey offer before hitting scoped endpoints.",
+                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, and which admin permissions it\nis limited to, so clients can adapt what they offer before\nhitting endpoints that would refuse them.",
                 "produces": [
                     "application/json"
                 ],
@@ -8570,7 +8570,7 @@ const docTemplate = `{
         },
         "/v1/realtime": {
             "get": {
-                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.",
+                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.",
                 "tags": [
                     "realtime"
                 ],
@@ -10153,6 +10153,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"
@@ -10248,6 +10252,17 @@ const docTemplate = `{
         "admin.accessResponse": {
             "type": "object",
             "properties": {
+                "permissions": {
+                    "description": "Permissions is set only for an identity limited to named permissions:\neach one it holds, mapped to the user path it is held over (\"/\" for\nthe whole gateway). They replace Scope for the endpoints they govern.\nWhen absent, the credential holds every permission over Scope; an\nidentity that holds none reports an empty object, hence omitzero.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "role": {
+                    "description": "Role names the permission set of an identity limited to one, such as\nan SSO login with a role.",
+                    "type": "string"
+                },
                 "scope": {
                     "description": "Scope is \"global\" for the master key and unscoped credentials, or\n\"user_path\" for a credential confined to one user-path subtree.",
                     "type": "string"

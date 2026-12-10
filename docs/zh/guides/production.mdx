@@ -410,7 +410,7 @@ GoModel 分别提供存活和就绪检查，二进制文件还可以自我探测
   禁用它（`0`）会让此类客户端一直占用这两者，直到提供商侧的 `HTTP_TIMEOUT` 到期。
 - **保持 `pprof` 禁用。** 它默认关闭，开启时无需认证。
 - **限定托管 API 密钥的作用域。** 为每个使用方分配独立的密钥及其独立的[用户路径](/zh/features/user-path)，这也是实现按使用方速率限制和预算的前提。
-  仅在需要时授予 `dashboard_access` 和 [`passthrough_access`](/zh/features/passthrough-api#访问控制)。
+  仅在需要时授予 [API 访问](/zh/advanced/admin-endpoints#api-访问)中的 `admin` 和 [`passthrough`](/zh/features/passthrough-api#访问控制) 组。
 
 ## 生产环境检查清单
 

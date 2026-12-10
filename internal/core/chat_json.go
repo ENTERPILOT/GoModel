@@ -24,6 +24,8 @@ func (r *ChatRequest) unmarshalJSONInPlace(data []byte) error {
 		// Shadows alias.Messages so the decoder only checks the member's
 		// shape; the messages are decoded below.
 		Messages []struct{} `json:"messages"`
+		// Shadows alias.Provider, which reads a string only.
+		Provider providerMember `json:"provider"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -36,7 +38,11 @@ func (r *ChatRequest) unmarshalJSONInPlace(data []byte) error {
 	if err != nil {
 		return err
 	}
+	if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
+		return err
+	}
 	*r = ChatRequest(raw.alias)
+	r.Provider = raw.Provider.name
 	r.Messages = messages
 	r.ExtraFields = extraFields
 	return nil
@@ -45,7 +51,12 @@ func (r *ChatRequest) unmarshalJSONInPlace(data []byte) error {
 // unmarshalJSONReference decodes the typed fields via an alias (so new fields
 // are picked up automatically) and captures every other member in ExtraFields.
 func (r *ChatRequest) unmarshalJSONReference(data []byte) error {
-	type alias ChatRequest
+	type fields ChatRequest
+	// Named so a decode error reads as it does for the plain struct.
+	type alias struct {
+		fields
+		Provider providerMember `json:"provider"`
+	}
 	var raw alias
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return wrapJSONDecodeError(err)
@@ -55,8 +66,12 @@ func (r *ChatRequest) unmarshalJSONReference(data []byte) error {
 	if err != nil {
 		return err
 	}
+	if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
+		return err
+	}
 
-	*r = ChatRequest(raw)
+	*r = ChatRequest(raw.fields)
+	r.Provider = raw.Provider.name
 	r.ExtraFields = extraFields
 	return nil
 }

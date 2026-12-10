@@ -270,6 +270,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptive
 		MCPToolDiscovery:       dashboardMCPToolDiscovery(cfg),
 		VirtualModelStrategies: dashboardVirtualModelStrategies(adaptiveRouting, nil),
 		UserPathHeader:         dashboardUserPathHeader(cfg),
+		APIKeyDeletionPolicy:   dashboardAPIKeyDeletionPolicy(cfg),
 	}
 }
 
@@ -311,6 +312,13 @@ func dashboardMCPToolDiscovery(cfg *config.Config) string {
 		return config.MCPToolDiscoveryOff
 	}
 	return cfg.MCP.ToolDiscovery
+}
+
+func dashboardAPIKeyDeletionPolicy(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.Server.APIKeyDeletionPolicy
 }
 
 // dashboardUserPathHeader is the canonical user-path header name the public

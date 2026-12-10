@@ -27,6 +27,10 @@ import (
 	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
 
+// The failover sweep re-pins sessions through this optional capability of the
+// failover resolver; keep the virtual models service implementing it.
+var _ gateway.FailoverRecorder = (*virtualmodels.Service)(nil)
+
 // initServerDependencies builds the request-path collaborators the server
 // config needs: guardrail patchers and batch preparers, the rate-limit usage
 // tap, the MCP gateway, the usage reader, and the version checker.
@@ -153,6 +157,7 @@ func (b *bootstrap) initServerConfig() error {
 		PricingResolver:                 b.pricingResolver,
 		ModelResolver:                   vm,
 		ModelAuthorizer:                 vm,
+		UserPathAPIAccess:               app.users.Service,
 		FailoverResolver:                failoverResolver(appCfg, vm),
 		FailoverPolicy:                  gateway.NewFailoverPolicy(appCfg.Failover),
 		WorkflowPolicyResolver:          app.workflows.Service,

@@ -6375,3 +6375,47 @@ func TestHandleWithCache_BlockedResponseIsNotServedFromCache(t *testing.T) {
 	}
 	require.Equal(t, 2, dispatches)
 }
+
+// A "provider" object is OpenRouter's routing preference, not the gateway's
+// provider hint: the translated routes accept it and hand it to the provider.
+func TestTranslatedRoutes_AcceptProviderRoutingObject(t *testing.T) {
+	const routing = `{"order":["anthropic"],"allow_fallbacks":false}`
+	tests := []struct {
+		name     string
+		path     string
+		body     string
+		captured func(*capturingProvider) core.UnknownJSONFields
+	}{
+		{
+			name:     "chat completions",
+			path:     "/v1/chat/completions",
+			body:     `{"model":"gpt-5-mini","provider":` + routing + `,"messages":[{"role":"user","content":"hi"}]}`,
+			captured: func(p *capturingProvider) core.UnknownJSONFields { return p.capturedChatReq.ExtraFields },
+		},
+		{
+			name:     "responses",
+			path:     "/v1/responses",
+			body:     `{"model":"gpt-5-mini","provider":` + routing + `,"input":"hi"}`,
+			captured: func(p *capturingProvider) core.UnknownJSONFields { return p.capturedResponsesReq.ExtraFields },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &capturingProvider{
+				supportedModels: []string{"gpt-5-mini"},
+				response: &core.ChatResponse{ID: "chatcmpl-1", Object: "chat.completion", Model: "gpt-5-mini", Choices: []core.Choice{
+					{Message: core.ResponseMessage{Role: "assistant", Content: "ok"}, FinishReason: "stop"},
+				}},
+				responsesResponse: &core.ResponsesResponse{ID: "resp_1", Object: "response", Model: "gpt-5-mini", Status: "completed"}}
+			srv := New(provider, nil)
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			srv.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.JSONEq(t, routing, string(tt.captured(provider).Lookup("provider")))
+		})
+	}
+}

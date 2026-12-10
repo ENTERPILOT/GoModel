@@ -346,8 +346,8 @@ them. Add more than one target in the editor (**Add target**) and pick a
   none are priced, the first listed target is used.
 - **Failover** always routes to the first currently-available target in the
   order listed: the targets form a priority list, and lower entries serve only
-  while every entry above them is unavailable or fails. Weights and session
-  keeping do not apply.
+  while every entry above them is unavailable or fails. Weights do not apply;
+  session keeping holds a session on a lower entry once it has served it.
 - **Adaptive** (GoModel Pro) picks the target with the best observed latency,
   error rate, and price, backs off rate-limited or failing targets, and keeps
   a session on the provider whose prompt cache is warm. See
@@ -383,8 +383,9 @@ it can also be switched off globally or by the request's workflow. See
 adding a failover chain to a real model by shadowing it.
 
 Requests belonging to one detected client session stick to the target that
-served the session first (**Session keeping**, on by default), so
-conversations keep their provider prompt cache warm across turns. Untick the
+served the session (**Session keeping**, on by default), so conversations keep
+their provider prompt cache warm across turns — including a failover target
+that took over when the chosen one failed. Untick the
 editor's **Session keeping** checkbox (or set `session_affinity: false`) to
 restore stateless balancing — see
 [Session Keeping](/features/session-keeping).

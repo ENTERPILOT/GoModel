@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -85,25 +87,16 @@ func (s *authKeyTestStore) UpdateAllowedModels(_ context.Context, id string, all
 	return nil
 }
 
-func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok {
+func (s *authKeyTestStore) UpdateAPIAccess(_ context.Context, seen authkeys.AuthKey, apiAccess []string, now time.Time) error {
+	key, ok := s.keys[seen.ID]
+	if !ok || key.UserPath != seen.UserPath || !slices.Equal(key.APIAccess, seen.APIAccess) ||
+		key.DashboardAccess != seen.DashboardAccess || key.PassthroughAccess != seen.PassthroughAccess {
 		return authkeys.ErrNotFound
 	}
-	key.DashboardAccess = allowed
+	key.APIAccess = apiAccess
+	key.DashboardAccess, key.PassthroughAccess = apiaccess.Flags(apiAccess)
 	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
-	return nil
-}
-
-func (s *authKeyTestStore) UpdatePassthroughAccess(_ context.Context, id string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok {
-		return authkeys.ErrNotFound
-	}
-	key.PassthroughAccess = allowed
-	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
+	s.keys[seen.ID] = key
 	return nil
 }
 
@@ -119,6 +112,14 @@ func (s *authKeyTestStore) Deactivate(_ context.Context, id string, now time.Tim
 		key.DeactivatedAt = &deactivatedAt
 	}
 	s.keys[id] = key
+	return nil
+}
+
+func (s *authKeyTestStore) Delete(_ context.Context, id string) error {
+	if _, ok := s.keys[id]; !ok {
+		return authkeys.ErrNotFound
+	}
+	delete(s.keys, id)
 	return nil
 }
 
@@ -404,6 +405,7 @@ func TestAuthKeyCannotUpdateItself(t *testing.T) {
 		{name: "name", path: "name", body: `{"name":"renamed"}`, handler: h.UpdateAuthKeyName},
 		{name: "labels", path: "labels", body: `{"labels":[]}`, handler: h.UpdateAuthKeyLabels},
 		{name: "allowed models", path: "allowed-models", body: `{"allowed_models":["openai/gpt-4o-mini"]}`, handler: h.UpdateAuthKeyAllowedModels},
+		{name: "api access", path: "api-access", body: `{"api_access":["standard","admin"]}`, handler: h.UpdateAuthKeyAPIAccess},
 		{name: "dashboard access", path: "dashboard-access", body: `{"dashboard_access":true}`, handler: h.UpdateAuthKeyDashboardAccess},
 		{name: "passthrough access", path: "passthrough-access", body: `{"passthrough_access":false}`, handler: h.UpdateAuthKeyPassthroughAccess},
 	}
@@ -527,4 +529,67 @@ func TestAuthKeyVirtualModelGrantMustStayWithinCaller(t *testing.T) {
 			assert.Equal(t, wantStatus, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
+	deactivate := func(t *testing.T, h *Handler, id string) int {
+		t.Helper()
+		c, rec := echotest.Post(t, "/admin/auth-keys/"+id+"/deactivate", nil, echotest.WithPathValue("id", id))
+		require.NoError(t, h.DeactivateAuthKey(c))
+		return rec.Code
+	}
+	list := func(t *testing.T, h *Handler) []authkeys.View {
+		t.Helper()
+		c, rec := echotest.Get(t, "/admin/auth-keys")
+		require.NoError(t, h.ListAuthKeys(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		return echotest.Decode[[]authkeys.View](t, rec)
+	}
+	newHandler := func(t *testing.T, opts ...authkeys.Option) *Handler {
+		t.Helper()
+		service, err := authkeys.NewService(newAuthKeyTestStore(), opts...)
+		require.NoError(t, err)
+		return NewHandler(nil, nil, WithAuthKeys(service))
+	}
+
+	t.Run("soft-and-hide still lists the key in the admin API", func(t *testing.T) {
+		h := newHandler(t, authkeys.WithDeletionPolicy(authkeys.DeletionPolicySoftAndHide))
+		issued := createAuthKey(t, h, `{"name":"primary"}`)
+		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
+		views := list(t, h)
+		require.Len(t, views, 1)
+		assert.False(t, views[0].Active)
+	})
+
+	t.Run("hard removes the key", func(t *testing.T) {
+		h := newHandler(t, authkeys.WithDeletionPolicy(authkeys.DeletionPolicyHard))
+		issued := createAuthKey(t, h, `{"name":"primary"}`)
+		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
+		assert.Empty(t, list(t, h))
+		assert.Equal(t, http.StatusNotFound, deactivate(t, h, issued.ID))
+	})
+
+	t.Run("hard keeps the last key that enforces authentication until another exists", func(t *testing.T) {
+		h := newHandler(t, authkeys.WithDeletionPolicy(authkeys.DeletionPolicyHard), authkeys.WithKeepLastKey(true))
+		issued := createAuthKey(t, h, `{"name":"primary"}`)
+		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
+		views := list(t, h)
+		require.Len(t, views, 1)
+		assert.False(t, views[0].Active)
+
+		c, rec := echotest.Post(t, "/admin/auth-keys/"+issued.ID+"/deactivate", nil, echotest.WithPathValue("id", issued.ID))
+		require.NoError(t, h.DeactivateAuthKey(c))
+		require.Equal(t, http.StatusConflict, rec.Code)
+		assert.Contains(t, rec.Body.String(), codeAuthKeyLastKey)
+		assert.Contains(t, rec.Body.String(), "create another API key first, or set GOMODEL_MASTER_KEY")
+		assert.Len(t, list(t, h), 1)
+
+		// With another key in place the old record can be removed.
+		replacement := createAuthKey(t, h, `{"name":"replacement"}`)
+		require.Equal(t, http.StatusNoContent, deactivate(t, h, issued.ID))
+		views = list(t, h)
+		require.Len(t, views, 1)
+		assert.Equal(t, replacement.ID, views[0].ID)
+		assert.True(t, views[0].Active)
+	})
 }

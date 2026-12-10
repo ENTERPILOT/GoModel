@@ -4,6 +4,7 @@
 
 import { errorMessage, getJSON, sendJSON } from "$lib/api/client.js";
 import { flash } from "$lib/stores/flash.svelte.js";
+import { access } from "$lib/stores/access.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { modelsStore } from "$lib/stores/models.svelte.js";
 import {
@@ -33,6 +34,12 @@ import {
 
 class VirtualModelsStore {
   virtualModelsAvailable = $state(true);
+
+  // editable gates every control that changes a virtual model or an access
+  // override: the feature is on and the credential holds models:write.
+  get editable() {
+    return this.virtualModelsAvailable && access.canGlobally("models:write");
+  }
   aliases = $state([]);
   modelOverrideViews = $state([]);
   modelRenderLimit = $state(0);
