@@ -65,6 +65,10 @@ func providerMCPServers(factory *ProviderFactory, resolved map[string]config.Raw
 			slog.Warn("mcp.provider_servers: provider has no API key; skipping", "provider", core.LogText(name))
 			continue
 		}
+		if provider.HasProxy() {
+			slog.Warn("mcp.provider_servers: built-in MCP traffic does not use the provider's proxy_url or API-key proxies; it leaves through the gateway-wide proxy settings",
+				"provider", core.LogText(name))
+		}
 		prefix := config.DeriveMCPServerSlug(name)
 		for _, builtin := range builtins {
 			slug := prefix + "-" + builtin.Suffix

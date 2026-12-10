@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1379,6 +1380,50 @@ func TestInitialize_SlowProviderDoesNotStarveOthers(t *testing.T) {
 	})
 }
 
+// A caller without a deadline of its own (an admin-triggered refresh) must not
+// wait on a provider whose listing never answers: each listing is bounded by
+// providerListingTimeout, the other providers of the sweep are still
+// discovered, and the hanging one keeps the inventory it already had.
+func TestInitialize_HangingProviderIsBoundedByTheListingTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewModelRegistry()
+		hanging := &registryMockProvider{
+			name: "hanging",
+			modelsResponse: &core.ModelsResponse{
+				Object: "list",
+				Data:   []core.Model{{ID: "hanging-model", Object: "model", OwnedBy: "hanging"}},
+			},
+		}
+		healthy := &registryMockProvider{
+			name: "healthy",
+			modelsResponse: &core.ModelsResponse{
+				Object: "list",
+				Data:   []core.Model{{ID: "healthy-model", Object: "model", OwnedBy: "healthy"}},
+			},
+		}
+		registry.RegisterProviderWithNameAndType(hanging, "hanging", "hanging")
+		registry.RegisterProviderWithNameAndType(healthy, "healthy", "healthy")
+		require.NoError(t, registry.Initialize(context.Background()))
+
+		hanging.listModelsDelay = time.Hour
+		healthy.modelsResponse = &core.ModelsResponse{
+			Object: "list",
+			Data:   []core.Model{{ID: "healthy-model-2", Object: "model", OwnedBy: "healthy"}},
+		}
+
+		start := time.Now()
+		require.NoError(t, registry.Initialize(context.Background()))
+		assert.Equal(t, providerListingTimeout, time.Since(start), "the sweep waits for the hanging listing no longer than its timeout")
+
+		assert.True(t, registry.ModelAvailable("healthy/healthy-model-2"), "the healthy provider of the same sweep is refreshed")
+		assert.Same(t, hanging, registry.GetProvider("hanging-model"), "the hanging provider keeps its previous inventory")
+		snapshots := registry.ProviderRuntimeSnapshots()
+		index := slices.IndexFunc(snapshots, func(s ProviderRuntimeSnapshot) bool { return s.Name == "hanging" })
+		require.GreaterOrEqual(t, index, 0)
+		assert.Contains(t, snapshots[index].LastModelFetchError, context.DeadlineExceeded.Error())
+	})
+}
+
 func TestInitialize_LogsSingleMetadataSummaryPerCycle(t *testing.T) {
 	registry := NewModelRegistry()
 
@@ -2433,4 +2478,25 @@ func TestModelRegistryAcceptsUnlistedModel(t *testing.T) {
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, registry.AcceptsUnlistedModel(tt.model), tt.model)
 	}
+}
+
+// A provider whose inventory is stale drops out of listings but stays
+// routable, so RoutableModelSelectors keeps its models.
+func TestRoutableModelSelectors_KeepsStaleProviders(t *testing.T) {
+	registry := NewModelRegistry()
+	for name, id := range map[string]string{"openai": "gpt-4o", "anthropic": "claude-3"} {
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{
+			name:           name,
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: id, Object: "model"}}},
+		}, name, name)
+	}
+	require.NoError(t, registry.Initialize(context.Background()))
+	registry.RecordAvailabilityCheck("anthropic", nil)
+	registry.markProviderInventoryStale("openai")
+	require.Len(t, registry.ListModelsWithProvider(), 1, "the stale provider is no longer listed")
+
+	assert.ElementsMatch(t, []core.ModelSelector{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "claude-3"},
+	}, registry.RoutableModelSelectors())
 }
