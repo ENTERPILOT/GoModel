@@ -8,6 +8,7 @@
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { router } from "$lib/stores/router.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import McpCatalogModal from "./McpCatalogModal.svelte";
@@ -58,7 +59,7 @@
           <span>{m.mcp_all_tools_action()}</span>
         </button>
       {/if}
-      {#if mcpServers.available && !auth.authError}
+      {#if mcpServers.available && !auth.authError && access.canGlobally("mcp:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"

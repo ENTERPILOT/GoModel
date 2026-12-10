@@ -75,21 +75,64 @@ func exportProviders(secrets *config.Secrets, providerMap map[string]ProviderCon
 		sources := providerMap[name].APIKeySources
 		keys := slices.Clone(p.APIKeys)
 		exported.Secrets = append(exported.Secrets, keys...)
+		// Proxies pair with api_keys by position, so a provider that sets
+		// any keeps every key there.
+		listed := len(p.Proxy.KeyURLs) > 0
 		for i := range keys {
 			if i >= len(sources) {
 				continue
 			}
 			if configured, ok := configuredKey(secrets, sources[i]); ok {
 				keys[i] = configured
-				exported.References = append(exported.References, apiKeyPath(name, i))
+				exported.References = append(exported.References, apiKeyPath(name, i, listed))
 			}
 		}
-		p.APIKey, p.APIKeys = splitKeys(keys)
+		if listed {
+			p.APIKey, p.APIKeys = "", keys
+			// A proxy written as a reference goes back as one, at the
+			// position its key now has.
+			proxySources := providerMap[name].APIKeyProxySources
+			providerProxy, providerProxyConfigured := p.Proxy.URL, false
+			if configured, ok := secrets.ConfiguredValue("providers." + name + ".proxy_url"); ok {
+				providerProxy, providerProxyConfigured = configured, true
+			}
+			proxies := keyProxyList(providerProxy, p.Proxy.KeyURLs, len(keys))
+			for i := range proxies {
+				own := i < len(p.Proxy.KeyURLs) && p.Proxy.KeyURLs[i] != ""
+				written := !own && providerProxyConfigured
+				if own && i < len(proxySources) && proxySources[i] != "" {
+					if configured, ok := configuredKey(secrets, proxySources[i:i+1]); ok {
+						proxies[i], written = configured, true
+					}
+				}
+				if written {
+					exported.References = append(exported.References, "providers."+name+".proxy_url["+strconv.Itoa(i)+"]")
+				}
+			}
+			p.Proxy = config.ProviderProxy{KeyURLs: proxies}
+		} else {
+			p.APIKey, p.APIKeys = splitKeys(keys)
+		}
 		p.Models = slices.Clone(p.Models)
 		exported.Providers[name] = p
 	}
 	slices.Sort(exported.References)
 	return exported
+}
+
+// keyProxyList returns a provider's proxies as a `proxy_url` list writes
+// them, one entry per key: the key's own proxy, or the provider's for a key
+// without one. A list has no entry for the whole provider, so its proxy is
+// written out for each key that uses it.
+func keyProxyList(providerProxy string, keyProxies []string, keys int) []string {
+	list := make([]string, keys)
+	for i := range list {
+		list[i] = providerProxy
+		if i < len(keyProxies) && keyProxies[i] != "" {
+			list[i] = keyProxies[i]
+		}
+	}
+	return list
 }
 
 // configuredKey returns a key as its first source configured it: the secret
@@ -108,9 +151,12 @@ func configuredKey(secrets *config.Secrets, sources []string) (string, bool) {
 	return "", false
 }
 
-// apiKeyPath returns the path of the i-th key of a provider as splitKeys
-// lays the keys out.
-func apiKeyPath(name string, i int) string {
+// apiKeyPath returns the path of the i-th key of a provider: as splitKeys
+// lays the keys out, or under api_keys alone when listed.
+func apiKeyPath(name string, i int, listed bool) string {
+	if listed {
+		return "providers." + name + ".api_keys[" + strconv.Itoa(i) + "]"
+	}
 	if i == 0 {
 		return "providers." + name + ".api_key"
 	}
@@ -135,16 +181,29 @@ func splitKeys(keys []string) (string, []string) {
 // the export.
 func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []string) {
 	raw := m.toRawProviderConfig()
-	raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
+	// Proxies pair with api_keys by position, so a credential that sets any
+	// keeps every key there.
+	listed := slices.ContainsFunc(m.APIKeyProxyURLs, func(proxy string) bool { return proxy != "" })
+	if listed {
+		raw.APIKey, raw.APIKeys = "", slices.Clone(m.APIKeys)
+		raw.Proxy = config.ProviderProxy{KeyURLs: m.KeyProxies()}
+	} else {
+		raw.APIKey, raw.APIKeys = splitKeys(m.APIKeys)
+	}
 	var references []string
 	for i := range m.APIKeys {
-		references = append(references, apiKeyPath(m.Name, i))
+		references = append(references, apiKeyPath(m.Name, i, listed))
 	}
 	prefix := "providers." + m.Name + "."
+	for i, proxy := range raw.Proxy.KeyURLs {
+		if proxy != "" {
+			references = append(references, prefix+"proxy_url["+strconv.Itoa(i)+"]")
+		}
+	}
 	for field, value := range map[string]string{
 		"service_account_json":        m.ServiceAccountJSON,
 		"service_account_json_base64": m.ServiceAccountJSONBase64,
-		"proxy_url":                   m.ProxyURL,
+		"proxy_url":                   raw.Proxy.URL,
 	} {
 		if value != "" {
 			references = append(references, prefix+field)

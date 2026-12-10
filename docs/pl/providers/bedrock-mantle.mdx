@@ -61,6 +61,10 @@ BEDROCK_MANTLE_BASE_URL=us-west-2
 # Równoważny host: https://bedrock-mantle.us-west-2.api.aws
 ```
 
+Provider dodany w dashboardzie bez własnego klucza API musi używać regionu lub
+adresu endpointu AWS Bedrock: dane uwierzytelniające AWS hosta nie są wysyłane do
+żadnego innego endpointu.
+
 W konfiguracji z kluczem API lub w YAML, gdy base URL jest pominięty, GoModel
 używa `BEDROCK_MANTLE_REGION`, potem `AWS_REGION`, potem `AWS_DEFAULT_REGION`, a
 na końcu `us-east-1`. Mając tylko dane uwierzytelniające IAM, ustaw

@@ -117,6 +117,12 @@ func TestFactoryCreateWorkloadIdentityRules(t *testing.T) {
 			wantWarning: true,
 		},
 		{
+			name:        "api key named in APIKey alone wins over workload identity",
+			grant:       workloadidentity.JWTBearer,
+			cfg:         ProviderConfig{Type: "wif", APIKey: "sk-static", WorkloadIdentity: complete},
+			wantWarning: true,
+		},
+		{
 			name:    "unsupported provider type",
 			cfg:     ProviderConfig{Type: "wif", WorkloadIdentity: complete},
 			wantErr: `workload_identity is not supported by provider type "wif"`,

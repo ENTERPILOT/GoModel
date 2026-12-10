@@ -196,7 +196,11 @@ func (f *ProviderFactory) create(cfg ProviderConfig, keys *Keyring) (core.Provid
 	// One trimmed name for the clients and the hooks, so both attribute a
 	// request to the same instance.
 	name := strings.TrimSpace(cfg.Name)
-	httpClient, err := providerHTTPClient(cfg, proxySelector)
+	// A config built by hand may name its one key in APIKey alone. Resolve
+	// that fallback once, so the transport, the workload-identity decision
+	// and the provider all read the same key set.
+	keys = ProviderOptions{Keys: keys}.Keyring(cfg.APIKey)
+	httpClient, err := providerHTTPClient(cfg, proxySelector, keys)
 	if err != nil {
 		return nil, err
 	}

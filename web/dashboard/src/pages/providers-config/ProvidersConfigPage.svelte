@@ -9,6 +9,7 @@
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import { router } from "$lib/stores/router.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { untrack } from "svelte";
   import { providerStatusState } from "../overview/overviewState.svelte.js";
   import { providersConfig } from "./providersConfig.svelte.js";
@@ -45,7 +46,7 @@
       </InlineHelpSection>
     </div>
     <div class="page-header-controls">
-      {#if providersConfig.available && !auth.needsAuth}
+      {#if providersConfig.available && !auth.needsAuth && access.canGlobally("providers:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"
