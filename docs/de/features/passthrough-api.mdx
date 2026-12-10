@@ -102,7 +102,7 @@ zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
   `POST /p/anthropic/v1/messages` für dieses Modell aufrufen, aber nicht
   `GET /p/anthropic/v1/models`.
 
-Gewähren Sie Passthrough-Zugriff beim Erstellen eines Keys
+Gewähre Passthrough-Zugriff beim Erstellen eines Keys
 (`"api_access": ["standard", "passthrough"]` bei `POST /admin/auth-keys`), auf
 der Seite API Keys im Dashboard oder später mit
 `PUT /admin/auth-keys/{id}/passthrough-access`, das `passthrough` zur Liste
@@ -120,7 +120,7 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access"
   -d '{"passthrough_access": true}'
 ```
 
-Um einzelne Routen statt der gesamten Passthrough-API zu öffnen, listen Sie
+Um einzelne Routen statt der gesamten Passthrough-API zu öffnen, liste
 Muster auf. Ein Key mit
 `"api_access": ["POST /p/openrouter/v1/chat/completions"]` und
 `"allowed_models": ["openrouter/openai/gpt-4o"]` kann Chat Completions für
@@ -212,8 +212,8 @@ befindet.
   [Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle)).
 - Das Upstream-Konto wird gemeinsam genutzt. Ein Key mit Passthrough-Zugriff
   kann dort Objekte erreichen, etwa Dateien oder Batches, die andere Keys erstellt
-  haben. Gewähren Sie die Gruppe `passthrough` nur Keys, denen Sie das gesamte
-  Provider-Konto anvertrauen.
+  haben. Gewähre die Gruppe `passthrough` nur Keys, denen du das gesamte
+  Provider-Konto anvertraust.
 - Provider-native Fehler-Bodys und Statuscodes werden weitergereicht, statt in
   OpenAI-kompatible Responses umgewandelt zu werden, sodass Provider-SDKs ihre
   eigenen typisierten Fehler auslösen. Fehler, die GoModel selbst erzeugt

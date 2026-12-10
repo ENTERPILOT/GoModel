@@ -184,7 +184,7 @@ keine Zeilen; bei SQLite und PostgreSQL behalten die Indizes ihre
 Views erhalten, sodass Replicas mit der älteren Version das Request-Log während
 eines Rolling Upgrades weiter lesen und schreiben und eine zurückgerollte
 Version weiterhin startet (sie protokolliert Warnungen zur Indexerstellung, da
-sie auf einer View keinen Index anlegen kann); richten Sie eigene Abfragen auf
+sie auf einer View keinen Index anlegen kann); richte eigene Abfragen auf
 `request_logs`. Bei
 SQLite und MongoDB legt eine ältere Version, die nach der Umbenennung läuft, ein
 neues, leeres `audit_logs` an, und der nächste Start einer aktuellen Version

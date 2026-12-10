@@ -149,7 +149,7 @@ curl -s http://localhost:8080/v1/chat/completions \
   Modell das zulässt.
 - Signierte Thinking-Blöcke kommen als `extra_content.anthropic.thinking_blocks`
   zurück: bei Chat Completions an der Assistant-Nachricht, bei Responses am
-  Reasoning-Item; `/v1/messages` liefert native `thinking`-Blöcke. Senden Sie
+  Reasoning-Item; `/v1/messages` liefert native `thinking`-Blöcke. Sende
   Assistant-Turns unverändert zurück, damit Tool-Use-Turns fortgesetzt werden
   können.
 - Ein Thinking-Budget muss unter dem Ausgabelimit liegen. Bei Modellen mit
@@ -220,12 +220,12 @@ AWS.
 ## Abrechnungszuordnung
 
 Bedrock kennt kein Abrechnungslabel pro Request. Um Bedrock-Kosten im AWS Cost
-Explorer aufzuteilen, rufen Sie das Modell über ein getaggtes
+Explorer aufzuteilen, rufe das Modell über ein getaggtes
 [Application Inference Profile](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html)
 auf: AWS ordnet die Kosten jedes Requests, der über das Profil läuft, den Tags
 des Profils zu.
 
-Legen Sie ein Profil für das Modell an und stellen Sie anschließend dessen ARN
+Lege ein Profil für das Modell an und stelle anschließend dessen ARN
 bereit:
 
 ```bash
@@ -242,15 +242,15 @@ BEDROCK_MODELS=arn:aws:bedrock:us-east-1:123456789012:application-inference-prof
 Clients senden den ARN als `model`. Chat, Streaming und die Responses API
 funktionieren wie bei jedem anderen Bedrock-Modell.
 
-- Ein Profil deckt ein Modell ab. Legen Sie eines pro Modell und pro Tag-Satz
+- Ein Profil deckt ein Modell ab. Lege eines pro Modell und pro Tag-Satz
   an.
-- Aktivieren Sie die Tags in AWS Billing als Kostenzuordnungs-Tags; vorher
+- Aktiviere die Tags in AWS Billing als Kostenzuordnungs-Tags; vorher
   erscheinen sie nicht im Cost Explorer.
 - Der ARN nennt das Modell nicht. GoModel hat dafür keinen Katalogpreis und
-  erfasst die Nutzung ohne Kosten. Legen Sie für den ARN ein
+  erfasst die Nutzung ohne Kosten. Lege für den ARN ein
   [Preis-Override](/de/features/cost-tracking#preise-überschreiben) fest, damit
   die Kostenerfassung von GoModel erhalten bleibt.
-- Für einen lesbaren Namen richten Sie ein
+- Für einen lesbaren Namen richtest du ein
   [virtuelles Modell](/de/features/virtual-models#stabile-namen-verwenden) auf
   `bedrock/<Profil-ARN>`.
 

@@ -85,7 +85,7 @@ keine Beschränkung auf Key-Ebene) oder nachträglich mit
 eine explizit leere Liste hebt die Beschränkung auf Key-Ebene auf; ein fehlendes Feld wird abgelehnt). Allowlists auf Gruppen- und
 Benutzerebene verwaltest du über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
 
-Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benennen Sie
+Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benenne
 einen Key mit `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`)
 um; die Antwort enthält den aktualisierten Key. Der Name wird wie beim Erstellen
 getrimmt und darf nicht leer sein. Ein Key kann sich nicht selbst umbenennen
@@ -126,12 +126,12 @@ als ganzes Segment passt auf genau ein Segment, ein abschließendes `/*` auf
 alles darunter. Das erste Segment ist wörtlich und darf nicht `admin` sein. Ein
 Request-Pfad mit `.`-, `..`- oder leeren Segmenten passt auf kein Muster.
 
-Setzen Sie die Liste mit `api_access` bei `POST /admin/auth-keys` (weggelassen
+Setze die Liste mit `api_access` bei `POST /admin/auth-keys` (weggelassen
 oder leer bedeutet `["standard"]`), auf der Seite „API Keys“ des Dashboards
 oder später mit `PUT /admin/auth-keys/<key-id>/api-access`, das sie ersetzt
 (`{"api_access": ["standard", "admin"]}`; eine leere Liste setzt auf
 `standard` zurück, das Weglassen des Feldes wird abgelehnt). Damit eine
-Bearbeitung keine fremde Änderung überschreibt, senden Sie zusätzlich die
+Bearbeitung keine fremde Änderung überschreibt, sende zusätzlich die
 gelesene Liste als `expected_api_access`; die Anfrage liefert
 `409 api_access_changed`, wenn der Key inzwischen eine andere Liste hat. Eine
 unbekannte Gruppe oder ein fehlerhaftes Muster liefert `400`. Dieser Seat-Key kann ein
@@ -163,7 +163,7 @@ Keys, die vor `api_access` erstellt wurden, behalten, was ihre Flags erlaubten.
 Eine Version vor `api_access` liest nur die beiden Flags. Nach einem Rollback
 auf eine solche Version kann ein unter `standard` eingeschränkter Key wieder
 jeden Standard-Endpunkt aufrufen, und ein auf Muster unter `/p/` beschränkter
-Key hat keinen Passthrough-Zugriff. Behandeln Sie ein solches Rollback als
+Key hat keinen Passthrough-Zugriff. Behandle ein solches Rollback als
 Erweiterung des Zugriffs.
 
 ### Keys aus LiteLLM importieren
@@ -971,7 +971,7 @@ beiden Felder. Das Objekt `alerts` auf oberster Ebene meldet, ob
 ihre `default_thresholds`; ein Budget mit eigenen Schwellen trägt
 `alert_thresholds`, die `PUT` akzeptiert.
 
-Unter [Budgets](/de/features/budgets) finden Sie Request-Beispiele und das Durchsetzungsverhalten.
+Unter [Budgets](/de/features/budgets) findest du Request-Beispiele und das Durchsetzungsverhalten.
 
 ### Benutzer-Endpunkte
 
@@ -1027,14 +1027,14 @@ und gibt den aktualisierten Baum zurück. Der Aufruf ersetzt `allowed_models` un
 ausgelassenes davon wird geleert. `default_model`,
 `max_reasoning_effort` und `max_output_tokens` sind die Request-Policy des Knotens, und ein ausgelassenes dieser Felder
 (oder `null`) behält seinen Wert; ein Client, der sie nicht sendet, kann so beim Speichern des Knotens keine Obergrenze
-aufheben. Senden Sie `""` oder `0`, um eines zu leeren. Ein Knoten in
+aufheben. Sende `""` oder `0`, um eines zu leeren. Ein Knoten in
 `GET /admin/users` trägt in diesen Feldern seine eigenen Werte und in `request_policy` die Werte, die nach dem
 Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie stammen (zum Beispiel
 `max_output_tokens_from`). `api_access` ist die
 [API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze) des Knotens: die Einträge, die die Liste eines Keys
 nimmt, ohne `admin`. Ausgelassen bleibt sie ebenso erhalten, und `[]` leert sie; `api_access_limits` an einem
 Knoten listet die dort geltenden Listen, Wurzel zuerst, jede mit ihrem `user_path`. Selektoren werden gegen die konfigurierten
-Provider validiert. Die Abgleichsregeln finden Sie unter [Benutzer](/de/features/users).
+Provider validiert. Die Abgleichsregeln findest du unter [Benutzer](/de/features/users).
 
 ### GET /admin/models
 
@@ -1253,7 +1253,7 @@ in `types` nennt, erhält die neuen Namen. Ein Stream, der nur den alten Alias
 `audit` nennt oder kein `types` übergibt, erhält weiterhin `audit.*` (als
 SSE-Eventname, im Feld `type` und im `_live_state` der Nutzlast), bis die
 veralteten Namen entfernt werden; ein Entfernungsdatum steht noch nicht fest.
-Mit `types=request_log,usage` wechseln Sie zu den neuen Namen.
+Mit `types=request_log,usage` wechselst du zu den neuen Namen.
 
 ## Admin-Features deaktivieren
 

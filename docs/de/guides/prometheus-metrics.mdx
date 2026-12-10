@@ -275,9 +275,9 @@ ein Master-Key oder verwaltete API-Keys konfiguriert sind, damit Prometheus ohne
 Zugangsdaten scrapen kann. Jeder, der das Gateway erreicht, kann ihn dann lesen,
 auch über einen Ingress, der `/` an GoModel weiterleitet.
 
-Setzen Sie `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), um ihn hinter
+Setze `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), um ihn hinter
 die normale Bearer-Authentifizierung des Gateways zu legen: Akzeptiert werden der
-Master-Key und jeder verwaltete API-Key. Verwenden Sie für Prometheus besser einen
+Master-Key und jeder verwaltete API-Key. Verwende für Prometheus besser einen
 eigenen verwalteten Key statt des Master-Keys. Ohne konfigurierte
 Authentifizierung hat die Einstellung keine Wirkung.
 
@@ -292,7 +292,7 @@ scrape_configs:
       credentials_file: /etc/prometheus/gomodel-token
 ```
 
-Mit dem Prometheus Operator setzen Sie dasselbe Credential am ServiceMonitor-Endpunkt
+Mit dem Prometheus Operator setzt du dasselbe Credential am ServiceMonitor-Endpunkt
 (`authorization.credentials` mit Verweis auf einen Secret-Key); das Helm-Chart
 erledigt das mit `metrics.serviceMonitor.bearerTokenSecret`. Das Secret muss im
 Namespace des ServiceMonitors liegen.
@@ -364,8 +364,8 @@ sum(increase(gomodel_usage_entries_dropped_total[5m])) by (reason) > 0
 ## Warnung bei nicht zugestellten Budget-Warnungen
 
 [Budget-Warnungen](/de/features/budgets#warnungen) werden an einen Webhook
-zugestellt; ein ausfallender Webhook bleibt also stumm, wenn Sie ihn nicht
-überwachen. `gomodel_budget_alerts_fired_total` zählt die Warnungen, die eine
+zugestellt; ein ausfallender Webhook bleibt also stumm, wenn du ihn nicht
+überwachst. `gomodel_budget_alerts_fired_total` zählt die Warnungen, die eine
 Instanz ausgelöst hat, und `gomodel_budget_alert_delivery_failures_total` jene,
 die ein Ziel nicht erhalten hat: ein Webhook, der auch nach seinen
 Wiederholungen fehlschlug, ein fehlgeschlagener Sink, eine Warnung, die

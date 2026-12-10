@@ -18,10 +18,10 @@ sich die Zahlen im Zeitverlauf entwickeln. Der ausführliche Bericht ist der Art
 [AI Gateway Benchmark 2026: GoModel vs LiteLLM, Portkey & Bifrost](https://enterpilot.io/blog/benchmarking-ai-gateways-gomodel-litellm-portkey-bifrost-june-2026/?utm_source=gomodel_docs).
 
 <Note>
-  Die Tabelle unten zeigt den Lauf vom 1. Dezember 2026 auf AWS. Betrachten Sie sie als Daten, nicht
-  als Dogma. Die Performance eines Gateways hängt von Ihrem Workload, Ihrem Provider-Mix, Ihrem
-  Deployment-Setup und Ihrem Tuning ab. Ältere Läufe (Juni bis November 2026 auf derselben Hardware,
-  März 2026 nur mit LiteLLM auf localhost) finden Sie in der Historie des Repositorys und im Blog.
+  Die Tabelle unten zeigt den Lauf vom 1. Dezember 2026 auf AWS. Betrachte sie als Daten, nicht
+  als Dogma. Die Performance eines Gateways hängt von deinem Workload, deinem Provider-Mix, deinem
+  Deployment-Setup und deinem Tuning ab. Ältere Läufe (Juni bis November 2026 auf derselben Hardware,
+  März 2026 nur mit LiteLLM auf localhost) findest du in der Historie des Repositorys und im Blog.
 </Note>
 
 ## Was wir getestet haben
@@ -97,12 +97,12 @@ cd ai-gateway-reproducible-benchmark
 ```
 
 Die Standardwerte sind `N=20000` Requests pro Workload, `REPEATS=3` Durchläufe und eine
-Parallelität von `C=10`. Sie können sie als Umgebungsvariablen überschreiben, z. B.
+Parallelität von `C=10`. Du kannst sie als Umgebungsvariablen überschreiben, z. B.
 `N=5000 REPEATS=2 ./run.sh` für einen schnelleren, weniger aussagekräftigen Lauf.
 `GOMODEL_SOURCE=../gomodel` misst einen lokalen Checkout statt des veröffentlichten Images.
 
 Damit wird gemessen, worauf die vier Images heute auflösen. Um die Momentaufnahme vom
-1. Dezember 2026 mit denselben Gateway-Releases zu wiederholen, übergeben Sie deren Versionen:
+1. Dezember 2026 mit denselben Gateway-Releases zu wiederholen, übergib deren Versionen:
 
 ```bash
 GOMODEL_IMAGE=enterpilot/gomodel:0.2.7 \

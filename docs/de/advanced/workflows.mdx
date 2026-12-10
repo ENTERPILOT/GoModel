@@ -28,7 +28,7 @@ Jeder Request wird genau einem aktiven Workflow zugeordnet.
   Client, der nur `audit` sendet, weiter funktioniert. Sendet ein Request beide
   Keys, entscheidet `request_logs`; ein Client, der einen abgerufenen Workflow
   bearbeitet, muss also `request_logs` ändern und nicht nur `audit`. Ein Gateway
-  mit v0.2.5 oder älter liest nur `audit`: Senden Sie beide Keys, solange noch
+  mit v0.2.5 oder älter liest nur `audit`: Sende beide Keys, solange noch
   ein Replica mit einer solchen Version läuft.
 </Note>
 

@@ -118,12 +118,12 @@ Standardwerte und Unterschiede zu einer OpenAI-Transkriptions-Session:
   Conversation Items) erhalten ein `error`-Event: ElevenLabs hat dafür kein
   Gegenstück.
 - **Inaktive Sessions werden geschlossen.** ElevenLabs schließt eine Session,
-  die 15 Sekunden lang kein Audio erhält; senden Sie daher fortlaufend Audio,
+  die 15 Sekunden lang kein Audio erhält; sende daher fortlaufend Audio,
   solange die Session offen ist.
 - **Die Nutzung wird aus dem von GoModel weitergeleiteten Audio ermittelt**, zum
   sekundengenauen Input-Preis des Modells, weil ElevenLabs keine Nutzung meldet.
   Hat das Modell keinen Preis im Katalog, wird die Dauer trotzdem erfasst;
-  [überschreiben Sie den Preis](/de/features/cost-tracking), um die Kosten zu
+  [überschreibe den Preis](/de/features/cost-tracking), um die Kosten zu
   berechnen.
 
 Diese beiden Modelle bedienen ausschließlich Realtime-Sessions: ElevenLabs lehnt

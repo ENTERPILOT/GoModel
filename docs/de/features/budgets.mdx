@@ -84,7 +84,7 @@ Budgets -> Create Budget
   className="rounded-lg"
 />
 
-Legen Sie im Formular **Scope**, **Subjekt** (einen User-Path, ein Label oder einen
+Lege im Formular **Scope**, **Subjekt** (einen User-Path, ein Label oder einen
 Provider), **Zeitraum** und **Betrag** fest; **Alert Thresholds** ist optional,
 siehe [Warnungen](#warnungen). Jede Zeile auf der Budgets-Seite zeigt
 dann die Ausgaben als Prozentsatz des Limits, den ausgegebenen Betrag im Verhältnis
@@ -458,7 +458,7 @@ lässt den Start trotzdem scheitern: eine Nicht-Ganzzahl in
 `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` oder eine Secret-Referenz in
 `BUDGETS_ALERTS_THRESHOLDS`, wie bei jeder Variable, die als Zahl gelesen wird. Außerdem sind sie aus, bis sie
 ein Ziel haben: einen Webhook oder einen `ext.AlertSink`, den ein eigener
-Build registriert. Deklarieren Sie einen Webhook, und jedes Budget warnt bei
+Build registriert. Deklariere einen Webhook, und jedes Budget warnt bei
 den Standardschwellen 80 % und 100 %:
 
 ```env
@@ -477,20 +477,20 @@ budgets:
 
 URL und Secret akzeptieren [Secret-Referenzen](/de/advanced/secret-references).
 Die Umgebungsvariablen deklarieren einen Webhook und ersetzen die YAML-Liste;
-für mehrere verwenden Sie YAML.
+für mehrere verwendest du YAML.
 
 | Einstellung (`budgets.alerts.`) | Umgebungsvariable                    | Standard  | Ändern, wenn                                                                  |
 | ------------------------------- | ------------------------------------ | --------- | ----------------------------------------------------------------------------- |
-| `thresholds`                    | `BUDGETS_ALERTS_THRESHOLDS`          | `80,100`  | Sie früher gewarnt werden möchten (`50,80,100`). Jeder Wert liegt bei 1-100.  |
-| `interval`                      | `BUDGETS_ALERTS_INTERVAL`            | `60`      | Sie Warnungen schneller als eine Minute nach dem Speichern brauchen. Sekunden. |
+| `thresholds`                    | `BUDGETS_ALERTS_THRESHOLDS`          | `80,100`  | du früher gewarnt werden möchtest (`50,80,100`). Jeder Wert liegt bei 1-100.  |
+| `interval`                      | `BUDGETS_ALERTS_INTERVAL`            | `60`      | du Warnungen schneller als eine Minute nach dem Speichern brauchst. Sekunden.  |
 | `webhooks`                      | `BUDGETS_ALERTS_WEBHOOK_URL`, `_SECRET` | _(keine)_ | Immer, außer ein eigener Build registriert einen `ext.AlertSink`: Ohne eines von beiden wird nichts ausgewertet. |
-| `webhook_timeout`               | `BUDGETS_ALERTS_WEBHOOK_TIMEOUT`     | `10`      | Ihr Empfänger langsam ist. Sekunden pro Versuch.                              |
+| `webhook_timeout`               | `BUDGETS_ALERTS_WEBHOOK_TIMEOUT`     | `10`      | dein Empfänger langsam ist. Sekunden pro Versuch.                             |
 | `webhook_max_retries`           | `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | `3`       | `0`, um nie zu wiederholen; höchstens `10`.                                   |
 
 ### Schwellen pro Budget
 
 Ein Budget kann eigene Schwellen tragen, die für dieses Budget die
-Standardwerte ersetzen. Setzen Sie **Alert Thresholds** im Budgetformular,
+Standardwerte ersetzen. Setze **Alert Thresholds** im Budgetformular,
 `alert_thresholds` in der Admin API oder in der Konfiguration:
 
 ```yaml
@@ -563,7 +563,7 @@ gezählt.
 
 Ein Empfänger kann dieselbe Warnung dennoch zweimal sehen. Eine Wiederholung
 sendet einen `POST` erneut, dessen Antwort auf dem Rückweg verloren ging, mit
-derselben `id`; deduplizieren Sie also auf `id`. Replikate ohne gemeinsame
+derselben `id`; dedupliziere also auf `id`. Replikate ohne gemeinsame
 Datenbank, wie mit SQLite, erfassen die Ausgaben getrennt und lösen eigene
 Warnungen aus, die die `id` nicht verbindet.
 
@@ -601,8 +601,8 @@ Jede Warnung ist ein `POST` mit JSON-Body:
 | Feld                       | Bedeutung                                                                                                 |
 | -------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `schema_version`           | `1`. Ändert sich nur, wenn ein Feld umbenannt, entfernt oder umgedeutet wird; neue Felder behalten sie.   |
-| `type`                     | `budget.threshold_reached`. Ignorieren Sie unbekannte Typen: Es können weitere hinzukommen.               |
-| `id`                       | Identifiziert die Warnung; deduplizieren Sie darauf. Siehe unten.                                         |
+| `type`                     | `budget.threshold_reached`. Ignoriere unbekannte Typen: Es können weitere hinzukommen.                    |
+| `id`                       | Identifiziert die Warnung; dedupliziere darauf. Siehe unten.                                              |
 | `timestamp`                | Wann GoModel die Warnung ausgelöst hat (UTC).                                                             |
 | `budget.scope`, `.subject` | Das Budget: `user_path`, `label` oder `provider`, und sein Subjekt.                                       |
 | `budget.effective_subject` | Wofür die Ausgaben gezählt wurden: der Kindpfad eines Budgets pro Kind, sonst das Subjekt.                |
@@ -631,10 +631,10 @@ Felder werden nur hinzugefügt. Jede Zustellung trägt außerdem diese Header:
 | `X-GoModel-Delivery`  | Die `id` der Warnung                                                     |
 | `X-GoModel-Signature` | `t=<Unix-Sekunden>,v1=<hex>`: der Zeitpunkt des Versuchs und das HMAC-SHA256 von `<t>.<roher Body>` mit dem `secret` des Webhooks als Schlüssel. Nur gesendet, wenn ein Secret gesetzt ist. |
 
-Prüfen Sie die Signatur gegen den rohen Request-Body, bevor Sie ihn parsen,
-und lehnen Sie einen Zeitstempel ab, der mehr als 5 Minuten von Ihrer Uhr
+Prüfe die Signatur gegen den rohen Request-Body, bevor du ihn parst,
+und lehne einen Zeitstempel ab, der mehr als 5 Minuten von deiner Uhr
 abweicht, um Replays zu verhindern. Jeder Versuch wird beim Senden signiert,
-daher bestehen auch Wiederholungen. Ignorieren Sie Paare außer `t` und `v1`:
+daher bestehen auch Wiederholungen. Ignoriere Paare außer `t` und `v1`:
 Ein späteres Verfahren kommt als `v2=` neben `v1` hinzu.
 
 ```python
@@ -651,20 +651,20 @@ def verified(secret: bytes, body: bytes, header: str) -> bool:
     return hmac.compare_digest(expected.encode(), signature.encode())
 ```
 
-Antworten Sie mit einem beliebigen `2xx`. Ein Netzwerkfehler, `408`, `429`
+Antworte mit einem beliebigen `2xx`. Ein Netzwerkfehler, `408`, `429`
 oder `5xx` wird bis zu `webhook_max_retries`-mal wiederholt, mit 1 s, 2 s, 4 s
 und so weiter (höchstens 30 s) zwischen den Versuchen; jeder andere Status
 wird nicht wiederholt. Nur ein `307` oder `308` zum selben Origin wird
 verfolgt, da er den `POST` mit seinem Body wiederholt; jede andere
-Weiterleitung gilt als fehlgeschlagene Zustellung, konfigurieren Sie also die
+Weiterleitung gilt als fehlgeschlagene Zustellung, konfiguriere also die
 endgültige URL. Zustellungen nutzen den ausgehenden Proxy des Gateways
 (`HTTPS_PROXY`) und dessen TLS-Vertrauen (`http.tls`). Ein ausgefallener
 Webhook verzögert weder die Auswertung anderer Budgets noch einen anderen
 Webhook.
 
 Der Webhook ist bewusst generisches JSON: GoModel formatiert keine Nachrichten
-für Slack, Teams oder E-Mail. Richten Sie ihn auf einen kleinen Empfänger oder
-ein Automatisierungswerkzeug, das dies übernimmt, oder registrieren Sie in
+für Slack, Teams oder E-Mail. Richte ihn auf einen kleinen Empfänger oder
+ein Automatisierungswerkzeug, das dies übernimmt, oder registriere in
 einem eigenen Build einen `ext.AlertSink`, der dieselben Ereignisse erhält,
 jedes höchstens einmal und ohne Wiederholung durch das Gateway.
 Ein Sink baut seine HTTP-Clients mit `ext.NewHTTPClient`, um denselben Proxy

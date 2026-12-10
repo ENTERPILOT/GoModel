@@ -74,7 +74,7 @@ gängige OpenAI-Felder an, statt den Request scheitern zu lassen:
 ## Zitierungen
 
 Wenn ein Tool-Ergebnis Referenzen liefert, zitiert Mistral sie mit `reference`-Chunks zwischen
-den Text-Chunks der Antwort; jeder Chunk nennt Ihre eigenen Referenz-IDs (siehe Mistrals
+den Text-Chunks der Antwort; jeder Chunk nennt deine eigenen Referenz-IDs (siehe Mistrals
 [Citations-Guide](https://docs.mistral.ai/inference/conversations/citations)). Die
 Zitat-Annotationen von OpenAI brauchen eine URL oder eine Datei-ID, die ein Reference-Chunk
 nicht enthält. GoModel gibt die Chunks deshalb unverändert zurück, statt sie umzuwandeln:

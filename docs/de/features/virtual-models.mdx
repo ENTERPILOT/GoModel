@@ -127,8 +127,8 @@ bei Slowdown schlägt ein exakter Override einen modellweiten, und ein Eintrag
 ohne Effort verdeckt keinen allgemeineren.
 
 Ein Override erzwingt einen Wert; er ist keine Obergrenze. Um den Effort zu
-begrenzen, den eine Gruppe von Aufrufern auf jedem Modell nutzen darf, setzen
-Sie stattdessen `max_reasoning_effort` auf ihrem
+begrenzen, den eine Gruppe von Aufrufern auf jedem Modell nutzen darf, setze
+stattdessen `max_reasoning_effort` auf ihrem
 [User Path](/de/features/users#request-policy). Diese Obergrenze greift nach
 jedem Override virtueller Modelle, sodass `team-model` oben für einen Aufrufer,
 dessen Pfad auf `medium` begrenzt ist, `medium` statt `high` sendet, und
@@ -433,14 +433,14 @@ Ketten müssen zyklenfrei sein (`a -> b -> a` wird mit ausgeschriebenem Zyklus
 abgelehnt) und dürfen höchstens 8 virtuelle Modelle tief sein. Beide Regeln
 werden beim Speichern im Dashboard und beim Start für deklarative Einträge
 durchgesetzt. Ein Ziel, das im Dashboard oder über die Admin-API hinzugefügt
-wird, muss in diesem Moment existieren – erstellen Sie zuerst das innere
+wird, muss in diesem Moment existieren – erstelle zuerst das innere
 virtuelle Modell –, und ein virtuelles Modell, durch das andere verketten, kann
 nicht gelöscht oder umbenannt werden, bis diese neu ausgerichtet sind.
 
 Ein Ziel, das später verschwindet, weil sein Modell eingestellt oder sein
-Provider entfernt wurde, blockiert das Speichern nicht: Sie können das virtuelle
+Provider entfernt wurde, blockiert das Speichern nicht: Du kannst das virtuelle
 Modell weiterhin deaktivieren, umbenennen oder bearbeiten, und Anfragen
-überspringen das fehlende Ziel, bis Sie es entfernen.
+überspringen das fehlende Ziel, bis du es entfernst.
 
 ## Einen Redirect umbenennen oder neu ausrichten
 

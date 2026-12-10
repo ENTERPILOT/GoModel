@@ -221,10 +221,10 @@ was mit seinem Eintrag geschieht:
 | `soft-and-hide` | bleibt              | nicht aufgeführt                        |
 | `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
 
-Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+Behalte den Standard `soft` für eine nachvollziehbare Key-Historie.
 `soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
 `GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
-erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+erscheinen sie wieder. Verwende `hard`, wenn widerrufene Keys nicht
 aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
 
 ```bash
@@ -247,8 +247,8 @@ Mit `hard`:
   Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
   solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
   behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
-  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
-  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
+  zu entfernen, erstelle zuerst einen neuen Key oder setze
+  `GOMODEL_MASTER_KEY` und starte das Gateway neu.
 
 #### HTTPS ausliefern
 

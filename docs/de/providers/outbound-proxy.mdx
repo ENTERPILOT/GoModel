@@ -56,13 +56,13 @@ gesendet, und das Gateway behält den gespeicherten Wert bei.
 ## Ein Proxy pro API-Schlüssel
 
 Ein Provider mit [mehreren API-Schlüsseln](/de/providers/key-rotation) sendet
-jeden Schlüssel über denselben Proxy. Geben Sie einem Schlüssel einen eigenen
+jeden Schlüssel über denselben Proxy. Gib einem Schlüssel einen eigenen
 Proxy, wenn die Schlüssel zu verschiedenen Konten gehören, die jeweils über eine
 eigene Adresse ausgehen müssen, zum Beispiel zwei Konten mit getrennten
 IP-Allowlists. Ein Provider deckt dann alle Konten ab, mit einer Modellliste und
 einem Satz Budgets.
 
-Schreiben Sie `proxy_url` in der `config.yaml` als Liste statt als einzelne
+Schreibe `proxy_url` in der `config.yaml` als Liste statt als einzelne
 URL. Sie nennt die Proxys in der Reihenfolge von `api_keys`:
 
 ```yaml
@@ -90,9 +90,9 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
 - Eine einzelne URL ist der Proxy aller Schlüssel; eine Liste bedeutet einen
-  Proxy pro Schlüssel, auch wenn sie nur einen Eintrag enthält. Lassen Sie den
+  Proxy pro Schlüssel, auch wenn sie nur einen Eintrag enthält. Lass den
   Eintrag eines Schlüssels ohne eigenen Proxy leer (`""`). Die Liste gehört
-  paarweise zu `api_keys`, tragen Sie daher alle Schlüssel dort ein statt
+  paarweise zu `api_keys`, trage daher alle Schlüssel dort ein statt
   unter `api_key`.
 - Ein Schlüssel ohne eigenen Proxy verwendet `<PROVIDER>_PROXY_URL`, sofern
   gesetzt, und danach die Gateway-weiten Proxy-Einstellungen.
@@ -116,7 +116,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
   der `config.yaml` gesetzter Proxy bleibt bei seinem Schlüssel, wenn die
   Umgebung denselben Schlüssel liefert, und der Start stoppt, wenn nicht.
 
-Für einen im Dashboard gespeicherten Provider stellen Sie das Feld
+Für einen im Dashboard gespeicherten Provider stellst du das Feld
 **Ausgehende Proxy-URL** in den erweiterten Feldern des Provider-Editors auf
 **Pro API-Schlüssel** um: Es zeigt dann eine Zeile für jeden API-Schlüssel. Der
 Umschalter erscheint, sobald der Provider mehrere Schlüssel hat.

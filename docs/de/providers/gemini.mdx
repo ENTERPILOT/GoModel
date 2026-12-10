@@ -337,18 +337,18 @@ wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
 
 Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
 
-- **Die Zielsprache ist standardmäßig `en`.** Legen Sie sie per `session.update` fest, bevor Sie
-  Audio senden. Sie wird beim Senden des ersten Audios fixiert, daher führt eine spätere Änderung
-  zu einem `error`-Event; öffnen Sie stattdessen eine neue Session. Die gesprochene Sprache
+- **Die Zielsprache ist standardmäßig `en`.** Lege sie per `session.update` fest, bevor du
+  Audio sendest. Sie wird beim Senden des ersten Audios fixiert, daher führt eine spätere Änderung
+  zu einem `error`-Event; öffne stattdessen eine neue Session. Die gesprochene Sprache
   wird automatisch erkannt.
 - **Audio ist PCM16 mono mit 24 kHz** in beide Richtungen, wie bei OpenAI. Ein `session.update`,
   das ein anderes Format verlangt, erhält ein `error`-Event.
-- **Das Quelltranskript ist optional**, wie bei OpenAI: Setzen Sie
+- **Das Quelltranskript ist optional**, wie bei OpenAI: Setze
   `session.audio.input.transcription` auf ein Objekt, um `session.input_transcript.delta` zu
   erhalten. Gemini transkribiert mit dem Übersetzungsmodell selbst, das dort genannte `model` wird
   nicht verwendet.
 - **`session.close` wartet nicht auf die restliche Übersetzung.** Gemini signalisiert nicht, wann es
-  fertig ist, daher wird `session.closed` sofort gesendet. Senden Sie vor dem Schließen ein bis zwei
+  fertig ist, daher wird `session.closed` sofort gesendet. Sende vor dem Schließen ein bis zwei
   Sekunden Stille, um das Ende der Übersetzung zu erhalten.
 - **Deltas enthalten kein `elapsed_ms`**, und Einstellungen zur Rauschunterdrückung werden nicht
   angewendet.
