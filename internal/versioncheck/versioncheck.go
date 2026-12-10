@@ -329,7 +329,7 @@ func (c *Checker) release(dashboard bool) {
 func (c *Checker) fetch(ctx context.Context, beacon Beacon) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return "", err
+		return "", withoutURL(err)
 	}
 	req.Header.Set("Accept", "text/plain")
 	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s", strings.ReplaceAll(c.cfg.App, " ", "-"), c.cfg.Version))
@@ -346,7 +346,7 @@ func (c *Checker) fetch(ctx context.Context, beacon Beacon) (string, error) {
 
 	resp, err := c.cfg.Client.Do(req)
 	if err != nil {
-		return "", err
+		return "", withoutURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -367,6 +367,15 @@ func (c *Checker) fetch(ctx context.Context, beacon Beacon) (string, error) {
 		return "", fmt.Errorf("version manifest %s did not contain a version", c.safeURL)
 	}
 	return latest, nil
+}
+
+// withoutURL drops the request URL that net/http and net/url quote in their
+// errors: the manifest URL may carry a secret in its query or path.
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("%s: %w", urlErr.Op, urlErr.Err)
+	}
+	return err
 }
 
 // jitter returns a random duration in [0, d).
