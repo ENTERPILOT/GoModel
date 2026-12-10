@@ -428,6 +428,30 @@ func TestOnPromptSendsUnmodelledContentAsJSON(t *testing.T) {
 	assert.Contains(t, user[1].(map[string]any)["text"], "also inspected")
 }
 
+// A chat file or video part is opaque to the mapper, but it is media: its
+// bytes stay out of the frame, as for an image.
+func TestOnPromptAnnouncesChatMediaWithoutBytes(t *testing.T) {
+	var req core.ChatRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"model":"gpt-5","messages":[{"role":"user","content":[
+		{"type":"text","text":"summarize"},
+		{"type":"file","file":{"filename":"report.pdf","file_data":"data:application/pdf;base64,JVBERi0="}},
+		{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AAAAIGZ0eXA="}}
+	]}]}`), &req))
+	prompt, err := exchange.FromChatRequest(&req)
+	require.NoError(t, err)
+	s := newSecurityServer(t, `{"action": "allow"}`)
+	p := newPlugin(t, s, `{}`)
+
+	_, err = p.OnPrompt(context.Background(), plugintest.Exchange(prompt, nil))
+	require.NoError(t, err)
+	frames := s.frames(t)
+	require.Len(t, frames, 1)
+	messages, err := json.Marshal(frames[0]["messages"])
+	require.NoError(t, err)
+	media := `{"type": "attachment", "file_name": null, "media_type": null, "size_bytes": null, "text": null}`
+	assert.JSONEq(t, `[{"role": "user", "content": [{"type": "text", "text": "summarize"}, `+media+`, `+media+`]}]`, string(messages))
+}
+
 func TestOnPromptSendsUnmodelledToolResultContent(t *testing.T) {
 	s := newSecurityServer(t, `{"action": "allow"}`)
 	p := newPlugin(t, s, `{}`)

@@ -221,11 +221,30 @@ func blocks(parts []pluginapi.Part, names map[string]string, toolCalls bool) []a
 // caller cannot use it to carry text past the hook.
 func attachment(part pluginapi.Part) attachmentBlock {
 	block := attachmentBlock{Type: "attachment", MediaType: nullable(part.MediaType)}
-	if part.Kind == pluginapi.PartOpaque && len(part.Raw) > 0 {
+	if text, ok := opaqueJSON(part); ok {
 		block.MediaType = nullable("application/json")
-		block.Text = nullable(string(part.Raw))
+		block.Text = &text
 	}
 	return block
+}
+
+// opaqueJSON returns the JSON of a part GoModel does not model. The mapper
+// leaves a chat file or video part and a Responses audio part opaque too,
+// but they are media: their JSON holds the bytes, so it is not sent.
+func opaqueJSON(part pluginapi.Part) (string, bool) {
+	if part.Kind != pluginapi.PartOpaque || len(part.Raw) == 0 {
+		return "", false
+	}
+	var media struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(part.Raw, &media) == nil {
+		switch media.Type {
+		case "file", "video_url", "input_audio":
+			return "", false
+		}
+	}
+	return string(part.Raw), true
 }
 
 func toolUse(call pluginapi.ToolCall, withInfo bool) toolUseBlock {
@@ -260,11 +279,12 @@ func toolUse(call pluginapi.ToolCall, withInfo bool) toolUseBlock {
 func toolResult(result pluginapi.ToolResult, names map[string]string) toolResultBlock {
 	lines := make([]string, 0, len(result.Parts))
 	for _, part := range result.Parts {
+		raw, opaque := opaqueJSON(part)
 		switch {
 		case part.Kind == pluginapi.PartText:
 			lines = append(lines, part.Text)
-		case part.Kind == pluginapi.PartOpaque && len(part.Raw) > 0:
-			lines = append(lines, string(part.Raw))
+		case opaque:
+			lines = append(lines, raw)
 		default:
 			lines = append(lines, "["+string(part.Kind)+"]")
 		}
