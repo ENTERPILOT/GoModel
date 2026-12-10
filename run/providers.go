@@ -42,6 +42,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/trustedrouter"
 	"github.com/enterpilot/gomodel/internal/providers/vertex"
 	"github.com/enterpilot/gomodel/internal/providers/vllm"
+	"github.com/enterpilot/gomodel/internal/providers/worldrouter"
 	"github.com/enterpilot/gomodel/internal/providers/xai"
 	"github.com/enterpilot/gomodel/internal/providers/xiaomi"
 	"github.com/enterpilot/gomodel/internal/providers/zai"
@@ -94,6 +95,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(together.Registration)
 	factory.Add(trustedrouter.Registration)
 	factory.Add(vllm.Registration)
+	factory.Add(worldrouter.Registration)
 	factory.Add(xai.Registration)
 	factory.Add(xiaomi.Registration)
 	factory.Add(zai.Registration)

@@ -50,6 +50,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"trustedrouter": {
 		DefaultBaseURL: "https://api.trustedrouter.com/v1",
 	},
+	"worldrouter": {
+		DefaultBaseURL: "https://inference-api.worldrouter.ai/v1",
+	},
 	"deepinfra": {
 		DefaultBaseURL: "https://api.deepinfra.com/v1/openai",
 	},
@@ -783,6 +786,7 @@ func TestApplyProviderEnvVars_DiscoversTypeFromAPIKeyWithDefaultBaseURL(t *testi
 		{providerType: "deepinfra", envVar: "DEEPINFRA_API_KEY", apiKey: "deepinfra-key"},
 		{providerType: "together", envVar: "TOGETHER_API_KEY", apiKey: "together-key"},
 		{providerType: "trustedrouter", envVar: "TRUSTEDROUTER_API_KEY", apiKey: "tr-test-key"},
+		{providerType: "worldrouter", envVar: "WORLDROUTER_API_KEY", apiKey: "wr-test-key"},
 		{providerType: "zai", envVar: "ZAI_API_KEY", apiKey: "zai-key"},
 	}
 
