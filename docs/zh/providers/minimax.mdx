@@ -41,7 +41,7 @@ MiniMax 要求 `temperature` 位于 `(0.0, 1.0]` 区间内，并拒绝零值。G
 
 ## 推理
 
-`MiniMax-M3`、`MiniMax-M2.7`、`MiniMax-M2.7-highspeed`、`MiniMax-M2.5`、`MiniMax-M2.5-highspeed` 和 `MiniMax-M2` 会将思维链与答案分开输出。GoModel 会在这些请求上设置 `reasoning_split: true`（仅当请求尚未携带该标志时，因此调用方提供的 `reasoning_split: false` 仍然生效），思考内容会以原生方式出现在 `reasoning_content` 中（而不是作为 `content` 内的内联 `<think>` 标签），并被原样转发。在流式响应中，MiniMax 还会发送一个 `reasoning_details` 数组，与每个 `reasoning_content` 增量重复；网关会从 `choices[].delta` 中移除这个冗余成员。其他所有 MiniMax 模型均原样透传。
+`MiniMax-M4`、`MiniMax-M3`、`MiniMax-M2.7`、`MiniMax-M2.7-highspeed`、`MiniMax-M2.5`、`MiniMax-M2.5-highspeed` 和 `MiniMax-M2` 会将思维链与答案分开输出。GoModel 会在这些请求上设置 `reasoning_split: true`（仅当请求尚未携带该标志时，因此调用方提供的 `reasoning_split: false` 仍然生效），思考内容会以原生方式出现在 `reasoning_content` 中（而不是作为 `content` 内的内联 `<think>` 标签），并被原样转发。在流式响应中，MiniMax 还会发送一个 `reasoning_details` 数组，与每个 `reasoning_content` 增量重复；网关会从 `choices[].delta` 中移除这个冗余成员。其他所有 MiniMax 模型均原样透传。
 
 ## 文字转语音
 

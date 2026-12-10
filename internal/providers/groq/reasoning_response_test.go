@@ -74,6 +74,16 @@ func TestNormalizeChatStream(t *testing.T) {
 			want: "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"We\"},\"index\":0}]}\n\n",
 		},
 		{
+			name: "reasoning delta without a space after the colon is renamed",
+			in:   "data:{\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"We\"}}]}\n\n",
+			want: "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"We\"},\"index\":0}]}\n\n",
+		},
+		{
+			name: "done marker without a space is relayed byte for byte",
+			in:   "data:{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata:[DONE]\n\n",
+			want: "data:{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata:[DONE]\n\n",
+		},
+		{
 			name: "content deltas are relayed byte for byte",
 			in:   "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n",
 			want: "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n",

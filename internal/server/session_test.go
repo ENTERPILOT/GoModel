@@ -112,7 +112,7 @@ func TestSessionCaptureStampsContext(t *testing.T) {
 	})
 
 	var got string
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		got = core.SessionIDFromContext(c.Request().Context())
 		return nil
 	})
@@ -131,11 +131,11 @@ func TestSessionCapturePublishesSessionBeforeDownstreamHandler(t *testing.T) {
 	c.Set(string(requestlog.LogEntryKey), entry)
 	c.Set(string(requestlog.LogEntryLivePublisherKey), publisher)
 
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		require.Len(t, publisher.events, 1)
 		got := publisher.events[0]
 		require.Equal(t, requestlog.LiveEventRequestLogUpdated, got.eventType)
-		require.Equal(t, "session-live", got.sessionID, "live event = %#v, want audit.updated with detected session", got)
+		require.Equal(t, "session-live", got.sessionID, "live event = %#v, want request_log.updated with detected session", got)
 		require.Equal(t, "session-live", entry.SessionID)
 
 		return nil
@@ -155,7 +155,7 @@ func TestSessionCaptureInheritsTrustedInteractionParent(t *testing.T) {
 		SessionID: "auto-resolved-session", UserPath: "/",
 	}}
 
-	handler := sessionCapture(detector, lookup, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, lookup, nil, false)(func(c *echo.Context) error {
 		got := core.SessionIDFromContext(c.Request().Context())
 		require.Equal(t, "auto-resolved-session", got)
 
@@ -175,7 +175,7 @@ func TestSessionCaptureAllowsParentWhenAuthenticationIsDisabled(t *testing.T) {
 		SessionID: "parent-session", UserPath: "/",
 	}}
 
-	handler := sessionCapture(detector, lookup, true)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, lookup, nil, true)(func(c *echo.Context) error {
 		got := core.SessionIDFromContext(c.Request().Context())
 		require.Equal(t, "parent-session", got)
 
@@ -260,7 +260,7 @@ func TestSessionCaptureRejectsUntrustedOrCrossPathParent(t *testing.T) {
 			setInteractionContinuationAllowed(c, tc.trusted)
 			lookup := &sessionParentLookup{entry: tc.parent, err: tc.lookupErr}
 
-			handler := sessionCapture(detector, lookup, false)(func(c *echo.Context) error {
+			handler := sessionCapture(detector, lookup, nil, false)(func(c *echo.Context) error {
 				got := core.SessionIDFromContext(c.Request().Context())
 				if tc.requestUserPath != "" {
 					require.NotEmpty(t, got, "want scoped detector fallback")
@@ -283,7 +283,7 @@ func TestSessionCaptureSkipsNonModelPaths(t *testing.T) {
 		"X-Session-Id": "11111111-2222-3333-4444-555555555555",
 	})
 
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		id := core.SessionIDFromContext(c.Request().Context())
 		require.Empty(t, id)
 
@@ -299,7 +299,7 @@ func TestSessionCaptureNilDetectorIsNoOp(t *testing.T) {
 	})
 
 	called := false
-	handler := sessionCapture(nil, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(nil, nil, nil, false)(func(c *echo.Context) error {
 		called = true
 		id := core.SessionIDFromContext(c.Request().Context())
 		require.Empty(t, id)
@@ -330,7 +330,7 @@ func TestSessionCaptureMaterializesLargeBodies(t *testing.T) {
 	)
 
 	var got string
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		got = core.SessionIDFromContext(c.Request().Context())
 		// The handler must still be able to read the full body afterwards.
 		remaining, err := io.ReadAll(c.Request().Body)
@@ -357,7 +357,7 @@ func TestSessionCaptureMaterializesChunkedBody(t *testing.T) {
 	)
 
 	var got string
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		got = core.SessionIDFromContext(c.Request().Context())
 		remaining, err := io.ReadAll(c.Request().Body)
 		require.NoError(t, err)
@@ -388,7 +388,7 @@ func TestSessionCaptureDetectsBodySignalPastRequestLogCaptureLimit(t *testing.T)
 	)
 
 	var got string
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		got = core.SessionIDFromContext(c.Request().Context())
 		require.Equal(t, int64(len(bodyText)), body.read, "session detection read = %d, want the complete body %d", body.read, len(bodyText))
 
@@ -422,7 +422,7 @@ func TestSessionCaptureAutoDetectsChunkedBodyPastRequestLogCaptureLimit(t *testi
 	c, _ := sessionBodyTestContext(t, "/v1/chat/completions", body, -1, false)
 
 	var got string
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		got = core.SessionIDFromContext(c.Request().Context())
 		remaining, err := io.ReadAll(c.Request().Body)
 		require.NoError(t, err)
@@ -451,7 +451,7 @@ func TestSessionCaptureDoesNotPreReadKnownOversizedOpaqueBody(t *testing.T) {
 		true,
 	)
 
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		require.Equal(t, int64(0), body.read)
 
 		remaining, err := io.ReadAll(c.Request().Body)
@@ -477,7 +477,7 @@ func TestSessionCaptureBoundsUnknownOversizedOpaqueBodyAndReplaysIt(t *testing.T
 		false,
 	)
 
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		require.Equal(t, int64(requestlog.MaxBodyCapture+1), body.read)
 
 		remaining, err := io.ReadAll(c.Request().Body)
@@ -499,7 +499,7 @@ func TestSessionCaptureKeepsBodyLimitStatus(t *testing.T) {
 	c, rec := sessionBodyTestContext(t, "/v1/chat/completions", body, -1, false)
 
 	called := false
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		called = true
 		return nil
 	})
@@ -516,7 +516,7 @@ func TestSessionCaptureRejectsBodyReadFailure(t *testing.T) {
 	c, rec := sessionBodyTestContext(t, "/v1/chat/completions", body, -1, false)
 
 	called := false
-	handler := sessionCapture(detector, nil, false)(func(c *echo.Context) error {
+	handler := sessionCapture(detector, nil, nil, false)(func(c *echo.Context) error {
 		called = true
 		return nil
 	})

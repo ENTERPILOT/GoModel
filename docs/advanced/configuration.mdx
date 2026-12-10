@@ -46,6 +46,7 @@ The most common way to configure GoModel. Set any of the variables below to over
 | `GOMODEL_MASTER_KEY` | Authentication key for securing the gateway           | _(empty, unsafe mode)_ |
 | `MASTER_KEY_DISABLED` | Turn off master key authentication, leaving [managed keys](/features/users) and authentication extensions as the only credentials | `false`                |
 | `AUTH_KEY_PREFIX`    | Prefix of newly issued [managed keys](/features/users); see [Managed key prefix](#managed-key-prefix) | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | What deactivating a [managed key](/features/users) does to its record: `soft`, `soft-and-hide`, or `hard`; see [API key deletion policy](#api-key-deletion-policy) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Enable public demo warnings in logs and the dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Max request body size (e.g., `10M`, `1024K`, `500KB`), compressed and decompressed | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Seconds one response write on a model route may wait for the client to read it; `0` disables | `60`                   |
@@ -189,6 +190,43 @@ The prefix is up to 32 ASCII letters, digits, `_`, and `-`; anything else stops
 startup, and an empty value keeps the default. Only keys issued afterwards get
 the new prefix. Existing keys, including ones issued under an earlier custom
 prefix, keep working and keep the redacted value they were shown with.
+
+#### API key deletion policy
+
+Deactivating a managed key always stops it from authenticating, for good.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) decides
+what happens to its record:
+
+| Value           | Record in storage | API Keys page                    |
+| --------------- | ----------------- | -------------------------------- |
+| `soft`          | kept              | listed under **Show inactive**   |
+| `soft-and-hide` | kept              | not listed                       |
+| `hard`          | removed           | gone; the action reads **Delete** |
+
+Keep the default, `soft`, for an auditable key history. Use `soft-and-hide` for
+a tidy dashboard without losing that history: `GET /admin/auth-keys` still
+returns hidden keys, and switching back to `soft` shows them again. Use `hard`
+when revoked keys must not be retained. Any other value stops startup.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+With `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` removes the key, and the dashboard
+  offers **Delete** on every key, including ones deactivated or expired
+  earlier. Nothing is removed on its own when you turn the policy on.
+- Usage and request log entries keep the key's id but lose its name.
+- A hard-deleted [imported LiteLLM key](/advanced/admin-endpoints) leaves no
+  trace, so importing the same token again makes it work again. A key the
+  import itself deactivates (`"enabled": false`) is kept for that reason.
+- Without a master key, `MASTER_KEY_DISABLED=true`, or an authentication
+  extension, stored keys are what makes the gateway require a credential. In
+  that setup a key is removed only while another key that is not deactivated
+  exists. Otherwise it is deactivated and kept, and deleting it
+  again returns `409 auth_key_last_key`. To remove it, create a new key first
+  or set `GOMODEL_MASTER_KEY` and restart.
 
 #### Serving HTTPS
 
@@ -434,6 +472,7 @@ to `LOGGING_FLUSH_INTERVAL` seconds to appear through the stored-log API.
 | `USAGE_ENABLED`                | Enable token usage tracking                    | `true`  |
 | `USAGE_PRICING_RECALCULATION_ENABLED` | Enable the admin usage pricing recalculation action when supported | `true` |
 | `ENFORCE_RETURNING_USAGE_DATA` | Auto-add `include_usage` to streaming requests | `true`  |
+| `USAGE_RESPONSE_COST_ENABLED`  | Return the cost GoModel calculated for a request to its caller, when it is known, as `usage.cost` (OpenRouter's shape), plus the `X-GoModel-Cost` and `X-GoModel-Cost-Currency` headers on buffered responses. Requires `USAGE_ENABLED=true`. See [Response cost](/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | In-memory buffer before flush                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Flush interval in seconds                      | `5`     |
 | `USAGE_RETENTION_DAYS`         | Auto-delete after N days (0 = forever)         | `90`    |
@@ -461,6 +500,12 @@ starts with budget management disabled and logs a warning.
 | `BUDGETS_PROVIDER_BILLED_CACHE_HITS` | Count billed response-cache hits in provider budgets on billed cost (GoModel Pro) | `true` |
 | `SET_BUDGET_<PATH>`          | Seed budget limits for a user path, such as `daily=10`                             | _(empty)_ |
 | `SET_PROVIDER_BUDGET_<NAME>` | Seed budget limits for a provider instance, such as `daily=100`                    | _(empty)_ |
+| `BUDGETS_ALERTS_WEBHOOK_URL` | Webhook that receives [budget alerts](/features/budgets#alerts) as JSON. Alerts need `BUDGETS_ENABLED` and usage tracking, and are evaluated only once a webhook is set or a custom build registers an `ext.AlertSink` | _(empty)_ |
+| `BUDGETS_ALERTS_WEBHOOK_SECRET` | Signs each delivery: `X-GoModel-Signature` carries a timestamp and the HMAC-SHA256 of `<timestamp>.<body>` | _(empty)_ |
+| `BUDGETS_ALERTS_THRESHOLDS`  | Default alert thresholds, percentages of the budget amount, each `1`-`100`         | `80,100`  |
+| `BUDGETS_ALERTS_INTERVAL`    | Seconds between alert evaluations                                                  | `60`      |
+| `BUDGETS_ALERTS_WEBHOOK_TIMEOUT` | Seconds per webhook delivery attempt                                           | `10`      |
+| `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | Retries of a failed webhook delivery, with exponential backoff; `0`-`10`  | `3`       |
 
 `SET_BUDGET_<PATH>` supports the standard periods `hourly`, `daily`, `weekly`,
 and `monthly`. The `<PATH>` suffix is lowercased; use double underscores
@@ -496,6 +541,7 @@ workflow enforcement.
 | ------------------ | ---------------------------------------- | ---------- |
 | `METRICS_ENABLED`  | Enable Prometheus metrics (experimental) | `false`    |
 | `METRICS_ENDPOINT` | HTTP path for metrics                    | `/metrics` |
+| `METRICS_REQUIRE_AUTH` | Keep the metrics endpoint behind the gateway's bearer auth; no effect when none is configured | `false` |
 | `METRICS_CALLER_USER_PATH` | Add the user path to the token and cost metrics, Prometheus and OpenTelemetry alike, and to the Prometheus per-caller request counter (see [Caller dimensions](/guides/prometheus-metrics#caller-dimensions)) | `false` |
 | `METRICS_CALLER_USER_PATH_DEPTH` | Leading user path segments kept on metrics; a value below 1 uses the default | `2` |
 | `METRICS_CALLER_AUTH_KEY` | Add the managed API key's name to those metrics | `false` |
@@ -529,6 +575,10 @@ These control timeouts and connection pooling for upstream API requests to LLM p
 | `HTTP_RESPONSE_HEADER_TIMEOUT` | Time to wait for response headers in seconds | `600` (10 min) |
 | `HTTP_STREAM_IDLE_TIMEOUT`     | Longest silence in seconds a stream may keep once its first bytes arrived; `0` disables | `300` (5 min) |
 | `HTTP_MAX_IDLE_CONNS_PER_HOST` | Idle keep-alive connections each provider keeps open to its upstream; `0` or less uses the default | `512` |
+
+To give one model or redirect a different `HTTP_TIMEOUT` or
+`HTTP_RESPONSE_HEADER_TIMEOUT`, see
+[Set upstream timeouts](/features/virtual-models#set-upstream-timeouts).
 
 A stream that goes quiet for longer than `HTTP_STREAM_IDLE_TIMEOUT` is closed
 with a `504` provider error instead of hanging until `HTTP_TIMEOUT`. The wait
@@ -588,14 +638,17 @@ Set these to automatically register providers. No YAML configuration required.
 | `GEMINI_API_KEY`     | Google Gemini                                      |
 | `DEEPSEEK_API_KEY`   | DeepSeek                                           |
 | `DEEPINFRA_API_KEY`  | DeepInfra (`DEEPINFRA_BASE_URL` optional)          |
+| `ASSETFEED_API_KEY`  | AssetFeed (`ASSETFEED_BASE_URL` optional)          |
 | `TOGETHER_API_KEY`   | Together AI (`TOGETHER_BASE_URL` optional)         |
 | `OPENROUTER_API_KEY` | OpenRouter                                         |
+| `TRUSTEDROUTER_API_KEY` | TrustedRouter (`TRUSTEDROUTER_BASE_URL` optional) |
 | `KILO_API_KEY`       | Kilo AI Gateway                                    |
 | `EDENAI_API_KEY`     | Eden AI                                            |
 | `ZAI_API_KEY`        | Z.ai                                               |
 | `XAI_API_KEY`        | xAI (Grok)                                         |
 | `GROQ_API_KEY`       | Groq                                               |
 | `CHUTES_API_KEY`     | Chutes AI (`CHUTES_BASE_URL` optional)             |
+| `COREWEAVE_API_KEY`  | CoreWeave Forge (`COREWEAVE_BASE_URL` optional)    |
 | `AZURE_API_KEY`      | Azure OpenAI (`AZURE_BASE_URL` also required)     |
 | `ORACLE_API_KEY`     | Oracle GenAI (`ORACLE_BASE_URL` also required)    |
 | `OLLAMA_BASE_URL`    | Ollama (no API key needed)                        |
@@ -604,7 +657,7 @@ Set these to automatically register providers. No YAML configuration required.
 | `LLAMACPP_BASE_URL`  | llama.cpp llama-server / LM Studio (no API key needed unless started with `--api-key`) |
 | `LLMD_BASE_URL`      | llm-d Router/EPP (no API key needed unless its Gateway requires one) |
 
-Most providers can use a custom base URL via `<PROVIDER>_BASE_URL` (for example `OPENAI_BASE_URL`). Chutes AI defaults to `https://llm.chutes.ai/v1` and can be overridden with `CHUTES_BASE_URL`. DeepSeek defaults to `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only for a compatible proxy or alternate DeepSeek endpoint. OpenRouter defaults to `https://openrouter.ai/api/v1` and can be overridden with `OPENROUTER_BASE_URL`. Kilo AI defaults to `https://api.kilo.ai/api/gateway` and can be overridden with `KILO_BASE_URL`. Eden AI defaults to `https://api.edenai.run/v3` and can be overridden with `EDENAI_BASE_URL`. Z.ai defaults to `https://api.z.ai/api/paas/v4`; set `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` for the GLM Coding Plan endpoint. SGLang defaults to `http://localhost:30000/v1` when `SGLANG_API_KEY` is set, but keyless deployments should set `SGLANG_BASE_URL` explicitly to register the provider. vLLM follows the same pattern at `http://localhost:8000/v1`. llama.cpp's `LLAMACPP_BASE_URL` is always required (llama-server's default port collides with GoModel's own 8080, so there is no default); `LLAMACPP_API_KEY` is optional. llm-d has no universal endpoint, so `LLMD_BASE_URL` is always required; `LLMD_API_KEY` is optional. Azure uses `AZURE_BASE_URL` for its deployment base URL and accepts an optional `AZURE_API_VERSION` override; otherwise it defaults to `2024-10-21` on deployment URLs and sends none on `/openai/v1` (Azure AI Foundry) URLs. Oracle requires `ORACLE_BASE_URL` because its OpenAI-compatible endpoint is region-specific.
+Most providers can use a custom base URL via `<PROVIDER>_BASE_URL` (for example `OPENAI_BASE_URL`). Chutes AI defaults to `https://llm.chutes.ai/v1` and can be overridden with `CHUTES_BASE_URL`. DeepSeek defaults to `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only for a compatible proxy or alternate DeepSeek endpoint. OpenRouter defaults to `https://openrouter.ai/api/v1` and can be overridden with `OPENROUTER_BASE_URL`. TrustedRouter defaults to `https://api.trustedrouter.com/v1` and can be overridden with `TRUSTEDROUTER_BASE_URL`. Kilo AI defaults to `https://api.kilo.ai/api/gateway` and can be overridden with `KILO_BASE_URL`. Eden AI defaults to `https://api.edenai.run/v3` and can be overridden with `EDENAI_BASE_URL`. Z.ai defaults to `https://api.z.ai/api/paas/v4`; set `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` for the GLM Coding Plan endpoint. SGLang defaults to `http://localhost:30000/v1` when `SGLANG_API_KEY` is set, but keyless deployments should set `SGLANG_BASE_URL` explicitly to register the provider. vLLM follows the same pattern at `http://localhost:8000/v1`. llama.cpp's `LLAMACPP_BASE_URL` is always required (llama-server's default port collides with GoModel's own 8080, so there is no default); `LLAMACPP_API_KEY` is optional. llm-d has no universal endpoint, so `LLMD_BASE_URL` is always required; `LLMD_API_KEY` is optional. Azure uses `AZURE_BASE_URL` for its deployment base URL and accepts an optional `AZURE_API_VERSION` override; otherwise it defaults to `2024-10-21` on deployment URLs and sends none on `/openai/v1` (Azure AI Foundry) URLs. Oracle requires `ORACLE_BASE_URL` because its OpenAI-compatible endpoint is region-specific.
 
 Every provider type also accepts a comma-separated configured model list via
 `<PROVIDER>_MODELS`, for example `OPENROUTER_MODELS`, `ORACLE_MODELS`,

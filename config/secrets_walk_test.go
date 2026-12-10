@@ -60,10 +60,10 @@ func TestLoadResultResolveSecretsWalksEveryString(t *testing.T) {
 		},
 		RawProviders: map[string]RawProviderConfig{
 			"openai": {
-				APIKey:   "${vault:openai}",
-				APIKeys:  []string{"${vault:openai2}", "${LEGACY_UNSET}"},
-				ProxyURL: "http://gomodel:${vault:proxy}@proxy:3128",
-				BaseURL:  "${vault:tricky}",
+				APIKey:  "${vault:openai}",
+				APIKeys: []string{"${vault:openai2}", "${LEGACY_UNSET}"},
+				Proxy:   ProviderProxy{URL: "http://gomodel:${vault:proxy}@proxy:3128"},
+				BaseURL: "${vault:tricky}",
 			},
 		},
 	}
@@ -93,7 +93,7 @@ func TestLoadResultResolveSecretsWalksEveryString(t *testing.T) {
 	openai := providers["openai"]
 	assert.Equal(t, "sk-1", openai.APIKey)
 	assert.Equal(t, []string{"sk-2", "${LEGACY_UNSET}"}, openai.APIKeys)
-	assert.Equal(t, "http://gomodel:proxypass@proxy:3128", openai.ProxyURL)
+	assert.Equal(t, "http://gomodel:proxypass@proxy:3128", openai.Proxy.URL)
 	assert.Equal(t, "${vault:master}", openai.BaseURL, "a resolved value is never rescanned")
 	// The resolved map and its slices are copies: the loaded providers keep
 	// their references.
@@ -416,6 +416,8 @@ func TestLoadRejectsReferencesInParsedEnvVars(t *testing.T) {
 		{name: "parsed outside the tags", key: "SEMANTIC_CACHE_ENABLED", value: "${file:/x}", wantErr: true},
 		{name: "response cache partition flag", key: "RESPONSE_CACHE_PARTITION_BY_USER_PATH", value: "${env:X}", wantErr: true},
 		{name: "plugin list", key: "PLUGINS_LOAD", value: "${env:X}", wantErr: true},
+		{name: "alert threshold list", key: "BUDGETS_ALERTS_THRESHOLDS", value: "80,${env:X}", wantErr: true},
+		{name: "alert webhook url", key: "BUDGETS_ALERTS_WEBHOOK_URL", value: "${env:X}"},
 		{name: "limit family", key: "SET_BUDGET_TEAM", value: "${env:X}", wantErr: true},
 		{name: "tagging flag", key: "TAGGING_HEADER_1_DONOTPASS", value: "${env:X}", wantErr: true},
 		{name: "string field", key: "POSTGRES_URL", value: "${file:/run/secrets/pg}"},
