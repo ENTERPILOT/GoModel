@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -109,16 +110,22 @@ func carriesCapturableBody(req *http.Request) bool {
 func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core.CapturedFields, dropped []string, changed bool, err error) {
 	// A scan first: most bodies carry none of the fields and are never decoded.
 	// The body is viewed as a string without a copy; nothing from the scan is kept.
-	root := gjson.Parse(unsafe.String(unsafe.SliceData(body), len(body)))
-	if !root.IsObject() {
-		return body, nil, nil, false, nil
-	}
+	raw := unsafe.String(unsafe.SliceData(body), len(body))
 	found := false
-	root.ForEach(func(key, _ gjson.Result) bool {
-		found = slices.Contains(fields, key.String())
-		return !found
-	})
+	if root := gjson.Parse(raw); root.IsObject() {
+		root.ForEach(func(key, _ gjson.Result) bool {
+			found = slices.Contains(fields, key.String())
+			return !found
+		})
+	}
 	if !found {
+		// The scan stops at a malformed member and reads no body that is not
+		// JSON, such as a multipart form, so a field could still be in one.
+		for _, name := range fields {
+			if strings.Contains(raw, `"`+name+`"`) && !gjson.Valid(raw) {
+				return nil, nil, nil, false, fmt.Errorf("it names the captured field %q but is not valid JSON", name)
+			}
+		}
 		return body, nil, nil, false, nil
 	}
 	// Values are read from the same decoded map they are removed from, so a

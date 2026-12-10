@@ -43,6 +43,8 @@ func TestTakeBodyFields(t *testing.T) {
 		{name: "array index is not a field name", fields: []string{"0"}, body: `[1,2]`, wantBody: `[1,2]`},
 		{name: "invalid JSON without a listed field is left for the handler", fields: []string{"app"}, body: `{"model":1,`, wantBody: `{"model":1,`},
 		{name: "invalid JSON with a listed field", fields: []string{"app"}, body: `{"app":1,`, wantErr: true},
+		{name: "malformed member before a listed field", fields: []string{"app"}, body: `{"x":,"app":1}`, wantErr: true},
+		{name: "listed field inside a body that is not JSON", fields: []string{"app"}, body: "--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\n{\"app\":1}\r\n--b--", wantErr: true},
 		{name: "data after the object", fields: []string{"app"}, body: `{"app":1} x`, wantErr: true},
 		{name: "sibling nested too deep to decode", fields: []string{"app"}, body: `{"app":1,"x":` + strings.Repeat("[", 11000) + strings.Repeat("]", 11000) + `}`, wantErr: true},
 		{name: "HTML characters in the rest of the body are not escaped", fields: []string{"app"}, body: `{"messages":[{"content":"<b>&</b>"}],"app":1}`, wantBody: `{"messages":[{"content":"<b>&</b>"}]}`, wantCaptured: `{"app":1}`, wantChanged: true},
