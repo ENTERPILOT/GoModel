@@ -164,6 +164,11 @@ spec:
       app.kubernetes.io/name: gomodel
   policyTypes: [Egress]
   egress:
+    # helm test 的 Pod 也带有此标签，并会访问网关。
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gomodel
     - to:
         - namespaceSelector:
             matchLabels:

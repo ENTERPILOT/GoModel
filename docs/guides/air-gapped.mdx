@@ -196,6 +196,11 @@ spec:
       app.kubernetes.io/name: gomodel
   policyTypes: [Egress]
   egress:
+    # The helm test pod carries this label too and calls the gateway.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gomodel
     - to:
         - namespaceSelector:
             matchLabels:

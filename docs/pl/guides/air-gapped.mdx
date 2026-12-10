@@ -200,6 +200,11 @@ spec:
       app.kubernetes.io/name: gomodel
   policyTypes: [Egress]
   egress:
+    # Pod helm test też ma tę etykietę i odpytuje gateway.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gomodel
     - to:
         - namespaceSelector:
             matchLabels:
