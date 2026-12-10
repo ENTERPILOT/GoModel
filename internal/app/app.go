@@ -56,6 +56,7 @@ type App struct {
 	secretRotation      *secretRotation
 	requestLog          *requestlog.Result
 	usage               *usage.Result
+	usageBase           usage.LoggerInterface // usage.Logger beneath its taps; see handOverLogs
 	budgets             *budget.Result
 	budgetAlerts        *budgetAlerts // nil unless an alert destination exists
 	rateLimits          *ratelimit.Result
@@ -134,6 +135,8 @@ type Config struct {
 	// nil at startup. A provider credential or MCP server it runs whose
 	// stored secret references no longer resolve fails the build, so the
 	// serving generation keeps running it instead of the reload dropping it.
+	// Once built, this generation stores the usage and request log entries
+	// recorded by requests that outlive the replaced one.
 	Replaces *App
 }
 
@@ -175,7 +178,28 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			return nil, b.fail(err)
 		}
 	}
+	cfg.Replaces.handOverLogs(b.app)
 	return b.app, nil
+}
+
+// handOverLogs has next store the usage and request log entries recorded
+// through a's loggers after a shut down. A reload closes them once the drain
+// window ends, and a request a still serves can run past it.
+//
+// A usage entry has passed a's taps by then, so it goes to the logger beneath
+// next's taps: it is billed and counted once.
+func (a *App) handOverLogs(next *App) {
+	if a == nil {
+		return
+	}
+	if logger, ok := a.usageBase.(*usage.Logger); ok {
+		logger.HandOver(next.usageBase)
+	}
+	if a.requestLog != nil {
+		if logger, ok := a.requestLog.Logger.(*requestlog.Logger); ok {
+			logger.HandOver(next.requestLog.Logger)
+		}
+	}
 }
 
 // DashboardURL returns the address of the admin dashboard on this machine, or
