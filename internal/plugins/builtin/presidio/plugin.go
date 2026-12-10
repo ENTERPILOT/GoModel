@@ -1,9 +1,10 @@
 // Package presidio is the built-in presidio plugin: it sends prompt and
 // completion text to a Presidio analyzer sidecar, and anonymizes, flags, or
 // blocks the personal data it finds. Anonymization happens in GoModel with
-// numbered placeholders ("<PERSON_1>"), so the original values can be put
-// back into the response (answer, reasoning, and tool-call arguments), and
-// no anonymizer service is needed.
+// numbered placeholders ("<PERSON_1>"), or keyed-hash ones with the {id}
+// format ("<PERSON_x7k2p5q4m3ab>"), so the original values can be put back
+// into the response (answer, reasoning, and tool-call arguments), and no
+// anonymizer service is needed.
 package presidio
 
 import (
@@ -109,8 +110,12 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 			},
 			{
 				Key: "placeholder_format", Label: "Placeholder format", Input: pluginapi.InputText, Default: DefaultPlaceholderFormat,
-				Help:        "How replace writes a placeholder: {entity} is the entity type, {n} its number. Use [{entity}_{n}] when the client renders Markdown and hides <...> as HTML. It must start and end with a punctuation character and separate {entity} from {n}. Instances that handle one request share the format of the first one that runs.",
+				Help:        "How replace writes a placeholder: {entity} is the entity type, {n} its number, or {id} a keyed hash of the value (see ID salt) that a model cannot extend to a value that does not exist. Use [{entity}_{n}] when the client renders Markdown and hides <...> as HTML. It must start and end with a punctuation character and separate {entity} from {n} or {id}. Instances that handle one request share the format of the first one that runs.",
 				Placeholder: DefaultPlaceholderFormat,
+			},
+			{
+				Key: "id_salt", Label: "ID salt", Input: pluginapi.InputSecret,
+				Help: "Secret of at least 16 characters that keys the {id} of the placeholder format. The same value gets the same ID in every request, and an ID cannot be computed back without the secret. Required when the format uses {id}; instances that handle one request must share it.",
 			},
 			{
 				Key: "restore", Label: "Restore values in the response", Input: pluginapi.InputBool, Default: false,
@@ -133,7 +138,7 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 			},
 			{
 				Key: "message", Label: "Message", Input: pluginapi.InputText, Default: DefaultMessage,
-				Help:        "Error message for block, assistant reply for respond, and audit note for warn.",
+				Help:        "Error message for block, assistant reply for respond, and request log note for warn.",
 				Placeholder: DefaultMessage,
 			},
 			pluginapi.BlockStatusField(),
@@ -203,6 +208,9 @@ func (p *Plugin) Summarize(raw json.RawMessage) string {
 	}
 	if s.restore {
 		b.WriteString(", restore")
+	}
+	if s.placeholders.hashed {
+		b.WriteString(", hashed ids")
 	}
 	fmt.Fprintf(&b, ", %s", s.language)
 	return b.String()

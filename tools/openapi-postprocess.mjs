@@ -84,6 +84,49 @@ function applyResponseConversationOneOf(name) {
   properties.conversation = conversation;
 }
 
+// OpenAI takes a speech voice as a name or as a custom-voice object with an id.
+function applySpeechVoiceOneOf() {
+  const properties = schema("core.AudioSpeechRequest").properties;
+  if (!properties?.voice) {
+    throw new Error("missing voice property on schema: core.AudioSpeechRequest");
+  }
+
+  const voice = {};
+  if (properties.voice.description) {
+    voice.description = properties.voice.description;
+  }
+  voice.oneOf = [
+    { type: "string" },
+    {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string", pattern: "\\S" } },
+      additionalProperties: true,
+    },
+  ];
+  properties.voice = voice;
+}
+
+// proxy_url is one proxy URL or an array with one per API key. It is written
+// by a custom marshaler (config.ProviderProxy), which swag cannot see.
+function applyProxyURLOneOf() {
+  for (const name of [
+    "admin.upsertProviderCredentialRequest",
+    "admin.providerCredentialViewResponse",
+  ]) {
+    const properties = schema(name).properties;
+    if (!properties?.proxy_url) {
+      throw new Error(`missing proxy_url property on schema: ${name}`);
+    }
+    const proxy = {};
+    if (properties.proxy_url.description) {
+      proxy.description = properties.proxy_url.description;
+    }
+    proxy.oneOf = [{ type: "string" }, { type: "array", items: { type: "string" } }];
+    properties.proxy_url = proxy;
+  }
+}
+
 function ensureResponsesInputElementSchema() {
   const schemas = spec.components?.schemas;
   if (!schemas) {
@@ -363,14 +406,14 @@ function applyAudioTranscriptionTextSchema() {
   textResponse.schema = { type: "string" };
 }
 
-function applyUsageInvoiceCSVSchema() {
-  // swag emits one schema across every produced content type, so the CSV
-  // invoice is generated as the JSON Invoice object. The CSV body is text rows.
+function applyCSVExportSchema(path) {
+  // swag emits one schema across every produced content type, so a CSV
+  // export is generated as its JSON object. The CSV body is text rows.
   // Errors are always JSON, though swag lists every produced type on them.
-  const responses = spec.paths?.["/admin/usage/invoice"]?.get?.responses ?? {};
+  const responses = spec.paths?.[path]?.get?.responses ?? {};
   const csvResponse = responses["200"]?.content?.["text/csv"];
   if (!csvResponse) {
-    throw new Error("missing OpenAPI text/csv response: GET /admin/usage/invoice 200");
+    throw new Error(`missing OpenAPI text/csv response: GET ${path} 200`);
   }
   csvResponse.schema = { type: "string" };
   for (const [status, response] of Object.entries(responses)) {
@@ -411,6 +454,24 @@ function ensureBearerAuthSecurityScheme() {
     scheme: "bearer",
     bearerFormat: "JWT",
   };
+}
+
+// The workflow feature snapshot of a request log entry still carries its
+// request_logs flag under the name it had through v0.2.5 as well. That alias is
+// written by a custom marshaler (internal/requestlog), which swag cannot see.
+function applyDeprecatedAuditFeatureAlias() {
+  const target = schema("requestlog.WorkflowFeaturesSnapshot");
+  if (!target.properties?.request_logs) {
+    throw new Error("missing request_logs property on schema: requestlog.WorkflowFeaturesSnapshot");
+  }
+  target.properties.audit = {
+    description: "Deprecated alias of request_logs, which was named audit through v0.2.5. Always equal to request_logs.",
+    type: "boolean",
+    deprecated: true,
+  };
+  target.properties = Object.fromEntries(
+    Object.entries(target.properties).sort(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
 function ensureRequiredProperty(schemaName, propertyName) {
@@ -483,6 +544,24 @@ function applySlowdownSchemaConstraints() {
   }
 }
 
+function applyUpstreamTimeoutSchemaConstraints() {
+  for (const name of [
+    "admin.upsertVirtualModelRequest",
+    "virtualmodels.View",
+    "virtualmodels.VirtualModel",
+  ]) {
+    const properties = schema(name).properties;
+    for (const field of ["timeout", "response_header_timeout"]) {
+      const property = properties?.[field];
+      if (!property || property.type !== "integer") {
+        throw new Error(`expected integer ${field} property on schema: ${name}`);
+      }
+      property.minimum = 1;
+      property.maximum = 86400;
+    }
+  }
+}
+
 // applyPathSidebarTitles sets the API Reference sidebar entry of every
 // operation to its path so endpoints are listed by URL rather than by
 // natural-language summary. Mintlify renders the HTTP method as a colored
@@ -507,6 +586,21 @@ function applyPathSidebarTitles() {
       operation["x-mint"] ??= {};
       operation["x-mint"].metadata ??= {};
       operation["x-mint"].metadata.sidebarTitle = path;
+    }
+  }
+}
+
+// markDeprecatedSummaries appends "(deprecated)" to the summary of every
+// deprecated operation. A deprecated alias shares its handler, and so its
+// summary, with the route that replaces it; the suffix keeps the two API
+// Reference pages apart and tells readers which one to use.
+function markDeprecatedSummaries() {
+  for (const pathItem of Object.values(spec.paths || {})) {
+    if (!pathItem || typeof pathItem !== "object") continue;
+    for (const operation of Object.values(pathItem)) {
+      if (!operation || typeof operation !== "object" || operation.deprecated !== true) continue;
+      if (typeof operation.summary !== "string" || operation.summary.endsWith("(deprecated)")) continue;
+      operation.summary = `${operation.summary} (deprecated)`;
     }
   }
 }
@@ -583,13 +677,14 @@ applyAnthropicMessageSchemas();
 applyResponsesReplayStateSchema();
 applyAnthropicMessagesStreamSchema();
 applyAudioTranscriptionTextSchema();
-applyUsageInvoiceCSVSchema();
+applyCSVExportSchema("/admin/usage/invoice");
+applyCSVExportSchema("/admin/mcp-servers/catalog");
 applyRetrieveModelDialects();
 applyImageEditMultiImageSchema();
 ensureBearerAuthSecurityScheme();
 ensureRequiredProperty("core.AudioSpeechRequest", "model");
+applySpeechVoiceOneOf();
 ensureRequiredProperty("core.AudioSpeechRequest", "input");
-ensureRequiredProperty("core.AudioSpeechRequest", "voice");
 ensureRequiredProperty("admin.recalculatePricingRequest", "confirmation");
 ensureRequiredProperty("admin.upsertBudgetRequest", "amount");
 ensureRequiredProperty("admin.upsertBudgetRequest", "budget_key");
@@ -603,7 +698,9 @@ ensureRequiredProperty("core.ResponsesConversationRef", "id");
 applyBudgetKeySchemaConstraints();
 applyStringArrayPropertyBounds("admin.upsertVirtualModelRequest", "user_paths", 100, 1024);
 applySlowdownSchemaConstraints();
+applyUpstreamTimeoutSchemaConstraints();
 applyPricingSchemaConstraints();
+markDeprecatedSummaries();
 applyPathSidebarTitles();
 applyMintlifyOperationMetadata();
 
@@ -629,6 +726,9 @@ for (const name of [
   applyResponseInputOneOf(name);
   applyResponseConversationOneOf(name);
 }
+
+applyDeprecatedAuditFeatureAlias();
+applyProxyURLOneOf();
 
 const inputItemList = schema("core.ResponseInputItemListResponse");
 if (!inputItemList.properties?.data) {

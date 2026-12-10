@@ -14,6 +14,8 @@ import (
 type UsageStore interface {
 	// WriteBatch writes multiple usage entries to storage.
 	// This is called by the Logger when flushing buffered entries.
+	// An error with a FailedEntryIDs() ([]string, bool) method names the
+	// entries that were not stored; the Logger treats the rest as stored.
 	WriteBatch(ctx context.Context, entries []*UsageEntry) error
 
 	// Flush forces any pending writes to complete.
@@ -41,7 +43,7 @@ type UsageEntry struct {
 	// ID is a unique identifier for this usage entry (UUID)
 	ID string `json:"id" bson:"_id"`
 
-	// RequestID links to the audit log entry (from X-Request-ID header)
+	// RequestID links to the request log entry (from X-Request-ID header)
 	RequestID string `json:"request_id" bson:"request_id"`
 
 	// ProviderID is the provider's response ID (e.g., "chatcmpl-abc123", "msg_xyz")
@@ -94,6 +96,17 @@ type UsageEntry struct {
 	// Markup selection prefers it, as pricing does. Not persisted.
 	RoutedModel string `json:"-" bson:"-"`
 
+	// Operation is the GenAI operation of the provider call that served the
+	// entry (core.GenAIOperation), so token metrics name the same operation
+	// as the duration metric. Empty when unknown. Not persisted.
+	Operation string `json:"-" bson:"-"`
+
+	// Repeated marks an entry this process handed to its logger before: a
+	// batch's usage, written again because its marker could not be saved.
+	// Storage drops the repeat by ID, and the token and cost metrics skip it.
+	// Not persisted.
+	Repeated bool `json:"-" bson:"-"`
+
 	// MarkupPercent is the pricing.markups percentage applied on top of
 	// TotalCost, and MarkupSelector the selector it came from (nil and empty
 	// when no markup rule matched). A pricing.user_path_markups rule is
@@ -131,6 +144,10 @@ type UsageEntry struct {
 	// read it to show the entry in their live log view. The logger sets it
 	// when it flushes, so it is nil until then.
 	Stamp *storage.WriteStamp `json:"-" bson:",inline"`
+
+	// billabilityDecided is set once a BillableTap looked the provider up, so
+	// an entry stamped for the response is recorded with that decision.
+	billabilityDecided bool
 }
 
 // Config holds usage tracking configuration

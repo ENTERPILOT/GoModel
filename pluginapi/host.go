@@ -17,6 +17,10 @@ type Host interface {
 	// History loads earlier turns that are not in the request body: Responses
 	// requests referencing previous_response_id or a conversation. Returns
 	// nil, nil when there is nothing stored.
+	//
+	// Not available yet: the host always returns nil and a non-nil error that
+	// has no exported sentinel, so treat any error as "no history". See
+	// docs/adr/0012-plugin-system.md §10.
 	History(ctx context.Context, meta Meta) ([]Message, error)
 	// Metrics registers and updates counters and histograms under the
 	// plugin's own metric namespace.
@@ -40,7 +44,7 @@ type InferenceRequest struct {
 	// Model is a "provider/model" reference, an alias, or a virtual model.
 	Model string
 	// UserPath optionally overrides the user path the internal call is scoped
-	// to (for budgets and audit). Empty means the current request's path.
+	// to (for budgets and request logs). Empty means the current request's path.
 	UserPath string
 	// Messages is the conversation to send.
 	Messages []Message

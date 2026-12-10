@@ -52,7 +52,7 @@ func TestSQLStoreReopenKeepsRows(t *testing.T) {
 			Name:          "labelled",
 			Labels:        []string{"team-a"},
 			AllowedModels: []string{"openai/"},
-			RedactedValue: TokenPrefix + "...abcd",
+			RedactedValue: DefaultTokenPrefix + "...abcd",
 			SecretHash:    "hash-labelled",
 			Enabled:       true,
 			CreatedAt:     now,
@@ -92,7 +92,7 @@ func TestStore_PassthroughAccessBackfill(t *testing.T) {
 		require.NotEqual(t, sqlTable, legacyTable)
 		require.NoError(t, db.Schema(ctx, legacyTable))
 		_, err := db.Exec(ctx, `INSERT INTO auth_keys (id, name, redacted_value, secret_hash, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", TokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
+			VALUES (?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", DefaultTokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
 		require.NoError(t, err)
 
 		store, err := NewSQLStore(ctx, db)
@@ -107,7 +107,7 @@ func TestStore_PassthroughAccessBackfill(t *testing.T) {
 		_, err := db.Collection("auth_keys").InsertOne(ctx, bson.D{
 			{Key: "_id", Value: "key-legacy"},
 			{Key: "name", Value: "legacy"},
-			{Key: "redacted_value", Value: TokenPrefix + "...old"},
+			{Key: "redacted_value", Value: DefaultTokenPrefix + "...old"},
 			{Key: "secret_hash", Value: "hash-legacy"},
 			{Key: "enabled", Value: true},
 			{Key: "created_at", Value: storeTestNow},
@@ -125,6 +125,59 @@ func TestStore_PassthroughAccessBackfill(t *testing.T) {
 	})
 }
 
+// A record written before api_access existed is read without a list and with
+// the flags it had, so the service reads its access from them; nothing is
+// rewritten. Giving it a list later still finds it.
+func TestStore_APIAccessIsAddedInPlace(t *testing.T) {
+	ctx := context.Background()
+	later := storeTestNow.Add(time.Hour)
+	assertUpgraded := func(t *testing.T, store Store) {
+		t.Helper()
+		legacy := listByID(t, store)["key-legacy"]
+		require.Empty(t, legacy.APIAccess)
+		require.True(t, legacy.DashboardAccess)
+		require.True(t, legacy.PassthroughAccess)
+		require.True(t, legacy.UpdatedAt.Equal(storeTestNow), "opening the store rewrites nothing")
+
+		require.NoError(t, store.UpdateAPIAccess(ctx, legacy, []string{"openai", "admin"}, later))
+		got := listByID(t, store)["key-legacy"]
+		require.Equal(t, []string{"openai", "admin"}, got.APIAccess)
+		require.True(t, got.DashboardAccess)
+		require.False(t, got.PassthroughAccess)
+	}
+
+	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
+		legacyTable := strings.Replace(sqlTable, "api_access TEXT,", "", 1)
+		require.NotEqual(t, sqlTable, legacyTable)
+		require.NoError(t, db.Schema(ctx, legacyTable))
+		_, err := db.Exec(ctx, `INSERT INTO auth_keys (id, name, dashboard_access, passthrough_access, redacted_value, secret_hash, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", true, true, DefaultTokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
+		require.NoError(t, err)
+
+		store, err := NewSQLStore(ctx, db)
+		require.NoError(t, err)
+		assertUpgraded(t, store)
+	})
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		_, err := db.Collection("auth_keys").InsertOne(ctx, bson.D{
+			{Key: "_id", Value: "key-legacy"},
+			{Key: "name", Value: "legacy"},
+			{Key: "dashboard_access", Value: true},
+			{Key: "passthrough_access", Value: true},
+			{Key: "redacted_value", Value: DefaultTokenPrefix + "...old"},
+			{Key: "secret_hash", Value: "hash-legacy"},
+			{Key: "enabled", Value: true},
+			{Key: "created_at", Value: storeTestNow},
+			{Key: "updated_at", Value: storeTestNow},
+		})
+		require.NoError(t, err)
+
+		store, err := NewMongoDBStore(db)
+		require.NoError(t, err)
+		assertUpgraded(t, store)
+	})
+}
+
 func TestSQLStoreAddsAllowedMCPColumn(t *testing.T) {
 	ctx := context.Background()
 	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
@@ -132,7 +185,7 @@ func TestSQLStoreAddsAllowedMCPColumn(t *testing.T) {
 		require.NotEqual(t, sqlTable, legacyTable)
 		require.NoError(t, db.Schema(ctx, legacyTable))
 		_, err := db.Exec(ctx, `INSERT INTO auth_keys (id, name, redacted_value, secret_hash, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", TokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
+			VALUES (?, ?, ?, ?, ?, ?)`, "key-legacy", "legacy", DefaultTokenPrefix+"...old", "hash-legacy", storeTestNow.Unix(), storeTestNow.Unix())
 		require.NoError(t, err)
 
 		store, err := NewSQLStore(ctx, db)

@@ -1,6 +1,6 @@
 ---
 title: "User Path"
-description: "Używaj user_path do ograniczania zakresu kluczy, dostępu do modeli, list modeli, workflow, użycia i logów audytowych."
+description: "Używaj user_path do ograniczania zakresu kluczy, dostępu do modeli, list modeli, workflow, użycia i logów requestów."
 icon: "route"
 keywords: ["user_path", "ścieżka użytkownika", "multi-tenancy", "wielodostępność", "scoping", "kontrola dostępu", "access control", "izolacja zespołów", "team isolation"]
 ---
@@ -10,7 +10,7 @@ keywords: ["user_path", "ścieżka użytkownika", "multi-tenancy", "wielodostęp
 `user_path` to znormalizowana hierarchia wywołującego, na przykład
 `/team/alpha` lub `/team/alpha/service`.
 
-GoModel używa jej, aby dostęp do modeli, workflow, budżety, użycie i dane audytowe
+GoModel używa jej, aby dostęp do modeli, workflow, budżety, użycie i dane z logu requestów
 były przypisane do właściwego zespołu, tenanta, usługi lub klienta.
 
 ## Klucze API
@@ -45,8 +45,11 @@ Nazwę nagłówka możesz zmienić przez `USER_PATH_HEADER` lub
 `X-GoModel-User-Path`.
 
 Jeśli klucz API ma własny `user_path`, wygrywa klucz. GoModel nadpisuje
-wartość nagłówka ścieżką przypisaną do klucza, zanim zostaną uruchomione dopasowanie workflow, logowanie audytowe,
+wartość nagłówka ścieżką przypisaną do klucza, zanim zostaną uruchomione dopasowanie workflow, logowanie requestów,
 śledzenie użycia i kontrole dostępu do modeli.
+
+Request, który nie przeszedł uwierzytelnienia, jest zapisywany w logu requestów pod ścieżką `/`
+i bez etykiet, niezależnie od ścieżki i etykiet podanych w nagłówkach.
 
 ## Zakres dostępu
 
@@ -85,7 +88,17 @@ takiego obiektu po ID udaje się tylko wtedy, gdy ta ścieżka leży w zakresie 
 w przeciwnym razie gateway odpowiada `404`, dokładnie tak jak dla nieznanego ID.
 Wywołanie `/v1/responses`, które odwołuje się do konwersacji lub
 `previous_response_id` z innego poddrzewa, kończy się tak samo – także u
-providerów, które same rozwiązują `previous_response_id`.
+providerów, które same rozwiązują `previous_response_id`. Tak samo kończy się
+wywołanie `/v1/batches`, którego `input_file_id` należy do innego poddrzewa, oraz
+wywołanie modelu (chat, Responses, Messages lub element batcha), które przekazuje
+modelowi `file_id` z innego poddrzewa.
+
+Połączenia realtime podlegają tej samej regule: `GET /v1/realtime?call_id=...` podłącza
+poświadczenie z zakresem tylko do połączenia utworzonego w jego zakresie. Połączenia są
+przechowywane w pamięci instancji gatewaya, która je utworzyła, niezależnie od backendu
+storage. Poświadczenie z zakresem nie podłączy się więc na innej replice, po restarcie ani do
+połączenia, które nie powstało przez `/v1/realtime/calls` (na przykład otwartego przez
+przeglądarkę z client secret); w takich przypadkach użyj poświadczenia globalnego.
 
 Zakresowe dane uwierzytelniające mogą odwoływać się tylko do obiektów śledzonych przez gateway: ID, którego
 gateway nie ma w rejestrze, jest raportowane jako nieistniejące, a `GET /v1/files` listuje
@@ -127,6 +140,39 @@ może wywołać grupa, użytkownik lub klucz API. Każdy węzeł ścieżki użyt
 opcjonalną listę `allowed_models`; listy są przecinane w dół drzewa, więc potomek może
 jedynie zawęzić to, na co pozwala jego grupa. Zobacz [Użytkownicy](/pl/features/users).
 
+## Polityka requestów
+
+Węzeł drzewa ścieżek użytkownika może też ustawić `default_model` dla
+requestów chat, Responses i Messages, które nie wskazują ani modelu, ani
+providera, oraz limity reasoning effort (`max_reasoning_effort`) i tokenów
+wyjściowych (`max_output_tokens`) dla każdego modelu. Wszystko pod węzłem je
+dziedziczy: wygrywa najbliższy domyślny model, a obowiązuje
+najniższy limit aż do `/`, więc dziecko nie może poluzować limitu swojej grupy.
+Limit effortu tylko obniża effort, który request niesie, więc nigdy nie włącza
+reasoningu; limit tokenów ustawia też limit w requeście, który go nie wysyła.
+Polityka na `/` obowiązuje każdy request, także bez ścieżki użytkownika. W
+odróżnieniu od `reasoning_effort` modelu wirtualnego, który wymusza jedną
+wartość dla jednego modelu, te limity obejmują każdy model używany przez
+ścieżkę; tylko model, który nie potrafi rozumować poniżej minimalnego poziomu,
+zachowuje to minimum także przy niższym limicie effortu. Zobacz
+[Użytkownicy](/pl/features/users#polityka-requestów).
+
+Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek powyżej, a z
+nią politykę własnego poddrzewa. Ustawiaj limity na kluczach ze stałym
+`user_path` albo na `/`.
+
+<Warning>
+Batche i passthrough pod `/p/` nie są ograniczane. Ograniczony klucz, który
+może ich używać, może obejść swoją politykę requestów.
+</Warning>
+
+Węzeł może w ten sam sposób ograniczyć endpointy gatewaya: lista `api_access`
+na ścieżce ogranicza każdy klucz pod nią, a dziecko może ją zawęzić, ale nie
+poszerzyć. Lista, która pomija endpointy batchy albo `/p/`, trzyma te klucze
+z dala od nich; pozycje przyjętego batcha nie są sprawdzane z listą jedna po
+drugiej. Zobacz
+[Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
+
 ## Udostępniane modele
 
 `GET /v1/models` również używa efektywnego `user_path`.
@@ -137,7 +183,7 @@ różne reguły dostępu do modeli.
 ## Workflow
 
 Workflow mogą też zawierać `scope_user_path`, dzięki czemu różne zespoły lub usługi mogą
-korzystać z różnych ustawień budżetu, cache’u, audytu, użycia, guardrails i failoveru.
+korzystać z różnych ustawień budżetu, cache’u, logowania requestów, użycia, guardrails i failoveru.
 
 Ścieżkę użytkownika możesz łączyć z zakresem providera i modelu, na przykład:
 

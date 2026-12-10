@@ -1,18 +1,26 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
 
@@ -76,6 +84,126 @@ func TestProxyPassthroughNonStreamingLogsUsage(t *testing.T) {
 	assert.Equal(t, 42, entry.InputTokens)
 	assert.Equal(t, 6, entry.OutputTokens)
 	assert.Equal(t, "msg_p", entry.ProviderID)
+}
+
+// A stream the client abandons is recorded once, as a client disconnect. The
+// error must not escape to the central error handler, which would log the
+// same request again as a gateway 500.
+func TestProxyPassthroughStreamClientDisconnectIsNotReturned(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() {
+		slog.SetDefault(original)
+	})
+
+	chunk := "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+	resp := &core.PassthroughResponse{
+		StatusCode: http.StatusOK,
+		Headers:    map[string][]string{"Content-Type": {"text/event-stream"}},
+		Body:       io.NopCloser(io.MultiReader(strings.NewReader(chunk), iotest.ErrReader(context.Canceled))),
+	}
+
+	c, rec := echotest.Post(t, "/v1/messages", `{}`)
+	ctx, cancel := context.WithCancel(c.Request().Context())
+	cancel()
+	c.SetRequest(c.Request().WithContext(ctx))
+
+	info := &core.PassthroughRouteInfo{Provider: "anthropic", RawEndpoint: "messages", Model: "claude-fable-5"}
+	require.NoError(t, proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp))
+	assert.Equal(t, chunk, rec.Body.String())
+
+	logOutput := logs.String()
+	assert.Contains(t, logOutput, `"msg":"stream terminated abnormally"`)
+	assert.Contains(t, logOutput, `"error_type":"client_disconnected"`)
+	assert.NotContains(t, logOutput, `"level":"ERROR"`)
+}
+
+// brokenClientWriter fails every body write the way a closed client
+// connection does.
+type brokenClientWriter struct {
+	http.ResponseWriter
+}
+
+func (brokenClientWriter) Write([]byte) (int, error) {
+	return 0, &net.OpError{Op: "write", Net: "tcp", Err: syscall.EPIPE}
+}
+
+// A response that breaks after its status line was sent is recorded on the
+// request log entry before the handler returns, and is not returned as an error.
+func TestRelayFailuresAreRecordedNotReturned(t *testing.T) {
+	jsonHeaders := map[string][]string{"Content-Type": {"application/json"}}
+	truncatedBody := func() io.ReadCloser {
+		return io.NopCloser(io.MultiReader(strings.NewReader(`{"id":"msg_1",`), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	}
+	info := &core.PassthroughRouteInfo{Provider: "anthropic", RawEndpoint: "messages", Model: "claude-fable-5"}
+
+	tests := []struct {
+		name          string
+		brokenClient  bool
+		relay         func(c *echo.Context) error
+		wantStatus    int
+		wantErrorType string
+	}{
+		{
+			name: "passthrough body cut short by the provider",
+			relay: func(c *echo.Context) error {
+				resp := &core.PassthroughResponse{StatusCode: http.StatusOK, Headers: jsonHeaders, Body: truncatedBody()}
+				return proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp)
+			},
+			wantStatus:    http.StatusOK,
+			wantErrorType: "stream_error",
+		},
+		{
+			name:         "passthrough body the client stopped reading",
+			brokenClient: true,
+			relay: func(c *echo.Context) error {
+				resp := &core.PassthroughResponse{StatusCode: http.StatusOK, Headers: jsonHeaders, Body: io.NopCloser(strings.NewReader(`{"id":"msg_1"}`))}
+				return proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp)
+			},
+			wantStatus:    http.StatusOK,
+			wantErrorType: "client_disconnected",
+		},
+		{
+			// The provider's own error is already on the request log entry and stays
+			// the recorded cause.
+			name:         "relayed provider error the client stopped reading",
+			brokenClient: true,
+			relay: func(c *echo.Context) error {
+				body := `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens is required"}}`
+				resp := &core.PassthroughResponse{StatusCode: http.StatusBadRequest, Headers: jsonHeaders, Body: io.NopCloser(strings.NewReader(body))}
+				return proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp)
+			},
+			wantStatus:    http.StatusBadRequest,
+			wantErrorType: string(core.ErrorTypeInvalidRequest),
+		},
+		{
+			name: "realtime signaling body cut short by the provider",
+			relay: func(c *echo.Context) error {
+				return relayRealtimeHTTPResponse(c, &http.Response{StatusCode: http.StatusCreated, Body: truncatedBody()}, "application/sdp")
+			},
+			wantStatus:    http.StatusCreated,
+			wantErrorType: "stream_error",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []echotest.Option
+			if tc.brokenClient {
+				opts = append(opts, echotest.WithResponseWriter(func(w http.ResponseWriter) http.ResponseWriter {
+					return brokenClientWriter{ResponseWriter: w}
+				}))
+			}
+			c, rec := echotest.Post(t, "/v1/messages", `{}`, opts...)
+			entry := &requestlog.LogEntry{Data: &requestlog.LogData{}}
+			c.Set(string(requestlog.LogEntryKey), entry)
+
+			require.NoError(t, tc.relay(c))
+
+			assert.Equal(t, tc.wantStatus, rec.Code)
+			assert.Equal(t, tc.wantErrorType, entry.ErrorType)
+		})
+	}
 }
 
 // Any complete-body success status must be accounted, not only 200: /p/ is
@@ -191,6 +319,62 @@ func TestProxyPassthroughConvertsUnrelayableErrorBody(t *testing.T) {
 			require.NoError(t, proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp))
 			require.Equal(t, http.StatusBadGateway, rec.Code)
 			assert.Contains(t, rec.Body.String(), `"error"`, "body is not a gateway error envelope")
+		})
+	}
+}
+
+// The ChatGPT Codex backend answers a streaming request with server-sent
+// events and no Content-Type header. The stream the request asked for is
+// still read as one: its usage is recorded and the client is told what it
+// receives. Without the request's "stream": true, an untyped body stays opaque.
+func TestProviderPassthroughRoute_ReadsUntypedStreamTheRequestAskedFor(t *testing.T) {
+	const stream = "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\"}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\",\"usage\":{\"input_tokens\":15,\"output_tokens\":5,\"total_tokens\":20}}}\n\n"
+	tests := []struct {
+		name            string
+		body            string
+		headers         http.Header
+		wantContentType string
+		wantUsage       bool
+	}{
+		{name: "no content type", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"X-Oai-Request-Id": {"req_1"}}, wantContentType: "text/event-stream", wantUsage: true},
+		{name: "empty content type", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {""}}, wantContentType: "text/event-stream", wantUsage: true},
+		{name: "typed stream is unchanged", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}, wantContentType: "text/event-stream; charset=utf-8", wantUsage: true},
+		{name: "another content type is kept", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {"application/octet-stream"}}, wantContentType: "application/octet-stream"},
+		{name: "request did not ask for a stream", body: `{"model":"gpt-5.6-sol"}`, headers: http.Header{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockProvider{passthroughResponse: &core.PassthroughResponse{
+				StatusCode: http.StatusOK,
+				Headers:    tt.headers,
+				Body:       io.NopCloser(strings.NewReader(stream)),
+			}}
+			usageLog := &collectingUsageLogger{config: usage.Config{Enabled: true}}
+			srv := New(mock, &Config{UsageLogger: usageLog})
+			req := httptest.NewRequest(http.MethodPost, "/p/openai/responses", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			srv.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, stream, rec.Body.String(), "the body is relayed unchanged")
+			if tt.wantContentType != "" {
+				assert.Equal(t, tt.wantContentType, rec.Header().Get("Content-Type"))
+			} else {
+				assert.NotContains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			}
+			if !tt.wantUsage {
+				assert.Empty(t, usageLog.entries)
+				return
+			}
+			require.Len(t, usageLog.entries, 1)
+			assert.Equal(t, "gpt-5.6-sol", usageLog.entries[0].Model)
+			assert.Equal(t, 15, usageLog.entries[0].InputTokens)
+			assert.Equal(t, 5, usageLog.entries[0].OutputTokens)
 		})
 	}
 }

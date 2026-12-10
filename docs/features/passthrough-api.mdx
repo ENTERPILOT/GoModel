@@ -72,7 +72,9 @@ OpenAI chat completion schema.
 When usage tracking is enabled, successful passthrough inference responses
 are recorded: token counts are read from SSE usage events on streaming
 responses and from the `usage` member of JSON responses, so costs and budgets
-account for passthrough traffic like any other route.
+account for passthrough traffic like any other route. A `200` response to a
+`"stream": true` request that names no `Content-Type` is read as an event
+stream and relayed with `Content-Type: text/event-stream`.
 
 ## Access control
 
@@ -81,9 +83,11 @@ credential, including routes the gateway cannot scope to a caller, such as
 `GET /files`. Access is therefore limited:
 
 - **`GOMODEL_MASTER_KEY`** — always has passthrough access.
-- **Managed API keys** — created *without* passthrough access by default. Keys
-  that existed before passthrough access was introduced keep it. A key without
-  access gets `403` with error code `passthrough_access_denied`.
+- **Managed API keys** — need `passthrough`, or a pattern that covers the
+  route, in their [API access](/advanced/admin-endpoints#api-access). Keys are
+  created *without* it by default; keys that existed before passthrough access
+  was introduced keep it. A key without access gets `403` with error code
+  `passthrough_access_denied`.
 - **Model allowlists** — a body that names a `model` is checked against the
   caller's allowlist. A request that names no model acts on the whole provider,
   so the allowlist must grant the whole provider (`anthropic/`) or everything
@@ -91,10 +95,14 @@ credential, including routes the gateway cannot scope to a caller, such as
   `POST /p/anthropic/v1/messages` for that model, but not
   `GET /p/anthropic/v1/models`.
 
-Grant passthrough access when you create a key (`"passthrough_access": true`
-on `POST /admin/auth-keys`), on the dashboard's API Keys page, or later.
-Only a global admin credential (the master key or a dashboard key without a
-user path) can grant it, because a passthrough key reaches beyond any user
+Grant passthrough access when you create a key
+(`"api_access": ["standard", "passthrough"]` on `POST /admin/auth-keys`), on
+the dashboard's API Keys page, or later with
+`PUT /admin/auth-keys/{id}/passthrough-access`, which adds `passthrough` to
+the key's list and keeps its other entries (`PUT .../api-access` replaces the
+whole list). `"passthrough_access": true` on create still works. Only a global
+admin credential (the master key or a dashboard key without a user path) can
+grant it, because a passthrough key reaches beyond any user
 path; a user-path scoped admin gets `403 admin_scope_denied` but can revoke it.
 
 ```bash
@@ -103,6 +111,14 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access"
   -H "Content-Type: application/json" \
   -d '{"passthrough_access": true}'
 ```
+
+To open single routes instead of the whole passthrough API, list patterns. A
+key with `"api_access": ["POST /p/openrouter/v1/chat/completions"]` and
+`"allowed_models": ["openrouter/openai/gpt-4o"]` can send chat completions for
+that one model and call nothing else, through passthrough or any other
+endpoint. A pattern matches the path as the client sends it, so
+`/p/openrouter/chat/completions` is a different route. A pattern under `/p/`
+is passthrough access, so only a global admin credential can add one.
 
 ## Anthropic SDK example
 
@@ -166,7 +182,7 @@ from passthrough requests before forwarding them upstream.
 
 Passthrough is intentionally narrow while the API is in beta.
 
-- `openai`, `anthropic`, `openrouter`, `kilo`, `zai`, `sglang`, `vllm`, `llamacpp`, `llmd`, `deepseek`, `edenai`, and `jev`
+- `openai`, `anthropic`, `openrouter`, `kilo`, `zai`, `sglang`, `vllm`, `llamacpp`, `llmd`, `deepseek`, `hetzner`, `edenai`, and `jev`
   are enabled by default.
 - Chutes supports passthrough but requires explicit operator opt-in because
   passthrough can forward provider-native routes that do not identify a model.
@@ -181,7 +197,7 @@ Passthrough is intentionally narrow while the API is in beta.
   (see [Access control](#access-control)).
 - The upstream account is shared. A key with passthrough access can reach
   objects on it, such as files or batches, that other keys created. Grant
-  `passthrough_access` only to keys you trust with the whole provider account.
+  the `passthrough` group only to keys you trust with the whole provider account.
 - Provider-native error bodies and status codes are proxied instead of converted
   into OpenAI-compatible responses, so provider SDKs raise their own typed
   errors. Errors raised by GoModel itself (authentication, rate limits, budgets,
@@ -198,7 +214,7 @@ Passthrough routes are enabled by default:
 ```env
 ENABLE_PASSTHROUGH_ROUTES=true
 ALLOW_PASSTHROUGH_V1_ALIAS=true
-ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,openrouter,kilo,zai,sglang,vllm,llamacpp,llmd,deepseek,edenai,jev
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,openrouter,kilo,zai,sglang,vllm,llamacpp,llmd,deepseek,hetzner,edenai,jev
 ```
 
 Set `ENABLED_PASSTHROUGH_PROVIDERS` to the provider types you want to expose.

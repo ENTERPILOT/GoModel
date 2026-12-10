@@ -2,7 +2,6 @@ package budget
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -26,14 +25,10 @@ func (r *Result) Close() error {
 		return nil
 	}
 	r.closeOnce.Do(func() {
-		var errs []error
 		if r.Store != nil {
 			if err := r.Store.Close(); err != nil {
-				errs = append(errs, fmt.Errorf("store close: %w", err))
+				r.closeErr = fmt.Errorf("store close: %w", err)
 			}
-		}
-		if len(errs) > 0 {
-			r.closeErr = fmt.Errorf("close errors: %w", errors.Join(errs...))
 		}
 	})
 	return r.closeErr
@@ -75,6 +70,7 @@ func newResult(ctx context.Context, cfg *config.Config, storeConn storage.Storag
 		WithBilledBudgets(caps.billedBudgets),
 		WithBilledCacheHits(cfg.Pricing.MarkupsEnabled && cfg.Pricing.BillCacheHits),
 		WithProviderBilledCacheHits(cfg.Budgets.ProviderBilledCacheHits),
+		WithAlertThresholds(cfg.Budgets.Alerts.Thresholds),
 	)
 	if err != nil {
 		return nil, err
@@ -152,13 +148,14 @@ func seedBudgets(scope Scope, rawSubject string, perChild bool, limits []config.
 			return nil, fmt.Errorf("invalid budget cost basis for %s %q limit %d: %w", scope, subject, limitIdx, err)
 		}
 		budgets = append(budgets, Budget{
-			Scope:         scope,
-			Subject:       subject,
-			PerChild:      perChild || limit.PerChild,
-			CostBasis:     costBasis,
-			PeriodSeconds: seconds,
-			Amount:        limit.Amount,
-			Source:        SourceConfig,
+			Scope:           scope,
+			Subject:         subject,
+			PerChild:        perChild || limit.PerChild,
+			CostBasis:       costBasis,
+			PeriodSeconds:   seconds,
+			Amount:          limit.Amount,
+			AlertThresholds: limit.AlertThresholds,
+			Source:          SourceConfig,
 		})
 	}
 	return budgets, nil

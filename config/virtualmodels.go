@@ -62,6 +62,15 @@ type VirtualModelConfig struct {
 	// nil leaves the setting unspecified.
 	Slowdown *float64 `yaml:"slowdown,omitempty" json:"slowdown,omitempty"`
 
+	// Timeout overrides HTTP_TIMEOUT, in seconds, for each upstream attempt
+	// of a request through this redirect or to this model. Retries and
+	// failovers each get a fresh budget. Omitted inherits.
+	Timeout *int `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+
+	// ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in
+	// seconds, for each upstream attempt. Omitted inherits.
+	ResponseHeaderTimeout *int `yaml:"response_header_timeout,omitempty" json:"response_header_timeout,omitempty"`
+
 	// ReasoningEffort forces the reasoning effort sent upstream for requests
 	// through this redirect or to this model ("none", "minimal", "low",
 	// "medium", "high", "xhigh", or "max"), replacing the client's value.
@@ -86,11 +95,14 @@ type VirtualModelConfig struct {
 
 // VirtualModelTargetConfig is one load-balancing destination. Model may be a bare
 // id (with Provider set) or a "provider/model" selector. Weight biases the
-// round_robin strategy and defaults to 1.
+// round_robin strategy and defaults to 1. ReasoningEffort forces the reasoning
+// effort of requests sent to this target, beating the entry's own
+// ReasoningEffort; empty keeps that one, or the client's value.
 type VirtualModelTargetConfig struct {
-	Provider string  `yaml:"provider,omitempty" json:"provider,omitempty"`
-	Model    string  `yaml:"model" json:"model"`
-	Weight   float64 `yaml:"weight,omitempty" json:"weight,omitempty"`
+	Provider        string  `yaml:"provider,omitempty" json:"provider,omitempty"`
+	Model           string  `yaml:"model" json:"model"`
+	Weight          float64 `yaml:"weight,omitempty" json:"weight,omitempty"`
+	ReasoningEffort string  `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
 }
 
 const envVirtualModels = "VIRTUAL_MODELS"

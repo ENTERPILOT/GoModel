@@ -2,12 +2,15 @@
 package gemini
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/singleflight"
 
@@ -77,6 +80,10 @@ type Provider struct {
 	// one; empty for constructors invoked outside the factory.
 	providerName string
 	useNativeAPI bool
+	// vertexLabels is the operator's vertex_labels, sent as the labels member
+	// of every generateContent body. Only the Vertex AI backend has it; nil
+	// elsewhere and when none are configured. Requests only read it.
+	vertexLabels map[string]string
 	modelsURL    string
 	configErr    error
 	cacheMu      sync.Mutex
@@ -108,6 +115,10 @@ func newProvider(providerCfg providers.ProviderConfig, opts providers.ProviderOp
 		authType:     authType,
 		useNativeAPI: useNativeAPI(providerCfg.APIMode),
 		modelsURL:    modelsURL,
+	}
+	if backend == geminiBackendVertex {
+		// A copy, so the configuration's map is never shared with requests.
+		p.vertexLabels = maps.Clone(providerCfg.VertexLabels)
 	}
 	p.validateConfig(providerCfg)
 	if !preauthenticated {
@@ -169,6 +180,11 @@ func (p *Provider) SetModelsURL(url string) {
 }
 
 func (p *Provider) validateConfig(providerCfg providers.ProviderConfig) {
+	if len(p.vertexLabels) > 0 && !p.useNativeAPI {
+		// Refused rather than dropped: unlabeled calls would bill unnoticed.
+		p.configErr = fmt.Errorf("vertex_labels requires api_mode native: Vertex AI's OpenAI-compatible endpoint takes no request labels")
+		return
+	}
 	if p.backend == geminiBackendVertex && p.authType == geminiAuthTypeAPIKey {
 		p.configErr = fmt.Errorf("vertex Gemini requires gcp_adc or gcp_service_account auth")
 		return
@@ -187,8 +203,26 @@ func (p *Provider) validateConfig(providerCfg providers.ProviderConfig) {
 	}
 }
 
+var errHostCredentialsWithheld = errors.New("a custom Vertex AI base URL needs auth_type gcp_service_account with its own service_account_json: the host's Google credentials are only sent to Google's Vertex AI endpoints")
+
 func (p *Provider) authHTTPClient(providerCfg providers.ProviderConfig, base *http.Client) *http.Client {
 	if p.configErr != nil || p.authType == geminiAuthTypeAPIKey {
+		return base
+	}
+	authCfg := googlecommon.Config{
+		AuthType:                 p.authType,
+		ServiceAccountFile:       providerCfg.ServiceAccountFile,
+		ServiceAccountJSON:       providerCfg.ServiceAccountJSON,
+		ServiceAccountJSONBase64: providerCfg.ServiceAccountJSONBase64,
+		Scope:                    providerCfg.GCPScope,
+	}
+	// A provider saved through the admin API gets the host's Google
+	// credentials only for Google's own Vertex AI endpoints (see
+	// providers.ProviderConfig.Managed). This covers a Gemini row whose Vertex
+	// backend is inferred from its project or location.
+	if providerCfg.Managed && googlecommon.UsesHostCredentials(authCfg) &&
+		strings.TrimSpace(providerCfg.BaseURL) != "" && !providers.IsVertexEndpoint(providerCfg.BaseURL) {
+		p.configErr = errHostCredentialsWithheld
 		return base
 	}
 	if base == nil {
@@ -196,13 +230,7 @@ func (p *Provider) authHTTPClient(providerCfg providers.ProviderConfig, base *ht
 	}
 	// Token exchange must use the same (possibly proxied) transport as the
 	// API calls it authenticates.
-	creds, err := googlecommon.FindCredentials(googlecommon.CredentialsContext(base), googlecommon.Config{
-		AuthType:                 p.authType,
-		ServiceAccountFile:       providerCfg.ServiceAccountFile,
-		ServiceAccountJSON:       providerCfg.ServiceAccountJSON,
-		ServiceAccountJSONBase64: providerCfg.ServiceAccountJSONBase64,
-		Scope:                    providerCfg.GCPScope,
-	})
+	creds, err := googlecommon.FindCredentials(googlecommon.CredentialsContext(base), authCfg)
 	if err != nil {
 		p.configErr = err
 		return base
@@ -379,4 +407,22 @@ func nativeBaseURLFromOpenAICompatibleBaseURL(baseURL string) (string, bool) {
 		return "", false
 	}
 	return nativeBaseURL, true
+}
+
+// maxFailureTextLen bounds the upstream prose, such as a finish message or
+// the model's own text, copied into an error message, so the error stays
+// log-friendly and doesn't carry whole model output into logs.
+const maxFailureTextLen = 240
+
+// truncateFailureText cuts upstream prose at maxFailureTextLen without
+// splitting a multi-byte character.
+func truncateFailureText(text string) string {
+	if len(text) <= maxFailureTextLen {
+		return text
+	}
+	cut := maxFailureTextLen
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "..."
 }

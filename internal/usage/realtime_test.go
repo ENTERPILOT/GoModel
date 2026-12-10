@@ -196,3 +196,36 @@ func TestHasBillableUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRealtimeTokenEntry(t *testing.T) {
+	// The audio part of each total is priced at the model's audio rates and
+	// the rest at the base rates, which differ here so a mix-up shows:
+	// 250*3.50/1e6 audio + 10*1/1e6 text in, 240*21/1e6 audio + 20*2/1e6 text out.
+	ptr := func(f float64) *float64 { return &f }
+	pricing := &core.ModelPricing{
+		InputPerMtok:       ptr(1.0),
+		OutputPerMtok:      ptr(2.0),
+		AudioInputPerMtok:  ptr(3.50),
+		AudioOutputPerMtok: ptr(21.0),
+	}
+	entry := NewRealtimeTokenEntry(core.RealtimeUsage{
+		InputTokens: 260, OutputTokens: 260, InputAudioTokens: 250, OutputAudioTokens: 240,
+	}, "r", "gemini-3.5-live-translate-preview", "gemini", pricing)
+	require.NotNil(t, entry)
+
+	assert.Equal(t, "/v1/realtime", entry.Endpoint)
+	assert.Equal(t, 260, entry.InputTokens)
+	assert.Equal(t, 260, entry.OutputTokens)
+	assert.Equal(t, 520, entry.TotalTokens)
+	assert.Equal(t, map[string]any{
+		"prompt_audio_tokens": 250, "prompt_text_tokens": 10,
+		"completion_audio_tokens": 240, "completion_text_tokens": 20,
+	}, entry.RawData)
+	require.NotNil(t, entry.InputCost)
+	require.NotNil(t, entry.OutputCost)
+	assert.InDelta(t, 0.000875+0.00001, *entry.InputCost, 1e-12)
+	assert.InDelta(t, 0.00504+0.00004, *entry.OutputCost, 1e-12)
+
+	// A session that used nothing has nothing to record.
+	assert.Nil(t, NewRealtimeTokenEntry(core.RealtimeUsage{}, "r", "m", "gemini", pricing))
+}

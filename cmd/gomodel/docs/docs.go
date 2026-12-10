@@ -18,7 +18,7 @@ const docTemplate = `{
     "paths": {
         "/admin/access": {
             "get": {
-                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, so clients can adapt what\nthey offer before hitting scoped endpoints.",
+                "description": "Reports whether the credential administers the whole gateway\nor only one user-path subtree, and which admin permissions it\nis limited to, so clients can adapt what they offer before\nhitting endpoints that would refuse them.",
                 "produces": [
                     "application/json"
                 ],
@@ -56,11 +56,12 @@ const docTemplate = `{
                 "tags": [
                     "admin"
                 ],
-                "summary": "Get the interaction session containing an audit log entry",
+                "summary": "Get the interaction session containing a request log entry",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Anchor audit log entry ID",
+                        "description": "Anchor request log entry ID",
                         "name": "log_id",
                         "in": "query",
                         "required": true
@@ -76,7 +77,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/admin.auditConversationResponse"
+                            "$ref": "#/definitions/admin.requestLogConversationResponse"
                         }
                     },
                     "400": {
@@ -107,18 +108,19 @@ const docTemplate = `{
         },
         "/admin/audit/detail": {
             "get": {
-                "description": "Returns one audit log entry enriched with usage summary when available.",
+                "description": "Returns one request log entry enriched with usage summary when available.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "admin"
                 ],
-                "summary": "Get audit log entry detail",
+                "summary": "Get request log entry detail",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Audit log entry ID",
+                        "description": "Request log entry ID",
                         "name": "log_id",
                         "in": "query",
                         "required": true
@@ -128,7 +130,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/admin.auditLogEntryResponse"
+                            "$ref": "#/definitions/admin.requestLogEntryResponse"
                         }
                     },
                     "400": {
@@ -171,14 +173,15 @@ const docTemplate = `{
         },
         "/admin/audit/log": {
             "get": {
-                "description": "Entries are slimmed for the wire: request/response bodies,\nper-attempt error bodies, and rewritten revision bodies are\nomitted (bodies_omitted=true). Fetch /admin/audit/detail for\nthe full payload of one entry.",
+                "description": "Entries are slimmed for the wire: request/response bodies,\nper-attempt error bodies, and rewritten revision bodies are\nomitted (bodies_omitted=true). Fetch /admin/request-logs/detail for\nthe full payload of one entry.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "admin"
                 ],
-                "summary": "Get paginated audit log entries",
+                "summary": "Get paginated request log entries",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "integer",
@@ -299,7 +302,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/admin.auditLogListResponse"
+                            "$ref": "#/definitions/admin.requestLogListResponse"
                         }
                     },
                     "400": {
@@ -330,14 +333,15 @@ const docTemplate = `{
         },
         "/admin/audit/sessions": {
             "get": {
-                "description": "Groups audit log entries by session id into threads and returns\none summary per thread — its latest matching entry and complete\nrequest count — ordered by latest activity. Entries without a session id\nappear as single-entry threads. Filters apply to entries before\ngrouping.",
+                "description": "Groups request log entries by session id into threads and returns\none summary per thread — its latest matching entry and complete\nrequest count — ordered by latest activity. Entries without a session id\nappear as single-entry threads. Filters apply to entries before\ngrouping.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "admin"
                 ],
-                "summary": "Get paginated audit sessions (threads)",
+                "summary": "Get paginated request log sessions (threads)",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "integer",
@@ -458,7 +462,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/admin.auditSessionsListResponse"
+                            "$ref": "#/definitions/admin.requestLogSessionsListResponse"
                         }
                     },
                     "400": {
@@ -497,6 +501,7 @@ const docTemplate = `{
                     "admin"
                 ],
                 "summary": "Get time-bucketed request status and latency stats",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "integer",
@@ -527,7 +532,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/auditlog.RequestStats"
+                            "$ref": "#/definitions/requestlog.RequestStats"
                         }
                     },
                     "400": {
@@ -1195,6 +1200,88 @@ const docTemplate = `{
                 ]
             }
         },
+        "/admin/mcp-servers/catalog": {
+            "get": {
+                "description": "Lists every tool the MCP servers report, one row per tool with its server, for security reviews and audits. name is the name that reaches the tool on the aggregated endpoint (/mcp, or /mcp/{virtual_server} with virtual_server) and upstream_name the server's own name for the tool, which /mcp/{server} serves. exposed is false for a tool the server's allowed_tools / disallowed_tools hide. shadowed_by names the server that owns the tool's /mcp name when two servers produce the same one: the gateway keeps the first in slug order, so that name reaches the other server's tool, and this one stays callable only on /mcp/{server}. name is empty for a tool that is not exposed or is shadowed. read_only and destructive are true only when the upstream set the hint. Each row repeats its server's transport, enabled flag, status, and user-path scope. virtual_server and user_path describe the endpoint: they narrow the servers, combine, and decide name ownership among the servers left; without them ownership is decided across all servers. An empty user_path does not filter. server only keeps that server's rows. The export reads the catalogs the gateway already holds: a disabled server, or one that never connected, is listed under servers with its status and no tools, and a degraded server that connected before keeps its last catalog and its tools. In CSV, a server without tools is one row with empty tool columns, and user paths are separated by line breaks.",
+                "produces": [
+                    "application/json",
+                    "text/csv"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Export every MCP tool across all servers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Export format: json (default) or csv (as an attachment)",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keep the rows of one MCP server, by slug",
+                        "name": "server",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keep the members of one virtual MCP server",
+                        "name": "virtual_server",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keep the servers a caller with this user path can see, e.g. /team/x",
+                        "name": "user_path",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/mcpgateway.ToolCatalog"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/mcp-servers/{name}": {
             "delete": {
                 "produces": [
@@ -1658,7 +1745,7 @@ const docTemplate = `{
         },
         "/admin/media/{id}": {
             "get": {
-                "description": "Streams the bytes of an audio or image object the audit log\nreferences by media_id, with its content type. Range requests\nare honored so browser players can seek. An object outside the\ncaller's user-path scope is reported as missing.",
+                "description": "Streams the bytes of an audio or image object the request log\nreferences by media_id, with its content type. Range requests\nare honored so browser players can seek. An object outside the\ncaller's user-path scope is reported as missing.",
                 "produces": [
                     "application/octet-stream"
                 ],
@@ -2509,6 +2596,515 @@ const docTemplate = `{
                 ]
             }
         },
+        "/admin/request-logs": {
+            "get": {
+                "description": "Entries are slimmed for the wire: request/response bodies,\nper-attempt error bodies, and rewritten revision bodies are\nomitted (bodies_omitted=true). Fetch /admin/request-logs/detail for\nthe full payload of one entry.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get paginated request log entries",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Number of days (default 30)",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by requested model selector",
+                        "name": "requested_model",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by provider name or provider type",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by HTTP method",
+                        "name": "method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by request path",
+                        "name": "path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by tracked user path subtree",
+                        "name": "user_path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by user paths starting with this text (case-sensitive, index-served)",
+                        "name": "user_path_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by requested or resolved model starting with this text (case-sensitive, index-served)",
+                        "name": "model_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by exact request id",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by exact session id",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by error type",
+                        "name": "error_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Filter by status code",
+                        "name": "status_code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by stream mode (true/false)",
+                        "name": "stream",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated endpoint operations to hide, e.g. mcp,provider_passthrough,audio_speech; other entries, including unclassified ones, stay",
+                        "name": "exclude_operation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search across request_id/requested_model/provider/method/path/session_id/error_type/error_message",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 25, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset for pagination",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/admin.requestLogListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/request-logs/conversation": {
+            "get": {
+                "description": "Thread entries carry the request/response bodies the\ntranscript is built from; attempts, request revisions, and\nresponse headers are omitted; redacted request headers and\nper-request usage summaries are retained for continuation\nand prompt-cache visualization.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get the interaction session containing a request log entry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Anchor request log entry ID",
+                        "name": "log_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max entries in thread (default 40, max 200)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/admin.requestLogConversationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/request-logs/detail": {
+            "get": {
+                "description": "Returns one request log entry enriched with usage summary when available.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get request log entry detail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Request log entry ID",
+                        "name": "log_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/admin.requestLogEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/request-logs/sessions": {
+            "get": {
+                "description": "Groups request log entries by session id into threads and returns\none summary per thread — its latest matching entry and complete\nrequest count — ordered by latest activity. Entries without a session id\nappear as single-entry threads. Filters apply to entries before\ngrouping.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get paginated request log sessions (threads)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Number of days (default 30)",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by requested model selector",
+                        "name": "requested_model",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by provider name or provider type",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by HTTP method",
+                        "name": "method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by request path",
+                        "name": "path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by tracked user path subtree",
+                        "name": "user_path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by user paths starting with this text (case-sensitive, index-served)",
+                        "name": "user_path_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by requested or resolved model starting with this text (case-sensitive, index-served)",
+                        "name": "model_prefix",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by exact request id",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by exact session id",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by error type",
+                        "name": "error_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Filter by status code",
+                        "name": "status_code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by stream mode (true/false)",
+                        "name": "stream",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated endpoint operations to hide, e.g. mcp,provider_passthrough,audio_speech; other entries, including unclassified ones, stay",
+                        "name": "exclude_operation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search across request_id/requested_model/provider/method/path/session_id/error_type/error_message",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size in threads (default 25, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset for pagination",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/admin.requestLogSessionsListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/request-logs/stats": {
+            "get": {
+                "description": "Returns request counts grouped into 2xx/4xx/5xx status classes\nper time bucket, an overall success-rate summary, and average\nrequest duration per provider for the dashboard charts.\nRanges up to 3 days use hourly buckets, longer ranges daily.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get time-bucketed request status and latency stats",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Number of days (default 30)",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by tracked user path subtree",
+                        "name": "user_path",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/requestlog.RequestStats"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/runtime/config": {
             "get": {
                 "produces": [
@@ -2617,6 +3213,171 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/usage/benchmark": {
+            "get": {
+                "description": "Treats each direct child of parent as one user, summing its whole subtree, and returns per calendar month the number of active users (at least one request in the month, response-cache hits included), their total cost and the mean, median (p50), p90 and maximum cost per active user. Percentiles interpolate linearly between closest ranks. A user's cost is the one the invoice export reports for it; unpriced_users counts users whose cost is wholly unknown (counted at 0) and partly_priced_users those counted at a known part of it. Every user is counted; nothing is folded into an \"other\" bucket. Usage recorded on parent itself is reported as unattributed_cost. Months are read in the time zone of the X-GoModel-Timezone header (UTC without it); the current month is flagged partial and has no change percentages. A range covers at most 12 months; start_date, end_date and days, which the other usage endpoints take, are ignored. The response holds no user paths unless top_users asks for the highest-cost users of each month.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Benchmark the monthly cost per active user of a group",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "IANA time zone months are read in, e.g. Europe/Warsaw (default UTC)",
+                        "name": "X-GoModel-Timezone",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Group whose direct children are the users, e.g. /eng (default: the credential's scope root, or /)",
+                        "name": "parent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Number of months ending at end_month, 1-12 (default 7: six complete months plus the current one); ignored with start_month",
+                        "name": "months",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "First month (YYYY-MM, default: months before end_month)",
+                        "name": "start_month",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Last month (YYYY-MM, default and latest: the current month)",
+                        "name": "end_month",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "provider (default) or billed; billed requires pricing.markups_enabled",
+                        "name": "cost_basis",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "List each month's N highest-cost users (0-50, default 0: aggregates only)",
+                        "name": "top_users",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by exact model names; repeat or comma-separate for several",
+                        "name": "model",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by provider names or types; repeat or comma-separate for several",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by request labels (exact match); repeat for several",
+                        "name": "label",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by exact request endpoints, e.g. /v1/chat/completions,/v1/messages; repeat or comma-separate for several",
+                        "name": "endpoint",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by comma-separated operations, e.g. chat_completions,embeddings",
+                        "name": "operation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by exact detected session ID",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by managed auth key IDs; repeat or comma-separate for several",
+                        "name": "auth_key_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by tracked user path subtrees; repeat for several",
+                        "name": "user_path",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/usage.Benchmark"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/core.GatewayError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/core.GatewayError"
                         }
@@ -5664,6 +6425,70 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1/audio/voices": {
+            "get": {
+                "description": "GoModel extension, not part of the OpenAI API. Returns the voices the provider behind model offers; each id is a valid voice for POST /v1/audio/speech.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audio"
+                ],
+                "summary": "List voices for a text-to-speech model",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID",
+                        "name": "model",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Provider routing hint",
+                        "name": "provider",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/core.AudioVoicesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/auth/verify": {
             "get": {
                 "description": "Reports whether the presented credential authenticates against this gateway. Returns 401 when it does not. A gateway with no authentication configured has no credential to confirm and answers 200 with valid=false and method=none. Disabled unless AUTH_VERIFY_ENABLED is set.",
@@ -7043,13 +7868,13 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "file",
-                        "description": "Source image to edit (single-image form; gpt-image-1 and DALL·E 2). At least one of image or image[] is required",
+                        "description": "Source image to edit (single-image form). At least one of image or image[] is required",
                         "name": "image",
                         "in": "formData"
                     },
                     {
                         "type": "file",
-                        "description": "Repeatable field carrying several source images (gpt-image-1, up to 16). At least one of image or image[] is required",
+                        "description": "Repeatable field carrying several source images, for models that accept more than one. At least one of image or image[] is required",
                         "name": "image[]",
                         "in": "formData"
                     },
@@ -7094,7 +7919,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "url or b64_json (DALL·E 2 only; gpt-image-1 always returns b64_json)",
+                        "description": "url or b64_json (DALL·E 2 only; GPT Image models return b64_json)",
                         "name": "response_format",
                         "in": "formData"
                     },
@@ -7745,7 +8570,7 @@ const docTemplate = `{
         },
         "/v1/realtime": {
             "get": {
-                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.",
+                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.",
                 "tags": [
                     "realtime"
                 ],
@@ -9046,6 +9871,264 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1beta/models": {
+            "get": {
+                "description": "Returns the same catalog as GET /v1/models in the Gemini list shape. The whole catalog is one page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "List available models (Gemini API)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ModelsList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Retrieve a model (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ModelInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}:generateContent": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Generate content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
+        "/v1beta/models/{model}:streamGenerateContent": {
+            "post": {
+                "description": "Streams the answer as server-sent events, one GenerateContentResponse per event. alt=sse is required, as the Gemini SDKs send it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "gemini"
+                ],
+                "summary": "Stream generated content (Gemini API)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model ID, e.g. gemini-2.5-flash or openai/gpt-4o-mini",
+                        "name": "model",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Must be sse",
+                        "name": "alt",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "Gemini generateContent request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE stream of GenerateContentResponse events",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.GenerateContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/geminiapi.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "GeminiApiKey": []
+                    },
+                    {
+                        "GeminiQueryKey": []
+                    }
+                ]
+            }
+        },
         "/version": {
             "get": {
                 "produces": [
@@ -9070,6 +10153,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"
@@ -9165,6 +10252,17 @@ const docTemplate = `{
         "admin.accessResponse": {
             "type": "object",
             "properties": {
+                "permissions": {
+                    "description": "Permissions is set only for an identity limited to named permissions:\neach one it holds, mapped to the user path it is held over (\"/\" for\nthe whole gateway). They replace Scope for the endpoints they govern.\nWhen absent, the credential holds every permission over Scope; an\nidentity that holds none reports an empty object, hence omitzero.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "role": {
+                    "description": "Role names the permission set of an identity limited to one, such as\nan SSO login with a role.",
+                    "type": "string"
+                },
                 "scope": {
                     "description": "Scope is \"global\" for the master key and unscoped credentials, or\n\"user_path\" for a credential confined to one user-path subtree.",
                     "type": "string"
@@ -9175,176 +10273,19 @@ const docTemplate = `{
                 }
             }
         },
-        "admin.auditConversationResponse": {
+        "admin.budgetAlertsResponse": {
             "type": "object",
             "properties": {
-                "anchor_id": {
-                    "type": "string"
-                },
-                "entries": {
+                "default_thresholds": {
+                    "description": "DefaultThresholds are the alert thresholds, as percentages of the\namount, of every budget without alert_thresholds of its own.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/admin.auditLogEntryResponse"
+                        "type": "integer"
                     }
                 },
-                "truncated": {
-                    "description": "Truncated reports that more session or linkage entries exist than were\nreturned.",
+                "enabled": {
+                    "description": "Enabled reports that an alert destination exists (a webhook under\nbudgets.alerts.webhooks, or a registered alert sink), so thresholds are\nevaluated. Without one no alert is ever raised.",
                     "type": "boolean"
-                }
-            }
-        },
-        "admin.auditLogEntryResponse": {
-            "type": "object",
-            "properties": {
-                "alias_used": {
-                    "type": "boolean"
-                },
-                "auth_key_id": {
-                    "type": "string"
-                },
-                "auth_method": {
-                    "type": "string"
-                },
-                "bodies_omitted": {
-                    "description": "BodiesOmitted marks a list entry whose request/response bodies (and\nother heavy payloads) were stripped server-side; the full entry is\navailable from GET /admin/audit/detail. It also tells the dashboard\nthe entry is persisted — a slim entry is never an in-flight request.",
-                    "type": "boolean"
-                },
-                "cache_type": {
-                    "type": "string"
-                },
-                "client_ip": {
-                    "type": "string"
-                },
-                "conversation_payload": {
-                    "description": "ConversationPayload reports that the entry's (stripped) bodies were\nshaped like a conversation, preserving the Interactions-drawer\neligibility signal the dashboard otherwise sniffs from the bodies.",
-                    "type": "boolean"
-                },
-                "data": {
-                    "description": "Data contains flexible request/response information as JSON",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/auditlog.LogData"
-                        }
-                    ]
-                },
-                "duration_ns": {
-                    "description": "DurationNs is the request duration in nanoseconds",
-                    "type": "integer"
-                },
-                "error_type": {
-                    "type": "string"
-                },
-                "id": {
-                    "description": "ID is a unique identifier for this log entry (UUID)",
-                    "type": "string"
-                },
-                "method": {
-                    "type": "string"
-                },
-                "path": {
-                    "type": "string"
-                },
-                "principal_id": {
-                    "type": "string"
-                },
-                "provider": {
-                    "description": "canonical provider type used for routing and filters",
-                    "type": "string"
-                },
-                "provider_name": {
-                    "type": "string"
-                },
-                "request_id": {
-                    "description": "Extracted fields for efficient filtering (indexed in relational DBs)",
-                    "type": "string"
-                },
-                "requested_model": {
-                    "description": "Core fields (indexed for queries)",
-                    "type": "string"
-                },
-                "resolved_model": {
-                    "type": "string"
-                },
-                "session_id": {
-                    "type": "string"
-                },
-                "status_code": {
-                    "type": "integer"
-                },
-                "stream": {
-                    "type": "boolean"
-                },
-                "timestamp": {
-                    "description": "Timestamp is when the request started",
-                    "type": "string"
-                },
-                "usage": {
-                    "$ref": "#/definitions/usage.RequestUsageSummary"
-                },
-                "user_path": {
-                    "type": "string"
-                },
-                "workflow_version_id": {
-                    "type": "string"
-                }
-            }
-        },
-        "admin.auditLogListResponse": {
-            "type": "object",
-            "properties": {
-                "as_of": {
-                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock. A dashboard compares it with the write stamp of another\nreplica's live entry to tell whether this page already counted it.",
-                    "type": "integer"
-                },
-                "entries": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/admin.auditLogEntryResponse"
-                    }
-                },
-                "limit": {
-                    "type": "integer"
-                },
-                "offset": {
-                    "type": "integer"
-                },
-                "total": {
-                    "type": "integer"
-                }
-            }
-        },
-        "admin.auditSessionResponse": {
-            "type": "object",
-            "properties": {
-                "latest": {
-                    "$ref": "#/definitions/admin.auditLogEntryResponse"
-                },
-                "request_count": {
-                    "type": "integer"
-                }
-            }
-        },
-        "admin.auditSessionsListResponse": {
-            "type": "object",
-            "properties": {
-                "as_of": {
-                    "description": "AsOf: see auditLogListResponse.AsOf.",
-                    "type": "integer"
-                },
-                "limit": {
-                    "type": "integer"
-                },
-                "offset": {
-                    "type": "integer"
-                },
-                "sessions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/admin.auditSessionResponse"
-                    }
-                },
-                "total": {
-                    "type": "integer"
                 }
             }
         },
@@ -9362,6 +10303,14 @@ const docTemplate = `{
         "admin.budgetListResponse": {
             "type": "object",
             "properties": {
+                "alerts": {
+                    "description": "Alerts describes soft budget alerts for the deployment.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/admin.budgetAlertsResponse"
+                        }
+                    ]
+                },
                 "budgets": {
                     "type": "array",
                     "items": {
@@ -9376,6 +10325,13 @@ const docTemplate = `{
         "admin.budgetStatusResponse": {
             "type": "object",
             "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds are this budget's own alert thresholds, as percentages\nof the amount. Omitted when it uses alerts.default_thresholds.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "amount": {
                     "type": "number"
                 },
@@ -9423,6 +10379,14 @@ const docTemplate = `{
                 },
                 "period_start": {
                     "type": "string"
+                },
+                "projected_exhaustion_at": {
+                    "description": "ProjectedExhaustionAt is when the budget runs out at that rate. Omitted\nwhen the budget lasts the period or is already spent.",
+                    "type": "string"
+                },
+                "projected_spend": {
+                    "description": "ProjectedSpend is the spend the period ends on at the rate seen so far\n(spent / period_ratio). Omitted while less than 5% of the period has\nelapsed, and for a per-child template.",
+                    "type": "number"
                 },
                 "remaining": {
                     "type": "number"
@@ -9666,6 +10630,14 @@ const docTemplate = `{
                 "effective_enabled": {
                     "type": "boolean"
                 },
+                "model_policy": {
+                    "description": "ModelPolicy is the model-wide policy row (source \"gpt-4o\"), if any. Its\nper-model values (slowdown, upstream timeouts) apply wherever Override\nleaves them unset.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/virtualmodels.VirtualModel"
+                        }
+                    ]
+                },
                 "override": {
                     "$ref": "#/definitions/virtualmodels.VirtualModel"
                 },
@@ -9791,8 +10763,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL is the provider's outbound proxy with any password masked.",
-                    "type": "string"
+                    "description": "ProxyURL is the provider's outbound proxy, or an array with the proxy\nof each API key, entry i for api_keys entry i. Passwords are masked.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
@@ -9930,6 +10912,179 @@ const docTemplate = `{
                 },
                 "user_path": {
                     "type": "string"
+                }
+            }
+        },
+        "admin.requestLogConversationResponse": {
+            "type": "object",
+            "properties": {
+                "anchor_id": {
+                    "type": "string"
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.requestLogEntryResponse"
+                    }
+                },
+                "truncated": {
+                    "description": "Truncated reports that more session or linkage entries exist than were\nreturned.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "admin.requestLogEntryResponse": {
+            "type": "object",
+            "properties": {
+                "alias_used": {
+                    "type": "boolean"
+                },
+                "auth_key_id": {
+                    "type": "string"
+                },
+                "auth_method": {
+                    "type": "string"
+                },
+                "bodies_omitted": {
+                    "description": "BodiesOmitted marks a list entry whose request/response bodies (and\nother heavy payloads) were stripped server-side; the full entry is\navailable from GET /admin/request-logs/detail. It also tells the dashboard\nthe entry is persisted — a slim entry is never an in-flight request.",
+                    "type": "boolean"
+                },
+                "cache_type": {
+                    "type": "string"
+                },
+                "client_ip": {
+                    "type": "string"
+                },
+                "conversation_payload": {
+                    "description": "ConversationPayload reports that the entry's (stripped) bodies were\nshaped like a conversation, preserving the Interactions-drawer\neligibility signal the dashboard otherwise sniffs from the bodies.",
+                    "type": "boolean"
+                },
+                "data": {
+                    "description": "Data contains flexible request/response information as JSON",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/requestlog.LogData"
+                        }
+                    ]
+                },
+                "duration_ns": {
+                    "description": "DurationNs is the request duration in nanoseconds",
+                    "type": "integer"
+                },
+                "error_type": {
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is a unique identifier for this log entry (UUID)",
+                    "type": "string"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "principal_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "description": "canonical provider type used for routing and filters",
+                    "type": "string"
+                },
+                "provider_name": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "description": "Extracted fields for efficient filtering (indexed in relational DBs)",
+                    "type": "string"
+                },
+                "requested_model": {
+                    "description": "Core fields (indexed for queries)",
+                    "type": "string"
+                },
+                "resolved_model": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "stream": {
+                    "type": "boolean"
+                },
+                "timestamp": {
+                    "description": "Timestamp is when the request started",
+                    "type": "string"
+                },
+                "usage": {
+                    "$ref": "#/definitions/usage.RequestUsageSummary"
+                },
+                "user_path": {
+                    "type": "string"
+                },
+                "workflow_version_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.requestLogListResponse": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock. A dashboard compares it with the write stamp of another\nreplica's live entry to tell whether this page already counted it.",
+                    "type": "integer"
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.requestLogEntryResponse"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.requestLogSessionResponse": {
+            "type": "object",
+            "properties": {
+                "latest": {
+                    "$ref": "#/definitions/admin.requestLogEntryResponse"
+                },
+                "request_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.requestLogSessionsListResponse": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "description": "AsOf: see requestLogListResponse.AsOf.",
+                    "type": "integer"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.requestLogSessionResponse"
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -10092,6 +11247,13 @@ const docTemplate = `{
         "admin.upsertBudgetRequest": {
             "type": "object",
             "properties": {
+                "alert_thresholds": {
+                    "description": "AlertThresholds overrides the default alert thresholds for this budget:\npercentages of the amount, each 1-100. Empty or omitted uses the\ndefaults.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "amount": {
                     "type": "number"
                 },
@@ -10255,8 +11417,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "proxy_url": {
-                    "description": "ProxyURL may be sent back exactly as the view rendered it (password\nmasked) to keep the stored proxy credentials.",
-                    "type": "string"
+                    "description": "ProxyURL is the outbound proxy of the provider, or an array that gives\nAPI keys their own: entry i is the proxy of api_keys entry i, and an\nempty or missing entry leaves that key without one. A proxy may be sent\nback with the password masked, as the view rendered it, to keep the\nstored password, also when the rest of the URL is edited; in an array it\nis kept from the proxy stored for the same key.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
                 },
                 "service_account_file": {
                     "type": "string"
@@ -10334,6 +11506,10 @@ const docTemplate = `{
                     "description": "ReasoningEffort forces the reasoning effort sent upstream (\"none\",\n\"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", or \"max\"); empty keeps the\nclient's value.",
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in\nseconds (1 to 86400), for every upstream attempt. Omitted inherits.",
+                    "type": "integer"
+                },
                 "session_affinity": {
                     "description": "SessionAffinity keeps a detected session on the target that served it\nbefore. Omitted means enabled; false restores stateless balancing.",
                     "type": "boolean"
@@ -10369,6 +11545,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/admin.virtualModelTargetRequest"
                     }
                 },
+                "timeout": {
+                    "description": "Timeout overrides HTTP_TIMEOUT, in seconds (1 to 86400), for every\nupstream attempt of a request through this row. Omitted inherits.",
+                    "type": "integer"
+                },
                 "user_paths": {
                     "type": "array",
                     "items": {
@@ -10389,6 +11569,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "provider": {
+                    "type": "string"
+                },
+                "reasoning_effort": {
                     "type": "string"
                 },
                 "weight": {
@@ -10794,366 +11977,6 @@ const docTemplate = `{
                 }
             }
         },
-        "auditlog.AttemptSnapshot": {
-            "type": "object",
-            "properties": {
-                "duration_ns": {
-                    "type": "integer"
-                },
-                "error_code": {
-                    "type": "string"
-                },
-                "error_message": {
-                    "type": "string"
-                },
-                "error_type": {
-                    "type": "string"
-                },
-                "kind": {
-                    "type": "string"
-                },
-                "model": {
-                    "type": "string"
-                },
-                "provider_name": {
-                    "type": "string"
-                },
-                "provider_type": {
-                    "type": "string"
-                },
-                "response_body": {
-                    "description": "ResponseBody and ResponseHeaders capture the raw upstream error response\nof a failed attempt. ResponseBody is the parsed JSON (or a string when the\nbody is not JSON); ResponseHeaders is redacted. Both are populated only\nwhen audit body/header logging is enabled."
-                },
-                "response_headers": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "seq": {
-                    "type": "integer"
-                },
-                "started_at": {
-                    "type": "string"
-                },
-                "status_code": {
-                    "type": "integer"
-                },
-                "success": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "auditlog.FailoverSnapshot": {
-            "type": "object",
-            "properties": {
-                "target_model": {
-                    "type": "string"
-                }
-            }
-        },
-        "auditlog.GuardrailOutcomeSnapshot": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "description": "Action is the decision (allow, warn, block, respond) or \"failure\" when\nthe instance errored; FailMode then says whether the chain carried on\n(\"open\") or the request failed (\"closed\").",
-                    "type": "string"
-                },
-                "code": {
-                    "type": "string"
-                },
-                "detail": {},
-                "dropped_events": {
-                    "type": "integer"
-                },
-                "duration_ns": {
-                    "type": "integer"
-                },
-                "edited": {
-                    "description": "Edited reports that the instance changed the request (prompt phase)\nor the response (response and stream phases); Target names which.",
-                    "type": "boolean"
-                },
-                "error": {
-                    "type": "string"
-                },
-                "fail_mode": {
-                    "type": "string"
-                },
-                "instance": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "phase": {
-                    "type": "string"
-                },
-                "replaced_events": {
-                    "description": "ReplacedEvents and DroppedEvents count the stream events an in-flight\nstream instance rewrote or withheld.",
-                    "type": "integer"
-                },
-                "seq": {
-                    "type": "integer"
-                },
-                "step": {
-                    "type": "integer"
-                },
-                "target": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "auditlog.LogData": {
-            "type": "object",
-            "properties": {
-                "api_key_hash": {
-                    "type": "string"
-                },
-                "attempts": {
-                    "description": "Attempts captures provider calls made for this logical request. SQL\nstores split this into audit_log_attempts; Mongo stores it embedded.",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/auditlog.AttemptSnapshot"
-                    }
-                },
-                "error_code": {
-                    "type": "string"
-                },
-                "error_message": {
-                    "description": "Error details (message can be long, so kept in JSON)",
-                    "type": "string"
-                },
-                "error_provider": {
-                    "description": "ErrorProvider names the upstream provider an error came from; empty when\nthe gateway itself raised the error (authentication, validation, budget,\n...), which tells a provider's 401 apart from a rejected gateway key.",
-                    "type": "string"
-                },
-                "event_type": {
-                    "description": "EventType identifies non-request security lifecycle entries written\nthrough the extension authentication event recorder.",
-                    "type": "string"
-                },
-                "failover": {
-                    "description": "Failover captures runtime redirect details when translated execution\nmoved from the primary selector to a configured failover target.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/auditlog.FailoverSnapshot"
-                        }
-                    ]
-                },
-                "guardrails": {
-                    "description": "Guardrails records the outcome of every guardrail (plugin instance)\nthat ran for the request, in execution order across the prompt,\nresponse and stream phases: what each decided, whether it edited the\nrequest or response, and how it failed. It is the decision trail;\nRequestRevisions is the body trail. A configured step without an\noutcome did not run (an earlier block, a cache hit).",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/auditlog.GuardrailOutcomeSnapshot"
-                    }
-                },
-                "labels": {
-                    "description": "Labels are request labels extracted from configured tagging headers.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "max_tokens": {
-                    "type": "integer"
-                },
-                "request_body": {
-                    "description": "Optional bodies (when LOGGING_LOG_BODIES=true). Captured JSON is kept\nas json.RawMessage; other captures (string fallbacks, audio/image logs,\nstream-built responses) keep their own types. The MongoDB writer decodes\nraw JSON into documents so they stay queryable — see body.go."
-                },
-                "request_body_too_big_to_handle": {
-                    "description": "Body capture status flags (set when body exceeds 1MB limit)",
-                    "type": "boolean"
-                },
-                "request_headers": {
-                    "description": "Optional headers (when LOGGING_LOG_HEADERS=true)\nSensitive headers are auto-redacted",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "request_revisions": {
-                    "description": "RequestRevisions captures the ingress request-rewrite chain: one entry\nper registered rewriter that ran, in application order, followed by the\nprompt-guardrail steps. Rewriters that changed the body carry the\nrewritten body; those that left it alone are recorded with NoChange so\nthe audit trail still shows the step ran. Each prompt guardrail that\nedited the prompt is a changed revision, in step order, carrying the\nrequest as it stood right after that step (the next step's input) with\nits sizes; one that objected (warn, block, respond) or failed without\nediting is a NoChange entry carrying the decision, and a silent allow\nleaves no entry. RequestBody always remains the original client\nrequest; the last changed revision is what was forwarded downstream —\nwhen every step was a no-op there is no such revision and the original\nbody is what went upstream.",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/auditlog.RequestRevisionSnapshot"
-                    }
-                },
-                "response_body": {},
-                "response_body_too_big_to_handle": {
-                    "type": "boolean"
-                },
-                "response_headers": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "temperature": {
-                    "description": "Request parameters",
-                    "type": "number"
-                },
-                "user_agent": {
-                    "description": "Identity",
-                    "type": "string"
-                },
-                "workflow_features": {
-                    "description": "WorkflowFeatures captures the request-time effective workflow features\nafter runtime caps were applied. This keeps audit views historically accurate\neven if the active process config changes later.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/auditlog.WorkflowFeaturesSnapshot"
-                        }
-                    ]
-                }
-            }
-        },
-        "auditlog.ProviderLatencySeries": {
-            "type": "object",
-            "properties": {
-                "avg_duration_ms": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    }
-                },
-                "provider": {
-                    "type": "string"
-                },
-                "requests": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                }
-            }
-        },
-        "auditlog.RequestRevisionSnapshot": {
-            "type": "object",
-            "properties": {
-                "body": {
-                    "description": "Body is the request body after this revision (the raw JSON, or a string\nwhen not valid JSON — see body.go). Populated only when body logging is\nenabled and the body is within the capture limit."
-                },
-                "bytes_after": {
-                    "type": "integer"
-                },
-                "bytes_before": {
-                    "type": "integer"
-                },
-                "detail": {
-                    "description": "Detail is an optional rewriter-provided structured summary of what\nchanged (for example a compression block report)."
-                },
-                "no_change": {
-                    "description": "NoChange marks a rewriter that ran and left the body untouched. Such\nrevisions record the step for operators — BytesAfter equals BytesBefore,\nBody is empty and TokensSaved is zero, though Detail may explain why\nnothing changed — but are not part of the chain that produced the\nforwarded request. Absent on entries written before no-change steps were\ntracked, which is why the flag is positive: an old revision always\nchanged the body.",
-                    "type": "boolean"
-                },
-                "rewriter": {
-                    "type": "string"
-                },
-                "seq": {
-                    "type": "integer"
-                },
-                "tokens_saved": {
-                    "description": "TokensSaved is the rewriter-reported estimate of prompt tokens this\nrevision saved (e.g. token compression); zero when the rewriter does\nnot report savings.",
-                    "type": "integer"
-                }
-            }
-        },
-        "auditlog.RequestStats": {
-            "type": "object",
-            "properties": {
-                "buckets": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/auditlog.RequestStatsBucket"
-                    }
-                },
-                "interval": {
-                    "type": "string"
-                },
-                "provider_latency": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/auditlog.ProviderLatencySeries"
-                    }
-                },
-                "summary": {
-                    "$ref": "#/definitions/auditlog.RequestStatsSummary"
-                }
-            }
-        },
-        "auditlog.RequestStatsBucket": {
-            "type": "object",
-            "properties": {
-                "requests": {
-                    "type": "integer"
-                },
-                "start": {
-                    "type": "string"
-                },
-                "status_2xx": {
-                    "type": "integer"
-                },
-                "status_4xx": {
-                    "type": "integer"
-                },
-                "status_5xx": {
-                    "type": "integer"
-                },
-                "status_other": {
-                    "type": "integer"
-                }
-            }
-        },
-        "auditlog.RequestStatsSummary": {
-            "type": "object",
-            "properties": {
-                "avg_duration_ms": {
-                    "type": "number"
-                },
-                "requests": {
-                    "type": "integer"
-                },
-                "status_2xx": {
-                    "type": "integer"
-                },
-                "status_4xx": {
-                    "type": "integer"
-                },
-                "status_5xx": {
-                    "type": "integer"
-                },
-                "status_other": {
-                    "type": "integer"
-                },
-                "success_rate": {
-                    "type": "number"
-                }
-            }
-        },
-        "auditlog.WorkflowFeaturesSnapshot": {
-            "type": "object",
-            "properties": {
-                "audit": {
-                    "type": "boolean"
-                },
-                "budget": {
-                    "type": "boolean"
-                },
-                "cache": {
-                    "type": "boolean"
-                },
-                "failover": {
-                    "type": "boolean"
-                },
-                "guardrails": {
-                    "type": "boolean"
-                },
-                "usage": {
-                    "type": "boolean"
-                }
-            }
-        },
         "budget.Settings": {
             "type": "object",
             "properties": {
@@ -11209,7 +12032,49 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "voice": {
-                    "type": "string"
+                    "description": "Voice is a voice name or ID. It may be sent as a string (\"alloy\") or as\nan OpenAI custom-voice object ({\"id\": \"voice_1234\"}).",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "object",
+                            "required": [
+                                "id"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "pattern": "\\S"
+                                }
+                            },
+                            "additionalProperties": true
+                        }
+                    ]
+                }
+            }
+        },
+        "core.AudioVoice": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "example": "af_bella"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Bella"
+                }
+            }
+        },
+        "core.AudioVoicesResponse": {
+            "type": "object",
+            "properties": {
+                "voices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/core.AudioVoice"
+                    }
                 }
             }
         },
@@ -11910,7 +12775,13 @@ const docTemplate = `{
                 "b64_json": {
                     "type": "string"
                 },
+                "error": {
+                    "$ref": "#/definitions/core.ImageItemError"
+                },
                 "revised_prompt": {
+                    "type": "string"
+                },
+                "size": {
                     "type": "string"
                 },
                 "url": {
@@ -11982,11 +12853,25 @@ const docTemplate = `{
                 "quality": {
                     "type": "string"
                 },
+                "request_id": {
+                    "type": "string"
+                },
                 "size": {
                     "type": "string"
                 },
                 "usage": {
                     "$ref": "#/definitions/core.ImageUsage"
+                }
+            }
+        },
+        "core.ImageItemError": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
                 }
             }
         },
@@ -12211,7 +13096,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "output_image_per_mtok": {
-                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (OpenAI gpt-image-1: $40/Mtok image output\nand no text output rate at all; Gemini 3 Pro Image: $120/Mtok image output\nversus $12/Mtok text). It is the output rate on the image endpoints.",
+                    "description": "OutputImagePerMtok prices generated image tokens, which providers bill at a\ndifferent rate from text output (Gemini 3 Pro Image: $120/Mtok image\noutput versus $12/Mtok text). It is the output rate on the image endpoints.",
                     "type": "number"
                 },
                 "output_per_mtok": {
@@ -13056,6 +13941,394 @@ const docTemplate = `{
                 }
             }
         },
+        "geminiapi.Blob": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "string"
+                },
+                "mimeType": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Candidate": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "$ref": "#/definitions/geminiapi.ResponseContent"
+                },
+                "finishReason": {
+                    "type": "string"
+                },
+                "index": {
+                    "type": "integer"
+                }
+            }
+        },
+        "geminiapi.Content": {
+            "type": "object",
+            "properties": {
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Part"
+                    }
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ErrorObject": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is the HTTP status code.",
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is the canonical gRPC status name, e.g. INVALID_ARGUMENT.",
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "$ref": "#/definitions/geminiapi.ErrorObject"
+                }
+            }
+        },
+        "geminiapi.FunctionCall": {
+            "type": "object",
+            "properties": {
+                "args": {
+                    "type": "object"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.FunctionCallingConfig": {
+            "type": "object",
+            "properties": {
+                "allowedFunctionNames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.FunctionDeclaration": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parameters": {
+                    "type": "object"
+                },
+                "parametersJsonSchema": {
+                    "type": "object"
+                }
+            }
+        },
+        "geminiapi.FunctionResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "response": {
+                    "type": "object"
+                }
+            }
+        },
+        "geminiapi.GenerateContentRequest": {
+            "type": "object",
+            "required": [
+                "contents"
+            ],
+            "properties": {
+                "cachedContent": {
+                    "description": "CachedContent is not supported: a request that sets it is refused\nwith a 400.",
+                    "type": "string"
+                },
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Content"
+                    }
+                },
+                "generationConfig": {
+                    "$ref": "#/definitions/geminiapi.GenerationConfig"
+                },
+                "safetySettings": {
+                    "description": "SafetySettings are accepted and ignored: they have no portable\nequivalent, and a provider's own defaults apply.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "store": {
+                    "description": "Store is whether the provider may retain the request. It is carried\nas the Chat Completions store flag, which means the same.",
+                    "type": "boolean"
+                },
+                "systemInstruction": {
+                    "$ref": "#/definitions/geminiapi.Content"
+                },
+                "toolConfig": {
+                    "$ref": "#/definitions/geminiapi.ToolConfig"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Tool"
+                    }
+                }
+            }
+        },
+        "geminiapi.GenerateContentResponse": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.Candidate"
+                    }
+                },
+                "modelVersion": {
+                    "type": "string"
+                },
+                "responseId": {
+                    "type": "string"
+                },
+                "usageMetadata": {
+                    "$ref": "#/definitions/geminiapi.UsageMetadata"
+                }
+            }
+        },
+        "geminiapi.GenerationConfig": {
+            "type": "object",
+            "properties": {
+                "candidateCount": {
+                    "description": "CandidateCount above 1 is refused with a 400.",
+                    "type": "integer"
+                },
+                "frequencyPenalty": {
+                    "type": "number"
+                },
+                "maxOutputTokens": {
+                    "type": "integer"
+                },
+                "presencePenalty": {
+                    "type": "number"
+                },
+                "responseJsonSchema": {
+                    "type": "object"
+                },
+                "responseMimeType": {
+                    "type": "string"
+                },
+                "responseModalities": {
+                    "description": "ResponseModalities other than TEXT are refused with a 400.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "responseSchema": {
+                    "type": "object"
+                },
+                "seed": {
+                    "type": "integer"
+                },
+                "stopSequences": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "temperature": {
+                    "type": "number"
+                },
+                "thinkingConfig": {
+                    "$ref": "#/definitions/geminiapi.ThinkingConfig"
+                },
+                "topP": {
+                    "type": "number"
+                }
+            }
+        },
+        "geminiapi.ModelInfo": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "displayName": {
+                    "type": "string"
+                },
+                "inputTokenLimit": {
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name is the resource name: \"models/\" followed by the model ID.",
+                    "type": "string"
+                },
+                "outputTokenLimit": {
+                    "type": "integer"
+                },
+                "supportedGenerationMethods": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "geminiapi.ModelsList": {
+            "type": "object",
+            "properties": {
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.ModelInfo"
+                    }
+                },
+                "nextPageToken": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Part": {
+            "type": "object",
+            "properties": {
+                "functionCall": {
+                    "$ref": "#/definitions/geminiapi.FunctionCall"
+                },
+                "functionResponse": {
+                    "$ref": "#/definitions/geminiapi.FunctionResponse"
+                },
+                "inlineData": {
+                    "$ref": "#/definitions/geminiapi.Blob"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "thought": {
+                    "description": "Thought marks model reasoning, as opposed to the answer.",
+                    "type": "boolean"
+                },
+                "thoughtSignature": {
+                    "description": "ThoughtSignature is opaque state Gemini 3 and later return on a part and\nrequire back unchanged when the conversation continues.",
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ResponseContent": {
+            "type": "object",
+            "properties": {
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.ResponsePart"
+                    }
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ResponsePart": {
+            "type": "object",
+            "properties": {
+                "functionCall": {
+                    "$ref": "#/definitions/geminiapi.FunctionCall"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "thought": {
+                    "type": "boolean"
+                },
+                "thoughtSignature": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.ThinkingConfig": {
+            "type": "object",
+            "properties": {
+                "includeThoughts": {
+                    "type": "boolean"
+                },
+                "thinkingBudget": {
+                    "type": "integer"
+                },
+                "thinkingLevel": {
+                    "type": "string"
+                }
+            }
+        },
+        "geminiapi.Tool": {
+            "type": "object",
+            "properties": {
+                "functionDeclarations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/geminiapi.FunctionDeclaration"
+                    }
+                }
+            }
+        },
+        "geminiapi.ToolConfig": {
+            "type": "object",
+            "properties": {
+                "functionCallingConfig": {
+                    "$ref": "#/definitions/geminiapi.FunctionCallingConfig"
+                }
+            }
+        },
+        "geminiapi.UsageMetadata": {
+            "type": "object",
+            "properties": {
+                "cachedContentTokenCount": {
+                    "type": "integer"
+                },
+                "candidatesTokenCount": {
+                    "type": "integer"
+                },
+                "promptTokenCount": {
+                    "type": "integer"
+                },
+                "thoughtsTokenCount": {
+                    "type": "integer"
+                },
+                "totalTokenCount": {
+                    "type": "integer"
+                }
+            }
+        },
         "mcpgateway.CatalogFeature": {
             "type": "object",
             "properties": {
@@ -13159,6 +14432,111 @@ const docTemplate = `{
                 "StatusConnected",
                 "StatusDegraded"
             ]
+        },
+        "mcpgateway.ToolCatalog": {
+            "type": "object",
+            "properties": {
+                "servers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mcpgateway.ToolCatalogServer"
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mcpgateway.ToolCatalogTool"
+                    }
+                }
+            }
+        },
+        "mcpgateway.ToolCatalogServer": {
+            "type": "object",
+            "properties": {
+                "disallowed_user_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "server": {
+                    "type": "string"
+                },
+                "server_name": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/mcpgateway.ServerStatus"
+                },
+                "transport": {
+                    "type": "string"
+                },
+                "user_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "mcpgateway.ToolCatalogTool": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "destructive": {
+                    "type": "boolean"
+                },
+                "disallowed_user_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "exposed": {
+                    "description": "Exposed is false for a tool the server's allowed_tools /\ndisallowed_tools hide from clients. It says nothing about shadowing.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "Name is the name that reaches this tool on the aggregated endpoint\n(/mcp, or the virtual server in the filter). It is empty when no such\nname exists: the tool is not exposed, or it is shadowed.",
+                    "type": "string"
+                },
+                "read_only": {
+                    "type": "boolean"
+                },
+                "server": {
+                    "type": "string"
+                },
+                "server_name": {
+                    "type": "string"
+                },
+                "shadowed_by": {
+                    "description": "ShadowedBy names the server that owns this tool's aggregated name:\ntwo servers produced the same name and the gateway keeps the first\nin slug order, so that name reaches the other server's tool. The tool\nstays callable on /mcp/{server} under UpstreamName.",
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/mcpgateway.ServerStatus"
+                },
+                "transport": {
+                    "type": "string"
+                },
+                "upstream_name": {
+                    "type": "string"
+                },
+                "user_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "pricingoverrides.Pricing": {
             "type": "object",
@@ -13344,6 +14722,371 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "requestlog.AttemptSnapshot": {
+            "type": "object",
+            "properties": {
+                "duration_ns": {
+                    "type": "integer"
+                },
+                "error_code": {
+                    "type": "string"
+                },
+                "error_message": {
+                    "type": "string"
+                },
+                "error_type": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider_name": {
+                    "type": "string"
+                },
+                "provider_type": {
+                    "type": "string"
+                },
+                "response_body": {
+                    "description": "ResponseBody and ResponseHeaders capture the raw upstream error response\nof a failed attempt. ResponseBody is the parsed JSON (or a string when the\nbody is not JSON); ResponseHeaders is redacted. Both are populated only\nwhen request log body/header logging is enabled."
+                },
+                "response_headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "requestlog.FailoverSnapshot": {
+            "type": "object",
+            "properties": {
+                "target_model": {
+                    "type": "string"
+                }
+            }
+        },
+        "requestlog.GuardrailOutcomeSnapshot": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is the decision (allow, warn, block, respond) or \"failure\" when\nthe instance errored; FailMode then says whether the chain carried on\n(\"open\") or the request failed (\"closed\").",
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "detail": {},
+                "dropped_events": {
+                    "type": "integer"
+                },
+                "duration_ns": {
+                    "type": "integer"
+                },
+                "edited": {
+                    "description": "Edited reports that the instance changed the request (prompt phase)\nor the response (response and stream phases); Target names which.",
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "fail_mode": {
+                    "type": "string"
+                },
+                "instance": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "replaced_events": {
+                    "description": "ReplacedEvents and DroppedEvents count the stream events an in-flight\nstream instance rewrote or withheld.",
+                    "type": "integer"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "step": {
+                    "type": "integer"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "requestlog.LogData": {
+            "type": "object",
+            "properties": {
+                "api_key_hash": {
+                    "type": "string"
+                },
+                "attempts": {
+                    "description": "Attempts captures provider calls made for this logical request. SQL\nstores split this into request_log_attempts; Mongo stores it embedded.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requestlog.AttemptSnapshot"
+                    }
+                },
+                "error_code": {
+                    "type": "string"
+                },
+                "error_message": {
+                    "description": "Error details (message can be long, so kept in JSON)",
+                    "type": "string"
+                },
+                "error_provider": {
+                    "description": "ErrorProvider names the upstream provider an error came from; empty when\nthe gateway itself raised the error (authentication, validation, budget,\n...), which tells a provider's 401 apart from a rejected gateway key.",
+                    "type": "string"
+                },
+                "event_type": {
+                    "description": "EventType identifies non-request security lifecycle entries written\nthrough the extension authentication event recorder.",
+                    "type": "string"
+                },
+                "failover": {
+                    "description": "Failover captures runtime redirect details when translated execution\nmoved from the primary selector to a configured failover target.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/requestlog.FailoverSnapshot"
+                        }
+                    ]
+                },
+                "guardrails": {
+                    "description": "Guardrails records the outcome of every guardrail (plugin instance)\nthat ran for the request, in execution order across the prompt,\nresponse and stream phases: what each decided, whether it edited the\nrequest or response, and how it failed. It is the decision trail;\nRequestRevisions is the body trail. A configured step without an\noutcome did not run (an earlier block, a cache hit).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requestlog.GuardrailOutcomeSnapshot"
+                    }
+                },
+                "labels": {
+                    "description": "Labels are request labels extracted from configured tagging headers.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "max_tokens": {
+                    "type": "integer"
+                },
+                "request_body": {
+                    "description": "Optional bodies (when LOGGING_LOG_BODIES=true). Captured JSON is kept\nas json.RawMessage; other captures (string fallbacks, audio/image logs,\nstream-built responses) keep their own types. The MongoDB writer decodes\nraw JSON into documents so they stay queryable — see body.go."
+                },
+                "request_body_too_big_to_handle": {
+                    "description": "Body capture status flags (set when body exceeds 1MB limit)",
+                    "type": "boolean"
+                },
+                "request_headers": {
+                    "description": "Optional headers (when LOGGING_LOG_HEADERS=true)\nSensitive headers are auto-redacted",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "request_revisions": {
+                    "description": "RequestRevisions captures the ingress request-rewrite chain: one entry\nper registered rewriter that ran, in application order, followed by the\nprompt-guardrail steps. Rewriters that changed the body carry the\nrewritten body; those that left it alone are recorded with NoChange so\nthe request log still shows the step ran. Each prompt guardrail that\nedited the prompt is a changed revision, in step order, carrying the\nrequest as it stood right after that step (the next step's input) with\nits sizes; one that objected (warn, block, respond) or failed without\nediting is a NoChange entry carrying the decision, and a silent allow\nleaves no entry. RequestBody always remains the original client\nrequest; the last changed revision is what was forwarded downstream —\nwhen every step was a no-op there is no such revision and the original\nbody is what went upstream.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requestlog.RequestRevisionSnapshot"
+                    }
+                },
+                "response_body": {},
+                "response_body_too_big_to_handle": {
+                    "type": "boolean"
+                },
+                "response_headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "temperature": {
+                    "description": "Request parameters",
+                    "type": "number"
+                },
+                "user_agent": {
+                    "description": "Identity",
+                    "type": "string"
+                },
+                "workflow_features": {
+                    "description": "WorkflowFeatures captures the request-time effective workflow features\nafter runtime caps were applied. This keeps request log views historically accurate\neven if the active process config changes later.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/requestlog.WorkflowFeaturesSnapshot"
+                        }
+                    ]
+                }
+            }
+        },
+        "requestlog.ProviderLatencySeries": {
+            "type": "object",
+            "properties": {
+                "avg_duration_ms": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "requestlog.RequestRevisionSnapshot": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "description": "Body is the request body after this revision (the raw JSON, or a string\nwhen not valid JSON — see body.go). Populated only when body logging is\nenabled and the body is within the capture limit."
+                },
+                "bytes_after": {
+                    "type": "integer"
+                },
+                "bytes_before": {
+                    "type": "integer"
+                },
+                "detail": {
+                    "description": "Detail is an optional rewriter-provided structured summary of what\nchanged (for example a compression block report)."
+                },
+                "no_change": {
+                    "description": "NoChange marks a rewriter that ran and left the body untouched. Such\nrevisions record the step for operators — BytesAfter equals BytesBefore,\nBody is empty and TokensSaved is zero, though Detail may explain why\nnothing changed — but are not part of the chain that produced the\nforwarded request. Absent on entries written before no-change steps were\ntracked, which is why the flag is positive: an old revision always\nchanged the body.",
+                    "type": "boolean"
+                },
+                "rewriter": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "tokens_saved": {
+                    "description": "TokensSaved is the rewriter-reported estimate of prompt tokens this\nrevision saved (e.g. token compression); zero when the rewriter does\nnot report savings.",
+                    "type": "integer"
+                }
+            }
+        },
+        "requestlog.RequestStats": {
+            "type": "object",
+            "properties": {
+                "buckets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requestlog.RequestStatsBucket"
+                    }
+                },
+                "interval": {
+                    "type": "string"
+                },
+                "provider_latency": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requestlog.ProviderLatencySeries"
+                    }
+                },
+                "summary": {
+                    "$ref": "#/definitions/requestlog.RequestStatsSummary"
+                }
+            }
+        },
+        "requestlog.RequestStatsBucket": {
+            "type": "object",
+            "properties": {
+                "requests": {
+                    "type": "integer"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "status_2xx": {
+                    "type": "integer"
+                },
+                "status_4xx": {
+                    "type": "integer"
+                },
+                "status_5xx": {
+                    "type": "integer"
+                },
+                "status_other": {
+                    "type": "integer"
+                }
+            }
+        },
+        "requestlog.RequestStatsSummary": {
+            "type": "object",
+            "properties": {
+                "avg_duration_ms": {
+                    "type": "number"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "status_2xx": {
+                    "type": "integer"
+                },
+                "status_4xx": {
+                    "type": "integer"
+                },
+                "status_5xx": {
+                    "type": "integer"
+                },
+                "status_other": {
+                    "type": "integer"
+                },
+                "success_rate": {
+                    "type": "number"
+                }
+            }
+        },
+        "requestlog.WorkflowFeaturesSnapshot": {
+            "type": "object",
+            "properties": {
+                "audit": {
+                    "description": "Deprecated alias of request_logs, which was named audit through v0.2.5. Always equal to request_logs.",
+                    "type": "boolean",
+                    "x-deprecated": true
+                },
+                "budget": {
+                    "type": "boolean"
+                },
+                "cache": {
+                    "type": "boolean"
+                },
+                "failover": {
+                    "type": "boolean"
+                },
+                "guardrails": {
+                    "type": "boolean"
+                },
+                "request_logs": {
+                    "type": "boolean"
+                },
+                "usage": {
+                    "type": "boolean"
                 }
             }
         },
@@ -13591,6 +15334,106 @@ const docTemplate = `{
                 },
                 "prefix": {
                     "description": "Prefix is optionally trimmed from the front of each label. Trimming only\naffects the extracted label, never the forwarded header value.",
+                    "type": "string"
+                }
+            }
+        },
+        "usage.Benchmark": {
+            "type": "object",
+            "properties": {
+                "cost_basis": {
+                    "type": "string",
+                    "enum": [
+                        "provider",
+                        "billed"
+                    ]
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "months": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/usage.BenchmarkMonth"
+                    }
+                },
+                "parent": {
+                    "type": "string"
+                },
+                "time_zone": {
+                    "type": "string"
+                }
+            }
+        },
+        "usage.BenchmarkMonth": {
+            "type": "object",
+            "properties": {
+                "active_users": {
+                    "type": "integer"
+                },
+                "max": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mean": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mean_change_percent": {
+                    "description": "MeanChangePercent and P50ChangePercent compare with the previous month;\nnil for the first month, the partial current month, a month without\nactive users, or a previous month whose value is not positive.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "month": {
+                    "type": "string"
+                },
+                "p50": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p50_change_percent": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p90": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "partial": {
+                    "type": "boolean"
+                },
+                "partly_priced_users": {
+                    "type": "integer"
+                },
+                "top_users": {
+                    "description": "TopUsers is set only when requested.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/usage.BenchmarkUser"
+                    }
+                },
+                "total_cost": {
+                    "type": "number"
+                },
+                "unattributed_cost": {
+                    "description": "UnattributedCost is usage recorded on the parent path itself, which no\nuser carries; it is not part of TotalCost.",
+                    "type": "number"
+                },
+                "unpriced_users": {
+                    "type": "integer"
+                }
+            }
+        },
+        "usage.BenchmarkUser": {
+            "type": "object",
+            "properties": {
+                "cost": {
+                    "type": "number"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "user": {
                     "type": "string"
                 }
             }
@@ -14506,6 +16349,9 @@ const docTemplate = `{
                 "provider": {
                     "type": "string"
                 },
+                "reasoning_effort": {
+                    "type": "string"
+                },
                 "weight": {
                     "type": "number"
                 }
@@ -14553,6 +16399,10 @@ const docTemplate = `{
                 "resolved_model": {
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout is the per-attempt wait for upstream response\nheaders in seconds; omitted inherits.",
+                    "type": "integer"
+                },
                 "scope_kind": {
                     "type": "string"
                 },
@@ -14581,6 +16431,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/virtualmodels.Target"
                     }
+                },
+                "timeout": {
+                    "description": "Timeout is the per-attempt upstream timeout in seconds; omitted inherits.",
+                    "type": "integer"
                 },
                 "updated_at": {
                     "type": "string"
@@ -14633,6 +16487,10 @@ const docTemplate = `{
                     "description": "ReasoningEffort, when set, replaces the reasoning effort of every\nrequest sent upstream through this redirect or to this model, whatever\nthe client asked for. Empty leaves the client's value untouched.",
                     "type": "string"
                 },
+                "response_header_timeout": {
+                    "description": "ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in\nseconds, for every upstream attempt. Nil inherits.",
+                    "type": "integer"
+                },
                 "session_affinity": {
                     "description": "SessionAffinity keeps requests of one detected session on the target that\nserved it before, while that target stays available. Tri-state: nil means\nenabled (the default); explicit false restores stateless balancing.",
                     "type": "boolean"
@@ -14660,6 +16518,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/virtualmodels.Target"
                     }
+                },
+                "timeout": {
+                    "description": "Timeout overrides HTTP_TIMEOUT, in seconds, for every upstream attempt\nof a request routed through this redirect or to this model. Nil\ninherits (from the target model's policy, then the gateway default).",
+                    "type": "integer"
                 },
                 "updated_at": {
                     "type": "string"
@@ -14769,6 +16631,18 @@ const docTemplate = `{
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
+        },
+        "GeminiApiKey": {
+            "description": "A GoModel key sent the way Gemini SDKs send theirs. Accepted on /v1beta routes only.",
+            "type": "apiKey",
+            "name": "x-goog-api-key",
+            "in": "header"
+        },
+        "GeminiQueryKey": {
+            "description": "A GoModel key in the query, as plain Gemini REST calls send theirs. Accepted on /v1beta routes only; prefer the header, since a URL can end up in the logs of a proxy.",
+            "type": "apiKey",
+            "name": "key",
+            "in": "query"
         }
     }
 }`

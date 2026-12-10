@@ -11,7 +11,6 @@ import (
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/admin"
 	"github.com/enterpilot/gomodel/internal/admin/dashboard"
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -23,6 +22,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/pricingoverrides"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/ratelimit"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/runtimesettings"
 	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/enterpilot/gomodel/internal/tagging"
@@ -64,7 +64,7 @@ func (b *bootstrap) initAdmin() error {
 				setDashboardLicense(&adminRuntimeConfig, license)
 			}
 		}
-		adminHandler, dashHandler, auditReader, adminErr := newAdminHandlers(
+		adminHandler, dashHandler, requestLogReader, adminErr := newAdminHandlers(
 			b.usageReader,
 			app.storage,
 			app.providers.Registry,
@@ -100,7 +100,7 @@ func (b *bootstrap) initAdmin() error {
 		} else {
 			serverCfg.AdminEndpointsEnabled = true
 			serverCfg.AdminHandler = adminHandler
-			serverCfg.AuditReader = auditReader
+			serverCfg.RequestLogReader = requestLogReader
 			b.livePublishersEnabled = true
 			slog.Info("admin API enabled",
 				"api", config.JoinBasePath(appCfg.Server.BasePath, "/admin"),
@@ -109,7 +109,8 @@ func (b *bootstrap) initAdmin() error {
 			if adminCfg.UIEnabled && dashHandler != nil {
 				serverCfg.AdminUIEnabled = true
 				serverCfg.DashboardHandler = dashHandler
-				slog.Info("admin UI enabled", "url", fmt.Sprintf("%s://localhost:%s%s", appCfg.Server.Scheme(), appCfg.Server.Port, config.JoinBasePath(appCfg.Server.BasePath, "/admin/dashboard")))
+				app.dashboardURL = fmt.Sprintf("%s://localhost:%s%s", appCfg.Server.Scheme(), appCfg.Server.Port, config.JoinBasePath(appCfg.Server.BasePath, "/admin/dashboard"))
+				slog.Info("admin UI enabled", "url", app.dashboardURL)
 			}
 		}
 	} else {
@@ -163,7 +164,7 @@ func newAdminHandlers(
 	billing usage.Billing,
 	basePath string,
 	uiEnabled bool,
-) (*admin.Handler, *dashboard.Handler, auditlog.Reader, error) {
+) (*admin.Handler, *dashboard.Handler, requestlog.Reader, error) {
 	// Pricing recalculation writes through the same storage the reader uses.
 	var pricingRecalculator usage.PricingRecalculator
 	if sharedStorage != nil && usagePricingRecalculationEnabled {
@@ -176,13 +177,13 @@ func newAdminHandlers(
 	}
 	runtimeConfig.PricingRecalculation = dashboardEnabledValue(usagePricingRecalculationEnabled && pricingRecalculator != nil)
 
-	// Create audit reader from the shared storage.
-	var auditReader auditlog.Reader
+	// Create request log reader from the shared storage.
+	var requestLogReader requestlog.Reader
 	if sharedStorage != nil {
 		var err error
-		auditReader, err = auditlog.NewReader(sharedStorage)
+		requestLogReader, err = requestlog.NewReader(sharedStorage)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to create audit reader: %w", err)
+			return nil, nil, nil, fmt.Errorf("failed to create request log reader: %w", err)
 		}
 	}
 
@@ -209,7 +210,7 @@ func newAdminHandlers(
 		admin.WithUsagePricingRecalculator(pricingRecalculator),
 		admin.WithPricingResolver(pricingOverrideService),
 		admin.WithBilling(billing),
-		admin.WithAuditReader(auditReader),
+		admin.WithRequestLogReader(requestLogReader),
 		admin.WithAuthKeys(authKeyService),
 		admin.WithUsers(userService),
 		admin.WithVirtualModels(virtualModelService),
@@ -246,7 +247,7 @@ func newAdminHandlers(
 		}
 	}
 
-	return adminHandler, dashHandler, auditReader, nil
+	return adminHandler, dashHandler, requestLogReader, nil
 }
 
 func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptiveRouting bool) admin.DashboardConfigResponse {
@@ -269,6 +270,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptive
 		MCPToolDiscovery:       dashboardMCPToolDiscovery(cfg),
 		VirtualModelStrategies: dashboardVirtualModelStrategies(adaptiveRouting, nil),
 		UserPathHeader:         dashboardUserPathHeader(cfg),
+		APIKeyDeletionPolicy:   dashboardAPIKeyDeletionPolicy(cfg),
 	}
 }
 
@@ -310,6 +312,13 @@ func dashboardMCPToolDiscovery(cfg *config.Config) string {
 		return config.MCPToolDiscoveryOff
 	}
 	return cfg.MCP.ToolDiscovery
+}
+
+func dashboardAPIKeyDeletionPolicy(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.Server.APIKeyDeletionPolicy
 }
 
 // dashboardUserPathHeader is the canonical user-path header name the public
