@@ -29,37 +29,38 @@
 
   const PAGE = "overview";
 
-  // Gateway-wide widgets (cache overview, provider and MCP status, live
-  // throughput) are skipped for a key scoped to a user path: their
-  // endpoints answer 403 for such credentials.
-  const scoped = $derived(access.scoped);
+  // Each widget needs the read permission of the endpoints behind it. The
+  // gateway-wide ones (cache overview, provider and MCP status, live
+  // throughput) need it over the whole gateway, so they are skipped for a
+  // key scoped to a user path: their endpoints answer 403 for it.
+  const usage = $derived(access.can("usage:read"));
+  const usageGlobal = $derived(access.canGlobally("usage:read"));
+  const requestStats = $derived(access.can("request_logs:read"));
+  const providers = $derived(access.canGlobally("providers:read"));
+  const mcp = $derived(access.canGlobally("mcp:read"));
 
   function loadPage() {
     // The checklist judges this visit (and this key) by its own answers, not
     // by what the previous one left in the shared state.
     providerStatusState.loadSucceeded = false;
     calendarState.loadSucceeded = false;
-    usageData.fetchUsage();
-    requestStatsState.fetch();
-    calendarState.fetch();
-    if (scoped) return;
-    usageData.fetchCacheOverview("");
-    providerStatusState.fetch();
-    mcpServersState.fetch();
+    refetchWindow();
+    if (usage) calendarState.fetch();
+    if (providers) providerStatusState.fetch();
+    if (mcp) mcpServersState.fetch();
   }
 
   // A reporting-window or interval change refetches usage, the cache
   // overview, and (on the overview) the request stats.
   function refetchWindow() {
-    usageData.fetchUsage();
-    requestStatsState.fetch();
-    if (scoped) return;
-    usageData.fetchCacheOverview("");
+    if (usage) usageData.fetchUsage();
+    if (requestStats) requestStatsState.fetch();
+    if (usageGlobal) usageData.fetchCacheOverview("");
   }
 
   function onDateRangeChange() {
     refetchWindow();
-    calendarState.fetch();
+    if (usage) calendarState.fetch();
   }
 
   // Fetch when the page becomes active or the API key changes; stop the live
@@ -73,7 +74,7 @@
     if (!access.loaded) return;
     untrack(() => {
       loadPage();
-      if (!scoped) liveTokensState.start();
+      if (usageGlobal) liveTokensState.start();
     });
     return () => {
       liveTokensState.stop();
@@ -83,7 +84,7 @@
 </script>
 
 <div class="page-with-sticky-date">
-  {#if !scoped}
+  {#if usageGlobal}
     <LiveTokens />
   {/if}
 
@@ -96,17 +97,30 @@
 
   <AuthBanner />
 
-  {#if !scoped}
+  {#if access.loaded && !usage && !requestStats && !providers && !mcp}
+    <p class="empty-state">{m.access_overview_denied()}</p>
+  {/if}
+  <!-- The checklist is built on the provider list, so it needs the same
+       permission as the provider cards. -->
+  {#if providers}
     <GettingStarted />
   {/if}
-  <SummaryCards />
-  {#if !scoped}
+  <!-- The summary row carries the usage cards and the provider and MCP
+       status cards; each shows under its own permission. -->
+  {#if usage || providers || mcp}
+    <SummaryCards />
+  {/if}
+  {#if usageGlobal}
     <CacheMeter />
   {/if}
-  <UsageChart onintervalchange={refetchWindow} />
-  <ContributionCalendar />
-  <RequestStatsCharts />
-  {#if !scoped}
+  {#if usage}
+    <UsageChart onintervalchange={refetchWindow} />
+    <ContributionCalendar />
+  {/if}
+  {#if requestStats}
+    <RequestStatsCharts />
+  {/if}
+  {#if providers}
     <ProviderStatusSection />
   {/if}
 </div>

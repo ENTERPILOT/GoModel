@@ -1,5 +1,7 @@
 // Sidebar navigation registry: the ordered list of dashboard pages with
 // their lucide icons and optional runtime-config visibility gates.
+// A page is listed only when the credential may read it (PAGE_REQUIREMENTS in
+// $lib/stores/accessScope.js) and its feature gate, if any, is on.
 // Each item is { page, label, icon, visible?, notify? }: `page` is the route
 // id under /admin/dashboard/{page} (see $lib/stores/router), `label` is a
 // generated Paraglide message function, `icon` is a lucide icon
@@ -29,19 +31,14 @@ import {
   Workflow,
 } from "lucide";
 
-// Gateway-wide configuration pages are hidden from scoped admins (a key bound
-// to a user path); their endpoints answer 403 for such credentials.
-const globalOnly = () => !access.scoped;
-
 export const NAV_ITEMS = [
   { page: "overview", label: m.navigation_overview, icon: LayoutDashboard },
   {
     page: "providers-config",
     label: m.navigation_providers,
     icon: ServerCog,
-    visible: globalOnly,
   },
-  { page: "models", label: m.navigation_models, icon: Box, visible: globalOnly },
+  { page: "models", label: m.navigation_models, icon: Box },
   { page: "playground", label: m.navigation_playground, icon: FlaskConical },
   { page: "requests", label: m.navigation_requests, icon: History },
   { page: "usage", label: m.navigation_usage, icon: ChartColumn },
@@ -63,7 +60,6 @@ export const NAV_ITEMS = [
     page: "workflows",
     label: m.navigation_workflows,
     icon: Workflow,
-    visible: globalOnly,
   },
   {
     // Guardrail instances plus the loaded plugin list; shown whenever the
@@ -71,13 +67,13 @@ export const NAV_ITEMS = [
     page: "guardrails",
     label: m.navigation_plugins_guardrails,
     icon: ShieldCheck,
-    visible: () => globalOnly() && runtimeConfig.pluginsVisible(),
+    visible: () => runtimeConfig.pluginsVisible(),
   },
   {
     page: "mcp-servers",
     label: m.navigation_mcp_servers,
     icon: Plug,
-    visible: () => globalOnly() && runtimeConfig.mcpVisible(),
+    visible: () => runtimeConfig.mcpVisible(),
   },
   {
     page: "settings",
@@ -88,3 +84,8 @@ export const NAV_ITEMS = [
     notify: () => versionStore.updateAvailable,
   },
 ];
+
+// navItemVisible applies the access requirement and the feature gate.
+export function navItemVisible(item) {
+  return access.pageVisible(item.page) && (!item.visible || item.visible());
+}

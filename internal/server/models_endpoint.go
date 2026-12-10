@@ -41,11 +41,13 @@ func (h *Handler) visibleModels(c *echo.Context) (*core.ModelsResponse, error) {
 	}
 	if h.exposedModelLister != nil {
 		ctx := c.Request().Context()
-		// The target-access filter is only available when an authorizer is set.
-		var allow func(core.ModelSelector) bool
+		// The target-access filter is only available when an authorizer is
+		// set. It is asked as a request for source would be, so a virtual
+		// model an allowlist names is listed.
+		var allow func(source string, target core.ModelSelector) bool
 		if h.modelAuthorizer != nil {
-			allow = func(selector core.ModelSelector) bool {
-				return h.modelAuthorizer.AllowsModel(ctx, selector)
+			allow = func(source string, target core.ModelSelector) bool {
+				return h.modelAuthorizer.AllowsModel(ctx, core.NewRequestedModelSelector(source, ""), target)
 			}
 		}
 		// User-path scoping of redirects is a property of the redirect itself, not
@@ -62,7 +64,7 @@ func (h *Handler) visibleModels(c *echo.Context) (*core.ModelsResponse, error) {
 				kept := make([]core.Model, 0, len(exposed))
 				for _, model := range exposed {
 					selector, err := core.ParseModelSelector(model.ID, "")
-					if err != nil || !allow(selector) {
+					if err != nil || !allow("", selector) {
 						continue
 					}
 					kept = append(kept, model)
