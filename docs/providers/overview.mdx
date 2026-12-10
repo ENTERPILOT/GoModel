@@ -193,7 +193,8 @@ support, not every individual model capability exposed by an upstream provider.
 - **AI/ML API** — defaults to `https://api.aimlapi.com/v1` and discovers model
   IDs, names, and context limits from the live `/v1/models` catalog. The
   catalog also lists image, video, audio, and realtime models; GoModel keeps
-  only the chat completion and embedding entries. `/v1/responses` requests are
+  only the chat completion and embedding entries (an entry with no `type` is
+  kept, without modes). `/v1/responses` requests are
   translated to chat completions. Passthrough support requires explicit
   operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
   hosted MCP server can be exposed with `mcp.provider_servers` (see

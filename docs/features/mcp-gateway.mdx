@@ -328,8 +328,10 @@ Clients call them like any other server, for example
   `base_url`, so a mainland (`open.bigmodel.cn`) or proxied base URL reaches the
   matching MCP endpoint and the key goes nowhere new. AI/ML API hosts its MCP
   server on `mcp.aimlapi.com`, so `aimlapi-mcp` is only offered when the
-  provider's `base_url` is exactly `https://api.aimlapi.com`; a proxied or
-  custom base URL gets no server, and the key is not sent to the MCP host.
+  provider's `base_url` is on the `https://api.aimlapi.com` origin (HTTPS, host
+  `api.aimlapi.com`, no credentials, port omitted or 443). The path does not
+  matter, so the default `https://api.aimlapi.com/v1` qualifies. A proxied or
+  other-origin base URL gets no server, and the key is not sent to the MCP host.
 - **Read-only in the dashboard**, like declared servers. To scope one with
   `user_paths` or trim its tools, declare a server with the same slug in
   `mcp.servers`; it replaces the provider-hosted one.

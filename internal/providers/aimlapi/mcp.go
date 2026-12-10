@@ -15,11 +15,13 @@ const (
 // mcpServers lists the remote MCP server AI/ML API hosts for its API keys
 // (https://docs.aimlapi.com/quickstart/mcp). It lives on mcp.aimlapi.com
 // rather than under the chat API's host, so it is only offered when the
-// provider's base URL points exactly at https://api.aimlapi.com. A proxy or
-// any other base URL gets no server, keeping that key off AI/ML API's MCP host.
+// provider's base URL is on the https://api.aimlapi.com origin (any path, the
+// port omitted or 443). A proxy or any other origin gets no server, keeping
+// that key off AI/ML API's MCP host.
 func mcpServers(baseURL string) []providers.BuiltinMCPServer {
 	u, err := url.Parse(strings.TrimSpace(providers.ResolveBaseURL(baseURL, defaultBaseURL)))
-	if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Host, apiHost) {
+	if err != nil || u.Scheme != "https" || u.User != nil ||
+		!strings.EqualFold(u.Hostname(), apiHost) || (u.Port() != "" && u.Port() != "443") {
 		return nil
 	}
 	return []providers.BuiltinMCPServer{
