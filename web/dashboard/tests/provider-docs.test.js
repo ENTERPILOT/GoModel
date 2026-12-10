@@ -76,6 +76,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "groq",
     "kilo",
     "meta",
+    "trustedrouter",
     "zai",
   ];
   for (const type of fallback) {

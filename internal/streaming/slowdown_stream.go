@@ -11,7 +11,29 @@ import (
 // chunk on a scaled timeline. factor is extra time: 0.5 makes a chunk that
 // arrived 2s after inference start visible at 3s. Draining independently lets
 // the upstream continue producing while delayed chunks accumulate in memory.
+//
+// source is never closed while the drain is reading it (see drainSource), so
+// cancelling ctx must unblock a pending source Read; provider bodies, bound
+// to the request context, do.
 func NewSlowdownStream(ctx context.Context, source io.ReadCloser, factor float64, inferenceStarted time.Time) io.ReadCloser {
+	return NewSlowdownStreamWithState(ctx, source, factor, inferenceStarted, nil)
+}
+
+// DeliveryState is state the reader of a stream depends on that changes as
+// the stream is read: the cost of the events read so far, which the response
+// writes beside them. A slowdown stream reads ahead of what it delivers, so
+// it captures the state after each chunk it reads and restores it when that
+// chunk is delivered: the reader sees the state as of the bytes it holds.
+type DeliveryState interface {
+	// Capture returns the state as it stands.
+	Capture() any
+	// Restore makes a captured state the one the reader sees.
+	Restore(state any)
+}
+
+// NewSlowdownStreamWithState is NewSlowdownStream for a stream whose reader
+// depends on state; nil is none.
+func NewSlowdownStreamWithState(ctx context.Context, source io.ReadCloser, factor float64, inferenceStarted time.Time, state DeliveryState) io.ReadCloser {
 	if source == nil || factor <= 0 {
 		return source
 	}
@@ -23,7 +45,8 @@ func NewSlowdownStream(ctx context.Context, source io.ReadCloser, factor float64
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	s := &slowdownStream{
-		source:    source,
+		source:    &drainSource{src: source},
+		state:     state,
 		factor:    factor,
 		started:   inferenceStarted,
 		ctx:       streamCtx,
@@ -37,13 +60,15 @@ func NewSlowdownStream(ctx context.Context, source io.ReadCloser, factor float64
 }
 
 type slowdownChunk struct {
-	data []byte
-	due  time.Time
-	err  error
+	data  []byte
+	due   time.Time
+	err   error
+	state any // the delivery state once the chunk was read
 }
 
 type slowdownStream struct {
-	source    io.ReadCloser
+	source    *drainSource
+	state     DeliveryState
 	factor    float64
 	started   time.Time
 	ctx       context.Context
@@ -51,13 +76,12 @@ type slowdownStream struct {
 	notify    chan struct{}
 	drainDone chan struct{}
 
-	mu              sync.Mutex
-	queue           []slowdownChunk
-	closed          bool
-	terminalErr     error
-	closeOnce       sync.Once
-	sourceCloseOnce sync.Once
-	sourceCloseErr  error
+	mu          sync.Mutex
+	queue       []slowdownChunk
+	closed      bool
+	terminalErr error
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func (s *slowdownStream) drain() {
@@ -66,14 +90,18 @@ func (s *slowdownStream) drain() {
 	for {
 		n, err := s.source.Read(buf)
 		due := s.scaledDue(time.Since(s.started))
+		var state any
+		if s.state != nil {
+			state = s.state.Capture()
+		}
 		if n > 0 {
 			data := append([]byte(nil), buf[:n]...)
-			if !s.enqueue(slowdownChunk{data: data, due: due}) {
+			if !s.enqueue(slowdownChunk{data: data, due: due, state: state}) {
 				return
 			}
 		}
 		if err != nil {
-			s.enqueue(slowdownChunk{due: due, err: err})
+			s.enqueue(slowdownChunk{due: due, err: err, state: state})
 			_ = s.closeSource()
 			return
 		}
@@ -89,10 +117,7 @@ func (s *slowdownStream) closeSourceOnCancellation() {
 }
 
 func (s *slowdownStream) closeSource() error {
-	s.sourceCloseOnce.Do(func() {
-		s.sourceCloseErr = s.source.Close()
-	})
-	return s.sourceCloseErr
+	return s.source.Close()
 }
 
 func (s *slowdownStream) scaledDue(elapsed time.Duration) time.Time {
@@ -153,6 +178,9 @@ func (s *slowdownStream) Read(p []byte) (int, error) {
 			continue
 		}
 		front := &s.queue[0]
+		if s.state != nil {
+			s.state.Restore(front.state)
+		}
 		if len(front.data) > 0 {
 			n := copy(p, front.data)
 			front.data = front.data[n:]
@@ -203,11 +231,11 @@ func (s *slowdownStream) Close() error {
 		s.closed = true
 		s.queue = nil
 		s.mu.Unlock()
-		_ = s.closeSource()
+		s.closeErr = s.closeSource()
 		select {
 		case s.notify <- struct{}{}:
 		default:
 		}
 	})
-	return s.sourceCloseErr
+	return s.closeErr
 }

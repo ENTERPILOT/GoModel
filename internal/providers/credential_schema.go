@@ -173,7 +173,13 @@ func credentialFieldValue(cred ManagedProviderCredential, name string) string {
 	case CredentialFieldGCPScope:
 		return cred.GCPScope
 	case CredentialFieldProxyURL:
-		return cred.ProxyURL
+		// The provider's proxy, or the first one a key has of its own.
+		for _, proxy := range append([]string{cred.ProxyURL}, cred.APIKeyProxyURLs...) {
+			if proxy != "" {
+				return proxy
+			}
+		}
+		return ""
 	case CredentialFieldModels:
 		if len(cred.Models) == 0 {
 			return ""

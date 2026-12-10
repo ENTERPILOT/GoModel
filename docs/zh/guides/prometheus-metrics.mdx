@@ -85,6 +85,7 @@ METRICS_ENDPOINT=/internal/prometheus
 | -------------------------------- | ---------- | --------------------------------------------------- |
 | `METRICS_ENABLED`                | `false`    | 启用/禁用指标采集                                   |
 | `METRICS_ENDPOINT`               | `/metrics` | 指标端点的 HTTP 路径                                |
+| `METRICS_REQUIRE_AUTH`           | `false`    | 指标端点需要 Bearer 凭据                             |
 | `METRICS_CALLER_USER_PATH`       | `false`    | 将用户路径加入[调用方指标](#调用方维度)             |
 | `METRICS_CALLER_USER_PATH_DEPTH` | `2`        | 保留的用户路径前几段                                |
 | `METRICS_CALLER_AUTH_KEY`        | `false`    | 加入托管 API Key 的名称                             |
@@ -262,7 +263,22 @@ try {
 
 ### 暴露指标端点
 
-与其他 HTTP 端点一样，配置主密钥后，`/metrics` 端点受主密钥认证保护。如果未配置主密钥，则无需认证即可访问该端点，Prometheus 可以在没有凭据的情况下抓取指标。
+默认情况下，即使配置了主密钥或托管 API 密钥，指标端点也会跳过认证，以便 Prometheus 无需凭据即可抓取。此时任何能访问网关的人都可以读取它，包括通过将 `/` 路由到 GoModel 的 Ingress。
+
+设置 `METRICS_REQUIRE_AUTH=true`（`metrics.require_auth: true`）可让它使用网关常规的 Bearer 认证：主密钥或任意托管 API 密钥均可通过。建议为 Prometheus 使用专用的托管密钥，而不是主密钥。网关未配置认证时，该设置不起作用。
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["gomodel:8080"]
+    metrics_path: "/metrics"
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gomodel-token
+```
+
+使用 Prometheus Operator 时，在 ServiceMonitor 端点上设置相同的凭据（`authorization.credentials` 引用 Secret 中的键）；Helm chart 通过 `metrics.serviceMonitor.bearerTokenSecret` 完成此配置。该 Secret 必须位于 ServiceMonitor 所在的命名空间。
 
 如果需要进一步保护指标端点：
 
@@ -316,6 +332,20 @@ sum(rate(gomodel_empty_responses_total[5m])) by (provider, model, reason) > 0
 
 ```promql
 sum(increase(gomodel_usage_entries_dropped_total[5m])) by (reason) > 0
+```
+
+## 针对未投递的预算告警进行告警
+
+[预算告警](/zh/features/budgets#告警)投递到 webhook，因此 webhook 出故障时不会有任何提示，除非你主动监控。`gomodel_budget_alerts_fired_total` 统计实例发出的告警，`gomodel_budget_alert_delivery_failures_total` 统计目标未收到的告警：重试后仍然失败的 webhook、失败的 sink、因该目标的队列已满而被丢弃的告警，或在关闭时被放弃的告警。原因见服务器日志。
+
+| 指标                                           | 标签          | 取值                                           |
+| ---------------------------------------------- | ------------- | ---------------------------------------------- |
+| `gomodel_budget_alerts_fired_total`            | `scope`       | `user_path`、`label` 或 `provider`             |
+|                                                | `threshold`   | 阈值百分比，例如 `80`                          |
+| `gomodel_budget_alert_delivery_failures_total` | `destination` | `webhook`，或已注册 sink 的名称                |
+
+```promql
+sum(increase(gomodel_budget_alert_delivery_failures_total[1h])) by (destination) > 0
 ```
 
 ## Token 与成本指标
