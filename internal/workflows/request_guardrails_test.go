@@ -181,6 +181,46 @@ func TestServiceSelectRequestGuardrails_RejectsWhatTheWorkflowDoesNotOffer(t *te
 	}
 }
 
+// A request only adds steps. A guardrail's fixed step stays whatever the
+// request names, also when the same guardrail has an on-request step in
+// another phase and the request names a different guardrail.
+func TestServiceSelectRequestGuardrails_NeverRemovesAFixedStep(t *testing.T) {
+	registry := newGuardrailService(t, nil, replaceGuardrail("mixed"), replaceGuardrail("scan"))
+	version := globalVersionV1(FeatureFlags{Guardrails: true})
+	version.Payload = Payload{
+		SchemaVersion: 2,
+		Features:      FeatureFlags{Guardrails: true},
+		Steps: []Step{
+			{Ref: "mixed", Phase: PhasePrompt, Step: 10},
+			{Ref: "mixed", Phase: PhaseResponse, Step: 10, OnRequest: true},
+			{Ref: "scan", Phase: PhaseResponse, Step: 20, OnRequest: true},
+		},
+	}
+	service, err := NewService(&staticStore{versions: []Version{version}}, NewCompilerWithFeatureCaps(registry, core.DefaultWorkflowFeatures()))
+	require.NoError(t, err)
+	require.NoError(t, service.Refresh(context.Background()))
+
+	tests := []struct {
+		name         string
+		names        []string
+		wantResponse []string
+	}{
+		{"another guardrail is named", []string{"scan"}, []string{"scan"}},
+		{"the guardrail itself is named", []string{"mixed"}, []string{"mixed"}},
+		{"both are named", []string{"mixed", "scan"}, []string{"mixed", "scan"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workflow := matchedWorkflow(t, service)
+			require.NoError(t, service.SelectRequestGuardrails(workflow, tt.names))
+
+			chains := service.ChainsForWorkflow(workflow)
+			assert.Equal(t, []string{"mixed"}, chainNames(chains.Prompt), "the fixed prompt step must stay")
+			assert.Equal(t, tt.wantResponse, chainNames(chains.Response))
+		})
+	}
+}
+
 func TestServiceSelectRequestGuardrails_NoNamesIsANoOp(t *testing.T) {
 	service := requestGuardrailService(t, core.DefaultWorkflowFeatures())
 	workflow := matchedWorkflow(t, service)
