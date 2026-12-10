@@ -8,6 +8,7 @@
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import { debounced } from "$lib/utils/debounce.js";
   import Pagination from "$lib/components/molecules/Pagination.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import {
@@ -55,12 +56,19 @@ import {
   );
 
   // "Open in Playground" replays the request body kept in the request log, so
-  // the column only exists while request logging is on and a row on this page
-  // belongs to an endpoint the Playground speaks.
-  const hasPlaygroundActions = $derived(
-    runtimeConfig.requestLogsVisible() &&
-      usagePage.usageLog.entries.some(canOpenUsageEntryInPlayground),
-  );
+  // a row gets the button only while request logging is on, it belongs to an
+  // endpoint the Playground speaks, and the credential may look the logged
+  // request up and read its body.
+  function canOpenInPlayground(entry) {
+    return (
+      runtimeConfig.requestLogsVisible() &&
+      access.can("request_logs:read") &&
+      access.allowsListed(entry.user_path, "request_bodies:read") &&
+      canOpenUsageEntryInPlayground(entry)
+    );
+  }
+
+  const hasPlaygroundActions = $derived(usagePage.usageLog.entries.some(canOpenInPlayground));
 
   const onSearchInput = debounced(() => usagePage.fetchUsageLog(true));
   $effect(() => onSearchInput.cancel);
@@ -260,7 +268,7 @@ import {
               {/if}
               {#if hasPlaygroundActions}
                 <td class="col-actions">
-                  {#if canOpenUsageEntryInPlayground(entry)}
+                  {#if canOpenInPlayground(entry)}
                     <TableActionButton
                       label={m.playground_open_request()}
                       class="table-icon-btn"

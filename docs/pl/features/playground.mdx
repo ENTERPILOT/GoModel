@@ -68,7 +68,9 @@ Przycisk odtwarza body requestu zapisane w logu requestów, więc wymaga
 `LOGGING_ENABLED=true` i `LOGGING_LOG_BODIES=true` (obie wartości domyślne) oraz
 wpisu, który nadal mieści się w `LOGGING_RETENTION_DAYS`. Na stronie Requests pojawia się tylko przy wpisach
 z zapisaną rozmową; na stronie Usage wpis jest wyszukiwany dopiero po kliknięciu,
-a dashboard informuje, gdy nie ma zapisanego body, które da się odtworzyć.
+a dashboard informuje, gdy nie ma zapisanego body, które da się odtworzyć. Klucz
+z rolą potrzebuje też `request_bodies:read`, a na stronie Usage dodatkowo
+`request_logs:read`; bez tych uprawnień przycisk jest ukryty.
 
 Playground edytuje wyłącznie rozmowy tekstowe. Narzędzia, wywołania narzędzi i
 ich wyniki, obrazy oraz parametry takie jak `temperature` czy `max_tokens` nie są

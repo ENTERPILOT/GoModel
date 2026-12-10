@@ -74,7 +74,9 @@ braucht es `LOGGING_ENABLED=true` und `LOGGING_LOG_BODIES=true` (beides Standard
 sowie einen Eintrag, der noch innerhalb von `LOGGING_RETENTION_DAYS` liegt. Auf der Seite Requests erscheint er
 nur bei Einträgen mit gespeicherter Konversation; auf der Seite Usage wird der
 Eintrag erst beim Klick gesucht, und das Dashboard meldet, wenn kein abspielbarer
-Body gespeichert ist.
+Body gespeichert ist. Ein Key mit Rolle braucht außerdem `request_bodies:read`,
+auf der Seite Usage zusätzlich `request_logs:read`; ohne diese Berechtigungen
+wird der Button nicht angezeigt.
 
 Der Playground bearbeitet nur Textkonversationen. Tools, Tool-Calls und ihre
 Ergebnisse, Bilder sowie Parameter wie `temperature` oder `max_tokens` werden

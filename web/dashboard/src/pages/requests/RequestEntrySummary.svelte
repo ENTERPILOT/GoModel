@@ -8,6 +8,7 @@
   import { requestList } from "./requestList.svelte.js";
   import { requestEntryLabels } from "./request-columns.js";
   import { conversationDrawer } from "./conversationDrawer.svelte.js";
+  import { liveLogs } from "./liveLogs.svelte.js";
   import {
     requestEntryLiveInProgress,
     requestOutputTokensPerSecond,
@@ -137,7 +138,7 @@
         <Icon icon={ChartNoAxesColumnIncreasing} class="request-log-row-action-svg" />
       </button>
     {/if}
-    {#if canOpenInPlayground(entry)}
+    {#if liveLogs.canReadBodies(entry) && canOpenInPlayground(entry)}
       <button
         type="button"
         class="request-log-row-action"

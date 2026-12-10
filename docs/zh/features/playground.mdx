@@ -45,7 +45,8 @@ System、User 和 Assistant 文本消息——以便您编辑后再次发送。�
 
 该按钮重放的是请求日志中保存的请求体，因此需要 `LOGGING_ENABLED=true` 和 `LOGGING_LOG_BODIES=true`（均为默认值），并且该条目仍在
 `LOGGING_RETENTION_DAYS` 保留期内。在 Requests 页面，只有保存了对话的条目才会显示该按钮；在 Usage 页面，
-点击时才会查找对应条目，如果没有可重放的请求体，控制台会给出提示。
+点击时才会查找对应条目，如果没有可重放的请求体，控制台会给出提示。带角色的密钥还需要 `request_bodies:read`，
+在 Usage 页面另需 `request_logs:read`；缺少这些权限时不显示该按钮。
 
 Playground 只能编辑文本对话。工具、工具调用及其结果、图片，以及 `temperature`、`max_tokens` 等参数不会带入；
 如果原请求包含这些内容，会显示提示。重放的请求使用您的控制台密钥发送，而不是原调用方的密钥或用户路径。

@@ -67,7 +67,9 @@ The button replays the request body kept in the request log, so it needs
 `LOGGING_ENABLED=true` and `LOGGING_LOG_BODIES=true` (both the default) and an
 entry that is still within `LOGGING_RETENTION_DAYS`. On the Requests page it appears only for entries with
 a stored conversation; on the Usage page the entry is looked up when you click,
-and the dashboard tells you when no replayable body is stored.
+and the dashboard tells you when no replayable body is stored. A key with a
+role also needs `request_bodies:read`, plus `request_logs:read` on the Usage
+page; without them the button is hidden.
 
 The Playground edits text conversations only. Tools, tool calls and their
 results, images, and parameters such as `temperature` or `max_tokens` are not
