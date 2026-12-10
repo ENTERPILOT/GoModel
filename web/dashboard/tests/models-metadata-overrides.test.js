@@ -93,6 +93,7 @@ test("editing waits for the stored overrides and ignores retired list responses"
   assert.ok(store.includes("loaded = $state(false);"), "editing must start disabled");
   const canEdit = (store.match(/canEdit\(row\) \{[\s\S]*?\n  \}/) || [""])[0];
   assert.ok(canEdit.includes("this.loaded &&"), "canEdit must require a loaded list");
+  assert.ok(canEdit.includes('access.canGlobally("models:write")'), "canEdit must require models:write");
 
   const fetchOverrides = (store.match(/async fetchOverrides\(\) \{[\s\S]*?\n  \}/) || [""])[0];
   assert.ok(fetchOverrides, "fetchOverrides missing");

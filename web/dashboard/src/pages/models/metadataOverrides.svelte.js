@@ -5,6 +5,7 @@
 
 import { loadAdminList, sendAdminMutation } from "$lib/api/adminCrud.js";
 import { flash } from "$lib/stores/flash.svelte.js";
+import { access } from "$lib/stores/access.svelte.js";
 import { modelsStore } from "$lib/stores/models.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import {
@@ -53,8 +54,16 @@ class MetadataOverridesStore {
     return Boolean(findMetadataOverride(this.overrides, metadataOverrideSelector(row)));
   }
 
+  // Editing needs a loaded list and models:write, as the pricing override
+  // controls do.
   canEdit(row) {
-    return this.loaded && Boolean(row) && !row.is_alias && Boolean(metadataOverrideSelector(row));
+    return (
+      this.loaded &&
+      access.canGlobally("models:write") &&
+      Boolean(row) &&
+      !row.is_alias &&
+      Boolean(metadataOverrideSelector(row))
+    );
   }
 
   open(row) {
