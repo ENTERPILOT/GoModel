@@ -18,10 +18,10 @@ sich die Zahlen im Zeitverlauf entwickeln. Der ausführliche Bericht ist der Art
 [AI Gateway Benchmark 2026: GoModel vs LiteLLM, Portkey & Bifrost](https://enterpilot.io/blog/benchmarking-ai-gateways-gomodel-litellm-portkey-bifrost-june-2026/?utm_source=gomodel_docs).
 
 <Note>
-  Die Tabelle unten zeigt den Lauf vom 20. August 2026 auf AWS. Betrachte sie als Daten, nicht
-  als Dogma. Die Performance eines Gateways hängt von deinem Workload, deinem Provider-Mix, deinem
-  Deployment-Setup und deinem Tuning ab. Ältere Läufe (Juni und Juli 2026 auf derselben Hardware,
-  März 2026 nur mit LiteLLM auf localhost) findest du in der Historie des Repositorys und im Blog.
+  Die Tabelle unten zeigt den Lauf vom 1. Dezember 2026 auf AWS. Betrachten Sie sie als Daten, nicht
+  als Dogma. Die Performance eines Gateways hängt von Ihrem Workload, Ihrem Provider-Mix, Ihrem
+  Deployment-Setup und Ihrem Tuning ab. Ältere Läufe (Juni bis November 2026 auf derselben Hardware,
+  März 2026 nur mit LiteLLM auf localhost) finden Sie in der Historie des Repositorys und im Blog.
 </Note>
 
 ## Was wir getestet haben
@@ -35,7 +35,7 @@ Ein einfaches, direkt vergleichbares Setup:
 - Dasselbe gemeinsame Mock-Backend für alle, sodass wir nur den Overhead des Gateways messen.
 - Sechs Workloads: Chat Completions, die Responses API und Anthropic Messages –
   jeweils mit und ohne Streaming.
-- `20,000` Requests pro Workload bei einer Parallelität von `10`, verteilt auf fünf Durchläufe in
+- `20,000` Requests pro Workload bei einer Parallelität von `10`, verteilt auf drei Durchläufe in
   zufälliger Reihenfolge (die Latenz ist der Median über alle Durchläufe).
 - Faire Konfiguration: Retries für alle deaktiviert, der Circuit Breaker von GoModel deaktiviert und
   LiteLLM mit der empfohlenen Einstellung von einem Worker pro CPU-Kern.
@@ -48,10 +48,10 @@ Speicherbedarf und der schnellste Kaltstart.
 
 | Gateway | p50 (ms) | p99 (ms) | Durchsatz (req/s) | Spitzen-RAM | Image (komprimiert) | Kaltstart |
 | --- | --- | --- | --- | --- | --- | --- |
-| **GoModel** | **`2.1`** | **`7.8`** | **`4,200`** | **`60 MB`** | **`14 MB`** | **`0.76 s`** |
-| Bifrost | `3.0` | `19.2` | `2,600` | `180 MB` | `80 MB` | `6.7 s` |
-| Portkey | `9.1` | `29.4` | `980` | `110 MB` | `58 MB` | `0.99 s` |
-| LiteLLM | `35.9` | `53.3` | `276` | `2.1 GB` | `354 MB` | `26.5 s` |
+| **GoModel** | **`2.3`** | **`6.9`** | **`4,350`** | **`83 MB`** | **`19 MB`** | **`1.06 s`** |
+| Bifrost | `4.7` | `20.7` | `1,840` | `387 MB` | `122 MB` | `16.2 s` |
+| Portkey | `8.9` | `27.2` | `1,030` | `132 MB` | `58 MB` | `1.84 s` |
+| LiteLLM | `79.2` | `110.4` | `134` | `2.3 GB` | `663 MB` | `49.4 s` |
 
 Die Latenz bezieht sich auf Chat Completions ohne Streaming (repräsentativ). Der Durchsatz ist die
 dauerhaft erreichte Rate aus einem separaten Parallelitäts-Sweep. Die Image-Größe ist die
@@ -59,16 +59,17 @@ komprimierte Download-Größe.
 
 ## Wichtigste Erkenntnisse
 
-- GoModel hat sowohl den niedrigsten Median (`2.1 ms`) als auch die geringste Tail-Latenz (`7.8 ms`).
-- Es verarbeitet den meisten Traffic pro Maschine (`~4,200 req/s`) und ist am CPU-effizientesten:
-  `42` req/s pro CPU-% unter Dauerlast, verglichen mit `21` bei Bifrost, `8` bei Portkey und `1.4`
+- GoModel hat sowohl den niedrigsten Median (`2.3 ms`) als auch die geringste Tail-Latenz (`6.9 ms`).
+- Es verarbeitet den meisten Traffic pro Maschine (`~4,350 req/s`) und ist am CPU-effizientesten:
+  `37` req/s pro CPU-% unter Dauerlast, verglichen mit `13` bei Bifrost, `9` bei Portkey und `0.7`
   bei LiteLLM.
-- Es ist am kleinsten in Auslieferung und Betrieb: ein komprimiertes Image von `14 MB` und `60 MB`
-  RAM unter Last, bereit, `0.76 s` nach dem Start Requests zu bedienen.
-- LiteLLM benötigt selbst in der empfohlenen Multi-Worker-Konfiguration `~2.1 GB` RAM und braucht
-  `~26 s` zum Starten – der Preis für Python im Hot Path.
+- Es ist am kleinsten in Auslieferung und Betrieb: ein komprimiertes Image von `19 MB` und `83 MB`
+  RAM unter Last, bereit, `1.06 s` nach dem Start Requests zu bedienen.
+- LiteLLM benötigt selbst in der empfohlenen Multi-Worker-Konfiguration `~2.3 GB` RAM und braucht
+  `~49 s` zum Starten – der Preis für Python im Hot Path.
 - Portkey hat in diesem Setup mit nur einem Provider den Anthropic-Messages-Dialekt nicht
-  bedient und deckt daher 4 der 6 Workloads ab.
+  bedient und deckt daher 4 der 6 Workloads ab. Es wurde in diesem Lauf nicht neu gemessen: Die
+  Zeile stammt aus dem Lauf vom 11. November 2026 auf derselben Hardware und mit derselben Last.
 
 ## Selbst reproduzieren
 
@@ -95,19 +96,19 @@ cd ai-gateway-reproducible-benchmark
 ./run.sh
 ```
 
-Die Standardwerte sind `N=20000` Requests pro Workload, `REPEATS=5` Durchläufe und eine
-Parallelität von `C=10`. Du kannst sie als Umgebungsvariablen überschreiben, z. B.
+Die Standardwerte sind `N=20000` Requests pro Workload, `REPEATS=3` Durchläufe und eine
+Parallelität von `C=10`. Sie können sie als Umgebungsvariablen überschreiben, z. B.
 `N=5000 REPEATS=2 ./run.sh` für einen schnelleren, weniger aussagekräftigen Lauf.
 `GOMODEL_SOURCE=../gomodel` misst einen lokalen Checkout statt des veröffentlichten Images.
 
 Damit wird gemessen, worauf die vier Images heute auflösen. Um die Momentaufnahme vom
-20. August 2026 mit denselben Gateway-Releases zu wiederholen, übergib deren Versionen:
+1. Dezember 2026 mit denselben Gateway-Releases zu wiederholen, übergeben Sie deren Versionen:
 
 ```bash
-GOMODEL_IMAGE=enterpilot/gomodel:0.1.79 \
-LITELLM_IMAGE=litellm/litellm:v1.97.0 \
+GOMODEL_IMAGE=enterpilot/gomodel:0.2.7 \
+LITELLM_IMAGE=litellm/litellm:v1.111.1 \
 PORTKEY_IMAGE=portkeyai/gateway:1.15.2 \
-BIFROST_IMAGE=maximhq/bifrost:v1.6.11 \
+BIFROST_IMAGE=maximhq/bifrost:v2.7.0 \
 ./run.sh
 ```
 

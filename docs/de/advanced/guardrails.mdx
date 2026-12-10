@@ -673,7 +673,8 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `roles` | Nein | `["user", "assistant", "tool"]` | Analysierte Prompt-Nachrichten, einschließlich Tool-Ergebnistext, Tool-Call-Argumenten und dem Reasoning wiedergegebener Assistant-Turns. In der Response-Phase werden der Assistant-Text und die Tool-Call-Argumente immer analysiert. |
 | `action` | Nein | `anonymize` | `anonymize` schreibt die Werte um; `block` lehnt mit einem Fehler ab; `respond` antwortet mit `message` als Assistant-Antwort; `warn` fährt fort und erfasst die Entitätstypen. |
 | `operator` | Nein | `replace` | Wie `anonymize` einen Wert umschreibt: `replace` durch einen nummerierten Platzhalter (`<PERSON_1>`, derselbe für jedes Vorkommen dieses Werts im Request), `mask` mit `*` pro Zeichen, `redact` (entfernt), `hash` (SHA-256). |
-| `placeholder_format` | Nein | `<{entity}_{n}>` | Wie `replace` einen Platzhalter schreibt. `{entity}` ist der Entitätstyp, `{n}` seine Nummer; das Format muss mit einem Satzzeichen beginnen und enden und zwischen den beiden etwas enthalten. |
+| `placeholder_format` | Nein | `<{entity}_{n}>` | Wie `replace` einen Platzhalter schreibt. `{entity}` ist der Entitätstyp, `{n}` seine Nummer oder `{id}` ein gehashter Schlüssel des Werts (siehe `id_salt`); das Format muss mit einem Satzzeichen beginnen und enden und zwischen den beiden etwas enthalten. |
+| `id_salt` | Nein | | Geheimnis mit mindestens 16 Zeichen, das `{id}`-Platzhalter schlüsselt. Erforderlich, wenn das Platzhalterformat `{id}` verwendet; die Instanzen, die an einem Request arbeiten, müssen dasselbe teilen. |
 | `restore` | Nein | `false` | Setzt die Originalwerte dort wieder ein, wo das Modell einen Platzhalter wiederholt. Erfordert `operator: replace`; siehe unten. |
 | `restore_roles` | Nein | `["user", "assistant", "tool"]` | Prompt-Rollen, deren Werte wieder eingesetzt werden. Wird von der Instanz berücksichtigt (Prompt- oder Response-Phase), die es setzt; ist es bei beiden gesetzt, muss eine Rolle in beiden Listen stehen. |
 | `restore_tools` | Nein | alle | Tools (Funktionsnamen), deren Aufrufargumente die Werte zurückerhalten. Die übrigen behalten die Platzhalter. |
@@ -802,6 +803,22 @@ einen aus dem System-Prompt). Setze `placeholder_format: "[{entity}_{n}]"`,
 damit sie sichtbar bleiben. Die Instanzen, die an einem Request arbeiten, teilen
 sich die Platzhalter im Format der zuerst laufenden Instanz. Gib ihnen
 daher dasselbe Format.
+
+**Gehashte IDs.** `placeholder_format: "<{entity}_{id}>"` schreibt
+`<PERSON_x7k2p5q4m3ab>`: Die ID ist ein HMAC aus Entitätstyp und Wert unter
+`id_salt`. Ein Modell kann damit keine gültige ID erzeugen, indem es eine
+Nummernfolge fortsetzt, eine erfundene ID steht für keinen Wert, solange sie
+nicht zufällig der ID eines Werts im Request entspricht (etwa eins zu 10^18),
+und ein Platzhalter, den ein Client in einen späteren Request zurückträgt,
+wird wieder aufgelöst, solange der Wert erneut vorkommt und das Salt gleich
+bleibt. Ohne das Geheimnis lässt sich aus einer ID nichts zurückrechnen; die
+ID versteckt den Wert, nicht die Gleichheit — derselbe Wert hat in jedem
+Request dieselbe ID, wer beide sieht, kann sie als dieselben erkennen, und
+derselbe Wert hat unter verschiedenen Entitätstypen verschiedene IDs. IDs
+haben 60 Bit; damit zwei verschiedene Werte kollidieren, braucht es etwa
+1,26 Milliarden davon für eine Chance von eins zu zwei. Jeder Platzhalter
+kostet etwa vier Tokens mehr als ein nummerierter. Leerraum um `id_salt`
+gehört nicht zum Schlüssel.
 
 #### Beispiel
 

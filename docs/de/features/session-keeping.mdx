@@ -49,7 +49,11 @@ Das erste zutreffende Signal gewinnt:
    `session_id` (OpenRouter-Konvention), `litellm_session_id`,
    `prompt_cache_key` (Zed und andere OpenAI-Clients, die pro Unterhaltung
    einen Cache-Key wiederverwenden) sowie `conversation`-Referenzen in
-   `/v1/responses`.
+   `/v1/responses`. Ein `/v1/responses`-Request, der eine gespeicherte
+   Response per `previous_response_id` fortsetzt und kein anderes Signal
+   sendet, übernimmt die Session, die GoModel für diese Response unter
+   demselben User Path gespeichert hat; ohne eine solche greift die
+   automatische Erkennung.
 
 3. **Automatische Erkennung** – Chat- und Responses-Requests ohne explizites
    Signal werden anhand ihres Unterhaltungsbeginns gruppiert: Modell,
@@ -57,7 +61,8 @@ Das erste zutreffende Signal gewinnt:
    User-Turns. Folge-Requests senden dieses Präfix unverändert erneut, daher
    erhält ein Agent, der einfach seinen Verlauf wiederholt (Aider, Cline,
    Continue, …), ohne Änderungen am Client trotzdem eine stabile Session-ID
-   (`auto-…`).
+   (`auto-…`). Prompt-Cache-Marker (`cache_control`) werden ignoriert, weil
+   Clients sie bei jedem Turn auf die neueste Nachricht verschieben.
 
 Body-basierte Signale und die automatische Erkennung lesen den vollständigen
 JSON-Body von Chat-, Responses- und Messages-Requests (auch bei Chunked

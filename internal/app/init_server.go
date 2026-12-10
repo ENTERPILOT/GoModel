@@ -27,6 +27,10 @@ import (
 	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
 
+// The failover sweep re-pins sessions through this optional capability of the
+// failover resolver; keep the virtual models service implementing it.
+var _ gateway.FailoverRecorder = (*virtualmodels.Service)(nil)
+
 // initServerDependencies builds the request-path collaborators the server
 // config needs: guardrail patchers and batch preparers, the rate-limit usage
 // tap, the MCP gateway, the usage reader, and the version checker.
@@ -143,6 +147,7 @@ func (b *bootstrap) initServerConfig() error {
 		Authenticator:                   app.authKeys.Service,
 		MetricsEnabled:                  appCfg.Metrics.Enabled,
 		MetricsEndpoint:                 appCfg.Metrics.Endpoint,
+		MetricsRequireAuth:              appCfg.Metrics.RequireAuth,
 		BodySizeLimit:                   appCfg.Server.BodySizeLimit,
 		StreamStallTimeout:              time.Duration(appCfg.Server.StreamStallTimeout) * time.Second,
 		PprofEnabled:                    appCfg.Server.PprofEnabled,
@@ -152,6 +157,7 @@ func (b *bootstrap) initServerConfig() error {
 		PricingResolver:                 b.pricingResolver,
 		ModelResolver:                   vm,
 		ModelAuthorizer:                 vm,
+		UserPathAPIAccess:               app.users.Service,
 		FailoverResolver:                failoverResolver(appCfg, vm),
 		FailoverPolicy:                  gateway.NewFailoverPolicy(appCfg.Failover),
 		WorkflowPolicyResolver:          app.workflows.Service,
@@ -203,6 +209,7 @@ func (b *bootstrap) initServerConfig() error {
 		serverCfg.UsageSummarizer = b.usageReader
 	}
 
+	applyResponseCost(serverCfg, appCfg)
 	applyExtensions(serverCfg, b.cfg.Extensions)
 	if app.telemetry != nil {
 		// Outermost, so the HTTP server span also covers extension middleware.
@@ -341,6 +348,14 @@ func (b *bootstrap) initServer() error {
 	}
 	b.installRequestCallersForMetrics()
 	return nil
+}
+
+// applyResponseCost sets whether responses carry their cost, and which: the
+// billed cost exactly when markups are enabled, so a reseller's customer never
+// sees the provider cost, and the provider cost otherwise.
+func applyResponseCost(serverCfg *server.Config, appCfg *config.Config) {
+	serverCfg.ResponseCostEnabled = appCfg.Usage.ResponseCostEnabled
+	serverCfg.ResponseCostBilled = appCfg.Pricing.MarkupsEnabled
 }
 
 // applyExtensions snapshots a registered extension set into the server

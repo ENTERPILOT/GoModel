@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -40,7 +41,10 @@ type mockAuthenticator struct {
 	tokenDashboard map[string]bool
 	// tokenPassthrough lists keys granted passthrough access.
 	tokenPassthrough map[string]bool
-	err              error
+	// tokenAccess gives a key an API access list of its own. A key without
+	// one holds the standard access, plus what the two maps above grant.
+	tokenAccess map[string][]string
+	err         error
 }
 
 func (m mockAuthenticator) Enabled() bool {
@@ -55,13 +59,16 @@ func (m mockAuthenticator) Authenticate(_ context.Context, token string) (authke
 	if !ok {
 		return authkeys.AuthenticationResult{}, assert.AnError
 	}
+	access, ok := m.tokenAccess[token]
+	if !ok {
+		access = apiaccess.FromFlags(m.tokenDashboard[token], m.tokenPassthrough[token])
+	}
 	return authkeys.AuthenticationResult{
-		ID:                id,
-		UserPath:          m.tokenPath[token],
-		Labels:            m.tokenLabels[token],
-		AllowedModels:     m.tokenAllowed[token],
-		DashboardAccess:   m.tokenDashboard[token],
-		PassthroughAccess: m.tokenPassthrough[token],
+		ID:            id,
+		UserPath:      m.tokenPath[token],
+		Labels:        m.tokenLabels[token],
+		AllowedModels: m.tokenAllowed[token],
+		APIAccess:     access,
 	}, nil
 }
 
@@ -321,10 +328,13 @@ func TestAuthMiddlewareWithRequestAuthenticatorsFailurePaths(t *testing.T) {
 			}
 			next := echo.HandlerFunc(func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })
 			if tt.adminGate {
-				next = AdminAccessMiddleware()(next)
+				routes := newRouteAccess(echo.New(), nil)
+				routes.declare(apiaccess.Admin, echo.RouteInfo{Method: http.MethodGet, Path: "/admin/auth-keys"})
+				next = routes.guard()(next)
 			}
 			handler := AuthMiddlewareWithRequestAuthenticators("", nil, authenticators, nil)(next)
 			c, rec := echotest.Get(t, "/admin/auth-keys")
+			c.SetPath("/admin/auth-keys")
 			entry := &requestlog.LogEntry{Data: &requestlog.LogData{}}
 			c.Set(string(requestlog.LogEntryKey), entry)
 			require.NoError(t, handler(c))
