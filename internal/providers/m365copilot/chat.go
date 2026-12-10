@@ -141,13 +141,14 @@ func (p *Provider) openTurn(ctx context.Context, req *core.ChatRequest) (*turn, 
 // "/chatOverStream".
 func (t *turn) request(action, model string, stream bool) llmclient.Request {
 	return llmclient.Request{
-		Method:    http.MethodPost,
-		Endpoint:  "/conversations/" + url.PathEscape(t.conversationID) + action,
-		Operation: llmclient.OperationChat,
-		Model:     model,
-		Stream:    stream,
-		Body:      t.body,
-		Headers:   t.headers,
+		Method:          http.MethodPost,
+		Endpoint:        "/conversations/" + url.PathEscape(t.conversationID) + action,
+		MetricsEndpoint: "/conversations/{id}" + action,
+		Operation:       llmclient.OperationChat,
+		Model:           model,
+		Stream:          stream,
+		Body:            t.body,
+		Headers:         t.headers,
 	}
 }
 

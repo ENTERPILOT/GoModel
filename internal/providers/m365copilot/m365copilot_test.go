@@ -160,6 +160,33 @@ func TestChatCompletion_DoesNotRetryThePrompt(t *testing.T) {
 	assert.Equal(t, 2, capture.Count())
 }
 
+func TestChatCompletion_KeepsTheConversationIDOutOfMetricLabels(t *testing.T) {
+	srv, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/conversations": jsonHandler(http.StatusCreated, createdConversation),
+		chatPath:         jsonHandler(http.StatusOK, chatConversation),
+		streamPath:       sseHandler("data: " + snapshot(t, "active", "Hi") + "\n\n"),
+	})
+	var endpoints []string
+	provider := newTestProvider("entra-token", srv.URL, srv.Client(), llmclient.Hooks{
+		OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
+			endpoints = append(endpoints, info.Endpoint)
+		},
+	})
+
+	_, err := provider.ChatCompletion(context.Background(), userRequest(prompt))
+	require.NoError(t, err)
+	stream, err := provider.StreamChatCompletion(context.Background(), userRequest(prompt))
+	require.NoError(t, err)
+	readChunks(t, stream)
+
+	// The endpoint is a Prometheus label: one value per conversation would
+	// add a time series for every request.
+	assert.Equal(t, []string{
+		"/conversations", "/conversations/{id}/chat",
+		"/conversations", "/conversations/{id}/chatOverStream",
+	}, endpoints)
+}
+
 func TestChatCompletion_UsesOneTokenForBothCalls(t *testing.T) {
 	srv, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/conversations": jsonHandler(http.StatusCreated, createdConversation),
