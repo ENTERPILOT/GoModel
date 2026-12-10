@@ -254,6 +254,14 @@ otherwise. A subset that names no declared function is rejected with a 400.
 
 `allowed_tools` exists so a client can send the same tool list on every turn and keep its prompt cache. Narrowing changes the tool definitions sent upstream, and on Claude models they come before the system prompt in the cached prefix, so a subset that changes between turns invalidates the cache.
 
+## Tool history without tools
+
+Converse rejects earlier tool calls and tool results in a request that declares
+no tools, and it has no `none` tool choice. When a request sets
+`tool_choice: "none"` or sends no `tools`, GoModel sends the earlier tool calls
+and their results to the model as plain text. The follow-up turn works and the
+model cannot call a tool. Images in tool results are kept.
+
 ## Images and other content
 
 In user and tool messages, `image_url` parts with a base64 `data:` URL (PNG,

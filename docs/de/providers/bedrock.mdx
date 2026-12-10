@@ -264,6 +264,15 @@ deklarierte Funktion nennt, wird mit 400 abgelehnt.
 
 `allowed_tools` existiert, damit ein Client bei jedem Turn dieselbe Tool-Liste senden und seinen Prompt-Cache behalten kann. Das Einschränken ändert die an Upstream gesendeten Tool-Definitionen, und bei Claude-Modellen stehen diese im gecachten Präfix vor dem System-Prompt. Eine Teilmenge, die sich zwischen Turns ändert, macht den Cache daher ungültig.
 
+## Tool-Verlauf ohne Tools
+
+Converse lehnt frühere Tool-Aufrufe und Tool-Ergebnisse in einer Anfrage ab, die
+keine Tools deklariert, und kennt keine Tool-Auswahl `none`. Setzt eine Anfrage
+`tool_choice: "none"` oder sendet sie keine `tools`, übergibt GoModel die
+früheren Tool-Aufrufe und ihre Ergebnisse als reinen Text an das Modell. Der
+Folge-Turn funktioniert, und das Modell kann kein Tool aufrufen. Bilder in
+Tool-Ergebnissen bleiben erhalten.
+
 ## Noch nicht integriert
 
 - Bedrock-Embeddings – der Embedding-Pfad über `InvokeModel` ist
