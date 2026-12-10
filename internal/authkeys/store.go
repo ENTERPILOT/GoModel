@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/validation"
 )
@@ -25,6 +26,13 @@ var (
 	// ErrSecretHashExists indicates a key with the same secret hash is
 	// already stored. Store.Create returns it for a duplicate hash.
 	ErrSecretHashExists = errors.New("an auth key with this secret_hash already exists")
+	// ErrLastKey indicates a delete would leave no stored key that was never
+	// deactivated while the stored keys are all that makes the gateway require
+	// a credential.
+	ErrLastKey = errors.New("cannot delete this API key while no other key that is not deactivated exists: without a master key the gateway would stop requiring credentials")
+	// ErrAPIAccessChanged is what an access update's authorize callback
+	// returns when the key no longer holds the API access its caller read.
+	ErrAPIAccessChanged = errors.New("the key's api_access changed since it was read; reload the key and try again")
 )
 
 // ValidationError indicates invalid auth key input or state.
@@ -46,13 +54,24 @@ type Store interface {
 	Create(ctx context.Context, key AuthKey) error
 	// UpdateImported replaces the fields an import sets on the key with
 	// key.ID: name, description, user path, labels, allowed models, redacted
-	// value, and expiry.
+	// value, and expiry. It leaves the key's access as stored, and applies
+	// only while that still equals key.APIAccess, key.DashboardAccess and
+	// key.PassthroughAccess, so a caller that decided on that access never
+	// moves a key whose access another instance changed since. It returns
+	// ErrNotFound when no key has that id and that access.
 	UpdateImported(ctx context.Context, key AuthKey) error
+	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error
 	UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error
-	UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error
-	UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error
+	// UpdateAPIAccess gives the key with seen.ID the list apiAccess and the
+	// two flags derived from it, only while its stored user path, list and
+	// flags are still those of seen: the caller was authorized for that key,
+	// and may have built apiAccess from its list. A key that changed in one
+	// of them, or is gone, is ErrNotFound.
+	UpdateAPIAccess(ctx context.Context, seen AuthKey, apiAccess []string, now time.Time) error
 	Deactivate(ctx context.Context, id string, now time.Time) error
+	// Delete removes the record. It returns ErrNotFound for an unknown id.
+	Delete(ctx context.Context, id string) error
 	Close() error
 }
 
@@ -66,12 +85,23 @@ type authKeyRows interface {
 	Err() error
 }
 
-func normalizeCreateInput(input CreateInput) (CreateInput, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	input.Description = strings.TrimSpace(input.Description)
-	if input.Name == "" {
-		return CreateInput{}, newValidationError("name is required", nil)
+// normalizeName trims a key name and rejects an empty one. Names need not be
+// unique: only the secret hash is.
+func normalizeName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", newValidationError("name is required", nil)
 	}
+	return name, nil
+}
+
+func normalizeCreateInput(input CreateInput) (CreateInput, error) {
+	name, err := normalizeName(input.Name)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	input.Name = name
+	input.Description = strings.TrimSpace(input.Description)
 	userPath, err := core.NormalizeUserPath(input.UserPath)
 	if err != nil {
 		return CreateInput{}, newValidationError("invalid user_path", err)
@@ -79,6 +109,18 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.UserPath = userPath
 	input.Labels = core.MergeLabels(input.Labels)
 	input.AllowedModels = NormalizeAllowedModels(input.AllowedModels)
+	access, err := NormalizeAPIAccess(input.APIAccess)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	if input.PassthroughAccess {
+		access = apiaccess.Grant(access, apiaccess.Passthrough)
+	}
+	if input.DashboardAccess {
+		access = apiaccess.Grant(access, apiaccess.Admin)
+	}
+	input.APIAccess = access
+	input.DashboardAccess, input.PassthroughAccess = apiaccess.Flags(access)
 	if input.ExpiresAt != nil {
 		expiresAt := input.ExpiresAt.UTC()
 		now := time.Now().UTC()
@@ -124,6 +166,17 @@ func isSHA256Hex(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+// NormalizeAPIAccess validates API access entries and returns the canonical
+// list; see apiaccess.Normalize. An unknown group or malformed pattern is a
+// validation error.
+func NormalizeAPIAccess(entries []string) ([]string, error) {
+	access, err := apiaccess.Normalize(entries)
+	if err != nil {
+		return nil, newValidationError("invalid api_access: "+err.Error(), err)
+	}
+	return access, nil
 }
 
 // NormalizeAllowedModels trims, drops empty entries, and de-duplicates model

@@ -403,6 +403,55 @@ func TestUpsertVirtualModelTokenLimits(t *testing.T) {
 	}
 }
 
+func TestUpsertVirtualModelTimeouts(t *testing.T) {
+	tests := []struct {
+		name       string
+		fields     string
+		wantStatus int
+		wantView   func(t *testing.T, view virtualmodels.View)
+	}{
+		{
+			name:       "both set",
+			fields:     `"timeout":300,"response_header_timeout":20`,
+			wantStatus: http.StatusOK,
+			wantView: func(t *testing.T, view virtualmodels.View) {
+				require.NotNil(t, view.Timeout)
+				require.NotNil(t, view.ResponseHeaderTimeout)
+				assert.Equal(t, 300, *view.Timeout)
+				assert.Equal(t, 20, *view.ResponseHeaderTimeout)
+			},
+		},
+		{
+			name:       "omitted inherits",
+			wantStatus: http.StatusOK,
+			wantView: func(t *testing.T, view virtualmodels.View) {
+				assert.Nil(t, view.Timeout)
+				assert.Nil(t, view.ResponseHeaderTimeout)
+			},
+		},
+		{name: "zero rejected", fields: `"timeout":0`, wantStatus: http.StatusBadRequest},
+		{name: "above maximum rejected", fields: `"response_header_timeout":86401`, wantStatus: http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newVMHandler(t)
+			body := `{"source":"extract","target_model":"openai/gpt-4o"`
+			if tt.fields != "" {
+				body += "," + tt.fields
+			}
+			body += "}"
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/virtual-models", body)
+			err := h.UpsertVirtualModel(c)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			if tt.wantView != nil {
+				tt.wantView(t, echotest.Decode[virtualmodels.View](t, rec))
+			}
+		})
+	}
+}
+
 func TestUpsertVirtualModelReasoningEffort(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -540,7 +589,7 @@ func TestUpsertVirtualModelLoadBalanced(t *testing.T) {
 	service := newVMService(t, catalog, newVMTestStore(), true)
 	h := NewHandler(nil, nil, WithVirtualModels(service))
 
-	c, rec := echotest.Request(t, http.MethodPut, "/admin/virtual-models", `{"source":"smart","strategy":"cost","targets":[{"model":"openai/gpt-4o"},{"model":"groq/llama","weight":2}]}`)
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/virtual-models", `{"source":"smart","strategy":"cost","targets":[{"model":"openai/gpt-4o","reasoning_effort":"High"},{"model":"groq/llama","weight":2}]}`)
 	err := h.UpsertVirtualModel(c)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -550,6 +599,8 @@ func TestUpsertVirtualModelLoadBalanced(t *testing.T) {
 	assert.Equal(t, virtualmodels.StrategyCost, view.Strategy)
 	require.Len(t, view.Targets, 2)
 	assert.InDelta(t, 2, view.Targets[1].Weight, 0)
+	assert.Equal(t, "high", view.Targets[0].ReasoningEffort)
+	assert.Empty(t, view.Targets[1].ReasoningEffort)
 }
 
 func TestUpsertVirtualModelRejectsBlankTargets(t *testing.T) {

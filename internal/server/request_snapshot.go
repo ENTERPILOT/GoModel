@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
 const requestSnapshotInlineBodyLimit int64 = 64 * 1024
@@ -64,13 +64,20 @@ func RequestSnapshotCapture(userPathHeader ...string) echo.MiddlewareFunc {
 				req.Header.Set(canonicalUserPathHeader, userPath)
 			}
 
+			// The Gemini routes take a credential in the query, which the auth
+			// middleware reads from the URL; the snapshot must not keep it.
+			query := req.URL.Query()
+			if core.IsGeminiAPIPath(req.URL.Path) {
+				query.Del(geminiQueryKeyParam)
+			}
+
 			// Query/route/trace maps are freshly built here, so the snapshot can
 			// own them directly; only req.Header is live and gets cloned.
 			snapshot := core.NewRequestSnapshotWithOwnedMaps(
 				req.Method,
 				req.URL.Path,
 				snapshotRouteParams(req.URL.Path, routeParamsMap(c.PathValues())),
-				req.URL.Query(),
+				query,
 				req.Header,
 				req.Header.Get("Content-Type"),
 				nil,
@@ -283,7 +290,7 @@ func snapshotBodyNotCaptured(req *http.Request, bodyMode core.BodyMode) bool {
 	}
 	switch bodyMode {
 	case core.BodyModeJSON, core.BodyModeOpaque:
-		return req.ContentLength > auditlog.MaxBodyCapture
+		return req.ContentLength > requestlog.MaxBodyCapture
 	default:
 		return false
 	}
@@ -310,8 +317,9 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 		return []byte{}, nil
 	}
 
-	// A body the session middleware materialized past the audit capture limit
-	// is replayed from memory; hand that buffer out instead of copying it.
+	// A body already materialized past the request log capture limit (by the
+	// session middleware, a rewrite, or an earlier call here) is replayed from
+	// memory; hand that buffer out instead of copying it.
 	if replay, ok := req.Body.(*bytesReadCloser); ok {
 		if body, ok := replay.unread(); ok {
 			return body, nil
@@ -325,13 +333,13 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 	if bodyBytes == nil {
 		bodyBytes = []byte{}
 	}
-	req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	req.Body = newBytesReadCloser(bodyBytes)
 	storeRequestBodySnapshot(c, bodyBytes)
 	return bodyBytes, nil
 }
 
 // storeRequestBodySnapshot records the fully read body on the request snapshot
-// and refreshes the white-box prompt semantics from it. The audit capture on
+// and refreshes the white-box prompt semantics from it. The request log capture on
 // the shared snapshot stops at MaxBodyCapture; the returned snapshot always
 // carries the complete body so callers such as session detection can read an
 // oversized one. It returns nil when the request has no snapshot.
@@ -345,7 +353,7 @@ func storeRequestBodySnapshot(c *echo.Context, bodyBytes []byte) *core.RequestSn
 		return nil
 	}
 
-	bodyNotCaptured := int64(len(bodyBytes)) > auditlog.MaxBodyCapture
+	bodyNotCaptured := int64(len(bodyBytes)) > requestlog.MaxBodyCapture
 	capturedBody := bodyBytes
 	if bodyNotCaptured {
 		capturedBody = nil

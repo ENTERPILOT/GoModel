@@ -26,11 +26,16 @@ var googleCompatRejectedFields = []string{
 }
 
 // adaptChatRequest rewrites a ChatRequest for Gemini's OpenAI-compatible
-// endpoint: members it rejects are dropped, unsigned Gemini 3+ tool calls get
+// endpoint: members it rejects are dropped, a "stop" list is capped at the
+// five entries the endpoint accepts, unsigned Gemini 3+ tool calls get
 // the validator placeholder, and the reasoning effort becomes the top-level
 // "reasoning_effort" string the endpoint reads (not the nested
 // "reasoning": {"effort": "..."} object), clamped to a level the model has.
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+	req, err := providers.CapStopSequences(req, maxStopSequences)
+	if err != nil {
+		return nil, err
+	}
 	adapted := *req
 	adapted.ExtraFields = req.ExtraFields.Without(googleCompatRejectedFields...)
 	adapted.Messages = withCompatThoughtSignatures(req.Model, req.Messages)
@@ -58,20 +63,26 @@ func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
 // so "minimal" is HTTP 400 on the models without that level (Gemini 3 Pro,
 // 3.7 and 3.8 Flash, Gemini 4) and "none" cannot turn thinking off on any
 // Gemini 3 or 4 model. Gemini 2.5 keeps the value: there it is a budget and
-// "none" disables thinking. Gemma is handled by the caller: it has no level
-// at all, so the effort is dropped before this runs.
+// "none" disables thinking. "xhigh" is HTTP 400 on every Gemini 3 and 4 model
+// but Gemini 4 Hydrogen, so it becomes "high" there. The "-latest" aliases
+// reject both values and are clamped like Gemini 3 and 4. Gemma is handled by the
+// caller: it has no level at all, so the effort is dropped before this runs.
 func compatReasoningEffort(model, effort string) string {
-	normalized := strings.ToLower(strings.TrimSpace(effort))
-	if normalized != "none" && normalized != "minimal" {
+	if major, _, ok := geminiGeneration(model); ok && major < 3 || !ok && !isLatestAlias(model) {
 		return effort
 	}
-	if major, _, ok := geminiGeneration(model); !ok || major < 3 {
-		return effort
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		if supportsMinimalThinking(model) {
+			return "minimal"
+		}
+		return "low"
+	case "xhigh":
+		if !supportsXHighThinking(model) {
+			return "high"
+		}
 	}
-	if supportsMinimalThinking(model) {
-		return "minimal"
-	}
-	return "low"
+	return effort
 }
 
 // withCompatThoughtSignatures gives the unsigned assistant function calls of a
@@ -164,28 +175,30 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	var resp core.ChatResponse
+	var decoded compatChatResponse
 	err = p.client.Do(ctx, llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/chat/completions",
 		Operation: llmclient.OperationChat,
 		Model:     req.Model,
 		Body:      body,
-	}, &resp)
+	}, &decoded)
 	if err != nil {
 		return nil, err
 	}
+	resp := &decoded.ChatResponse
 	core.EnsureModel(&resp.Model, req.Model)
 	if resp.Provider == "" {
 		resp.Provider = p.responseProviderName()
 	}
-	return &resp, nil
+	return resp, nil
 }
 
 // prepareNativeRequest applies the backend-specific members a translated
 // generateContent request gets before it is sent: the AI Studio-only store
-// flag and the cached-content prefix.
+// flag, the Vertex AI-only request labels, and the cached-content prefix.
 func (p *Provider) prepareNativeRequest(ctx context.Context, req *core.ChatRequest, body *geminiGenerateContentRequest) error {
+	body.Labels = p.vertexLabels
 	if p.backend == geminiBackendAIStudio {
 		store, err := chatStore(req)
 		if err != nil {
@@ -247,7 +260,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	}
 
 	// Gemini's OpenAI-compatible endpoint returns OpenAI-format SSE; only its
-	// tool-call chunks need repair on the way through.
+	// tool-call and usage chunks need repair on the way through.
 	return newCompatToolCallStream(stream), nil
 }
 

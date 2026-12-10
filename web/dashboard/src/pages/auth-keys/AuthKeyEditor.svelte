@@ -7,13 +7,20 @@
   import FormField from "$lib/components/molecules/FormField.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import SearchSelect from "$lib/components/molecules/SearchSelect.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
+  import AuthKeyAPIAccessField from "./AuthKeyAPIAccessField.svelte";
   import { authKeySelectorOptions } from "./authKeysLogic.js";
   import { Check, Plus } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
-  const selectorOptions = $derived(authKeySelectorOptions(modelsStore.models));
+  // Virtual models are listed only for a credential that reads them
+  // gateway-wide; see AuthKeysPage.
+  const selectorOptions = $derived(
+    authKeySelectorOptions(modelsStore.models, access.loaded && access.canGlobally("models:read") ? virtualModels.aliases : []),
+  );
 </script>
 
 <EditorDialog
@@ -72,6 +79,11 @@
           <input id="auth-key-expires" type="date" bind:value={store.form.expires_at} />
         </div>
       </div>
+      {#if store.formNameWarning}
+        <p class="alert alert-warning auth-key-name-warning" role="status" aria-live="polite">
+          {store.formNameWarning}
+        </p>
+      {/if}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-user-path-help-copy" label={m.api_keys_user_path_help_label()}>
           {#snippet title()}
@@ -133,44 +145,16 @@
           />
         </div>
       </div>
-      <div class="form-field">
-        <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
-          {#snippet title()}
-            <label class="form-field-label" for="auth-key-dashboard-access">{m.api_keys_dashboard_access()}</label>
-          {/snippet}
-          {#snippet help()}
-            {m.api_keys_dashboard_help()}
-          {/snippet}
-        </InlineHelpSection>
-        <label class="auth-key-dashboard-toggle">
-          <input
-            id="auth-key-dashboard-access"
-            type="checkbox"
-            aria-describedby="auth-key-dashboard-access-help-copy"
-            bind:checked={store.form.dashboard_access}
-          />
-          <span>{m.api_keys_dashboard_allow()}</span>
-        </label>
-      </div>
-      <div class="form-field">
-        <InlineHelpSection copyId="auth-key-passthrough-access-help-copy" label={m.api_keys_passthrough_help_label()}>
-          {#snippet title()}
-            <label class="form-field-label" for="auth-key-passthrough-access">{m.api_keys_passthrough_access()}</label>
-          {/snippet}
-          {#snippet help()}
-            {m.api_keys_passthrough_help()}
-          {/snippet}
-        </InlineHelpSection>
-        <label class="auth-key-dashboard-toggle">
-          <input
-            id="auth-key-passthrough-access"
-            type="checkbox"
-            aria-describedby="auth-key-passthrough-access-help-copy"
-            bind:checked={store.form.passthrough_access}
-          />
-          <span>{m.api_keys_passthrough_allow()}</span>
-        </label>
-      </div>
+      <!-- Handing out the admin group needs keys:grant_access over the key's
+           path (an empty path lands on the keys:write root); passthrough
+           reaches the whole provider account, so it needs both permissions
+           over the whole gateway. -->
+      <AuthKeyAPIAccessField
+        id="auth-key-api-access"
+        bind:groups={store.form.api_access_groups}
+        bind:patterns={store.form.api_access_patterns}
+        grants={store.formGrants}
+      />
       <FormField id="auth-key-description" label={m.api_keys_description_optional()}>
         <textarea
           id="auth-key-description"
@@ -188,17 +172,14 @@
     margin-bottom: 4px;
   }
 
+  .auth-key-name-warning {
+    margin: 0 0 12px;
+    font-size: 13px;
+  }
+
   .auth-key-allowed-models-select :global(.search-select) {
     display: flex;
     width: 100%;
-  }
-
-  .auth-key-dashboard-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    cursor: pointer;
   }
 
   .auth-key-issued-banner {

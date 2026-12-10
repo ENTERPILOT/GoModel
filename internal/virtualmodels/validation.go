@@ -15,6 +15,8 @@ import (
 const (
 	MinSlowdownFactor = 0.1
 	MaxSlowdownFactor = 10.0
+	// MaxTimeoutSeconds caps the per-attempt upstream timeouts (one day).
+	MaxTimeoutSeconds = 86400
 )
 
 // IsValidationError reports whether err is a validation error.
@@ -38,6 +40,9 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 		return VirtualModel{}, nil, err
 	}
 	if err := validateTokenLimits(vm); err != nil {
+		return VirtualModel{}, nil, err
+	}
+	if err := validateTimeouts(vm); err != nil {
 		return VirtualModel{}, nil, err
 	}
 	if err := normalizeOverrides(&vm); err != nil {
@@ -80,6 +85,11 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 		if target.Weight < 0 {
 			return VirtualModel{}, nil, newValidationError("target weight cannot be negative", nil)
 		}
+		effort, err := normalizeReasoningEffort(target.ReasoningEffort)
+		if err != nil {
+			return VirtualModel{}, nil, err
+		}
+		target.ReasoningEffort = effort
 		selector, err := target.selector()
 		if err != nil {
 			return VirtualModel{}, nil, newValidationError("invalid target selector: "+err.Error(), err)
@@ -112,6 +122,9 @@ func normalizePolicyInput(catalog Catalog, vm VirtualModel) (VirtualModel, error
 		return VirtualModel{}, err
 	}
 	if err := rejectPolicyTokenLimits(vm); err != nil {
+		return VirtualModel{}, err
+	}
+	if err := validateTimeouts(vm); err != nil {
 		return VirtualModel{}, err
 	}
 	if err := normalizeOverrides(&vm); err != nil {
@@ -169,6 +182,9 @@ func normalizeStoredPolicy(vm VirtualModel) (VirtualModel, error) {
 	if err := rejectPolicyTokenLimits(vm); err != nil {
 		return VirtualModel{}, err
 	}
+	if err := validateTimeouts(vm); err != nil {
+		return VirtualModel{}, err
+	}
 	if err := normalizeOverrides(&vm); err != nil {
 		return VirtualModel{}, err
 	}
@@ -218,6 +234,8 @@ func validatePolicyOverrideScope(vm VirtualModel, model string) error {
 		return nil
 	}
 	switch {
+	case vm.setsTimeouts():
+		return newValidationError("timeout and response_header_timeout can only be configured for a model or redirect", nil)
 	case vm.ReasoningEffort != "":
 		return newValidationError("reasoning_effort can only be configured for a model or redirect", nil)
 	case len(vm.Params) > 0:
@@ -255,6 +273,21 @@ func validateTokenLimits(vm VirtualModel) error {
 func rejectPolicyTokenLimits(vm VirtualModel) error {
 	if vm.ContextWindow != nil || vm.MaxOutputTokens != nil {
 		return newValidationError("context_window and max_output_tokens can only be configured for a redirect", nil)
+	}
+	return nil
+}
+
+func validateTimeouts(vm VirtualModel) error {
+	for _, field := range []struct {
+		name  string
+		value *int
+	}{
+		{"timeout", vm.Timeout},
+		{"response_header_timeout", vm.ResponseHeaderTimeout},
+	} {
+		if field.value != nil && (*field.value < 1 || *field.value > MaxTimeoutSeconds) {
+			return newValidationError(fmt.Sprintf("%s must be between 1 and %d seconds", field.name, MaxTimeoutSeconds), nil)
+		}
 	}
 	return nil
 }

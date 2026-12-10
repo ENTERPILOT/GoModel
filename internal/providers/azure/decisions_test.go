@@ -91,7 +91,7 @@ func TestDecisions_ForwardsOpenAIDecisionsNatively(t *testing.T) {
 		t.Run("base"+tt.suffix+"/"+tt.apiVersion, func(t *testing.T) {
 			server, capture := providertest.JSONServer(t, http.StatusOK, `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"refund","probability":0.95}],"usage":{"input_tokens":162,"output_tokens":0,"total_tokens":162}}`)
 			provider := newTestProvider(server.Client(), server.URL+tt.suffix)
-			provider.SetAPIVersion(tt.apiVersion)
+			provider.apiVersion = tt.apiVersion
 			body := `{"model":"gpt-6-luna","input":[{"role":"user","content":[{"type":"input_text","text":"Refund?"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"questions":[{"type":"predicate","name":"refund","instructions":"Refund?"}]}`
 
 			resp, err := decide(t, provider, "decisions", "gpt-6-luna", body)

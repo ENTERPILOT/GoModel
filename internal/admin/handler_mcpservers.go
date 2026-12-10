@@ -25,6 +25,7 @@ type MCPServerAdmin interface {
 	Delete(ctx context.Context, name string) error
 	Reconnect(ctx context.Context, name string) (mcpgateway.ServerView, error)
 	Catalog(name string) (mcpgateway.CatalogView, bool)
+	ToolCatalog(filter mcpgateway.ToolCatalogFilter) (mcpgateway.ToolCatalog, error)
 	IsVirtual(name string) bool
 	IsManagedVirtual(name string) bool
 	VirtualViews() []mcpgateway.VirtualServerView
@@ -210,7 +211,7 @@ func (h *Handler) ReconnectMCPServer(c *echo.Context) error {
 		return handleError(c, featureUnavailableError("mcp gateway feature is unavailable"))
 	}
 
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
@@ -241,7 +242,7 @@ func (h *Handler) MCPServerCatalog(c *echo.Context) error {
 	if h.mcpServers == nil {
 		return handleError(c, featureUnavailableError("mcp gateway feature is unavailable"))
 	}
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}

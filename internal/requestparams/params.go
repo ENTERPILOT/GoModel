@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -52,29 +53,40 @@ var frozenKeys = map[string]struct{}{
 	"prompt":               {},
 }
 
-// Overrides is everything the operator forces onto one provider attempt: the
-// reasoning effort and both parameter sets, already merged along the route
-// the request took.
+// Overrides is everything the operator configures for one provider attempt:
+// the forced reasoning effort and both parameter sets, already merged along
+// the route the request took, and the ceilings that bound the result.
 type Overrides struct {
 	ReasoningEffort string
 	Defaults        Set
 	Params          Set
+	// Ceilings apply last, to the request as the fields above left it, so
+	// they bound a forced or defaulted value as they bound the client's.
+	Ceilings Ceilings
 }
 
 // IsZero reports whether nothing is configured.
 func (o Overrides) IsZero() bool {
-	return o.ReasoningEffort == "" && len(o.Defaults) == 0 && len(o.Params) == 0
+	return !o.Forces() && o.Ceilings.IsZero()
+}
+
+// Forces reports whether a reasoning effort or a parameter set is
+// configured, which rewrites every request; ceilings alone rewrite only a
+// request that exceeds them or sets no output token limit.
+func (o Overrides) Forces() bool {
+	return o.ReasoningEffort != "" || len(o.Defaults) > 0 || len(o.Params) > 0
 }
 
 // Layer returns o with the deeper over applied on top: a non-empty effort
 // replaces, and parameter sets merge per key with over winning. Precedence
 // holds across the two sets: a key over configures as a default stops being
 // forced by a shallower row, and one it forces stops being a shallower
-// row's default.
+// row's default. Ceilings have no winner: the tightest of both stays.
 func (o Overrides) Layer(over Overrides) Overrides {
 	if over.ReasoningEffort != "" {
 		o.ReasoningEffort = over.ReasoningEffort
 	}
+	o.Ceilings = o.Ceilings.Tighten(over.Ceilings)
 	o.Defaults = Merge(without(o.Defaults, over.Params), over.Defaults)
 	o.Params = Merge(without(o.Params, over.Defaults), over.Params)
 	return o
@@ -189,6 +201,56 @@ func FromAny(values map[string]any) (Set, error) {
 		set[key] = raw
 	}
 	return set, nil
+}
+
+// ToAny decodes a set into the object FromAny encodes, for writing it out as
+// configuration. An integer stays an integer rather than becoming a float,
+// and a nil value, which strips its key, stays nil.
+func ToAny(set Set) (map[string]any, error) {
+	if len(set) == 0 {
+		return nil, nil
+	}
+	values := make(map[string]any, len(set))
+	for key, raw := range set {
+		if raw == nil {
+			values[key] = nil
+			continue
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return nil, fmt.Errorf("parameter %q: %w", key, err)
+		}
+		values[key] = plainNumbers(value)
+	}
+	return values, nil
+}
+
+// plainNumbers replaces each json.Number in a decoded value with an int64 or
+// uint64 when it is an integer that fits one, and a float64 otherwise. YAML
+// reads no wider integer back exactly, so a float64 is the closest it keeps.
+func plainNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return i
+		}
+		if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return u
+		}
+		f, _ := v.Float64()
+		return f
+	case map[string]any:
+		for key, item := range v {
+			v[key] = plainNumbers(item)
+		}
+	case []any:
+		for i, item := range v {
+			v[i] = plainNumbers(item)
+		}
+	}
+	return value
 }
 
 // Normalize validates a configured set and returns it in canonical form:

@@ -35,6 +35,7 @@ import {
   removePrimaryTarget as removePrimaryTargetPure,
   virtualModelTargetOptions,
   vmFormParamsValid,
+  vmFormTimeoutsValid,
   vmFormPopulatedTargetCount,
   vmFormTargetCount,
   vmRoutingSummary,
@@ -71,7 +72,12 @@ class VirtualModelEditorStore {
     if (!Array.isArray(this.vmForm.targets)) {
       this.vmForm.targets = [];
     }
-    this.vmForm.targets.push({ provider: "", model: "", weight: 1 });
+    this.vmForm.targets.push({
+      provider: "",
+      model: "",
+      weight: 1,
+      reasoning_effort: "",
+    });
   }
 
   removeVmTarget(index) {
@@ -290,13 +296,19 @@ class VirtualModelEditorStore {
     );
     this.vmFormEffectiveEnabled = alias.enabled !== false;
 
-    const { primaryProvider, primaryModel, primaryWeight, extraTargets } =
-      aliasFormTargets(alias);
+    const {
+      primaryProvider,
+      primaryModel,
+      primaryWeight,
+      primaryReasoningEffort,
+      extraTargets,
+    } = aliasFormTargets(alias);
     this.vmForm = {
       source: alias.name || "",
       target_provider: primaryProvider,
       target_model: primaryModel,
       target_weight: primaryWeight,
+      target_reasoning_effort: primaryReasoningEffort,
       targets: extraTargets,
       strategy: alias.strategy || "round_robin",
       strategy_plugin: String(alias.strategy_plugin || "").trim(),
@@ -311,6 +323,8 @@ class VirtualModelEditorStore {
       slowdown: alias.slowdown ?? "",
       context_window: alias.context_window ?? "",
       max_output_tokens: alias.max_output_tokens ?? "",
+      timeout: alias.timeout ?? "",
+      response_header_timeout: alias.response_header_timeout ?? "",
       reasoning_effort: alias.reasoning_effort || "",
       params: formatParamsJSON(alias.params),
       default_params: formatParamsJSON(alias.default_params),
@@ -355,15 +369,21 @@ class VirtualModelEditorStore {
     // strategy, so adding a target makes a fallback for this model rather than
     // silently replacing it. An existing redirect over the model is shown as
     // saved.
-    const { primaryModel, primaryWeight, extraTargets } =
+    const { primaryModel, primaryWeight, primaryReasoningEffort, extraTargets } =
       override && Array.isArray(override.targets) && override.targets.length > 0
         ? aliasFormTargets(override)
-        : { primaryModel: selector, primaryWeight: 1, extraTargets: [] };
+        : {
+            primaryModel: selector,
+            primaryWeight: 1,
+            primaryReasoningEffort: "",
+            extraTargets: [],
+          };
     this.vmForm = {
       ...defaultVirtualModelForm(),
       source: selector,
       target_model: primaryModel,
       target_weight: primaryWeight,
+      target_reasoning_effort: primaryReasoningEffort,
       targets: extraTargets,
       strategy: (override && override.strategy) || "failover",
       strategy_plugin: String((override && override.strategy_plugin) || "").trim(),
@@ -375,6 +395,8 @@ class VirtualModelEditorStore {
       slowdown: override && override.slowdown != null ? override.slowdown : "",
       context_window: (override && override.context_window) ?? "",
       max_output_tokens: (override && override.max_output_tokens) ?? "",
+      timeout: (override && override.timeout) ?? "",
+      response_header_timeout: (override && override.response_header_timeout) ?? "",
       reasoning_effort: (override && override.reasoning_effort) || "",
       params: formatParamsJSON(override && override.params),
       default_params: formatParamsJSON(override && override.default_params),
@@ -437,6 +459,11 @@ class VirtualModelEditorStore {
   async submitVirtualModelForm() {
     if (this.vmFormManaged) {
       this.vmFormError = m.models_managed_cannot_edit();
+      return;
+    }
+
+    if (!vmFormTimeoutsValid(this.vmForm)) {
+      this.vmFormError = m.models_timeout_invalid();
       return;
     }
 

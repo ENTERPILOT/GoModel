@@ -3,6 +3,7 @@ package vertex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,6 +128,11 @@ func (p *Provider) validateConfig(providerCfg providers.ProviderConfig) {
 		p.configErr = fmt.Errorf("vertex AI requires base_url or vertex_project and vertex_location")
 		return
 	}
+	if len(providerCfg.VertexLabels) > 0 && useAnthropicAPI(providerCfg.APIMode) {
+		// Refused rather than dropped: Claude calls would bill unlabeled.
+		p.configErr = fmt.Errorf("vertex_labels requires api_mode native: labels are sent only on Gemini generateContent calls, not Claude ones")
+		return
+	}
 	if !validAuthType(providerCfg.AuthType) {
 		p.configErr = fmt.Errorf("unsupported vertex AI auth type %q", providerCfg.AuthType)
 		return
@@ -163,6 +169,15 @@ func (p *Provider) authHTTPClient(providerCfg providers.ProviderConfig, base *ht
 	}
 	authCfg := buildGoogleAuthConfig(providerCfg)
 	authCfg.AuthType = p.authType
+	if providerCfg.Managed && googlecommon.UsesHostCredentials(authCfg) && !onVertexHost(providerCfg.BaseURL) {
+		// The host's Google credentials belong to whoever runs the gateway. A
+		// provider declared in config.yaml or the environment comes from that
+		// operator; one saved through the admin API may come from an identity
+		// that is not trusted with host secrets, so it gets them only for
+		// Google's own Vertex AI endpoints.
+		p.configErr = errHostCredentialsWithheld
+		return base
+	}
 	if base == nil {
 		base = httpclient.NewDefaultHTTPClient()
 	}
@@ -178,6 +193,15 @@ func (p *Provider) authHTTPClient(providerCfg providers.ProviderConfig, base *ht
 		quotaProject = strings.TrimSpace(providerCfg.VertexProject)
 	}
 	return googlecommon.HTTPClient(base, creds.TokenSource, quotaProject)
+}
+
+var errHostCredentialsWithheld = errors.New("a custom Vertex AI base URL needs auth_type gcp_service_account with its own service_account_json: the host's Google credentials are only sent to Google's Vertex AI endpoints")
+
+// onVertexHost reports whether a base URL keeps requests on Google's own
+// Vertex AI hosts: a Vertex endpoint URL, or none at all, where the adapter
+// uses aiplatform.googleapis.com.
+func onVertexHost(baseURL string) bool {
+	return strings.TrimSpace(baseURL) == "" || providers.IsVertexEndpoint(baseURL)
 }
 
 func buildGoogleAuthConfig(providerCfg providers.ProviderConfig) googlecommon.Config {
@@ -299,32 +323,51 @@ func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (
 		return nil, err
 	}
 
-	body := vertexEmbeddingPredictRequest{
-		Instances: make([]vertexEmbeddingInstance, 0, len(inputs)),
-		Parameters: map[string]any{
-			"autoTruncate": true,
-		},
+	parameters := map[string]any{
+		"autoTruncate": true,
 	}
 	if req.Dimensions != nil && *req.Dimensions > 0 {
-		body.Parameters["outputDimensionality"] = *req.Dimensions
-	}
-	for _, input := range inputs {
-		body.Instances = append(body.Instances, vertexEmbeddingInstance{Content: input})
+		parameters["outputDimensionality"] = *req.Dimensions
 	}
 
-	var resp vertexEmbeddingPredictResponse
-	err = p.nativeClient.Do(ctx, llmclient.Request{
-		Method:    http.MethodPost,
-		Endpoint:  vertexPredictEndpoint(req.Model),
-		Operation: llmclient.OperationEmbeddings,
-		Model:     req.Model,
-		Body:      body,
-	}, &resp)
-	if err != nil {
-		return nil, err
+	var merged vertexEmbeddingPredictResponse
+	for start := 0; ; start += maxEmbeddingInstances {
+		end := min(start+maxEmbeddingInstances, len(inputs))
+		body := vertexEmbeddingPredictRequest{
+			Instances:  make([]vertexEmbeddingInstance, 0, end-start),
+			Parameters: parameters,
+		}
+		for _, input := range inputs[start:end] {
+			body.Instances = append(body.Instances, vertexEmbeddingInstance{Content: input})
+		}
+
+		var resp vertexEmbeddingPredictResponse
+		err = p.nativeClient.Do(ctx, llmclient.Request{
+			Method:    http.MethodPost,
+			Endpoint:  vertexPredictEndpoint(req.Model),
+			Operation: llmclient.OperationEmbeddings,
+			Model:     req.Model,
+			Body:      body,
+		}, &resp)
+		if err != nil {
+			return nil, err
+		}
+		// A mismatched count would silently misalign indexes with inputs.
+		if len(resp.Predictions) != len(body.Instances) {
+			return nil, core.NewProviderError("vertex", http.StatusBadGateway,
+				fmt.Sprintf("Vertex AI returned %d embeddings for %d inputs", len(resp.Predictions), len(body.Instances)), nil)
+		}
+		merged.Predictions = append(merged.Predictions, resp.Predictions...)
+		if end == len(inputs) {
+			break
+		}
 	}
-	return openAIEmbeddingResponse(req, &resp)
+	return openAIEmbeddingResponse(req, &merged)
 }
+
+// maxEmbeddingInstances is the most instances Vertex AI's text embeddings
+// :predict accepts per call; larger OpenAI inputs are split across calls.
+const maxEmbeddingInstances = 250
 
 type vertexEmbeddingPredictRequest struct {
 	Instances  []vertexEmbeddingInstance `json:"instances"`

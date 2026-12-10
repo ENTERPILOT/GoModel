@@ -31,10 +31,16 @@ import (
 // the share of a target with weight 1. A non-positive or unset weight is treated
 // as 1, so single-target and unweighted redirects behave identically to before.
 // Weight is ignored by the cost strategy, which always picks the cheapest target.
+//
+// ReasoningEffort, when set, replaces the reasoning effort of the requests the
+// redirect sends to this target, as the first attempt or as a failover leg. It
+// beats the redirect's own ReasoningEffort; whatever the target names (a
+// chained virtual model, a model policy) still beats it.
 type Target struct {
-	Provider string  `json:"provider,omitempty" bson:"provider,omitempty"`
-	Model    string  `json:"model" bson:"model"`
-	Weight   float64 `json:"weight,omitempty" bson:"weight,omitempty"`
+	Provider        string  `json:"provider,omitempty" bson:"provider,omitempty"`
+	Model           string  `json:"model" bson:"model"`
+	Weight          float64 `json:"weight,omitempty" bson:"weight,omitempty"`
+	ReasoningEffort string  `json:"reasoning_effort,omitempty" bson:"reasoning_effort,omitempty"`
 }
 
 // selector returns the concrete selector this target points to.
@@ -60,6 +66,13 @@ type VirtualModel struct {
 	// Slowdown is an extra-time factor from 0.1 to 10; zero disables it. Nil
 	// leaves the setting unspecified so an alias can inherit its target model.
 	Slowdown *float64 `json:"slowdown,omitempty" bson:"slowdown,omitempty"`
+	// Timeout overrides HTTP_TIMEOUT, in seconds, for every upstream attempt
+	// of a request routed through this redirect or to this model. Nil
+	// inherits (from the target model's policy, then the gateway default).
+	Timeout *int `json:"timeout,omitempty" bson:"timeout,omitempty"`
+	// ResponseHeaderTimeout overrides HTTP_RESPONSE_HEADER_TIMEOUT, in
+	// seconds, for every upstream attempt. Nil inherits.
+	ResponseHeaderTimeout *int `json:"response_header_timeout,omitempty" bson:"response_header_timeout,omitempty"`
 	// ReasoningEffort, when set, replaces the reasoning effort of every
 	// request sent upstream through this redirect or to this model, whatever
 	// the client asked for. Empty leaves the client's value untouched.
@@ -161,6 +174,8 @@ func (v VirtualModel) clone() VirtualModel {
 		slowdown := *v.Slowdown
 		v.Slowdown = &slowdown
 	}
+	v.Timeout = cloneIntPtr(v.Timeout)
+	v.ResponseHeaderTimeout = cloneIntPtr(v.ResponseHeaderTimeout)
 	if len(v.Targets) > 0 {
 		v.Targets = append([]Target(nil), v.Targets...)
 	}
@@ -178,17 +193,17 @@ func (v VirtualModel) clone() VirtualModel {
 		failover := *v.Failover
 		v.Failover = &failover
 	}
-	v.ContextWindow = cloneInt(v.ContextWindow)
-	v.MaxOutputTokens = cloneInt(v.MaxOutputTokens)
+	v.ContextWindow = cloneIntPtr(v.ContextWindow)
+	v.MaxOutputTokens = cloneIntPtr(v.MaxOutputTokens)
 	return v
 }
 
-func cloneInt(value *int) *int {
+func cloneIntPtr(value *int) *int {
 	if value == nil {
 		return nil
 	}
-	cloned := *value
-	return &cloned
+	copied := *value
+	return &copied
 }
 
 // cloneStrategyConfig deep-copies a strategy config so snapshot consumers and
@@ -197,29 +212,8 @@ func cloneStrategyConfig(config map[string]any) map[string]any {
 	if config == nil {
 		return nil
 	}
-	cloned, _ := cloneConfigValue(config).(map[string]any)
+	cloned, _ := core.CloneJSONValue(config).(map[string]any)
 	return cloned
-}
-
-func cloneConfigValue(value any) any {
-	switch v := value.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			out[key] = cloneConfigValue(item)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = cloneConfigValue(item)
-		}
-		return out
-	case []string:
-		return append([]string(nil), v...)
-	default:
-		return v
-	}
 }
 
 // Role kinds for the admin view.
@@ -246,19 +240,24 @@ type View struct {
 	Slowdown *float64 `json:"slowdown,omitempty"`
 	// ContextWindow and MaxOutputTokens are the explicitly configured token
 	// limits; nil means /v1/models derives them from the targets.
-	ContextWindow   *int              `json:"context_window,omitempty"`
-	MaxOutputTokens *int              `json:"max_output_tokens,omitempty"`
-	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
-	Params          requestparams.Set `json:"params,omitempty" swaggertype:"object"`
-	DefaultParams   requestparams.Set `json:"default_params,omitempty" swaggertype:"object"`
-	Enabled         bool              `json:"enabled"`
-	Managed         bool              `json:"managed,omitempty"`
-	ResolvedModel   string            `json:"resolved_model,omitempty"`
-	ProviderType    string            `json:"provider_type,omitempty"`
-	Valid           bool              `json:"valid,omitempty"`
-	ScopeKind       string            `json:"scope_kind,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at"`
+	ContextWindow   *int `json:"context_window,omitempty"`
+	MaxOutputTokens *int `json:"max_output_tokens,omitempty"`
+	// Timeout is the per-attempt upstream timeout in seconds; omitted inherits.
+	Timeout *int `json:"timeout,omitempty"`
+	// ResponseHeaderTimeout is the per-attempt wait for upstream response
+	// headers in seconds; omitted inherits.
+	ResponseHeaderTimeout *int              `json:"response_header_timeout,omitempty"`
+	ReasoningEffort       string            `json:"reasoning_effort,omitempty"`
+	Params                requestparams.Set `json:"params,omitempty" swaggertype:"object"`
+	DefaultParams         requestparams.Set `json:"default_params,omitempty" swaggertype:"object"`
+	Enabled               bool              `json:"enabled"`
+	Managed               bool              `json:"managed,omitempty"`
+	ResolvedModel         string            `json:"resolved_model,omitempty"`
+	ProviderType          string            `json:"provider_type,omitempty"`
+	Valid                 bool              `json:"valid,omitempty"`
+	ScopeKind             string            `json:"scope_kind,omitempty"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
 }
 
 // Resolution captures the requested selector and the concrete selector chosen

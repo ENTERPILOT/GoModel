@@ -86,10 +86,17 @@ virtual_models:
       - { model: hetzner/qwen3.8 }
 ```
 
-Nadpisanie zastępuje zarówno `reasoning.effort`, jak i płaskie pole
-`reasoning_effort`, i działa także wtedy, gdy klient nie wysłał żadnego effort.
-GoModel tłumaczy je następnie na parametr reasoning danego providera, tak samo
-jak wartości klienta.
+Nadpisanie zastępuje `reasoning.effort`, płaskie pole `reasoning_effort` oraz
+każde [sterowanie reasoningiem specyficzne dla providera](/pl/features/users#polityka-requestów),
+które wysłał klient (`thinking`, `enable_thinking`, `thinking_budget`, `think`,
+przełączniki reasoningu w `chat_template_kwargs`, te same sterowania w
+`extra_body` oraz budżet i poziom w `extra_body.google.thinking_config`
+Gemini), i działa także wtedy, gdy klient nie wysłał żadnego effort.
+Sterowanie, które model wirtualny ustawia we własnych `params`, zostaje, z
+jednym wyjątkiem: Gemini czyta budżet lub poziom thinking z
+`extra_body.google.thinking_config` zamiast effortu, więc nadpisanie usuwa je
+także stamtąd. GoModel tłumaczy effort następnie na parametr
+reasoning danego providera, tak samo jak wartości klienta.
 
 Dla każdej próby wygrywa wartość skonfigurowana najgłębiej. Nadpisanie
 konkretnego modelu ma pierwszeństwo przed każdym przekierowaniem nad nim, a
@@ -108,6 +115,43 @@ aliasach. Na przykład aliasy `fast` i `smart` tego samego modelu mogą wysyła�
 wartość. To odwrotność spowolnienia, gdzie wygrywa alias. Tak jak przy
 spowolnieniu, dokładne nadpisanie wygrywa z ustawieniem dla całego modelu, a
 wpis bez effort nie przesłania ogólniejszego.
+
+Nadpisanie wymusza wartość; nie jest limitem. Aby ograniczyć effort, którego
+grupa wywołujących może używać na każdym modelu, ustaw zamiast tego
+`max_reasoning_effort` na ich
+[ścieżce użytkownika](/pl/features/users#polityka-requestów). Ten limit działa
+po każdym nadpisaniu modeli wirtualnych, więc `team-model` powyżej wysyła
+`medium` zamiast `high` dla wywołującego, którego ścieżka jest ograniczona do
+`medium`, a `hetzner/qwen3.8` nadal wysyła `medium`. Limit nigdy nie podnosi
+nadpisania, które jest poniżej niego.
+
+### Ustawianie effort dla każdego celu
+
+Model wirtualny z kilkoma celami może wymuszać inny effort na każdym z nich,
+więc aplikacja, która zna tylko nazwę modelu wirtualnego, dostaje właściwy
+poziom niezależnie od tego, który model ją obsłuży. W panelu wybierz go z listy
+obok każdego celu; lista pojawia się, gdy model wirtualny ma drugi cel albo gdy
+cel ma już ustawiony effort. Pozostaw **dziedzicz** (domyślnie), aby
+zachować nadpisanie samego modelu wirtualnego lub wartość klienta.
+
+```yaml
+virtual_models:
+  - source: faq-reply-bot
+    strategy: failover
+    targets:
+      - { model: deepseek/deepseek-chat, reasoning_effort: high }
+      - { model: openai/gpt-5.2, reasoning_effort: low }
+      - { model: gemini/gemini-2.5-pro } # zachowuje wartość klienta
+```
+
+Działa z każdą strategią, dla pierwszej próby i dla każdej próby failover.
+Effort celu wygrywa z `reasoning_effort` modelu wirtualnego, do którego cel
+należy. Nadal wygrywa to, na co cel wskazuje: nadpisanie na konkretnym modelu
+albo na [połączonym w łańcuch](#łączenie-modeli-wirtualnych-w-łańcuchy) modelu
+wirtualnym, który jest celem. Limit `max_reasoning_effort`
+[ścieżki użytkownika](/pl/features/users#polityka-requestów) działa ponad nimi
+wszystkimi, przy każdej próbie: effort celu powyżej tego limitu zostaje do
+niego obniżony.
 
 ## Ustawianie parametrów żądania
 
@@ -210,6 +254,13 @@ parametry żądania (dokładną listę pól znajdziesz w sekcji
 [Na czym opiera się klucz cache'u semantycznego](/pl/features/cache#na-czym-opiera-się-klucz-cache’u-semantycznego)),
 więc aliasy, których zastosowane wartości się różnią, także dla `top_k` czy
 `chat_template_kwargs`, również nigdy nie dzielą wpisu semantycznego.
+
+[Limity ścieżki użytkownika](/pl/features/users#polityka-requestów)
+wywołującego działają na końcu, po `params` i nadpisaniu reasoning effort:
+limit tokenów wyjściowych w dowolnej pisowni (`max_tokens`,
+`max_completion_tokens`, `max_output_tokens`) powyżej `max_output_tokens`
+ścieżki zostaje obniżony niezależnie od tego, czy ustawił go klient,
+`default_params` czy `params`, a request bez limitu dostaje limit ścieżki.
 
 Reszta tej strony dotyczy przekierowań.
 
@@ -416,9 +467,14 @@ jego celami, a nie można go usunąć ani zmienić jego nazwy, dopóki nie zosta
 
 Łańcuchy muszą być acykliczne (`a -> b -> a` jest odrzucane z wypisanym cyklem)
 i mieć głębokość co najwyżej 8 modeli wirtualnych. Obie reguły są egzekwowane przy zapisie
-z dashboardu i przy starcie dla wpisów deklaratywnych. Cel musi istnieć w momencie
-zapisu – najpierw utwórz wewnętrzny model wirtualny – a modelu wirtualnego, przez który
+z dashboardu i przy starcie dla wpisów deklaratywnych. Cel dodawany z dashboardu
+lub przez API administracyjne musi istnieć w momencie dodania – najpierw utwórz
+wewnętrzny model wirtualny – a modelu wirtualnego, przez który
 przechodzą inne łańcuchy, nie można usunąć ani zmienić jego nazwy, dopóki nie zostaną przekierowane.
+
+Cel, który zniknie później, bo jego model został wycofany albo dostawca usunięty,
+nie blokuje zapisu: model wirtualny nadal można wyłączyć, przemianować lub edytować,
+a żądania pomijają brakujący cel, dopóki go nie usuniesz.
 
 ## Zmiana nazwy lub celu przekierowania
 
@@ -483,7 +539,9 @@ Każdy wpis przyjmuje `source`, pojedynczy `target` (skrót) lub listę `targets
 [Wymuszanie reasoning effort](#wymuszanie-reasoning-effort)), `params` i
 `default_params` (zobacz
 [Ustawianie parametrów żądania](#ustawianie-parametrów-żądania)) oraz `enabled`.
-`model` celu może wskazywać inny zadeklarowany model wirtualny (zobacz
+Cel ma `model` oraz opcjonalne `provider`, `weight` i `reasoning_effort` (zobacz
+[Ustawianie effort dla każdego celu](#ustawianie-effort-dla-każdego-celu)). Jego
+`model` może wskazywać inny zadeklarowany model wirtualny (zobacz
 [Łączenie modeli wirtualnych w łańcuchy](#łączenie-modeli-wirtualnych-w-łańcuchy)).
 Zostaw cele puste, aby zadeklarować politykę dostępu dla selektora `source`.
 Nieprawidłowa deklaracja (nieznana strategia, brakujący lub odwołujący się do samego siebie cel,

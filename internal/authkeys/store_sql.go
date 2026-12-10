@@ -2,10 +2,12 @@ package authkeys
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/storage/sqlutil"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 )
@@ -18,6 +20,10 @@ type SQLStore struct {
 // Boolean defaults are spelled TRUE/FALSE rather than 1/0: PostgreSQL rejects
 // an integer default on a BOOLEAN column, and SQLite accepts the keywords and
 // stores them as 1/0 in its INTEGER column.
+//
+// api_access holds a JSON array as TEXT, not as a JSON column: conditional
+// writes compare it with the text they read, which PostgreSQL's JSONB would
+// reformat. NULL marks a key stored before the column existed.
 var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -27,6 +33,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		allowed_models ` + sqlx.TypeJSON + `,
 		dashboard_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT FALSE,
 		passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE,
+		api_access TEXT,
 		redacted_value TEXT NOT NULL,
 		secret_hash TEXT NOT NULL UNIQUE,
 		imported_from TEXT,
@@ -52,12 +59,13 @@ var sqlMigrations = []string{
 	`ALTER TABLE auth_keys ADD COLUMN allowed_models ` + sqlx.TypeJSON,
 	`ALTER TABLE auth_keys ADD COLUMN imported_from TEXT`,
 	`ALTER TABLE auth_keys ADD COLUMN passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE`,
+	`ALTER TABLE auth_keys ADD COLUMN api_access TEXT`,
 }
 
 const selectAuthKeyColumns = `
 	SELECT id, name, description, user_path, labels, allowed_models, dashboard_access,
-		passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at, deactivated_at,
-		created_at, updated_at
+		passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
+		deactivated_at, created_at, updated_at
 	FROM auth_keys
 `
 
@@ -97,15 +105,16 @@ func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
 	affected, err := s.db.Exec(ctx, `
 		INSERT INTO auth_keys (
 			id, name, description, user_path, labels, allowed_models, dashboard_access,
-			passthrough_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
+			passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
 			deactivated_at, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (secret_hash) DO NOTHING
 	`, key.ID, key.Name, key.Description,
 		sqlutil.NullableString(key.UserPath), sqlutil.NullableJSONStrings(key.Labels, key.ID),
 		sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
-		key.DashboardAccess, key.PassthroughAccess, key.RedactedValue, key.SecretHash,
+		key.DashboardAccess, key.PassthroughAccess, sqlutil.NullableString(apiAccessText(key.APIAccess)),
+		key.RedactedValue, key.SecretHash,
 		sqlutil.NullableString(key.ImportedFrom), key.Enabled,
 		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt),
 		key.CreatedAt.Unix(), key.UpdatedAt.Unix())
@@ -129,12 +138,29 @@ func (s *SQLStore) UpdateImported(ctx context.Context, key AuthKey) error {
 			redacted_value = ?,
 			expires_at = ?,
 			updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND dashboard_access = ? AND passthrough_access = ? AND COALESCE(api_access, '') = ?
 	`, key.Name, key.Description, sqlutil.NullableString(key.UserPath),
 		sqlutil.NullableJSONStrings(key.Labels, key.ID), sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
-		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID))
+		key.RedactedValue, sqlutil.UnixOrNil(key.ExpiresAt), key.UpdatedAt.Unix(), normalizeID(key.ID),
+		key.DashboardAccess, key.PassthroughAccess, apiAccessText(key.APIAccess))
 	if err != nil {
 		return fmt.Errorf("update imported auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) UpdateName(ctx context.Context, id, name string, now time.Time) error {
+	affected, err := s.db.Exec(ctx, `
+		UPDATE auth_keys
+		SET name = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, name, now.Unix(), normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("update auth key name: %w", err)
 	}
 	if affected == 0 {
 		return ErrNotFound
@@ -174,15 +200,21 @@ func (s *SQLStore) UpdateAllowedModels(ctx context.Context, id string, allowedMo
 	return nil
 }
 
-func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
+func (s *SQLStore) UpdateAPIAccess(ctx context.Context, seen AuthKey, apiAccess []string, now time.Time) error {
+	dashboard, passthrough := apiaccess.Flags(apiAccess)
 	affected, err := s.db.Exec(ctx, `
 		UPDATE auth_keys
-		SET dashboard_access = ?,
+		SET api_access = ?,
+			dashboard_access = ?,
+			passthrough_access = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
+		WHERE id = ? AND COALESCE(user_path, '') = ?
+			AND dashboard_access = ? AND passthrough_access = ? AND COALESCE(api_access, '') = ?
+	`, sqlutil.NullableString(apiAccessText(apiAccess)), dashboard, passthrough, now.Unix(),
+		normalizeID(seen.ID), seen.UserPath,
+		seen.DashboardAccess, seen.PassthroughAccess, apiAccessText(seen.APIAccess))
 	if err != nil {
-		return fmt.Errorf("update auth key dashboard access: %w", err)
+		return fmt.Errorf("update auth key api access: %w", err)
 	}
 	if affected == 0 {
 		return ErrNotFound
@@ -190,20 +222,15 @@ func (s *SQLStore) UpdateDashboardAccess(ctx context.Context, id string, allowed
 	return nil
 }
 
-func (s *SQLStore) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
-	affected, err := s.db.Exec(ctx, `
-		UPDATE auth_keys
-		SET passthrough_access = ?,
-			updated_at = ?
-		WHERE id = ?
-	`, allowed, now.Unix(), normalizeID(id))
-	if err != nil {
-		return fmt.Errorf("update auth key passthrough access: %w", err)
+// apiAccessText is the api_access column for a list: its JSON array, or ""
+// for no list, which is stored as NULL. Encoding a string slice cannot fail
+// and always spells a list the same way, so the text also identifies it.
+func apiAccessText(access []string) string {
+	if len(access) == 0 {
+		return ""
 	}
-	if affected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	data, _ := json.Marshal(access)
+	return string(data)
 }
 
 func (s *SQLStore) Deactivate(ctx context.Context, id string, now time.Time) error {
@@ -223,13 +250,24 @@ func (s *SQLStore) Deactivate(ctx context.Context, id string, now time.Time) err
 	return nil
 }
 
+func (s *SQLStore) Delete(ctx context.Context, id string) error {
+	affected, err := s.db.Exec(ctx, `DELETE FROM auth_keys WHERE id = ?`, normalizeID(id))
+	if err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *SQLStore) Close() error {
 	return nil
 }
 
 func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	var key AuthKey
-	var userPath, labelsJSON, allowedModelsJSON, importedFrom *string
+	var userPath, labelsJSON, allowedModelsJSON, apiAccessJSON, importedFrom *string
 	var expiresAt, deactivatedAt *int64
 	var createdAt, updatedAt int64
 	if err := scanner.Scan(
@@ -241,6 +279,7 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 		&allowedModelsJSON,
 		&key.DashboardAccess,
 		&key.PassthroughAccess,
+		&apiAccessJSON,
 		&key.RedactedValue,
 		&key.SecretHash,
 		&importedFrom,
@@ -262,6 +301,9 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 	}
 	if allowedModelsJSON != nil {
 		key.AllowedModels = sqlutil.StringsFromJSON(*allowedModelsJSON, key.ID)
+	}
+	if apiAccessJSON != nil {
+		key.APIAccess = sqlutil.StringsFromJSON(*apiAccessJSON, key.ID)
 	}
 	key.ExpiresAt = sqlutil.TimeFromUnixPtr(expiresAt)
 	key.DeactivatedAt = sqlutil.TimeFromUnixPtr(deactivatedAt)

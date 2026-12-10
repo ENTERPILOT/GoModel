@@ -20,6 +20,7 @@ func sealedTestCredential() ManagedProviderCredential {
 		ServiceAccountJSON:       `{"type":"service_account"}`,
 		ServiceAccountJSONBase64: "eyJ0eXBlIjoic2VydmljZV9hY2NvdW50In0=",
 		ProxyURL:                 "socks5://user:pass@proxy.internal:1080",
+		APIKeyProxyURLs:          []string{"", "socks5://user:pass@10.0.0.2:1080"},
 		Enabled:                  true,
 	}
 }
@@ -33,10 +34,13 @@ func TestSealedCredentialStoreEncryptsSecretFields(t *testing.T) {
 		cred := sealedTestCredential()
 		require.NoError(t, store.Upsert(ctx, cred))
 		assert.Equal(t, []string{"sk-one", "sk-two"}, cred.APIKeys, "the caller's slice is not overwritten with ciphertext")
+		assert.Equal(t, []string{"", "socks5://user:pass@10.0.0.2:1080"}, cred.APIKeyProxyURLs, "the caller's slice is not overwritten with ciphertext")
 
 		stored, err := raw.Get(ctx, "my-vertex")
 		require.NoError(t, err)
-		for _, value := range append([]string{stored.ServiceAccountJSON, stored.ServiceAccountJSONBase64, stored.ProxyURL}, stored.APIKeys...) {
+		require.Len(t, stored.APIKeyProxyURLs, 2)
+		assert.Empty(t, stored.APIKeyProxyURLs[0], "a key without a proxy stays empty")
+		for _, value := range append([]string{stored.ServiceAccountJSON, stored.ServiceAccountJSONBase64, stored.ProxyURL, stored.APIKeyProxyURLs[1]}, stored.APIKeys...) {
 			assert.True(t, encryption.IsSealed(value), "stored value %q is not sealed", value)
 		}
 		assert.Equal(t, cred.BaseURL, stored.BaseURL, "non-secret fields stay readable")
@@ -47,6 +51,7 @@ func TestSealedCredentialStoreEncryptsSecretFields(t *testing.T) {
 		assert.Equal(t, cred.ServiceAccountJSON, got.ServiceAccountJSON)
 		assert.Equal(t, cred.ServiceAccountJSONBase64, got.ServiceAccountJSONBase64)
 		assert.Equal(t, cred.ProxyURL, got.ProxyURL)
+		assert.Equal(t, cred.APIKeyProxyURLs, got.APIKeyProxyURLs)
 
 		list, err := store.List(ctx)
 		require.NoError(t, err)

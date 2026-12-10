@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/storage"
 )
 
@@ -143,6 +144,8 @@ func buildDefaultConfig() *Config {
 			AllowPassthroughV1Alias: true,
 			RealtimeEnabled:         true,
 			AuthVerifyEnabled:       false,
+			AuthKeyPrefix:           authkeys.DefaultTokenPrefix,
+			APIKeyDeletionPolicy:    string(authkeys.DeletionPolicySoft),
 			StreamStallTimeout:      DefaultStreamStallTimeoutSeconds,
 			EnabledPassthroughProviders: []string{
 				"openai",
@@ -155,6 +158,7 @@ func buildDefaultConfig() *Config {
 				"llamacpp",
 				"llmd",
 				"deepseek",
+				"hetzner",
 				"edenai",
 				"jev",
 			},
@@ -221,6 +225,7 @@ func buildDefaultConfig() *Config {
 		Budgets: BudgetsConfig{
 			Enabled:                 true,
 			ProviderBilledCacheHits: true,
+			Alerts:                  defaultBudgetAlertsConfig(),
 		},
 		RateLimits: RateLimitsConfig{
 			Enabled:       true,
@@ -228,11 +233,16 @@ func buildDefaultConfig() *Config {
 		},
 		Metrics: MetricsConfig{
 			Endpoint: "/metrics",
+			CallerDimensions: MetricsCallerDimensionsConfig{
+				UserPathDepth: DefaultMetricsUserPathDepth,
+				MaxValues:     DefaultMetricsCallerMaxValues,
+			},
 		},
 		HTTP: HTTPConfig{
 			Timeout:               600,
 			ResponseHeaderTimeout: 600,
 			StreamIdleTimeout:     300,
+			MaxIdleConnsPerHost:   512,
 		},
 		Failover: FailoverConfig{
 			Enabled:     true,
@@ -263,7 +273,8 @@ func buildDefaultConfig() *Config {
 			BuiltinRules: true,
 		},
 		MCP: MCPConfig{
-			Enabled: true,
+			Enabled:       true,
+			ToolDiscovery: MCPToolDiscoveryOff,
 		},
 		VersionCheck: VersionCheckConfig{
 			Enabled:        true,
@@ -372,6 +383,15 @@ func Load() (*LoadResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server.user_path_header: %w", err)
 	}
+	cfg.Server.AuthKeyPrefix, err = authkeys.NormalizeTokenPrefix(cfg.Server.AuthKeyPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server.auth_key_prefix (AUTH_KEY_PREFIX): %w", err)
+	}
+	deletionPolicy, err := authkeys.ParseDeletionPolicy(cfg.Server.APIKeyDeletionPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("invalid server.api_key_deletion_policy (API_KEY_DELETION_POLICY): %w", err)
+	}
+	cfg.Server.APIKeyDeletionPolicy = string(deletionPolicy)
 	cfg.Models.ConfiguredProviderModelsMode = ResolveConfiguredProviderModelsMode(cfg.Models.ConfiguredProviderModelsMode)
 	if !cfg.Models.ConfiguredProviderModelsMode.Valid() {
 		return nil, fmt.Errorf("models.configured_provider_models_mode must be one of: fallback, allowlist, merge")
