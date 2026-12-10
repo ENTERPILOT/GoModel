@@ -289,8 +289,9 @@ jest przekazywane dalej tak jak dotąd.
 - GoModel bierze pola z najwyższego poziomu body requestu w formacie JSON, na
   każdym endpoincie modeli oraz w requestach passthrough do providerów
   wysłanych z `Content-Type` JSON. Nazwy muszą się zgadzać dokładnie. Uploady
-  multipart, wywołania MCP i linie pliku wejściowego batcha pozostają
-  nietknięte.
+  multipart, wywołania MCP i requesty wewnątrz batcha, podane inline lub w
+  pliku wejściowym, pozostają nietknięte. Body, które zawiera wymienione pole,
+  ale nie jest poprawnym JSON-em, jest odrzucane z kodem `400`.
 - Jeden request zapisuje najwyżej **16 KiB** przechwyconych wartości,
   liczonych w kolejności, w jakiej pola są wymienione. Wartość, która się nie
   mieści, jest zagnieżdżona głębiej niż **32** poziomy albo zawiera znak NUL,

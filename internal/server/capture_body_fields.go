@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
@@ -40,6 +41,8 @@ const (
 //
 // A value that cannot be stored (over the size or depth limit, or holding
 // text a database rejects) is removed all the same and reported in the log.
+// A body that carries a listed field but cannot be rewritten is rejected, so
+// the field never goes upstream.
 //
 // It runs after authentication, so only authenticated bodies are read, and
 // before request rewriters and workflow resolution, which see the cleaned
@@ -52,9 +55,12 @@ func CaptureBodyFields(fields []string, requestLogger requestlog.LoggerInterface
 			}
 			body, err := requestBodyBytes(c)
 			if err != nil {
-				return handleError(c, core.NewInvalidRequestError("failed to read request body", err))
+				return handleError(c, requestBodyReadError(err))
 			}
-			cleaned, captured, dropped, changed := takeBodyFields(body, fields)
+			cleaned, captured, dropped, changed, err := takeBodyFields(body, fields)
+			if err != nil {
+				return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
+			}
 			if !changed {
 				return next(c)
 			}
@@ -97,22 +103,29 @@ func carriesCapturableBody(req *http.Request) bool {
 // takeBodyFields removes the listed top-level fields from a JSON object body.
 // captured holds the removed values that can be stored, dropped names the
 // ones that cannot. changed is false, and body is returned as is, when the
-// body carries none of the fields or is not a JSON object.
-func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core.CapturedFields, dropped []string, changed bool) {
+// body carries none of the fields or is not a JSON object. A body that
+// carries one of them but does not decode is an error: forwarded as is, it
+// would take the field upstream.
+func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core.CapturedFields, dropped []string, changed bool, err error) {
 	// A scan first: most bodies carry none of the fields and are never decoded.
+	// The body is viewed as a string without a copy; nothing from the scan is kept.
+	root := gjson.Parse(unsafe.String(unsafe.SliceData(body), len(body)))
+	if !root.IsObject() {
+		return body, nil, nil, false, nil
+	}
 	found := false
-	gjson.ParseBytes(body).ForEach(func(key, _ gjson.Result) bool {
+	root.ForEach(func(key, _ gjson.Result) bool {
 		found = slices.Contains(fields, key.String())
 		return !found
 	})
 	if !found {
-		return body, nil, nil, false
+		return body, nil, nil, false, nil
 	}
 	// Values are read from the same decoded map they are removed from, so a
 	// repeated key is judged by the value that is actually kept.
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(body, &members); err != nil {
-		return body, nil, nil, false
+		return nil, nil, nil, false, err
 	}
 	budget := maxCapturedFieldsBytes
 	for _, name := range fields {
@@ -134,13 +147,13 @@ func takeBodyFields(body []byte, fields []string) (cleaned []byte, captured core
 		captured[name] = value
 	}
 	if !changed {
-		return body, nil, nil, false
+		return body, nil, nil, false, nil
 	}
-	cleaned, err := encodeJSON(members)
+	cleaned, err = encodeJSON(members)
 	if err != nil {
-		return body, nil, nil, false
+		return nil, nil, nil, false, err
 	}
-	return cleaned, captured, dropped, true
+	return cleaned, captured, dropped, true, nil
 }
 
 // capturedValue decodes one field value for storage. It reports false for a

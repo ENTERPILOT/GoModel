@@ -287,7 +287,8 @@ as before.
 - GoModel takes top-level fields of a JSON request body, on every model
   endpoint and on provider passthrough requests sent with a JSON
   `Content-Type`. Names match exactly. Multipart uploads, MCP calls, and the
-  lines of a batch input file are left alone.
+  requests inside a batch, inline or in an input file, are left alone. A body
+  that holds a listed field but is not valid JSON is rejected with `400`.
 - One request stores at most **16 KiB** of captured values, counted in the
   order the fields are listed. A value that does not fit, nests deeper than
   **32** levels, or holds a NUL character, invalid UTF-8, or a number that

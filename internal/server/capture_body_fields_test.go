@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -30,16 +31,21 @@ func TestTakeBodyFields(t *testing.T) {
 		wantCaptured string
 		wantDropped  []string
 		wantChanged  bool
+		wantErr      bool
 	}{
 		{name: "no listed field", fields: []string{"app"}, body: `{"model":"m","metadata":{"app":1}}`, wantBody: `{"model":"m","metadata":{"app":1}}`},
 		{name: "object value", fields: []string{"app"}, body: `{"model":"m","app":{"session":"s1","step":2,"tags":["a"]}}`, wantBody: `{"model":"m"}`, wantCaptured: `{"app":{"session":"s1","step":2,"tags":["a"]}}`, wantChanged: true},
 		{name: "several fields and value types", fields: []string{"app", "trace", "missing", "flag"}, body: `{"trace":"t-1","model":"m","flag":null,"app":[1,true]}`, wantBody: `{"model":"m"}`, wantCaptured: `{"app":[1,true],"trace":"t-1","flag":null}`, wantChanged: true},
 		{name: "only top-level fields are taken", fields: []string{"app"}, body: `{"model":"m","metadata":{"app":1},"messages":[{"app":2}]}`, wantBody: `{"model":"m","metadata":{"app":1},"messages":[{"app":2}]}`},
-		{name: "escaped key", fields: []string{"app"}, body: `{"model":"m","app":1}`, wantBody: `{"model":"m"}`, wantCaptured: `{"app":1}`, wantChanged: true},
+		{name: "escaped key", fields: []string{"app"}, body: `{"model":"m","\u0061pp":1}`, wantBody: `{"model":"m"}`, wantCaptured: `{"app":1}`, wantChanged: true},
 		{name: "repeated key is removed and keeps the last value", fields: []string{"app"}, body: `{"app":1,"model":"m","app":2}`, wantBody: `{"model":"m"}`, wantCaptured: `{"app":2}`, wantChanged: true},
 		{name: "not an object", fields: []string{"app"}, body: `[{"app":1}]`, wantBody: `[{"app":1}]`},
-		{name: "invalid JSON is left for the handler", fields: []string{"app"}, body: `{"app":1,`, wantBody: `{"app":1,`},
-		{name: "rest of the body is kept byte for byte", fields: []string{"app"}, body: `{"messages":[{"content":"<b>&</b>"}],"app":1}`, wantBody: `{"messages":[{"content":"<b>&</b>"}]}`, wantCaptured: `{"app":1}`, wantChanged: true},
+		{name: "array index is not a field name", fields: []string{"0"}, body: `[1,2]`, wantBody: `[1,2]`},
+		{name: "invalid JSON without a listed field is left for the handler", fields: []string{"app"}, body: `{"model":1,`, wantBody: `{"model":1,`},
+		{name: "invalid JSON with a listed field", fields: []string{"app"}, body: `{"app":1,`, wantErr: true},
+		{name: "data after the object", fields: []string{"app"}, body: `{"app":1} x`, wantErr: true},
+		{name: "sibling nested too deep to decode", fields: []string{"app"}, body: `{"app":1,"x":` + strings.Repeat("[", 11000) + strings.Repeat("]", 11000) + `}`, wantErr: true},
+		{name: "HTML characters in the rest of the body are not escaped", fields: []string{"app"}, body: `{"messages":[{"content":"<b>&</b>"}],"app":1}`, wantBody: `{"messages":[{"content":"<b>&</b>"}]}`, wantCaptured: `{"app":1}`, wantChanged: true},
 		{name: "oversized value is removed but not stored", fields: []string{"app"}, body: `{"model":"m","app":` + big + `}`, wantBody: `{"model":"m"}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "fields share one size limit in listed order", fields: []string{"small", "app", "other"}, body: `{"other":2,"app":` + big[:maxCapturedFieldsBytes-1] + `","small":1}`, wantBody: `{}`, wantCaptured: `{"small":1,"other":2}`, wantDropped: []string{"app"}, wantChanged: true},
 		{name: "value at the depth limit", fields: []string{"app"}, body: `{"app":` + deepest + `}`, wantBody: `{}`, wantCaptured: `{"app":` + deepest + `}`, wantChanged: true},
@@ -57,7 +63,12 @@ func TestTakeBodyFields(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body, captured, dropped, changed := takeBodyFields([]byte(tt.body), tt.fields)
+			body, captured, dropped, changed, err := takeBodyFields([]byte(tt.body), tt.fields)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
 			assert.Equal(t, tt.wantChanged, changed)
 			assert.Equal(t, tt.wantDropped, dropped)
 			if tt.wantChanged {
@@ -72,7 +83,7 @@ func TestTakeBodyFields(t *testing.T) {
 				require.NoError(t, err)
 				assert.JSONEq(t, tt.wantCaptured, string(encoded))
 			}
-			if tt.name == "rest of the body is kept byte for byte" {
+			if tt.name == "HTML characters in the rest of the body are not escaped" {
 				assert.Contains(t, string(body), `"<b>&</b>"`)
 			}
 		})
@@ -90,7 +101,8 @@ func newCaptureTestProvider() *capturingProvider {
 // A float64 holds about 15 digits, so numbers are stored as the client wrote
 // them: a 19-digit id is not rounded and a decimal keeps its trailing zero.
 func TestTakeBodyFields_KeepsNumbersAsSent(t *testing.T) {
-	_, captured, _, changed := takeBodyFields([]byte(`{"model":"m","app":{"id":1234567890123456789,"price":0.10}}`), []string{"app"})
+	_, captured, _, changed, err := takeBodyFields([]byte(`{"model":"m","app":{"id":1234567890123456789,"price":0.10}}`), []string{"app"})
+	require.NoError(t, err)
 	require.True(t, changed)
 
 	encoded, err := json.Marshal(captured)
@@ -206,6 +218,8 @@ func TestCaptureBodyFields_Passthrough(t *testing.T) {
 		name        string
 		method      string
 		contentType string
+		sent        string
+		wantStatus  int
 		wantBody    string
 		wantFields  core.CapturedFields
 	}{
@@ -213,6 +227,7 @@ func TestCaptureBodyFields_Passthrough(t *testing.T) {
 		{name: "JSON body sent with PATCH", method: http.MethodPatch, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: core.CapturedFields{"trace": "t-1"}},
 		{name: "JSON body sent with PUT", method: http.MethodPut, contentType: "application/json", wantBody: `{"model":"gpt-5","input":"hi"}`, wantFields: core.CapturedFields{"trace": "t-1"}},
 		{name: "body not declared as JSON is forwarded as sent", method: http.MethodPost, contentType: "application/octet-stream", wantBody: body},
+		{name: "body that cannot be rewritten is rejected", method: http.MethodPost, contentType: "application/json", sent: body + " x", wantStatus: http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,11 +239,15 @@ func TestCaptureBodyFields_Passthrough(t *testing.T) {
 			requestLogger := &capturingRequestLogger{config: requestlog.Config{Enabled: true}}
 			srv := New(mock, &Config{RequestLogger: requestLogger, CaptureBodyFields: []string{"trace"}})
 
-			req := httptest.NewRequest(tt.method, "/p/openai/responses", strings.NewReader(body))
+			req := httptest.NewRequest(tt.method, "/p/openai/responses", strings.NewReader(cmp.Or(tt.sent, body)))
 			req.Header.Set("Content-Type", tt.contentType)
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, req)
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, cmp.Or(tt.wantStatus, http.StatusOK), rec.Code, rec.Body.String())
+			if tt.wantStatus != 0 {
+				assert.Nil(t, mock.lastPassthroughReq)
+				return
+			}
 
 			require.NotNil(t, mock.lastPassthroughReq)
 			forwarded, err := io.ReadAll(mock.lastPassthroughReq.Body)
