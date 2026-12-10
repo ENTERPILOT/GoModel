@@ -3,7 +3,8 @@
   // allowlist is a multi-select over the shared model inventory (provider
   // wildcards first, then concrete models); custom selectors can be typed
   // into its search box, comma-separated. The request policy (default model
-  // and ceilings) is inherited by every path below the node.
+  // and ceilings) and the API access limit are inherited by every path below
+  // the node.
   import EditorDialog from "$lib/components/organisms/EditorDialog.svelte";
   import FormField from "$lib/components/molecules/FormField.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
@@ -11,6 +12,7 @@
   import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { virtualModels } from "$pages/models/virtualModels.svelte.js";
+  import AuthKeyAPIAccessField from "$pages/auth-keys/AuthKeyAPIAccessField.svelte";
   import { usersStore as store } from "./users.svelte.js";
   import { parseModelSelectors } from "$lib/utils/modelSelectors.js";
   import { parentEffectiveModels, previewLeavesNoModels, userSelectorOptions } from "./usersLogic.js";
@@ -128,6 +130,19 @@
     />
     <span class="form-hint">{m.users_max_output_tokens_help()}</span>
   </FormField>
+
+  <!-- A path's list is a limit on the keys under it, so every group is the
+       editor's to tick; "admin" is not one a path can limit. -->
+  <AuthKeyAPIAccessField
+    id="user-api-access"
+    bind:groups={store.form.api_access_groups}
+    bind:patterns={store.form.api_access_patterns}
+    grants={{ onPath: true, global: true }}
+    omit={["admin"]}
+    label={m.users_api_access()}
+    helpLabel={m.users_api_access_help_label()}
+    helpText={m.users_api_access_help()}
+  />
 
   <FormField id="user-description" label={m.users_description_optional()}>
     <textarea

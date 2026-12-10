@@ -172,10 +172,18 @@ models:
 # request, with or without a user path. The effort ceiling adds nothing to a
 # request that sets no effort, so it never switches reasoning on. Batches and
 # /p/ passthrough are not capped.
+# A node may limit the gateway endpoints too: api_access takes the groups
+# standard, openai, anthropic, gemini, mcp, info and passthrough, and endpoint
+# patterns such as "POST /v1/embeddings". A request must pass the list of its
+# key and of every path up to the root, so a child can narrow its group's
+# limit but not widen it. The list on / also binds requests without a user
+# path, with or without authentication. Unset by default, which sets no limit;
+# the admin API and the master key are never limited by a path.
 # users:
 #   - path: /acme
 #     allowed_models: [openai/*, anthropic/*]
 #     max_output_tokens: 8192
+#     api_access: [standard] # no provider passthrough anywhere under /acme
 #   - path: /acme/eng
 #     allowed_models: [anthropic/*] # provider wildcard, provider/model, or bare model id; virtual models resolve to their targets first, so list the targets, not the virtual model
 #     default_model: anthropic/claude-sonnet-4-6

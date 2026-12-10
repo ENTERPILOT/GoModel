@@ -134,6 +134,7 @@ func tryFailoverResponse[T any](
 				"to", qualified,
 				"provider_type", resolvedProviderType,
 			)
+			o.recordFailover(ctx, workflow, selector)
 			return resp, ExecutionMeta{
 				ProviderType:  resolvedProviderType,
 				ProviderName:  providerName,
@@ -145,6 +146,16 @@ func tryFailoverResponse[T any](
 	}
 
 	return zero, ExecutionMeta{}, lastErr
+}
+
+// recordFailover tells a failover resolver that records outcomes which
+// failover target served the request.
+func (o *InferenceOrchestrator) recordFailover(ctx context.Context, workflow *core.Workflow, served core.ModelSelector) {
+	recorder, ok := o.failoverResolver.(FailoverRecorder)
+	if !ok || workflow == nil || workflow.Resolution == nil {
+		return
+	}
+	recorder.RecordFailover(ctx, workflow.Resolution, served)
 }
 
 // failoverOverBudget reports whether a failover target is out of budget: its
@@ -284,6 +295,7 @@ func tryFailoverStream(
 				"to", qualified,
 				"provider_type", resolvedProviderType,
 			)
+			o.recordFailover(ctx, workflow, selector)
 			return stream, ExecutionMeta{
 				ProviderType:  resolvedProviderType,
 				ProviderName:  providerName,

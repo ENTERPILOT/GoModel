@@ -3,7 +3,8 @@
 // groups, leaves as users. Each node may carry an allowlist of model
 // selectors; a request must satisfy every non-empty allowlist between its
 // key, its user path, and the root, so a child can narrow but never widen
-// what its group permits. A node may also carry a request policy (a default
+// what its group permits. A node may limit the gateway endpoints in the same
+// way; see DeniedAPIAccess. A node may also carry a request policy (a default
 // model and ceilings on reasoning effort and output tokens) that the paths
 // below it inherit; see RequestPolicy.
 package users
@@ -38,10 +39,15 @@ type User struct {
 	// path may send upstream, and the limit of a request that sends none;
 	// zero sets no ceiling. The lowest ceiling between the path and the root
 	// applies. Batches and /p/ passthrough are not capped.
-	MaxOutputTokens int       `json:"max_output_tokens,omitempty" bson:"max_output_tokens,omitempty"`
-	Description     string    `json:"description,omitempty" bson:"description,omitempty"`
-	CreatedAt       time.Time `json:"created_at" bson:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at" bson:"updated_at"`
+	MaxOutputTokens int `json:"max_output_tokens,omitempty" bson:"max_output_tokens,omitempty"`
+	// APIAccess limits the gateway endpoints requests under this path may
+	// call: API access groups and endpoint patterns, as a managed key holds
+	// them, without the admin group. Empty means the node itself sets no
+	// limit.
+	APIAccess   []string  `json:"api_access,omitempty" bson:"api_access,omitempty"`
+	Description string    `json:"description,omitempty" bson:"description,omitempty"`
+	CreatedAt   time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at" bson:"updated_at"`
 	// Managed marks a row declared in config.yaml / USERS. Managed rows shadow
 	// store rows of the same path and are read-only through the admin API.
 	Managed bool `json:"managed,omitempty" bson:"-"`

@@ -4,6 +4,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   aliasRowCanRemove,
@@ -53,7 +55,7 @@ import {
   vmFormIsRedirect,
   vmFormParamsValid,
   vmFormSelfOnly,
-  vmFormShowBalancingOptions,
+  vmFormShowFailoverOption,
   vmFormShowTargetEffort,
   vmFormShowWeights,
   vmFormTargetColumns,
@@ -1042,7 +1044,7 @@ test("removePrimaryTarget clears the primary when it is the only target", () => 
   assert.equal(vmFormIsRedirect(form), false);
 });
 
-test("strategy is always shown; weights and balancing options follow targets and strategy", () => {
+test("strategy is always shown; weights and the failover option follow targets and strategy", () => {
   // Single target: nothing balances yet, so the strategy carries a hint.
   let form = { target_model: "openai/gpt-4o", targets: [], strategy: "round_robin" };
   assert.equal(vmFormStrategyPending(form), true);
@@ -1056,23 +1058,39 @@ test("strategy is always shown; weights and balancing options follow targets and
   };
   assert.equal(vmFormStrategyPending(form), false);
   assert.equal(vmFormShowWeights(form), true);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Cost: weights disappear, the balancing options stay.
+  // Cost: weights disappear, the failover option stays.
   form.strategy = "cost";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), true);
+  assert.equal(vmFormShowFailoverOption(form), true);
 
-  // Failover is a priority list: no weights, no session keeping (the primary
-  // is always retried first) and no failover opt-out (it always fails over).
+  // Failover is a priority list: no weights and no failover opt-out (it
+  // always fails over). Session keeping stays: it holds a session on the
+  // fallback that served it.
   form.strategy = "failover";
   assert.equal(vmFormShowWeights(form), false);
-  assert.equal(vmFormShowBalancingOptions(form), false);
+  assert.equal(vmFormShowFailoverOption(form), false);
 
   // A blank second row already counts as a second target for the hint.
   const blank = defaultVirtualModelForm();
   blank.targets = [{ model: "", weight: 1 }];
   assert.equal(vmFormStrategyPending(blank), false);
+});
+
+test("session keeping is offered for every strategy, failover included", () => {
+  // Under failover it keeps a session on the fallback that served it, so the
+  // checkbox must not sit inside any conditional block of the editor.
+  const source = readFileSync(
+    fileURLToPath(new URL("../src/pages/models/VirtualModelEditor.svelte", import.meta.url)),
+    "utf8",
+  );
+  const at = source.indexOf("bind:checked={vm.vmForm.session_affinity}");
+  assert.ok(at > 0, "editor renders the session keeping checkbox");
+  const before = source.slice(0, at);
+  const opened = (before.match(/\{#if /g) || []).length;
+  const closed = (before.match(/\{\/if\}/g) || []).length;
+  assert.equal(opened, closed, "session keeping checkbox is not conditional");
 });
 
 test("vmRoutingSummary spells out the effect on the source, warning when a real model is replaced", () => {

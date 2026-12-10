@@ -85,6 +85,7 @@ func ConfigUsers(entries []config.UserConfig) []User {
 			DefaultModel:       entry.DefaultModel,
 			MaxReasoningEffort: entry.MaxReasoningEffort,
 			MaxOutputTokens:    entry.MaxOutputTokens,
+			APIAccess:          entry.APIAccess,
 			Description:        entry.Description,
 		})
 	}

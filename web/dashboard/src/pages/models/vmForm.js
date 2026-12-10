@@ -386,11 +386,12 @@ export function vmFormTargetColumns(form) {
   };
 }
 
-// vmFormShowBalancingOptions: session keeping and the failover opt-out only
-// mean something for strategies that spread requests. The failover strategy
-// always retries its primary first (nothing to pin) and always fails over
-// (nothing to opt out of), so both checkboxes are hidden for it.
-export function vmFormShowBalancingOptions(form) {
+// vmFormShowFailoverOption: the failover opt-out only means something for
+// strategies that spread requests. The failover strategy always fails over
+// (nothing to opt out of), so the checkbox is hidden for it. Session keeping
+// applies to every strategy: under failover it keeps a session on the
+// fallback that served it.
+export function vmFormShowFailoverOption(form) {
   return !isFailoverStrategy(form && form.strategy);
 }
 
