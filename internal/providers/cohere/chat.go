@@ -395,13 +395,23 @@ func stopSequences(model string, raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 || core.IsJSONNull(bytes.TrimSpace(raw)) {
 		return nil
 	}
+	// An empty stop is no stop: omitting it lets stop_sequences apply.
 	var single string
 	if json.Unmarshal(raw, &single) == nil {
+		if single == "" {
+			return nil
+		}
 		encoded, _ := json.Marshal([]string{single})
 		return encoded
 	}
 	var many []json.RawMessage
-	if json.Unmarshal(raw, &many) == nil && len(many) > maxStopSequences {
+	if json.Unmarshal(raw, &many) != nil {
+		return raw
+	}
+	if len(many) == 0 {
+		return nil
+	}
+	if len(many) > maxStopSequences {
 		slog.Warn("truncated stop sequences to the provider limit",
 			"model", model, "limit", maxStopSequences, "requested", len(many))
 		if encoded, err := json.Marshal(many[:maxStopSequences]); err == nil {

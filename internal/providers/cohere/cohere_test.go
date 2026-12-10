@@ -844,6 +844,16 @@ func TestChatCompletion_StopSequences(t *testing.T) {
 			extra: `,"stop":null,"stop_sequences":["x","y"]`,
 			want:  []any{"x", "y"},
 		},
+		{
+			name:     "empty stop string is omitted",
+			extra:    `,"stop":""`,
+			wantOmit: true,
+		},
+		{
+			name:  "empty stop list falls back to stop_sequences",
+			extra: `,"stop":[],"stop_sequences":["x"]`,
+			want:  []any{"x"},
+		},
 	}
 
 	for _, tt := range tests {
