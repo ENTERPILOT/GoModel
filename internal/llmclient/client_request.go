@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -56,6 +57,32 @@ func extractModel(body any) string {
 
 	// Unknown request type
 	return UnknownModel
+}
+
+// marshalBody encodes a request body. A chat or Responses request encodes
+// itself, so its MarshalJSON is called directly: json.Marshal would copy the
+// whole result a second time to compact and HTML-escape it. That pass only
+// ever changed the request's top-level unknown members, which now go out as
+// the client wrote them. The result is still checked to be valid JSON; one
+// that is not is left to json.Marshal to report.
+func marshalBody(body any) ([]byte, error) {
+	var self json.Marshaler
+	switch b := body.(type) {
+	case *core.ChatRequest:
+		if b != nil {
+			self = b
+		}
+	case *core.ResponsesRequest:
+		if b != nil {
+			self = b
+		}
+	}
+	if self != nil {
+		if out, err := self.MarshalJSON(); err == nil && gjson.ValidBytes(out) {
+			return out, nil
+		}
+	}
+	return json.Marshal(body)
 }
 
 // extractStatusCode tries to extract HTTP status code from an error
@@ -291,7 +318,7 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	} else if req.RawBody != nil {
 		bodyReader = bytes.NewReader(req.RawBody)
 	} else if req.Body != nil {
-		bodyBytes, err := json.Marshal(req.Body)
+		bodyBytes, err := marshalBody(req.Body)
 		if err != nil {
 			return nil, core.NewInvalidRequestError("failed to marshal request", err)
 		}
