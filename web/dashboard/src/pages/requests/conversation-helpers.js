@@ -259,10 +259,29 @@ export function extractRequestPromptTextSegments(body) {
 // error field: pull whatever readable content the payload carries.
 const errorTextFallback = (parsed) => extractText(parsed);
 
+// memoizeByObject keeps the result of a pure read of one request or response
+// body for as long as that body object lives. Bodies are never edited in
+// place: a live event, a detail fetch or a conversation fetch always brings a
+// new object, and the request log record merge keeps the old one otherwise.
+// The transcript is rebuilt on every live event of an open conversation, so
+// without this each rebuild reads every body of the session again.
+function memoizeByObject(compute) {
+    const cache = new WeakMap();
+    return (value) => {
+        if (value === null || typeof value !== 'object') return compute(value);
+        if (!cache.has(value)) cache.set(value, compute(value));
+        return cache.get(value);
+    };
+}
+
+// The walk tries to parse every string in the body as JSON.
+const responseBodyErrorMessage = memoizeByObject((responseBody) =>
+    findNestedErrorMessage(responseBody, 0, errorTextFallback));
+
 export function extractConversationErrorMessage(entry) {
     if (!entry || !entry.data) return '';
 
-    const responseBodyMessage = findNestedErrorMessage(entry.data.response_body, 0, errorTextFallback);
+    const responseBodyMessage = responseBodyErrorMessage(entry.data.response_body);
     if (responseBodyMessage) return responseBodyMessage;
 
     const rawError = entry.data.error_message;
@@ -515,10 +534,16 @@ const blockedFollowUpHeaders = new Set([
     'x-gomodel-timezone', 'x-gomodel-interaction-parent'
 ]);
 
+// A stored header value that was cut short ends in one of these; the second
+// is the form written before the marker became ASCII.
+const truncatedHeaderMarkers = ['... [truncated]', '\u2026 [truncated]'];
+
 // Persisted headers are already credential-redacted server-side. This second
 // gate prevents redaction placeholders, browser-owned transport headers, and
 // old request/trace IDs from being replayed while preserving captured session,
-// user-path, label, and other application headers.
+// user-path, label, and other application headers. A truncated value is not
+// what the client sent, and the "[truncated]" entry that counts omitted
+// headers is no header name, so fetch would reject it.
 export function buildFollowUpHeaders(entry, anchorID, requestID = '') {
     const original = entry && entry.data && entry.data.request_headers;
     const headers = {};
@@ -527,6 +552,7 @@ export function buildFollowUpHeaders(entry, anchorID, requestID = '') {
             const lower = String(name).toLowerCase();
             const value = String(original[name] == null ? '' : original[name]);
             if (!name || !value || value === '[REDACTED]') return;
+            if (name.startsWith('[') || truncatedHeaderMarkers.some((marker) => value.endsWith(marker))) return;
             if (blockedFollowUpHeaders.has(lower) || lower.startsWith('sec-') ||
                 lower.startsWith('cf-') || lower.startsWith('x-forwarded-')) return;
             headers[name] = value;
@@ -604,7 +630,7 @@ export function conversationEntryIsLatest(entries, entryID) {
 }
 
 export function shouldHydrateConversation(eventType, changedEntryID, selectedAnchorID) {
-    return String(eventType || '').trim() === 'audit.flushed' &&
+    return String(eventType || '').trim() === 'request_log.flushed' &&
         String(changedEntryID || '').trim() !== '' &&
         String(changedEntryID || '').trim() === String(selectedAnchorID || '').trim();
 }
@@ -616,6 +642,15 @@ export function mergedConversationEntryIDs(existingIDs, entries) {
         if (id && !ids.includes(id)) ids.push(id);
     });
     return ids;
+}
+
+// unchangedConversationEntries returns `previous` when `next` lists the same
+// record objects in the same order, and `next` otherwise. A record that
+// changes is always a new object (see mergeRequestLogRecord).
+export function unchangedConversationEntries(previous, next) {
+    const same = Array.isArray(previous) && previous.length === next.length &&
+        previous.every((entry, index) => entry === next[index]);
+    return same ? previous : next;
 }
 
 function hasConversationPayload(entry) {
@@ -841,11 +876,12 @@ function imageRoleLabel(role) {
 
 // renderImageItem renders one image: an inline preview when the bytes were
 // captured (by media_id, or inline base64 on rows written before media
-// storage existed), a link when the provider returned a hosted URL, or a
-// labeled placeholder explaining why no pixels are available.
+// storage existed), a link when the provider returned a hosted URL, the
+// provider's error when this image of a batch failed, or a labeled
+// placeholder explaining why no pixels are available.
 function renderImageItem(item) {
     const role = escapeHTML(imageRoleLabel(item.role));
-    const details = [item.filename, item.content_type, item.bytes ? formatByteSize(item.bytes) : '']
+    const details = [item.filename, item.content_type, item.size, item.bytes ? formatByteSize(item.bytes) : '']
         .filter(Boolean)
         .map((part) => escapeHTML(String(part)))
         .join(' · ');
@@ -853,6 +889,14 @@ function renderImageItem(item) {
         ? '<div class="request-log-image-note">' + escapeHTML(String(item.revised_prompt)) + '</div>'
         : '';
     const caption = '<div class="request-log-image-caption mono">' + role + (details ? ' · ' + details : '') + '</div>';
+    if (item.error && typeof item.error === 'object') {
+        const failure = [item.error.code, item.error.message].filter(Boolean).map(String).join(': ');
+        return '<figure class="request-log-image request-log-image-empty">'
+            + '<div class="request-log-image-icon" aria-hidden="true">⚠️</div>'
+            + caption
+            + '<div class="request-log-image-note">' + escapeHTML(failure) + '</div>'
+            + revised + '</figure>';
+    }
     const mediaId = item.stored ? sanitizeMediaId(item.media_id) : '';
     if (mediaId) {
         return '<figure class="request-log-image">'
@@ -1111,7 +1155,10 @@ function registerCallIds(map, item, name) {
     });
 }
 
-function collectCallIds(map, requestBody, responseBody) {
+// requestCallIds and responseCallIds map the tool call ids a body declares to
+// their function names.
+const requestCallIds = memoizeByObject((requestBody) => {
+    const map = {};
     if (requestBody && Array.isArray(requestBody.messages)) {
         requestBody.messages.forEach((m) => {
             if (!m) return;
@@ -1135,6 +1182,11 @@ function collectCallIds(map, requestBody, responseBody) {
             registerCallIds(map, item, name);
         });
     }
+    return map;
+});
+
+const responseCallIds = memoizeByObject((responseBody) => {
+    const map = {};
     if (responseBody && Array.isArray(responseBody.choices)) {
         const first = responseBody.choices[0];
         if (first && first.message && Array.isArray(first.message.tool_calls)) {
@@ -1160,7 +1212,8 @@ function collectCallIds(map, requestBody, responseBody) {
             registerCallIds(map, item, name);
         });
     }
-}
+    return map;
+});
 
 function stableJSON(value) {
     if (Array.isArray(value)) return '[' + value.map(stableJSON).join(',') + ']';
@@ -1171,7 +1224,7 @@ function stableJSON(value) {
     return JSON.stringify(value);
 }
 
-function fullSnapshotLineage(requestBody) {
+const fullSnapshotLineage = memoizeByObject((requestBody) => {
     if (!requestBody || typeof requestBody !== 'object') return null;
     const values = [];
     if (requestBody.system !== undefined) values.push({ system: requestBody.system });
@@ -1183,24 +1236,13 @@ function fullSnapshotLineage(requestBody) {
     } else {
         return null;
     }
-    return values.map(stableJSON);
-}
+    return values;
+});
 
-// requestBodyAfterLineage drops the first `count` lineage values (see
-// fullSnapshotLineage) from a full-snapshot request, leaving the turns it
-// adds to a request that shares that prefix.
-function requestBodyAfterLineage(requestBody, count) {
-    const rest = { ...requestBody };
-    let skip = count;
-    ['system', 'instructions'].forEach((key) => {
-        if (rest[key] === undefined) return;
-        delete rest[key];
-        skip--;
-    });
-    const listKey = Array.isArray(rest.messages) ? 'messages' : 'input';
-    rest[listKey] = rest[listKey].slice(Math.max(skip, 0));
-    return rest;
-}
+// lineageKey is the form in which two lineage values are compared. Only the
+// selected request and the ones after it are compared, so the keys are made on
+// demand instead of for every body.
+const lineageKey = memoizeByObject(stableJSON);
 
 function conversationReference(requestBody) {
     const value = requestBody && requestBody.conversation;
@@ -1220,6 +1262,178 @@ function compareConversationEntries(a, b) {
     return aID < bID ? -1 : aID > bID ? 1 : 0;
 }
 
+// messageSignature identifies a transcript message by what it says, so the
+// same message in two request snapshots compares equal. The text is always a
+// string and is compared as it is: signatures are kept with the request body
+// they come from, and a serialized copy would hold every message twice.
+function messageSignature(message) {
+    return {
+        text: message.text,
+        rest: JSON.stringify({
+            role: message.role,
+            toolCalls: message.toolCalls,
+            functionName: message.functionName,
+            functionCallID: message.functionCallID,
+        }),
+    };
+}
+
+function sameSignature(a, b) {
+    return a.text === b.text && a.rest === b.rest;
+}
+
+// extractRequestDrafts reads a request body into the transcript messages it
+// carries. A draft is a message without the fields that depend on where the
+// request sits in the conversation (see conversationMessage). callName
+// resolves a tool call id to its function name.
+function extractRequestDrafts(requestBody, callName) {
+    const messages = [];
+    const message = (role, text, options = {}) => ({ role, text, options });
+    const cachedPrompt = (text, sourceSegments) =>
+        measurePromptCache(text, sourceSegments);
+    const cachedToolCalls = (toolCalls) =>
+        measureToolCallPromptCache(toolCalls);
+
+    if (requestBody && requestBody.system !== undefined) {
+        const text = extractText(requestBody.system);
+        if (text) messages.push(message('system', text, {
+            promptCache: cachedPrompt(text, extractTextSegments(requestBody.system)),
+        }));
+    }
+    if (requestBody && requestBody.instructions !== undefined) {
+        const text = extractText(requestBody.instructions);
+        if (text) messages.push(message('system', text, {
+            promptCache: cachedPrompt(text, extractTextSegments(requestBody.instructions)),
+        }));
+    }
+
+    if (requestBody && Array.isArray(requestBody.messages)) {
+        requestBody.messages.forEach((m) => {
+            if (!m) return;
+            const role = (m.role || 'user').toLowerCase();
+            if (role === 'tool') {
+                const text = extractText(m.content);
+                const fnName = m.name || callName(m.tool_call_id) || '';
+                if (text) messages.push(message('function_result', text, {
+                    functionName: fnName,
+                    functionCallID: m.tool_call_id || '',
+                    promptCache: cachedPrompt(text, extractTextSegments(m.content)),
+                }));
+                return;
+            }
+            if (role === 'assistant') {
+                const text = extractMessageText(m);
+                const toolCalls = [
+                    ...extractToolCallsList(m.tool_calls),
+                    ...extractContentToolCalls(m.content),
+                ];
+                if (text || toolCalls.length > 0) {
+                    const promptCache = cachedPrompt(text, extractTextSegments(m.content));
+                    messages.push(message(role, text, {
+                        toolCalls,
+                        promptCache,
+                        toolPromptCache: cachedToolCalls(toolCalls),
+                    }));
+                }
+                return;
+            }
+            extractContentToolResults(m.content).forEach((result) => {
+                if (!result.text) return;
+                messages.push(message('function_result', result.text, {
+                    functionName: callName(result.id) || '',
+                    functionCallID: result.id,
+                    promptCache: cachedPrompt(result.text, [result.text]),
+                }));
+            });
+            const text = extractMessageText(m);
+            if (text) messages.push(message(role, text, {
+                promptCache: cachedPrompt(text, extractTextSegments(m.content)),
+            }));
+        });
+    }
+
+    if (requestBody && requestBody.input !== undefined) {
+        if (Array.isArray(requestBody.input)) {
+            requestBody.input.forEach((item) => {
+                if (!item || typeof item !== 'object') return;
+                if (item.type === 'function_call_output' || item.type === 'tool_result') {
+                    const isToolResult = item.type === 'tool_result';
+                    const output = isToolResult ? item.content : item.output;
+                    const callID = isToolResult
+                        ? item.tool_use_id || item.call_id || ''
+                        : item.call_id || '';
+                    const text = typeof output === 'string' ? output : extractText(output);
+                    if (text) messages.push(message('function_result', text, {
+                        functionName: callName(callID) || item.name || '',
+                        functionCallID: callID,
+                        promptCache: cachedPrompt(
+                            text,
+                            isToolResult ? extractTextSegments(item.content) : [text],
+                        ),
+                    }));
+                } else if (item.type === 'function_call' || item.type === 'tool_use') {
+                    const toolCalls = extractToolCallsList([item]);
+                    messages.push(message('function_call', '', {
+                        toolCalls,
+                        toolPromptCache: cachedToolCalls(toolCalls),
+                    }));
+                } else if (item.role) {
+                    const role = String(item.role).toLowerCase();
+                    const text = extractText(item.content);
+                    if (text) messages.push(message(role, text, {
+                        promptCache: cachedPrompt(text, extractTextSegments(item.content)),
+                    }));
+                }
+            });
+        } else {
+            extractResponsesInputMessages(requestBody.input).forEach((m) => {
+                if (!m.text) return;
+                let sourceSegments = [];
+                if (typeof requestBody.input === 'string') sourceSegments = [requestBody.input];
+                else if (requestBody.input && typeof requestBody.input === 'object') {
+                    sourceSegments = extractTextSegments(requestBody.input.content);
+                    if (typeof requestBody.input.text === 'string') sourceSegments.push(requestBody.input.text);
+                }
+                messages.push(message(m.role, m.text, {
+                    promptCache: cachedPrompt(m.text, sourceSegments),
+                }));
+            });
+        }
+    }
+
+    return messages;
+}
+
+// requestDrafts returns a request body's drafts and their signatures. A long
+// session resends its whole history in every request, so reading and signing
+// every body on every rebuild costs time quadratic in the session length.
+// Both are kept per body object instead (bodies are never edited in place,
+// see memoizeByObject). The function names a body resolved through the
+// conversation-wide call id map are kept with it: when one of them resolves
+// differently, the body is read again.
+const requestDraftCache = new WeakMap();
+
+function requestDrafts(requestBody, callIdMap) {
+    const cacheable = !!requestBody && typeof requestBody === 'object';
+    const cached = cacheable ? requestDraftCache.get(requestBody) : null;
+    if (cached && cached.callNames.every(([id, name]) => callIdMap[id] === name)) {
+        return cached;
+    }
+    const callNames = [];
+    const drafts = extractRequestDrafts(requestBody, (id) => {
+        callNames.push([id, callIdMap[id]]);
+        return callIdMap[id];
+    });
+    const request = {
+        drafts,
+        signatures: drafts.map((draft) => messageSignature(
+            conversationMessage(draft.role, draft.text, draft.options))),
+        callNames,
+    };
+    if (cacheable) requestDraftCache.set(requestBody, request);
+    return request;
+}
+
 export function buildConversationView(entries, anchorID, options) {
     if (!Array.isArray(entries) || entries.length === 0) return { messages: [], entryIDs: [] };
     const anchorRequestStep = options && options.anchorRequestStep != null
@@ -1232,7 +1446,7 @@ export function buildConversationView(entries, anchorID, options) {
     sorted.forEach((entry) => {
         const rb = entry.data && entry.data.request_body ? entry.data.request_body : null;
         const rsb = entry.data && entry.data.response_body ? entry.data.response_body : null;
-        collectCallIds(callIdMap, rb, rsb);
+        Object.assign(callIdMap, requestCallIds(rb), responseCallIds(rsb));
     });
 
     const messages = [];
@@ -1244,16 +1458,11 @@ export function buildConversationView(entries, anchorID, options) {
     // How many leading messages are the anchor's request rendered at a
     // rewrite step; 0 when it renders the original request.
     let anchorPreviewLength = 0;
+    // How many messages the anchor's original request holds: a later
+    // snapshot that repeats that request starts with the same ones.
+    let anchorOriginalLength = 0;
     let idx = 0;
     const anchorIndex = sorted.findIndex((entry) => entry.id === anchorID);
-
-    const signature = (message) => JSON.stringify({
-        role: message.role,
-        text: message.text,
-        toolCalls: message.toolCalls,
-        functionName: message.functionName,
-        functionCallID: message.functionCallID,
-    });
 
     sorted.forEach((entry, entryIndex) => {
         const isAnchor = entry.id === anchorID;
@@ -1264,7 +1473,7 @@ export function buildConversationView(entries, anchorID, options) {
         const isFullSnapshot = lineage !== null;
         const retainsAnchor = isAfterAnchor && isFullSnapshot &&
             !!anchorLineage && anchorLineage.length > 0 &&
-            anchorLineage.every((value, i) => lineage[i] === value);
+            anchorLineage.every((value, i) => lineageKey(lineage[i]) === value);
         // The previewed (anchor) entry renders its request at the selected
         // rewrite step — by default the final shape sent to the provider.
         // Branch/lineage bookkeeping below intentionally stays on the
@@ -1275,18 +1484,10 @@ export function buildConversationView(entries, anchorID, options) {
         // contributes only the turns it adds. Rendering it whole would put
         // the anchor's original request back in place of the selected step.
         const extendsAnchorPreview = retainsAnchor && anchorPreviewLength > 0;
-        let requestBody = originalRequestBody;
-        if (isAnchor && anchorRequestStep !== '') {
-            requestBody = conversationRequestStepBody(entry, anchorRequestStep) || originalRequestBody;
-        } else if (extendsAnchorPreview) {
-            requestBody = requestBodyAfterLineage(originalRequestBody, anchorLineage.length);
-        }
+        const requestBody = isAnchor && anchorRequestStep !== ''
+            ? conversationRequestStepBody(entry, anchorRequestStep) || originalRequestBody
+            : originalRequestBody;
         const responseBody = entry.data && entry.data.response_body ? entry.data.response_body : null;
-        const requestStart = messages.length;
-        const cachedPrompt = (text, sourceSegments) =>
-            measurePromptCache(text, sourceSegments);
-        const cachedToolCalls = (toolCalls) =>
-            measureToolCallPromptCache(toolCalls);
         const message = (role, text, {
             toolCalls,
             functionName,
@@ -1306,112 +1507,7 @@ export function buildConversationView(entries, anchorID, options) {
             toolPromptCache,
         });
 
-        if (requestBody && requestBody.system !== undefined) {
-            const text = extractText(requestBody.system);
-            if (text) messages.push(message('system', text, {
-                promptCache: cachedPrompt(text, extractTextSegments(requestBody.system)),
-            }));
-        }
-        if (requestBody && requestBody.instructions !== undefined) {
-            const text = extractText(requestBody.instructions);
-            if (text) messages.push(message('system', text, {
-                promptCache: cachedPrompt(text, extractTextSegments(requestBody.instructions)),
-            }));
-        }
-
-        if (requestBody && Array.isArray(requestBody.messages)) {
-            requestBody.messages.forEach((m) => {
-                if (!m) return;
-                const role = (m.role || 'user').toLowerCase();
-                if (role === 'tool') {
-                    const text = extractText(m.content);
-                    const fnName = m.name || callIdMap[m.tool_call_id] || '';
-                    if (text) messages.push(message('function_result', text, {
-                        functionName: fnName,
-                        functionCallID: m.tool_call_id || '',
-                        promptCache: cachedPrompt(text, extractTextSegments(m.content)),
-                    }));
-                    return;
-                }
-                if (role === 'assistant') {
-                    const text = extractMessageText(m);
-                    const toolCalls = [
-                        ...extractToolCallsList(m.tool_calls),
-                        ...extractContentToolCalls(m.content),
-                    ];
-                    if (text || toolCalls.length > 0) {
-                        const promptCache = cachedPrompt(text, extractTextSegments(m.content));
-                        messages.push(message(role, text, {
-                            toolCalls,
-                            promptCache,
-                            toolPromptCache: cachedToolCalls(toolCalls),
-                        }));
-                    }
-                    return;
-                }
-                extractContentToolResults(m.content).forEach((result) => {
-                    if (!result.text) return;
-                    messages.push(message('function_result', result.text, {
-                        functionName: callIdMap[result.id] || '',
-                        functionCallID: result.id,
-                        promptCache: cachedPrompt(result.text, [result.text]),
-                    }));
-                });
-                const text = extractMessageText(m);
-                if (text) messages.push(message(role, text, {
-                    promptCache: cachedPrompt(text, extractTextSegments(m.content)),
-                }));
-            });
-        }
-
-        if (requestBody && requestBody.input !== undefined) {
-            if (Array.isArray(requestBody.input)) {
-                requestBody.input.forEach((item) => {
-                    if (!item || typeof item !== 'object') return;
-                    if (item.type === 'function_call_output' || item.type === 'tool_result') {
-                        const isToolResult = item.type === 'tool_result';
-                        const output = isToolResult ? item.content : item.output;
-                        const callID = isToolResult
-                            ? item.tool_use_id || item.call_id || ''
-                            : item.call_id || '';
-                        const text = typeof output === 'string' ? output : extractText(output);
-                        if (text) messages.push(message('function_result', text, {
-                            functionName: callIdMap[callID] || item.name || '',
-                            functionCallID: callID,
-                            promptCache: cachedPrompt(
-                                text,
-                                isToolResult ? extractTextSegments(item.content) : [text],
-                            ),
-                        }));
-                    } else if (item.type === 'function_call' || item.type === 'tool_use') {
-                        const toolCalls = extractToolCallsList([item]);
-                        messages.push(message('function_call', '', {
-                            toolCalls,
-                            toolPromptCache: cachedToolCalls(toolCalls),
-                        }));
-                    } else if (item.role) {
-                        const role = String(item.role).toLowerCase();
-                        const text = extractText(item.content);
-                        if (text) messages.push(message(role, text, {
-                            promptCache: cachedPrompt(text, extractTextSegments(item.content)),
-                        }));
-                    }
-                });
-            } else {
-                extractResponsesInputMessages(requestBody.input).forEach((m) => {
-                    if (!m.text) return;
-                    let sourceSegments = [];
-                    if (typeof requestBody.input === 'string') sourceSegments = [requestBody.input];
-                    else if (requestBody.input && typeof requestBody.input === 'object') {
-                        sourceSegments = extractTextSegments(requestBody.input.content);
-                        if (typeof requestBody.input.text === 'string') sourceSegments.push(requestBody.input.text);
-                    }
-                    messages.push(message(m.role, m.text, {
-                        promptCache: cachedPrompt(m.text, sourceSegments),
-                    }));
-                });
-            }
-        }
+        const request = requestDrafts(requestBody, callIdMap);
 
         // Chat-completions and Messages requests are complete conversation
         // snapshots. Treat the newest snapshot as authoritative and preserve
@@ -1421,8 +1517,10 @@ export function buildConversationView(entries, anchorID, options) {
         //
         // Responses requests using previous_response_id/conversation may carry
         // only a delta, so those continue to extend the rendered transcript.
-        const requestMessages = messages.splice(requestStart);
-        const requestSignatures = requestMessages.map(signature);
+        const skipped = extendsAnchorPreview ? anchorOriginalLength : 0;
+        const requestMessages = request.drafts.slice(skipped).map((draft) =>
+            message(draft.role, draft.text, draft.options));
+        const requestSignatures = request.signatures.slice(skipped);
         const parentID = interactionParentID(entry);
         const linkedParent = !!parentID && branchEntryIDSet.has(parentID);
         const previousResponseID = String(originalRequestBody && originalRequestBody.previous_response_id || '').trim();
@@ -1436,7 +1534,7 @@ export function buildConversationView(entries, anchorID, options) {
                 (!isFullSnapshot && !linkedDelta)) return;
         }
         if (isAnchor && isFullSnapshot) {
-            anchorLineage = [...lineage];
+            anchorLineage = lineage.map((value) => lineageKey(value));
         }
 
         const entryID = String(entry.id || '').trim();
@@ -1455,7 +1553,7 @@ export function buildConversationView(entries, anchorID, options) {
         let commonPrefix = 0;
         while (commonPrefix < requestSignatures.length &&
             kept + commonPrefix < historySignatures.length &&
-            requestSignatures[commonPrefix] === historySignatures[kept + commonPrefix]) {
+            sameSignature(requestSignatures[commonPrefix], historySignatures[kept + commonPrefix])) {
             commonPrefix++;
         }
         if (isFullSnapshot) {
@@ -1473,8 +1571,10 @@ export function buildConversationView(entries, anchorID, options) {
             messages.splice(kept, messages.length - kept, ...requestMessages);
             historySignatures = [...historySignatures.slice(0, kept), ...requestSignatures];
             if (kept === 0) {
-                anchorPreviewLength = isAnchor && requestBody !== originalRequestBody
-                    ? requestMessages.length
+                const previewsStep = isAnchor && requestBody !== originalRequestBody;
+                anchorPreviewLength = previewsStep ? requestMessages.length : 0;
+                anchorOriginalLength = previewsStep
+                    ? requestDrafts(originalRequestBody, callIdMap).drafts.length
                     : 0;
             }
         } else {
@@ -1482,7 +1582,7 @@ export function buildConversationView(entries, anchorID, options) {
             while (overlap > 0) {
                 const historySuffix = historySignatures.slice(-overlap);
                 const requestPrefix = requestSignatures.slice(0, overlap);
-                if (historySuffix.every((value, i) => value === requestPrefix[i])) break;
+                if (historySuffix.every((value, i) => sameSignature(value, requestPrefix[i]))) break;
                 overlap--;
             }
             messages.push(...requestMessages.slice(overlap));
@@ -1511,7 +1611,7 @@ export function buildConversationView(entries, anchorID, options) {
                 if (text || toolCalls.length > 0) {
                     const responseMessage = message(role, text, { toolCalls });
                     messages.push(responseMessage);
-                    historySignatures.push(signature(responseMessage));
+                    historySignatures.push(messageSignature(responseMessage));
                 }
             }
         }
@@ -1524,7 +1624,7 @@ export function buildConversationView(entries, anchorID, options) {
                         toolCalls: extractToolCallsList([item]),
                     });
                     messages.push(responseMessage);
-                    historySignatures.push(signature(responseMessage));
+                    historySignatures.push(messageSignature(responseMessage));
                     return;
                 }
                 const role = (item.role || 'assistant').toLowerCase();
@@ -1532,7 +1632,7 @@ export function buildConversationView(entries, anchorID, options) {
                 if (text) {
                     const responseMessage = message(role, text);
                     messages.push(responseMessage);
-                    historySignatures.push(signature(responseMessage));
+                    historySignatures.push(messageSignature(responseMessage));
                 }
             });
         }
@@ -1547,7 +1647,7 @@ export function buildConversationView(entries, anchorID, options) {
             if (text || toolCalls.length > 0) {
                 const responseMessage = message(role, text, { toolCalls });
                 messages.push(responseMessage);
-                historySignatures.push(signature(responseMessage));
+                historySignatures.push(messageSignature(responseMessage));
             }
         }
 

@@ -14,6 +14,8 @@ import (
 type UsageStore interface {
 	// WriteBatch writes multiple usage entries to storage.
 	// This is called by the Logger when flushing buffered entries.
+	// An error with a FailedEntryIDs() ([]string, bool) method names the
+	// entries that were not stored; the Logger treats the rest as stored.
 	WriteBatch(ctx context.Context, entries []*UsageEntry) error
 
 	// Flush forces any pending writes to complete.
@@ -142,6 +144,10 @@ type UsageEntry struct {
 	// read it to show the entry in their live log view. The logger sets it
 	// when it flushes, so it is nil until then.
 	Stamp *storage.WriteStamp `json:"-" bson:",inline"`
+
+	// billabilityDecided is set once a BillableTap looked the provider up, so
+	// an entry stamped for the response is recorded with that decision.
+	billabilityDecided bool
 }
 
 // Config holds usage tracking configuration
