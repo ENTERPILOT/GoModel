@@ -206,7 +206,8 @@ models:
 #   tool_discovery: off # env: MCP_TOOL_DISCOVERY
 #   # Configured provider names whose own hosted MCP servers to expose, using the
 #   # provider's API key. Default: none (each call costs on that key). Supported:
-#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys).
+#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys);
+#   # aimlapi -> aimlapi-mcp (only with the default https://api.aimlapi.com base URL).
 #   # A server in `servers` with the same slug replaces the provider-hosted one.
 #   provider_servers: [] # env: MCP_PROVIDER_SERVERS (comma-separated)
 #   servers:
@@ -781,6 +782,11 @@ providers:
     type: together
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
+
+  aimlapi:
+    type: aimlapi
+    api_key: "${AIMLAPI_API_KEY}"
+    # base_url defaults to "https://api.aimlapi.com/v1".
 
   trustedrouter:
     type: trustedrouter

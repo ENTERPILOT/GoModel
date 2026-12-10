@@ -74,6 +74,7 @@ support, not every individual model capability exposed by an upstream provider.
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` optional) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
@@ -189,6 +190,14 @@ support, not every individual model capability exposed by an upstream provider.
   Chutes' shared LLM endpoint does not expose embeddings. Passthrough support
   requires explicit operator opt-in by adding `chutes` to
   `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **AI/ML API** — defaults to `https://api.aimlapi.com/v1` and discovers model
+  IDs, names, and context limits from the live `/v1/models` catalog. The
+  catalog also lists image, video, audio, and realtime models; GoModel keeps
+  only the chat completion and embedding entries. `/v1/responses` requests are
+  translated to chat completions. Passthrough support requires explicit
+  operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
+  hosted MCP server can be exposed with `mcp.provider_servers` (see
+  [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token
   pricing from the live `/v1/models` catalog, including routing presets such as
