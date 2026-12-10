@@ -177,14 +177,16 @@ support, not every individual model capability exposed by an upstream provider.
   `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
-  [build.nvidia.com](https://build.nvidia.com/). GoModel discovers models at
-  `https://integrate.api.nvidia.com/v1/models` and uses their full IDs for
-  chat, streaming and embeddings. GoModel translates Responses requests through
-  chat. NVIDIA's retrieval embedding models require `input_type` (`query` or
-  `passage`), which GoModel forwards unchanged. NVIDIA serves the model list
-  without checking the key, so a wrong key fails on the first request, not at
-  startup. The list is not limited to chat and embedding models; set
-  `NVIDIA_NIM_MODELS` to expose only the ones you use.
+  [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
+  models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
+  changes the base URL. GoModel uses the full model IDs for chat, streaming and
+  embeddings, and translates Responses requests through chat. NVIDIA's
+  retrieval embedding models require `input_type` (`query` or `passage`), which
+  GoModel forwards unchanged. NVIDIA serves the model list without checking the
+  key, so a wrong key fails on the first request, not at startup. The list is
+  not limited to chat and embedding models; with the default `allowlist`
+  [models mode](/advanced/config-yaml#models-modes), `NVIDIA_NIM_MODELS`
+  exposes only the IDs you list.
 - **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
   discovers models at
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
