@@ -41,15 +41,6 @@ func NormalizeDecision(d pluginapi.Decision) pluginapi.Decision {
 	return d
 }
 
-// MergeDecision returns the more severe of two decisions; on a tie the first
-// one wins so step order decides.
-func MergeDecision(current, next pluginapi.Decision) pluginapi.Decision {
-	if Severity(next.Action) > Severity(current.Action) {
-		return next
-	}
-	return current
-}
-
 // BlockError renders a block decision as the gateway error the client sees.
 // defaultStatus is used when the decision has no status (400 for request
 // phases, 502 for response phases) or one outside 400-599: a plugin may

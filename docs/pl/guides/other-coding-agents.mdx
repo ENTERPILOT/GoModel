@@ -1,0 +1,196 @@
+---
+title: "Cline, Roo Code i Kilo Code: konfiguracja kompatybilna z OpenAI"
+sidebarTitle: "Inni agenci"
+description: "Podłącz Cline, Roo Code, Kilo Code i innych kompatybilnych z OpenAI agentów programistycznych do GoModel przez standardowy endpoint /v1 i jeden klucz gatewaya."
+icon: "bot"
+keywords: ["Cline", "Roo Code", "Kilo Code", "agenci programistyczni", "coding agents", "kompatybilny z OpenAI", "OpenAI-compatible", "przewodnik konfiguracji", "setup guide"]
+---
+
+Cline, Roo Code, Kilo Code i większość innych agentów programistycznych łączy się
+z GoModel przez standardowe API kompatybilne z OpenAI. Dla OpenCode zobacz
+[przewodnik po OpenCode](/pl/guides/opencode).
+
+Przepływ:
+
+`Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
+
+## Zanim zaczniesz
+
+- Wybierz klucz główny GoModel, na przykład `change-me`.
+- Uruchom GoModel z kluczem co najmniej jednego upstreamowego providera.
+- Używaj standardowego adresu GoModel `http://localhost:8080/v1`, chyba że Twój klient
+  wprost wymaga pełnego URL-a endpointu.
+
+## 1. Uruchom GoModel
+
+Uruchom GoModel z kluczem głównym i co najmniej jednym upstreamowym providerem:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+<Note>
+  Możesz zamienić `OPENAI_API_KEY` na klucz innego providera, jeśli to z niego korzystają
+  Twoje docelowe modele. Ważne jest, aby GoModel miał skonfigurowanego co najmniej jednego
+  upstreamowego providera.
+</Note>
+
+## 2. Sprawdź API kompatybilne z OpenAI
+
+<CodeGroup>
+
+```bash curl
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4.1-mini",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Reply with exactly ok"
+      }
+    ]
+  }'
+```
+
+```python Python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="change-me")
+
+completion = client.chat.completions.create(
+    model="gpt-4.1-mini",
+    messages=[{"role": "user", "content": "Reply with exactly ok"}],
+)
+
+print(completion.choices[0].message.content)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: "change-me",
+});
+
+const completion = await client.chat.completions.create({
+  model: "gpt-4.1-mini",
+  messages: [{ role: "user", content: "Reply with exactly ok" }],
+});
+
+console.log(completion.choices[0].message.content);
+```
+
+</CodeGroup>
+
+Jeśli gateway jest poprawnie podłączony, odpowiedź będzie zawierać `ok`.
+
+## 3. Skonfiguruj swojego agenta programistycznego
+
+### Cline
+
+W Cline wybierz:
+
+- API Provider: `OpenAI Compatible`
+- Base URL: `http://localhost:8080/v1`
+- API Key: `change-me`
+- Model ID: model zwracany przez `GET /v1/models`
+
+Jak dalej korzystać z modeli swojego konta Cline, opisuje sekcja
+[Śledzenie wbudowanych modeli agenta](#śledzenie-wbudowanych-modeli-agenta).
+
+### Roo Code
+
+W Roo Code wybierz:
+
+- API Provider: `OpenAI Compatible`
+- Base URL: `http://localhost:8080/v1`
+- API Key: `change-me`
+- Model ID: model zwracany przez `GET /v1/models`
+
+<Note>
+  Roo Code wymaga natywnego tool callingu. Wybierz model i ścieżkę providera, które
+  obsługują tool calling kompatybilny z OpenAI.
+</Note>
+
+### Kilo Code
+
+W Kilo Code wybierz:
+
+- API Provider: `OpenAI Compatible`
+- Base URL: `http://localhost:8080/v1`
+- API Key: `change-me`
+- Model ID: model zwracany przez `GET /v1/models`
+
+Kilo Code obsługuje też pełny URL endpointu, jeśli go potrzebujesz:
+
+```text
+http://localhost:8080/v1/chat/completions
+```
+
+Zacznij od prostszego bazowego URL-a i przełącz się na pełny URL endpointu tylko wtedy,
+gdy wymaga tego Twoja konfiguracja.
+
+## 4. Uruchom testowy prompt
+
+W przypadku Cline, Roo Code i Kilo Code zapisz powyższe ustawienia providera i wyślij
+krótki prompt, na przykład:
+
+```text
+Reply with exactly ok and no punctuation.
+```
+
+## 5. Sprawdź ruch w GoModel
+
+Otwórz stronę „Requesty” w dashboardzie GoModel:
+
+[http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
+
+To najszybszy sposób, aby potwierdzić, że Twój agent programistyczny dociera do GoModel,
+i przejrzeć każdą interakcję. W tym samym dashboardzie możesz na bieżąco
+śledzić ruch i użycie GoModel.
+
+## Śledzenie wbudowanych modeli agenta
+
+Gdy wybierasz wbudowanego providera agenta (jego własne konto, kredyty lub
+subskrypcję), agent wywołuje tę usługę bezpośrednio i GoModel nigdy nie widzi
+tego ruchu. Żeby zachować te modele i mimo to rejestrować ich użycie, dodaj tę
+samą usługę do GoModel jako providera i skieruj agenta na GoModel:
+
+`Agent -> GoModel -> usługa modeli agenta`
+
+| Wbudowany provider | Provider GoModel | Konfiguracja |
+| ------------------ | ---------------- | ------------ |
+| Cline (kredyty) i ClinePass | `cline` | [Cline](/pl/providers/cline) |
+| OpenCode Go | `opencode_go` | [OpenCode Go](/pl/providers/opencode-go) |
+| Kilo Gateway (Kilo Code) | `kilo` | [Przegląd providerów](/pl/providers/overview) |
+| GitHub Copilot | `github-copilot` | [GitHub Copilot](/pl/providers/github-copilot) |
+| Subskrypcja ChatGPT (Codex) | `chatgpt` | [Codex](/pl/guides/codex) |
+| Subskrypcja Claude (Claude Code) | `anthropic` | [Claude Code](/pl/guides/claude-code) |
+| Kimi Code | `kimicode` | [Kimi Code CLI](/pl/guides/kimi-code-cli) |
+
+Na przykład, żeby Cline dalej używał modelu rozliczanego na Twoim koncie Cline,
+uruchom GoModel z `CLINE_API_KEY` i ustaw w Cline Model ID na
+`cline/anthropic/claude-sonnet-4-6`.
+
+Działa to tylko dla usług, które wydają dane uwierzytelniające, jakie można
+skonfigurować w GoModel. Wbudowanych modeli bez takich danych, na przykład
+modeli Cursora, nie da się kierować przez GoModel, a katalog pay-as-you-go
+OpenCode Zen nie ma jeszcze dedykowanego providera.
+
+## Obecny status
+
+- Cline, Roo Code i Kilo Code korzystają z tego samego modelu konfiguracji kompatybilnej z OpenAI
+- Roo Code wymaga od wybranego modelu obsługi natywnego tool callingu
+- Kilo Code może używać bazowego URL-a lub pełnego URL-a endpointu
+
+## Materiały źródłowe
+
+- Dokumentacja providera kompatybilnego z OpenAI w Cline: [OpenAI Compatible](https://docs.cline.bot/provider-config/openai-compatible)
+- Dokumentacja providera kompatybilnego z OpenAI w Roo Code: [OpenAI Compatible](https://docs.roocode.com/providers/openai-compatible)
+- Dokumentacja providera kompatybilnego z OpenAI w Kilo Code: [OpenAI Compatible](https://kilo.ai/docs/providers/openai-compatible)

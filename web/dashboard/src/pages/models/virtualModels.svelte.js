@@ -4,6 +4,7 @@
 
 import { errorMessage, getJSON, sendJSON } from "$lib/api/client.js";
 import { flash } from "$lib/stores/flash.svelte.js";
+import { access } from "$lib/stores/access.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { modelsStore } from "$lib/stores/models.svelte.js";
 import {
@@ -25,10 +26,20 @@ import {
 } from "./modelIdentity.js";
 import { computeRenderStep, initialRenderStep } from "./renderBatching.js";
 import { modelAccessStateClass, splitVirtualModelViews } from "./routing.js";
-import { buildAliasTogglePayload, buildModelTogglePayload } from "./vmForm.js";
+import {
+  buildAliasTogglePayload,
+  buildModelTogglePayload,
+  timeoutPayloadFields,
+} from "./vmForm.js";
 
 class VirtualModelsStore {
   virtualModelsAvailable = $state(true);
+
+  // editable gates every control that changes a virtual model or an access
+  // override: the feature is on and the credential holds models:write.
+  get editable() {
+    return this.virtualModelsAvailable && access.canGlobally("models:write");
+  }
   aliases = $state([]);
   modelOverrideViews = $state([]);
   modelRenderLimit = $state(0);
@@ -451,6 +462,7 @@ class VirtualModelsStore {
         description: String(alias.description || "").trim(),
         enabled: alias.enabled !== false,
         ...(alias.slowdown != null ? { slowdown: Number(alias.slowdown) } : {}),
+        ...timeoutPayloadFields(alias),
         ...(alias.reasoning_effort
           ? { reasoning_effort: alias.reasoning_effort }
           : {}),

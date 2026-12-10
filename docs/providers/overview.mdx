@@ -66,12 +66,15 @@ support, not every individual model capability exposed by an upstream provider.
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + GCP credentials | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
+| CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
+| AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` optional) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` optional) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Cline | `CLINE_API_KEY` (`CLINE_BASE_URL` optional) | `anthropic/claude-sonnet-4-6` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Cline](/providers/cline) |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
@@ -158,19 +161,44 @@ support, not every individual model capability exposed by an upstream provider.
   AWS and selects the required `/openai/v1/responses` upstream path.
 - **Fireworks AI** — model IDs are account-scoped paths such as
   `accounts/fireworks/models/gpt-oss-120b`; use them verbatim in requests and
-  in `FIREWORKS_MODELS`.
-- **ElevenLabs** — a voice-only provider: `/v1/audio/speech` (text-to-speech)
-  and `/v1/audio/transcriptions` (speech-to-text) are supported, but chat,
-  `/v1/responses`, and embeddings are not (the ❌s above reflect that, not a
-  gateway limitation). The OpenAI `voice` field must be an ElevenLabs
+  in `FIREWORKS_MODELS`. Chat completion requests include the detected
+  [session id](/features/session-keeping) in the `x-session-affinity` header;
+  requests without a detected session omit the header.
+- **ElevenLabs** — a voice-only provider: `/v1/audio/speech` (text-to-speech),
+  `/v1/audio/transcriptions` (speech-to-text), and `/v1/realtime` (Scribe
+  Realtime transcription) are supported, but chat, `/v1/responses`, and
+  embeddings are not (the ❌s above reflect that, not a gateway limitation). The OpenAI `voice` field must be an ElevenLabs
   voice_id. See the [ElevenLabs guide](/providers/elevenlabs) for supported
   audio formats and speech-to-text models.
+- **CoreWeave** — set `COREWEAVE_API_KEY` to a CoreWeave Forge API key. GoModel
+  discovers models at `https://api.inference.wandb.ai/v1/models` and uses their
+  full IDs for chat and streaming. GoModel translates Responses requests through
+  chat. For per-request project attribution, add `coreweave` to
+  `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
+  to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
+  discovers models at
+  `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
+  serves `/v1/embeddings` (1024, 512 or 256 dimensions, up to 64 inputs per
+  request) and `assetfeed/assetfeed-ocr-v1` reads the text in images sent as
+  `image_url` parts to `/v1/chat/completions`; it does not stream, so
+  requests with `stream: true` are rejected by GoModel. GoModel has no rerank route, so
+  `assetfeed/assetfeed-rerank-v1` is not listed.
 - **Chutes AI** — defaults to `https://llm.chutes.ai/v1` and discovers its
   current model IDs, context limits, capabilities, and pricing from the live
   catalog. GoModel translates `/v1/responses` requests to chat completions;
   Chutes' shared LLM endpoint does not expose embeddings. Passthrough support
   requires explicit operator opt-in by adding `chutes` to
   `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
+  discovers model IDs, modes, context limits, capabilities, and per-token
+  pricing from the live `/v1/models` catalog, including routing presets such as
+  `trustedrouter/auto`, `trustedrouter/zdr`, `trustedrouter/e2e`,
+  `trustedrouter/fast`, `trustedrouter/cheap`, and `trustedrouter/free`. Chat
+  completions, native stateless `/v1/responses`, and `/v1/embeddings` are
+  supported. When a response reports `usage.cost_microdollars`, GoModel records
+  that charge instead of the catalog price, which for a routing preset is only
+  the lowest price it can route to. Passthrough is not supported.
 - **Meta (Muse Spark)** — the Meta Model API is OpenAI-compatible; set
   `META_API_KEY` and route to `muse-spark-1.1`. Muse Spark models are not in
   the upstream model catalog yet, so declare `context_window` and `pricing`
@@ -264,7 +292,9 @@ support, not every individual model capability exposed by an upstream provider.
   capabilities), and finally a conservative name check for models still
   unclassified: IDs containing `embed` or matching well-known embedding
   families (`bge`, `e5`, `gte`, `minilm`) are categorized as embedding models,
-  and IDs containing `rerank` as reranking models — namespaced IDs like
+  IDs containing `rerank` as reranking models, and IDs with a `tts`,
+  `whisper`, `transcribe`, `asr`, or `stt` token as audio models (an embedding
+  or reranking match wins over an audio token) — namespaced IDs like
   `org/model` are checked by their final path segment. Declare operator
   metadata only when a model stays unclassified after all of this. Categories
   affect dashboard grouping only; `/v1/embeddings`

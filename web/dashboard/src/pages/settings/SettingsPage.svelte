@@ -43,16 +43,19 @@
   <div class="settings-panel">
     <TimezoneSettings />
     <LocaleSelector />
-    {#if access.loaded && !access.scoped}
-      <!-- Gateway-wide settings: hidden for a key scoped to a user path, and
-           not mounted until the scope is known so they never fire requests
-           a scoped credential would be refused. -->
-      <BudgetSettings />
-      <BudgetResetSettings />
-      <TaggingSettings />
-      <RuntimeSettings />
-      <PricingRecalculation />
-      <RuntimeRefresh />
+    {#if access.loaded}
+      <!-- Gateway-wide settings: each section shows only to a credential
+           holding its permission over the whole gateway (so none for a key
+           scoped to a user path), and none is mounted until the scope is
+           known so they never fire requests that would be refused. -->
+      {#if access.canGlobally("budgets:read")}<BudgetSettings />{/if}
+      {#if access.canGlobally("budgets:write")}<BudgetResetSettings />{/if}
+      {#if access.canGlobally("settings:read")}
+        <TaggingSettings />
+        <RuntimeSettings />
+      {/if}
+      {#if access.canGlobally("usage:write")}<PricingRecalculation />{/if}
+      {#if access.canGlobally("providers:write")}<RuntimeRefresh />{/if}
     {/if}
   </div>
 

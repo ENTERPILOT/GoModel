@@ -1,0 +1,177 @@
+---
+title: "Cline、Roo Code 和 Kilo Code：兼容 OpenAI 的配置"
+sidebarTitle: "其他智能体"
+description: "通过标准的 /v1 端点和单个网关密钥，将 Cline、Roo Code、Kilo Code 及其他兼容 OpenAI 的编程智能体连接到 GoModel。"
+icon: "bot"
+keywords: ["Cline", "Roo Code", "Kilo Code", "编程智能体", "coding agents", "兼容 OpenAI", "OpenAI-compatible", "配置指南", "setup guide"]
+---
+
+Cline、Roo Code、Kilo Code 以及大多数其他编程智能体通过标准的兼容 OpenAI 的 API 连接到 GoModel。OpenCode 请参阅 [OpenCode 指南](/zh/guides/opencode)。
+
+流程：
+
+`Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
+
+## 开始之前
+
+- 选择一个 GoModel 主密钥，例如 `change-me`。
+- 使用至少一个上游提供商密钥启动 GoModel。
+- 使用 GoModel 的标准地址 `http://localhost:8080/v1`，除非您的客户端明确要求填写完整的端点 URL。
+
+## 1. 运行 GoModel
+
+使用主密钥和至少一个上游提供商启动 GoModel：
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+<Note>
+  如果您的目标模型使用其他提供商，可以将 `OPENAI_API_KEY` 替换为相应提供商的密钥。关键在于 GoModel 至少配置了一个上游提供商。
+</Note>
+
+## 2. 确认兼容 OpenAI 的 API
+
+<CodeGroup>
+
+```bash curl
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4.1-mini",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Reply with exactly ok"
+      }
+    ]
+  }'
+```
+
+```python Python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="change-me")
+
+completion = client.chat.completions.create(
+    model="gpt-4.1-mini",
+    messages=[{"role": "user", "content": "Reply with exactly ok"}],
+)
+
+print(completion.choices[0].message.content)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: "change-me",
+});
+
+const completion = await client.chat.completions.create({
+  model: "gpt-4.1-mini",
+  messages: [{ role: "user", content: "Reply with exactly ok" }],
+});
+
+console.log(completion.choices[0].message.content);
+```
+
+</CodeGroup>
+
+如果网关连接正确，响应中会包含 `ok`。
+
+## 3. 配置您的编程智能体
+
+### Cline
+
+在 Cline 中选择：
+
+- API Provider：`OpenAI Compatible`
+- Base URL：`http://localhost:8080/v1`
+- API Key：`change-me`
+- Model ID：`GET /v1/models` 返回的某个模型
+
+如需继续使用 Cline 账号的模型，请参见[追踪智能体的内置模型](#追踪智能体的内置模型)。
+
+### Roo Code
+
+在 Roo Code 中选择：
+
+- API Provider：`OpenAI Compatible`
+- Base URL：`http://localhost:8080/v1`
+- API Key：`change-me`
+- Model ID：`GET /v1/models` 返回的某个模型
+
+<Note>
+  Roo Code 需要原生工具调用。请选择支持兼容 OpenAI 工具调用的模型和提供商路径。
+</Note>
+
+### Kilo Code
+
+在 Kilo Code 中选择：
+
+- API Provider：`OpenAI Compatible`
+- Base URL：`http://localhost:8080/v1`
+- API Key：`change-me`
+- Model ID：`GET /v1/models` 返回的某个模型
+
+如有需要，Kilo Code 也支持填写完整的端点 URL：
+
+```text
+http://localhost:8080/v1/chat/completions
+```
+
+请先使用更简单的基础 URL，只有在您的环境确实需要时才改用完整的端点 URL。
+
+## 4. 运行测试提示词
+
+对于 Cline、Roo Code 和 Kilo Code，请保存上述提供商设置，然后发送一个简单的提示词，例如：
+
+```text
+Reply with exactly ok and no punctuation.
+```
+
+## 5. 在 GoModel 中查看流量
+
+打开 GoModel 控制台的“请求”页面：
+
+[http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
+
+这是确认编程智能体已连接到 GoModel 并查看每次交互的最快方式。在同一个控制台中，您还可以持续跟踪 GoModel 的流量和用量。
+
+## 追踪智能体的内置模型
+
+当您选择智能体的内置提供商（它自己的账号、额度或订阅）时，智能体会直接调用该服务，GoModel 完全看不到这些流量。要保留这些模型并仍然记录其用量，请把同一个服务作为提供商添加到 GoModel，并让智能体改为指向 GoModel：
+
+`Agent -> GoModel -> 智能体的模型服务`
+
+| 内置提供商 | GoModel 提供商 | 配置 |
+| ---------- | -------------- | ---- |
+| Cline（额度）和 ClinePass | `cline` | [Cline](/zh/providers/cline) |
+| OpenCode Go | `opencode_go` | [OpenCode Go](/zh/providers/opencode-go) |
+| Kilo Gateway（Kilo Code） | `kilo` | [提供商概览](/zh/providers/overview) |
+| GitHub Copilot | `github-copilot` | [GitHub Copilot](/zh/providers/github-copilot) |
+| ChatGPT 订阅（Codex） | `chatgpt` | [Codex](/zh/guides/codex) |
+| Claude 订阅（Claude Code） | `anthropic` | [Claude Code](/zh/guides/claude-code) |
+| Kimi Code | `kimicode` | [Kimi Code CLI](/zh/guides/kimi-code-cli) |
+
+例如，要让 Cline 继续使用计入您 Cline 账号的模型，请使用 `CLINE_API_KEY` 启动 GoModel，并将 Cline 的 Model ID 设置为 `cline/anthropic/claude-sonnet-4-6`。
+
+这只适用于提供可在 GoModel 中配置的凭据的服务。没有这类凭据的内置模型（例如 Cursor 的内置模型）无法经由 GoModel 转发，OpenCode Zen 的按量付费目录目前也还没有专门的提供商。
+
+## 当前状态
+
+- Cline、Roo Code 和 Kilo Code 遵循相同的兼容 OpenAI 的配置方式
+- Roo Code 需要所选模型支持原生工具调用
+- Kilo Code 既可以使用基础 URL，也可以使用完整的端点 URL
+
+## 参考
+
+- Cline 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://docs.cline.bot/provider-config/openai-compatible)
+- Roo Code 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://docs.roocode.com/providers/openai-compatible)
+- Kilo Code 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://kilo.ai/docs/providers/openai-compatible)
