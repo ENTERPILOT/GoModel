@@ -858,6 +858,10 @@ niż 64 KiB. O skutku awarii decyduje `fail_mode` reguły:
   requestów. Wybierz to tylko wtedy, gdy dostępność jest ważniejsza niż
   inspekcja.
 
+`fail_mode` nie zależy od `action`: reguła w trybie shadow (`action: warn`)
+nadal odrzuca requesty, gdy serwer nie działa, chyba że ma też ustawione
+`fail_mode: open`.
+
 GoModel wysyła też test połączenia z protokołu (ramkę `prompt` z
 `source.application` równym `config-test`, która niesie jedną stałą wiadomość
 testową zamiast treści z requestu) przy budowaniu guardraila i przy każdym odświeżeniu guardraili, domyślnie co minutę. Bez
@@ -874,16 +878,16 @@ Body ma kształt ramki z protokołu, z tymi wartościami:
 
 | Pole | Wartość |
 | --- | --- |
-| `request_id` | Nowy dla każdej ramki; równy `webhook-id` i zapisywany w logu requestów jako `hook_request_id`, obok `reference_id` z werdyktu. |
+| `request_id` | Nowy dla każdej ramki; równy `webhook-id` i zapisywany w logu requestów jako `hook_request_id`, obok `reference_id` z werdyktu. Gdy ramka nie dostanie werdyktu, dla tej fazy nie jest zapisywany żaden identyfikator. |
 | `actor` | `{"type": "user", "id": <ID klucza API>}`; nigdy sam klucz. |
 | `source.application` | `gomodel` |
 | `model`, `session_id` | Rozwiązany model providera i wykryta sesja albo `null`. |
 | `metadata` | `gomodel_request_id`, `gomodel_user_path`, `gomodel_provider`. |
-| `messages` | Tekst, wywołania narzędzi i wyniki narzędzi. Każda część z obrazem, dźwiękiem lub plikiem staje się blokiem `attachment` bez treści: jej bajty nigdy nie są wysyłane, podobnie jak definicje narzędzi i pozostałe parametry requestu. Treść, której GoModel nie modeluje, na przykład element reasoning z `/v1/responses`, jest wysyłana jako `attachment` z jej JSON-em w polu `text`. |
+| `messages` | Tekst, wywołania narzędzi i wyniki narzędzi. Każda część z obrazem, dźwiękiem lub plikiem staje się blokiem `attachment` bez treści, a w wyniku narzędzia znacznikiem takim jak `[image]`: jej bajty nigdy nie są wysyłane, podobnie jak definicje narzędzi i pozostałe parametry requestu. Treść, której GoModel nie modeluje, na przykład element reasoning z `/v1/responses`, jest wysyłana jako `attachment` z jej JSON-em w polu `text`. |
 
 GoModel nie wyciąga tekstu z plików. Serwer, który nie może przepuścić pliku
 ani obrazu bez przeczytania, może odrzucać każdy `attachment`, którego `text`
-ma wartość `null`.
+ma wartość `null`, oraz każdy wynik narzędzia z takim znacznikiem.
 
 Dwie rzeczy różnią się od ramek wysyłanych przez Anthropic:
 

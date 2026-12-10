@@ -850,6 +850,10 @@ status (a redirect included), or a body that is unreadable or larger than
   in the request log. Choose it only when availability matters more than
   inspection.
 
+The fail mode does not follow `action`: a rule in shadow mode
+(`action: warn`) still rejects requests while the server is down, unless it
+also sets `fail_mode: open`.
+
 GoModel also sends the protocol's connection test (a `prompt` frame with
 `source.application` set to `config-test`, carrying one fixed test message
 instead of anything from a request) when the guardrail is built and on every guardrail refresh, one minute by default.
@@ -866,16 +870,16 @@ The body follows the protocol's frame, with these values:
 
 | Field | Value |
 | --- | --- |
-| `request_id` | New for every frame; equals `webhook-id` and is stored in the request log as `hook_request_id`, next to the verdict's `reference_id`. |
+| `request_id` | New for every frame; equals `webhook-id` and is stored in the request log as `hook_request_id`, next to the verdict's `reference_id`. When a frame gets no verdict, no ID is stored for that phase. |
 | `actor` | `{"type": "user", "id": <API key ID>}`; never the key itself. |
 | `source.application` | `gomodel` |
 | `model`, `session_id` | The resolved provider model and the detected session, or `null`. |
 | `metadata` | `gomodel_request_id`, `gomodel_user_path`, `gomodel_provider`. |
-| `messages` | Text, tool calls, and tool results. Each image, audio, or file part becomes an `attachment` block without content: its bytes are never sent, and neither are tool definitions or other request parameters. Content GoModel does not model, such as a `/v1/responses` reasoning item, is sent as an `attachment` with its JSON as `text`. |
+| `messages` | Text, tool calls, and tool results. Each image, audio, or file part becomes an `attachment` block without content, or inside a tool result a marker such as `[image]`: its bytes are never sent, and neither are tool definitions or other request parameters. Content GoModel does not model, such as a `/v1/responses` reasoning item, is sent as an `attachment` with its JSON as `text`. |
 
 GoModel does not extract the text of files. A server that must not let a
 file or an image through unread can deny any `attachment` whose `text` is
-`null`.
+`null`, and any tool result that holds such a marker.
 
 Two things differ from the frames Anthropic sends:
 

@@ -902,6 +902,10 @@ als 64 KiB ist. Das `fail_mode` der Regel entscheidet, was ein Fehler bewirkt:
   Request-Log festgehalten. Wählen Sie das nur, wenn Verfügbarkeit wichtiger
   ist als die Prüfung.
 
+Der `fail_mode` richtet sich nicht nach `action`: Auch eine Regel im
+Shadow-Modus (`action: warn`) lehnt Requests ab, solange der Server nicht
+erreichbar ist, sofern sie nicht zusätzlich `fail_mode: open` setzt.
+
 GoModel sendet außerdem den Verbindungstest des Protokolls (einen
 `prompt`-Frame mit `source.application` gleich `config-test`, der eine feste
 Testnachricht statt Inhalten eines Requests trägt), wenn der Guardrail gebaut wird und bei jedem
@@ -919,16 +923,16 @@ Der Body folgt dem Frame des Protokolls, mit diesen Werten:
 
 | Feld | Wert |
 | --- | --- |
-| `request_id` | Neu für jeden Frame; entspricht `webhook-id` und wird im Request-Log als `hook_request_id` gespeichert, neben der `reference_id` des Urteils. |
+| `request_id` | Neu für jeden Frame; entspricht `webhook-id` und wird im Request-Log als `hook_request_id` gespeichert, neben der `reference_id` des Urteils. Erhält ein Frame kein Urteil, wird für diese Phase keine ID gespeichert. |
 | `actor` | `{"type": "user", "id": <API-Key-ID>}`; niemals der Key selbst. |
 | `source.application` | `gomodel` |
 | `model`, `session_id` | Das aufgelöste Provider-Modell und die erkannte Session, oder `null`. |
 | `metadata` | `gomodel_request_id`, `gomodel_user_path`, `gomodel_provider`. |
-| `messages` | Text, Tool-Calls und Tool-Ergebnisse. Jeder Bild-, Audio- oder Datei-Teil wird zu einem `attachment`-Block ohne Inhalt: Seine Bytes werden nie gesendet, Tool-Definitionen und andere Request-Parameter ebenfalls nicht. Inhalte, die GoModel nicht modelliert, etwa ein Reasoning-Item von `/v1/responses`, werden als `attachment` mit ihrem JSON als `text` gesendet. |
+| `messages` | Text, Tool-Calls und Tool-Ergebnisse. Jeder Bild-, Audio- oder Datei-Teil wird zu einem `attachment`-Block ohne Inhalt, in einem Tool-Ergebnis zu einer Markierung wie `[image]`: Seine Bytes werden nie gesendet, Tool-Definitionen und andere Request-Parameter ebenfalls nicht. Inhalte, die GoModel nicht modelliert, etwa ein Reasoning-Item von `/v1/responses`, werden als `attachment` mit ihrem JSON als `text` gesendet. |
 
 GoModel extrahiert keinen Text aus Dateien. Ein Server, der keine Datei und
 kein Bild ungelesen durchlassen darf, kann jedes `attachment` ablehnen, dessen
-`text` `null` ist.
+`text` `null` ist, und jedes Tool-Ergebnis, das eine solche Markierung enthält.
 
 Zwei Dinge unterscheiden sich von den Frames, die Anthropic sendet:
 
