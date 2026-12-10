@@ -1,6 +1,6 @@
 ---
 title: "Session Keeping"
-description: "Group requests from one client session for sticky load balancing and threaded audit logs"
+description: "Group requests from one client session for sticky load balancing and threaded request logs"
 icon: "pin"
 ---
 
@@ -9,12 +9,13 @@ session — one conversation, one agent task. GoModel detects that session and
 uses it throughout routing and observability:
 
 - **Sticky load balancing** — a load-balanced virtual model routes every
-  request of a session to the target that served it first, which keeps provider
-  prompt caches warm and model behavior consistent mid-conversation.
+  request of a session to the target that served it, which keeps provider
+  prompt caches warm and model behavior consistent mid-conversation. A
+  session that a failover target served stays on that target.
 - **Sticky API-key selection** — when one provider has several keys, every
   request in a detected session uses the same key, preserving provider
   prompt-cache affinity.
-- **Threaded audit logs** — the dashboard's Audit Logs page groups a session's
+- **Threaded request logs** — the dashboard's Requests page groups a session's
   requests into one thread: the latest request as the row, with an expander
   that unfolds the older requests beneath it.
 - **Per-session usage and cost** — usage records carry the same scoped session
@@ -46,14 +47,18 @@ The first matching signal wins:
    both current and legacy formats are parsed), `session_id` (OpenRouter
    convention), `litellm_session_id`, `prompt_cache_key` (Zed and other OpenAI
    clients that reuse a cache key per conversation), and `/v1/responses`
-   `conversation` references.
+   `conversation` references. A `/v1/responses` request that continues a
+   stored response with `previous_response_id` and sends no other signal
+   inherits the session GoModel recorded for that response under the same
+   user path; without one, automatic detection applies.
 
 3. **Automatic detection** — chat and responses requests with no explicit
    signal are grouped by their conversation opening: the model, system
    context, tools, and the messages through the first user turn. Follow-up
    requests resend that prefix unchanged, so an agent that simply replays its
    history (Aider, Cline, Continue, …) still gets a stable session id
-   (`auto-…`) with no client changes.
+   (`auto-…`) with no client changes. Prompt cache markers (`cache_control`)
+   are ignored, because clients move them to the newest message on every turn.
 
 Body-based signals and automatic detection read the complete JSON body of
 chat, responses, and messages requests (chunked requests included), so a long
@@ -75,6 +80,24 @@ saturated, the strategy picks again and the session re-pins — a session is
 never glued to a dead target, and the all-saturated honest-429 behavior is
 unchanged.
 
+The pin follows the target that actually answered. When the pinned target
+fails and a [failover](/features/failover#sessions-stay-on-the-fallback)
+target serves the request, the session re-pins to that target and stays there
+after the original target recovers, so it keeps the prompt cache it warmed
+instead of returning to a cold one. When two concurrent requests of one
+session fail over to different targets, the session settles on one of them.
+
+Under the `failover` strategy a session with no pin starts at the first
+available target, and the first target is never pinned. A session is pinned
+to a lower target when that target answers after the targets above it
+failed, or when it is selected because the targets above it are unavailable
+or saturated; it then stays there under the rules above.
+
+In a chain of virtual models, every round-robin, cost, or failover level on
+the route to the target that answered is re-pinned, so the session stays on
+the same concrete model. Adaptive and plugin levels stay under their route
+selector.
+
 Under the `adaptive` strategy the pin is handed to the route selector, which
 decides on every request whether the session keeps it — whenever more than
 one target is viable. (With a single viable target there is nothing to
@@ -87,7 +110,10 @@ target that is merely *slow* still keeps its session: moving it would throw
 away the provider prompt cache the pin exists to protect. See
 [Intelligent Routing](/pro/intelligent-routing).
 
-Affinity is on by default and can be disabled per redirect:
+Affinity is on by default for every strategy and can be disabled per
+redirect. That turns pinning off and restores the strategy's stateless
+choice — for `strategy: failover`, the first available target on every
+request:
 
 ```yaml
 virtual_models:
@@ -114,15 +140,15 @@ with `session_sticky_keys: false`,
 **Session-sticky API keys**
 checkbox. Requests with no detected session remain round robin.
 
-## Threaded audit logs
+## Threaded request logs
 
-Audit entries record the session id (`session_id`), and the Audit Logs page
+Request log entries record the session id (`session_id`), and the Requests page
 groups them by default ("Group by session" toggle). Each thread shows its
 latest request with a count badge; the expander on the left unfolds the older
 requests. The badge counts the complete session. Filters select which sessions
 appear and which matching request represents each thread.
-`GET /admin/audit/sessions` returns each thread's `request_count` and latest
-matching audit-log entry. `GET /admin/audit/log?session_id=…` returns all
+`GET /admin/request-logs/sessions` returns each thread's `request_count` and latest
+matching request log entry. `GET /admin/request-logs?session_id=…` returns all
 requests in an expanded session.
 
 Each grouped thread also has a usage-chart action. It opens Usage Analytics
@@ -200,10 +226,12 @@ session:
 ```
 
 Credential-bearing headers (`Authorization`, API-key headers, …) are rejected
-as session sources, since the session id is persisted on audit and usage
+as session sources, since the session id is persisted on request log and usage
 records.
 
 **When to change the defaults:** set `SESSION_AUTO_DETECT=false` if you only
 want explicitly-tagged sessions grouped; set `session_affinity: false` on a
 redirect when you prefer strict load spreading over cache affinity (for
-example pure round-robin capacity balancing across identical deployments).
+example pure round-robin capacity balancing across identical deployments), or
+on a `failover` redirect when every request must go to the first available
+target as soon as it recovers.

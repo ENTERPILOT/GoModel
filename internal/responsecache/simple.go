@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +21,18 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
-const embeddingsPath = "/v1/embeddings"
+const (
+	embeddingsPath = "/v1/embeddings"
+	messagesPath   = "/v1/messages"
+)
 
+// cacheablePaths lists the paths whose request body the semantic layer can
+// read. /v1/messages is one of them because it reaches the cache as the chat
+// translation of the Anthropic request.
 var cacheablePaths = map[string]bool{
 	"/v1/chat/completions": true,
 	"/v1/responses":        true,
+	messagesPath:           true,
 	embeddingsPath:         true,
 }
 
@@ -59,7 +67,7 @@ type simpleCacheMiddleware struct {
 
 	partitionByUserPath bool
 
-	hitRecorder func(exchange, []byte, string)
+	hitRecorder hitRecorder
 
 	workers sync.WaitGroup
 	mu      sync.RWMutex
@@ -74,7 +82,7 @@ type exactMissCall struct {
 	err  error
 }
 
-func newSimpleCacheMiddleware(store cache.Store, ttl time.Duration, hitRecorder func(exchange, []byte, string)) *simpleCacheMiddleware {
+func newSimpleCacheMiddleware(store cache.Store, ttl time.Duration, hitRecorder hitRecorder) *simpleCacheMiddleware {
 	m := &simpleCacheMiddleware{
 		store:       store,
 		ttl:         ttl,
@@ -98,15 +106,14 @@ func (m *simpleCacheMiddleware) TryHit(ex exchange, key string, body []byte) (bo
 		return false, nil
 	}
 	if len(cached) > 0 {
+		recordHit := m.hitRecorder.prepare(ex, cached, CacheTypeExact)
 		err := ex.ReplayHit(body, cached, CacheTypeExact)
 		if err != nil && !replayCommitted(err) {
 			slog.Warn("response cache replay failed", "path", path, "cache_type", CacheTypeExact, "err", err)
 			return false, nil
 		}
 		ex.MarkHit(CacheTypeExact)
-		if m.hitRecorder != nil {
-			m.hitRecorder(ex, cached, CacheTypeExact)
-		}
+		recordHit()
 		slog.Info("response cache hit (exact)",
 			"path", path,
 			"request_id", core.GetRequestID(ex.Context()),
@@ -144,24 +151,25 @@ func (m *simpleCacheMiddleware) StoreAfter(ex exchange, key string, body []byte,
 		_, err := m.captureAndStore(ex, key, next)
 		return err
 	}
+	recordHit := m.hitRecorder.prepare(ex, call.data, CacheTypeExact)
 	err := ex.ReplayHit(body, call.data, CacheTypeExact)
 	if err != nil && !replayCommitted(err) {
 		return next()
 	}
 	ex.MarkHit(CacheTypeExact)
-	if m.hitRecorder != nil {
-		m.hitRecorder(ex, call.data, CacheTypeExact)
-	}
+	recordHit()
 	return err
 }
 
 // exactCacheKey derives the exact-cache key for one exchange, scoping the entry
-// to the request's guardrail chain identity and, when partitioning is on, to its
-// effective user path. Lookups, writes and in-flight coalescing all use this key;
-// it is costly for large bodies, so handle derives it once per request.
+// to the request's guardrail chain identity, to the caller's request ceilings
+// and, when partitioning is on, to its effective user path. Lookups, writes and
+// in-flight coalescing all use this key; it is costly for large bodies, so
+// handle derives it once per request.
 func (m *simpleCacheMiddleware) exactCacheKey(ex exchange, body []byte) string {
 	ctx := ex.Context()
 	key := hashRequest(ex.Path(), body, core.GetWorkflow(ctx), core.GetGuardrailsHash(ctx))
+	key = requestCeilingsScopedHash(key, core.RequestCeilingsFromContext(ctx))
 	if m.partitionByUserPath {
 		return userPathPartitionedHash(key, core.UserPathFromContext(ctx))
 	}
@@ -307,6 +315,20 @@ func hashRequest(path string, body []byte, plan *core.Workflow, chainHash string
 	h.Write([]byte{0})
 	h.Write(cacheKeyRequestBody(path, body))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// requestCeilingsScopedHash scopes a cache identity (an exact-cache key or a
+// semantic params hash) to the ceilings the caller's policy puts on the
+// request. A provider adapter applies them after the body the identity is
+// built from (it clamps a token limit it raises or defaults, and an effort it
+// injects), so two requests with one body and different ceilings are answered
+// differently upstream and must not share an entry. Without ceilings the
+// identity is unchanged.
+func requestCeilingsScopedHash(hash string, ceilings core.RequestCeilings) string {
+	if ceilings == (core.RequestCeilings{}) {
+		return hash
+	}
+	return sha256HexOf("request_ceilings\x00" + ceilings.ReasoningEffort + "\x00" + strconv.Itoa(ceilings.OutputTokens) + "\x00" + hash)
 }
 
 // userPathPartitionedHash scopes a cache identity (an exact-cache key or a
