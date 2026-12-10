@@ -151,6 +151,24 @@ func TestSystemOne_AcceptsMultipartRequests(t *testing.T) {
 	assert.Equal(t, "true", provider.lastPassthroughReq.Headers.Get("TypeSafe-Danger-Zone-Images"))
 }
 
+// A key with a user path sends the same form: the file reference check reads
+// the JSON part, not the form around it.
+func TestSystemOne_AcceptsMultipartRequestsFromScopedKeys(t *testing.T) {
+	provider := newSystemOneProvider(systemOneAnswer)
+	srv := scopedObjectServer(provider, nil)
+	contentType, body := systemOneForm(t, multipartRequest, formPart{name: "door-photo", contentType: "image/png", data: pngBytes})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", bytes.NewReader(body))
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+scopeTokenBeta)
+	req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotNil(t, provider.lastPassthroughReq)
+}
+
 func TestSystemOne_RejectsMalformedMultipartRequests(t *testing.T) {
 	provider := newSystemOneProvider(systemOneAnswer)
 	srv := New(provider, &Config{})
