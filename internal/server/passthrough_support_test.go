@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"syscall"
@@ -318,6 +319,62 @@ func TestProxyPassthroughConvertsUnrelayableErrorBody(t *testing.T) {
 			require.NoError(t, proxyPassthroughResponse(c, nil, nil, nil, "anthropic", "anthropic", "messages", info, resp))
 			require.Equal(t, http.StatusBadGateway, rec.Code)
 			assert.Contains(t, rec.Body.String(), `"error"`, "body is not a gateway error envelope")
+		})
+	}
+}
+
+// The ChatGPT Codex backend answers a streaming request with server-sent
+// events and no Content-Type header. The stream the request asked for is
+// still read as one: its usage is recorded and the client is told what it
+// receives. Without the request's "stream": true, an untyped body stays opaque.
+func TestProviderPassthroughRoute_ReadsUntypedStreamTheRequestAskedFor(t *testing.T) {
+	const stream = "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\"}}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.6-sol\",\"usage\":{\"input_tokens\":15,\"output_tokens\":5,\"total_tokens\":20}}}\n\n"
+	tests := []struct {
+		name            string
+		body            string
+		headers         http.Header
+		wantContentType string
+		wantUsage       bool
+	}{
+		{name: "no content type", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"X-Oai-Request-Id": {"req_1"}}, wantContentType: "text/event-stream", wantUsage: true},
+		{name: "empty content type", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {""}}, wantContentType: "text/event-stream", wantUsage: true},
+		{name: "typed stream is unchanged", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}, wantContentType: "text/event-stream; charset=utf-8", wantUsage: true},
+		{name: "another content type is kept", body: `{"model":"gpt-5.6-sol","stream":true}`, headers: http.Header{"Content-Type": {"application/octet-stream"}}, wantContentType: "application/octet-stream"},
+		{name: "request did not ask for a stream", body: `{"model":"gpt-5.6-sol"}`, headers: http.Header{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockProvider{passthroughResponse: &core.PassthroughResponse{
+				StatusCode: http.StatusOK,
+				Headers:    tt.headers,
+				Body:       io.NopCloser(strings.NewReader(stream)),
+			}}
+			usageLog := &collectingUsageLogger{config: usage.Config{Enabled: true}}
+			srv := New(mock, &Config{UsageLogger: usageLog})
+			req := httptest.NewRequest(http.MethodPost, "/p/openai/responses", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			srv.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, stream, rec.Body.String(), "the body is relayed unchanged")
+			if tt.wantContentType != "" {
+				assert.Equal(t, tt.wantContentType, rec.Header().Get("Content-Type"))
+			} else {
+				assert.NotContains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			}
+			if !tt.wantUsage {
+				assert.Empty(t, usageLog.entries)
+				return
+			}
+			require.Len(t, usageLog.entries, 1)
+			assert.Equal(t, "gpt-5.6-sol", usageLog.entries[0].Model)
+			assert.Equal(t, 15, usageLog.entries[0].InputTokens)
+			assert.Equal(t, 5, usageLog.entries[0].OutputTokens)
 		})
 	}
 }

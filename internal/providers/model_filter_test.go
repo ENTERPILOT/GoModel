@@ -201,8 +201,7 @@ func TestSetProviderModelFilterClears(t *testing.T) {
 	registry := NewModelRegistry()
 	registry.SetProviderModelFilter("openrouter", config.ModelFilter{Include: []string{"*:free"}})
 	registry.SetProviderModelFilter("openrouter", config.ModelFilter{})
-	filters := registry.snapshotProviderModelFilters()
-	assert.Empty(t, filters)
+	assert.Empty(t, registry.providerModelFilters)
 }
 
 // End-to-end through Initialize: the filter must narrow what the catalog

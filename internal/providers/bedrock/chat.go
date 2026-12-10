@@ -29,7 +29,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 		return nil, core.NewInvalidRequestError("bedrock chat request is required", nil)
 	}
 
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +55,8 @@ func converseInput(parts converseParts) *bedrockruntime.ConverseInput {
 	return &bedrockruntime.ConverseInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
+		OutputConfig:                 parts.outputCfg,
+		AdditionalModelRequestFields: parts.additional,
 	}
 }
 
@@ -121,23 +123,29 @@ func isCachePointValidationError(err error) bool {
 // converseParts holds the shared pieces of a Converse / ConverseStream request
 // so the two API entry points can stay otherwise independent.
 type converseParts struct {
-	modelID  *string
-	system   []brtypes.SystemContentBlock
-	messages []brtypes.Message
-	infCfg   *brtypes.InferenceConfiguration
-	toolCfg  *brtypes.ToolConfiguration
+	modelID   *string
+	system    []brtypes.SystemContentBlock
+	messages  []brtypes.Message
+	infCfg    *brtypes.InferenceConfiguration
+	toolCfg   *brtypes.ToolConfiguration
+	outputCfg *brtypes.OutputConfig
+	// additional carries the model-specific request members Converse has no
+	// field for, such as Claude's thinking configuration.
+	additional brdoc.Interface
 }
 
 // buildConverseParts translates a core.ChatRequest into the Bedrock Converse
 // shape. Tool definitions and tool_choice are forwarded only for models that
 // accept them; unsupported families will surface their own validation errors.
-func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
+// ctx carries the request ceilings a thinking budget has to stay within.
+func buildConverseParts(ctx context.Context, req *core.ChatRequest) (converseParts, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		return converseParts{}, core.NewInvalidRequestError("bedrock chat request requires a model", nil)
 	}
 
-	system, messages, err := convertMessages(req.Messages)
+	claude, isClaude := claudeModel(model)
+	system, messages, err := convertMessages(req.Messages, isClaude)
 	if err != nil {
 		return converseParts{}, err
 	}
@@ -168,6 +176,10 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 		infCfg.TopP = awssdk.Float32(float32(topP))
 		hasInfCfg = true
 	}
+	if stop := stopSequencesFromExtra(req.ExtraFields); len(stop) > 0 {
+		infCfg.StopSequences = stop
+		hasInfCfg = true
+	}
 	if hasInfCfg {
 		parts.infCfg = infCfg
 	}
@@ -178,10 +190,21 @@ func buildConverseParts(req *core.ChatRequest) (converseParts, error) {
 	}
 	parts.toolCfg = toolCfg
 
+	if isClaude {
+		applyClaudeRequest(ctx, &parts, claude, req)
+	}
+
+	if err := applyResponseFormat(&parts, req.ExtraFields); err != nil {
+		return converseParts{}, err
+	}
+
 	return parts, nil
 }
 
-func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []brtypes.Message, error) {
+// convertMessages maps the conversation onto Converse turns. replayThinking
+// restores the signed thinking blocks of assistant turns, which only Claude
+// models take back.
+func convertMessages(messages []core.Message, replayThinking bool) ([]brtypes.SystemContentBlock, []brtypes.Message, error) {
 	system := make([]brtypes.SystemContentBlock, 0)
 	out := make([]brtypes.Message, 0, len(messages))
 
@@ -235,11 +258,13 @@ func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []b
 			}
 			pendingToolResults = append(pendingToolResults, block)
 		case "user":
-			text := core.ExtractTextContent(msg.Content)
-			if text == "" {
+			blocks, err := convertContent(msg.Content)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(blocks) == 0 {
 				continue
 			}
-			blocks := []brtypes.ContentBlock{&brtypes.ContentBlockMemberText{Value: text}}
 			if isGatewayCachePoint(msg.ExtraFields) {
 				blocks = append(blocks, &brtypes.ContentBlockMemberCachePoint{Value: brtypes.CachePointBlock{Type: brtypes.CachePointTypeDefault}})
 			}
@@ -248,6 +273,9 @@ func convertMessages(messages []core.Message) ([]brtypes.SystemContentBlock, []b
 			blocks, err := convertAssistantMessage(msg)
 			if err != nil {
 				return nil, nil, err
+			}
+			if replayThinking && len(blocks) > 0 {
+				blocks = append(thinkingReplayBlocks(msg.ExtraFields), blocks...)
 			}
 			// A cache point is a boundary after real content, never content by
 			// itself. Bedrock rejects cache-point-only messages.
@@ -303,9 +331,22 @@ func convertToolResultMessage(msg core.Message) (brtypes.ContentBlock, error) {
 	if toolID == "" {
 		return nil, core.NewInvalidRequestError("tool message is missing tool_call_id", nil)
 	}
-	text := core.ExtractTextContent(msg.Content)
-	content := []brtypes.ToolResultContentBlock{
-		&brtypes.ToolResultContentBlockMemberText{Value: text},
+	blocks, err := convertContent(msg.Content)
+	if err != nil {
+		return nil, err
+	}
+	content := make([]brtypes.ToolResultContentBlock, 0, len(blocks))
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case *brtypes.ContentBlockMemberText:
+			content = append(content, &brtypes.ToolResultContentBlockMemberText{Value: b.Value})
+		case *brtypes.ContentBlockMemberImage:
+			content = append(content, &brtypes.ToolResultContentBlockMemberImage{Value: b.Value})
+		}
+	}
+	// An empty tool output is still sent as an (empty) text result.
+	if len(content) == 0 {
+		content = append(content, &brtypes.ToolResultContentBlockMemberText{})
 	}
 	return &brtypes.ContentBlockMemberToolResult{
 		Value: brtypes.ToolResultBlock{
@@ -487,10 +528,11 @@ func convertConverseOutput(model string, out *bedrockruntime.ConverseOutput) *co
 
 	msg := core.ResponseMessage{Role: "assistant"}
 	var textParts []string
+	var reasoning reasoningState
 
 	if out.Output != nil {
 		if mem, ok := out.Output.(*brtypes.ConverseOutputMemberMessage); ok {
-			for _, block := range mem.Value.Content {
+			for i, block := range mem.Value.Content {
 				switch b := block.(type) {
 				case *brtypes.ContentBlockMemberText:
 					if b.Value != "" {
@@ -501,11 +543,14 @@ func convertConverseOutput(model string, out *bedrockruntime.ConverseOutput) *co
 					if err == nil {
 						msg.ToolCalls = append(msg.ToolCalls, call)
 					}
+				case *brtypes.ContentBlockMemberReasoningContent:
+					reasoning.addBlock(i, b.Value)
 				}
 			}
 		}
 	}
 	msg.Content = strings.Join(textParts, "\n\n")
+	msg.ExtraFields = reasoning.messageFields()
 
 	resp.Choices = []core.Choice{{
 		Index:        0,
@@ -588,4 +633,36 @@ func bedrockUsageExtras(u *brtypes.TokenUsage) map[string]any {
 		return nil
 	}
 	return out
+}
+
+// stopSequencesFromExtra maps the OpenAI-compatible stop field (a string or an
+// array of strings, carried in the request's extra fields) to Converse
+// inferenceConfig.stopSequences. Empty or malformed values yield no sequences.
+func stopSequencesFromExtra(extraFields core.UnknownJSONFields) []string {
+	raw := strings.TrimSpace(string(extraFields.Lookup("stop")))
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	switch raw[0] {
+	case '"':
+		var single string
+		if err := json.Unmarshal([]byte(raw), &single); err != nil || single == "" {
+			return nil
+		}
+		return []string{single}
+	case '[':
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return nil
+		}
+		sequences := make([]string, 0, len(list))
+		for _, item := range list {
+			if item != "" {
+				sequences = append(sequences, item)
+			}
+		}
+		return sequences
+	default:
+		return nil
+	}
 }

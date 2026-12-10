@@ -321,9 +321,34 @@ func (sc *OpenAIResponsesStreamConverter) processChunk(data []byte) {
 // record it before the rest of the delta so an item closed by that same delta
 // carries it. A null delta leaves the value alone.
 func (sc *OpenAIResponsesStreamConverter) setMessageExtraContent(raw json.RawMessage) {
-	if extra := bytes.TrimSpace(raw); len(extra) > 0 && !bytes.Equal(extra, []byte("null")) {
-		sc.output.SetAssistantExtraContent(extra)
+	extra := bytes.TrimSpace(raw)
+	if len(extra) == 0 || bytes.Equal(extra, []byte("null")) {
+		return
 	}
+	if sc.reasoningOwnsExtraContent(extra) {
+		sc.reserveReasoningOutput()
+		sc.output.SetReasoningExtraContent(extra)
+		return
+	}
+	sc.output.SetAssistantExtraContent(extra)
+}
+
+// reasoningOwnsExtraContent reports whether message-level replay state
+// belongs on the reasoning item instead of the message item. Thinking blocks
+// (extra_content.anthropic.thinking_blocks, which the bedrock adapter streams
+// as each block closes) describe the turn's reasoning, and a turn that goes
+// straight to a tool call has no message item to carry them, so they ride on
+// the reasoning item, where the buffered translation puts them too. A turn
+// whose thinking is all redacted has no reasoning text, so the state itself
+// opens the item, unless a later item has already taken its place. Any other
+// state, such as a Gemini text-turn signature, stays on the message.
+func (sc *OpenAIResponsesStreamConverter) reasoningOwnsExtraContent(extra json.RawMessage) bool {
+	fields := core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{core.ExtraContentField: extra})
+	var vendor map[string]json.RawMessage
+	if json.Unmarshal(fields.ExtraContent(core.ExtraContentVendorAnthropic), &vendor) != nil || len(vendor[core.ThinkingBlocksField]) == 0 {
+		return false
+	}
+	return sc.output.ReasoningReserved() || !sc.outputAlreadyStarted()
 }
 
 // appendContentChunks records the content chunks of a delta
@@ -741,7 +766,10 @@ func (sc *OpenAIResponsesStreamConverter) Read(p []byte) (n int, err error) {
 					continue
 				}
 
-				if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+				// SSE allows the field name with or without a space before
+				// the value; both spellings carry a chunk.
+				if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+					data = bytes.TrimLeft(data, " ")
 					if bytes.Equal(data, []byte("[DONE]")) {
 						sc.sawFinish = true
 						sc.appendTerminalEvents()
