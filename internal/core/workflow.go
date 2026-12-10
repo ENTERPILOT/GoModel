@@ -16,67 +16,6 @@ const (
 	ExecutionModeNativeFile  ExecutionMode = "native_file"
 )
 
-// CapabilitySet advertises the gateway behaviors that are valid for a request.
-// This is intentionally small and pragmatic for the initial workflow slice.
-type CapabilitySet struct {
-	SemanticExtraction bool
-	AliasResolution    bool
-	Guardrails         bool
-	RequestPatching    bool
-	UsageTracking      bool
-	ResponseCaching    bool
-	Streaming          bool
-	Passthrough        bool
-}
-
-// CapabilitiesForEndpoint returns the current capability set for one endpoint.
-func CapabilitiesForEndpoint(desc EndpointDescriptor) CapabilitySet {
-	switch desc.Operation {
-	case OperationChatCompletions, OperationResponses:
-		return CapabilitySet{
-			SemanticExtraction: true,
-			AliasResolution:    true,
-			Guardrails:         true,
-			RequestPatching:    true,
-			UsageTracking:      true,
-			ResponseCaching:    true,
-			Streaming:          true,
-		}
-	case OperationEmbeddings:
-		return CapabilitySet{
-			SemanticExtraction: true,
-			AliasResolution:    true,
-			UsageTracking:      true,
-			ResponseCaching:    true,
-		}
-	case OperationBatches:
-		return CapabilitySet{
-			SemanticExtraction: true,
-			AliasResolution:    true,
-			Guardrails:         true,
-			RequestPatching:    true,
-			UsageTracking:      true,
-		}
-	case OperationFiles:
-		return CapabilitySet{
-			SemanticExtraction: true,
-		}
-	case OperationSystemOne, OperationDecisions:
-		return CapabilitySet{
-			AliasResolution: true,
-			Guardrails:      true,
-			UsageTracking:   true,
-		}
-	case OperationProviderPassthrough:
-		return CapabilitySet{
-			SemanticExtraction: true,
-			Passthrough:        true,
-		}
-	default:
-		return CapabilitySet{}
-	}
-}
-
 // WorkflowSelector contains the request facts used to match one persisted
 // workflow version.
 type WorkflowSelector struct {
@@ -215,13 +154,12 @@ type ResolvedWorkflowPolicy struct {
 }
 
 // Workflow is the request-scoped control-plane result consumed by later
-// execution stages. It carries the resolved execution mode, endpoint
-// capabilities, and any model routing decision already made for the request.
+// execution stages. It carries the resolved execution mode and any
+// model routing decision already made for the request.
 type Workflow struct {
 	RequestID    string
 	Endpoint     EndpointDescriptor
 	Mode         ExecutionMode
-	Capabilities CapabilitySet
 	ProviderType string
 	Passthrough  *PassthroughRouteInfo
 	Resolution   *RequestModelResolution
