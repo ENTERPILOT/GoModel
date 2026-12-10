@@ -89,70 +89,7 @@ console.log(completion.choices[0].message.content);
 
 ### OpenCode
 
-创建一个包含 GoModel 提供商的 `opencode.json` 文件：
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "gomodel": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "GoModel",
-      "options": {
-        "baseURL": "http://localhost:8080/v1",
-        "apiKey": "{env:OPENAI_API_KEY}"
-      },
-      "models": {
-        "gpt-4.1-mini": {
-          "name": "GPT-4.1 Mini",
-          "limit": {
-            "context": 200000,
-            "output": 32768
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-然后导出 GoModel 密钥：
-
-```bash
-export OPENAI_API_KEY=change-me
-```
-
-#### 推理强度
-
-只有当模型条目设置了 `"reasoning": true` 时，OpenCode 才会为自定义提供商的模型显示推理强度变体（通常为 `low`、`medium`、`high`）。没有该字段时，OpenCode 不提供内置变体，`--variant` 也不会生效。请在 `provider.gomodel.models` 下为每个推理模型添加该字段，键名为您发送给 GoModel 的模型 ID：
-
-```jsonc
-"models": {
-  "gpt-5-mini": {
-    "name": "GPT-5 Mini",
-    "reasoning": true,
-    "limit": {
-      "context": 400000,
-      "output": 128000
-    }
-  }
-}
-```
-
-使用 OpenCode 的 `variant_cycle` 快捷键切换变体，或在 `opencode run` 中传入 `--variant high`（已在 OpenCode 1.19.5 中验证）。OpenCode 会将所选值作为 `reasoning_effort` 发送。
-
-如需与模型支持的强度保持一致，请在同一模型条目中添加变体，或用 `"high": { "disabled": true }` 隐藏模型不支持的强度：
-
-```jsonc
-"gpt-5-mini": {
-  // name, reasoning and limit as above
-  "variants": {
-    "minimal": { "reasoningEffort": "minimal" }
-  }
-}
-```
-
-如需在网关上固定某一强度而不受客户端影响，请使用[推理强度覆盖](/zh/features/virtual-models#强制推理强度)。
+请参阅 [OpenCode 指南](/zh/guides/opencode)。它将 OpenCode 内置的 `anthropic` 和 `openai` 提供商指向 GoModel，因此您无需列出模型，并可使用直到 `max` 的每个推理强度级别。
 
 ### Cline
 
@@ -194,19 +131,6 @@ http://localhost:8080/v1/chat/completions
 请先使用更简单的基础 URL，只有在您的环境确实需要时才改用完整的端点 URL。
 
 ## 4. 运行测试提示词
-
-对于 OpenCode，以下命令已验证可用：
-
-```bash
-opencode run -m gomodel/gpt-4.1-mini \
-  'Reply with exactly ok and no punctuation.'
-```
-
-验证结果为：
-
-```text
-ok
-```
 
 对于 Cline、Roo Code 和 Kilo Code，请保存上述提供商设置，然后发送一个简单的提示词，例如：
 

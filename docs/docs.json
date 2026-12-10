@@ -350,6 +350,7 @@
                                     "guides/cursor",
                                     "guides/kimi-code-cli",
                                     "guides/oh-my-pi",
+                                    "guides/opencode",
                                     "guides/opencode-and-other-agents"
                                 ]
                             },
@@ -541,6 +542,7 @@
                                     "de/guides/cursor",
                                     "de/guides/kimi-code-cli",
                                     "de/guides/oh-my-pi",
+                                    "de/guides/opencode",
                                     "de/guides/opencode-and-other-agents"
                                 ]
                             },
@@ -724,6 +726,7 @@
                                     "zh/guides/cursor",
                                     "zh/guides/kimi-code-cli",
                                     "zh/guides/oh-my-pi",
+                                    "zh/guides/opencode",
                                     "zh/guides/opencode-and-other-agents"
                                 ]
                             },
@@ -907,6 +910,7 @@
                                     "pl/guides/cursor",
                                     "pl/guides/kimi-code-cli",
                                     "pl/guides/oh-my-pi",
+                                    "pl/guides/opencode",
                                     "pl/guides/opencode-and-other-agents"
                                 ]
                             },

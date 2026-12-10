@@ -93,78 +93,9 @@ If the gateway is wired correctly, the response will contain `ok`.
 
 ### OpenCode
 
-Create an `opencode.json` file with a GoModel provider:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "gomodel": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "GoModel",
-      "options": {
-        "baseURL": "http://localhost:8080/v1",
-        "apiKey": "{env:OPENAI_API_KEY}"
-      },
-      "models": {
-        "gpt-4.1-mini": {
-          "name": "GPT-4.1 Mini",
-          "limit": {
-            "context": 200000,
-            "output": 32768
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-Then export the GoModel key:
-
-```bash
-export OPENAI_API_KEY=change-me
-```
-
-#### Reasoning effort
-
-OpenCode shows reasoning effort variants (usually `low`, `medium`, `high`) for
-a custom provider's model only when the model entry sets `"reasoning": true`.
-Without it, OpenCode offers no built-in variants and `--variant` has no
-effect. Add it to each reasoning model under `provider.gomodel.models`, keyed by
-the model ID you send to GoModel:
-
-```jsonc
-"models": {
-  "gpt-5-mini": {
-    "name": "GPT-5 Mini",
-    "reasoning": true,
-    "limit": {
-      "context": 400000,
-      "output": 128000
-    }
-  }
-}
-```
-
-Switch variants with OpenCode's `variant_cycle` keybind, or pass
-`--variant high` to `opencode run` (checked with OpenCode 1.19.5). OpenCode
-sends the selection as `reasoning_effort`.
-
-To match the levels a model accepts, add variants in the same model entry, or
-hide a level it rejects with `"high": { "disabled": true }`:
-
-```jsonc
-"gpt-5-mini": {
-  // name, reasoning and limit as above
-  "variants": {
-    "minimal": { "reasoningEffort": "minimal" }
-  }
-}
-```
-
-To pin one level on the gateway whatever the client sends, use the
-[reasoning effort override](/features/virtual-models#force-a-reasoning-effort).
+See the [OpenCode guide](/guides/opencode). It points OpenCode's built-in
+`anthropic` and `openai` providers at GoModel, so you list no models and get
+every reasoning effort level up to `max`.
 
 ### Cline
 
@@ -208,19 +139,6 @@ Start with the simpler base URL first and only switch to a full endpoint URL if
 your setup requires it.
 
 ## 4. Run a test prompt
-
-For OpenCode, this validated command worked:
-
-```bash
-opencode run -m gomodel/gpt-4.1-mini \
-  'Reply with exactly ok and no punctuation.'
-```
-
-The validated result was:
-
-```text
-ok
-```
 
 For Cline, Roo Code, and Kilo Code, save the provider settings above and send a
 small prompt such as:
