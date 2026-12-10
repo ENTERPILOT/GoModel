@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 	const usageJSON = `"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}`
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
+	releaseRequests := sync.OnceFunc(func() { close(release) })
 	upstream, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/models": func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"gpt-4o-mini","object":"model"}]}`)
@@ -76,6 +78,12 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 		factory.Add(openai.Registration)
 		application, err := New(ctx, Config{AppConfig: loaded, Factory: factory, Replaces: replaces})
 		require.NoError(t, err)
+		// A failed test must not leave requests held: the shutdown and the
+		// upstream's close both wait for them.
+		t.Cleanup(func() {
+			releaseRequests()
+			_ = application.Shutdown(ctx)
+		})
 		return application
 	}
 
@@ -125,9 +133,14 @@ func TestReloadKeepsLogsOfRequestsStillRunning(t *testing.T) {
 	defer endDrain()
 	require.ErrorIs(t, first.Shutdown(drain), context.DeadlineExceeded)
 
-	close(release)
+	releaseRequests()
 	for range requestIDs {
-		assert.Contains(t, <-answers, "late", "the client still gets its answer")
+		select {
+		case answer := <-answers:
+			assert.Contains(t, answer, "late", "the client still gets its answer")
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "a request never returned its answer")
+		}
 	}
 	require.NoError(t, <-served)
 

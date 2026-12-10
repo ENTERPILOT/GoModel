@@ -188,13 +188,18 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 //
 // A usage entry has passed a's taps by then, so it goes to the logger beneath
 // next's taps: it is billed and counted once. Its tokens still go into next's
-// rate limit windows, because a's windows closed before its loggers.
+// rate limit windows, because a's windows closed before its loggers; next
+// counts tokens only while it tracks usage.
 func (a *App) handOverLogs(next *App) {
 	if a == nil {
 		return
 	}
 	if logger, ok := a.usageBase.(*usage.Logger); ok {
-		logger.HandOver(ratelimit.NewUsageTap(next.usageBase, next.rateLimits.Service))
+		target := next.usageBase
+		if target.Config().Enabled {
+			target = ratelimit.NewUsageTap(target, next.rateLimits.Service)
+		}
+		logger.HandOver(target)
 	}
 	if a.requestLog != nil {
 		if logger, ok := a.requestLog.Logger.(*requestlog.Logger); ok {
