@@ -385,9 +385,9 @@ func thinksByDefault(model string) bool {
 	return matchesModelPrefix(model, defaultThinkingPrefixes) && !matchesModelPrefix(model, disabledThinkingRejectedPrefixes)
 }
 
-// alwaysThinks reports whether model thinks on every request and rejects
+// AlwaysThinks reports whether model thinks on every request and rejects
 // thinking {"type": "disabled"}.
-func alwaysThinks(model string) bool {
+func AlwaysThinks(model string) bool {
 	return matchesModelPrefix(model, alwaysThinkingPrefixes)
 }
 
@@ -402,6 +402,24 @@ func matchesModelPrefix(model string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// xhighRejectedPrefixes lists the adaptive-thinking models that take effort
+// "max" but not "xhigh", the level Opus 4.7 added: Anthropic answers them
+// with a 400 ("This model does not support effort level 'xhigh'").
+var xhighRejectedPrefixes = []string{
+	"claude-opus-4-6",
+	"claude-sonnet-4-6",
+}
+
+// SupportedEffort returns the effort model is sent for effort: "xhigh"
+// becomes "high", the next level down, on a model that rejects it. Every
+// other effort, in any spelling, is returned as it is.
+func SupportedEffort(model, effort string) string {
+	if strings.EqualFold(strings.TrimSpace(effort), "xhigh") && matchesModelPrefix(model, xhighRejectedPrefixes) {
+		return "high"
+	}
+	return effort
 }
 
 // normalizeEffort maps effort to the values Anthropic's adaptive thinking
@@ -584,6 +602,21 @@ func addAnthropicCacheCreationDetails(dst map[string]any, c anthropicCacheCreati
 
 func malformedAnthropicStreamError(err error) error {
 	return core.NewProviderError("anthropic", http.StatusBadGateway, "failed to decode anthropic stream event: "+err.Error(), err)
+}
+
+// anthropicStreamEventError converts an "error" event, which Anthropic sends
+// inside a 200 stream (e.g. overloaded_error), into a gateway error.
+func anthropicStreamEventError(provider string, upstream *anthropicError) *core.GatewayError {
+	message, code := "anthropic stream failed", "provider_error"
+	if upstream != nil {
+		if upstream.Message != "" {
+			message = upstream.Message
+		}
+		if upstream.Type != "" {
+			code = upstream.Type
+		}
+	}
+	return core.NewProviderError(provider, http.StatusBadGateway, message, nil).WithCode(code)
 }
 
 func consumeAnthropicSSELine(p []byte, line []byte, body io.ReadCloser, buffer *streaming.StreamBuffer, convert func(*anthropicStreamEvent) string) (n int, handled bool, err error) {

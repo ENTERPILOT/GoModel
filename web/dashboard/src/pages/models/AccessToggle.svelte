@@ -11,7 +11,7 @@
   class="alias-toggle"
   class:enabled={virtualModels.rowToggleEnabled(row)}
   class:restricted={virtualModels.rowToggleRestricted(row)}
-  disabled={virtualModels.rowTogglingKey === row.key || !virtualModels.virtualModelsAvailable}
+  disabled={virtualModels.rowTogglingKey === row.key || !virtualModels.editable}
   aria-label={virtualModels.rowToggleAriaLabel(row)}
   onclick={() => virtualModels.toggleRowEnabled(row)}
 >

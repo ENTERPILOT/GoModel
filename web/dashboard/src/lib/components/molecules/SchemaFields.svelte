@@ -164,6 +164,7 @@
         <input
           id={idPrefix + "-" + field.key}
           type={inputType(field)}
+          step={field.input === "number" ? (field.step ?? "any") : undefined}
           placeholder={placeholder(field)}
           value={schemaFieldValue(config, field)}
           autocomplete={field.input === "secret" ? "new-password" : undefined}

@@ -229,8 +229,9 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 }
 
 type ollamaEmbedRequest struct {
-	Model string `json:"model"`
-	Input any    `json:"input"`
+	Model      string `json:"model"`
+	Input      any    `json:"input"`
+	Dimensions *int   `json:"dimensions,omitempty"`
 }
 
 type ollamaEmbedResponse struct {
@@ -247,8 +248,9 @@ const openAICompatHint = `; if this endpoint is an OpenAI-compatible server (e.g
 // Converts between OpenAI embedding format and Ollama's native format.
 func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	ollamaReq := ollamaEmbedRequest{
-		Model: req.Model,
-		Input: req.Input,
+		Model:      req.Model,
+		Input:      req.Input,
+		Dimensions: req.Dimensions,
 	}
 
 	var ollamaResp ollamaEmbedResponse

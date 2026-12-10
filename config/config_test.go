@@ -63,7 +63,7 @@ func clearAllConfigEnvVars(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"CONFIG_STRICT",
-		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "AUTH_KEY_PREFIX", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
+		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "AUTH_KEY_PREFIX", "API_KEY_DELETION_POLICY", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
 		"SERVER_TRUSTED_PROXIES", "SERVER_CLIENT_IP_HEADER", "SERVER_TRUSTED_HOPS", "SERVER_TLS_CERT_FILE", "SERVER_TLS_KEY_FILE", "SERVER_TLS_CLIENT_CA_FILE",
 		"GOMODEL_CACHE_DIR", "CACHE_REFRESH_INTERVAL", "MODEL_LIST_URL", "GOMODEL_OFFLINE", "GOMODEL_VERSION_CHECK_ENABLED", "ALLOWLIST_UPSTREAM_METADATA",
 		"REDIS_URL", "REDIS_KEY_MODELS", "REDIS_KEY_RESPONSES", "REDIS_TTL_MODELS", "REDIS_TTL_RESPONSES",
@@ -77,7 +77,7 @@ func clearAllConfigEnvVars(t *testing.T) {
 		"SEMANTIC_CACHE_WEAVIATE_URL", "SEMANTIC_CACHE_WEAVIATE_CLASS", "SEMANTIC_CACHE_WEAVIATE_API_KEY",
 		"STORAGE_TYPE", "SQLITE_PATH", "POSTGRES_URL", "POSTGRES_MAX_CONNS",
 		"MONGODB_URL", "MONGODB_DATABASE", "GOMODEL_ENCRYPTION_KEY", "GOMODEL_ENCRYPTION_KEY_PREVIOUS",
-		"METRICS_ENABLED", "METRICS_ENDPOINT",
+		"METRICS_ENABLED", "METRICS_ENDPOINT", "METRICS_REQUIRE_AUTH",
 		"METRICS_CALLER_USER_PATH", "METRICS_CALLER_USER_PATH_DEPTH", "METRICS_CALLER_AUTH_KEY",
 		"METRICS_CALLER_REQUEST_LABELS", "METRICS_CALLER_MAX_VALUES",
 		"LOGGING_ENABLED", "LOGGING_LOG_BODIES", "LOGGING_LOG_REVISION_BODIES", "LOGGING_LOG_GUARDRAIL_STEPS", "LOGGING_LOG_HEADERS",
@@ -85,11 +85,13 @@ func clearAllConfigEnvVars(t *testing.T) {
 		"LOGGING_ONLY_MODEL_INTERACTIONS", "LOGGING_BUFFER_SIZE",
 		"LOGGING_FLUSH_INTERVAL", "LOGGING_RETENTION_DAYS",
 		"USAGE_ENABLED", "ENFORCE_RETURNING_USAGE_DATA",
-		"USAGE_PRICING_RECALCULATION_ENABLED",
+		"USAGE_PRICING_RECALCULATION_ENABLED", "USAGE_RESPONSE_COST_ENABLED",
 		"PRICING_BILL_CACHE_HITS",
 		"PRICING_MARKUPS_ENABLED",
 		"USAGE_BUFFER_SIZE", "USAGE_FLUSH_INTERVAL", "USAGE_RETENTION_DAYS",
 		"BUDGETS_ENABLED", "BUDGETS_PROVIDER_BILLED_CACHE_HITS",
+		"BUDGETS_ALERTS_THRESHOLDS", "BUDGETS_ALERTS_INTERVAL", "BUDGETS_ALERTS_WEBHOOK_URL", "BUDGETS_ALERTS_WEBHOOK_SECRET",
+		"BUDGETS_ALERTS_WEBHOOK_TIMEOUT", "BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES",
 		"RATE_LIMITS_ENABLED", "RATE_LIMITS_FLUSH_INTERVAL",
 		"DASHBOARD_LIVE_LOGS_ENABLED", "DASHBOARD_LIVE_LOGS_BUFFER_SIZE",
 		"DASHBOARD_LIVE_LOGS_REPLAY_LIMIT", "DASHBOARD_LIVE_LOGS_HEARTBEAT_SECONDS",
@@ -155,6 +157,7 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.True(t, cfg.Usage.Enabled)
 	assert.True(t, cfg.Usage.EnforceReturningUsageData)
 	assert.True(t, cfg.Usage.PricingRecalculationEnabled)
+	assert.False(t, cfg.Usage.ResponseCostEnabled)
 	assert.Equal(t, 1000, cfg.Usage.BufferSize)
 	assert.Equal(t, 5, cfg.Usage.FlushInterval)
 	assert.Equal(t, 90, cfg.Usage.RetentionDays)
@@ -567,6 +570,32 @@ func TestLoadBudgetsEnabledDisablesBudgetsWhenUsageTrackingDisabledWithoutSeedBu
 		require.NoError(t, err)
 		require.False(t, result.Config.Budgets.Enabled)
 	})
+}
+
+func TestLoadUsageResponseCost(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		env  string
+		want bool
+	}{
+		{name: "off by default"},
+		{name: "yaml", yaml: "usage:\n  response_cost_enabled: true\n", want: true},
+		{name: "env", env: "true", want: true},
+		{name: "env overrides yaml", yaml: "usage:\n  response_cost_enabled: true\n", env: "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.env != "" {
+					t.Setenv("USAGE_RESPONSE_COST_ENABLED", tt.env)
+				}
+				result := loadConfigYAML(t, dir, tt.yaml)
+				assert.Equal(t, tt.want, result.Config.Usage.ResponseCostEnabled)
+			})
+		})
+	}
 }
 
 func TestLoadUsagePricingRecalculationFromYAML(t *testing.T) {
@@ -1079,6 +1108,29 @@ server:
 	})
 }
 
+func TestLoad_MetricsRequireAuth(t *testing.T) {
+	clearAllConfigEnvVars(t)
+
+	withTempDir(t, func(string) {
+		result, err := Load()
+		require.NoError(t, err)
+		require.False(t, result.Config.Metrics.RequireAuth)
+	})
+
+	withTempDir(t, func(dir string) {
+		result := loadConfigYAML(t, dir, "metrics:\n  require_auth: true\n")
+		require.True(t, result.Config.Metrics.RequireAuth)
+	})
+
+	withTempDir(t, func(string) {
+		t.Setenv("METRICS_REQUIRE_AUTH", "true")
+
+		result, err := Load()
+		require.NoError(t, err)
+		require.True(t, result.Config.Metrics.RequireAuth)
+	})
+}
+
 func TestLoad_UserPathHeaderRejectsInvalidName(t *testing.T) {
 	clearAllConfigEnvVars(t)
 
@@ -1228,6 +1280,8 @@ providers:
     type: openai
     api_key: "sk-yaml-key"
     base_url: "https://custom.openai.com"
+    api_keys: ["sk-a", "sk-b"]
+    proxy_url: ["", "socks5://10.0.0.2:1080"]
 `
 		result := loadConfigYAML(t, dir, yaml)
 
@@ -1235,6 +1289,32 @@ providers:
 		require.True(t, exists)
 		assert.Equal(t, "sk-yaml-key", provider.APIKey)
 		assert.Equal(t, "https://custom.openai.com", provider.BaseURL)
+		assert.Equal(t, []string{"", "socks5://10.0.0.2:1080"}, provider.Proxy.KeyURLs)
+	})
+}
+
+// A vertex_labels value can come from the environment through config.yaml's
+// ordinary expansion, apart from VERTEX_LABELS.
+func TestLoad_VertexLabelsFromYAML(t *testing.T) {
+	clearAllConfigEnvVars(t)
+	t.Setenv("REVIEW_TIER", "private")
+
+	withTempDir(t, func(dir string) {
+		yaml := `
+providers:
+  vertex:
+    type: vertex
+    vertex_project: my-project
+    vertex_location: global
+    vertex_labels:
+      code-review: "${REVIEW_TIER}"
+      team: reviewbot
+`
+		result := loadConfigYAML(t, dir, yaml)
+
+		provider, exists := result.RawProviders["vertex"]
+		require.True(t, exists)
+		assert.Equal(t, map[string]string{"code-review": "private", "team": "reviewbot"}, provider.VertexLabels)
 	})
 }
 
@@ -1874,6 +1954,47 @@ func TestIsLocalModelListSource(t *testing.T) {
 	for _, tt := range tests {
 		got := IsLocalModelListSource(tt.in)
 		assert.Equal(t, tt.want, got, "IsLocalModelListSource(%q)", tt.in)
+	}
+}
+
+func TestLoad_APIKeyDeletionPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     string
+		want    string
+		wantErr string
+	}{
+		{name: "default", want: "soft"},
+		{name: "yaml", yaml: `"soft-and-hide"`, want: "soft-and-hide"},
+		{name: "yaml empty keeps default", yaml: `""`, want: "soft"},
+		{name: "env", env: "hard", want: "hard"},
+		{name: "env normalized", env: "  Soft-And-Hide ", want: "soft-and-hide"},
+		{name: "env overrides yaml", yaml: `"hard"`, env: "soft", want: "soft"},
+		{name: "yaml invalid", yaml: `"purge"`, wantErr: "invalid server.api_key_deletion_policy"},
+		{name: "env invalid", env: "soft_and_hide", wantErr: "invalid server.api_key_deletion_policy (API_KEY_DELETION_POLICY): must be one of: soft, soft-and-hide, hard"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAllConfigEnvVars(t)
+			withTempDir(t, func(dir string) {
+				if tt.yaml != "" {
+					writeConfigYAML(t, dir, "server:\n  api_key_deletion_policy: "+tt.yaml+"\n")
+				}
+				if tt.env != "" {
+					t.Setenv("API_KEY_DELETION_POLICY", tt.env)
+				}
+
+				result, err := Load()
+				if tt.wantErr != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, result.Config.Server.APIKeyDeletionPolicy)
+			})
+		})
 	}
 }
 
