@@ -155,6 +155,22 @@ func TestKeyAllowlistAppliesToSearchDiscovery(t *testing.T) {
 	assert.True(t, result.IsError, "call_tool must not reach a tool outside the allowlist")
 }
 
+// A virtual server only narrows the view: the key's allowlist still decides
+// which of its members' tools are listed and callable.
+func TestKeyAllowlistAppliesInsideVirtualServers(t *testing.T) {
+	_, gatewayURL := newVirtualTestService(t, nil,
+		VirtualServerSpec{Name: "coding", Servers: []string{"alpha", "beta"}})
+
+	session := connectClient(t, gatewayURL+"/mcp/coding", map[string]string{testAllowedMCPHeader: "beta/search"})
+	assert.Equal(t, []string{"beta_search"}, listToolNames(t, session))
+
+	_, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "alpha_echo"})
+	require.Error(t, err, "a member outside the allowlist must not be callable")
+
+	outside := connectClient(t, gatewayURL+"/mcp/coding", map[string]string{testAllowedMCPHeader: "gamma/*"})
+	assert.Empty(t, listToolNames(t, outside), "a grant on a non-member opens nothing")
+}
+
 func TestKeyAccessEqual(t *testing.T) {
 	tests := []struct {
 		name string
