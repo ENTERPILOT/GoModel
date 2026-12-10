@@ -60,8 +60,10 @@ func synthesizeChatChunks(resp *core.ChatResponse, includeUsage, finish bool) []
 		delta(choice.Index, map[string]any{"role": role})
 		// Reasoning goes out under the member it came in: the
 		// reasoning_content extension, or the vendor "reasoning" member.
-		for _, member := range core.ChatReasoningMembers {
-			if raw := choice.Message.ExtraFields.Lookup(member); len(raw) > 0 {
+		// An empty or null member is skipped, as the stream codec does.
+		for _, member := range core.ChatReasoningMembers() {
+			raw := choice.Message.ExtraFields.Lookup(member)
+			if !core.IsJSONNull(raw) && string(raw) != `""` {
 				delta(choice.Index, map[string]any{member: json.RawMessage(raw)})
 				break
 			}

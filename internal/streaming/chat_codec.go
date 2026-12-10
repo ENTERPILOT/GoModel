@@ -67,7 +67,7 @@ func (d *chatDeltaView) reasoningText() (string, string) {
 func reasoningMembers(delta map[string]json.RawMessage) []string {
 	var out []string
 	var text string
-	for _, key := range core.ChatReasoningMembers {
+	for _, key := range core.ChatReasoningMembers() {
 		s, ok := jsonStringOf(delta[key])
 		if !ok || s == "" || (len(out) > 0 && s != text) {
 			continue

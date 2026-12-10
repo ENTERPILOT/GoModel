@@ -21,7 +21,7 @@ type chatReasoningText struct {
 // order, one per distinct non-empty text: some providers send both members.
 func chatReasoning(fields core.UnknownJSONFields) []chatReasoningText {
 	var out []chatReasoningText
-	for _, member := range core.ChatReasoningMembers {
+	for _, member := range core.ChatReasoningMembers() {
 		text := lookupString(fields, member)
 		if text == "" {
 			continue
