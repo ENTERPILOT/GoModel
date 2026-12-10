@@ -43,6 +43,10 @@ type chatChunk struct {
 type upstreamStreamError struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
+	// Code names the failure when Type is generic: Anthropic and
+	// Responses-bridged streams send "provider_error" or "server_error" with
+	// the upstream's own name here. Some upstreams send a number instead.
+	Code any `json:"code"`
 }
 
 type chatToolCallDelta struct {
@@ -133,7 +137,7 @@ func (sc *streamConverter) finish(err error) {
 	sc.finalized = true
 	errType, message := "api_error", streaming.ErrStreamIncomplete.Error()
 	if upstream := sc.upstreamErr; upstream != nil && strings.TrimSpace(upstream.Message) != "" {
-		errType, message = upstreamErrorType(upstream.Type), upstream.Message
+		errType, message = upstreamErrorType(upstream), upstream.Message
 		err = fmt.Errorf("upstream error: %s", upstream.Message)
 	}
 	sc.endErr = streaming.IncompleteStreamError(err)
@@ -143,13 +147,14 @@ func (sc *streamConverter) finish(err error) {
 	})
 }
 
-// upstreamErrorType maps an OpenAI-style error type onto the nearest
-// Anthropic error type.
-func upstreamErrorType(upstreamType string) string {
-	if strings.HasPrefix(upstreamType, "rate_limit") {
+// upstreamErrorType maps an OpenAI-style error onto the nearest Anthropic
+// error type.
+func upstreamErrorType(upstream *upstreamStreamError) string {
+	code, _ := upstream.Code.(string)
+	if strings.HasPrefix(upstream.Type, "rate_limit") || strings.HasPrefix(code, "rate_limit") {
 		return "rate_limit_error"
 	}
-	return anthropicErrorType(&core.GatewayError{Type: core.ErrorType(upstreamType)})
+	return anthropicErrorType(&core.GatewayError{Type: core.ErrorType(upstream.Type)})
 }
 
 func (sc *streamConverter) Read(p []byte) (int, error) {
