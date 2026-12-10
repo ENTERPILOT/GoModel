@@ -61,6 +61,20 @@ przekazywać, więc ten sam request działa w całym katalogu: warianty Grok
 `grok-3` (tylko `grok-3-mini` przyjmuje poziom). Nieznane ID modeli zachowują
 pole, więc nowy model reasoningowy działa, zanim GoModel się o nim dowie.
 
+## Sekwencje stop i parametry penalty
+
+Modele Grok odrzucają `presence_penalty` i `frequency_penalty` błędem 400, a prawie
+wszystkie odrzucają też `stop` – łącznie z wariantami `-non-reasoning`. W Chat Completions
+GoModel usuwa oba parametry penalty i emuluje `stop` dla każdego modelu xAI: sekwencje
+są usuwane z requestu, a odpowiedź (buforowana lub strumieniowana) jest przycinana na
+pierwszej z nich, z `finish_reason` `stop`. Klienci Anthropic Messages wysyłający
+`stop_sequences` otrzymują `stop_reason` `stop_sequence`. Odpowiedź (choice), która
+wywołuje narzędzia, nie jest przycinana.
+
+Model nie widzi sekwencji stop, więc generuje dalej, a xAI nalicza opłaty za te
+tokeny: `stop` skraca odpowiedź, a nie koszt. Koszt można ograniczyć parametrem
+`max_tokens`.
+
 ## Powinowactwo prompt cache
 
 xAI kieruje requesty z jednej konwersacji na ten sam serwer na podstawie nagłówka

@@ -53,6 +53,16 @@ parameter reasoningEffort`。GoModel 会为这些模型删除该字段而不是�
 `-non-reasoning` Grok 变体、`grok-build` 编程系列、`grok-2` 和
 `grok-3`（只有 `grok-3-mini` 支持推理强度）。未知的模型 ID 会保留该字段，因此新的推理模型在 GoModel 尚未识别它之前也能正常使用。
 
+## 停止序列与惩罚参数
+
+Grok 模型会以 400 拒绝 `presence_penalty` 和 `frequency_penalty`，而且几乎所有模型也会拒绝 `stop`，包括
+`-non-reasoning` 变体。在 Chat Completions 上，GoModel 会为所有 xAI 模型删除这两个惩罚参数并模拟 `stop`：
+从请求中移除停止序列，并在第一个匹配的序列处截断回答（无论是缓冲还是流式），`finish_reason` 为 `stop`。
+发送 `stop_sequences` 的 Anthropic Messages 客户端会得到 `stop_reason` `stop_sequence`。调用工具的 choice 不会被截断。
+
+模型看不到停止序列，因此会在其后继续生成，xAI 会对这些 token 计费：`stop` 缩短的是回答，而不是费用。
+请使用 `max_tokens` 限制开销。
+
 ## 提示词缓存亲和性
 
 xAI 通过

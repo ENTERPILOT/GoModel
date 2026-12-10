@@ -291,8 +291,9 @@ durchgängig erhalten:
 - **`stop_sequences`** werden bei jedem Provider berücksichtigt. Provider, die die
   getroffene Sequenz nativ melden (Anthropic), liefern den vollständigen Vertrag
   zurück: `stop_reason: "stop_sequence"` plus den Wert `stop_sequence`; dasselbe gilt
-  für OpenAI-Reasoning-Modelle (GPT-5 und neuer, o-Serie), bei denen GoModel die
-  Ausgabe selbst abschneidet, weil OpenAI `stop` für sie ablehnt. Andere Modelle der
+  für OpenAI-Reasoning-Modelle (GPT-5 und neuer, o-Serie) und xAI-Grok-Modelle, bei
+  denen GoModel die Ausgabe selbst abschneidet, weil der Provider `stop` für sie
+  ablehnt. Andere Modelle der
   OpenAI-Familie vermischen Treffer des Stop-Parameters mit natürlichen Stopps in
   `finish_reason`, sodass Completions dort `stop_reason: "end_turn"` melden (die
   Ausgabe wird trotzdem korrekt abgeschnitten). OpenAI (außer den oben genannten
