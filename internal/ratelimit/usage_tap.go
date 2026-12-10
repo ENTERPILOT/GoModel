@@ -24,6 +24,17 @@ func NewUsageTap(inner usage.LoggerInterface, service *Service) usage.LoggerInte
 }
 
 func (t *UsageTap) Write(entry *usage.UsageEntry) {
+	t.record(entry)
+	t.inner.Write(entry)
+}
+
+// WriteWait is Write for usage.WriteWait.
+func (t *UsageTap) WriteWait(entry *usage.UsageEntry) bool {
+	t.record(entry)
+	return usage.WriteWait(t.inner, entry)
+}
+
+func (t *UsageTap) record(entry *usage.UsageEntry) {
 	// Cache hits consume no provider tokens and must not count toward token
 	// windows, mirroring the budget cost query's cache exclusion.
 	if entry != nil && entry.CacheType == "" && entry.TotalTokens > 0 {
@@ -41,7 +52,6 @@ func (t *UsageTap) Write(entry *usage.UsageEntry) {
 			Model:    entry.Model,
 		}, int64(entry.TotalTokens), time.Now().UTC())
 	}
-	t.inner.Write(entry)
 }
 
 // StampBilling implements usage.BillingStamper: the taps beneath this one

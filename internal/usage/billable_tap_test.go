@@ -39,6 +39,28 @@ func TestBillableTapMarksEntriesOfNonBillableProviders(t *testing.T) {
 	assert.True(t, inner.closed)
 }
 
+// refusingTapLogger records the entries written with WriteWait and refuses
+// them.
+type refusingTapLogger struct {
+	recordingTapLogger
+	waited []*UsageEntry
+}
+
+func (l *refusingTapLogger) WriteWait(entry *UsageEntry) bool {
+	l.waited = append(l.waited, entry)
+	return false
+}
+
+func TestBillableTapForwardsWriteWait(t *testing.T) {
+	inner := &refusingTapLogger{}
+	tap := NewBillableTap(inner, func(string) bool { return false })
+
+	assert.False(t, WriteWait(tap, &UsageEntry{ProviderName: "byok-openai"}), "the wrapped logger's answer is returned")
+	require.Len(t, inner.waited, 1)
+	assert.False(t, inner.waited[0].IsBillable())
+	assert.Empty(t, inner.entries)
+}
+
 func TestNewBillableTapWithoutLookupReturnsLogger(t *testing.T) {
 	inner := &recordingTapLogger{}
 	assert.Same(t, LoggerInterface(inner), NewBillableTap(inner, nil))
