@@ -1448,6 +1448,41 @@ func requireNormalizedResponsesStream(t *testing.T, events []testSSEEvent) {
 	}
 }
 
+// TestOpenAIResponsesStreamConverter_DataLineSpacing covers both SSE spellings
+// of a data line. No chunk carries a finish_reason, so the response completes
+// only when the [DONE] marker is recognised too.
+func TestOpenAIResponsesStreamConverter_DataLineSpacing(t *testing.T) {
+	const chunk = `{"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}`
+	tests := []struct {
+		name   string
+		stream string
+	}{
+		{name: "space after the colon", stream: "data: " + chunk + "\n\ndata: [DONE]\n\n"},
+		{name: "no space after the colon", stream: "data:" + chunk + "\n\ndata:[DONE]\n\n"},
+		{name: "no space with CRLF line endings", stream: "data:" + chunk + "\r\n\r\ndata:[DONE]\r\n\r\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(tt.stream)), "test-model", "mock")
+			raw, err := io.ReadAll(converter)
+			require.NoError(t, err)
+
+			events := parseTestSSEEvents(t, string(raw))
+			var deltas []any
+			for _, event := range events {
+				if event.Name == "response.output_text.delta" {
+					deltas = append(deltas, event.Payload["delta"])
+				}
+			}
+			assert.Equal(t, []any{"Hello"}, deltas)
+
+			names := eventNames(events)
+			assert.Contains(t, names, "response.completed")
+			assert.NotContains(t, names, "response.incomplete")
+		})
+	}
+}
+
 // TestOpenAIResponsesStreamConverter_NormalizedTextStream pins the full
 // event lifecycle of a streamed text message to the shape OpenAI emits, so a
 // strict typed SDK sees the same stream whichever provider was routed.
@@ -1632,4 +1667,69 @@ data: [DONE]
 	assert.Equal(t, []any{"Hello"}, deltas)
 	names := eventNames(events)
 	assert.Equal(t, []string{"response.completed", "[DONE]"}, names[len(names)-2:])
+}
+
+// Thinking blocks streamed at message level (the bedrock adapter) belong to
+// the turn's reasoning. A turn that goes straight to a tool call has no
+// message item, so they have to reach the client on the reasoning item, or
+// the next request cannot replay the signed thinking.
+func TestOpenAIResponsesStreamConverter_ThinkingBlocksOnReasoningItem(t *testing.T) {
+	const toolCall = `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
+	tests := []struct {
+		name   string
+		stream string
+		want   map[string]any
+	}{
+		{
+			name: "signed thinking before a tool call",
+			stream: `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"reasoning_content":"plan"},"finish_reason":null}]}
+
+data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"extra_content":{"anthropic":{"thinking_blocks":[{"type":"thinking","thinking":"plan","signature":"sig"}]}}},"finish_reason":null}]}
+
+` + toolCall,
+			want: map[string]any{"anthropic": map[string]any{"thinking_blocks": []any{
+				map[string]any{"type": "thinking", "thinking": "plan", "signature": "sig"},
+			}}},
+		},
+		{
+			name: "redacted thinking alone before a tool call",
+			stream: `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"extra_content":{"anthropic":{"thinking_blocks":[{"type":"redacted_thinking","data":"b3BhcXVl"}]}}},"finish_reason":null}]}
+
+` + toolCall,
+			want: map[string]any{"anthropic": map[string]any{"thinking_blocks": []any{
+				map[string]any{"type": "redacted_thinking", "data": "b3BhcXVl"},
+			}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(tt.stream)), "m", "bedrock")
+			raw, err := io.ReadAll(converter)
+			require.NoError(t, err)
+
+			var done, terminal any
+			for _, event := range parseTestSSEEvents(t, string(raw)) {
+				switch event.Name {
+				case "response.output_item.done":
+					if item, _ := event.Payload["item"].(map[string]any); item["type"] == "reasoning" {
+						done = item["extra_content"]
+					}
+				case "response.completed":
+					output, _ := event.Payload["response"].(map[string]any)["output"].([]any)
+					require.Len(t, output, 2)
+					reasoning, _ := output[0].(map[string]any)
+					require.Equal(t, "reasoning", reasoning["type"])
+					assert.Equal(t, "function_call", output[1].(map[string]any)["type"])
+					terminal = reasoning["extra_content"]
+				}
+			}
+			assert.Equal(t, tt.want, done, "reasoning output_item.done")
+			assert.Equal(t, tt.want, terminal, "terminal output")
+		})
+	}
 }

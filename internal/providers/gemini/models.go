@@ -212,7 +212,14 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			supportsGenerate, supportsEmbed, supportsImage := geminiModelSupportedMethods(modelID, gm.SupportedMethods)
 			supportsVideo := isGeminiVideoModel(modelID, gm.SupportedMethods)
 
-			if (supportsGenerate || supportsEmbed || supportsImage || supportsVideo) && isGeminiExposedModel(modelID) {
+			// Live Translate models list only the Live API method and are
+			// served as realtime translation sessions, on the AI Studio backend
+			// only. Other Live models are not listed: the gateway has no
+			// session type for them.
+			supportsLiveTranslate := p.backend != geminiBackendVertex && isLiveTranslateModel(modelID) &&
+				slices.Contains(gm.SupportedMethods, "bidiGenerateContent")
+
+			if (supportsGenerate || supportsEmbed || supportsImage || supportsVideo || supportsLiveTranslate) && isGeminiExposedModel(modelID) {
 				models = append(models, core.Model{
 					ID:       modelID,
 					Object:   "model",

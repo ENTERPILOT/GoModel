@@ -170,11 +170,18 @@ sodass GoModel den Key selbst nie verarbeitet. Alles andere landet auf einem
 
 Der Modellzugriff folgt den Regeln von LiteLLM. Die Modellliste eines Benutzers
 gilt für dessen persönliche Keys, nicht für die Team-Keys, die er besitzt, da nur
-persönliche Keys unter `/users/<user>` liegen. Modellnamen werden in die
-dahinterliegenden Provider-Modelle aufgelöst, da GoModel das Modell prüft, in das
-ein virtuelles Modell aufgelöst wird; wenn Sie ein virtuelles Modell später auf
-andere Modelle richten, aktualisieren Sie die erlaubten Modelle, die es genannt
-haben.
+persönliche Keys unter `/users/<user>` liegen.
+
+Ein Key behält die Namen der Modellgruppen, die er auflistet: Er kann jede Gruppe
+aufrufen, aber nicht die Provider-Modelle dahinter, wie in LiteLLM. Eine Gruppe,
+deren Name auch ein Provider-Modell ist, etwa `gpt-4o`, solange ein Provider
+`gpt-4o` anbietet, wird stattdessen in die Modelle
+dahinter aufgelöst, da der bloße Name dieses Modell auch bei jedem Provider
+erlauben würde. Bei Organisationen, Teams und Benutzern werden Namen in die
+Modelle dahinter aufgelöst; wenn Sie ein virtuelles Modell später auf andere
+Modelle richten, aktualisieren Sie die erlaubten Modelle, die es genannt haben.
+Keys, die eine frühere GoModel-Version importiert hat, behalten ihre aufgelösten
+Listen, bis Sie den Import erneut ausführen.
 
 Ein `max_budget` oder Rate-Limit von `0` lehnt in LiteLLM jeden Request ab.
 Limits in GoModel müssen positiv sein, daher erhält dieser Pfad stattdessen eine
