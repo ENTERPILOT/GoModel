@@ -39,17 +39,26 @@ export function formatModelSelectors(selectors) {
 }
 
 // modelSelectorOptions builds SearchSelect options from the shared model
-// inventory: one provider-wide wildcard per provider first, then every
-// concrete selector, both sorted. `describeProvider(name)` supplies the
-// wildcard's description so this module stays free of message imports.
-export function modelSelectorOptions(models, describeProvider = () => "") {
+// inventory: one provider-wide wildcard per provider first, then the virtual
+// models, then every concrete selector, each group sorted. An allowlist entry
+// that names a virtual model grants requests for that name, so a concrete
+// selector spelled like one is left out. `describeProvider(name)` and
+// `virtualDescription` supply the descriptions so this module stays free of
+// message imports.
+export function modelSelectorOptions(models, describeProvider = () => "", virtualModels = [], virtualDescription = "") {
   const list = Array.isArray(models) ? models : [];
   const providers = [...new Set(list.map((entry) => entry?.provider_name).filter(Boolean))].sort();
-  const selectors = [
-    ...new Set(list.map((entry) => entry?.access?.selector || entry?.selector).filter(Boolean)),
-  ].sort();
+  const virtual = [
+    ...new Set((Array.isArray(virtualModels) ? virtualModels : []).map((entry) => String(entry?.name || "").trim())),
+  ]
+    .filter(Boolean)
+    .sort();
+  const selectors = [...new Set(list.map((entry) => entry?.access?.selector || entry?.selector).filter(Boolean))]
+    .filter((selector) => !virtual.includes(selector))
+    .sort();
   return [
     ...providers.map((name) => ({ value: name + "/*", label: name + "/*", description: describeProvider(name) })),
+    ...virtual.map((name) => ({ value: name, label: name, description: virtualDescription })),
     ...selectors.map((selector) => ({ value: selector, label: selector, description: "" })),
   ];
 }

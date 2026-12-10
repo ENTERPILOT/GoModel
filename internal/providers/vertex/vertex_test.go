@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,6 +108,64 @@ func TestEmbeddingsUsesNativePrediction(t *testing.T) {
 	assert.Equal(t, 9, resp.Usage.PromptTokens)
 	assert.Equal(t, 9, resp.Usage.TotalTokens)
 	assert.Equal(t, llmclient.OperationEmbeddings, operation)
+}
+
+func TestEmbeddingsSplitsInputsIntoVertexBatches(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body vertexEmbeddingPredictRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Instances) > 250 {
+			http.Error(w, `{"error":{"code":400,"message":"Too many instances: the maximum is 250","status":"INVALID_ARGUMENT"}}`, http.StatusBadRequest)
+			return
+		}
+		predictions := make([]map[string]any, 0, len(body.Instances))
+		for _, instance := range body.Instances {
+			n, err := strconv.Atoi(strings.TrimPrefix(instance.Content, "input-"))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			predictions = append(predictions, map[string]any{
+				"embeddings": map[string]any{
+					"values":     []float64{float64(n)},
+					"statistics": map[string]any{"token_count": 1},
+				},
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"predictions": predictions})
+	})
+	cfg := testConfig()
+	cfg.BaseURL = server.URL + nativeBasePath
+	provider := newProvider(cfg, providers.ProviderOptions{}, authedTestClient(server.Client()), true)
+
+	inputs := make([]string, 300)
+	for i := range inputs {
+		inputs[i] = "input-" + strconv.Itoa(i)
+	}
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "text-embedding-005",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		instances, ok := sent.JSON(t)["instances"].([]any)
+		require.True(t, ok, "instances must be an array")
+		batchSizes = append(batchSizes, len(instances))
+	}
+	assert.Equal(t, []int{250, 50}, batchSizes)
+	require.Len(t, resp.Data, 300)
+	for i, data := range resp.Data {
+		assert.Equal(t, i, data.Index)
+		assert.Equal(t, "["+strconv.Itoa(i)+"]", string(data.Embedding))
+	}
+	assert.Equal(t, 300, resp.Usage.PromptTokens)
+	assert.Equal(t, 300, resp.Usage.TotalTokens)
 }
 
 func TestEmbeddingsRejectsEmptyStringInBatch(t *testing.T) {
@@ -575,4 +634,22 @@ func TestNew_HostCredentialDestination(t *testing.T) {
 			assert.Equal(t, tt.want, recorder.auth[0])
 		})
 	}
+}
+
+// The deployment path: a labeled native-mode Vertex provider hands its labels
+// to the Gemini adapter, which sends them with generateContent.
+func TestNativeModeSendsVertexLabels(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, generateContentJSON)
+	cfg := testConfig()
+	cfg.APIMode = "native"
+	cfg.BaseURL = server.URL + nativeBasePath
+	cfg.VertexLabels = map[string]string{"code-review": "private"}
+	provider := newProvider(cfg, providers.ProviderOptions{}, authedTestClient(server.Client()), true)
+
+	_, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "google/gemini-2.5-flash",
+		Messages: []core.Message{{Role: "user", Content: "Hello"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"code-review": "private"}, capture.Last(t).JSON(t)["labels"])
 }

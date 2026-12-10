@@ -60,3 +60,30 @@ func TestBatchRequestJSON_PreservesUnknownFields(t *testing.T) {
 	require.Equal(t, true, item["enabled"])
 	require.Equal(t, "batch-item", item["label"], "x_item_flag = %#v, want enabled=true label=batch-item", item)
 }
+
+// A key that spells a batch field in another letter case is read as that
+// field, so it is not also forwarded: a provider could read it instead of the
+// value the gateway checked.
+func TestBatchRequestJSON_DropsCaseVariantsOfItsFields(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		wantFileID string
+	}{
+		{name: "variant first", body: `{"Input_File_Id":"file-other","input_file_id":"file-123","x_top":1}`, wantFileID: "file-123"},
+		{name: "variant last", body: `{"input_file_id":"file-123","INPUT_FILE_ID":"file-other","x_top":1}`, wantFileID: "file-other"},
+		{name: "variant alone", body: `{"Input_File_Id":"file-123","x_top":1}`, wantFileID: "file-123"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req BatchRequest
+			require.NoError(t, json.Unmarshal([]byte(tt.body), &req))
+			require.Equal(t, tt.wantFileID, req.InputFileID)
+
+			forwarded, err := json.Marshal(req)
+
+			require.NoError(t, err)
+			require.JSONEq(t, `{"input_file_id":"`+tt.wantFileID+`","x_top":1}`, string(forwarded))
+		})
+	}
+}

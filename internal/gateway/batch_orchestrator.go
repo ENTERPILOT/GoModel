@@ -122,6 +122,8 @@ func (o *BatchOrchestrator) Create(ctx context.Context, req *core.BatchRequest, 
 	if req == nil {
 		return nil, core.NewInvalidRequestError("batch request is required", nil)
 	}
+	// The ID whose ownership is checked is the ID the provider is given.
+	req.InputFileID = strings.TrimSpace(req.InputFileID)
 	ctx = contextWithRequestID(ctx, meta.RequestID)
 	batchPreparation := &core.BatchPreparationMetadata{}
 	ctx = core.WithBatchPreparationMetadata(ctx, batchPreparation)
