@@ -58,9 +58,8 @@ func deriveWorkflowWithPolicy(
 	desc := core.DescribeEndpoint(c.Request().Method, c.Request().URL.Path)
 	userPath := core.UserPathFromContext(c.Request().Context())
 	workflow := &core.Workflow{
-		RequestID:    requestID,
-		Endpoint:     desc,
-		Capabilities: core.CapabilitiesForEndpoint(desc),
+		RequestID: requestID,
+		Endpoint:  desc,
 	}
 
 	switch desc.Operation {

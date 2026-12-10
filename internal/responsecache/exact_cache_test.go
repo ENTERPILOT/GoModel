@@ -113,7 +113,6 @@ func resolvedWorkflow(providerType, model string) *core.Workflow {
 	return &core.Workflow{
 		Endpoint:     desc,
 		Mode:         core.ExecutionModeTranslated,
-		Capabilities: core.CapabilitiesForEndpoint(desc),
 		ProviderType: providerType,
 		Resolution: &core.RequestModelResolution{
 			Requested:        core.NewRequestedModelSelector(model, providerType),
