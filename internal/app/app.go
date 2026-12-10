@@ -59,11 +59,11 @@ type App struct {
 	budgets             *budget.Result
 	budgetAlerts        *budgetAlerts // nil unless an alert destination exists
 	rateLimits          *ratelimit.Result
-	batch               *batch.Result
-	fileStore           *filestore.Result
+	batch               batch.Store
+	fileStore           filestore.Store
 	media               *mediastore.Result
-	responseStore       *responsestore.Result
-	conversations       *conversationstore.Result
+	responseStore       responsestore.Store
+	conversations       conversationstore.Store
 	virtualModels       *virtualmodels.Result
 	tagging             *tagging.Result
 	mcpGateway          *mcpgateway.Result
