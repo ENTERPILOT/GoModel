@@ -136,6 +136,10 @@ func TestLoad_IncludeEdgeCases(t *testing.T) {
 			wantProviders: 1,
 		},
 		{
+			name:  "quoted << is a key like any other",
+			files: map[string]string{"config.yaml": "include: [a.yaml]\nextensions:\n  demo:\n    \"<<\": 1\n", "a.yaml": "extensions:\n  demo:\n    b: 2\n"},
+		},
+		{
 			name:          "absolute path",
 			files:         map[string]string{"config.yaml": "include: [\"${GOMODEL_TEST_INCLUDE_ABS}/a.yaml\"]\n", "elsewhere/a.yaml": provider},
 			wantProviders: 1,

@@ -194,7 +194,16 @@ func mergeMapping(dst, src *yaml.Node, path, dstFile, srcFile string, owner map[
 // from a second file would reach those mappings too, or silently replace the
 // keys it takes.
 func sharesKeys(mapping *yaml.Node) bool {
-	return mapping.Anchor != "" || mappingValueIndex(mapping, "<<") >= 0
+	if mapping.Anchor != "" {
+		return true
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		// A quoted "<<" is a string key, not a merge key.
+		if mapping.Content[i].ShortTag() == "!!merge" {
+			return true
+		}
+	}
+	return false
 }
 
 // mappingValueIndex returns the index in mapping.Content of the value under
