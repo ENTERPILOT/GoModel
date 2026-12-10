@@ -150,8 +150,10 @@ class LiveTokensState {
   async #startUsageSignalStream() {
     await Promise.all([runtimeConfig.ensureLoaded(), access.ensureLoaded()]);
     if (!this.active) return;
-    // The usage stream is gateway-wide: a key scoped to a user path gets none.
-    if (!runtimeConfig.liveLogsVisible() || access.scoped) return;
+    // The usage stream is gateway-wide: only a credential reading request
+    // bodies over the whole gateway gets it (a key scoped to a user path
+    // gets none).
+    if (!runtimeConfig.liveLogsVisible() || !access.canGlobally("request_bodies:read")) return;
     if (typeof ReadableStream === "undefined") return;
     if (this.#sseController) {
       this.#sseController.abort();

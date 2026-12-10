@@ -28,7 +28,7 @@
   } from "./benchmark-helpers.js";
   import * as m from "$lib/paraglide/messages.js";
 
-  const scope = $derived(access.scoped ? access.userPath : "/");
+  const scope = $derived(access.scopeFor("usage:read") || "/");
   const data = $derived(usageBenchmark.data);
   const months = $derived(benchmarkMonths(data));
   const status = $derived(benchmarkStatus({ data, failed: usageBenchmark.failed, loading: usageBenchmark.loading }));

@@ -133,6 +133,57 @@ func (s *snapshot) declaredLeaves(entry *redirectEntry) []resolvedTarget {
 	return out
 }
 
+// reaches reports whether selector is a concrete model declared behind entry,
+// descending enabled chained virtual models, independent of catalog
+// availability. selector is a target as declared, which is how a failover
+// leg is named, or as routed, which is how a resolved request names it.
+// Chains are acyclic by construction (see validateChains), so this
+// terminates.
+func (s *snapshot) reaches(entry *redirectEntry, selector core.ModelSelector, routed func(resolvedTarget) core.ModelSelector) bool {
+	for _, target := range entry.targets {
+		inner, ok := s.chained(entry.vm.Source, target)
+		switch {
+		case !ok:
+			if targetMatches(target, selector) || routed(target) == selector {
+				return true
+			}
+		case inner.vm.Enabled && s.reaches(inner, selector, routed):
+			return true
+		}
+	}
+	return false
+}
+
+// routeHop is one level of the route to a concrete model: the redirect and
+// the leg of it the route takes, named as the redirect's session pins name it.
+type routeHop struct {
+	entry *redirectEntry
+	leg   string
+}
+
+// routeTo returns the route from entry to the first declared concrete model
+// matches accepts, outermost hop first, descending enabled chained virtual
+// models independent of catalog availability; nil when none matches. Chains
+// are acyclic by construction (see validateChains), so this terminates.
+func (s *snapshot) routeTo(entry *redirectEntry, matches func(resolvedTarget) bool) []routeHop {
+	for _, target := range entry.targets {
+		inner, ok := s.chained(entry.vm.Source, target)
+		if !ok {
+			if matches(target) {
+				return []routeHop{{entry: entry, leg: target.qualified}}
+			}
+			continue
+		}
+		if !inner.vm.Enabled {
+			continue
+		}
+		if rest := s.routeTo(inner, matches); rest != nil {
+			return append([]routeHop{{entry: entry, leg: target.qualified}}, rest...)
+		}
+	}
+	return nil
+}
+
 // representativeLeaf returns the first declared concrete model behind entry,
 // descending enabled chains, independent of catalog availability. It gives
 // callers a stable stand-in where no load-balancing state may advance. Chains
