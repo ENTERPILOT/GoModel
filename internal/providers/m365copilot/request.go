@@ -104,7 +104,7 @@ var contextDescriptions = map[string]string{
 // for anything the Chat API has no place for.
 func messageText(message core.Message) (role, text string, err error) {
 	role = strings.ToLower(strings.TrimSpace(message.Role))
-	if len(message.ToolCalls) > 0 {
+	if len(message.ToolCalls) > 0 || message.ExtraFields.HasAny("function_call") {
 		return "", "", fmt.Errorf("tool calls are not supported by Microsoft 365 Copilot")
 	}
 	switch role {

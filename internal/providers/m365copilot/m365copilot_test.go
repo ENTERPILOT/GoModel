@@ -276,6 +276,14 @@ func TestChatCompletion_RejectsWhatCopilotCannotServe(t *testing.T) {
 			message: "messages[0]: tool calls are not supported",
 		},
 		{
+			name: "a legacy function call in the history",
+			req: &core.ChatRequest{Messages: []core.Message{
+				{Role: "assistant", ExtraFields: extraFields(t, map[string]string{"function_call": `{"name":"lookup","arguments":"{}"}`})},
+				{Role: "user", Content: "Hello"},
+			}},
+			message: "messages[0]: tool calls are not supported",
+		},
+		{
 			name: "a tool result",
 			req: &core.ChatRequest{Messages: []core.Message{
 				{Role: "tool", ToolCallID: "call_1", Content: "42"},
@@ -641,6 +649,21 @@ func TestStreamChatCompletion_ContentChecksEndTheConversation(t *testing.T) {
 	assert.True(t, done)
 	text, finish := streamedText(t, chunks)
 	assert.Empty(t, text)
+	assert.Equal(t, "content_filter", finish)
+}
+
+func TestStreamChatCompletion_RefusalThatReplacesStreamedText(t *testing.T) {
+	provider, _ := copilotServer(t, nil, sseHandler(
+		"data: "+snapshot(t, "active", "Partial answer")+"\n\n"+
+			"data: "+snapshot(t, "disengagedForRai", "I cannot help with that.")+"\n\n"))
+
+	stream, err := provider.StreamChatCompletion(context.Background(), userRequest("Hello"))
+	require.NoError(t, err)
+	chunks, done := readChunks(t, stream)
+
+	assert.True(t, done)
+	text, finish := streamedText(t, chunks)
+	assert.Equal(t, "Partial answer", text)
 	assert.Equal(t, "content_filter", finish)
 }
 

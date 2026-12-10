@@ -164,7 +164,8 @@ func (s *streamState) finish(out *io.PipeWriter) {
 		s.fail(out, core.NewProviderError(s.provider, http.StatusBadGateway, "the Microsoft 365 Copilot stream ended without an answer", nil))
 		return
 	}
-	if s.revised {
+	// A refusal replaces the partial answer; it ends as content_filter below.
+	if s.revised && !s.disengaged {
 		s.fail(out, core.NewProviderError(s.provider, http.StatusBadGateway, "Microsoft 365 Copilot revised text it had already streamed; retry without streaming for the final answer", nil))
 		return
 	}
