@@ -521,10 +521,16 @@ const blockedFollowUpHeaders = new Set([
     'x-gomodel-timezone', 'x-gomodel-interaction-parent'
 ]);
 
+// A stored header value that was cut short ends in one of these; the second
+// is the form written before the marker became ASCII.
+const truncatedHeaderMarkers = ['... [truncated]', '\u2026 [truncated]'];
+
 // Persisted headers are already credential-redacted server-side. This second
 // gate prevents redaction placeholders, browser-owned transport headers, and
 // old request/trace IDs from being replayed while preserving captured session,
-// user-path, label, and other application headers.
+// user-path, label, and other application headers. A truncated value is not
+// what the client sent, and the "[truncated]" entry that counts omitted
+// headers is no header name, so fetch would reject it.
 export function buildFollowUpHeaders(entry, anchorID, requestID = '') {
     const original = entry && entry.data && entry.data.request_headers;
     const headers = {};
@@ -533,6 +539,7 @@ export function buildFollowUpHeaders(entry, anchorID, requestID = '') {
             const lower = String(name).toLowerCase();
             const value = String(original[name] == null ? '' : original[name]);
             if (!name || !value || value === '[REDACTED]') return;
+            if (name.startsWith('[') || truncatedHeaderMarkers.some((marker) => value.endsWith(marker))) return;
             if (blockedFollowUpHeaders.has(lower) || lower.startsWith('sec-') ||
                 lower.startsWith('cf-') || lower.startsWith('x-forwarded-')) return;
             headers[name] = value;

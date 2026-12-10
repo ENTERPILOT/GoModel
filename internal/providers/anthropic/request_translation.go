@@ -70,31 +70,22 @@ func resolveDefaultMaxTokens() int {
 // model that always thinks for "low", the least it accepts; omitting thinking
 // there would run the model's default effort instead.
 func applyReasoning(req *anthropicRequest, model, effort string) {
-	if effort == "none" {
-		if thinksByDefault(model) {
-			req.Thinking = &anthropicThinking{Type: "disabled"}
-			return
-		}
-		if !alwaysThinks(model) {
-			return
-		}
-		effort = "low"
+	thinking, outputEffort := reasoningThinking(model, effort)
+	if thinking == nil {
+		return
 	}
-	if isAdaptiveThinkingModel(model) {
-		req.Thinking = &anthropicThinking{Type: "adaptive"}
-		req.OutputConfig = &anthropicOutputConfig{Effort: normalizeEffort(effort)}
-	} else {
-		budget := reasoningEffortToBudgetTokens(effort)
-		req.Thinking = &anthropicThinking{
-			Type:         "enabled",
-			BudgetTokens: budget,
-		}
-		if req.MaxTokens <= budget {
-			adjusted := budget + 1024
-			slog.Info("MaxTokens adjusted for extended thinking",
-				"original", req.MaxTokens, "adjusted", adjusted)
-			req.MaxTokens = adjusted
-		}
+	req.Thinking = thinking
+	if thinking.Type == "disabled" {
+		return
+	}
+	if outputEffort != "" {
+		req.OutputConfig = &anthropicOutputConfig{Effort: outputEffort}
+	}
+	if budget := thinking.BudgetTokens; budget > 0 && req.MaxTokens <= budget {
+		adjusted := budget + thinkingAnswerRoom
+		slog.Info("MaxTokens adjusted for extended thinking",
+			"original", req.MaxTokens, "adjusted", adjusted)
+		req.MaxTokens = adjusted
 	}
 
 	if req.Temperature != nil {
@@ -104,6 +95,25 @@ func applyReasoning(req *anthropicRequest, model, effort string) {
 			req.Temperature = nil
 		}
 	}
+}
+
+// reasoningThinking returns the thinking block model takes for effort, and
+// the output_config effort that goes with adaptive thinking. The block is nil
+// when the request should carry none.
+func reasoningThinking(model, effort string) (*anthropicThinking, string) {
+	if effort == "none" {
+		if thinksByDefault(model) {
+			return &anthropicThinking{Type: "disabled"}, ""
+		}
+		if !AlwaysThinks(model) {
+			return nil, ""
+		}
+		effort = "low"
+	}
+	if isAdaptiveThinkingModel(model) {
+		return &anthropicThinking{Type: "adaptive"}, SupportedEffort(model, normalizeEffort(effort))
+	}
+	return &anthropicThinking{Type: "enabled", BudgetTokens: reasoningEffortToBudgetTokens(effort)}, ""
 }
 
 // reasoningEffortToBudgetTokens maps effort to a thinking budget for legacy
@@ -133,7 +143,7 @@ const thinkingDisplaySummarized = "summarized"
 func applyReasoningSummary(req *anthropicRequest, model string) {
 	switch {
 	case req.Thinking == nil:
-		if thinksByDefault(model) || alwaysThinks(model) {
+		if thinksByDefault(model) || AlwaysThinks(model) {
 			req.Thinking = &anthropicThinking{Type: "adaptive", Display: thinkingDisplaySummarized}
 		}
 	case req.Thinking.Type != "disabled":

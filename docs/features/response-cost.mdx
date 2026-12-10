@@ -162,8 +162,9 @@ An upstream may report its own `usage.cost`: OpenRouter does, and so does anothe
   | ----- | ----- | ----------- |
   | `cost_details` | usage object | OpenRouter (for example `upstream_inference_cost`) |
   | `cost_in_usd_ticks` | usage object | xAI |
+  | `cost_microdollars` | usage object | TrustedRouter |
   | `cost` | root of the response or event, beside `usage` | Eden AI |
-  | `cost`, `cost_details`, `cost_in_usd_ticks` | `usage.raw_usage`, where an embeddings response and some streams carry provider usage fields | the providers above |
+  | `cost`, `cost_details`, `cost_in_usd_ticks`, `cost_microdollars` | `usage.raw_usage`, where an embeddings response and some streams carry provider usage fields | the providers above |
 
   These are exactly the fields GoModel reads a provider's cost from for the usage log: both use one list, so a field GoModel learns to read is removed as well. With markups off they pass through exactly as received. GoModel never adds any of them.
 - **A cost field GoModel does not know cannot be removed.** A provider that reports what a request cost under another name or in another place is relayed with it, with or without markups. Before reselling a provider that is not in the table, check what its responses contain.

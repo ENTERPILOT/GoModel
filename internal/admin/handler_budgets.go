@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -104,7 +105,7 @@ func (h *Handler) UpsertBudget(c *echo.Context) error {
 	if err := h.budgets.UpsertBudgets(c.Request().Context(), []budget.Budget{item}); err != nil {
 		return handleError(c, budgetServiceError("failed to save budget", err))
 	}
-	return h.ListBudgets(c)
+	return respondAsReader(c, ext.AdminBudgetsRead, h.ListBudgets)
 }
 
 // DeleteBudget handles DELETE /admin/budgets.
@@ -140,7 +141,7 @@ func (h *Handler) DeleteBudget(c *echo.Context) error {
 	if err := h.budgets.DeleteBudget(c.Request().Context(), scope, subject, periodSeconds); err != nil {
 		return handleError(c, budgetServiceError("failed to delete budget", err))
 	}
-	return h.ListBudgets(c)
+	return respondAsReader(c, ext.AdminBudgetsRead, h.ListBudgets)
 }
 
 // BudgetSettings handles GET /admin/budgets/settings.
@@ -228,7 +229,7 @@ func (h *Handler) ResetBudget(c *echo.Context) error {
 	if err := h.budgets.ResetBudget(c.Request().Context(), scope, subject, periodSeconds, time.Now().UTC()); err != nil {
 		return handleError(c, budgetServiceError("failed to reset budget", err))
 	}
-	return h.ListBudgets(c)
+	return respondAsReader(c, ext.AdminBudgetsRead, h.ListBudgets)
 }
 
 // ResetBudgets handles POST /admin/budgets/reset.

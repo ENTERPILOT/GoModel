@@ -189,7 +189,7 @@ func TestExportYAMLRedactsCredentialsOutsideSecretFields(t *testing.T) {
 func TestExportYAMLKeepsStoredReferences(t *testing.T) {
 	// A reference stored with a dashboard row the gateway resolves is kept; one
 	// anywhere else is text.
-	providers := map[string]RawProviderConfig{"groq": {Type: "groq", APIKey: "${vault:groq}", ProxyURL: "http://u:${env:PROXY_PASS}@proxy:8080"}}
+	providers := map[string]RawProviderConfig{"groq": {Type: "groq", APIKey: "${vault:groq}", Proxy: ProviderProxy{URL: "http://u:${env:PROXY_PASS}@proxy:8080"}}}
 	cfg := buildDefaultConfig()
 	cfg.Users = []UserConfig{{Path: "/team", Description: "${vault:groq}"}}
 

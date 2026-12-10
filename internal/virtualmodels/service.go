@@ -34,6 +34,13 @@ type Service struct {
 	// redirects stay valid. Set once during startup, before serving.
 	targetCapacity func(qualifiedModel string) bool
 
+	// targetRouter optionally resolves a model name the way the provider
+	// router does, so a target is compared with the selector a request runs
+	// on: a bare or slash-shaped target gains its provider there, and a
+	// provider type becomes the configured provider's name. Set once during
+	// startup, before serving.
+	targetRouter func(core.RequestedModelSelector) (core.ModelSelector, bool, error)
+
 	// routeSelector optionally delegates target choice for redirects using
 	// the adaptive strategy. Set once during startup, before serving.
 	// routeSelectorName is captured panic-safe at install time so failure
@@ -54,6 +61,8 @@ type Service struct {
 	// subject side (auth key and user-path allowlists). It is consulted after
 	// the model-side policy rows. Set once during startup, before serving.
 	accessPolicy AccessPolicy
+	// requestPolicy is accessPolicy when it also carries request policy.
+	requestPolicy SubjectRequestPolicy
 
 	balancer  roundRobin
 	sticky    stickySessions
@@ -75,16 +84,23 @@ func (s *Service) SetChangeNotifier(fn func(context.Context)) {
 
 // AccessPolicy narrows model access per request from the subject side.
 type AccessPolicy interface {
-	AllowsModel(ctx context.Context, selector core.ModelSelector) bool
+	// AllowsModel reports whether the request may use selector. virtualModel
+	// is the virtual model the request names and reaches selector through,
+	// or "": an allowlist may grant the request by that name instead of by
+	// the model it resolves to.
+	AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool
 }
 
 // SetAccessPolicy installs the subject-side access policy consulted by
-// AllowsModel and ValidateModelAccess. Must be called before serving.
+// AllowsModel and ValidateModelAccess, and by ResolveRequestOverrides and
+// DefaultModel when it is a SubjectRequestPolicy. Must be called before
+// serving.
 func (s *Service) SetAccessPolicy(policy AccessPolicy) {
 	if s == nil {
 		return
 	}
 	s.accessPolicy = policy
+	s.requestPolicy, _ = policy.(SubjectRequestPolicy)
 }
 
 // SetTargetCapacity installs the rate-limit capacity probe consulted by load
@@ -94,6 +110,30 @@ func (s *Service) SetTargetCapacity(capacity func(qualifiedModel string) bool) {
 		return
 	}
 	s.targetCapacity = capacity
+}
+
+// SetTargetRouter installs the provider router's model resolution, used to
+// tell which selector a virtual model's target runs on. Must be called before
+// the service starts resolving requests.
+func (s *Service) SetTargetRouter(resolve func(core.RequestedModelSelector) (core.ModelSelector, bool, error)) {
+	if s == nil {
+		return
+	}
+	s.targetRouter = resolve
+}
+
+// routed returns the selector a concrete target runs on: the provider
+// router's resolution of its name, or the declared selector without a router
+// or when the router cannot resolve it.
+func (s *Service) routed(target resolvedTarget) core.ModelSelector {
+	if s.targetRouter == nil {
+		return target.selector
+	}
+	selector, _, err := s.targetRouter(core.NewRequestedModelSelector(target.qualified, ""))
+	if err != nil || selector == (core.ModelSelector{}) {
+		return target.selector
+	}
+	return selector
 }
 
 // SetRouteSelector installs the extension route selector consulted by
@@ -892,9 +932,9 @@ var _ interface {
 	ResolveModelForUserPath(context.Context, core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ResolveRefreshTarget(core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ExposedModels() []core.Model
-	ExposedModelsFiltered(func(core.ModelSelector) bool) []core.Model
-	ExposedModelsForUserPath(string, func(core.ModelSelector) bool) []core.Model
-	ValidateModelAccess(context.Context, core.ModelSelector) error
-	AllowsModel(context.Context, core.ModelSelector) bool
+	ExposedModelsFiltered(func(string, core.ModelSelector) bool) []core.Model
+	ExposedModelsForUserPath(string, func(string, core.ModelSelector) bool) []core.Model
+	ValidateModelAccess(context.Context, core.RequestedModelSelector, core.ModelSelector) error
+	AllowsModel(context.Context, core.RequestedModelSelector, core.ModelSelector) bool
 	FilterPublicModels(context.Context, []core.Model) []core.Model
 } = (*Service)(nil)

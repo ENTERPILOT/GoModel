@@ -144,13 +144,6 @@ func (p *Provider) GetBatchResults(ctx context.Context, id string) (*core.BatchR
 	return p.openAIResourceProvider.GetBatchResults(ctx, id)
 }
 
-func (p *Provider) SetAPIVersion(version string) {
-	if version == "" {
-		return
-	}
-	p.apiVersion = version
-}
-
 // requestAPIVersion returns the api-version query value, or "" to send none.
 // The GA v1 surface is unversioned and rejects dated versions, so it only gets
 // one when configured explicitly (e.g. "preview").

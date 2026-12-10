@@ -9,6 +9,7 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/admin"
 	"github.com/enterpilot/gomodel/internal/admin/dashboard"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	batchstore "github.com/enterpilot/gomodel/internal/batch"
 	"github.com/enterpilot/gomodel/internal/conversationstore"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -40,8 +42,10 @@ import (
 
 // Server wraps the Echo server
 type Server struct {
-	echo                    *echo.Echo
-	handler                 *Handler
+	echo    *echo.Echo
+	handler *Handler
+	// routes holds the API access group every route declared.
+	routes                  *routeAccess
 	responseCacheMiddleware *responsecache.ResponseCacheMiddleware
 	responseStore           responsestore.Store
 	conversationStore       conversationstore.Store
@@ -97,6 +101,7 @@ type Config struct {
 	PricingResolver                 usage.PricingResolver                  // Optional: Resolves pricing for cost calculation
 	ModelResolver                   RequestModelResolver                   // Optional: explicit model resolver used during workflow resolution
 	ModelAuthorizer                 RequestModelAuthorizer                 // Optional: request-scoped concrete model access controller
+	UserPathAPIAccess               UserPathAPIAccess                      // Optional: the API access limits user paths set on the requests under them
 	WorkflowPolicyResolver          RequestWorkflowPolicyResolver          // Optional: persisted workflow resolver used during workflow resolution
 	FailoverResolver                RequestFailoverResolver                // Optional: translated-route failover resolver
 	FailoverPolicy                  *gateway.FailoverPolicy                // Optional: which errors trigger failover and how many targets to try; nil applies the defaults
@@ -235,9 +240,11 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	var workflowPolicyResolver RequestWorkflowPolicyResolver
 	var failoverResolver RequestFailoverResolver
 	var translatedRequestPatcher TranslatedRequestPatcher
+	var userPathAPIAccess UserPathAPIAccess
 	if cfg != nil {
 		modelResolver = cfg.ModelResolver
 		modelAuthorizer = cfg.ModelAuthorizer
+		userPathAPIAccess = cfg.UserPathAPIAccess
 		workflowPolicyResolver = cfg.WorkflowPolicyResolver
 		failoverResolver = cfg.FailoverResolver
 		translatedRequestPatcher = cfg.TranslatedRequestPatcher
@@ -470,14 +477,23 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 			RequestAuthenticators: cfg.RequestAuthenticators,
 			SkipPaths:             authSkipPaths,
 			RequiredPaths:         authRequiredPaths,
-			UserPathHeader:        userPathHeaderName,
-			RequireCredential:     cfg.MasterKeyDisabled,
+			// The dashboard redirects skip auth by route, not by path, so a
+			// handler an extension registers at the same path stays protected.
+			SkipRouteNames:    []string{dashboardRedirectRouteName},
+			UserPathHeader:    userPathHeaderName,
+			RequireCredential: cfg.MasterKeyDisabled,
 		}
 		if dashboardLogin {
 			authConfig.DashboardLogin = cfg.DashboardLogin.Authenticator()
 		}
 		e.Use(NewAuthMiddleware(authConfig))
 	}
+
+	// API access: which routes the authenticated credential may call. Every
+	// route below declares the group it belongs to by registering through
+	// routes; the guard denies before the body is read.
+	routes := newRouteAccess(e, userPathAPIAccess)
+	e.Use(routes.guard())
 
 	// The body is read only once the caller is authenticated: a request
 	// without credentials must not make the gateway decompress or buffer it.
@@ -491,7 +507,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// handler returns, so persisted entries carry it even though they are
 	// created earlier in the chain.
 	if cfg != nil && cfg.SessionDetector != nil {
-		e.Use(sessionCapture(cfg.SessionDetector, cfg.RequestLogReader, !authMiddlewareRegistered))
+		e.Use(sessionCapture(cfg.SessionDetector, cfg.RequestLogReader, handler.previousResponseSession, !authMiddlewareRegistered))
 	}
 
 	// LiteLLM tags become labels post-auth (only authenticated bodies are
@@ -509,126 +525,150 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		e.Use(RequestRewriteMiddleware(cfg.RequestRewriters, requestLogger))
 	}
 
+	// File references are checked on the body the handlers will read, so
+	// after the rewriters, and before routing spends anything on the request.
+	e.Use(fileReferenceScope(routes, func() filestore.Store { return handler.fileStore }))
+
 	// Workflow resolution resolves the request-scoped workflow after auth so
 	// managed auth key user-path overrides are visible to policy resolution while
 	// still keeping workflow resolution failures loggable through the request log middleware.
 	e.Use(WorkflowResolutionWithResolverAndPolicy(provider, modelResolver, workflowPolicyResolver))
 
 	// Public routes
-	e.GET("/health", handler.Health)
-	e.GET("/health/ready", handler.Ready)
-	e.GET("/version", handler.Version)
-	registerSwagger(e, cfg)
+	public := routes.in(publicRoutes)
+	public.GET("/health", handler.Health)
+	public.GET("/health/ready", handler.Ready)
+	public.GET("/version", handler.Version)
+	registerSwagger(public, cfg)
 	if cfg != nil && cfg.MetricsEnabled {
-		e.GET(metricsPath, echo.WrapHandler(promhttp.Handler()))
+		// Metrics take no credential unless METRICS_REQUIRE_AUTH asks for
+		// one; then they are something a key reads about the gateway.
+		metrics := public
+		if cfg.MetricsRequireAuth {
+			metrics = routes.in(apiaccess.Info)
+		}
+		metrics.GET(metricsPath, echo.WrapHandler(promhttp.Handler()))
 	}
 	if cfg != nil && cfg.PprofEnabled {
-		e.GET("/debug/pprof", echo.WrapHandler(http.HandlerFunc(httppprof.Index)))
-		e.GET("/debug/pprof/", echo.WrapHandler(http.HandlerFunc(httppprof.Index)))
-		e.GET("/debug/pprof/cmdline", echo.WrapHandler(http.HandlerFunc(httppprof.Cmdline)))
-		e.GET("/debug/pprof/profile", echo.WrapHandler(http.HandlerFunc(httppprof.Profile)))
-		e.GET("/debug/pprof/symbol", echo.WrapHandler(http.HandlerFunc(httppprof.Symbol)))
-		e.GET("/debug/pprof/trace", echo.WrapHandler(http.HandlerFunc(httppprof.Trace)))
-		e.GET("/debug/pprof/:profile", func(c *echo.Context) error {
+		public.GET("/debug/pprof", echo.WrapHandler(http.HandlerFunc(httppprof.Index)))
+		public.GET("/debug/pprof/", echo.WrapHandler(http.HandlerFunc(httppprof.Index)))
+		public.GET("/debug/pprof/cmdline", echo.WrapHandler(http.HandlerFunc(httppprof.Cmdline)))
+		public.GET("/debug/pprof/profile", echo.WrapHandler(http.HandlerFunc(httppprof.Profile)))
+		public.GET("/debug/pprof/symbol", echo.WrapHandler(http.HandlerFunc(httppprof.Symbol)))
+		public.GET("/debug/pprof/trace", echo.WrapHandler(http.HandlerFunc(httppprof.Trace)))
+		public.GET("/debug/pprof/:profile", func(c *echo.Context) error {
 			httppprof.Handler(c.Param("profile")).ServeHTTP(c.Response(), c.Request())
 			return nil
 		})
 	}
 
-	// API routes
+	// API routes, by the API access group that opens them to a managed key.
+	// OpenAI holds the /v1 routes no other group claims.
+	openai := routes.in(apiaccess.OpenAI)
+	anthropic := routes.in(apiaccess.Anthropic)
+	gemini := routes.in(apiaccess.Gemini)
+	info := routes.in(apiaccess.Info)
 	if cfg == nil || !cfg.DisablePassthroughRoutes {
-		e.GET("/p/:provider/*", handler.ProviderPassthrough)
-		e.POST("/p/:provider/*", handler.ProviderPassthrough)
-		e.PUT("/p/:provider/*", handler.ProviderPassthrough)
-		e.PATCH("/p/:provider/*", handler.ProviderPassthrough)
-		e.DELETE("/p/:provider/*", handler.ProviderPassthrough)
-		e.HEAD("/p/:provider/*", handler.ProviderPassthrough)
-		e.OPTIONS("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough := routes.in(apiaccess.Passthrough)
+		passthrough.GET("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.POST("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.PUT("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.PATCH("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.DELETE("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.HEAD("/p/:provider/*", handler.ProviderPassthrough)
+		passthrough.OPTIONS("/p/:provider/*", handler.ProviderPassthrough)
 	}
-	e.GET("/v1/models", handler.ListModels)
+	info.GET("/v1/models", handler.ListModels)
 	// Model IDs carry the provider prefix and may contain several slashes, so
 	// retrieve is a wildcard route; it only matches under /v1/models/ and
 	// therefore shadows no other /v1 route.
-	e.GET("/v1/models/*", handler.RetrieveModel)
-	e.GET("/v1/usage", handler.UsageStatus)
+	info.GET("/v1/models/*", handler.RetrieveModel)
+	info.GET("/v1/usage", handler.UsageStatus)
 	// Opt-in: the route answers questions about credentials, so it is only
 	// mounted where an operator asked for it.
 	if cfg != nil && cfg.AuthVerifyEnabled {
-		e.GET("/v1/auth/verify", handler.AuthVerify)
+		info.GET("/v1/auth/verify", handler.AuthVerify)
 	}
-	e.POST("/v1/chat/completions", handler.ChatCompletion)
-	e.POST("/v1/messages", handler.Messages)
-	e.POST("/v1/messages/count_tokens", handler.CountMessageTokens)
-	e.POST("/v1/messages/batches", handler.MessagesBatches)
-	e.GET("/v1/messages/batches", handler.ListMessagesBatches)
-	e.GET("/v1/messages/batches/:id", handler.GetMessagesBatch)
-	e.POST("/v1/messages/batches/:id/cancel", handler.CancelMessagesBatch)
-	e.DELETE("/v1/messages/batches/:id", handler.DeleteMessagesBatch)
-	e.GET("/v1/messages/batches/:id/results", handler.MessagesBatchResults)
-	e.POST("/v1/responses/input_tokens", handler.ResponseInputTokens)
-	e.POST("/v1/responses/compact", handler.CompactResponse)
-	e.GET("/v1/responses/:id/input_items", handler.ListResponseInputItems)
-	e.POST("/v1/responses/:id/cancel", handler.CancelResponse)
-	e.GET("/v1/responses/:id", handler.GetResponse)
-	e.DELETE("/v1/responses/:id", handler.DeleteResponse)
-	e.POST("/v1/responses", handler.Responses)
-	e.POST("/v1/conversations", handler.CreateConversation)
-	e.POST("/v1/conversations/:id/items", handler.CreateConversationItems)
-	e.GET("/v1/conversations/:id/items", handler.ListConversationItems)
-	e.GET("/v1/conversations/:id/items/:item_id", handler.GetConversationItem)
-	e.DELETE("/v1/conversations/:id/items/:item_id", handler.DeleteConversationItem)
-	e.GET("/v1/conversations/:id", handler.GetConversation)
-	e.POST("/v1/conversations/:id", handler.UpdateConversation)
-	e.DELETE("/v1/conversations/:id", handler.DeleteConversation)
-	e.POST("/v1/embeddings", handler.Embeddings)
-	e.POST("/v1/audio/speech", handler.AudioSpeech)
+	openai.POST("/v1/chat/completions", handler.ChatCompletion)
+	anthropic.POST("/v1/messages", handler.Messages)
+	anthropic.POST("/v1/messages/count_tokens", handler.CountMessageTokens)
+	anthropic.POST("/v1/messages/batches", handler.MessagesBatches)
+	anthropic.GET("/v1/messages/batches", handler.ListMessagesBatches)
+	anthropic.GET("/v1/messages/batches/:id", handler.GetMessagesBatch)
+	anthropic.POST("/v1/messages/batches/:id/cancel", handler.CancelMessagesBatch)
+	anthropic.DELETE("/v1/messages/batches/:id", handler.DeleteMessagesBatch)
+	anthropic.GET("/v1/messages/batches/:id/results", handler.MessagesBatchResults)
+	// Gemini API dialect. The model, which may contain slashes, and the method
+	// share the last path segment ({model}:generateContent), so both verbs are
+	// wildcard routes; they only match under /v1beta/models/.
+	gemini.GET("/v1beta/models", handler.ListGeminiModels)
+	gemini.GET("/v1beta/models/*", handler.GetGeminiModel)
+	gemini.POST("/v1beta/models/*", handler.GeminiModelMethod)
+	openai.POST("/v1/responses/input_tokens", handler.ResponseInputTokens)
+	openai.POST("/v1/responses/compact", handler.CompactResponse)
+	openai.GET("/v1/responses/:id/input_items", handler.ListResponseInputItems)
+	openai.POST("/v1/responses/:id/cancel", handler.CancelResponse)
+	openai.GET("/v1/responses/:id", handler.GetResponse)
+	openai.DELETE("/v1/responses/:id", handler.DeleteResponse)
+	openai.POST("/v1/responses", handler.Responses)
+	openai.POST("/v1/conversations", handler.CreateConversation)
+	openai.POST("/v1/conversations/:id/items", handler.CreateConversationItems)
+	openai.GET("/v1/conversations/:id/items", handler.ListConversationItems)
+	openai.GET("/v1/conversations/:id/items/:item_id", handler.GetConversationItem)
+	openai.DELETE("/v1/conversations/:id/items/:item_id", handler.DeleteConversationItem)
+	openai.GET("/v1/conversations/:id", handler.GetConversation)
+	openai.POST("/v1/conversations/:id", handler.UpdateConversation)
+	openai.DELETE("/v1/conversations/:id", handler.DeleteConversation)
+	openai.POST("/v1/embeddings", handler.Embeddings)
+	openai.POST("/v1/audio/speech", handler.AudioSpeech)
 	// GoModel extension (not OpenAI): voice discovery for a TTS model.
-	e.GET("/v1/audio/voices", handler.AudioVoices)
-	e.POST("/v1/audio/transcriptions", handler.AudioTranscriptions)
-	e.POST("/v1/audio/translations", handler.AudioTranslations)
-	e.POST("/v1/images/generations", handler.ImageGenerations)
-	e.POST("/v1/images/edits", handler.ImageEdits)
+	openai.GET("/v1/audio/voices", handler.AudioVoices)
+	openai.POST("/v1/audio/transcriptions", handler.AudioTranscriptions)
+	openai.POST("/v1/audio/translations", handler.AudioTranslations)
+	openai.POST("/v1/images/generations", handler.ImageGenerations)
+	openai.POST("/v1/images/edits", handler.ImageEdits)
 	// System One decisions (Jev / Kev, Microsoft-Decision-1). The handler
 	// answers 404 until a jev, openrouter, or azure provider is configured.
-	e.POST("/v1/systemone", handler.SystemOne)
-	e.POST("/v1/systemone/permute", handler.SystemOnePermute)
-	e.POST("/v1/systemone/separate", handler.SystemOneSeparate)
+	openai.POST("/v1/systemone", handler.SystemOne)
+	openai.POST("/v1/systemone/permute", handler.SystemOnePermute)
+	openai.POST("/v1/systemone/separate", handler.SystemOneSeparate)
 	// OpenAI Decisions. The handler answers 404 until an openai, jev,
 	// openrouter, or azure provider is configured.
-	e.POST("/v1/decisions", handler.Decisions)
+	openai.POST("/v1/decisions", handler.Decisions)
 	if cfg == nil || cfg.RealtimeEnabled {
-		e.GET("/v1/realtime", handler.Realtime)
-		e.POST("/v1/realtime/calls", handler.RealtimeCalls)
-		e.POST("/v1/realtime/client_secrets", handler.RealtimeClientSecrets)
+		openai.GET("/v1/realtime", handler.Realtime)
+		openai.POST("/v1/realtime/calls", handler.RealtimeCalls)
+		openai.POST("/v1/realtime/client_secrets", handler.RealtimeClientSecrets)
 		// Speech translation sessions have their own provider surface; the
 		// gateway mirrors it so OpenAI clients need no rewriting.
-		e.GET("/v1/realtime/translations", handler.RealtimeTranslations)
-		e.POST("/v1/realtime/translations/calls", handler.RealtimeTranslationCalls)
-		e.POST("/v1/realtime/translations/client_secrets", handler.RealtimeTranslationClientSecrets)
+		openai.GET("/v1/realtime/translations", handler.RealtimeTranslations)
+		openai.POST("/v1/realtime/translations/calls", handler.RealtimeTranslationCalls)
+		openai.POST("/v1/realtime/translations/client_secrets", handler.RealtimeTranslationClientSecrets)
 	}
 	if cfg != nil && cfg.MCPEnabled && cfg.MCPGateway != nil {
-		e.POST("/mcp", handler.MCP)
-		e.GET("/mcp", handler.MCP)
-		e.DELETE("/mcp", handler.MCP)
-		e.POST("/mcp/:server", handler.MCPServer)
-		e.GET("/mcp/:server", handler.MCPServer)
-		e.DELETE("/mcp/:server", handler.MCPServer)
+		mcp := routes.in(apiaccess.MCP)
+		mcp.POST("/mcp", handler.MCP)
+		mcp.GET("/mcp", handler.MCP)
+		mcp.DELETE("/mcp", handler.MCP)
+		mcp.POST("/mcp/:server", handler.MCPServer)
+		mcp.GET("/mcp/:server", handler.MCPServer)
+		mcp.DELETE("/mcp/:server", handler.MCPServer)
 	}
-	e.POST("/v1/files", handler.CreateFile)
-	e.GET("/v1/files", handler.ListFiles)
-	e.GET("/v1/files/:id", handler.GetFile)
-	e.DELETE("/v1/files/:id", handler.DeleteFile)
-	e.GET("/v1/files/:id/content", handler.GetFileContent)
-	e.POST("/v1/batches", handler.Batches)
-	e.GET("/v1/batches", handler.ListBatches)
-	e.GET("/v1/batches/:id", handler.GetBatch)
-	e.POST("/v1/batches/:id/cancel", handler.CancelBatch)
-	e.GET("/v1/batches/:id/results", handler.BatchResults)
+	openai.POST("/v1/files", handler.CreateFile)
+	openai.GET("/v1/files", handler.ListFiles)
+	openai.GET("/v1/files/:id", handler.GetFile)
+	openai.DELETE("/v1/files/:id", handler.DeleteFile)
+	openai.GET("/v1/files/:id/content", handler.GetFileContent)
+	openai.POST("/v1/batches", handler.Batches)
+	openai.GET("/v1/batches", handler.ListBatches)
+	openai.GET("/v1/batches/:id", handler.GetBatch)
+	openai.POST("/v1/batches/:id/cancel", handler.CancelBatch)
+	openai.GET("/v1/batches/:id/results", handler.BatchResults)
 
-	// Admin API routes (behind ADMIN_ENDPOINTS_ENABLED flag). Managed keys
-	// need dashboard access to pass the gate; the master key always does.
+	// Admin API routes (behind ADMIN_ENDPOINTS_ENABLED flag). They form the
+	// admin group: a managed key needs it in its API access and an extension
+	// identity needs dashboard access; the master key always passes.
 	if cfg != nil && cfg.AdminEndpointsEnabled && cfg.AdminHandler != nil {
-		adminGate := AdminAccessMiddleware()
 		// Admin responses are large, highly compressible JSON (request log entries
 		// carrying request/response bodies, usage aggregates), so gzip cuts
 		// the wire size roughly an order of magnitude. The live-log SSE
@@ -639,45 +679,60 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 				return strings.HasSuffix(c.Request().URL.Path, "/live/logs")
 			},
 		})
-		e.GET(admin.MCPOAuthCallbackPath, cfg.AdminHandler.MCPOAuthCallback)
-		adminGroup := e.Group("/admin", adminGate, adminGzip)
-		cfg.AdminHandler.RegisterRoutes(adminGroup)
+		public.GET(admin.MCPOAuthCallbackPath, cfg.AdminHandler.MCPOAuthCallback)
+		adminGroup := routes.mount(apiaccess.Admin, "/admin", adminGzip)
+		cfg.AdminHandler.RegisterRoutes(routes.on(adminGroup, apiaccess.Admin))
 		// Extension admin routes share the group, so they get exactly the
-		// built-in admin API's authorization. They are not mirrored onto the
-		// deprecated legacy alias below.
-		for _, register := range cfg.ExtraAdminRoutes {
-			register(adminGroup)
-		}
+		// built-in admin API's authorization; an identity limited to named
+		// admin permissions needs the settings permissions for them. They
+		// are not mirrored onto the deprecated legacy alias below.
+		extensionAdminGroup := adminGroup.Group("", admin.RequireExtensionRoutePermission())
+		routes.declareNew(apiaccess.Admin, func() {
+			for _, register := range cfg.ExtraAdminRoutes {
+				register(extensionAdminGroup)
+			}
+		})
 
 		// Legacy alias under /admin/api/v1/* — accepted until adminLegacySunset
 		// to give operators a window to migrate. Responses carry Deprecation,
 		// Sunset, and Link headers per RFC 8594 / draft-ietf-httpapi-deprecation-header.
-		legacy := e.Group("/admin/api/v1", adminLegacyDeprecationMiddleware, adminGate, adminGzip)
+		legacy := routes.on(routes.mount(apiaccess.Admin, "/admin/api/v1", adminLegacyDeprecationMiddleware, adminGzip), apiaccess.Admin)
 		cfg.AdminHandler.RegisterRoutes(legacy)
 		// DashboardConfig moved within /admin from /dashboard/config to
 		// /runtime/config; preserve the historical legacy path explicitly.
 		legacy.GET("/dashboard/config", cfg.AdminHandler.DashboardConfig)
 	}
 	if dashboardLogin {
-		cfg.DashboardLogin.RegisterRoutes(e)
+		// Public: the auth skip list lets a browser reach them to sign in.
+		routes.declareNew(publicRoutes, func() { cfg.DashboardLogin.RegisterRoutes(e) })
 	}
 
 	// Admin dashboard UI routes (behind ADMIN_UI_ENABLED flag)
 	if cfg != nil && cfg.AdminUIEnabled && cfg.DashboardHandler != nil {
-		e.GET("/admin/dashboard", cfg.DashboardHandler.Index)
-		e.GET("/admin/dashboard/*", cfg.DashboardHandler.Index)
-		e.GET("/admin/static/*", cfg.DashboardHandler.Static)
+		public.GET("/admin/dashboard", cfg.DashboardHandler.Index)
+		public.GET("/admin/dashboard/*", cfg.DashboardHandler.Index)
+		public.GET("/admin/static/*", cfg.DashboardHandler.Static)
 		// Probes and link checkers use HEAD; it answers with GET's headers.
-		e.HEAD("/admin/dashboard", cfg.DashboardHandler.Index)
-		e.HEAD("/admin/dashboard/*", cfg.DashboardHandler.Index)
-		e.HEAD("/admin/static/*", cfg.DashboardHandler.Static)
+		public.HEAD("/admin/dashboard", cfg.DashboardHandler.Index)
+		public.HEAD("/admin/dashboard/*", cfg.DashboardHandler.Index)
+		public.HEAD("/admin/static/*", cfg.DashboardHandler.Static)
+
+		// A browser opening the gateway's root or /admin lands on the
+		// dashboard. The redirect is temporary (302): a permanent one is cached
+		// by browsers and would outlive turning the UI off or moving BASE_PATH.
+		// A path something else already serves (METRICS_ENDPOINT=/) keeps it,
+		// and extension routes register later and may still claim these paths.
+		registerDashboardRedirects(e, routes, config.JoinBasePath(basePath, "/admin/dashboard"))
 	}
 
-	// Extension routes register after all core routes.
+	// Extension routes register after all core routes. They are a group of
+	// their own, which the standard API access covers.
 	if cfg != nil {
-		for _, register := range cfg.ExtraRoutes {
-			register(e)
-		}
+		routes.declareNew(apiaccess.Extension, func() {
+			for _, register := range cfg.ExtraRoutes {
+				register(e)
+			}
+		})
 	}
 
 	var rcm *responsecache.ResponseCacheMiddleware
@@ -687,6 +742,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	srv := &Server{
 		echo:                    e,
 		handler:                 handler,
+		routes:                  routes,
 		responseCacheMiddleware: rcm,
 		responseStore:           handler.currentResponseStore(),
 		conversationStore:       handler.conversationStore,
@@ -920,4 +976,39 @@ func parseBodySizeLimitBytes(limit string) int64 {
 	}
 
 	return value
+}
+
+// dashboardRedirectPaths are the paths a browser is sent from to the dashboard.
+var dashboardRedirectPaths = []string{"/", "/admin", "/admin/"}
+
+// dashboardRedirectRouteName names the redirect routes, which the auth
+// middleware lets through without a credential (see SkipRouteNames).
+const dashboardRedirectRouteName = "gomodel.dashboard-redirect"
+
+// registerDashboardRedirects answers GET and HEAD on dashboardRedirectPaths
+// with a temporary redirect to target, the dashboard's public URL (BASE_PATH
+// included). A path that already has a GET or HEAD route is left alone, so a
+// HEAD request is never redirected away from what GET serves.
+func registerDashboardRedirects(e *echo.Echo, access *routeAccess, target string) {
+	redirect := func(c *echo.Context) error {
+		return c.Redirect(http.StatusFound, target)
+	}
+	routes := e.Router().Routes()
+	methods := []string{http.MethodGet, http.MethodHead}
+	for _, path := range dashboardRedirectPaths {
+		if slices.ContainsFunc(methods, func(method string) bool {
+			_, err := routes.FindByMethodPath(method, path)
+			return err == nil
+		}) {
+			continue
+		}
+		for _, method := range methods {
+			route, err := e.AddRoute(echo.Route{Method: method, Path: path, Name: dashboardRedirectRouteName, Handler: redirect})
+			if err != nil {
+				slog.Warn("dashboard redirect not registered", "method", method, "path", path, "error", err)
+				continue
+			}
+			access.declare(publicRoutes, route)
+		}
+	}
 }

@@ -16,12 +16,12 @@
 </p>
 
 <p align="center">
-  <a href="https://news.ycombinator.com/item?id=47849097"><img alt="Hacker News" src="https://img.shields.io/badge/Hacker%20News-Apr%2021%20%2726%20%7C%20%234-brightgreen?logo=ycombinator&logoColor=white"></a>
+  <a href="https://news.ycombinator.com/item?id=50715415"><img alt="Hacker News" src="https://img.shields.io/badge/Hacker%20News-Dec%201%20%2726-brightgreen?logo=ycombinator&logoColor=white"></a>
   <a href="https://gomodel.enterpilot.io/docs?utm_source=readme"><img alt="docs GoModel" src="https://img.shields.io/badge/Docs-GoModel-blue"></a>
 </p>
 
 <p align="center">
-  <a href="https://news.ycombinator.com/item?id=47849097"><img alt="GoModel on Hacker News" src="https://hackerbadge.vercel.app/api?id=47849097"></a>
+  <a href="https://news.ycombinator.com/item?id=50715415"><img alt="GoModel on Hacker News" src="https://hackerbadge.vercel.app/api?id=50715415"></a>
 </p>
 
 <p align="center">
@@ -96,15 +96,17 @@ curl http://localhost:8080/v1/responses \
 
 ## GoModel and official SDKs
 
-GoModel accepts requests in two compatible formats:
+GoModel accepts requests in three compatible formats:
 
 - OpenAI-compatible at `/v1`
 - Anthropic-compatible at `/v1/messages`
+- Gemini-compatible at `/v1beta/models/{model}:generateContent` (beta)
 
 The official SDKs therefore work unchanged. Configure their base URLs as follows:
 
 - OpenAI SDK: `http://localhost:8080/v1`
 - Anthropic SDK: `http://localhost:8080` (the SDK appends `/v1/messages`)
+- Google Gen AI SDK: `http://localhost:8080` with the API version set to `v1beta` (recent SDKs default to `v1`)
 
 ## List of Supported LLM Providers
 
@@ -120,6 +122,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Together AI
 - Meta (Muse Spark)
 - OpenRouter
+- TrustedRouter
 - Z.ai
 - Alibaba Cloud Model Studio (Bailian)
 - Kilo AI

@@ -405,7 +405,9 @@ func marshalLogData(data *LogData, entryID string) []byte {
 		return nil
 	}
 	data = data.withoutAttempts()
-	dataJSON, err := json.Marshal(data)
+	// HTML escaping would write each "<", ">" and "&" as six bytes, so a
+	// caller could store six times what the capture limits count.
+	dataJSON, err := json.MarshalWithOption(data, json.DisableHTMLEscape())
 	if err != nil {
 		slog.Warn("failed to marshal log data", "error", err, "id", entryID)
 		return []byte("{}")

@@ -15,6 +15,7 @@ server:
   master_key: "your-secret-key"
   master_key_disabled: false # env: MASTER_KEY_DISABLED; true forgets the master key, leaving managed gateway API keys and any configured authentication extension as the only credentials. The gateway then requires a credential on every request and keeps the admin API gated, so issue one with dashboard access first
   auth_key_prefix: "sk_gom_" # env: AUTH_KEY_PREFIX; prefix of newly issued managed API keys, up to 32 ASCII letters, digits, "_" and "-"; empty keeps the default. Keys issued under an earlier prefix keep working
+  api_key_deletion_policy: "soft" # env: API_KEY_DELETION_POLICY; what deactivating a managed API key does to its record: "soft" keeps it and the dashboard lists it as inactive, "soft-and-hide" keeps it but the dashboard stops listing it, "hard" removes it from storage (without a master key, master_key_disabled, or an authentication extension, only while another key that is not deactivated exists; otherwise the key is deactivated and kept). The key stops authenticating either way; any other value stops startup
   body_size_limit: "10M"
   stream_stall_timeout: 60 # env: STREAM_STALL_TIMEOUT; seconds one response write on a model route may wait for the client to read it. Fires only when a client stops reading, never while the provider is slow; 0 disables
   swagger_enabled: false # env: SWAGGER_ENABLED; requires a binary built with -tags=swagger
@@ -149,11 +150,39 @@ models:
 # limited to that list and to the lists of every parent. These shadow dashboard
 # rows with the same path and are read-only in the dashboard. The USERS env var
 # (a JSON array) merges over this list and wins per path.
+# A node may also set a request policy that everything below it inherits; all
+# three are unset by default:
+#   default_model         serves chat, Responses, and Messages requests that
+#                         name neither a model nor a provider; the default is
+#                         a model or a virtual model, and the nearest path that
+#                         sets one wins
+#   max_reasoning_effort  lowers a higher reasoning effort to this level (none,
+#                         minimal, low, medium, high, xhigh, max); a model that
+#                         cannot reason below a minimum level keeps that minimum
+#   max_output_tokens     lowers a higher output token limit (max_tokens,
+#                         max_completion_tokens, max_output_tokens) to this
+#                         number and sets it on a request that sends none
+# The lowest ceiling between a path and the root applies, so a child can
+# tighten its group's ceiling but not loosen it; a policy on / binds every
+# request, with or without a user path. The effort ceiling adds nothing to a
+# request that sets no effort, so it never switches reasoning on. Batches and
+# /p/ passthrough are not capped.
+# A node may limit the gateway endpoints too: api_access takes the groups
+# standard, openai, anthropic, gemini, mcp, info and passthrough, and endpoint
+# patterns such as "POST /v1/embeddings". A request must pass the list of its
+# key and of every path up to the root, so a child can narrow its group's
+# limit but not widen it. The list on / also binds requests without a user
+# path, with or without authentication. Unset by default, which sets no limit;
+# the admin API and the master key are never limited by a path.
 # users:
 #   - path: /acme
 #     allowed_models: [openai/*, anthropic/*]
+#     max_output_tokens: 8192
+#     api_access: [standard] # no provider passthrough anywhere under /acme
 #   - path: /acme/eng
 #     allowed_models: [anthropic/*] # provider wildcard, provider/model, or bare model id; virtual models resolve to their targets first, so list the targets, not the virtual model
+#     default_model: anthropic/claude-sonnet-4-6
+#     max_reasoning_effort: medium
 #     description: Engineering only ships on Claude
 
 # MCP gateway: aggregate upstream MCP (Model Context Protocol) servers behind the
@@ -650,6 +679,12 @@ providers:
     # Providers without one keep the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY.
     # Equivalent env var: OPENAI_PROXY_URL
     # proxy_url: "socks5://user:pass@10.0.0.1:1080"
+    # Or give API keys of different accounts their own proxy with a list:
+    # entry n is the proxy of api_keys entry n ("" for a key without one).
+    # Equivalent env var: OPENAI_PROXY_URL_<n> for OPENAI_API_KEY_<n>
+    # proxy_url:
+    #   - "socks5://user:pass@10.0.0.1:1080"
+    #   - "socks5://user:pass@10.0.0.2:1080"
     # Per-provider resilience overrides (optional).
     # Only specified fields override the global defaults above.
     # resilience:
@@ -718,6 +753,8 @@ providers:
     # service_account_json: "${VERTEX_SERVICE_ACCOUNT_JSON}"
     # service_account_json_base64: "${VERTEX_SERVICE_ACCOUNT_JSON_BASE64}"
     # api_mode: native # or openai_compatible, or anthropic for Claude models
+    # vertex_labels: # Cloud Billing request labels on Gemini calls; native mode only; or VERTEX_LABELS=team=search
+    #   team: "search"
     # models:
     #   - id: "google/gemini-2.5-flash"
 
@@ -740,10 +777,25 @@ providers:
     api_key: "${DEEPINFRA_API_KEY}"
     # base_url defaults to "https://api.deepinfra.com/v1/openai".
 
+  coreweave:
+    type: coreweave
+    api_key: "${COREWEAVE_API_KEY}"
+    # base_url defaults to "https://api.inference.wandb.ai/v1".
+
+  assetfeed:
+    type: assetfeed
+    api_key: "${ASSETFEED_API_KEY}"
+    # base_url defaults to "https://api.assetfeed.com/api/v1/models".
+
   together:
     type: together
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
+
+  trustedrouter:
+    type: trustedrouter
+    api_key: "${TRUSTEDROUTER_API_KEY}"
+    # base_url defaults to "https://api.trustedrouter.com/v1".
 
   chutes:
     type: chutes

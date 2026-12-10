@@ -2,6 +2,7 @@ package requestlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/internal/storage"
+	"github.com/enterpilot/gomodel/internal/storage/sqlutil"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 )
 
@@ -241,8 +243,17 @@ func ensureSQLSchema(ctx context.Context, db sqlx.DB) error {
 	if db.Dialect() != sqlx.PostgreSQL {
 		indexes = append(indexes, modelIndexStatements(db.Dialect())...)
 	}
+	// One Schema call per statement keeps them best-effort, and on PostgreSQL
+	// skips the indexes that already exist instead of queueing each for a
+	// lock on request_logs. A statement that gave up on that lock ends the
+	// loop: each of the rest would wait it out again, a minute at a time.
 	for _, statement := range indexes {
-		if _, err := db.Exec(ctx, statement); err != nil {
+		err := db.Schema(ctx, statement)
+		if errors.Is(err, sqlx.ErrTableLocked) {
+			slog.Warn("request log table is locked; the remaining indexes are left for the next start", "error", err)
+			break
+		}
+		if err != nil {
 			slog.Warn("failed to create index", "error", err)
 		}
 	}
@@ -302,42 +313,107 @@ func jsonPathIndexes(dialect sqlx.Dialect) []string {
 
 // WriteBatch writes log entries, chunked to stay within the parameter limit.
 // Each chunk's entries and their provider attempts commit together, so a
-// reader never sees an entry before its attempts.
+// reader never sees an entry before its attempts. When a chunk fails, its
+// entries are retried one by one so a single unstorable entry does not take
+// the rest of the chunk with it; the entries that still fail are reported in
+// a *FailedEntriesError.
 func (s *SQLStore) WriteBatch(ctx context.Context, entries []*LogEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
 	dialect := s.db.Dialect()
+	var failed FailedEntriesError
 
 	for i := 0; i < len(entries); i += maxEntriesPerBatch {
 		chunk := entries[i:min(i+maxEntriesPerBatch, len(entries))]
-
-		placeholders := make([]string, len(chunk))
-		values := make([]any, 0, len(chunk)*columnsPerEntry)
-		for j, e := range chunk {
-			placeholders[j] = requestLogRowPlaceholder
-			values = append(values, requestLogValues(dialect, e)...)
+		err := s.writeChunk(ctx, dialect, chunk)
+		if err == nil {
+			continue
 		}
-
-		query := insertRequestLogPrefix + strings.Join(placeholders, ",") + ` ON CONFLICT (id) DO NOTHING`
-		err := s.db.InTx(ctx, func(q sqlx.Querier) error {
-			if _, err := q.Exec(ctx, query, values...); err != nil {
-				return fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, err)
+		err = fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, err)
+		if ctx.Err() != nil {
+			failed.add(entries[i:], err)
+			break
+		}
+		if len(chunk) == 1 {
+			failed.add(chunk, err)
+			continue
+		}
+		for j, entry := range chunk {
+			if ctx.Err() != nil {
+				failed.add(entries[i+j:], fmt.Errorf("failed to insert request logs batch %d: %w", i/maxEntriesPerBatch, ctx.Err()))
+				return &failed
 			}
-			return writeAttempts(ctx, q, dialect, chunk)
-		})
-		if err != nil {
-			return err
+			if entryErr := s.writeChunk(ctx, dialect, []*LogEntry{entry}); entryErr != nil {
+				failed.add([]*LogEntry{entry}, fmt.Errorf("failed to insert request log %s: %w", entry.ID, entryErr))
+			}
 		}
 	}
-	return nil
+	if len(failed.FailedIDs) == 0 {
+		return nil
+	}
+	return &failed
+}
+
+func (s *SQLStore) writeChunk(ctx context.Context, dialect sqlx.Dialect, chunk []*LogEntry) error {
+	placeholders := make([]string, len(chunk))
+	values := make([]any, 0, len(chunk)*columnsPerEntry)
+	for j, e := range chunk {
+		placeholders[j] = requestLogRowPlaceholder
+		values = append(values, requestLogValues(dialect, e)...)
+	}
+
+	query := insertRequestLogPrefix + strings.Join(placeholders, ",") + ` ON CONFLICT (id) DO NOTHING`
+	return s.db.InTx(ctx, func(q sqlx.Querier) error {
+		if _, err := q.Exec(ctx, query, values...); err != nil {
+			return err
+		}
+		return writeAttempts(ctx, q, dialect, chunk)
+	})
+}
+
+// FailedEntriesError reports the entries a batch write could not store. The
+// entries it does not name were stored. It matches ErrPartialWrite.
+type FailedEntriesError struct {
+	FailedIDs []string
+	errs      []error
+}
+
+func (e *FailedEntriesError) add(entries []*LogEntry, err error) {
+	if err == nil {
+		return
+	}
+	for _, entry := range entries {
+		e.FailedIDs = append(e.FailedIDs, entry.ID)
+	}
+	e.errs = append(e.errs, err)
+}
+
+// FailedEntryIDs names the entries that were not stored.
+func (e *FailedEntriesError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, true
+}
+
+func (e *FailedEntriesError) Error() string {
+	if len(e.errs) == 0 {
+		return ErrPartialWrite.Error()
+	}
+	return errors.Join(e.errs...).Error()
+}
+
+func (e *FailedEntriesError) Unwrap() []error {
+	return append([]error{ErrPartialWrite}, e.errs...)
 }
 
 func requestLogValues(dialect sqlx.Dialect, e *LogEntry) []any {
 	// A nil data document becomes SQL NULL rather than the string "null".
 	var dataValue any
 	if dataJSON := marshalLogData(e.Data, e.ID); dataJSON != nil {
-		dataValue = string(dataJSON)
+		if dialect == sqlx.PostgreSQL {
+			dataValue = sqlutil.PostgresJSON(string(dataJSON))
+		} else {
+			dataValue = string(dataJSON)
+		}
 	}
 	var cacheTypeValue any
 	if cacheType := normalizeCacheType(e.CacheType); cacheType != "" {
@@ -349,7 +425,7 @@ func requestLogValues(dialect sqlx.Dialect, e *LogEntry) []any {
 	}
 	writerID, writtenAt := e.Stamp.SQLValues()
 
-	return []any{
+	values := []any{
 		e.ID,
 		dialect.TimestampArg(e.Timestamp),
 		e.DurationNs,
@@ -376,6 +452,10 @@ func requestLogValues(dialect sqlx.Dialect, e *LogEntry) []any {
 		writerID,
 		writtenAt,
 	}
+	if dialect == sqlx.PostgreSQL {
+		sqlutil.PostgresText(values)
+	}
+	return values
 }
 
 // attemptRef names one attempt row for error reporting: a rejected multi-row
@@ -434,7 +514,7 @@ func writeAttempts(ctx context.Context, q sqlx.Querier, dialect sqlx.Dialect, en
 }
 
 func requestLogAttemptValues(dialect sqlx.Dialect, entryID string, attempt AttemptSnapshot) []any {
-	return []any{
+	values := []any{
 		entryID,
 		attempt.Seq,
 		attempt.Kind,
@@ -451,6 +531,10 @@ func requestLogAttemptValues(dialect sqlx.Dialect, entryID string, attempt Attem
 		dialect.NullableTimestampArg(attempt.StartedAt),
 		attempt.DurationNs,
 	}
+	if dialect == sqlx.PostgreSQL {
+		sqlutil.PostgresText(values)
+	}
+	return values
 }
 
 // Flush is a no-op: writes are synchronous.
