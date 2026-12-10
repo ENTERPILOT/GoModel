@@ -89,7 +89,7 @@ aus, statt seinen integrierten Provider zu wählen:
   `GET /v1/models`
 
 Die vollständige Anleitung finden Sie unter
-[Coding-Agents](/de/guides/opencode-and-other-agents).
+[Coding-Agents](/de/guides/other-coding-agents).
 
 ## Hinweise zum Verhalten
 
@@ -99,7 +99,8 @@ Die vollständige Anleitung finden Sie unter
   `"stream": false` und den Header `X-Response-Format: openai`. Clients müssen
   nichts ändern.
 - **Kosten stammen aus den Preisdaten von GoModel**, nicht aus dem Wert
-  `usage.cost`, den Cline meldet. Die Token-Nutzung wird immer erfasst; ein
+  `usage.cost`, den Cline meldet. Bei aktiver Nutzungserfassung (`USAGE_ENABLED`,
+  standardmäßig aktiv) wird die Token-Nutzung immer erfasst; ein
   Modell, das keine [Preisquelle](/de/advanced/model-metadata) abdeckt, hat
   keine Kosten, bis Sie Preise in `config.yaml` hinterlegen oder eine
   [Preisüberschreibung](/de/features/cost-tracking#preise-überschreiben)

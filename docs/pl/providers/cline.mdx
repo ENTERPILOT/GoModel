@@ -86,7 +86,7 @@ jego wbudowanego providera:
   `GET /v1/models`
 
 Pełny opis znajdziesz w przewodniku
-[Agenci programistyczni](/pl/guides/opencode-and-other-agents).
+[Agenci programistyczni](/pl/guides/other-coding-agents).
 
 ## Uwagi o działaniu
 
@@ -95,7 +95,8 @@ Pełny opis znajdziesz w przewodniku
   wysyła `"stream": false` i nagłówek `X-Response-Format: openai`. Klienci nie
   muszą niczego zmieniać.
 - **Koszty pochodzą z danych cenowych GoModel**, a nie z wartości `usage.cost`
-  raportowanej przez Cline. Użycie tokenów jest zawsze zapisywane; model, którego
+  raportowanej przez Cline. Przy włączonym śledzeniu użycia (`USAGE_ENABLED`,
+  domyślnie włączone) użycie tokenów jest zawsze zapisywane; model, którego
   nie obejmuje żadne [źródło cen](/pl/advanced/model-metadata), nie ma kosztu,
   dopóki nie dodasz ceny w `config.yaml` lub nie ustawisz
   [nadpisania cennika](/pl/features/cost-tracking#nadpisywanie-cennika).

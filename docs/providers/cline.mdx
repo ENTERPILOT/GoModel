@@ -84,7 +84,7 @@ selecting its built-in provider:
 - Model ID: `cline/anthropic/claude-sonnet-4-6`, or any other model from
   `GET /v1/models`
 
-See [Coding Agents](/guides/opencode-and-other-agents) for the full walkthrough.
+See [Coding Agents](/guides/other-coding-agents) for the full walkthrough.
 
 ## Behavior notes
 
@@ -93,7 +93,8 @@ See [Coding Agents](/guides/opencode-and-other-agents) for the full walkthrough.
   GoModel sends `"stream": false` and the `X-Response-Format: openai` header.
   Clients need no changes.
 - **Costs come from GoModel's pricing data**, not from the `usage.cost` figure
-  Cline reports. Token usage is always recorded; a model that no
+  Cline reports. With usage tracking on (`USAGE_ENABLED`, the default), token
+  usage is always recorded; a model that no
   [pricing source](/advanced/model-metadata) covers has no cost until you add
   pricing in `config.yaml` or set a
   [pricing override](/features/cost-tracking#override-pricing).
