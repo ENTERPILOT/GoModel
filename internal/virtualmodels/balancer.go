@@ -46,7 +46,8 @@ func (r *roundRobin) prune(active map[string]*redirectEntry) {
 // level of a chain balances independently. When the request carries a session
 // id and the redirect keeps session affinity (the default), the target that
 // served the session before is preferred while it stays viable; otherwise the
-// strategy picks and the choice is re-pinned. Under the adaptive strategy the
+// strategy picks and the choice is re-pinned (the failover strategy pins only
+// a fallback, see pinCandidate). Under the adaptive strategy the
 // installed route selector owns that judgement — it receives the pin and
 // answers with the target to use — because it, and not core, knows whether
 // the pinned target is still healthy. The plugin strategy works the same way
@@ -55,13 +56,15 @@ func (r *roundRobin) prune(active map[string]*redirectEntry) {
 // unavailable one. A request carrying images through a redirect with vision
 // routing (or through an enclosing one, reported by images) only considers
 // targets that accept image input, when any does. It reports false when no
-// target is available. path, when not nil, collects the virtual models the
-// chosen route passes through.
-func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry *redirectEntry, sessionID string, images bool, path *[]string) (core.ModelSelector, bool) {
+// target is available. requested is the virtual model the request names,
+// entry's source or the outermost one of the chain entry is on: an allowlist
+// may grant the request by that name. path, when not nil, collects the
+// virtual models the chosen route passes through.
+func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, sessionID string, images bool, path *[]string) (core.ModelSelector, bool) {
 	if path != nil {
 		*path = append(*path, entry.vm.Source)
 	}
-	allowed := func(selector core.ModelSelector) bool { return s.allowsIn(ctx, snap, selector) }
+	allowed := func(selector core.ModelSelector) bool { return s.allowsIn(ctx, snap, selector, requested) }
 	supported := snap.viableTargets(entry, s.catalog, allowed)
 	images = images || (entry.vm.VisionRouting && core.RequestHasImageInput(ctx))
 	if len(supported) == 0 {
@@ -73,7 +76,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 		if len(available) == 0 {
 			return core.ModelSelector{}, false
 		}
-		return s.concreteTarget(ctx, snap, entry, available[0], sessionID, images, path)
+		return s.concreteTarget(ctx, snap, requested, entry, available[0], sessionID, images, path)
 	}
 	// usable is the test a concrete model behind a target must pass to count
 	// for capacity and price. Once image routing narrows the targets it also
@@ -93,7 +96,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 		// This target is selected only to reach admission and produce the 429.
 		// Do not run affinity resolution: a transient capacity burst must not
 		// discard or replace the target that actually served the session.
-		return s.concreteTarget(ctx, snap, entry, supported[0], sessionID, images, path)
+		return s.concreteTarget(ctx, snap, requested, entry, supported[0], sessionID, images, path)
 	}
 
 	// selectorChoice consults the route selector, reporting false when there
@@ -142,9 +145,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 	// currently available: with only one target momentarily supported (provider
 	// outage, startup) the session must still pin its serving target, or the
 	// strategy could move an active conversation once the others come back.
-	// Failover is deterministic (always the primary), so it never pins.
-	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1 &&
-		normalizeStrategy(entry.strategy) != StrategyFailover
+	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1
 	if affinity {
 		viable := func(candidate string) bool {
 			_, ok := poolTarget(pool, candidate)
@@ -170,9 +171,9 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 		if choice, ok := selectorChoice(pinned); ok {
 			qualified := s.sticky.repin(entry.vm.Source, sessionID, pinned, choice.qualified)
 			if target, found := poolTarget(pool, qualified); found {
-				return s.concreteTarget(ctx, snap, entry, target, sessionID, images, path)
+				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, images, path)
 			}
-			return s.concreteTarget(ctx, snap, entry, choice, sessionID, images, path)
+			return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, images, path)
 		}
 
 		// No selector answer — a decline, a panic, an answer outside the pool,
@@ -183,7 +184,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 		// the next new session receives.
 		if hasPin {
 			if target, found := poolTarget(pool, pinned); found {
-				return s.concreteTarget(ctx, snap, entry, target, sessionID, images, path)
+				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, images, path)
 			}
 		}
 
@@ -192,17 +193,31 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 		choice := pick()
 		qualified := s.sticky.resolve(entry.vm.Source, sessionID,
 			viable,
-			choice.qualified,
+			pinCandidate(entry, choice.qualified),
 		)
 		if target, ok := poolTarget(pool, qualified); ok {
-			return s.concreteTarget(ctx, snap, entry, target, sessionID, images, path)
+			return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, images, path)
 		}
-		return s.concreteTarget(ctx, snap, entry, choice, sessionID, images, path)
+		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, images, path)
 	}
 	if choice, ok := selectorChoice(""); ok {
-		return s.concreteTarget(ctx, snap, entry, choice, sessionID, images, path)
+		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, images, path)
 	}
-	return s.concreteTarget(ctx, snap, entry, pick(), sessionID, images, path)
+	return s.concreteTarget(ctx, snap, requested, entry, pick(), sessionID, images, path)
+}
+
+// pinCandidate returns the target a session starting on choice is pinned to.
+// The failover strategy does not pin its primary: a session with no pin goes
+// to the primary anyway, and a pin would only outlive a configuration change
+// that reorders the targets. It pins a fallback — one chosen because the
+// primary is unavailable or saturated, or one that served the session after
+// the primary failed (see RecordFailover) — so the session stays on the cache
+// it warmed there instead of returning to a cold primary once it recovers.
+func pinCandidate(entry *redirectEntry, choice string) string {
+	if normalizeStrategy(entry.strategy) == StrategyFailover && choice == entry.targets[0].qualified {
+		return ""
+	}
+	return choice
 }
 
 // concreteTarget turns a chosen target of entry into the concrete model to
@@ -210,9 +225,8 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, entry 
 // redirect's own balanced resolution. Chains are acyclic and bounded by
 // construction (see validateChains), so the recursion terminates. images
 // carries an image-routing decision down the chain, so a chained redirect
-// also picks a target that accepts the request's images. path, when not nil,
-// collects the virtual models the chosen route passes through.
-func (s *Service) concreteTarget(ctx context.Context, snap *snapshot, entry *redirectEntry, target resolvedTarget, sessionID string, images bool, path *[]string) (core.ModelSelector, bool) {
+// also picks a target that accepts the request's images.
+func (s *Service) concreteTarget(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, target resolvedTarget, sessionID string, images bool, path *[]string) (core.ModelSelector, bool) {
 	inner, ok := snap.chained(entry.vm.Source, target)
 	if !ok {
 		return target.selector, true
@@ -220,7 +234,7 @@ func (s *Service) concreteTarget(ctx context.Context, snap *snapshot, entry *red
 	if !inner.vm.Enabled {
 		return core.ModelSelector{}, false
 	}
-	return s.balancedResolution(ctx, snap, inner, sessionID, images, path)
+	return s.balancedResolution(ctx, snap, requested, inner, sessionID, images, path)
 }
 
 // poolTarget finds a qualified model among the viable targets.

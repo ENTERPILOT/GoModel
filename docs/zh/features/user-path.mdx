@@ -1,6 +1,6 @@
 ---
 title: "用户路径"
-description: "使用 user_path 为密钥、模型访问、模型列表、工作流、用量和审计日志划定作用域。"
+description: "使用 user_path 为密钥、模型访问、模型列表、工作流、用量和请求日志划定作用域。"
 icon: "route"
 keywords: ["user_path", "用户路径", "多租户", "作用域", "访问控制", "团队隔离", "multi-tenancy", "scoping", "access control", "team isolation"]
 ---
@@ -10,7 +10,7 @@ keywords: ["user_path", "用户路径", "多租户", "作用域", "访问控制"
 `user_path` 是调用方的规范化层级路径，例如
 `/team/alpha` 或 `/team/alpha/service`。
 
-GoModel 使用它将模型访问、工作流、预算、用量和审计数据限定在正确的团队、租户、服务或客户范围内。
+GoModel 使用它将模型访问、工作流、预算、用量和请求日志数据限定在正确的团队、租户、服务或客户范围内。
 
 ## API 密钥
 
@@ -41,7 +41,7 @@ X-GoModel-User-Path: /team/alpha
 `server.user_path_header` 配置。如果未设置，GoModel 使用
 `X-GoModel-User-Path`。
 
-如果 API 密钥有自己的 `user_path`，则以密钥为准。在工作流匹配、审计日志记录、用量追踪和模型访问检查运行之前，GoModel 会用密钥绑定的路径覆盖请求头中的值。
+如果 API 密钥有自己的 `user_path`，则以密钥为准。在工作流匹配、请求日志记录、用量追踪和模型访问检查运行之前，GoModel 会用密钥绑定的路径覆盖请求头中的值。
 
 ## 访问作用域
 
@@ -66,7 +66,9 @@ X-GoModel-User-Path: /team/alpha
 ## 对象归属
 
 Response、Conversation、Batch 和上传的文件都会记住创建它们时所使用的 `user_path`。按 ID 检索、列出、更新、取消或删除其中某个对象时，只有当该路径位于调用方的作用域内时才会成功；否则网关返回 `404`，与 ID 不存在时完全相同。引用其他子树中的 Conversation 或
-`previous_response_id` 的 `/v1/responses` 调用也会以同样的方式失败——包括那些自行解析 `previous_response_id` 的提供商。
+`previous_response_id` 的 `/v1/responses` 调用也会以同样的方式失败——包括那些自行解析 `previous_response_id` 的提供商。`input_file_id` 属于其他子树的 `/v1/batches` 调用同样如此，把其他子树的 `file_id` 交给模型的模型调用（chat、Responses、Messages 或批处理项）也是如此。
+
+Realtime 通话遵循同样的规则：`GET /v1/realtime?call_id=...` 只会让带作用域的凭据接入在其作用域内创建的通话。无论使用哪种存储后端，通话都只保存在创建它的网关实例的内存中。因此，带作用域的凭据无法在其他副本上、重启之后接入，也无法接入不是通过 `/v1/realtime/calls` 创建的通话（例如浏览器使用 client secret 直接建立的通话）；这些情况请使用全局凭据。
 
 带作用域的凭据只能访问网关追踪的对象：网关没有记录的 ID 会被报告为不存在，`GET /v1/files` 会根据网关自身的记录（而非提供商）列出调用方被追踪的文件。全局凭据可以看到所有对象，包括在存储路径之前记录的旧数据行，并且对于未追踪的 ID 仍会回退到提供商查询。请使用持久化存储，以确保所有对象在重启后仍被追踪。
 
@@ -95,6 +97,18 @@ Response、Conversation、Batch 和上传的文件都会记住创建它们时所
 **Users** 页面从另一个角度回答同样的问题：某个组、用户或 API 密钥可以调用哪些模型。每个用户路径节点和每个托管 API 密钥都带有可选的
 `allowed_models` 列表；这些列表沿树向下取交集，因此子节点只能缩小其所在组允许的范围。参见[用户](/zh/features/users)。
 
+## 请求策略
+
+用户路径树中的节点还可以为既未指定模型也未指定提供商的 Chat、Responses 和 Messages 请求设置 `default_model`，并为所有模型设置推理强度上限（`max_reasoning_effort`）和输出 token 上限（`max_output_tokens`）。节点之下的所有路径都会继承它们：最近的默认模型生效，到 `/` 为止最低的上限生效，因此子节点无法放宽其组的上限。推理强度上限只会降低请求携带的推理强度，因此从不开启推理；token 上限还会为未发送上限的请求设置上限。`/` 上的策略约束每个请求，包括没有用户路径的请求。与虚拟模型的 `reasoning_effort`（为一个模型强制一个值）不同，这些上限约束该路径使用的每个模型；只有无法低于某个最低推理级别的模型，在更低的推理强度上限下仍保持该最低级别。参见[用户](/zh/features/users#请求策略)。
+
+未绑定 `user_path` 的密钥通过上面的请求头选择路径，从而选择其所在子树的策略。请把上限设置在绑定固定 `user_path` 的密钥上，或设置在 `/` 上。
+
+<Warning>
+批处理和 `/p/` 下的直通不受上限约束。受限的密钥如果能使用它们，就可以绕过其请求策略。
+</Warning>
+
+节点也可以用同样的方式限制网关端点：路径上的 `api_access` 列表约束其下的每个密钥，子节点可以收窄但不能扩大。不包含批处理端点或 `/p/` 的列表会让这些密钥无法使用它们；已接受的批处理中的各个条目不会逐一按列表检查。参见 [API 访问限制](/zh/features/users#api-访问限制)。
+
 ## 公开的模型
 
 `GET /v1/models` 同样使用有效的 `user_path`。
@@ -103,7 +117,7 @@ Response、Conversation、Batch 和上传的文件都会记住创建它们时所
 
 ## 工作流
 
-工作流也可以包含 `scope_user_path`，因此不同的团队或服务可以使用不同的预算、缓存、审计、用量、护栏和故障转移设置。
+工作流也可以包含 `scope_user_path`，因此不同的团队或服务可以使用不同的预算、缓存、请求日志、用量、护栏和故障转移设置。
 
 您可以将用户路径与提供商和模型作用域组合使用，例如：
 

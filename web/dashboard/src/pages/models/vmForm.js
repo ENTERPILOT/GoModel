@@ -65,6 +65,8 @@ export function defaultVirtualModelForm() {
     target_provider: "",
     target_model: "",
     target_weight: 1,
+    // Reasoning effort forced on the first target; extra rows carry their own.
+    target_reasoning_effort: "",
     targets: [],
     strategy: "round_robin",
     // A "plugin" strategy names its routing plugin and carries that plugin's
@@ -77,6 +79,9 @@ export function defaultVirtualModelForm() {
     user_paths: "",
     description: "",
     slowdown: "",
+    // Per-attempt upstream timeouts in whole seconds; empty inherits.
+    timeout: "",
+    response_header_timeout: "",
     reasoning_effort: "",
     // JSON-object text; see parseParamsJSON/formatParamsJSON.
     params: "",
@@ -211,6 +216,7 @@ export function flattenFormTargets(form) {
       provider: String(form.target_provider || ""),
       model: String(form.target_model || "").trim(),
       weight: normalizedTargetWeight(form.target_weight),
+      reasoning_effort: String(form.target_reasoning_effort || ""),
     });
   }
   if (Array.isArray(form.targets)) {
@@ -219,6 +225,7 @@ export function flattenFormTargets(form) {
         provider: String((target && target.provider) || ""),
         model: String((target && target.model) || ""),
         weight: normalizedTargetWeight((target && target.weight)),
+        reasoning_effort: String((target && target.reasoning_effort) || ""),
       });
     }
   }
@@ -241,10 +248,12 @@ export function moveFormTarget(form, from, to) {
   form.target_provider = String(first.provider || "");
   form.target_model = first.model || "";
   form.target_weight = normalizedTargetWeight(first.weight);
+  form.target_reasoning_effort = first.reasoning_effort;
   form.targets = list.slice(1).map((row) => ({
     provider: row.provider || "",
     model: row.model || "",
     weight: normalizedTargetWeight(row.weight),
+    reasoning_effort: row.reasoning_effort,
   }));
   return true;
 }
@@ -285,6 +294,55 @@ export function vmFormSupportsSlowdown(form) {
   );
 }
 
+// TIMEOUT_FIELDS are the per-attempt upstream HTTP timeouts, in whole
+// seconds, a redirect or model may override (HTTP_TIMEOUT and
+// HTTP_RESPONSE_HEADER_TIMEOUT); empty inherits.
+export const TIMEOUT_FIELDS = ["timeout", "response_header_timeout"];
+export const TIMEOUT_MIN_SECONDS = 1;
+export const TIMEOUT_MAX_SECONDS = 86400;
+
+// parseTimeoutSeconds reads a timeout input: blank is null (inherit), a whole
+// number of seconds in range is returned, and anything else is NaN so the
+// caller can refuse to save.
+export function parseTimeoutSeconds(value) {
+  if (value == null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const seconds = Number(text);
+  if (
+    !Number.isInteger(seconds) ||
+    seconds < TIMEOUT_MIN_SECONDS ||
+    seconds > TIMEOUT_MAX_SECONDS
+  ) {
+    return NaN;
+  }
+  return seconds;
+}
+
+// vmFormTimeoutsValid reports whether the form's timeouts are blank or whole
+// seconds in range. Hidden fields (provider-wide or global sources) are not
+// sent, so they never block a save.
+export function vmFormTimeoutsValid(form) {
+  if (!vmFormSupportsSlowdown(form)) return true;
+  return TIMEOUT_FIELDS.every(
+    (field) => !Number.isNaN(parseTimeoutSeconds(form && form[field])),
+  );
+}
+
+// timeoutPayloadFields returns the configured timeouts of a form or an
+// API-shaped view as payload fields; unset or invalid values are left out so
+// they inherit.
+export function timeoutPayloadFields(source) {
+  const fields = {};
+  for (const field of TIMEOUT_FIELDS) {
+    const seconds = parseTimeoutSeconds(source && source[field]);
+    if (seconds != null && !Number.isNaN(seconds)) {
+      fields[field] = seconds;
+    }
+  }
+  return fields;
+}
+
 // vmFormHasExtraTargetRows: a second target row (filled or not) means the
 // editor is configuring a load balancer.
 function vmFormHasExtraTargetRows(form) {
@@ -310,11 +368,31 @@ export function vmFormShowWeights(form) {
   );
 }
 
-// vmFormShowBalancingOptions: session keeping and the failover opt-out only
-// mean something for strategies that spread requests. The failover strategy
-// always retries its primary first (nothing to pin) and always fails over
-// (nothing to opt out of), so both checkboxes are hidden for it.
-export function vmFormShowBalancingOptions(form) {
+// vmFormShowTargetEffort: a per-target reasoning effort only differs from the
+// virtual model's own once there are several targets, so a plain alias keeps
+// the one field under advanced settings. A row that already carries an effort
+// (set through the API or config, or left after removing the other targets)
+// always shows it, so a stored value is never hidden.
+export function vmFormShowTargetEffort(form, effort) {
+  return vmFormHasExtraTargetRows(form) || Boolean(effort);
+}
+
+// vmFormTargetColumns: which column labels sit above the target rows. They
+// follow the rows: with one row only its own effort can show the dropdown,
+// with more every row has it.
+export function vmFormTargetColumns(form) {
+  return {
+    effort: vmFormShowTargetEffort(form, form && form.target_reasoning_effort),
+    weight: vmFormShowWeights(form),
+  };
+}
+
+// vmFormShowFailoverOption: the failover opt-out only means something for
+// strategies that spread requests. The failover strategy always fails over
+// (nothing to opt out of), so the checkbox is hidden for it. Session keeping
+// applies to every strategy: under failover it keeps a session on the
+// fallback that served it.
+export function vmFormShowFailoverOption(form) {
   return !isFailoverStrategy(form && form.strategy);
 }
 
@@ -411,11 +489,13 @@ export function removePrimaryTarget(form) {
     form.target_provider = next.provider || "";
     form.target_model = next.model || "";
     form.target_weight = next.weight || 1;
+    form.target_reasoning_effort = next.reasoning_effort || "";
     return;
   }
   form.target_provider = "";
   form.target_model = "";
   form.target_weight = 1;
+  form.target_reasoning_effort = "";
 }
 
 // aliasFormTargets maps a stored alias onto the editor's primary/extra target
@@ -429,10 +509,12 @@ export function aliasFormTargets(alias) {
       primaryProvider: lbTargets[0].provider || "",
       primaryModel: qualifyTarget(lbTargets[0]),
       primaryWeight: lbTargets[0].weight || 1,
+      primaryReasoningEffort: lbTargets[0].reasoning_effort || "",
       extraTargets: lbTargets.slice(1).map((target) => ({
         provider: target.provider || "",
         model: qualifyTarget(target),
         weight: target.weight || 1,
+        reasoning_effort: target.reasoning_effort || "",
       })),
     };
   }
@@ -443,16 +525,21 @@ export function aliasFormTargets(alias) {
         ? alias.target_provider + "/" + alias.target_model
         : (alias && alias.target_model) || "",
     primaryWeight: 1,
+    primaryReasoningEffort: "",
     extraTargets: [],
   };
 }
 
 // weightless strips the weight from an API target for strategies that ignore
 // it, so a value with no effect is not persisted.
-function weightless(target) {
-  return target.provider
-    ? { provider: target.provider, model: target.model }
-    : { model: target.model };
+function weightless({ weight: _ignored, ...target }) {
+  return target;
+}
+
+// needsTargetsList: a single target that pins a provider or forces a
+// reasoning effort cannot ride the back-compat target_model field.
+function needsTargetsList(target) {
+  return Boolean(target.provider || target.reasoning_effort);
 }
 
 export function normalizeUserPaths(raw) {
@@ -488,8 +575,18 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
       payload.slowdown = slowdown;
     }
   }
+  // Timeouts are only valid on a model or redirect; the backend rejects them
+  // on provider-wide and global policies, where the fields are hidden.
+  if (vmFormSupportsSlowdown(form)) {
+    Object.assign(payload, timeoutPayloadFields(form));
+  }
+  // A model left as its own only target saves as a policy, which has no
+  // targets: the effort still shown on that row becomes the policy's, as it
+  // beat the virtual model's own while the redirect existed.
   const reasoningEffort = String(
-    (form && form.reasoning_effort) || "",
+    (vmFormSelfOnly(form) && form.target_reasoning_effort) ||
+      (form && form.reasoning_effort) ||
+      "",
   ).trim();
   if (reasoningEffort) {
     payload.reasoning_effort = reasoningEffort;
@@ -504,7 +601,12 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
     const targets = [];
     if (primaryTarget) {
       targets.push(
-        targetEntry(primaryTarget, form.target_weight, form.target_provider),
+        targetEntry(
+          primaryTarget,
+          form.target_weight,
+          form.target_provider,
+          form.target_reasoning_effort,
+        ),
       );
     }
     targets.push(...extraTargets);
@@ -527,8 +629,8 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
       if (form && form.failover === false) {
         payload.failover = false;
       }
-    } else if (targets[0].provider) {
-      // Only the targets list can carry an explicit provider.
+    } else if (needsTargetsList(targets[0])) {
+      // Only the targets list can carry an explicit provider or an effort.
       payload.targets = [weightless(targets[0])];
     } else {
       // A single target stays a plain alias on the back-compat field.
@@ -562,6 +664,7 @@ export function buildAliasTogglePayload(alias) {
   if (alias.vision_routing) {
     payload.vision_routing = true;
   }
+  Object.assign(payload, timeoutPayloadFields(alias));
   if (alias.reasoning_effort) {
     payload.reasoning_effort = alias.reasoning_effort;
   }
@@ -581,13 +684,25 @@ export function buildAliasTogglePayload(alias) {
     // Strategies that ignore weight persist weight-less targets — same
     // contract as the editor save path.
     const targets = lbTargets.map((target) =>
-      targetEntry(qualifyTarget(target), target.weight, target.provider),
+      targetEntry(
+        qualifyTarget(target),
+        target.weight,
+        target.provider,
+        target.reasoning_effort,
+      ),
     );
     payload.targets = strategyUsesWeights(payload.strategy)
       ? targets
       : targets.map(weightless);
-  } else if (lbTargets.length === 1 && lbTargets[0].provider) {
-    payload.targets = [weightless(targetEntry(qualifyTarget(lbTargets[0]), null, lbTargets[0].provider))];
+  } else if (lbTargets.length === 1 && needsTargetsList(lbTargets[0])) {
+    payload.targets = [
+      targetEntry(
+        qualifyTarget(lbTargets[0]),
+        null,
+        lbTargets[0].provider,
+        lbTargets[0].reasoning_effort,
+      ),
+    ];
   } else if (lbTargets.length === 1) {
     payload.target_model = qualifyTarget(lbTargets[0]);
   } else {
@@ -625,6 +740,9 @@ export function buildModelTogglePayload(selector, existingPolicy, access) {
   if (hasExistingSlowdown && Number.isFinite(existingSlowdown)) {
     preserved.slowdown = existingSlowdown;
   }
+  const existingTimeouts = timeoutPayloadFields(existingPolicy);
+  const hasExistingTimeouts = Object.keys(existingTimeouts).length > 0;
+  Object.assign(preserved, existingTimeouts);
   if (existingReasoningEffort) {
     preserved.reasoning_effort = existingReasoningEffort;
   }
@@ -645,6 +763,7 @@ export function buildModelTogglePayload(selector, existingPolicy, access) {
     existingPaths.length === 0 &&
     !existingDescription &&
     !hasExistingSlowdown &&
+    !hasExistingTimeouts &&
     !existingReasoningEffort &&
     !hasExistingParams &&
     safeAccess.default_enabled !== false

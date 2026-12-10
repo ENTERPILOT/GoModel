@@ -131,6 +131,32 @@ func TestValidateCredential_GoogleAuth(t *testing.T) {
 			cred:  ManagedProviderCredential{Name: "v", Type: "vertex", VertexProject: "p", VertexLocation: "us-central1", AuthType: "api_key"},
 			field: CredentialFieldAuthType,
 		},
+		// The host's Google credentials go only to Google's Vertex AI hosts.
+		{
+			name:  "ADC with a custom base URL",
+			cred:  ManagedProviderCredential{Name: "v", Type: "vertex", BaseURL: "https://vertex-proxy.example.com"},
+			field: CredentialFieldBaseURL,
+		},
+		{
+			name:  "explicit ADC with a custom base URL",
+			cred:  ManagedProviderCredential{Name: "v", Type: "vertex", AuthType: "gcp_adc", ServiceAccountJSON: "{}", BaseURL: "https://vertex-proxy.example.com"},
+			field: CredentialFieldBaseURL,
+		},
+		{
+			name:  "host key file with a custom base URL",
+			cred:  ManagedProviderCredential{Name: "v", Type: "vertex", AuthType: "gcp_service_account", ServiceAccountFile: "/etc/sa.json", BaseURL: "https://vertex-proxy.example.com"},
+			field: CredentialFieldBaseURL,
+		},
+		{
+			name:  "ADC with a Vertex host on another port",
+			cred:  ManagedProviderCredential{Name: "v", Type: "vertex", BaseURL: "https://aiplatform.googleapis.com:8443"},
+			field: CredentialFieldBaseURL,
+		},
+		{
+			name:  "Vertex-backed Gemini with ADC and a custom base URL",
+			cred:  ManagedProviderCredential{Name: "g", Type: "gemini", Backend: "vertex", BaseURL: "https://vertex-proxy.example.com"},
+			field: CredentialFieldBaseURL,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,7 +167,10 @@ func TestValidateCredential_GoogleAuth(t *testing.T) {
 	valid := []ManagedProviderCredential{
 		{Name: "v", Type: "vertex", VertexProject: "p", VertexLocation: "us-central1"},
 		{Name: "v", Type: "vertex", BaseURL: "https://us-central1-aiplatform.googleapis.com"},
+		{Name: "v", Type: "vertex", BaseURL: "https://aiplatform.eu.rep.googleapis.com/v1/projects/p/locations/eu/endpoints/openapi"},
 		{Name: "v", Type: "vertex", VertexProject: "p", VertexLocation: "us-central1", AuthType: "gcp_service_account", ServiceAccountFile: "/etc/sa.json"},
+		{Name: "v", Type: "vertex", AuthType: "gcp_service_account", ServiceAccountJSON: "{}", BaseURL: "https://vertex-proxy.example.com"},
+		{Name: "v", Type: "vertex", ServiceAccountJSONBase64: "e30=", BaseURL: "https://vertex-proxy.example.com"},
 	}
 	for _, cred := range valid {
 		err := validateCredential(cred, schema)
@@ -178,6 +207,22 @@ func TestValidateCredential_VertexFieldsNeedAnExplicitBackend(t *testing.T) {
 	keyed.APIKeys = []string{"AIza-real"}
 	err = validateCredential(keyed, schema)
 	require.NoError(t, err)
+
+	// The adapter then authenticates with the host's Google credentials, so a
+	// keyed row gets them only for Google's own Vertex AI endpoints.
+	keyedCustom := keyed
+	keyedCustom.BaseURL = "https://vertex-proxy.example.com"
+	assertCredentialField(t, validateCredential(keyedCustom, schema), CredentialFieldBaseURL)
+	keyedCustom.AuthType = "gcp_service_account"
+	keyedCustom.ServiceAccountJSON = "{}"
+	require.NoError(t, validateCredential(keyedCustom, schema))
+	keyedVertex := keyed
+	keyedVertex.BaseURL = "https://us-central1-aiplatform.googleapis.com"
+	require.NoError(t, validateCredential(keyedVertex, schema))
+	aiStudio := keyedCustom
+	aiStudio.Backend = "aistudio"
+	aiStudio.AuthType, aiStudio.ServiceAccountJSON = "", ""
+	require.NoError(t, validateCredential(aiStudio, schema))
 
 	// A type with no backend field to set is never asked to set one.
 	vertexOnly := credentialSchema("vertex", DiscoveryConfig{
@@ -291,4 +336,87 @@ func TestCredentialsService_CredentialSchemasCoverEveryRegisteredType(t *testing
 	require.Len(t, schemas, len(factory.RegisteredTypes()))
 	assert.True(t, svc.CredentialSchema("a").Accepts(CredentialFieldAPIKeys))
 	assert.True(t, svc.CredentialSchema("unknown").Accepts(CredentialFieldModels))
+}
+
+// A Bedrock row without a key of its own authenticates with the host's AWS
+// credentials, so it may only point at AWS's own Bedrock endpoints.
+func TestValidateCredential_HostAWSCredentialDestination(t *testing.T) {
+	const custom = "http://127.0.0.1:18082"
+	schema := credentialSchema("bedrock", DiscoveryConfig{AllowAPIKeyless: true})
+	tests := []struct {
+		name     string
+		cred     ManagedProviderCredential
+		rejected bool
+	}{
+		{name: "mantle, keyless, custom endpoint", cred: ManagedProviderCredential{Type: "bedrock-mantle", BaseURL: custom}, rejected: true},
+		{name: "bedrock, keyless, custom endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://proxy.example/bedrock"}, rejected: true},
+		{name: "type is matched case-insensitively", cred: ManagedProviderCredential{Type: " Bedrock-Mantle ", BaseURL: custom}, rejected: true},
+		{name: "AWS lookalike host", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com.evil.example"}, rejected: true},
+		{name: "AWS host in userinfo", cred: ManagedProviderCredential{Type: "bedrock-mantle", BaseURL: "https://bedrock-mantle.us-east-1.api.aws@evil.example"}, rejected: true},
+		{name: "AWS endpoint over http", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "http://bedrock-runtime.us-east-1.amazonaws.com"}, rejected: true},
+		{name: "host passed as a region", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "evil.example"}, rejected: true},
+		{name: "unresolved placeholder is not a key", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: custom, APIKeys: []string{"${BEDROCK_API_KEY}"}}, rejected: true},
+
+		{name: "mantle, keyless, default endpoint", cred: ManagedProviderCredential{Type: "bedrock-mantle"}},
+		{name: "bedrock, keyless, default endpoint", cred: ManagedProviderCredential{Type: "bedrock"}},
+		{name: "bedrock, keyless, region", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "eu-central-1"}},
+		{name: "mantle, keyless, region", cred: ManagedProviderCredential{Type: "bedrock-mantle", BaseURL: "us-gov-west-1"}},
+		{name: "bedrock, keyless, runtime endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com"}},
+		{name: "bedrock, keyless, China endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://bedrock-runtime.cn-north-1.amazonaws.com.cn"}},
+		{name: "bedrock, keyless, FIPS endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com"}},
+		{name: "bedrock, keyless, VPC endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://vpce-0a1b2c-abcd.bedrock-runtime.us-east-1.vpce.amazonaws.com"}},
+		{name: "mantle, keyless, Mantle endpoint", cred: ManagedProviderCredential{Type: "bedrock-mantle", BaseURL: "https://bedrock-mantle.us-east-2.api.aws/openai/v1"}},
+		{name: "mantle, own key, custom endpoint", cred: ManagedProviderCredential{Type: "bedrock-mantle", BaseURL: custom, APIKeys: []string{"own-key"}}},
+		{name: "bedrock, own key, custom endpoint", cred: ManagedProviderCredential{Type: "bedrock", BaseURL: "https://proxy.example/bedrock", APIKeys: []string{"own-key"}}},
+		{name: "another keyless type, custom endpoint", cred: ManagedProviderCredential{Type: "ollama", BaseURL: custom}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cred.Name = "p"
+			err := validateCredential(tt.cred, schema)
+			if !tt.rejected {
+				require.NoError(t, err)
+				return
+			}
+			assertCredentialField(t, err, CredentialFieldBaseURL)
+			assert.Contains(t, err.Error(), "only sent to AWS Bedrock endpoints")
+		})
+	}
+}
+
+// The save path rejects the row before an adapter is built or anything is
+// stored, so the host's credentials never leave for the base URL it names.
+func TestCredentialsService_UpsertRejectsHostAWSCredentialsForACustomEndpoint(t *testing.T) {
+	ctx := t.Context()
+	for _, providerType := range []string{"bedrock", "bedrock-mantle"} {
+		t.Run(providerType, func(t *testing.T) {
+			built := 0
+			factory := NewProviderFactory()
+			factory.Add(Registration{
+				Type: providerType,
+				New: func(cfg ProviderConfig, _ ProviderOptions) core.Provider {
+					built++
+					return &registryMockProvider{name: cfg.Type, modelsResponse: &core.ModelsResponse{Object: "list"}}
+				},
+				Discovery: DiscoveryConfig{
+					AllowAPIKeyless:  true,
+					CredentialFields: []CredentialField{{Name: CredentialFieldAPIKeys}, {Name: CredentialFieldBaseURL}},
+				},
+			})
+			registry := NewModelRegistry()
+			store := newFakeCredentialStore()
+			svc, err := NewCredentialsService(ctx, factory, registry, store, nil, config.ResilienceConfig{}, nil)
+			require.NoError(t, err)
+
+			err = svc.Upsert(ctx, ManagedProviderCredential{Name: "bx", Type: providerType, BaseURL: "http://127.0.0.1:18082", Enabled: true})
+			assertCredentialField(t, err, CredentialFieldBaseURL)
+			assert.Zero(t, built, "a rejected row must not build an adapter")
+			assert.Nil(t, registry.ProviderByName("bx"))
+			_, err = store.Get(ctx, "bx")
+			require.ErrorIs(t, err, ErrCredentialNotFound)
+
+			require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{Name: "bx", Type: providerType, BaseURL: "us-east-1", Enabled: true}))
+			assert.NotNil(t, registry.ProviderByName("bx"))
+		})
+	}
 }

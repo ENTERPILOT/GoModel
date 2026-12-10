@@ -66,29 +66,26 @@ func resolveDefaultMaxTokens() int {
 // applyReasoning configures thinking and effort on an anthropicRequest.
 // Adaptive-thinking models (Opus 4.6+) use adaptive thinking with
 // output_config.effort. Older models use manual thinking with budget_tokens.
-// Effort "none" turns thinking off where the model allows it.
+// Effort "none" turns thinking off where the model allows it, and asks a
+// model that always thinks for "low", the least it accepts; omitting thinking
+// there would run the model's default effort instead.
 func applyReasoning(req *anthropicRequest, model, effort string) {
-	if effort == "none" {
-		if thinksByDefault(model) {
-			req.Thinking = &anthropicThinking{Type: "disabled"}
-		}
+	thinking, outputEffort := reasoningThinking(model, effort)
+	if thinking == nil {
 		return
 	}
-	if isAdaptiveThinkingModel(model) {
-		req.Thinking = &anthropicThinking{Type: "adaptive"}
-		req.OutputConfig = &anthropicOutputConfig{Effort: normalizeEffort(effort)}
-	} else {
-		budget := reasoningEffortToBudgetTokens(effort)
-		req.Thinking = &anthropicThinking{
-			Type:         "enabled",
-			BudgetTokens: budget,
-		}
-		if req.MaxTokens <= budget {
-			adjusted := budget + 1024
-			slog.Info("MaxTokens adjusted for extended thinking",
-				"original", req.MaxTokens, "adjusted", adjusted)
-			req.MaxTokens = adjusted
-		}
+	req.Thinking = thinking
+	if thinking.Type == "disabled" {
+		return
+	}
+	if outputEffort != "" {
+		req.OutputConfig = &anthropicOutputConfig{Effort: outputEffort}
+	}
+	if budget := thinking.BudgetTokens; budget > 0 && req.MaxTokens <= budget {
+		adjusted := budget + thinkingAnswerRoom
+		slog.Info("MaxTokens adjusted for extended thinking",
+			"original", req.MaxTokens, "adjusted", adjusted)
+		req.MaxTokens = adjusted
 	}
 
 	if req.Temperature != nil {
@@ -98,6 +95,25 @@ func applyReasoning(req *anthropicRequest, model, effort string) {
 			req.Temperature = nil
 		}
 	}
+}
+
+// reasoningThinking returns the thinking block model takes for effort, and
+// the output_config effort that goes with adaptive thinking. The block is nil
+// when the request should carry none.
+func reasoningThinking(model, effort string) (*anthropicThinking, string) {
+	if effort == "none" {
+		if thinksByDefault(model) {
+			return &anthropicThinking{Type: "disabled"}, ""
+		}
+		if !AlwaysThinks(model) {
+			return nil, ""
+		}
+		effort = "low"
+	}
+	if isAdaptiveThinkingModel(model) {
+		return &anthropicThinking{Type: "adaptive"}, SupportedEffort(model, normalizeEffort(effort))
+	}
+	return &anthropicThinking{Type: "enabled", BudgetTokens: reasoningEffortToBudgetTokens(effort)}, ""
 }
 
 // reasoningEffortToBudgetTokens maps effort to a thinking budget for legacy
@@ -114,6 +130,36 @@ func reasoningEffortToBudgetTokens(effort string) int {
 	default:
 		return 5000
 	}
+}
+
+// thinkingDisplaySummarized is the thinking.display value that returns
+// readable thinking text.
+const thinkingDisplaySummarized = "summarized"
+
+// applyReasoningSummary asks for summarized thinking text when the client
+// requested a reasoning summary. It never turns thinking on: a request with
+// no thinking block gets one only on a model that thinks anyway, and a
+// disabled block is left alone.
+func applyReasoningSummary(req *anthropicRequest, model string) {
+	switch {
+	case req.Thinking == nil:
+		if thinksByDefault(model) || AlwaysThinks(model) {
+			req.Thinking = &anthropicThinking{Type: "adaptive", Display: thinkingDisplaySummarized}
+		}
+	case req.Thinking.Type != "disabled":
+		req.Thinking.Display = thinkingDisplaySummarized
+	}
+}
+
+// wantsReasoningSummary reports whether the client asked for a reasoning
+// summary (OpenAI Responses reasoning.summary "auto", "concise" or
+// "detailed"). Anthropic has one summary level, so any of them selects it.
+func wantsReasoningSummary(req *core.ChatRequest) bool {
+	if req.Reasoning == nil {
+		return false
+	}
+	summary := strings.ToLower(strings.TrimSpace(req.Reasoning.Summary))
+	return summary != "" && summary != "none"
 }
 
 func convertOpenAIToolsToAnthropic(tools []map[string]any) ([]anthropicTool, error) {
@@ -449,6 +495,9 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 	if effort := resolveAnthropicReasoningEffort(req); effort != "" {
 		applyReasoning(anthropicReq, req.Model, effort)
 	}
+	if wantsReasoningSummary(req) {
+		applyReasoningSummary(anthropicReq, req.Model)
+	}
 
 	// Anthropic has no subset choice: declare only the allowed functions.
 	reqTools, reqToolChoice, err := core.NarrowToAllowedTools(req.Tools, req.ToolChoice)
@@ -466,7 +515,13 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 	} else if err := validateAnthropicToolChoice(toolChoice, anthropicReq.Tools, disableTools); err != nil {
 		return nil, err
 	} else if disableTools {
-		anthropicReq.Tools = nil
+		if len(anthropicReq.Tools) > 0 && hasToolHistory(req.Messages) {
+			// Anthropic rejects tool_use/tool_result blocks when no tools are
+			// declared, so keep them and disable calling via tool_choice.
+			anthropicReq.ToolChoice = &anthropicToolChoice{Type: "none"}
+		} else {
+			anthropicReq.Tools = nil
+		}
 	} else if len(anthropicReq.Tools) > 0 {
 		if toolChoice == nil && req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
 			toolChoice = &anthropicToolChoice{Type: "auto"}
@@ -565,10 +620,10 @@ func dropConflictingSamplingParameter(req *anthropicRequest) {
 }
 
 // relaxForcedToolChoice downgrades tool_choice "any" and "tool" to "auto" on
-// models that reject forced tool use (Fable 5.1 and Mythos 5.1). Anthropic's
-// documented replacement is "auto" plus a prompt instruction naming the tool,
-// so the returned instruction is appended to the system prompt to preserve the
-// caller's intent as closely as the provider allows.
+// models that reject forced tool use (see forcedToolChoiceRejectedPrefixes).
+// Anthropic's documented replacement is "auto" plus a prompt instruction
+// naming the tool, so the returned instruction is appended to the system
+// prompt to preserve the caller's intent as closely as the provider allows.
 func relaxForcedToolChoice(choice *anthropicToolChoice, model string) (*anthropicToolChoice, string) {
 	if choice == nil || !rejectsForcedToolChoice(model) {
 		return choice, ""
@@ -1059,6 +1114,17 @@ func normalizeAnthropicRequestError(err error) error {
 	return core.NewInvalidRequestError(message, err)
 }
 
+// hasToolHistory reports whether the conversation already contains tool calls
+// or tool results, which Anthropic only accepts alongside declared tools.
+func hasToolHistory(messages []core.Message) bool {
+	for _, msg := range messages {
+		if msg.Role == "tool" || len(msg.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func validateAnthropicToolChoice(toolChoice *anthropicToolChoice, tools []anthropicTool, disableTools bool) error {
 	if disableTools || toolChoice == nil || len(tools) > 0 {
 		return nil
@@ -1089,6 +1155,7 @@ func supportsSystemRoleMessages(model string) bool {
 		"claude-opus-4-8",
 		"claude-opus-5",
 		"claude-sonnet-5",
+		"claude-haiku-5-5",
 	} {
 		if strings.HasPrefix(model, prefix) {
 			return true

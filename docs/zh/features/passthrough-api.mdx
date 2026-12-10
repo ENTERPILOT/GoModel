@@ -65,6 +65,8 @@ GoModel 在转发请求前会移除客户端的 `Authorization` 和 `X-Api-Key` 
 
 启用用量追踪时，成功的透传推理响应会被记录：流式响应的 Token 数从 SSE 用量事件中读取，
 JSON 响应的 Token 数从 `usage` 成员中读取，因此成本和预算会像其他路由一样计入透传流量。
+对于 `"stream": true` 的请求，未指定 `Content-Type` 的 `200` 响应会被当作事件流读取，并以
+`Content-Type: text/event-stream` 转发。
 
 ## 访问控制
 
@@ -72,15 +74,18 @@ JSON 响应的 Token 数从 `usage` 成员中读取，因此成本和预算会�
 `GET /files`。因此访问受到限制：
 
 - **`GOMODEL_MASTER_KEY`**：始终拥有透传访问权限。
-- **托管 API 密钥**：默认创建时*不*带透传访问权限。在引入透传访问权限之前就已存在的密钥会保留该权限。
+- **托管 API 密钥**：其 [API 访问](/zh/advanced/admin-endpoints#api-访问)中需要有 `passthrough`，或涵盖该路由的模式。
+  密钥默认创建时*不*带该权限；在引入透传访问权限之前就已存在的密钥会保留该权限。
   没有访问权限的密钥会收到 `403`，错误代码为 `passthrough_access_denied`。
 - **模型允许列表**：指定了 `model` 的请求体会根据调用方的允许列表进行检查。未指定模型的请求作用于
   整个提供商，因此允许列表必须授予整个提供商（`anthropic/`）或全部内容（`/`）的权限。仅限于
   `anthropic/claude-sonnet-4-6` 的密钥可以为该模型调用 `POST /p/anthropic/v1/messages`，
   但不能调用 `GET /p/anthropic/v1/models`。
 
-您可以在创建密钥时（在 `POST /admin/auth-keys` 中设置 `"passthrough_access": true`）、在控制台的
-API Keys 页面上，或在之后授予透传访问权限。只有全局管理员凭据（主密钥或不带用户路径的控制台密钥）
+您可以在创建密钥时（在 `POST /admin/auth-keys` 中设置 `"api_access": ["standard", "passthrough"]`）、在控制台的
+API Keys 页面上，或在之后通过 `PUT /admin/auth-keys/{id}/passthrough-access` 授予透传访问权限；该端点会把
+`passthrough` 加入密钥的列表并保留其他条目（`PUT .../api-access` 会替换整个列表）。创建时的
+`"passthrough_access": true` 仍然可用。只有全局管理员凭据（主密钥或不带用户路径的控制台密钥）
 才能授予该权限，因为透传密钥的访问范围超出了任何用户路径；限定于某个用户路径的管理员会收到
 `403 admin_scope_denied`，但可以撤销该权限。
 
@@ -90,6 +95,12 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access"
   -H "Content-Type: application/json" \
   -d '{"passthrough_access": true}'
 ```
+
+如果只想开放个别路由而不是整个透传 API，请列出模式。带有
+`"api_access": ["POST /p/openrouter/v1/chat/completions"]` 和 `"allowed_models": ["openrouter/openai/gpt-4o"]`
+的密钥只能为这一个模型发送 chat completions，无法通过透传或任何其他端点调用别的内容。
+模式按客户端发送的路径匹配，因此 `/p/openrouter/chat/completions` 是另一条路由。
+`/p/` 下的模式属于透传访问权限，因此只有全局管理员凭据才能添加。
 
 ## Anthropic SDK 示例
 
@@ -152,7 +163,7 @@ console.log(message.content[0].text);
 
 在 API 处于 Beta 阶段期间，透传的范围被有意限制得较窄。
 
-- `openai`、`anthropic`、`openrouter`、`kilo`、`zai`、`sglang`、`vllm`、`llamacpp`、`llmd`、`deepseek`、`edenai` 和 `jev`
+- `openai`、`anthropic`、`openrouter`、`kilo`、`zai`、`sglang`、`vllm`、`llamacpp`、`llmd`、`deepseek`、`hetzner`、`edenai` 和 `jev`
   默认启用。
 - Chutes 支持透传，但需要运维人员显式启用，因为透传可能会转发不标识模型的提供商原生路由。
   只有在您确实打算暴露该接口时，才将 `chutes` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。
@@ -162,7 +173,7 @@ console.log(message.content[0].text);
   字段的请求体会被拒绝，因为否则将由上游决定哪一个生效。未指定模型的请求需要提供商级别的授权
   （参见[访问控制](#访问控制)）。
 - 上游账户是共享的。拥有透传访问权限的密钥可以访问该账户上由其他密钥创建的对象，例如文件或批处理任务。
-  只应将 `passthrough_access` 授予您信任其访问整个提供商账户的密钥。
+  只应将 `passthrough` 组授予您信任其访问整个提供商账户的密钥。
 - 提供商原生的错误响应体和状态码会被直接代理，而不会转换为兼容 OpenAI 的响应，因此提供商 SDK 会抛出其自身的类型化错误。
   由 GoModel 自身产生的错误（身份验证、速率限制、预算、未启用的提供商、无法访问的上游）使用网关的错误格式，
   非 JSON 或超过 1 MiB 的上游错误响应体也是如此。
@@ -175,7 +186,7 @@ console.log(message.content[0].text);
 ```env
 ENABLE_PASSTHROUGH_ROUTES=true
 ALLOW_PASSTHROUGH_V1_ALIAS=true
-ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,openrouter,kilo,zai,sglang,vllm,llamacpp,llmd,deepseek,edenai,jev
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,openrouter,kilo,zai,sglang,vllm,llamacpp,llmd,deepseek,hetzner,edenai,jev
 ```
 
 将 `ENABLED_PASSTHROUGH_PROVIDERS` 设置为您希望暴露的提供商类型。

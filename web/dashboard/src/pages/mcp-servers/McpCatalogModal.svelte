@@ -3,6 +3,7 @@
   // (tools, prompts, resources, resource templates), plus the tools its
   // filters exclude. Exposed tools and prompts also show their namespaced
   // name on the aggregated /mcp endpoint.
+  import { access } from "$lib/stores/access.svelte.js";
   import LoadingState from "$lib/components/molecules/LoadingState.svelte";
   import DialogCloseButton from "$lib/components/atoms/DialogCloseButton.svelte";
   import Modal from "$lib/components/atoms/Modal.svelte";
@@ -31,7 +32,7 @@
         <h3>{m.mcp_catalog_title()}</h3>
         <p class="form-hint mcp-catalog-subtitle">
           <code class="mono">{mcpServers.catalog.server}</code>
-          <span class="audit-status-badge {mcpServerStatusClass(mcpServers.catalog)}"
+          <span class="request-log-status-badge {mcpServerStatusClass(mcpServers.catalog)}"
             >{mcpServerStatus(mcpServers.catalog)}</span
           >
         </p>
@@ -97,7 +98,7 @@
     {/if}
 
     <div class="form-actions">
-      {#if editable && !mcpServers.catalogLoading && !mcpServers.catalogError}
+      {#if editable && access.canGlobally("mcp:write") && !mcpServers.catalogLoading && !mcpServers.catalogError}
         <button type="button" class="btn" onclick={() => mcpServers.chooseToolsFromCatalog()}
           >{m.mcp_catalog_choose_tools()}</button
         >

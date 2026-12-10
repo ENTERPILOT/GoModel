@@ -42,22 +42,24 @@ func configModel(entry config.VirtualModelConfig) (VirtualModel, error) {
 		return VirtualModel{}, fmt.Errorf("default_params: %w", err)
 	}
 	return VirtualModel{
-		Source:          entry.Source,
-		Strategy:        entry.Strategy,
-		StrategyPlugin:  entry.StrategyPlugin,
-		StrategyConfig:  cloneStrategyConfig(entry.StrategyConfig),
-		SessionAffinity: entry.SessionAffinity,
-		Failover:        entry.Failover,
-		VisionRouting:   entry.VisionRouting,
-		Targets:         configTargets(entry),
-		UserPaths:       entry.UserPaths,
-		Description:     entry.Description,
-		Slowdown:        entry.Slowdown,
-		ReasoningEffort: entry.ReasoningEffort,
-		Params:          params,
-		DefaultParams:   defaultParams,
-		Enabled:         enabled,
-		Managed:         true,
+		Source:                entry.Source,
+		Strategy:              entry.Strategy,
+		StrategyPlugin:        entry.StrategyPlugin,
+		StrategyConfig:        cloneStrategyConfig(entry.StrategyConfig),
+		SessionAffinity:       entry.SessionAffinity,
+		Failover:              entry.Failover,
+		VisionRouting:         entry.VisionRouting,
+		Targets:               configTargets(entry),
+		UserPaths:             entry.UserPaths,
+		Description:           entry.Description,
+		Slowdown:              entry.Slowdown,
+		Timeout:               entry.Timeout,
+		ResponseHeaderTimeout: entry.ResponseHeaderTimeout,
+		ReasoningEffort:       entry.ReasoningEffort,
+		Params:                params,
+		DefaultParams:         defaultParams,
+		Enabled:               enabled,
+		Managed:               true,
 	}, nil
 }
 
@@ -68,9 +70,10 @@ func configTargets(entry config.VirtualModelConfig) []Target {
 		targets := make([]Target, 0, len(entry.Targets))
 		for _, target := range entry.Targets {
 			targets = append(targets, Target{
-				Provider: target.Provider,
-				Model:    target.Model,
-				Weight:   target.Weight,
+				Provider:        target.Provider,
+				Model:           target.Model,
+				Weight:          target.Weight,
+				ReasoningEffort: target.ReasoningEffort,
 			})
 		}
 		return targets

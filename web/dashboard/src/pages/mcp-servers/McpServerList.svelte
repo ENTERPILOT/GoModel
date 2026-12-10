@@ -6,6 +6,7 @@
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { formatNumber } from "$lib/utils/format.js";
   import { mcpServers } from "./mcpServers.svelte.js";
   import {
@@ -23,6 +24,9 @@
   } from "./mcp-servers.js";
   import { List, LogIn, LogOut, Pencil, RefreshCw, X } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
+
+  // Everything but browsing a server's tool catalog changes the server.
+  const canWrite = $derived(access.canGlobally("mcp:write"));
 
   function statusTitle(server) {
     return mcpServerStatusTitle(server, (ts) => timezone.formatTimestamp(ts));
@@ -62,12 +66,12 @@
           >
           <td>
             <span
-              class="audit-status-badge {mcpServerStatusClass(server)}"
+              class="request-log-status-badge {mcpServerStatusClass(server)}"
               title={statusTitle(server)}>{mcpServerStatusLabel(server)}</span
             >
             {#if mcpServerOAuthState(server)}
               <span
-                class="audit-status-badge {mcpServerOAuthClass(mcpServerOAuthState(server))}"
+                class="request-log-status-badge {mcpServerOAuthClass(mcpServerOAuthState(server))}"
                 title={server.oauth?.last_error || server.oauth?.issuer || ""}
                 >{mcpServerOAuthLabel(mcpServerOAuthState(server))}</span
               >
@@ -99,7 +103,7 @@
           </td>
           <td class="col-actions">
             <div class="alias-actions-cell model-list-actions">
-              {#if !server.managed}
+              {#if !server.managed && canWrite}
                 <TableActionButton
                   label={m.mcp_edit_action({ name: server.name })}
                   class="table-icon-btn"
@@ -115,7 +119,7 @@
               >
                 <Icon icon={List} class="form-action-icon" />
               </TableActionButton>
-              {#if mcpServerCanSignIn(server)}
+              {#if mcpServerCanSignIn(server) && canWrite}
                 <TableActionButton
                   label={m.mcp_oauth_sign_in_action({ name: server.name })}
                   class="table-icon-btn"
@@ -124,7 +128,7 @@
                   <Icon icon={LogIn} class="form-action-icon" />
                 </TableActionButton>
               {/if}
-              {#if server.oauth?.signed_in_at}
+              {#if server.oauth?.signed_in_at && canWrite}
                 <TableActionButton
                   label={m.mcp_oauth_sign_out_action({ name: server.name })}
                   class="table-icon-btn"
@@ -134,6 +138,7 @@
                   <Icon icon={LogOut} class="form-action-icon" />
                 </TableActionButton>
               {/if}
+              {#if canWrite}
               <TableActionButton
                 label={mcpServers.reconnectingName === mcpServerSlug(server)
                   ? m.mcp_reconnecting_action({ name: server.name })
@@ -144,7 +149,8 @@
               >
                 <Icon icon={RefreshCw} class="form-action-icon" />
               </TableActionButton>
-              {#if !server.managed}
+              {/if}
+              {#if !server.managed && canWrite}
                 <TableActionButton
                   label={mcpServers.deletingName === mcpServerSlug(server)
                     ? m.mcp_deleting_action({ name: server.name })

@@ -134,6 +134,14 @@ cert-manager example.
 ### Metrics
 
 `metrics.enabled` (default `true`) exposes `/metrics` without authentication.
+An ingress or HTTPRoute on `/` publishes it too. To keep it behind bearer auth,
+set `env.METRICS_REQUIRE_AUTH: "true"` and give the ServiceMonitor a gateway API
+key (preferably a dedicated managed key, not the master key) from a Secret with
+`metrics.serviceMonitor.bearerTokenSecret: {name: gomodel-metrics, key: token}`.
+The Secret must be in the ServiceMonitor's namespace. The setting does not turn
+authentication on: a gateway that accepts requests without a credential serves
+metrics openly too.
+Otherwise exclude the path at the ingress or restrict who can reach the pods.
 With the Prometheus Operator, set `metrics.serviceMonitor.enabled: true` and add
 the labels your Prometheus selects on under `metrics.serviceMonitor.labels`.
 
@@ -180,7 +188,7 @@ serviceAccount:
 | `podDisruptionBudget.enabled` | `true` | Created only when more than one pod can run. |
 | `terminationGracePeriodSeconds` | `45` | Covers GoModel's 30s drain. |
 | `livenessProbe` / `readinessProbe` | `/health`, `/health/ready` | Readiness fails while storage is down. |
-| `podSecurityContext` / `securityContext` | non-root 65532, read-only FS | |
+| `podSecurityContext` / `securityContext` | non-root 65532, read-only FS | Writable: `/app/data`, `/app/.cache`, and `/tmp` (emptyDir, SQLite temp files). |
 | `extraVolumes` / `extraVolumeMounts` | `[]` | CA bundles, local model catalogs, … |
 | `nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName`, `podAnnotations`, `podLabels` | | Standard scheduling knobs. |
 
