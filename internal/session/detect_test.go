@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -288,4 +289,158 @@ func TestDetectNilReceiverAndSnapshot(t *testing.T) {
 	require.Empty(t, got)
 	got = newBuiltinDetector(true).Detect(nil, "")
 	require.Empty(t, got)
+}
+
+func responsesSnapshot(headers map[string][]string, body string) *core.RequestSnapshot {
+	return core.NewRequestSnapshot(
+		"POST", "/v1/responses", nil, nil, headers,
+		"application/json", []byte(body), false, "req-1", nil,
+	)
+}
+
+func TestDetectChainedInheritsPreviousResponseSession(t *testing.T) {
+	const followUp = `{"model":"gpt-4o","previous_response_id":" resp_1 ","input":"and then?"}`
+	stored := func(_ context.Context, id string) string {
+		if id == "resp_1" {
+			return "scoped-stored"
+		}
+		return ""
+	}
+	tests := []struct {
+		name       string
+		snapshot   *core.RequestSnapshot
+		autoDetect bool
+		previous   PreviousSession
+		want       string
+		wantAuto   bool
+	}{
+		{name: "follow-up takes the stored session", snapshot: responsesSnapshot(nil, followUp), autoDetect: true, previous: stored, want: "scoped-stored"},
+		{name: "inherits with content detection off", snapshot: responsesSnapshot(nil, followUp), previous: stored, want: "scoped-stored"},
+		{
+			name:       "header rule wins",
+			snapshot:   responsesSnapshot(map[string][]string{"X-Session-Id": {"explicit"}}, followUp),
+			autoDetect: true, previous: stored, want: "explicit",
+		},
+		{
+			name:       "body rule wins",
+			snapshot:   responsesSnapshot(nil, `{"model":"gpt-4o","prompt_cache_key":"cache-key","previous_response_id":"resp_1","input":"x"}`),
+			autoDetect: true, previous: stored, want: "cache-key",
+		},
+		{
+			name:       "unknown response falls back to content",
+			snapshot:   responsesSnapshot(nil, `{"model":"gpt-4o","previous_response_id":"resp_other","input":"x"}`),
+			autoDetect: true, previous: stored, wantAuto: true,
+		},
+		{
+			name:       "chat completions do not chain",
+			snapshot:   chatSnapshot(nil, `{"model":"gpt-4o","previous_response_id":"resp_1","messages":[{"role":"user","content":"x"}]}`),
+			autoDetect: true, previous: stored, wantAuto: true,
+		},
+		{name: "no lookup configured", snapshot: responsesSnapshot(nil, followUp), autoDetect: true, wantAuto: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newBuiltinDetector(tt.autoDetect).DetectChained(context.Background(), tt.snapshot, "", tt.previous)
+			if tt.wantAuto {
+				assert.True(t, strings.HasPrefix(got, "auto-"), "DetectChained() = %q, want auto- prefix", got)
+				return
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDetectChainedSkipsLookupWithoutPreviousResponse(t *testing.T) {
+	previous := func(context.Context, string) string {
+		t.Error("lookup called for a request that continues nothing")
+		return "scoped-stored"
+	}
+	bodies := []string{
+		`{"model":"gpt-4o","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":null,"input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":" ","input":"hello"}`,
+		`{"model":"gpt-4o","previous_response_id":"resp_1","previous_response_id":"resp_2","input":"hello"}`,
+	}
+	for _, body := range bodies {
+		got := newBuiltinDetector(true).DetectChained(context.Background(), responsesSnapshot(nil, body), "", previous)
+		assert.True(t, strings.HasPrefix(got, "auto-"), "DetectChained(%s) = %q, want auto- prefix", body, got)
+	}
+}
+
+func messagesSnapshot(body []byte) *core.RequestSnapshot {
+	return core.NewRequestSnapshotWithOwnedMaps(
+		"POST", "/v1/messages", nil, nil, nil,
+		"application/json", body, false, "req-1", nil,
+	)
+}
+
+// Clients move the prompt cache marker to the newest message every turn, so
+// the opening carries it on the first request only.
+func TestDetectAutoIgnoresCacheControl(t *testing.T) {
+	tests := []struct {
+		name     string
+		first    string
+		followUp string
+	}{
+		{
+			name:     "marker leaves the first user turn",
+			first:    `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+			followUp: `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":"yo"},{"role":"user","content":[{"type":"text","text":"more","cache_control":{"type":"ephemeral"}}]}]}`,
+		},
+		{
+			name:     "marker ttl changes",
+			first:    `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+			followUp: `{"model":"claude","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+		},
+		{
+			name:     "marker moves between system blocks and tools",
+			first:    `{"model":"claude","system":[{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"read"}],"messages":[{"role":"user","content":"hi"}]}`,
+			followUp: `{"model":"claude","system":[{"type":"text","text":"be brief"}],"tools":[{"name":"read","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"hi"}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			detector := newBuiltinDetector(true)
+			first := detector.Detect(messagesSnapshot([]byte(tt.first)), "team")
+			require.True(t, strings.HasPrefix(first, "auto-"), "Detect() = %q, want auto- prefix", first)
+			assert.Equal(t, first, detector.Detect(messagesSnapshot([]byte(tt.followUp)), "team"))
+		})
+	}
+}
+
+// A member named cache_control that is not a marker is conversation content:
+// here it is a tool argument, and its definition tells two tool sets apart.
+func TestDetectAutoKeepsCacheControlThatIsNotAMarker(t *testing.T) {
+	body := func(propertyType string) []byte {
+		return []byte(`{"model":"claude","tools":[{"name":"configure","input_schema":{"type":"object","properties":{"cache_control":{"type":"` + propertyType + `"}}}}],"messages":[{"role":"user","content":"hi"}]}`)
+	}
+	detector := newBuiltinDetector(true)
+	assert.NotEqual(t, detector.Detect(messagesSnapshot(body("string")), "team"), detector.Detect(messagesSnapshot(body("boolean")), "team"))
+
+	raw := `{"cache_control":{"type":"string"},"nested":{"cache_control":"ephemeral"}}`
+	assert.Equal(t, raw, string(canonicalSegment(gjson.Parse(raw))))
+	assert.Equal(t, raw, string(canonicalSegmentDecoded([]byte(raw))))
+}
+
+func TestCanonicalSegmentDropsCacheControl(t *testing.T) {
+	raw := `{"role":"user","cache_control":{"type":"ephemeral"},"content":[{"text":"hi","cache_control":{"type":"ephemeral"},"type":"text"}]}`
+	want := `{"content":[{"text":"hi","type":"text"}],"role":"user"}`
+	assert.Equal(t, want, string(canonicalSegment(gjson.Parse(raw))))
+	assert.Equal(t, want, string(canonicalSegmentDecoded([]byte(raw))))
+}
+
+// Detection only reads the request: the bytes forwarded upstream keep their
+// cache markers whether the id comes from a body rule or from the content.
+func TestDetectLeavesBodyUnchanged(t *testing.T) {
+	bodies := []string{
+		`{"model":"claude","metadata":{"user_id":"user_abc_account__session_11111111-2222-3333-4444-555555555555"},"system":[{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+		`{ "model": "claude", "tools": [{"name":"read","cache_control":{"type":"ephemeral"}}], "messages": [{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}] }`,
+	}
+	for _, body := range bodies {
+		sent := []byte(body)
+		snapshot := messagesSnapshot(sent)
+		require.NotEmpty(t, newBuiltinDetector(true).Detect(snapshot, "team"))
+		assert.Equal(t, body, string(sent))
+		assert.Equal(t, body, string(snapshot.CapturedBodyView()))
+	}
 }

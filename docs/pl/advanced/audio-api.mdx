@@ -356,7 +356,8 @@ i **nie przechodzą przez pełny orkiestrator inferencji**. W porównaniu z `/v1
   Cohere i MiniMax są tłumaczone na natywny kontrakt audio każdego z tych providerów.
   Inne providery nie są adaptowane za tym endpointem.
 - **Brak retry dla streamowanej odpowiedzi** – zobacz [Streaming](#streaming).
-- **Realtime voice-to-voice** (realtime API przez WebSocket) nie jest obsługiwane.
+- **Realtime voice-to-voice** działa przez websocket realtime, a nie przez te
+  endpointy; zobacz [endpointy API](/pl/advanced/api-endpoints).
 
 Dla providera, którego natywne API audio różni się od OpenAI, użyj
 [passthrough API](/pl/features/passthrough-api) (`/p/{provider}/v1/audio/...`), aby

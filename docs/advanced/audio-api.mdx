@@ -355,7 +355,8 @@ through the full inference orchestrator**. Compared with `/v1/chat/completions`:
   Cohere, and MiniMax requests are translated to each provider's native audio
   contract. Providers beyond those are not adapted behind this endpoint.
 - **No retries for a streamed response** — see [Streaming](#streaming).
-- **Realtime voice-to-voice** (the WebSocket realtime API) is not supported.
+- **Realtime voice-to-voice** runs on the realtime websocket, not on these
+  endpoints; see [API endpoints](/advanced/api-endpoints).
 
 For a provider whose native audio API differs from OpenAI's, use the
 [passthrough API](/features/passthrough-api) (`/p/{provider}/v1/audio/...`) to

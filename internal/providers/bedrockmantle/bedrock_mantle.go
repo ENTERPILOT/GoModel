@@ -52,6 +52,9 @@ type Provider struct {
 // SDK default credential chain is used for SigV4 authentication.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	keys := opts.Keyring(cfg.APIKey)
+	if providers.HostAWSCredentialsWithheld(cfg, keys) {
+		return &Provider{configErr: providers.ErrHostAWSCredentialsWithheld}
+	}
 	if keys.Len() == 0 {
 		keys = providers.NewKeyring(os.Getenv("AWS_BEARER_TOKEN_BEDROCK"))
 	}

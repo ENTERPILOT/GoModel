@@ -1,7 +1,9 @@
 name: PR Title
 
 on:
-  pull_request_target:
+  # pull_request (not pull_request_target): the check only reads the title, so the
+  # read-only token fork PRs get is enough.
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
@@ -14,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate PR title (Conventional Commits)
-        uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

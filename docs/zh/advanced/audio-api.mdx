@@ -310,7 +310,7 @@ Token 数计价，流式语音则根据实际传输的音频时长计价。两�
   兼容 OpenAI 的上游会原样接收；Xiaomi MiMo、Cohere 和 MiniMax 的请求会被转换为
   各提供商的原生音频协议。除此之外的提供商不会在此端点背后进行适配。
 - **流式响应不重试**：参见[流式传输](#流式传输)。
-- **不支持实时语音到语音**（WebSocket Realtime API）。
+- **实时语音到语音**通过 Realtime WebSocket 提供，而不是这些端点；参见 [API 端点](/zh/advanced/api-endpoints)。
 
 如果提供商的原生音频 API 与 OpenAI 不同，请使用[透传 API](/zh/features/passthrough-api)
 （`/p/{provider}/v1/audio/...`），将字节原样转发到该上游。

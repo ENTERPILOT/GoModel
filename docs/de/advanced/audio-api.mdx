@@ -378,8 +378,8 @@ Im Vergleich zu `/v1/chat/completions` gilt:
   des jeweiligen Providers übersetzt. Weitere Provider werden hinter diesem
   Endpunkt nicht angepasst.
 - **Keine Retries für eine gestreamte Response** – siehe [Streaming](/de/advanced/audio-api#streaming).
-- **Realtime Voice-to-Voice** (die WebSocket-basierte Realtime-API) wird nicht
-  unterstützt.
+- **Realtime Voice-to-Voice** läuft über den Realtime-Websocket, nicht über diese
+  Endpunkte; siehe [API-Endpunkte](/de/advanced/api-endpoints).
 
 Für einen Provider, dessen native Audio-API von der OpenAI-API abweicht, nutzen
 Sie die [Passthrough-API](/de/features/passthrough-api)

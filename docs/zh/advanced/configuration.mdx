@@ -45,6 +45,7 @@ GoModel 会根据常用的环境变量自动发现提供商。
 | `GOMODEL_MASTER_KEY` | 用于保护网关的认证密钥           | _（空，不安全模式）_ |
 | `MASTER_KEY_DISABLED` | 关闭主密钥认证，仅保留[托管密钥](/zh/features/users)和认证扩展作为凭据 | `false`                |
 | `AUTH_KEY_PREFIX`    | 新签发的[托管密钥](/zh/features/users)所用的前缀；已有密钥继续有效 | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | 停用[托管密钥](/zh/features/users)后如何处理其记录：`soft`、`soft-and-hide` 或 `hard`；参见 [API 密钥删除策略](#api-密钥删除策略) | `soft` |
 | `GOMODEL_DEMO_MODE`  | 在日志和控制台中启用公开演示警告  | `false`                |
 | `BODY_SIZE_LIMIT`    | 请求体大小上限（例如 `10M`、`1024K`、`500KB`），同时作用于压缩和解压后的大小 | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | 模型路由上的单次响应写入等待客户端读取的秒数；`0` 表示禁用 | `60`                   |
@@ -115,6 +116,29 @@ AUTH_KEY_PREFIX=sk-acme-
 ```
 
 前缀最多 32 个字符，只能包含 ASCII 字母、数字、`_` 和 `-`；其他值会使启动失败，空值则保留默认值。只有之后签发的密钥使用新前缀。已有密钥（包括在之前的自定义前缀下签发的密钥）继续有效，并保留原来的脱敏显示值。
+
+#### API 密钥删除策略
+
+停用托管密钥后，该密钥将永久无法通过认证。`API_KEY_DELETION_POLICY`（YAML 中为 `server.api_key_deletion_policy`）决定如何处理其记录：
+
+| 值              | 存储中的记录 | API Keys 页面                    |
+| --------------- | ------------ | -------------------------------- |
+| `soft`          | 保留         | 打开 **显示已停用的** 后可见     |
+| `soft-and-hide` | 保留         | 不显示                           |
+| `hard`          | 删除         | 消失；操作显示为 **删除**        |
+
+如需可审计的密钥历史，请保留默认值 `soft`。`soft-and-hide` 可以让控制台保持整洁而不丢失历史：`GET /admin/auth-keys` 仍会返回被隐藏的密钥，切换回 `soft` 后它们会重新显示。如果不得保留已撤销的密钥，请使用 `hard`。其他任何值都会使启动失败。
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+使用 `hard` 时：
+
+- `POST /admin/auth-keys/{id}/deactivate` 会删除密钥，控制台会为每个密钥提供 **删除**，包括此前已停用或已过期的密钥。启用该策略本身不会自动删除任何内容。
+- 用量和请求日志条目保留密钥 id，但不再显示其名称。
+- 被彻底删除的[导入的 LiteLLM 密钥](/zh/advanced/admin-endpoints)不留任何痕迹，因此再次导入同一 token 会使其重新生效。正因如此，由导入本身停用的密钥（`"enabled": false`）会保留在存储中。
+- 在没有主密钥、未设置 `MASTER_KEY_DISABLED=true` 且未配置认证扩展时，网关是否要求凭据取决于已存储的密钥。此时只有在存在另一个未停用的密钥时才会删除密钥。否则该密钥会被停用并保留，再次删除会返回 `409 auth_key_last_key`。要删除它，请先创建一个新密钥，或设置 `GOMODEL_MASTER_KEY` 并重启网关。
 
 #### 提供 HTTPS 服务
 
@@ -264,6 +288,7 @@ server:
 | `USAGE_ENABLED`                | 启用 Token 用量追踪                    | `true`  |
 | `USAGE_PRICING_RECALCULATION_ENABLED` | 在支持时启用管理端的用量定价重新计算操作 | `true` |
 | `ENFORCE_RETURNING_USAGE_DATA` | 自动为流式请求添加 `include_usage` | `true`  |
+| `USAGE_RESPONSE_COST_ENABLED`  | 把 GoModel 为请求计算出的成本（已知时）返回给调用方：`usage.cost`（OpenRouter 的形式），缓冲响应另有 `X-GoModel-Cost` 和 `X-GoModel-Cost-Currency` 响应头。需要 `USAGE_ENABLED=true`。参见[随响应返回成本](/zh/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | 刷写前的内存缓冲区大小                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | 刷写间隔（秒）                      | `5`     |
 | `USAGE_RETENTION_DAYS`         | N 天后自动删除（0 = 永久保留）         | `90`    |
@@ -278,6 +303,12 @@ server:
 | `BUDGETS_PROVIDER_BILLED_CACHE_HITS` | 在基于计费成本的提供商预算中计入计费的响应缓存命中（GoModel Pro） | `true` |
 | `SET_BUDGET_<PATH>`          | 为用户路径预置预算限额，例如 `daily=10`                             | _（空）_ |
 | `SET_PROVIDER_BUDGET_<NAME>` | 为提供商实例预置预算限额，例如 `daily=100`                    | _（空）_ |
+| `BUDGETS_ALERTS_WEBHOOK_URL` | 以 JSON 接收[预算告警](/zh/features/budgets#告警)的 webhook。告警要求 `BUDGETS_ENABLED` 和用量追踪；设置 webhook 或由自定义构建注册 `ext.AlertSink` 后才会评估告警 | _（空）_ |
+| `BUDGETS_ALERTS_WEBHOOK_SECRET` | 为每次投递签名：`X-GoModel-Signature` 携带时间戳以及 `<时间戳>.<请求体>` 的 HMAC-SHA256 | _（空）_ |
+| `BUDGETS_ALERTS_THRESHOLDS`  | 默认告警阈值，预算金额的百分比，每个值为 `1`-`100`            | `80,100` |
+| `BUDGETS_ALERTS_INTERVAL`    | 两次告警评估之间的秒数                                        | `60`     |
+| `BUDGETS_ALERTS_WEBHOOK_TIMEOUT` | 每次 webhook 投递尝试的秒数                               | `10`     |
+| `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | webhook 投递失败后的重试次数，采用指数退避；取值 `0`-`10` | `3`      |
 
 `SET_BUDGET_<PATH>` 支持标准周期 `hourly`、`daily`、`weekly` 和 `monthly`。`<PATH>` 后缀会被转换为小写；路径段之间使用双下划线（`__`），单下划线则保留在段内。例如，`SET_BUDGET_TEAM__ALPHA__SERVICE="daily=10"` 配置的是 `/team/alpha/service`，而 `SET_BUDGET_TEAM_ALPHA="daily=10"` 配置的是 `/team_alpha`。这与下文提供商的 `<SUFFIX>` 变量不同，后者会把提供商名称中的下划线转换为连字符；`SET_PROVIDER_BUDGET_<NAME>` 遵循提供商的规则，因此 `SET_PROVIDER_BUDGET_OPENAI_PROD` 限制的是 `openai-prod`。
 
@@ -297,6 +328,7 @@ server:
 | ------------------ | ---------------------------------------- | ---------- |
 | `METRICS_ENABLED`  | 启用 Prometheus 指标（实验性） | `false`    |
 | `METRICS_ENDPOINT` | 指标的 HTTP 路径                    | `/metrics` |
+| `METRICS_REQUIRE_AUTH` | 指标端点需要 Bearer 认证；网关未配置认证时不起作用 | `false` |
 | `METRICS_CALLER_USER_PATH` | 将用户路径加入 Token 和成本指标（Prometheus 与 OpenTelemetry 均适用），以及 Prometheus 中按调用方统计的请求计数器（请参阅[调用方维度](/zh/guides/prometheus-metrics#调用方维度)） | `false` |
 | `METRICS_CALLER_USER_PATH_DEPTH` | 指标上保留的用户路径前几段；小于 1 的值使用默认值 | `2` |
 | `METRICS_CALLER_AUTH_KEY` | 为这些指标加入托管 API Key 的名称 | `false` |

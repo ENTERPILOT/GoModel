@@ -12,10 +12,117 @@ export function defaultAuthKeyForm() {
     user_path: "",
     labels: "",
     allowed_models: [],
-    dashboard_access: false,
-    passthrough_access: false,
+    api_access_groups: ["standard"],
+    api_access_patterns: "",
     expires_at: "",
   };
+}
+
+// The API access groups a key can hold, in the order the gateway lists them.
+// "standard" covers every group but the two privileged ones, passthrough and
+// admin, which are granted on their own.
+export const API_ACCESS_GROUPS = ["standard", "openai", "anthropic", "gemini", "mcp", "info", "passthrough", "admin"];
+const PRIVILEGED_API_ACCESS_GROUPS = ["passthrough", "admin"];
+// The model API groups; each also opens the "info" routes.
+const INFO_API_ACCESS_GROUPS = ["openai", "anthropic", "gemini", "mcp"];
+
+// apiAccessGroupCovered reports whether the selected groups already include
+// `group`: through "standard", or "info" through a model API group.
+export function apiAccessGroupCovered(groups, group) {
+  const selected = groups || [];
+  if (group === "info" && INFO_API_ACCESS_GROUPS.some((one) => selected.includes(one))) {
+    return true;
+  }
+  return group !== "standard" && !PRIVILEGED_API_ACCESS_GROUPS.includes(group) && selected.includes("standard");
+}
+
+// apiAccessEntryPrivileged reports whether an `api_access` entry opens the
+// admin API or reaches the provider passthrough routes, as a group or as a
+// pattern below /p.
+export function apiAccessEntryPrivileged(entry) {
+  const value = String(entry || "");
+  if (PRIVILEGED_API_ACCESS_GROUPS.includes(value)) {
+    return true;
+  }
+  const slash = value.indexOf("/");
+  if (slash < 0) {
+    return false;
+  }
+  const path = value.slice(slash);
+  return path === "/p" || path.startsWith("/p/");
+}
+
+// splitAPIAccess turns a key's `api_access` list into the form's two inputs:
+// the ticked groups and the endpoint patterns, one per line.
+export function splitAPIAccess(access) {
+  const entries = Array.isArray(access) ? access : [];
+  return {
+    groups: API_ACCESS_GROUPS.filter((group) => entries.includes(group)),
+    patterns: entries.filter((entry) => String(entry).includes("/")).join("\n"),
+  };
+}
+
+// buildAPIAccess builds the `api_access` list from the form's two inputs.
+// Returns { error } for a line that is not a pattern, or when nothing is
+// selected: the gateway reads a key's empty list as "standard", which is not
+// what an emptied form asks for. `optional` is for a user path, whose empty
+// list sets no limit.
+export function buildAPIAccess(groups, patterns, { optional = false } = {}) {
+  const selected = Array.isArray(groups) ? groups : [];
+  const access = API_ACCESS_GROUPS.filter(
+    (group) => selected.includes(group) && !apiAccessGroupCovered(selected, group),
+  );
+  for (const line of String(patterns || "").split("\n")) {
+    const pattern = line.trim().replace(/\s+/g, " ");
+    if (!pattern) {
+      continue;
+    }
+    if (!/^([A-Za-z]+ )?\/\S*$/.test(pattern)) {
+      return { error: m.api_keys_api_access_pattern_invalid({ pattern }) };
+    }
+    if (!access.includes(pattern)) {
+      access.push(pattern);
+    }
+  }
+  if (!access.length && !optional) {
+    return { error: m.api_keys_api_access_required() };
+  }
+  return { access };
+}
+
+// apiAccessGroupState says how the form offers one group to a credential:
+// "covered" (ticked through "standard"), "open" (it may change it), "locked"
+// (the key holds it and the credential may not take it away) or "hidden".
+// `held` is the list the key has now, empty for a new key. `grants.onPath` is
+// keys:grant_access over the key's user path, which adding or removing admin
+// and removing passthrough take; `grants.global` is keys:write and
+// keys:grant_access over the whole gateway, which adding passthrough takes.
+export function apiAccessGroupState(group, groups, held, grants = {}) {
+  if (apiAccessGroupCovered(groups, group)) {
+    return "covered";
+  }
+  if (!PRIVILEGED_API_ACCESS_GROUPS.includes(group)) {
+    return "open";
+  }
+  const holds = (held || []).includes(group);
+  const allowed = group === "passthrough" && !holds ? grants.global : grants.onPath;
+  if (allowed) {
+    return "open";
+  }
+  return holds ? "locked" : "hidden";
+}
+
+// apiAccessLimitsTitle lists the API access lists of the user paths a key is
+// under, one per line, for a tooltip.
+export function apiAccessLimitsTitle(limits) {
+  return (limits || []).map((limit) => `${limit.user_path}: ${(limit.api_access || []).join(", ")}`).join("\n");
+}
+
+// grantableAPIAccessGroups drops the privileged groups the form would not
+// offer: one ticked for a user path the credential may grant on stays ticked
+// when the path changes to one it may not.
+export function grantableAPIAccessGroups(groups, held, grants) {
+  return (groups || []).filter((group) => apiAccessGroupState(group, [], held, grants) !== "hidden");
 }
 
 // parseAuthKeyAllowedModels turns the allowed-models field (a list from the
@@ -25,9 +132,15 @@ export function parseAuthKeyAllowedModels(value) {
   return parseModelSelectors(value);
 }
 
-// authKeySelectorOptions builds the allowed-models picker from the inventory.
-export function authKeySelectorOptions(models) {
-  return modelSelectorOptions(models, (name) => m.model_selectors_provider_all({ name }));
+// authKeySelectorOptions builds the allowed-models picker from the inventory
+// and the virtual models.
+export function authKeySelectorOptions(models, virtualModels = []) {
+  return modelSelectorOptions(
+    models,
+    (name) => m.model_selectors_provider_all({ name }),
+    virtualModels,
+    m.models_virtual_model(),
+  );
 }
 
 // parseAuthKeyLabels splits a comma-separated label string into a trimmed,
@@ -108,14 +221,17 @@ export function buildCreateAuthKeyPayload(form) {
   const userPath = normalizeAuthKeyUserPath(source.user_path);
   const labels = parseAuthKeyLabels(source.labels);
   const allowedModels = parseAuthKeyAllowedModels(source.allowed_models);
+  const apiAccess = buildAPIAccess(source.api_access_groups, source.api_access_patterns);
+  if (apiAccess.error) {
+    return { error: apiAccess.error };
+  }
   const payload = {
     name,
     description: String(source.description || "").trim() || undefined,
     user_path: userPath || undefined,
     labels: labels.length ? labels : undefined,
     allowed_models: allowedModels.length ? allowedModels : undefined,
-    dashboard_access: source.dashboard_access ? true : undefined,
-    passthrough_access: source.passthrough_access ? true : undefined,
+    api_access: apiAccess.access,
   };
   if (source.expires_at) {
     payload.expires_at = source.expires_at + "T23:59:59Z";
@@ -153,6 +269,14 @@ export function authKeyActive(key, now = Date.now()) {
     return false;
   }
   return !authKeyExpired(key, now);
+}
+
+// listedAuthKeys returns the keys the API Keys page lists under the gateway's
+// API_KEY_DELETION_POLICY: "soft-and-hide" drops deactivated keys, which stay
+// stored and in the admin API. Expired keys were never deleted, so they stay.
+export function listedAuthKeys(keys, deletionPolicy) {
+  const list = Array.isArray(keys) ? keys : [];
+  return deletionPolicy === "soft-and-hide" ? list.filter((key) => !authKeyDeactivated(key)) : list;
 }
 
 // duplicateNameWarning returns a non-blocking warning when `name` (trimmed,
