@@ -68,9 +68,9 @@ func (s *translatedInferenceService) dispatchNativeJSON(
 	// Record each provider attempt so the request log entry shows a failed primary
 	// and the failover that answered, as it does for chat.
 	c.SetRequest(c.Request().WithContext(gateway.WithAttemptRecorder(c.Request().Context())))
-	s.observeLiveProviderAttempts(c, workflow)
-
 	failovers := len(s.inference().FailoverSelectors(workflow))
+	s.observeLiveProviderAttempts(c, failovers)
+
 	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker, rateLimitRouteFromWorkflow(workflow).withFailovers(failovers))
 	if err != nil {
 		return handleError(c, err)

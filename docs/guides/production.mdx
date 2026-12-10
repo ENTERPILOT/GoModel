@@ -185,6 +185,14 @@ volume, restrict access, and classify backups accordingly.
   credential: one ending in `token`, `-key` or `-auth`, or containing
   `authorization`, `api-key`, `apikey`, `secret`, `password`, `signature` or
   `jwt`. `Idempotency-Key` and `Sec-WebSocket-Key` are kept.
+- **Stored request metadata is bounded.** A request log entry keeps at most
+  8 KiB of each header value and 32 KiB of headers per request or response. A
+  longer value ends in `... [truncated]`, and a `[truncated]` entry counts the
+  headers left out. The same 8 KiB limit applies to the user agent and the
+  error message, 2 KiB to the path and the user path, and 32 bytes to the
+  method. NUL bytes are removed and invalid UTF-8 is replaced. A request that
+  fails authentication stores at most about 90 KB, and none of the labels or
+  the user path its headers named.
 - **Set `GOMODEL_MASTER_KEY`.** If it is empty and no managed keys exist, every
   request is allowed through unauthenticated, and `/admin/*` is added to the
   auth skip list as a lockout-recovery path. An internet-reachable gateway in
@@ -604,7 +612,9 @@ larger.
 
 - **Metrics are off by default.** Set `METRICS_ENABLED=true` to expose
   Prometheus metrics at `METRICS_ENDPOINT` (`/metrics`). The endpoint is
-  unauthenticated, so keep it inside your perimeter. See the
+  unauthenticated unless `METRICS_REQUIRE_AUTH=true`, which only takes effect
+  when gateway authentication is configured, so keep it inside your perimeter
+  or require a credential. See the
   [Prometheus guide](/guides/prometheus-metrics).
 - **OpenTelemetry export is off by default.** Set `OTEL_ENABLED=true` and
   `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces and GenAI metrics to your
@@ -634,6 +644,11 @@ larger.
   and the database file with default permissions, so on a shared host it can be
   world-readable. Run GoModel as a dedicated user and tighten permissions,
   especially if any credentials are stored through the dashboard.
+- **Give a read-only root filesystem a writable `/tmp`.** SQLite writes temp
+  files there. Without it, audit log batches of two or more entries fail with
+  `disk I/O error (6410)` and are dropped. Add `--tmpfs /tmp` to
+  `docker run --read-only`, or mount an `emptyDir` at `/tmp` in Kubernetes. The
+  Helm chart already does.
 - **Keep `BODY_SIZE_LIMIT` sane.** It defaults to `10M` and is what stops an
   oversized body becoming a memory-exhaustion vector. An unparseable value falls
   back to the default with only a warning, so check the spelling.
@@ -644,9 +659,9 @@ larger.
 - **Leave `pprof` disabled.** It is off by default and unauthenticated when on.
 - **Scope managed API keys.** Give each consumer its own key with its own
   [user path](/features/user-path), which is also what makes per-consumer rate
-  limits and budgets possible. Grant `dashboard_access` and
-  [`passthrough_access`](/features/passthrough-api#access-control) only where
-  needed.
+  limits and budgets possible. Grant the `admin` and
+  [`passthrough`](/features/passthrough-api#access-control)
+  [API access](/advanced/admin-endpoints#api-access) groups only where needed.
 
 ## Production checklist
 

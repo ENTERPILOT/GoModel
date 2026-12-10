@@ -5,6 +5,7 @@
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
   import {
@@ -15,7 +16,11 @@
   } from "./providersConfigLogic.js";
   import { Pencil, X } from "lucide";
 
-  const showActions = $derived(providerRowsHaveActions(providersConfig.filteredRows));
+  // Editing and deleting need providers:write; without it there is no
+  // actions column at all.
+  const showActions = $derived(
+    access.canGlobally("providers:write") && providerRowsHaveActions(providersConfig.filteredRows),
+  );
 </script>
 
 <div class="table-wrapper">

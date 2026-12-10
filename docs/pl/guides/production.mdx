@@ -182,6 +182,13 @@ wolumen, ograniczaj dostęp i odpowiednio klasyfikuj kopie zapasowe.
   wygląda na dane uwierzytelniające: kończy się na `token`, `-key` lub `-auth` albo zawiera
   `authorization`, `api-key`, `apikey`, `secret`, `password`, `signature` lub `jwt`.
   `Idempotency-Key` i `Sec-WebSocket-Key` pozostają bez zmian.
+- **Zapisywane metadane requestu mają limit rozmiaru.** Wpis w logu requestów przechowuje najwyżej 8 KiB
+  każdej wartości nagłówka i 32 KiB nagłówków na request lub odpowiedź. Dłuższa wartość kończy się
+  znacznikiem `... [truncated]`, a wpis `[truncated]` podaje liczbę pominiętych nagłówków. Ten sam
+  limit 8 KiB dotyczy nagłówka User-Agent i komunikatu błędu, limit 2 KiB ścieżki i ścieżki
+  użytkownika, a limit 32 bajtów metody. Bajty NUL są usuwane, a niepoprawny UTF-8 zastępowany.
+  Request, który nie przeszedł uwierzytelnienia, zapisuje najwyżej około 90 KB i żadnej z etykiet
+  ani ścieżki użytkownika podanych w jego nagłówkach.
 - **Ustaw `GOMODEL_MASTER_KEY`.** Jeśli jest pusty i nie istnieją żadne zarządzane klucze, każdy
   request jest przepuszczany bez uwierzytelnienia, a `/admin/*` zostaje dodane do
   listy ścieżek pomijających uwierzytelnianie jako ścieżka odzyskiwania dostępu. Gateway dostępny z internetu w
@@ -604,8 +611,10 @@ wykonuj na nim VACUUM osobno.
 ## Obserwowalność
 
 - **Metryki są domyślnie wyłączone.** Ustaw `METRICS_ENABLED=true`, aby udostępnić
-  metryki Prometheus pod `METRICS_ENDPOINT` (`/metrics`). Endpoint nie wymaga
-  uwierzytelnienia, więc trzymaj go wewnątrz swojego perymetru. Zobacz
+  metryki Prometheus pod `METRICS_ENDPOINT` (`/metrics`). Bez
+  `METRICS_REQUIRE_AUTH=true` (działa tylko przy skonfigurowanym
+  uwierzytelnianiu gatewaya) endpoint nie wymaga uwierzytelnienia, więc trzymaj
+  go wewnątrz swojego perymetru albo wymagaj poświadczenia. Zobacz
   [przewodnik po Prometheusie](/pl/guides/prometheus-metrics).
 - **Eksport OpenTelemetry jest domyślnie wyłączony.** Ustaw `OTEL_ENABLED=true` i
   `OTEL_EXPORTER_OTLP_ENDPOINT`, aby wysyłać trace'y i metryki GenAI do swojego
@@ -635,6 +644,10 @@ wykonuj na nim VACUUM osobno.
   a plik bazy danych z domyślnymi uprawnieniami, więc na współdzielonym hoście może być
   czytelny dla wszystkich. Uruchamiaj GoModel jako dedykowany użytkownik i zaostrz uprawnienia,
   zwłaszcza jeśli jakiekolwiek dane uwierzytelniające są zapisywane przez dashboard.
+- **Przy głównym systemie plików tylko do odczytu zapewnij zapisywalny `/tmp`.** SQLite zapisuje tam
+  pliki tymczasowe. Bez niego partie logów audytowych zawierające co najmniej dwa wpisy kończą się
+  błędem `disk I/O error (6410)` i przepadają. Dodaj `--tmpfs /tmp` do `docker run --read-only`
+  albo zamontuj `emptyDir` w `/tmp` w Kubernetes. Chart Helm już to robi.
 - **Utrzymuj rozsądną wartość `BODY_SIZE_LIMIT`.** Domyślnie wynosi `10M` i to ona chroni przed
   użyciem zbyt dużego body do wyczerpania pamięci. Wartość, której nie da się sparsować, wraca
   do wartości domyślnej z jedynie ostrzeżeniem, więc sprawdź pisownię.
@@ -645,8 +658,9 @@ wykonuj na nim VACUUM osobno.
 - **Pozostaw `pprof` wyłączone.** Jest domyślnie wyłączone, a po włączeniu nie wymaga uwierzytelnienia.
 - **Ograniczaj zakres zarządzanych kluczy API.** Daj każdemu konsumentowi własny klucz z własną
   [ścieżką użytkownika](/pl/features/user-path), co jednocześnie umożliwia limity żądań
-  i budżety per konsument. Nadawaj `dashboard_access` i
-  [`passthrough_access`](/pl/features/passthrough-api#kontrola-dostępu) tylko tam, gdzie
+  i budżety per konsument. Grupy `admin` i
+  [`passthrough`](/pl/features/passthrough-api#kontrola-dostępu) w
+  [dostępie do API](/pl/advanced/admin-endpoints#dostęp-do-api) nadawaj tylko tam, gdzie
   to potrzebne.
 
 ## Lista kontrolna wdrożenia produkcyjnego
