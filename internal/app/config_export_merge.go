@@ -127,6 +127,7 @@ func exportUsers(declared []config.UserConfig, stored []users.User) []config.Use
 			DefaultModel:       user.DefaultModel,
 			MaxReasoningEffort: user.MaxReasoningEffort,
 			MaxOutputTokens:    user.MaxOutputTokens,
+			APIAccess:          user.APIAccess,
 			Description:        user.Description,
 		})
 	}

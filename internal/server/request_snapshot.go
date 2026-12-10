@@ -317,8 +317,9 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 		return []byte{}, nil
 	}
 
-	// A body the session middleware materialized past the request log capture limit
-	// is replayed from memory; hand that buffer out instead of copying it.
+	// A body already materialized past the request log capture limit (by the
+	// session middleware, a rewrite, or an earlier call here) is replayed from
+	// memory; hand that buffer out instead of copying it.
 	if replay, ok := req.Body.(*bytesReadCloser); ok {
 		if body, ok := replay.unread(); ok {
 			return body, nil
@@ -332,7 +333,7 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 	if bodyBytes == nil {
 		bodyBytes = []byte{}
 	}
-	req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	req.Body = newBytesReadCloser(bodyBytes)
 	storeRequestBodySnapshot(c, bodyBytes)
 	return bodyBytes, nil
 }

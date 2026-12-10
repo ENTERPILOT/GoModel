@@ -125,7 +125,7 @@ func fromCohereEmbedResponse(resp *embedResponse, req *core.EmbeddingRequest, in
 	}
 	count := inputCount
 	data := make([]core.EmbeddingData, 0, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		var encoded json.RawMessage
 		if base64Format {
 			encoded, _ = json.Marshal(resp.Embeddings.Base64[i])
