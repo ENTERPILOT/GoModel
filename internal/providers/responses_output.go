@@ -132,7 +132,7 @@ func buildResponsesContentItemsFromParts(parts []core.ContentPart) []core.Respon
 
 // BuildResponsesOutputItems converts a response message into Responses API output items.
 func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputItem {
-	reasoningContent := responseMessageReasoningContent(msg)
+	reasoningContent := core.ChatReasoningText(msg.ExtraFields)
 	// Replay state on the assistant message belongs to its reasoning, not to
 	// its text: Anthropic thinking signatures ride here. It is emitted even
 	// when there is no readable reasoning text, because a redacted thinking
@@ -289,24 +289,6 @@ func toolCallExtraContent(fields core.UnknownJSONFields) core.UnknownJSONFields 
 		return core.UnknownJSONFields{}
 	}
 	return core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{core.ExtraContentField: raw})
-}
-
-// responseMessageReasoningContent returns the reasoning text a provider
-// surfaced on the message: "reasoning_content" (DeepSeek, Fireworks, the
-// anthropic provider) or the vendor "reasoning" member (Groq, OpenRouter),
-// the same precedence the streaming codec applies.
-func responseMessageReasoningContent(msg core.ResponseMessage) string {
-	for _, member := range []string{"reasoning_content", "reasoning"} {
-		raw := msg.ExtraFields.Lookup(member)
-		if len(raw) == 0 {
-			continue
-		}
-		var content string
-		if err := json.Unmarshal(raw, &content); err == nil && content != "" {
-			return content
-		}
-	}
-	return ""
 }
 
 // ResponsesIncompleteReason maps a Chat Completions finish reason onto the

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+
+	"github.com/enterpilot/gomodel/internal/core"
 )
 
 // chatChunkView decodes the members of a chat.completion.chunk the codec
@@ -65,7 +67,7 @@ func (d *chatDeltaView) reasoningText() (string, string) {
 func reasoningMembers(delta map[string]json.RawMessage) []string {
 	var out []string
 	var text string
-	for _, key := range []string{"reasoning_content", "reasoning"} {
+	for _, key := range core.ChatReasoningMembers {
 		s, ok := jsonStringOf(delta[key])
 		if !ok || s == "" || (len(out) > 0 && s != text) {
 			continue

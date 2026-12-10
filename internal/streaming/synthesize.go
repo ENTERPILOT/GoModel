@@ -60,7 +60,7 @@ func synthesizeChatChunks(resp *core.ChatResponse, includeUsage, finish bool) []
 		delta(choice.Index, map[string]any{"role": role})
 		// Reasoning goes out under the member it came in: the
 		// reasoning_content extension, or the vendor "reasoning" member.
-		for _, member := range []string{"reasoning_content", "reasoning"} {
+		for _, member := range core.ChatReasoningMembers {
 			if raw := choice.Message.ExtraFields.Lookup(member); len(raw) > 0 {
 				delta(choice.Index, map[string]any{member: json.RawMessage(raw)})
 				break
