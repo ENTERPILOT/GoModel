@@ -51,6 +51,22 @@
     },
     "redirects": [
         {
+            "source": "/guides/opencode-and-other-agents",
+            "destination": "/guides/other-coding-agents"
+        },
+        {
+            "source": "/de/guides/opencode-and-other-agents",
+            "destination": "/de/guides/other-coding-agents"
+        },
+        {
+            "source": "/pl/guides/opencode-and-other-agents",
+            "destination": "/pl/guides/other-coding-agents"
+        },
+        {
+            "source": "/zh/guides/opencode-and-other-agents",
+            "destination": "/zh/guides/other-coding-agents"
+        },
+        {
             "source": "/features/aliases",
             "destination": "/features/virtual-models"
         },
@@ -161,6 +177,46 @@
         {
             "source": "/pl/api-reference/:slug*",
             "destination": "/api-reference/:slug*"
+        },
+        {
+            "source": "/guides/deepseek",
+            "destination": "/providers/deepseek"
+        },
+        {
+            "source": "/guides/oracle",
+            "destination": "/providers/oracle"
+        },
+        {
+            "source": "/guides/vllm",
+            "destination": "/providers/vllm"
+        },
+        {
+            "source": "/guides/multiple-ollama",
+            "destination": "/providers/multiple-ollama"
+        },
+        {
+            "source": "/guides/gemini",
+            "destination": "/providers/gemini"
+        },
+        {
+            "source": "/providers/llm-d",
+            "destination": "/providers/llmd"
+        },
+        {
+            "source": "/features/caching",
+            "destination": "/features/cache"
+        },
+        {
+            "source": "/features/model-aliases",
+            "destination": "/features/virtual-models"
+        },
+        {
+            "source": "/reference/config-yaml",
+            "destination": "/advanced/config-yaml"
+        },
+        {
+            "source": "/configuration",
+            "destination": "/advanced/configuration"
         }
     ],
     "navbar": {
@@ -211,6 +267,7 @@
                                     "features/budgets",
                                     "features/rate-limits",
                                     "features/cost-tracking",
+                                    "features/response-cost",
                                     "features/labelling",
                                     "features/cache",
                                     "features/failover"
@@ -257,6 +314,7 @@
                                     "advanced/responses-compatibility",
                                     "advanced/conversations-api",
                                     "advanced/anthropic-messages-api",
+                                    "advanced/gemini-api",
                                     "advanced/decisions-api",
                                     "advanced/systemone-api",
                                     "advanced/extra-content",
@@ -291,6 +349,7 @@
                         "pages": [
                             "guides/production",
                             "guides/updating",
+                            "guides/exporting-config",
                             "guides/migrate-from-litellm",
                             "guides/caddy",
                             "guides/openai-agents-sdk",
@@ -307,7 +366,8 @@
                                     "guides/cursor",
                                     "guides/kimi-code-cli",
                                     "guides/oh-my-pi",
-                                    "guides/opencode-and-other-agents"
+                                    "guides/opencode",
+                                    "guides/other-coding-agents"
                                 ]
                             },
                             "guides/prometheus-metrics",
@@ -400,6 +460,7 @@
                                     "de/features/budgets",
                                     "de/features/rate-limits",
                                     "de/features/cost-tracking",
+                                    "de/features/response-cost",
                                     "de/features/labelling",
                                     "de/features/cache",
                                     "de/features/failover"
@@ -446,6 +507,7 @@
                                     "de/advanced/responses-compatibility",
                                     "de/advanced/conversations-api",
                                     "de/advanced/anthropic-messages-api",
+                                    "de/advanced/gemini-api",
                                     "de/advanced/decisions-api",
                                     "de/advanced/systemone-api",
                                     "de/advanced/extra-content",
@@ -480,6 +542,7 @@
                         "pages": [
                             "de/guides/production",
                             "de/guides/updating",
+                            "de/guides/exporting-config",
                             "de/guides/migrate-from-litellm",
                             "de/guides/caddy",
                             "de/guides/openai-agents-sdk",
@@ -496,7 +559,8 @@
                                     "de/guides/cursor",
                                     "de/guides/kimi-code-cli",
                                     "de/guides/oh-my-pi",
-                                    "de/guides/opencode-and-other-agents"
+                                    "de/guides/opencode",
+                                    "de/guides/other-coding-agents"
                                 ]
                             },
                             "de/guides/prometheus-metrics",
@@ -581,6 +645,7 @@
                                     "zh/features/budgets",
                                     "zh/features/rate-limits",
                                     "zh/features/cost-tracking",
+                                    "zh/features/response-cost",
                                     "zh/features/labelling",
                                     "zh/features/cache",
                                     "zh/features/failover"
@@ -627,6 +692,7 @@
                                     "zh/advanced/responses-compatibility",
                                     "zh/advanced/conversations-api",
                                     "zh/advanced/anthropic-messages-api",
+                                    "zh/advanced/gemini-api",
                                     "zh/advanced/decisions-api",
                                     "zh/advanced/systemone-api",
                                     "zh/advanced/extra-content",
@@ -661,6 +727,7 @@
                         "pages": [
                             "zh/guides/production",
                             "zh/guides/updating",
+                            "zh/guides/exporting-config",
                             "zh/guides/migrate-from-litellm",
                             "zh/guides/caddy",
                             "zh/guides/openai-agents-sdk",
@@ -677,7 +744,8 @@
                                     "zh/guides/cursor",
                                     "zh/guides/kimi-code-cli",
                                     "zh/guides/oh-my-pi",
-                                    "zh/guides/opencode-and-other-agents"
+                                    "zh/guides/opencode",
+                                    "zh/guides/other-coding-agents"
                                 ]
                             },
                             "zh/guides/prometheus-metrics",
@@ -762,6 +830,7 @@
                                     "pl/features/budgets",
                                     "pl/features/rate-limits",
                                     "pl/features/cost-tracking",
+                                    "pl/features/response-cost",
                                     "pl/features/labelling",
                                     "pl/features/cache",
                                     "pl/features/failover"
@@ -808,6 +877,7 @@
                                     "pl/advanced/responses-compatibility",
                                     "pl/advanced/conversations-api",
                                     "pl/advanced/anthropic-messages-api",
+                                    "pl/advanced/gemini-api",
                                     "pl/advanced/decisions-api",
                                     "pl/advanced/systemone-api",
                                     "pl/advanced/extra-content",
@@ -842,6 +912,7 @@
                         "pages": [
                             "pl/guides/production",
                             "pl/guides/updating",
+                            "pl/guides/exporting-config",
                             "pl/guides/migrate-from-litellm",
                             "pl/guides/caddy",
                             "pl/guides/openai-agents-sdk",
@@ -858,7 +929,8 @@
                                     "pl/guides/cursor",
                                     "pl/guides/kimi-code-cli",
                                     "pl/guides/oh-my-pi",
-                                    "pl/guides/opencode-and-other-agents"
+                                    "pl/guides/opencode",
+                                    "pl/guides/other-coding-agents"
                                 ]
                             },
                             "pl/guides/prometheus-metrics",

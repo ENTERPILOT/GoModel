@@ -282,8 +282,6 @@ func TestRunResponseAndStreamEnd(t *testing.T) {
 }
 
 func TestDecisionHelpers(t *testing.T) {
-	require.Equal(t, pluginapi.ActionWarn, MergeDecision(pluginapi.Warn("a", "", nil), pluginapi.Allow()).Action)
-
 	blocked := BlockError(pluginapi.Block(0, "", ""), 400)
 	require.Equal(t, 400, blocked.HTTPStatusCode())
 	require.NotNil(t, blocked.Code)

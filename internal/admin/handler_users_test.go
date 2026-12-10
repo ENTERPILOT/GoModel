@@ -213,10 +213,13 @@ func TestListAuthKeysReportsEffectiveModels(t *testing.T) {
 	err = userService.Refresh(ctx)
 	require.NoError(t, err)
 
-	vmService := newVMServiceForRegistry(t, registry, true)
+	vmService := newVMServiceForRegistry(t, registry, true, virtualmodels.VirtualModel{
+		Source: "smart", Targets: []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o"}}, Enabled: true,
+	})
 	vmService.SetAccessPolicy(userService)
 	now := time.Now().UTC()
 	keyService, err := authkeys.NewService(newAuthKeyTestStore(
+		authkeys.AuthKey{ID: "named", Name: "named", UserPath: "/acme", AllowedModels: []string{"smart"}, SecretHash: "h4", Enabled: true, CreatedAt: now, UpdatedAt: now},
 		authkeys.AuthKey{ID: "open", Name: "open", UserPath: "/acme", SecretHash: "h1", Enabled: true, CreatedAt: now, UpdatedAt: now},
 		authkeys.AuthKey{ID: "narrow", Name: "narrow", UserPath: "/acme", AllowedModels: []string{"anthropic/"}, SecretHash: "h2", Enabled: true, CreatedAt: now, UpdatedAt: now},
 		authkeys.AuthKey{ID: "path", Name: "path", UserPath: "/sales", SecretHash: "h3", Enabled: true, CreatedAt: now, UpdatedAt: now},
@@ -243,6 +246,10 @@ func TestListAuthKeysReportsEffectiveModels(t *testing.T) {
 	require.True(t, r.Restricted)
 	require.Empty(t, r.EffectiveModels)
 	require.NotNil(t, r.EffectiveModels)
+	// A key that names a virtual model can call it, but not the model behind it.
+	r = byID["named"]
+	require.True(t, r.Restricted)
+	require.Equal(t, []string{"smart"}, r.EffectiveModels)
 	// Restricted by the path policy only; its selector still admits gpt-4o.
 	r = byID["path"]
 	require.True(t, r.Restricted)
