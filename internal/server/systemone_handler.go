@@ -139,7 +139,7 @@ func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route syste
 	}
 	resolution := workflow.Resolution
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.ResolvedSelector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.Requested, resolution.ResolvedSelector); err != nil {
 			return handleError(c, err)
 		}
 	}

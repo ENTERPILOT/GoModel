@@ -1,12 +1,13 @@
 // Usage page state: filtered summaries backing the stat cards, the
 // per-model / per-user-path / per-label / per-request-type / per-session
-// breakdowns, and the request log. The filters live in usageFilters, their
+// breakdowns, and the usage log. The filters live in usageFilters, their
 // dropdown choices in usageFacets, the breakdown in usagePivot, and the API
 // and URL queries are built in usage-view.js. The shared cache overview lives
 // in usageData (this page passes its filter query through fetchCacheOverview).
 
 import { getJSON, isAbortError } from "$lib/api/client.js";
 import { router } from "$lib/stores/router.svelte.js";
+import { access } from "$lib/stores/access.svelte.js";
 import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
 import { usageData } from "$lib/stores/usageData.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
@@ -55,7 +56,7 @@ class UsagePageState {
   );
   sessionUsage = $state(emptySessionUsage());
 
-  // The request log is backed by liveLogs.usageLog — the live-merge source of
+  // The usage log is backed by liveLogs.usageLog — the live-merge source of
   // truth. Fetched pages are written into it and usage.* stream events merge
   // into it.
   get usageLog() {
@@ -182,8 +183,16 @@ class UsagePageState {
   // which ignores the window, otherwise refetches only when its own request
   // changed.
   async fetchUsagePage({ reload = false } = {}) {
+    await Promise.all([runtimeConfig.ensureLoaded(), access.ensureLoaded()]);
+    if (!access.can("usage:read")) return;
+    // A user path picked under another credential, or carried in a link, may
+    // lie outside this one's reach; the filter would hide it and every
+    // request would be refused, so drop it.
+    const reachable = this.filters.userPaths.filter((path) => access.allows(path, "usage:read"));
+    if (reachable.length !== this.filters.userPaths.length) {
+      this.filters.userPaths = reachable;
+    }
     syncUsageUrl();
-    await runtimeConfig.ensureLoaded();
     const requests = [
       usagePivot.fetch(usagePivotQuery()),
       usageBenchmark.fetch({ force: reload }),
@@ -196,9 +205,10 @@ class UsagePageState {
       this.fetchSessionUsage(true),
       this.fetchUsageLog(true),
     ];
-    if (usageData.cacheAnalyticsEnabled()) {
+    if (usageData.cacheAnalyticsEnabled() && access.canGlobally("usage:read")) {
       // The usage page filters its cache cards along with the rest of the
-      // page; the overview page stays unfiltered.
+      // page; the overview page stays unfiltered. The cache overview is
+      // gateway-wide (see CacheOverviewCards).
       requests.push(usageData.fetchCacheOverview(usageFilterQueryStr()));
     }
     await Promise.all(requests);
@@ -271,7 +281,7 @@ class UsagePageState {
   }
 
   // Shared request lifecycle for the two paginated fetches (session
-  // breakdown, request log): track/abort the in-flight request, reset the
+  // breakdown, usage log): track/abort the in-flight request, reset the
   // offset, normalize the entries array, and fall back to an empty result
   // on error. Mirrors #fetchBreakdown but keeps pagination state and entry
   // normalization on top of it.
@@ -398,7 +408,7 @@ class UsagePageState {
 export const usagePage = new UsagePageState();
 
 // Live-stream reset hook: when the stream's replay window is lost, reload the
-// page's data so the request log resyncs. Guarded so usage-page data is only
+// page's data so the usage log resyncs. Guarded so usage-page data is only
 // refetched while on the usage page.
 // The live merge pauses usage previews while any usage filter is set.
 liveLogs.usageFilters = usageFilters;

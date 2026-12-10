@@ -4,6 +4,7 @@
   // managed=true and stay read-only; credential-header rejection happens
   // server-side and its message is surfaced from the PUT response.
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { flash } from "$lib/stores/flash.svelte.js";
   import { getJSON, sendJSON } from "$lib/api/client.js";
   import Icon from "$lib/components/atoms/Icon.svelte";
@@ -19,7 +20,10 @@
   import * as m from "$lib/paraglide/messages.js";
 
   let taggingHeaders = $state([]);
-  let editable = $state(true);
+  // The server says whether the rules are editable at all; changing them
+  // also needs settings:write.
+  let serverEditable = $state(true);
+  const editable = $derived(serverEditable && access.canGlobally("settings:write"));
   let loading = $state(false);
   let saving = $state(false);
   // Load failures only; save feedback goes through the flash store.
@@ -52,7 +56,7 @@
         return;
       }
       taggingHeaders = normalizeTaggingHeaders(result.data);
-      editable = result.data && result.data.editable !== false;
+      serverEditable = result.data && result.data.editable !== false;
     } catch (e) {
       console.error("Failed to fetch tagging settings:", e);
       error = m.settings_tagging_load_failed();
@@ -84,7 +88,7 @@
         return;
       }
       taggingHeaders = normalizeTaggingHeaders(result.data);
-      editable = result.data && result.data.editable !== false;
+      serverEditable = result.data && result.data.editable !== false;
       // A successful save proves the endpoint works and delivered fresh
       // data, so a load error from a failed earlier fetch is obsolete.
       error = "";
