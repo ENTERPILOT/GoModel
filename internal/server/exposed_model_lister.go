@@ -11,16 +11,18 @@ type ExposedModelLister interface {
 	ExposedModels() []core.Model
 }
 
-// FilteredExposedModelLister optionally filters exposed models using their concrete targets.
+// FilteredExposedModelLister optionally filters exposed models: allow is asked
+// about an exposed model's name with each concrete target behind it, until
+// one is permitted.
 type FilteredExposedModelLister interface {
-	ExposedModelsFiltered(allow func(core.ModelSelector) bool) []core.Model
+	ExposedModelsFiltered(allow func(source string, target core.ModelSelector) bool) []core.Model
 }
 
 // UserPathExposedModelLister optionally filters exposed models by the effective
-// request user path in addition to their concrete targets, so a redirect scoped
-// to user_paths is not listed to callers outside its scope.
+// request user path in addition to their names and concrete targets, so a
+// redirect scoped to user_paths is not listed to callers outside its scope.
 type UserPathExposedModelLister interface {
-	ExposedModelsForUserPath(userPath string, allow func(core.ModelSelector) bool) []core.Model
+	ExposedModelsForUserPath(userPath string, allow func(source string, target core.ModelSelector) bool) []core.Model
 }
 
 func mergeExposedModelsResponse(base *core.ModelsResponse, exposed []core.Model) *core.ModelsResponse {

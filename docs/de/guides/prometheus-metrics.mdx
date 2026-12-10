@@ -91,6 +91,7 @@ METRICS_ENDPOINT=/internal/prometheus
 | -------------------------------- | ------------ | -------------------------------------------------------------- |
 | `METRICS_ENABLED`                | `false`      | Erfassung von Metriken aktivieren/deaktivieren                 |
 | `METRICS_ENDPOINT`               | `/metrics`   | HTTP-Pfad des Metrik-Endpunkts                                 |
+| `METRICS_REQUIRE_AUTH`           | `false`      | Bearer-Credential für den Metrik-Endpunkt verlangen            |
 | `METRICS_CALLER_USER_PATH`       | `false`      | Fügt den User Path zu den [Aufrufer-Metriken](/de/guides/prometheus-metrics#aufrufer-dimensionen) hinzu |
 | `METRICS_CALLER_USER_PATH_DEPTH` | `2`          | Anzahl der führenden User-Path-Segmente, die erhalten bleiben  |
 | `METRICS_CALLER_AUTH_KEY`        | `false`      | Fügt den Namen des verwalteten API-Keys hinzu                  |
@@ -269,10 +270,32 @@ try {
 
 ### Den Metrik-Endpunkt bereitstellen
 
-Der `/metrics`-Endpunkt ist durch Master-Key-Authentifizierung geschützt, wenn ein Master-Key
-konfiguriert ist, genau wie andere HTTP-Endpunkte. Ist kein Master-Key konfiguriert, ist der
-Endpunkt ohne Authentifizierung erreichbar, sodass Prometheus Metriken ohne Zugangsdaten scrapen
-kann.
+Standardmäßig überspringt der Metrik-Endpunkt die Authentifizierung, auch wenn
+ein Master-Key oder verwaltete API-Keys konfiguriert sind, damit Prometheus ohne
+Zugangsdaten scrapen kann. Jeder, der das Gateway erreicht, kann ihn dann lesen,
+auch über einen Ingress, der `/` an GoModel weiterleitet.
+
+Setzen Sie `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), um ihn hinter
+die normale Bearer-Authentifizierung des Gateways zu legen: Akzeptiert werden der
+Master-Key und jeder verwaltete API-Key. Verwenden Sie für Prometheus besser einen
+eigenen verwalteten Key statt des Master-Keys. Ohne konfigurierte
+Authentifizierung hat die Einstellung keine Wirkung.
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["gomodel:8080"]
+    metrics_path: "/metrics"
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gomodel-token
+```
+
+Mit dem Prometheus Operator setzen Sie dasselbe Credential am ServiceMonitor-Endpunkt
+(`authorization.credentials` mit Verweis auf einen Secret-Key); das Helm-Chart
+erledigt das mit `metrics.serviceMonitor.bearerTokenSecret`. Das Secret muss im
+Namespace des ServiceMonitors liegen.
 
 Wenn Sie den Metrik-Endpunkt zusätzlich schützen müssen:
 
@@ -336,6 +359,27 @@ der Prozess kann enden, bevor Prometheus den Wert abruft, daher hält das Log de
 
 ```promql
 sum(increase(gomodel_usage_entries_dropped_total[5m])) by (reason) > 0
+```
+
+## Warnung bei nicht zugestellten Budget-Warnungen
+
+[Budget-Warnungen](/de/features/budgets#warnungen) werden an einen Webhook
+zugestellt; ein ausfallender Webhook bleibt also stumm, wenn Sie ihn nicht
+überwachen. `gomodel_budget_alerts_fired_total` zählt die Warnungen, die eine
+Instanz ausgelöst hat, und `gomodel_budget_alert_delivery_failures_total` jene,
+die ein Ziel nicht erhalten hat: ein Webhook, der auch nach seinen
+Wiederholungen fehlschlug, ein fehlgeschlagener Sink, eine Warnung, die
+verworfen wurde, weil die Warteschlange dieses Ziels voll war, oder eine, die
+beim Herunterfahren aufgegeben wurde. Der Grund steht im Server-Log.
+
+| Metrik                                         | Label         | Werte                                          |
+| ---------------------------------------------- | ------------- | ---------------------------------------------- |
+| `gomodel_budget_alerts_fired_total`            | `scope`       | `user_path`, `label` oder `provider`           |
+|                                                | `threshold`   | Die Schwelle in Prozent, etwa `80`             |
+| `gomodel_budget_alert_delivery_failures_total` | `destination` | `webhook` oder der Name eines registrierten Sinks |
+
+```promql
+sum(increase(gomodel_budget_alert_delivery_failures_total[1h])) by (destination) > 0
 ```
 
 ## Token- und Kostenmetriken
