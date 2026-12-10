@@ -3,6 +3,7 @@
   // budget-settings section lives here; the budgets page itself is
   // src/pages/budgets/.
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { flash } from "$lib/stores/flash.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { getJSON, sendJSON } from "$lib/api/client.js";
@@ -90,6 +91,9 @@
     void auth.refreshTick;
     load();
   });
+
+  // Without budgets:write the section is a read-only view of the settings.
+  const canWrite = $derived(access.canGlobally("budgets:write"));
 </script>
 
 {#if enabled}
@@ -121,6 +125,7 @@
           </InlineHelpSection>
           <input
             id="budget-monthly-day"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="1"
@@ -136,6 +141,7 @@
           >
           <input
             id="budget-monthly-hour"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -150,6 +156,7 @@
           >
           <input
             id="budget-monthly-minute"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -174,6 +181,7 @@
           >
           <select
             id="budget-weekly-day"
+            disabled={!canWrite}
             class="form-select settings-select"
             bind:value={settings.weekly_reset_weekday}
           >
@@ -188,6 +196,7 @@
           >
           <input
             id="budget-weekly-hour"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -202,6 +211,7 @@
           >
           <input
             id="budget-weekly-minute"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -221,6 +231,7 @@
           >
           <input
             id="budget-daily-hour"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -235,6 +246,7 @@
           >
           <input
             id="budget-daily-minute"
+            disabled={!canWrite}
             class="form-input"
             type="number"
             min="0"
@@ -250,7 +262,7 @@
       <button
         type="button"
         class="btn btn-primary btn-with-icon"
-        disabled={saving || loading}
+        disabled={saving || loading || !canWrite}
         aria-busy={saving ? "true" : "false"}
         aria-describedby="budget-settings-help-copy"
         onclick={save}

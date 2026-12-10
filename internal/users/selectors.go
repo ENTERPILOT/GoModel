@@ -41,10 +41,11 @@ func NormalizeAllowedModels(catalog Catalog, raw []string) ([]string, error) {
 		}
 		// A slash-shaped entry whose prefix is not a configured provider would
 		// be stored as a model-wide selector but read back as provider/model,
-		// so it can never match. Reject it while the author can still fix it.
+		// so it can never match unless it names a virtual model. Reject it
+		// while the author can still fix it.
 		if catalog != nil && selector.ProviderName == "" && !modelselectors.IsGlobal(selector.Selector) {
 			if prefix, _, ok := strings.Cut(selector.Selector, "/"); ok {
-				if _, exists := known[prefix]; !exists {
+				if _, exists := known[prefix]; !exists && !isVirtualModel(catalog, selector.Selector) {
 					return nil, newValidationError("invalid allowed_models entry "+entry+": unknown provider "+prefix, nil)
 				}
 			}
@@ -61,6 +62,11 @@ func NormalizeAllowedModels(catalog Catalog, raw []string) ([]string, error) {
 	return result, nil
 }
 
+func isVirtualModel(catalog Catalog, name string) bool {
+	virtual, ok := catalog.(VirtualModelCatalog)
+	return ok && virtual.IsVirtualModel(name)
+}
+
 // Matches reports whether selector satisfies at least one canonical allowlist
 // entry. An empty allowlist matches everything.
 func Matches(allowed []string, selector core.ModelSelector) bool {
@@ -71,6 +77,29 @@ func Matches(allowed []string, selector core.ModelSelector) bool {
 	model := strings.TrimSpace(selector.Model)
 	for _, entry := range allowed {
 		if matchesEntry(entry, provider, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// Allows reports whether a request may use selector under one allowlist: the
+// list matches selector, or names virtualModel, the virtual model the request
+// reaches selector through ("" for none). An empty allowlist allows
+// everything.
+func Allows(allowed []string, selector core.ModelSelector, virtualModel string) bool {
+	return Matches(allowed, selector) || Names(allowed, virtualModel)
+}
+
+// Names reports whether an allowlist has an entry spelled exactly name, the
+// way a list names a virtual model. An empty name is never named.
+func Names(allowed []string, name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, entry := range allowed {
+		if strings.TrimSpace(entry) == name {
 			return true
 		}
 	}

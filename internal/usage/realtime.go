@@ -147,6 +147,27 @@ func NewRealtimeDurationEntry(seconds float64, requestID, model, provider string
 	return entry
 }
 
+// NewRealtimeTokenEntry builds a usage entry from the token usage a translated
+// session added up from its provider's own usage reports. It returns nil when
+// the session used no tokens.
+func NewRealtimeTokenEntry(u core.RealtimeUsage, requestID, model, provider string, pricing ...*core.ModelPricing) *UsageEntry {
+	if u.InputTokens <= 0 && u.OutputTokens <= 0 {
+		return nil
+	}
+	return realtimeUsageEntry(&realtimeUsage{
+		InputTokens:  u.InputTokens,
+		OutputTokens: u.OutputTokens,
+		InputTokenDetails: realtimeTokenDetails{
+			TextTokens:  max(u.InputTokens-u.InputAudioTokens, 0),
+			AudioTokens: u.InputAudioTokens,
+		},
+		OutputTokenDetails: realtimeTokenDetails{
+			TextTokens:  max(u.OutputTokens-u.OutputAudioTokens, 0),
+			AudioTokens: u.OutputAudioTokens,
+		},
+	}, requestID, model, provider, pricing...)
+}
+
 // realtimeUsageEntry builds the usage entry shared by every realtime usage
 // event shape.
 func realtimeUsageEntry(u *realtimeUsage, requestID, model, provider string, pricing ...*core.ModelPricing) *UsageEntry {

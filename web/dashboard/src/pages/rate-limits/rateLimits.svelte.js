@@ -53,11 +53,12 @@ class RateLimitsStore {
     return logic.rateLimitScopeMeta(scope);
   }
 
-  // Provider and model rules are gateway-wide, so a key scoped to a user
-  // path only creates user-path rules inside its subtree.
+  // Provider and model rules are gateway-wide, so a credential whose
+  // rate_limits:write is limited to a user path only creates user-path rules
+  // inside its subtree.
   rateLimitScopeOptions() {
     const options = logic.rateLimitScopeOptions();
-    return access.scoped
+    return access.scopedFor("rate_limits:write")
       ? options.filter((option) => option.value === "user_path")
       : options;
   }
@@ -118,6 +119,18 @@ class RateLimitsStore {
 
   rateLimitSourceLabel(item) {
     return logic.rateLimitSourceLabel(item);
+  }
+
+  // canWriteRateLimit reports whether the credential may edit, reset, or
+  // delete a listed rule (rate_limits:write over the rule's subject).
+  canWriteRateLimit(item) {
+    const isUserPath = logic.rateLimitScope(item) === "user_path";
+    const subject = logic.rateLimitSubject(item);
+    // The rule on the permission's own root is not the credential's to change.
+    return (
+      access.allowsListedSubject(isUserPath, subject, "rate_limits:write") &&
+      !(isUserPath && access.isScopeRoot(subject, "rate_limits:write"))
+    );
   }
 
   rateLimitIsReadOnly(item) {
@@ -270,8 +283,8 @@ class RateLimitsStore {
     } else {
       this.rateLimitEditingOriginal = null;
       this.rateLimitForm = logic.defaultRateLimitForm();
-      // A scoped key can only limit its own subtree: start there.
-      this.rateLimitForm.subject = access.defaultPath(this.rateLimitForm.subject);
+      // A credential limited to a subtree can only limit that: start there.
+      this.rateLimitForm.subject = access.defaultPath(this.rateLimitForm.subject, "rate_limits:write");
     }
     this.rateLimitFormOpen = true;
   }
@@ -318,15 +331,17 @@ class RateLimitsStore {
       this.rateLimitFormError = error;
       return;
     }
+    const root = access.scopeFor("rate_limits:write");
     if (
+      !access.can("rate_limits:write") ||
       !scopedSubjectAllowed(
-        access.scoped,
-        access.userPath,
+        access.scopedFor("rate_limits:write"),
+        root,
         this.rateLimitForm.scope,
         this.rateLimitForm.subject,
       )
     ) {
-      this.rateLimitFormError = m.access_scope_path_outside({ root: access.userPath });
+      this.rateLimitFormError = m.access_scope_path_below({ root: root || "/" });
       return;
     }
     const moved = this.rateLimitIdentityMoved(payload);

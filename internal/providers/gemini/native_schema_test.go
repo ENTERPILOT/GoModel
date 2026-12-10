@@ -186,10 +186,26 @@ func TestCopyResponseFormatJSONSchemaUsesResponseJsonSchema(t *testing.T) {
 	assert.Equal(t, "application/json", cfg["responseMimeType"])
 	assert.NotContains(t, cfg, "responseSchema")
 
-	schema, ok := cfg["responseJsonSchema"].(map[string]any)
-	require.True(t, ok, "responseJsonSchema = %#v, want object", cfg["responseJsonSchema"])
-	assert.NotContains(t, schema, "$schema")
-	assert.Equal(t, false, schema["additionalProperties"])
+	schema, ok := cfg["responseJsonSchema"].(json.RawMessage)
+	require.True(t, ok, "responseJsonSchema = %#v, want raw JSON", cfg["responseJsonSchema"])
+	assert.JSONEq(t, `{
+		"type": "object",
+		"properties": {"planets": {"type": "array", "items": {"type": "string"}}},
+		"required": ["planets"],
+		"additionalProperties": false
+	}`, string(schema))
+}
+
+// Gemini writes the properties of a JSON answer in the order the schema lists
+// them, so the schema goes on as written: decoding it into a map would sort
+// the properties and round an integer bound above 2^53.
+func TestCopyResponseFormatKeepsTheSchemaAsWritten(t *testing.T) {
+	cfg := map[string]any{}
+	copyResponseFormat([]byte(`{"type":"json_schema","json_schema":{"name":"r","schema":{"$schema":"x","type":"object","properties":{"zulu":{"type":"integer","maximum":9007199254740993},"alpha":{"type":"string"}}}}}`), cfg)
+
+	encoded, err := json.Marshal(cfg["responseJsonSchema"])
+	require.NoError(t, err)
+	assert.Equal(t, `{"type":"object","properties":{"zulu":{"type":"integer","maximum":9007199254740993},"alpha":{"type":"string"}}}`, string(encoded))
 }
 
 func TestCopyResponseFormatJSONObject(t *testing.T) {
