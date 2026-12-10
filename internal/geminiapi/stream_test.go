@@ -140,6 +140,7 @@ func TestStreamConverter_UpstreamErrorKeepsItsStatus(t *testing.T) {
 	tests := []struct {
 		name         string
 		upstreamType string
+		code         string // raw JSON, "" leaves the field out
 		want         string
 	}{
 		{name: "openai rate limit", upstreamType: "rate_limit_exceeded",
@@ -150,12 +151,22 @@ func TestStreamConverter_UpstreamErrorKeepsItsStatus(t *testing.T) {
 			want: `{"error":{"code":400,"message":"slow down","status":"INVALID_ARGUMENT"}}`},
 		{name: "unknown type", upstreamType: "server_error",
 			want: `{"error":{"code":500,"message":"slow down","status":"INTERNAL"}}`},
+		{name: "anthropic rate limit in the code", upstreamType: "provider_error", code: `"rate_limit_error"`,
+			want: `{"error":{"code":429,"message":"slow down","status":"RESOURCE_EXHAUSTED"}}`},
+		{name: "responses bridge rate limit in the code", upstreamType: "server_error", code: `"rate_limit_exceeded"`,
+			want: `{"error":{"code":429,"message":"slow down","status":"RESOURCE_EXHAUSTED"}}`},
+		{name: "numeric code is ignored", upstreamType: "invalid_request_error", code: `429`,
+			want: `{"error":{"code":400,"message":"slow down","status":"INVALID_ARGUMENT"}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			code := ""
+			if tt.code != "" {
+				code = `,"code":` + tt.code
+			}
 			events, err := convert(t, chatSSE(
 				`{"id":"resp-7","choices":[{"index":0,"delta":{"content":"Par"}}]}`,
-				`{"error":{"message":"slow down","type":"`+tt.upstreamType+`"}}`,
+				`{"error":{"message":"slow down","type":"`+tt.upstreamType+`"`+code+`}}`,
 				`[DONE]`,
 			), ResponseOptions{})
 
