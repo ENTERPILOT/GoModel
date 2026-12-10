@@ -21,8 +21,9 @@ func benchmarkChatResponseOfSize(contentLen int) []byte {
 }
 
 // benchmarkChatRequestOfMessages is a multi-turn chat request with a system
-// prompt and messages turns of about messageLen bytes of content each.
-func benchmarkChatRequestOfMessages(messages, messageLen int) []byte {
+// prompt and messages turns of about messageLen bytes of content each, built
+// by repeating unit, which is already JSON-escaped.
+func benchmarkChatRequestOfMessages(messages, messageLen int, unit string) []byte {
 	var buf strings.Builder
 	buf.WriteString(`{"model":"gpt-4o-mini","temperature":0.2,"messages":[{"role":"system","content":"You are helpful."}`)
 	for i := range messages {
@@ -30,7 +31,7 @@ func benchmarkChatRequestOfMessages(messages, messageLen int) []byte {
 		if i%2 == 1 {
 			role = "assistant"
 		}
-		buf.WriteString(`,{"role":"` + role + `","content":"` + strings.Repeat("lorem ipsum ", messageLen/12) + `"}`)
+		buf.WriteString(`,{"role":"` + role + `","content":"` + strings.Repeat(unit, messageLen/len(unit)) + `"}`)
 	}
 	buf.WriteString(`]}`)
 	return []byte(buf.String())
@@ -57,12 +58,16 @@ func BenchmarkChatRequestDecode(b *testing.B) {
 		name       string
 		messages   int
 		messageLen int
+		unit       string
 	}{
-		{name: "2KB", messages: 4, messageLen: 480},
-		{name: "100KB_50msgs", messages: 50, messageLen: 2040},
+		{name: "2KB", messages: 4, messageLen: 480, unit: "lorem ipsum "},
+		{name: "100KB_50msgs", messages: 50, messageLen: 2040, unit: "lorem ipsum "},
+		// Tool results and code are full of escapes, which a scan that
+		// unescapes the values it skips pays for and plain text hides.
+		{name: "1MB_100msgs_escaped", messages: 100, messageLen: 10 << 10, unit: `x := \"a\"\n`},
 	}
 	for _, tc := range cases {
-		body := benchmarkChatRequestOfMessages(tc.messages, tc.messageLen)
+		body := benchmarkChatRequestOfMessages(tc.messages, tc.messageLen, tc.unit)
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(body)))

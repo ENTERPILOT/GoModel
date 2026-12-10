@@ -126,7 +126,7 @@ func tryFailoverResponse[T any](
 		started := time.Now()
 		attempts++
 		resp, resolvedProviderType, err := call(selector, providerType, providerName)
-		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, firstNonEmptyString(resolvedProviderType, providerType), providerName, qualified, started, err))
+		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, FirstNonEmpty(resolvedProviderType, providerType), providerName, qualified, started, err))
 		if err == nil {
 			slog.Info("failover model attempt succeeded",
 				"request_id", requestID,
@@ -287,7 +287,7 @@ func tryFailoverStream(
 		started := time.Now()
 		attempts++
 		stream, resolvedProviderType, usageModel, err := call(selector, providerType, providerName)
-		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, firstNonEmptyString(resolvedProviderType, providerType), providerName, qualified, started, err))
+		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, FirstNonEmpty(resolvedProviderType, providerType), providerName, qualified, started, err))
 		if err == nil {
 			slog.Info("failover stream attempt succeeded",
 				"request_id", requestID,
@@ -308,15 +308,6 @@ func tryFailoverStream(
 	}
 
 	return nil, ExecutionMeta{}, lastErr
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 // PassthroughCall sends one native request to selector's provider. Provider
