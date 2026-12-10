@@ -20,6 +20,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS users (
 		default_model TEXT NOT NULL DEFAULT '',
 		max_reasoning_effort TEXT NOT NULL DEFAULT '',
 		max_output_tokens ` + sqlx.TypeInt64 + ` NOT NULL DEFAULT 0,
+		api_access ` + sqlx.TypeJSONText + ` NOT NULL DEFAULT '[]',
 		created_at ` + sqlx.TypeInt64 + ` NOT NULL,
 		updated_at ` + sqlx.TypeInt64 + ` NOT NULL
 	)`
@@ -29,6 +30,7 @@ var userMigrations = []string{
 	"ALTER TABLE users ADD COLUMN default_model TEXT NOT NULL DEFAULT ''",
 	"ALTER TABLE users ADD COLUMN max_reasoning_effort TEXT NOT NULL DEFAULT ''",
 	"ALTER TABLE users ADD COLUMN max_output_tokens " + sqlx.TypeInt64 + " NOT NULL DEFAULT 0",
+	"ALTER TABLE users ADD COLUMN api_access " + sqlx.TypeJSONText + " NOT NULL DEFAULT '[]'",
 }
 
 // NewSQLStore creates the users table if needed.
@@ -47,7 +49,7 @@ func NewSQLStore(ctx context.Context, db sqlx.DB) (*SQLStore, error) {
 
 func (s *SQLStore) List(ctx context.Context) ([]User, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT user_path, allowed_models, description, default_model, max_reasoning_effort, max_output_tokens, created_at, updated_at
+		SELECT user_path, allowed_models, description, default_model, max_reasoning_effort, max_output_tokens, api_access, created_at, updated_at
 		FROM users
 		ORDER BY user_path ASC
 	`)
@@ -59,13 +61,16 @@ func (s *SQLStore) List(ctx context.Context) ([]User, error) {
 	result := make([]User, 0)
 	for rows.Next() {
 		var user User
-		var allowedJSON string
+		var allowedJSON, apiAccessJSON string
 		var maxOutputTokens, createdAt, updatedAt int64
-		if err := rows.Scan(&user.UserPath, &allowedJSON, &user.Description, &user.DefaultModel, &user.MaxReasoningEffort, &maxOutputTokens, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&user.UserPath, &allowedJSON, &user.Description, &user.DefaultModel, &user.MaxReasoningEffort, &maxOutputTokens, &apiAccessJSON, &createdAt, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
 		}
 		if user.AllowedModels, err = sqlutil.DecodeJSONStrings([]byte(allowedJSON)); err != nil {
 			return nil, fmt.Errorf("decode allowed_models: %w", err)
+		}
+		if user.APIAccess, err = sqlutil.DecodeJSONStrings([]byte(apiAccessJSON)); err != nil {
+			return nil, fmt.Errorf("decode api_access: %w", err)
 		}
 		user.MaxOutputTokens = int(maxOutputTokens)
 		user.CreatedAt = sqlutil.TimeFromUnix(createdAt)
@@ -80,16 +85,17 @@ func (s *SQLStore) List(ctx context.Context) ([]User, error) {
 
 func (s *SQLStore) Upsert(ctx context.Context, user User) error {
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO users (user_path, allowed_models, description, default_model, max_reasoning_effort, max_output_tokens, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO users (user_path, allowed_models, description, default_model, max_reasoning_effort, max_output_tokens, api_access, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_path) DO UPDATE SET
 			allowed_models = excluded.allowed_models,
 			description = excluded.description,
 			default_model = excluded.default_model,
 			max_reasoning_effort = excluded.max_reasoning_effort,
 			max_output_tokens = excluded.max_output_tokens,
+			api_access = excluded.api_access,
 			updated_at = excluded.updated_at
-	`, user.UserPath, sqlutil.JSONStrings(user.AllowedModels), user.Description, user.DefaultModel, user.MaxReasoningEffort, int64(user.MaxOutputTokens), user.CreatedAt.Unix(), user.UpdatedAt.Unix())
+	`, user.UserPath, sqlutil.JSONStrings(user.AllowedModels), user.Description, user.DefaultModel, user.MaxReasoningEffort, int64(user.MaxOutputTokens), sqlutil.JSONStrings(user.APIAccess), user.CreatedAt.Unix(), user.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("upsert user: %w", err)
 	}

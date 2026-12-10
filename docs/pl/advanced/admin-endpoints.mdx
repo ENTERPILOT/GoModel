@@ -34,7 +34,7 @@ i równoważny blok YAML `admin:` znajdziesz w sekcji
 Endpointy Admin REST API (`/admin/*`) akceptują dwa rodzaje danych uwierzytelniających jako token Bearer:
 
 - **`GOMODEL_MASTER_KEY`** – zawsze ma dostęp administracyjny.
-- **Zarządzany klucz API z dostępem do dashboardu** – zarządzane klucze są domyślnie tworzone *bez* dostępu do dashboardu, więc klucz wydany na ruch do modeli nie może czytać logu requestów, wydawać nowych kluczy ani zmieniać ustawień gatewaya. Requesty wykonane zarządzanym kluczem bez tego dostępu zwracają `403` z kodem błędu `dashboard_access_denied`.
+- **Zarządzany klucz API z dostępem do dashboardu** – czyli z grupą `admin` w [dostępie do API](#dostęp-do-api). Zarządzane klucze są domyślnie tworzone *bez* niej, więc klucz wydany na ruch do modeli nie może czytać logu requestów, wydawać nowych kluczy ani zmieniać ustawień gatewaya. Requesty wykonane zarządzanym kluczem bez tego dostępu zwracają `403` z kodem błędu `dashboard_access_denied`.
 
 <CodeGroup>
 
@@ -72,54 +72,6 @@ console.log(summary);
 
 </CodeGroup>
 
-Dostęp do dashboardu nadajesz lub odbierasz per klucz na stronie API Keys w dashboardzie, przy tworzeniu klucza (`"dashboard_access": true` w `POST /admin/auth-keys`) albo później:
-
-<CodeGroup>
-
-```bash curl
-curl -X PUT http://localhost:8080/admin/auth-keys/<key-id>/dashboard-access \
-  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"dashboard_access": true}'
-```
-
-```python Python
-import os
-
-import httpx
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:8080",
-    api_key=os.environ["GOMODEL_MASTER_KEY"],
-)
-auth_key = client.put(
-    "/admin/auth-keys/<key-id>/dashboard-access",
-    cast_to=httpx.Response,
-    body={"dashboard_access": True},
-)
-
-print(auth_key.json())
-```
-
-```javascript JavaScript
-import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "http://localhost:8080",
-  apiKey: process.env.GOMODEL_MASTER_KEY,
-});
-
-const authKey = await client.put(
-  "/admin/auth-keys/<key-id>/dashboard-access",
-  { body: { dashboard_access: true } },
-);
-
-console.log(authKey);
-```
-
-</CodeGroup>
-
 Wiersze z `GET /admin/auth-keys` zawierają `restricted` i `effective_models` – modele
 z katalogu, które request z tym kluczem faktycznie może wywołać, po uwzględnieniu
 polityk ścieżki użytkownika, własnej listy dozwolonych modeli klucza oraz polityk po stronie modeli.
@@ -133,8 +85,6 @@ każdego innego opcjonalnego pola przy tworzeniu) lub później przez
 jawnie pusta lista znosi ograniczenie na poziomie klucza; pominięcie pola jest odrzucane). Listami dozwolonych
 modeli na poziomie grup i użytkowników zarządzasz przez [endpointy użytkowników](#endpointy-użytkowników).
 
-Dostęp do dashboardu dotyczy wyłącznie `/admin/*`. Endpointy modeli i samoobsługowy endpoint [`GET /v1/usage`](/pl/advanced/usage-api) pozostają dostępne dla każdego zarządzanego klucza, z wyjątkiem tras passthrough do providerów (`/p/{provider}/...`): zarządzane klucze są tworzone bez dostępu do passthrough, a nadajesz go przez `"passthrough_access": true` w `POST /admin/auth-keys` lub `PUT /admin/auth-keys/<key-id>/passthrough-access` (zobacz [Kontrola dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu)).
-
 Nazwy kluczy nie muszą być unikalne; unikalny jest tylko token. Nazwę klucza
 zmienisz przez `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`),
 który zwraca zaktualizowany klucz. Nazwa jest przycinana i nie może być pusta,
@@ -146,6 +96,73 @@ jego nazwę z importu. Gdy dwa klucze mają tę samą nazwę, dashboard pokazuje
 każdego zamaskowany token i dodaje krótki identyfikator klucza, gdy tokeny są
 takie same lub ich brakuje. Formularz tworzenia i okno zmiany nazwy ostrzegają,
 gdy nazwa jest już zajęta.
+
+### Dostęp do API
+
+`api_access` wymienia endpointy gatewaya, które zarządzany klucz może
+wywoływać. Każdy wpis to grupa albo wzorzec endpointu; klucz może wywołać to,
+co obejmuje którykolwiek wpis. Wszystko inne zwraca `403`, zanim body requestu
+zostanie odczytane, z kodem `api_access_denied` (`passthrough_access_denied`
+dla `/p/...`, `dashboard_access_denied` dla `/admin/...`). Master key nigdy nie
+jest ograniczony. Listę może mieć też ścieżka użytkownika; ogranicza ona każdy
+klucz pod nią, zobacz
+[Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
+`GET /admin/auth-keys` zwraca listy ścieżek, pod którymi leży klucz, jako
+`api_access_limits`.
+
+| Grupa | Endpointy |
+| --- | --- |
+| `standard` | Każda grupa poniżej poza `passthrough` i `admin`, a także trasy dodane przez rozszerzenia i grupy dodane później. Wartość domyślna. |
+| `openai` | Zgodne z OpenAI trasy `/v1/...`, których nie ma w żadnej innej grupie |
+| `anthropic` | `/v1/messages...` |
+| `gemini` | `/v1beta/...` |
+| `mcp` | `/mcp...` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. Zawarta w `openai`, `anthropic`, `gemini` i `mcp`; podaj ją dla klucza, który ma same wzorce. |
+| `passthrough` | `/p/...` (zobacz [Kontrola dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu)) |
+| `admin` | `/admin/...`, skąd dashboard pobiera dane. Same strony i zasoby dashboardu nie wymagają poświadczeń. |
+
+Wzorzec to `/ścieżka` albo `METODA /ścieżka`, zapisany bez `BASE_PATH`. `*`
+jako cały segment pasuje do dokładnie jednego segmentu, a końcowe `/*` do
+wszystkiego poniżej. Pierwszy segment jest dosłowny i nie może być `admin`.
+Ścieżka requestu z segmentami `.`, `..` lub pustymi nie pasuje do żadnego
+wzorca.
+
+Listę ustawiasz przez `api_access` w `POST /admin/auth-keys` (pominięta lub
+pusta oznacza `["standard"]`), na stronie API Keys w dashboardzie albo później
+przez `PUT /admin/auth-keys/<key-id>/api-access`, który ją zastępuje
+(`{"api_access": ["standard", "admin"]}`; pusta lista przywraca `standard`,
+pominięcie pola jest odrzucane). Aby edycja nie nadpisała cudzej zmiany,
+wyślij dodatkowo odczytaną listę jako `expected_api_access`; żądanie zwraca
+`409 api_access_changed`, gdy klucz ma już inną listę. Nieznana grupa lub
+błędny wzorzec zwraca `400`. Ten klucz dla pojedynczego stanowiska (seat) może wywołać jeden model na
+jednym endpoincie i nic więcej:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "seat-anna",
+    "allowed_models": ["openrouter/openai/gpt-4o"],
+    "api_access": ["POST /p/openrouter/v1/chat/completions"]
+  }'
+```
+
+`allowed_models` jest nadal sprawdzane przy każdym requeście, który lista
+przepuszcza.
+
+`dashboard_access` i `passthrough_access` działają nadal: odpowiedzi z kluczem
+wyprowadzają je z listy (`true`, gdy zawiera całą grupę), `true` przy tworzeniu
+dodaje grupę, a `PUT /admin/auth-keys/<key-id>/dashboard-access`
+(`{"dashboard_access": true}`) i `/passthrough-access` dodają ją lub usuwają.
+Odebranie dostępu do passthrough usuwa też wzorce pod `/p/`; odebranie, które
+opróżniłoby listę, jest odrzucane z `400`. Klucze utworzone przed
+wprowadzeniem `api_access` zachowują to, na co pozwalały ich flagi.
+
+Wersja sprzed `api_access` odczytuje tylko obie flagi. Po wycofaniu do takiej
+wersji klucz zawężony poniżej `standard` znów może wywołać każdy standardowy
+endpoint, a klucz ograniczony do wzorców pod `/p/` nie ma dostępu do
+passthrough. Traktuj takie wycofanie jako poszerzenie dostępu.
 
 ### Import kluczy z LiteLLM
 
@@ -167,7 +184,7 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 Endpoint przyjmuje te same opcjonalne pola co `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `dashboard_access`, `expires_at`) i
+`user_path`, `labels`, `allowed_models`, `api_access`, `expires_at`) i
 odpowiada `201` z kluczem, który potem pokazuje `"imported_from": "litellm"`.
 `redacted_value` to `key_name` z LiteLLM, np. `sk-...k6Hd`, a domyślnie
 `sk-...`. Wpis w `allowed_models` wskazujący model wirtualny pozostaje bez zmian, więc klucz
@@ -179,7 +196,7 @@ taki wpis; zachowana nazwa podąża za modelem wirtualnym, gdy zmieniają się j
 wirtualny nie kieruje nigdzie, import jest odrzucany z kodem `400`.
 Ponowny import wcześniej zaimportowanego tokenu aktualizuje ten klucz i
 odpowiada `200`: aktualizowane są nazwa, ścieżka, etykiety, dozwolone modele i data wygaśnięcia. Dostęp
-do dashboardu i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
+do API i dezaktywacja pozostają bez zmian. `"enabled": false` oznacza klucz
 zablokowany w źródle: wcześniej zaimportowany klucz zostaje dezaktywowany i poza tym pozostaje bez zmian,
 a klucz nigdy nieimportowany nie jest tworzony (`204`). Hash należący do klucza wydanego przez GoModel daje odpowiedź `409`
 z kodem `auth_key_exists`.
@@ -247,6 +264,64 @@ i bez nagłówka) są widoczne tylko dla globalnych administratorów.
 Ten sam zakres dotyczy obiektów cyklu życia `/v1`; zobacz
 [User Path → Własność obiektów](/pl/features/user-path#własność-obiektów).
 
+### Uprawnienia administracyjne
+
+Każdy endpoint administracyjny wymaga jednego uprawnienia o nazwie
+`<obszar>:<akcja>`. Master key i zarządzane klucze API mają wszystkie
+uprawnienia w swoim zakresie, więc dla nich nic się nie zmienia. Tożsamość
+logowana przez rozszerzenie, na przykład logowanie SSO w
+[GoModel Pro](/pl/pro/overview), może być ograniczona do wybranych uprawnień,
+z których każde ma własny user path: jedna osoba może czytać zużycie całego
+gatewaya, a kluczami zarządzać tylko na własnej ścieżce.
+
+| Uprawnienie | Endpointy |
+| --- | --- |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/api-access` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+Uprawnienie do odczytu obejmuje endpointy `GET` swojego obszaru, a uprawnienie
+do zapisu te, które go zmieniają; `write` nie zawiera `read`.
+`request_logs:read` daje dziennik żądań bez treści, a dopiero
+`request_bodies:read` pokazuje prompty i odpowiedzi.
+
+- Żądanie bez uprawnienia zwraca `403` z kodem `admin_permission_denied`.
+- User path uprawnienia zastępuje dla tego endpointu zakres danych
+  uwierzytelniających i obowiązują wobec niego reguły z sekcji
+  [Zakresowy dostęp administracyjny](#zakresowy-dostęp-administracyjny).
+  Endpoint obejmujący cały gateway wymaga więc uprawnienia na `/`; gdy jest
+  ono nadane tylko na poddrzewo, zwraca `403 admin_scope_denied`.
+- Dodanie lub usunięcie uprzywilejowanego wpisu `api_access` (`admin`,
+  `passthrough` albo wzorca pod `/p/`) wymaga, oprócz `keys:write`, także
+  `keys:grant_access`: przy tworzeniu, imporcie, na `/api-access` i na obu
+  endpointach flag. Dla `admin` i dla odebrania passthrough na user path
+  klucza, bo klucz z `admin` jest administratorem tego poddrzewa, a dla dodania
+  `passthrough` lub wzorca pod `/p/` oba uprawnienia na `/`, bo sięgają one
+  bezpośrednio konta dostawcy. Wymaga go też import, który przenosi klucz
+  mający już taki wpis.
+- Zapis, usunięcie lub reset pojedynczego użytkownika, budżetu albo limitu
+  zapytań odpowiada listą, którą zwraca odpowiadający mu `GET`. Lista ta podlega uprawnieniu do odczytu:
+  obejmuje poddrzewo, na które je nadano, a bez uprawnienia do odczytu zapis
+  odpowiada `204` bez treści.
+- Endpointy administracyjne dodane przez rozszerzenie wymagają
+  `settings:read` dla `GET` lub `HEAD` i `settings:write` w pozostałych
+  przypadkach, na `/`.
+
+`GET /admin/access` i `GET /admin/runtime/config` nie wymagają uprawnienia.
+
 Strony Dashboard UI (`/admin/dashboard`), zasoby statyczne (`/admin/static/*`) oraz przekierowania do dashboardu z `/`, `/admin` i `/admin/` **pomijają uwierzytelnianie**, więc powłoka dashboardu jest dostępna bez konfigurowania kluczy API w przeglądarce – dane, które ładuje, nadal wymagają klucza z dostępem do dashboardu.
 
 <Warning>
@@ -281,6 +356,22 @@ Zwraca zakres administracyjny wywołującego, aby skrypty i dashboard mogły si�
 
 `scope` ma wartość `global` (master key albo klucz bez `user_path`) lub
 `user_path`; `user_path` występuje tylko dla zakresowych danych uwierzytelniających.
+
+Tożsamość ograniczona do [uprawnień administracyjnych](#uprawnienia-administracyjne)
+otrzymuje też `role`, czyli nazwę zestawu uprawnień, oraz `permissions`: każde
+posiadane uprawnienie wraz z user path, na którym obowiązuje:
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+Bez pola `permissions` dane uwierzytelniające mają każde uprawnienie w `scope`.
+Pusty obiekt `permissions` oznacza, że nie mają żadnego.
 
 ### GET /admin/usage/summary
 
@@ -927,6 +1018,9 @@ zachowuje wartość; klient, który ich nie wysyła, nie zniesie więc limitu, z
 aby wyczyścić pole. Węzeł w
 `GET /admin/users` ma w tych polach własne wartości, a w `request_policy` wartości obowiązujące po
 połączeniu z przodkami, każdą ze ścieżką, z której pochodzi (np. `max_output_tokens_from`).
+`api_access` to [limit dostępu do API](/pl/features/users#limit-dostępu-do-api) węzła: wpisy, które przyjmuje
+lista klucza, bez `admin`. Pominięte zachowuje wartość w ten sam sposób, a `[]` je czyści; `api_access_limits`
+na węźle wymienia obowiązujące na nim listy, od korzenia, każdą z jej `user_path`.
 Selektory są walidowane względem skonfigurowanych
 providerów. Reguły dopasowania opisuje strona [Użytkownicy](/pl/features/users).
 

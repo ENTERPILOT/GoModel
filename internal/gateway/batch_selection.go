@@ -15,7 +15,8 @@ type BatchExecutionSelection struct {
 }
 
 // BatchInputFileProviderResolver resolves provider ownership for an uploaded
-// batch input file.
+// batch input file. It returns a not-found error when the caller's access
+// scope does not cover the file.
 type BatchInputFileProviderResolver interface {
 	ResolveBatchInputFileProvider(ctx context.Context, fileID string) (providerType string, ok bool, err error)
 }
@@ -39,18 +40,9 @@ func DetermineBatchExecutionSelectionWithAuthorizerAndInputFileResolver(
 	}
 
 	if strings.TrimSpace(req.InputFileID) != "" {
-		providerType := ""
-		if req.Metadata != nil {
-			providerType = strings.TrimSpace(req.Metadata["provider"])
-		}
-		if providerType == "" && inputFileProviderResolver != nil {
-			resolved, ok, err := inputFileProviderResolver.ResolveBatchInputFileProvider(ctx, req.InputFileID)
-			if err != nil {
-				return BatchExecutionSelection{}, err
-			}
-			if ok {
-				providerType = strings.TrimSpace(resolved)
-			}
+		providerType, err := batchInputFileProviderType(ctx, inputFileProviderResolver, req)
+		if err != nil {
+			return BatchExecutionSelection{}, err
 		}
 		if providerType == "" {
 			return BatchExecutionSelection{}, core.NewInvalidRequestError("unable to resolve provider for input_file_id batch", nil)
@@ -135,4 +127,31 @@ func DetermineBatchExecutionSelectionWithAuthorizerAndInputFileResolver(
 		ProviderType: providerType,
 		Selector:     core.NewWorkflowSelector(providerName, commonModel),
 	}, nil
+}
+
+// batchInputFileProviderType returns the provider type that holds a batch's
+// input file. A global caller may name it in metadata.provider. A scoped
+// caller may only use a file the resolver finds inside its scope, read from
+// the provider that file was uploaded to, so the hint cannot skip or redirect
+// the ownership check.
+func batchInputFileProviderType(ctx context.Context, resolver BatchInputFileProviderResolver, req *core.BatchRequest) (string, error) {
+	hint := ""
+	if req.Metadata != nil {
+		hint = strings.TrimSpace(req.Metadata["provider"])
+	}
+	scoped := !core.AccessScopeFromContext(ctx).Global()
+	if hint != "" && !scoped {
+		return hint, nil
+	}
+	if resolver == nil {
+		if scoped {
+			return "", core.NewNotFoundError("file not found: " + strings.TrimSpace(req.InputFileID))
+		}
+		return "", nil
+	}
+	resolved, ok, err := resolver.ResolveBatchInputFileProvider(ctx, req.InputFileID)
+	if err != nil || !ok {
+		return "", err
+	}
+	return strings.TrimSpace(resolved), nil
 }

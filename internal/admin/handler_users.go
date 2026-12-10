@@ -11,6 +11,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/users"
 )
@@ -31,7 +32,13 @@ type userNodeResponse struct {
 	// own and every ancestor's are combined, with the path each value comes
 	// from. Nil when no path sets any.
 	RequestPolicy *users.RequestPolicy `json:"request_policy,omitempty"`
-	Description   string               `json:"description,omitempty"`
+	// APIAccess is the node's own API access list; absent means the node
+	// sets no limit on the endpoints requests under it may call.
+	APIAccess []string `json:"api_access,omitempty"`
+	// APIAccessLimits lists the API access lists in force on this path, root
+	// first: its own and every ancestor's. A request must pass each.
+	APIAccessLimits []users.APIAccessLimit `json:"api_access_limits,omitempty"`
+	Description     string                 `json:"description,omitempty"`
 	// Configured reports whether a policy row exists for this exact path.
 	Configured bool `json:"configured"`
 	// Managed reports whether the policy is declared in config and read-only.
@@ -74,7 +81,11 @@ type upsertUserRequest struct {
 	// ceiling by saving the node. An empty string or 0 clears the field.
 	MaxReasoningEffort *string `json:"max_reasoning_effort,omitempty"`
 	MaxOutputTokens    *int    `json:"max_output_tokens,omitempty"`
-	Description        string  `json:"description,omitempty"`
+	// APIAccess limits the endpoints requests under the path may call. It
+	// is kept like a request policy field when the body leaves it out; an
+	// empty list clears it.
+	APIAccess   *[]string `json:"api_access,omitempty"`
+	Description string    `json:"description,omitempty"`
 }
 
 // sentOr returns the value a request carries, or kept when it carries none.
@@ -118,11 +129,12 @@ func (h *Handler) UpsertUser(c *echo.Context) error {
 		DefaultModel:       sentOr(req.DefaultModel, stored.DefaultModel),
 		MaxReasoningEffort: sentOr(req.MaxReasoningEffort, stored.MaxReasoningEffort),
 		MaxOutputTokens:    sentOr(req.MaxOutputTokens, stored.MaxOutputTokens),
+		APIAccess:          sentOr(req.APIAccess, stored.APIAccess),
 		Description:        req.Description,
 	}); err != nil {
 		return handleError(c, userWriteError(err))
 	}
-	return c.JSON(http.StatusOK, userListResponse{Users: h.userNodes(requestScope(c))})
+	return respondAsReader(c, ext.AdminUsersRead, h.ListUsers)
 }
 
 // DeleteUser handles DELETE /admin/users?user_path=...
@@ -145,7 +157,7 @@ func (h *Handler) DeleteUser(c *echo.Context) error {
 		}
 		return handleError(c, userWriteError(err))
 	}
-	return c.JSON(http.StatusOK, userListResponse{Users: h.userNodes(requestScope(c))})
+	return respondAsReader(c, ext.AdminUsersRead, h.ListUsers)
 }
 
 // requireUserPathInScope rejects writes to user nodes outside the caller's
@@ -256,6 +268,7 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 		node.DefaultModel = user.DefaultModel
 		node.MaxReasoningEffort = user.MaxReasoningEffort
 		node.MaxOutputTokens = user.MaxOutputTokens
+		node.APIAccess = user.APIAccess
 		if len(user.AllowedModels) > 0 {
 			node.AllowedModels = user.AllowedModels
 		}
@@ -300,6 +313,7 @@ func (h *Handler) userNodes(scope core.AccessScope) []userNodeResponse {
 		if policy := h.users.RequestPolicy(userPath); !policy.IsZero() {
 			node.RequestPolicy = &policy
 		}
+		node.APIAccessLimits = h.users.APIAccessLimits(userPath)
 		node.EffectiveModels = h.effectiveModels(core.WithEffectiveUserPath(context.Background(), userPath), catalog)
 		result = append(result, *node)
 	}

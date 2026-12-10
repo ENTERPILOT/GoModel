@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/internal/storage"
+	"github.com/enterpilot/gomodel/internal/storage/sqlutil"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 )
 
@@ -409,7 +410,7 @@ func requestLogValues(dialect sqlx.Dialect, e *LogEntry) []any {
 	var dataValue any
 	if dataJSON := marshalLogData(e.Data, e.ID); dataJSON != nil {
 		if dialect == sqlx.PostgreSQL {
-			dataValue = storableJSON(string(dataJSON))
+			dataValue = sqlutil.PostgresJSON(string(dataJSON))
 		} else {
 			dataValue = string(dataJSON)
 		}
@@ -452,7 +453,7 @@ func requestLogValues(dialect sqlx.Dialect, e *LogEntry) []any {
 		writtenAt,
 	}
 	if dialect == sqlx.PostgreSQL {
-		storableForPostgres(values)
+		sqlutil.PostgresText(values)
 	}
 	return values
 }
@@ -531,7 +532,7 @@ func requestLogAttemptValues(dialect sqlx.Dialect, entryID string, attempt Attem
 		attempt.DurationNs,
 	}
 	if dialect == sqlx.PostgreSQL {
-		storableForPostgres(values)
+		sqlutil.PostgresText(values)
 	}
 	return values
 }

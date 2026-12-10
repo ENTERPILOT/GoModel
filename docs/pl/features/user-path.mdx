@@ -88,7 +88,17 @@ takiego obiektu po ID udaje się tylko wtedy, gdy ta ścieżka leży w zakresie 
 w przeciwnym razie gateway odpowiada `404`, dokładnie tak jak dla nieznanego ID.
 Wywołanie `/v1/responses`, które odwołuje się do konwersacji lub
 `previous_response_id` z innego poddrzewa, kończy się tak samo – także u
-providerów, które same rozwiązują `previous_response_id`.
+providerów, które same rozwiązują `previous_response_id`. Tak samo kończy się
+wywołanie `/v1/batches`, którego `input_file_id` należy do innego poddrzewa, oraz
+wywołanie modelu (chat, Responses, Messages lub element batcha), które przekazuje
+modelowi `file_id` z innego poddrzewa.
+
+Połączenia realtime podlegają tej samej regule: `GET /v1/realtime?call_id=...` podłącza
+poświadczenie z zakresem tylko do połączenia utworzonego w jego zakresie. Połączenia są
+przechowywane w pamięci instancji gatewaya, która je utworzyła, niezależnie od backendu
+storage. Poświadczenie z zakresem nie podłączy się więc na innej replice, po restarcie ani do
+połączenia, które nie powstało przez `/v1/realtime/calls` (na przykład otwartego przez
+przeglądarkę z client secret); w takich przypadkach użyj poświadczenia globalnego.
 
 Zakresowe dane uwierzytelniające mogą odwoływać się tylko do obiektów śledzonych przez gateway: ID, którego
 gateway nie ma w rejestrze, jest raportowane jako nieistniejące, a `GET /v1/files` listuje
@@ -155,6 +165,13 @@ nią politykę własnego poddrzewa. Ustawiaj limity na kluczach ze stałym
 Batche i passthrough pod `/p/` nie są ograniczane. Ograniczony klucz, który
 może ich używać, może obejść swoją politykę requestów.
 </Warning>
+
+Węzeł może w ten sam sposób ograniczyć endpointy gatewaya: lista `api_access`
+na ścieżce ogranicza każdy klucz pod nią, a dziecko może ją zawęzić, ale nie
+poszerzyć. Lista, która pomija endpointy batchy albo `/p/`, trzyma te klucze
+z dala od nich; pozycje przyjętego batcha nie są sprawdzane z listą jedna po
+drugiej. Zobacz
+[Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
 
 ## Udostępniane modele
 
