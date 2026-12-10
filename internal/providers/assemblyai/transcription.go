@@ -84,7 +84,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 	// uploaded a file transcribe it and read the result.
 	ctx = context.WithValue(ctx, pinnedKeyContextKey{}, p.keys.NextForContext(ctx))
 
-	params.AudioURL, err = p.upload(ctx, req)
+	// Every call of the job names the speech model, so metrics and a per-model
+	// circuit breaker see the whole job under it.
+	model := params.SpeechModels[0]
+	params.AudioURL, err = p.upload(ctx, model, req)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +99,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 	if err := p.client.Do(ctx, llmclient.Request{
 		Method:   http.MethodPost,
 		Endpoint: "/v2/transcript",
+		Model:    model,
 		Headers:  http.Header{"Content-Type": {"application/json"}},
 		// A one-shot body is sent once and never retried: a retry after a lost
 		// response would create a second job whose id nothing knows to delete.
@@ -106,9 +110,9 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 	if strings.TrimSpace(job.ID) == "" {
 		return nil, core.NewProviderError("assemblyai", http.StatusBadGateway, "assemblyai returned a transcript without an id", nil)
 	}
-	defer p.deleteTranscript(ctx, job.ID)
+	defer p.deleteTranscript(ctx, model, job.ID)
 
-	job, err = p.awaitTranscript(ctx, job)
+	job, err = p.awaitTranscript(ctx, model, job)
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +123,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 		resp, err := p.client.DoRaw(ctx, llmclient.Request{
 			Method:   http.MethodGet,
 			Endpoint: transcriptEndpoint(job.ID) + "/" + format,
+			Model:    model,
 		})
 		if err != nil {
 			return nil, err
@@ -128,7 +133,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *core.AudioTrans
 		withSegments, withWords := timestampGranularities(req)
 		var sentences []transcriptSpan
 		if withSegments {
-			if sentences, err = p.sentences(ctx, job.ID); err != nil {
+			if sentences, err = p.sentences(ctx, model, job.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -196,10 +201,11 @@ func transcriptEndpoint(id string) string {
 
 // upload sends the audio bytes to POST /v2/upload and returns the URL the
 // transcript job reads them from. Only AssemblyAI's servers can fetch it.
-func (p *Provider) upload(ctx context.Context, req *core.AudioTranscriptionRequest) (string, error) {
+func (p *Provider) upload(ctx context.Context, model string, req *core.AudioTranscriptionRequest) (string, error) {
 	upload := llmclient.Request{
 		Method:   http.MethodPost,
 		Endpoint: "/v2/upload",
+		Model:    model,
 		Headers:  http.Header{"Content-Type": {"application/octet-stream"}},
 	}
 	if req.FileReader != nil {
@@ -221,7 +227,7 @@ func (p *Provider) upload(ctx context.Context, req *core.AudioTranscriptionReque
 
 // awaitTranscript polls the job until it completes or fails, the caller's
 // context ends, or jobTimeout passes.
-func (p *Provider) awaitTranscript(ctx context.Context, job *transcript) (*transcript, error) {
+func (p *Provider) awaitTranscript(ctx context.Context, model string, job *transcript) (*transcript, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, p.jobTimeout)
 	defer cancel()
 
@@ -251,6 +257,7 @@ func (p *Provider) awaitTranscript(ctx context.Context, job *transcript) (*trans
 		if err := p.client.Do(waitCtx, llmclient.Request{
 			Method:   http.MethodGet,
 			Endpoint: transcriptEndpoint(job.ID),
+			Model:    model,
 		}, next); err != nil {
 			return nil, err
 		}
@@ -279,13 +286,14 @@ func failedTranscriptError(message string) error {
 
 // sentences returns the transcript split into sentences, the closest
 // AssemblyAI equivalent of OpenAI's segments.
-func (p *Provider) sentences(ctx context.Context, id string) ([]transcriptSpan, error) {
+func (p *Provider) sentences(ctx context.Context, model, id string) ([]transcriptSpan, error) {
 	var resp struct {
 		Sentences []transcriptSpan `json:"sentences"`
 	}
 	if err := p.client.Do(ctx, llmclient.Request{
 		Method:   http.MethodGet,
 		Endpoint: transcriptEndpoint(id) + "/sentences",
+		Model:    model,
 	}, &resp); err != nil {
 		return nil, err
 	}
@@ -298,13 +306,14 @@ func (p *Provider) sentences(ctx context.Context, id string) ([]transcriptSpan, 
 // is logged rather than returned: the caller's transcript is already complete.
 // The call bypasses the circuit breaker, so a breaker that the job's own
 // failures or other requests opened cannot skip the deletion.
-func (p *Provider) deleteTranscript(ctx context.Context, id string) {
+func (p *Provider) deleteTranscript(ctx context.Context, model, id string) {
 	ctx = llmclient.WithoutCircuitBreaker(context.WithoutCancel(ctx))
 	ctx, cancel := context.WithTimeout(ctx, deleteTimeout)
 	defer cancel()
 	if _, err := p.client.DoRaw(ctx, llmclient.Request{
 		Method:   http.MethodDelete,
 		Endpoint: transcriptEndpoint(id),
+		Model:    model,
 	}); err != nil {
 		slog.WarnContext(ctx, "assemblyai transcript was not deleted; it stays stored until AssemblyAI's retention removes it",
 			"transcript_id", id, "error", err)

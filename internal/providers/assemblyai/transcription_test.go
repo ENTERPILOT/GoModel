@@ -365,6 +365,37 @@ func TestCreateTranscription_SubmitsTheJobOnce(t *testing.T) {
 	assert.Equal(t, "application/json", capture.Last(t).Header.Get("Content-Type"))
 }
 
+// Without the model on each call, llmclient reports the job as "unknown" and
+// a per-model circuit breaker would only ever see part of it.
+func TestCreateTranscription_ReportsTheModelOnEveryCall(t *testing.T) {
+	url, client, _ := (&fakeAssemblyAI{pendingPolls: 1}).start(t)
+	var reported []string
+	opts := providertest.Options(llmclient.Hooks{
+		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+			reported = append(reported, info.Method+" "+info.Endpoint+" "+info.Model)
+			return ctx
+		},
+	})
+	opts.HTTPClient = client
+	provider := New(providers.ProviderConfig{APIKey: "key", BaseURL: url}, opts).(*Provider)
+	provider.pollInterval = time.Millisecond
+
+	req := transcriptionRequest()
+	req.Model = " universal-2 "
+	req.ResponseFormat = "verbose_json"
+	_, err := provider.CreateTranscription(context.Background(), req)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"POST /v2/upload universal-2",
+		"POST /v2/transcript universal-2",
+		"GET " + transcriptPath + " universal-2",
+		"GET " + transcriptPath + " universal-2",
+		"GET " + transcriptPath + "/sentences universal-2",
+		"DELETE " + transcriptPath + " universal-2",
+	}, reported)
+}
+
 // The poll failure opens the circuit breaker, and the cleanup must still
 // reach AssemblyAI.
 func TestCreateTranscription_DeletesJobWhenBreakerIsOpen(t *testing.T) {
