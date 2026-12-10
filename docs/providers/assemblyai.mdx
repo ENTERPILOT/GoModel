@@ -124,8 +124,7 @@ the caller.
 ## Not implemented
 
 - **Streaming speech-to-text.** AssemblyAI's realtime websocket has its own
-  message protocol, and GoModel's `/v1/realtime` relays OpenAI-compatible
-  sessions only.
+  message protocol, which GoModel's `/v1/realtime` does not translate yet.
 - **Text-to-speech, Sync STT, and the Dictation API.** They run on separate
   AssemblyAI hosts.
 - **Audio translations** (`/v1/audio/translations`).

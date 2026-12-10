@@ -104,7 +104,7 @@ AssemblyAI 按音频小时数计费。对于 `json` 和 `verbose_json`，GoModel
 
 ## 未实现
 
-- **流式语音转文本。** AssemblyAI 的实时 websocket 使用自己的消息协议，而 GoModel 的 `/v1/realtime`
-  只转发兼容 OpenAI 的会话。
+- **流式语音转文本。** AssemblyAI 的实时 websocket 使用自己的消息协议，GoModel 的 `/v1/realtime`
+  尚不支持转换该协议。
 - **文本转语音、Sync STT 和 Dictation API。** 它们运行在 AssemblyAI 的其他主机上。
 - **音频翻译**（`/v1/audio/translations`）。
