@@ -91,26 +91,27 @@ func scopedModelAccess(scope core.AccessScope, access modelAccessResponse) model
 	if scope.Global() {
 		return access
 	}
-	access.Override, access.ModelPolicy = nil, nil
-	if len(access.UserPaths) == 0 {
-		return access
+	// Copied field by field, so a field added to the response later stays
+	// hidden from scoped callers until it is listed here.
+	scoped := modelAccessResponse{
+		Selector:         access.Selector,
+		DefaultEnabled:   access.DefaultEnabled,
+		EffectiveEnabled: access.EffectiveEnabled,
 	}
-	visible := make([]string, 0, len(access.UserPaths))
 	for _, userPath := range access.UserPaths {
 		switch {
 		case core.UserPathContains(userPath, scope.UserPath):
-			visible = append(visible, scope.UserPath)
+			scoped.UserPaths = append(scoped.UserPaths, scope.UserPath)
 		case scope.Allows(userPath):
-			visible = append(visible, userPath)
+			scoped.UserPaths = append(scoped.UserPaths, userPath)
 		}
 	}
-	slices.Sort(visible)
-	access.UserPaths = slices.Compact(visible)
-	if len(access.UserPaths) == 0 {
-		access.UserPaths = nil
-		access.EffectiveEnabled = false
+	slices.Sort(scoped.UserPaths)
+	scoped.UserPaths = slices.Compact(scoped.UserPaths)
+	if len(access.UserPaths) > 0 && len(scoped.UserPaths) == 0 {
+		scoped.EffectiveEnabled = false
 	}
-	return access
+	return scoped
 }
 
 // modelAccessResolver returns a function that produces the access view for a
