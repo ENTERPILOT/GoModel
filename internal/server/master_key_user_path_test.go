@@ -85,7 +85,7 @@ func TestMasterKeyUserPathHeaderScopesRestrictedModelAccess(t *testing.T) {
 				snapshot := core.GetRequestSnapshot(ctx)
 				require.NotNil(t, snapshot)
 				assert.Equal(t, tt.wantSnapshot, snapshot.UserPath)
-				assert.Equal(t, tt.wantAllowed, service.AllowsModel(ctx, selector))
+				assert.Equal(t, tt.wantAllowed, service.AllowsModel(ctx, core.RequestedModelSelector{}, selector))
 				return c.String(http.StatusOK, "ok")
 			}))
 

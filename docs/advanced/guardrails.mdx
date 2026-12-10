@@ -707,7 +707,8 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `roles` | No | `["user", "assistant", "tool"]` | Prompt messages analyzed, tool-result text, tool-call arguments, and the reasoning of replayed assistant turns included. In the response phase the assistant text and tool-call arguments are always analyzed. |
 | `action` | No | `anonymize` | `anonymize` rewrites the values; `block` rejects with an error; `respond` answers with `message` as an assistant reply; `warn` continues and records the entity types. |
 | `operator` | No | `replace` | How `anonymize` rewrites a value: `replace` with a numbered placeholder (`<PERSON_1>`, the same one for every occurrence of that value in the request), `mask` with `*` per character, `redact` (removed), `hash` (SHA-256). |
-| `placeholder_format` | No | `<{entity}_{n}>` | How `replace` writes a placeholder. `{entity}` is the entity type, `{n}` its number; it must start and end with a punctuation character and put something between the two. |
+| `placeholder_format` | No | `<{entity}_{n}>` | How `replace` writes a placeholder. `{entity}` is the entity type, `{n}` its number, or `{id}` a keyed hash of the value (see `id_salt`); it must start and end with a punctuation character and put something between the two. |
+| `id_salt` | No | | Secret of at least 16 characters that keys `{id}` placeholders. Required when the placeholder format uses `{id}`; instances that handle one request must share it. |
 | `restore` | No | `false` | Put the original values back where the model repeats a placeholder. Needs `operator: replace`; see below. |
 | `restore_roles` | No | `["user", "assistant", "tool"]` | Prompt roles whose values are put back. Honored on whichever instance (prompt or response phase) sets it; set on both, a role must be in both lists. |
 | `restore_tools` | No | all | Tools (function names) whose call arguments get the values back. The others keep the placeholders. |
@@ -823,6 +824,20 @@ reply (one the model made up, or one from the system prompt). Set
 `placeholder_format: "[{entity}_{n}]"` to keep them visible. The instances
 working on one request share the placeholders, in the format of the first
 instance that runs, so give them the same format.
+
+**Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
+`<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
+under `id_salt`, so a model cannot produce a valid one by continuing a
+sequence, an ID it makes up stands for no value unless it happens to equal
+the ID of one in the request (about one in 10^18), and a placeholder a client
+carries back into a later request resolves again as long as the value recurs
+and the salt stays the same. Nothing can be computed back from an ID without
+the secret; the ID hides the value, not equality — the same value has the
+same ID in every request, so whoever sees both can tell they are the same,
+and the same value has different IDs under different entity types. IDs are
+60 bits; two distinct values colliding needs about 1.26 billion of them for
+an even chance. Each placeholder costs about four more tokens than a
+numbered one. Whitespace around `id_salt` is not part of the key.
 
 #### Example
 
