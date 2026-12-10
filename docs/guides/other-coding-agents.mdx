@@ -1,17 +1,18 @@
 ---
-title: "OpenCode & Other Agents: OpenAI-Compatible Setup"
-sidebarTitle: "Coding Agents"
-description: "Connect OpenCode, Cline, Roo Code, and other OpenAI-compatible coding agents to GoModel through the standard /v1 endpoint and a single gateway key."
+title: "Cline, Roo Code & Kilo Code: OpenAI-Compatible Setup"
+sidebarTitle: "Other Agents"
+description: "Connect Cline, Roo Code, Kilo Code, and other OpenAI-compatible coding agents to GoModel through the standard /v1 endpoint and a single gateway key."
 icon: "bot"
-keywords: ["OpenCode", "Cline", "Roo Code", "coding agents", "OpenAI-compatible", "setup guide"]
+keywords: ["Cline", "Roo Code", "Kilo Code", "coding agents", "OpenAI-compatible", "setup guide"]
 ---
 
-Most coding agents outside Claude Code are easiest to connect to GoModel
-through the standard OpenAI-compatible API.
+Cline, Roo Code, Kilo Code, and most other coding agents connect to GoModel
+through the standard OpenAI-compatible API. For OpenCode, see the
+[OpenCode guide](/guides/opencode).
 
 Flow:
 
-`OpenCode / Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
+`Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
 
 ## Before you start
 
@@ -91,12 +92,6 @@ If the gateway is wired correctly, the response will contain `ok`.
 
 ## 3. Configure your coding agent
 
-### OpenCode
-
-See the [OpenCode guide](/guides/opencode). It points OpenCode's built-in
-`anthropic` and `openai` providers at GoModel, so you list no models and get
-every reasoning effort level up to `max`.
-
 ### Cline
 
 In Cline, choose:
@@ -159,28 +154,12 @@ following your GoModel traffic and usage.
 
 ## Current status
 
-- OpenCode was validated locally and worked against standard `http://localhost:8080/v1`
 - Cline, Roo Code, and Kilo Code follow the same OpenAI-compatible setup model
 - Roo Code needs native tool calling support from the selected model
 - Kilo Code can use either a base URL or a full endpoint URL
 
 ## References
 
-- OpenCode providers docs: [Providers](https://opencode.ai/docs/providers/)
 - Cline OpenAI-compatible provider docs: [OpenAI Compatible](https://docs.cline.bot/provider-config/openai-compatible)
 - Roo Code OpenAI-compatible provider docs: [OpenAI Compatible](https://docs.roocode.com/providers/openai-compatible)
 - Kilo Code OpenAI-compatible provider docs: [OpenAI Compatible](https://kilo.ai/docs/providers/openai-compatible)
-
-## Validated on March 10, 2026
-
-This guide combines:
-
-- local validation against a GoModel instance on `http://localhost:8080`
-- local validation with OpenCode `1.1.36`
-- official documentation for Cline, Roo Code, and Kilo Code
-
-Local validation confirmed:
-
-- OpenCode worked against `http://localhost:8080/v1`
-- the validated OpenCode request used `POST /v1/chat/completions`
-- the GoModel dashboard's Requests page showed the OpenCode traffic immediately

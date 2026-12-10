@@ -1,17 +1,18 @@
 ---
-title: "OpenCode i inni agenci: konfiguracja kompatybilna z OpenAI"
-sidebarTitle: "Agenci programistyczni"
-description: "Podłącz OpenCode, Cline, Roo Code i innych kompatybilnych z OpenAI agentów programistycznych do GoModel przez standardowy endpoint /v1 i jeden klucz gatewaya."
+title: "Cline, Roo Code i Kilo Code: konfiguracja kompatybilna z OpenAI"
+sidebarTitle: "Inni agenci"
+description: "Podłącz Cline, Roo Code, Kilo Code i innych kompatybilnych z OpenAI agentów programistycznych do GoModel przez standardowy endpoint /v1 i jeden klucz gatewaya."
 icon: "bot"
-keywords: ["OpenCode", "Cline", "Roo Code", "agenci programistyczni", "coding agents", "kompatybilny z OpenAI", "OpenAI-compatible", "przewodnik konfiguracji", "setup guide"]
+keywords: ["Cline", "Roo Code", "Kilo Code", "agenci programistyczni", "coding agents", "kompatybilny z OpenAI", "OpenAI-compatible", "przewodnik konfiguracji", "setup guide"]
 ---
 
-Większość agentów programistycznych poza Claude Code najłatwiej podłączyć do GoModel
-przez standardowe API kompatybilne z OpenAI.
+Cline, Roo Code, Kilo Code i większość innych agentów programistycznych łączy się
+z GoModel przez standardowe API kompatybilne z OpenAI. Dla OpenCode zobacz
+[przewodnik po OpenCode](/pl/guides/opencode).
 
 Przepływ:
 
-`OpenCode / Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
+`Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
 
 ## Zanim zaczniesz
 
@@ -91,12 +92,6 @@ Jeśli gateway jest poprawnie podłączony, odpowiedź będzie zawierać `ok`.
 
 ## 3. Skonfiguruj swojego agenta programistycznego
 
-### OpenCode
-
-Zobacz [przewodnik po OpenCode](/pl/guides/opencode). Kieruje on wbudowanych
-providerów `anthropic` i `openai` w OpenCode na GoModel, więc nie wypisujesz
-modeli i dostajesz każdy poziom reasoning effort aż do `max`.
-
 ### Cline
 
 W Cline wybierz:
@@ -159,28 +154,12 @@ i przejrzeć każdą interakcję. W tym samym dashboardzie możesz na bieżąco
 
 ## Obecny status
 
-- OpenCode został zweryfikowany lokalnie i działał ze standardowym `http://localhost:8080/v1`
 - Cline, Roo Code i Kilo Code korzystają z tego samego modelu konfiguracji kompatybilnej z OpenAI
 - Roo Code wymaga od wybranego modelu obsługi natywnego tool callingu
 - Kilo Code może używać bazowego URL-a lub pełnego URL-a endpointu
 
 ## Materiały źródłowe
 
-- Dokumentacja providerów OpenCode: [Providers](https://opencode.ai/docs/providers/)
 - Dokumentacja providera kompatybilnego z OpenAI w Cline: [OpenAI Compatible](https://docs.cline.bot/provider-config/openai-compatible)
 - Dokumentacja providera kompatybilnego z OpenAI w Roo Code: [OpenAI Compatible](https://docs.roocode.com/providers/openai-compatible)
 - Dokumentacja providera kompatybilnego z OpenAI w Kilo Code: [OpenAI Compatible](https://kilo.ai/docs/providers/openai-compatible)
-
-## Zweryfikowano 10 marca 2026 r.
-
-Ten przewodnik łączy:
-
-- lokalną weryfikację z instancją GoModel pod adresem `http://localhost:8080`
-- lokalną weryfikację z OpenCode `1.1.36`
-- oficjalną dokumentację Cline, Roo Code i Kilo Code
-
-Lokalna weryfikacja potwierdziła, że:
-
-- OpenCode działał z `http://localhost:8080/v1`
-- zweryfikowany request OpenCode używał `POST /v1/chat/completions`
-- logi requestów w dashboardzie GoModel od razu pokazały ruch z OpenCode

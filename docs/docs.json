@@ -51,6 +51,22 @@
     },
     "redirects": [
         {
+            "source": "/guides/opencode-and-other-agents",
+            "destination": "/guides/other-coding-agents"
+        },
+        {
+            "source": "/de/guides/opencode-and-other-agents",
+            "destination": "/de/guides/other-coding-agents"
+        },
+        {
+            "source": "/pl/guides/opencode-and-other-agents",
+            "destination": "/pl/guides/other-coding-agents"
+        },
+        {
+            "source": "/zh/guides/opencode-and-other-agents",
+            "destination": "/zh/guides/other-coding-agents"
+        },
+        {
             "source": "/features/aliases",
             "destination": "/features/virtual-models"
         },
@@ -351,7 +367,7 @@
                                     "guides/kimi-code-cli",
                                     "guides/oh-my-pi",
                                     "guides/opencode",
-                                    "guides/opencode-and-other-agents"
+                                    "guides/other-coding-agents"
                                 ]
                             },
                             "guides/prometheus-metrics",
@@ -543,7 +559,7 @@
                                     "de/guides/kimi-code-cli",
                                     "de/guides/oh-my-pi",
                                     "de/guides/opencode",
-                                    "de/guides/opencode-and-other-agents"
+                                    "de/guides/other-coding-agents"
                                 ]
                             },
                             "de/guides/prometheus-metrics",
@@ -727,7 +743,7 @@
                                     "zh/guides/kimi-code-cli",
                                     "zh/guides/oh-my-pi",
                                     "zh/guides/opencode",
-                                    "zh/guides/opencode-and-other-agents"
+                                    "zh/guides/other-coding-agents"
                                 ]
                             },
                             "zh/guides/prometheus-metrics",
@@ -911,7 +927,7 @@
                                     "pl/guides/kimi-code-cli",
                                     "pl/guides/oh-my-pi",
                                     "pl/guides/opencode",
-                                    "pl/guides/opencode-and-other-agents"
+                                    "pl/guides/other-coding-agents"
                                 ]
                             },
                             "pl/guides/prometheus-metrics",

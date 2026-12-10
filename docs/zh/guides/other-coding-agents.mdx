@@ -1,16 +1,16 @@
 ---
-title: "OpenCode 及其他智能体：兼容 OpenAI 的配置"
-sidebarTitle: "编程智能体"
-description: "通过标准的 /v1 端点和单个网关密钥，将 OpenCode、Cline、Roo Code 及其他兼容 OpenAI 的编程智能体连接到 GoModel。"
+title: "Cline、Roo Code 和 Kilo Code：兼容 OpenAI 的配置"
+sidebarTitle: "其他智能体"
+description: "通过标准的 /v1 端点和单个网关密钥，将 Cline、Roo Code、Kilo Code 及其他兼容 OpenAI 的编程智能体连接到 GoModel。"
 icon: "bot"
-keywords: ["OpenCode", "Cline", "Roo Code", "编程智能体", "coding agents", "兼容 OpenAI", "OpenAI-compatible", "配置指南", "setup guide"]
+keywords: ["Cline", "Roo Code", "Kilo Code", "编程智能体", "coding agents", "兼容 OpenAI", "OpenAI-compatible", "配置指南", "setup guide"]
 ---
 
-除 Claude Code 之外，大多数编程智能体最容易通过标准的兼容 OpenAI 的 API 连接到 GoModel。
+Cline、Roo Code、Kilo Code 以及大多数其他编程智能体通过标准的兼容 OpenAI 的 API 连接到 GoModel。OpenCode 请参阅 [OpenCode 指南](/zh/guides/opencode)。
 
 流程：
 
-`OpenCode / Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
+`Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
 
 ## 开始之前
 
@@ -87,10 +87,6 @@ console.log(completion.choices[0].message.content);
 
 ## 3. 配置您的编程智能体
 
-### OpenCode
-
-请参阅 [OpenCode 指南](/zh/guides/opencode)。它将 OpenCode 内置的 `anthropic` 和 `openai` 提供商指向 GoModel，因此您无需列出模型，并可使用直到 `max` 的每个推理强度级别。
-
 ### Cline
 
 在 Cline 中选择：
@@ -148,28 +144,12 @@ Reply with exactly ok and no punctuation.
 
 ## 当前状态
 
-- OpenCode 已在本地验证，可在标准地址 `http://localhost:8080/v1` 上正常工作
 - Cline、Roo Code 和 Kilo Code 遵循相同的兼容 OpenAI 的配置方式
 - Roo Code 需要所选模型支持原生工具调用
 - Kilo Code 既可以使用基础 URL，也可以使用完整的端点 URL
 
 ## 参考
 
-- OpenCode 提供商文档：[Providers](https://opencode.ai/docs/providers/)
 - Cline 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://docs.cline.bot/provider-config/openai-compatible)
 - Roo Code 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://docs.roocode.com/providers/openai-compatible)
 - Kilo Code 兼容 OpenAI 的提供商文档：[OpenAI Compatible](https://kilo.ai/docs/providers/openai-compatible)
-
-## 验证日期：2026 年 3 月 10 日
-
-本指南综合了以下内容：
-
-- 针对 `http://localhost:8080` 上的 GoModel 实例进行的本地验证
-- 使用 OpenCode `1.1.36` 进行的本地验证
-- Cline、Roo Code 和 Kilo Code 的官方文档
-
-本地验证确认：
-
-- OpenCode 可在 `http://localhost:8080/v1` 上正常工作
-- 经验证的 OpenCode 请求使用了 `POST /v1/chat/completions`
-- GoModel 控制台的请求日志立即显示了 OpenCode 的流量
