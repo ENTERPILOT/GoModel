@@ -107,3 +107,18 @@ func (s *mongoStorage) Ping(ctx context.Context) error {
 	}
 	return s.client.Ping(ctx, nil)
 }
+
+// IsReplayedMongoID reports whether a write error is a duplicate of an _id
+// that is already stored. A conflict on any other unique index rejected the
+// document.
+func IsReplayedMongoID(we mongo.WriteError) bool {
+	if !mongo.IsDuplicateKeyError(we) {
+		return false
+	}
+	keyPattern, ok := we.Raw.Lookup("keyPattern").DocumentOK()
+	if !ok {
+		return false
+	}
+	keys, err := keyPattern.Elements()
+	return err == nil && len(keys) == 1 && keys[0].Key() == "_id"
+}

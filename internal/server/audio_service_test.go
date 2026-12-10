@@ -272,7 +272,8 @@ func TestAudioSpeech_MissingVoiceIsForwarded(t *testing.T) {
 }
 
 // TestAudioSpeech_AuthorizesResolvedSelector verifies the authorizer receives the
-// registry-resolved selector (provider-qualified), not the raw user-typed model.
+// registry-resolved selector (provider-qualified) to check, next to the model
+// the request named, which an allowlist may grant as a virtual model.
 func TestAudioSpeech_AuthorizesResolvedSelector(t *testing.T) {
 	mock := &audioMockProvider{
 		mockProvider: &mockProvider{supportedModels: []string{"gpt-4o-mini-tts"}},
@@ -289,6 +290,7 @@ func TestAudioSpeech_AuthorizesResolvedSelector(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "openai", authorizer.lastSelector.Provider)
 	assert.Equal(t, "gpt-4o-mini-tts", authorizer.lastSelector.Model)
+	assert.Equal(t, core.NewRequestedModelSelector("gpt-4o-mini-tts", ""), authorizer.lastRequested)
 }
 
 func TestAudioSpeech_AuthorizerDeniesAccess(t *testing.T) {

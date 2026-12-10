@@ -76,7 +76,7 @@ func TestRestoreFindsPlaceholderVariants(t *testing.T) {
 func TestNumberFirstPlaceholderFormat(t *testing.T) {
 	format, err := parsePlaceholderFormat("[{n}-{entity}]")
 	require.NoError(t, err)
-	m := newMapping(format)
+	m := newMapping(format, nil)
 	assert.Equal(t, "[1-PERSON]", m.placeholder("PERSON", "Ann", userGrant))
 	got, n := m.restore(`Hi [1-person] and \[1-PERSON\], not [2-PERSON].`, defaultRoles)
 	assert.Equal(t, "Hi Ann and Ann, not [2-PERSON].", got)
@@ -88,7 +88,7 @@ func TestNumberFirstPlaceholderFormat(t *testing.T) {
 	// Punctuation between the number and the type may be part of the type.
 	dotted, err := parsePlaceholderFormat("[{n}.{entity}]")
 	require.NoError(t, err)
-	d := newMapping(dotted)
+	d := newMapping(dotted, nil)
 	assert.Equal(t, "[1.ZIP.CODE]", d.placeholder("ZIP.CODE", "10115", userGrant))
 	got, _ = d.restore("Zip [1.zip.code], [[1.ZIP.CODE]], not [1.ZIP.CODE.x]", defaultRoles)
 	assert.Equal(t, "Zip 10115, [10115], not [1.ZIP.CODE.x]", got)
@@ -374,7 +374,7 @@ func TestPlaceholdersOfCaseVariantTypesDoNotCollide(t *testing.T) {
 func TestPlaceholderEntityWithFormatPunctuation(t *testing.T) {
 	format, err := parsePlaceholderFormat("<{entity}-{n}>")
 	require.NoError(t, err)
-	m := newMapping(format)
+	m := newMapping(format, nil)
 	p := m.placeholder("ZIP-CODE", "94110", userGrant)
 	got, n := m.restore("Ship to "+p+".", defaultRoles)
 	assert.Equal(t, "Ship to 94110.", got)

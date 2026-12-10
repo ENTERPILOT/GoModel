@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/enterpilot/gomodel/config"
@@ -40,6 +41,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 	if err := validateCredentialProxyURL(cred); err != nil {
 		return err
 	}
+	if err := validateCredentialAPIKeyProxyURLs(cred); err != nil {
+		return err
+	}
 	if err := validateModelsMode(CredentialFieldModelsMode, config.ConfiguredProviderModelsMode(cred.ModelsMode)); err != nil {
 		return credentialFieldError(CredentialFieldModelsMode, "%s", err.Error())
 	}
@@ -50,6 +54,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 		return validateGoogleCredential(cred)
 	}
 	if err := validateGoogleBackendIsExplicit(cred, schema); err != nil {
+		return err
+	}
+	if err := validateHostAWSCredentialDestination(cred); err != nil {
 		return err
 	}
 	for _, field := range schema.Fields {
@@ -195,6 +202,23 @@ func validateHostGoogleCredentialDestination(cred ManagedProviderCredential) err
 	return credentialFieldError(CredentialFieldBaseURL, "a base URL that is not a Google Vertex AI endpoint needs auth_type gcp_service_account with service_account_json saved with the provider: the host's Google credentials are only sent to Google's Vertex AI endpoints")
 }
 
+// validateHostAWSCredentialDestination rejects a Bedrock or Bedrock Mantle
+// row that would send the host's AWS credentials (AWS_BEARER_TOKEN_BEDROCK or
+// the SDK credential chain) to a base URL other than AWS's own Bedrock
+// endpoints; see ProviderConfig.Managed. A row with an API key of its own
+// authenticates with that key wherever it points. The adapters refuse the
+// same rows, so one stored before this check never sends them either.
+func validateHostAWSCredentialDestination(cred ManagedProviderCredential) error {
+	providerType := strings.ToLower(strings.TrimSpace(cred.Type))
+	if providerType != "bedrock" && providerType != "bedrock-mantle" {
+		return nil
+	}
+	if IsBedrockDestination(cred.BaseURL) || slices.ContainsFunc(cred.APIKeys, HasResolvedProviderValue) {
+		return nil
+	}
+	return credentialFieldError(CredentialFieldBaseURL, "%s", ErrHostAWSCredentialsWithheld.Error())
+}
+
 // validateCredentialProxyURL rejects a malformed outbound proxy before the
 // row is stored, naming the field so the form can point at it. The message
 // never includes the value, which may carry proxy credentials.
@@ -203,6 +227,36 @@ func validateCredentialProxyURL(cred ManagedProviderCredential) error {
 		return nil
 	}
 	if _, err := httpclient.ParseProxyURL(cred.ProxyURL); err != nil {
+		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
+	}
+	return nil
+}
+
+// validateCredentialAPIKeyProxyURLs checks the proxies of single API keys:
+// none without a key to pair with, each one a valid proxy URL, and no key
+// listed twice with two different proxies. Messages name the entry by
+// position, never its value, which may carry credentials.
+func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
+	if len(cred.APIKeyProxyURLs) > len(cred.APIKeys) {
+		return credentialFieldError(CredentialFieldProxyURL, "%d proxies for %d API keys; each proxy belongs to the API key at the same position", len(cred.APIKeyProxyURLs), len(cred.APIKeys))
+	}
+	for i, proxy := range cred.APIKeyProxyURLs {
+		if strings.TrimSpace(proxy) == "" {
+			continue
+		}
+		if _, err := httpclient.ParseProxyURL(proxy); err != nil {
+			return credentialFieldError(CredentialFieldProxyURL, "proxy of API key %d: %s", i+1, err.Error())
+		}
+	}
+	keys := make([]sourcedKey, len(cred.APIKeys))
+	for i, key := range cred.APIKeys {
+		keys[i] = sourcedKey{Value: key}
+		if i < len(cred.APIKeyProxyURLs) && strings.TrimSpace(cred.APIKeyProxyURLs[i]) != "" {
+			keys[i].ProxyURL = strings.TrimSpace(cred.APIKeyProxyURLs[i])
+			keys[i].ProxySource = "the proxy of API key " + strconv.Itoa(i+1)
+		}
+	}
+	if err := checkKeyProxies(keys); err != nil {
 		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
 	}
 	return nil

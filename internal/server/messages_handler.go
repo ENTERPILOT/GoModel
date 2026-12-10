@@ -10,10 +10,9 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
 	"github.com/enterpilot/gomodel/internal/core"
-	"github.com/enterpilot/gomodel/internal/requestlog"
+	"github.com/enterpilot/gomodel/internal/gateway"
 )
 
 // Messages handles POST /v1/messages.
@@ -159,6 +158,7 @@ func (s *translatedInferenceService) Messages(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	fillMessagesDefaultModel(c, decoded)
 	req, translateErr := anthropicapi.ToChatRequest(decoded)
 	if translateErr != nil {
 		// Content the canonical translation cannot represent (server-tool
@@ -174,23 +174,13 @@ func (s *translatedInferenceService) Messages(c *echo.Context) error {
 
 	ctx := core.WithRequestDialect(promptEditCaptureContext(c, s.logger), core.RequestDialectAnthropicMessages)
 	ctx, prepared, workflow, err := prepareChatCompletionRequest(s, ctx, req, translatedRequestMeta(c))
+	s.recordPrepareOutcome(c, ctx, workflow, req, prepared, err)
 	if err != nil {
 		if short := shortCircuitOf(err); short != nil {
-			attachPreparedWorkflow(c, prepareContext(c, ctx), workflow)
-			s.recordGuardrailOutcomes(c)
-			recordPromptPluginRevisions(c, s.logger, req, nil)
 			return s.writeChatShortCircuit(c, workflow, req, short, messagesJSON, messagesOuterWrap(req, resolvedModelFromWorkflow(workflow, req.Model)))
 		}
-		// A block or fail-closed outcome still belongs to the resolved
-		// workflow: the request log entry must carry it like every other outcome.
-		attachPreparedWorkflow(c, prepareContext(c, ctx), workflow)
-		s.recordGuardrailOutcomes(c)
-		recordPromptPluginRevisions(c, s.logger, req, nil)
 		return handleError(c, err)
 	}
-	attachPreparedWorkflow(c, ctx, workflow)
-	s.recordGuardrailOutcomes(c)
-	recordPromptPluginRevisions(c, s.logger, req, prepared)
 	applyPluginRequestHeaders(c)
 
 	// An unsigned thinking block is worth leaving the native path for only when
@@ -198,7 +188,7 @@ func (s *translatedInferenceService) Messages(c *echo.Context) error {
 	// represent (server-tool history, …) still belongs upstream verbatim.
 	unsignedThinking := translateErr == nil && anthropicapi.HasUnsignedThinking(decoded)
 	if s.canForwardMessagesNatively(ctx, workflow, unsignedThinking) {
-		return s.dispatchMessagesNative(c, prepared, workflow)
+		return s.dispatchMessagesNative(c, prepared, decoded, workflow)
 	}
 	if translateErr != nil {
 		return handleError(c, translateErr)
@@ -221,6 +211,7 @@ func (s *translatedInferenceService) CountMessageTokens(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, invalidRequestBodyError(c, err))
 	}
+	fillMessagesDefaultModel(c, req)
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
@@ -250,7 +241,7 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 	// The count sends the prompt to the model's provider, so the caller must
 	// be allowed to use the model, exactly as for inference.
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(ctx, selector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.NewRequestedModelSelector(req.Model, ""), selector); err != nil {
 			return 0, false, err
 		}
 	}
@@ -297,66 +288,18 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 }
 
 func (s *translatedInferenceService) dispatchMessages(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow) error {
-	s.observeLiveProviderAttempts(c, workflow)
-	ctx := c.Request().Context()
-	requestID := requestIDFromContextOrHeader(c.Request())
-
-	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
-	if err != nil {
-		return handleError(c, err)
-	}
-	defer adm.release()
-	ctx = adm.dispatchContext(ctx)
-
-	if req.Stream {
-		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
-		if err != nil {
-			return handleStreamingDispatchError(c, err)
-		}
-		if result.Meta.UsedFailover {
-			markRequestFailoverUsed(c)
-		}
-		// Anthropic signs its thinking, and the client sends each block back
-		// with the signature, so the thinking it receives must stay as signed.
-		signed := strings.TrimSpace(result.Meta.ProviderType) == anthropicProviderType
-		stream := s.wrapPluginStream(ctx, workflow, messagesStreamDialect(signed), chatPromptOf(req), result.Stream)
-		return s.handleStreamingReadCloser(c, workflow, result.Meta, stream, result.GenerationObserver(), func(stream io.ReadCloser) io.ReadCloser {
-			converted := anthropicapi.NewStreamConverter(stream, result.Meta.Model, anthropicapi.EstimateChatInputTokens(req))
-			return result.WrapDeliveryStream(ctx, converted)
-		})
-	}
-
-	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, "/v1/messages")
-	if err != nil {
-		return handleError(c, err)
-	}
-	enrichRequestLogEntryWithProviderAttempts(c)
-	result.Response, err = chatResponsePhase.run(s, c, workflow, req, result.Response)
-	if err != nil {
-		return handleError(c, err)
-	}
-	if result.Meta.UsedFailover {
-		markRequestFailoverUsed(c)
-		requestlog.EnrichEntryWithFailover(c, result.Meta.FailoverModel)
-	}
-	requestlog.EnrichEntryWithResolvedRoute(
-		c,
-		qualifyExecutedModel(workflow, result.Response.Model, result.Meta.ProviderName),
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-	notifyChatResponseFeedback(
-		c,
-		ext.Endpoint(c.Request().URL.Path),
-		result.Response,
-		result.Meta.Model,
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-
-	applyPluginResponseHeaders(c)
-	return c.JSON(http.StatusOK, anthropicapi.FromChatResponse(result.Response))
+	return s.dispatchTranslatedChat(c, req, workflow, translatedChatDialect{
+		endpoint: "/v1/messages",
+		pluginStream: func(meta gateway.ExecutionMeta) streamDialect {
+			// Anthropic signs its thinking, and the client sends each block back
+			// with the signature, so the thinking it receives must stay as signed.
+			return messagesStreamDialect(strings.TrimSpace(meta.ProviderType) == anthropicProviderType)
+		},
+		convertStream: func(stream io.ReadCloser, model string) io.ReadCloser {
+			return anthropicapi.NewStreamConverter(stream, model, anthropicapi.EstimateChatInputTokens(req))
+		},
+		render: func(resp *core.ChatResponse) any { return anthropicapi.FromChatResponse(resp) },
+	})
 }
 
 // decodeMessagesRequest reads and decodes the Anthropic Messages request body

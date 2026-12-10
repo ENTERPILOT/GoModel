@@ -236,3 +236,32 @@ func TestEmbeddings_EmptyInputNoError(t *testing.T) {
 		assert.Error(t, err, "input %#v", scalar)
 	}
 }
+
+func TestEmbeddings_Dimensions(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{
+		"model": "qwen3-embedding:0.6b",
+		"embeddings": [[0.1, 0.2]],
+		"prompt_eval_count": 3
+	}`)
+	provider := newTestProvider(server.URL + "/v1")
+
+	dims := 256
+	_, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model:      "qwen3-embedding:0.6b",
+		Input:      "hello",
+		Dimensions: &dims,
+	})
+	require.NoError(t, err)
+
+	body := capture.Last(t).JSON(t)
+	assert.Equal(t, float64(256), body["dimensions"])
+
+	_, err = provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "qwen3-embedding:0.6b",
+		Input: "hello",
+	})
+	require.NoError(t, err)
+
+	bodyWithoutDims := capture.Last(t).JSON(t)
+	assert.NotContains(t, bodyWithoutDims, "dimensions")
+}

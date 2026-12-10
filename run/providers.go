@@ -5,6 +5,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/observability"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/anthropic"
+	"github.com/enterpilot/gomodel/internal/providers/assetfeed"
 	"github.com/enterpilot/gomodel/internal/providers/audiocpp"
 	"github.com/enterpilot/gomodel/internal/providers/azure"
 	"github.com/enterpilot/gomodel/internal/providers/bailian"
@@ -13,6 +14,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/chatgpt"
 	"github.com/enterpilot/gomodel/internal/providers/chutes"
 	"github.com/enterpilot/gomodel/internal/providers/cohere"
+	"github.com/enterpilot/gomodel/internal/providers/coreweave"
 	"github.com/enterpilot/gomodel/internal/providers/deepgram"
 	"github.com/enterpilot/gomodel/internal/providers/deepinfra"
 	"github.com/enterpilot/gomodel/internal/providers/deepseek"
@@ -38,6 +40,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/oracle"
 	"github.com/enterpilot/gomodel/internal/providers/sglang"
 	"github.com/enterpilot/gomodel/internal/providers/together"
+	"github.com/enterpilot/gomodel/internal/providers/trustedrouter"
 	"github.com/enterpilot/gomodel/internal/providers/vertex"
 	"github.com/enterpilot/gomodel/internal/providers/vllm"
 	"github.com/enterpilot/gomodel/internal/providers/xai"
@@ -60,12 +63,14 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(bailian.Registration)
 	factory.Add(oracle.Registration)
 	factory.Add(anthropic.Registration)
+	factory.Add(assetfeed.Registration)
 	factory.Add(audiocpp.Registration)
 	factory.Add(bedrock.Registration)
 	factory.Add(bedrockmantle.Registration)
 	factory.Add(chatgpt.Registration)
 	factory.Add(chutes.Registration)
 	factory.Add(cohere.Registration)
+	factory.Add(coreweave.Registration)
 	factory.Add(deepgram.Registration)
 	factory.Add(deepinfra.Registration)
 	factory.Add(deepseek.Registration)
@@ -89,6 +94,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(opencodego.Registration)
 	factory.Add(sglang.Registration)
 	factory.Add(together.Registration)
+	factory.Add(trustedrouter.Registration)
 	factory.Add(vllm.Registration)
 	factory.Add(xai.Registration)
 	factory.Add(xiaomi.Registration)

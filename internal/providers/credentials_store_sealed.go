@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/enterpilot/gomodel/internal/encryption"
 )
@@ -38,6 +37,9 @@ func credentialSecretFields(cred *ManagedProviderCredential) []encryption.Field 
 	}
 	for i := range cred.APIKeys {
 		fields = append(fields, encryption.Field{Name: "api_keys", Value: &cred.APIKeys[i]})
+	}
+	for i := range cred.APIKeyProxyURLs {
+		fields = append(fields, encryption.Field{Name: "api_key_proxy_urls", Value: &cred.APIKeyProxyURLs[i]})
 	}
 	return fields
 }
@@ -84,7 +86,7 @@ func (s *sealedCredentialStore) Upsert(ctx context.Context, cred ManagedProvider
 // seal returns a copy of cred with its secrets sealed; the caller's slice
 // never ends up holding ciphertext.
 func (s *sealedCredentialStore) seal(cred ManagedProviderCredential) (ManagedProviderCredential, error) {
-	cred.APIKeys = slices.Clone(cred.APIKeys)
+	cred = cloneCredential(cred)
 	err := s.box.SealFields(credentialSecretKind, normalizeCredentialName(cred.Name), credentialSecretFields(&cred)...)
 	return cred, err
 }
@@ -141,8 +143,7 @@ func (s *sealedCredentialStore) reencryptRow(ctx context.Context, swap credentia
 	if !s.box.NeedsReseal(credentialSecretFields(current)...) {
 		return encryption.RowUnchanged, nil
 	}
-	plain := *current
-	plain.APIKeys = slices.Clone(current.APIKeys)
+	plain := cloneCredential(*current)
 	if err := s.open(&plain); err != nil {
 		return 0, err
 	}
