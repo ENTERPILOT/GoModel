@@ -31,7 +31,9 @@ Rate-Limits anwendet. API-Keys und Service-Account-Secrets werden nach dem Speic
 (statt ihn zu löschen) entfernt ihn aus dem Routing, behält aber seine Konfiguration. Die von den
 Umgebungsvariablen unterstützte Rotation mehrerer Keys (`api_keys`, eine geordnete Liste) und der
 [ausgehende Proxy](/de/providers/outbound-proxy) pro Provider sind ebenfalls im Dashboard-Formular
-verfügbar.
+verfügbar. Jeder Key kann eine optionale Beschreibung erhalten, etwa `Primär – Chat`. Sie steht
+unter dem maskierten Key, damit sich mehrere Keys unterscheiden lassen, und lässt sich ändern,
+ohne den Key erneut einzugeben.
 
 Jeder Provider trägt außerdem eine Einstellung `billable`, die standardmäßig aktiviert ist.
 Deaktivieren Sie sie für einen Provider, dessen Kosten der Aufrufer Ihnen nicht schuldet, etwa den

@@ -16,6 +16,11 @@ import { modelRowsToList, modelsToRows } from "./providerModels.js";
 
 // Field names, mirroring internal/providers/credential_schema.go.
 export const FIELD_API_KEYS = "api_keys";
+// The description of each API key, by position. It is edited on the key rows
+// and sent whenever api_keys is.
+const FIELD_API_KEY_DESCRIPTIONS = "api_key_descriptions";
+// Mirrors maxAPIKeyDescriptionLength in internal/providers/credential_validate.go.
+export const API_KEY_DESCRIPTION_MAX_LENGTH = 200;
 export const FIELD_PROXY_URL = "proxy_url";
 export const FIELD_SESSION_STICKY_KEYS = "session_sticky_keys";
 export const FIELD_BILLABLE = "billable";
@@ -380,14 +385,25 @@ export function providerCredentialModelsLabel(row) {
 
 // providerCredentialKeysToRows converts a stored api_keys array (usually masks
 // like "sk-pr***********7Qa#N", N naming the stored key) into editable rows.
-// Each row carries the proxy of its own key (a proxy_url list, by position),
-// so the two stay together when a row is removed.
-export function providerCredentialKeysToRows(apiKeys, proxyUrls) {
+// Each row carries the proxy of its own key (a proxy_url list, by position)
+// and its description (api_key_descriptions, by position), so they stay
+// together when a row is removed.
+export function providerCredentialKeysToRows(apiKeys, proxyUrls, descriptions) {
   const proxies = Array.isArray(proxyUrls) ? proxyUrls : [];
+  const notes = Array.isArray(descriptions) ? descriptions : [];
   return (Array.isArray(apiKeys) ? apiKeys : []).map((value, index) => ({
     value: String(value || ""),
     proxy: String(proxies[index] || ""),
+    description: String(notes[index] || ""),
   }));
+}
+
+// providerCredentialKeyRowsToDescriptions lists the description of each key
+// row, aligned with providerCredentialKeyRowsToArray.
+function providerCredentialKeyRowsToDescriptions(rows) {
+  return (Array.isArray(rows) ? rows : []).map((row) =>
+    String((row && row.description) || "").trim(),
+  );
 }
 
 // providerCredentialKeyRowsToProxies lists the proxy of each key row, aligned
@@ -483,7 +499,11 @@ export function providerCredentialRowToForm(row) {
   return {
     name: String((row && row.name) || "").trim(),
     type: String((row && row.type) || "").trim(),
-    api_keys: providerCredentialKeysToRows(row && row.api_keys, perKey ? proxy : []),
+    api_keys: providerCredentialKeysToRows(
+      row && row.api_keys,
+      perKey ? proxy : [],
+      row && row.api_key_descriptions,
+    ),
     session_sticky_keys: !row || row.session_sticky_keys !== false,
     base_url: String((row && row.base_url) || ""),
     api_version: String((row && row.api_version) || ""),
@@ -647,6 +667,13 @@ export function buildProviderCredentialPayload(form, schema) {
     if (Array.isArray(value) ? value.length > 0 : String(value).trim() !== "") {
       payload[name] = value;
     }
+  }
+  // Descriptions go with the keys, and always as a list: a request without
+  // one keeps the stored descriptions, so it could not clear them.
+  if (FIELD_API_KEYS in payload) {
+    payload[FIELD_API_KEY_DESCRIPTIONS] = providerCredentialKeyRowsToDescriptions(
+      form && form.api_keys,
+    );
   }
   return payload;
 }

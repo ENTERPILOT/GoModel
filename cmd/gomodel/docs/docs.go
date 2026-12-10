@@ -10714,6 +10714,13 @@ const docTemplate = `{
         "admin.providerCredentialViewResponse": {
             "type": "object",
             "properties": {
+                "api_key_descriptions": {
+                    "description": "APIKeyDescriptions holds the note on each API key, entry i for api_keys\nentry i. It is not masked.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_keys": {
                     "type": "array",
                     "items": {
@@ -11372,6 +11379,13 @@ const docTemplate = `{
         "admin.upsertProviderCredentialRequest": {
             "type": "object",
             "properties": {
+                "api_key_descriptions": {
+                    "description": "APIKeyDescriptions holds an optional short note on each API key: entry\ni describes api_keys entry i, and an empty or missing entry leaves that\nkey unlabeled. Omitted keeps the stored description of every key the\nrequest keeps.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_keys": {
                     "type": "array",
                     "items": {

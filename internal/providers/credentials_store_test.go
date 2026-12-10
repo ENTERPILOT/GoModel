@@ -32,6 +32,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 			GCPScope:                 "https://www.googleapis.com/auth/cloud-platform",
 			ProxyURL:                 "socks5://user:pass@proxy.internal:1080",
 			APIKeyProxyURLs:          []string{"", "socks5://user:pass@10.0.0.2:1080"},
+			APIKeyDescriptions:       []string{"", "Backup — team account"},
 			Models:                   []string{"gemini-2.5-pro", "gemini-2.5-flash"},
 			Enabled:                  true,
 		}
