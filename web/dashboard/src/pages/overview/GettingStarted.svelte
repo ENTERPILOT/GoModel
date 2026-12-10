@@ -6,6 +6,7 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { router } from "$lib/stores/router.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { demoMode } from "$lib/api/paths.js";
   import { browserStorage } from "$lib/utils/storage.js";
   import { providerStatusState, calendarState } from "./overviewState.svelte.js";
@@ -39,7 +40,11 @@
 
   let dismissed = $state(loadGettingStartedDismissed(browserStorage()));
 
-  const usageTracked = $derived(runtimeConfig.usageVisible());
+  // A first request shows only in gateway-wide usage: a key that cannot read
+  // it gets no request step, the same as a gateway with tracking off.
+  const usageTracked = $derived(
+    runtimeConfig.usageVisible() && access.canGlobally("usage:read"),
+  );
   const steps = $derived(
     gettingStartedSteps({
       providers: providerStatusState.status.providers,
@@ -99,7 +104,7 @@
           </div>
           {#if step.done}
             <span class="getting-started-step-done">{m.overview_setup_done()}</span>
-          {:else}
+          {:else if access.pageVisible(step.page)}
             <button
               type="button"
               class="btn"
