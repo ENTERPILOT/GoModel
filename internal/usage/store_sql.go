@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -140,22 +141,54 @@ func ensureUsageSchema(ctx context.Context, db sqlx.DB) error {
 	return nil
 }
 
-// WriteBatch inserts usage entries, skipping ids that are already stored.
-// Entries are chunked to stay within the engine's bind-parameter limit, and a
-// batch spanning several chunks is written in one transaction.
+// WriteBatch inserts usage entries, skipping ids that are already stored. When
+// the insert fails, the entries are retried one by one so a single unstorable
+// entry does not take the rest of the batch with it; the entries that still
+// fail are reported in a *FailedEntriesError.
 func (s *SQLStore) WriteBatch(ctx context.Context, entries []*UsageEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
+	batchErr := s.insert(ctx, entries)
+	if batchErr == nil {
+		return nil
+	}
+	batchErr = fmt.Errorf("failed to insert %d usage entries: %w", len(entries), batchErr)
+	var failed FailedEntriesError
+	if len(entries) == 1 || ctx.Err() != nil {
+		failed.add(entries, batchErr)
+		return &failed
+	}
+	for i, entry := range entries {
+		if ctx.Err() != nil {
+			failed.add(entries[i:], errors.Join(batchErr, ctx.Err()))
+			break
+		}
+		if err := s.insert(ctx, entries[i:i+1]); err != nil {
+			failed.add(entries[i:i+1], fmt.Errorf("failed to insert usage entry %s: %w", entry.ID, err))
+		}
+	}
+	switch len(failed.FailedIDs) {
+	case 0:
+		return nil
+	case len(entries):
+		// Nothing was stored, so the database is the problem and not an
+		// entry: one error says so better than one per entry.
+		failed.errs = []error{errors.Join(batchErr, ctx.Err())}
+	}
+	return &failed
+}
+
+// insert writes entries in as few statements as the engine's bind-parameter
+// limit allows. Several statements share one transaction.
+func (s *SQLStore) insert(ctx context.Context, entries []*UsageEntry) error {
 	rowsPerQuery := s.dialect.maxBindParameters / usageInsertColumnCount
 	if len(entries) <= rowsPerQuery {
 		query, args := buildUsageInsert(s.db.Dialect(), entries)
-		if _, err := s.db.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("failed to insert %d usage entries: %w", len(entries), err)
-		}
-		return nil
+		_, err := s.db.Exec(ctx, query, args...)
+		return err
 	}
-	err := s.db.InTx(ctx, func(q sqlx.Querier) error {
+	return s.db.InTx(ctx, func(q sqlx.Querier) error {
 		for start := 0; start < len(entries); start += rowsPerQuery {
 			end := min(start+rowsPerQuery, len(entries))
 			query, args := buildUsageInsert(s.db.Dialect(), entries[start:end])
@@ -165,10 +198,36 @@ func (s *SQLStore) WriteBatch(ctx context.Context, entries []*UsageEntry) error 
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("failed to insert %d usage entries: %w", len(entries), err)
+}
+
+// FailedEntriesError reports the entries a batch write could not store. The
+// entries it does not name were stored. It matches ErrPartialWrite.
+type FailedEntriesError struct {
+	FailedIDs []string
+	errs      []error
+}
+
+func (e *FailedEntriesError) add(entries []*UsageEntry, err error) {
+	for _, entry := range entries {
+		e.FailedIDs = append(e.FailedIDs, entry.ID)
 	}
-	return nil
+	e.errs = append(e.errs, err)
+}
+
+// FailedEntryIDs names the entries that were not stored.
+func (e *FailedEntriesError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, true
+}
+
+func (e *FailedEntriesError) Error() string {
+	if len(e.errs) == 0 {
+		return ErrPartialWrite.Error()
+	}
+	return errors.Join(e.errs...).Error()
+}
+
+func (e *FailedEntriesError) Unwrap() []error {
+	return append([]error{ErrPartialWrite}, e.errs...)
 }
 
 const usageInsertPrefix = `
@@ -203,7 +262,16 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 		if rawDataJSON := marshalRawData(entry.RawData, entry.ID); rawDataJSON != nil {
 			rawData = string(rawDataJSON)
 		}
+		// Labels come from the caller and raw usage from the provider, as do
+		// the model, the response id and the user path cleaned below. Labels
+		// are cleaned one by one, so two that end up the same are stored once.
+		entryLabels := entry.Labels
+		if dialect == sqlx.PostgreSQL {
+			rawData, entryLabels = postgresJSON(rawData), sqlutil.PostgresStrings(entryLabels)
+		}
+		labels := sqlutil.NullableJSONStrings(entryLabels, entry.ID)
 		writerID, writtenAt := entry.Stamp.SQLValues()
+		row := len(args)
 		args = append(args,
 			entry.ID,
 			entry.RequestID,
@@ -216,7 +284,7 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 			entry.UserPath,
 			entry.SessionID,
 			cacheTypeValue(entry.CacheType),
-			sqlutil.NullableJSONStrings(entry.Labels, entry.ID),
+			labels,
 			entry.InputTokens,
 			entry.OutputTokens,
 			entry.TotalTokens,
@@ -236,10 +304,21 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 			writerID,
 			writtenAt,
 		)
+		if dialect == sqlx.PostgreSQL {
+			sqlutil.PostgresText(args[row:])
+		}
 	}
 
 	builder.WriteString(usageInsertSuffix)
 	return builder.String(), args
+}
+
+// postgresJSON makes a JSON bind value, a string or nil, storable as JSONB.
+func postgresJSON(value any) any {
+	if doc, ok := value.(string); ok {
+		return sqlutil.PostgresJSON(doc)
+	}
+	return value
 }
 
 // Flush is a no-op: writes are synchronous.

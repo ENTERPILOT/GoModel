@@ -15,14 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFetch_EmptyURL(t *testing.T) {
-	list, raw, err := Fetch(context.Background(), "")
-	assert.Nil(t, list)
-	assert.Nil(t, raw)
-	assert.NoError(t, err)
+func TestFetchIfChanged_EmptyURL(t *testing.T) {
+	result, err := FetchIfChanged(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.Equal(t, FetchResult{}, result)
 }
 
-func TestFetch_Success(t *testing.T) {
+func TestFetchIfChanged_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "application/json", r.Header.Get("Accept"))
 
@@ -37,37 +36,37 @@ func TestFetch_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	list, raw, err := Fetch(context.Background(), server.URL)
+	result, err := FetchIfChanged(context.Background(), server.URL, "")
 	require.NoError(t, err)
 
-	require.NotNil(t, list, "expected non-nil list")
-	require.NotNil(t, raw, "expected non-nil raw bytes")
-	assert.Equal(t, 1, list.Version)
-	assert.Len(t, list.Providers, 1)
-	assert.Len(t, list.Models, 1)
+	require.NotNil(t, result.List, "expected non-nil list")
+	require.NotNil(t, result.Raw, "expected non-nil raw bytes")
+	assert.Equal(t, 1, result.List.Version)
+	assert.Len(t, result.List.Providers, 1)
+	assert.Len(t, result.List.Models, 1)
 }
 
-func TestFetch_HTTPError(t *testing.T) {
+func TestFetchIfChanged_HTTPError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 
-	_, _, err := Fetch(context.Background(), server.URL)
+	_, err := FetchIfChanged(context.Background(), server.URL, "")
 	assert.Error(t, err)
 }
 
-func TestFetch_InvalidJSON(t *testing.T) {
+func TestFetchIfChanged_InvalidJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not json"))
 	}))
 	defer server.Close()
 
-	_, _, err := Fetch(context.Background(), server.URL)
+	_, err := FetchIfChanged(context.Background(), server.URL, "")
 	assert.Error(t, err)
 }
 
-func TestFetch_Timeout(t *testing.T) {
+func TestFetchIfChanged_Timeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
@@ -81,11 +80,11 @@ func TestFetch_Timeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	_, _, err := Fetch(ctx, server.URL)
+	_, err := FetchIfChanged(ctx, server.URL, "")
 	assert.Error(t, err)
 }
 
-func TestFetch_OversizedBody(t *testing.T) {
+func TestFetchIfChanged_OversizedBody(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Write just over 10 MB
 		w.Header().Set("Content-Type", "application/json")
@@ -95,7 +94,7 @@ func TestFetch_OversizedBody(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, _, err := Fetch(context.Background(), server.URL)
+	_, err := FetchIfChanged(context.Background(), server.URL, "")
 	require.Error(t, err)
 
 	if err != nil {
@@ -449,7 +448,7 @@ func TestFetchIfChanged_LocalFileOversizedIsRejectedBeforeAllocation(t *testing.
 
 // A catalog URL that redirects to another host (http to https, or a separate
 // file host) must still download.
-func TestFetch_FollowsCrossOriginRedirect(t *testing.T) {
+func TestFetchIfChanged_FollowsCrossOriginRedirect(t *testing.T) {
 	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"version": 1, "updated_at": "2025-01-01T00:00:00Z", "providers": {}, "models": {"gpt-4o": {"display_name": "GPT-4o", "modes": ["chat"]}}, "provider_models": {}}`))
@@ -460,8 +459,8 @@ func TestFetch_FollowsCrossOriginRedirect(t *testing.T) {
 	}))
 	defer catalog.Close()
 
-	list, _, err := Fetch(context.Background(), catalog.URL)
+	result, err := FetchIfChanged(context.Background(), catalog.URL, "")
 	require.NoError(t, err)
-	require.NotNil(t, list)
-	assert.Contains(t, list.Models, "gpt-4o")
+	require.NotNil(t, result.List)
+	assert.Contains(t, result.List.Models, "gpt-4o")
 }
