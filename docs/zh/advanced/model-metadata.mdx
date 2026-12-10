@@ -6,12 +6,13 @@ keywords: ["模型元数据", "定价", "上下文窗口", "能力", "模型目�
 ---
 
 目录中的每个模型都带有元数据：定价、上下文窗口、最大输出 Token 数、能力和模式
-（模式决定模型显示为聊天、嵌入、图像还是音频模型）。GoModel 从五个来源汇总元数据，
+（模式决定模型显示为聊天、嵌入、图像还是音频模型）。GoModel 从六个来源汇总元数据，
 优先级从高到低依次为：
 
 ```mermaid
 flowchart LR
-    A[定价覆盖] -->|仅定价字段| B[config.yaml 元数据]
+    A[定价覆盖] -->|仅定价字段| M[元数据覆盖]
+    M -->|已设置的字段优先| B[config.yaml 元数据]
     B -->|声明的字段优先| C[提供商发现]
     C -->|提供商报告的字段| D[ai-model-list 目录]
     D -.->|仍缺失的模式| E[ID 启发式规则]
@@ -22,10 +23,13 @@ flowchart LR
 1. **定价覆盖**：在控制台的 **Models** 页面中按模型设置。
    仅对定价字段而言是最高优先级；未设置的价格类型会继续沿用下层的值。
    请参阅 [成本追踪](/zh/features/cost-tracking)。
-2. **`config.yaml` 元数据**：`providers.<name>.models` 条目可以附带
+2. **元数据覆盖**：在控制台中按模型设置（参见[下文](#在控制台中覆盖元数据)）：
+   类别、接受的输入媒体、上下文窗口和最大输出 Token 数。已设置的字段会覆盖下层的所有来源；
+   空字段则继续沿用下层的值。
+3. **`config.yaml` 元数据**：`providers.<name>.models` 条目可以附带
    `metadata`（`pricing`、`context_window`、`modes`、`capabilities` 等）。声明的字段会逐字段覆盖下层的所有来源；
    省略的字段则沿用下层的值。这是本地模型的兜底方案：声明 `modes: [embedding]` 还会同时推导出模型的类别。
-3. **提供商发现**：大多数提供商会在自己的模型列表中描述其模型，对于提供商自身的部署，
+4. **提供商发现**：大多数提供商会在自己的模型列表中描述其模型，对于提供商自身的部署，
    提供商所报告的信息会逐字段覆盖目录中的值：Anthropic 的显示名称、Token 限制和能力标志；
    Gemini 的显示名称、描述、Token 限制和思考支持（Vertex 上同样适用）；Groq 的上下文窗口、输出限制、
    模态、特性和价格；xAI 的上下文窗口、价格（含长上下文档位）和推理支持；Fireworks 的模型类型、上下文窗口和特性标志；
@@ -37,7 +41,7 @@ flowchart LR
    （`function_calling`、`vision`、`reasoning` 等），使两层用同一个键描述同一项特性。
    这对自托管服务器最为重要，因为只有正在运行的进程才能知道真实的上下文窗口。
    通过配置的模型列表声明的模型会跳过此步骤。
-4. **模型目录**：即
+5. **模型目录**：即
    [`ai-model-list`](https://github.com/ENTERPILOT/ai-model-list) 注册表，
    在启动时以及每次刷新目录时从 `MODEL_LIST_URL`（默认值：GitHub 上该注册表的 `models.min.json`）获取。
    它为大多数托管模型提供丰富的默认值（定价、上下文窗口、能力、模式），
@@ -45,15 +49,42 @@ flowchart LR
    输入模态也算作能力：接受 `image` 的条目会声明 `vision`（`audio_input`、`video_input`、`pdf_input` 同理），
    除非其能力中显式设置了该键。数据错误或缺失时，最好的修复方式是向注册表贡献修改；
    如需立即修复，请使用覆盖配置。
-5. **ID 启发式规则**：针对最终没有任何模式的模型（llama.cpp 和 LM Studio 中很常见）的最后手段，按名称进行检查：
+6. **ID 启发式规则**：针对最终没有任何模式的模型（llama.cpp 和 LM Studio 中很常见）的最后手段，按名称进行检查：
    ID 中包含 `embed` 或匹配常见嵌入模型家族（`bge`、`e5`、`gte`、`minilm`）的模型会被视为嵌入模型，
    ID 中包含 `rerank` 的模型会被视为重排序模型。带命名空间的 ID 按其最后一段路径进行匹配。
    无法确定时，不做任何判定。
 
+## 在控制台中覆盖元数据
+
+当发现或目录对某个模型的判断有误时（例如 OpenAI 兼容提供商的图像模型没有出现在任何类别下、
+视觉模型的图像输入未被报告、您部署中的上下文窗口与目录不同），可以在 **Models** 页面中修正。
+模型行上的滑块操作会打开元数据编辑器：
+
+- **Categories** 决定模型显示在哪些标签页下（文本生成、嵌入、图像、音频、视频、工具）。
+- **Accepts images / audio / video / PDF** 将 `vision`、`audio_input`、
+  `video_input` 和 `pdf_input` 能力设置为支持或不支持。
+- **Context window** 和 **Max output tokens** 会替换目录中的限制。
+
+将字段留空（或保持 **Inherit**）即可沿用下层的值。覆盖存储在网关的数据库中，
+以精确的 `provider/model` 选择器为键，并立即生效：作用于 Models 页面、
+`GET /v1/models` 以及网关中所有读取模型元数据的地方。其他副本会在数秒内同步。
+也可以通过 `PUT /admin/model-metadata-overrides` 自动化设置：
+
+```bash
+curl -X PUT http://localhost:8080/admin/model-metadata-overrides \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"selector": "pollinations/flux", "metadata": {"categories": ["image"]}}'
+```
+
+`GET` 列出所有覆盖，带 `{"selector": "..."}` 的 `DELETE` 移除其中一个。
+如果该值应纳入版本控制，请优先使用 `config.yaml` 元数据。
+
 ## 查看值的来源
 
 在控制台的 **Models** 页面中展开某一行，即可查看模型的有效元数据以及每个字段的来源层；
-将面板切换到 **Provider**、**Catalog** 或 **Config**，可以单独查看某一层。相同的数据也可通过
+将面板切换到 **Provider**、**Catalog**、**Config** 或 **Override**，可以单独查看某一层。
+**Accepted input** 始终列出图像、音频、视频和 PDF，没有任何来源报告时会以灰色显示。相同的数据也可通过
 [`GET /admin/models/metadata`](/zh/advanced/admin-endpoints#get-/admin/models/metadata) 获取。
 
 ## 元数据的作用
@@ -67,7 +98,7 @@ flowchart LR
 ## 离线行为
 
 如果目录获取失败或部署环境处于隔离网络（air-gapped），网关仍会正常运行，
-只是缺少由目录提供的默认值（包括目录中的定价）。定价覆盖、`config.yaml` 元数据、提供商发现信息
+只是缺少由目录提供的默认值（包括目录中的定价）。定价覆盖和元数据覆盖、`config.yaml` 元数据、提供商发现信息
 以及 ID 启发式规则依然有效。
 
 `MODEL_LIST_URL` 既接受 HTTP URL，也接受本地文件：
