@@ -159,9 +159,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// Outbound trust must be in place before any provider builds a transport,
 	// and a missing CA file is a startup error rather than a silent fallback.
 	// On a reload the generation that keeps serving must not inherit the
-	// outbound TLS, timeouts or idle pool size its replacement was rejected
-	// with, so all of them are put back whenever construction fails after
-	// this point.
+	// timeouts or idle pool size its replacement was rejected with, so they
+	// are put back whenever construction fails after this point. The reload
+	// caller installs the replacement's TLS before New and restores it itself.
 	previousHTTP := httpclient.SnapshotSettings()
 	if err := ApplyOutboundTLS(cfg.AppConfig.Config.HTTP.TLS); err != nil {
 		return nil, err
