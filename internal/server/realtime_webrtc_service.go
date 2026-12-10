@@ -108,6 +108,7 @@ func (s *realtimeService) realtimeCalls(c *echo.Context, intent string) error {
 		s.calls.Register(callID, realtime.CallRoute{
 			Model: route.model, Provider: callProvider,
 			RequestedModel: offer.model, RequestedProvider: providerHint,
+			UserPath: route.userPath,
 		})
 		c.Response().Header().Set("Location", callsPath+"/"+callID)
 		slog.Info("realtime call created", "request_id", route.requestID, "model", route.model, "provider", route.providerType, "call_id", callID)
@@ -232,10 +233,14 @@ func (s *realtimeService) forwardRealtimeHTTP(ctx context.Context, target *core.
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	// The fallback keeps hand-constructed services (tests, embedded wiring)
+	// The provider's client carries its proxies. The fallbacks keep providers
+	// without one and hand-constructed services (tests, embedded wiring)
 	// working, but never with an unbounded client: signaling requests must
 	// honor the configured HTTP timeouts.
-	client := s.httpClient
+	client := target.HTTPClient
+	if client == nil {
+		client = s.httpClient
+	}
 	if client == nil {
 		client = httpclient.NewDefaultHTTPClient()
 	}

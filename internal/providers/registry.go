@@ -123,6 +123,11 @@ type ModelRegistry struct {
 	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
 	qualifiedByName map[string]core.ModelSelector
 	qualifiedByType map[string]core.ModelSelector
+
+	// slashModelIndex resolves raw model IDs that themselves contain a slash.
+	// nil means the index needs rebuilding; it is built lazily and cleared by
+	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
+	slashModelIndex *slashModelIndex
 }
 
 type metadataEnrichmentStats struct {
@@ -170,6 +175,7 @@ func (r *ModelRegistry) invalidateSortedCaches() {
 	r.categoryCache = nil
 	r.qualifiedByName = nil
 	r.qualifiedByType = nil
+	r.slashModelIndex = nil
 }
 
 // RegisterProvider adds a provider to the registry

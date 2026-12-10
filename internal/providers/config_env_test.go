@@ -155,15 +155,15 @@ func TestApplyProviderEnvVars_ProxyURL(t *testing.T) {
 	t.Setenv("OPENAI_EU_PROXY_URL", "socks5://user:pass@10.0.0.1:1080")
 
 	got, _ := applyEnv(t, map[string]config.RawProviderConfig{
-		"anthropic": {Type: "anthropic", APIKey: "sk-ant", ProxyURL: "http://yaml-proxy:3128"},
+		"anthropic": {Type: "anthropic", APIKey: "sk-ant", Proxy: config.ProviderProxy{URL: "http://yaml-proxy:3128"}},
 	})
 
 	require.Contains(t, got, "openai")
-	assert.Equal(t, "http://proxy.internal:3128", got["openai"].ProxyURL)
+	assert.Equal(t, "http://proxy.internal:3128", got["openai"].Proxy.URL)
 	require.Contains(t, got, "openai-eu")
-	assert.Equal(t, "socks5://user:pass@10.0.0.1:1080", got["openai-eu"].ProxyURL)
+	assert.Equal(t, "socks5://user:pass@10.0.0.1:1080", got["openai-eu"].Proxy.URL)
 	// YAML keeps its proxy when the environment sets none for that provider.
-	assert.Equal(t, "http://yaml-proxy:3128", got["anthropic"].ProxyURL)
+	assert.Equal(t, "http://yaml-proxy:3128", got["anthropic"].Proxy.URL)
 
 	resolved := buildProviderConfig(got["openai-eu"], config.ResilienceConfig{Retry: config.DefaultRetryConfig(), CircuitBreaker: config.DefaultCircuitBreakerConfig()})
 	assert.Equal(t, "socks5://user:pass@10.0.0.1:1080", resolved.ProxyURL)

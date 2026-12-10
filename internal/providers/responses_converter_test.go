@@ -1448,6 +1448,41 @@ func requireNormalizedResponsesStream(t *testing.T, events []testSSEEvent) {
 	}
 }
 
+// TestOpenAIResponsesStreamConverter_DataLineSpacing covers both SSE spellings
+// of a data line. No chunk carries a finish_reason, so the response completes
+// only when the [DONE] marker is recognised too.
+func TestOpenAIResponsesStreamConverter_DataLineSpacing(t *testing.T) {
+	const chunk = `{"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}`
+	tests := []struct {
+		name   string
+		stream string
+	}{
+		{name: "space after the colon", stream: "data: " + chunk + "\n\ndata: [DONE]\n\n"},
+		{name: "no space after the colon", stream: "data:" + chunk + "\n\ndata:[DONE]\n\n"},
+		{name: "no space with CRLF line endings", stream: "data:" + chunk + "\r\n\r\ndata:[DONE]\r\n\r\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(tt.stream)), "test-model", "mock")
+			raw, err := io.ReadAll(converter)
+			require.NoError(t, err)
+
+			events := parseTestSSEEvents(t, string(raw))
+			var deltas []any
+			for _, event := range events {
+				if event.Name == "response.output_text.delta" {
+					deltas = append(deltas, event.Payload["delta"])
+				}
+			}
+			assert.Equal(t, []any{"Hello"}, deltas)
+
+			names := eventNames(events)
+			assert.Contains(t, names, "response.completed")
+			assert.NotContains(t, names, "response.incomplete")
+		})
+	}
+}
+
 // TestOpenAIResponsesStreamConverter_NormalizedTextStream pins the full
 // event lifecycle of a streamed text message to the shape OpenAI emits, so a
 // strict typed SDK sees the same stream whichever provider was routed.

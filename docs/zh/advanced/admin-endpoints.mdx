@@ -32,7 +32,7 @@ GoModel 的管理端点**默认启用**。目标很简单：部署 GoModel 后�
 Admin REST API 端点（`/admin/*`）接受以下两种凭据作为 Bearer Token：
 
 - **`GOMODEL_MASTER_KEY`**——始终拥有管理权限。
-- **具有控制台访问权限的托管 API 密钥**——托管密钥默认创建时*不带*控制台访问权限，因此分发给模型流量使用的密钥无法读取请求日志、签发新密钥或修改网关设置。使用缺少该权限的托管密钥发起的请求会返回 `403`，错误码为 `dashboard_access_denied`。
+- **具有控制台访问权限的托管 API 密钥**——即其 [API 访问](#api-访问)包含 `admin` 组。托管密钥默认创建时*不带*该组，因此分发给模型流量使用的密钥无法读取请求日志、签发新密钥或修改网关设置。使用缺少该权限的托管密钥发起的请求会返回 `403`，错误码为 `dashboard_access_denied`。
 
 <CodeGroup>
 
@@ -70,63 +70,61 @@ console.log(summary);
 
 </CodeGroup>
 
-您可以在控制台的 API Keys 页面上为每个密钥授予或撤销控制台访问权限，也可以在创建时设置（在 `POST /admin/auth-keys` 中使用 `"dashboard_access": true`），或在之后修改：
-
-<CodeGroup>
-
-```bash curl
-curl -X PUT http://localhost:8080/admin/auth-keys/<key-id>/dashboard-access \
-  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"dashboard_access": true}'
-```
-
-```python Python
-import os
-
-import httpx
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:8080",
-    api_key=os.environ["GOMODEL_MASTER_KEY"],
-)
-auth_key = client.put(
-    "/admin/auth-keys/<key-id>/dashboard-access",
-    cast_to=httpx.Response,
-    body={"dashboard_access": True},
-)
-
-print(auth_key.json())
-```
-
-```javascript JavaScript
-import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "http://localhost:8080",
-  apiKey: process.env.GOMODEL_MASTER_KEY,
-});
-
-const authKey = await client.put(
-  "/admin/auth-keys/<key-id>/dashboard-access",
-  { body: { dashboard_access: true } },
-);
-
-console.log(authKey);
-```
-
-</CodeGroup>
-
 `GET /admin/auth-keys` 返回的每一行都包含 `restricted` 和 `effective_models`——即使用该密钥的请求实际可以调用的目录模型，已应用其用户路径策略、密钥自身的允许列表以及模型侧策略。如果密钥只是因为某个允许列表[列出了其名称](/zh/features/users#虚拟模型)才能使用某个虚拟模型，该虚拟模型也会列出。
 
 要将密钥限制为特定模型，可在 `POST /admin/auth-keys` 中使用可选的 `allowed_models`（省略表示不设密钥级限制，与其他可选创建字段一致），或之后通过
 `PUT /admin/auth-keys/<key-id>/allowed-models` 设置（`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`；
 显式传入空列表会解除密钥级限制；省略该字段会被拒绝）。组级和用户级允许列表通过[用户端点](#用户端点)管理。
 
-控制台访问权限只控制 `/admin/*`。模型端点和自助式 [`GET /v1/usage`](/zh/advanced/usage-api) 端点对所有托管密钥开放，但提供商透传路由（`/p/{provider}/...`）除外：托管密钥创建时不带透传访问权限，您可以通过在 `POST /admin/auth-keys` 中设置 `"passthrough_access": true` 或调用 `PUT /admin/auth-keys/<key-id>/passthrough-access` 来授予（参见[透传访问控制](/zh/features/passthrough-api#访问控制)）。
-
 密钥名称不必唯一，唯一的只有令牌。使用 `PUT /admin/auth-keys/<key-id>/name`（`{"name": "ci-deploy-old"}`）重命名密钥，响应为更新后的密钥。与创建时一样，名称会去除首尾空白且不能为空。密钥不能重命名自身（`403 auth_key_self_update`）。用量记录保存的是密钥 ID 而不是名称，因此控制台会以新名称显示过去的用量；请求日志条目显示密钥 ID。重新导入 LiteLLM 密钥会再次使用导入中的名称。当两个密钥同名时，控制台会在名称旁显示各自的脱敏令牌，令牌相同或缺失时再附加简短的密钥 ID；创建表单和重命名对话框都会在名称已被使用时给出警告。
+
+### API 访问
+
+`api_access` 列出托管密钥可以调用的网关端点。每个条目是一个组或一个端点模式；只要任一条目涵盖，密钥即可调用。
+其他请求会在读取请求体之前返回 `403`，错误码为 `api_access_denied`（`/p/...` 为 `passthrough_access_denied`，
+`/admin/...` 为 `dashboard_access_denied`）。主密钥永不受限。
+用户路径也可以带有列表，用来限制其下的每个密钥，参见 [API 访问限制](/zh/features/users#api-访问限制)。`GET /admin/auth-keys` 会以 `api_access_limits` 返回密钥所在各路径的列表。
+
+| 组 | 端点 |
+| --- | --- |
+| `standard` | 下列除 `passthrough` 和 `admin` 之外的所有组，以及扩展添加的路由和以后新增的组。默认值。 |
+| `openai` | 未列入其他组的 OpenAI 兼容 `/v1/...` 路由 |
+| `anthropic` | `/v1/messages...` |
+| `gemini` | `/v1beta/...` |
+| `mcp` | `/mcp...` |
+| `info` | `/v1/models...`、`/v1/usage`、`/v1/auth/verify`。`openai`、`anthropic`、`gemini` 和 `mcp` 已包含它；只有模式的密钥需要单独列出。 |
+| `passthrough` | `/p/...`（参见[透传访问控制](/zh/features/passthrough-api#访问控制)） |
+| `admin` | `/admin/...`，控制台从这里读取数据。控制台页面和静态资源本身不需要凭据。 |
+
+模式的写法是 `/path` 或 `METHOD /path`，不带 `BASE_PATH`。作为完整路径段的 `*` 恰好匹配一个路径段，结尾的 `/*`
+匹配其下的所有路径。第一个路径段必须是字面量，且不能是 `admin`。包含 `.`、`..` 或空路径段的请求路径不匹配任何模式。
+
+可以在 `POST /admin/auth-keys` 中通过 `api_access` 设置该列表（省略或为空表示 `["standard"]`），也可以在控制台的
+API Keys 页面上设置，或之后调用 `PUT /admin/auth-keys/<key-id>/api-access` 替换它
+（`{"api_access": ["standard", "admin"]}`；空列表会重置为 `standard`，省略该字段会被拒绝）。
+为避免覆盖他人的修改，可同时把读取到的列表作为 `expected_api_access` 发送；如果密钥此时已是另一份列表，请求会返回
+`409 api_access_changed`。未知的组或格式错误的模式会返回 `400`。下面这个席位密钥只能在一个端点上调用一个模型，除此之外什么都不能调用：
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "seat-anna",
+    "allowed_models": ["openrouter/openai/gpt-4o"],
+    "api_access": ["POST /p/openrouter/v1/chat/completions"]
+  }'
+```
+
+列表放行的每个请求仍会检查 `allowed_models`。
+
+`dashboard_access` 和 `passthrough_access` 仍然可用：密钥响应会从列表推导出它们（列表包含整个组时为 `true`），
+创建时传入 `true` 会添加对应的组，`PUT /admin/auth-keys/<key-id>/dashboard-access`（`{"dashboard_access": true}`）
+和 `/passthrough-access` 则添加或移除该组。撤销透传访问权限也会移除 `/p/` 下的模式；会使列表变空的撤销会以 `400` 被拒绝。
+在 `api_access` 引入之前创建的密钥保留其标志原先允许的访问范围。
+
+早于 `api_access` 的版本只读取这两个标志。回滚到这样的版本后，被收窄到 `standard` 以下的密钥又可以调用所有标准端点，
+而仅限于 `/p/` 下模式的密钥没有透传访问权限。请把这样的回滚视为扩大访问范围。
 
 ### 从 LiteLLM 导入密钥
 
@@ -147,12 +145,12 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 它接受与 `POST /admin/auth-keys` 相同的可选字段（`description`、
-`user_path`、`labels`、`allowed_models`、`dashboard_access`、`expires_at`），
+`user_path`、`labels`、`allowed_models`、`api_access`、`expires_at`），
 并返回 `201` 和该密钥，此时密钥显示 `"imported_from": "litellm"`。
 `redacted_value` 是 LiteLLM 的 `key_name`，例如 `sk-...k6Hd`，默认值为
-`sk-...`。指向虚拟模型的 `allowed_models` 条目会被替换为该虚拟模型路由到的模型，因为 LiteLLM 密钥的模型列表使用的是模型组名称，而
-[允许列表](/zh/features/users#选择器)匹配的是解析后的模型。该列表只解析一次：之后重新设置虚拟模型的目标不会改变该密钥。
-导入此前已导入过的 Token 会更新该密钥并返回 `200`：更新其名称、路径、标签、允许的模型和过期时间。控制台访问权限和停用状态保持不变。`"enabled": false` 标记源系统中已被禁用的密钥：此前导入的密钥会被停用，其余保持不变；从未导入过的密钥则不会被创建（`204`）。如果哈希属于 GoModel 签发的密钥，则返回 `409`，错误码为 `auth_key_exists`。
+`sk-...`。指向虚拟模型的 `allowed_models` 条目保持不变，因此该密钥可以[调用该虚拟模型](/zh/features/users#虚拟模型)，但不能直接调用其背后的模型，就像列出模型组的 LiteLLM 密钥一样。
+同时匹配某个目录模型的条目（例如名为 `gpt-4o` 的虚拟模型）会被替换为该虚拟模型路由到的模型，因为单独的名称也会允许任何提供商的该模型。只有这类被替换的条目只解析一次；保留名称的虚拟模型在其目标变化时仍会随之变化。如果该虚拟模型没有任何可路由的目标，导入会以 `400` 被拒绝。
+导入此前已导入过的 Token 会更新该密钥并返回 `200`：更新其名称、路径、标签、允许的模型和过期时间。API 访问和停用状态保持不变。`"enabled": false` 标记源系统中已被禁用的密钥：此前导入的密钥会被停用，其余保持不变；从未导入过的密钥则不会被创建（`204`）。如果哈希属于 GoModel 签发的密钥，则返回 `409`，错误码为 `auth_key_exists`。
 
 导入的密钥只匹配完整的 LiteLLM `sk-...` Token，GoModel 签发的密钥按其密文（前缀之后的部分）匹配，
 因此两者不会互相冒用；自定义密钥前缀以 `sk-` 开头时同样如此。如果没有导入的密钥，
@@ -195,6 +193,47 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 相同的作用域也适用于 `/v1` 生命周期对象；参见
 [用户路径 → 对象归属](/zh/features/user-path#对象归属)。
 
+### 管理权限
+
+每个管理端点都需要一项权限，名称为 `<范围>:<操作>`。主密钥和托管 API 密钥在其作用域内拥有全部权限，
+因此对它们没有任何变化。由扩展登录的身份（例如 [GoModel Pro](/zh/pro/overview) 的 SSO 登录）
+可以只拥有其中一部分权限，并且每项权限有各自的用户路径：同一个人可以读取整个网关的用量，
+却只能管理自己路径下的密钥。
+
+| 权限 | 端点 |
+| --- | --- |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/api-access` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+读权限覆盖该范围的 `GET` 端点，写权限覆盖修改它的端点；`write` 不包含 `read`。
+`request_logs:read` 提供不含正文的请求日志，`request_bodies:read` 才能查看提示词和响应。
+
+- 缺少权限的请求返回 `403`，错误码为 `admin_permission_denied`。
+- 对该端点而言，权限的用户路径取代凭据的作用域，并适用[作用域管理访问](#作用域管理访问)中的规则。
+  因此网关级端点需要在 `/` 上拥有该权限；若只在某个子树上拥有，则返回 `403 admin_scope_denied`。
+- 添加或移除特权 `api_access` 条目（`admin`、`passthrough` 或 `/p/` 下的模式），除 `keys:write` 外还需要 `keys:grant_access`，
+  创建、导入、`/api-access` 以及两个标志端点都是如此：`admin` 和撤销透传需要在该密钥的用户路径上拥有它，因为带 `admin` 的密钥是该子树的管理员；
+  添加 `passthrough` 或 `/p/` 下的模式需要在 `/` 上同时拥有这两个权限，因为它们直接访问提供商账户。导入时移动一个已带有此类条目的密钥，同样需要它。
+- 保存、删除或重置单个用户、预算或速率限制，会返回对应 `GET` 所返回的列表。该列表遵循读取权限：
+  它只覆盖读取权限所在的子树；没有读取权限时，写入返回 `204`，不带响应体。
+- 扩展添加的管理端点，`GET` 或 `HEAD` 需要 `settings:read`，其他方法需要 `settings:write`，且都必须在 `/` 上。
+
+`GET /admin/access` 和 `GET /admin/runtime/config` 不需要权限。
+
 控制台 UI 页面（`/admin/dashboard`）、静态资源（`/admin/static/*`）以及从 `/`、`/admin` 和 `/admin/` 到控制台的重定向**跳过认证**，因此无需在浏览器中配置 API 密钥即可访问控制台外壳——但它加载的数据仍然需要具有控制台访问权限的密钥。
 
 <Warning>
@@ -228,6 +267,20 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 
 `scope` 为 `global`（主密钥，或没有 `user_path` 的密钥）或
 `user_path`；仅当凭据带有作用域时才会返回 `user_path`。
+
+仅拥有部分[管理权限](#管理权限)的身份还会返回 `role`（其权限集合的名称）和 `permissions`：
+它拥有的每项权限及其生效的用户路径：
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+没有 `permissions` 时，凭据在 `scope` 内拥有全部权限。`permissions` 为空对象表示不拥有任何权限。
 
 ### GET /admin/usage/summary
 
@@ -666,6 +719,7 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 - `name` 是在 `name/model` 选择器中使用的提供商实例名称，因此不能包含 `/`。
 - 在 `config.yaml` 或环境变量中声明的提供商会以 `"managed": true` 列出，并且是只读的：对此类名称执行 `PUT` 或 `DELETE` 会返回 `400`。被同名已声明提供商遮盖的已存储记录不会被列出。
 - 响应会将 `api_keys`、`service_account_json` 和 `service_account_json_base64` 遮蔽为一串星号（`***********`），并遮蔽 `proxy_url` 中的任何密码。回传任何由三个或更多星号组成的值会保留已存储的值，因此编辑时无需重复提交 Secret；若遮蔽条目背后没有已存储的值，则返回 `400`。遮蔽的 API 密钥会显示前 5 个和后 3 个字符（仅限 20 个字符及以上的密钥），并标明它所代表的已存储密钥（`sk-pr***********7Qa#2` 表示第二个），因此可以删除或重新排序条目。编号对应保存时的已存储列表：若遮蔽值的字符与其已存储密钥不再匹配，则返回 `400`。该校验无法覆盖完全遮蔽的短密钥，以及可见字符相同的密钥，因此在并发编辑后请先重新加载再保存。不带编号的遮蔽值保留同一位置上的已存储密钥。完全由 Secret 引用组成的值会按原样显示。
+- `proxy_url` 可以是单个代理 URL，也可以是一个数组，为单个 API 密钥设置各自的代理：第 *n* 项是 `api_keys` 第 *n* 项的代理，留空则该密钥使用网关全局的代理设置。数组中的密码会以同样的方式被遮蔽。原样回传的遮蔽 URL 会保留其存储时的密码，即使被移到另一个密钥上；修改过的 URL 则保留为同一密钥存储的代理密码。若遮蔽 URL 与多个已存储代理相同，则保留同一密钥的代理密码；该密钥没有已存储代理时，保存会被拒绝。参见[出站代理](/zh/providers/outbound-proxy)。
 - `billable: false` 标记的是其成本不由调用方向您支付的提供商；参见[预算](/zh/features/budgets#非计费提供商)。
 - `DELETE` 返回 `204`，名称未知时返回 `404`。
 
@@ -732,7 +786,7 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 `allowed_models` 是节点自身的列表，采用规范形式（`anthropic/` 表示提供商通配符，`/` 表示全部）；`inherited_from` 列出其列表同样适用的祖先节点。`effective_models` 是路径级别的结果——节点自身的列表、祖先节点的列表以及模型侧的虚拟模型策略——通过推理时使用的同一授权器计算得出；托管 API 密钥自身的 `allowed_models` 可能会进一步缩小请求范围。空列表且 `restricted: true` 表示该节点的各个列表交集为空。对于仅由密钥或后代节点隐含存在的节点，`configured` 为 `false`；`managed: true` 标记在配置中声明的策略，这些策略在此处只读（`409`，错误码 `user_managed`）。
 
 `PUT /admin/users` 接受 `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "default_model": "anthropic/claude-sonnet-4-6", "max_reasoning_effort": "medium", "max_output_tokens": 8000, "description": "..."}`
-并返回更新后的树。该调用会替换节点的 `allowed_models` 和 `description`：省略其中之一即被清空。`default_model`、`max_reasoning_effort` 和 `max_output_tokens` 是节点的请求策略，省略其中的字段（或设为 `null`）会保持原值，因此不发送这些字段的客户端无法在保存节点时解除上限；发送 `""` 或 `0` 可清空某个字段。`GET /admin/users` 中的节点在这些字段中给出自身的值，并在 `request_policy` 中给出与祖先合并后生效的值，每个值都带有其来源路径（例如 `max_output_tokens_from`）。选择器会根据已配置的提供商进行校验。匹配规则参见[用户](/zh/features/users)。
+并返回更新后的树。该调用会替换节点的 `allowed_models` 和 `description`：省略其中之一即被清空。`default_model`、`max_reasoning_effort` 和 `max_output_tokens` 是节点的请求策略，省略其中的字段（或设为 `null`）会保持原值，因此不发送这些字段的客户端无法在保存节点时解除上限；发送 `""` 或 `0` 可清空某个字段。`GET /admin/users` 中的节点在这些字段中给出自身的值，并在 `request_policy` 中给出与祖先合并后生效的值，每个值都带有其来源路径（例如 `max_output_tokens_from`）。`api_access` 是节点的 [API 访问限制](/zh/features/users#api-访问限制)：接受密钥列表可用的条目，但不含 `admin`。省略时同样保持原值，`[]` 可清空；节点上的 `api_access_limits` 列出在其上生效的列表，从根开始，每个都带有其 `user_path`。选择器会根据已配置的提供商进行校验。匹配规则参见[用户](/zh/features/users)。
 
 ### GET /admin/models
 

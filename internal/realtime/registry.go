@@ -29,6 +29,9 @@ type CallRoute struct {
 	// virtual model can attach to a call it created through it.
 	RequestedModel    string
 	RequestedProvider string
+	// UserPath is the user path of the request that created the call. An
+	// attach is admitted only from a credential whose scope contains it.
+	UserPath string
 }
 
 type callEntry struct {
@@ -38,7 +41,8 @@ type callEntry struct {
 
 // CallRegistry is an in-memory call_id -> route map. Like the rate limit
 // counters, it is per-instance state: after a restart (or on another replica)
-// clients fall back to passing model and provider explicitly.
+// a global credential falls back to passing model and provider explicitly,
+// and a scoped one cannot attach.
 type CallRegistry struct {
 	mu      sync.Mutex
 	entries map[string]callEntry

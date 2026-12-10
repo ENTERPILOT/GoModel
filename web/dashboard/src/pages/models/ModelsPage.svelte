@@ -6,6 +6,7 @@
   import AuthBanner from "$lib/components/organisms/AuthBanner.svelte";
   import { untrack } from "svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { router } from "$lib/stores/router.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
@@ -30,15 +31,23 @@
 
   const PAGE = "models";
 
-  // Page data: virtual models and pricing/metadata overrides load on boot/refresh;
-  // rate limit rules feed the gauge buttons, so they are fetched on entering
-  // both the rate-limits and models pages.
+  // Page data: virtual models and pricing/metadata overrides load on boot/refresh.
   $effect(() => {
     void auth.refreshTick;
     if (router.page !== PAGE) return;
     virtualModels.fetchVirtualModels();
     pricingOverrides.fetchModelPricingOverrides();
     metadataOverrides.fetchOverrides();
+  });
+
+  // Rate limit rules feed the gauge buttons, so they are fetched on entering
+  // both the rate-limits and models pages. The gauges show provider and
+  // model rules, which are gateway-wide, so they need rate_limits:read over
+  // the whole gateway: wait for the access scope and skip the request
+  // without it.
+  $effect(() => {
+    void auth.refreshTick;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("rate_limits:read")) return;
     rateLimits.fetchRateLimitsPage();
   });
 
@@ -174,7 +183,7 @@
             <span>{groupToggleLabel}</span>
           </button>
         {/if}
-        {#if virtualModels.virtualModelsAvailable}
+        {#if virtualModels.editable}
           <button
             type="button"
             class="btn btn-primary btn-with-icon alias-create-btn"

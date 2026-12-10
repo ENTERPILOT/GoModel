@@ -210,7 +210,7 @@ func (h *Handler) nativeBatch() *nativeBatchService {
 		modelAuthorizer:                      h.modelAuthorizer,
 		inputFileProviderResolver:            newBatchInputFileProviderResolver(h.provider, h.fileStore),
 		workflowPolicyResolver:               h.workflowPolicyResolver,
-		batchRequestPreparer:                 h.batchRequestPreparer,
+		batchRequestPreparer:                 &fileReferenceBatchPreparer{next: h.batchRequestPreparer, provider: h.provider, fileStore: h.fileStore},
 		batchStore:                           h.batchStore,
 		cleanupPreparedBatchInputFile:        h.cleanupPreparedBatchInputFile,
 		cleanupStoredBatchRewrittenInputFile: h.cleanupStoredBatchRewrittenInputFile,

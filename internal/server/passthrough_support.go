@@ -260,6 +260,41 @@ func isSSEContentType(headers map[string][]string) bool {
 	return false
 }
 
+// isUntypedEventStream reports whether resp is the stream the request asked
+// for, sent without a content type. The ChatGPT Codex backend answers a
+// "stream": true request with server-sent events and no Content-Type header;
+// read by its header alone, that answer would be relayed as an opaque body,
+// unflushed and with no usage recorded.
+func isUntypedEventStream(info *core.PassthroughRouteInfo, resp *core.PassthroughResponse) bool {
+	if info == nil || !info.Stream || resp.StatusCode != http.StatusOK {
+		return false
+	}
+	for key, values := range resp.Headers {
+		if !strings.EqualFold(key, "Content-Type") {
+			continue
+		}
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// withEventStreamContentType returns a copy of headers that names the body an
+// event stream, so the client is told what it receives.
+func withEventStreamContentType(headers map[string][]string) map[string][]string {
+	typed := make(map[string][]string, len(headers)+1)
+	for key, values := range headers {
+		if !strings.EqualFold(key, "Content-Type") {
+			typed[key] = values
+		}
+	}
+	typed["Content-Type"] = []string{"text/event-stream"}
+	return typed
+}
+
 func passthroughStreamRequestLogPath(requestPath, providerType, endpoint string) string {
 	normalized := "/" + strings.TrimLeft(strings.SplitN(endpoint, "?", 2)[0], "/")
 	switch providerType {
@@ -323,6 +358,9 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 
 	if resp.StatusCode >= http.StatusBadRequest {
 		return relayPassthroughError(c, providerType, resp)
+	}
+	if isUntypedEventStream(info, resp) {
+		resp.Headers = withEventStreamContentType(resp.Headers)
 	}
 
 	returnsCost := usage.CostReportFromContext(c.Request().Context()) != nil

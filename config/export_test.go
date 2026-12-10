@@ -84,14 +84,14 @@ func TestExportYAMLProviders(t *testing.T) {
 	providers := map[string]RawProviderConfig{
 		"openai": {Type: "openai", APIKey: "${vault:openai}", APIKeys: []string{"sk-literal"}, BaseURL: "https://api.openai.com/v1"},
 		"proxied": {
-			Type:     "anthropic",
-			APIKey:   "sk-ant-env",
-			ProxyURL: "socks5://user:proxy-pass@10.0.0.1:1080",
+			Type:   "anthropic",
+			APIKey: "sk-ant-env",
+			Proxy:  ProviderProxy{URL: "socks5://user:proxy-pass@10.0.0.1:1080"},
 		},
 		"accounts": {
-			Type:            "groq",
-			APIKeys:         []string{"${vault:openai}", "sk-second-account"},
-			APIKeyProxyURLs: []string{"http://egress-a:3128", "socks5://user:key-proxy-pass@10.0.0.2:1080"},
+			Type:    "groq",
+			APIKeys: []string{"${vault:openai}", "sk-second-account"},
+			Proxy:   ProviderProxy{KeyURLs: []string{"http://egress-a:3128", "socks5://user:key-proxy-pass@10.0.0.2:1080"}},
 		},
 	}
 
@@ -103,7 +103,7 @@ func TestExportYAMLProviders(t *testing.T) {
 	assert.Equal(t, "${env:ANTHROPIC_API_KEY}", exportedValue(t, out, "providers", "proxied", "api_key"))
 	assert.Equal(t, "${env:GOMODEL_PROVIDERS_PROXIED_PROXY_URL}", exportedValue(t, out, "providers", "proxied", "proxy_url"))
 	assert.Contains(t, out, "- http://egress-a:3128")
-	assert.Contains(t, out, `- "${env:GOMODEL_PROVIDERS_ACCOUNTS_API_KEY_PROXY_URLS_1}"`)
+	assert.Contains(t, out, `- "${env:GOMODEL_PROVIDERS_ACCOUNTS_PROXY_URL_1}"`)
 	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass", "sk-second-account"} {
 		assert.NotContains(t, out, secret)
 	}
@@ -309,6 +309,7 @@ var credentialFieldName = regexp.MustCompile(`(?i)(key|token|secret|password|cre
 var plainCredentialLookalikes = map[string]bool{
 	"server.user_path_header":                           true,
 	"server.auth_key_prefix":                            true,
+	"server.api_key_deletion_policy":                    true,
 	"server.client_ip_header":                           true,
 	"cache.model.redis.key":                             true,
 	"cache.response.simple.redis.key":                   true,

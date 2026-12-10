@@ -145,6 +145,9 @@ type DashboardConfigResponse struct {
 	// reads user paths from (server.user_path_header), so the Playground sends
 	// the header this deployment actually honors.
 	UserPathHeader string `json:"USER_PATH_HEADER,omitempty"`
+	// APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API
+	// Keys page hides deactivated keys or offers a permanent delete to match.
+	APIKeyDeletionPolicy string `json:"API_KEY_DELETION_POLICY,omitempty"`
 	// The license a distribution registered (ext.License), so the sidebar
 	// shows its badge and the days left. Times are RFC 3339 in UTC, windows
 	// whole days; all are empty for open-source builds.
@@ -516,6 +519,7 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		MCPToolDiscovery:       strings.TrimSpace(values.MCPToolDiscovery),
 		VirtualModelStrategies: strings.TrimSpace(values.VirtualModelStrategies),
 		UserPathHeader:         strings.TrimSpace(values.UserPathHeader),
+		APIKeyDeletionPolicy:   strings.TrimSpace(values.APIKeyDeletionPolicy),
 		LicenseBadge:           strings.TrimSpace(values.LicenseBadge),
 		LicenseTrial:           strings.TrimSpace(values.LicenseTrial),
 		LicenseExpiresAt:       strings.TrimSpace(values.LicenseExpiresAt),

@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // RawProviderConfig is the YAML-sourced provider configuration before env var
 // overrides, credential filtering, or resilience merging. Exported so the
 // providers package can resolve it into a fully-configured ProviderConfig.
@@ -35,17 +37,11 @@ type RawProviderConfig struct {
 	// Vertex AI backend uses them; nil sends none. VERTEX_LABELS
 	// ("key=value,key=value") replaces them.
 	VertexLabels map[string]string `yaml:"vertex_labels"`
-	// ProxyURL sends this provider's upstream traffic through an HTTP, HTTPS,
-	// or SOCKS5 proxy ("http://proxy:3128", "socks5://user:pass@host:1080").
-	// Empty keeps the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY
-	// behaviour. Set it via `proxy_url:` or `<PROVIDER>_PROXY_URL`.
-	ProxyURL string `yaml:"proxy_url" export:"url"`
-	// APIKeyProxyURLs gives API keys their own proxy, for a provider holding
-	// the keys of several accounts that must each leave through their own
-	// egress. Entry i is the proxy of `api_keys[i]`; an empty entry, a missing
-	// one, and `api_key` use ProxyURL. Set it via `api_key_proxy_urls:` or
-	// `<PROVIDER>_PROXY_URL_<n>` for `<PROVIDER>_API_KEY_<n>`.
-	APIKeyProxyURLs []string `yaml:"api_key_proxy_urls" export:"url"`
+	// Proxy is `proxy_url`: the outbound proxy of the provider's own
+	// connections, or one per API key. Empty keeps the process-wide
+	// HTTP_PROXY / HTTPS_PROXY / NO_PROXY behaviour. Semantic-cache embeddings
+	// and built-in MCP servers always use the process-wide settings.
+	Proxy ProviderProxy `yaml:"proxy_url" export:"url"`
 	// InferenceObjective is the trusted llm-d InferenceObjective name injected
 	// into outbound requests. It is ignored by provider types other than llmd.
 	InferenceObjective string `yaml:"inference_objective"`
@@ -68,6 +64,21 @@ type RawProviderConfig struct {
 	// Supported by the openai and anthropic types. An API key, when also set,
 	// wins, matching the official SDKs.
 	WorkloadIdentity WorkloadIdentityConfig `yaml:"workload_identity"`
+}
+
+// HasProxy reports whether the provider sets a proxy, for the provider or for
+// any of its API keys. Blank values do not count, as provider resolution
+// trims them.
+func (p RawProviderConfig) HasProxy() bool {
+	if strings.TrimSpace(p.Proxy.URL) != "" {
+		return true
+	}
+	for _, proxy := range p.Proxy.KeyURLs {
+		if strings.TrimSpace(proxy) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // WorkloadIdentityConfig configures workload identity federation: the gateway

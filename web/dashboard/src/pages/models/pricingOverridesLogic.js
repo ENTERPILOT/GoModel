@@ -223,7 +223,7 @@ export function buildPricingOverridePayload(rows, preservedTiers) {
       return { error: m.models_price_unique_type() };
     }
     seen.add(field);
-    const raw = String(row.value || "").trim();
+    const raw = String(row.value ?? "").trim();
     if (raw === "") {
       return { error: m.models_price_enter_value({ field: pricingFieldLabel(field) }) };
     }
