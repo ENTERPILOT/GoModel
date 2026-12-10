@@ -13,17 +13,20 @@ const defaultRecalculationBatchSize = 500
 
 // RecalculatePricing updates matching usage rows with costs computed from the
 // supplied pricing resolver. Rows are read in id order, one batch at a time,
-// inside a single transaction.
+// and each batch commits in its own transaction: one transaction for the
+// whole run would hold SQLite's only connection, and PostgreSQL's row locks,
+// until the last row. A run that fails keeps the batches it committed.
 func (s *SQLStore) RecalculatePricing(ctx context.Context, params RecalculatePricingParams, resolver PricingResolver) (RecalculatePricingResult, error) {
 	if err := recalculatePricingUnavailable(resolver); err != nil {
 		return RecalculatePricingResult{}, err
 	}
 	params = normalizedRecalculatePricingParams(params)
 
-	result := RecalculatePricingResult{}
-	err := s.db.InTx(ctx, func(q sqlx.Querier) error {
-		lastID := ""
-		for {
+	total := RecalculatePricingResult{}
+	lastID := ""
+	for {
+		result := RecalculatePricingResult{}
+		err := s.db.InTx(ctx, func(q sqlx.Querier) error {
 			entries, err := s.recalculationEntries(ctx, q, params, lastID)
 			if err != nil {
 				return err
@@ -53,12 +56,16 @@ func (s *SQLStore) RecalculatePricing(ctx context.Context, params RecalculatePri
 				updateRecalculatePricingResult(&result, update)
 			}
 			lastID = entries[len(entries)-1].ID
+			return nil
+		})
+		if err != nil {
+			return RecalculatePricingResult{}, fmt.Errorf("recalculate usage pricing after %d committed rows: %w", total.Matched, err)
 		}
-	})
-	if err != nil {
-		return RecalculatePricingResult{}, fmt.Errorf("recalculate usage pricing: %w", err)
+		if result.Matched == 0 {
+			return finalizeRecalculatePricingResult(total), nil
+		}
+		addRecalculatePricingResult(&total, result)
 	}
-	return finalizeRecalculatePricingResult(result), nil
 }
 
 func (s *SQLStore) recalculationEntries(ctx context.Context, q sqlx.Querier, params RecalculatePricingParams, lastID string) ([]recalculationEntry, error) {
