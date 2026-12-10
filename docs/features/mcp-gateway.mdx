@@ -559,7 +559,8 @@ current.
   and one set of arguments. Key order and whitespace do not matter; the
   upstream receives the arguments with sorted keys. Changing the server's URL,
   headers, or TTL, or signing in again with OAuth, starts from an empty cache.
-  A server whose OAuth sign-in has expired is not answered from the cache.
+  A server whose OAuth sign-in has expired or needs attention is not answered
+  from the cache.
 - **Entries are shared between callers.** Every client reaches a server with
   the server's own credentials, so a result does not depend on who asks. User
   paths and tool filters are still checked on every call, before the cache is

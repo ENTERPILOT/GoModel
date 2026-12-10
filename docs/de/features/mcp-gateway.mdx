@@ -590,8 +590,8 @@ aktuell sein müssen, bleibt es aus.
   Tool und ein Satz Argumente. Schlüsselreihenfolge und Leerraum spielen keine Rolle;
   der Upstream erhält die Argumente mit sortierten Schlüsseln. Eine geänderte URL,
   geänderte Header, eine geänderte TTL oder eine erneute OAuth-Anmeldung beginnen mit
-  einem leeren Cache. Ein Server, dessen OAuth-Anmeldung abgelaufen ist, wird nicht
-  aus dem Cache beantwortet.
+  einem leeren Cache. Ein Server, dessen OAuth-Anmeldung abgelaufen ist oder geprüft
+  werden muss, wird nicht aus dem Cache beantwortet.
 - **Einträge werden von allen Aufrufern geteilt.** Jeder Client erreicht einen Server
   mit den Zugangsdaten des Servers, das Ergebnis hängt also nicht davon ab, wer fragt.
   User-Paths und Tool-Filter werden weiterhin bei jedem Aufruf geprüft, bevor der
