@@ -35,6 +35,11 @@ const (
 	// MinIDSaltLength is the shortest id_salt, counted in characters, that a
 	// hashed format accepts.
 	MinIDSaltLength = 16
+	// IDSaltScopeInstance keys every request's IDs with the configured
+	// id_salt; IDSaltScopeUserPath keys them with a salt derived from it and
+	// the request's user path.
+	IDSaltScopeInstance = "instance"
+	IDSaltScopeUserPath = "user_path"
 )
 
 // settings is the validated configuration.
@@ -51,9 +56,13 @@ type settings struct {
 	action           string
 	operator         string
 	placeholders     *placeholderFormat
-	// idSalt keys the placeholders of a hashed format ({id}).
-	idSalt  []byte
-	restore bool
+	// idSalt keys the placeholders of a hashed format ({id}). With the
+	// user_path scope it is the master secret each request's key is derived
+	// from; see idSaltFor.
+	idSalt []byte
+	// idSaltScope is instance or user_path: see idSaltFor.
+	idSaltScope string
+	restore     bool
 	// restoreRoles are the prompt roles whose values come back; the default
 	// list unless restoreRolesSet. See [roleFilter].
 	restoreRoles    map[pluginapi.Role]bool
@@ -104,9 +113,17 @@ func decodeConfig(raw json.RawMessage) (settings, error) {
 		return settings{}, err
 	}
 	salt := strings.TrimSpace(cfg.String("id_salt", ""))
+	scope := strings.TrimSpace(cfg.String("id_salt_scope", ""))
+	if scope == "" {
+		scope = IDSaltScopeInstance
+	}
 	if err := cfg.Err(); err != nil {
 		return settings{}, err
 	}
+	if scope != IDSaltScopeInstance && scope != IDSaltScopeUserPath {
+		return settings{}, fmt.Errorf("%s: id_salt_scope must be %s or %s, not %q", Name, IDSaltScopeInstance, IDSaltScopeUserPath, scope)
+	}
+	s.idSaltScope = scope
 	if s.placeholders, err = parsePlaceholderFormat(format); err != nil {
 		return settings{}, fmt.Errorf("%s: placeholder_format %w", Name, err)
 	}

@@ -160,11 +160,7 @@ func (m *mapping) restoreWith(text string, f roleFilter, raw bool) (string, int)
 	if m == nil || !m.format.mayContain(text) {
 		return text, 0
 	}
-	pattern := m.format.text
-	if raw {
-		pattern = m.format.json
-	}
-	matches := pattern.FindAllStringSubmatchIndex(text, -1)
+	matches := m.format.rx(raw).FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return text, 0
 	}
@@ -179,7 +175,7 @@ func (m *mapping) restoreWith(text string, f roleFilter, raw bool) (string, int)
 		}
 		// In JSON, a match starting with a backslash that is itself
 		// escaped is literal text ("\\u003c..."), not an escape.
-		if raw && text[loc[0]] == '\\' && escapedAt(text, loc[0]) {
+		if raw && escapedLiteral(text, loc) {
 			continue
 		}
 		value := m.byPlaceholder[key]
@@ -234,4 +230,22 @@ func placeholderID(salt []byte, entity, value string) string {
 	mac.Write([]byte(value))
 	sum := mac.Sum(nil)
 	return strings.ToLower(base32.StdEncoding.EncodeToString(sum[:8])[:idLength])
+}
+
+// idSaltFor returns the key of one request. With the instance scope it is
+// the configured salt. With the user_path scope it is derived from the salt
+// and the request's user path — HKDF-Expand (RFC 5869), one block: PRK is
+// id_salt, info is a label and the path — so the same value has different
+// IDs for different clients and the same ID within one. A request without
+// a user path (the master key) is its own client.
+func (s *settings) idSaltFor(userPath string) []byte {
+	if s.idSaltScope != IDSaltScopeUserPath {
+		return s.idSalt
+	}
+	mac := hmac.New(sha256.New, s.idSalt)
+	mac.Write([]byte("gomodel/presidio/id_salt/v1"))
+	mac.Write([]byte{0})
+	mac.Write([]byte(userPath))
+	mac.Write([]byte{1})
+	return mac.Sum(nil)
 }
