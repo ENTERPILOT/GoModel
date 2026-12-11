@@ -129,6 +129,7 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.PUT("/auth-keys/:id/name", h.UpdateAuthKeyName, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/labels", h.UpdateAuthKeyLabels, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/allowed-models", h.UpdateAuthKeyAllowedModels, can(ext.AdminKeysWrite))
+	g.PUT("/auth-keys/:id/allowed-mcp", h.UpdateAuthKeyAllowedMCP, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/api-access", h.UpdateAuthKeyAPIAccess, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/dashboard-access", h.UpdateAuthKeyDashboardAccess, grantAccess)
 	g.PUT("/auth-keys/:id/passthrough-access", h.UpdateAuthKeyPassthroughAccess, grantAccess)

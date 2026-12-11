@@ -12,6 +12,7 @@ export function defaultAuthKeyForm() {
     user_path: "",
     labels: "",
     allowed_models: [],
+    allowed_mcp: [],
     api_access_groups: ["standard"],
     api_access_patterns: "",
     expires_at: "",
@@ -143,6 +144,25 @@ export function authKeySelectorOptions(models, virtualModels = []) {
   );
 }
 
+// parseAuthKeyAllowedMCP turns the MCP access field (a list from the
+// multi-select, or comma/newline-separated text) into the `allowed_mcp`
+// payload: "server/*" or "server/tool" selectors.
+export function parseAuthKeyAllowedMCP(value) {
+  return parseModelSelectors(value);
+}
+
+// authKeyMCPSelectorOptions builds the MCP access picker: one whole-server
+// selector per MCP server slug, sorted. Single tools are typed in as
+// "server/tool" through the picker's custom entry.
+export function authKeyMCPSelectorOptions(slugs) {
+  const list = [...new Set((Array.isArray(slugs) ? slugs : []).filter(Boolean))].sort();
+  return list.map((name) => ({
+    value: name + "/*",
+    label: name + "/*",
+    description: m.api_keys_allowed_mcp_server_all({ name }),
+  }));
+}
+
 // parseAuthKeyLabels splits a comma-separated label string into a trimmed,
 // de-duplicated list (order preserved).
 export function parseAuthKeyLabels(value) {
@@ -221,6 +241,7 @@ export function buildCreateAuthKeyPayload(form) {
   const userPath = normalizeAuthKeyUserPath(source.user_path);
   const labels = parseAuthKeyLabels(source.labels);
   const allowedModels = parseAuthKeyAllowedModels(source.allowed_models);
+  const allowedMCP = parseAuthKeyAllowedMCP(source.allowed_mcp);
   const apiAccess = buildAPIAccess(source.api_access_groups, source.api_access_patterns);
   if (apiAccess.error) {
     return { error: apiAccess.error };
@@ -231,6 +252,7 @@ export function buildCreateAuthKeyPayload(form) {
     user_path: userPath || undefined,
     labels: labels.length ? labels : undefined,
     allowed_models: allowedModels.length ? allowedModels : undefined,
+    allowed_mcp: allowedMCP.length ? allowedMCP : undefined,
     api_access: apiAccess.access,
   };
   if (source.expires_at) {
@@ -305,6 +327,7 @@ function authKeySearchFields(key) {
     key.redacted_value,
     ...(key.labels || []),
     ...(key.allowed_models || []),
+    ...(key.allowed_mcp || []),
   ].filter(Boolean);
 }
 

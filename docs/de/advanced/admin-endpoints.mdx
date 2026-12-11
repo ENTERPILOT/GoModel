@@ -85,6 +85,15 @@ keine Beschränkung auf Key-Ebene) oder nachträglich mit
 eine explizit leere Liste hebt die Beschränkung auf Key-Ebene auf; ein fehlendes Feld wird abgelehnt). Allowlists auf Gruppen- und
 Benutzerebene verwalten Sie über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
 
+Beschränken Sie, welche MCP-Server und Tools ein Key über das
+[MCP-Gateway](/de/features/mcp-gateway#pro-api-key-begrenzen-was-genutzt-werden-kann) erreicht, mit dem
+optionalen Feld `allowed_mcp` bei `POST /admin/auth-keys` oder nachträglich mit
+`PUT /admin/auth-keys/<key-id>/allowed-mcp`
+(`{"allowed_mcp": ["github/*", "exa/web_search_exa"]}`). `server/*` gewährt einen
+ganzen Server und `server/tool` ein einzelnes Tool; ein reines `server` wird als
+`server/*` gespeichert. Bei `PUT` hebt eine explizit leere Liste die Beschränkung auf;
+ein fehlendes Feld wird abgelehnt.
+
 Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benennen Sie
 einen Key mit `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`)
 um; die Antwort enthält den aktualisierten Key. Der Name wird wie beim Erstellen
@@ -186,7 +195,7 @@ curl -X POST http://localhost:8080/admin/auth-keys/import \
 ```
 
 Der Endpunkt akzeptiert dieselben optionalen Felder wie `POST /admin/auth-keys` (`description`,
-`user_path`, `labels`, `allowed_models`, `api_access`, `expires_at`) und
+`user_path`, `labels`, `allowed_models`, `allowed_mcp`, `api_access`, `expires_at`) und
 antwortet mit `201` und dem Key, der dann `"imported_from": "litellm"` anzeigt.
 `redacted_value` ist der `key_name` von LiteLLM, etwa `sk-...k6Hd`, und lautet standardmäßig
 `sk-...`. Ein Eintrag in `allowed_models`, der ein virtuelles Modell benennt, bleibt unverändert,
@@ -198,8 +207,8 @@ würde. Nur ein solcher Eintrag wird einmalig aufgelöst; ein beibehaltener Name
 virtuellen Modell, wenn sich dessen Ziele ändern. Routet dieses virtuelle Modell nirgendwohin,
 wird der Import mit `400` abgelehnt.
 Der Import eines bereits früher importierten Tokens aktualisiert stattdessen diesen Key und
-antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. API-Zugriff
-und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
+antwortet mit `200`: Name, Pfad, Labels, erlaubte Modelle und Ablaufdatum. API-Zugriff,
+MCP-Zugriff und eine Deaktivierung bleiben unverändert. `"enabled": false` kennzeichnet einen Key, den die
 Quelle gesperrt hat: Ein früherer Import wird deaktiviert und ansonsten nicht verändert,
 und ein nie importierter Key wird nicht erstellt (`204`). Ein Hash, der zu einem von GoModel ausgestellten Key gehört, liefert `409`
 mit dem Code `auth_key_exists`.
@@ -245,11 +254,14 @@ Für einen bereichsbeschränkten Admin gilt:
 - Neue API-Keys und Benutzerrichtlinien verwenden standardmäßig die Wurzel des Bereichs und können nicht
   außerhalb davon erstellt werden. Auf diese Weise erstellte Keys mit Dashboard-Zugriff sind ihrerseits
   bereichsbeschränkte Admins dieses Teilbaums.
-- Ein Key kann seinen eigenen Namen, seine Labels, erlaubten Modelle oder Zugriffs-Flags nicht ändern
+- Ein Key kann seinen eigenen Namen, seine Labels, erlaubten Modelle, seinen MCP-Zugriff oder seine Zugriffs-Flags nicht ändern
   (`403 auth_key_self_update`); er kann sich aber weiterhin selbst deaktivieren. Ein Key mit
   erlaubten Modellen kann den Keys, die er erstellt oder bearbeitet, nur Modelle geben, die ihm selbst
   erlaubt sind: `openai/*` kann `openai/gpt-4o-mini` vergeben, aber weder
   `anthropic/*` noch einen unbeschränkten Key (`403 allowed_models_out_of_scope`).
+  Für `allowed_mcp` gilt dieselbe Regel: `github/*` kann `github/create_issue`
+  vergeben, aber weder `jira/*` noch einen unbeschränkten Key
+  (`403 allowed_mcp_out_of_scope`).
   Diese Regeln gelten auch für globale Keys, die außerdem keinen Key mit
   umfassenderen Modellen importieren und ihr eigenes Token nicht erneut importieren können, außer mit
   `"enabled": false`, um es zu deaktivieren.
@@ -285,7 +297,7 @@ aber nur auf ihrem eigenen Pfad verwalten.
 | `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
 | `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
 | `keys:read` | `GET /admin/auth-keys` |
-| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/api-access` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/allowed-mcp`, `/api-access` |
 | `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |

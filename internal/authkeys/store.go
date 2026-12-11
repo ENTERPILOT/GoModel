@@ -63,6 +63,7 @@ type Store interface {
 	UpdateName(ctx context.Context, id, name string, now time.Time) error
 	UpdateLabels(ctx context.Context, id string, labels []string, now time.Time) error
 	UpdateAllowedModels(ctx context.Context, id string, allowedModels []string, now time.Time) error
+	UpdateAllowedMCP(ctx context.Context, id string, allowedMCP []string, now time.Time) error
 	// UpdateAPIAccess gives the key with seen.ID the list apiAccess and the
 	// two flags derived from it, only while its stored user path, list and
 	// flags are still those of seen: the caller was authorized for that key,
@@ -109,6 +110,7 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.UserPath = userPath
 	input.Labels = core.MergeLabels(input.Labels)
 	input.AllowedModels = NormalizeAllowedModels(input.AllowedModels)
+	input.AllowedMCP = NormalizeAllowedModels(input.AllowedMCP)
 	access, err := NormalizeAPIAccess(input.APIAccess)
 	if err != nil {
 		return CreateInput{}, err
