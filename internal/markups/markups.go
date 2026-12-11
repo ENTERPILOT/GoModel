@@ -142,7 +142,7 @@ func (s *Service) Apply(entry *usage.UsageEntry) {
 		entry.BilledCost = new(0.0)
 		return
 	}
-	if r, ok := s.match(entry.UserPath, entryProvider(entry), entry.RoutedModel, entry.Model); ok {
+	if r, ok := s.match(entry.UserPath, entryProvider(entry), entry.ResolvedModel, entry.Model); ok {
 		percent := r.percent
 		entry.MarkupPercent = &percent
 		entry.MarkupSelector = r.selector

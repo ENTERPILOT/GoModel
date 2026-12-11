@@ -186,11 +186,14 @@ Die Neuberechnung ermittelt die gespeicherten Kosten der passenden Nutzungszeile
 
 Die Neuberechnung bepreist die abgerechneten Kosten mit dem Aufschlag neu, zu dem jede Zeile abgerechnet wurde, und rechnet Cache-Treffer gemäß dem aktuellen `bill_cache_hits` ab. Zeilen, die vor der Einführung von Aufschlägen erfasst wurden, werden zu ihren Provider-Kosten abgerechnet. Solange Aufschläge deaktiviert sind, lässt die Neuberechnung die abgerechneten Kosten unverändert.
 
+Jede Zeile wird nach dem Modell bepreist, zu dem GoModel den Request aufgelöst hat, und danach nach dem Modell, mit dem der Provider geantwortet hat. Beide unterscheiden sich, wenn ein Provider eine andere ID meldet als die konfigurierte, etwa eine vLLM-Modell-ID hinter einem konfigurierten Namen oder einen datierten Snapshot. Eine solche Zeile speichert beide, als `resolved_model` und `model`, sodass ein Override auf den konfigurierten Namen weiterhin greift. Zeilen, die vor der Einführung von `resolved_model` geschrieben wurden, werden allein nach `model` bepreist.
+
 <Warning>
-  Die Neuberechnung **überschreibt** die Kostenfelder jeder passenden Zeile und
-  **löscht** die Kosten jeder Zeile, deren Modell sich nicht mehr in Preise
-  auflösen lässt. Das Ergebnis meldet, wie vielen Zeilen weiterhin Preise
-  fehlen. Token-Anzahlen werden nie verändert.
+  Die Neuberechnung **überschreibt** die Kostenfelder jeder passenden Zeile,
+  die sich mit den aktuellen Preisen bepreisen lässt. Eine Zeile mit
+  gespeicherten Kosten, auf die kein Preis passt, **behält** diese Kosten und
+  wird nicht verändert; das Ergebnis meldet, wie vielen Zeilen Preise fehlen.
+  Token-Anzahlen werden nie verändert.
 </Warning>
 
 ## Kosten pro aktivem Nutzer (Benchmark)

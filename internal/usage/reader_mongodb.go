@@ -22,6 +22,7 @@ type mongoUsageLogRow struct {
 	ProviderID             string         `bson:"provider_id"`
 	Timestamp              time.Time      `bson:"timestamp"`
 	Model                  string         `bson:"model"`
+	ResolvedModel          string         `bson:"resolved_model"`
 	Provider               string         `bson:"provider"`
 	ProviderName           string         `bson:"provider_name"`
 	Endpoint               string         `bson:"endpoint"`
@@ -75,6 +76,7 @@ func (row mongoUsageLogRow) toUsageLogEntry() UsageLogEntry {
 		ProviderID:             row.ProviderID,
 		Timestamp:              row.Timestamp,
 		Model:                  row.Model,
+		ResolvedModel:          row.ResolvedModel,
 		Provider:               row.Provider,
 		ProviderName:           displayUsageProviderName(row.ProviderName, row.Provider),
 		Endpoint:               row.Endpoint,

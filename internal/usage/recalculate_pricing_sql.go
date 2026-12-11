@@ -33,6 +33,10 @@ func (s *SQLStore) RecalculatePricing(ctx context.Context, params RecalculatePri
 			}
 			for _, entry := range entries {
 				update := recalculateEntryCosts(entry, resolver)
+				updateRecalculatePricingResult(&result, update)
+				if update.KeepStored {
+					continue
+				}
 				if _, err := q.Exec(ctx, `
 					UPDATE usage
 					SET input_cost = ?, output_cost = ?, total_cost = ?, rewrite_cost_saved = ?, billed_cost = CASE WHEN ? THEN billed_cost ELSE ? END, cost_source = ?, costs_calculation_caveat = ?
@@ -50,7 +54,6 @@ func (s *SQLStore) RecalculatePricing(ctx context.Context, params RecalculatePri
 				); err != nil {
 					return fmt.Errorf("update usage cost %s: %w", update.ID, err)
 				}
-				updateRecalculatePricingResult(&result, update)
 			}
 			lastID = entries[len(entries)-1].ID
 		}
@@ -77,7 +80,8 @@ func (s *SQLStore) recalculationEntries(ctx context.Context, q sqlx.Querier, par
 	args = append(args, batchSize)
 
 	rows, err := q.Query(ctx, `
-		SELECT id, timestamp, model, provider, provider_name, endpoint, input_tokens, output_tokens, total_tokens, rewrite_tokens_saved, raw_data, COALESCE(costs_calculation_caveat, ''), COALESCE(cache_type, ''), markup_percent, billable
+		SELECT id, timestamp, model, provider, provider_name, endpoint, input_tokens, output_tokens, total_tokens, rewrite_tokens_saved, raw_data, COALESCE(costs_calculation_caveat, ''), COALESCE(cache_type, ''), markup_percent, billable,
+			COALESCE(resolved_model, ''), (input_cost IS NOT NULL OR output_cost IS NOT NULL OR total_cost IS NOT NULL)
 		FROM usage`+sqlutil.BuildWhereClause(conditions)+`
 		ORDER BY id
 		LIMIT ?`+s.dialect.lockRows, args...)
@@ -108,6 +112,8 @@ func (s *SQLStore) recalculationEntries(ctx context.Context, q sqlx.Querier, par
 			&entry.CacheType,
 			&entry.MarkupPercent,
 			&billable,
+			&entry.ResolvedModel,
+			&entry.HasCost,
 		); err != nil {
 			return nil, fmt.Errorf("scan usage cost row: %w", err)
 		}

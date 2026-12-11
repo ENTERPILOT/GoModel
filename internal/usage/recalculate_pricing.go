@@ -32,7 +32,9 @@ type Billing struct {
 	BillCacheHits bool
 }
 
-// RecalculatePricingResult summarizes a pricing recalculation run.
+// RecalculatePricingResult summarizes a pricing recalculation run. Matched
+// counts every selected row and Recalculated the ones rewritten; the rest had
+// a cost that current pricing cannot reproduce, and kept it.
 type RecalculatePricingResult struct {
 	Status         string `json:"status"`
 	Matched        int64  `json:"matched"`
@@ -50,8 +52,13 @@ type recalculationEntry struct {
 	ID string
 	// Timestamp selects the time-of-day pricing window the row fell in; a zero
 	// value prices the row at the base (standard) rates.
-	Timestamp          time.Time
-	Model              string
+	Timestamp time.Time
+	Model     string
+	// ResolvedModel is the model the gateway resolved the request to, stored
+	// only when it differs from Model. Pricing is looked up by it first.
+	ResolvedModel string
+	// HasCost reports whether the stored row carries any cost.
+	HasCost            bool
 	Provider           string
 	ProviderName       string
 	Endpoint           string
@@ -85,6 +92,9 @@ type recalculationUpdate struct {
 	CostSource     string
 	Caveat         string
 	HasPricing     bool
+	// KeepStored leaves the whole row as stored: it has a cost and nothing
+	// can price it now, so rewriting it would only erase that cost.
+	KeepStored bool
 }
 
 func normalizedRecalculatePricingParams(params RecalculatePricingParams) RecalculatePricingParams {
@@ -97,10 +107,7 @@ func normalizedRecalculatePricingParams(params RecalculatePricingParams) Recalcu
 
 func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) recalculationUpdate {
 	pricingProvider := effectiveRecalculationPricingProvider(entry.Provider, entry.ProviderName)
-	var pricing *core.ModelPricing
-	if resolver != nil {
-		pricing = resolver.ResolvePricing(entry.Model, pricingProvider)
-	}
+	pricing := resolveRecalculationPricing(entry, resolver, pricingProvider)
 	effectivePricing := pricingForEndpoint(pricing.AtTime(entry.Timestamp), entry.Endpoint)
 	outputTokens := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
 	result := CalculateUsageCost(entry.InputTokens, outputTokens, entry.RawData, entry.Provider, effectivePricing)
@@ -112,6 +119,7 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			caveat = retained + "; " + caveat
 		}
 	}
+	hasPricing := result.TotalCost != nil || result.InputCost != nil || result.OutputCost != nil
 	return recalculationUpdate{
 		ID:         entry.ID,
 		InputCost:  result.InputCost,
@@ -130,8 +138,23 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 		KeepBilledCost: !entry.Billing.Enabled,
 		CostSource:     result.Source,
 		Caveat:         caveat,
-		HasPricing:     result.TotalCost != nil || result.InputCost != nil || result.OutputCost != nil,
+		HasPricing:     hasPricing,
+		KeepStored:     !hasPricing && entry.HasCost,
 	}
+}
+
+// resolveRecalculationPricing prices a stored row the way the request was
+// priced: by the model the gateway resolved it to, then by the model that
+// answered. A row that stores no resolved model has only the answering one.
+func resolveRecalculationPricing(entry recalculationEntry, resolver PricingResolver, pricingProvider string) *core.ModelPricing {
+	if resolver == nil {
+		return nil
+	}
+	resolvedModel := strings.TrimSpace(entry.ResolvedModel)
+	if resolvedModel == "" {
+		return resolver.ResolvePricing(entry.Model, pricingProvider)
+	}
+	return ResolveServedModelPricing(resolver, resolvedModel, pricingProvider, func() string { return entry.Model })
 }
 
 func effectiveRecalculationPricingProvider(provider, providerName string) string {
@@ -143,7 +166,9 @@ func effectiveRecalculationPricingProvider(provider, providerName string) string
 
 func updateRecalculatePricingResult(result *RecalculatePricingResult, update recalculationUpdate) {
 	result.Matched++
-	result.Recalculated++
+	if !update.KeepStored {
+		result.Recalculated++
+	}
 	if update.HasPricing {
 		result.WithPricing++
 	} else {

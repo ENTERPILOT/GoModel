@@ -1157,6 +1157,7 @@ func usagePreviewFromEntry(entry *usage.UsageEntry) usage.UsageLogEntry {
 		ProviderID:             entry.ProviderID,
 		Timestamp:              entry.Timestamp.UTC(),
 		Model:                  entry.Model,
+		ResolvedModel:          usage.DistinctResolvedModel(entry.ResolvedModel, entry.Model),
 		Provider:               entry.Provider,
 		ProviderName:           entry.ProviderName,
 		Endpoint:               entry.Endpoint,

@@ -715,6 +715,29 @@ func TestRequestLogPreviewRemainsPendingUntilFlush(t *testing.T) {
 	require.False(t, failed.LivePending)
 }
 
+// A live row carries resolved_model exactly as the stored row will: only when
+// it differs from the answering model.
+func TestUsagePreviewCarriesDistinctResolvedModel(t *testing.T) {
+	tests := []struct {
+		name          string
+		resolvedModel string
+		want          string
+	}{
+		{name: "differs from the answering model", resolvedModel: " qwen4-35b-a3b ", want: "qwen4-35b-a3b"},
+		{name: "repeats the answering model", resolvedModel: "Qwen/Qwen4-35B-A3B-FP8"},
+		{name: "not recorded"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			preview := usagePreviewFromEntry(&usage.UsageEntry{
+				ID: "usage-1", Timestamp: time.Now(),
+				Model: "Qwen/Qwen4-35B-A3B-FP8", ResolvedModel: tt.resolvedModel,
+			})
+			require.Equal(t, tt.want, preview.ResolvedModel)
+		})
+	}
+}
+
 func TestUsagePreviewIncludesRawData(t *testing.T) {
 	rawData := map[string]any{
 		"prompt_cached_tokens": 150,

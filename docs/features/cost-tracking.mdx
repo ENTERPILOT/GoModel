@@ -183,11 +183,13 @@ Recalculating recomputes the stored cost of matching usage rows from current pri
 
 Recalculation reprices billed cost with the markup each row was billed at, and bills cache hits according to the current `bill_cache_hits`. Rows recorded before markups existed are billed at their provider cost. While markups are disabled, recalculation leaves billed cost unchanged.
 
+Each row is priced by the model GoModel resolved the request to, then by the model the provider answered with. They differ when a provider reports another ID than the one you configured, such as a vLLM model ID behind a configured name or a dated snapshot. Such a row stores both, as `resolved_model` and `model`, so an override keyed on the configured name still applies. Rows written before `resolved_model` existed are priced by `model` alone.
+
 <Warning>
-  Recalculation **overwrites** the cost fields of every matching row, and
-  **clears** the cost of any row whose model no longer resolves to pricing. The
-  result reports how many rows still lack pricing. Token counts are never
-  modified.
+  Recalculation **overwrites** the cost fields of every matching row that
+  current pricing can price. A row with a stored cost that no pricing matches
+  **keeps** that cost and is not rewritten; the result reports how many rows
+  lack pricing. Token counts are never modified.
 </Warning>
 
 ## Cost per active user (benchmark)

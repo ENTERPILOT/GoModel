@@ -71,7 +71,7 @@ func newUsageHitRecorder(logger usage.LoggerInterface, pricingResolver usage.Pri
 			return nil
 		}
 		entry.ProviderName = providerName
-		entry.RoutedModel = model
+		entry.ResolvedModel = model
 		entry.UserPath = core.UserPathFromContext(ctx)
 		entry.SessionID = core.SessionIDFromContext(ctx)
 		entry.AuthKeyID = core.GetAuthKeyID(ctx)

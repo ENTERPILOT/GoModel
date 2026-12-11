@@ -17,7 +17,7 @@ func TestNewSample(t *testing.T) {
 		{
 			name: "plain call with provider and billed cost",
 			entry: usage.UsageEntry{
-				Provider: "openai", ProviderName: "openai-eu", Model: "gpt-5", RoutedModel: "gpt-5-latest",
+				Provider: "openai", ProviderName: "openai-eu", Model: "gpt-5", ResolvedModel: "gpt-5-latest",
 				Endpoint: "/v1/chat/completions", InputTokens: 100, OutputTokens: 20,
 				TotalCost: new(0.4), BilledCost: new(0.5),
 			},
@@ -172,7 +172,7 @@ func TestSampleEmpty(t *testing.T) {
 // that is not, and OTLP fails the whole export.
 func TestNewSampleReplacesInvalidUTF8(t *testing.T) {
 	sample := newSample(&usage.UsageEntry{
-		ProviderName: "openai\xff", Provider: "openai\xfe", Model: " gpt\xff4 ", RoutedModel: "\xffalias", InputTokens: 1,
+		ProviderName: "openai\xff", Provider: "openai\xfe", Model: " gpt\xff4 ", ResolvedModel: "\xffalias", InputTokens: 1,
 	})
 
 	assert.Equal(t, "openai\uFFFD", sample.Provider)

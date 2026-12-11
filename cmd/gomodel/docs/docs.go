@@ -16369,6 +16369,10 @@ const docTemplate = `{
                 "request_id": {
                     "type": "string"
                 },
+                "resolved_model": {
+                    "description": "ResolvedModel is the model the gateway resolved the request to; omitted\nwhen it equals Model, the name the provider answered with.",
+                    "type": "string"
+                },
                 "rewrite_cost_saved": {
                     "type": "number"
                 },

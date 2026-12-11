@@ -183,11 +183,13 @@ Przeliczanie ponownie oblicza zapisany koszt pasujących wierszy użycia według
 
 Przeliczanie ponownie wycenia koszt rozliczeniowy z narzutem, z jakim rozliczono każdy wiersz, a cache hity rozlicza zgodnie z bieżącym `bill_cache_hits`. Wiersze zapisane przed wprowadzeniem narzutów są rozliczane według kosztu providera. Gdy narzuty są wyłączone, przeliczanie nie zmienia kosztu rozliczeniowego.
 
+Każdy wiersz jest wyceniany według modelu, do którego GoModel rozwiązał request, a następnie według modelu, którym odpowiedział provider. Różnią się, gdy provider zgłasza inny identyfikator niż skonfigurowany, na przykład identyfikator modelu vLLM za skonfigurowaną nazwą albo datowany snapshot. Taki wiersz zapisuje oba, jako `resolved_model` i `model`, więc nadpisanie przypisane do skonfigurowanej nazwy nadal działa. Wiersze zapisane przed wprowadzeniem `resolved_model` są wyceniane wyłącznie według `model`.
+
 <Warning>
-  Przeliczanie **nadpisuje** pola kosztów każdego pasującego wiersza i **czyści**
-  koszt każdego wiersza, którego modelu nie da się już powiązać z cennikiem. Wynik
-  podaje, ile wierszy nadal nie ma cennika. Liczby tokenów nigdy nie są
-  modyfikowane.
+  Przeliczanie **nadpisuje** pola kosztów każdego pasującego wiersza, który da
+  się wycenić według bieżącego cennika. Wiersz z zapisanym kosztem, do którego
+  nie pasuje żaden cennik, **zachowuje** ten koszt i nie jest zmieniany; wynik
+  podaje, ile wierszy nie ma cennika. Liczby tokenów nigdy nie są modyfikowane.
 </Warning>
 
 ## Koszt na aktywnego użytkownika (benchmark)
