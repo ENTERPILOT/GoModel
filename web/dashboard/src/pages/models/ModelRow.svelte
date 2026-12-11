@@ -34,6 +34,8 @@ import {
   import ModelDetails from "./ModelDetails.svelte";
   import { modelDetailsState } from "./modelDetails.svelte.js";
   import { rowHasModelDetails } from "./modelDetails.js";
+  import ModelTestButton from "./ModelTestButton.svelte";
+  import ModelTestResult from "./ModelTestResult.svelte";
   import {
     Activity,
     ArrowRight,
@@ -204,6 +206,7 @@ import {
           {m.models_upstream_timeouts()} <span class="mono font-size-md">{timeoutsLabel}</span>
         </div>
       {/if}
+      <ModelTestResult {row} />
     </div>
   </td>
   {#each columns as col, i (i)}
@@ -216,6 +219,7 @@ import {
     {#if row.is_alias}
       <div class="alias-actions-cell model-list-actions">
         <AccessToggle {row} />
+        <ModelTestButton {row} />
         {#if virtualModels.editable && aliasRowCanRemove(row)}
           <TableActionButton
             label={virtualModels.rowDeletingKey === row.key
@@ -241,6 +245,7 @@ import {
     {:else}
       <div class="alias-actions-cell model-list-actions">
         <AccessToggle {row} />
+        <ModelTestButton {row} />
         {#if pricingOverrides.editable}
           <TableActionButton
             label={pricingOverrides.modelPricingButtonLabel(m.models_model_pricing_for({ name: row.display_name }), pricingOverrides.hasModelPricingOverride(row))}
