@@ -1521,6 +1521,8 @@
   "providers_advanced": "高级设置",
   "providers_api_key": "API 密钥 {number}",
   "providers_remove_api_key": "移除 API 密钥 {number}",
+  "providers_api_key_description": "API 密钥 {number} 的描述",
+  "providers_api_key_description_placeholder": "描述（可选），例如：主密钥 — 聊天",
   "providers_add_key": "添加密钥",
   "providers_model_entry": "模型 {number}",
   "providers_remove_model": "移除模型 {number}",

@@ -1728,6 +1728,8 @@
   "providers_advanced": "Erweiterte Einstellungen",
   "providers_api_key": "API-Schlüssel {number}",
   "providers_remove_api_key": "API-Schlüssel {number} entfernen",
+  "providers_api_key_description": "Beschreibung von API-Schlüssel {number}",
+  "providers_api_key_description_placeholder": "Beschreibung (optional), z. B. Primär – Chat",
   "providers_add_key": "Schlüssel hinzufügen",
   "providers_model_entry": "Modell {number}",
   "providers_remove_model": "Modell {number} entfernen",

@@ -1728,6 +1728,8 @@
   "providers_advanced": "Advanced settings",
   "providers_api_key": "API key {number}",
   "providers_remove_api_key": "Remove API key {number}",
+  "providers_api_key_description": "Description of API key {number}",
+  "providers_api_key_description_placeholder": "Description (optional), e.g. Primary — chat",
   "providers_add_key": "Add key",
   "providers_model_entry": "Model {number}",
   "providers_remove_model": "Remove model {number}",

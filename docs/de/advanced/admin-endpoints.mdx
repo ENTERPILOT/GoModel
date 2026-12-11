@@ -937,6 +937,16 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   Passwort des Proxys desselben Keys; für einen Key ohne gespeicherten Proxy
   wird das Speichern abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
+- `api_key_descriptions` gibt API-Keys eine optionale kurze Beschreibung (bis
+  zu 200 Zeichen), etwa das Konto, zu dem ein Key gehört: Eintrag *n*
+  beschreibt den Eintrag *n* in `api_keys`, und ein leerer Eintrag lässt den
+  Key ohne Beschreibung. Beschreibungen werden wie gespeichert zurückgegeben,
+  nicht maskiert, und sollten daher keine Geheimnisse enthalten. Um eine
+  Beschreibung zu ändern, ohne den Key zu wiederholen, wird der maskierte Key
+  mit der neuen Beschreibung gesendet. Fehlt das Feld, behält jeder Key, den
+  die Anfrage behält, auch seine Beschreibung; `[]` löscht alle. In
+  `config.yaml` oder über Umgebungsvariablen deklarierte Provider haben keine
+  Beschreibungen.
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
   Ihnen nicht schuldet; siehe
   [Budgets](/de/features/budgets#nicht-abrechenbare-provider).

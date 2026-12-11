@@ -12,7 +12,10 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import ProviderModelsControl from "./ProviderModelsControl.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
-  import { providerCredentialProxyPerKey } from "./providersConfigLogic.js";
+  import {
+    API_KEY_DESCRIPTION_MAX_LENGTH,
+    providerCredentialProxyPerKey,
+  } from "./providersConfigLogic.js";
   import { Plus, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -84,18 +87,28 @@
   {#if field.control === "keys"}
     <div class="vm-target-list">
       {#each providersConfig.form.api_keys as key, index (index)}
-        <div class="vm-target-row">
-          <input
-            id={index === 0 ? id : id + "-" + index}
-            type="text"
-            class="mono vm-target-model"
-            placeholder="sk-..."
-            aria-label={m.providers_api_key({ number: index + 1 })}
-            aria-invalid={error ? "true" : undefined}
-            aria-describedby={index === 0 ? describedBy : undefined}
-            bind:value={key.value}
-            oninput={onInput}
-          />
+        <div class="vm-target-row provider-key-row">
+          <div class="vm-target-model provider-key-fields">
+            <input
+              id={index === 0 ? id : id + "-" + index}
+              type="text"
+              class="mono"
+              placeholder="sk-..."
+              aria-label={m.providers_api_key({ number: index + 1 })}
+              aria-invalid={error ? "true" : undefined}
+              aria-describedby={index === 0 ? describedBy : undefined}
+              bind:value={key.value}
+              oninput={onInput}
+            />
+            <input
+              type="text"
+              class="provider-key-description"
+              maxlength={API_KEY_DESCRIPTION_MAX_LENGTH}
+              placeholder={m.providers_api_key_description_placeholder()}
+              aria-label={m.providers_api_key_description({ number: index + 1 })}
+              bind:value={key.description}
+            />
+          </div>
           <TableActionButton
             label={m.providers_remove_api_key({ number: index + 1 })}
             class="table-action-btn-danger table-icon-btn vm-target-remove"
@@ -245,6 +258,32 @@
 
   .form-field-docs-help {
     text-decoration: none;
+  }
+
+  /* A key row stacks the key and, under it, its description; the remove
+     button stays level with the key. */
+  .provider-key-row {
+    align-items: flex-start;
+  }
+
+  .provider-key-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* The description reads as a small muted line under the key, and shows it
+     is a field once hovered or focused. */
+  .provider-key-description {
+    padding: 2px 12px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .provider-key-description:hover:not(:focus) {
+    border-color: var(--border);
   }
 
   /* Names the key a proxy row belongs to; a long key is cut, not wrapped. */

@@ -1730,6 +1730,8 @@
   "providers_advanced": "Ustawienia zaawansowane",
   "providers_api_key": "Klucz API {number}",
   "providers_remove_api_key": "Usuń klucz API {number}",
+  "providers_api_key_description": "Opis klucza API {number}",
+  "providers_api_key_description_placeholder": "Opis (opcjonalny), np. Główny — czat",
   "providers_add_key": "Dodaj klucz",
   "providers_model_entry": "Model {number}",
   "providers_remove_model": "Usuń model {number}",
