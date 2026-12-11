@@ -298,6 +298,9 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	}
 
 	url := c.BaseURL() + req.Endpoint
+	if len(req.Query) > 0 {
+		url += "?" + req.Query.Encode()
+	}
 
 	var bodyReader io.Reader
 	bodySources := 0

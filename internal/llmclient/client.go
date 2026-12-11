@@ -9,6 +9,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -220,7 +221,11 @@ func (c *Client) BaseURL() string {
 type Request struct {
 	Method   string
 	Endpoint string
-	Model    string
+	// Query is appended to Endpoint as the URL query string. Endpoint labels
+	// metrics and logs, so query values that come from the client go here; the
+	// Endpoint must then carry no query of its own.
+	Query url.Values
+	Model string
 	// Operation explicitly identifies model inference semantics for
 	// observability. Leave empty for control-plane and other non-inference calls.
 	Operation       string
