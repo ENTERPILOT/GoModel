@@ -24,7 +24,7 @@ func (o *InferenceOrchestrator) PrepareEmbeddingRequest(ctx context.Context, req
 		return nil, core.NewInvalidRequestError("embeddings request is required", nil)
 	}
 	ctx = WithAttemptRecorder(contextWithRequestID(ctx, meta.RequestID))
-	workflow, err := o.ensureTranslatedRequestWorkflow(ctx, meta.Workflow, meta.RequestID, meta.Endpoint, &req.Model, &req.Provider)
+	workflow, err := o.ensureTranslatedRequestWorkflow(ctx, meta.Workflow, meta.RequestID, meta.Endpoint, &req.Model, &req.Provider, req.ExtraFields)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func (o *InferenceOrchestrator) PrepareEmbeddingRequest(ctx context.Context, req
 type translatedPrepareSpec[Req any, Prepared any] struct {
 	requiredMessage string
 	patchNilMessage string
-	selector        func(Req) (*string, *string)
+	selector        func(Req) (*string, *string, core.UnknownJSONFields)
 	resolve         func(*InferenceOrchestrator) func(context.Context, Req, *core.Workflow) (context.Context, Req, error)
 	patch           func(*InferenceOrchestrator) func(context.Context, Req) (Req, error)
 	valid           func(Req) bool
@@ -85,12 +85,12 @@ func prepareTranslated[Req any, Prepared any](
 		return zero, core.NewInvalidRequestError(spec.requiredMessage, nil)
 	}
 	ctx = WithAttemptRecorder(ctx)
-	model, provider := spec.selector(req)
+	model, provider, extraFields := spec.selector(req)
 	var resolve func(context.Context, Req, *core.Workflow) (context.Context, Req, error)
 	if spec.resolve != nil {
 		resolve = spec.resolve(o)
 	}
-	ctx, req, workflow, err := prepareTranslatedRequest(o, ctx, req, meta, model, provider, resolve, spec.patch(o), spec.valid, spec.patchNilMessage)
+	ctx, req, workflow, err := prepareTranslatedRequest(o, ctx, req, meta, model, provider, extraFields, resolve, spec.patch(o), spec.valid, spec.patchNilMessage)
 	if err != nil {
 		if workflow != nil {
 			// A patch-phase error (a guardrail block or short-circuit) still
@@ -118,13 +118,14 @@ func prepareTranslatedRequest[Req any](
 	meta RequestMeta,
 	model,
 	provider *string,
+	extraFields core.UnknownJSONFields,
 	resolve func(context.Context, Req, *core.Workflow) (context.Context, Req, error),
 	patch func(context.Context, Req) (Req, error),
 	valid func(Req) bool,
 	patchNilMessage string,
 ) (context.Context, Req, *core.Workflow, error) {
 	ctx = contextWithRequestID(ctx, meta.RequestID)
-	workflow, err := o.ensureTranslatedRequestWorkflow(ctx, meta.Workflow, meta.RequestID, meta.Endpoint, model, provider)
+	workflow, err := o.ensureTranslatedRequestWorkflow(ctx, meta.Workflow, meta.RequestID, meta.Endpoint, model, provider, extraFields)
 	if err != nil {
 		var zero Req
 		return ctx, zero, nil, err
@@ -160,12 +161,12 @@ func validResponsesRequest(req *core.ResponsesRequest) bool {
 	return req != nil
 }
 
-func chatRequestSelector(req *core.ChatRequest) (*string, *string) {
-	return &req.Model, &req.Provider
+func chatRequestSelector(req *core.ChatRequest) (*string, *string, core.UnknownJSONFields) {
+	return &req.Model, &req.Provider, req.ExtraFields
 }
 
-func responsesRequestSelector(req *core.ResponsesRequest) (*string, *string) {
-	return &req.Model, &req.Provider
+func responsesRequestSelector(req *core.ResponsesRequest) (*string, *string, core.UnknownJSONFields) {
+	return &req.Model, &req.Provider, req.ExtraFields
 }
 
 func chatRequestPatch(o *InferenceOrchestrator) func(context.Context, *core.ChatRequest) (*core.ChatRequest, error) {
@@ -209,6 +210,8 @@ func contextWithRequestID(ctx context.Context, requestID string) context.Context
 	return core.WithRequestID(ctx, requestID)
 }
 
+// ensureTranslatedRequestWorkflow resolves and authorizes the request's model,
+// then the fallback models its unknown members name.
 func (o *InferenceOrchestrator) ensureTranslatedRequestWorkflow(
 	ctx context.Context,
 	current *core.Workflow,
@@ -216,6 +219,7 @@ func (o *InferenceOrchestrator) ensureTranslatedRequestWorkflow(
 	endpoint core.EndpointDescriptor,
 	model,
 	providerHint *string,
+	extraFields core.UnknownJSONFields,
 ) (*core.Workflow, error) {
 	if model == nil || providerHint == nil {
 		return nil, core.NewInvalidRequestError("model selector targets are required", nil)
@@ -223,7 +227,43 @@ func (o *InferenceOrchestrator) ensureTranslatedRequestWorkflow(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	workflow, err := o.resolveTranslatedRequestWorkflow(ctx, current, requestID, endpoint, model, providerHint)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.authorizeFallbackModels(ctx, *providerHint, extraFields); err != nil {
+		return nil, err
+	}
+	return workflow, nil
+}
 
+// authorizeFallbackModels checks the models a request lists beside its model.
+// OpenRouter may answer from any model in a "models" array, and unknown
+// members are forwarded as written, so each one is a model the request can
+// reach on the resolved provider.
+func (o *InferenceOrchestrator) authorizeFallbackModels(ctx context.Context, provider string, extraFields core.UnknownJSONFields) error {
+	if o.modelAuthorizer == nil {
+		return nil
+	}
+	for _, model := range extraFields.FallbackModels() {
+		if strings.TrimSpace(model) == "" {
+			continue
+		}
+		if err := o.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, core.ModelSelector{Provider: provider, Model: model}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *InferenceOrchestrator) resolveTranslatedRequestWorkflow(
+	ctx context.Context,
+	current *core.Workflow,
+	requestID string,
+	endpoint core.EndpointDescriptor,
+	model,
+	providerHint *string,
+) (*core.Workflow, error) {
 	workflow := currentTranslatedWorkflow(current, endpoint)
 	var err error
 	if workflow == nil {

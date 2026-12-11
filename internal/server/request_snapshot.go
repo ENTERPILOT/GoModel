@@ -143,9 +143,14 @@ func RequestBodyCapture() echo.MiddlewareFunc {
 // takes the first model it meets, which is fine for a body the gateway will
 // decode canonically, but an opaque body is forwarded as written and the
 // upstream's parser may take the last one instead; a repeated model is
-// therefore recorded as ambiguous so the passthrough route refuses it.
+// therefore recorded as ambiguous so the passthrough route refuses it. The
+// fallback models the body names are recorded here too.
 func verifyCapturedOpaqueSelectorHints(bodyMode core.BodyMode, body []byte, env *core.WhiteBoxPrompt) {
-	if bodyMode != core.BodyModeOpaque || env == nil || !env.JSONBodyParsed {
+	if bodyMode != core.BodyModeOpaque || env == nil {
+		return
+	}
+	core.SetPassthroughFallbackModels(env, core.FallbackModels(body))
+	if !env.JSONBodyParsed {
 		return
 	}
 	if hints := decodeCompleteRequestBodySelectorHints(bytes.NewReader(body)); hints.modelAmbiguous {

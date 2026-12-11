@@ -145,7 +145,7 @@ users:
 
 绑定到 `/acme/eng/alice`、且自身设置了 `allowed_models: [anthropic/claude-sonnet-4-6]` 的 API 密钥，会将 Alice 进一步限制为只能使用这一个模型。
 
-被拒绝的请求会收到 `400`，错误码为 `model_access_denied`。
+被拒绝的请求会收到 `400`，错误码为 `model_access_denied`。请求在 OpenRouter 的 `models` 数组中列出的备用模型也按同样方式检查，其中任何一个不被允许，整个请求都会被拒绝。
 
 ## 请求策略
 
