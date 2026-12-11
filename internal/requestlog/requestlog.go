@@ -164,6 +164,12 @@ type LogData struct {
 	// Labels are request labels extracted from configured tagging headers.
 	Labels []string `json:"labels,omitempty" bson:"labels,omitempty"`
 
+	// CapturedFields are the request body fields listed in
+	// tagging.capture_body_fields, keyed by field name, as the client sent
+	// them. They are stored whether or not bodies are logged, and removed
+	// from the request before it goes upstream.
+	CapturedFields core.CapturedFields `json:"captured_fields,omitempty" bson:"captured_fields,omitempty"`
+
 	// WorkflowFeatures captures the request-time effective workflow features
 	// after runtime caps were applied. This keeps request log views historically accurate
 	// even if the active process config changes later.

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -28,6 +29,14 @@ type TaggingConfig struct {
 	// name; turn this off when label budgets must hold per team.
 	// Default: true.
 	LiteLLMTagsEnabled bool `yaml:"litellm_tags_enabled" env:"LITELLM_TAGS_ENABLED"`
+
+	// CaptureBodyFields lists top-level request body fields that clients use
+	// for their own metadata (a session object, app context). Each one is
+	// stored as JSON with the request log entry and the usage record, and
+	// removed before the request goes upstream. Clients choose the values, so
+	// one request stores at most 16 KiB of them.
+	// Default: none.
+	CaptureBodyFields []string `yaml:"capture_body_fields" env:"CAPTURE_BODY_FIELDS"`
 }
 
 // TaggingHeaderConfig declares one header to extract labels from.
@@ -91,7 +100,8 @@ func applyTaggingEnv(cfg *Config) error {
 }
 
 // normalizeTaggingConfig canonicalizes header names, applies the default
-// delimiter, and rejects invalid or duplicate entries.
+// delimiter, trims captured body field names, and rejects invalid or
+// duplicate entries.
 func normalizeTaggingConfig(cfg *TaggingConfig) error {
 	seen := make(map[string]struct{}, len(cfg.Headers))
 	for i := range cfg.Headers {
@@ -114,6 +124,24 @@ func normalizeTaggingConfig(cfg *TaggingConfig) error {
 		if h.Delimiter == "" {
 			h.Delimiter = DefaultTaggingDelimiter
 		}
+	}
+
+	fields := make(map[string]struct{}, len(cfg.CaptureBodyFields))
+	for i, field := range cfg.CaptureBodyFields {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			return fmt.Errorf("tagging.capture_body_fields[%d]: field name is empty", i)
+		}
+		// The name becomes a key of the stored document, and no database
+		// takes a NUL or invalid UTF-8 there.
+		if !utf8.ValidString(field) || strings.ContainsRune(field, 0) {
+			return fmt.Errorf("tagging.capture_body_fields[%d]: field name %q holds a NUL character or invalid UTF-8", i, field)
+		}
+		if _, dup := fields[field]; dup {
+			return fmt.Errorf("tagging.capture_body_fields: duplicate field %q", field)
+		}
+		fields[field] = struct{}{}
+		cfg.CaptureBodyFields[i] = field
 	}
 	return nil
 }

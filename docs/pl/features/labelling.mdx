@@ -2,7 +2,7 @@
 title: "Etykietowanie"
 description: "Przypisuj requestom etykiety z nagłówków HTTP lub kluczy API i rozbijaj użycie oraz logi requestów według etykiet."
 icon: "tags"
-keywords: ["etykiety", "labels", "tagowanie", "tagging", "etykiety requestów", "request labels", "tagowanie nagłówkami", "przypisywanie kosztów", "cost attribution"]
+keywords: ["etykiety", "labels", "tagowanie", "tagging", "etykiety requestów", "request labels", "tagowanie nagłówkami", "przypisywanie kosztów", "cost attribution", "metadane requestu", "przechwytywane pola body"]
 ---
 
 ## Przegląd
@@ -244,6 +244,77 @@ tagging:
 Gdy są wyłączone, GoModel ani nie odczytuje, ani nie usuwa tagów: requesty docierają do providera
 w postaci wysłanej przez klienta, więc provider odrzucający `tags` zwraca swój błąd.
 
+## Przechwytywane pola body
+
+Etykiety to zwykłe stringi. Gdy klienci muszą dołączyć do requestu
+ustrukturyzowany obiekt, na przykład sesję, kontekst aplikacji albo trace,
+wymień pola body, których do tego używają. GoModel zapisuje każde z nich jako
+JSON razem z requestem i usuwa je, zanim request dotrze do providera:
+
+```bash
+CAPTURE_BODY_FIELDS=app_context,trace
+```
+
+```yaml config.yaml
+tagging:
+  capture_body_fields:
+    - app_context
+    - trace
+```
+
+```json
+{
+  "model": "gpt-5",
+  "messages": [{"role": "user", "content": "Hello"}],
+  "app_context": {"session": "s-42", "feature": "search", "step": 3}
+}
+```
+
+Provider otrzymuje ten request bez `app_context`. GoModel zapisuje wartość
+w `captured_fields`:
+
+- **Logi requestów** — `data.captured_fields` w każdym wpisie, widoczne
+  w rozwiniętym wpisie na stronie Requesty. Wartość jest zapisywana także
+  wtedy, gdy logowanie body jest wyłączone.
+- **Log użycia** — `captured_fields` w każdym rekordzie z
+  `GET /admin/usage/log`.
+
+```json
+{"captured_fields": {"app_context": {"session": "s-42", "feature": "search", "step": 3}}}
+```
+
+Domyślnie żadne pole nie jest przechwytywane: bez tego ustawienia każde pole
+jest przekazywane dalej tak jak dotąd.
+
+- GoModel bierze pola z najwyższego poziomu body requestu w formacie JSON, na
+  każdym endpoincie modeli oraz w requestach passthrough do providerów
+  wysłanych z `Content-Type` JSON. Nazwy muszą się zgadzać dokładnie. Uploady
+  multipart, wywołania MCP i requesty wewnątrz batcha, podane inline lub w
+  pliku wejściowym, pozostają nietknięte. Body, które zawiera wymienione pole,
+  ale nie jest poprawnym JSON-em, jest odrzucane z kodem `400`.
+- Jeden request zapisuje najwyżej **16 KiB** przechwyconych wartości,
+  liczonych w kolejności, w jakiej pola są wymienione. Wartość, która się nie
+  mieści, jest zagnieżdżona głębiej niż **32** poziomy albo zawiera znak NUL,
+  niepoprawny UTF-8 lub liczbę spoza zakresu double albo dłuższą niż 1024
+  znaki, jest usuwana z requestu, ale nie jest zapisywana; GoModel loguje ostrzeżenie
+  z nazwą pola.
+- Liczby są zapisywane tak, jak zostały wysłane, więc długi identyfikator nie
+  jest zaokrąglany. MongoDB przechowuje dokładnie liczby całkowite do 64 bitów,
+  a pozostałe jako liczby double.
+- Tam, gdzie działają [tagi LiteLLM](#tagi-litellm), są one odczytywane
+  wcześniej, więc przechwycone `metadata` nie zawiera już listy
+  `metadata.tags`. W pozostałych requestach, np. provider passthrough, lista
+  zostaje w przechwyconej wartości.
+- Wymienione pole jest zawsze usuwane. Nie wymieniaj pola, którego potrzebuje
+  provider, takiego jak `model` czy `messages`.
+
+<Warning>
+  Przechwycone wartości są zapisywane w postaci wysłanej przez klienta,
+  z każdym wpisem logu requestów i każdym rekordem użycia, niezależnie od tego,
+  czy body są logowane. Wymieniaj tylko pola, których zawartość możesz
+  przechowywać tak długo jak dane o użyciu.
+</Warning>
+
 ## Gdzie widać etykiety
 
 - **Dashboard użycia** — strona użycia pokazuje rozbicie według etykiet
@@ -338,3 +409,4 @@ tagowania, nie utworzysz klucza z etykietami lub klient nie wyśle tagów LiteLL
 | Ustawienie | Wartość domyślna | Zmień, gdy |
 | --- | --- | --- |
 | `LITELLM_TAGS_ENABLED` / `tagging.litellm_tags_enabled` | `true` | Budżety etykiet nie mogą być obciążane tagami wybieranymi przez klientów. |
+| `CAPTURE_BODY_FIELDS` / `tagging.capture_body_fields` | brak | Klienci wysyłają własne metadane w polach body, które chcesz zapisywać i nie przekazywać providerowi. |

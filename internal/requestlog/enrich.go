@@ -179,6 +179,18 @@ func EnrichEntryWithRequestRevision(c *echo.Context, revision RequestRevisionSna
 	publishLiveRequestLogUpdate(c, entry)
 }
 
+// EnrichEntryWithCapturedFields attaches the request body fields captured for
+// storage to the live request log entry. The map is shared and read-only. A
+// missing entry is a no-op.
+func EnrichEntryWithCapturedFields(c *echo.Context, fields core.CapturedFields) {
+	entry := entryFromContext(c)
+	if entry == nil || len(fields) == 0 {
+		return
+	}
+	ensureLogData(entry).CapturedFields = fields
+	publishLiveRequestLogUpdate(c, entry)
+}
+
 // EnrichEntryWithRequestedModel attaches early requested-model metadata to the
 // live request log entry before the final workflow policy has been resolved.
 func EnrichEntryWithRequestedModel(c *echo.Context, requestedModel string) {

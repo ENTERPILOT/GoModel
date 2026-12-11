@@ -58,6 +58,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 			Labels:      []string{"alpha", "prod"},
 			InputTokens: 10, OutputTokens: 5, TotalTokens: 15,
 			RawData:                map[string]any{"cached_tokens": 3, "reasoning_tokens": 2},
+			CapturedFields:         capturedFieldsFixture(),
 			InputCost:              cost(0.10),
 			OutputCost:             cost(0.05),
 			TotalCost:              cost(0.15),
@@ -116,6 +117,10 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		rawData, err := json.Marshal(got.RawData)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"cached_tokens":3,"reasoning_tokens":2}`, string(rawData))
+		capturedFields, err := json.Marshal(got.CapturedFields)
+		require.NoError(t, err)
+		assert.JSONEq(t, capturedFieldsFixtureJSON, string(capturedFields))
+		assert.Contains(t, string(capturedFields), capturedFieldsLongID, "a long id is read back as stored")
 
 		minimal := byID["minimal"]
 		assert.True(t, now.Add(time.Minute).Equal(minimal.Timestamp))
@@ -125,6 +130,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		assert.Empty(t, minimal.CacheType, "unknown cache types are dropped")
 		assert.Nil(t, minimal.Labels)
 		assert.Nil(t, minimal.RawData)
+		assert.Nil(t, minimal.CapturedFields)
 		assert.Nil(t, minimal.InputCost)
 		assert.Nil(t, minimal.OutputCost)
 		assert.Nil(t, minimal.TotalCost)

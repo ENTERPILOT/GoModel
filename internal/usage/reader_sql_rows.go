@@ -145,12 +145,12 @@ func scanUsageLogEntries(rows sqlx.Rows) ([]UsageLogEntry, error) {
 	for rows.Next() {
 		var e UsageLogEntry
 		var ts usageTimestamp
-		var providerName, userPath, sessionID, cacheType, labelsJSON, rawDataJSON *string
+		var providerName, userPath, sessionID, cacheType, labelsJSON, rawDataJSON, capturedFieldsJSON *string
 		var billable bool
 		if err := rows.Scan(&e.ID, &e.RequestID, &e.ProviderID, &ts, &e.Model, &e.Provider, &providerName, &e.Endpoint, &userPath, &sessionID, &cacheType, &labelsJSON,
 			&e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.InputCost, &e.OutputCost, &e.TotalCost, &e.CostSource, &rawDataJSON, &e.CostsCalculationCaveat,
 			&e.RewriteTokensSaved, &e.RewriteCostSaved, &e.AuthKeyID,
-			&e.MarkupPercent, &e.MarkupSelector, &e.BilledCost, &billable); err != nil {
+			&e.MarkupPercent, &e.MarkupSelector, &e.BilledCost, &billable, &capturedFieldsJSON); err != nil {
 			return nil, fmt.Errorf("failed to scan usage log row: %w", err)
 		}
 		if !billable {
@@ -167,6 +167,11 @@ func scanUsageLogEntries(rows sqlx.Rows) ([]UsageLogEntry, error) {
 		if rawDataJSON != nil && *rawDataJSON != "" {
 			if err := json.Unmarshal([]byte(*rawDataJSON), &e.RawData); err != nil {
 				slog.Warn("failed to unmarshal raw_data JSON", "request_id", e.RequestID, "error", err)
+			}
+		}
+		if capturedFieldsJSON != nil && *capturedFieldsJSON != "" {
+			if err := json.Unmarshal([]byte(*capturedFieldsJSON), &e.CapturedFields); err != nil {
+				slog.Warn("failed to unmarshal captured_fields JSON", "request_id", e.RequestID, "error", err)
 			}
 		}
 		if userPath != nil {

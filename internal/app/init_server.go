@@ -176,6 +176,7 @@ func (b *bootstrap) initServerConfig() error {
 		LogOnlyModelInteractions:        appCfg.Logging.OnlyModelInteractions,
 		DisablePassthroughRoutes:        !appCfg.Server.EnablePassthroughRoutes,
 		DisableLiteLLMTags:              !appCfg.Tagging.LiteLLMTagsEnabled,
+		CaptureBodyFields:               appCfg.Tagging.CaptureBodyFields,
 		EnabledPassthroughProviders:     appCfg.Server.EnabledPassthroughProviders,
 		RealtimeEnabled:                 appCfg.Server.RealtimeEnabled,
 		AuthVerifyEnabled:               appCfg.Server.AuthVerifyEnabled,

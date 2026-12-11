@@ -30,6 +30,8 @@ const (
 
 	// requestLabelsKey stores labels extracted from configured tagging headers.
 	requestLabelsKey contextKey = "request-labels"
+	// capturedFieldsKey stores the request body fields captured for storage.
+	capturedFieldsKey contextKey = "captured-fields"
 	// sessionIDKey stores the client session id detected for the request.
 	sessionIDKey contextKey = "session-id"
 	// requestDialectKey stores the external API dialect translated into a

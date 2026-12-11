@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
@@ -747,6 +748,14 @@ func TestUsagePreviewIncludesRawData(t *testing.T) {
 	segment, ok := segments[0].(map[string]any)
 	require.True(t, ok, "segments[0] = %T, want object", segments[0])
 	require.Equal(t, "cached", segment["kind"])
+}
+
+func TestUsagePreviewIncludesCapturedFields(t *testing.T) {
+	captured := core.CapturedFields{"app_context": map[string]any{"session": "s1"}}
+	preview := usagePreviewFromEntry(&usage.UsageEntry{ID: "usage-1", Timestamp: time.Now(), CapturedFields: captured})
+
+	captured["app_context"].(map[string]any)["session"] = "changed"
+	require.Equal(t, core.CapturedFields{"app_context": map[string]any{"session": "s1"}}, preview.CapturedFields)
 }
 
 func TestBrokerRingCapacityBoundedByReplayWindow(t *testing.T) {

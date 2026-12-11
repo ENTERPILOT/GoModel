@@ -450,6 +450,7 @@
   "requests_loading_session_requests": "Wczytywanie Request'ów sesji",
   "requests_thread_summary": "Wyświetlanie najnowszych {shown} z {total} Request'ów w tej sesji.",
   "requests_metadata_label": "Metadane:",
+  "requests_captured_fields_label": "Przechwycone pola:",
   "requests_view_session_usage": "Wyświetl całkowite zużycie dla tej sesji",
   "requests_error_message_title": "Komunikat błędu",
   "requests_headers_title": "Nagłówki",
