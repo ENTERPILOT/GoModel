@@ -24,6 +24,12 @@ func (t *UsageTap) Write(entry *usage.UsageEntry) {
 	t.inner.Write(entry)
 }
 
+// WriteWait is Write for usage.WriteWait.
+func (t *UsageTap) WriteWait(entry *usage.UsageEntry) bool {
+	t.service.Apply(entry)
+	return usage.WriteWait(t.inner, entry)
+}
+
 // StampBilling implements usage.BillingStamper.
 func (t *UsageTap) StampBilling(entry *usage.UsageEntry) {
 	t.service.Apply(entry)

@@ -37,6 +37,31 @@ func TestUsageTapStampsBilledCostAndDelegates(t *testing.T) {
 	require.True(t, inner.closed)
 }
 
+// refusingLogger records the entries written with WriteWait and refuses them.
+type refusingLogger struct {
+	recordingLogger
+	waited []*usage.UsageEntry
+}
+
+func (l *refusingLogger) WriteWait(entry *usage.UsageEntry) bool {
+	l.waited = append(l.waited, entry)
+	return false
+}
+
+func TestUsageTapForwardsWriteWait(t *testing.T) {
+	svc, err := New(config.PricingConfig{Markups: map[string]float64{"openai/": 25}}, testCatalog, false)
+	require.NoError(t, err)
+	inner := &refusingLogger{}
+	tap := NewUsageTap(inner, svc)
+
+	entry := &usage.UsageEntry{ProviderName: "openai", Provider: "openai", Model: "gpt-5", TotalCost: new(4.0)}
+	require.False(t, usage.WriteWait(tap, entry), "the wrapped logger's answer is returned")
+	require.Len(t, inner.waited, 1)
+	require.NotNil(t, inner.waited[0].BilledCost)
+	require.InDelta(t, 5.0, *inner.waited[0].BilledCost, 1e-12)
+	require.Empty(t, inner.entries)
+}
+
 func TestNewUsageTapWithoutServiceReturnsLogger(t *testing.T) {
 	inner := &recordingLogger{}
 	require.Same(t, inner, NewUsageTap(inner, nil))
