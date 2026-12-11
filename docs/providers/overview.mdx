@@ -67,6 +67,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
+| NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA API reference](https://docs.api.nvidia.com/nim/reference/) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
@@ -175,6 +176,17 @@ support, not every individual model capability exposed by an upstream provider.
   chat. For per-request project attribution, add `coreweave` to
   `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
+  [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
+  models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
+  changes the base URL. GoModel uses the full model IDs for chat, streaming and
+  embeddings, and translates Responses requests through chat. NVIDIA's
+  retrieval embedding models require `input_type` (`query` or `passage`), which
+  GoModel forwards unchanged. NVIDIA serves the model list without checking the
+  key, so a wrong key fails on the first request, not at startup. The list is
+  not limited to chat and embedding models; with the default `allowlist`
+  [models mode](/advanced/config-yaml#models-modes), `NVIDIA_NIM_MODELS`
+  exposes only the IDs you list.
 - **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
   discovers models at
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
