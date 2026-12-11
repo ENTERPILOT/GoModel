@@ -283,7 +283,8 @@
                                     "pro/sso",
                                     "pro/saml",
                                     "pro/intelligent-routing",
-                                    "pro/egress"
+                                    "pro/egress",
+                                    "pro/vaults"
                                 ]
                             },
                             {
@@ -476,7 +477,8 @@
                                     "de/pro/sso",
                                     "de/pro/saml",
                                     "de/pro/intelligent-routing",
-                                    "de/pro/egress"
+                                    "de/pro/egress",
+                                    "de/pro/vaults"
                                 ]
                             },
                             {
@@ -661,7 +663,8 @@
                                     "zh/pro/sso",
                                     "zh/pro/saml",
                                     "zh/pro/intelligent-routing",
-                                    "zh/pro/egress"
+                                    "zh/pro/egress",
+                                    "zh/pro/vaults"
                                 ]
                             },
                             {
@@ -846,7 +849,8 @@
                                     "pl/pro/sso",
                                     "pl/pro/saml",
                                     "pl/pro/intelligent-routing",
-                                    "pl/pro/egress"
+                                    "pl/pro/egress",
+                                    "pl/pro/vaults"
                                 ]
                             },
                             {

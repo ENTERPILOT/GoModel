@@ -1,0 +1,279 @@
+---
+title: "Vaults"
+sidebarTitle: "Vaults"
+description: "通过 ${vault:...} 引用，从 HashiCorp Vault、AWS Secrets Manager、GCP Secret Manager 或 Azure Key Vault 读取提供商密钥和其他 Secret，支持无需重启的轮换、KMS 密钥包装和回写。"
+icon: "vault"
+tag: "Pro"
+keywords: ["GoModel Pro", "vaults", "密钥库", "secret manager", "Secret 管理器", "HashiCorp Vault", "AWS Secrets Manager", "GCP Secret Manager", "Azure Key Vault", "secret references", "Secret 引用", "secret rotation", "Secret 轮换", "dynamic secrets", "动态 Secret", "KMS", "KMS 密钥包装", "write-back", "回写"]
+---
+
+## 概览
+
+Vaults 为 [Secret 引用](/zh/advanced/secret-references)增加了 `vault` 方案。凡是 GoModel 接受 `${env:...}` 的地方，都可以使用这种引用：`config.yaml`、提供商环境变量，以及其他 Pro 扩展配置段。
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        auth:
+          method: kubernetes
+          role: gomodel
+
+providers:
+  openai:
+    api_key: ${vault:prod/llm#openai}
+```
+
+- Secret 缓存在内存中，并每隔 `refresh_interval` 重新读取一次。新值无需重启即可生效。
+- 每个存储在启动时都必须能够应答。不存在磁盘缓存。
+- 解析后的值在每一行日志中都会被替换为 `[vault:<store>/<path>]`。
+
+<Warning>
+  Vaults 需要 `vaults` 授权，`pro` 许可证已包含该授权。在没有该授权的情况下启用 Vaults 会使启动中止；未启用 Vaults 时，任何 `${vault:...}` 引用都会使启动中止，并给出指明缺少什么的消息。
+</Warning>
+
+## 引用
+
+```text
+${vault:<store>/<path>[#<field>][@<version>]}
+```
+
+- **`#field`** 选择 JSON Secret 的一个顶层键。只有一个键的 HashiCorp Secret 无需指定字段。
+- **`@version`** 固定一个版本。固定的版本永远不会被重新读取。最后一个 `@` 始终表示版本的开始，因此包含 `@` 的路径或字段必须以 `@latest` 结尾，`@latest` 不是固定版本。
+- 二进制 Secret（AWS 的 `SecretBinary`、非 UTF-8 的 GCP 载荷）会被拒绝。
+
+| 存储类型 | `path` | `@version` |
+| --- | --- | --- |
+| `hashicorp` | 挂载点下的路径 | KV v2 版本号，固定 |
+| `aws_secrets_manager` | 名称或 ARN | 版本 ID，固定；或暂存标签（例如 `@AWSPREVIOUS`），跨轮换跟随该标签 |
+| `gcp_secret_manager` | Secret ID | 版本号，固定；或别名；默认为 `latest` |
+| `azure_key_vault` | Secret 名称 | 版本 ID，固定 |
+
+## 设置
+
+| `extensions.vaults` 下的 YAML | 环境变量 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `enabled` | `PRO_VAULTS_ENABLED` | `false` | 启用 Vaults。 |
+| `refresh_interval` | `PRO_VAULTS_REFRESH_INTERVAL` | `5m` | 重新读取已缓存 Secret 的间隔，带 10% 的抖动。 |
+| `negative_ttl` | `PRO_VAULTS_NEGATIVE_TTL` | `30s` | “未找到”结果的缓存时长。 |
+| `stale_ttl` | `PRO_VAULTS_STALE_TTL` | `24h` | 存储发生故障时，继续提供最后一个值的时长。`0` 表示禁用。 |
+| `stores` | 无 | 必填 | 具名存储，仅限 YAML。 |
+
+存储的凭据来自 `${env:...}`、`${file:...}` 或机器的环境身份。在 `extensions.vaults` 内使用 `${vault:...}` 是错误。
+
+## 存储
+
+<Tabs>
+  <Tab title="HashiCorp Vault">
+    ```yaml
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        namespace: ai-platform    # 可选，Vault Enterprise
+        mount: secret             # 默认值
+        kv_version: 2             # 默认值；KV v1 使用 1
+        auth:
+          method: kubernetes      # token | approle | kubernetes | jwt | aws_iam
+          role: gomodel
+        tls:
+          ca_file: /etc/vault/ca.pem
+    ```
+
+    | `auth.method` | 设置 |
+    | --- | --- |
+    | `token` | `token`，或来自 Vault Agent 的 `VAULT_TOKEN` |
+    | `approle` | `role_id`、`secret_id` |
+    | `kubernetes` | `role`；`jwt_file` 默认为服务账号令牌 |
+    | `jwt` | `jwt_file`，可选的 `role` |
+    | `aws_iam` | 可选的 `role`、`header_value`、`aws_region` |
+
+    认证挂载点默认为方法名称（`aws_iam` 对应 `aws`）。令牌在其 TTL 的三分之二处续期；当 Vault 拒绝该令牌或不再延长它时，网关会重新登录。请授予对 `auth/token/renew-self` 的 `update` 权限，以保持令牌可续期。
+
+    设置 `aws_region` 后，登录请求会针对该区域的 STS 端点签名，因此 Vault 的 AWS 认证配置需要有相匹配的 `sts_endpoint` 和 `sts_region`。
+  </Tab>
+  <Tab title="AWS Secrets Manager">
+    ```yaml
+    stores:
+      aws:
+        type: aws_secrets_manager
+        region: eu-central-1
+        assume_role_arn: arn:aws:iam::123456789012:role/gomodel-secrets  # 可选
+        external_id: gomodel                                             # 可选
+    ```
+
+    凭据来自 AWS 默认凭据链。
+  </Tab>
+  <Tab title="GCP Secret Manager">
+    ```yaml
+    stores:
+      gcp:
+        type: gcp_secret_manager
+        project: my-project
+        credentials_file: /etc/gcp/sa.json   # 可选
+    ```
+
+    未设置 `credentials_file` 时，使用应用默认凭据（Application Default Credentials）。
+  </Tab>
+  <Tab title="Azure Key Vault">
+    ```yaml
+    stores:
+      azure:
+        type: azure_key_vault
+        vault_url: https://gomodel.vault.azure.net
+        # 可选的服务主体。
+        tenant_id: ${env:AZURE_TENANT_ID}
+        client_id: ${env:AZURE_CLIENT_ID}
+        client_secret: ${file:/run/secrets/azure-client-secret}
+    ```
+
+    未配置服务主体时，使用 `DefaultAzureCredential`；只设置 `client_id` 则选择一个用户分配的托管标识。`vault_url` 必须使用 HTTPS。
+  </Tab>
+</Tabs>
+
+AWS 和 GCP 存储接受可选的 `endpoint`，用于 LocalStack 或模拟器。HashiCorp 的 `address` 或存储的 `endpoint` 可以使用明文 `http`，但在非回环地址上，凭据和每个 Secret 都会以未加密的方式传输，启动时会记录一条指明该存储的警告。
+
+### 动态 Secret
+
+返回租约的 Vault 读取（例如数据库凭据）遵循租约，而不是 `refresh_interval`。请通过 `kv_version: 1` 的存储读取它，并将该存储的 `mount` 设为该引擎的挂载点：
+
+```yaml
+stores:
+  db:
+    type: hashicorp
+    address: https://vault.internal:8200
+    mount: database
+    kv_version: 1
+    auth: { method: kubernetes, role: gomodel }
+```
+
+- 只要租约可续期，就会在其时长的三分之二处续期；当租约无法再延长时，会重新读取 Secret，并获得新的凭据。策略需要对 `sys/leases/renew` 的 `update` 权限。
+- 读取租约的令牌过期时，Vault 会吊销该租约。因此每次重新登录后，网关都会立即重新读取带租约的 Secret。如果 `token_max_ttl` 短于 Secret 的 `max_ttl`，凭据会每隔 `token_max_ttl` 重新签发一次；请设置更长的 `token_max_ttl` 或使用周期性令牌来避免这种情况。
+- 被替换的租约以及关闭时仍未到期的租约会自然过期，不会被吊销，因此仍在使用的凭据可以继续工作。
+
+## 轮换
+
+当重新读取发现新值时，GoModel 会重新解析所有引用：提供商 API 密钥会被原地替换，其他任何变化则会像 `SIGHUP` 一样重新加载配置。参阅[轮换](/zh/advanced/secret-references#轮换)。
+
+`POST /admin/vaults/refresh` 会立即重新读取所有内容，仅在收到该请求的副本上执行。
+
+## 存储发生故障时
+
+- **启动时**：存储不应答会使网关中止。
+- **运行时**：重新读取失败后，会继续提供最后一个值，最长 `stale_ttl`。此后该条目会被丢弃，下一次解析失败。
+- **动态 Secret**：无论 `stale_ttl` 如何设置，都会一直提供到其租约到期，然后被丢弃。
+- **就绪状态**：当某个存储发生故障或某个 Secret 以过期值提供时，`GET /health/ready` 会以 HTTP 200 将 `vaults` 组件报告为 `degraded`，因此该副本仍留在轮换中。它永远不会是 `down`，`GET /health` 会忽略它。
+
+## 哪些更改需要重启
+
+- **存储定义**：重新加载会保留正在运行的存储，并警告 `extensions.vaults` 下的更改需要重启。
+- **您提供的存储凭据**（`auth.token`、`auth.secret_id`、`client_secret`）：如果重新加载将其解析为新值（例如已轮换的 `${file:...}`），会记录警告并保留启动时读取的值。
+
+网关自行获取的凭据无需重启即可刷新：Vault 登录令牌、`jwt_file`（每次登录时读取），以及 AWS、GCP 和 Azure 的环境凭据。
+
+## 状态、指标和日志
+
+`GET /admin/vaults/status` 会列出存储和已缓存的引用，但绝不包含值，并指明使用每个引用的设置。两个 vault 端点都使用 [Admin API](/zh/advanced/admin-endpoints) 的授权方式。
+
+| 指标 | 统计内容 |
+| --- | --- |
+| `gomodel_pro_vault_resolutions_total{store,result}` | 解析次数 |
+| `gomodel_pro_vault_refresh_errors_total{store}` | 重新读取失败的次数 |
+| `gomodel_pro_vault_stale_reads_total{store}` | 以过期值提供的次数 |
+| `gomodel_pro_vault_rotations_total{store}` | 发现值发生变化的次数 |
+| `gomodel_pro_vault_secret_age_seconds{store}` | 按 `refresh_interval` 重新读取的 Secret 中，最旧一个的存在时长 |
+
+首次解析、轮换、过期读取和失败都会以 `audit=vault` 记录到日志中，不包含值。每条记录都会以 `consumer` 指明持有该引用的设置，例如 `providers.openai.api_keys[1]` 或 `OPENAI_API_KEY`。
+
+每个长度不少于 8 字节的已解析值，无论出现在日志消息还是属性中（包括错误信息），都会被替换为 `[vault:<store>/<path>]`，其 JSON 转义、带引号和 URL 转义的形式也同样处理。轮换之后，旧值仍会继续被清除。
+
+## KMS 密钥包装
+
+<Note>
+  KMS 密钥包装和回写需要 `enterprise` 许可证（`kms` 和 `vault_writeback` 授权）。在没有该许可证的情况下配置其中任何一项都会使启动中止。两者都只在启动时设置。
+</Note>
+
+KMS 密钥会取代由 `GOMODEL_ENCRYPTION_KEY` 派生的密钥，后者用于包装控制台管理的 Secret 的数据密钥（[静态加密](/zh/advanced/encryption-at-rest)）。
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    kms:
+      type: aws_kms        # aws_kms | gcp_kms | azure_key_vault | vault_transit
+      key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-...
+      store: aws           # 可选：复用某个存储的凭据；vault_transit 必填
+      previous:            # 正在被替换的密钥；其数据密钥会在启动时重新包装
+        - { type: vault_transit, store: prod, key: gomodel }
+```
+
+| `type` | `key` | 凭据 | 权限 |
+| --- | --- | --- | --- |
+| `aws_kms` | 密钥 ARN 或别名；`previous` 中的密钥必须是密钥 ARN | 默认凭据链，或某个 `aws_secrets_manager` 存储所承担的角色 | `kms:Encrypt`、`kms:Decrypt` |
+| `gcp_kms` | `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>` | 应用默认凭据，或某个 `gcp_secret_manager` 存储的 `credentials_file` | `cloudkms.cryptoKeyVersions.useToEncrypt`、`useToDecrypt` |
+| `azure_key_vault` | `https://<vault>/keys/<name>`，或配合 `azure_key_vault` 存储使用 `<name>` | 该存储的凭据，或 `DefaultAzureCredential` | 密钥的 `wrapKey`、`unwrapKey` |
+| `vault_transit` | transit 密钥名称；`mount` 默认为 `transit` | 该 `hashicorp` 存储的认证 | 对 `<mount>/encrypt/<key>` 和 `<mount>/decrypt/<key>` 的 `update` 权限 |
+
+旧密钥只需要解密权限。
+
+- **首次启动**：启动时会通过一次包装和解包来检查密钥，密钥不可用会使启动中止。使用 KMS 密钥首次启动时，请保留 `GOMODEL_ENCRYPTION_KEY` 的设置，以便将现有的数据密钥迁移到 KMS 密钥。
+- **在服务内部轮换**（新的 KMS 或 transit 密钥版本）：无需任何更改。
+- **迁移到另一个密钥**：配置新密钥，并将旧密钥列在 `previous` 下，直到每个实例都启动过一次。
+
+<Warning>
+  数据密钥始终由最初包装它的密钥版本包装。请保持每个旧版本处于启用状态。销毁 GCP 密钥版本、禁用旧的 Azure 密钥版本，或调高 transit 的 `min_decryption_version`，都会使启动中止；一旦 GCP 的销毁完成，所有控制台 Secret 都会永久丢失。要停用旧版本，请按上述方式迁移到新密钥。
+</Warning>
+
+### 停用 KMS
+
+将密钥列在 `previous` 下，不设置 `type` 或 `key`，并设置 `GOMODEL_ENCRYPTION_KEY`。每个数据密钥会在启动时用本地密钥重新包装。每个实例都启动过之后，再移除 `kms`。
+
+```yaml
+extensions:
+  vaults:
+    kms:
+      previous:
+        - { type: aws_kms, key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-... }
+```
+
+这种形式不需要 `kms` 授权，在 Vaults 被禁用或许可证过期后仍然有效，因此网关始终可以读取其控制台 Secret 并停用 KMS。如果仍有数据密钥由 `kms` 包装，直接移除 `kms` 会使启动中止。
+
+## 回写
+
+启用回写后，通过控制台保存的字面量 Secret 会存储到 Secret 管理器中，数据库只保留 `${vault:...}` 引用。
+
+```yaml
+extensions:
+  vaults:
+    stores:
+      prod:
+        type: hashicorp
+        # ...
+        access_mode: read_write    # 默认为 read_only
+        writeback: true            # 最多一个存储
+        writeback_prefix: gomodel  # 默认值
+```
+
+- 每次保存都会在 `<prefix>/<entity>/<id>/<field>/<write id>` 写入一个新的 Secret。回写绝不会覆盖已有的 Secret，因此保存失败时会保留之前的 Secret。
+- 保存提交之后，被它替换的 Secret 会被删除。删除实体会删除其 Secret。
+- 回写只删除由它写入的 Secret，这些 Secret 带有 `managed-by=gomodel` 标记。尽管如此，请不要把手工写入的 Secret 放在 `<prefix>/` 下。
+- 在 `hashicorp` 存储上设置 `writeback: true` 需要 `kv_version: 2`。
+
+| 存储 | 写入形式 | 删除 | 权限 |
+| --- | --- | --- | --- |
+| `hashicorp` | KV 字段 `value` | 销毁所有版本 | 对 `<mount>/data/<prefix>/*` 的 `create`、`read`；对 `<mount>/metadata/<prefix>/*` 的 `create`、`update`、`read`、`delete` |
+| `aws_secrets_manager` | 原始字符串；可选的 `kms_key_id` | 计划删除，30 天恢复期 | `secretsmanager:CreateSecret`、`TagResource`、`GetSecretValue`、`DescribeSecret`、`DeleteSecret`；设置 `kms_key_id` 时，还需要 `kms:GenerateDataKey` 和 `kms:Decrypt` |
+| `gcp_secret_manager` | 原始字符串 | 立即且永久 | `secretmanager.secrets.create`、`secrets.get`、`secrets.delete`、`versions.add`、`versions.access` |
+| `azure_key_vault` | 原始字符串 | 软删除，遵循保管库的保留期 | Secret 的 `get`、`set`、`delete` |
+
+<Warning>
+  请保持前缀和存储不变。更改 `writeback_prefix`、将 `writeback: true` 移到另一个存储，或关闭回写，都会使此前写入的所有 Secret 失去归属：GoModel 永远不会删除它们，您必须手动清理。
+</Warning>
+
+启用回写后，通过控制台保存的每个 Secret 都是引用，因此[控制台管理的凭据](/zh/advanced/secret-references#控制台管理的凭据)的规则适用于所有这些 Secret。配置了主密钥时，只有主密钥可以在保留已存储 Secret 的同时，更改实体发送其 Secret 的目标（例如提供商的 `base_url`）。其他管理员会收到 `403 secret_reference_requires_master_key`，并且必须在同一次保存中重新输入该 Secret。
+
+写入、删除和 KMS 调用都会以 `audit=vault` 记录到日志中，并计入 `gomodel_pro_vault_writes_total{store,operation,result}` 和 `gomodel_pro_vault_kms_operations_total{type,operation,result}`。

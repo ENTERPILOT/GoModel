@@ -33,6 +33,9 @@ GoModel Pro 是 GoModel 的商业发行版。它与开源版 GoModel 使用相�
     在提示缓存已冷时，由网关直接回复感谢和道别消息，
     而不是为整段对话重新计费。
   </Card>
+  <Card title="Vaults" icon="vault" href="/zh/pro/vaults">
+    从 HashiCorp Vault、AWS、GCP 或 Azure 读取提供商密钥和其他 Secret，轮换无需重启。
+  </Card>
 </CardGroup>
 
 ## 配额模板
@@ -65,6 +68,8 @@ providers:
 ```
 
 机密会被缓存，并每隔 `refresh_interval`（默认 `5m`）重新读取。在没有 `vaults` 授权的情况下启用 Vaults 会导致启动中止。
+
+所有存储类型、轮换、KMS 密钥包装和回写见 [Vaults](/zh/pro/vaults)。
 
 ## 许可证
 
