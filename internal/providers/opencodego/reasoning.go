@@ -145,14 +145,76 @@ var effortLevels = []string{"low", "high", "max"}
 // below it; "low" when the ceiling is below every level, since the models
 // that need the parameter cannot think less.
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
-	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
-	if req == nil || ceiling == "" {
+	return boundChatEffort(ctx, req, upstreamEffort(req, defaultEffort))
+}
+
+// withinAdaptedChatEffortCeiling is withinEffortCeiling for a chat request the
+// adapter already ran on. Bound before the adapter, the check sees a request
+// that carries no effort and lets the injected default through untouched, so
+// every route the adapter does not precede must bound the request afterwards.
+// The adapter has already injected and normalized the effort then, which is why
+// it needs no default of its own.
+func withinAdaptedChatEffortCeiling(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
+	return boundChatEffort(ctx, req, upstreamEffort(req, ""))
+}
+
+// boundChatEffort returns req with an effort above the caller's ceiling lowered,
+// as the nested effort the chat adapter maps onto the wire member. A request
+// already within the ceiling is returned unchanged.
+func boundChatEffort(ctx context.Context, req *core.ChatRequest, sent string) *core.ChatRequest {
+	if req == nil {
 		return req
 	}
-	sent := upstreamEffort(req, defaultEffort)
-	limit := requestparams.EffortRank(ceiling)
-	if sent == "" || (requestparams.EffortRank(sent) >= 0 && requestparams.EffortRank(sent) <= limit) {
+	within, lowered := clampEffortToCeiling(ctx, sent)
+	if !lowered {
 		return req
+	}
+	reasoning := core.Reasoning{}
+	if req.Reasoning != nil {
+		reasoning = *req.Reasoning
+	}
+	reasoning.Effort = within
+	adapted := *req
+	adapted.Reasoning = &reasoning
+	adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
+	return &adapted
+}
+
+// withinResponsesEffortCeiling keeps the effort a native Responses request sends
+// within the caller's ceiling. It applies after adaptResponsesRequest, which is
+// what fills in the default effort and normalizes the level, so the effort it
+// bounds is the one that actually travels.
+func withinResponsesEffortCeiling(ctx context.Context, req *core.ResponsesRequest) *core.ResponsesRequest {
+	if req == nil {
+		return req
+	}
+	effort := ""
+	if req.Reasoning != nil {
+		effort = strings.TrimSpace(req.Reasoning.Effort)
+	}
+	within, lowered := clampEffortToCeiling(ctx, effort)
+	if !lowered {
+		return req
+	}
+	reasoning := *req.Reasoning
+	reasoning.Effort = within
+	adapted := *req
+	adapted.Reasoning = &reasoning
+	return &adapted
+}
+
+// clampEffortToCeiling returns the level OpenCode Zen should be sent instead of
+// effort to stay within the caller's ceiling, and whether it differs: the
+// highest accepted level at or below the ceiling, or "low" when the ceiling is
+// below every level. An empty effort, or no ceiling at all, leaves it untouched.
+func clampEffortToCeiling(ctx context.Context, effort string) (string, bool) {
+	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
+	if effort == "" || ceiling == "" {
+		return effort, false
+	}
+	limit := requestparams.EffortRank(ceiling)
+	if rank := requestparams.EffortRank(effort); rank >= 0 && rank <= limit {
+		return effort, false
 	}
 	within := effortLevels[0]
 	for _, level := range effortLevels {
@@ -160,10 +222,7 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 			within = level
 		}
 	}
-	adapted := *req
-	adapted.Reasoning = &core.Reasoning{Effort: within}
-	adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
-	return &adapted
+	return within, true
 }
 
 // upstreamEffort is the effort adaptChatRequest sends for req, or "" when it

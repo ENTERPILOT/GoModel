@@ -176,7 +176,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 // chatCompletionViaResponses serves a chat request for a model OpenCode Zen
 // answers only on /responses, rendering the result back as a chat completion.
 func (p *Provider) chatCompletionViaResponses(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	adapted, err := p.chatRequestForResponses(req)
+	adapted, err := p.chatRequestForResponses(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -186,13 +186,15 @@ func (p *Provider) chatCompletionViaResponses(ctx context.Context, req *core.Cha
 // chatRequestForResponses prepares a chat request for ChatViaResponses, which
 // bypasses CompatibleProvider.ChatCompletion: it applies the chat adapter, then
 // narrows an allowed_tools choice the way that path does, because the Responses
-// translation rejects every choice that is not a plain function.
-func (p *Provider) chatRequestForResponses(req *core.ChatRequest) (*core.ChatRequest, error) {
+// translation rejects every choice that is not a plain function. The caller's
+// effort ceiling is applied after the adapter, which is what injects the
+// default effort, so the level bounded is the one that travels.
+func (p *Provider) chatRequestForResponses(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
 	adapted, err := p.adaptChat(req)
 	if err != nil {
 		return nil, err
 	}
-	adapted = withClientReasoningSummary(req, adapted)
+	adapted = withinAdaptedChatEffortCeiling(ctx, withClientReasoningSummary(req, adapted))
 	if _, _, ok := core.AllowedToolsChoice(adapted.ToolChoice); !ok {
 		return adapted, nil
 	}
@@ -240,7 +242,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 			return p.messages.StreamChatCompletion(ctx, req)
 		}
 		if p.responsesOnly(ctx, req.Model) {
-			adapted, err := p.chatRequestForResponses(req)
+			adapted, err := p.chatRequestForResponses(ctx, req)
 			if err != nil {
 				return nil, err
 			}
@@ -259,7 +261,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 // publishes it on /responses, mirroring ChatCompletion.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	if req != nil && !p.usesMessages(req.Model) && p.servesResponses(ctx, req.Model) {
-		return p.Compatible().Responses(ctx, p.adaptResponses(req))
+		return p.Compatible().Responses(ctx, p.responsesRequest(ctx, req))
 	}
 	return providers.ResponsesViaChat(ctx, p, req, p.ProviderName())
 }
@@ -267,9 +269,17 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 // StreamResponses is Responses for streaming requests.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
 	if req != nil && !p.usesMessages(req.Model) && p.servesResponses(ctx, req.Model) {
-		return p.Compatible().StreamResponses(ctx, p.adaptResponses(req))
+		return p.Compatible().StreamResponses(ctx, p.responsesRequest(ctx, req))
 	}
 	return providers.StreamResponsesViaChat(ctx, p, req, p.ProviderName())
+}
+
+// responsesRequest applies the reasoning policy to a native Responses request
+// and then the caller's effort ceiling. The ceiling runs second because the
+// policy is what injects the default effort: bounded first, the check would see
+// no effort and let the injected default exceed the ceiling.
+func (p *Provider) responsesRequest(ctx context.Context, req *core.ResponsesRequest) *core.ResponsesRequest {
+	return withinResponsesEffortCeiling(ctx, p.adaptResponses(req))
 }
 
 // Passthrough forwards an opaque request with the identification headers
