@@ -86,6 +86,8 @@ func exportVirtualModels(declared []config.VirtualModelConfig, stored []virtualm
 			UserPaths:             model.UserPaths,
 			Description:           model.Description,
 			Slowdown:              model.Slowdown,
+			ContextWindow:         model.ContextWindow,
+			MaxOutputTokens:       model.MaxOutputTokens,
 			Timeout:               model.Timeout,
 			ResponseHeaderTimeout: model.ResponseHeaderTimeout,
 			ReasoningEffort:       model.ReasoningEffort,

@@ -85,6 +85,12 @@ type VirtualModel struct {
 	DefaultParams requestparams.Set `json:"default_params,omitempty" bson:"default_params,omitempty" swaggertype:"object"`
 	Enabled       bool              `json:"enabled" bson:"enabled"`
 
+	// ContextWindow and MaxOutputTokens are the token limits /v1/models lists
+	// for a redirect. Nil derives each from the targets: the smallest value
+	// any target reports.
+	ContextWindow   *int `json:"context_window,omitempty" bson:"context_window,omitempty"`
+	MaxOutputTokens *int `json:"max_output_tokens,omitempty" bson:"max_output_tokens,omitempty"`
+
 	// SessionAffinity keeps requests of one detected session on the target that
 	// served it before, while that target stays available. Tri-state: nil means
 	// enabled (the default); explicit false restores stateless balancing.
@@ -187,6 +193,8 @@ func (v VirtualModel) clone() VirtualModel {
 		failover := *v.Failover
 		v.Failover = &failover
 	}
+	v.ContextWindow = cloneIntPtr(v.ContextWindow)
+	v.MaxOutputTokens = cloneIntPtr(v.MaxOutputTokens)
 	return v
 }
 
@@ -230,6 +238,10 @@ type View struct {
 	Description     string         `json:"description,omitempty"`
 	// Slowdown is an extra-time factor from 0.1 to 10; zero disables it.
 	Slowdown *float64 `json:"slowdown,omitempty"`
+	// ContextWindow and MaxOutputTokens are the explicitly configured token
+	// limits; nil means /v1/models derives them from the targets.
+	ContextWindow   *int `json:"context_window,omitempty"`
+	MaxOutputTokens *int `json:"max_output_tokens,omitempty"`
 	// Timeout is the per-attempt upstream timeout in seconds; omitted inherits.
 	Timeout *int `json:"timeout,omitempty"`
 	// ResponseHeaderTimeout is the per-attempt wait for upstream response

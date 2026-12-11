@@ -377,6 +377,8 @@ func (s *Service) ListViews() []View {
 			UserPaths:             vm.UserPaths,
 			Description:           vm.Description,
 			Slowdown:              vm.Slowdown,
+			ContextWindow:         vm.ContextWindow,
+			MaxOutputTokens:       vm.MaxOutputTokens,
 			Timeout:               vm.Timeout,
 			ResponseHeaderTimeout: vm.ResponseHeaderTimeout,
 			ReasoningEffort:       vm.ReasoningEffort,

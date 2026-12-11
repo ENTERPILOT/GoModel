@@ -195,6 +195,9 @@ export function mapRedirectView(view) {
     failover: view.failover !== false,
     description: view.description || "",
     slowdown: view.slowdown == null ? null : Number(view.slowdown),
+    context_window: view.context_window == null ? null : Number(view.context_window),
+    max_output_tokens:
+      view.max_output_tokens == null ? null : Number(view.max_output_tokens),
     timeout: view.timeout == null ? null : Number(view.timeout),
     response_header_timeout:
       view.response_header_timeout == null

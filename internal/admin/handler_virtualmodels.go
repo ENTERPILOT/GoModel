@@ -44,6 +44,10 @@ type upsertVirtualModelRequest struct {
 	Description string   `json:"description,omitempty"`
 	// Slowdown is an extra-time factor from 0.1 to 10; zero disables it.
 	Slowdown *float64 `json:"slowdown,omitempty"`
+	// ContextWindow and MaxOutputTokens set the token limits /v1/models lists
+	// for a redirect. Omitted means the smallest value any target reports.
+	ContextWindow   *int `json:"context_window,omitempty" minimum:"1"`
+	MaxOutputTokens *int `json:"max_output_tokens,omitempty" minimum:"1"`
 	// Timeout overrides HTTP_TIMEOUT, in seconds (1 to 86400), for every
 	// upstream attempt of a request through this row. Omitted inherits.
 	Timeout *int `json:"timeout,omitempty"`
@@ -202,6 +206,8 @@ func (h *Handler) buildVirtualModelUpsert(source string, req upsertVirtualModelR
 		UserPaths:             req.UserPaths,
 		Description:           strings.TrimSpace(req.Description),
 		Slowdown:              req.Slowdown,
+		ContextWindow:         req.ContextWindow,
+		MaxOutputTokens:       req.MaxOutputTokens,
 		Timeout:               req.Timeout,
 		ResponseHeaderTimeout: req.ResponseHeaderTimeout,
 		ReasoningEffort:       req.ReasoningEffort,

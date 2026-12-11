@@ -25,6 +25,8 @@ type mongoVirtualModelDocument struct {
 	UserPaths       []string `bson:"user_paths,omitempty"`
 	Description     string   `bson:"description,omitempty"`
 	Slowdown        *float64 `bson:"slowdown,omitempty"`
+	ContextWindow   *int     `bson:"context_window,omitempty"`
+	MaxOutputTokens *int     `bson:"max_output_tokens,omitempty"`
 	Timeout         *int     `bson:"timeout,omitempty"`
 	HeaderTimeout   *int     `bson:"response_header_timeout,omitempty"`
 	ReasoningEffort string   `bson:"reasoning_effort,omitempty"`
@@ -131,6 +133,8 @@ func (s *MongoDBStore) Upsert(ctx context.Context, vm VirtualModel) error {
 			"user_paths":              vm.UserPaths,
 			"description":             vm.Description,
 			"slowdown":                vm.Slowdown,
+			"context_window":          vm.ContextWindow,
+			"max_output_tokens":       vm.MaxOutputTokens,
 			"timeout":                 vm.Timeout,
 			"response_header_timeout": vm.ResponseHeaderTimeout,
 			"reasoning_effort":        vm.ReasoningEffort,
@@ -184,6 +188,8 @@ func virtualModelFromMongo(doc mongoVirtualModelDocument) (VirtualModel, error) 
 		Model:                 doc.Model,
 		Description:           doc.Description,
 		Slowdown:              doc.Slowdown,
+		ContextWindow:         doc.ContextWindow,
+		MaxOutputTokens:       doc.MaxOutputTokens,
 		Timeout:               doc.Timeout,
 		ResponseHeaderTimeout: doc.HeaderTimeout,
 		ReasoningEffort:       doc.ReasoningEffort,
