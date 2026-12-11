@@ -151,6 +151,14 @@ func updateRecalculatePricingResult(result *RecalculatePricingResult, update rec
 	}
 }
 
+// addRecalculatePricingResult adds one committed page to the run's totals.
+func addRecalculatePricingResult(total *RecalculatePricingResult, page RecalculatePricingResult) {
+	total.Matched += page.Matched
+	total.Recalculated += page.Recalculated
+	total.WithPricing += page.WithPricing
+	total.WithoutPricing += page.WithoutPricing
+}
+
 func finalizeRecalculatePricingResult(result RecalculatePricingResult) RecalculatePricingResult {
 	if result.Status == "" {
 		result.Status = "ok"
