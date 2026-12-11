@@ -43,6 +43,11 @@ type chatChunk struct {
 // in place of a chunk when it fails mid-stream.
 type upstreamStreamError struct {
 	Message string `json:"message"`
+	Type    string `json:"type"`
+	// Code names the failure when Type is generic: Anthropic and
+	// Responses-bridged streams send "provider_error" or "server_error" with
+	// the upstream's own name here. Some upstreams send a number instead.
+	Code any `json:"code"`
 }
 
 type chatToolCallDelta struct {
@@ -253,13 +258,23 @@ func (sc *streamConverter) end(err error) {
 		sc.emitFinal()
 		return
 	}
-	message := streaming.ErrStreamIncomplete.Error()
+	status, message := http.StatusInternalServerError, streaming.ErrStreamIncomplete.Error()
 	if upstream := sc.upstreamErr; upstream != nil && strings.TrimSpace(upstream.Message) != "" {
-		message = upstream.Message
+		status, message = upstreamErrorStatus(upstream), upstream.Message
 		err = fmt.Errorf("upstream error: %s", upstream.Message)
 	}
 	sc.endErr = streaming.IncompleteStreamError(err)
-	sc.emit(NewErrorResponse(http.StatusInternalServerError, message))
+	sc.emit(NewErrorResponse(status, message))
+}
+
+// upstreamErrorStatus maps an OpenAI-style error onto the HTTP status Gemini
+// clients branch on, so a mid-stream rate limit stays retryable.
+func upstreamErrorStatus(upstream *upstreamStreamError) int {
+	code, _ := upstream.Code.(string)
+	if strings.HasPrefix(upstream.Type, "rate_limit") || strings.HasPrefix(code, "rate_limit") {
+		return http.StatusTooManyRequests
+	}
+	return (&core.GatewayError{Type: core.ErrorType(upstream.Type)}).HTTPStatusCode()
 }
 
 func (sc *streamConverter) emitFinal() {
