@@ -118,6 +118,14 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 				Help: "Secret of at least 16 characters that keys the {id} of the placeholder format. The same value gets the same ID in every request, and an ID cannot be computed back without the secret. Required when the format uses {id}; instances that handle one request must share it.",
 			},
 			{
+				Key: "id_salt_scope", Label: "ID salt scope", Input: pluginapi.InputSelect, Default: IDSaltScopeInstance,
+				Help: "Who shares IDs under the {id} format. Instance: one key for every client, so the same value has the same ID everywhere. User path: each request's key is derived from the salt and its effective user path, so the same value has different IDs for different paths and the same ID within one. Instances that handle one request must share it; changing it on a live instance changes every ID.",
+				Options: []pluginapi.Option{
+					{Value: IDSaltScopeInstance, Label: "Instance — one key for all clients"},
+					{Value: IDSaltScopeUserPath, Label: "User path — one key per client"},
+				},
+			},
+			{
 				Key: "restore", Label: "Restore values in the response", Input: pluginapi.InputBool, Default: false,
 				Help: "Put the original values back where the model repeats a placeholder, in the answer, the reasoning, and tool-call arguments, so the client sees its own data while the provider never does. Placeholders are found in any letter case and when Markdown- or HTML-escaped. Needs operator replace, and an instance with restore in the response or stream phase as well as in the prompt phase. Such responses are kept out of the response cache.",
 			},
@@ -135,6 +143,16 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 				Key: "restore_tools_exclude", Label: "Keep placeholders in tools", Input: pluginapi.InputList,
 				Help:        "Tools, by function name, whose call arguments keep the placeholders even when restore in tools would select them, one per line.",
 				Placeholder: "web_search",
+			},
+			{
+				Key: "unmapped", Label: "Unmapped placeholders", Input: pluginapi.InputSelect, Default: UnmappedAllow,
+				Help:    "What happens to a placeholder in the response that the restore cannot resolve, in the reply, the reasoning, and tool-call arguments: allow leaves it, warn records it, block rejects, replace swaps it for the unmapped text. A tool in restore_tools_exclude keeps its placeholders without counting. In a stream, replace relies on stream_lookbehind to see a placeholder split across two deltas.",
+				Options: []pluginapi.Option{{Value: UnmappedAllow, Label: "Leave it as it is"}, {Value: UnmappedWarn, Label: "Record it"}, {Value: UnmappedBlock, Label: "Reject the response"}, {Value: UnmappedReplace, Label: "Replace it"}},
+			},
+			{
+				Key: "unmapped_text", Label: "Unmapped text", Input: pluginapi.InputText,
+				Help:        "What stands in place of an unmapped placeholder, in restored replies and in the tool calls restore_tools selects. Read only with replace, where it is required; empty removes the placeholder.",
+				Placeholder: "[Name]",
 			},
 			{
 				Key: "message", Label: "Message", Input: pluginapi.InputText, Default: DefaultMessage,
