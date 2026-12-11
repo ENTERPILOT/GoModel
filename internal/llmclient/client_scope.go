@@ -42,6 +42,10 @@ func (c *Client) beginRequest(ctx context.Context, req Request, stream bool) (re
 	if c.configErr != nil {
 		return requestScope{}, core.NewInvalidRequestError("invalid resilience configuration: "+c.configErr.Error(), c.configErr)
 	}
+	endpoint := req.Endpoint
+	if req.MetricsEndpoint != "" {
+		endpoint = req.MetricsEndpoint
+	}
 	scope := requestScope{
 		ctx:       ctx,
 		startedAt: time.Now(),
@@ -49,7 +53,7 @@ func (c *Client) beginRequest(ctx context.Context, req Request, stream bool) (re
 			Provider:        c.config.ProviderName,
 			Model:           requestModel(req),
 			Operation:       req.Operation,
-			Endpoint:        req.Endpoint,
+			Endpoint:        endpoint,
 			Method:          req.Method,
 			Stream:          stream,
 			StreamUncertain: req.StreamUncertain,

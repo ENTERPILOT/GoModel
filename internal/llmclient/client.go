@@ -220,7 +220,11 @@ func (c *Client) BaseURL() string {
 type Request struct {
 	Method   string
 	Endpoint string
-	Model    string
+	// MetricsEndpoint replaces Endpoint in observability hooks. Set it when
+	// Endpoint carries a per-request ID, which would otherwise become an
+	// unbounded metric label.
+	MetricsEndpoint string
+	Model           string
 	// Operation explicitly identifies model inference semantics for
 	// observability. Leave empty for control-plane and other non-inference calls.
 	Operation       string
