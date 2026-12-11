@@ -316,6 +316,8 @@ func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *cor
 		if hasResponseFeedbackObservers(c) {
 			ctx = core.WithEnforceReturningUsageData(ctx, true)
 		}
+		ctx, release := s.outliveClient(ctx, workflow)
+		defer release()
 		result, err := s.inference().StreamResponses(ctx, workflow, req)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
@@ -718,9 +720,22 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 
 	c.Response().WriteHeader(http.StatusOK)
 	if err := flushStream(c.Response(), wrappedStream); err != nil {
+		if s.streamDisconnectGrace(workflow) > 0 && clientGone(c.Request().Context(), err) {
+			// The provider reports the stream's usage in its last event, so
+			// the rest is read for the observers without being relayed. The
+			// stream runs under a context that outlives the client by the
+			// grace (see outliveClient), which ends the read once it passed.
+			_, _ = io.Copy(io.Discard, wrappedStream)
+		}
 		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
 	}
 	return nil
+}
+
+// clientGone reports whether relaying a stream stopped because its client
+// went away, rather than because the client stalled or the provider failed.
+func clientGone(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || isClientDisconnect(ctx, err)
 }
 
 // handleStreamingDispatchError records request log context for a streaming request
