@@ -145,6 +145,9 @@ var effortLevels = []string{"low", "high", "max"}
 // below it; "low" when the ceiling is below every level, since the models
 // that need the parameter cannot think less.
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
+	if req == nil {
+		return req
+	}
 	return boundChatEffort(ctx, req, upstreamEffort(req, defaultEffort))
 }
 
@@ -155,7 +158,40 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 // The adapter has already injected and normalized the effort then, which is why
 // it needs no default of its own.
 func withinAdaptedChatEffortCeiling(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
-	return boundChatEffort(ctx, req, upstreamEffort(req, ""))
+	if req == nil {
+		return req
+	}
+	sent := normalizeReasoningEffort(upstreamEffort(req, ""))
+	req = normalizeFlatChatEffort(req, sent)
+	return boundChatEffort(ctx, req, sent)
+}
+
+// normalizeFlatChatEffort returns req with a flat reasoning_effort rewritten to
+// effort. adaptChatRequest normalizes the nested effort it maps, but leaves a
+// flat-only request untouched; this route forwards that member upstream, so the
+// flat level must be normalized here or a "medium"/"xhigh" reaches OpenCode Zen
+// raw, outside its low/high/max set. A request whose flat value already matches,
+// or carries none, is returned unchanged.
+func normalizeFlatChatEffort(req *core.ChatRequest, effort string) *core.ChatRequest {
+	raw := req.ExtraFields.Lookup("reasoning_effort")
+	if len(raw) == 0 {
+		return req
+	}
+	var current string
+	if json.Unmarshal(raw, &current) != nil || strings.TrimSpace(current) == effort {
+		return req
+	}
+	encoded, err := json.Marshal(effort)
+	if err != nil {
+		return req
+	}
+	extra, err := core.MergeUnknownJSONFields(req.ExtraFields, map[string]json.RawMessage{"reasoning_effort": encoded})
+	if err != nil {
+		return req
+	}
+	adapted := *req
+	adapted.ExtraFields = extra
+	return &adapted
 }
 
 // boundChatEffort returns req with an effort above the caller's ceiling lowered,

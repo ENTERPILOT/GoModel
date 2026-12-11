@@ -53,6 +53,53 @@ func TestWithinEffortCeiling(t *testing.T) {
 	}
 }
 
+// TestWithinEffortCeiling_NilRequest pins that an absent request does not panic:
+// upstreamEffort reads req.Reasoning, so the nil guard must run before it is
+// evaluated.
+func TestWithinEffortCeiling_NilRequest(t *testing.T) {
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "max"})
+
+	assert.NotPanics(t, func() {
+		assert.Nil(t, withinEffortCeiling(ctx, nil, "max"))
+	})
+}
+
+// TestEffortCeiling_NormalizesFlatReasoningEffort pins that a flat
+// reasoning_effort — the chat wire shape the adapters leave untouched when no
+// nested object accompanies it — is normalized to low/high/max on the
+// chat-to-Responses route, where the value otherwise travels upstream without
+// ever being rounded.
+func TestEffortCeiling_NormalizesFlatReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name    string
+		ceiling string
+		flat    string
+		want    string
+	}{
+		{name: "medium with a high ceiling becomes low", ceiling: "high", flat: `"medium"`, want: "low"},
+		{name: "xhigh with a high ceiling becomes high", ceiling: "high", flat: `"xhigh"`, want: "high"},
+		{name: "medium with a max ceiling becomes low", ceiling: "max", flat: `"medium"`, want: "low"},
+		{name: "xhigh with a max ceiling becomes max", ceiling: "max", flat: `"xhigh"`, want: "max"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url, capture := routedServer(t)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: tt.ceiling})
+			req := chatRequest("muse-spark-1.3-contributor")
+			req.ExtraFields = core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"reasoning_effort": json.RawMessage(tt.flat)})
+
+			_, err := newTestProvider(url, nil).ChatCompletion(ctx, req)
+			require.NoError(t, err)
+
+			body := capture.Last(t).JSON(t)
+			reasoning, ok := body["reasoning"].(map[string]any)
+			require.True(t, ok, "missing reasoning object in %v", body)
+			assert.Equal(t, tt.want, reasoning["effort"], "the flat effort must be normalized, never forwarded literal")
+			assert.NotContains(t, body, "reasoning_effort", "the Responses dialect carries the effort nested")
+		})
+	}
+}
+
 // TestEffortCeiling_AppliedToTheFinalRequest pins where the ceiling runs: the
 // adapter is what injects the default effort and what rounds xhigh up to max,
 // so a ceiling applied before it bounds a request that still carries no effort
