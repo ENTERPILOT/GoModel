@@ -33,6 +33,9 @@ administracyjnej podano po angielsku.
   Google odrzuca adres ACS bez HTTPS i odrzuca host `localhost`, nawet przez
   HTTPS. Do lokalnej próby użyj nazwy hosta wskazującej na Twój komputer i
   serwuj na niej TLS (`SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`).
+- Gdy ustawiono `BASE_PATH`, każdy adres gatewaya z tego przewodnika leży pod
+  nim: przy `BASE_PATH=/g` adres ACS to
+  `https://gomodel.example.com/g/sso/saml/acs`.
 
 ## 1. Utwórz grupy
 
@@ -140,9 +143,9 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
 | Cel | Ustawienie |
 | --- | --- |
 | Dopuścić tylko członków jednej grupy | `admin_groups: [gomodel-admins]` |
-| Dopuścić wszystkich z domeny | `allow_all_admins: true` |
+| Dopuścić wszystkich, dla których aplikacja SAML jest włączona | `allow_all_admins: true` bez `admin_groups`: gdy `admin_groups` jest ustawione, osoby spoza tych grup nadal są odrzucane. Logowanie jest wtedy tak szerokie jak **User access** w kroku 3. |
 | Rozliczać użycie zespołu pod jedną ścieżką | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
-| Nadać grupie rolę | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+| Nadać grupie rolę | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` (jeszcze niewydane) |
 
 Osoba trafia na `<węzeł>/<e-mail>`: pod zmapowaną ścieżkę, gdy pasuje
 [mapowanie grup](/pl/pro/sso#mapowanie-grup), a w przeciwnym razie pod
@@ -157,10 +160,12 @@ powiązania, jest `member`, ograniczonym do własnej ścieżki i własnych klucz
    **Google Identity Provider details** aplikacji.
 2. Otwórz `https://gomodel.example.com/sso/login`. Google pyta o konto, po
    czym wraca do Dashboardu.
-3. `GET /admin/access` z sesją zwraca wynik, na przykład:
+3. `GET /admin/access` z sesją zwraca ścieżkę użytkownika, rolę i jej uprawnienia. Dla członka
+   `eng-platform` i `gomodel-admins` przy powyższych ustawieniach (uprawnienia
+   tutaj pominięto):
 
    ```json
-   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Zawsze zaczynaj od `/sso/login`. GoModel odrzuca logowanie inicjowane przez
@@ -190,7 +195,8 @@ włączona dla tej osoby (krok 3) albo zmiana jeszcze nie zaczęła działać.
 - **Zmiany grup w Google obowiązują od następnego logowania**, najpóźniej po
   `session_ttl` (domyślnie 1h).
 - **Certyfikat podpisujący Google wygasa** po pięciu latach; data jest na
-  stronie aplikacji. Wcześniej pobierz nowe metadane i podmień plik.
+  stronie aplikacji. Wcześniej pobierz nowe metadane, podmień plik i
+  zrestartuj gateway: plik jest czytany tylko raz, przy starcie.
 - **Jedna replika z SQLite.** Wylogowanie i ochrona przed powtórzeniem SAML
   są zapisywane w bazie gatewaya; przy więcej niż jednej replice użyj
   PostgreSQL lub MongoDB.

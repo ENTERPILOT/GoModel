@@ -33,6 +33,8 @@ The steps were run against a real Workspace tenant.
   and refuses the host `localhost`, even over HTTPS. For a local trial, use a
   hostname that resolves to your machine and serve TLS on it
   (`SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`).
+- With `BASE_PATH` set, every gateway URL in this guide sits below it: with
+  `BASE_PATH=/g`, the ACS URL is `https://gomodel.example.com/g/sso/saml/acs`.
 
 ## 1. Create the groups
 
@@ -137,9 +139,9 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
 | Goal | Setting |
 | --- | --- |
 | Admit only members of one group | `admin_groups: [gomodel-admins]` |
-| Admit everyone in the domain | `allow_all_admins: true` |
+| Admit everyone the SAML app is on for | `allow_all_admins: true` and no `admin_groups`: with `admin_groups` set, non-members are still refused. Sign-in is then as wide as **User access** in step 3. |
 | Account a team's usage under one path | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
-| Give a group a role | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+| Give a group a role | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` (not yet in a release) |
 
 A person lands on `<node>/<email>`: under the mapped path when a
 [group mapping](/pro/sso#group-mapping) matches, under `user_path_prefix`
@@ -154,10 +156,12 @@ keys.
    the app's **Google Identity Provider details** page.
 2. Open `https://gomodel.example.com/sso/login`. Google asks for the
    account, then returns to the Dashboard.
-3. `GET /admin/access` with the session reports the result, for example:
+3. `GET /admin/access` with the session reports the user path, the role, and its permissions. For a member of
+   `eng-platform` and `gomodel-admins` with the settings above (permissions
+   left out here):
 
    ```json
-   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Always start at `/sso/login`. GoModel refuses IdP-initiated sign-in, which
@@ -187,8 +191,8 @@ turned on for that person (step 3) or the change has not applied yet.
 - **Group changes at Google apply at the next sign-in**, at most
   `session_ttl` (default 1h) later.
 - **Google's signing certificate expires** after five years; the date is on
-  the app's page. Download the new metadata and replace the file before
-  then.
+  the app's page. Before then, download the new metadata, replace the file,
+  and restart the gateway: the file is read once at startup.
 - **One replica with SQLite.** Sign-out and SAML replay protection are stored
   in the gateway's database; with more than one replica use PostgreSQL or
   MongoDB.

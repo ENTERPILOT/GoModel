@@ -28,6 +28,8 @@ GoModel Pro，将登录限制在您的域名内，并用 Google 群组决定谁�
 - 网关的公开 HTTPS 地址，例如 `https://gomodel.example.com`。Google 拒绝非
   HTTPS 的 ACS URL，也拒绝主机名 `localhost`，即使使用 HTTPS。本地试用时，请使用一个解析到本机的主机名并在其上提供
   TLS（`SERVER_TLS_CERT_FILE`、`SERVER_TLS_KEY_FILE`）。
+- 设置了 `BASE_PATH` 时，本指南中的每个网关 URL 都位于它之下：`BASE_PATH=/g` 时，ACS URL 为
+  `https://gomodel.example.com/g/sso/saml/acs`。
 
 ## 1. 创建群组
 
@@ -125,9 +127,9 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
 | 目标 | 设置 |
 | --- | --- |
 | 只允许某个群组的成员 | `admin_groups: [gomodel-admins]` |
-| 允许域内所有人 | `allow_all_admins: true` |
+| 允许 SAML 应用已对其启用的所有人 | `allow_all_admins: true` 且不设置 `admin_groups`：设置了 `admin_groups` 时，非成员仍会被拒绝。此时登录范围与第 3 步的 **User access** 一样宽。 |
 | 把一个团队的用量记在同一路径下 | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
-| 给群组分配角色 | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+| 给群组分配角色 | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]`（尚未包含在任何发布版本中） |
 
 用户落在 `<节点>/<邮箱>`：匹配到[组映射](/zh/pro/sso#组映射)时位于映射的路径下，否则位于
 `user_path_prefix`（默认 `/users`）下。设置了[角色绑定](/zh/pro/sso#角色)后，未匹配任何绑定的人都是
@@ -138,10 +140,11 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
 1. 启动网关。日志显示 `SAML SSO enabled` 以及 Google 签名证书的 SHA-256
    指纹；请与应用的 **Google Identity Provider details** 页面上的指纹比对。
 2. 打开 `https://gomodel.example.com/sso/login`。Google 询问账号，然后返回控制台。
-3. 带着会话请求 `GET /admin/access` 可以看到结果，例如：
+3. 带着会话请求 `GET /admin/access` 可以看到用户路径、角色及其权限。对于同时属于 `eng-platform` 和
+   `gomodel-admins` 的成员，按上面的设置（此处省略权限）：
 
    ```json
-   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 请始终从 `/sso/login` 开始。GoModel 拒绝由 IdP 发起的登录，而 Google
@@ -166,6 +169,6 @@ rejected` 这一行带有[原因](/zh/pro/sso#登录被拒绝的原因)。
 - **修改 `group_mappings`、`role_bindings` 或路径设置会结束所有会话**；用户需按新配置重新登录。SSO
   设置在启动时读取，因此修改后需要重启。
 - **Google 侧的群组变更在下次登录时生效**，最迟在 `session_ttl`（默认 1h）之后。
-- **Google 的签名证书会在五年后过期**；日期显示在应用页面上。请在此之前下载新的元数据并替换文件。
+- **Google 的签名证书会在五年后过期**；日期显示在应用页面上。请在此之前下载新的元数据、替换文件并重启网关：该文件只在启动时读取一次。
 - **使用 SQLite 时只运行一个副本。** 退出登录和 SAML
   重放保护存储在网关的数据库中；多于一个副本时请使用 PostgreSQL 或 MongoDB。

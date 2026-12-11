@@ -35,6 +35,9 @@ Bezeichnungen der Admin-Konsole stehen hier auf Englisch.
   lehnt den Host `localhost` ab, auch über HTTPS. Verwenden Sie für einen
   lokalen Test einen Hostnamen, der auf Ihren Rechner auflöst, und liefern Sie
   dort TLS aus (`SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`).
+- Ist `BASE_PATH` gesetzt, liegt jede Gateway-URL dieser Anleitung darunter:
+  mit `BASE_PATH=/g` lautet die ACS-URL
+  `https://gomodel.example.com/g/sso/saml/acs`.
 
 ## 1. Gruppen anlegen
 
@@ -148,9 +151,9 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
 | Ziel | Einstellung |
 | --- | --- |
 | Nur Mitglieder einer Gruppe zulassen | `admin_groups: [gomodel-admins]` |
-| Alle in der Domain zulassen | `allow_all_admins: true` |
+| Alle zulassen, für die die SAML-App eingeschaltet ist | `allow_all_admins: true` ohne `admin_groups`: mit gesetzten `admin_groups` werden Nichtmitglieder weiterhin abgelehnt. Die Anmeldung ist dann so weit offen wie **User access** in Schritt 3. |
 | Die Nutzung eines Teams unter einem Pfad verbuchen | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
-| Einer Gruppe eine Rolle geben | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+| Einer Gruppe eine Rolle geben | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` (noch in keinem Release) |
 
 Eine Person landet auf `<Knoten>/<E-Mail>`: unter dem zugeordneten Pfad, wenn
 ein [Gruppen-Mapping](/de/pro/sso#gruppen-mapping) passt, sonst unter
@@ -165,10 +168,12 @@ Bindung ein `member`, beschränkt auf den eigenen Pfad und die eigenen Keys.
    ihn mit dem auf der Seite **Google Identity Provider details** der App.
 2. Öffnen Sie `https://gomodel.example.com/sso/login`. Google fragt nach dem
    Konto und kehrt dann zum Dashboard zurück.
-3. `GET /admin/access` mit der Sitzung meldet das Ergebnis, zum Beispiel:
+3. `GET /admin/access` mit der Sitzung meldet den User-Path, die Rolle und deren Berechtigungen. Für ein Mitglied
+   von `eng-platform` und `gomodel-admins` mit den Einstellungen oben
+   (Berechtigungen hier weggelassen):
 
    ```json
-   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Beginnen Sie immer bei `/sso/login`. GoModel lehnt eine vom IdP initiierte
@@ -200,8 +205,9 @@ noch nicht wirksam.
 - **Gruppenänderungen bei Google gelten ab der nächsten Anmeldung**,
   spätestens nach `session_ttl` (Standard 1h).
 - **Das Signaturzertifikat von Google läuft** nach fünf Jahren ab; das Datum
-  steht auf der Seite der App. Laden Sie vorher die neuen Metadaten herunter
-  und ersetzen Sie die Datei.
+  steht auf der Seite der App. Laden Sie vorher die neuen Metadaten herunter,
+  ersetzen Sie die Datei und starten Sie das Gateway neu: die Datei wird nur
+  einmal beim Start gelesen.
 - **Eine Replica mit SQLite.** Abmeldung und SAML-Replay-Schutz liegen in der
   Datenbank des Gateways; verwenden Sie bei mehr als einer Replica PostgreSQL
   oder MongoDB.
