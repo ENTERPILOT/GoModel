@@ -79,7 +79,15 @@ func compatibleConfig(baseURL string) openai.CompatibleProviderConfig {
 // native only to xAI's Responses API, which passes through untouched.
 // Models that do not take a configurable effort reject the parameter
 // outright, so it is dropped for them instead of forwarded.
+//
+// Every Grok chat model also rejects presence_penalty and frequency_penalty,
+// so those are dropped (stop is emulated, see ChatCompletion).
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+	if req != nil && req.ExtraFields.HasAny(rejectedPenalties...) {
+		adapted := *req
+		adapted.ExtraFields = req.ExtraFields.Without(rejectedPenalties...)
+		req = &adapted
+	}
 	if req == nil || req.Reasoning == nil {
 		return req, nil
 	}
@@ -89,6 +97,11 @@ func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
 	}
 	return providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(req.Model, effort))
 }
+
+// rejectedPenalties are the sampling penalties xAI answers with 400 "Model
+// ... does not support parameter" on every Grok chat model, reasoning or not
+// (checked live against grok-3, grok-3-mini and the grok-4 family).
+var rejectedPenalties = []string{"presence_penalty", "frequency_penalty"}
 
 // rejectsReasoningEffort reports whether an xAI chat model answers 400
 // "Model ... does not support parameter reasoningEffort": the explicit
@@ -258,14 +271,34 @@ func cleanXGrokConversationID(value string) string {
 	return value
 }
 
-// ChatCompletion sends a chat completion request to xAI
+// ChatCompletion sends a chat completion request to xAI. Nearly every Grok
+// model rejects stop, and the model name does not say which ("-non-reasoning"
+// ids reject it too), so it is emulated for all of them: the sequences are
+// taken off the request and the answer is cut at the first one.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	return p.compat.ChatCompletion(ctx, req)
+	req, stops, err := openai.TakeStopSequences(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.compat.ChatCompletion(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	openai.ApplyStopSequences(resp, stops)
+	return resp, nil
 }
 
 // StreamChatCompletion returns a raw response body for streaming (caller must close)
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	return p.compat.StreamChatCompletion(ctx, req)
+	req, stops, err := openai.TakeStopSequences(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := p.compat.StreamChatCompletion(ctx, req)
+	if err != nil || len(stops) == 0 {
+		return body, err
+	}
+	return openai.NewStopSequenceStream(body, stops), nil
 }
 
 // adaptResponsesRequest drops Responses members xAI's native /responses
