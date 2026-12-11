@@ -1,7 +1,7 @@
 ---
 title: "Cline, Roo Code & Kilo Code: OpenAI-kompatible Einrichtung"
 sidebarTitle: "Andere Agents"
-description: "Verbinden Sie Cline, Roo Code, Kilo Code und andere OpenAI-kompatible Coding-Agents über den Standard-Endpunkt /v1 und einen einzigen Gateway-Key mit GoModel."
+description: "Verbinde Cline, Roo Code, Kilo Code und andere OpenAI-kompatible Coding-Agents über den Standard-Endpunkt /v1 und einen einzigen Gateway-Key mit GoModel."
 icon: "bot"
 keywords: ["Cline", "Roo Code", "Kilo Code", "Coding-Agents", "coding agents", "OpenAI-kompatibel", "OpenAI-compatible", "Einrichtungsanleitung"]
 ---
@@ -14,16 +14,16 @@ Ablauf:
 
 `Cline / Roo Code / Kilo Code -> GoModel -> your upstream providers`
 
-## Bevor Sie beginnen
+## Bevor du beginnst
 
-- Wählen Sie einen GoModel-Master-Key, zum Beispiel `change-me`.
-- Starten Sie GoModel mit dem API-Key mindestens eines Upstream-Providers.
-- Verwenden Sie die Standard-URL von GoModel `http://localhost:8080/v1`, sofern
-  Ihr Client nicht ausdrücklich eine vollständige Endpunkt-URL verlangt.
+- Wähle einen GoModel-Master-Key, zum Beispiel `change-me`.
+- Starte GoModel mit dem API-Key mindestens eines Upstream-Providers.
+- Verwende die Standard-URL von GoModel `http://localhost:8080/v1`, sofern
+  dein Client nicht ausdrücklich eine vollständige Endpunkt-URL verlangt.
 
 ## 1. GoModel starten
 
-Starten Sie GoModel mit einem Master-Key und mindestens einem Upstream-Provider:
+Starte GoModel mit einem Master-Key und mindestens einem Upstream-Provider:
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -33,8 +33,8 @@ docker run --rm -p 8080:8080 \
 ```
 
 <Note>
-  Sie können `OPENAI_API_KEY` durch den API-Key eines anderen Providers
-  ersetzen, wenn Ihre Zielmodelle diesen verwenden. Wichtig ist nur, dass in
+  Du kannst `OPENAI_API_KEY` durch den API-Key eines anderen Providers
+  ersetzen, wenn deine Zielmodelle diesen verwenden. Wichtig ist nur, dass in
   GoModel mindestens ein Upstream-Provider konfiguriert ist.
 </Note>
 
@@ -90,11 +90,11 @@ console.log(completion.choices[0].message.content);
 
 Ist das Gateway korrekt angebunden, enthält die Response `ok`.
 
-## 3. Ihren Coding-Agent konfigurieren
+## 3. Deinen Coding-Agent konfigurieren
 
 ### Cline
 
-Wählen Sie in Cline:
+Wähle in Cline:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -103,7 +103,7 @@ Wählen Sie in Cline:
 
 ### Roo Code
 
-Wählen Sie in Roo Code:
+Wähle in Roo Code:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -111,13 +111,13 @@ Wählen Sie in Roo Code:
 - Model ID: ein Modell, das `GET /v1/models` zurückgibt
 
 <Note>
-  Roo Code erfordert natives Tool Calling. Wählen Sie ein Modell und einen
+  Roo Code erfordert natives Tool Calling. Wähle ein Modell und einen
   Provider-Pfad, die OpenAI-kompatibles Tool Calling unterstützen.
 </Note>
 
 ### Kilo Code
 
-Wählen Sie in Kilo Code:
+Wähle in Kilo Code:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -130,13 +130,13 @@ Kilo Code unterstützt bei Bedarf auch eine vollständige Endpunkt-URL:
 http://localhost:8080/v1/chat/completions
 ```
 
-Beginnen Sie mit der einfacheren Base-URL und wechseln Sie nur dann zu einer
-vollständigen Endpunkt-URL, wenn Ihr Setup dies erfordert.
+Beginne mit der einfacheren Base-URL und wechsle nur dann zu einer
+vollständigen Endpunkt-URL, wenn dein Setup dies erfordert.
 
 ## 4. Einen Test-Prompt ausführen
 
-Speichern Sie für Cline, Roo Code und Kilo Code die obigen
-Provider-Einstellungen und senden Sie einen kleinen Prompt wie:
+Speichere für Cline, Roo Code und Kilo Code die obigen
+Provider-Einstellungen und sende einen kleinen Prompt wie:
 
 ```text
 Reply with exactly ok and no punctuation.
@@ -144,13 +144,13 @@ Reply with exactly ok and no punctuation.
 
 ## 5. Den Traffic in GoModel prüfen
 
-Öffnen Sie die Seite „Anfragen“ im GoModel Dashboard:
+Öffne die Seite „Anfragen“ im GoModel Dashboard:
 
 [http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
 
-So bestätigen Sie am schnellsten, dass Ihr Coding-Agent GoModel erreicht, und
-können jede Interaktion prüfen. Im selben Dashboard können Sie Ihren
-GoModel-Traffic und Ihre Nutzung weiter verfolgen.
+So bestätigst du am schnellsten, dass dein Coding-Agent GoModel erreicht, und
+kannst jede Interaktion prüfen. Im selben Dashboard kannst du deinen
+GoModel-Traffic und deine Nutzung weiter verfolgen.
 
 ## Aktueller Stand
 

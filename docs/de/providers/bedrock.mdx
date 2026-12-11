@@ -1,7 +1,7 @@
 ---
 title: "Amazon Bedrock: Zugangsdaten und Modell-Routing"
 sidebarTitle: "Amazon Bedrock"
-description: "Konfigurieren Sie Amazon Bedrock in GoModel mit AWS-Zugangsdaten und der Converse API von Bedrock Runtime."
+description: "Konfiguriere Amazon Bedrock in GoModel mit AWS-Zugangsdaten und der Converse API von Bedrock Runtime."
 icon: "/brand/bedrock.svg"
 keywords: ["Amazon Bedrock", "AWS-Zugangsdaten", "AWS credentials", "Converse API", "Bedrock-Modell-Routing", "Bedrock model routing", "Provider-Einrichtung", "provider setup"]
 ---
@@ -11,7 +11,7 @@ Bedrock Runtime und normalisiert die Responses über alle Modellfamilien
 hinweg (Anthropic, Amazon Nova, Meta Llama, Mistral, Cohere, AI21 und weitere)
 in OpenAI-kompatible Chat Completions.
 
-Authentifizieren Sie sich mit einem Amazon-Bedrock-API-Key oder mit
+Authentifiziere dich mit einem Amazon-Bedrock-API-Key oder mit
 AWS-Zugangsdaten, die GoModel zur Laufzeit über die Standard-Credential-Chain
 von AWS ermittelt (Umgebung, `AWS_PROFILE`, IAM Identity Center, Instanz- und
 Container-Rollen).
@@ -26,11 +26,11 @@ AWS_SECRET_ACCESS_KEY=...
 GOMODEL_MASTER_KEY=change-me
 ```
 
-Bevorzugen Sie im Produktivbetrieb Instanzrollen, IRSA oder IAM Identity
+Bevorzuge im Produktivbetrieb Instanzrollen, IRSA oder IAM Identity
 Center gegenüber langlebigen Access Keys. Ist `BEDROCK_BASE_URL` leer, greift
 GoModel auf `AWS_REGION` / `AWS_DEFAULT_REGION` zurück.
 
-So verwenden Sie statt AWS-Zugangsdaten einen Amazon-Bedrock-API-Key:
+So verwendest du statt AWS-Zugangsdaten einen Amazon-Bedrock-API-Key:
 
 ```bash
 BEDROCK_BASE_URL=us-east-1
@@ -38,8 +38,8 @@ BEDROCK_API_KEY=ABSK...
 ```
 
 Ein konfigurierter Key hat Vorrang vor AWS-Zugangsdaten und vor
-`AWS_BEARER_TOKEN_BEDROCK`. Legen Sie im Dashboard einen Provider vom Typ
-`bedrock` an, setzen Sie **Region oder Endpunkt** und fügen Sie den Key unter
+`AWS_BEARER_TOKEN_BEDROCK`. Lege im Dashboard einen Provider vom Typ
+`bedrock` an, setze **Region oder Endpunkt** und füge den Key unter
 **API-Schlüssel** ein. Leer gelassen, nutzt das Gateway `AWS_BEARER_TOKEN_BEDROCK`
 seines Hosts, falls gesetzt, und sonst die AWS-Credential-Chain des Hosts.
 
@@ -149,7 +149,7 @@ curl -s http://localhost:8080/v1/chat/completions \
   Modell das zulässt.
 - Signierte Thinking-Blöcke kommen als `extra_content.anthropic.thinking_blocks`
   zurück: bei Chat Completions an der Assistant-Nachricht, bei Responses am
-  Reasoning-Item; `/v1/messages` liefert native `thinking`-Blöcke. Senden Sie
+  Reasoning-Item; `/v1/messages` liefert native `thinking`-Blöcke. Sende
   Assistant-Turns unverändert zurück, damit Tool-Use-Turns fortgesetzt werden
   können.
 - Ein Thinking-Budget muss unter dem Ausgabelimit liegen. Bei Modellen mit
@@ -170,7 +170,7 @@ curl -s http://localhost:8080/v1/chat/completions \
 
 Ohne konfigurierte Liste fragt GoModel die Control Plane von Bedrock ab und
 listet alle On-Demand-Textmodelle auf, auf die das Konto Zugriff hat. Um IDs von
-Inference-Profilen oder ARNs eigener Modelle festzulegen, setzen Sie eine Liste;
+Inference-Profilen oder ARNs eigener Modelle festzulegen, setze eine Liste;
 im Standard-Modellmodus werden dann nur diese Modelle angeboten:
 
 ```bash
@@ -192,7 +192,7 @@ providers:
 Die Upstream-Liste von Bedrock ist `ListFoundationModels`; wie die konfigurierte
 Liste damit kombiniert wird, folgt dem [Modellmodus](/de/advanced/config-yaml#modellmodi) (standardmäßig werden
 nur die konfigurierten Modelle bereitgestellt). Um den Modus nur
-für Bedrock zu ändern, setzen Sie `BEDROCK_MODELS_MODE` (YAML:
+für Bedrock zu ändern, setze `BEDROCK_MODELS_MODE` (YAML:
 `providers.<name>.models_mode`).
 
 Die Berechtigung `bedrock:ListFoundationModels` ist optional, wenn Modelle
@@ -202,7 +202,7 @@ benötigen sie weiterhin, um Upstream-Modelle hinzuzufügen.
 
 ## Mehrere Bedrock-Provider
 
-Verwenden Sie Umgebungsvariablen mit Suffix, um separate Bedrock-Instanzen zu
+Verwende Umgebungsvariablen mit Suffix, um separate Bedrock-Instanzen zu
 registrieren:
 
 ```bash
@@ -220,12 +220,12 @@ AWS.
 ## Abrechnungszuordnung
 
 Bedrock kennt kein Abrechnungslabel pro Request. Um Bedrock-Kosten im AWS Cost
-Explorer aufzuteilen, rufen Sie das Modell über ein getaggtes
+Explorer aufzuteilen, rufe das Modell über ein getaggtes
 [Application Inference Profile](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html)
 auf: AWS ordnet die Kosten jedes Requests, der über das Profil läuft, den Tags
 des Profils zu.
 
-Legen Sie ein Profil für das Modell an und stellen Sie anschließend dessen ARN
+Lege ein Profil für das Modell an und stelle anschließend dessen ARN
 bereit:
 
 ```bash
@@ -242,15 +242,15 @@ BEDROCK_MODELS=arn:aws:bedrock:us-east-1:123456789012:application-inference-prof
 Clients senden den ARN als `model`. Chat, Streaming und die Responses API
 funktionieren wie bei jedem anderen Bedrock-Modell.
 
-- Ein Profil deckt ein Modell ab. Legen Sie eines pro Modell und pro Tag-Satz
+- Ein Profil deckt ein Modell ab. Lege eines pro Modell und pro Tag-Satz
   an.
-- Aktivieren Sie die Tags in AWS Billing als Kostenzuordnungs-Tags; vorher
+- Aktiviere die Tags in AWS Billing als Kostenzuordnungs-Tags; vorher
   erscheinen sie nicht im Cost Explorer.
 - Der ARN nennt das Modell nicht. GoModel hat dafür keinen Katalogpreis und
-  erfasst die Nutzung ohne Kosten. Legen Sie für den ARN ein
+  erfasst die Nutzung ohne Kosten. Lege für den ARN ein
   [Preis-Override](/de/features/cost-tracking#preise-überschreiben) fest, damit
   die Kostenerfassung von GoModel erhalten bleibt.
-- Für einen lesbaren Namen richten Sie ein
+- Für einen lesbaren Namen richtest du ein
   [virtuelles Modell](/de/features/virtual-models#stabile-namen-verwenden) auf
   `bedrock/<Profil-ARN>`.
 
@@ -275,12 +275,12 @@ deklarierte Funktion nennt, wird mit 400 abgelehnt.
   Bedrock-Berechtigungen, oder der Modellzugriff wurde in der Bedrock-Konsole
   nicht gewährt.
 - **`on-demand throughput isn't supported`** – Das Modell erfordert ein
-  Inference-Profil oder Provisioned Throughput. Setzen Sie `BEDROCK_MODELS`
+  Inference-Profil oder Provisioned Throughput. Setze `BEDROCK_MODELS`
   auf die ID des Inference-Profils.
 - **`model registry has no models`** – Die Region hat keine
   On-Demand-Textmodelle, oder der Aufruf der Control Plane ist fehlgeschlagen.
-  Setzen Sie `BEDROCK_MODELS` oder prüfen Sie IAM.
-- **Falsche Region ermittelt** – Übergeben Sie `BEDROCK_BASE_URL` explizit. Bei
+  Setze `BEDROCK_MODELS` oder prüfe IAM.
+- **Falsche Region ermittelt** – Übergib `BEDROCK_BASE_URL` explizit. Bei
   einer vollständigen Endpunkt-URL extrahiert GoModel das Regionssegment nur,
   wenn der Host auf `.amazonaws.com` endet; eigene Endpunkte sollten mit
   `AWS_REGION` kombiniert werden.
