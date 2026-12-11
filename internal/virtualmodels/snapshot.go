@@ -96,6 +96,10 @@ type snapshot struct {
 	modelWide     map[string]VirtualModel
 	defaultEnable bool
 
+	// visionRouting reports that an enabled redirect routes image requests,
+	// so the request path only inspects bodies when one does.
+	visionRouting bool
+
 	// overrides reports whether any row forces a reasoning effort or request
 	// parameters, and recordRoute whether any redirect sets a per-request
 	// value (overrides or upstream timeouts) that follows the route. Without
@@ -151,6 +155,7 @@ func buildSnapshot(rows []VirtualModel, defaultEnable bool) (snapshot, error) {
 			}
 			next.order = append(next.order, normalized.Source)
 			next.bySource[normalized.Source] = normalized
+			next.visionRouting = next.visionRouting || (normalized.Enabled && normalized.VisionRouting)
 			if normalized.setsOverrides() {
 				next.overrides = true
 				next.recordRoute = true
