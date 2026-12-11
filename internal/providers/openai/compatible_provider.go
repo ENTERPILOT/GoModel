@@ -52,6 +52,10 @@ type CompatibleProviderConfig struct {
 	// (core.NarrowToAllowedTools), so an upstream that ignores or rejects the
 	// unknown choice type cannot call a tool outside it.
 	ForwardAllowedTools bool
+	// MaxEmbeddingInputs caps how many inputs one embeddings call may carry.
+	// When positive, a larger input array is split across several upstream
+	// calls and the results are merged. Zero means no limit.
+	MaxEmbeddingInputs int
 }
 
 // CompatibleProvider is the single transport engine for every
@@ -94,6 +98,7 @@ type CompatibleProvider struct {
 	chatRequestHeaders    func(context.Context, *core.ChatRequest) http.Header
 	normalizeChatResponse func([]byte) []byte
 	forwardAllowedTools   bool
+	maxEmbeddingInputs    int
 }
 
 func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg CompatibleProviderConfig) *CompatibleProvider {
@@ -105,6 +110,7 @@ func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg Co
 		chatRequestHeaders:    cfg.ChatRequestHeaders,
 		normalizeChatResponse: cfg.NormalizeChatResponse,
 		forwardAllowedTools:   cfg.ForwardAllowedTools,
+		maxEmbeddingInputs:    cfg.MaxEmbeddingInputs,
 	}
 	clientCfg := llmclient.Config{
 		ProviderName:   opts.ClientName(cfg.ProviderName),
@@ -556,6 +562,40 @@ func (p *CompatibleProvider) Embeddings(ctx context.Context, req *core.Embedding
 	if req == nil {
 		return nil, core.NewInvalidRequestError("embedding request is required", nil)
 	}
+	batches := splitEmbeddingInput(req.Input, p.maxEmbeddingInputs)
+	if len(batches) <= 1 {
+		return p.embeddingsCall(ctx, req)
+	}
+	var merged *core.EmbeddingResponse
+	offset := 0
+	for _, batch := range batches {
+		sub := *req
+		sub.Input = batch
+		resp, err := p.embeddingsCall(ctx, &sub)
+		if err != nil {
+			return nil, err
+		}
+		// A mismatched count would silently misalign indexes with inputs.
+		if len(resp.Data) != len(batch) {
+			return nil, core.NewProviderError(p.providerName, http.StatusBadGateway,
+				fmt.Sprintf("%s returned %d embeddings for %d inputs", p.providerName, len(resp.Data), len(batch)), nil)
+		}
+		for i := range resp.Data {
+			resp.Data[i].Index += offset
+		}
+		offset += len(batch)
+		if merged == nil {
+			merged = resp
+			continue
+		}
+		merged.Data = append(merged.Data, resp.Data...)
+		merged.Usage.PromptTokens += resp.Usage.PromptTokens
+		merged.Usage.TotalTokens += resp.Usage.TotalTokens
+	}
+	return merged, nil
+}
+
+func (p *CompatibleProvider) embeddingsCall(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	var resp core.EmbeddingResponse
 	err := p.doModelRequest(ctx, llmclient.Request{
 		Method:    http.MethodPost,
@@ -568,6 +608,47 @@ func (p *CompatibleProvider) Embeddings(ctx context.Context, req *core.Embedding
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// splitEmbeddingInput splits an embeddings input array of more than limit
+// items into consecutive batches of at most limit. It returns nil when no
+// split is needed: no limit, a single string, or a flat token array (which is
+// one input, not a list of inputs).
+func splitEmbeddingInput(input any, limit int) [][]any {
+	if limit <= 0 {
+		return nil
+	}
+	var items []any
+	switch v := input.(type) {
+	case []string:
+		for _, s := range v {
+			items = append(items, s)
+		}
+	case [][]int:
+		for _, t := range v {
+			items = append(items, t)
+		}
+	case []any:
+		if len(v) > 0 {
+			if _, isNumber := v[0].(float64); isNumber {
+				return nil
+			}
+			if _, isInt := v[0].(int); isInt {
+				return nil
+			}
+		}
+		items = v
+	default:
+		return nil
+	}
+	if len(items) <= limit {
+		return nil
+	}
+	var batches [][]any
+	for start := 0; start < len(items); start += limit {
+		batches = append(batches, items[start:min(start+limit, len(items))])
+	}
+	return batches
 }
 
 func (p *CompatibleProvider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
