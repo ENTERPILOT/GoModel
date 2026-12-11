@@ -1,0 +1,194 @@
+---
+title: "Google Workspace SSO"
+sidebarTitle: "Google Workspace"
+description: "Sign people in to the GoModel Dashboard with Google Workspace over SAML 2.0: create the groups and the SAML app, restrict sign-in to your domain, and map Google groups to user paths and roles."
+icon: "building-2"
+tag: "Pro"
+keywords: ["GoModel Pro", "Google Workspace", "Google SSO", "SAML", "SSO", "single sign-on", "Google groups", "group mapping", "role bindings", "RBAC", "allowed domains"]
+---
+
+## Overview
+
+This guide signs people in to GoModel Pro with their Google Workspace
+accounts over [SAML 2.0](/pro/saml), restricts sign-in to your domain, and
+uses Google groups to decide who is admitted, where their usage is accounted,
+and which role they hold.
+
+<Note>
+  Use SAML rather than OIDC with Google Workspace. Google's OIDC ID token
+  carries no groups claim, so `admin_groups`, `group_mappings`, and
+  `role_bindings` have nothing to match. A custom SAML app can send group
+  membership.
+</Note>
+
+The steps were run against a real Workspace tenant.
+
+## Before you start
+
+- A Google Workspace super admin account.
+- A GoModel Pro license with the `sso` and `saml` entitlements, and `rbac` if
+  you use `role_bindings`. The `pro` license includes all three.
+- The gateway's public HTTPS address, for example
+  `https://gomodel.example.com`. Google refuses an ACS URL that is not HTTPS
+  and refuses the host `localhost`, even over HTTPS. For a local trial, use a
+  hostname that resolves to your machine and serve TLS on it
+  (`SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`).
+
+## 1. Create the groups
+
+Google sends a group only if you select it on the SAML app (step 2), so decide
+the groups first. A typical set is one group for gateway admins and one per
+team.
+
+In the Admin console, go to **Directory > Groups > Create group**.
+
+- On the settings step, set **Who can join the group** to
+  **Only invited users**.
+- Add the members.
+
+<Warning>
+  By default anyone in the organization can join a new Google group. Joining
+  a group that a role binding names grants that role, so keep such groups
+  invite-only.
+</Warning>
+
+Google sends the group's **name** (`gomodel-admins`), not its email address.
+GoModel compares group names exactly and case-sensitively.
+
+## 2. Create the SAML app
+
+Go to **Apps > Web and mobile apps > Add app > Add custom SAML app**.
+
+1. **App details.** Give it a name. Google refuses special characters such
+   as parentheses.
+2. **Google Identity Provider details.** Click **Download metadata** and
+   keep the file; the gateway reads it in step 4.
+3. **Service provider details.**
+
+   | Field | Value |
+   | --- | --- |
+   | ACS URL | `https://gomodel.example.com/sso/saml/acs` |
+   | Entity ID | `https://gomodel.example.com/sso/saml/metadata` |
+   | Start URL | leave empty |
+   | Signed response | leave unchecked: Google then signs the assertion, which GoModel requires |
+   | Name ID format | `UNSPECIFIED` |
+   | Name ID | `Basic Information > Primary email` |
+
+4. **Attribute mapping.**
+   - Under **Attributes**, add `Basic Information > Primary email` with the
+     app attribute `email`.
+   - Under **Group membership**, select every group GoModel should see and
+     set the app attribute to `groups`. Groups not selected here are never
+     sent, even when the person is a member.
+
+## 3. Turn the app on
+
+A new SAML app is **OFF for everyone**. Open the app, click **User access**,
+select a group or an organizational unit, set the service status to **ON**,
+and save. Turning it on for one group keeps a trial small.
+
+Google applies access and group changes within a few minutes, not at once.
+
+## 4. Configure the gateway
+
+Place the metadata file from step 2 where the gateway can read it.
+
+```yaml
+extensions:
+  sso:
+    enabled: true
+    protocol: saml
+    session_secret: ${PRO_SSO_SESSION_SECRET}   # openssl rand -hex 32
+    allowed_domains: [example.com]
+    saml:
+      acs_url: https://gomodel.example.com/sso/saml/acs
+      idp_metadata_file: /etc/gomodel/GoogleIDPMetadata.xml
+      trust_email: true
+    # Pick what fits; see "Who gets in" below.
+    admin_groups: [gomodel-admins]
+```
+
+The same as environment variables:
+
+```bash
+PRO_SSO_ENABLED=true
+PRO_SSO_PROTOCOL=saml
+PRO_SSO_SESSION_SECRET=$(openssl rand -hex 32)
+PRO_SSO_ALLOWED_DOMAINS=example.com
+PRO_SSO_SAML_ACS_URL=https://gomodel.example.com/sso/saml/acs
+PRO_SSO_SAML_IDP_METADATA_FILE=/etc/gomodel/GoogleIDPMetadata.xml
+PRO_SSO_SAML_TRUST_EMAIL=true
+PRO_SSO_ADMIN_GROUPS=gomodel-admins
+```
+
+- **No `saml.attributes` map is needed.** The app attributes `email` and
+  `groups` from step 2 are the names GoModel reads by default.
+- **`trust_email: true` is required** for the default
+  `user_path_claim: email` and for `allowed_domains`. SAML has no
+  `email_verified`, so GoModel asks you to confirm that the identity provider
+  controls the address ([Email trust](/pro/saml#email-trust)). In Workspace
+  an administrator sets the primary email, which is that confirmation. Do not
+  map `email` to a profile field users can edit.
+- **`allowed_domains`** refuses any address outside your domain. Google signs
+  in only your own Workspace users to this app, so this is a second check.
+
+### Who gets in, where, and with which role
+
+| Goal | Setting |
+| --- | --- |
+| Admit only members of one group | `admin_groups: [gomodel-admins]` |
+| Admit everyone in the domain | `allow_all_admins: true` |
+| Account a team's usage under one path | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
+| Give a group a role | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+
+A person lands on `<node>/<email>`: under the mapped path when a
+[group mapping](/pro/sso#group-mapping) matches, under `user_path_prefix`
+(default `/users`) otherwise. With [role bindings](/pro/sso#roles) set,
+everyone who matches no binding is a `member`, limited to their own path and
+keys.
+
+## 5. Check it
+
+1. Start the gateway. The log shows `SAML SSO enabled` and the SHA-256
+   fingerprint of Google's signing certificate; compare it with the one on
+   the app's **Google Identity Provider details** page.
+2. Open `https://gomodel.example.com/sso/login`. Google asks for the
+   account, then returns to the Dashboard.
+3. `GET /admin/access` with the session reports the result, for example:
+
+   ```json
+   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   ```
+
+Always start at `/sso/login`. GoModel refuses IdP-initiated sign-in, which
+is what the app's tile in the Google launcher and the Admin console's
+**Test SAML login** button send.
+
+## When sign-in fails
+
+GoModel shows "Sign-in unsuccessful" with a reference. Search the gateway
+log for that reference; the `SSO login rejected` line carries the
+[reason](/pro/sso#rejected-login-reasons).
+
+| Reason | Cause |
+| --- | --- |
+| `group_denied` | The person is in none of `admin_groups`. Check that they are a member and that the group is selected under **Group membership** on the SAML app. |
+| `group_unmapped` | No group mapping or role binding matches, and neither `admin_groups` nor `allow_all_admins` is set. |
+| `domain_denied` | The email's domain is not in `allowed_domains`. |
+
+If Google itself shows an error before returning to GoModel, the app is not
+turned on for that person (step 3) or the change has not applied yet.
+
+## Keep in mind
+
+- **Changing `group_mappings`, `role_bindings`, or the path settings ends
+  every session**; people sign in again under the new configuration. SSO
+  settings are read at startup, so a change needs a restart.
+- **Group changes at Google apply at the next sign-in**, at most
+  `session_ttl` (default 1h) later.
+- **Google's signing certificate expires** after five years; the date is on
+  the app's page. Download the new metadata and replace the file before
+  then.
+- **One replica with SQLite.** Sign-out and SAML replay protection are stored
+  in the gateway's database; with more than one replica use PostgreSQL or
+  MongoDB.

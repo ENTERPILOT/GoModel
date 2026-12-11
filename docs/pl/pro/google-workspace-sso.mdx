@@ -1,0 +1,196 @@
+---
+title: "Google Workspace SSO"
+sidebarTitle: "Google Workspace"
+description: "Loguj użytkowników do GoModel Dashboard przez Google Workspace i SAML 2.0: utwórz grupy i aplikację SAML, ogranicz logowanie do swojej domeny oraz mapuj grupy Google na ścieżki użytkowników i role."
+icon: "building-2"
+tag: "Pro"
+keywords: ["GoModel Pro", "Google Workspace", "Google SSO", "SAML", "SSO", "single sign-on", "jednokrotne logowanie", "grupy Google", "Google groups", "mapowanie grup", "group mapping", "powiązania ról", "role bindings", "RBAC", "allowed domains"]
+---
+
+## Przegląd
+
+Ten przewodnik loguje użytkowników do GoModel Pro kontami Google Workspace
+przez [SAML 2.0](/pl/pro/saml), ogranicza logowanie do Twojej domeny i używa
+grup Google do decydowania, kto jest dopuszczony, gdzie rozliczane jest jego
+użycie i jaką ma rolę.
+
+<Note>
+  Z Google Workspace używaj SAML, a nie OIDC. Token ID OIDC od Google nie
+  zawiera claimu z grupami, więc `admin_groups`, `group_mappings` i
+  `role_bindings` nie mają czego dopasować. Niestandardowa aplikacja SAML
+  może wysyłać członkostwo w grupach.
+</Note>
+
+Kroki wykonano na prawdziwej organizacji Workspace. Nazwy z konsoli
+administracyjnej podano po angielsku.
+
+## Zanim zaczniesz
+
+- Konto superadministratora Google Workspace.
+- Licencja GoModel Pro z uprawnieniami `sso` i `saml` oraz `rbac`, jeśli
+  używasz `role_bindings`. Licencja `pro` zawiera wszystkie trzy.
+- Publiczny adres HTTPS gatewaya, na przykład `https://gomodel.example.com`.
+  Google odrzuca adres ACS bez HTTPS i odrzuca host `localhost`, nawet przez
+  HTTPS. Do lokalnej próby użyj nazwy hosta wskazującej na Twój komputer i
+  serwuj na niej TLS (`SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`).
+
+## 1. Utwórz grupy
+
+Google wysyła grupę tylko wtedy, gdy wybierzesz ją w aplikacji SAML (krok 2),
+więc najpierw ustal grupy. Typowy zestaw to jedna grupa dla administratorów
+gatewaya i po jednej na zespół.
+
+W konsoli administracyjnej otwórz **Directory > Groups > Create group**.
+
+- W kroku ustawień ustaw **Who can join the group** na
+  **Only invited users**.
+- Dodaj członków.
+
+<Warning>
+  Domyślnie każdy w organizacji może dołączyć do nowej grupy Google.
+  Dołączenie do grupy wskazanej w powiązaniu roli nadaje tę rolę, więc do
+  takich grup wpuszczaj tylko zaproszone osoby.
+</Warning>
+
+Google wysyła **nazwę** grupy (`gomodel-admins`), a nie jej adres e-mail.
+GoModel porównuje nazwy grup dokładnie, z rozróżnieniem wielkości liter.
+
+## 2. Utwórz aplikację SAML
+
+Otwórz **Apps > Web and mobile apps > Add app > Add custom SAML app**.
+
+1. **App details.** Nadaj nazwę. Google odrzuca znaki specjalne, takie jak
+   nawiasy.
+2. **Google Identity Provider details.** Kliknij **Download metadata** i
+   zachowaj plik; gateway odczyta go w kroku 4.
+3. **Service provider details.**
+
+   | Pole | Wartość |
+   | --- | --- |
+   | ACS URL | `https://gomodel.example.com/sso/saml/acs` |
+   | Entity ID | `https://gomodel.example.com/sso/saml/metadata` |
+   | Start URL | zostaw puste |
+   | Signed response | zostaw niezaznaczone: Google podpisuje wtedy asercję, czego wymaga GoModel |
+   | Name ID format | `UNSPECIFIED` |
+   | Name ID | `Basic Information > Primary email` |
+
+4. **Attribute mapping.**
+   - W sekcji **Attributes** dodaj `Basic Information > Primary email` z
+     atrybutem aplikacji `email`.
+   - W sekcji **Group membership** wybierz każdą grupę, którą GoModel ma
+     widzieć, i ustaw atrybut aplikacji na `groups`. Grupy niewybrane tutaj
+     nigdy nie są wysyłane, nawet gdy dana osoba do nich należy.
+
+## 3. Włącz aplikację
+
+Nowa aplikacja SAML jest **OFF for everyone**. Otwórz aplikację, kliknij
+**User access**, wybierz grupę lub jednostkę organizacyjną, ustaw stan usługi
+na **ON** i zapisz. Włączenie jej dla jednej grupy ogranicza zasięg próby.
+
+Google stosuje zmiany dostępu i grup w ciągu kilku minut, nie od razu.
+
+## 4. Skonfiguruj gateway
+
+Umieść plik metadanych z kroku 2 tam, gdzie gateway może go odczytać.
+
+```yaml
+extensions:
+  sso:
+    enabled: true
+    protocol: saml
+    session_secret: ${PRO_SSO_SESSION_SECRET}   # openssl rand -hex 32
+    allowed_domains: [example.com]
+    saml:
+      acs_url: https://gomodel.example.com/sso/saml/acs
+      idp_metadata_file: /etc/gomodel/GoogleIDPMetadata.xml
+      trust_email: true
+    # Wybierz, co pasuje; zobacz "Kto wchodzi" poniżej.
+    admin_groups: [gomodel-admins]
+```
+
+To samo jako zmienne środowiskowe:
+
+```bash
+PRO_SSO_ENABLED=true
+PRO_SSO_PROTOCOL=saml
+PRO_SSO_SESSION_SECRET=$(openssl rand -hex 32)
+PRO_SSO_ALLOWED_DOMAINS=example.com
+PRO_SSO_SAML_ACS_URL=https://gomodel.example.com/sso/saml/acs
+PRO_SSO_SAML_IDP_METADATA_FILE=/etc/gomodel/GoogleIDPMetadata.xml
+PRO_SSO_SAML_TRUST_EMAIL=true
+PRO_SSO_ADMIN_GROUPS=gomodel-admins
+```
+
+- **Mapa `saml.attributes` nie jest potrzebna.** Atrybuty aplikacji `email` i
+  `groups` z kroku 2 to nazwy, które GoModel czyta domyślnie.
+- **`trust_email: true` jest wymagane** dla domyślnego
+  `user_path_claim: email` i dla `allowed_domains`. SAML nie ma
+  `email_verified`, więc GoModel prosi o potwierdzenie, że dostawca
+  tożsamości kontroluje adres
+  ([Zaufanie do adresu e-mail](/pl/pro/saml#zaufanie-do-adresu-e-mail)). W
+  Workspace podstawowy adres e-mail ustawia administrator i to jest takie
+  potwierdzenie. Nie mapuj `email` na pole profilu, które użytkownik może
+  edytować.
+- **`allowed_domains`** odrzuca każdy adres spoza Twojej domeny. Google
+  loguje do tej aplikacji tylko użytkowników Twojego Workspace, więc jest to
+  druga kontrola.
+
+### Kto wchodzi, gdzie i z jaką rolą
+
+| Cel | Ustawienie |
+| --- | --- |
+| Dopuścić tylko członków jednej grupy | `admin_groups: [gomodel-admins]` |
+| Dopuścić wszystkich z domeny | `allow_all_admins: true` |
+| Rozliczać użycie zespołu pod jedną ścieżką | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
+| Nadać grupie rolę | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]` |
+
+Osoba trafia na `<węzeł>/<e-mail>`: pod zmapowaną ścieżkę, gdy pasuje
+[mapowanie grup](/pl/pro/sso#mapowanie-grup), a w przeciwnym razie pod
+`user_path_prefix` (domyślnie `/users`). Gdy ustawione są
+[powiązania ról](/pl/pro/sso#role), każdy, kto nie pasuje do żadnego
+powiązania, jest `member`, ograniczonym do własnej ścieżki i własnych kluczy.
+
+## 5. Sprawdź
+
+1. Uruchom gateway. Log pokazuje `SAML SSO enabled` i odcisk SHA-256
+   certyfikatu podpisującego Google; porównaj go z tym na stronie
+   **Google Identity Provider details** aplikacji.
+2. Otwórz `https://gomodel.example.com/sso/login`. Google pyta o konto, po
+   czym wraca do Dashboardu.
+3. `GET /admin/access` z sesją zwraca wynik, na przykład:
+
+   ```json
+   {"scope":"user_path","user_path":"/eng/ada@example.com","role":"admin","permissions":{"keys:read":"/"}}
+   ```
+
+Zawsze zaczynaj od `/sso/login`. GoModel odrzuca logowanie inicjowane przez
+IdP, a takie właśnie wysyłają kafelek aplikacji w launcherze Google i
+przycisk **Test SAML login** w konsoli administracyjnej.
+
+## Gdy logowanie się nie udaje
+
+GoModel pokazuje "Sign-in unsuccessful" z numerem referencyjnym. Wyszukaj go
+w logu gatewaya; wiersz `SSO login rejected` podaje
+[powód](/pl/pro/sso#powody-odrzuconych-logowań).
+
+| Powód | Przyczyna |
+| --- | --- |
+| `group_denied` | Osoba nie należy do żadnej z `admin_groups`. Sprawdź, czy jest członkiem i czy grupa jest wybrana w sekcji **Group membership** aplikacji SAML. |
+| `group_unmapped` | Nie pasuje żadne mapowanie grup ani powiązanie roli, a nie ustawiono `admin_groups` ani `allow_all_admins`. |
+| `domain_denied` | Domeny adresu e-mail nie ma w `allowed_domains`. |
+
+Jeśli błąd pokazuje samo Google, zanim wróci do GoModel, aplikacja nie jest
+włączona dla tej osoby (krok 3) albo zmiana jeszcze nie zaczęła działać.
+
+## Warto pamiętać
+
+- **Zmiana `group_mappings`, `role_bindings` lub ustawień ścieżek kończy
+  każdą sesję**; użytkownicy logują się ponownie według nowej konfiguracji.
+  Ustawienia SSO są czytane przy starcie, więc zmiana wymaga restartu.
+- **Zmiany grup w Google obowiązują od następnego logowania**, najpóźniej po
+  `session_ttl` (domyślnie 1h).
+- **Certyfikat podpisujący Google wygasa** po pięciu latach; data jest na
+  stronie aplikacji. Wcześniej pobierz nowe metadane i podmień plik.
+- **Jedna replika z SQLite.** Wylogowanie i ochrona przed powtórzeniem SAML
+  są zapisywane w bazie gatewaya; przy więcej niż jednej replice użyj
+  PostgreSQL lub MongoDB.
