@@ -80,7 +80,7 @@ func TestExportYAMLWritesSecretsAsReferences(t *testing.T) {
 }
 
 func TestExportYAMLProviders(t *testing.T) {
-	secrets := vaultSecrets(t, map[string]string{"openai": "sk-vault"})
+	secrets := vaultSecrets(t, map[string]string{"openai": "sk-vault", "edge": "edge-from-vault"})
 	providers := map[string]RawProviderConfig{
 		"openai": {Type: "openai", APIKey: "${vault:openai}", APIKeys: []string{"sk-literal"}, BaseURL: "https://api.openai.com/v1"},
 		"proxied": {
@@ -93,6 +93,14 @@ func TestExportYAMLProviders(t *testing.T) {
 			APIKeys: []string{"${vault:openai}", "sk-second-account"},
 			Proxy:   ProviderProxy{KeyURLs: []string{"http://egress-a:3128", "socks5://user:key-proxy-pass@10.0.0.2:1080"}},
 		},
+		"edge": {
+			Type:   "gemini",
+			APIKey: "${vault:openai}",
+			Headers: map[string]string{
+				"X-Edge-Auth": "Bearer ${vault:edge}",
+				"X-Tenant":    "literal-tenant",
+			},
+		},
 	}
 
 	out := exportYAML(t, secrets, buildDefaultConfig(), providers, []string{"ANTHROPIC_API_KEY=sk-ant-env"})
@@ -104,7 +112,11 @@ func TestExportYAMLProviders(t *testing.T) {
 	assert.Equal(t, "${env:GOMODEL_PROVIDERS_PROXIED_PROXY_URL}", exportedValue(t, out, "providers", "proxied", "proxy_url"))
 	assert.Contains(t, out, "- http://egress-a:3128")
 	assert.Contains(t, out, `- "${env:GOMODEL_PROVIDERS_ACCOUNTS_PROXY_URL_1}"`)
-	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass", "sk-second-account"} {
+	// Header values are secret whatever the name: a reference is kept, a
+	// literal value is written as a variable to set.
+	assert.Equal(t, "Bearer ${vault:edge}", exportedValue(t, out, "providers", "edge", "headers", "X-Edge-Auth"))
+	assert.Equal(t, "${env:GOMODEL_PROVIDERS_EDGE_HEADERS_X_TENANT}", exportedValue(t, out, "providers", "edge", "headers", "X-Tenant"))
+	for _, secret := range []string{"sk-vault", "sk-literal", "sk-ant-env", "proxy-pass", "key-proxy-pass", "sk-second-account", "edge-from-vault", "literal-tenant"} {
 		assert.NotContains(t, out, secret)
 	}
 }

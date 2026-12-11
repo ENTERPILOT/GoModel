@@ -68,7 +68,11 @@ type ProviderConfig struct {
 	APIKeyProxyURLs []string
 	// APIKeyProxySources[i] names where APIKeyProxyURLs[i] was configured, as
 	// APIKeySources names a key. Set by configuration resolution.
-	APIKeyProxySources   []string
+	APIKeyProxySources []string
+	// Headers are the operator's static headers for this provider, resolved
+	// and validated (see validateProviderHeaders). Every client the provider
+	// builds sends them last, on calls to the provider's API only.
+	Headers              map[string]string
 	InferenceObjective   string
 	FairnessFromUserPath bool
 	Models               []string
@@ -164,6 +168,9 @@ func mergeProviderSources(ctx context.Context, secrets *config.Secrets, raw map[
 		// Keys and their proxies are resolved below, under their own sources.
 		p.APIKey, p.APIKeys, p.Proxy.KeyURLs = "", nil, nil
 		candidates[name] = p
+	}
+	if err := rejectUnsetHeaderPlaceholders(candidates); err != nil {
+		return providerSources{}, err
 	}
 	if err := secrets.ResolveFields(ctx, "providers", &candidates); err != nil {
 		return providerSources{}, err
@@ -361,6 +368,7 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		VertexLabels:             raw.VertexLabels,
 		ProxyURL:                 strings.TrimSpace(raw.Proxy.URL),
 		APIKeyProxyURLs:          raw.Proxy.KeyURLs,
+		Headers:                  raw.Headers,
 		Models:                   config.ProviderModelIDs(raw.Models),
 		ModelsMode:               config.NormalizeConfiguredProviderModelsMode(raw.ModelsMode),
 		ModelMetadataOverrides:   config.ProviderModelMetadataOverrides(raw.Models),
