@@ -319,6 +319,9 @@ ensureRequiredProperty("core.ResponsesConversationRef", "id");
 // OpenAPI postprocess applies, so the embedded Swagger 2 spec matches.
 ensureRequiredProperty("admin.upsertVirtualModelRequest", "source");
 ensureRequiredProperty("admin.deleteVirtualModelRequest", "source");
+ensureRequiredProperty("admin.upsertModelMetadataOverrideRequest", "selector");
+ensureRequiredProperty("admin.upsertModelMetadataOverrideRequest", "metadata");
+ensureRequiredProperty("admin.deleteModelMetadataOverrideRequest", "selector");
 applyStringArrayPropertyBounds("admin.upsertVirtualModelRequest", "user_paths", 100, 1024);
 applyArrayMaxItems("/admin/virtual-models", "get", "200", 10000);
 for (const name of [

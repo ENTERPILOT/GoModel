@@ -1,7 +1,7 @@
 <script>
   // Models page — grouped model inventory with virtual models (redirects /
-  // load balancers / access policies), pricing overrides and rate limit
-  // entry points.
+  // load balancers / access policies), pricing and metadata overrides and
+  // rate limit entry points.
   import LoadingState from "$lib/components/molecules/LoadingState.svelte";
   import AuthBanner from "$lib/components/organisms/AuthBanner.svelte";
   import { untrack } from "svelte";
@@ -16,10 +16,12 @@
   import { virtualModels } from "./virtualModels.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import { pricingOverrides } from "./pricingOverrides.svelte.js";
+  import { metadataOverrides } from "./metadataOverrides.svelte.js";
   import { modelDetailsState } from "./modelDetails.svelte.js";
   import ModelTable from "./ModelTable.svelte";
   import VirtualModelEditor from "./VirtualModelEditor.svelte";
   import PricingOverrideEditor from "./PricingOverrideEditor.svelte";
+  import MetadataOverrideEditor from "./MetadataOverrideEditor.svelte";
   import RateLimitEditor from "$pages/rate-limits/RateLimitEditor.svelte";
   import RateLimitInspector from "$pages/rate-limits/RateLimitInspector.svelte";
   import { rateLimits } from "$pages/rate-limits/rateLimits.svelte.js";
@@ -29,12 +31,13 @@
 
   const PAGE = "models";
 
-  // Page data: virtual models and pricing overrides load on boot/refresh.
+  // Page data: virtual models and pricing/metadata overrides load on boot/refresh.
   $effect(() => {
     void auth.refreshTick;
     if (router.page !== PAGE) return;
     virtualModels.fetchVirtualModels();
     pricingOverrides.fetchModelPricingOverrides();
+    metadataOverrides.fetchOverrides();
   });
 
   // Rate limit rules feed the gauge buttons, so they are fetched on entering
@@ -128,6 +131,9 @@
   {#if pricingOverrides.modelPricingOverrideError && !authError && !pricingOverrides.modelPricingOverrideFormOpen}
     <div class="alert alert-warning">{pricingOverrides.modelPricingOverrideError}</div>
   {/if}
+  {#if metadataOverrides.loadError && !authError}
+    <div class="alert alert-warning">{metadataOverrides.loadError}</div>
+  {/if}
 
   {#if modelsStore.categories.length > 0}
     <div class="category-tabs">
@@ -199,6 +205,7 @@
 
   <VirtualModelEditor />
   <PricingOverrideEditor />
+  <MetadataOverrideEditor />
 
   {#if virtualModels.displayModels.length > 0 || modelsStore.filter}
     <ModelTable />

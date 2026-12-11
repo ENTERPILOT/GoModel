@@ -104,6 +104,10 @@ var adminRoutePermissions = map[string]routePermission{
 	"PUT /admin/model-pricing-overrides":    {ext.AdminModelsWrite, true, ""},
 	"DELETE /admin/model-pricing-overrides": {ext.AdminModelsWrite, true, ""},
 
+	"GET /admin/model-metadata-overrides":    {ext.AdminModelsRead, true, ""},
+	"PUT /admin/model-metadata-overrides":    {ext.AdminModelsWrite, true, ""},
+	"DELETE /admin/model-metadata-overrides": {ext.AdminModelsWrite, true, ""},
+
 	"GET /admin/mcp-servers":                    {ext.AdminMCPRead, true, ""},
 	"GET /admin/mcp-servers/catalog":            {ext.AdminMCPRead, true, ""},
 	"PUT /admin/mcp-servers":                    {ext.AdminMCPWrite, true, ""},
