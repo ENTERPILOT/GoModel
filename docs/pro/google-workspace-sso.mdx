@@ -89,7 +89,8 @@ A new SAML app is **OFF for everyone**. Open the app, click **User access**,
 select a group or an organizational unit, set the service status to **ON**,
 and save. Turning it on for one group keeps a trial small.
 
-Google applies access and group changes within a few minutes, not at once.
+Google applies access and group changes typically within a few minutes, but
+it can take up to 24 hours.
 
 ## 4. Configure the gateway
 
@@ -161,7 +162,7 @@ keys.
    left out here):
 
    ```json
-   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
+   {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Always start at `/sso/login`. GoModel refuses IdP-initiated sign-in, which
@@ -180,8 +181,11 @@ log for that reference; the `SSO login rejected` line carries the
 | `group_unmapped` | No group mapping or role binding matches, and neither `admin_groups` nor `allow_all_admins` is set. |
 | `domain_denied` | The email's domain is not in `allowed_domains`. |
 
-If Google itself shows an error before returning to GoModel, the app is not
-turned on for that person (step 3) or the change has not applied yet.
+If Google itself shows an error before returning to GoModel, read its code.
+`app_not_enabled_for_user` means the app is not turned on for that person
+(step 3) or the change has not applied yet. `app_not_configured_for_user`
+usually means the Entity ID or ACS URL on the app does not match the gateway
+(step 2).
 
 ## Keep in mind
 
@@ -191,8 +195,10 @@ turned on for that person (step 3) or the change has not applied yet.
 - **Group changes at Google apply at the next sign-in**, at most
   `session_ttl` (default 1h) later.
 - **Google's signing certificate expires** after five years; the date is on
-  the app's page. Before then, download the new metadata, replace the file,
-  and restart the gateway: the file is read once at startup.
+  the app's page. Before then, create a new certificate in the Admin console
+  and select it on the SAML app
+  ([Google's steps](https://knowledge.workspace.google.com/admin/apps/maintain-saml-certificates)), then download the new metadata, replace the
+  file, and restart the gateway: the file is read once at startup.
 - **One replica with SQLite.** Sign-out and SAML replay protection are stored
   in the gateway's database; with more than one replica use PostgreSQL or
   MongoDB.

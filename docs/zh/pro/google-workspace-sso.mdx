@@ -78,7 +78,7 @@ Google 发送的是群组的**名称**（`gomodel-admins`），而不是它的�
 新建的 SAML 应用是 **OFF for everyone**。打开应用，点击 **User
 access**，选择一个群组或组织部门，将服务状态设为 **ON** 并保存。只对一个群组启用可以把试用范围控制得很小。
 
-Google 会在几分钟内应用访问权限和群组的变更，而不是立即生效。
+Google 通常在几分钟内应用访问权限和群组的变更，但最长可能需要 24 小时。
 
 ## 4. 配置网关
 
@@ -144,7 +144,7 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
    `gomodel-admins` 的成员，按上面的设置（此处省略权限）：
 
    ```json
-   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
+   {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 请始终从 `/sso/login` 开始。GoModel 拒绝由 IdP 发起的登录，而 Google
@@ -161,14 +161,15 @@ rejected` 这一行带有[原因](/zh/pro/sso#登录被拒绝的原因)。
 | `group_unmapped` | 没有匹配的组映射或角色绑定，且未设置 `admin_groups` 和 `allow_all_admins`。 |
 | `domain_denied` | 邮箱的域名不在 `allowed_domains` 中。 |
 
-如果在返回 GoModel 之前 Google 自己显示了错误，说明应用尚未对该用户启用（第 3
-步），或者变更还没有生效。
+如果在返回 GoModel 之前 Google 自己显示了错误，请查看其错误代码。`app_not_enabled_for_user`
+表示应用尚未对该用户启用（第 3 步），或者变更还没有生效。`app_not_configured_for_user`
+通常表示应用上的 Entity ID 或 ACS URL 与网关不一致（第 2 步）。
 
 ## 注意事项
 
 - **修改 `group_mappings`、`role_bindings` 或路径设置会结束所有会话**；用户需按新配置重新登录。SSO
   设置在启动时读取，因此修改后需要重启。
 - **Google 侧的群组变更在下次登录时生效**，最迟在 `session_ttl`（默认 1h）之后。
-- **Google 的签名证书会在五年后过期**；日期显示在应用页面上。请在此之前下载新的元数据、替换文件并重启网关：该文件只在启动时读取一次。
+- **Google 的签名证书会在五年后过期**；日期显示在应用页面上。请在此之前先在管理控制台中创建新证书并在 SAML 应用上选用它（[Google 的步骤](https://knowledge.workspace.google.com/admin/apps/maintain-saml-certificates)），然后下载新的元数据、替换文件并重启网关：该文件只在启动时读取一次。
 - **使用 SQLite 时只运行一个副本。** 退出登录和 SAML
   重放保护存储在网关的数据库中；多于一个副本时请使用 PostgreSQL 或 MongoDB。

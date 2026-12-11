@@ -96,8 +96,8 @@ auf **User access**, wählen Sie eine Gruppe oder Organisationseinheit, setzen
 Sie den Dienststatus auf **ON** und speichern Sie. Wenn Sie die App nur für
 eine Gruppe einschalten, bleibt ein Test klein.
 
-Google wendet Änderungen an Zugriff und Gruppen innerhalb weniger Minuten an,
-nicht sofort.
+Google wendet Änderungen an Zugriff und Gruppen meist innerhalb weniger
+Minuten an; es kann aber bis zu 24 Stunden dauern.
 
 ## 4. Gateway konfigurieren
 
@@ -173,7 +173,7 @@ Bindung ein `member`, beschränkt auf den eigenen Pfad und die eigenen Keys.
    (Berechtigungen hier weggelassen):
 
    ```json
-   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
+   {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Beginnen Sie immer bei `/sso/login`. GoModel lehnt eine vom IdP initiierte
@@ -192,9 +192,11 @@ Gateway-Log nach dieser Referenz; die Zeile `SSO login rejected` nennt den
 | `group_unmapped` | Kein Gruppen-Mapping und keine Rollenbindung passt, und weder `admin_groups` noch `allow_all_admins` ist gesetzt. |
 | `domain_denied` | Die Domain der E-Mail-Adresse steht nicht in `allowed_domains`. |
 
-Zeigt Google selbst einen Fehler, bevor es zu GoModel zurückkehrt, ist die
-App für diese Person nicht eingeschaltet (Schritt 3) oder die Änderung ist
-noch nicht wirksam.
+Zeigt Google selbst einen Fehler, bevor es zu GoModel zurückkehrt, lesen Sie
+dessen Code. `app_not_enabled_for_user` bedeutet, dass die App für diese
+Person nicht eingeschaltet ist (Schritt 3) oder die Änderung noch nicht
+wirksam ist. `app_not_configured_for_user` bedeutet meist, dass Entity ID
+oder ACS URL der App nicht zum Gateway passen (Schritt 2).
 
 ## Zu beachten
 
@@ -205,9 +207,11 @@ noch nicht wirksam.
 - **Gruppenänderungen bei Google gelten ab der nächsten Anmeldung**,
   spätestens nach `session_ttl` (Standard 1h).
 - **Das Signaturzertifikat von Google läuft** nach fünf Jahren ab; das Datum
-  steht auf der Seite der App. Laden Sie vorher die neuen Metadaten herunter,
-  ersetzen Sie die Datei und starten Sie das Gateway neu: die Datei wird nur
-  einmal beim Start gelesen.
+  steht auf der Seite der App. Erstellen Sie vorher in der Admin-Konsole ein neues
+  Zertifikat und wählen Sie es in der SAML-App aus
+  ([Schritte bei Google](https://knowledge.workspace.google.com/admin/apps/maintain-saml-certificates)). Laden Sie dann die neuen Metadaten
+  herunter, ersetzen Sie die Datei und starten Sie das Gateway neu: die Datei
+  wird nur einmal beim Start gelesen.
 - **Eine Replica mit SQLite.** Abmeldung und SAML-Replay-Schutz liegen in der
   Datenbank des Gateways; verwenden Sie bei mehr als einer Replica PostgreSQL
   oder MongoDB.

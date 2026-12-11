@@ -90,7 +90,8 @@ Nowa aplikacja SAML jest **OFF for everyone**. Otwórz aplikację, kliknij
 **User access**, wybierz grupę lub jednostkę organizacyjną, ustaw stan usługi
 na **ON** i zapisz. Włączenie jej dla jednej grupy ogranicza zasięg próby.
 
-Google stosuje zmiany dostępu i grup w ciągu kilku minut, nie od razu.
+Google stosuje zmiany dostępu i grup zwykle w ciągu kilku minut, ale może to
+potrwać do 24 godzin.
 
 ## 4. Skonfiguruj gateway
 
@@ -165,7 +166,7 @@ powiązania, jest `member`, ograniczonym do własnej ścieżki i własnych klucz
    tutaj pominięto):
 
    ```json
-   {"user_path":"/eng/platform/ada@example.com","role":"admin"}
+   {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
 Zawsze zaczynaj od `/sso/login`. GoModel odrzuca logowanie inicjowane przez
@@ -184,8 +185,11 @@ w logu gatewaya; wiersz `SSO login rejected` podaje
 | `group_unmapped` | Nie pasuje żadne mapowanie grup ani powiązanie roli, a nie ustawiono `admin_groups` ani `allow_all_admins`. |
 | `domain_denied` | Domeny adresu e-mail nie ma w `allowed_domains`. |
 
-Jeśli błąd pokazuje samo Google, zanim wróci do GoModel, aplikacja nie jest
-włączona dla tej osoby (krok 3) albo zmiana jeszcze nie zaczęła działać.
+Jeśli błąd pokazuje samo Google, zanim wróci do GoModel, odczytaj jego kod.
+`app_not_enabled_for_user` oznacza, że aplikacja nie jest włączona dla tej
+osoby (krok 3) albo zmiana jeszcze nie zaczęła działać.
+`app_not_configured_for_user` zwykle oznacza, że Entity ID lub ACS URL w
+aplikacji nie zgadza się z gatewayem (krok 2).
 
 ## Warto pamiętać
 
@@ -195,7 +199,9 @@ włączona dla tej osoby (krok 3) albo zmiana jeszcze nie zaczęła działać.
 - **Zmiany grup w Google obowiązują od następnego logowania**, najpóźniej po
   `session_ttl` (domyślnie 1h).
 - **Certyfikat podpisujący Google wygasa** po pięciu latach; data jest na
-  stronie aplikacji. Wcześniej pobierz nowe metadane, podmień plik i
+  stronie aplikacji. Wcześniej utwórz w konsoli administracyjnej nowy
+  certyfikat i wybierz go w aplikacji SAML
+  ([kroki Google](https://knowledge.workspace.google.com/admin/apps/maintain-saml-certificates)), potem pobierz nowe metadane, podmień plik i
   zrestartuj gateway: plik jest czytany tylko raz, przy starcie.
 - **Jedna replika z SQLite.** Wylogowanie i ochrona przed powtórzeniem SAML
   są zapisywane w bazie gatewaya; przy więcej niż jednej replice użyj
