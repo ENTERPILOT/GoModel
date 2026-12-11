@@ -34,8 +34,8 @@ providers:
 - Sekrety są buforowane w pamięci i odczytywane ponownie co
   `refresh_interval`. Nowa wartość jest stosowana bez restartu.
 - Każdy magazyn musi odpowiedzieć przy starcie. Nie ma cache'u na dysku.
-- Rozwiązane wartości są zastępowane w każdej linii logu przez
-  `[vault:<store>/<path>]`.
+- Rozwiązane wartości o długości co najmniej 8 bajtów są w każdym wierszu
+  logu zastępowane przez `[vault:<store>/<path>]`.
 
 <Warning>
   Sejfy wymagają uprawnienia `vaults`, które zawiera licencja `pro`.
@@ -194,7 +194,9 @@ stores:
 
 Gdy ponowny odczyt znajdzie nową wartość, GoModel ponownie rozwiązuje każdą
 referencję: klucze API providerów są podmieniane w miejscu, a każda inna
-zmiana przeładowuje konfigurację, tak jak `SIGHUP`. Zobacz
+zmiana w `config.yaml` lub środowisku przeładowuje konfigurację, tak jak
+`SIGHUP`. Referencja zapisana z Dashboardu jest odczytywana ponownie tylko
+dla swojej encji i nigdy nie przeładowuje konfiguracji. Zobacz
 [Rotacja](/pl/advanced/secret-references#rotacja).
 
 `POST /admin/vaults/refresh` odczytuje wszystko ponownie od razu, na replice,
@@ -231,7 +233,9 @@ logowaniu) oraz dane uwierzytelniające otoczenia AWS, GCP i Azure.
 `GET /admin/vaults/status` wyświetla magazyny i buforowane referencje, nigdy
 wartości, oraz podaje ustawienie, które używa każdej referencji. Oba
 endpointy sejfów używają autoryzacji
-[Admin API](/pl/advanced/admin-endpoints).
+[Admin API](/pl/advanced/admin-endpoints). Tożsamość ograniczona do
+uprawnień administracyjnych potrzebuje `settings:read` dla statusu i
+`settings:write` dla odświeżenia.
 
 | Metryka | Zlicza |
 | --- | --- |
@@ -306,8 +310,8 @@ Poprzedni klucz wymaga tylko uprawnienia do odszyfrowywania.
 
 ### Rezygnacja z KMS
 
-Wymień klucze w `previous`, bez `type` ani `key`, i ustaw
-`GOMODEL_ENCRYPTION_KEY`. Każdy klucz danych jest przy starcie opakowywany
+Wymień stare klucze w `kms.previous`, każdy ze swoim `type` i `key`. Samych
+`kms.type` i `kms.key` nie ustawiaj, a ustaw `GOMODEL_ENCRYPTION_KEY`. Każdy klucz danych jest przy starcie opakowywany
 ponownie kluczem lokalnym. Usuń `kms`, gdy każda instancja się uruchomi.
 
 ```yaml

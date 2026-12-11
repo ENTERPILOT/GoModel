@@ -30,7 +30,7 @@ providers:
 
 - Secret 缓存在内存中，并每隔 `refresh_interval` 重新读取一次。新值无需重启即可生效。
 - 每个存储在启动时都必须能够应答。不存在磁盘缓存。
-- 解析后的值在每一行日志中都会被替换为 `[vault:<store>/<path>]`。
+- 长度不少于 8 字节的解析值在每一行日志中都会被替换为 `[vault:<store>/<path>]`。
 
 <Warning>
   Vaults 需要 `vaults` 授权，`pro` 许可证已包含该授权。在没有该授权的情况下启用 Vaults 会使启动中止；未启用 Vaults 时，任何 `${vault:...}` 引用都会使启动中止，并给出指明缺少什么的消息。
@@ -157,7 +157,7 @@ stores:
 
 ## 轮换
 
-当重新读取发现新值时，GoModel 会重新解析所有引用：提供商 API 密钥会被原地替换，其他任何变化则会像 `SIGHUP` 一样重新加载配置。参阅[轮换](/zh/advanced/secret-references#轮换)。
+当重新读取发现新值时，GoModel 会重新解析所有引用：提供商 API 密钥会被原地替换，`config.yaml` 或环境中的其他任何变化则会像 `SIGHUP` 一样重新加载配置。从控制台保存的引用只针对其所属实体重新读取，绝不会重新加载配置。参阅[轮换](/zh/advanced/secret-references#轮换)。
 
 `POST /admin/vaults/refresh` 会立即重新读取所有内容，仅在收到该请求的副本上执行。
 
@@ -177,7 +177,7 @@ stores:
 
 ## 状态、指标和日志
 
-`GET /admin/vaults/status` 会列出存储和已缓存的引用，但绝不包含值，并指明使用每个引用的设置。两个 vault 端点都使用 [Admin API](/zh/advanced/admin-endpoints) 的授权方式。
+`GET /admin/vaults/status` 会列出存储和已缓存的引用，但绝不包含值，并指明使用每个引用的设置。两个 vault 端点都使用 [Admin API](/zh/advanced/admin-endpoints) 的授权方式。仅限于管理权限的身份查看状态需要 `settings:read`，刷新需要 `settings:write`。
 
 | 指标 | 统计内容 |
 | --- | --- |
@@ -230,7 +230,7 @@ extensions:
 
 ### 停用 KMS
 
-将密钥列在 `previous` 下，不设置 `type` 或 `key`，并设置 `GOMODEL_ENCRYPTION_KEY`。每个数据密钥会在启动时用本地密钥重新包装。每个实例都启动过之后，再移除 `kms`。
+将旧密钥列在 `kms.previous` 下，每一项保留各自的 `type` 和 `key`。`kms.type` 和 `kms.key` 本身不要设置，并设置 `GOMODEL_ENCRYPTION_KEY`。每个数据密钥会在启动时用本地密钥重新包装。每个实例都启动过之后，再移除 `kms`。
 
 ```yaml
 extensions:

@@ -36,8 +36,8 @@ providers:
   erneut gelesen. Ein neuer Wert wird ohne Neustart übernommen.
 - Jeder Store muss beim Start antworten. Es gibt keinen Cache auf der
   Festplatte.
-- Aufgelöste Werte werden in jeder Log-Zeile durch `[vault:<store>/<path>]`
-  ersetzt.
+- Aufgelöste Werte ab 8 Bytes werden in jeder Log-Zeile durch
+  `[vault:<store>/<path>]` ersetzt.
 
 <Warning>
   Vaults benötigt die Berechtigung `vaults`, die in der Lizenz `pro`
@@ -201,7 +201,10 @@ stores:
 
 Findet ein erneutes Lesen einen neuen Wert, löst GoModel jede Referenz
 erneut auf: Provider-API-Keys werden im laufenden Betrieb ausgetauscht, und
-jede andere Änderung lädt die Konfiguration neu, wie bei `SIGHUP`. Siehe
+jede andere Änderung in `config.yaml` oder der Umgebung lädt die
+Konfiguration neu, wie bei `SIGHUP`. Eine im Dashboard gespeicherte Referenz
+wird nur für ihre eigene Entität neu gelesen und lädt die Konfiguration nie
+neu. Siehe
 [Rotation](/de/advanced/secret-references#rotation).
 
 `POST /admin/vaults/refresh` liest alles sofort erneut, auf dem Replikat,
@@ -239,7 +242,9 @@ gelesen) sowie die Umgebungs-Zugangsdaten von AWS, GCP und Azure.
 `GET /admin/vaults/status` listet die Stores und die gecachten Referenzen
 auf, niemals Werte, und nennt die Einstellung, die die jeweilige Referenz
 verwendet. Beide Vault-Endpunkte verwenden die Autorisierung der
-[Admin API](/de/advanced/admin-endpoints).
+[Admin API](/de/advanced/admin-endpoints). Eine auf Admin-Berechtigungen
+beschränkte Identität braucht `settings:read` für den Status und
+`settings:write` für das Neulesen.
 
 | Metrik | Zählt |
 | --- | --- |
@@ -316,8 +321,9 @@ Ein vorheriger Key braucht nur die Berechtigung zum Entschlüsseln.
 
 ### KMS verlassen
 
-Führen Sie die Keys unter `previous` auf, ohne `type` oder `key`, und setzen
-Sie `GOMODEL_ENCRYPTION_KEY`. Jeder Data Key wird beim Start mit dem lokalen
+Führen Sie die alten Keys unter `kms.previous` auf, jeweils mit `type` und
+`key`. Lassen Sie `kms.type` und `kms.key` selbst ungesetzt und setzen Sie
+`GOMODEL_ENCRYPTION_KEY`. Jeder Data Key wird beim Start mit dem lokalen
 Key neu umschlossen. Entfernen Sie `kms`, sobald jede Instanz gestartet ist.
 
 ```yaml

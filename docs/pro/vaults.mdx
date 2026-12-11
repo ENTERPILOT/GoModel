@@ -34,7 +34,8 @@ providers:
 - Secrets are cached in memory and re-read every `refresh_interval`. A new
   value is applied without a restart.
 - Every store must answer at startup. There is no on-disk cache.
-- Resolved values are replaced in every log line with `[vault:<store>/<path>]`.
+- Resolved values of 8 bytes or more are replaced in every log line with
+  `[vault:<store>/<path>]`.
 
 <Warning>
   Vaults needs the `vaults` entitlement, which the `pro` license includes.
@@ -189,8 +190,10 @@ stores:
 ## Rotation
 
 When a re-read finds a new value, GoModel re-resolves every reference:
-provider API keys are swapped in place, and any other change reloads the
-configuration as `SIGHUP` does. See
+provider API keys are swapped in place, and any other change in
+`config.yaml` or the environment reloads the configuration as `SIGHUP` does.
+A reference saved from the Dashboard is re-read for its own entity and never
+reloads the configuration. See
 [Rotation](/advanced/secret-references#rotation).
 
 `POST /admin/vaults/refresh` re-reads everything at once, on the replica that
@@ -224,7 +227,9 @@ ambient credentials.
 
 `GET /admin/vaults/status` lists the stores and the cached references, never
 values, and names the setting that uses each reference. Both vault endpoints
-use the [admin API](/advanced/admin-endpoints) authorization.
+use the [admin API](/advanced/admin-endpoints) authorization. An identity
+limited to admin permissions needs `settings:read` for the status and
+`settings:write` for the refresh.
 
 | Metric | Counts |
 | --- | --- |
@@ -295,8 +300,8 @@ A previous key needs only the decrypt permission.
 
 ### Moving off KMS
 
-List the keys under `previous` with no `type` or `key`, and set
-`GOMODEL_ENCRYPTION_KEY`. Each data key is re-wrapped with the local key at
+List the old keys under `kms.previous`, each with its `type` and `key`. Leave
+`kms.type` and `kms.key` themselves unset, and set `GOMODEL_ENCRYPTION_KEY`. Each data key is re-wrapped with the local key at
 startup. Remove `kms` once every instance has started.
 
 ```yaml
