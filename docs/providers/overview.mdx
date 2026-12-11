@@ -67,6 +67,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
+| Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
@@ -175,6 +176,14 @@ support, not every individual model capability exposed by an upstream provider.
   chat. For per-request project attribution, add `coreweave` to
   `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
+  (created at https://cloud.atlara.ai). Atlara is a local-first,
+  OpenAI-compatible API: the Atlara desktop app runs open models on your own
+  computer, and the same API serves them in the cloud. GoModel discovers models
+  at `https://api.atlara.ai/v1/models` and forwards chat, streaming and
+  embeddings (for example `gemini-embedding-2`); model IDs are case-sensitive
+  (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
+  through chat.
 - **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
   discovers models at
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`

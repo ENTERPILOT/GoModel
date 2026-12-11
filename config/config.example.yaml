@@ -772,6 +772,11 @@ providers:
     api_key: "${COREWEAVE_API_KEY}"
     # base_url defaults to "https://api.inference.wandb.ai/v1".
 
+  atlara:
+    type: atlara
+    api_key: "${ATLARA_API_KEY}"
+    # base_url defaults to "https://api.atlara.ai/v1".
+
   assetfeed:
     type: assetfeed
     api_key: "${ASSETFEED_API_KEY}"
