@@ -141,6 +141,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - ChatGPT (the Codex backend) and Claude
 - GitHub Copilot
 - ElevenLabs (text-to-speech, speech-to-text, and realtime transcription)
+- Speechmatics (speech-to-text)
 - Jev (TypeSafe System One decision API) and self-hosted Kev, also behind OpenAI's Decisions API
 - All OpenAI-compatible providers
 
