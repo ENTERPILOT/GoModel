@@ -202,6 +202,7 @@ func (b *bootstrap) initTracking() error {
 		return errors.New("usage tracking initialization returned nil result")
 	}
 	app.usage = usageResult
+	app.usageBase = usageResult.Logger
 	app.register(subsystemUsage, ownedByShutdown, app.usage.Close)
 
 	var budgetResult *budget.Result
