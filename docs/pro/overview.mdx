@@ -47,6 +47,10 @@ address, limits are not quietly shared, and secrets are never left unresolved.
     Answer thank-you and goodbye turns at the gateway when the prompt cache
     is cold, instead of re-billing the whole conversation.
   </Card>
+  <Card title="Vaults" icon="vault" href="/pro/vaults">
+    Read provider keys and other secrets from HashiCorp Vault, AWS, GCP,
+    or Azure, with rotation without restarts.
+  </Card>
 </CardGroup>
 
 ## Quota templates
@@ -86,6 +90,9 @@ providers:
 
 Secrets are cached and re-read every `refresh_interval` (default `5m`).
 Enabling vaults without the `vaults` entitlement stops startup.
+
+See [Vaults](/pro/vaults) for every store type, rotation, KMS key wrapping, and
+write-back.
 
 ## Licensing
 

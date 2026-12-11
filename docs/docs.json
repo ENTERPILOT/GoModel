@@ -284,7 +284,8 @@
                                     "pro/saml",
                                     "pro/google-workspace-sso",
                                     "pro/intelligent-routing",
-                                    "pro/egress"
+                                    "pro/egress",
+                                    "pro/vaults"
                                 ]
                             },
                             {
@@ -478,7 +479,8 @@
                                     "de/pro/saml",
                                     "de/pro/google-workspace-sso",
                                     "de/pro/intelligent-routing",
-                                    "de/pro/egress"
+                                    "de/pro/egress",
+                                    "de/pro/vaults"
                                 ]
                             },
                             {
@@ -664,7 +666,8 @@
                                     "zh/pro/saml",
                                     "zh/pro/google-workspace-sso",
                                     "zh/pro/intelligent-routing",
-                                    "zh/pro/egress"
+                                    "zh/pro/egress",
+                                    "zh/pro/vaults"
                                 ]
                             },
                             {
@@ -850,7 +853,8 @@
                                     "pl/pro/saml",
                                     "pl/pro/google-workspace-sso",
                                     "pl/pro/intelligent-routing",
-                                    "pl/pro/egress"
+                                    "pl/pro/egress",
+                                    "pl/pro/vaults"
                                 ]
                             },
                             {
