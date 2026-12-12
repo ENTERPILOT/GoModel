@@ -26,6 +26,23 @@ func runStoreSuite(t *testing.T, suite func(t *testing.T, store Store)) {
 	})
 }
 
+// put stores everything r yields under key and reports the byte count.
+func put(ctx context.Context, store Store, key string, r io.Reader) (int64, error) {
+	w, err := store.Create(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = w.Close() }()
+	n, err := io.Copy(w, r)
+	if err != nil {
+		return n, err
+	}
+	if err := w.Commit(); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
 func readAll(t *testing.T, store Store, key string) string {
 	t.Helper()
 	r, err := store.Open(context.Background(), key)
@@ -39,7 +56,7 @@ func readAll(t *testing.T, store Store, key string) string {
 func TestStore_PutOpenDelete(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()
-		n, err := Put(ctx, store, "audio/2026/09/22/a.mp3", strings.NewReader("hello"))
+		n, err := put(ctx, store, "audio/2026/09/22/a.mp3", strings.NewReader("hello"))
 		require.NoError(t, err)
 		assert.Equal(t, int64(5), n)
 		assert.Equal(t, "hello", readAll(t, store, "audio/2026/09/22/a.mp3"))
@@ -81,7 +98,7 @@ func TestStore_CloseWithoutCommitDiscards(t *testing.T) {
 func TestStore_CommitReplacesAndIsIdempotent(t *testing.T) {
 	runStoreSuite(t, func(t *testing.T, store Store) {
 		ctx := context.Background()
-		_, err := Put(ctx, store, "k", strings.NewReader("one"))
+		_, err := put(ctx, store, "k", strings.NewReader("one"))
 		require.NoError(t, err)
 
 		w, err := store.Create(ctx, "k")
@@ -141,7 +158,7 @@ func TestFilesystem_LayoutAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	_, err = Put(ctx, store, "audio/2026/09/22/a.mp3", strings.NewReader("x"))
+	_, err = put(ctx, store, "audio/2026/09/22/a.mp3", strings.NewReader("x"))
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(root, "audio", "2026", "09", "22", "a.mp3"))
 	require.NoError(t, err, "blob lands at the path its key spells")
@@ -183,7 +200,7 @@ func TestFilesystem_SyncFailureReportsButKeepsTheFile(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "media")
 	store, err := NewFilesystem(root)
 	require.NoError(t, err)
-	_, err = Put(context.Background(), store, "replaced", strings.NewReader("old"))
+	_, err = put(context.Background(), store, "replaced", strings.NewReader("old"))
 	require.NoError(t, err)
 
 	original := syncDir

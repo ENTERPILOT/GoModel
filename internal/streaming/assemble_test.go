@@ -356,6 +356,32 @@ func TestSynthesizeChatStream_VendorReasoningMember(t *testing.T) {
 	assert.Nil(t, assembled.Choices[0].Message.ExtraFields.Lookup("reasoning_content"))
 }
 
+// An empty or null reasoning_content must not hide the vendor "reasoning"
+// member: the real stream codec skips it the same way.
+func TestSynthesizeChatStream_SkipsEmptyReasoningContent(t *testing.T) {
+	for _, empty := range []string{`null`, `""`} {
+		t.Run(empty, func(t *testing.T) {
+			resp := &core.ChatResponse{
+				ID: "chatcmpl-6",
+				Choices: []core.Choice{{
+					Message: core.ResponseMessage{
+						Role:    "assistant",
+						Content: "done",
+						ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+							"reasoning_content": json.RawMessage(empty),
+							"reasoning":         json.RawMessage(`"hm"`),
+						}),
+					},
+					FinishReason: "stop",
+				}},
+			}
+			assembled, err := AssembleChatResponse(decodeChatEvents(t, SynthesizeChatStream(resp, false)))
+			require.NoError(t, err)
+			assert.Equal(t, "hm", core.ChatReasoningText(assembled.Choices[0].Message.ExtraFields))
+		})
+	}
+}
+
 // Generated images arrive as their own deltas and carry thought signatures;
 // a buffered replay must hand all of them back, and a malformed images member
 // must not cost the chunk its text.

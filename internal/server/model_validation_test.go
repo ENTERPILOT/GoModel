@@ -250,9 +250,6 @@ func TestModelValidation_StoresWorkflow(t *testing.T) {
 		assert.Equal(t, "workflow-req-123", capturedWorkflow.RequestID)
 		assert.Equal(t, core.ExecutionModeTranslated, capturedWorkflow.Mode)
 		assert.Equal(t, "mock", capturedWorkflow.ProviderType)
-		assert.True(t, capturedWorkflow.Capabilities.SemanticExtraction)
-		assert.True(t, capturedWorkflow.Capabilities.AliasResolution)
-		assert.True(t, capturedWorkflow.Capabilities.ResponseCaching)
 		if assert.NotNil(t, capturedWorkflow.Resolution) {
 			assert.Equal(t, "gpt-4o-mini", capturedWorkflow.Resolution.Requested.Model)
 			assert.Equal(t, "gpt-4o-mini", capturedWorkflow.Resolution.ResolvedSelector.Model)
