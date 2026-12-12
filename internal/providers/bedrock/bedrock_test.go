@@ -209,6 +209,13 @@ func TestBuildConverseParts_RejectsEmptyModel(t *testing.T) {
 	require.Equal(t, core.ErrorTypeInvalidRequest, ge.Type)
 }
 
+// weatherTools declares the tool the tool-history tests call: without declared
+// tools the history is sent as text.
+var weatherTools = []map[string]any{{
+	"type":     "function",
+	"function": map[string]any{"name": "get_weather"},
+}}
+
 func TestBuildConverseParts_MergesParallelToolResults(t *testing.T) {
 	// Caller sends one assistant turn with two parallel tool_calls, then two
 	// consecutive tool-role messages with the results. Bedrock requires
@@ -216,6 +223,7 @@ func TestBuildConverseParts_MergesParallelToolResults(t *testing.T) {
 	// into a single user message holding two ToolResult blocks.
 	req := &core.ChatRequest{
 		Model: "anthropic.claude-3-5-haiku-20241022-v1:0",
+		Tools: weatherTools,
 		Messages: []core.Message{
 			{Role: "user", Content: "weather in warsaw and tokyo?"},
 			{
@@ -318,6 +326,7 @@ func TestBuildConverseParts_ToolResultBatchesDoNotAliasAcrossTurns(t *testing.T)
 	// turn's Content. Verify both turns retain their original tool IDs.
 	req := &core.ChatRequest{
 		Model: "anthropic.claude-3-5-haiku-20241022-v1:0",
+		Tools: weatherTools,
 		Messages: []core.Message{
 			{Role: "user", Content: "weather in A and B?"},
 			{Role: "assistant", ToolCalls: []core.ToolCall{
@@ -370,6 +379,7 @@ func TestBuildConverseParts_MergesUserTextAfterToolResult(t *testing.T) {
 	// blocks must merge into one turn.
 	req := &core.ChatRequest{
 		Model: "anthropic.claude-3-5-haiku-20241022-v1:0",
+		Tools: weatherTools,
 		Messages: []core.Message{
 			{Role: "user", Content: "weather in Warsaw?"},
 			{Role: "assistant", ToolCalls: []core.ToolCall{
@@ -399,6 +409,7 @@ func TestBuildConverseParts_MergesUserTextAfterToolResult(t *testing.T) {
 func TestBuildConverseParts_AssistantToolCallsRoundtrip(t *testing.T) {
 	req := &core.ChatRequest{
 		Model: "anthropic.claude-3-5-haiku-20241022-v1:0",
+		Tools: weatherTools,
 		Messages: []core.Message{
 			{Role: "user", Content: "what is the weather"},
 			{
@@ -434,6 +445,77 @@ func TestBuildConverseParts_AssistantToolCallsRoundtrip(t *testing.T) {
 	tr, ok := toolMsg.Content[0].(*brtypes.ContentBlockMemberToolResult)
 	require.True(t, ok, "expected tool result block, got %T", toolMsg.Content[0])
 	assert.Equal(t, "tool_call_1", awssdk.ToString(tr.Value.ToolUseId))
+}
+
+func TestBuildConverseParts_ToolHistoryWithoutToolConfigIsSentAsText(t *testing.T) {
+	// Converse rejects toolUse/toolResult blocks in a request with no
+	// toolConfig, and has no "none" tool choice.
+	history := []core.Message{
+		{Role: "user", Content: "weather in Paris?"},
+		{
+			Role:    "assistant",
+			Content: "Checking.",
+			ToolCalls: []core.ToolCall{{
+				ID: "c1", Type: "function", Function: core.FunctionCall{Name: "get_weather", Arguments: `{"city":"Paris"}`},
+			}},
+		},
+		{Role: "tool", ToolCallID: "c1", Content: []core.ContentPart{
+			{Type: "text", Text: "Sunny, 22C"},
+			imagePart("data:image/jpeg;base64,aGVsbG8="),
+		}},
+		{Role: "user", Content: "answer without tools"},
+	}
+	texts := func(t *testing.T, blocks []brtypes.ContentBlock) []string {
+		var out []string
+		for _, block := range blocks {
+			switch b := block.(type) {
+			case *brtypes.ContentBlockMemberText:
+				out = append(out, b.Value)
+			case *brtypes.ContentBlockMemberImage:
+				out = append(out, "<image>")
+			default:
+				require.Failf(t, "tool block left in a request with no toolConfig", "%T", block)
+			}
+		}
+		return out
+	}
+
+	tests := []struct {
+		name       string
+		tools      []map[string]any
+		toolChoice any
+	}{
+		{name: "tool_choice none", tools: weatherTools, toolChoice: "none"},
+		{name: "no tools declared"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parts, err := buildConverseParts(t.Context(), &core.ChatRequest{
+				Model:      "anthropic.claude-3-5-haiku-20241022-v1:0",
+				Messages:   history,
+				Tools:      tt.tools,
+				ToolChoice: tt.toolChoice,
+			})
+			require.NoError(t, err)
+
+			// Both entry points send the same parts.
+			buffered, stream := converseInput(parts), converseStreamInput(parts)
+			require.Nil(t, buffered.ToolConfig)
+			require.Nil(t, stream.ToolConfig)
+			require.Equal(t, buffered.Messages, stream.Messages)
+
+			require.Len(t, buffered.Messages, 3)
+			assert.Equal(t, []string{
+				"Checking.",
+				`Called tool get_weather (call id c1) with arguments: {"city":"Paris"}`,
+			}, texts(t, buffered.Messages[1].Content))
+			assert.Equal(t, []string{
+				"Result of tool call c1:\nSunny, 22C",
+				"<image>",
+				"answer without tools",
+			}, texts(t, buffered.Messages[2].Content))
+		})
+	}
 }
 
 func TestConvertTools_ToolChoiceNormalization(t *testing.T) {

@@ -256,6 +256,15 @@ pozostałych przypadkach. Podzbiór, który nie wskazuje żadnej zadeklarowanej 
 
 `allowed_tools` istnieje po to, żeby klient mógł wysyłać tę samą listę narzędzi w każdej turze i zachować prompt cache. Zawężenie zmienia definicje narzędzi wysyłane do upstreamu, a w modelach Claude znajdują się one w cache'owanym prefiksie przed system promptem, więc podzbiór zmieniający się między turami unieważnia cache.
 
+## Historia narzędzi bez narzędzi
+
+Converse odrzuca wcześniejsze wywołania narzędzi i ich wyniki w żądaniu, które
+nie deklaruje narzędzi, i nie ma wyboru narzędzia `none`. Gdy żądanie ustawia
+`tool_choice: "none"` albo nie wysyła `tools`, GoModel przekazuje modelowi
+wcześniejsze wywołania narzędzi i ich wyniki jako zwykły tekst. Kolejna tura
+działa, a model nie może wywołać narzędzia. Obrazy z wyników narzędzi zostają
+zachowane.
+
 ## Jeszcze niezintegrowane
 
 - Embeddingi Bedrocka – ścieżka embeddingów `InvokeModel` jest specyficzna dla modelu i
