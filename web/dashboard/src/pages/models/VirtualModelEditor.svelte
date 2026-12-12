@@ -12,6 +12,7 @@
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import {
     vmFormHasPrimaryTarget,
+    vmFormIsRedirect,
     vmFormShowFailoverOption,
     vmFormStrategyPending,
     vmFormTargetColumns,
@@ -221,6 +222,18 @@
           disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
         />
         <span>{m.models_failover_option()}</span>
+      </label>
+    </div>
+  {/if}
+  {#if vmFormIsRedirect(vm.vmForm)}
+    <div class="form-field">
+      <label class="vm-option-checkbox">
+        <input
+          type="checkbox"
+          bind:checked={vm.vmForm.vision_routing}
+          disabled={vm.vmFormManaged}
+        />
+        <span>{m.models_vision_routing_option()}</span>
       </label>
     </div>
   {/if}
