@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,9 +188,9 @@ func TestAttemptHooksSkipBuildErrorsAndCarryPassthroughStream(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, attemptEnds[0].StatusCode)
 	assert.Equal(t, 7*time.Second, attemptEnds[0].RetryAfter)
 
-	// 3. Streaming 200 triggers OnStreamClose on terminal EOF Read even before Close().
+	// 3. Streaming 200 waits until Close() on normal EOF so outer SSE observers can
+	// parse usage bytes returned together with io.EOF before OnStreamClose reads OutputTokens.
 	var outCounter atomic.Int64
-	outCounter.Store(42)
 	ctx := core.WithStreamOutputTokens(t.Context(), &outCounter)
 	streamResp, err := client.DoPassthrough(ctx, Request{
 		Method:   http.MethodPost,
@@ -199,13 +200,41 @@ func TestAttemptHooksSkipBuildErrorsAndCarryPassthroughStream(t *testing.T) {
 	require.NoError(t, err)
 	buf := make([]byte, 256)
 	for {
-		_, readErr := streamResp.Body.Read(buf)
+		n, readErr := streamResp.Body.Read(buf)
+		if n > 0 {
+			// Simulate outer ObservedSSEStream parsing usage from final (n > 0, io.EOF) chunk.
+			outCounter.Store(42)
+		}
 		if readErr != nil {
 			break
 		}
 	}
+	assert.Empty(t, streamCloses, "normal EOF must wait for outer observer Close() before reading OutputTokens")
+	require.NoError(t, streamResp.Body.Close())
 	require.Len(t, streamCloses, 1)
 	assert.Equal(t, 42, streamCloses[0].OutputTokens)
-	_ = streamResp.Body.Close()
-	require.Len(t, streamCloses, 1, "OnStreamClose must fire at most once")
+	require.NoError(t, streamCloses[0].Error)
+
+	// 4. Non-EOF terminal read error with n == 0 fires OnStreamClose immediately even without Close().
+	var abortCloses []StreamCloseInfo
+	rc := &firstChunkReadCloser{
+		ReadCloser: io.NopCloser(&errOnlyReader{err: io.ErrUnexpectedEOF}),
+		onFirstChunk: func() {},
+		onEmpty:      func(error) {},
+		onClose: func(readErr error) {
+			abortCloses = append(abortCloses, StreamCloseInfo{Error: readErr})
+		},
+	}
+	_, readErr := rc.Read(buf)
+	require.ErrorIs(t, readErr, io.ErrUnexpectedEOF)
+	require.Len(t, abortCloses, 1)
+	require.ErrorIs(t, abortCloses[0].Error, io.ErrUnexpectedEOF)
+}
+
+type errOnlyReader struct {
+	err error
+}
+
+func (r *errOnlyReader) Read(_ []byte) (int, error) {
+	return 0, r.err
 }

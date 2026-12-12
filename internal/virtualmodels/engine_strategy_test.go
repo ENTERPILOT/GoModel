@@ -354,4 +354,88 @@ func TestRouteEngineNestedOverridesOuterFailoversAndValidationPanic(t *testing.T
 	require.Len(t, rootFailovers, 2)
 	assert.Equal(t, "groq/llama", rootFailovers[0].QualifiedModel())
 	assert.Equal(t, "anthropic/claude-opus", rootFailovers[1].QualifiedModel())
+
+	// 4. When the nested engine excludes lower-tier targets from Failovers, neither
+	// a plain outer alias nor an outer failover redirect restores the excluded targets.
+	engine.failovers = nil
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:  "plain-alias",
+		Enabled: true,
+		Targets: []Target{{Model: "smart"}},
+	}))
+	aliasSel, aliasRoute, aliasPlan, aliasChanged, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("plain-alias", ""))
+	require.NoError(t, err)
+	require.True(t, aliasChanged)
+	aliasFailovers := svc.ResolveFailovers(&core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("plain-alias", ""),
+		ResolvedSelector: aliasSel,
+		AliasApplied:     true,
+		VirtualModelPath: aliasRoute,
+		RoutePlan:        aliasPlan,
+	}, core.OperationChatCompletions)
+	assert.Empty(t, aliasFailovers, "plain alias must not restore engine-excluded lower-tier targets")
+
+	rootSel2, rootRoute2, rootPlan2, _, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("root", ""))
+	require.NoError(t, err)
+	rootFailovers2 := svc.ResolveFailovers(&core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("root", ""),
+		ResolvedSelector: rootSel2,
+		AliasApplied:     true,
+		VirtualModelPath: rootRoute2,
+		RoutePlan:        rootPlan2,
+	}, core.OperationChatCompletions)
+	require.Len(t, rootFailovers2, 1, "outer sibling remains while nested engine-excluded target stays excluded")
+	assert.Equal(t, "anthropic/claude-opus", rootFailovers2[0].QualifiedModel())
+
+	// 5. Concurrent session pin race re-evaluates plan so selector and headers/trace never disagree.
+	raceEngine := &concurrentPinRaceEngine{
+		svc:     svc,
+		source:  "smart",
+		session: "sess-race-decline",
+		winner:  "groq/llama",
+		declineOnReeval: true,
+	}
+	svc.SetRouteEngines([]ext.RouteEngine{raceEngine})
+	raceCtx := core.WithSessionID(context.Background(), "sess-race-decline")
+	raceSel, _, racePlan, raceChanged, err := svc.ResolveModelPlanForUserPath(raceCtx, core.NewRequestedModelSelector("smart", ""))
+	require.NoError(t, err)
+	require.True(t, raceChanged)
+	assert.Equal(t, "groq/llama", raceSel.QualifiedModel())
+	assert.Nil(t, racePlan, "losing plan headers/trace must be dropped when engine declines on winning pin")
 }
+
+type concurrentPinRaceEngine struct {
+	svc             *Service
+	source          string
+	session         string
+	winner          string
+	declineOnReeval bool
+}
+
+func (e *concurrentPinRaceEngine) Name() string     { return "race-engine" }
+func (e *concurrentPinRaceEngine) Strategy() string { return "intelligent" }
+func (e *concurrentPinRaceEngine) ValidateConfig(_ map[string]any, _ []map[string]any) error {
+	return nil
+}
+func (e *concurrentPinRaceEngine) Route(_ context.Context, req ext.RouteContext) (ext.RoutePlan, bool) {
+	if req.SessionTarget == "" {
+		// Simulate a concurrent sibling request pinning e.winner before repin runs.
+		e.svc.sticky.set(e.source, e.session, e.winner)
+		return ext.RoutePlan{
+			Primary:         "openai/gpt-4o",
+			ResponseHeaders: map[string]string{"X-Routed": "gpt-4o"},
+			Trace:           map[string]any{"chosen": "gpt-4o"},
+		}, true
+	}
+	if e.declineOnReeval {
+		return ext.RoutePlan{}, false
+	}
+	return ext.RoutePlan{
+		Primary:         req.SessionTarget,
+		ResponseHeaders: map[string]string{"X-Routed": req.SessionTarget},
+		Trace:           map[string]any{"chosen": req.SessionTarget},
+	}, true
+}
+func (e *concurrentPinRaceEngine) OnAttemptStart(_ ext.RouteTarget)          {}
+func (e *concurrentPinRaceEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
+func (e *concurrentPinRaceEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}

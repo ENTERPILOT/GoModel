@@ -148,15 +148,18 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 			if plan != nil {
 				// Engine already resolved a concrete leaf target. If a concurrent
 				// first request won the session pin with a different leaf,
-				// re-evaluate against that pin (or reconcile the plan) so the
-				// returned selector and RoutePlan always agree.
+				// re-evaluate against that pin so the returned selector and
+				// RoutePlan (headers, trace, failovers) always agree.
 				if qualified != choice.target.qualified {
-					if pinnedChoice, pinnedPlan, pinnedOK := selectorChoice(qualified); pinnedOK && pinnedPlan != nil && pinnedChoice.target.qualified == qualified {
+					if pinnedChoice, pinnedPlan, pinnedOK := selectorChoice(qualified); pinnedOK && pinnedPlan != nil {
 						choice = pinnedChoice
 						plan = pinnedPlan
+						if choice.target.qualified != qualified {
+							s.sticky.repin(entry.vm.Source, sessionID, qualified, choice.target.qualified)
+						}
 					} else if matched, found := findFlattenedEngineLeaf(s.flattenEngineLeaves(snap, entry, pool, allowed), qualified); found {
-						plan = reconcileRoutePlanWithWinner(plan, choice.target, matched.target)
 						choice = matched
+						plan = nil
 					}
 				}
 				if path != nil && len(choice.hops) > 0 {

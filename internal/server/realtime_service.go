@@ -51,17 +51,18 @@ type realtimeService struct {
 // distinguishable from websocket sessions. selector is the fully resolved model,
 // used to route upstream on the concrete model rather than the requested alias.
 type realtimeRoute struct {
-	selector     core.ModelSelector
-	model        string
-	providerType string
-	providerName string
-	requestID    string
-	userPath     string
-	sessionID    string
-	authKeyID    string
-	labels       []string
-	endpoint     string
-	routePlan    *core.ResolvedRoutePlan
+	selector              core.ModelSelector
+	model                 string
+	providerType          string
+	providerName          string
+	requestID             string
+	userPath              string
+	sessionID             string
+	authKeyID             string
+	labels                []string
+	endpoint              string
+	routePlan             *core.ResolvedRoutePlan
+	classifierCostClaimed *atomic.Bool
 }
 
 // Realtime handles GET /v1/realtime, routing by the model query parameter. The
@@ -278,9 +279,10 @@ func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModel
 		requestID:    requestID,
 		userPath:     core.UserPathFromContext(ctx),
 		sessionID:    core.SessionIDFromContext(ctx),
-		authKeyID:    core.GetAuthKeyID(ctx),
-		labels:       core.RequestLabelsFromContext(ctx),
-		routePlan:    plan,
+		authKeyID:             core.GetAuthKeyID(ctx),
+		labels:                core.RequestLabelsFromContext(ctx),
+		routePlan:             plan,
+		classifierCostClaimed: new(atomic.Bool),
 	}
 	return ctx, route, nil
 }
@@ -390,7 +392,11 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 			pricingProvider = route.providerType
 		}
 		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
-		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, route.routePlan.ClassifierCostUSD)
+		classifierCost := route.routePlan.ClassifierCostUSD
+		if classifierCost > 0 && route.classifierCostClaimed != nil && !route.classifierCostClaimed.CompareAndSwap(false, true) {
+			classifierCost = 0
+		}
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, classifierCost)
 	}
 	s.usageLogger.Write(entry)
 }

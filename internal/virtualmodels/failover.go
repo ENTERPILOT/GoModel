@@ -52,7 +52,7 @@ func (s *Service) ResolveFailovers(resolution *core.RequestModelResolution, _ co
 			seen[q] = struct{}{}
 			chain = append(chain, sel)
 		}
-		for _, leaf := range snap.leafTargets(entry, s.catalog) {
+		for _, leaf := range snap.leafTargetsExcluding(entry, s.catalog, resolution.RoutePlan.OwnerSource) {
 			if _, dup := seen[leaf.qualified]; dup {
 				continue
 			}

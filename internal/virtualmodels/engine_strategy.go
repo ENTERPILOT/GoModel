@@ -333,32 +333,6 @@ func findFlattenedEngineLeaf(leaves []flattenedEngineLeaf, qualified string) (fl
 	return flattenedEngineLeaf{}, false
 }
 
-// reconcileRoutePlanWithWinner adjusts an engine RoutePlan when a concurrent
-// first request in the same session pinned a different target via sticky.repin.
-func reconcileRoutePlanWithWinner(plan *core.ResolvedRoutePlan, losing, winning resolvedTarget) *core.ResolvedRoutePlan {
-	if plan == nil {
-		return nil
-	}
-	reconciled := *plan
-	reconciled.Primary = winning.selector
-	failovers := make([]core.ModelSelector, 0, len(plan.Failovers)+1)
-	seen := map[string]struct{}{winning.qualified: {}}
-	if losing.qualified != "" && losing.qualified != winning.qualified {
-		seen[losing.qualified] = struct{}{}
-		failovers = append(failovers, losing.selector)
-	}
-	for _, sel := range plan.Failovers {
-		q := sel.QualifiedModel()
-		if _, dup := seen[q]; dup {
-			continue
-		}
-		seen[q] = struct{}{}
-		failovers = append(failovers, sel)
-	}
-	reconciled.Failovers = failovers
-	return &reconciled
-}
-
 func (s *Service) candidateMetadata(qualified string, now time.Time) ext.CandidateMetadata {
 	var meta ext.CandidateMetadata
 	model, found := s.catalog.LookupModel(qualified)

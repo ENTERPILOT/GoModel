@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,4 +153,51 @@ func TestModelCallServiceDefersRoutePlanUntilAfterBudgetAndAttributesRoutingSavi
 	require.NotNil(t, usageCapture.entries[0].RoutingCostSaved)
 	// Baseline $30.00 - Actual $15.00 - Classifier $0.001 = $14.999
 	assert.InDelta(t, 14.999, *usageCapture.entries[0].RoutingCostSaved, 1e-9)
+}
+
+func TestRealtimeWriteUsageClaimsClassifierCostOncePerSession(t *testing.T) {
+	usageCapture := &captureUsageLogger{}
+	rtSvc := &realtimeService{
+		usageLogger: usageCapture,
+		pricingResolver: mapPricingResolver{
+			"openai/gpt-realtime-mini": {InputPerMtok: new(5.0)},
+			"openai/gpt-realtime":      {InputPerMtok: new(20.0)},
+		},
+	}
+	route := realtimeRoute{
+		model:        "gpt-realtime-mini",
+		providerType: "openai",
+		providerName: "openai",
+		requestID:    "rt-1",
+		routePlan: &core.ResolvedRoutePlan{
+			BaselineModel:     "openai/gpt-realtime",
+			ClassifierCostUSD: 0.05,
+		},
+		classifierCostClaimed: new(atomic.Bool),
+	}
+
+	turnCost := 5.0
+	rtSvc.writeUsage(&usage.UsageEntry{
+		Timestamp:   time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+		Model:       "gpt-realtime-mini",
+		Provider:    "openai",
+		Endpoint:    "/v1/realtime",
+		InputTokens: 1_000_000,
+		TotalCost:   &turnCost,
+	}, route)
+	rtSvc.writeUsage(&usage.UsageEntry{
+		Timestamp:   time.Date(2026, 7, 1, 10, 1, 0, 0, time.UTC),
+		Model:       "gpt-realtime-mini",
+		Provider:    "openai",
+		Endpoint:    "/v1/realtime",
+		InputTokens: 1_000_000,
+		TotalCost:   &turnCost,
+	}, route)
+
+	require.Len(t, usageCapture.entries, 2)
+	require.NotNil(t, usageCapture.entries[0].RoutingCostSaved)
+	require.NotNil(t, usageCapture.entries[1].RoutingCostSaved)
+	// First turn deducts ClassifierCostUSD ($20 - $5 - $0.05 = $14.95); second turn deducts $0 ($20 - $5 = $15.00).
+	assert.InDelta(t, 14.95, *usageCapture.entries[0].RoutingCostSaved, 1e-9)
+	assert.InDelta(t, 15.00, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
 }

@@ -265,15 +265,20 @@ func (r *firstChunkReadCloser) Read(p []byte) (int, error) {
 	case err != nil:
 		r.once.Do(func() { r.onEmpty(err) })
 	}
-	if err != nil {
-		if !errors.Is(err, io.EOF) {
-			r.mu.Lock()
-			if r.readErr == nil {
-				r.readErr = err
-			}
-			r.mu.Unlock()
+	// Defer normal EOF close notifications to Close() so outer SSE observers
+	// finish parsing any final (n > 0, io.EOF) bytes and buffered events into
+	// the context output-token counter before OnStreamClose reads it. Non-EOF
+	// terminal read errors with no unread bytes fire immediately in case the
+	// caller aborts without invoking Close().
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.mu.Lock()
+		if r.readErr == nil {
+			r.readErr = err
 		}
-		r.fireClose()
+		r.mu.Unlock()
+		if n == 0 {
+			r.fireClose()
+		}
 	}
 	return n, err
 }
