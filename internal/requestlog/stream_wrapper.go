@@ -291,6 +291,7 @@ func CreateStreamEntry(ctx context.Context, baseEntry *LogEntry) *LogEntry {
 			APIKeyHash:                baseEntry.Data.APIKeyHash,
 			EventType:                 baseEntry.Data.EventType,
 			Labels:                    baseEntry.Data.Labels,
+			CapturedFields:            baseEntry.Data.CapturedFields,
 			Temperature:               baseEntry.Data.Temperature,
 			MaxTokens:                 baseEntry.Data.MaxTokens,
 			RequestHeaders:            copyMap(baseEntry.Data.RequestHeaders),

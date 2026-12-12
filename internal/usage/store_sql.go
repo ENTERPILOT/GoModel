@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	usageInsertColumnCount = 30
+	usageInsertColumnCount = 31
 
 	// Bind-parameter ceilings per statement: SQLite's default
 	// SQLITE_MAX_VARIABLE_NUMBER and PostgreSQL's wire-protocol limit.
@@ -85,6 +85,7 @@ var usageMigrations = []string{
 	"ALTER TABLE usage ADD COLUMN billable " + sqlx.TypeBool + " NOT NULL DEFAULT TRUE",
 	"ALTER TABLE usage ADD COLUMN writer_id TEXT",
 	"ALTER TABLE usage ADD COLUMN written_at " + sqlx.TypeInt64,
+	"ALTER TABLE usage ADD COLUMN captured_fields " + sqlx.TypeJSON,
 }
 
 var usageIndexes = []string{
@@ -235,7 +236,7 @@ const usageInsertPrefix = `
 			endpoint, user_path, session_id, cache_type, labels, input_tokens, output_tokens, total_tokens,
 			rewrite_tokens_saved, rewrite_cost_saved, raw_data,
 			input_cost, output_cost, total_cost, cost_source, costs_calculation_caveat, auth_key_id,
-			markup_percent, markup_selector, billed_cost, billable, writer_id, written_at)
+			markup_percent, markup_selector, billed_cost, billable, writer_id, written_at, captured_fields)
 		VALUES `
 
 const usageInsertSuffix = `
@@ -262,12 +263,17 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 		if rawDataJSON := marshalRawData(entry.RawData, entry.ID); rawDataJSON != nil {
 			rawData = string(rawDataJSON)
 		}
-		// Labels come from the caller and raw usage from the provider, as do
-		// the model, the response id and the user path cleaned below. Labels
-		// are cleaned one by one, so two that end up the same are stored once.
+		var capturedFields any
+		if capturedJSON := marshalJSONObject("captured_fields", entry.CapturedFields, entry.ID); capturedJSON != nil {
+			capturedFields = string(capturedJSON)
+		}
+		// Labels and captured fields come from the caller and raw usage from
+		// the provider, as do the model, the response id and the user path
+		// cleaned below. Labels are cleaned one by one, so two that end up
+		// the same are stored once.
 		entryLabels := entry.Labels
 		if dialect == sqlx.PostgreSQL {
-			rawData, entryLabels = postgresJSON(rawData), sqlutil.PostgresStrings(entryLabels)
+			rawData, capturedFields, entryLabels = postgresJSON(rawData), postgresJSON(capturedFields), sqlutil.PostgresStrings(entryLabels)
 		}
 		labels := sqlutil.NullableJSONStrings(entryLabels, entry.ID)
 		writerID, writtenAt := entry.Stamp.SQLValues()
@@ -303,6 +309,7 @@ func buildUsageInsert(dialect sqlx.Dialect, entries []*UsageEntry) (string, []an
 			entry.IsBillable(),
 			writerID,
 			writtenAt,
+			capturedFields,
 		)
 		if dialect == sqlx.PostgreSQL {
 			sqlutil.PostgresText(args[row:])
@@ -363,12 +370,18 @@ func (s *SQLStore) cleanup() {
 // marshalRawData marshals raw_data to JSON for SQL storage.
 // Returns nil if data is nil or empty, or "{}" if marshaling fails.
 func marshalRawData(data map[string]any, entryID string) []byte {
+	return marshalJSONObject("raw_data", data, entryID)
+}
+
+// marshalJSONObject marshals a JSON object column for SQL storage.
+// Returns nil if data is nil or empty, or "{}" if marshaling fails.
+func marshalJSONObject(column string, data map[string]any, entryID string) []byte {
 	if len(data) == 0 {
 		return nil
 	}
 	dataJSON, err := json.Marshal(data)
 	if err != nil {
-		slog.Warn("failed to marshal usage raw_data", "error", err, "id", entryID)
+		slog.Warn("failed to marshal usage "+column, "error", err, "id", entryID)
 		return []byte("{}")
 	}
 	return dataJSON

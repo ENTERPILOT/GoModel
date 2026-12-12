@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/storage"
 )
 
@@ -68,6 +69,11 @@ type UsageEntry struct {
 
 	// Labels are request labels extracted from configured tagging headers.
 	Labels []string `json:"labels,omitempty" bson:"labels,omitempty"`
+
+	// CapturedFields are the request body fields listed in
+	// tagging.capture_body_fields, keyed by field name, as the client sent
+	// them.
+	CapturedFields core.CapturedFields `json:"captured_fields,omitempty" bson:"captured_fields,omitempty"`
 
 	// Standard token counts (normalized across providers)
 	InputTokens  int `json:"input_tokens" bson:"input_tokens"`

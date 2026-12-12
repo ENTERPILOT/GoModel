@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   REQUEST_COLUMNS,
+  requestEntryCapturedFields,
   requestEntryLabels,
   normalizeRequestColumns,
   parseStoredRequestColumns,
@@ -49,4 +50,20 @@ test("requestEntryLabels reads the labels of a list entry", () => {
   assert.deepEqual(requestEntryLabels({ data: {} }), []);
   assert.deepEqual(requestEntryLabels({ data: { labels: "x" } }), []);
   assert.deepEqual(requestEntryLabels(null), []);
+});
+
+test("requestEntryCapturedFields lists the captured body fields of a list entry", () => {
+  assert.deepEqual(
+    requestEntryCapturedFields({
+      data: { captured_fields: { app_context: { session: "s1" }, trace: "t-1", flag: null } },
+    }),
+    [
+      { name: "app_context", text: '{"session":"s1"}', full: '{\n  "session": "s1"\n}' },
+      { name: "trace", text: '"t-1"', full: '"t-1"' },
+      { name: "flag", text: "null", full: "null" },
+    ],
+  );
+  assert.deepEqual(requestEntryCapturedFields({ data: {} }), []);
+  assert.deepEqual(requestEntryCapturedFields({ data: { captured_fields: ["x"] } }), []);
+  assert.deepEqual(requestEntryCapturedFields(null), []);
 });

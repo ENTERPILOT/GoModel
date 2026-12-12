@@ -76,6 +76,11 @@ models:
 #   # over 128 characters are dropped. Clients choose them, so they can charge any
 #   # label budget they name: set false when label budgets must hold per team.
 #   litellm_tags_enabled: true # env: LITELLM_TAGS_ENABLED
+#   # Top-level request body fields clients use for their own metadata. Each is
+#   # stored as JSON with the request log entry and the usage record, and removed
+#   # before the request reaches the provider. One request stores at most 16 KiB;
+#   # a value over the limit is removed but not stored.
+#   capture_body_fields: [app_context, trace] # env: CAPTURE_BODY_FIELDS
 
 # Session keeping: identify which requests belong to one client session, for
 # sticky virtual-model load balancing and request-log session grouping. Everything

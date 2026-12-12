@@ -76,6 +76,7 @@ func newUsageHitRecorder(logger usage.LoggerInterface, pricingResolver usage.Pri
 		entry.SessionID = core.SessionIDFromContext(ctx)
 		entry.AuthKeyID = core.GetAuthKeyID(ctx)
 		entry.Labels = core.RequestLabelsFromContext(ctx)
+		entry.CapturedFields = core.CapturedFieldsFromContext(ctx)
 		usage.ReportCost(ctx, logger, entry)
 		return func() { logger.Write(entry) }
 	}

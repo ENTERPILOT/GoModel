@@ -2,7 +2,7 @@
 title: "Labelling"
 description: "Attach labels to requests from HTTP headers or API keys, and break down usage and request logs by label."
 icon: "tags"
-keywords: ["labels", "tagging", "request labels", "header tagging", "cost attribution"]
+keywords: ["labels", "tagging", "request labels", "header tagging", "cost attribution", "request metadata", "captured body fields"]
 ---
 
 ## Overview
@@ -244,6 +244,70 @@ tagging:
 When off, GoModel neither reads nor removes tags: requests reach the provider
 as the client sent them, so a provider that rejects `tags` returns its error.
 
+## Captured body fields
+
+Labels are flat strings. When clients need to attach a structured object to a
+request, such as a session, app context, or a trace, list the body fields they
+use. GoModel stores each one as JSON with the request and removes it before the
+request reaches the provider:
+
+```bash
+CAPTURE_BODY_FIELDS=app_context,trace
+```
+
+```yaml config.yaml
+tagging:
+  capture_body_fields:
+    - app_context
+    - trace
+```
+
+```json
+{
+  "model": "gpt-5",
+  "messages": [{"role": "user", "content": "Hello"}],
+  "app_context": {"session": "s-42", "feature": "search", "step": 3}
+}
+```
+
+The provider receives this request without `app_context`. GoModel stores the
+value under `captured_fields`:
+
+- **Request logs** — `data.captured_fields` on each entry, shown in the expanded
+  entry on the Requests page. It is stored even when body logging is off.
+- **Usage log** — `captured_fields` on each record of `GET /admin/usage/log`.
+
+```json
+{"captured_fields": {"app_context": {"session": "s-42", "feature": "search", "step": 3}}}
+```
+
+No field is captured by default: without the setting, every field is forwarded
+as before.
+
+- GoModel takes top-level fields of a JSON request body, on every model
+  endpoint and on provider passthrough requests sent with a JSON
+  `Content-Type`. Names match exactly. Multipart uploads, MCP calls, and the
+  requests inside a batch, inline or in an input file, are left alone. A body
+  that holds a listed field but is not valid JSON is rejected with `400`.
+- One request stores at most **16 KiB** of captured values, counted in the
+  order the fields are listed. A value that does not fit, nests deeper than
+  **32** levels, or holds a NUL character, invalid UTF-8, or a number that
+  is outside the double range or longer than 1024 characters is removed from
+  the request but not stored; GoModel logs a warning that names the field.
+- Numbers are stored as sent, so a long id is not rounded. MongoDB keeps
+  whole numbers up to 64 bits exactly and stores other numbers as doubles.
+- Where [LiteLLM tags](#litellm-tags) apply, they are read first, so a
+  captured `metadata` holds no list `metadata.tags`. On other requests, such
+  as provider passthrough, the list stays in the captured value.
+- A listed field is always removed. Do not list a field the provider needs,
+  such as `model` or `messages`.
+
+<Warning>
+  Captured values are stored as the client sent them, with every request log
+  entry and usage record, whether or not bodies are logged. List only fields
+  whose content you may keep for as long as your usage data.
+</Warning>
+
 ## Where labels show up
 
 - **Usage dashboard** — the usage page shows a by-label breakdown
@@ -337,3 +401,4 @@ rule, create a labelled key, or a client sends LiteLLM tags. Requests without la
 | Setting | Default | Change it when |
 | --- | --- | --- |
 | `LITELLM_TAGS_ENABLED` / `tagging.litellm_tags_enabled` | `true` | Label budgets must not be chargeable by client-chosen tags. |
+| `CAPTURE_BODY_FIELDS` / `tagging.capture_body_fields` | none | Clients send their own metadata in body fields that you want stored and kept from the provider. |

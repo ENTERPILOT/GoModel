@@ -384,6 +384,7 @@
   "requests_loading_session_requests": "正在加载会话请求",
   "requests_thread_summary": "显示本会话最近 {shown} 条（共 {total} 条）请求。",
   "requests_metadata_label": "元数据：",
+  "requests_captured_fields_label": "捕获的字段：",
   "requests_view_session_usage": "查看本会话的总用量",
   "requests_error_message_title": "错误信息",
   "requests_headers_title": "请求头",
