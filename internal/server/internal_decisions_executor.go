@@ -140,7 +140,7 @@ func (e *InternalDecisionsExecutor) resolve(ctx context.Context, requested core.
 	s := e.service
 	if resolution, ok := s.unlistedJevResolution(ctx, requested); ok {
 		if s.modelAuthorizer != nil {
-			if err := s.modelAuthorizer.ValidateModelAccess(ctx, resolution.ResolvedSelector); err != nil {
+			if err := s.modelAuthorizer.ValidateModelAccess(ctx, resolution.Requested, resolution.ResolvedSelector); err != nil {
 				return nil, err
 			}
 		}

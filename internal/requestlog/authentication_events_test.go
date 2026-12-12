@@ -1,11 +1,15 @@
 package requestlog
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/ext"
-	"github.com/stretchr/testify/require"
 )
 
 func TestAuthenticationEventRecorderWritesDurableRequestLogEntry(t *testing.T) {
@@ -37,4 +41,39 @@ func TestAuthenticationEventRecorderNoopsWhenRequestLogDisabled(t *testing.T) {
 	logger := &capturingLogger{}
 	NewAuthenticationEventRecorder(logger).RecordAuthenticationEvent(ext.AuthenticationEvent{Type: "login"})
 	require.Empty(t, logger.entries)
+}
+
+func TestAuthenticationEventRecorderBoundsExtensionFields(t *testing.T) {
+	oversized := strings.Repeat("a", 100000)
+	logger := &capturingLogger{cfg: Config{Enabled: true}}
+	NewAuthenticationEventRecorder(logger).RecordAuthenticationEvent(ext.AuthenticationEvent{
+		Type: "login", Outcome: "failure", Method: "sso",
+		RequestID: "req\x00" + oversized, ClientIP: "192.0.2.10\xff" + oversized, HTTPMethod: "GE\x00T" + oversized,
+		Path: "/sso/\xff" + oversized, UserPath: "/team\x00/" + oversized, PrincipalID: "user\xff" + oversized,
+		UserAgent: "browser\x00" + oversized,
+	})
+
+	require.Len(t, logger.entries, 1)
+	entry := logger.entries[0]
+	bounds := []struct {
+		name  string
+		value string
+		limit int
+	}{
+		{"request id", entry.RequestID, MaxIndexedTextCapture},
+		{"client ip", entry.ClientIP, MaxIndexedTextCapture},
+		{"method", entry.Method, MaxMethodCapture},
+		{"path", entry.Path, MaxIndexedTextCapture},
+		{"user path", entry.UserPath, MaxIndexedTextCapture},
+		{"principal id", entry.PrincipalID, MaxIndexedTextCapture},
+		{"user agent", entry.Data.UserAgent, MaxHeaderValueCapture},
+	}
+	for _, tt := range bounds {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Len(t, tt.value, tt.limit)
+			assert.True(t, utf8.ValidString(tt.value))
+			assert.NotContains(t, tt.value, "\x00")
+			assert.True(t, strings.HasSuffix(tt.value, captureTruncationMarker))
+		})
+	}
 }

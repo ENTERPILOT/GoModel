@@ -57,12 +57,13 @@ type App struct {
 	requestLog          *requestlog.Result
 	usage               *usage.Result
 	budgets             *budget.Result
+	budgetAlerts        *budgetAlerts // nil unless an alert destination exists
 	rateLimits          *ratelimit.Result
-	batch               *batch.Result
-	fileStore           *filestore.Result
+	batch               batch.Store
+	fileStore           filestore.Store
 	media               *mediastore.Result
-	responseStore       *responsestore.Result
-	conversations       *conversationstore.Result
+	responseStore       responsestore.Store
+	conversations       conversationstore.Store
 	virtualModels       *virtualmodels.Result
 	tagging             *tagging.Result
 	mcpGateway          *mcpgateway.Result
@@ -83,6 +84,7 @@ type App struct {
 	sharedStore         *sharedstore.Store // nil unless an extension or MCP session sharing takes it
 	versionCheck        *versioncheck.Checker
 	extensionAuth       bool
+	dashboardURL        string // empty unless this generation serves the dashboard
 
 	// registered records every successfully initialized subsystem in
 	// construction order, together with the teardown path that owns it. It is
@@ -157,10 +159,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// Outbound trust must be in place before any provider builds a transport,
 	// and a missing CA file is a startup error rather than a silent fallback.
 	// On a reload the generation that keeps serving must not inherit the
-	// outbound TLS or idle pool size its replacement was rejected with, so
-	// both are put back whenever construction fails after this point.
-	previousTLS := httpclient.SnapshotTLS()
-	previousMaxIdleConnsPerHost := httpclient.ConfiguredMaxIdleConnsPerHost()
+	// timeouts or idle pool size its replacement was rejected with, so they
+	// are put back whenever construction fails after this point. The reload
+	// caller installs the replacement's TLS before New and restores it itself.
+	previousHTTP := httpclient.SnapshotSettings()
 	if err := ApplyOutboundTLS(cfg.AppConfig.Config.HTTP.TLS); err != nil {
 		return nil, err
 	}
@@ -168,12 +170,17 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	b := newBootstrap(ctx, cfg)
 	for _, phase := range b.phases() {
 		if err := phase(); err != nil {
-			httpclient.RestoreTLS(previousTLS)
-			httpclient.SetConfiguredMaxIdleConnsPerHost(previousMaxIdleConnsPerHost)
+			httpclient.RestoreSettings(previousHTTP)
 			return nil, b.fail(err)
 		}
 	}
 	return b.app, nil
+}
+
+// DashboardURL returns the address of the admin dashboard on this machine, or
+// "" when this generation does not serve it.
+func (a *App) DashboardURL() string {
+	return a.dashboardURL
 }
 
 // Router returns the core.RoutableProvider for request routing.
@@ -304,6 +311,9 @@ func (a *App) startServer(ctx context.Context, address string, start func(contex
 	// Every subsystem has created its schema by now, so planner statistics
 	// cover all tables and indexes. Stopped when the storage closes.
 	storage.StartMaintenance(a.storage)
+	// Budget alerts are evaluated by the serving generation only; Shutdown
+	// stops them.
+	a.budgetAlerts.start()
 
 	slog.Info("starting server", "address", address)
 	err := start(serverCtx)

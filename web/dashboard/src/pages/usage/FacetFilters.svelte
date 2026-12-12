@@ -91,15 +91,16 @@
       count={usageFacets.hiddenAuthKeyCount()}
     />
   {/if}
-  <!-- A scoped key's server-side default is its scope root: show it as the
-       placeholder so an empty filter reads as that subtree. -->
+  <!-- Under a credential whose usage:read is limited to a subtree, the
+       server-side default is that subtree's root: show it as the placeholder
+       so an empty filter reads as that subtree. -->
   <div class="usage-page-filters-user-path">
     <UserPathTreeSelect
       paths={usageFacets.userPathOptions()}
       bind:values={usagePage.filters.userPaths}
       onchange={onPicksChange}
-      placeholder={access.scoped ? access.userPath : m.usage_all_user_paths()}
-      scope={access.scoped ? access.userPath : "/"}
+      placeholder={access.scopeFor("usage:read") || m.usage_all_user_paths()}
+      scope={access.scopeFor("usage:read") || "/"}
       ariaLabel={m.usage_filter_user_path()}
     />
   </div>
@@ -126,7 +127,7 @@
 
 <style>
   /* Page-level filter bar under the Usage Analytics header. Every widget on the
-     page (cards, charts, request log) follows these filters. */
+     page (cards, charts, usage log) follows these filters. */
   .usage-page-filters {
     display: flex;
     flex-wrap: wrap;

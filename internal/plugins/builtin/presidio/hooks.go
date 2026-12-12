@@ -416,14 +416,14 @@ func (r *report) add(replacements, restored int) {
 // table is used.
 func (p *Plugin) mapping(x *pluginapi.Exchange) *mapping {
 	if x.Values == nil {
-		return newMapping(p.placeholders)
+		return newMapping(p.placeholders, p.idSalt)
 	}
 	if v, ok := x.Values.Get(mappingKey); ok {
 		if m, ok := v.(*mapping); ok {
 			return m
 		}
 	}
-	m := newMapping(p.placeholders)
+	m := newMapping(p.placeholders, p.idSalt)
 	x.Values.Set(mappingKey, m)
 	return m
 }

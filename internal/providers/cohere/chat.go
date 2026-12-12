@@ -1,6 +1,7 @@
 package cohere
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -32,6 +33,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 		return nil, err
 	}
 	if err := cohereGenerationError(upstream.FinishReason, ""); err != nil {
+		err.Provider = p.providerName
 		return nil, err
 	}
 	return fromCohereChatResponse(&upstream, req.Model), nil
@@ -87,6 +89,10 @@ func toCohereChatRequest(req *core.ChatRequest, stream bool) (*chatRequest, erro
 	if err := copyChatExtraFields(out, req.ExtraFields); err != nil {
 		return nil, err
 	}
+	// Cohere's own control wins over the common effort. A null one is none.
+	if core.IsJSONNull(bytes.TrimSpace(out.Thinking)) {
+		out.Thinking = thinkingForEffort(req.Model, requestedEffort(req), out.MaxTokens)
+	}
 	return out, nil
 }
 
@@ -116,6 +122,16 @@ func toCohereMessage(message core.Message) (chatMessage, error) {
 	if role == "tool" {
 		if strings.TrimSpace(message.ToolCallID) == "" {
 			return chatMessage{}, fmt.Errorf("tool_call_id is required for tool messages")
+		}
+		content, err := core.NormalizeMessageContent(message.Content)
+		if err != nil {
+			return chatMessage{}, err
+		}
+		parts, _ := content.([]core.ContentPart)
+		for _, part := range parts {
+			if part.Type != "text" {
+				return chatMessage{}, fmt.Errorf("tool messages only support text content with Cohere")
+			}
 		}
 		out.ToolCallID = message.ToolCallID
 		out.Content = cohereToolResult(core.ExtractTextContent(message.Content))

@@ -81,10 +81,10 @@ func TestChatCompletion_UsesAzureAuthAndDefaultAPIVersion(t *testing.T) {
 	assert.Equal(t, defaultAPIVersion, sent.Query.Get("api-version"))
 }
 
-func TestSetAPIVersion_OverridesDefault(t *testing.T) {
+func TestConfiguredAPIVersion_OverridesDefault(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, chatCompletionJSON)
 	provider := newTestProvider(server.Client(), server.URL)
-	provider.SetAPIVersion("2025-04-01-preview")
+	provider.apiVersion = "2025-04-01-preview"
 
 	_, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
 		Model:    "gpt-4o",
@@ -299,7 +299,7 @@ func TestV1BaseURL_SendsNoAPIVersionByDefault(t *testing.T) {
 func TestV1BaseURL_SendsConfiguredAPIVersion(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, chatCompletionJSON)
 	provider := newTestProvider(server.Client(), server.URL+"/openai/v1")
-	provider.SetAPIVersion("preview")
+	provider.apiVersion = "preview"
 
 	_, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
 		Model:    "gpt-5",
