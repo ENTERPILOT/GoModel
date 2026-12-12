@@ -407,7 +407,7 @@ func TestStreamEvents(t *testing.T) {
 	events := []*pluginapi.StreamEvent{
 		{Seq: 1, Kind: pluginapi.EventTextDelta, Text: "Hello ACME", Final: true},
 		{Seq: 2, Kind: pluginapi.EventReasoningDelta, Text: "ACME"},
-		{Seq: 3, Kind: pluginapi.EventToolCallDelta, Text: `{"q":"ACME"}`},
+		{Seq: 3, Kind: pluginapi.EventToolCallDelta, Call: 0, Tool: "lookup", Text: `{"q":"ACME"}`, Final: true},
 		{Seq: 4, Kind: pluginapi.EventTextDelta, Text: " and ACME", Final: true},
 		{Seq: 5, Kind: pluginapi.EventTextDelta, Text: " bye"},
 		{Seq: 6, Kind: pluginapi.EventFinish},
@@ -423,10 +423,10 @@ func TestStreamEvents(t *testing.T) {
 		{
 			name:    "replace",
 			cfg:     `{"rules": "ACME => [co]"}`,
-			actions: []pluginapi.StreamAction{pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass},
-			texts:   []string{"Hello [co]", "", "", " and [co]", "", ""},
+			actions: []pluginapi.StreamAction{pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamReplace, pluginapi.StreamReplace, pluginapi.StreamPass, pluginapi.StreamPass},
+			texts:   []string{"Hello [co]", "", `{"q":"[co]"}`, " and [co]", "", ""},
 			end:     pluginapi.ActionAllow,
-			detail:  map[string]any{"replacements": 2},
+			detail:  map[string]any{"replacements": 3},
 		},
 		{
 			name:    "warn",
@@ -434,7 +434,7 @@ func TestStreamEvents(t *testing.T) {
 			actions: []pluginapi.StreamAction{pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass, pluginapi.StreamPass},
 			texts:   []string{"", "", "", "", "", ""},
 			end:     pluginapi.ActionWarn,
-			detail:  map[string]any{"matches": 2},
+			detail:  map[string]any{"matches": 3},
 		},
 		{
 			name:    "block passes and leaves the decision to OnResponse",
