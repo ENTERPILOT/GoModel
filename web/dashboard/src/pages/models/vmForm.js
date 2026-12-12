@@ -204,7 +204,7 @@ function cloneTargetMeta(meta) {
     return null;
   }
   const entries = Object.entries(meta).filter(
-    ([, value]) => value !== undefined && value !== null && value !== "",
+    ([, value]) => value !== undefined,
   );
   return entries.length > 0 ? Object.fromEntries(entries) : null;
 }
@@ -396,6 +396,13 @@ function vmFormHasExtraTargetRows(form) {
 // the second target on.
 export function vmFormStrategyPending(form) {
   return !vmFormHasExtraTargetRows(form);
+}
+
+// vmFormEngineStrategyPending reports whether an extension route-engine
+// strategy editor is still waiting for at least one redirect target (engine
+// strategies can execute with a single target, unlike built-in balancers).
+export function vmFormEngineStrategyPending(form) {
+  return !vmFormIsRedirect(form);
 }
 
 // vmFormShowWeights: weights are hidden for strategies that ignore them, to
@@ -671,13 +678,15 @@ export function buildVirtualModelSavePayload(
       );
     }
     targets.push(...extraTargets);
-    if (targets.length > 1) {
-      // Multiple targets load balance; carry the chosen strategy. Strategies
-      // that ignore weight drop it rather than persist a value with no effect.
+    if (targets.length > 1 || (targets.length === 1 && vmFormEngineStrategy(form))) {
+      // Multiple targets load balance; single-target route-engine redirects
+      // also carry their chosen strategy and strategy_config. Strategies that
+      // ignore weight drop it rather than persist a value with no effect.
       const strategy = form.strategy || "round_robin";
-      payload.targets = strategyUsesWeights(strategy, extStrategies)
-        ? targets
-        : targets.map(weightless);
+      payload.targets =
+        targets.length > 1 && strategyUsesWeights(strategy, extStrategies)
+          ? targets
+          : targets.map(weightless);
       payload.strategy = strategy;
       if (vmFormPluginStrategy(form)) {
         Object.assign(payload, pluginStrategyFields(form));
@@ -725,7 +734,7 @@ export function buildAliasTogglePayload(alias, extStrategies = null) {
   }
   assignParamsFromView(payload, alias);
   const lbTargets = Array.isArray(alias.targets) ? alias.targets : [];
-  if (lbTargets.length > 1) {
+  if (lbTargets.length > 1 || (lbTargets.length === 1 && vmFormEngineStrategy(alias))) {
     payload.strategy = alias.strategy || "round_robin";
     if (vmFormPluginStrategy(alias)) {
       Object.assign(payload, pluginStrategyFields(alias));
@@ -749,9 +758,10 @@ export function buildAliasTogglePayload(alias, extStrategies = null) {
         target.meta,
       ),
     );
-    payload.targets = strategyUsesWeights(payload.strategy, extStrategies)
-      ? targets
-      : targets.map(weightless);
+    payload.targets =
+      lbTargets.length > 1 && strategyUsesWeights(payload.strategy, extStrategies)
+        ? targets
+        : targets.map(weightless);
   } else if (lbTargets.length === 1 && needsTargetsList(lbTargets[0])) {
     payload.targets = [
       targetEntry(

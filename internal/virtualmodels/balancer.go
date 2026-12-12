@@ -133,13 +133,32 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	// strategy could move an active conversation once the others come back.
 	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1
 	if affinity {
+		var cachedLeaves []flattenedEngineLeaf
+		flattenedLeaves := func() []flattenedEngineLeaf {
+			if cachedLeaves == nil {
+				cachedLeaves = s.flattenEngineLeaves(snap, entry, pool, allowed)
+			}
+			return cachedLeaves
+		}
 		viable := func(candidate string) bool {
 			if _, ok := poolTarget(pool, candidate); ok {
 				return true
 			}
 			// Flattened leaf pins for chained engine routes.
-			_, found := findFlattenedEngineLeaf(s.flattenEngineLeaves(snap, entry, pool, allowed), candidate)
+			_, found := findFlattenedEngineLeaf(flattenedLeaves(), candidate)
 			return found
+		}
+		resolvePinnedCandidate := func(candidate string) (core.ModelSelector, *core.ResolvedRoutePlan, bool) {
+			if target, found := poolTarget(pool, candidate); found {
+				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
+			}
+			if matched, found := findFlattenedEngineLeaf(flattenedLeaves(), candidate); found {
+				if path != nil && len(matched.hops) > 0 {
+					*path = append(*path, matched.hops...)
+				}
+				return matched.target.selector, nil, true
+			}
+			return core.ModelSelector{}, nil, false
 		}
 		pinned, hasPin := s.sticky.lookup(entry.vm.Source, sessionID, viable)
 
@@ -149,15 +168,25 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 				// Engine already resolved a concrete leaf target. If a concurrent
 				// first request won the session pin with a different leaf,
 				// re-evaluate against that pin so the returned selector and
-				// RoutePlan (headers, trace, failovers) always agree.
+				// RoutePlan (headers, trace, failovers) always agree, while
+				// retaining total incurred classifier cost.
 				if qualified != choice.target.qualified {
+					initialClassifierCost := plan.ClassifierCostUSD
 					if pinnedChoice, pinnedPlan, pinnedOK := selectorChoice(qualified); pinnedOK && pinnedPlan != nil {
+						mergedPlan := *pinnedPlan
+						mergedPlan.ClassifierCostUSD += initialClassifierCost
 						choice = pinnedChoice
-						plan = pinnedPlan
+						plan = &mergedPlan
 						if choice.target.qualified != qualified {
-							s.sticky.repin(entry.vm.Source, sessionID, qualified, choice.target.qualified)
+							winner := s.sticky.repin(entry.vm.Source, sessionID, qualified, choice.target.qualified)
+							if winner != choice.target.qualified {
+								if matched, found := findFlattenedEngineLeaf(flattenedLeaves(), winner); found {
+									choice = matched
+									plan = nil
+								}
+							}
 						}
-					} else if matched, found := findFlattenedEngineLeaf(s.flattenEngineLeaves(snap, entry, pool, allowed), qualified); found {
+					} else if matched, found := findFlattenedEngineLeaf(flattenedLeaves(), qualified); found {
 						choice = matched
 						plan = nil
 					}
@@ -167,15 +196,15 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 				}
 				return choice.target.selector, plan, true
 			}
-			if target, found := poolTarget(pool, qualified); found {
-				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
+			if sel, p, resolved := resolvePinnedCandidate(qualified); resolved {
+				return sel, p, true
 			}
 			return s.concreteTarget(ctx, snap, requested, entry, choice.target, sessionID, path)
 		}
 
 		if hasPin {
-			if target, found := poolTarget(pool, pinned); found {
-				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
+			if sel, p, resolved := resolvePinnedCandidate(pinned); resolved {
+				return sel, p, true
 			}
 		}
 
@@ -186,8 +215,8 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 			viable,
 			pinCandidate(entry, choice.qualified),
 		)
-		if target, ok := poolTarget(pool, qualified); ok {
-			return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
+		if sel, p, resolved := resolvePinnedCandidate(qualified); resolved {
+			return sel, p, true
 		}
 		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
 	}

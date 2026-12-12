@@ -186,7 +186,11 @@ func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
 	o.inheritedCost = !reportsCost && (o.inheritedCost || inheritsProviderCost(o.cachedEntry, cached))
 	if o.inheritedCost {
 		// The cost the provider reported for other token counts is not the
-		// cost of these, so this event is returned without one.
+		// cost of these, so this event is returned without one, and routing
+		// savings derived against that stale TotalCost must not be persisted.
+		if o.cachedEntry != nil {
+			o.cachedEntry.RoutingCostSaved = nil
+		}
 		o.costReport.Forget()
 		return
 	}
@@ -378,7 +382,8 @@ func (o *StreamUsageObserver) applySavingsAndCounter(entry *UsageEntry, pricing 
 	ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
 	if o.routingBaselineModel != "" {
 		baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routingBaselineModel, o.pricingProvider())
-		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost)
+		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routingBaselineModel, o.provider)
+		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost, baselineType)
 	}
 	if o.outputTokenCounter != nil {
 		completed := completeOutputTokens(o.provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)

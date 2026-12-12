@@ -36,7 +36,7 @@ function cloneMeta(meta) {
     return null;
   }
   const entries = Object.entries(meta).filter(
-    ([, value]) => value !== undefined && value !== null && value !== "",
+    ([, value]) => value !== undefined,
   );
   if (entries.length === 0) {
     return null;

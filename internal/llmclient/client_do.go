@@ -155,7 +155,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 		}
 
 		// Success
-		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, false, nil)
+		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, parseRetryAfterHeaders(resp.Header), false, nil)
 		c.completeScope(scope, resp.StatusCode, nil, nil)
 		return resp, nil
 	}
@@ -254,7 +254,7 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 	}
 
 	resp.Body = c.withStreamIdleTimeout(resp.Body)
-	c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, true, nil)
+	c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, parseRetryAfterHeaders(resp.Header), true, nil)
 	c.completeScope(scope, resp.StatusCode, nil, nil)
 	c.observeFirstChunk(scope, resp, true)
 	return &Response{
@@ -359,7 +359,7 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			responseStream := stream || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
 			scope.requestInfo.Stream = responseStream
 			scope.requestInfo.StreamUncertain = false
-			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, responseStream, nil)
+			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, responseStream, nil)
 			c.completeScope(scope, resp.StatusCode, nil, nil)
 			c.observeFirstChunk(scope, resp, responseStream)
 			return resp, nil

@@ -142,7 +142,8 @@ func (s *modelCallService) logUsage(ctx context.Context, route modelCallRoute, e
 	entry.Labels = core.RequestLabelsFromContext(ctx)
 	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
 		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
-		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, route.routePlan.ClassifierCostUSD)
+		baselineType := usage.ResolveRoutingBaselineProviderType(s.pricingResolver, route.routePlan.BaselineModel, entry.Provider)
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, route.routePlan.ClassifierCostUSD, baselineType)
 	}
 	usage.ReportCost(ctx, s.usageLogger, entry)
 	s.usageLogger.Write(entry)

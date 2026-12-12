@@ -30,12 +30,37 @@ func ResolveRoutingBaselinePricing(resolver PricingResolver, baselineModel, fall
 	return resolver.ResolvePricing(baselineModel, strings.TrimSpace(fallbackPricingProvider))
 }
 
+// ResolveRoutingBaselineProviderType resolves the canonical provider type for a
+// routing baseline model ("provider/model" or unqualified) so a named provider
+// instance such as "anthropic-prod/claude-opus-4-6" keeps its native usage
+// pricing schema (e.g. 1-hour cache-write TTL surcharges) when the actual
+// provider shares that canonical type.
+func ResolveRoutingBaselineProviderType(resolver PricingResolver, baselineModel, fallbackProviderType string) string {
+	baselineModel = strings.TrimSpace(baselineModel)
+	prov := strings.TrimSpace(fallbackProviderType)
+	if prefix, _, hasProv := strings.Cut(baselineModel, "/"); hasProv && strings.TrimSpace(prefix) != "" {
+		prov = strings.TrimSpace(prefix)
+	}
+	if prov == "" {
+		return ""
+	}
+	if resolver != nil {
+		if typed, ok := resolver.(core.ProviderNameTypeResolver); ok {
+			if canonical := strings.TrimSpace(typed.GetProviderTypeForName(prov)); canonical != "" {
+				return canonical
+			}
+		}
+	}
+	return prov
+}
+
 // ApplyRoutingSavings computes the counterfactual savings of routing a request
 // to entry.Model instead of baselineModel: max(0, baselineTotalCost - actualTotalCost - classifierCostUSD).
 // It normalizes the actual provider's token segments before pricing them against
 // baselinePricing so cross-provider prompt-cache and reasoning token schemas
-// never inflate or undercount savings.
-func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64) {
+// never inflate or undercount savings. An optional canonical baselineProviderType
+// may be supplied when baselineModel names a configured provider instance.
+func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64, baselineProviderType ...string) {
 	baselineModel = strings.TrimSpace(baselineModel)
 	if entry == nil || baselineModel == "" {
 		return
@@ -52,6 +77,10 @@ func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricin
 	} else if len(entry.RawData) > 0 {
 		delete(entry.RawData, rawKeyRoutingClassifierCost)
 	}
+	resolvedBaselineType := ""
+	if len(baselineProviderType) > 0 {
+		resolvedBaselineType = strings.TrimSpace(baselineProviderType[0])
+	}
 	completedOutput := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
 	entry.RoutingCostSaved = routingCostSaved(
 		entry.Timestamp,
@@ -62,6 +91,7 @@ func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricin
 		entry.RawData,
 		entry.TotalCost,
 		baselineModel,
+		resolvedBaselineType,
 		baselinePricing,
 		classifierCostUSD,
 	)
@@ -75,6 +105,7 @@ func routingCostSaved(
 	rawData map[string]any,
 	actualTotalCost *float64,
 	baselineModel string,
+	baselineProviderType string,
 	baselinePricing *core.ModelPricing,
 	classifierCostUSD float64,
 ) *float64 {
@@ -85,9 +116,12 @@ func routingCostSaved(
 	if classifierCostUSD < 0 || !isFiniteCost(classifierCostUSD) {
 		classifierCostUSD = 0
 	}
-	baselineProvider := actualProvider
-	if prov, _, ok := strings.Cut(baselineModel, "/"); ok && strings.TrimSpace(prov) != "" {
-		baselineProvider = strings.TrimSpace(prov)
+	baselineProvider := strings.TrimSpace(baselineProviderType)
+	if baselineProvider == "" {
+		baselineProvider = actualProvider
+		if prov, _, ok := strings.Cut(baselineModel, "/"); ok && strings.TrimSpace(prov) != "" {
+			baselineProvider = strings.TrimSpace(prov)
+		}
 	}
 	effective := pricingForEndpoint(baselinePricing.AtTime(timestamp), endpoint)
 	if effective == nil {

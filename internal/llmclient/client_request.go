@@ -274,7 +274,7 @@ func (c *Client) doRequest(ctx context.Context, req Request, onDispatch func()) 
 	body, err := io.ReadAll(reader)
 	if err != nil {
 		logTransportError("reading provider response failed", c.config.ProviderName, req.Endpoint, err)
-		return nil, core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), readErrorMessage(err), err)
+		return nil, attachResponseHeaders(core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), readErrorMessage(err), err), resp.Header)
 	}
 
 	return &Response{

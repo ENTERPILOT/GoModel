@@ -215,7 +215,7 @@ type providerNamesByType interface {
 // provider's model list on every such request; the upstream reports a name
 // it rejects.
 func (s *translatedInferenceService) unlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
-	selector, aliasApplied, err := gateway.ResolveExecutionSelector(ctx, s.provider, s.modelResolver, requested)
+	selector, route, plan, aliasApplied, err := gateway.ResolveExecutionSelection(ctx, s.provider, s.modelResolver, requested)
 	if err != nil || selector.Model == "" || s.provider.Supports(selector.QualifiedModel()) {
 		return nil, false
 	}
@@ -243,6 +243,8 @@ func (s *translatedInferenceService) unlistedJevResolution(ctx context.Context, 
 		ProviderType:     jevProviderType,
 		ProviderName:     providerName,
 		AliasApplied:     aliasApplied,
+		VirtualModelPath: route,
+		RoutePlan:        plan,
 	}, true
 }
 

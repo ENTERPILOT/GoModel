@@ -43,7 +43,8 @@ func (o *InferenceOrchestrator) logUsage(
 		if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil && workflow.Resolution.RoutePlan.BaselineModel != "" {
 			baselineModel := workflow.Resolution.RoutePlan.BaselineModel
 			baselinePricing := usage.ResolveRoutingBaselinePricing(o.pricingResolver, baselineModel, effectivePricingProvider(providerType, providerName))
-			usage.ApplyRoutingSavings(entry, baselineModel, baselinePricing, workflow.Resolution.RoutePlan.ClassifierCostUSD)
+			baselineType := usage.ResolveRoutingBaselineProviderType(o.pricingResolver, baselineModel, entry.Provider)
+			usage.ApplyRoutingSavings(entry, baselineModel, baselinePricing, workflow.Resolution.RoutePlan.ClassifierCostUSD, baselineType)
 		}
 		usage.ReportCost(ctx, o.usageLogger, entry)
 		o.usageLogger.Write(entry)

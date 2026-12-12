@@ -215,10 +215,11 @@ func TestAttemptHooksSkipBuildErrorsAndCarryPassthroughStream(t *testing.T) {
 	assert.Equal(t, 42, streamCloses[0].OutputTokens)
 	require.NoError(t, streamCloses[0].Error)
 
-	// 4. Non-EOF terminal read error with n == 0 fires OnStreamClose immediately even without Close().
+	// 4. Non-EOF terminal read error with n == 0 records readErr and defers OnStreamClose until Close()
+	// so outer stream observers can flush un-terminated trailing SSE lines first.
 	var abortCloses []StreamCloseInfo
 	rc := &firstChunkReadCloser{
-		ReadCloser: io.NopCloser(&errOnlyReader{err: io.ErrUnexpectedEOF}),
+		ReadCloser:   io.NopCloser(&errOnlyReader{err: io.ErrUnexpectedEOF}),
 		onFirstChunk: func() {},
 		onEmpty:      func(error) {},
 		onClose: func(readErr error) {
@@ -227,6 +228,8 @@ func TestAttemptHooksSkipBuildErrorsAndCarryPassthroughStream(t *testing.T) {
 	}
 	_, readErr := rc.Read(buf)
 	require.ErrorIs(t, readErr, io.ErrUnexpectedEOF)
+	assert.Empty(t, abortCloses, "OnStreamClose must defer until Close() even on non-EOF terminal read error")
+	require.NoError(t, rc.Close())
 	require.Len(t, abortCloses, 1)
 	require.ErrorIs(t, abortCloses[0].Error, io.ErrUnexpectedEOF)
 }

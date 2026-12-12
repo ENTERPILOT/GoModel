@@ -177,6 +177,13 @@ func TestRealtimeWriteUsageClaimsClassifierCostOncePerSession(t *testing.T) {
 	}
 
 	turnCost := 5.0
+	// Zero-usage intermediate response.done frames must not consume the one-time classifier charge.
+	rtSvc.writeUsage(&usage.UsageEntry{
+		Timestamp: time.Date(2026, 7, 1, 9, 59, 0, 0, time.UTC),
+		Model:     "gpt-realtime-mini",
+		Provider:  "openai",
+		Endpoint:  "/v1/realtime",
+	}, route)
 	rtSvc.writeUsage(&usage.UsageEntry{
 		Timestamp:   time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
 		Model:       "gpt-realtime-mini",
@@ -194,10 +201,11 @@ func TestRealtimeWriteUsageClaimsClassifierCostOncePerSession(t *testing.T) {
 		TotalCost:   &turnCost,
 	}, route)
 
-	require.Len(t, usageCapture.entries, 2)
-	require.NotNil(t, usageCapture.entries[0].RoutingCostSaved)
+	require.Len(t, usageCapture.entries, 3)
+	assert.Nil(t, usageCapture.entries[0].RoutingCostSaved)
 	require.NotNil(t, usageCapture.entries[1].RoutingCostSaved)
-	// First turn deducts ClassifierCostUSD ($20 - $5 - $0.05 = $14.95); second turn deducts $0 ($20 - $5 = $15.00).
-	assert.InDelta(t, 14.95, *usageCapture.entries[0].RoutingCostSaved, 1e-9)
-	assert.InDelta(t, 15.00, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
+	require.NotNil(t, usageCapture.entries[2].RoutingCostSaved)
+	// First billable turn deducts ClassifierCostUSD ($20 - $5 - $0.05 = $14.95); second turn deducts $0 ($20 - $5 = $15.00).
+	assert.InDelta(t, 14.95, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
+	assert.InDelta(t, 15.00, *usageCapture.entries[2].RoutingCostSaved, 1e-9)
 }

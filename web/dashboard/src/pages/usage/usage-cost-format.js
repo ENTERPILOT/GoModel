@@ -105,17 +105,41 @@ export function proSavedValueText(summary, mode) {
   return formatTokensShort(0);
 }
 
+function filtersSplitClassifierRows(filters) {
+  if (!filters || typeof filters !== "object") return false;
+  return (
+    (Array.isArray(filters.models) && filters.models.length > 0) ||
+    (Array.isArray(filters.providers) && filters.providers.length > 0) ||
+    (Array.isArray(filters.endpoints) && filters.endpoints.length > 0)
+  );
+}
+
 // Share of the pre-optimization baseline saved. Tokens mode compares prompt
 // savings with recorded input only (or falls back to cost share when only
 // routing savings are present); Costs mode compares combined saved cost with
 // the period's total recorded spend.
-// Null when the baseline is unknown (costs mode with no pricing), so the card
-// shows the value alone instead of a bogus 0%.
-export function proSavedPercent(summary, mode) {
+// Null when the baseline is unknown (costs mode with no pricing, or when a
+// model/provider/endpoint filter separates routed rows from separate internal
+// classifier rows without an explicit counterfactual baseline), so the card
+// shows the value alone instead of an inaccurate percentage.
+export function proSavedPercent(summary, mode, filters = null) {
   const tokens = rewriteTokensSaved(summary);
-  const useCosts = mode === "costs" || (tokens <= 0 && routingCostSaved(summary) !== null);
+  const hasRouting = routingCostSaved(summary) !== null;
+  const useCosts = mode === "costs" || (tokens <= 0 && hasRouting);
   const saved = useCosts ? Number(totalProCostSaved(summary)) : tokens;
   if (!Number.isFinite(saved) || saved <= 0) return null;
+  if (useCosts && hasRouting) {
+    if (summary && summary.routing_baseline_cost !== null && summary.routing_baseline_cost !== undefined) {
+      const explicitBaseline = Number(summary.routing_baseline_cost);
+      if (Number.isFinite(explicitBaseline) && explicitBaseline > 0) {
+        return Math.min(100, (saved / explicitBaseline) * 100);
+      }
+      return null;
+    }
+    if (filtersSplitClassifierRows(filters)) {
+      return null;
+    }
+  }
   // Read the baseline before coercing: a null total_cost means "not priced",
   // and coercing it to 0 would put the whole baseline in the savings and
   // claim "100% less" for a period whose spend is simply unknown.
@@ -127,13 +151,13 @@ export function proSavedPercent(summary, mode) {
   return (saved / (recorded + saved)) * 100;
 }
 
-export function proSavedPercentText(summary, mode) {
-  const pct = proSavedPercent(summary, mode);
+export function proSavedPercentText(summary, mode, filters = null) {
+  const pct = proSavedPercent(summary, mode, filters);
   if (pct === null) return "";
   return m.usage_less({ percent: pct < 0.1 ? "<0.1" : pct.toFixed(1) });
 }
 
-export function proSavedTitle(summary, mode) {
+export function proSavedTitle(summary, mode, filters = null) {
   const tokens = rewriteTokensSaved(summary);
   const routing = routingCostSaved(summary);
   if (tokens <= 0 && routing === null) return "";
@@ -153,7 +177,7 @@ export function proSavedTitle(summary, mode) {
   if (routing !== null) {
     lines.push(m.usage_routing_cost_saved({ cost: formatCost(routing) }));
   }
-  const pct = proSavedPercentText(summary, mode);
+  const pct = proSavedPercentText(summary, mode, filters);
   if (pct) {
     const effectiveCostsMode = mode === "costs" || (tokens <= 0 && routing !== null);
     lines.push(

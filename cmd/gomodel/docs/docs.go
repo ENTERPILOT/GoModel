@@ -15485,14 +15485,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
                 },
                 "routing_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "start_date": {
                     "type": "string"
@@ -16452,14 +16454,16 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
                 },
                 "routing_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "total_billed_cost": {
                     "description": "TotalBilledCost is what the period was billed at: provider cost plus\nmarkup. Unlike the other cost fields it includes billed response-cache\nhits in every cache mode, because those are billed to the caller too.",

@@ -16,8 +16,14 @@ import {
   buildAliasTogglePayload,
   buildVirtualModelSavePayload,
   defaultVirtualModelForm,
+  vmFormEngineStrategyPending,
+  vmFormStrategyPending,
   vmFormShowWeights,
 } from "../src/pages/models/vmForm.js";
+import {
+  proSavedPercent,
+  proSavedPercentText,
+} from "../src/pages/usage/usage-cost-format.js";
 import {
   aliasSearchText,
   aliasTargetLabel,
@@ -70,6 +76,17 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
       icon: "icon-ref-2",
       Component: FakePage,
     },
+    {
+      id: "reports/detail",
+      label: "Invalid Slash ID",
+      Component: FakePage,
+    },
+    {
+      id: "__proto__",
+      label: "Proto Pollution Attempt",
+      access: { permission: "settings:write", global: true },
+      Component: FakePage,
+    },
   ];
 
   assert.deepEqual(mergePages(["overview", "models", "settings"], extPages), [
@@ -100,6 +117,7 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   const extraReqs = mergePageRequirements({}, [
     ...extPages,
     { id: "toString", access: { permission: "settings:write", global: true } },
+    { id: "constructor", access: { permission: "settings:write", global: true } },
     { id: "settings", access: { permission: "workflows:write", global: true } },
     { id: "overview", access: { permission: "workflows:write", global: true } },
     { id: "playground", access: { permission: "workflows:write", global: true } },
@@ -109,7 +127,8 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   assert.equal(pageVisible("ext-routing", globalCred, extraReqs), true);
   assert.equal(pageVisible("ext-routing", scopedCred, extraReqs), false);
   assert.equal(pageVisible("ext-extra", scopedCred, extraReqs), true);
-  assert.equal(pageVisible("toString", globalCred, extraReqs), false);
+  assert.equal(Object.hasOwn(extraReqs, "toString"), false);
+  assert.equal(pageVisible("constructor", globalCred, extraReqs), false);
   assert.equal(pageVisible("settings", scopedCred, extraReqs), true);
   assert.equal(pageVisible("overview", scopedCred, extraReqs), true);
   assert.equal(pageVisible("playground", scopedCred, extraReqs), true);
@@ -118,6 +137,10 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   assert.equal(components["ext-routing"], FakePage);
   assert.equal(components.overview, "CoreOverview");
   assert.equal(Object.hasOwn(components, "audit-logs"), false);
+  assert.equal(Object.hasOwn(components, "reports/detail"), false);
+  assert.equal(Object.hasOwn(components, "__proto__"), false);
+  assert.equal(Object.getPrototypeOf(components), Object.prototype);
+  assert.equal(Object.getPrototypeOf(extraReqs), Object.prototype);
 });
 
 test("extension strategies integrate with vmForm payload persistence, target meta, and labels", () => {
@@ -179,6 +202,77 @@ test("extension strategies integrate with vmForm payload persistence, target met
   assert.equal(
     maskingRoutingLabel({ ...mapped, name: "openai/gpt-4o-mini" }, "balanced", extStrategies),
     "openai/gpt-5 · Engine X",
+  );
+
+  // Single-target engine virtual models preserve strategy, strategy_config, and opaque meta primitives (null, "", false).
+  const singleForm = defaultVirtualModelForm();
+  singleForm.source = "single-smart";
+  singleForm.target_model = "openai/gpt-4o-mini";
+  singleForm.target_meta = { sentinel: null, label: "", enabled: false };
+  singleForm.strategy = "engine_x";
+  singleForm.strategy_config = { objective: "cost" };
+  assert.equal(vmFormStrategyPending(singleForm), true);
+  assert.equal(vmFormEngineStrategyPending(singleForm), false);
+
+  const { payload: singlePayload } = buildVirtualModelSavePayload(
+    singleForm,
+    "",
+    "create",
+    extStrategies,
+  );
+  assert.equal(singlePayload.strategy, "engine_x");
+  assert.deepEqual(singlePayload.strategy_config, { objective: "cost" });
+  assert.deepEqual(singlePayload.targets, [
+    {
+      model: "openai/gpt-4o-mini",
+      meta: { sentinel: null, label: "", enabled: false },
+    },
+  ]);
+
+  const mappedSingle = mapRedirectView({
+    kind: "redirect",
+    source: "single-smart",
+    strategy: "engine_x",
+    strategy_config: { objective: "cost" },
+    targets: [
+      {
+        provider: "openai",
+        model: "gpt-4o-mini",
+        meta: { sentinel: null, label: "", enabled: false },
+      },
+    ],
+  });
+  const singleToggle = buildAliasTogglePayload(mappedSingle, extStrategies);
+  assert.equal(singleToggle.strategy, "engine_x");
+  assert.deepEqual(singleToggle.strategy_config, { objective: "cost" });
+  assert.deepEqual(singleToggle.targets[0].meta, {
+    sentinel: null,
+    label: "",
+    enabled: false,
+  });
+
+  // Usage savings percentage omits reconstructed baseline when model/provider/endpoint filters split /v1/decisions rows.
+  const routedSummary = {
+    total_cost: 1.0,
+    rewrite_cost_saved: null,
+    routing_cost_saved: 4.0,
+  };
+  assert.equal(proSavedPercent(routedSummary, null), 80);
+  assert.equal(
+    proSavedPercent(routedSummary, null, { models: ["gpt-4o-mini"] }),
+    null,
+  );
+  assert.equal(
+    proSavedPercentText(routedSummary, null, { models: ["gpt-4o-mini"] }),
+    "",
+  );
+  assert.equal(
+    proSavedPercent(
+      { ...routedSummary, routing_baseline_cost: 5.0 },
+      null,
+      { models: ["gpt-4o-mini"] },
+    ),
+    80,
   );
 });
 

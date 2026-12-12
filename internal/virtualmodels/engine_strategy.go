@@ -18,10 +18,14 @@ import (
 
 // defaultRouteEngineTimeout bounds how long an ext.RouteEngine.Route call may
 // run on the request path before failing open to weighted round-robin.
-const defaultRouteEngineTimeout = 10 * time.Second
+const (
+	defaultRouteEngineTimeout     = 10 * time.Second
+	maxConcurrentRouteEngineCalls = 256
+)
 
 type flattenedEngineLeaf struct {
-	target resolvedTarget
+	target            resolvedTarget
+	declaredQualified string
 	// hops lists inner chained redirect sources beneath the owning redirect.
 	hops []string
 }
@@ -54,6 +58,7 @@ func (s *Service) SetRouteEngines(engines []ext.RouteEngine) {
 	}
 	if len(engines) == 0 {
 		s.routeEngines = nil
+		s.routeEngineSem = nil
 		return
 	}
 	byStrategy := make(map[string]registeredRouteEngine, len(engines))
@@ -72,6 +77,9 @@ func (s *Service) SetRouteEngines(engines []ext.RouteEngine) {
 		}
 	}
 	s.routeEngines = byStrategy
+	if len(byStrategy) > 0 && s.routeEngineSem == nil {
+		s.routeEngineSem = make(chan struct{}, maxConcurrentRouteEngineCalls)
+	}
 }
 
 // engineStrategy reads Strategy() with panic containment.
@@ -189,13 +197,17 @@ func (s *Service) engineRoute(
 	byQualified := make(map[string]flattenedEngineLeaf, len(leaves))
 	for i, item := range leaves {
 		byQualified[item.target.qualified] = item
+		meta := s.candidateMetadata(item.target.qualified, now)
+		if item.declaredQualified != "" && item.declaredQualified != item.target.qualified && meta.InputPerMtok == nil && meta.OutputPerMtok == nil && meta.ContextWindow == nil {
+			meta = s.candidateMetadata(item.declaredQualified, now)
+		}
 		candidates[i] = ext.RouteCandidate{
 			Provider:  item.target.selector.Provider,
 			Model:     item.target.selector.Model,
 			Qualified: item.target.qualified,
 			Weight:    item.target.weight,
 			Meta:      cloneStrategyConfig(item.target.meta),
-			Catalog:   s.candidateMetadata(item.target.qualified, now),
+			Catalog:   meta,
 		}
 	}
 
@@ -217,9 +229,7 @@ func (s *Service) engineRoute(
 		req.Operation = string(wf.Endpoint.Operation)
 	}
 
-	routeCtx, cancel := context.WithTimeout(ctx, s.engineDecisionTimeout())
-	defer cancel()
-	enginePlan, answered := reg.engine.Route(routeCtx, req)
+	enginePlan, answered := s.invokeRouteEngineBounded(ctx, reg, entry.vm.Source, req)
 	if !answered {
 		return flattenedEngineLeaf{}, nil, false
 	}
@@ -260,6 +270,57 @@ func (s *Service) engineRoute(
 	return primary, resolvedPlan, true
 }
 
+type routeEngineCallResult struct {
+	plan     ext.RoutePlan
+	answered bool
+}
+
+func (s *Service) invokeRouteEngineBounded(ctx context.Context, reg registeredRouteEngine, source string, req ext.RouteContext) (ext.RoutePlan, bool) {
+	sem := s.routeEngineSem
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			slog.Warn("route engine concurrency cap reached; falling back to round robin",
+				"engine", sanitizeLogValue(reg.name),
+				"strategy", sanitizeLogValue(reg.strategy),
+				"source", sanitizeLogValue(source))
+			return ext.RoutePlan{}, false
+		}
+	}
+
+	routeCtx, cancel := context.WithTimeout(ctx, s.engineDecisionTimeout())
+	defer cancel()
+
+	ch := make(chan routeEngineCallResult, 1)
+	go func() {
+		if sem != nil {
+			defer func() { <-sem }()
+		}
+		defer func() {
+			if recover() != nil {
+				slog.Error("route engine panicked; falling back to round robin",
+					"engine", sanitizeLogValue(reg.name),
+					"strategy", sanitizeLogValue(reg.strategy),
+					"source", sanitizeLogValue(source))
+				ch <- routeEngineCallResult{}
+			}
+		}()
+		p, ok := reg.engine.Route(routeCtx, req)
+		ch <- routeEngineCallResult{plan: p, answered: ok}
+	}()
+
+	select {
+	case res := <-ch:
+		if routeCtx.Err() != nil {
+			return ext.RoutePlan{}, false
+		}
+		return res.plan, res.answered
+	case <-routeCtx.Done():
+		return ext.RoutePlan{}, false
+	}
+}
+
 // flattenEngineLeaves expands chained virtual-model legs into concrete leaves,
 // recording intermediate redirect hops and inheriting outer weight and metadata
 // when the leaf does not specify its own.
@@ -290,10 +351,17 @@ func (s *Service) collectFlattenedLeaves(
 			if !modelServable(s.catalog, t.qualified) {
 				continue
 			}
+			declaredQualified := t.qualified
+			execSel := s.routed(t)
+			execQualified := execSel.QualifiedModel()
+			if execSel != (core.ModelSelector{}) && execQualified != "" {
+				t.selector = execSel
+				t.qualified = execQualified
+			}
 			if allowed != nil && !allowed(t.selector) {
 				continue
 			}
-			if s.targetCapacity != nil && !s.targetCapacity(t.qualified) {
+			if s.targetCapacity != nil && !s.targetCapacity(t.qualified) && (declaredQualified == t.qualified || !s.targetCapacity(declaredQualified)) {
 				continue
 			}
 			if _, dup := seen[t.qualified]; dup {
@@ -301,8 +369,9 @@ func (s *Service) collectFlattenedLeaves(
 			}
 			seen[t.qualified] = struct{}{}
 			*out = append(*out, flattenedEngineLeaf{
-				target: t,
-				hops:   slices.Clone(hops),
+				target:            t,
+				declaredQualified: declaredQualified,
+				hops:              slices.Clone(hops),
 			})
 			continue
 		}

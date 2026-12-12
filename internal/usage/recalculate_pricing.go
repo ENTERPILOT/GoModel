@@ -141,6 +141,7 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			entry.RawData,
 			result.TotalCost,
 			entry.RoutingBaselineModel,
+			ResolveRoutingBaselineProviderType(resolver, entry.RoutingBaselineModel, entry.Provider),
 			baselinePricing,
 			routingClassifierCostFromRaw(entry.RawData),
 		),

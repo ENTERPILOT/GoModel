@@ -392,11 +392,14 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 			pricingProvider = route.providerType
 		}
 		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
-		classifierCost := route.routePlan.ClassifierCostUSD
-		if classifierCost > 0 && route.classifierCostClaimed != nil && !route.classifierCostClaimed.CompareAndSwap(false, true) {
-			classifierCost = 0
+		baselineType := usage.ResolveRoutingBaselineProviderType(s.pricingResolver, route.routePlan.BaselineModel, entry.Provider)
+		classifierCost := 0.0
+		if usage.HasBillableUsage(entry) && route.routePlan.ClassifierCostUSD > 0 {
+			if route.classifierCostClaimed == nil || route.classifierCostClaimed.CompareAndSwap(false, true) {
+				classifierCost = route.routePlan.ClassifierCostUSD
+			}
 		}
-		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, classifierCost)
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, classifierCost, baselineType)
 	}
 	s.usageLogger.Write(entry)
 }

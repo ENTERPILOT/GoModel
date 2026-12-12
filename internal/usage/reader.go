@@ -77,8 +77,8 @@ type UsageSummary struct {
 	// provider call, and the estimated input cost avoided (nil when no
 	// matched row had a priced savings estimate).
 	RewriteTokensSaved int64    `json:"rewrite_tokens_saved"`
-	RewriteCostSaved   *float64 `json:"rewrite_cost_saved"`
-	RoutingCostSaved   *float64 `json:"routing_cost_saved"`
+	RewriteCostSaved   *float64 `json:"rewrite_cost_saved" extensions:"x-nullable"`
+	RoutingCostSaved   *float64 `json:"routing_cost_saved" extensions:"x-nullable"`
 }
 
 // addInputSegments folds one usage row's provider-cache split into the summary

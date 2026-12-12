@@ -58,6 +58,20 @@ func TestSanitizeRoutingTraceAndEnrichEntryWithRoutePlan(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, true, trunc["truncated"])
 
+	// Deeply nested arrays whose raw JSON fits under MaxRoutingTraceBytes (e.g. [""])
+	// but expand past MaxRoutingTraceBytes when "[TRUNCATED]" markers replace deep leaves
+	// must still collapse to the truncation marker after scrubbing.
+	var buildDeep func(depth int) any
+	buildDeep = func(depth int) any {
+		if depth == 8 {
+			return make([]string, 1600)
+		}
+		return map[string]any{"n": buildDeep(depth + 1)}
+	}
+	deepExpanded, ok := sanitizeRoutingTrace(buildDeep(0)).(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, deepExpanded["truncated"])
+
 	// EnrichEntryWithRoutePlan populates LogEntry.Data.RoutingTrace.
 	c, _ := echotest.Request(t, http.MethodPost, "/v1/audio/speech", "")
 	entry := &LogEntry{ID: "req-1"}

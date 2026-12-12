@@ -49,7 +49,18 @@ func sanitizeRoutingTrace(trace any) any {
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		return nil
 	}
-	return scrubRoutingTraceValue(decoded, 0)
+	scrubbed := scrubRoutingTraceValue(decoded, 0)
+	scrubbedBytes, err := json.Marshal(scrubbed)
+	if err != nil {
+		return nil
+	}
+	if len(scrubbedBytes) > MaxRoutingTraceBytes {
+		return map[string]any{
+			"truncated":  true,
+			"size_bytes": len(scrubbedBytes),
+		}
+	}
+	return scrubbed
 }
 
 func scrubRoutingTraceValue(v any, depth int) any {

@@ -45,6 +45,9 @@ type Service struct {
 	routeEngines map[string]registeredRouteEngine
 	// routeEngineTimeout overrides defaultRouteEngineTimeout when positive (used in tests).
 	routeEngineTimeout time.Duration
+	// routeEngineSem bounds concurrent in-flight Route() goroutines so stalled
+	// engine calls fail open without unbounded goroutine growth.
+	routeEngineSem chan struct{}
 
 	// routeResolver optionally serves the routing-strategy plugins consulted
 	// by redirects using the plugin strategy, and validates their

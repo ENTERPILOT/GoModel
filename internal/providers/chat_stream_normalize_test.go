@@ -30,13 +30,28 @@ func (r *errAfterReadCloser) Read(p []byte) (int, error) {
 
 func (r *errAfterReadCloser) Close() error { return nil }
 
+type trackingCloseReader struct {
+	io.Reader
+	closed bool
+}
+
+func (r *trackingCloseReader) Close() error {
+	r.closed = true
+	return nil
+}
+
 func TestEnsureChatCompletionSSE_ConvertsBufferedJSON(t *testing.T) {
 	// Upstream ignored stream:true and returned a buffered, non-SSE completion.
 	body := `{"id":"x","object":"chat.completion","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Hi there"}}]}`
-	stream := io.NopCloser(strings.NewReader(body))
+	stream := &trackingCloseReader{Reader: strings.NewReader(body)}
 
-	got, err := io.ReadAll(EnsureChatCompletionSSE(stream))
+	normalized := EnsureChatCompletionSSE(stream)
+	require.False(t, stream.closed, "upstream Close must defer until normalized stream Close so outer observers parse SSE usage first")
+	got, err := io.ReadAll(normalized)
 	require.NoError(t, err)
+	require.False(t, stream.closed)
+	require.NoError(t, normalized.Close())
+	require.True(t, stream.closed)
 
 	out := string(got)
 	require.True(t, strings.HasPrefix(out, "data: {"), "expected SSE data framing, got %q", out)

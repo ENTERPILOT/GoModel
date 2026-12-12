@@ -47,9 +47,28 @@ const CORE_PAGE_ID_SET = new Set(CORE_PAGE_IDS);
 // Reserved legacy route aliases in router.svelte.js that redirect on load.
 const RESERVED_PAGE_IDS = new Set(["audit", "audit-logs"]);
 
+// Extension page IDs must be single URL-safe lowercase path segments so
+// client-side routing, reloads, and browser history round-trip identically
+// without colliding with object prototype keys (such as "__proto__").
+const VALID_PAGE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
+
 function validExtensionPageId(rawId) {
   const id = String(rawId || "").trim();
-  return id && !CORE_PAGE_ID_SET.has(id) && !RESERVED_PAGE_IDS.has(id) ? id : "";
+  return id &&
+    VALID_PAGE_ID_PATTERN.test(id) &&
+    !CORE_PAGE_ID_SET.has(id) &&
+    !RESERVED_PAGE_IDS.has(id)
+    ? id
+    : "";
+}
+
+function setOwnProperty(target, key, value) {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
 }
 
 // mergePages appends extension page ids not already present in basePages.
@@ -74,10 +93,10 @@ export function mergePageRequirements(baseRequirements, extPages) {
     const id = validExtensionPageId(page && page.id);
     const access = page && page.access;
     if (id && !Object.hasOwn(merged, id) && access && typeof access === "object" && access.permission) {
-      merged[id] = {
+      setOwnProperty(merged, id, {
         permission: String(access.permission),
         ...(access.global ? { global: true } : {}),
-      };
+      });
     }
   }
   return merged;
@@ -133,7 +152,7 @@ export function mergePageComponents(baseComponents, extPages) {
   for (const page of asArray(extPages)) {
     const id = validExtensionPageId(page && page.id);
     if (id && page.Component && !Object.hasOwn(merged, id)) {
-      merged[id] = page.Component;
+      setOwnProperty(merged, id, page.Component);
     }
   }
   return merged;

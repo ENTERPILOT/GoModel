@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -403,6 +404,111 @@ func TestRouteEngineNestedOverridesOuterFailoversAndValidationPanic(t *testing.T
 	assert.Equal(t, "groq/llama", raceSel.QualifiedModel())
 	assert.Nil(t, racePlan, "losing plan headers/trace must be dropped when engine declines on winning pin")
 }
+
+func TestRouteEngineTimeoutCanonicalRouterAndDeclinedFailoverRepin(t *testing.T) {
+	// 1. Stalled engine returns cleanly at caller deadline without blocking request resolution.
+	stalled := &blockingOrDecliningEngine{block: make(chan struct{})}
+	defer close(stalled.block)
+
+	catalog := fakeCatalog{
+		providers: []string{"west", "groq"},
+		supported: map[string]core.Model{
+			"gpt-4o":      {ID: "gpt-4o"},
+			"west/gpt-4o": {ID: "gpt-4o"},
+			"groq/llama":  {ID: "llama"},
+		},
+	}
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+	svc.SetRouteEngines([]ext.RouteEngine{stalled})
+	// Route bare target "gpt-4o" through canonical target router -> "west/gpt-4o".
+	svc.SetTargetRouter(func(req core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+		if req == core.NewRequestedModelSelector("gpt-4o", "") {
+			return core.ModelSelector{Provider: "west", Model: "gpt-4o"}, true, nil
+		}
+		return core.ModelSelector{}, false, nil
+	})
+
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "auto",
+		Strategy: "intelligent",
+		Enabled:  true,
+		Targets: []Target{
+			{Model: "gpt-4o"},
+			{Provider: "groq", Model: "llama"},
+		},
+	}))
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	sel, _, plan, changed, err := svc.ResolveModelPlanForUserPath(shortCtx, core.NewRequestedModelSelector("auto", ""))
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Nil(t, plan)
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
+	assert.Equal(t, "gpt-4o", sel.QualifiedModel(), "timed-out engine falls back cleanly to declared round-robin target")
+
+	// 2. Active engine receives canonicalized RouteCandidate via SetTargetRouter (Provider="west", Qualified="west/gpt-4o").
+	active := &blockingOrDecliningEngine{}
+	svc.SetRouteEngines([]ext.RouteEngine{active})
+	selActive, _, planActive, changedActive, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("auto", ""))
+	require.NoError(t, err)
+	require.True(t, changedActive)
+	require.NotNil(t, planActive)
+	require.NotEmpty(t, active.lastCandidates)
+	assert.Equal(t, "west", active.lastCandidates[0].Provider)
+	assert.Equal(t, "west/gpt-4o", active.lastCandidates[0].Qualified)
+	assert.Equal(t, "west/gpt-4o", selActive.QualifiedModel())
+
+	// 3. When a registered engine declines, core RecordFailover still re-pins the session.
+	declining := &blockingOrDecliningEngine{decline: true}
+	svc.SetRouteEngines([]ext.RouteEngine{declining})
+
+	sessCtx := core.WithSessionID(context.Background(), "sess-declined-failover")
+	sel1, path1, plan1, changed1, err := svc.ResolveModelPlanForUserPath(sessCtx, core.NewRequestedModelSelector("auto", ""))
+	require.NoError(t, err)
+	require.True(t, changed1)
+	assert.Nil(t, plan1)
+	assert.Equal(t, "groq/llama", sel1.QualifiedModel())
+
+	svc.RecordFailover(sessCtx, &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("auto", ""),
+		ResolvedSelector: sel1,
+		AliasApplied:     true,
+		VirtualModelPath: path1,
+		RoutePlan:        plan1,
+	}, core.ModelSelector{Model: "gpt-4o", Provider: "west"})
+
+	sel2, _, _, _, err := svc.ResolveModelPlanForUserPath(sessCtx, core.NewRequestedModelSelector("auto", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-4o", sel2.QualifiedModel(), "RecordFailover must re-pin session when registered engine declined")
+}
+
+type blockingOrDecliningEngine struct {
+	block          chan struct{}
+	decline        bool
+	lastCandidates []ext.RouteCandidate
+}
+
+func (e *blockingOrDecliningEngine) Name() string     { return "bounded-engine" }
+func (e *blockingOrDecliningEngine) Strategy() string { return "intelligent" }
+func (e *blockingOrDecliningEngine) ValidateConfig(_ map[string]any, _ []map[string]any) error {
+	return nil
+}
+func (e *blockingOrDecliningEngine) Route(_ context.Context, req ext.RouteContext) (ext.RoutePlan, bool) {
+	e.lastCandidates = req.Candidates
+	if e.block != nil {
+		<-e.block
+	}
+	if e.decline {
+		return ext.RoutePlan{}, false
+	}
+	return ext.RoutePlan{Primary: req.Candidates[0].Qualified}, true
+}
+func (e *blockingOrDecliningEngine) OnAttemptStart(_ ext.RouteTarget)          {}
+func (e *blockingOrDecliningEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
+func (e *blockingOrDecliningEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}
 
 type concurrentPinRaceEngine struct {
 	svc             *Service

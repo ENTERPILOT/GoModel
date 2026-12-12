@@ -31,7 +31,7 @@
     // empty keeps the virtual model's own, or the client's.
     reasoningEffort = $bindable(""),
     // meta carries optional strategy-specific per-target metadata (e.g. tier hints).
-    meta = $bindable(null),
+    meta = $bindable(),
     id = undefined,
     placeholder = "openai/gpt-4o",
     showRemove = true,

@@ -264,6 +264,19 @@ func (r staticSavingsPricingResolver) ResolvePricing(_, _ string) *core.ModelPri
 	return r.pricing
 }
 
+type namedInstancePricingResolver struct {
+	types   map[string]string
+	pricing *core.ModelPricing
+}
+
+func (r namedInstancePricingResolver) ResolvePricing(_, _ string) *core.ModelPricing {
+	return r.pricing
+}
+
+func (r namedInstancePricingResolver) GetProviderTypeForName(name string) string {
+	return r.types[name]
+}
+
 func TestSQLiteRecalculatePricingRefreshesRewriteCostSaved(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
@@ -402,6 +415,66 @@ func TestApplyRoutingSavings(t *testing.T) {
 		// Baseline = 0.1M * $5 + 0.05M * $15 + 2 * $0.02 = $0.50 + $0.75 + $0.04 = $1.29
 		// Saved = $1.29 - $0.10 = $1.19
 		require.InDelta(t, 1.19, *entry.RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("named Anthropic provider instance preserves 1h cache-write TTL surcharge and inherited stream cost clears stale savings", func(t *testing.T) {
+		opus1hPricing := &core.ModelPricing{
+			InputPerMtok:        new(15.0),
+			CacheWritePerMtok:   new(18.75),
+			CacheWrite1hPerMtok: new(30.0),
+			OutputPerMtok:       new(75.0),
+		}
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "claude-haiku-4-5",
+			Provider:     "anthropic",
+			Endpoint:     "/v1/messages",
+			InputTokens:  100_000,
+			OutputTokens: 0,
+			RawData: map[string]any{
+				"cache_creation_input_tokens":              100_000,
+				"cache_creation_ephemeral_1h_input_tokens": 100_000,
+			},
+			TotalCost: new(0.20),
+		}
+		resolver := namedInstancePricingResolver{
+			types:   map[string]string{"anthropic-prod": "anthropic"},
+			pricing: opus1hPricing,
+		}
+		baselineType := ResolveRoutingBaselineProviderType(resolver, "anthropic-prod/claude-opus-4-6", "anthropic")
+		require.Equal(t, "anthropic", baselineType)
+		// 100k 1h cache writes ($3.00 at $30/Mtok) + 100k uncached input ($1.50 at $15/Mtok) = $4.50 baseline.
+		ApplyRoutingSavings(
+			entry,
+			"anthropic-prod/claude-opus-4-6",
+			opus1hPricing,
+			0,
+			baselineType,
+		)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 4.50-0.20, *entry.RoutingCostSaved, 1e-9)
+
+		// Stream observer drops stale RoutingCostSaved when a later delta alters tokens without repricing an inherited provider cost.
+		var written []*UsageEntry
+		logger := &recordingStreamLogger{onWrite: func(e *UsageEntry) { written = append(written, e) }}
+		obs := NewStreamUsageObserver(logger, "custom-model", "openrouter", "req-inherited", "/v1/chat/completions", nil)
+		obs.SetRoutingSavings("anthropic/claude-opus-4-6", 0)
+		obs.OnJSONEvent(map[string]any{
+			"usage": map[string]any{
+				"prompt_tokens":     float64(1000),
+				"completion_tokens": float64(10),
+				"cost":              float64(0.01),
+			},
+		})
+		obs.OnJSONEvent(map[string]any{
+			"usage": map[string]any{
+				"prompt_tokens":     float64(1000),
+				"completion_tokens": float64(500),
+			},
+		})
+		obs.OnStreamClose()
+		require.Len(t, written, 1)
+		require.Nil(t, written[0].RoutingCostSaved)
 	})
 
 	t.Run("clamps negative savings to zero", func(t *testing.T) {

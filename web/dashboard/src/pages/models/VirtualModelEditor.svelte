@@ -13,6 +13,8 @@
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import {
+    vmFormEngineStrategy,
+    vmFormEngineStrategyPending,
     vmFormHasPrimaryTarget,
     vmFormShowFailoverOption,
     vmFormStrategyPending,
@@ -197,7 +199,10 @@
       id="virtual-model-strategy"
       class="form-select"
       value={vm.vmStrategySelection()}
-      disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+      disabled={vm.vmFormManaged ||
+        (vmFormEngineStrategy(vm.vmForm)
+          ? vmFormEngineStrategyPending(vm.vmForm)
+          : vmFormStrategyPending(vm.vmForm))}
       onchange={(event) => vm.setVmStrategy(event.currentTarget.value)}
     >
       {#each vm.vmStrategyOptions() as option (option.value)}
@@ -224,7 +229,7 @@
       <StrategyEditor
         config={vm.vmForm.strategy_config}
         form={vm.vmForm}
-        disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+        disabled={vm.vmFormManaged || vmFormEngineStrategyPending(vm.vmForm)}
         onchange={(config) => vm.setVmStrategyConfig(config)}
       />
     </div>
