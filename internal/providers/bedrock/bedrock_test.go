@@ -1033,8 +1033,25 @@ func TestStreamConverter_MidStreamExceptionEmitsErrorFrame(t *testing.T) {
 	)
 	sc := newOpenAIStream(stream, "test-model", providerName)
 
-	body, err := io.ReadAll(sc)
-	require.NoError(t, err)
+	// A short buffer forces the frame out over several reads. The mapped
+	// error comes back only after those bytes, so a caller that writes
+	// what it reads before checking the error still delivers the frame.
+	var body []byte
+	buf := make([]byte, 8)
+	var readErr error
+	for {
+		n, err := sc.Read(buf)
+		body = append(body, buf[:n]...)
+		if err != nil {
+			readErr = err
+			break
+		}
+	}
+	require.Error(t, readErr)
+	require.NotErrorIs(t, readErr, io.EOF)
+	gwErr, ok := readErr.(*core.GatewayError)
+	require.True(t, ok)
+	assert.Equal(t, core.ErrorTypeRateLimit, gwErr.Type)
 	out := string(body)
 	assert.Contains(t, out, `"content":"Hello"`)
 	assert.NotContains(t, out, "[DONE]")

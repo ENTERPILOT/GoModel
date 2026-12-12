@@ -77,6 +77,11 @@ type streamConverter struct {
 	closeOnce    sync.Once
 	buf          []byte
 	done         bool
+	// pendingErr is the mapped mid-stream failure. It is returned only after
+	// its error frame has been copied out, so the client still sees the
+	// frame and flushStream still records the failure. EOF would leave the
+	// request log as a clean 200.
+	pendingErr error
 
 	// per-block tool-use accumulators keyed by content_block index.
 	toolByIndex map[int32]*toolStreamState
@@ -119,6 +124,11 @@ func (s *streamConverter) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	if s.done {
+		if s.pendingErr != nil {
+			err := s.pendingErr
+			s.pendingErr = nil
+			return 0, err
+		}
 		return 0, io.EOF
 	}
 
@@ -127,15 +137,18 @@ func (s *streamConverter) Read(p []byte) (int, error) {
 		ev, ok := <-events
 		if !ok {
 			if streamErr := s.stream.Err(); streamErr != nil {
-				// The response headers are already out, so a returned error
-				// would only end the body without a word to the client. Send
-				// the error as a final frame instead; nothing follows it, not
-				// even [DONE].
+				// Headers are already out. The client only sees bytes, so
+				// the failure goes out as a final frame (nothing follows it,
+				// not even [DONE]). The mapped error is returned on the next
+				// Read, after that frame is copied, so flushStream still
+				// records it. Returning it in place of the frame would drop
+				// the frame; returning EOF would log a clean 200.
 				s.done = true
 				mapped := mapAWSError(streamErr)
 				if !s.appendError(mapped) {
 					return 0, mapped
 				}
+				s.pendingErr = mapped
 				break
 			}
 			// Metadata never arrived — emit the deferred finish chunk now
