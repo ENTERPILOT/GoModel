@@ -64,6 +64,9 @@ func presidioConfig(analyzerURL string, extra map[string]any) map[string]any {
 	return cfg
 }
 
+// hashedPlaceholder finds a placeholder of the format "<{entity}_{id}>".
+var hashedPlaceholder = regexp.MustCompile(`<[A-Z_]+_[a-z2-7]{12}>`)
+
 func TestPlugins_Presidio_E2E(t *testing.T) {
 	fx := setupPluginServer(t)
 	analyzer := fakeAnalyzer(t)
@@ -83,6 +86,40 @@ func TestPlugins_Presidio_E2E(t *testing.T) {
 		upstream := lastUpstreamChat(t)
 		require.Len(t, upstream.Messages, 1)
 		assert.Equal(t, "I am <PERSON_1>, mail <EMAIL_ADDRESS_1>, greet me", core.ExtractTextContent(upstream.Messages[0].Content))
+	})
+
+	t.Run("hashed IDs are keyed by id_salt and restored", func(t *testing.T) {
+		t.Cleanup(func() { fx.reset(t) })
+		hashed := map[string]any{"placeholder_format": "<{entity}_{id}>", "id_salt": "0123456789abcdef0123"}
+		fx.mustPutGuardrail(t, guardrailDef("pii-in", "presidio", presidioConfig(analyzer.URL, hashed), nil))
+		fx.mustPutGuardrail(t, guardrailDef("pii-out", "presidio", presidioConfig(analyzer.URL, hashed), nil))
+		fx.activate(t, workflowStep{Ref: "pii-in", Phase: "prompt", Step: 1}, workflowStep{Ref: "pii-out", Phase: "response", Step: 1})
+
+		resp := fx.chat(t, userText, false)
+		_, text := readChat(t, resp)
+		assert.Equal(t, "Mock response to: "+userText, text, "the client sees its own values")
+		got := core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content)
+		assert.Regexp(t, `^I am <PERSON_[a-z2-7]{12}>, mail <EMAIL_ADDRESS_[a-z2-7]{12}>, greet me$`, got)
+
+		// Turn two: the client sends turn one's placeholders back in its history
+		// and the value again in the prompt. Both get turn one's ID, the model
+		// repeats it, and the client gets the value.
+		ids := hashedPlaceholder.FindAllString(got, -1)
+		require.Len(t, ids, 2)
+		scriptMockChat(t, "", []string{"Hi " + ids[0]})
+		req := defaultChatReq("")
+		req.Stream = true
+		req.Messages = []core.Message{
+			{Role: "user", Content: "I am " + ids[0] + ", mail " + ids[1] + ", greet me"},
+			{Role: "assistant", Content: "Hi " + ids[0]},
+			{Role: "user", Content: "I am Ann Lee, greet me again"},
+		}
+		resp = fx.do(t, http.MethodPost, chatCompletionsPath, req, nil)
+		defer closeBody(resp)
+		chunks := readStreamingResponse(t, resp.Body)
+		require.NotEmpty(t, chunks)
+		assert.Equal(t, "Hi Ann Lee", extractStreamContent(chunks))
+		assert.Equal(t, "I am "+ids[0]+", mail "+ids[1]+", greet me", core.ExtractTextContent(lastUpstreamChat(t).Messages[0].Content), "history placeholders pass through unchanged")
 	})
 
 	t.Run("stream is restored in flight across chunk boundaries", func(t *testing.T) {

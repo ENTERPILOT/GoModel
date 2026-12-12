@@ -151,3 +151,41 @@ func TestEnsureResponsesDone_IgnoresDoneSubstringInsideJSONPayload(t *testing.T)
 	require.Contains(t, got, "\"delta\":\"data: [DONE]\"")
 	require.True(t, strings.HasSuffix(got, "\n\ndata: [DONE]\n\n"), "expected a real terminal done event at EOF, got %q", got)
 }
+
+// TestEnsureResponsesDone_DataLineSpacing covers both SSE spellings of a data
+// line: every stream must end with exactly one terminal marker.
+func TestEnsureResponsesDone_DataLineSpacing(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "completed event with a space gets a done marker",
+			in:   "data: {\"type\":\"response.completed\"}\n\n",
+			want: "data: {\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name: "completed event without a space gets a done marker",
+			in:   "data:{\"type\":\"response.completed\"}\n\n",
+			want: "data:{\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name: "done marker without a space is not duplicated",
+			in:   "data:{\"type\":\"response.completed\"}\n\ndata:[DONE]\n\n",
+			want: "data:{\"type\":\"response.completed\"}\n\ndata:[DONE]\n\n",
+		},
+		{
+			name: "truncated done marker without a space is completed",
+			in:   "data:{\"type\":\"response.completed\"}\n\ndata:[DO",
+			want: "data:{\"type\":\"response.completed\"}\n\ndata:[DONE]\n\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := io.ReadAll(EnsureResponsesDone(io.NopCloser(strings.NewReader(tt.in))))
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(data))
+		})
+	}
+}

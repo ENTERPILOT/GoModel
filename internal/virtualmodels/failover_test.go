@@ -40,7 +40,8 @@ func TestFailover_StrategyAlwaysPicksFirstAvailableTarget(t *testing.T) {
 		require.Equal(t, "anthropic/claude", primary)
 		require.Equal(t, []string{"groq/llama"}, chain, "chain = %v, want [groq/llama]", chain)
 	}
-	// Failover never pins sessions: the primary is always retried first.
+	// The session started on the fallback while the primary was down, so it
+	// stays there; see failover_session_test.go.
 	got := resolveSession(t, svc, "primary-first", "sess-a")
 	require.Equal(t, "anthropic/claude", got)
 }

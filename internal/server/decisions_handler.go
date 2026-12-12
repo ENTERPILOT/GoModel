@@ -68,7 +68,7 @@ func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	}
 	resolution := workflow.Resolution
 	if s.modelAuthorizer != nil {
-		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.ResolvedSelector); err != nil {
+		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), resolution.Requested, resolution.ResolvedSelector); err != nil {
 			return handleError(c, err)
 		}
 	}
@@ -119,7 +119,7 @@ func (s *translatedInferenceService) imageReadingFailover(ctx context.Context, r
 		if s.decisionsUnsupportedReason(router, selector, providerType) != "" || !s.readsImages(selector, providerType, images) {
 			continue
 		}
-		if s.modelAuthorizer != nil && s.modelAuthorizer.ValidateModelAccess(ctx, selector) != nil {
+		if s.modelAuthorizer != nil && s.modelAuthorizer.ValidateModelAccess(ctx, workflow.Resolution.Requested, selector) != nil {
 			continue
 		}
 		slog.Debug("decision request with images starts at the first failover target that reads them",
