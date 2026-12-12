@@ -307,6 +307,37 @@ func TestRealtimeWriteUsageClaimsClassifierCostAcrossTurnsAndResolvesProviderTyp
 	assert.InDelta(t, 0.0, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
 	assert.InDelta(t, 14.965, *usageCapture.entries[2].RoutingCostSaved, 1e-9)
 	assert.InDelta(t, 15.00, *usageCapture.entries[3].RoutingCostSaved, 1e-9)
+
+	// When baseline pricing is missing at session time, the first billable row still persists
+	// routing_classifier_cost in RawData so historical repricing deducts it once pricing is added.
+	unpricedCapture := &captureUsageLogger{}
+	unpricedSvc := &realtimeService{
+		usageLogger:     unpricedCapture,
+		pricingResolver: namedMapPricingResolver{},
+	}
+	unpricedRoute := realtimeRoute{
+		model:        "gpt-realtime-mini",
+		providerType: "openai",
+		providerName: "openai",
+		requestID:    "rt-unpriced",
+		routePlan: &core.ResolvedRoutePlan{
+			BaselineModel:     "openai/gpt-realtime",
+			ClassifierCostUSD: 0.05,
+		},
+		classifierBudget: newRealtimeClassifierBudget(0.05),
+	}
+	unpricedSvc.writeUsage(&usage.UsageEntry{
+		Timestamp:   time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC),
+		Model:       "gpt-realtime-mini",
+		Provider:    "openai",
+		Endpoint:    "/v1/realtime",
+		InputTokens: 1_000_000,
+		TotalCost:   &turnCost,
+	}, unpricedRoute)
+	require.Len(t, unpricedCapture.entries, 1)
+	assert.Nil(t, unpricedCapture.entries[0].RoutingCostSaved)
+	assert.Equal(t, "openai/gpt-realtime", unpricedCapture.entries[0].RoutingBaselineModel)
+	assert.Equal(t, 0.05, unpricedCapture.entries[0].RawData["routing_classifier_cost"])
 }
 
 func TestApplyRouteResponseHeadersSanitizesUnsafeHeaders(t *testing.T) {

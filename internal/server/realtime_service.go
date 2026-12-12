@@ -66,6 +66,20 @@ func newRealtimeClassifierBudget(cost float64) *realtimeClassifierBudget {
 	return &realtimeClassifierBudget{remaining: cost}
 }
 
+func (b *realtimeClassifierBudget) claimAll() float64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining <= 0 {
+		return 0
+	}
+	claimed := b.remaining
+	b.remaining = 0
+	return claimed
+}
+
 func (b *realtimeClassifierBudget) claimUpTo(maxAmount float64) float64 {
 	if b == nil || maxAmount <= 0 {
 		return 0
@@ -436,12 +450,20 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
 		baselineType := usage.ResolveRoutingBaselineProviderType(s.pricingResolver, route.routePlan.BaselineModel, actualType)
 		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, 0, baselineType, actualType)
-		if usage.HasBillableUsage(entry) && entry.RoutingCostSaved != nil && *entry.RoutingCostSaved > 0 {
+		if usage.HasBillableUsage(entry) {
 			claimed := 0.0
-			if route.classifierBudget != nil {
-				claimed = route.classifierBudget.claimUpTo(*entry.RoutingCostSaved)
-			} else if route.routePlan.ClassifierCostUSD > 0 {
-				claimed = route.routePlan.ClassifierCostUSD
+			if entry.RoutingCostSaved == nil {
+				if route.classifierBudget != nil {
+					claimed = route.classifierBudget.claimAll()
+				} else if route.routePlan.ClassifierCostUSD > 0 {
+					claimed = route.routePlan.ClassifierCostUSD
+				}
+			} else if *entry.RoutingCostSaved > 0 {
+				if route.classifierBudget != nil {
+					claimed = route.classifierBudget.claimUpTo(*entry.RoutingCostSaved)
+				} else if route.routePlan.ClassifierCostUSD > 0 {
+					claimed = route.routePlan.ClassifierCostUSD
+				}
 			}
 			if claimed > 0 {
 				usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, claimed, baselineType, actualType)

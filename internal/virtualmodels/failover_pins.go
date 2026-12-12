@@ -56,6 +56,14 @@ func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestMo
 				resolution.RoutePlan.Primary != (core.ModelSelector{}) &&
 				(resolution.RoutePlan.OwnerSource == "" || resolution.RoutePlan.OwnerSource == hop.entry.vm.Source)
 		}
+		if _, hasRegEngine := s.lookupRouteEngine(hop.entry.strategy); hasRegEngine {
+			if !engineOwnedForHop(hop.entry.strategy) &&
+				hop.entry.sessionAffinity() &&
+				(len(hop.entry.targets) > 1 || len(snap.declaredLeaves(hop.entry)) > 1) {
+				s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, qualified))
+			}
+			continue
+		}
 		if hop.entry.followsFailover(engineOwnedForHop) {
 			s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, hop.leg))
 		}

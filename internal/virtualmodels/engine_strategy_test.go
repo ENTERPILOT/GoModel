@@ -520,7 +520,7 @@ func TestRouteEngineTimeoutCanonicalRouterAndDeclinedFailoverRepin(t *testing.T)
 
 	sel2, _, _, _, err := svc.ResolveModelPlanForUserPath(sessCtx, core.NewRequestedModelSelector("auto", ""))
 	require.NoError(t, err)
-	assert.Equal(t, "gpt-4o", sel2.QualifiedModel(), "RecordFailover must re-pin session when registered engine declined")
+	assert.Equal(t, "west/gpt-4o", sel2.QualifiedModel(), "RecordFailover must re-pin session to the canonical serving leaf when registered engine declined")
 }
 
 type blockingOrDecliningEngine struct {
@@ -709,7 +709,7 @@ func TestRouteEngineOperationSnapshotIsolationChainedAffinityAndFailoverDedup(t 
 	assert.NotContains(t, string(eng.lastReq.RawBody), "DO_NOT_LEAK")
 	assert.Empty(t, eng.lastReq.SessionID, "auxiliary ChatExecutor calls must not inherit outer session pin")
 
-	// 5. BatchPreparer isolates per-item body and endpoint from outer POST /v1/batches RequestSnapshot.
+	// 5. BatchPreparer isolates per-item body and canonical decoded endpoint (even when item.URL is omitted).
 	batchOuterSnap := core.NewRequestSnapshot("POST", "/v1/batches", nil, nil, nil, "application/json", []byte(`{"input_file_id":"file-abc"}`), false, "req-batch", nil)
 	batchCtx := core.WithSessionID(core.WithRequestSnapshot(context.Background(), batchOuterSnap), "sess-chain")
 	preparer := NewBatchPreparer(&fakeBatchRoutableProvider{supported: map[string]bool{
@@ -721,9 +721,8 @@ func TestRouteEngineOperationSnapshotIsolationChainedAffinityAndFailoverDedup(t 
 		Requests: []core.BatchRequestItem{
 			{
 				CustomID: "item-1",
-				Method:   "POST",
-				URL:      "/v1/chat/completions",
-				Body:     []byte(`{"model":"chained-auto","messages":[{"role":"user","content":"batch line prompt"}]}`),
+				// URL intentionally omitted: must inherit batch Endpoint (/v1/chat/completions).
+				Body: []byte(`{"model":"chained-auto","messages":[{"role":"user","content":"batch line prompt"}]}`),
 			},
 		},
 	})
@@ -733,6 +732,39 @@ func TestRouteEngineOperationSnapshotIsolationChainedAffinityAndFailoverDedup(t 
 	assert.Contains(t, string(eng.lastReq.RawBody), "batch line prompt")
 	assert.NotContains(t, string(eng.lastReq.RawBody), "file-abc")
 	assert.Empty(t, eng.lastReq.SessionID, "batch items must not inherit outer HTTP session pin")
+
+	// 6. Initial engine decline on a 1-target chained VM pins the concrete leaf (not "inner-pool") and RecordFailover updates that leaf pin.
+	declineSessCtx := core.WithSessionID(context.Background(), "sess-decline-chain")
+	eng.decline = true
+	declinedSel, _, declinedPlan, _, err := svc.ResolveModelPlanForUserPath(declineSessCtx, core.NewRequestedModelSelector("chained-auto", ""))
+	require.NoError(t, err)
+	assert.Nil(t, declinedPlan)
+	assert.Contains(t, []string{"west/gpt-4o", "west/gpt-4o-mini"}, declinedSel.QualifiedModel())
+
+	// Failover while declined moves the leaf pin on chained-auto to the alternate concrete leaf.
+	altLeaf := core.ModelSelector{Provider: "west", Model: "gpt-4o-mini"}
+	if declinedSel.QualifiedModel() == "west/gpt-4o-mini" {
+		altLeaf = core.ModelSelector{Provider: "west", Model: "gpt-4o"}
+	}
+	svc.RecordFailover(declineSessCtx, &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("chained-auto", ""),
+		ResolvedSelector: declinedSel,
+		AliasApplied:     true,
+		RoutePlan:        nil,
+	}, altLeaf)
+
+	// Next turn when the engine answers receives the concrete serving leaf (never "inner-pool") as SessionTarget.
+	eng.decline = false
+	_, _, _, _, err = svc.ResolveModelPlanForUserPath(declineSessCtx, core.NewRequestedModelSelector("chained-auto", ""))
+	require.NoError(t, err)
+	assert.Equal(t, altLeaf.QualifiedModel(), eng.lastReq.SessionTarget)
+
+	// 7. GenAIOperation OTEL names ("chat") on bare contexts never leak into RouteContext.Operation.
+	otelCtx := core.WithGenAIOperation(context.Background())
+	core.GenAIOperationFromContext(otelCtx).Set("chat")
+	_, _, _, _, err = svc.ResolveModelPlanForUserPath(otelCtx, core.NewRequestedModelSelector("chained-auto", ""))
+	require.NoError(t, err)
+	assert.Empty(t, eng.lastReq.Operation)
 }
 
 type fakeChatExecutorProvider struct {

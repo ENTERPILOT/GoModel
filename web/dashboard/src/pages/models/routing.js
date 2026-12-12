@@ -341,7 +341,8 @@ export function aliasRouting(alias, extStrategies = null) {
     rawStrategy !== "round_robin" &&
     rawStrategy !== "cost" &&
     rawStrategy !== "failover" &&
-    rawStrategy !== "plugin";
+    rawStrategy !== "plugin" &&
+    Boolean(resolveStrategyMeta(extStrategies, rawStrategy));
   if (targets.length > 1 || singleTargetEngine) {
     return {
       kind: rawStrategy || "round_robin",

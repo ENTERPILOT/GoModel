@@ -93,13 +93,20 @@ func batchItemResolutionContext(
 	if !service.redirectTreeUsesEngine(requested, userPath) {
 		return ctx
 	}
-	method := strings.TrimSpace(item.Method)
+	method := strings.TrimSpace(decoded.Method)
+	if method == "" {
+		method = strings.TrimSpace(item.Method)
+	}
 	if method == "" {
 		method = http.MethodPost
 	}
+	endpoint := strings.TrimSpace(decoded.Endpoint)
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(item.URL)
+	}
 	snapshot := core.NewRequestSnapshotWithOwnedMaps(
 		method,
-		strings.TrimSpace(item.URL),
+		endpoint,
 		nil,
 		nil,
 		nil,

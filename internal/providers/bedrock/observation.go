@@ -40,23 +40,28 @@ func (p *Provider) beginCallObservation(ctx context.Context, model string, strea
 			observation.ctx = derived
 		}
 	}
-	if p.hooks.OnAttemptStart != nil {
-		p.hooks.OnAttemptStart(observation.ctx, observation.info)
-	}
 	return observation
 }
 
-func (o callObservation) end(statusCode int, err error) {
-	if o.hooks.OnAttemptEnd == nil && o.hooks.OnRequestEnd == nil {
+func (o callObservation) beginAttempt() time.Time {
+	if o.hooks.OnAttemptStart != nil {
+		o.hooks.OnAttemptStart(o.ctx, o.info)
+	}
+	return time.Now()
+}
+
+func (o callObservation) endAttempt(attemptStartedAt time.Time, statusCode int, err error) {
+	if o.hooks.OnAttemptEnd == nil {
 		return
 	}
-	resp := o.responseInfo(statusCode, err)
-	if o.hooks.OnAttemptEnd != nil {
-		o.hooks.OnAttemptEnd(o.ctx, resp)
+	o.hooks.OnAttemptEnd(o.ctx, o.responseInfoSince(attemptStartedAt, statusCode, err))
+}
+
+func (o callObservation) endRequest(statusCode int, err error) {
+	if o.hooks.OnRequestEnd == nil {
+		return
 	}
-	if o.hooks.OnRequestEnd != nil {
-		o.hooks.OnRequestEnd(o.ctx, resp)
-	}
+	o.hooks.OnRequestEnd(o.ctx, o.responseInfo(statusCode, err))
 }
 
 func (o callObservation) firstResponseChunk() {
@@ -89,6 +94,10 @@ func (o callObservation) streamClose(bodyDuration time.Duration, outputTokens in
 }
 
 func (o callObservation) responseInfo(statusCode int, err error) llmclient.ResponseInfo {
+	return o.responseInfoSince(o.startedAt, statusCode, err)
+}
+
+func (o callObservation) responseInfoSince(startedAt time.Time, statusCode int, err error) llmclient.ResponseInfo {
 	return llmclient.ResponseInfo{
 		Provider:   o.info.Provider,
 		Model:      o.info.Model,
@@ -96,7 +105,7 @@ func (o callObservation) responseInfo(statusCode int, err error) llmclient.Respo
 		Endpoint:   o.info.Endpoint,
 		Method:     o.info.Method,
 		StatusCode: statusCode,
-		Duration:   time.Since(o.startedAt),
+		Duration:   time.Since(startedAt),
 		Stream:     o.info.Stream,
 		Error:      err,
 	}

@@ -224,8 +224,28 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		}
 
 		// resolve rechecks the pin atomically in case another first request
-		// selected and pinned a target concurrently.
+		// selected and pinned a target concurrently. For engine-backed redirects,
+		// resolve any chained leg to its serving concrete leaf first so the stored
+		// session pin always names a leaf candidate in RouteContext.Candidates.
 		choice := pick()
+		if hasEngine {
+			leafViable := func(candidate string) bool {
+				_, found := findFlattenedEngineLeaf(flattenedLeaves(), candidate)
+				return found
+			}
+			sel, p, ok := s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
+			if !ok {
+				return core.ModelSelector{}, nil, false
+			}
+			leafQualified := sel.QualifiedModel()
+			qualified := s.sticky.resolve(entry.vm.Source, sessionID, leafViable, pinCandidate(entry, leafQualified))
+			if qualified != "" && qualified != leafQualified {
+				if pinnedSel, pinnedPlan, resolved := resolvePinnedCandidate(qualified); resolved {
+					return pinnedSel, pinnedPlan, true
+				}
+			}
+			return sel, p, true
+		}
 		qualified := s.sticky.resolve(entry.vm.Source, sessionID,
 			viable,
 			pinCandidate(entry, choice.qualified),

@@ -211,12 +211,19 @@ func (s *Service) engineRoute(
 		}
 	}
 
+	sessionTarget := ""
+	if pinned != "" {
+		if _, ok := byQualified[pinned]; ok {
+			sessionTarget = pinned
+		}
+	}
+
 	req := ext.RouteContext{
 		Source:         entry.vm.Source,
 		UserPath:       core.UserPathFromContext(ctx),
 		RequestID:      core.GetRequestID(ctx),
 		SessionID:      sessionID,
-		SessionTarget:  pinned,
+		SessionTarget:  sessionTarget,
 		StrategyConfig: cloneStrategyConfig(entry.vm.StrategyConfig),
 		Candidates:     candidates,
 	}
@@ -230,9 +237,6 @@ func (s *Service) engineRoute(
 	}
 	if wf := core.GetWorkflow(ctx); wf != nil && wf.Endpoint.Operation != "" {
 		req.Operation = string(wf.Endpoint.Operation)
-	}
-	if req.Operation == "" {
-		req.Operation = core.GenAIOperationFromContext(ctx).Name()
 	}
 
 	enginePlan, answered := s.invokeRouteEngineBounded(ctx, reg, entry.vm.Source, req)

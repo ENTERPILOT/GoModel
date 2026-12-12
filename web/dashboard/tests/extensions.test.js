@@ -301,6 +301,10 @@ test("extension strategies integrate with vmForm payload persistence, target met
     aliasSearchText(mappedSingle, extStrategies),
     "openai/gpt-4o-mini · Engine X",
   );
+  // Without an active extension strategy manifest entry (e.g. unlicensed OSS fallback),
+  // a persisted 1-target row renders as a plain alias rather than presenting an inactive engine badge.
+  assert.equal(aliasTargetLabel(mappedSingle, null), "openai/gpt-4o-mini");
+  assert.equal(aliasSearchText(mappedSingle, null), "openai/gpt-4o-mini");
 
   // Single-target engine strategies with usesWeights: true preserve configured target weight on save and toggle.
   const weightedExt = {
