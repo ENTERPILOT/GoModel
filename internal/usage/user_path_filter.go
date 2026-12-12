@@ -74,13 +74,6 @@ func userPathConditions(column string, params UsageQueryParams) ([]string, []any
 	return conditions, args, nil
 }
 
-func usageUserPathSubtreePattern(userPath string) string {
-	if userPath == "/" {
-		return "/%"
-	}
-	return sqlutil.EscapeLikeWildcards(userPath) + "/%"
-}
-
 func usageUserPathSubtreeRegex(userPath string) string {
 	if userPath == "/" {
 		return "^/"

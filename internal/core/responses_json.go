@@ -43,6 +43,8 @@ func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		alias
 		Input json.RawMessage `json:"input"`
+		// Shadows alias.Provider, which reads a string only.
+		Provider providerMember `json:"provider"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return wrapJSONDecodeError(err)
@@ -51,8 +53,12 @@ func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
+		return err
+	}
 
 	*r = ResponsesRequest(raw.alias)
+	r.Provider = raw.Provider.name
 	r.Input = input
 	r.ExtraFields = extraFields
 	return nil
@@ -285,7 +291,7 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 		return marshalWithUnknownJSONFields(struct {
 			Type   string `json:"type"`
 			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output,omitempty"`
+			Output string `json:"output"`
 			Status string `json:"status,omitempty"`
 		}{
 			Type:   "function_call_output",

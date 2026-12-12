@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"sync"
 
@@ -209,7 +210,7 @@ func (h *Handler) nativeBatch() *nativeBatchService {
 		modelAuthorizer:                      h.modelAuthorizer,
 		inputFileProviderResolver:            newBatchInputFileProviderResolver(h.provider, h.fileStore),
 		workflowPolicyResolver:               h.workflowPolicyResolver,
-		batchRequestPreparer:                 h.batchRequestPreparer,
+		batchRequestPreparer:                 &fileReferenceBatchPreparer{next: h.batchRequestPreparer, provider: h.provider, fileStore: h.fileStore},
 		batchStore:                           h.batchStore,
 		cleanupPreparedBatchInputFile:        h.cleanupPreparedBatchInputFile,
 		cleanupStoredBatchRewrittenInputFile: h.cleanupStoredBatchRewrittenInputFile,
@@ -257,6 +258,14 @@ func (h *Handler) images() *imageService {
 	return svc
 }
 
+func (h *Handler) moderations() *moderationService {
+	svc := &moderationService{modelCallService: h.modelCalls()}
+	if h.logger != nil {
+		svc.logBodies = h.logger.Config().LogBodies
+	}
+	return svc
+}
+
 func (h *Handler) nativeResponses() *nativeResponseService {
 	return &nativeResponseService{
 		provider:                 h.provider,
@@ -266,6 +275,12 @@ func (h *Handler) nativeResponses() *nativeResponseService {
 		translatedRequestPatcher: h.translatedRequestPatcher,
 		responseStore:            h.currentResponseStore(),
 	}
+}
+
+// previousResponseSession is the session.PreviousSession of this handler's
+// response store.
+func (h *Handler) previousResponseSession(ctx context.Context, id string) string {
+	return h.translatedInference().previousResponseSession(ctx, id)
 }
 
 func (h *Handler) conversations() *conversationService {
