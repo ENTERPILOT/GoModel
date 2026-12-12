@@ -3,6 +3,7 @@ package authkeys
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -304,31 +305,31 @@ func TestServiceImportAsksBeforeUpdatingAKeyAnotherInstanceStored(t *testing.T) 
 
 // Another instance gave the key dashboard access after this one loaded it:
 // the update must not go through on the strength of the stale copy.
-func TestServiceImportAsksAgainWhenTheStoredAccessFlagsChanged(t *testing.T) {
+func TestServiceImportAsksAgainWhenTheStoredAccessChanged(t *testing.T) {
 	store := newTestStore()
 	service, err := NewService(store)
 	require.NoError(t, err)
 	first := importLiteLLMKey(t, service, ImportInput{Name: "k", UserPath: "/team/alpha"})
 	stored := store.keys[first.ID]
-	stored.DashboardAccess = true
+	stored.setAPIAccess([]string{"standard", "admin"})
 	store.keys[first.ID] = stored
 
 	refused := errors.New("refused")
-	var asked []bool
+	var asked [][]string
 	_, _, err = service.Import(context.Background(), ImportInput{
 		Name: "k", UserPath: "/",
 		ImportedFrom: ImportedFromLiteLLM,
 		SecretHash:   hashSecret(liteLLMToken),
 		AuthorizeUpdate: func(existing AuthKey) error {
-			asked = append(asked, existing.DashboardAccess)
-			if existing.DashboardAccess {
+			asked = append(asked, existing.APIAccess)
+			if slices.Contains(existing.APIAccess, "admin") {
 				return refused
 			}
 			return nil
 		},
 	})
 	require.ErrorIs(t, err, refused)
-	assert.Equal(t, []bool{false, true}, asked, "asked again with the stored flags")
+	assert.Equal(t, [][]string{{"standard"}, {"standard", "admin"}}, asked, "asked again with the stored access")
 	assert.Equal(t, "/team/alpha", store.keys[first.ID].UserPath, "the key stays where it was")
 }
 
@@ -360,4 +361,29 @@ func TestServiceAccessFlagWriteAsksAgainAboutAKeyAnotherInstanceMoved(t *testing
 	require.NoError(t, err)
 	assert.True(t, view.PassthroughAccess)
 	assert.True(t, store.keys[first.ID].PassthroughAccess)
+}
+
+// A key deactivated while its re-import was being stored stays deactivated in
+// the cache: the import puts only its own fields there.
+func TestServiceImportKeepsADeactivationMadeAlongside(t *testing.T) {
+	ctx := context.Background()
+	store := &accessHookStore{testStore: newTestStore(), afterAccess: func() {}}
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "k"})
+
+	store.afterImported = func() {
+		require.NoError(t, service.Deactivate(ctx, first.ID))
+		// Without a reload from storage the cache keeps what the writes left.
+		store.listErr = errors.New("database unavailable")
+	}
+	view, outcome, err := service.Import(ctx, ImportInput{
+		Name: "renamed", ImportedFrom: ImportedFromLiteLLM, SecretHash: hashSecret(liteLLMToken),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ImportUpdated, outcome)
+	assert.Equal(t, "renamed", view.Name)
+	assert.False(t, view.Active, "the import does not bring the key back")
+	_, err = service.Authenticate(ctx, liteLLMToken)
+	require.Error(t, err)
 }

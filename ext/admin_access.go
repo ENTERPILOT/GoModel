@@ -25,7 +25,8 @@ const (
 	AdminKeysRead  AdminPermission = "keys:read"
 	AdminKeysWrite AdminPermission = "keys:write"
 	// AdminKeysGrantAccess is needed, with AdminKeysWrite, to give a key
-	// dashboard or passthrough access, and to change either flag later.
+	// admin or passthrough access, or to take it away: any write that changes
+	// the privileged entries of a key's API access.
 	AdminKeysGrantAccess AdminPermission = "keys:grant_access"
 
 	AdminUsersRead       AdminPermission = "users:read"

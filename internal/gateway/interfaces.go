@@ -59,6 +59,13 @@ type FailoverResolver interface {
 	ResolveFailovers(resolution *core.RequestModelResolution, op core.Operation) []core.ModelSelector
 }
 
+// FailoverRecorder is an optional FailoverResolver capability: it learns
+// which failover target served a request after the resolved target failed,
+// so the session the request belongs to can stay on that target.
+type FailoverRecorder interface {
+	RecordFailover(ctx context.Context, resolution *core.RequestModelResolution, served core.ModelSelector)
+}
+
 // ModelAuthorizer validates request-scoped access to concrete models.
 // requested is the model the request names, so an allowlist that names a
 // virtual model grants the models that virtual model routes to; it is the

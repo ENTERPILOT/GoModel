@@ -66,7 +66,9 @@ X-GoModel-User-Path: /team/alpha
 ## 对象归属
 
 Response、Conversation、Batch 和上传的文件都会记住创建它们时所使用的 `user_path`。按 ID 检索、列出、更新、取消或删除其中某个对象时，只有当该路径位于调用方的作用域内时才会成功；否则网关返回 `404`，与 ID 不存在时完全相同。引用其他子树中的 Conversation 或
-`previous_response_id` 的 `/v1/responses` 调用也会以同样的方式失败——包括那些自行解析 `previous_response_id` 的提供商。
+`previous_response_id` 的 `/v1/responses` 调用也会以同样的方式失败——包括那些自行解析 `previous_response_id` 的提供商。`input_file_id` 属于其他子树的 `/v1/batches` 调用同样如此，把其他子树的 `file_id` 交给模型的模型调用（chat、Responses、Messages 或批处理项）也是如此。
+
+Realtime 通话遵循同样的规则：`GET /v1/realtime?call_id=...` 只会让带作用域的凭据接入在其作用域内创建的通话。无论使用哪种存储后端，通话都只保存在创建它的网关实例的内存中。因此，带作用域的凭据无法在其他副本上、重启之后接入，也无法接入不是通过 `/v1/realtime/calls` 创建的通话（例如浏览器使用 client secret 直接建立的通话）；这些情况请使用全局凭据。
 
 带作用域的凭据只能访问网关追踪的对象：网关没有记录的 ID 会被报告为不存在，`GET /v1/files` 会根据网关自身的记录（而非提供商）列出调用方被追踪的文件。全局凭据可以看到所有对象，包括在存储路径之前记录的旧数据行，并且对于未追踪的 ID 仍会回退到提供商查询。请使用持久化存储，以确保所有对象在重启后仍被追踪。
 
@@ -104,6 +106,8 @@ Response、Conversation、Batch 和上传的文件都会记住创建它们时所
 <Warning>
 批处理和 `/p/` 下的直通不受上限约束。受限的密钥如果能使用它们，就可以绕过其请求策略。
 </Warning>
+
+节点也可以用同样的方式限制网关端点：路径上的 `api_access` 列表约束其下的每个密钥，子节点可以收窄但不能扩大。不包含批处理端点或 `/p/` 的列表会让这些密钥无法使用它们；已接受的批处理中的各个条目不会逐一按列表检查。参见 [API 访问限制](/zh/features/users#api-访问限制)。
 
 ## 公开的模型
 

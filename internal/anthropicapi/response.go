@@ -30,7 +30,7 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 		choice := resp.Choices[0]
 		if blocks, ok := thinkingBlocks(choice.Message.ExtraFields); ok {
 			out.Content = append(out.Content, blocks...)
-		} else if thinking := reasoningContent(choice.Message.ExtraFields); thinking != "" {
+		} else if thinking := core.ChatReasoningText(choice.Message.ExtraFields); thinking != "" {
 			out.Content = append(out.Content, unsignedThinkingBlock(thinking))
 		}
 		if text := core.ExtractTextContent(choice.Message.Content); text != "" {
@@ -150,24 +150,6 @@ func unsignedThinkingBlock(thinking string) ResponseContentBlock {
 func emptySignature() *string {
 	empty := ""
 	return &empty
-}
-
-// reasoningContent extracts the reasoning text surfaced by providers in a
-// response message's extra fields: "reasoning_content" (the anthropic
-// provider, DeepSeek, Fireworks) or "reasoning" (Groq, OpenRouter), matching
-// the member precedence the streaming codec uses.
-func reasoningContent(fields core.UnknownJSONFields) string {
-	for _, member := range []string{"reasoning_content", "reasoning"} {
-		raw := fields.Lookup(member)
-		if len(raw) == 0 {
-			continue
-		}
-		var text string
-		if err := json.Unmarshal(raw, &text); err == nil && text != "" {
-			return text
-		}
-	}
-	return ""
 }
 
 // argumentsToRaw renders a tool-call arguments string as a JSON object value.

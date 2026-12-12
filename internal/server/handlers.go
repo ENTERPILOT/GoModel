@@ -210,7 +210,7 @@ func (h *Handler) nativeBatch() *nativeBatchService {
 		modelAuthorizer:                      h.modelAuthorizer,
 		inputFileProviderResolver:            newBatchInputFileProviderResolver(h.provider, h.fileStore),
 		workflowPolicyResolver:               h.workflowPolicyResolver,
-		batchRequestPreparer:                 h.batchRequestPreparer,
+		batchRequestPreparer:                 &fileReferenceBatchPreparer{next: h.batchRequestPreparer, provider: h.provider, fileStore: h.fileStore},
 		batchStore:                           h.batchStore,
 		cleanupPreparedBatchInputFile:        h.cleanupPreparedBatchInputFile,
 		cleanupStoredBatchRewrittenInputFile: h.cleanupStoredBatchRewrittenInputFile,
@@ -254,6 +254,14 @@ func (h *Handler) images() *imageService {
 		svc.logBodies = cfg.LogBodies
 		svc.logImageInputs = cfg.LogImageInputs
 		svc.logImageOutputs = cfg.LogImageOutputs
+	}
+	return svc
+}
+
+func (h *Handler) moderations() *moderationService {
+	svc := &moderationService{modelCallService: h.modelCalls()}
+	if h.logger != nil {
+		svc.logBodies = h.logger.Config().LogBodies
 	}
 	return svc
 }

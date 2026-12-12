@@ -1,8 +1,8 @@
 ---
 title: "Users"
-description: "Limit which models a group, user, or API key may call, and set a default model and request ceilings that inherit down the user-path tree."
+description: "Limit which models and endpoints a group, user, or API key may call, and set a default model and request ceilings that inherit down the user-path tree."
 icon: "users"
-keywords: ["users", "groups", "model access", "allowed models", "user_path", "API key", "access policy", "default model", "reasoning effort", "max output tokens"]
+keywords: ["users", "groups", "model access", "allowed models", "user_path", "API key", "access policy", "default model", "reasoning effort", "max output tokens", "api_access", "endpoint access"]
 ---
 
 ## Overview
@@ -333,6 +333,40 @@ and it is still checked against the allowlists, so a default the path may not
 use is denied. A request without a user path answers to the default on `/`,
 if any; paths without a default keep getting `400 model is required`.
 
+## API access limit
+
+A node can also limit which gateway endpoints requests under it may call.
+`api_access` takes the entries a managed key's
+[API access list](/advanced/admin-endpoints#api-access) takes: the groups
+`standard`, `openai`, `anthropic`, `gemini`, `mcp`, `info`, and `passthrough`,
+and endpoint patterns such as `POST /v1/embeddings`. It is unset by default,
+which sets no limit.
+
+```yaml
+users:
+  - path: /acme
+    api_access: [standard] # no provider passthrough anywhere under /acme
+  - path: /acme/batch
+    api_access: ["POST /v1/embeddings", "/v1/batches/*"]
+```
+
+A request must pass the list of its API key, of its user path, and of every
+ancestor up to `/`. A child can narrow what its group allows but never widen
+it: a key under `/acme` that holds `passthrough` still cannot call `/p/...`.
+A request refused by a path receives `403` with code
+`user_path_api_access_denied`, and the message names the path.
+
+- The list on `/` binds every request, including one without a user path and
+  one sent to a gateway that asks for no credential.
+- The admin API is not limited by a path, and a path's list cannot name
+  `admin`. Dashboard and admin access stay a matter of each key's own list and
+  its admin permissions.
+- The master key is never limited, and neither are the public routes, such as
+  `/health` and the dashboard's pages.
+- A key without a bound `user_path` picks its path through the header, so only
+  the list on `/` is certain to bind it. Bind a key to a path to hold it to
+  that path's limit.
+
 ## Managing policies
 
 ### Dashboard
@@ -349,8 +383,9 @@ path shows. The model picker lists your virtual models after the provider
 wildcards, tagged **Virtual model**; with a dashboard key bound to a user path,
 type the name instead. The editor warns while you type when the
 list would leave no model available. Add or edit a node to
-set its models, default model, and ceilings; remove the policy to fall back to
-the parents' limits.
+set its models, default model, ceilings, and API access limit; remove the
+policy to fall back to the parents' limits. The **API access** column shows
+the lists in force on a node, each inherited one with the path it comes from.
 
 The key count links to the **API Keys** page filtered to that path's subtree,
 and each row has an *Add API key* action that opens the create-key form with
@@ -359,7 +394,8 @@ the path prefilled.
 Per-key allowlists live on the **API Keys** page: set `Allowed models` when
 creating a key or edit them later from the key's row. Its **Effective models**
 column is the final answer for that credential — path policies, the key's own
-list, and model-side policies combined.
+list, and model-side policies combined. A key under a path with an API access
+limit shows **Limited by** and that path next to its own API access.
 
 ### Configuration
 
@@ -367,12 +403,13 @@ Declare policies in `config.yaml` under `users:` (see the example above) or
 in the `USERS` environment variable as a JSON array with the same fields:
 
 ```bash
-USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096}]'
+USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096,"api_access":["standard"]}]'
 ```
 
 Declared policies shadow dashboard rows for the same path and are read-only
 in the dashboard. A misspelled provider, an unknown effort, a negative token
-ceiling, or a wildcard default model in a declared policy fails startup.
+ceiling, a wildcard default model, or an invalid `api_access` entry in a
+declared policy fails startup.
 
 ### Admin API
 
@@ -384,14 +421,16 @@ ceiling, or a wildcard default model in a declared policy fails startup.
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | Replace one API key's allowlist           |
 
 `PUT /admin/users` takes `user_path`, `allowed_models`, `default_model`,
-`max_reasoning_effort`, `max_output_tokens`, and `description`. It replaces the
+`max_reasoning_effort`, `max_output_tokens`, `api_access`, and `description`. It replaces the
 allowlist and the description, and keeps a request policy field
-(`default_model`, `max_reasoning_effort`, `max_output_tokens`) that the body
-leaves out or sets to `null`, so a client that does not send them cannot lift a ceiling; send
-`""` or `0` to clear one. `GET /admin/users` returns each
-node's own fields and a `request_policy` object with the values in force and
+(`default_model`, `max_reasoning_effort`, `max_output_tokens`) or an
+`api_access` list that the body
+leaves out or sets to `null`, so a client that does not send them cannot lift a ceiling or a limit; send
+`""`, `0`, or `[]` to clear one. `GET /admin/users` returns each
+node's own fields, a `request_policy` object with the values in force and
 the path each comes from (`default_model_from`, `max_reasoning_effort_from`,
-`max_output_tokens_from`). A credential scoped to a subtree cannot change the
+`max_output_tokens_from`), and `api_access_limits`, the API access lists in
+force with the path of each. A credential scoped to a subtree cannot change the
 policy of its own scope root, only of paths below it.
 
 `POST /admin/auth-keys` accepts `allowed_models` at creation time. See

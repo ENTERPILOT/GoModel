@@ -12,8 +12,9 @@ import (
 	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
-// translatedChatDialect is what a dialect route (Anthropic Messages, Gemini
-// generateContent) adds to the dispatch of its translated chat request.
+// translatedChatDialect is what a chat route (OpenAI chat completions,
+// Anthropic Messages, Gemini generateContent) adds to the dispatch of its chat
+// request.
 type translatedChatDialect struct {
 	// endpoint is what usage and response feedback record the request under.
 	endpoint string
@@ -25,16 +26,17 @@ type translatedChatDialect struct {
 	render func(resp *core.ChatResponse) any
 }
 
-// dispatchTranslatedChat runs a chat request translated from another dialect
-// through admission, the provider call, the response plugins and the request
-// log, and answers in that dialect.
+// dispatchTranslatedChat runs a chat request, OpenAI's own or one translated
+// from another dialect, through admission, the provider call, the response
+// plugins and the request log, and answers in the route's dialect.
 func (s *translatedInferenceService) dispatchTranslatedChat(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow, dialect translatedChatDialect) error {
-	s.observeLiveProviderAttempts(c, workflow)
+	failovers := len(s.inference().FailoverSelectors(workflow))
+	s.observeLiveProviderAttempts(c, failovers)
 	ctx := c.Request().Context()
 	requestID := requestIDFromContextOrHeader(c.Request())
 
 	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
+		rateLimitRouteFromWorkflow(workflow).withFailovers(failovers))
 	if err != nil {
 		return handleError(c, err)
 	}
