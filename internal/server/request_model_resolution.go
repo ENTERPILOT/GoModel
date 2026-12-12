@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 
@@ -83,13 +85,51 @@ func resolveServiceModelPlan(
 	return gateway.ResolveExecutionPlan(ctx, provider, resolver, core.NewRequestedModelSelector(model, providerHint))
 }
 
+func isValidHTTPHeaderToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+			continue
+		}
+		switch b {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func applyRouteResponseHeaders(dst http.Header, headers map[string]string) {
+	if dst == nil || len(headers) == 0 {
+		return
+	}
+	for k, v := range headers {
+		trimmedKey := strings.TrimSpace(k)
+		if !isValidHTTPHeaderToken(trimmedKey) || strings.ContainsAny(v, "\r\n\x00") {
+			continue
+		}
+		canonical := http.CanonicalHeaderKey(trimmedKey)
+		if skipPassthroughHeader(canonical) {
+			continue
+		}
+		switch canonical {
+		case "Content-Type", "Content-Encoding", "Cache-Control", "Location":
+			continue
+		}
+		dst.Set(canonical, v)
+	}
+}
+
 func applyRoutePlanResponse(c *echo.Context, plan *core.ResolvedRoutePlan) {
 	if c == nil || plan == nil {
 		return
 	}
-	for k, v := range plan.ResponseHeaders {
-		c.Response().Header().Set(k, v)
-	}
+	applyRouteResponseHeaders(c.Response().Header(), plan.ResponseHeaders)
 	requestlog.EnrichEntryWithRoutePlan(c, plan)
 }
 
@@ -108,9 +148,7 @@ func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelR
 		requestlog.EnrichEntryWithWorkflow(c, &cloned)
 	}
 	if resolution.RoutePlan != nil && len(resolution.RoutePlan.ResponseHeaders) > 0 {
-		for k, v := range resolution.RoutePlan.ResponseHeaders {
-			c.Response().Header().Set(k, v)
-		}
+		applyRouteResponseHeaders(c.Response().Header(), resolution.RoutePlan.ResponseHeaders)
 	}
 	if core.GetWorkflow(ctx) == nil && resolution.RoutePlan != nil {
 		requestlog.EnrichEntryWithRoutePlan(c, resolution.RoutePlan)

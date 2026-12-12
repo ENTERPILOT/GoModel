@@ -215,21 +215,43 @@ func isNilValue(v any) bool {
 	}
 }
 
+func safeRouteEngineStrategy(engine RouteEngine) (strategy string) {
+	if isNilValue(engine) {
+		return ""
+	}
+	defer func() {
+		if recover() != nil {
+			strategy = ""
+		}
+	}()
+	return strings.ToLower(strings.TrimSpace(engine.Strategy()))
+}
+
+func isBuiltinVirtualModelStrategy(strategy string) bool {
+	switch strategy {
+	case "round_robin", "cost", "failover", "plugin":
+		return true
+	default:
+		return false
+	}
+}
+
 // RegisterRouteEngine installs a virtual-model routing strategy engine.
 // Registering an engine with the same Strategy() replaces the earlier one.
-// Passing nil (including a typed nil pointer) is ignored.
+// Passing nil (including a typed nil pointer), an empty/panicking Strategy(),
+// or a built-in strategy name is ignored.
 func (r *Registry) RegisterRouteEngine(engine RouteEngine) {
 	if isNilValue(engine) {
 		return
 	}
-	strategy := strings.ToLower(strings.TrimSpace(engine.Strategy()))
-	if strategy == "" {
+	strategy := safeRouteEngineStrategy(engine)
+	if strategy == "" || isBuiltinVirtualModelStrategy(strategy) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, existing := range r.routeEngines {
-		if strings.ToLower(strings.TrimSpace(existing.Strategy())) == strategy {
+		if safeRouteEngineStrategy(existing) == strategy {
 			r.routeEngines[i] = engine
 			return
 		}

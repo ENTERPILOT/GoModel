@@ -416,7 +416,8 @@ export function vmFormEngineStrategyPending(form) {
 // vmFormStrategySelectPending reports whether the strategy dropdown itself
 // should be disabled. When any route-engine strategy is available in options
 // (or already selected on the form), a single redirect target is enough to
-// choose it without adding a dummy second target row first.
+// choose it without adding a dummy second target row first; plugin-selected
+// forms stay on the two-target gate so saving never silently discards a plugin.
 export function vmFormStrategySelectPending(form, options = null) {
   const hasEngineOption =
     vmFormEngineStrategy(form) ||
@@ -424,9 +425,28 @@ export function vmFormStrategySelectPending(form, options = null) {
       options.some((opt) =>
         isEngineStrategyName(opt && typeof opt === "object" ? opt.value : opt),
       ));
-  return hasEngineOption
+  return hasEngineOption && !vmFormPluginStrategy(form)
     ? vmFormEngineStrategyPending(form)
     : vmFormStrategyPending(form);
+}
+
+// vmFormStrategyOptionPending reports whether an individual strategy option in
+// the dropdown requires a second target row before it can be chosen. Built-in
+// cost/failover and plugin strategies only apply across 2+ targets, whereas
+// round_robin (the default plain-alias placeholder) and extension route engines
+// can be selected on a single-target redirect.
+export function vmFormStrategyOptionPending(form, optionValue) {
+  if (vmFormHasExtraTargetRows(form)) {
+    return false;
+  }
+  const raw = String(optionValue || "").trim().toLowerCase();
+  if (!raw || raw === "round_robin") {
+    return false;
+  }
+  if (raw.startsWith("plugin:")) {
+    return true;
+  }
+  return !isEngineStrategyName(raw);
 }
 
 // vmFormShowWeights: weights are hidden for strategies that ignore them, to

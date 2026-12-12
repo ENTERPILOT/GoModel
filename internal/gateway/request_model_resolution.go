@@ -90,8 +90,23 @@ func ResolveRequestModelWithAuthorizer(
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
 	resolvedSelector, route, routePlan, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	mergeRetriedPlanCost := func(prior *core.ResolvedRoutePlan, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
+		if prior == nil || prior.ClassifierCostUSD <= 0 {
+			return next
+		}
+		if next == nil {
+			return &core.ResolvedRoutePlan{
+				BaselineModel:     prior.BaselineModel,
+				ClassifierCostUSD: prior.ClassifierCostUSD,
+			}
+		}
+		cloned := *next
+		cloned.ClassifierCostUSD += prior.ClassifierCostUSD
+		return &cloned
+	}
 	refreshed := false
 	if err != nil {
+		priorPlan := routePlan
 		var refreshErr error
 		refreshed, refreshErr = refreshProviderModelsForResolution(ctx, provider, resolver, requested, resolvedSelector)
 		if refreshErr != nil {
@@ -104,6 +119,7 @@ func ResolveRequestModelWithAuthorizer(
 		if err != nil {
 			return nil, resolutionError(err)
 		}
+		routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 	}
 	if resolvedSelector == (core.ModelSelector{}) {
 		resolvedSelector, err = requested.Normalize()
@@ -121,10 +137,12 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
+				priorPlan := routePlan
 				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
+				routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 				resolvedModel = resolvedSelector.QualifiedModel()
 			}
 		}
@@ -140,10 +158,12 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
+				priorPlan := routePlan
 				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
+				routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 				resolvedModel = resolvedSelector.QualifiedModel()
 			}
 		}
@@ -157,10 +177,30 @@ func ResolveRequestModelWithAuthorizer(
 		}
 	}
 
+	return NewRequestModelResolution(ctx, provider, resolver, requested, resolvedSelector, route, routePlan, aliasApplied), nil
+}
+
+// NewRequestModelResolution populates a RequestModelResolution from an already
+// resolved execution selector, virtual-model route, and optional RoutePlan.
+func NewRequestModelResolution(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver ModelResolver,
+	requested core.RequestedModelSelector,
+	resolvedSelector core.ModelSelector,
+	route []string,
+	routePlan *core.ResolvedRoutePlan,
+	aliasApplied bool,
+) *core.RequestModelResolution {
+	resolvedModel := resolvedSelector.QualifiedModel()
+	providerType := ""
+	if provider != nil && resolvedModel != "" {
+		providerType = strings.TrimSpace(provider.GetProviderType(resolvedModel))
+	}
 	resolution := &core.RequestModelResolution{
 		Requested:        requested,
 		ResolvedSelector: resolvedSelector,
-		ProviderType:     strings.TrimSpace(provider.GetProviderType(resolvedModel)),
+		ProviderType:     providerType,
 		ProviderName:     ResolvedProviderName(provider, resolvedSelector, ""),
 		AliasApplied:     aliasApplied,
 		VirtualModelPath: route,
@@ -173,7 +213,7 @@ func ResolveRequestModelWithAuthorizer(
 		resolution.Timeouts = timeoutsResolver.ResolveTimeouts(ctx, requested, resolvedSelector, route)
 	}
 	resolution.CacheDerivedSelectors()
-	return resolution, nil
+	return resolution
 }
 
 // resolutionError reports a failed model resolution. A typed gateway error

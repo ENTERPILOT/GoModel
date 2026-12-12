@@ -17,6 +17,7 @@ import {
   buildVirtualModelSavePayload,
   defaultVirtualModelForm,
   vmFormEngineStrategyPending,
+  vmFormStrategyOptionPending,
   vmFormStrategyPending,
   vmFormStrategySelectPending,
   vmFormShowWeights,
@@ -235,6 +236,26 @@ test("extension strategies integrate with vmForm payload persistence, target met
     ),
     true,
   );
+  // Plugin-selected 1-target forms remain pending so saving never silently discards a plugin strategy.
+  assert.equal(
+    vmFormStrategySelectPending(
+      { ...defaultSingleRedirect, strategy: "plugin", strategy_plugin: "custom_route" },
+      [{ value: "round_robin" }, { value: "engine_x" }, { value: "plugin:custom_route" }],
+    ),
+    true,
+  );
+  // Individual multi-target-only options are disabled on 1-target forms while round_robin and engine strategies remain selectable.
+  assert.equal(vmFormStrategyOptionPending(defaultSingleRedirect, "round_robin"), false);
+  assert.equal(vmFormStrategyOptionPending(defaultSingleRedirect, "engine_x"), false);
+  assert.equal(vmFormStrategyOptionPending(defaultSingleRedirect, "cost"), true);
+  assert.equal(vmFormStrategyOptionPending(defaultSingleRedirect, "failover"), true);
+  assert.equal(vmFormStrategyOptionPending(defaultSingleRedirect, "plugin:custom_route"), true);
+  const twoRowForm = {
+    ...defaultSingleRedirect,
+    targets: [{ model: "", weight: 1, provider: "", reasoning_effort: "" }],
+  };
+  assert.equal(vmFormStrategyOptionPending(twoRowForm, "plugin:custom_route"), false);
+  assert.equal(vmFormStrategyOptionPending(twoRowForm, "cost"), false);
 
   const { payload: singlePayload } = buildVirtualModelSavePayload(
     singleForm,
@@ -272,6 +293,14 @@ test("extension strategies integrate with vmForm payload persistence, target met
     label: "",
     enabled: false,
   });
+  assert.equal(
+    aliasTargetLabel(mappedSingle, extStrategies),
+    "openai/gpt-4o-mini · Engine X",
+  );
+  assert.equal(
+    aliasSearchText(mappedSingle, extStrategies),
+    "openai/gpt-4o-mini · Engine X",
+  );
 
   // Single-target engine strategies with usesWeights: true preserve configured target weight on save and toggle.
   const weightedExt = {

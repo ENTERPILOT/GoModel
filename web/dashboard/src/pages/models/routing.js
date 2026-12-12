@@ -332,9 +332,19 @@ function targetListLabel(targets, separator, limit = 3) {
 // row names two targets, so name, strategy, and targets stay on one line.
 export function aliasRouting(alias, extStrategies = null) {
   const targets = aliasTargets(alias);
-  if (targets.length > 1) {
+  const rawStrategy = String((alias && alias.strategy) || "")
+    .trim()
+    .toLowerCase();
+  const singleTargetEngine =
+    targets.length === 1 &&
+    Boolean(rawStrategy) &&
+    rawStrategy !== "round_robin" &&
+    rawStrategy !== "cost" &&
+    rawStrategy !== "failover" &&
+    rawStrategy !== "plugin";
+  if (targets.length > 1 || singleTargetEngine) {
     return {
-      kind: String(alias.strategy || "").toLowerCase() || "round_robin",
+      kind: rawStrategy || "round_robin",
       label: strategyLabel(alias.strategy, alias.strategy_plugin, extStrategies),
       targets: targetListLabel(targets, ", ", 2),
       all: targets.join(", "),

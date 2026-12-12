@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/ext"
@@ -324,13 +325,22 @@ func routeEngineHooks(engine ext.RouteEngine) llmclient.Hooks {
 		}()
 		fn()
 	}
+	validModelTarget := func(provider, model string) bool {
+		return provider != "" && model != "" && model != llmclient.UnknownModel
+	}
 	return llmclient.Hooks{
 		OnAttemptStart: func(_ context.Context, info llmclient.RequestInfo) {
+			if !validModelTarget(info.Provider, info.Model) {
+				return
+			}
 			observe("attempt_start", func() {
 				engine.OnAttemptStart(ext.RouteTarget{Provider: info.Provider, Model: info.Model})
 			})
 		},
 		OnAttemptEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
+			if !validModelTarget(info.Provider, info.Model) {
+				return
+			}
 			observe("attempt_header", func() {
 				source, sessionID := routeAffinityContext(ctx)
 				engine.OnAttemptHeader(ext.AttemptHeaderOutcome{
@@ -347,6 +357,9 @@ func routeEngineHooks(engine ext.RouteEngine) llmclient.Hooks {
 			})
 		},
 		OnStreamClose: func(ctx context.Context, info llmclient.StreamCloseInfo) {
+			if !validModelTarget(info.Provider, info.Model) {
+				return
+			}
 			observe("stream_close", func() {
 				source, sessionID := routeAffinityContext(ctx)
 				engine.OnStreamClose(ext.StreamCloseOutcome{
@@ -367,6 +380,9 @@ func routeAffinityContext(ctx context.Context) (source, sessionID string) {
 	workflow := core.GetWorkflow(ctx)
 	if workflow == nil || workflow.Resolution == nil || !workflow.Resolution.AliasApplied {
 		return "", sessionID
+	}
+	if plan := workflow.Resolution.RoutePlan; plan != nil && strings.TrimSpace(plan.OwnerSource) != "" {
+		return strings.TrimSpace(plan.OwnerSource), sessionID
 	}
 	return workflow.Resolution.RequestedQualifiedModel(), sessionID
 }

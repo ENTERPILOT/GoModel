@@ -224,9 +224,15 @@ func (s *Service) engineRoute(
 		req.Endpoint = snapshot.Path
 		req.RawBody = bytes.Clone(snapshot.CapturedBodyView())
 		req.Header = redactHeadersForRoute(snapshot.HeadersView())
+		if desc := core.DescribeEndpoint(snapshot.Method, snapshot.Path); desc.Operation != "" {
+			req.Operation = string(desc.Operation)
+		}
 	}
-	if wf := core.GetWorkflow(ctx); wf != nil {
+	if wf := core.GetWorkflow(ctx); wf != nil && wf.Endpoint.Operation != "" {
 		req.Operation = string(wf.Endpoint.Operation)
+	}
+	if req.Operation == "" {
+		req.Operation = core.GenAIOperationFromContext(ctx).Name()
 	}
 
 	enginePlan, answered := s.invokeRouteEngineBounded(ctx, reg, entry.vm.Source, req)

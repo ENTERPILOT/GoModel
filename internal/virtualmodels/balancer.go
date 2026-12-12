@@ -131,7 +131,8 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	// currently available: with only one target momentarily supported (provider
 	// outage, startup) the session must still pin its serving target, or the
 	// strategy could move an active conversation once the others come back.
-	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1
+	_, hasEngine := s.lookupRouteEngine(entry.strategy)
+	affinity := sessionID != "" && entry.sessionAffinity() && (len(entry.targets) > 1 || (hasEngine && len(snap.declaredLeaves(entry)) > 1))
 	if affinity {
 		var cachedLeaves []flattenedEngineLeaf
 		flattenedLeaves := func() []flattenedEngineLeaf {

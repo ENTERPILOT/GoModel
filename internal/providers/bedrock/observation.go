@@ -2,11 +2,13 @@ package bedrock
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 )
 
@@ -24,7 +26,7 @@ func (p *Provider) beginCallObservation(ctx context.Context, model string, strea
 		ctx:       ctx,
 		startedAt: time.Now(),
 		info: llmclient.RequestInfo{
-			Provider:  providerName,
+			Provider:  p.responseProviderName(),
 			Model:     model,
 			Operation: llmclient.OperationChat,
 			Endpoint:  converseEndpoint,
@@ -38,14 +40,23 @@ func (p *Provider) beginCallObservation(ctx context.Context, model string, strea
 			observation.ctx = derived
 		}
 	}
+	if p.hooks.OnAttemptStart != nil {
+		p.hooks.OnAttemptStart(observation.ctx, observation.info)
+	}
 	return observation
 }
 
 func (o callObservation) end(statusCode int, err error) {
-	if o.hooks.OnRequestEnd == nil {
+	if o.hooks.OnAttemptEnd == nil && o.hooks.OnRequestEnd == nil {
 		return
 	}
-	o.hooks.OnRequestEnd(o.ctx, o.responseInfo(statusCode, err))
+	resp := o.responseInfo(statusCode, err)
+	if o.hooks.OnAttemptEnd != nil {
+		o.hooks.OnAttemptEnd(o.ctx, resp)
+	}
+	if o.hooks.OnRequestEnd != nil {
+		o.hooks.OnRequestEnd(o.ctx, resp)
+	}
 }
 
 func (o callObservation) firstResponseChunk() {
@@ -60,6 +71,21 @@ func (o callObservation) streamEmpty(err error) {
 		return
 	}
 	o.hooks.OnStreamEmpty(o.ctx, o.responseInfo(http.StatusOK, err))
+}
+
+func (o callObservation) streamClose(bodyDuration time.Duration, outputTokens int, err error) {
+	if o.hooks.OnStreamClose == nil {
+		return
+	}
+	o.hooks.OnStreamClose(o.ctx, llmclient.StreamCloseInfo{
+		Provider:     o.info.Provider,
+		Model:        o.info.Model,
+		Operation:    o.info.Operation,
+		Endpoint:     o.info.Endpoint,
+		BodyDuration: bodyDuration,
+		OutputTokens: outputTokens,
+		Error:        err,
+	})
 }
 
 func (o callObservation) responseInfo(statusCode int, err error) llmclient.ResponseInfo {
@@ -79,16 +105,23 @@ func (o callObservation) responseInfo(statusCode int, err error) llmclient.Respo
 func observedStream(body io.ReadCloser, observation callObservation) io.ReadCloser {
 	return &observedReadCloser{
 		ReadCloser:  body,
+		openedAt:    time.Now(),
+		observation: observation,
 		onFirstRead: observation.firstResponseChunk,
 		onEmpty:     observation.streamEmpty,
 	}
 }
 
-// observedReadCloser reports the first delivered bytes, or that the stream
-// ended before delivering any. Exactly one of the two fires.
+// observedReadCloser reports the first delivered bytes (or that the stream
+// ended before delivering any) and notifies OnStreamClose once when closed.
 type observedReadCloser struct {
 	io.ReadCloser
+	openedAt    time.Time
+	observation callObservation
 	once        sync.Once
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	readErr     error
 	onFirstRead func()
 	onEmpty     func(err error)
 }
@@ -101,7 +134,37 @@ func (r *observedReadCloser) Read(p []byte) (int, error) {
 	case err != nil:
 		r.once.Do(func() { r.onEmpty(err) })
 	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.mu.Lock()
+		if r.readErr == nil {
+			r.readErr = err
+		}
+		r.mu.Unlock()
+	}
 	return n, err
+}
+
+func (r *observedReadCloser) Close() error {
+	closeErr := r.ReadCloser.Close()
+	r.closeOnce.Do(func() {
+		r.mu.Lock()
+		streamErr := r.readErr
+		r.mu.Unlock()
+		if streamErr == nil && closeErr != nil && !errors.Is(closeErr, io.EOF) {
+			streamErr = closeErr
+		}
+		outputTokens := 0
+		if converter, ok := r.ReadCloser.(*streamConverter); ok && converter.usage != nil && converter.usage.OutputTokens != nil {
+			outputTokens = int(*converter.usage.OutputTokens)
+		}
+		if outputTokens == 0 {
+			if counter := core.StreamOutputTokensFromContext(r.observation.ctx); counter != nil {
+				outputTokens = int(counter.Load())
+			}
+		}
+		r.observation.streamClose(time.Since(r.openedAt), outputTokens, streamErr)
+	})
+	return closeErr
 }
 
 func statusCodeFromError(err error) int {

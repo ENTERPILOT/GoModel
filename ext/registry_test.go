@@ -180,6 +180,18 @@ func (e *namedRouteEngine) OnAttemptStart(RouteTarget)          {}
 func (e *namedRouteEngine) OnAttemptHeader(AttemptHeaderOutcome) {}
 func (e *namedRouteEngine) OnStreamClose(StreamCloseOutcome)    {}
 
+type panicStrategyRouteEngine struct{}
+
+func (panicStrategyRouteEngine) Name() string                                          { return "bad" }
+func (panicStrategyRouteEngine) Strategy() string                                      { panic("boom") }
+func (panicStrategyRouteEngine) ValidateConfig(map[string]any, []map[string]any) error { return nil }
+func (panicStrategyRouteEngine) Route(context.Context, RouteContext) (RoutePlan, bool) {
+	return RoutePlan{}, false
+}
+func (panicStrategyRouteEngine) OnAttemptStart(RouteTarget)           {}
+func (panicStrategyRouteEngine) OnAttemptHeader(AttemptHeaderOutcome) {}
+func (panicStrategyRouteEngine) OnStreamClose(StreamCloseOutcome)     {}
+
 func TestRegistryRouteEngines(t *testing.T) {
 	reg := &Registry{}
 	assert.Empty(t, reg.RouteEngines())
@@ -188,6 +200,10 @@ func TestRegistryRouteEngines(t *testing.T) {
 	var typedNil *namedRouteEngine
 	reg.RegisterRouteEngine(typedNil)
 	reg.RegisterRouteEngine(&namedRouteEngine{name: "blank", strategy: ""})
+	reg.RegisterRouteEngine(panicStrategyRouteEngine{})
+	for _, builtin := range []string{"round_robin", "COST", " failover ", "plugin"} {
+		reg.RegisterRouteEngine(&namedRouteEngine{name: "hijack", strategy: builtin})
+	}
 	assert.Empty(t, reg.RouteEngines())
 
 	reg.RegisterRouteEngine(&namedRouteEngine{name: "first", strategy: "intelligent"})

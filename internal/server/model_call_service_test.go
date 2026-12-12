@@ -59,6 +59,38 @@ func (m mapPricingResolver) ResolvePricing(model, provider string) *core.ModelPr
 	return m[model]
 }
 
+type namedMapPricingResolver struct {
+	prices map[string]*core.ModelPricing
+	types  map[string]string
+}
+
+func (m namedMapPricingResolver) ResolvePricing(model, provider string) *core.ModelPricing {
+	if p, ok := m.prices[provider+"/"+model]; ok {
+		return p
+	}
+	return m.prices[model]
+}
+
+func (m namedMapPricingResolver) GetProviderTypeForName(name string) string {
+	return m.types[name]
+}
+
+type countingRouteEngine struct {
+	calls atomic.Int32
+	plan  ext.RoutePlan
+}
+
+func (e *countingRouteEngine) Name() string                                             { return "counting-engine" }
+func (e *countingRouteEngine) Strategy() string                                         { return "intelligent" }
+func (e *countingRouteEngine) ValidateConfig(_ map[string]any, _ []map[string]any) error { return nil }
+func (e *countingRouteEngine) Route(_ context.Context, _ ext.RouteContext) (ext.RoutePlan, bool) {
+	e.calls.Add(1)
+	return e.plan, true
+}
+func (e *countingRouteEngine) OnAttemptStart(_ ext.RouteTarget)          {}
+func (e *countingRouteEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
+func (e *countingRouteEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}
+
 func TestModelCallServiceDefersRoutePlanUntilAfterBudgetAndAttributesRoutingSavings(t *testing.T) {
 	catalog := &aliasesTestCatalog{
 		supported: map[string]bool{
@@ -155,43 +187,101 @@ func TestModelCallServiceDefersRoutePlanUntilAfterBudgetAndAttributesRoutingSavi
 	assert.InDelta(t, 14.999, *usageCapture.entries[0].RoutingCostSaved, 1e-9)
 }
 
-func TestRealtimeWriteUsageClaimsClassifierCostOncePerSession(t *testing.T) {
+func TestDecisionWorkflowExecutesRouteEngineOnce(t *testing.T) {
+	catalog := &aliasesTestCatalog{
+		supported: map[string]bool{
+			"openai/gpt-4o-mini": true,
+			"openai/gpt-4o":      true,
+		},
+		providerTypes: map[string]string{
+			"openai/gpt-4o-mini": "openai",
+			"openai/gpt-4o":      "openai",
+		},
+		models: map[string]core.Model{
+			"openai/gpt-4o-mini": {ID: "gpt-4o-mini", Object: "model"},
+			"openai/gpt-4o":      {ID: "gpt-4o", Object: "model"},
+		},
+	}
+	vmSvc, err := virtualmodels.NewService(newAliasesTestStore(), catalog, true)
+	require.NoError(t, err)
+	engine := &countingRouteEngine{
+		plan: ext.RoutePlan{
+			Primary:         "openai/gpt-4o-mini",
+			Failovers:       []string{"openai/gpt-4o"},
+			ResponseHeaders: map[string]string{"X-GoModel-Route-Target": "openai/gpt-4o-mini"},
+		},
+	}
+	vmSvc.SetRouteEngines([]ext.RouteEngine{engine})
+	require.NoError(t, vmSvc.Upsert(t.Context(), virtualmodels.VirtualModel{
+		Source:   "auto",
+		Strategy: "intelligent",
+		Enabled:  true,
+		Targets: []virtualmodels.Target{
+			{Provider: "openai", Model: "gpt-4o-mini"},
+			{Provider: "openai", Model: "gpt-4o"},
+		},
+	}))
+
+	svc := &translatedInferenceService{
+		provider:      &mockProvider{supportedModels: []string{"openai/gpt-4o-mini", "openai/gpt-4o", "gpt-4o-mini", "gpt-4o"}},
+		modelResolver: vmSvc,
+	}
+
+	c, rec := echotest.Post(t, "/v1/decisions", `{"model":"auto"}`)
+	wf, err := svc.decisionWorkflow(c, "auto")
+	require.NoError(t, err)
+	require.NotNil(t, wf)
+	require.NotNil(t, wf.Resolution)
+	assert.Equal(t, int32(1), engine.calls.Load(), "decisionWorkflow must invoke engine.Route exactly once")
+	assert.Equal(t, "openai/gpt-4o-mini", wf.Resolution.ResolvedQualifiedModel())
+	assert.Equal(t, "openai/gpt-4o-mini", rec.Header().Get("X-Gomodel-Route-Target"))
+}
+
+func TestRealtimeWriteUsageClaimsClassifierCostAcrossTurnsAndResolvesProviderTypes(t *testing.T) {
 	usageCapture := &captureUsageLogger{}
 	rtSvc := &realtimeService{
 		usageLogger: usageCapture,
-		pricingResolver: mapPricingResolver{
-			"openai/gpt-realtime-mini": {InputPerMtok: new(5.0)},
-			"openai/gpt-realtime":      {InputPerMtok: new(20.0)},
+		pricingResolver: namedMapPricingResolver{
+			prices: map[string]*core.ModelPricing{
+				"openai-east/gpt-realtime-mini": {InputPerMtok: new(5.0)},
+				"openai-east/gpt-realtime":      {InputPerMtok: new(20.0)},
+			},
+			types: map[string]string{
+				"openai-east": "openai",
+			},
 		},
 	}
 	route := realtimeRoute{
 		model:        "gpt-realtime-mini",
-		providerType: "openai",
-		providerName: "openai",
+		providerType: "openai-east",
+		providerName: "openai-east",
 		requestID:    "rt-1",
 		routePlan: &core.ResolvedRoutePlan{
-			BaselineModel:     "openai/gpt-realtime",
+			BaselineModel:     "openai-east/gpt-realtime",
 			ClassifierCostUSD: 0.05,
 		},
-		classifierCostClaimed: new(atomic.Bool),
+		classifierBudget: newRealtimeClassifierBudget(0.05),
 	}
 
-	turnCost := 5.0
-	// Zero-usage intermediate response.done frames must not consume the one-time classifier charge.
+	// Zero-usage intermediate response.done frames must not consume the classifier charge.
 	rtSvc.writeUsage(&usage.UsageEntry{
 		Timestamp: time.Date(2026, 7, 1, 9, 59, 0, 0, time.UTC),
 		Model:     "gpt-realtime-mini",
 		Provider:  "openai",
 		Endpoint:  "/v1/realtime",
 	}, route)
+	// Tiny first billable turn (1,000 tokens -> $0.02 baseline vs $0.005 actual = $0.015 gross savings)
+	// clamps to $0.00 and carries the remaining $0.035 classifier charge into the second turn.
+	smallTurnCost := 0.005
 	rtSvc.writeUsage(&usage.UsageEntry{
 		Timestamp:   time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
 		Model:       "gpt-realtime-mini",
 		Provider:    "openai",
 		Endpoint:    "/v1/realtime",
-		InputTokens: 1_000_000,
-		TotalCost:   &turnCost,
+		InputTokens: 1_000,
+		TotalCost:   &smallTurnCost,
 	}, route)
+	turnCost := 5.0
 	rtSvc.writeUsage(&usage.UsageEntry{
 		Timestamp:   time.Date(2026, 7, 1, 10, 1, 0, 0, time.UTC),
 		Model:       "gpt-realtime-mini",
@@ -200,12 +290,45 @@ func TestRealtimeWriteUsageClaimsClassifierCostOncePerSession(t *testing.T) {
 		InputTokens: 1_000_000,
 		TotalCost:   &turnCost,
 	}, route)
+	rtSvc.writeUsage(&usage.UsageEntry{
+		Timestamp:   time.Date(2026, 7, 1, 10, 2, 0, 0, time.UTC),
+		Model:       "gpt-realtime-mini",
+		Provider:    "openai",
+		Endpoint:    "/v1/realtime",
+		InputTokens: 1_000_000,
+		TotalCost:   &turnCost,
+	}, route)
 
-	require.Len(t, usageCapture.entries, 3)
+	require.Len(t, usageCapture.entries, 4)
 	assert.Nil(t, usageCapture.entries[0].RoutingCostSaved)
 	require.NotNil(t, usageCapture.entries[1].RoutingCostSaved)
 	require.NotNil(t, usageCapture.entries[2].RoutingCostSaved)
-	// First billable turn deducts ClassifierCostUSD ($20 - $5 - $0.05 = $14.95); second turn deducts $0 ($20 - $5 = $15.00).
-	assert.InDelta(t, 14.95, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
-	assert.InDelta(t, 15.00, *usageCapture.entries[2].RoutingCostSaved, 1e-9)
+	require.NotNil(t, usageCapture.entries[3].RoutingCostSaved)
+	assert.InDelta(t, 0.0, *usageCapture.entries[1].RoutingCostSaved, 1e-9)
+	assert.InDelta(t, 14.965, *usageCapture.entries[2].RoutingCostSaved, 1e-9)
+	assert.InDelta(t, 15.00, *usageCapture.entries[3].RoutingCostSaved, 1e-9)
+}
+
+func TestApplyRouteResponseHeadersSanitizesUnsafeHeaders(t *testing.T) {
+	dst := http.Header{}
+	dst.Set("Content-Type", "application/json")
+
+	applyRouteResponseHeaders(dst, map[string]string{
+		"X-GoModel-Route-Target": "openai/gpt-4o-mini",
+		"X-Injected-CRLF":        "ok\r\nSet-Cookie: pwn=1",
+		"Bad Header Name":        "ignored",
+		"Content-Type":           "text/html",
+		"Content-Length":         "99999",
+		"Transfer-Encoding":      "chunked",
+		"Set-Cookie":             "session=evil",
+		"Strict-Transport-Security": "max-age=0",
+	})
+
+	assert.Equal(t, "openai/gpt-4o-mini", dst.Get("X-Gomodel-Route-Target"))
+	assert.Empty(t, dst.Get("X-Injected-Crlf"))
+	assert.Empty(t, dst.Get("Set-Cookie"))
+	assert.Empty(t, dst.Get("Content-Length"))
+	assert.Empty(t, dst.Get("Transfer-Encoding"))
+	assert.Empty(t, dst.Get("Strict-Transport-Security"))
+	assert.Equal(t, "application/json", dst.Get("Content-Type"))
 }

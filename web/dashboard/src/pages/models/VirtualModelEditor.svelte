@@ -16,6 +16,7 @@
     vmFormEngineStrategyPending,
     vmFormHasPrimaryTarget,
     vmFormShowFailoverOption,
+    vmFormStrategyOptionPending,
     vmFormStrategyPending,
     vmFormStrategySelectPending,
     vmFormTargetColumns,
@@ -204,7 +205,10 @@
       onchange={(event) => vm.setVmStrategy(event.currentTarget.value)}
     >
       {#each vm.vmStrategyOptions() as option (option.value)}
-        <option value={option.value}>{option.label}</option>
+        <option
+          value={option.value}
+          disabled={vmFormStrategyOptionPending(vm.vmForm, option.value)}
+        >{option.label}</option>
       {/each}
     </select>
   </div>

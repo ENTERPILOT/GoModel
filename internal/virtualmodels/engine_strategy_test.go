@@ -587,3 +587,169 @@ func (e *concurrentPinRaceEngine) Route(_ context.Context, req ext.RouteContext)
 func (e *concurrentPinRaceEngine) OnAttemptStart(_ ext.RouteTarget)          {}
 func (e *concurrentPinRaceEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
 func (e *concurrentPinRaceEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}
+
+func TestRouteEngineOperationSnapshotIsolationChainedAffinityAndFailoverDedup(t *testing.T) {
+	t.Parallel()
+
+	catalog := fakeCatalog{
+		providers: []string{"west", "east"},
+		supported: map[string]core.Model{
+			"west/gpt-4o":      {ID: "gpt-4o"},
+			"west/gpt-4o-mini": {ID: "gpt-4o-mini"},
+			"east/gpt-4o":      {ID: "gpt-4o"},
+			"gpt-4o":           {ID: "gpt-4o"},
+		},
+	}
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+	svc.SetTargetRouter(func(req core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+		if req.Model == "gpt-4o" && !req.ExplicitProvider {
+			return core.ModelSelector{Provider: "west", Model: "gpt-4o"}, true, nil
+		}
+		return core.ModelSelector{}, false, nil
+	})
+
+	eng := &scriptedEngine{
+		strategy:  "intelligent",
+		primary:   "west/gpt-4o",
+		failovers: []string{"west/gpt-4o-mini"},
+	}
+	svc.SetRouteEngines([]ext.RouteEngine{eng})
+
+	// 1. Single-target engine VM chaining into a multi-leaf pool VM keeps core session affinity.
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "inner-pool",
+		Strategy: StrategyRoundRobin,
+		Enabled:  true,
+		Targets: []Target{
+			{Provider: "west", Model: "gpt-4o"},
+			{Provider: "west", Model: "gpt-4o-mini"},
+		},
+	}))
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "chained-auto",
+		Strategy: "intelligent",
+		Enabled:  true,
+		Targets:  []Target{{Model: "inner-pool"}},
+	}))
+
+	// RequestSnapshot without a stored core.Workflow still populates RouteContext.Operation.
+	snap := core.NewRequestSnapshot("POST", "/v1/responses", nil, nil, nil, "application/json", []byte(`{"model":"chained-auto","input":"hi"}`), false, "req-op", nil)
+	ctx := core.WithSessionID(core.WithRequestSnapshot(context.Background(), snap), "sess-chain")
+
+	sel1, _, _, _, err := svc.ResolveModelPlanForUserPath(ctx, core.NewRequestedModelSelector("chained-auto", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "west/gpt-4o", sel1.QualifiedModel())
+	assert.Equal(t, string(core.OperationResponses), eng.lastReq.Operation)
+	assert.Empty(t, eng.lastReq.SessionTarget)
+
+	// Second turn on the same session receives the pinned SessionTarget even though chained-auto has 1 direct target.
+	_, _, _, _, err = svc.ResolveModelPlanForUserPath(ctx, core.NewRequestedModelSelector("chained-auto", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "west/gpt-4o", eng.lastReq.SessionTarget)
+
+	// 2. ResolveFailovers canonicalizes bare outer sibling targets via targetRouter so west/gpt-4o is not retried twice.
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "outer-ha",
+		Strategy: StrategyFailover,
+		Enabled:  true,
+		Targets: []Target{
+			{Model: "chained-auto"},
+			{Model: "gpt-4o"}, // bare sibling that routes to west/gpt-4o
+			{Provider: "east", Model: "gpt-4o"},
+		},
+	}))
+	outerSel, outerRoute, outerPlan, changed, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("outer-ha", ""))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "west/gpt-4o", outerSel.QualifiedModel())
+	failovers := svc.ResolveFailovers(&core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("outer-ha", ""),
+		ResolvedSelector: outerSel,
+		AliasApplied:     true,
+		VirtualModelPath: outerRoute,
+		RoutePlan:        outerPlan,
+	}, core.OperationChatCompletions)
+	assert.Equal(t, []core.ModelSelector{
+		{Provider: "west", Model: "gpt-4o-mini"},
+		{Provider: "east", Model: "gpt-4o"},
+	}, failovers)
+
+	// 3. ResolveStaticSelector resolves unambiguous 1-target aliases without invoking engine.Route and rejects multi-target VMs.
+	callsBefore := eng.calls
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:  "static-one",
+		Enabled: true,
+		Targets: []Target{{Model: "gpt-4o"}},
+	}))
+	staticSel, staticChanged, err := svc.ResolveStaticSelector(core.NewRequestedModelSelector("static-one", ""))
+	require.NoError(t, err)
+	assert.True(t, staticChanged)
+	assert.Equal(t, "west/gpt-4o", staticSel.QualifiedModel())
+	_, _, err = svc.ResolveStaticSelector(core.NewRequestedModelSelector("chained-auto", ""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "multiple targets")
+	assert.Equal(t, callsBefore, eng.calls, "ResolveStaticSelector must never invoke engine.Route")
+
+	// 4. ChatExecutor isolates auxiliary ChatRequest payload from the outer user HTTP RequestSnapshot.
+	outerSnap := core.NewRequestSnapshot("POST", "/v1/responses", nil, nil, nil, "application/json", []byte(`{"outer_secret_prompt":"DO_NOT_LEAK"}`), false, "req-outer", nil)
+	outerCtx := core.WithSessionID(core.WithRequestSnapshot(context.Background(), outerSnap), "sess-chain")
+	exec := NewChatExecutor(&fakeChatExecutorProvider{supported: map[string]bool{
+		"west/gpt-4o":      true,
+		"west/gpt-4o-mini": true,
+	}}, svc)
+	_, err = exec.ChatCompletion(outerCtx, &core.ChatRequest{
+		Model:    "chained-auto",
+		Messages: []core.Message{{Role: "user", Content: "guardrail check"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/chat/completions", eng.lastReq.Endpoint)
+	assert.Equal(t, string(core.OperationChatCompletions), eng.lastReq.Operation)
+	assert.Contains(t, string(eng.lastReq.RawBody), "guardrail check")
+	assert.NotContains(t, string(eng.lastReq.RawBody), "DO_NOT_LEAK")
+	assert.Empty(t, eng.lastReq.SessionID, "auxiliary ChatExecutor calls must not inherit outer session pin")
+
+	// 5. BatchPreparer isolates per-item body and endpoint from outer POST /v1/batches RequestSnapshot.
+	batchOuterSnap := core.NewRequestSnapshot("POST", "/v1/batches", nil, nil, nil, "application/json", []byte(`{"input_file_id":"file-abc"}`), false, "req-batch", nil)
+	batchCtx := core.WithSessionID(core.WithRequestSnapshot(context.Background(), batchOuterSnap), "sess-chain")
+	preparer := NewBatchPreparer(&fakeBatchRoutableProvider{supported: map[string]bool{
+		"west/gpt-4o":      true,
+		"west/gpt-4o-mini": true,
+	}}, svc)
+	_, err = preparer.PrepareBatchRequest(batchCtx, "openai", &core.BatchRequest{
+		Endpoint: "/v1/chat/completions",
+		Requests: []core.BatchRequestItem{
+			{
+				CustomID: "item-1",
+				Method:   "POST",
+				URL:      "/v1/chat/completions",
+				Body:     []byte(`{"model":"chained-auto","messages":[{"role":"user","content":"batch line prompt"}]}`),
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/chat/completions", eng.lastReq.Endpoint)
+	assert.Equal(t, string(core.OperationChatCompletions), eng.lastReq.Operation)
+	assert.Contains(t, string(eng.lastReq.RawBody), "batch line prompt")
+	assert.NotContains(t, string(eng.lastReq.RawBody), "file-abc")
+	assert.Empty(t, eng.lastReq.SessionID, "batch items must not inherit outer HTTP session pin")
+}
+
+type fakeChatExecutorProvider struct {
+	supported map[string]bool
+}
+
+func (f *fakeChatExecutorProvider) Supports(model string) bool { return f.supported[model] }
+func (f *fakeChatExecutorProvider) ChatCompletion(_ context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
+	return &core.ChatResponse{Model: req.Model}, nil
+}
+
+type fakeBatchRoutableProvider struct {
+	core.RoutableProvider
+	supported map[string]bool
+}
+
+func (f *fakeBatchRoutableProvider) Supports(model string) bool { return f.supported[model] }
+func (f *fakeBatchRoutableProvider) GetProviderType(string) string {
+	return "openai"
+}

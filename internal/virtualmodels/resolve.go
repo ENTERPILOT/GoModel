@@ -2,6 +2,7 @@ package virtualmodels
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -102,6 +103,80 @@ func (s *Service) ResolveRefreshTarget(requested core.RequestedModelSelector) (c
 		return core.ModelSelector{}, false, nil
 	}
 	return representative.selector, true, nil
+}
+
+// ResolveStaticSelector resolves an unambiguous single-target redirect without
+// advancing load-balancing counters or invoking request-time route engines.
+// Multi-target redirects return an error so non-inference callers (such as
+// admin pricing recalculation) never silently sample one target out of a pool.
+func (s *Service) ResolveStaticSelector(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	selector, err := requested.Normalize()
+	if err != nil {
+		return core.ModelSelector{}, false, err
+	}
+	if s == nil || requested.ExplicitProvider {
+		return selector, false, nil
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, "", false)
+	if !ok {
+		return selector, false, nil
+	}
+	leaves := snap.declaredLeaves(entry)
+	if len(leaves) == 0 {
+		return selector, false, nil
+	}
+	var resolved core.ModelSelector
+	var resolvedQualified string
+	for _, leaf := range leaves {
+		candidate := s.routed(leaf)
+		q := candidate.QualifiedModel()
+		if candidate == (core.ModelSelector{}) || q == "" {
+			candidate = leaf.selector
+			q = leaf.qualified
+		}
+		if resolvedQualified == "" {
+			resolved = candidate
+			resolvedQualified = q
+			continue
+		}
+		if q != resolvedQualified {
+			return core.ModelSelector{}, false, fmt.Errorf("virtual model %q routes across multiple targets; specify provider/model", entry.vm.Source)
+		}
+	}
+	return resolved, true, nil
+}
+
+func (s *Service) redirectTreeUsesEngine(requested core.RequestedModelSelector, userPath string) bool {
+	if s == nil || len(s.routeEngines) == 0 || requested.ExplicitProvider {
+		return false
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, userPath, true)
+	if !ok {
+		return false
+	}
+	visited := make(map[string]struct{}, 4)
+	var walk func(cur *redirectEntry) bool
+	walk = func(cur *redirectEntry) bool {
+		if cur == nil || !cur.vm.Enabled {
+			return false
+		}
+		if _, seen := visited[cur.vm.Source]; seen {
+			return false
+		}
+		visited[cur.vm.Source] = struct{}{}
+		if _, ok := s.lookupRouteEngine(cur.strategy); ok {
+			return true
+		}
+		for _, target := range cur.targets {
+			if inner, ok := snap.chained(cur.vm.Source, target); ok && walk(inner) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(entry)
 }
 
 // TargetModels returns the concrete models the virtual model named source
