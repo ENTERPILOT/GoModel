@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/enterpilot/gomodel/internal/core"
-	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
 )
@@ -34,9 +33,10 @@ var Registration = providers.Registration{
 // keeps a root client for SGLang-native endpoints such as /generate.
 type Provider struct {
 	compatible *openai.CompatibleProvider
-	rootClient *llmclient.Client
-	apiMode    string
-	configErr  error
+	// RootPassthrough serves SetBaseURL and the routing behind Passthrough.
+	*openai.RootPassthrough
+	apiMode   string
+	configErr error
 }
 
 var _ core.Provider = (*Provider)(nil)
@@ -44,37 +44,21 @@ var _ core.PassthroughProvider = (*Provider)(nil)
 
 // New creates a new SGLang provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
-	baseURL := providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL)
-	keys := opts.Keyring(cfg.APIKey)
-	opts.Keys = keys
 	apiMode, err := parseAPIMode(cfg.APIMode)
 	if err != nil {
 		err = configError(err)
 	}
+	compatible := openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
+		ProviderName: "sglang",
+		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		SetHeaders:   setHeaders,
+	})
 	return &Provider{
-		apiMode:   apiMode,
-		configErr: err,
-		compatible: openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-			ProviderName: "sglang",
-			BaseURL:      baseURL,
-			SetHeaders:   setHeaders,
-		}),
-		rootClient: llmclient.NewWithOptionalHTTPClient(opts.HTTPClient, llmclient.Config{
-			ProviderName:   opts.ClientName("sglang"),
-			BaseURL:        providers.PassthroughBaseURL(baseURL),
-			Retry:          opts.Resilience.Retry,
-			Hooks:          opts.Hooks,
-			CircuitBreaker: opts.Resilience.CircuitBreaker,
-		}, func(req *http.Request) {
-			setHeaders(req, keys.NextForContext(req.Context()))
-		}),
+		apiMode:         apiMode,
+		configErr:       err,
+		compatible:      compatible,
+		RootPassthrough: openai.NewRootPassthrough(compatible, opts, setHeaders, v1PassthroughPrefixes),
 	}
-}
-
-// SetBaseURL updates both the OpenAI-compatible and native endpoint clients.
-func (p *Provider) SetBaseURL(url string) {
-	p.compatible.SetBaseURL(url)
-	p.rootClient.SetBaseURL(providers.PassthroughBaseURL(url))
 }
 
 func setHeaders(req *http.Request, apiKey string) {
@@ -148,32 +132,7 @@ func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest
 	if p.configErr != nil {
 		return nil, p.configErr
 	}
-	if req == nil {
-		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
-	}
-	endpoint := providers.PassthroughEndpoint(req.Endpoint)
-	if providers.UsesV1PassthroughBase(endpoint, v1PassthroughPrefixes) {
-		return p.compatible.Passthrough(ctx, req)
-	}
-
-	resp, err := p.rootClient.DoPassthrough(ctx, llmclient.Request{
-		Method:          req.Method,
-		Endpoint:        endpoint,
-		Operation:       req.Operation,
-		Model:           req.Model,
-		Stream:          req.Stream,
-		StreamUncertain: req.StreamUncertain,
-		RawBodyReader:   req.Body,
-		Headers:         req.Headers,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &core.PassthroughResponse{
-		StatusCode: resp.StatusCode,
-		Headers:    providers.CloneHTTPHeaders(resp.Header),
-		Body:       resp.Body,
-	}, nil
+	return p.RootPassthrough.Passthrough(ctx, req)
 }
 
 // v1PassthroughPrefixes are the paths sglang serves from its

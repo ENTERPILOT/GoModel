@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/enterpilot/gomodel/internal/core"
-	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
 )
@@ -28,40 +27,23 @@ var Registration = providers.Registration{
 // Provider implements the core.Provider interface for vLLM.
 type Provider struct {
 	compatible *openai.CompatibleProvider
-	rootClient *llmclient.Client
+	// RootPassthrough serves Passthrough and SetBaseURL: vLLM's native
+	// endpoints live at the server root, outside the /v1 surface.
+	*openai.RootPassthrough
 }
 
 // New creates a new vLLM provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
-	baseURL := providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL)
-	rootBaseURL := providers.PassthroughBaseURL(baseURL)
-	// One keyring for both clients, so native passthrough rotates with the
-	// OpenAI-compatible routes and picks up keys swapped in at runtime.
-	keys := opts.Keyring(cfg.APIKey)
-	opts.Keys = keys
+	compatible := openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
+		ProviderName:     "vllm",
+		BaseURL:          providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		SetHeaders:       setHeaders,
+		AdaptChatRequest: adaptChatRequest,
+	})
 	return &Provider{
-		compatible: openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-			ProviderName:     "vllm",
-			BaseURL:          baseURL,
-			SetHeaders:       setHeaders,
-			AdaptChatRequest: adaptChatRequest,
-		}),
-		rootClient: llmclient.NewWithOptionalHTTPClient(opts.HTTPClient, llmclient.Config{
-			ProviderName:   opts.ClientName("vllm"),
-			BaseURL:        rootBaseURL,
-			Retry:          opts.Resilience.Retry,
-			Hooks:          opts.Hooks,
-			CircuitBreaker: opts.Resilience.CircuitBreaker,
-		}, func(req *http.Request) {
-			setHeaders(req, keys.NextForContext(req.Context()))
-		}),
+		compatible:      compatible,
+		RootPassthrough: openai.NewRootPassthrough(compatible, opts, setHeaders, v1PassthroughPrefixes),
 	}
-}
-
-// SetBaseURL allows configuring a custom base URL for the provider.
-func (p *Provider) SetBaseURL(url string) {
-	p.compatible.SetBaseURL(url)
-	p.rootClient.SetBaseURL(providers.PassthroughBaseURL(url))
 }
 
 func setHeaders(req *http.Request, apiKey string) {
@@ -102,35 +84,6 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 // Embeddings sends an embeddings request to vLLM.
 func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	return p.compatible.Embeddings(ctx, req)
-}
-
-// Passthrough routes an opaque provider-native request to vLLM.
-func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
-	if req == nil {
-		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
-	}
-	endpoint := providers.PassthroughEndpoint(req.Endpoint)
-	if !providers.UsesV1PassthroughBase(endpoint, v1PassthroughPrefixes) {
-		resp, err := p.rootClient.DoPassthrough(ctx, llmclient.Request{
-			Method:          req.Method,
-			Endpoint:        endpoint,
-			Operation:       req.Operation,
-			Model:           req.Model,
-			Stream:          req.Stream,
-			StreamUncertain: req.StreamUncertain,
-			RawBodyReader:   req.Body,
-			Headers:         req.Headers,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return &core.PassthroughResponse{
-			StatusCode: resp.StatusCode,
-			Headers:    providers.CloneHTTPHeaders(resp.Header),
-			Body:       resp.Body,
-		}, nil
-	}
-	return p.compatible.Passthrough(ctx, req)
 }
 
 // v1PassthroughPrefixes are the paths vllm serves from its
