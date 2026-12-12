@@ -75,10 +75,12 @@ func applyAnthropicThinking(dst *anthropicRequest, src *core.ChatRequest) {
 		return
 	}
 	thinks := thinking.Type != "disabled"
-	if thinks && forcesAnthropicToolUse(dst.ToolChoice) {
-		// Anthropic rejects thinking together with a forced tool call. The tool
-		// call is what the client depends on, so thinking gives way.
-		slog.Info("thinking left out: tool_choice forces tool use", "model", src.Model)
+	if thinking.Type == "enabled" && forcesAnthropicToolUse(dst.ToolChoice) {
+		// Manual extended thinking is rejected together with tool_choice "any"
+		// or "tool". Adaptive thinking is not: forced tool use is supported,
+		// and output_config.effort still applies to the tool call. Models that
+		// reject forced tool use entirely are already relaxed to "auto".
+		slog.Info("thinking left out: manual thinking cannot force tool use", "model", src.Model)
 		return
 	}
 	dst.Thinking = &anthropicThinking{

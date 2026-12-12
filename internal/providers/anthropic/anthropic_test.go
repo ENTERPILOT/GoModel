@@ -7003,23 +7003,25 @@ func TestConvertToAnthropicRequest_ThinkingWithForcedToolChoice(t *testing.T) {
 		wantTopP        *float64
 	}{
 		{
-			name:            "adaptive thinking omitted when tool_choice is required",
-			model:           "claude-sonnet-4-6",
-			reasoning:       &core.Reasoning{Effort: "high"},
-			toolChoice:      "required",
-			temperature:     new(0.2),
-			wantToolType:    "any",
-			wantTemperature: new(0.2),
+			name:         "adaptive thinking and low effort kept when tool_choice is required",
+			model:        "claude-sonnet-4-6",
+			reasoning:    &core.Reasoning{Effort: "low"},
+			toolChoice:   "required",
+			temperature:  new(0.2),
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "low",
 		},
 		{
-			name:         "adaptive thinking omitted when tool_choice forces a named tool",
+			name:         "adaptive thinking and effort kept when tool_choice forces a named tool",
 			model:        "claude-opus-4-6",
 			reasoning:    &core.Reasoning{Effort: "medium"},
 			toolChoice:   namedTool,
 			topP:         new(0.9),
 			wantToolType: "tool",
 			wantToolName: "get_weather",
-			wantTopP:     new(0.9),
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "medium",
 		},
 		{
 			name:            "manual thinking omitted without inflating max_tokens or dropping sampling",
@@ -7033,11 +7035,12 @@ func TestConvertToAnthropicRequest_ThinkingWithForcedToolChoice(t *testing.T) {
 			wantTemperature: new(0.2),
 		},
 		{
-			name:         "summary-only adaptive thinking omitted when tool_choice forces a tool",
+			name:         "summary-only adaptive thinking kept when tool_choice forces a tool",
 			model:        "claude-opus-5",
 			reasoning:    &core.Reasoning{Summary: "auto"},
 			toolChoice:   "required",
 			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive", Display: "summarized"},
 		},
 		{
 			name:         "disabled thinking is kept when tool_choice forces a tool",
