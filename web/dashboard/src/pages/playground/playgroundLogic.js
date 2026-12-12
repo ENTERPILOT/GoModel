@@ -24,7 +24,7 @@ export const ROLES = ["system", "user", "assistant"];
 // to the provider default unless the user sets one.
 export const DEFAULT_MAX_TOKENS = 1024;
 // Modes advertised by /admin/models metadata that mean "talks text".
-const TEXT_MODES = new Set(["chat", "responses", "messages"]);
+export const TEXT_MODES = new Set(["chat", "responses", "messages"]);
 
 export function endpointById(id) {
   return ENDPOINTS.find((endpoint) => endpoint.id === id) || null;
