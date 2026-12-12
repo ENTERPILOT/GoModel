@@ -29,6 +29,16 @@ func (s *Service) ResolveFailovers(resolution *core.RequestModelResolution, _ co
 	if !ok || !entry.failover() {
 		return nil
 	}
+	// When an extension RouteEngine produced an ordered failover plan for this
+	// request, honor that plan instead of static declaration order.
+	if resolution.RoutePlan != nil {
+		if len(resolution.RoutePlan.Failovers) == 0 {
+			return nil
+		}
+		out := make([]core.ModelSelector, len(resolution.RoutePlan.Failovers))
+		copy(out, resolution.RoutePlan.Failovers)
+		return out
+	}
 	seen := map[string]struct{}{resolution.ResolvedQualifiedModel(): {}}
 	chain := make([]core.ModelSelector, 0, len(entry.targets))
 	for _, leaf := range snap.leafTargets(entry, s.catalog) {

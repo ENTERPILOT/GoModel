@@ -1,6 +1,90 @@
 package usage
 
-import "github.com/enterpilot/gomodel/internal/core"
+import (
+	"strings"
+	"time"
+
+	"github.com/enterpilot/gomodel/internal/core"
+)
+
+// ResolveRoutingBaselinePricing resolves pricing metadata for a counterfactual
+// routing baseline model ("provider/model" or an unqualified model name falling
+// back to fallbackPricingProvider).
+func ResolveRoutingBaselinePricing(resolver PricingResolver, baselineModel, fallbackPricingProvider string) *core.ModelPricing {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if resolver == nil || baselineModel == "" {
+		return nil
+	}
+	if prov, model, hasProv := strings.Cut(baselineModel, "/"); hasProv {
+		prov = strings.TrimSpace(prov)
+		model = strings.TrimSpace(model)
+		if prov != "" && model != "" {
+			return resolver.ResolvePricing(model, prov)
+		}
+	}
+	return resolver.ResolvePricing(baselineModel, strings.TrimSpace(fallbackPricingProvider))
+}
+
+// ApplyRoutingSavings computes the counterfactual savings of routing a request
+// to entry.Model instead of baselineModel: max(0, baselineTotalCost - actualTotalCost - classifierCostUSD).
+// It reuses CalculateGranularCost against the request's actual token segments
+// and endpoint pricing so cache-hit ratios and endpoint rates are reflected fairly.
+func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64) {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if entry == nil || baselineModel == "" {
+		return
+	}
+	entry.RoutingBaselineModel = baselineModel
+	entry.RoutingCostSaved = routingCostSaved(
+		entry.Timestamp,
+		entry.Endpoint,
+		entry.Provider,
+		entry.InputTokens,
+		entry.OutputTokens,
+		entry.RawData,
+		entry.TotalCost,
+		baselineModel,
+		baselinePricing,
+		classifierCostUSD,
+	)
+}
+
+func routingCostSaved(
+	timestamp time.Time,
+	endpoint string,
+	fallbackProvider string,
+	inputTokens, outputTokens int,
+	rawData map[string]any,
+	actualTotalCost *float64,
+	baselineModel string,
+	baselinePricing *core.ModelPricing,
+	classifierCostUSD float64,
+) *float64 {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if baselineModel == "" || baselinePricing == nil || actualTotalCost == nil || !isFiniteCost(*actualTotalCost) {
+		return nil
+	}
+	if classifierCostUSD < 0 || !isFiniteCost(classifierCostUSD) {
+		classifierCostUSD = 0
+	}
+	baselineProvider := fallbackProvider
+	if prov, _, ok := strings.Cut(baselineModel, "/"); ok && strings.TrimSpace(prov) != "" {
+		baselineProvider = strings.TrimSpace(prov)
+	}
+	effective := pricingForEndpoint(baselinePricing.AtTime(timestamp), endpoint)
+	if effective == nil {
+		return nil
+	}
+	baseline := CalculateGranularCost(inputTokens, outputTokens, rawData, baselineProvider, effective)
+	if baseline.TotalCost == nil || !isFiniteCost(*baseline.TotalCost) {
+		return nil
+	}
+	saved := *baseline.TotalCost - *actualTotalCost - classifierCostUSD
+	if saved < 0 {
+		saved = 0
+	}
+	return &saved
+}
 
 // ApplyRewriteSavings folds a request-rewrite savings estimate into a usage
 // entry: RewriteTokensSaved always, and RewriteCostSaved when the request's

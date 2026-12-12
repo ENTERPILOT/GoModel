@@ -10,6 +10,7 @@ func JoinHooks(hooks ...Hooks) Hooks {
 	var ends []func(ctx context.Context, info ResponseInfo)
 	var firstChunks []func(ctx context.Context, info ResponseInfo)
 	var empties []func(ctx context.Context, info ResponseInfo)
+	var streamCloses []func(ctx context.Context, info StreamCloseInfo)
 	var emptyResponses []func(ctx context.Context, info EmptyResponseInfo)
 	for _, h := range hooks {
 		if h.OnRequestStart != nil {
@@ -23,6 +24,9 @@ func JoinHooks(hooks ...Hooks) Hooks {
 		}
 		if h.OnStreamEmpty != nil {
 			empties = append(empties, h.OnStreamEmpty)
+		}
+		if h.OnStreamClose != nil {
+			streamCloses = append(streamCloses, h.OnStreamClose)
 		}
 		if h.OnEmptyResponse != nil {
 			emptyResponses = append(emptyResponses, h.OnEmptyResponse)
@@ -64,6 +68,15 @@ func JoinHooks(hooks ...Hooks) Hooks {
 		joined.OnStreamEmpty = func(ctx context.Context, info ResponseInfo) {
 			for _, empty := range empties {
 				empty(ctx, info)
+			}
+		}
+	}
+	if len(streamCloses) == 1 {
+		joined.OnStreamClose = streamCloses[0]
+	} else if len(streamCloses) > 1 {
+		joined.OnStreamClose = func(ctx context.Context, info StreamCloseInfo) {
+			for _, closeFn := range streamCloses {
+				closeFn(ctx, info)
 			}
 		}
 	}

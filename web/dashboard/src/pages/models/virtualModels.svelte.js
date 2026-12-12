@@ -3,6 +3,7 @@
 // The editor form lives in virtualModelEditor.svelte.js.
 
 import { errorMessage, getJSON, sendJSON } from "$lib/api/client.js";
+import { extensionManifest } from "$ext";
 import { flash } from "$lib/stores/flash.svelte.js";
 import { access } from "$lib/stores/access.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
@@ -326,7 +327,10 @@ class VirtualModelsStore {
 
     this.rowTogglingKey = row.key;
 
-    const payload = buildAliasTogglePayload(alias);
+    const payload = buildAliasTogglePayload(
+      alias,
+      extensionManifest.vmStrategies,
+    );
     try {
       const result = await sendJSON("/admin/virtual-models", "PUT", payload, {
         label: "alias state",

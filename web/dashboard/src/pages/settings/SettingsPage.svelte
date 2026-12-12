@@ -8,6 +8,7 @@
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { access } from "$lib/stores/access.svelte.js";
+  import { extensionManifest } from "$ext";
   import { appVersion } from "$lib/api/paths.js";
   import UpdateBanner from "$lib/components/molecules/UpdateBanner.svelte";
   import LocaleSelector from "$lib/components/molecules/LocaleSelector.svelte";
@@ -56,6 +57,18 @@
       {/if}
       {#if access.canGlobally("usage:write")}<PricingRecalculation />{/if}
       {#if access.canGlobally("providers:write")}<RuntimeRefresh />{/if}
+      {#each extensionManifest.settingsSections || [] as section (section.id)}
+        {@const SectionComponent = section.Component}
+        {@const allowed =
+          !section.permission ||
+          (section.global
+            ? access.canGlobally(section.permission)
+            : access.can(section.permission))}
+        {@const shown = !section.visible || section.visible()}
+        {#if SectionComponent && allowed && shown}
+          <SectionComponent />
+        {/if}
+      {/each}
     {/if}
   </div>
 

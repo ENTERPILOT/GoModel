@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -23,8 +24,11 @@ type StreamUsageObserver struct {
 	authKeyID       string
 	labels          []string
 	operation       *core.GenAIOperation
-	rewriteSaved    int
-	costReport      *CostReport
+	rewriteSaved          int
+	routingBaselineModel  string
+	routingClassifierCost float64
+	outputTokenCounter    *atomic.Int64
+	costReport            *CostReport
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -105,6 +109,25 @@ func (o *StreamUsageObserver) SetRewriteTokensSaved(tokensSaved int) {
 		return
 	}
 	o.rewriteSaved = tokensSaved
+}
+
+// SetRoutingSavings attaches the routing baseline model and internal classifier
+// cost so the usage entry extracted from the stream computes net routing savings.
+func (o *StreamUsageObserver) SetRoutingSavings(baselineModel string, classifierCostUSD float64) {
+	if o == nil {
+		return
+	}
+	o.routingBaselineModel = strings.TrimSpace(baselineModel)
+	o.routingClassifierCost = classifierCostUSD
+}
+
+// SetOutputTokenCounter attaches an atomic counter updated with observed output
+// tokens so stream-close telemetry hooks can compute streaming throughput (TPOT).
+func (o *StreamUsageObserver) SetOutputTokenCounter(counter *atomic.Int64) {
+	if o == nil {
+		return
+	}
+	o.outputTokenCounter = counter
 }
 
 // SetCostReport makes the observer report the cost of the usage it has seen
@@ -341,6 +364,13 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 			pricing = pricingArgs[0]
 		}
 		ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
+		if o.routingBaselineModel != "" {
+			baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routingBaselineModel, o.pricingProvider())
+			ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost)
+		}
+		if o.outputTokenCounter != nil && entry.OutputTokens > 0 {
+			o.outputTokenCounter.Store(int64(entry.OutputTokens))
+		}
 	}
 	return entry
 }

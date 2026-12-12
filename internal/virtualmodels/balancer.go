@@ -58,7 +58,7 @@ func (r *roundRobin) prune(active map[string]*redirectEntry) {
 // one of the chain entry is on: an allowlist may grant the request by that
 // name. path, when not nil, collects the virtual models the chosen route
 // passes through.
-func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, sessionID string, path *[]string) (core.ModelSelector, bool) {
+func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, sessionID string, path *[]string) (core.ModelSelector, *core.ResolvedRoutePlan, bool) {
 	if path != nil {
 		*path = append(*path, entry.vm.Source)
 	}
@@ -71,9 +71,10 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		// name falling through to "model not found".
 		available := snap.viableTargets(entry, s.catalog, nil)
 		if len(available) == 0 {
-			return core.ModelSelector{}, false
+			return core.ModelSelector{}, nil, false
 		}
-		return s.concreteTarget(ctx, snap, requested, entry, available[0], sessionID, path)
+		sel, plan, ok := s.concreteTarget(ctx, snap, requested, entry, available[0], sessionID, path)
+		return sel, plan, ok
 	}
 	// Prefer targets with live rate-limit capacity. When every live target is
 	// saturated, fall back to the first declared one: the request then reaches
@@ -84,29 +85,27 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		// This target is selected only to reach admission and produce the 429.
 		// Do not run affinity resolution: a transient capacity burst must not
 		// discard or replace the target that actually served the session.
-		return s.concreteTarget(ctx, snap, requested, entry, supported[0], sessionID, path)
+		sel, plan, ok := s.concreteTarget(ctx, snap, requested, entry, supported[0], sessionID, path)
+		return sel, plan, ok
 	}
 
-	// selectorChoice consults the route selector, reporting false when there
-	// is nothing to consult or the selector had no usable answer. It is kept
-	// out of pick so the affinity path can tell a decline from an answer: on
-	// a decline core's own pin governs, and the round-robin fallback must not
-	// run — and so must not consume a rotation slot — while a viable pin
-	// exists. A single viable target needs no strategy at all, so an alias
-	// and a one-target-available redirect behave identically with and without
-	// a selector installed.
-	selectorChoice := func(pinned string) (resolvedTarget, bool) {
+	// selectorChoice consults either a registered ext.RouteEngine or a
+	// routing-strategy plugin. Engine strategies receive flattened leaves
+	// (even with one target, so consistent headers/traces can be produced),
+	// while plugins require at least two targets.
+	selectorChoice := func(pinned string) (resolvedTarget, *core.ResolvedRoutePlan, bool) {
+		strategy := normalizeStrategy(entry.strategy)
+		if _, isEngine := s.lookupRouteEngine(strategy); isEngine {
+			return s.engineRoute(ctx, snap, entry, sessionID, pinned, pool, allowed)
+		}
 		if len(pool) == 1 {
-			return resolvedTarget{}, false
+			return resolvedTarget{}, nil, false
 		}
-		switch normalizeStrategy(entry.strategy) {
-		case StrategyAdaptive:
-			return s.adaptiveTarget(entry, sessionID, pinned, pool)
-		case StrategyPlugin:
-			return s.pluginTarget(ctx, entry, sessionID, pinned, pool)
-		default:
-			return resolvedTarget{}, false
+		if strategy == StrategyPlugin {
+			target, ok := s.pluginTarget(ctx, entry, sessionID, pinned, pool)
+			return target, nil, ok
 		}
+		return resolvedTarget{}, nil, false
 	}
 
 	// pick applies the redirect's strategy to the viable pool. A single viable
@@ -124,8 +123,7 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		case StrategyCost:
 			return s.cheapestTarget(snap, entry, pool, allowed)
 		default:
-			// Round robin, and adaptive or plugin whose selector had no
-			// usable answer.
+			// Round robin, or an extension/plugin strategy that declined.
 			return pool[weightedIndex(pool, s.balancer.next(entry.vm.Source))]
 		}
 	}
@@ -136,40 +134,39 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	affinity := sessionID != "" && entry.sessionAffinity() && len(entry.targets) > 1
 	if affinity {
 		viable := func(candidate string) bool {
-			_, ok := poolTarget(pool, candidate)
-			return ok
+			if _, ok := poolTarget(pool, candidate); ok {
+				return true
+			}
+			// Flattened leaf pins for chained engine routes.
+			for _, leaf := range s.flattenEngineLeaves(snap, entry, pool, allowed) {
+				if leaf.qualified == candidate {
+					return true
+				}
+			}
+			return false
 		}
 		pinned, hasPin := s.sticky.lookup(entry.vm.Source, sessionID, viable)
 
-		// Whether a pin still holds is a health question, and under the
-		// adaptive strategy the selector is the only party that can answer
-		// it: core's own test is candidate membership, which a target that
-		// is timing out or serving 429s keeps passing. So the selector is
-		// handed the pin and consulted on every request instead of being
-		// skipped while one exists. Without this an agent session — one
-		// session id, thousands of requests — pins on its first request and
-		// then rides a failing target for the pin's whole lifetime, visible
-		// only as latency and wasted upstream spend because failover still
-		// returns 200s to the client.
-		//
-		// Selection may read the model catalog, so it stays outside the
-		// sticky lock; repin then commits against the pin the selector was
-		// shown, so two concurrent requests of one session leave together on
-		// one target instead of each committing its own answer.
-		if choice, ok := selectorChoice(pinned); ok {
+		if choice, plan, ok := selectorChoice(pinned); ok {
 			qualified := s.sticky.repin(entry.vm.Source, sessionID, pinned, choice.qualified)
+			if plan != nil {
+				// Engine already resolved a concrete leaf target.
+				if qualified == choice.qualified {
+					return choice.selector, plan, true
+				}
+				for _, leaf := range s.flattenEngineLeaves(snap, entry, pool, allowed) {
+					if leaf.qualified == qualified {
+						return leaf.selector, plan, true
+					}
+				}
+				return choice.selector, plan, true
+			}
 			if target, found := poolTarget(pool, qualified); found {
 				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
 			}
 			return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
 		}
 
-		// No selector answer — a decline, a panic, an answer outside the pool,
-		// or simply a non-adaptive strategy — so core's own affinity governs.
-		// Returning the pin here rather than below matters: the round-robin
-		// fallback inside pick would advance the shared rotation counter for a
-		// choice that is about to be discarded, quietly changing which target
-		// the next new session receives.
 		if hasPin {
 			if target, found := poolTarget(pool, pinned); found {
 				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
@@ -188,7 +185,10 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 		}
 		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
 	}
-	if choice, ok := selectorChoice(""); ok {
+	if choice, plan, ok := selectorChoice(""); ok {
+		if plan != nil {
+			return choice.selector, plan, true
+		}
 		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
 	}
 	return s.concreteTarget(ctx, snap, requested, entry, pick(), sessionID, path)
@@ -212,13 +212,13 @@ func pinCandidate(entry *redirectEntry, choice string) string {
 // execute: the target itself, or — when it names another virtual model — that
 // redirect's own balanced resolution. Chains are acyclic and bounded by
 // construction (see validateChains), so the recursion terminates.
-func (s *Service) concreteTarget(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, target resolvedTarget, sessionID string, path *[]string) (core.ModelSelector, bool) {
+func (s *Service) concreteTarget(ctx context.Context, snap *snapshot, requested string, entry *redirectEntry, target resolvedTarget, sessionID string, path *[]string) (core.ModelSelector, *core.ResolvedRoutePlan, bool) {
 	inner, ok := snap.chained(entry.vm.Source, target)
 	if !ok {
-		return target.selector, true
+		return target.selector, nil, true
 	}
 	if !inner.vm.Enabled {
-		return core.ModelSelector{}, false
+		return core.ModelSelector{}, nil, false
 	}
 	return s.balancedResolution(ctx, snap, requested, inner, sessionID, path)
 }

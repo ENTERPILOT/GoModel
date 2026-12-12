@@ -230,7 +230,7 @@ func TestRedirectEntry_FollowsFailover(t *testing.T) {
 		{"failover", redirectEntry{strategy: StrategyFailover, targets: two}, true},
 		{"affinity off", redirectEntry{vm: VirtualModel{SessionAffinity: &off}, strategy: StrategyFailover, targets: two}, false},
 		{"single target", redirectEntry{strategy: StrategyFailover, targets: two[:1]}, false},
-		{"adaptive owns affinity", redirectEntry{strategy: StrategyAdaptive, targets: two}, false},
+		{"engine owns affinity", redirectEntry{strategy: "intelligent", targets: two}, false},
 		{"plugin owns affinity", redirectEntry{strategy: StrategyPlugin, targets: two}, false},
 	}
 	for _, tt := range tests {

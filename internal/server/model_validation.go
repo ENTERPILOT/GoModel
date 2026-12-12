@@ -2,6 +2,7 @@ package server
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/labstack/echo/v5"
 	"github.com/tidwall/gjson"
@@ -150,7 +151,11 @@ func storeWorkflow(c *echo.Context, workflow *core.Workflow) {
 	// again after preparation; skip the context wrap (and request copy) when
 	// the context already carries this exact workflow.
 	if ctx := c.Request().Context(); core.GetWorkflow(ctx) != workflow {
-		c.SetRequest(c.Request().WithContext(core.WithWorkflow(ctx, workflow)))
+		nextCtx := core.WithWorkflow(ctx, workflow)
+		if core.StreamOutputTokensFromContext(nextCtx) == nil {
+			nextCtx = core.WithStreamOutputTokens(nextCtx, &atomic.Int64{})
+		}
+		c.SetRequest(c.Request().WithContext(nextCtx))
 	}
 	requestlog.EnrichEntryWithWorkflow(c, workflow)
 }

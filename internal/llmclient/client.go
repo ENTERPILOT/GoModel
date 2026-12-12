@@ -40,6 +40,7 @@ type ResponseInfo struct {
 	Method          string        // HTTP method
 	StatusCode      int           // HTTP status code (0 if network error)
 	Duration        time.Duration // Request duration
+	RetryAfter      time.Duration // Parsed Retry-After / reset duration when reported by upstream
 	Stream          bool          // Whether this was a streaming request
 	StreamUncertain bool          // Whether request stream intent was unknown at dispatch
 	Error           error         // Error if request failed (nil on success)
@@ -76,6 +77,11 @@ type Hooks struct {
 	// it. Error carries the read error, io.EOF for a clean empty stream.
 	OnStreamEmpty func(ctx context.Context, info ResponseInfo)
 
+	// OnStreamClose is called once when a streaming response body closes or
+	// terminates with a read error. BodyDuration measures the time elapsed
+	// from stream establishment to close.
+	OnStreamClose func(ctx context.Context, info StreamCloseInfo)
+
 	// OnEmptyResponse is called when a buffered inference call succeeded at
 	// the HTTP level but its normalized response carries no choices, output,
 	// or usage. The provider router fires it after decoding, so it follows
@@ -89,6 +95,18 @@ const (
 	EmptyReasonNoOutput  = "no_output"  // completed Responses API call with no output items
 	EmptyReasonNoUsage   = "no_usage"   // content returned without any token usage
 )
+
+// StreamCloseInfo describes the completion of a streaming response body.
+type StreamCloseInfo struct {
+	Provider     string
+	ProviderType string
+	Model        string
+	Operation    string
+	Endpoint     string
+	BodyDuration time.Duration
+	OutputTokens int
+	Error        error
+}
 
 // EmptyResponseInfo describes a provider response that returned 200 without
 // usable content or usage.

@@ -292,10 +292,10 @@ func TestChain_MutualMigratedFailoverRulesLoad(t *testing.T) {
 
 	b, ok := failoverModel("groq/llama", []string{"openai/gpt-4o"}, true)
 	require.True(t, ok)
-	_, err := buildSnapshot([]VirtualModel{a, b}, true)
+	_, err := buildSnapshot([]VirtualModel{a, b}, true, nil)
 	require.NoError(t, err)
 
-	snap, _ := buildSnapshot([]VirtualModel{a, b}, true)
+	snap, _ := buildSnapshot([]VirtualModel{a, b}, true, nil)
 	err = validateChains(&snap)
 	require.NoError(t, err)
 }

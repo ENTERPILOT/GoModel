@@ -17,6 +17,8 @@ type resolvedTarget struct {
 	weight    float64
 	// effort is the reasoning effort the redirect forces on this target.
 	effort string
+	// meta carries optional per-target extension metadata.
+	meta map[string]any
 	// explicitProvider records that the declaration named a provider. A
 	// bare "a/b" model may be a slash-shaped model id or a slash-named virtual
 	// model, so only an explicit provider pins the target to a concrete model.
@@ -51,10 +53,11 @@ func (e *redirectEntry) followsFailover() bool {
 		return false
 	}
 	switch normalizeStrategy(e.strategy) {
-	case StrategyAdaptive, StrategyPlugin:
-		return false
-	default:
+	case StrategyRoundRobin, StrategyCost, StrategyFailover:
 		return true
+	default:
+		// Plugin and extension route engines own their session pins.
+		return false
 	}
 }
 
@@ -120,7 +123,7 @@ func emptySnapshot(defaultEnable bool) snapshot {
 // buildSnapshot normalizes and indexes all rows. It returns an error when a row
 // fails normalization, which lets Upsert/Delete validate a candidate set before
 // committing it.
-func buildSnapshot(rows []VirtualModel, defaultEnable bool) (snapshot, error) {
+func buildSnapshot(rows []VirtualModel, defaultEnable bool, allowedRowStrategy func(VirtualModel) bool) (snapshot, error) {
 	next := emptySnapshot(defaultEnable)
 	next.redirects = make(map[string]*redirectEntry, len(rows))
 	next.order = make([]string, 0, len(rows))
@@ -128,7 +131,12 @@ func buildSnapshot(rows []VirtualModel, defaultEnable bool) (snapshot, error) {
 
 	for _, row := range rows {
 		if row.IsRedirect() {
-			normalized, selectors, err := normalizeRedirect(row)
+			var allowed func(string) bool
+			if allowedRowStrategy != nil {
+				rowCopy := row
+				allowed = func(string) bool { return allowedRowStrategy(rowCopy) }
+			}
+			normalized, selectors, err := normalizeRedirect(row, allowed)
 			if err != nil {
 				return snapshot{}, fmt.Errorf("load virtual model %q: %w", row.Source, err)
 			}
@@ -139,6 +147,7 @@ func buildSnapshot(rows []VirtualModel, defaultEnable bool) (snapshot, error) {
 					qualified:        selector.QualifiedModel(),
 					weight:           normalized.Targets[i].Weight,
 					effort:           normalized.Targets[i].ReasoningEffort,
+					meta:             cloneStrategyConfig(normalized.Targets[i].Meta),
 					explicitProvider: normalized.Targets[i].Provider != "",
 				}
 			}

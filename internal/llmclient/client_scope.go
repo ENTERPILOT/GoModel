@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,6 +122,7 @@ func (c *Client) finishRequest(scope requestScope, statusCode int, err error) {
 		Method:            scope.requestInfo.Method,
 		StatusCode:        statusCode,
 		Duration:          time.Since(scope.startedAt),
+		RetryAfter:        parseRetryAfter(err),
 		Stream:            scope.requestInfo.Stream,
 		StreamUncertain:   scope.requestInfo.StreamUncertain,
 		Error:             err,
@@ -165,10 +167,31 @@ func (c *Client) finishStreamEmpty(scope requestScope, statusCode int, err error
 	})
 }
 
+func (c *Client) finishStreamClose(scope requestScope, bodyDuration time.Duration, err error) {
+	if c.config.Hooks.OnStreamClose == nil {
+		return
+	}
+	var outputTokens int
+	if counter := core.StreamOutputTokensFromContext(scope.ctx); counter != nil {
+		outputTokens = int(counter.Load())
+	}
+	c.config.Hooks.OnStreamClose(scope.ctx, StreamCloseInfo{
+		Provider:     c.config.ProviderName,
+		ProviderType: scope.requestInfo.ProviderType,
+		Model:        scope.requestInfo.Model,
+		Operation:    scope.requestInfo.Operation,
+		Endpoint:     scope.requestInfo.Endpoint,
+		BodyDuration: bodyDuration,
+		OutputTokens: outputTokens,
+		Error:        err,
+	})
+}
+
 func (c *Client) observeFirstChunk(scope requestScope, resp *http.Response, stream bool) {
 	if resp == nil || resp.Body == nil || !stream {
 		return
 	}
+	establishedAt := time.Now()
 	resp.Body = &firstChunkReadCloser{
 		ReadCloser: resp.Body,
 		onFirstChunk: func() {
@@ -177,16 +200,23 @@ func (c *Client) observeFirstChunk(scope requestScope, resp *http.Response, stre
 		onEmpty: func(err error) {
 			c.finishStreamEmpty(scope, resp.StatusCode, err)
 		},
+		onClose: func(readErr error) {
+			c.finishStreamClose(scope, time.Since(establishedAt), readErr)
+		},
 	}
 }
 
 // firstChunkReadCloser reports the first moment a stream body delivers bytes,
-// or that it ended before delivering any. Exactly one of the two fires.
+// or that it ended before delivering any, plus terminal stream closure.
 type firstChunkReadCloser struct {
 	io.ReadCloser
 	once         sync.Once
+	closeOnce    sync.Once
+	mu           sync.Mutex
+	readErr      error
 	onFirstChunk func()
 	onEmpty      func(err error)
+	onClose      func(readErr error)
 }
 
 func (r *firstChunkReadCloser) Read(p []byte) (int, error) {
@@ -197,7 +227,58 @@ func (r *firstChunkReadCloser) Read(p []byte) (int, error) {
 	case err != nil:
 		r.once.Do(func() { r.onEmpty(err) })
 	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.mu.Lock()
+		if r.readErr == nil {
+			r.readErr = err
+		}
+		r.mu.Unlock()
+	}
 	return n, err
+}
+
+func (r *firstChunkReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	r.closeOnce.Do(func() {
+		if r.onClose == nil {
+			return
+		}
+		r.mu.Lock()
+		terminal := r.readErr
+		r.mu.Unlock()
+		r.onClose(terminal)
+	})
+	return err
+}
+
+// parseRetryAfter extracts an upstream Retry-After (seconds or HTTP-date) or
+// rate-limit reset duration from a GatewayError's captured response headers.
+func parseRetryAfter(err error) time.Duration {
+	if err == nil {
+		return 0
+	}
+	var gatewayErr *core.GatewayError
+	if !errors.As(err, &gatewayErr) || gatewayErr == nil || len(gatewayErr.ResponseHeaders) == 0 {
+		return 0
+	}
+	if raw := strings.TrimSpace(gatewayErr.ResponseHeaders.Get("Retry-After")); raw != "" {
+		if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
+			return time.Duration(secs * float64(time.Second))
+		}
+		if ts, parseErr := http.ParseTime(raw); parseErr == nil {
+			if d := time.Until(ts); d > 0 {
+				return d
+			}
+		}
+	}
+	for _, key := range []string{"x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"} {
+		if raw := strings.TrimSpace(gatewayErr.ResponseHeaders.Get(key)); raw != "" {
+			if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
+				return d
+			}
+		}
+	}
+	return 0
 }
 
 // completeScope is the standard terminal step for a request that has passed

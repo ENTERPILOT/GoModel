@@ -55,12 +55,13 @@ type recalculationEntry struct {
 	Provider           string
 	ProviderName       string
 	Endpoint           string
-	InputTokens        int
-	OutputTokens       int
-	TotalTokens        int
-	RewriteTokensSaved int
-	RawData            map[string]any
-	Caveat             string
+	InputTokens          int
+	OutputTokens         int
+	TotalTokens          int
+	RewriteTokensSaved   int
+	RoutingBaselineModel string
+	RawData              map[string]any
+	Caveat               string
 
 	// CacheType and MarkupPercent are the stored row values; the billed cost
 	// is recomputed from the new total cost with the markup the row was
@@ -78,6 +79,7 @@ type recalculationUpdate struct {
 	OutputCost       *float64
 	TotalCost        *float64
 	RewriteCostSaved *float64
+	RoutingCostSaved *float64
 	BilledCost       *float64
 	// KeepBilledCost leaves the stored billed cost unchanged (billing is
 	// off), so BilledCost is not written.
@@ -98,8 +100,12 @@ func normalizedRecalculatePricingParams(params RecalculatePricingParams) Recalcu
 func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) recalculationUpdate {
 	pricingProvider := effectiveRecalculationPricingProvider(entry.Provider, entry.ProviderName)
 	var pricing *core.ModelPricing
+	var baselinePricing *core.ModelPricing
 	if resolver != nil {
 		pricing = resolver.ResolvePricing(entry.Model, pricingProvider)
+		if entry.RoutingBaselineModel != "" {
+			baselinePricing = ResolveRoutingBaselinePricing(resolver, entry.RoutingBaselineModel, pricingProvider)
+		}
 	}
 	effectivePricing := pricingForEndpoint(pricing.AtTime(entry.Timestamp), entry.Endpoint)
 	outputTokens := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
@@ -125,6 +131,18 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			result.InputCost,
 			effectivePricing,
 			entry.RewriteTokensSaved,
+		),
+		RoutingCostSaved: routingCostSaved(
+			entry.Timestamp,
+			entry.Endpoint,
+			entry.Provider,
+			entry.InputTokens,
+			outputTokens,
+			entry.RawData,
+			result.TotalCost,
+			entry.RoutingBaselineModel,
+			baselinePricing,
+			0,
 		),
 		BilledCost:     entryBilledCost(entry, result.TotalCost),
 		KeepBilledCost: !entry.Billing.Enabled,

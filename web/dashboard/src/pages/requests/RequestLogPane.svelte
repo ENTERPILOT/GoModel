@@ -13,6 +13,7 @@
   } from "./conversation-helpers.js";
   import { loadMedia } from "./media-loader.js";
   import { fetchMediaBlob } from "$lib/api/media.js";
+  import { extensionManifest } from "$ext";
   import * as m from "$lib/paraglide/messages.js";
 
   let { pane } = $props();
@@ -114,6 +115,12 @@
         <span class="request-log-pane-model-strip-label">{m.requests_model_strip_tried()}</span>
         <span class="mono">{pane.modelStrip.tried}</span>
       </button>
+    </div>
+  {/if}
+  {#if pane?.entry?.data?.routing_trace && extensionManifest.RequestTraceComponent}
+    {@const TraceComponent = extensionManifest.RequestTraceComponent}
+    <div class="request-log-pane-routing-trace">
+      <TraceComponent trace={pane.entry.data.routing_trace} entry={pane.entry} />
     </div>
   {/if}
   {#if pane.showErrorMessage}
@@ -279,7 +286,10 @@
     }
   }
 
-  .request-log-pane-split .request-log-pane-block-error, .request-log-pane-split .request-log-pane-empty, .request-log-pane-split .request-log-size-warning {
+  .request-log-pane-split .request-log-pane-block-error,
+  .request-log-pane-split .request-log-pane-empty,
+  .request-log-pane-split .request-log-size-warning,
+  .request-log-pane-routing-trace {
     grid-column: 1 / -1;
   }
 

@@ -39,7 +39,7 @@ type bootstrap struct {
 	customerMarkupsEnabled bool
 	invoiceExportEnabled   bool
 	billedBudgetsEnabled   bool
-	routeSelector          ext.RouteSelector
+	routeEngines           []ext.RouteEngine
 	requestHealth          *health.Tracker
 
 	// Produced by the catalog phases for the server phases.

@@ -249,6 +249,19 @@ class PlaygroundStore {
       };
       const res = await apiFetch(endpoint.path, options);
       meta.status = res.status;
+      const routeHeaders = {};
+      if (res.headers && typeof res.headers.forEach === "function") {
+        res.headers.forEach((value, key) => {
+          const lower = String(key || "").toLowerCase();
+          if (lower.startsWith("x-gomodel-route-")) {
+            routeHeaders[lower] = value;
+          }
+        });
+      }
+      if (Object.keys(routeHeaders).length > 0) {
+        assistant.routeHeaders = routeHeaders;
+        meta.routeHeaders = routeHeaders;
+      }
       if (!res.ok) {
         let payload = null;
         try {

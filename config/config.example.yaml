@@ -112,7 +112,7 @@ models:
 #       min_p: 0.0
 #       repetition_penalty: 1.0
 #   - source: smart # weighted round-robin load balancer
-#     strategy: round_robin # round_robin (default) | cost | failover | adaptive (uses a routing extension when registered; otherwise falls back to round_robin) | plugin (see smart-router below)
+#     strategy: round_robin # round_robin (default) | cost | failover | plugin (see smart-router below) | or a registered extension strategy
 #     targets:
 #       - { model: openai/gpt-4o, weight: 2 }
 #       - { model: anthropic/claude-sonnet-4-6 }

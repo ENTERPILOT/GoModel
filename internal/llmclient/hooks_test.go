@@ -2,10 +2,14 @@ package llmclient
 
 import (
 	"context"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/internal/core"
 )
 
 func TestJoinHooksChainsCallbacks(t *testing.T) {
@@ -70,4 +74,20 @@ func TestJoinHooksSingleReusesCallback(t *testing.T) {
 
 	joined.OnRequestEnd(t.Context(), ResponseInfo{})
 	require.Equal(t, 1, called)
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	t.Run("seconds header", func(t *testing.T) {
+		err := core.NewProviderError("openai", http.StatusTooManyRequests, "rate limit", nil)
+		err.ResponseHeaders = http.Header{"Retry-After": []string{"12"}}
+		assert.Equal(t, 12*time.Second, parseRetryAfter(err))
+	})
+	t.Run("rate limit reset duration header", func(t *testing.T) {
+		err := core.NewProviderError("openai", http.StatusTooManyRequests, "rate limit", nil)
+		err.ResponseHeaders = http.Header{"X-Ratelimit-Reset-Requests": []string{"2.5s"}}
+		assert.Equal(t, 2500*time.Millisecond, parseRetryAfter(err))
+	})
+	t.Run("nil error returns zero", func(t *testing.T) {
+		assert.Zero(t, parseRetryAfter(nil))
+	})
 }

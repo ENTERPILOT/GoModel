@@ -531,6 +531,10 @@ func enrichEntryWithWorkflow(entry *LogEntry, workflow *core.Workflow) {
 		if providerName := strings.TrimSpace(workflow.Resolution.ProviderName); providerName != "" && !executedProviderName {
 			entry.ProviderName = providerName
 		}
+		if workflow.Resolution.RoutePlan != nil && workflow.Resolution.RoutePlan.Trace != nil {
+			data := ensureLogData(entry)
+			data.RoutingTrace = workflow.Resolution.RoutePlan.Trace
+		}
 		entry.AliasUsed = workflow.Resolution.AliasApplied
 	}
 	if versionID := strings.TrimSpace(workflow.WorkflowVersionID()); versionID != "" {

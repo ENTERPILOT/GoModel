@@ -8,6 +8,8 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import SearchSelect from "$lib/components/molecules/SearchSelect.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
+  import { extensionManifest } from "$ext";
+  import { resolveStrategyMeta } from "$lib/extensions/merge.js";
   import { virtualModelEditor as vm } from "./virtualModelEditor.svelte.js";
   import {
     moveFormTarget,
@@ -28,6 +30,8 @@
     // reasoningEffort is the effort forced on requests sent to this target;
     // empty keeps the virtual model's own, or the client's.
     reasoningEffort = $bindable(""),
+    // meta carries optional strategy-specific per-target metadata (e.g. tier hints).
+    meta = $bindable(null),
     id = undefined,
     placeholder = "openai/gpt-4o",
     showRemove = true,
@@ -41,11 +45,17 @@
   let moveHandle = $state(null);
 
   const showEffort = $derived(vmFormShowTargetEffort(vm.vmForm, reasoningEffort));
-  const showWeight = $derived(vmFormShowWeights(vm.vmForm));
+  const showWeight = $derived(
+    vmFormShowWeights(vm.vmForm, extensionManifest.vmStrategies),
+  );
+  const extStrategy = $derived(
+    resolveStrategyMeta(extensionManifest.vmStrategies, vm.vmForm.strategy),
+  );
+  const showExtBadge = $derived(Boolean(extStrategy?.TargetBadgeComponent));
   // A row that shows a column lays out as one: without a remove button it
   // keeps that button's width free, so its controls line up with the other
   // rows and with the column labels above them.
-  const showColumns = $derived(showEffort || showWeight);
+  const showColumns = $derived(showEffort || showWeight || showExtBadge);
 
   // After a keyboard move the editor asks for focus at the moved row's new
   // index; grab it here so repeated arrows walk the same model, not whatever
@@ -174,6 +184,19 @@
         aria-label={m.models_target_weight()}
       />
     </label>
+  {/if}
+  {#if extStrategy?.TargetBadgeComponent}
+    {@const TargetBadge = extStrategy.TargetBadgeComponent}
+    <TargetBadge
+      {model}
+      {provider}
+      {meta}
+      strategyConfig={vm.vmForm.strategy_config}
+      disabled={vm.vmFormManaged}
+      onchange={(nextMeta) => {
+        meta = nextMeta;
+      }}
+    />
   {/if}
   {#if showRemove}
     <TableActionButton

@@ -31,6 +31,12 @@ type RoutedModelResolver interface {
 	ResolveModelRouteForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, changed bool, err error)
 }
 
+// PlannedModelResolver is an optional RoutedModelResolver that also returns
+// the ResolvedRoutePlan produced by a registered ext.RouteEngine.
+type PlannedModelResolver interface {
+	ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, plan *core.ResolvedRoutePlan, changed bool, err error)
+}
+
 // ModelSlowdownResolver optionally resolves an extra-time factor for a
 // requested/resolved model pair. The context carries the effective user path.
 type ModelSlowdownResolver interface {

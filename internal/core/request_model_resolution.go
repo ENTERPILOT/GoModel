@@ -24,6 +24,9 @@ type RequestModelResolution struct {
 	// reach ResolvedSelector, outermost first. It is empty when no virtual
 	// model applied.
 	VirtualModelPath []string
+	// RoutePlan holds the ordered failover chain, counterfactual baseline,
+	// response headers, and decision trace produced by a registered ext.RouteEngine.
+	RoutePlan *ResolvedRoutePlan
 
 	// resolvedQualified and resolvedRoute memoize the derived selector strings
 	// (see CacheDerivedSelectors). cachedSelector and cachedProviderName record
@@ -44,6 +47,18 @@ type RequestModelResolution struct {
 type UpstreamTimeouts struct {
 	Timeout               time.Duration
 	ResponseHeaderTimeout time.Duration
+}
+
+// ResolvedRoutePlan carries the runtime routing outcome returned by an
+// ext.RouteEngine during virtual-model resolution.
+type ResolvedRoutePlan struct {
+	Strategy          string
+	Primary           ModelSelector
+	Failovers         []ModelSelector
+	BaselineModel     string
+	ClassifierCostUSD float64
+	ResponseHeaders   map[string]string
+	Trace             any
 }
 
 // CacheDerivedSelectors precomputes the strings returned by

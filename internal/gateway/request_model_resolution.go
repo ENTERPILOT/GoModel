@@ -89,7 +89,7 @@ func ResolveRequestModelWithAuthorizer(
 ) (*core.RequestModelResolution, error) {
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
-	resolvedSelector, route, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	resolvedSelector, route, routePlan, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
 	refreshed := false
 	if err != nil {
 		var refreshErr error
@@ -100,7 +100,7 @@ func ResolveRequestModelWithAuthorizer(
 		if !refreshed {
 			return nil, resolutionError(err)
 		}
-		resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+		resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 		if err != nil {
 			return nil, resolutionError(err)
 		}
@@ -121,7 +121,7 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
-				resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
@@ -140,7 +140,7 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
-				resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
@@ -164,6 +164,7 @@ func ResolveRequestModelWithAuthorizer(
 		ProviderName:     ResolvedProviderName(provider, resolvedSelector, ""),
 		AliasApplied:     aliasApplied,
 		VirtualModelPath: route,
+		RoutePlan:        routePlan,
 	}
 	if slowdownResolver, ok := resolver.(ModelSlowdownResolver); ok {
 		resolution.Slowdown = slowdownResolver.ResolveSlowdown(ctx, requested, resolvedSelector)
@@ -233,7 +234,7 @@ func ResolveExecutionSelector(
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
 ) (core.ModelSelector, bool, error) {
-	selector, _, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	selector, _, _, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
 	return selector, aliasApplied, err
 }
 
@@ -246,31 +247,32 @@ func ResolveExecutionRoute(
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
 ) (core.ModelSelector, []string, error) {
-	selector, route, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	selector, route, _, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
 	return selector, route, err
 }
 
 // resolveExecutionRoute is ResolveExecutionSelector that also returns the
-// virtual-model route a RoutedModelResolver reports.
+// virtual-model route and optional RoutePlan a resolver reports.
 func resolveExecutionRoute(
 	ctx context.Context,
 	provider core.RoutableProvider,
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
-) (core.ModelSelector, []string, bool, error) {
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
 	var (
 		resolvedSelector core.ModelSelector
 		route            []string
+		routePlan        *core.ResolvedRoutePlan
 		aliasApplied     bool
 		err              error
 	)
 
 	if resolver != nil {
-		resolvedSelector, route, aliasApplied, err = resolveRequestedModel(ctx, resolver, requested)
+		resolvedSelector, route, routePlan, aliasApplied, err = resolveRequestedModel(ctx, resolver, requested)
 		if err != nil {
-			return core.ModelSelector{}, nil, false, err
+			return core.ModelSelector{}, nil, nil, false, err
 		}
 		requested = core.NewRequestedModelSelector(resolvedSelector.QualifiedModel(), "")
 	}
@@ -280,33 +282,36 @@ func resolveExecutionRoute(
 		if err != nil {
 			if resolvedSelector != (core.ModelSelector{}) {
 				// Preserve alias targets so callers can refresh the concrete provider before retrying.
-				return resolvedSelector, route, aliasApplied, err
+				return resolvedSelector, route, routePlan, aliasApplied, err
 			}
-			return core.ModelSelector{}, nil, false, err
+			return core.ModelSelector{}, nil, nil, false, err
 		}
-		return providerSelector, route, aliasApplied || providerChanged, nil
+		return providerSelector, route, routePlan, aliasApplied || providerChanged, nil
 	}
 
 	if resolvedSelector != (core.ModelSelector{}) {
-		return resolvedSelector, route, aliasApplied, nil
+		return resolvedSelector, route, routePlan, aliasApplied, nil
 	}
 
 	resolvedSelector, err = requested.Normalize()
-	return resolvedSelector, route, aliasApplied, err
+	return resolvedSelector, route, routePlan, aliasApplied, err
 }
 
-// resolveRequestedModel resolves through a RoutedModelResolver or
-// UserPathModelResolver when the resolver implements one (applying
-// user_path-scoped redirects), falling back to the unscoped ModelResolver
-// otherwise. Only a RoutedModelResolver reports a route.
-func resolveRequestedModel(ctx context.Context, resolver ModelResolver, requested core.RequestedModelSelector) (core.ModelSelector, []string, bool, error) {
+// resolveRequestedModel resolves through a PlannedModelResolver,
+// RoutedModelResolver, or UserPathModelResolver when implemented, falling back
+// to the unscoped ModelResolver otherwise.
+func resolveRequestedModel(ctx context.Context, resolver ModelResolver, requested core.RequestedModelSelector) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	if planned, ok := resolver.(PlannedModelResolver); ok {
+		return planned.ResolveModelPlanForUserPath(ctx, requested)
+	}
 	if routed, ok := resolver.(RoutedModelResolver); ok {
-		return routed.ResolveModelRouteForUserPath(ctx, requested)
+		selector, route, changed, err := routed.ResolveModelRouteForUserPath(ctx, requested)
+		return selector, route, nil, changed, err
 	}
 	if scoped, ok := resolver.(UserPathModelResolver); ok {
 		selector, changed, err := scoped.ResolveModelForUserPath(ctx, requested)
-		return selector, nil, changed, err
+		return selector, nil, nil, changed, err
 	}
 	selector, changed, err := resolver.ResolveModel(requested)
-	return selector, nil, changed, err
+	return selector, nil, nil, changed, err
 }

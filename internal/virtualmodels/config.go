@@ -73,6 +73,7 @@ func configTargets(entry config.VirtualModelConfig) []Target {
 				Model:           target.Model,
 				Weight:          target.Weight,
 				ReasoningEffort: target.ReasoningEffort,
+				Meta:            cloneStrategyConfig(target.Meta),
 			})
 		}
 		return targets

@@ -85,6 +85,11 @@ func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelR
 		c.SetRequest(c.Request().WithContext(ctx))
 		requestlog.EnrichEntryWithWorkflow(c, &cloned)
 	}
+	if resolution.RoutePlan != nil && len(resolution.RoutePlan.ResponseHeaders) > 0 {
+		for k, v := range resolution.RoutePlan.ResponseHeaders {
+			c.Response().Header().Set(k, v)
+		}
+	}
 	if env := core.GetWhiteBoxPrompt(ctx); env != nil {
 		env.RouteHints.Model = resolution.ResolvedSelector.Model
 		env.RouteHints.Provider = resolution.ResolvedSelector.Provider

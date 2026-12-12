@@ -80,6 +80,9 @@ func (b *bootstrap) initModelCatalog() error {
 	if app.routeStrategies != nil {
 		vmOptions = append(vmOptions, virtualmodels.WithRouteResolver(app.routeStrategies))
 	}
+	if len(b.routeEngines) > 0 {
+		vmOptions = append(vmOptions, virtualmodels.WithRouteEngines(b.routeEngines))
+	}
 	virtualModelsResult, err := virtualmodels.New(b.ctx, b.appCfg, app.storage, providerResult.Registry, declaredProviders, vmOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize virtual models: %w", err)
@@ -109,13 +112,6 @@ func (b *bootstrap) initModelCatalog() error {
 	// A target is compared with the selector its request runs on, so the
 	// access checks resolve target names the way the router does.
 	vm.SetTargetRouter(providerResult.Router.ResolveModel)
-
-	// Redirects with the adaptive strategy delegate target choice to the
-	// extension route selector; without one they fall back to round robin
-	// inside the balancer, so the strategy stays valid in plain core builds.
-	if b.routeSelector != nil {
-		vm.SetRouteSelector(b.routeSelector)
-	}
 
 	// Subject-side model access: auth key and user-path allowlists narrow what
 	// the model-side policy rows expose, so one authorizer answers both.

@@ -675,6 +675,10 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			usageObserver.SetLabels(core.RequestLabelsFromContext(c.Request().Context()))
 			usageObserver.SetGenAIOperation(core.GenAIOperationFromContext(c.Request().Context()))
 			usageObserver.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
+			if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil {
+				usageObserver.SetRoutingSavings(workflow.Resolution.RoutePlan.BaselineModel, workflow.Resolution.RoutePlan.ClassifierCostUSD)
+			}
+			usageObserver.SetOutputTokenCounter(core.StreamOutputTokensFromContext(c.Request().Context()))
 			usageObserver.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 			observers = append(observers, usageObserver)
 		}

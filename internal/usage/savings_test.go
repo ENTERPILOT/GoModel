@@ -299,3 +299,42 @@ func TestSQLiteRecalculatePricingRefreshesRewriteCostSaved(t *testing.T) {
 
 	require.InDelta(t, 1.0, *summary.RewriteCostSaved, 1e-9, "500k tokens at $2/Mtok")
 }
+
+func TestApplyRoutingSavings(t *testing.T) {
+	opusPricing := &core.ModelPricing{
+		InputPerMtok:  new(15.0),
+		OutputPerMtok: new(75.0),
+	}
+
+	t.Run("subtracts actual and classifier cost from baseline", func(t *testing.T) {
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "gpt-5-mini",
+			Provider:     "openai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1_000_000,
+			OutputTokens: 100_000,
+			TotalCost:    new(0.45),
+		}
+		// Baseline cost = 15.0 + 7.5 = 22.5; net saved = 22.5 - 0.45 - 0.05 = 22.0
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0.05)
+		require.Equal(t, "anthropic/claude-opus-4-6", entry.RoutingBaselineModel)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 22.0, *entry.RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("clamps negative savings to zero", func(t *testing.T) {
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "claude-opus-4-6",
+			Provider:     "anthropic",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1000,
+			OutputTokens: 100,
+			TotalCost:    new(5.0),
+		}
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0.01)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 0.0, *entry.RoutingCostSaved, 1e-9)
+	})
+}

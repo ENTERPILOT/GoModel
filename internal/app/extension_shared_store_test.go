@@ -30,9 +30,16 @@ func (*storeAwareComponent) Rewrite(context.Context, ext.Input) (*ext.Result, er
 	return nil, nil
 }
 func (*storeAwareComponent) CheckHealth(context.Context) ext.HealthStatus { return ext.HealthOK }
-func (*storeAwareComponent) Select(ext.RouteRequest) (string, bool)       { return "", false }
-func (*storeAwareComponent) OnAttemptStart(ext.RouteTarget)               {}
-func (*storeAwareComponent) OnAttemptEnd(ext.RouteOutcome)                {}
+func (*storeAwareComponent) Strategy() string                             { return "intelligent" }
+func (*storeAwareComponent) ValidateConfig(map[string]any, []map[string]any) error {
+	return nil
+}
+func (*storeAwareComponent) Route(context.Context, ext.RouteContext) (ext.RoutePlan, bool) {
+	return ext.RoutePlan{}, false
+}
+func (*storeAwareComponent) OnAttemptStart(ext.RouteTarget)          {}
+func (*storeAwareComponent) OnAttemptHeader(ext.AttemptHeaderOutcome) {}
+func (*storeAwareComponent) OnStreamClose(ext.StreamCloseOutcome)    {}
 func (*storeAwareComponent) SendAlert(context.Context, ext.AlertEvent) error {
 	return nil
 }
@@ -56,7 +63,7 @@ func TestBindSharedStoreReachesEveryRoleOnce(t *testing.T) {
 	registry.RegisterAuthenticator(everywhere)
 	registry.RegisterRewriter(everywhere)
 	registry.RegisterHealthChecker(everywhere)
-	registry.RegisterRouteSelector(everywhere)
+	registry.RegisterRouteEngine(everywhere)
 	registry.RegisterAlertSink(everywhere)
 	rewriter := &storeAwareComponent{}
 	registry.RegisterRewriter(rewriter)

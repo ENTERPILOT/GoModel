@@ -24,6 +24,14 @@ func bindRewriterInference(registry *ext.Registry, deps plugins.HostDeps) {
 			aware.SetInference(newExtensionInference(deps, userPathSegment(rewriter.Name())))
 		}
 	}
+	for _, engine := range registry.RouteEngines() {
+		if nilInterface(engine) {
+			continue
+		}
+		if aware, ok := engine.(ext.InferenceAware); ok && !nilInterface(aware) {
+			aware.SetInference(newExtensionInference(deps, userPathSegment(engine.Name())))
+		}
+	}
 }
 
 // userPathSegment makes an extension name usable as one user-path segment:

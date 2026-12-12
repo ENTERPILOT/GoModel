@@ -37,10 +37,11 @@ import (
 // beats the redirect's own ReasoningEffort; whatever the target names (a
 // chained virtual model, a model policy) still beats it.
 type Target struct {
-	Provider        string  `json:"provider,omitempty" bson:"provider,omitempty"`
-	Model           string  `json:"model" bson:"model"`
-	Weight          float64 `json:"weight,omitempty" bson:"weight,omitempty"`
-	ReasoningEffort string  `json:"reasoning_effort,omitempty" bson:"reasoning_effort,omitempty"`
+	Provider        string         `json:"provider,omitempty" bson:"provider,omitempty"`
+	Model           string         `json:"model" bson:"model"`
+	Weight          float64        `json:"weight,omitempty" bson:"weight,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty" bson:"reasoning_effort,omitempty"`
+	Meta            map[string]any `json:"meta,omitempty" bson:"meta,omitempty"`
 }
 
 // selector returns the concrete selector this target points to.
@@ -113,11 +114,6 @@ const (
 	// StrategyCost always routes to the cheapest currently-available target, ranked
 	// by the model registry's per-token pricing.
 	StrategyCost = "cost"
-	// StrategyAdaptive delegates target choice to a route selector registered
-	// through the ext package (a pro extension). Without a registered selector
-	// it behaves exactly like round_robin, so configs stay portable between
-	// core and extended builds.
-	StrategyAdaptive = "adaptive"
 	// StrategyFailover always routes to the first currently-available target
 	// in declared order: the target list is a priority list, and lower legs
 	// serve only while every leg above them is unavailable or fails.
@@ -140,10 +136,10 @@ func normalizeStrategy(strategy string) string {
 	return strategy
 }
 
-// validStrategy reports whether strategy names a supported load-balancing mode.
-func validStrategy(strategy string) bool {
+// isBuiltinStrategy reports whether strategy names a core built-in load-balancing mode.
+func isBuiltinStrategy(strategy string) bool {
 	switch normalizeStrategy(strategy) {
-	case StrategyRoundRobin, StrategyCost, StrategyAdaptive, StrategyFailover, StrategyPlugin:
+	case StrategyRoundRobin, StrategyCost, StrategyFailover, StrategyPlugin:
 		return true
 	default:
 		return false
@@ -171,7 +167,12 @@ func (v VirtualModel) clone() VirtualModel {
 	v.Timeout = cloneIntPtr(v.Timeout)
 	v.ResponseHeaderTimeout = cloneIntPtr(v.ResponseHeaderTimeout)
 	if len(v.Targets) > 0 {
-		v.Targets = append([]Target(nil), v.Targets...)
+		targets := make([]Target, len(v.Targets))
+		for i, target := range v.Targets {
+			target.Meta = cloneStrategyConfig(target.Meta)
+			targets[i] = target
+		}
+		v.Targets = targets
 	}
 	v.StrategyConfig = cloneStrategyConfig(v.StrategyConfig)
 	v.Params = requestparams.Clone(v.Params)
@@ -257,6 +258,9 @@ type Resolution struct {
 	// Path lists the virtual models routing passed through, outermost first,
 	// when a redirect forces a reasoning effort or request parameters.
 	Path []string
+	// RoutePlan carries the ordered failover chain, baseline, headers, and
+	// trace produced by an ext.RouteEngine, when one handled resolution.
+	RoutePlan *core.ResolvedRoutePlan
 }
 
 // EffectiveState is the compiled access decision for one concrete selector.

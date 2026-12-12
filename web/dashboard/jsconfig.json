@@ -9,7 +9,8 @@
     "baseUrl": ".",
     "paths": {
       "$lib/*": ["src/lib/*"],
-      "$pages/*": ["src/pages/*"]
+      "$pages/*": ["src/pages/*"],
+      "$ext": ["src/lib/extensions/default.js"]
     }
   },
   "include": ["src/**/*.js", "src/**/*.svelte"]

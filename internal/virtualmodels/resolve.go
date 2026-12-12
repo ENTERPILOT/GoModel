@@ -27,8 +27,8 @@ func (s *Service) resolveRequested(ctx context.Context, requested core.Requested
 		if snap.recordRoute {
 			path = new([]string)
 		}
-		if resolved, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
-			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source}
+		if resolved, plan, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
+			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source, RoutePlan: plan}
 			if path != nil {
 				resolution.Path = *path
 			}
@@ -66,6 +66,16 @@ func (s *Service) ResolveModelRouteForUserPath(ctx context.Context, requested co
 		return core.ModelSelector{}, nil, false, err
 	}
 	return resolution.Resolved, resolution.Path, changed, nil
+}
+
+// ResolveModelPlanForUserPath resolves a requested selector and also returns
+// the ResolvedRoutePlan produced by an ext.RouteEngine, when one handled it.
+func (s *Service) ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	resolution, changed, err := s.resolveRequested(ctx, requested, core.UserPathFromContext(ctx), true, core.SessionIDFromContext(ctx))
+	if err != nil {
+		return core.ModelSelector{}, nil, nil, false, err
+	}
+	return resolution.Resolved, resolution.Path, resolution.RoutePlan, changed, nil
 }
 
 // ResolveRefreshTarget returns a redirect target without consulting the current
