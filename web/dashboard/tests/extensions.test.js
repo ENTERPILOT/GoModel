@@ -100,6 +100,9 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   const extraReqs = mergePageRequirements({}, [
     ...extPages,
     { id: "toString", access: { permission: "settings:write", global: true } },
+    { id: "settings", access: { permission: "workflows:write", global: true } },
+    { id: "overview", access: { permission: "workflows:write", global: true } },
+    { id: "playground", access: { permission: "workflows:write", global: true } },
   ]);
   const globalCred = parseAccessScope({ scope: "global", permissions: { "models:read": "/" } });
   const scopedCred = parseAccessScope({ scope: "user_path", user_path: "/team", permissions: { "models:read": "/team" } });
@@ -107,6 +110,9 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   assert.equal(pageVisible("ext-routing", scopedCred, extraReqs), false);
   assert.equal(pageVisible("ext-extra", scopedCred, extraReqs), true);
   assert.equal(pageVisible("toString", globalCred, extraReqs), false);
+  assert.equal(pageVisible("settings", scopedCred, extraReqs), true);
+  assert.equal(pageVisible("overview", scopedCred, extraReqs), true);
+  assert.equal(pageVisible("playground", scopedCred, extraReqs), true);
 
   const components = mergePageComponents({ overview: "CoreOverview" }, extPages);
   assert.equal(components["ext-routing"], FakePage);

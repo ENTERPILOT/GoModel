@@ -392,16 +392,22 @@ func (o *StreamUsageObserver) applySavingsAndCounter(entry *UsageEntry, pricing 
 // atomic counter when usage persistence is disabled, so stream-close routing
 // telemetry (TPOT) stays active regardless of usage logging settings.
 type StreamOutputTokenObserver struct {
-	counter *atomic.Int64
+	counter         *atomic.Int64
+	provider        string
+	lastInputTokens int
 }
 
 // NewStreamOutputTokenObserver returns a lightweight SSE observer that updates
-// counter from usage events, or nil when counter is nil.
-func NewStreamOutputTokenObserver(counter *atomic.Int64) *StreamOutputTokenObserver {
+// counter from usage events (applying provider-specific reasoning-token rules
+// such as xAI chat completions), or nil when counter is nil.
+func NewStreamOutputTokenObserver(counter *atomic.Int64, provider string) *StreamOutputTokenObserver {
 	if counter == nil {
 		return nil
 	}
-	return &StreamOutputTokenObserver{counter: counter}
+	return &StreamOutputTokenObserver{
+		counter:  counter,
+		provider: strings.TrimSpace(provider),
+	}
 }
 
 func (o *StreamOutputTokenObserver) WantsJSONEvent(raw []byte) bool {
@@ -432,6 +438,18 @@ func (o *StreamOutputTokenObserver) OnJSONEvent(chunk map[string]any) {
 	if !ok {
 		return
 	}
+	inputTokens := 0
+	if v, ok := numericUsageValue(usageMap["prompt_tokens"]); ok {
+		inputTokens = v
+	}
+	if v, ok := numericUsageValue(usageMap["input_tokens"]); ok && v > 0 {
+		inputTokens = v
+	}
+	if inputTokens > 0 {
+		o.lastInputTokens = inputTokens
+	} else {
+		inputTokens = o.lastInputTokens
+	}
 	outputTokens := 0
 	if v, ok := numericUsageValue(usageMap["completion_tokens"]); ok {
 		outputTokens = v
@@ -439,8 +457,17 @@ func (o *StreamOutputTokenObserver) OnJSONEvent(chunk map[string]any) {
 	if v, ok := numericUsageValue(usageMap["output_tokens"]); ok && v > 0 {
 		outputTokens = v
 	}
-	if outputTokens > 0 {
-		o.counter.Store(int64(outputTokens))
+	totalTokens := 0
+	if v, ok := numericUsageValue(usageMap["total_tokens"]); ok {
+		totalTokens = v
+	}
+	rawData := make(map[string]any)
+	copyExtendedUsageFields(rawData, usageMap)
+	copyUsageDetailsFields(rawData, usageMap["completion_tokens_details"], "completion_")
+	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
+	completed := completeOutputTokens(o.provider, inputTokens, outputTokens, totalTokens, rawData)
+	if completed > 0 {
+		o.counter.Store(int64(completed))
 	}
 }
 

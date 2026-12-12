@@ -53,7 +53,7 @@ func (s *audioService) ListVoices(c *echo.Context) error {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
 	providerHint := strings.TrimSpace(query.Get("provider"))
-	selector, vmRoute, err := s.authorizedSelector(c, model, providerHint)
+	selector, vmRoute, plan, err := s.authorizedSelector(c, model, providerHint)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -69,6 +69,7 @@ func (s *audioService) ListVoices(c *echo.Context) error {
 		return handleError(c, err)
 	}
 	defer release()
+	applyRoutePlanResponse(c, plan)
 
 	resp, err := lister.ListVoices(ctx, &core.AudioVoicesRequest{Model: selector.Model, Provider: selector.Provider})
 	if err != nil {

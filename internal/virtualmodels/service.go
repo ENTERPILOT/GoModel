@@ -271,7 +271,7 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 		if !isBuiltinStrategy(vm.Strategy) {
 			if _, registered := s.lookupRouteEngine(vm.Strategy); !registered {
 				slog.Warn("virtual model declares an unregistered routing strategy; falling back to round_robin",
-					"source", vm.Source, "strategy", vm.Strategy)
+					"source", sanitizeLogValue(vm.Source), "strategy", sanitizeLogValue(vm.Strategy))
 			}
 		}
 	}

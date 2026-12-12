@@ -375,9 +375,9 @@ A redirect with a single target behaves exactly like a plain alias.
 
 Whatever the strategy, the remaining targets are the redirect's **failover
 chain**: when the chosen target fails with a retryable error, the request is
-retried against the other available targets (in listed order for built-in
-strategies, or in the tier-aware failover order produced by **Intelligent**
-routing). The editor's
+retried against the other available targets (in listed order for built-in and
+**Plugin** strategies, or in the tier-aware failover order produced by
+**Intelligent** routing). The editor's
 **Failover** checkbox (on by default; `failover: false` as code) switches that
 off for one redirect, so a failed request is answered with the error instead;
 it can also be switched off globally or by the request's workflow. See

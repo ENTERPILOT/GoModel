@@ -108,6 +108,11 @@ func (s *Service) lookupRouteEngine(strategy string) (registeredRouteEngine, boo
 	return reg, ok
 }
 
+func sanitizeLogValue(value string) string {
+	cleaned := strings.ReplaceAll(value, "\n", "")
+	return strings.ReplaceAll(cleaned, "\r", "")
+}
+
 func (s *Service) validateEngineStrategy(vm VirtualModel, allowUnregistered bool) (err error) {
 	strategy := normalizeStrategy(vm.Strategy)
 	if isBuiltinStrategy(strategy) {
@@ -127,7 +132,9 @@ func (s *Service) validateEngineStrategy(vm VirtualModel, allowUnregistered bool
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("route engine panicked during config validation",
-				"engine", reg.name, "strategy", reg.strategy, "source", vm.Source)
+				"engine", sanitizeLogValue(reg.name),
+				"strategy", sanitizeLogValue(reg.strategy),
+				"source", sanitizeLogValue(vm.Source))
 			err = newValidationError(fmt.Sprintf("strategy %q validation failed", strategy), nil)
 		}
 	}()
@@ -170,7 +177,9 @@ func (s *Service) engineRoute(
 	defer func() {
 		if recover() != nil {
 			slog.Error("route engine panicked; falling back to round robin",
-				"engine", reg.name, "strategy", reg.strategy, "source", entry.vm.Source)
+				"engine", sanitizeLogValue(reg.name),
+				"strategy", sanitizeLogValue(reg.strategy),
+				"source", sanitizeLogValue(entry.vm.Source))
 			leaf, plan, ok = flattenedEngineLeaf{}, nil, false
 		}
 	}()

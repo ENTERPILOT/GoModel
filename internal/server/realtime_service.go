@@ -61,6 +61,7 @@ type realtimeRoute struct {
 	authKeyID    string
 	labels       []string
 	endpoint     string
+	routePlan    *core.ResolvedRoutePlan
 }
 
 // Realtime handles GET /v1/realtime, routing by the model query parameter. The
@@ -279,6 +280,7 @@ func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModel
 		sessionID:    core.SessionIDFromContext(ctx),
 		authKeyID:    core.GetAuthKeyID(ctx),
 		labels:       core.RequestLabelsFromContext(ctx),
+		routePlan:    plan,
 	}
 	return ctx, route, nil
 }
@@ -377,10 +379,19 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 		entry.Endpoint = route.endpoint
 	}
 	entry.ProviderName = strings.TrimSpace(route.providerName)
+	entry.RoutedModel = strings.TrimSpace(route.model)
 	entry.UserPath = route.userPath
 	entry.SessionID = route.sessionID
 	entry.AuthKeyID = route.authKeyID
 	entry.Labels = route.labels
+	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
+		pricingProvider := route.providerName
+		if pricingProvider == "" {
+			pricingProvider = route.providerType
+		}
+		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, route.routePlan.ClassifierCostUSD)
+	}
 	s.usageLogger.Write(entry)
 }
 

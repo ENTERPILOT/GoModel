@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -380,6 +381,29 @@ func TestApplyRoutingSavings(t *testing.T) {
 		require.InDelta(t, 20.99, *written[0].RoutingCostSaved, 1e-9)
 	})
 
+	t.Run("xAI multimodal cross-provider baseline preserves InputPerImage", func(t *testing.T) {
+		xaiEnterprisePricing := &core.ModelPricing{
+			InputPerMtok:  new(5.0),
+			OutputPerMtok: new(15.0),
+			InputPerImage: new(0.02),
+		}
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "grok-2-vision-mini",
+			Provider:     "xai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  100_000,
+			OutputTokens: 50_000,
+			RawData:      map[string]any{"image_tokens": 2},
+			TotalCost:    new(0.10),
+		}
+		ApplyRoutingSavings(entry, "xai-enterprise/grok-4", xaiEnterprisePricing, 0)
+		require.NotNil(t, entry.RoutingCostSaved)
+		// Baseline = 0.1M * $5 + 0.05M * $15 + 2 * $0.02 = $0.50 + $0.75 + $0.04 = $1.29
+		// Saved = $1.29 - $0.10 = $1.19
+		require.InDelta(t, 1.19, *entry.RoutingCostSaved, 1e-9)
+	})
+
 	t.Run("clamps negative savings to zero", func(t *testing.T) {
 		entry := &UsageEntry{
 			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
@@ -407,3 +431,53 @@ func (l *recordingStreamLogger) Write(e *UsageEntry) {
 	}
 }
 func (l *recordingStreamLogger) Close() error { return nil }
+
+func TestStreamOutputTokenObserver(t *testing.T) {
+	require.Nil(t, NewStreamOutputTokenObserver(nil, "openai"))
+
+	t.Run("xAI chat completions includes reasoning tokens on top of completion_tokens", func(t *testing.T) {
+		var counter atomic.Int64
+		obs := NewStreamOutputTokenObserver(&counter, "xai")
+		require.NotNil(t, obs)
+		require.True(t, obs.WantsJSONEvent([]byte(`{"usage":{"completion_tokens":20}}`)))
+
+		obs.OnJSONEvent(map[string]any{
+			"usage": map[string]any{
+				"prompt_tokens":     float64(50),
+				"completion_tokens": float64(20),
+				"total_tokens":      float64(100),
+				"completion_tokens_details": map[string]any{
+					"reasoning_tokens": float64(30),
+				},
+			},
+		})
+		obs.OnStreamClose()
+		require.Equal(t, int64(50), counter.Load())
+	})
+
+	t.Run("Anthropic message_start followed by message_delta and Responses completed", func(t *testing.T) {
+		var counter atomic.Int64
+		obs := NewStreamOutputTokenObserver(&counter, "anthropic")
+		obs.OnJSONEvent(map[string]any{
+			"type": "message_start",
+			"message": map[string]any{
+				"usage": map[string]any{"input_tokens": float64(200)},
+			},
+		})
+		require.Zero(t, counter.Load())
+
+		obs.OnJSONEvent(map[string]any{
+			"type":  "message_delta",
+			"usage": map[string]any{"output_tokens": float64(75)},
+		})
+		require.Equal(t, int64(75), counter.Load())
+
+		obs.OnJSONEvent(map[string]any{
+			"type": "response.completed",
+			"response": map[string]any{
+				"usage": map[string]any{"output_tokens": float64(90)},
+			},
+		})
+		require.Equal(t, int64(90), counter.Load())
+	})
+}

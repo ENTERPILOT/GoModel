@@ -682,7 +682,7 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			usageObserver.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 			observers = append(observers, usageObserver)
 		}
-	} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context())); tokenObserver != nil {
+	} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context()), provider); tokenObserver != nil {
 		observers = append(observers, tokenObserver)
 	}
 	if hasResponseFeedbackObservers(c) {

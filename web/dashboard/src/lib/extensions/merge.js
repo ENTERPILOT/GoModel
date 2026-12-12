@@ -23,12 +23,33 @@ export function normalizeExtensionManifest(raw) {
   };
 }
 
+// Canonical core dashboard page IDs; extensions cannot register or attach
+// access rules to any core route.
+export const CORE_PAGE_IDS = Object.freeze([
+  "overview",
+  "usage",
+  "budgets",
+  "rate-limits",
+  "models",
+  "playground",
+  "workflows",
+  "requests",
+  "guardrails",
+  "mcp-servers",
+  "providers-config",
+  "auth-keys",
+  "users",
+  "settings",
+]);
+
+const CORE_PAGE_ID_SET = new Set(CORE_PAGE_IDS);
+
 // Reserved legacy route aliases in router.svelte.js that redirect on load.
 const RESERVED_PAGE_IDS = new Set(["audit", "audit-logs"]);
 
 function validExtensionPageId(rawId) {
   const id = String(rawId || "").trim();
-  return id && !RESERVED_PAGE_IDS.has(id) ? id : "";
+  return id && !CORE_PAGE_ID_SET.has(id) && !RESERVED_PAGE_IDS.has(id) ? id : "";
 }
 
 // mergePages appends extension page ids not already present in basePages.

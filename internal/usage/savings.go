@@ -100,6 +100,17 @@ func routingCostSaved(
 	} else {
 		normInput, normRaw := normalizeBaselineUsageSegments(actualProvider, inputTokens, rawData)
 		baseline = CalculateGranularCost(normInput, completedOutputTokens, normRaw, "openai", effective)
+		if isXAIProvider(actualProvider) {
+			if images := extractInt(rawData, "image_tokens"); images > 0 && effective.InputPerImage != nil && isFiniteCost(*effective.InputPerImage) {
+				imageCost := float64(images) * *effective.InputPerImage
+				if baseline.TotalCost != nil {
+					total := *baseline.TotalCost + imageCost
+					baseline.TotalCost = &total
+				} else {
+					baseline.TotalCost = &imageCost
+				}
+			}
+		}
 	}
 	if baseline.TotalCost == nil || !isFiniteCost(*baseline.TotalCost) {
 		return nil

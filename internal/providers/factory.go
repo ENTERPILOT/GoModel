@@ -224,8 +224,8 @@ func hooksWithProviderIdentity(hooks llmclient.Hooks, providerName, providerType
 	if hooks.OnRequestStart == nil && hooks.OnRequestEnd == nil &&
 		hooks.OnAttemptStart == nil && hooks.OnAttemptEnd == nil &&
 		hooks.OnStreamFirstChunk == nil && hooks.OnStreamEmpty == nil &&
-		hooks.OnStreamClose == nil && hooks.OnEmptyResponse == nil {
-		return hooks
+		hooks.OnStreamClose == nil {
+		return llmclient.Hooks{}
 	}
 	setIdentity := func(provider *string, implementation *string) {
 		if providerName != "" {
@@ -274,12 +274,6 @@ func hooksWithProviderIdentity(hooks llmclient.Hooks, providerName, providerType
 		typed.OnStreamClose = func(ctx context.Context, info llmclient.StreamCloseInfo) {
 			setIdentity(&info.Provider, &info.ProviderType)
 			hooks.OnStreamClose(ctx, info)
-		}
-	}
-	if hooks.OnEmptyResponse != nil {
-		typed.OnEmptyResponse = func(ctx context.Context, info llmclient.EmptyResponseInfo) {
-			setIdentity(&info.Provider, &info.ProviderType)
-			hooks.OnEmptyResponse(ctx, info)
 		}
 	}
 	return typed

@@ -208,15 +208,14 @@ func TestProviderFactory_Create_PassesResolvedProviderConfig(t *testing.T) {
 func TestProviderFactory_SetHooks(t *testing.T) {
 	factory := NewProviderFactory()
 	var (
-		startName, startType       string
-		attemptStartName           string
-		attemptStartType           string
-		attemptEndName             string
-		attemptEndType             string
-		endName, endType           string
-		chunkName, chunkType       string
-		closeName, closeType       string
-		emptyRespName, emptyType   string
+		startName, startType     string
+		attemptStartName         string
+		attemptStartType         string
+		attemptEndName           string
+		attemptEndType           string
+		endName, endType         string
+		chunkName, chunkType     string
+		closeName, closeType     string
 	)
 
 	mockHooks := llmclient.Hooks{
@@ -240,9 +239,7 @@ func TestProviderFactory_SetHooks(t *testing.T) {
 		OnStreamClose: func(_ context.Context, info llmclient.StreamCloseInfo) {
 			closeName, closeType = info.Provider, info.ProviderType
 		},
-		OnEmptyResponse: func(_ context.Context, info llmclient.EmptyResponseInfo) {
-			emptyRespName, emptyType = info.Provider, info.ProviderType
-		},
+		OnEmptyResponse: func(_ context.Context, _ llmclient.EmptyResponseInfo) {},
 	}
 	factory.SetHooks(mockHooks)
 
@@ -269,7 +266,8 @@ func TestProviderFactory_SetHooks(t *testing.T) {
 	require.NotNil(t, receivedOpts.Hooks.OnRequestEnd)
 	require.NotNil(t, receivedOpts.Hooks.OnStreamFirstChunk)
 	require.NotNil(t, receivedOpts.Hooks.OnStreamClose)
-	require.NotNil(t, receivedOpts.Hooks.OnEmptyResponse)
+	// OnEmptyResponse is router-owned and must not be forwarded to provider opts.
+	assert.Nil(t, receivedOpts.Hooks.OnEmptyResponse)
 
 	receivedOpts.Hooks.OnRequestStart(t.Context(), llmclient.RequestInfo{})
 	receivedOpts.Hooks.OnAttemptStart(t.Context(), llmclient.RequestInfo{})
@@ -277,21 +275,18 @@ func TestProviderFactory_SetHooks(t *testing.T) {
 	receivedOpts.Hooks.OnRequestEnd(t.Context(), llmclient.ResponseInfo{})
 	receivedOpts.Hooks.OnStreamFirstChunk(t.Context(), llmclient.ResponseInfo{})
 	receivedOpts.Hooks.OnStreamClose(t.Context(), llmclient.StreamCloseInfo{})
-	receivedOpts.Hooks.OnEmptyResponse(t.Context(), llmclient.EmptyResponseInfo{})
 	assert.Equal(t, "test-eu", startName)
 	assert.Equal(t, "test-eu", attemptStartName)
 	assert.Equal(t, "test-eu", attemptEndName)
 	assert.Equal(t, "test-eu", endName)
 	assert.Equal(t, "test-eu", chunkName)
 	assert.Equal(t, "test-eu", closeName)
-	assert.Equal(t, "test-eu", emptyRespName)
 	assert.Equal(t, "test", startType)
 	assert.Equal(t, "test", attemptStartType)
 	assert.Equal(t, "test", attemptEndType)
 	assert.Equal(t, "test", endType)
 	assert.Equal(t, "test", chunkType)
 	assert.Equal(t, "test", closeType)
-	assert.Equal(t, "test", emptyType)
 }
 
 func TestProviderFactory_ZeroHooks(t *testing.T) {

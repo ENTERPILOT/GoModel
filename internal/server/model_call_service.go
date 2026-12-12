@@ -39,6 +39,7 @@ type modelCallRoute struct {
 	providerName string
 	requestID    string
 	slowdown     float64
+	routePlan    *core.ResolvedRoutePlan
 }
 
 // prepare resolves and authorizes the model, enforces budget, and stamps the
@@ -46,7 +47,7 @@ type modelCallRoute struct {
 // Authorization runs on the fully resolved selector so model-override and
 // user-path rules see the same concrete provider name as the inference orchestrator.
 func (s *modelCallService) prepare(c *echo.Context, model, providerHint string) (context.Context, modelCallRoute, error) {
-	selector, vmRoute, err := s.authorizedSelector(c, model, providerHint)
+	selector, vmRoute, plan, err := s.authorizedSelector(c, model, providerHint)
 	if err != nil {
 		return nil, modelCallRoute{}, err
 	}
@@ -54,10 +55,12 @@ func (s *modelCallService) prepare(c *echo.Context, model, providerHint string) 
 		return nil, modelCallRoute{}, err
 	}
 	requestlog.EnrichEntry(c, selector.Model, "")
+	applyRoutePlanResponse(c, plan)
 
 	ctx, requestID := requestContextWithRequestID(c.Request())
 	c.SetRequest(c.Request().WithContext(ctx))
 	route := s.routeFor(selector, requestID)
+	route.routePlan = plan
 	// Stamp the executed route so request log rows carry the resolved model and
 	// provider, as the inference orchestrator does for chat.
 	requestlog.EnrichEntryWithResolvedRoute(c, selector.QualifiedModel(), route.providerType, route.providerName)
@@ -71,18 +74,17 @@ func (s *modelCallService) prepare(c *echo.Context, model, providerHint string) 
 // and checks the caller may use the resolved selector. Resolution failures
 // (unknown alias, registry not ready, malformed selector) surface instead of
 // authorizing an unresolved selector.
-func (s *modelCallService) authorizedSelector(c *echo.Context, model, providerHint string) (core.ModelSelector, []string, error) {
+func (s *modelCallService) authorizedSelector(c *echo.Context, model, providerHint string) (core.ModelSelector, []string, *core.ResolvedRoutePlan, error) {
 	selector, route, plan, err := resolveServiceModelPlan(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
 	if err != nil {
-		return core.ModelSelector{}, nil, err
+		return core.ModelSelector{}, nil, nil, err
 	}
 	if s.modelAuthorizer != nil {
 		if err := s.modelAuthorizer.ValidateModelAccess(c.Request().Context(), core.NewRequestedModelSelector(model, providerHint), selector); err != nil {
-			return core.ModelSelector{}, nil, err
+			return core.ModelSelector{}, nil, nil, err
 		}
 	}
-	applyRoutePlanResponse(c, plan)
-	return selector, route, nil
+	return selector, route, plan, nil
 }
 
 // routeFor maps a resolved selector to its canonical provider type and concrete
@@ -120,11 +122,11 @@ func (s *modelCallService) logUsage(ctx context.Context, route modelCallRoute, e
 		return
 	}
 	var pricing *core.ModelPricing
+	pricingProvider := route.providerName
+	if pricingProvider == "" {
+		pricingProvider = route.providerType
+	}
 	if s.pricingResolver != nil {
-		pricingProvider := route.providerName
-		if pricingProvider == "" {
-			pricingProvider = route.providerType
-		}
 		pricing = s.pricingResolver.ResolvePricing(route.model, pricingProvider)
 	}
 	entry := extract(pricing)
@@ -138,6 +140,10 @@ func (s *modelCallService) logUsage(ctx context.Context, route modelCallRoute, e
 	entry.SessionID = core.SessionIDFromContext(ctx)
 	entry.AuthKeyID = core.GetAuthKeyID(ctx)
 	entry.Labels = core.RequestLabelsFromContext(ctx)
+	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
+		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, route.routePlan.ClassifierCostUSD)
+	}
 	usage.ReportCost(ctx, s.usageLogger, entry)
 	s.usageLogger.Write(entry)
 }

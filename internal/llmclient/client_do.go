@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-json"
 
@@ -86,8 +87,10 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			return nil, err
 		}
 
-		attemptStarted := c.fireAttemptStart(scope)
-		resp, err := c.doRequest(ctx, req)
+		var attemptStarted time.Time
+		resp, err := c.doRequest(ctx, req, func() {
+			attemptStarted = c.fireAttemptStart(scope)
+		})
 		if err != nil {
 			lastErr = err
 			lastStatusCode = extractStatusCode(err)
@@ -97,11 +100,15 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			// entirely (a 400 with cbErr=nil would otherwise be recorded as
 			// a success by recordCircuitBreakerCompletion).
 			if isLocalRequestBuildError(err) {
-				c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
+				if !attemptStarted.IsZero() {
+					c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
+				}
 				c.finishRequestWithoutBreaker(scope, lastStatusCode, err)
 				return nil, err
 			}
-			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
+			if !attemptStarted.IsZero() {
+				c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
+			}
 			lastErrFromTransport = true
 			// Client-side timeouts are already the caller's latency budget. Do
 			// not retry them, or the logical request can outlive HTTP_TIMEOUT.
@@ -186,11 +193,15 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 		return nil, err
 	}
 
-	attemptStarted := c.fireAttemptStart(scope)
-	resp, err := c.doHTTPRequest(scope.ctx, req)
+	var attemptStarted time.Time
+	resp, err := c.doHTTPRequest(scope.ctx, req, func() {
+		attemptStarted = c.fireAttemptStart(scope)
+	})
 	if err != nil {
 		statusCode := extractStatusCode(err)
-		c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, true, err)
+		if !attemptStarted.IsZero() {
+			c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, true, err)
+		}
 		// Caller-side build errors never reached the upstream — skip the
 		// breaker entirely so neither RecordFailure nor RecordSuccess fires.
 		if isLocalRequestBuildError(err) {
@@ -305,11 +316,15 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			return nil, err
 		}
 
-		attemptStarted := c.fireAttemptStart(scope)
-		resp, err := c.doHTTPRequest(ctx, req)
+		var attemptStarted time.Time
+		resp, err := c.doHTTPRequest(ctx, req, func() {
+			attemptStarted = c.fireAttemptStart(scope)
+		})
 		if err != nil {
 			statusCode := extractStatusCode(err)
-			c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, stream, err)
+			if !attemptStarted.IsZero() {
+				c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, stream, err)
+			}
 			// Caller-side build errors will repeat and never hit the upstream;
 			// skip the breaker entirely (cbErr=nil would otherwise record a
 			// spurious success for a 400-class status).
@@ -327,7 +342,7 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 		retryAfter := parseRetryAfterHeaders(resp.Header)
 		retryable := c.isRetryable(resp.StatusCode)
 		if retryable {
-			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, false, nil)
+			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, stream, nil)
 			if scope.halfOpenProbe || attempt == maxAttempts-1 {
 				scope.retryAfter = retryAfter
 				c.completeScope(scope, resp.StatusCode, nil, nil)
@@ -350,7 +365,7 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			return resp, nil
 		}
 		scope.retryAfter = retryAfter
-		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, false, nil)
+		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, stream, nil)
 		c.completeScope(scope, resp.StatusCode, nil, nil)
 		return resp, nil
 	}
