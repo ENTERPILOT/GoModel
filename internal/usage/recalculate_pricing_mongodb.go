@@ -81,6 +81,10 @@ func (s *MongoDBStore) recalculatePricingInMongoTransaction(ctx context.Context,
 			ID                 string         `bson:"_id"`
 			Timestamp          time.Time      `bson:"timestamp"`
 			Model              string         `bson:"model"`
+			ResolvedModel      string         `bson:"resolved_model"`
+			InputCost          *float64       `bson:"input_cost"`
+			OutputCost         *float64       `bson:"output_cost"`
+			TotalCost          *float64       `bson:"total_cost"`
 			Provider           string         `bson:"provider"`
 			ProviderName       string         `bson:"provider_name"`
 			Endpoint           string         `bson:"endpoint"`
@@ -102,6 +106,8 @@ func (s *MongoDBStore) recalculatePricingInMongoTransaction(ctx context.Context,
 			ID:                 row.ID,
 			Timestamp:          row.Timestamp,
 			Model:              row.Model,
+			ResolvedModel:      row.ResolvedModel,
+			HasCost:            row.InputCost != nil || row.OutputCost != nil || row.TotalCost != nil,
 			Provider:           row.Provider,
 			ProviderName:       row.ProviderName,
 			Endpoint:           row.Endpoint,
@@ -117,10 +123,13 @@ func (s *MongoDBStore) recalculatePricingInMongoTransaction(ctx context.Context,
 			Billing:            billing,
 		}, resolver)
 
+		updateRecalculatePricingResult(&result, update)
+		if update.KeepStored {
+			continue
+		}
 		if _, err := s.collection.UpdateByID(ctx, update.ID, mongoRecalculationUpdate(update)); err != nil {
 			return RecalculatePricingResult{}, fmt.Errorf("update mongodb usage cost %s: %w", update.ID, err)
 		}
-		updateRecalculatePricingResult(&result, update)
 	}
 	if err := cursor.Err(); err != nil {
 		return RecalculatePricingResult{}, fmt.Errorf("iterate mongodb usage costs for recalculation: %w", err)

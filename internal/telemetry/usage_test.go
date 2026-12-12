@@ -119,7 +119,7 @@ func TestUsageRecorderExportsNonStreamingUsage(t *testing.T) {
 		PromptTokensDetails:     &core.PromptTokensDetails{CachedTokens: 400},
 		CompletionTokensDetails: &core.CompletionTokensDetails{ReasoningTokens: 100},
 	}}, "req-1", "openai", "/v1/chat/completions", &testPricing)
-	entry.ProviderName, entry.RoutedModel = "openai-eu", "gpt-5"
+	entry.ProviderName, entry.ResolvedModel = "openai-eu", "gpt-5"
 	entry.UserPath, entry.AuthKeyID, entry.Labels = "/team/alice", "key-1", []string{"prod"}
 	logger.Write(entry)
 
@@ -187,7 +187,7 @@ func TestUsageRecorderExportsOnlyValidUTF8(t *testing.T) {
 		func(string) string { return "ci\xff" },
 	)
 	usagemetrics.NewTap(discardLogger{}, callers, recorder).Write(&usage.UsageEntry{
-		ProviderName: "openai\xff", Provider: "openai\xff", Model: "gpt\xff", RoutedModel: "alias\xff",
+		ProviderName: "openai\xff", Provider: "openai\xff", Model: "gpt\xff", ResolvedModel: "alias\xff",
 		Endpoint: "/v1/chat/completions", InputTokens: 10,
 		UserPath: "/team/\xff", AuthKeyID: "key-1", Labels: []string{"prod", "team\xff"},
 	})

@@ -87,7 +87,7 @@ func TestExecuteEmbeddingsFailsOverAndReportsTheSelectedRoute(t *testing.T) {
 	require.Equal(t, "text-embedding-3-small-v2", logger.entries[0].Model)
 	require.Equal(t, "openai", logger.entries[0].Provider)
 	require.Equal(t, "backup-openai", logger.entries[0].ProviderName)
-	require.Equal(t, backup, logger.entries[0].RoutedModel)
+	require.Equal(t, backup, logger.entries[0].ResolvedModel)
 
 	attempts := AttemptsFromContext(ctx)
 	require.Len(t, attempts, 2)

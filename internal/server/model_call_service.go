@@ -131,7 +131,7 @@ func (s *modelCallService) logUsage(ctx context.Context, route modelCallRoute, e
 		return
 	}
 	entry.ProviderName = strings.TrimSpace(route.providerName)
-	entry.RoutedModel = strings.TrimSpace(route.model)
+	entry.ResolvedModel = strings.TrimSpace(route.model)
 	entry.Operation = core.GenAIOperationFromContext(ctx).Name()
 	entry.UserPath = core.UserPathFromContext(ctx)
 	entry.SessionID = core.SessionIDFromContext(ctx)

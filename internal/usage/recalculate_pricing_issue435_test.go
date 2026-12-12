@@ -15,8 +15,8 @@ import (
 // issue #435 fix. A xiaomi row whose raw_data carries cached tokens but was
 // stored with the full-input-rate cost (and a stale "unmapped token field"
 // caveat) must be recomputed with the cached discount and a cleared caveat.
-// It also checks that a row whose model no longer resolves to pricing has its
-// cost nulled out and is counted as WithoutPricing.
+// It also checks that a row whose model no longer resolves to pricing keeps
+// the cost it was stored with and is counted as WithoutPricing.
 func TestSQLiteStoreRecalculatePricing_CorrectsStaleCachedCosts(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
@@ -68,9 +68,9 @@ func TestSQLiteStoreRecalculatePricing_CorrectsStaleCachedCosts(t *testing.T) {
 	}, resolver)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), result.Matched)
-	require.Equal(t, int64(2), result.Recalculated)
+	require.Equal(t, int64(1), result.Recalculated)
 	require.Equal(t, int64(1), result.WithPricing)
-	require.Equal(t, int64(1), result.WithoutPricing, "result = %+v, want Matched=2 Recalculated=2 WithPricing=1 WithoutPricing=1", result)
+	require.Equal(t, int64(1), result.WithoutPricing, "result = %+v, want Matched=2 Recalculated=1 WithPricing=1 WithoutPricing=1", result)
 
 	// xiaomi row: cached discount now applied, caveat cleared.
 	var in, out, total float64
@@ -86,12 +86,13 @@ func TestSQLiteStoreRecalculatePricing_CorrectsStaleCachedCosts(t *testing.T) {
 	require.Empty(t, caveat)
 	require.Equal(t, CostSourceModelPricing, source)
 
-	// ghost row: no current pricing -> cost nulled out.
-	var nIn, nOut, nTotal sql.NullFloat64
-	err = db.QueryRow(`SELECT input_cost, output_cost, total_cost FROM usage WHERE id = 'ghost-nopricing'`).
-		Scan(&nIn, &nOut, &nTotal)
+	// ghost row: no current pricing -> the stored cost is kept, not erased.
+	var ghostIn, ghostTotal float64
+	var ghostSource string
+	err = db.QueryRow(`SELECT input_cost, total_cost, cost_source FROM usage WHERE id = 'ghost-nopricing'`).
+		Scan(&ghostIn, &ghostTotal, &ghostSource)
 	require.NoError(t, err)
-	require.False(t, nIn.Valid)
-	require.False(t, nOut.Valid)
-	require.False(t, nTotal.Valid, "ghost row costs = in %v out %v total %v, want all NULL", nIn, nOut, nTotal)
+	require.Equal(t, staleInput, ghostIn)
+	require.Equal(t, staleInput, ghostTotal)
+	require.Equal(t, CostSourceModelPricing, ghostSource)
 }

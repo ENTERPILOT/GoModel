@@ -91,10 +91,11 @@ type UsageEntry struct {
 	// Empty means all token types were fully mapped to pricing data.
 	CostsCalculationCaveat string `json:"costs_calculation_caveat,omitempty" bson:"costs_calculation_caveat,omitempty"`
 
-	// RoutedModel is the model the request was routed to when it differs from
-	// the answering Model (e.g. gpt-4o-mini answered as gpt-4o-mini-2024-07-18).
-	// Markup selection prefers it, as pricing does. Not persisted.
-	RoutedModel string `json:"-" bson:"-"`
+	// ResolvedModel is the model the gateway resolved the request to, which is
+	// the name pricing and markup selection look up first. Model is the name
+	// the provider answered with, and the two can differ (gpt-4o-mini answered
+	// as gpt-4o-mini-2024-07-18). Stored only when it differs from Model.
+	ResolvedModel string `json:"resolved_model,omitempty" bson:"resolved_model,omitempty"`
 
 	// Operation is the GenAI operation of the provider call that served the
 	// entry (core.GenAIOperation), so token metrics name the same operation

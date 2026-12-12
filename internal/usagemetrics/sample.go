@@ -47,7 +47,7 @@ func newSample(entry *usage.UsageEntry) Sample {
 		Provider:     dimension(entry.ProviderName),
 		ProviderType: dimension(entry.Provider),
 		Model:        dimension(entry.Model),
-		RequestModel: dimension(entry.RoutedModel),
+		RequestModel: dimension(entry.ResolvedModel),
 		Endpoint:     strings.TrimSpace(entry.Endpoint),
 		Operation:    dimension(entry.Operation),
 	}

@@ -136,7 +136,7 @@ func TestApplyPrefersRoutedModel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			entry := &usage.UsageEntry{ProviderName: "openai", Provider: "openai", RoutedModel: tt.routed, Model: tt.answered, TotalCost: new(1.0)}
+			entry := &usage.UsageEntry{ProviderName: "openai", Provider: "openai", ResolvedModel: tt.routed, Model: tt.answered, TotalCost: new(1.0)}
 			svc.Apply(entry)
 			assert.Equal(t, tt.wantSelector, entry.MarkupSelector)
 		})
@@ -276,10 +276,10 @@ func TestApplyUserPathMarkupsDoesNotAllocate(t *testing.T) {
 		UserPathMarkups: map[string]map[string]float64{"/acme": {"openai/gpt-5": 15}, "/acme/team": {"anthropic/": 5}},
 	}, testCatalog, true)
 	require.NoError(t, err)
-	entry := &usage.UsageEntry{UserPath: "/acme/team/alice", ProviderName: "openai", Provider: "openai", RoutedModel: "gpt-5", Model: "openai/gpt-5-2025-08-07"}
+	entry := &usage.UsageEntry{UserPath: "/acme/team/alice", ProviderName: "openai", Provider: "openai", ResolvedModel: "gpt-5", Model: "openai/gpt-5-2025-08-07"}
 
 	allocs := testing.AllocsPerRun(100, func() {
-		_, _ = svc.match(entry.UserPath, entryProvider(entry), entry.RoutedModel, entry.Model)
+		_, _ = svc.match(entry.UserPath, entryProvider(entry), entry.ResolvedModel, entry.Model)
 	})
 	assert.Zero(t, allocs)
 }

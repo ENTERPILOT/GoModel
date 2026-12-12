@@ -695,7 +695,7 @@ func TestEmbeddings_FailoverUsesInstanceMetadataAndForwardsRequest(t *testing.T)
 	require.Equal(t, "openai", entries[0].Provider)
 	require.Equal(t, "backup-openai", entries[0].ProviderName)
 	require.Equal(t, "text-embedding-3-small-v2", entries[0].Model)
-	require.Equal(t, backup, entries[0].RoutedModel)
+	require.Equal(t, backup, entries[0].ResolvedModel)
 }
 
 func TestEmbeddings_FailoverStopsWhenRequestContextIsCanceled(t *testing.T) {

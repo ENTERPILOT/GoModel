@@ -53,7 +53,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 
 		full := &UsageEntry{
 			ID: "full", RequestID: "req-full", ProviderID: "chatcmpl-1", Timestamp: now,
-			Model: "gpt-5", Provider: "openai", ProviderName: " primary-openai ", Endpoint: "/v1/chat/completions",
+			Model: "gpt-5", ResolvedModel: " gpt-5-latest ", Provider: "openai", ProviderName: " primary-openai ", Endpoint: "/v1/chat/completions",
 			UserPath: "team/alpha/", SessionID: " session-1 ",
 			Labels:      []string{"alpha", "prod"},
 			InputTokens: 10, OutputTokens: 5, TotalTokens: 15,
@@ -71,7 +71,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		require.NoError(t, store.WriteBatch(ctx, []*UsageEntry{
 			{
 				ID: "minimal", RequestID: "req-minimal", ProviderID: "msg-2", Timestamp: now.Add(time.Minute),
-				Model: "claude-sonnet", Provider: "anthropic", Endpoint: "/v1/messages",
+				Model: "claude-sonnet", ResolvedModel: "claude-sonnet", Provider: "anthropic", Endpoint: "/v1/messages",
 				CacheType:   "unexpected-cache-type",
 				InputTokens: 20, OutputTokens: 8, TotalTokens: 28,
 			},
@@ -92,6 +92,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		assert.Equal(t, "chatcmpl-1", got.ProviderID)
 		assert.True(t, now.Equal(got.Timestamp), "Timestamp = %v, want %v", got.Timestamp, now)
 		assert.Equal(t, "gpt-5", got.Model)
+		assert.Equal(t, "gpt-5-latest", got.ResolvedModel, "resolved_model is trimmed before storage")
 		assert.Equal(t, "openai", got.Provider)
 		assert.Equal(t, "primary-openai", got.ProviderName, "provider_name is trimmed before storage")
 		assert.Equal(t, "/v1/chat/completions", got.Endpoint)
@@ -122,6 +123,7 @@ func TestMongoDBStoreWriteBatchRoundTripsEveryField(t *testing.T) {
 		assert.Equal(t, "anthropic", minimal.ProviderName, "empty provider_name displays as the provider")
 		assert.Equal(t, "/", minimal.UserPath, "empty user_path is stored as the root path")
 		assert.Empty(t, minimal.SessionID)
+		assert.Empty(t, minimal.ResolvedModel, "a resolved_model that repeats the model is not stored")
 		assert.Empty(t, minimal.CacheType, "unknown cache types are dropped")
 		assert.Nil(t, minimal.Labels)
 		assert.Nil(t, minimal.RawData)
