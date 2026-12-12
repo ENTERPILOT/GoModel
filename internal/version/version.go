@@ -57,9 +57,6 @@ const (
 // core leaves it at AppCore.
 var App = AppCore
 
-// Channel is the manifest basename for the running distribution.
-func Channel() string { return ChannelFor(App) }
-
 // ChannelFor is the manifest basename for a distribution name: "pro" for
 // GoModel Pro, "core" for everything else. It is the single place that rule
 // lives, so the update check and the version banner can never disagree.

@@ -13,6 +13,7 @@ import {
   sortUserNodes,
   userNodeInactive,
   userNodeKind,
+  userAPIAccessLimits,
   userFormFromNode,
   userNodeRestricted,
   userPathDepth,
@@ -168,6 +169,7 @@ test("buildUpsertUserPayload prefixes the slash, parses selectors, and drops an 
     default_model: "",
     max_reasoning_effort: "",
     max_output_tokens: 0,
+    api_access: [],
     description: undefined,
   });
   assert.ok(buildUpsertUserPayload({ ...defaultUserForm(), user_path: "" }).error);
@@ -201,6 +203,8 @@ test("userFormFromNode round-trips the node's own policy through the payload", (
     default_model: "team-model",
     max_reasoning_effort: "low",
     max_output_tokens: 2048,
+    api_access: ["openai", "POST /p/openrouter/v1/chat/completions"],
+    api_access_limits: [{ user_path: "/acme", api_access: ["standard"] }],
     description: "eng",
     request_policy: { max_output_tokens: 1024, max_output_tokens_from: "/acme" },
   });
@@ -212,9 +216,38 @@ test("userFormFromNode round-trips the node's own policy through the payload", (
     default_model: "team-model",
     max_reasoning_effort: "low",
     max_output_tokens: 2048,
+    api_access: ["openai", "POST /p/openrouter/v1/chat/completions"],
     description: "eng",
   });
   assert.deepEqual(userFormFromNode(null), defaultUserForm());
+});
+
+test("buildUpsertUserPayload sends the API access limit, an empty list when nothing is ticked", () => {
+  const build = (fields) => buildUpsertUserPayload({ ...defaultUserForm(), user_path: "/acme", ...fields });
+  assert.deepEqual(build({}).payload.api_access, [], "an empty list clears the limit, which the endpoint needs spelled out");
+  assert.deepEqual(build({ api_access_groups: ["gemini", "openai"], api_access_patterns: "post  /v1/embeddings\n" }).payload.api_access, [
+    "openai",
+    "gemini",
+    "post /v1/embeddings",
+  ]);
+  assert.match(build({ api_access_patterns: "embeddings" }).error, /is not an endpoint pattern/);
+});
+
+test("userAPIAccessLimits lists the lists in force and names the ancestor each is inherited from", () => {
+  assert.deepEqual(userAPIAccessLimits(node({})), []);
+  assert.deepEqual(
+    userAPIAccessLimits(node({
+      user_path: "/acme/eng",
+      api_access_limits: [
+        { user_path: "/acme", api_access: ["standard"] },
+        { user_path: "/acme/eng", api_access: ["openai"] },
+      ],
+    })),
+    [
+      { path: "/acme", entries: ["standard"], from: "/acme" },
+      { path: "/acme/eng", entries: ["openai"], from: "" },
+    ],
+  );
 });
 
 test("userRequestPolicyItems lists the policy in force with where each value comes from", () => {

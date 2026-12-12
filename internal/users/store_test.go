@@ -39,6 +39,7 @@ func TestStore_RoundTrip(t *testing.T) {
 		eng := User{
 			UserPath: "/acme/eng", AllowedModels: []string{"anthropic/", "openai/gpt-4o"}, Description: "eng",
 			DefaultModel: "anthropic/claude-sonnet-4-6", MaxReasoningEffort: "medium", MaxOutputTokens: 4096,
+			APIAccess: []string{"openai", "POST /p/openrouter/v1/chat/completions"},
 			CreatedAt: now, UpdatedAt: now,
 		}
 		root := User{UserPath: "/acme", CreatedAt: now, UpdatedAt: now}
@@ -58,6 +59,8 @@ func TestStore_RoundTrip(t *testing.T) {
 		require.Equal(t, "anthropic/claude-sonnet-4-6", rows[1].DefaultModel)
 		require.Equal(t, "medium", rows[1].MaxReasoningEffort)
 		require.Equal(t, 4096, rows[1].MaxOutputTokens)
+		require.Equal(t, eng.APIAccess, rows[1].APIAccess)
+		require.Nil(t, rows[0].APIAccess, "a row without an API access list = %#v", rows[0])
 		require.Empty(t, rows[0].DefaultModel)
 		require.Empty(t, rows[0].MaxReasoningEffort)
 		require.Zero(t, rows[0].MaxOutputTokens, "a row without request policy = %#v", rows[0])
@@ -76,6 +79,7 @@ func TestStore_RoundTrip(t *testing.T) {
 		require.Empty(t, rows[1].DefaultModel)
 		require.Empty(t, rows[1].MaxReasoningEffort)
 		require.Zero(t, rows[1].MaxOutputTokens, "an upsert without request policy clears it: %#v", rows[1])
+		require.Nil(t, rows[1].APIAccess, "and so does one without an API access list")
 		require.True(t, rows[1].CreatedAt.Equal(now))
 		require.True(t, rows[1].UpdatedAt.Equal(later), "updated timestamps = %v / %v", rows[1].CreatedAt, rows[1].UpdatedAt)
 		err = store.Delete(ctx, "/acme")
@@ -90,8 +94,9 @@ func TestStore_RoundTrip(t *testing.T) {
 	})
 }
 
-// A users table created before the request policy columns existed gains them
-// on startup, and its rows read back with no default and no ceiling.
+// A users table created before the request policy and API access columns
+// existed gains them on startup, and its rows read back with no default, no
+// ceiling and no limit.
 func TestSQLStore_AddsRequestPolicyColumnsToAnExistingTable(t *testing.T) {
 	sqlxtest.Run(t, func(t *testing.T, db sqlx.DB) {
 		ctx := context.Background()
@@ -118,13 +123,15 @@ func TestSQLStore_AddsRequestPolicyColumnsToAnExistingTable(t *testing.T) {
 		require.Empty(t, rows[0].DefaultModel)
 		require.Empty(t, rows[0].MaxReasoningEffort)
 		require.Zero(t, rows[0].MaxOutputTokens)
+		require.Nil(t, rows[0].APIAccess)
 
 		now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
-		require.NoError(t, store.Upsert(ctx, User{UserPath: "/acme", MaxReasoningEffort: "low", MaxOutputTokens: 256, CreatedAt: now, UpdatedAt: now}))
+		require.NoError(t, store.Upsert(ctx, User{UserPath: "/acme", MaxReasoningEffort: "low", MaxOutputTokens: 256, APIAccess: []string{"gemini"}, CreatedAt: now, UpdatedAt: now}))
 		rows, err = store.List(ctx)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		require.Equal(t, "low", rows[0].MaxReasoningEffort)
 		require.Equal(t, 256, rows[0].MaxOutputTokens)
+		require.Equal(t, []string{"gemini"}, rows[0].APIAccess)
 	})
 }

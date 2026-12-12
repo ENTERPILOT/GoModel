@@ -12,7 +12,7 @@ und eine Reihe von Betriebsendpunkten bereit. Admin- und Dashboard-Routen sind s
 Details zu Requests und Responses finden Sie in den jeweiligen Leitfäden:
 [Responses API](/de/advanced/responses-api), [Conversations API](/de/advanced/conversations-api),
 [Anthropic Messages API](/de/advanced/anthropic-messages-api),
-[Audio API](/de/advanced/audio-api), [Images API](/de/advanced/images-api),
+[Audio API](/de/advanced/audio-api), [Images API](/de/advanced/images-api), [Moderations API](/de/advanced/moderations-api),
 [Decisions API](/de/advanced/decisions-api), [System One API](/de/advanced/systemone-api)
 und [Usage API](/de/advanced/usage-api).
 
@@ -43,6 +43,7 @@ und [Usage API](/de/advanced/usage-api).
 | `/v1/audio/transcriptions`        | POST   | Speech-to-Text aus einem Multipart-Upload                                                                       |
 | `/v1/images/generations`          | POST   | Bildgenerierung aus einem Text-Prompt (DALL·E, gpt-image-2, grok-2-image, Imagen, Gemini-Bildmodelle)                                     |
 | `/v1/images/edits`                | POST   | Bildbearbeitung / Inpainting aus einem Multipart-Upload (Bild, optionale Maske, Prompt)                             |
+| `/v1/moderations`                 | POST   | Inhaltsmoderation für Text und Bilder (OpenAI omni-moderation, Mistral moderation); `model` ist standardmäßig `omni-moderation-latest` |
 | `/v1/realtime`                    | GET    | Websocket-Upgrade für Realtime-Speech-to-Speech; `?call_id=` verbindet sich als Sideband-Kanal mit einem bestehenden WebRTC/SIP-Call (wenn `REALTIME_ENABLED`) |
 | `/v1/realtime/calls`              | POST   | Realtime-WebRTC-SDP-Austausch: `application/sdp`-Offer mit `?model=` oder Multipart-Felder `sdp` + `session` (wenn `REALTIME_ENABLED`)            |
 | `/v1/realtime/client_secrets`     | POST   | Ein kurzlebiges Realtime-Client-Secret für Browser-Clients ausstellen, geroutet über `session.model` (wenn `REALTIME_ENABLED`)                                |
@@ -59,6 +60,20 @@ und [Usage API](/de/advanced/usage-api).
 | `/v1/batches/{id}`                | GET    | Einen gespeicherten Batch abrufen                                                                                    |
 | `/v1/batches/{id}/cancel`         | POST   | Einen ausstehenden Batch abbrechen                                                                                       |
 | `/v1/batches/{id}/results`        | GET    | Native Batch-Ergebnisse abrufen, sofern verfügbar                                                                 |
+
+Jedes Batch-Item, ob inline oder als Zeile der Eingabedatei, muss per `POST`
+an `/v1/chat/completions`, `/v1/responses` oder `/v1/embeddings` gehen (die
+unversionierten Azure-Formen wie `/chat/completions` funktionieren ebenfalls),
+damit das Gateway Modellzugriff und die anwendbaren Guardrails prüfen kann,
+bevor der Provider es ausführt. `method` darf fehlen. Jedes andere Item wird
+mit `400` abgelehnt: `/v1/completions`, `/v1/moderations` sowie Bild- und
+Audio-Endpunkte sind in einem Batch nicht zulässig. Ebenso abgelehnt wird ein
+Item, dessen JSON einen Schlüssel wiederholt, ein Item-Feld in anderer
+Groß-/Kleinschreibung enthält (`Body`) oder dessen Body Schlüssel auf oberster
+Ebene enthält, die sich nur in der Groß-/Kleinschreibung unterscheiden. Für
+den Batch-`endpoint` gilt dieselbe Regel. Eine vollständige URL, eine Query
+oder ein abschließender Schrägstrich wird akzeptiert, und das Item wird mit
+dem normalisierten Pfad weitergeleitet, z. B. `/v1/responses`.
 
 ### Realtime-Übersetzungs-Sessions
 

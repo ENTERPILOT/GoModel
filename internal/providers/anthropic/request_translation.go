@@ -515,7 +515,13 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 	} else if err := validateAnthropicToolChoice(toolChoice, anthropicReq.Tools, disableTools); err != nil {
 		return nil, err
 	} else if disableTools {
-		anthropicReq.Tools = nil
+		if len(anthropicReq.Tools) > 0 && hasToolHistory(req.Messages) {
+			// Anthropic rejects tool_use/tool_result blocks when no tools are
+			// declared, so keep them and disable calling via tool_choice.
+			anthropicReq.ToolChoice = &anthropicToolChoice{Type: "none"}
+		} else {
+			anthropicReq.Tools = nil
+		}
 	} else if len(anthropicReq.Tools) > 0 {
 		if toolChoice == nil && req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
 			toolChoice = &anthropicToolChoice{Type: "auto"}
@@ -1106,6 +1112,17 @@ func normalizeAnthropicRequestError(err error) error {
 		message = err.Error()
 	}
 	return core.NewInvalidRequestError(message, err)
+}
+
+// hasToolHistory reports whether the conversation already contains tool calls
+// or tool results, which Anthropic only accepts alongside declared tools.
+func hasToolHistory(messages []core.Message) bool {
+	for _, msg := range messages {
+		if msg.Role == "tool" || len(msg.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func validateAnthropicToolChoice(toolChoice *anthropicToolChoice, tools []anthropicTool, disableTools bool) error {

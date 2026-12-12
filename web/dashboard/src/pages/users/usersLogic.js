@@ -3,6 +3,7 @@
 
 import * as m from "../../lib/paraglide/messages.js";
 import { modelSelectorOptions, parseModelSelectors } from "../../lib/utils/modelSelectors.js";
+import { buildAPIAccess, splitAPIAccess } from "../auth-keys/authKeysLogic.js";
 import { qualifyTarget } from "../models/modelIdentity.js";
 import { filterFields, normalizeQuery } from "../../lib/utils/textMatch.js";
 
@@ -13,6 +14,8 @@ export function defaultUserForm() {
     default_model: "",
     max_reasoning_effort: "",
     max_output_tokens: "",
+    api_access_groups: [],
+    api_access_patterns: "",
     description: "",
   };
 }
@@ -24,14 +27,31 @@ export function userFormFromNode(node, displaySelector = (selector) => selector)
   if (!node) {
     return defaultUserForm();
   }
+  const apiAccess = splitAPIAccess(node.api_access);
   return {
     user_path: node.user_path,
     allowed_models: (node.allowed_models || []).map(displaySelector),
     default_model: node.default_model || "",
     max_reasoning_effort: node.max_reasoning_effort || "",
     max_output_tokens: node.max_output_tokens ? String(node.max_output_tokens) : "",
+    api_access_groups: apiAccess.groups,
+    api_access_patterns: apiAccess.patterns,
     description: node.description || "",
   };
+}
+
+// userAPIAccessLimits lists the API access lists in force on a node, root
+// first, for the tree's API access column. `from` names the ancestor a list
+// is inherited from, and is empty for the node's own.
+export function userAPIAccessLimits(node) {
+  const limits = (node && node.api_access_limits) || [];
+  return limits
+    .filter((limit) => (limit.api_access || []).length > 0)
+    .map((limit) => ({
+      path: limit.user_path,
+      entries: limit.api_access,
+      from: limit.user_path === node.user_path ? "" : limit.user_path,
+    }));
 }
 
 // userRequestPolicyItems lists the request policy in force on a node (its
@@ -391,8 +411,8 @@ export function userPathValidationError(value) {
 
 // buildUpsertUserPayload validates the editor form and builds the PUT
 // /admin/users payload. Returns { error } or { payload }. The request policy
-// fields are always sent: the endpoint keeps one that is left out, so an
-// emptied field has to say so ("" or 0) to be cleared.
+// fields and the API access list are always sent: the endpoint keeps one that
+// is left out, so an emptied field has to say so ("", 0 or []) to be cleared.
 export function buildUpsertUserPayload(form) {
   const source = form || {};
   const pathError = userPathValidationError(source.user_path);
@@ -406,6 +426,11 @@ export function buildUpsertUserPayload(form) {
   if (tokensText && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1)) {
     return { error: m.users_max_output_tokens_invalid() };
   }
+  // An empty list is the path setting no limit.
+  const apiAccess = buildAPIAccess(source.api_access_groups, source.api_access_patterns, { optional: true });
+  if (apiAccess.error) {
+    return { error: apiAccess.error };
+  }
   const trimmed = String(source.user_path || "").trim();
   return {
     payload: {
@@ -414,6 +439,7 @@ export function buildUpsertUserPayload(form) {
       default_model: String(source.default_model || "").trim(),
       max_reasoning_effort: String(source.max_reasoning_effort || "").trim(),
       max_output_tokens: maxOutputTokens,
+      api_access: apiAccess.access,
       description: String(source.description || "").trim() || undefined,
     },
   };

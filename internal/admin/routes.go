@@ -118,9 +118,10 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.PUT("/model-pricing-overrides", h.UpsertModelPricingOverride, gateway(ext.AdminModelsWrite))
 	g.DELETE("/model-pricing-overrides", h.DeleteModelPricingOverride, gateway(ext.AdminModelsWrite))
 
-	// Giving a key dashboard or passthrough access needs keys:grant_access
-	// besides keys:write: the two flag routes require both, and the create
-	// and import handlers check it for a key that ends up with either flag.
+	// Giving a key admin or passthrough access, or taking it away, needs
+	// keys:grant_access besides keys:write: the two flag routes require both,
+	// and the create, import and api-access handlers check it for a write
+	// that changes a key's privileged entries.
 	grantAccess := RequirePermissions(ext.AdminKeysWrite, ext.AdminKeysGrantAccess)
 	g.GET("/auth-keys", h.ListAuthKeys, can(ext.AdminKeysRead))
 	g.POST("/auth-keys", h.CreateAuthKey, can(ext.AdminKeysWrite))
@@ -128,6 +129,7 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.PUT("/auth-keys/:id/name", h.UpdateAuthKeyName, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/labels", h.UpdateAuthKeyLabels, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/allowed-models", h.UpdateAuthKeyAllowedModels, can(ext.AdminKeysWrite))
+	g.PUT("/auth-keys/:id/api-access", h.UpdateAuthKeyAPIAccess, can(ext.AdminKeysWrite))
 	g.PUT("/auth-keys/:id/dashboard-access", h.UpdateAuthKeyDashboardAccess, grantAccess)
 	g.PUT("/auth-keys/:id/passthrough-access", h.UpdateAuthKeyPassthroughAccess, grantAccess)
 	g.POST("/auth-keys/:id/deactivate", h.DeactivateAuthKey, can(ext.AdminKeysWrite))

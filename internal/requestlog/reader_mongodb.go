@@ -1,6 +1,7 @@
 package requestlog
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -69,7 +70,7 @@ func (r mongoLogRow) toLogEntry() *LogEntry {
 		ID:                r.ID,
 		Timestamp:         r.Timestamp,
 		DurationNs:        r.DurationNs,
-		RequestedModel:    firstNonEmpty(r.RequestedModel, r.LegacyModel),
+		RequestedModel:    cmp.Or(r.RequestedModel, r.LegacyModel),
 		ResolvedModel:     r.ResolvedModel,
 		Provider:          r.Provider,
 		ProviderName:      displayRequestLogProviderName(r.ProviderName, r.Provider),
@@ -370,15 +371,6 @@ func mongoLogMatchFilters(params LogQueryParams) (bson.D, error) {
 	}
 
 	return matchFilters, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // GetLogByID returns a single request log entry by ID.

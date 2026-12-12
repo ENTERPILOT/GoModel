@@ -91,8 +91,9 @@ func (s *realtimeService) PassthroughRealtime(c *echo.Context, providerType, int
 
 // handle is the single realtime entry point: gate, resolve+authorize, dial, relay.
 // A call_id query parameter attaches to an existing WebRTC/SIP call as a sideband
-// channel; the route is recalled from the call registry, or taken from explicit
-// model/provider parameters when the call was created elsewhere.
+// channel; the route is recalled from the call registry, or, for a global
+// credential, taken from explicit model/provider parameters when the call was
+// created elsewhere.
 func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent string) error {
 	if !s.enabled {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusNotImplemented, "realtime sessions are disabled", nil))
@@ -111,6 +112,12 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 	requested := core.NewRequestedModelSelector(model, providerHint)
 	if callID != "" {
 		callRoute, ok := s.calls.Lookup(callID)
+		// The attach reaches the call with the gateway's provider credential,
+		// so a scoped caller may only attach to a call the gateway recorded
+		// inside its scope. A call created elsewhere has no known owner.
+		if scope := core.AccessScopeFromContext(c.Request().Context()); !scope.Global() && (!ok || !scope.Allows(callRoute.UserPath)) {
+			return handleError(c, core.NewNotFoundError("call not found: "+callID))
+		}
 		switch {
 		case ok:
 			registered = true

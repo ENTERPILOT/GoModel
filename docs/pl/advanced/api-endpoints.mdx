@@ -12,7 +12,7 @@ są opisane osobno w [Endpointach administracyjnych](/pl/advanced/admin-endpoint
 Szczegóły requestów i odpowiedzi znajdziesz w dedykowanych przewodnikach:
 [Responses API](/pl/advanced/responses-api), [Conversations API](/pl/advanced/conversations-api),
 [Anthropic Messages API](/pl/advanced/anthropic-messages-api),
-[Audio API](/pl/advanced/audio-api), [Images API](/pl/advanced/images-api),
+[Audio API](/pl/advanced/audio-api), [Images API](/pl/advanced/images-api), [Moderations API](/pl/advanced/moderations-api),
 [Decisions API](/pl/advanced/decisions-api), [System One API](/pl/advanced/systemone-api)
 i [Usage API](/pl/advanced/usage-api).
 
@@ -43,6 +43,7 @@ i [Usage API](/pl/advanced/usage-api).
 | `/v1/audio/transcriptions`        | POST   | Zamiana mowy na tekst z przesłanego pliku multipart                                                          |
 | `/v1/images/generations`          | POST   | Generowanie obrazów z promptu tekstowego (DALL·E, gpt-image-2, grok-2-image, Imagen, modele obrazów Gemini)                                     |
 | `/v1/images/edits`                | POST   | Edycja obrazów / inpainting z przesłanego pliku multipart (obraz, opcjonalna maska, prompt)                  |
+| `/v1/moderations`                 | POST   | Moderacja treści dla tekstu i obrazów (OpenAI omni-moderation, Mistral moderation); `model` domyślnie `omni-moderation-latest` |
 | `/v1/realtime`                    | GET    | Upgrade do websocketa realtime speech-to-speech; `?call_id=` dołącza do istniejącego połączenia WebRTC/SIP jako kanał poboczny (gdy `REALTIME_ENABLED`) |
 | `/v1/realtime/calls`              | POST   | Wymiana SDP WebRTC dla realtime: oferta `application/sdp` z `?model=` albo pola multipart `sdp` + `session` (gdy `REALTIME_ENABLED`)            |
 | `/v1/realtime/client_secrets`     | POST   | Generuje efemeryczny sekret klienta realtime dla klientów przeglądarkowych, kierowany według `session.model` (gdy `REALTIME_ENABLED`)            |
@@ -59,6 +60,19 @@ i [Usage API](/pl/advanced/usage-api).
 | `/v1/batches/{id}`                | GET    | Pobiera jeden zapisany batch                                                                                 |
 | `/v1/batches/{id}/cancel`         | POST   | Anuluje oczekujący batch                                                                                     |
 | `/v1/batches/{id}/results`        | GET    | Pobiera natywne wyniki batcha, gdy są dostępne                                                               |
+
+Każdy element batcha, inline lub linia pliku wejściowego, musi wysyłać `POST`
+do `/v1/chat/completions`, `/v1/responses` albo `/v1/embeddings` (działają też
+niewersjonowane formy Azure, np. `/chat/completions`), aby gateway mógł
+sprawdzić dostęp do modelu i mające zastosowanie guardrails, zanim provider
+go wykona. Pole `method` można pominąć. Każdy inny element jest odrzucany z
+`400`: `/v1/completions`, `/v1/moderations` oraz endpointy obrazów i audio nie
+są akceptowane w batchu. Odrzucany jest też element, którego JSON powtarza
+klucz, zapisuje pole elementu inną wielkością liter (`Body`) albo którego body
+ma klucze najwyższego poziomu różniące się tylko wielkością liter. Batchowy
+`endpoint` podlega tej samej regule. Pełny URL, query lub końcowy ukośnik są
+akceptowane, a element jest przekazywany ze znormalizowaną ścieżką, np.
+`/v1/responses`.
 
 ### Sesje tłumaczenia w czasie rzeczywistym
 

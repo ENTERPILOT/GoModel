@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   # Pull requests run the suites in -short mode: it skips the plugin fixture
   # builds (`go build -buildmode=plugin` of the whole gateway) and the e2e
   # shared-object round trip, which together cost about a minute of runner
@@ -128,7 +128,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22.23.2'
 
