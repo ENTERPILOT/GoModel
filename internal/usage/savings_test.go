@@ -302,8 +302,9 @@ func TestSQLiteRecalculatePricingRefreshesRewriteCostSaved(t *testing.T) {
 
 func TestApplyRoutingSavings(t *testing.T) {
 	opusPricing := &core.ModelPricing{
-		InputPerMtok:  new(15.0),
-		OutputPerMtok: new(75.0),
+		InputPerMtok:       new(15.0),
+		CachedInputPerMtok: new(1.5),
+		OutputPerMtok:      new(75.0),
 	}
 
 	t.Run("subtracts actual and classifier cost from baseline", func(t *testing.T) {
@@ -321,6 +322,62 @@ func TestApplyRoutingSavings(t *testing.T) {
 		require.Equal(t, "anthropic/claude-opus-4-6", entry.RoutingBaselineModel)
 		require.NotNil(t, entry.RoutingCostSaved)
 		require.InDelta(t, 22.0, *entry.RoutingCostSaved, 1e-9)
+		require.Equal(t, 0.05, entry.RawData[rawKeyRoutingClassifierCost])
+	})
+
+	t.Run("cross-provider OpenAI cached tokens do not double-count against Anthropic baseline", func(t *testing.T) {
+		// OpenAI includes prompt_cached_tokens (500k) inside InputTokens (1M).
+		// Baseline cost must be 500k * $15 + 500k * $1.5 + 100k * $75 = $7.50 + $0.75 + $7.50 = $15.75
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "gpt-5-mini",
+			Provider:     "openai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1_000_000,
+			OutputTokens: 100_000,
+			RawData:      map[string]any{"prompt_cached_tokens": 500_000},
+			TotalCost:    new(0.75),
+		}
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 15.00, *entry.RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("Anthropic split stream events recompute routing savings after merge", func(t *testing.T) {
+		resolver := staticTestPricingResolver{
+			"anthropic/claude-haiku-4-5": {
+				InputPerMtok:  new(1.0),
+				OutputPerMtok: new(5.0),
+			},
+			"anthropic/claude-opus-4-6": opusPricing,
+		}
+		var written []*UsageEntry
+		logger := &recordingStreamLogger{onWrite: func(e *UsageEntry) { written = append(written, e) }}
+		obs := NewStreamUsageObserver(logger, "claude-haiku-4-5", "anthropic", "req-stream-1", "/v1/messages", resolver)
+		obs.SetRoutingSavings("anthropic/claude-opus-4-6", 0.01)
+
+		// Event 1: message_start with input_tokens only (1,000,000)
+		obs.OnJSONEvent(map[string]any{
+			"type": "message_start",
+			"message": map[string]any{
+				"id":    "msg_1",
+				"model": "claude-haiku-4-5",
+				"usage": map[string]any{"input_tokens": float64(1_000_000)},
+			},
+		})
+		// Event 2: message_delta with output_tokens only (100,000)
+		obs.OnJSONEvent(map[string]any{
+			"type":  "message_delta",
+			"usage": map[string]any{"output_tokens": float64(100_000)},
+		})
+		obs.OnStreamClose()
+
+		require.Len(t, written, 1)
+		// Actual = 1M * $1 + 0.1M * $5 = $1.50
+		// Baseline = 1M * $15 + 0.1M * $75 = $22.50
+		// Saved = $22.50 - $1.50 - $0.01 = $20.99
+		require.NotNil(t, written[0].RoutingCostSaved)
+		require.InDelta(t, 20.99, *written[0].RoutingCostSaved, 1e-9)
 	})
 
 	t.Run("clamps negative savings to zero", func(t *testing.T) {
@@ -338,3 +395,15 @@ func TestApplyRoutingSavings(t *testing.T) {
 		require.InDelta(t, 0.0, *entry.RoutingCostSaved, 1e-9)
 	})
 }
+
+type recordingStreamLogger struct {
+	onWrite func(*UsageEntry)
+}
+
+func (l *recordingStreamLogger) Config() Config { return Config{Enabled: true} }
+func (l *recordingStreamLogger) Write(e *UsageEntry) {
+	if l.onWrite != nil {
+		l.onWrite(e)
+	}
+}
+func (l *recordingStreamLogger) Close() error { return nil }

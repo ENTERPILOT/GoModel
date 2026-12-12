@@ -67,6 +67,14 @@ type Hooks struct {
 	// For streaming requests, this is called when the stream starts, not when it closes.
 	OnRequestEnd func(ctx context.Context, info ResponseInfo)
 
+	// OnAttemptStart is called before each upstream HTTP attempt, including
+	// internal retries within DoRaw and DoPassthrough.
+	OnAttemptStart func(ctx context.Context, info RequestInfo)
+
+	// OnAttemptEnd is called after each upstream HTTP attempt receives response
+	// headers or fails, paired 1:1 with OnAttemptStart.
+	OnAttemptEnd func(ctx context.Context, info ResponseInfo)
+
 	// OnStreamFirstChunk is called once when a successful streaming response
 	// body first returns bytes. It is not called for empty or unread streams.
 	OnStreamFirstChunk func(ctx context.Context, info ResponseInfo)

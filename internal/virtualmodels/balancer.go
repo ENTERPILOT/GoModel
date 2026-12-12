@@ -93,19 +93,19 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	// routing-strategy plugin. Engine strategies receive flattened leaves
 	// (even with one target, so consistent headers/traces can be produced),
 	// while plugins require at least two targets.
-	selectorChoice := func(pinned string) (resolvedTarget, *core.ResolvedRoutePlan, bool) {
+	selectorChoice := func(pinned string) (flattenedEngineLeaf, *core.ResolvedRoutePlan, bool) {
 		strategy := normalizeStrategy(entry.strategy)
 		if _, isEngine := s.lookupRouteEngine(strategy); isEngine {
 			return s.engineRoute(ctx, snap, entry, sessionID, pinned, pool, allowed)
 		}
 		if len(pool) == 1 {
-			return resolvedTarget{}, nil, false
+			return flattenedEngineLeaf{}, nil, false
 		}
 		if strategy == StrategyPlugin {
 			target, ok := s.pluginTarget(ctx, entry, sessionID, pinned, pool)
-			return target, nil, ok
+			return flattenedEngineLeaf{target: target}, nil, ok
 		}
-		return resolvedTarget{}, nil, false
+		return flattenedEngineLeaf{}, nil, false
 	}
 
 	// pick applies the redirect's strategy to the viable pool. A single viable
@@ -138,33 +138,36 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 				return true
 			}
 			// Flattened leaf pins for chained engine routes.
-			for _, leaf := range s.flattenEngineLeaves(snap, entry, pool, allowed) {
-				if leaf.qualified == candidate {
-					return true
-				}
-			}
-			return false
+			_, found := findFlattenedEngineLeaf(s.flattenEngineLeaves(snap, entry, pool, allowed), candidate)
+			return found
 		}
 		pinned, hasPin := s.sticky.lookup(entry.vm.Source, sessionID, viable)
 
 		if choice, plan, ok := selectorChoice(pinned); ok {
-			qualified := s.sticky.repin(entry.vm.Source, sessionID, pinned, choice.qualified)
+			qualified := s.sticky.repin(entry.vm.Source, sessionID, pinned, choice.target.qualified)
 			if plan != nil {
-				// Engine already resolved a concrete leaf target.
-				if qualified == choice.qualified {
-					return choice.selector, plan, true
-				}
-				for _, leaf := range s.flattenEngineLeaves(snap, entry, pool, allowed) {
-					if leaf.qualified == qualified {
-						return leaf.selector, plan, true
+				// Engine already resolved a concrete leaf target. If a concurrent
+				// first request won the session pin with a different leaf,
+				// re-evaluate against that pin (or reconcile the plan) so the
+				// returned selector and RoutePlan always agree.
+				if qualified != choice.target.qualified {
+					if pinnedChoice, pinnedPlan, pinnedOK := selectorChoice(qualified); pinnedOK && pinnedPlan != nil && pinnedChoice.target.qualified == qualified {
+						choice = pinnedChoice
+						plan = pinnedPlan
+					} else if matched, found := findFlattenedEngineLeaf(s.flattenEngineLeaves(snap, entry, pool, allowed), qualified); found {
+						plan = reconcileRoutePlanWithWinner(plan, choice.target, matched.target)
+						choice = matched
 					}
 				}
-				return choice.selector, plan, true
+				if path != nil && len(choice.hops) > 0 {
+					*path = append(*path, choice.hops...)
+				}
+				return choice.target.selector, plan, true
 			}
 			if target, found := poolTarget(pool, qualified); found {
 				return s.concreteTarget(ctx, snap, requested, entry, target, sessionID, path)
 			}
-			return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
+			return s.concreteTarget(ctx, snap, requested, entry, choice.target, sessionID, path)
 		}
 
 		if hasPin {
@@ -187,9 +190,12 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 	}
 	if choice, plan, ok := selectorChoice(""); ok {
 		if plan != nil {
-			return choice.selector, plan, true
+			if path != nil && len(choice.hops) > 0 {
+				*path = append(*path, choice.hops...)
+			}
+			return choice.target.selector, plan, true
 		}
-		return s.concreteTarget(ctx, snap, requested, entry, choice, sessionID, path)
+		return s.concreteTarget(ctx, snap, requested, entry, choice.target, sessionID, path)
 	}
 	return s.concreteTarget(ctx, snap, requested, entry, pick(), sessionID, path)
 }

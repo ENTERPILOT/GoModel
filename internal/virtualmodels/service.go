@@ -43,6 +43,8 @@ type Service struct {
 	// routeEngines holds extension routing engines keyed by normalized strategy name.
 	// Set once during startup, before serving.
 	routeEngines map[string]registeredRouteEngine
+	// routeEngineTimeout overrides defaultRouteEngineTimeout when positive (used in tests).
+	routeEngineTimeout time.Duration
 
 	// routeResolver optionally serves the routing-strategy plugins consulted
 	// by redirects using the plugin strategy, and validates their
@@ -263,8 +265,14 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 		if err := s.validateRouteStrategy(vm); err != nil {
 			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
 		}
-		if err := s.validateEngineStrategy(vm); err != nil {
+		if err := s.validateEngineStrategy(vm, true); err != nil {
 			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
+		}
+		if !isBuiltinStrategy(vm.Strategy) {
+			if _, registered := s.lookupRouteEngine(vm.Strategy); !registered {
+				slog.Warn("virtual model declares an unregistered routing strategy; falling back to round_robin",
+					"source", vm.Source, "strategy", vm.Strategy)
+			}
 		}
 	}
 	return nil
@@ -623,18 +631,17 @@ func policyIsNoop(policy VirtualModel, fallback snapshot) bool {
 	}
 }
 
-func (s *Service) snapshotStrategyAllowed(vm VirtualModel) bool {
-	if !vm.Managed {
-		// Persisted rows referencing an extension strategy that is currently
-		// absent (e.g. unlicensed downgrade) still load and fail open to round-robin.
-		return true
-	}
-	return s.allowedStrategy(vm.Strategy)
+func (s *Service) snapshotStrategyAllowed(_ VirtualModel) bool {
+	// Both persisted and declarative rows referencing an extension strategy that
+	// is currently absent (e.g. OSS build or unlicensed downgrade) load cleanly
+	// and fail open to round-robin at request time. When an engine is registered,
+	// ValidateManagedConfig and validateRedirectTarget enforce its schema.
+	return true
 }
 
 func (s *Service) normalizeForUpsert(vm VirtualModel) (VirtualModel, error) {
 	if vm.IsRedirect() {
-		normalized, _, err := normalizeRedirect(vm, s.allowedStrategy)
+		normalized, _, err := normalizeRedirect(vm, func(string) bool { return true })
 		return normalized, err
 	}
 	normalized, err := normalizePolicyInput(s.catalog, vm)
@@ -664,7 +671,8 @@ func (s *Service) validateRedirectTarget(current *snapshot, vm VirtualModel, pre
 	if err := s.validateRouteStrategy(vm); err != nil {
 		return err
 	}
-	if err := s.validateEngineStrategy(vm); err != nil {
+	keepExistingUnregistered := previous != nil && normalizeStrategy(previous.Strategy) == normalizeStrategy(vm.Strategy)
+	if err := s.validateEngineStrategy(vm, keepExistingUnregistered); err != nil {
 		return err
 	}
 	introduced := vm

@@ -52,6 +52,7 @@ type UpstreamTimeouts struct {
 // ResolvedRoutePlan carries the runtime routing outcome returned by an
 // ext.RouteEngine during virtual-model resolution.
 type ResolvedRoutePlan struct {
+	OwnerSource       string
 	Strategy          string
 	Primary           ModelSelector
 	Failovers         []ModelSelector

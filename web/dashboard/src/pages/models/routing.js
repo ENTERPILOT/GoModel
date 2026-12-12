@@ -344,17 +344,17 @@ export function aliasRouting(alias, extStrategies = null) {
   return { kind: "", label: "", targets: target, all: target };
 }
 
-export function aliasTargetLabel(alias) {
+export function aliasTargetLabel(alias, extStrategies = null) {
   if (!alias) return "—";
-  const routing = aliasRouting(alias);
+  const routing = aliasRouting(alias, extStrategies);
   return routing.kind ? routing.targets + " · " + routing.label : routing.targets;
 }
 
 // aliasSearchText is what the list filter matches for a virtual model: every
 // target, including the ones the row has no room to show, and the strategy.
-export function aliasSearchText(alias) {
+export function aliasSearchText(alias, extStrategies = null) {
   if (!alias) return "";
-  const routing = aliasRouting(alias);
+  const routing = aliasRouting(alias, extStrategies);
   return routing.kind ? routing.all + " · " + routing.label : routing.all;
 }
 
@@ -398,7 +398,7 @@ export function maskingFailsOver(alias, globalFailover = true) {
 // maskingRoutingLabel is the secondary line next to the kind's prefix: the
 // fallbacks in order, the balancing peers with the strategy, or the redirect
 // destination.
-export function maskingRoutingLabel(alias, kind) {
+export function maskingRoutingLabel(alias, kind, extStrategies = null) {
   const source = normalizedAliasName(alias && alias.name);
   const others = aliasTargets(alias).filter(
     (target) => normalizedAliasName(target) !== source,
@@ -410,10 +410,14 @@ export function maskingRoutingLabel(alias, kind) {
       return (
         targetListLabel(others, ", ") +
         " · " +
-        strategyLabel(alias && alias.strategy, alias && alias.strategy_plugin)
+        strategyLabel(
+          alias && alias.strategy,
+          alias && alias.strategy_plugin,
+          extStrategies,
+        )
       );
     default:
-      return aliasTargetLabel(alias);
+      return aliasTargetLabel(alias, extStrategies);
   }
 }
 

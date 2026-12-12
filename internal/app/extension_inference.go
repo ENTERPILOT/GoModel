@@ -29,7 +29,7 @@ func bindRewriterInference(registry *ext.Registry, deps plugins.HostDeps) {
 			continue
 		}
 		if aware, ok := engine.(ext.InferenceAware); ok && !nilInterface(aware) {
-			aware.SetInference(newExtensionInference(deps, userPathSegment(engine.Name())))
+			aware.SetInference(newExtensionInference(deps, userPathSegment(engineLabel(engine))))
 		}
 	}
 }

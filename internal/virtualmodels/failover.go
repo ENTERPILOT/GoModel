@@ -30,14 +30,39 @@ func (s *Service) ResolveFailovers(resolution *core.RequestModelResolution, _ co
 		return nil
 	}
 	// When an extension RouteEngine produced an ordered failover plan for this
-	// request, honor that plan instead of static declaration order.
+	// request, honor that plan directly when the engine owns the outer redirect;
+	// when a nested redirect produced the plan, keep its ordered failovers first
+	// and append any remaining outer sibling leaves behind them.
 	if resolution.RoutePlan != nil {
-		if len(resolution.RoutePlan.Failovers) == 0 {
+		if resolution.RoutePlan.OwnerSource == "" || resolution.RoutePlan.OwnerSource == entry.vm.Source {
+			if len(resolution.RoutePlan.Failovers) == 0 {
+				return nil
+			}
+			out := make([]core.ModelSelector, len(resolution.RoutePlan.Failovers))
+			copy(out, resolution.RoutePlan.Failovers)
+			return out
+		}
+		seen := map[string]struct{}{resolution.ResolvedQualifiedModel(): {}}
+		chain := make([]core.ModelSelector, 0, len(resolution.RoutePlan.Failovers)+len(entry.targets))
+		for _, sel := range resolution.RoutePlan.Failovers {
+			q := sel.QualifiedModel()
+			if _, dup := seen[q]; dup {
+				continue
+			}
+			seen[q] = struct{}{}
+			chain = append(chain, sel)
+		}
+		for _, leaf := range snap.leafTargets(entry, s.catalog) {
+			if _, dup := seen[leaf.qualified]; dup {
+				continue
+			}
+			seen[leaf.qualified] = struct{}{}
+			chain = append(chain, leaf.selector)
+		}
+		if len(chain) == 0 {
 			return nil
 		}
-		out := make([]core.ModelSelector, len(resolution.RoutePlan.Failovers))
-		copy(out, resolution.RoutePlan.Failovers)
-		return out
+		return chain
 	}
 	seen := map[string]struct{}{resolution.ResolvedQualifiedModel(): {}}
 	chain := make([]core.ModelSelector, 0, len(entry.targets))

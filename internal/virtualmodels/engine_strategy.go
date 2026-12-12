@@ -1,17 +1,43 @@
 package virtualmodels
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 )
+
+// defaultRouteEngineTimeout bounds how long an ext.RouteEngine.Route call may
+// run on the request path before failing open to weighted round-robin.
+const defaultRouteEngineTimeout = 10 * time.Second
+
+type flattenedEngineLeaf struct {
+	target resolvedTarget
+	// hops lists inner chained redirect sources beneath the owning redirect.
+	hops []string
+}
+
+func isNilRouteEngine(engine ext.RouteEngine) bool {
+	if engine == nil {
+		return true
+	}
+	rv := reflect.ValueOf(engine)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
 
 type registeredRouteEngine struct {
 	engine   ext.RouteEngine
@@ -32,7 +58,7 @@ func (s *Service) SetRouteEngines(engines []ext.RouteEngine) {
 	}
 	byStrategy := make(map[string]registeredRouteEngine, len(engines))
 	for _, engine := range engines {
-		if engine == nil {
+		if isNilRouteEngine(engine) {
 			continue
 		}
 		strategy := normalizeStrategy(engineStrategy(engine))
@@ -50,7 +76,7 @@ func (s *Service) SetRouteEngines(engines []ext.RouteEngine) {
 
 // engineStrategy reads Strategy() with panic containment.
 func engineStrategy(engine ext.RouteEngine) (strategy string) {
-	if engine == nil {
+	if isNilRouteEngine(engine) {
 		return ""
 	}
 	defer func() {
@@ -63,7 +89,7 @@ func engineStrategy(engine ext.RouteEngine) (strategy string) {
 
 // engineLabel returns the engine's name for logs, tolerating a panicking Name().
 func engineLabel(engine ext.RouteEngine) (name string) {
-	if engine == nil {
+	if isNilRouteEngine(engine) {
 		return ""
 	}
 	defer func() {
@@ -82,38 +108,47 @@ func (s *Service) lookupRouteEngine(strategy string) (registeredRouteEngine, boo
 	return reg, ok
 }
 
-func (s *Service) allowedStrategy(strategy string) bool {
-	if isBuiltinStrategy(strategy) {
-		return true
-	}
-	_, ok := s.lookupRouteEngine(strategy)
-	return ok
-}
-
-func (s *Service) validateEngineStrategy(vm VirtualModel) error {
+func (s *Service) validateEngineStrategy(vm VirtualModel, allowUnregistered bool) (err error) {
 	strategy := normalizeStrategy(vm.Strategy)
 	if isBuiltinStrategy(strategy) {
 		return nil
 	}
 	reg, ok := s.lookupRouteEngine(strategy)
 	if !ok {
+		if allowUnregistered {
+			return nil
+		}
 		return newValidationError(fmt.Sprintf("unknown load-balancing strategy %q", vm.Strategy), nil)
 	}
 	metas := make([]map[string]any, len(vm.Targets))
 	for i, t := range vm.Targets {
 		metas[i] = cloneStrategyConfig(t.Meta)
 	}
-	if err := reg.engine.ValidateConfig(cloneStrategyConfig(vm.StrategyConfig), metas); err != nil {
-		return newValidationError(fmt.Sprintf("strategy %q: %v", strategy, err), err)
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("route engine panicked during config validation",
+				"engine", reg.name, "strategy", reg.strategy, "source", vm.Source)
+			err = newValidationError(fmt.Sprintf("strategy %q validation failed", strategy), nil)
+		}
+	}()
+	if validateErr := reg.engine.ValidateConfig(cloneStrategyConfig(vm.StrategyConfig), metas); validateErr != nil {
+		return newValidationError(fmt.Sprintf("strategy %q: %v", strategy, validateErr), validateErr)
 	}
 	return nil
+}
+
+func (s *Service) engineDecisionTimeout() time.Duration {
+	if s != nil && s.routeEngineTimeout > 0 {
+		return s.routeEngineTimeout
+	}
+	return defaultRouteEngineTimeout
 }
 
 // engineRoute delegates target and failover selection to the registered
 // ext.RouteEngine matching entry.strategy. It flattens chained virtual-model
 // targets into concrete leaves so the engine evaluates real catalog metadata
-// and live target health. Panics or declined answers fail open to core
-// weighted round-robin.
+// and live target health. Panics, timeouts, or declined answers fail open to
+// core weighted round-robin.
 func (s *Service) engineRoute(
 	ctx context.Context,
 	snap *snapshot,
@@ -121,37 +156,37 @@ func (s *Service) engineRoute(
 	sessionID, pinned string,
 	pool []resolvedTarget,
 	allowed func(core.ModelSelector) bool,
-) (target resolvedTarget, plan *core.ResolvedRoutePlan, ok bool) {
+) (leaf flattenedEngineLeaf, plan *core.ResolvedRoutePlan, ok bool) {
 	reg, found := s.lookupRouteEngine(entry.strategy)
 	if !found {
-		return resolvedTarget{}, nil, false
+		return flattenedEngineLeaf{}, nil, false
 	}
 
 	leaves := s.flattenEngineLeaves(snap, entry, pool, allowed)
 	if len(leaves) == 0 {
-		return resolvedTarget{}, nil, false
+		return flattenedEngineLeaf{}, nil, false
 	}
 
 	defer func() {
 		if recover() != nil {
 			slog.Error("route engine panicked; falling back to round robin",
 				"engine", reg.name, "strategy", reg.strategy, "source", entry.vm.Source)
-			target, plan, ok = resolvedTarget{}, nil, false
+			leaf, plan, ok = flattenedEngineLeaf{}, nil, false
 		}
 	}()
 
 	now := time.Now()
 	candidates := make([]ext.RouteCandidate, len(leaves))
-	byQualified := make(map[string]resolvedTarget, len(leaves))
-	for i, leaf := range leaves {
-		byQualified[leaf.qualified] = leaf
+	byQualified := make(map[string]flattenedEngineLeaf, len(leaves))
+	for i, item := range leaves {
+		byQualified[item.target.qualified] = item
 		candidates[i] = ext.RouteCandidate{
-			Provider:  leaf.selector.Provider,
-			Model:     leaf.selector.Model,
-			Qualified: leaf.qualified,
-			Weight:    leaf.weight,
-			Meta:      cloneStrategyConfig(leaf.meta),
-			Catalog:   s.candidateMetadata(leaf.qualified, now),
+			Provider:  item.target.selector.Provider,
+			Model:     item.target.selector.Model,
+			Qualified: item.target.qualified,
+			Weight:    item.target.weight,
+			Meta:      cloneStrategyConfig(item.target.meta),
+			Catalog:   s.candidateMetadata(item.target.qualified, now),
 		}
 	}
 
@@ -166,32 +201,34 @@ func (s *Service) engineRoute(
 	}
 	if snapshot := core.GetRequestSnapshot(ctx); snapshot != nil {
 		req.Endpoint = snapshot.Path
-		req.RawBody = snapshot.CapturedBodyView()
+		req.RawBody = bytes.Clone(snapshot.CapturedBodyView())
 		req.Header = redactHeadersForRoute(snapshot.HeadersView())
 	}
 	if wf := core.GetWorkflow(ctx); wf != nil {
 		req.Operation = string(wf.Endpoint.Operation)
 	}
 
-	enginePlan, answered := reg.engine.Route(ctx, req)
+	routeCtx, cancel := context.WithTimeout(ctx, s.engineDecisionTimeout())
+	defer cancel()
+	enginePlan, answered := reg.engine.Route(routeCtx, req)
 	if !answered {
-		return resolvedTarget{}, nil, false
+		return flattenedEngineLeaf{}, nil, false
 	}
 	primary, valid := byQualified[strings.TrimSpace(enginePlan.Primary)]
 	if !valid {
-		return resolvedTarget{}, nil, false
+		return flattenedEngineLeaf{}, nil, false
 	}
 
 	failovers := make([]core.ModelSelector, 0, len(enginePlan.Failovers))
-	seen := map[string]struct{}{primary.qualified: {}}
+	seen := map[string]struct{}{primary.target.qualified: {}}
 	for _, fq := range enginePlan.Failovers {
 		fq = strings.TrimSpace(fq)
 		if _, dup := seen[fq]; dup {
 			continue
 		}
-		if leaf, exists := byQualified[fq]; exists {
+		if candidateLeaf, exists := byQualified[fq]; exists {
 			seen[fq] = struct{}{}
-			failovers = append(failovers, leaf.selector)
+			failovers = append(failovers, candidateLeaf.target.selector)
 		}
 	}
 
@@ -202,8 +239,9 @@ func (s *Service) engineRoute(
 	}
 
 	resolvedPlan := &core.ResolvedRoutePlan{
+		OwnerSource:       entry.vm.Source,
 		Strategy:          reg.strategy,
-		Primary:           primary.selector,
+		Primary:           primary.target.selector,
 		Failovers:         failovers,
 		BaselineModel:     strings.TrimSpace(enginePlan.BaselineModel),
 		ClassifierCostUSD: enginePlan.ClassifierCostUSD,
@@ -214,45 +252,102 @@ func (s *Service) engineRoute(
 }
 
 // flattenEngineLeaves expands chained virtual-model legs into concrete leaves,
-// inheriting outer weight and metadata when the leaf does not specify its own.
+// recording intermediate redirect hops and inheriting outer weight and metadata
+// when the leaf does not specify its own.
 func (s *Service) flattenEngineLeaves(
 	snap *snapshot,
 	entry *redirectEntry,
 	pool []resolvedTarget,
 	allowed func(core.ModelSelector) bool,
-) []resolvedTarget {
-	out := make([]resolvedTarget, 0, len(pool))
+) []flattenedEngineLeaf {
+	out := make([]flattenedEngineLeaf, 0, len(pool))
 	seen := make(map[string]struct{}, len(pool))
-	for _, t := range pool {
-		if _, chained := snap.chained(entry.vm.Source, t); !chained {
+	s.collectFlattenedLeaves(snap, entry, pool, allowed, nil, seen, &out)
+	return out
+}
+
+func (s *Service) collectFlattenedLeaves(
+	snap *snapshot,
+	owner *redirectEntry,
+	targets []resolvedTarget,
+	allowed func(core.ModelSelector) bool,
+	hops []string,
+	seen map[string]struct{},
+	out *[]flattenedEngineLeaf,
+) {
+	for _, t := range targets {
+		inner, chained := snap.chained(owner.vm.Source, t)
+		if !chained {
+			if !modelServable(s.catalog, t.qualified) {
+				continue
+			}
+			if allowed != nil && !allowed(t.selector) {
+				continue
+			}
+			if s.targetCapacity != nil && !s.targetCapacity(t.qualified) {
+				continue
+			}
 			if _, dup := seen[t.qualified]; dup {
 				continue
 			}
 			seen[t.qualified] = struct{}{}
-			out = append(out, t)
+			*out = append(*out, flattenedEngineLeaf{
+				target: t,
+				hops:   slices.Clone(hops),
+			})
 			continue
 		}
-		for _, leaf := range snap.leaves(entry, t, s.catalog) {
-			if allowed != nil && !allowed(leaf.selector) {
-				continue
+		if !inner.vm.Enabled {
+			continue
+		}
+		nextTargets := make([]resolvedTarget, len(inner.targets))
+		for i, child := range inner.targets {
+			if len(child.meta) == 0 && len(t.meta) > 0 {
+				child.meta = t.meta
 			}
-			if s.targetCapacity != nil && !s.targetCapacity(leaf.qualified) {
-				continue
+			if child.weight <= 0 && t.weight > 0 {
+				child.weight = t.weight
 			}
-			if _, dup := seen[leaf.qualified]; dup {
-				continue
-			}
-			seen[leaf.qualified] = struct{}{}
-			if len(leaf.meta) == 0 && len(t.meta) > 0 {
-				leaf.meta = t.meta
-			}
-			if leaf.weight <= 0 && t.weight > 0 {
-				leaf.weight = t.weight
-			}
-			out = append(out, leaf)
+			nextTargets[i] = child
+		}
+		nextHops := append(slices.Clone(hops), inner.vm.Source)
+		s.collectFlattenedLeaves(snap, inner, nextTargets, allowed, nextHops, seen, out)
+	}
+}
+
+func findFlattenedEngineLeaf(leaves []flattenedEngineLeaf, qualified string) (flattenedEngineLeaf, bool) {
+	for _, leaf := range leaves {
+		if leaf.target.qualified == qualified {
+			return leaf, true
 		}
 	}
-	return out
+	return flattenedEngineLeaf{}, false
+}
+
+// reconcileRoutePlanWithWinner adjusts an engine RoutePlan when a concurrent
+// first request in the same session pinned a different target via sticky.repin.
+func reconcileRoutePlanWithWinner(plan *core.ResolvedRoutePlan, losing, winning resolvedTarget) *core.ResolvedRoutePlan {
+	if plan == nil {
+		return nil
+	}
+	reconciled := *plan
+	reconciled.Primary = winning.selector
+	failovers := make([]core.ModelSelector, 0, len(plan.Failovers)+1)
+	seen := map[string]struct{}{winning.qualified: {}}
+	if losing.qualified != "" && losing.qualified != winning.qualified {
+		seen[losing.qualified] = struct{}{}
+		failovers = append(failovers, losing.selector)
+	}
+	for _, sel := range plan.Failovers {
+		q := sel.QualifiedModel()
+		if _, dup := seen[q]; dup {
+			continue
+		}
+		seen[q] = struct{}{}
+		failovers = append(failovers, sel)
+	}
+	reconciled.Failovers = failovers
+	return &reconciled
 }
 
 func (s *Service) candidateMetadata(qualified string, now time.Time) ext.CandidateMetadata {

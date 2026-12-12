@@ -249,7 +249,7 @@ func (s *realtimeService) recordMeteredUsage(route realtimeRoute, meter *usage.R
 // from model only on an attach to a registered call, which runs on the
 // registered route.
 func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModelSelector, model, providerHint string) (context.Context, realtimeRoute, error) {
-	selector, err := resolveServiceModel(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
+	selector, _, plan, err := resolveServiceModelPlan(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
 	if err != nil {
 		return nil, realtimeRoute{}, err
 	}
@@ -263,6 +263,7 @@ func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModel
 		return nil, realtimeRoute{}, err
 	}
 	requestlog.EnrichEntry(c, selector.Model, "")
+	applyRoutePlanResponse(c, plan)
 
 	ctx, requestID := requestContextWithRequestID(c.Request())
 	c.SetRequest(c.Request().WithContext(ctx))

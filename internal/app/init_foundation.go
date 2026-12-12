@@ -325,13 +325,12 @@ func routeEngineHooks(engine ext.RouteEngine) llmclient.Hooks {
 		fn()
 	}
 	return llmclient.Hooks{
-		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+		OnAttemptStart: func(_ context.Context, info llmclient.RequestInfo) {
 			observe("attempt_start", func() {
 				engine.OnAttemptStart(ext.RouteTarget{Provider: info.Provider, Model: info.Model})
 			})
-			return ctx
 		},
-		OnRequestEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
+		OnAttemptEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
 			observe("attempt_header", func() {
 				source, sessionID := routeAffinityContext(ctx)
 				engine.OnAttemptHeader(ext.AttemptHeaderOutcome{

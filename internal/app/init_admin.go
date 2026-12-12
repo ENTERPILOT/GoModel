@@ -344,14 +344,23 @@ func routeEngineStrategies(engines []ext.RouteEngine) []string {
 	}
 	names := make([]string, 0, len(engines))
 	for _, engine := range engines {
-		if engine == nil {
+		if nilInterface(engine) {
 			continue
 		}
-		if s := strings.ToLower(strings.TrimSpace(engine.Strategy())); s != "" {
+		if s := safeRouteEngineStrategy(engine); s != "" {
 			names = append(names, s)
 		}
 	}
 	return names
+}
+
+func safeRouteEngineStrategy(engine ext.RouteEngine) (strategy string) {
+	defer func() {
+		if recover() != nil {
+			strategy = ""
+		}
+	}()
+	return strings.ToLower(strings.TrimSpace(engine.Strategy()))
 }
 
 func dashboardExtensionCapabilities(caps []ext.Capability) string {
@@ -372,14 +381,25 @@ func dashboardExtensionCapabilities(caps []ext.Capability) string {
 // and every loaded routing-strategy plugin ("plugin:<name>").
 func dashboardVirtualModelStrategies(engineStrategies, routePlugins []string) string {
 	strategies := []string{virtualmodels.StrategyRoundRobin, virtualmodels.StrategyCost, virtualmodels.StrategyFailover}
+	seen := map[string]bool{
+		virtualmodels.StrategyRoundRobin: true,
+		virtualmodels.StrategyCost:       true,
+		virtualmodels.StrategyFailover:   true,
+		virtualmodels.StrategyPlugin:     true,
+	}
 	for _, name := range engineStrategies {
-		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !seen[name] {
+			seen[name] = true
 			strategies = append(strategies, name)
 		}
 	}
 	for _, name := range routePlugins {
 		if name = strings.TrimSpace(name); name != "" {
-			strategies = append(strategies, virtualmodels.StrategyPlugin+":"+name)
+			entry := virtualmodels.StrategyPlugin + ":" + name
+			if !seen[entry] {
+				seen[entry] = true
+				strategies = append(strategies, entry)
+			}
 		}
 	}
 	return strings.Join(strategies, ",")

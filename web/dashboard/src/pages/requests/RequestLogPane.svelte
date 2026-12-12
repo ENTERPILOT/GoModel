@@ -117,7 +117,7 @@
       </button>
     </div>
   {/if}
-  {#if pane?.entry?.data?.routing_trace && extensionManifest.RequestTraceComponent}
+  {#if pane?.requestStep === "original" && pane?.entry?.data?.routing_trace && extensionManifest.RequestTraceComponent}
     {@const TraceComponent = extensionManifest.RequestTraceComponent}
     <div class="request-log-pane-routing-trace">
       <TraceComponent trace={pane.entry.data.routing_trace} entry={pane.entry} />

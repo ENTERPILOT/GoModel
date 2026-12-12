@@ -251,6 +251,18 @@ func ResolveExecutionRoute(
 	return selector, route, err
 }
 
+// ResolveExecutionPlan is ResolveExecutionRoute that also returns the optional
+// ResolvedRoutePlan produced by a registered ext.RouteEngine.
+func ResolveExecutionPlan(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver ModelResolver,
+	requested core.RequestedModelSelector,
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, error) {
+	selector, route, routePlan, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	return selector, route, routePlan, err
+}
+
 // resolveExecutionRoute is ResolveExecutionSelector that also returns the
 // virtual-model route and optional RoutePlan a resolver reports.
 func resolveExecutionRoute(

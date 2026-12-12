@@ -63,6 +63,7 @@ class VirtualModelsStore {
       aliases: this.aliases,
       virtualModelsAvailable: this.virtualModelsAvailable,
       activeCategory: modelsStore.activeCategory,
+      extStrategies: extensionManifest.vmStrategies,
     }),
   );
 

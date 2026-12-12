@@ -6,27 +6,31 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/requestparams"
 )
 
 type scriptedEngine struct {
-	name        string
-	strategy    string
-	validateErr error
-	primary     string
-	failovers   []string
-	baseline    string
-	costUSD     float64
-	headers     map[string]string
-	trace       any
-	decline     bool
-	panicOnCall bool
-	lastReq     ext.RouteContext
-	calls       int
+	name            string
+	strategy        string
+	validateErr     error
+	panicOnValidate bool
+	primary         string
+	failovers       []string
+	baseline        string
+	costUSD         float64
+	headers         map[string]string
+	trace           any
+	decline         bool
+	panicOnCall     bool
+	mutateRawBody   bool
+	lastReq         ext.RouteContext
+	calls           int
 }
 
 func (e *scriptedEngine) Name() string {
@@ -39,12 +43,18 @@ func (e *scriptedEngine) Name() string {
 func (e *scriptedEngine) Strategy() string { return e.strategy }
 
 func (e *scriptedEngine) ValidateConfig(map[string]any, []map[string]any) error {
+	if e.panicOnValidate {
+		panic("validate boom")
+	}
 	return e.validateErr
 }
 
 func (e *scriptedEngine) Route(_ context.Context, req ext.RouteContext) (ext.RoutePlan, bool) {
 	e.calls++
 	e.lastReq = req
+	if e.mutateRawBody && len(req.RawBody) > 0 {
+		req.RawBody[0] = 'X'
+	}
 	if e.panicOnCall {
 		panic("boom")
 	}
@@ -101,13 +111,14 @@ func TestRouteEngineResolutionAndFailoverPlan(t *testing.T) {
 	require.NoError(t, err)
 
 	engine := &scriptedEngine{
-		strategy:  "intelligent",
-		primary:   "openai/gpt-5",
-		failovers: []string{"anthropic/claude-opus", "groq/llama"},
-		baseline:  "anthropic/claude-opus",
-		costUSD:   0.0002,
-		headers:   map[string]string{"X-GoModel-Route-Tier": "standard"},
-		trace:     map[string]any{"stage": "heuristic"},
+		strategy:      "intelligent",
+		primary:       "openai/gpt-5",
+		failovers:     []string{"anthropic/claude-opus", "groq/llama"},
+		baseline:      "anthropic/claude-opus",
+		costUSD:       0.0002,
+		headers:       map[string]string{"X-GoModel-Route-Tier": "standard"},
+		trace:         map[string]any{"stage": "heuristic"},
+		mutateRawBody: true,
 	}
 	svc.SetRouteEngines([]ext.RouteEngine{engine})
 
@@ -149,6 +160,8 @@ func TestRouteEngineResolutionAndFailoverPlan(t *testing.T) {
 	assert.Equal(t, "anthropic/claude-opus", plan.BaselineModel)
 	assert.InDelta(t, 0.0002, plan.ClassifierCostUSD, 1e-9)
 	assert.Equal(t, "standard", plan.ResponseHeaders["X-GoModel-Route-Tier"])
+	assert.Equal(t, map[string]any{"stage": "heuristic"}, plan.Trace)
+	assert.Equal(t, byte('{'), frame.CapturedBodyView()[0], "RawBody must be defensively copied")
 	require.Len(t, plan.Failovers, 2)
 	assert.Equal(t, "anthropic/claude-opus", plan.Failovers[0].QualifiedModel())
 	assert.Equal(t, "groq/llama", plan.Failovers[1].QualifiedModel())
@@ -249,4 +262,96 @@ func TestRouteEngineStoredRowLoadsUnlicensedFailOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Contains(t, []string{"groq/llama", "openai/gpt-4o"}, sel.QualifiedModel())
+}
+
+func TestRouteEngineNestedOverridesOuterFailoversAndValidationPanic(t *testing.T) {
+	t.Parallel()
+
+	catalog := fakeCatalog{
+		providers: []string{"groq", "openai", "anthropic"},
+		supported: map[string]core.Model{
+			"groq/llama":            {ID: "llama"},
+			"openai/gpt-4o":         {ID: "gpt-4o"},
+			"anthropic/claude-opus": {ID: "claude-opus"},
+		},
+	}
+	svc, err := NewService(newSQLVMStore(t), catalog, true)
+	require.NoError(t, err)
+
+	// 1. ValidateConfig panic is contained as a validation error.
+	svc.SetRouteEngines([]ext.RouteEngine{&scriptedEngine{strategy: "intelligent", panicOnValidate: true}})
+	err = svc.Upsert(context.Background(), VirtualModel{
+		Source:   "panic-vm",
+		Strategy: "intelligent",
+		Enabled:  true,
+		Targets:  []Target{{Provider: "groq", Model: "llama"}},
+	})
+	require.Error(t, err)
+	assert.True(t, IsValidationError(err))
+
+	// 2. Chained redirect inside an intelligent engine preserves nested VirtualModelPath overrides.
+	engine := &scriptedEngine{
+		strategy:  "intelligent",
+		primary:   "openai/gpt-4o",
+		failovers: []string{"groq/llama"},
+	}
+	svc.SetRouteEngines([]ext.RouteEngine{engine})
+
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:          "inner-thinking",
+		Enabled:         true,
+		ReasoningEffort: "high",
+		Params:          requestparams.Set{"temperature": json.RawMessage("0.2")},
+		Targets:         []Target{{Provider: "openai", Model: "gpt-4o"}},
+	}))
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "smart",
+		Strategy: "intelligent",
+		Enabled:  true,
+		Targets: []Target{
+			{Model: "inner-thinking"},
+			{Provider: "groq", Model: "llama"},
+		},
+	}))
+
+	sel, route, plan, changed, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("smart", ""))
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Equal(t, "openai/gpt-4o", sel.QualifiedModel())
+	assert.Equal(t, []string{"smart", "inner-thinking"}, route)
+	overrides := svc.ResolveRequestOverrides(context.Background(), &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("smart", ""),
+		ResolvedSelector: sel,
+		AliasApplied:     true,
+		VirtualModelPath: route,
+		RoutePlan:        plan,
+	}, sel)
+	assert.Equal(t, "high", overrides.ReasoningEffort)
+	assert.Equal(t, json.RawMessage("0.2"), overrides.Params["temperature"])
+
+	// 3. Outer redirect chaining into an engine redirect + outer sibling keeps outer sibling in failover chain.
+	require.NoError(t, svc.Upsert(context.Background(), VirtualModel{
+		Source:   "root",
+		Strategy: StrategyFailover,
+		Enabled:  true,
+		Targets: []Target{
+			{Model: "smart"},
+			{Provider: "anthropic", Model: "claude-opus"},
+		},
+	}))
+	rootSel, rootRoute, rootPlan, rootChanged, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("root", ""))
+	require.NoError(t, err)
+	require.True(t, rootChanged)
+	assert.Equal(t, "openai/gpt-4o", rootSel.QualifiedModel())
+	assert.Equal(t, []string{"root", "smart", "inner-thinking"}, rootRoute)
+	rootFailovers := svc.ResolveFailovers(&core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("root", ""),
+		ResolvedSelector: rootSel,
+		AliasApplied:     true,
+		VirtualModelPath: rootRoute,
+		RoutePlan:        rootPlan,
+	}, core.OperationChatCompletions)
+	require.Len(t, rootFailovers, 2)
+	assert.Equal(t, "groq/llama", rootFailovers[0].QualifiedModel())
+	assert.Equal(t, "anthropic/claude-opus", rootFailovers[1].QualifiedModel())
 }

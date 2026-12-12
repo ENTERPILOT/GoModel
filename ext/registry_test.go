@@ -185,6 +185,8 @@ func TestRegistryRouteEngines(t *testing.T) {
 	assert.Empty(t, reg.RouteEngines())
 
 	reg.RegisterRouteEngine(nil)
+	var typedNil *namedRouteEngine
+	reg.RegisterRouteEngine(typedNil)
 	reg.RegisterRouteEngine(&namedRouteEngine{name: "blank", strategy: ""})
 	assert.Empty(t, reg.RouteEngines())
 

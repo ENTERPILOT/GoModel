@@ -29,6 +29,7 @@ export function buildDisplayModels({
   aliases,
   virtualModelsAvailable,
   activeCategory,
+  extStrategies = null,
 }) {
   const safeModels = Array.isArray(models) ? models : [];
   const safeAliases = Array.isArray(aliases) ? aliases : [];
@@ -108,7 +109,7 @@ export function buildDisplayModels({
     rows.push({
       key: "alias:" + alias.name,
       display_name: alias.name,
-      secondary_name: aliasSearchText(alias),
+      secondary_name: aliasSearchText(alias, extStrategies),
       provider_name: targetModel ? targetModel.provider_name || "" : "",
       provider_type: targetModel
         ? targetModel.provider_type || alias.provider_type || ""

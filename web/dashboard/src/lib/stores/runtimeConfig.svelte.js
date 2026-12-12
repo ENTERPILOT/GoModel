@@ -76,9 +76,13 @@ class RuntimeConfigStore {
   }
 
   // extensionCapabilities lists active runtime capabilities reported by
-  // registered extensions (comma-separated server-side).
+  // registered extensions (comma-separated server-side), preserving case.
   extensionCapabilities() {
-    return this.flag("EXTENSION_CAPABILITIES")
+    const raw =
+      this.config && this.config.EXTENSION_CAPABILITIES != null
+        ? String(this.config.EXTENSION_CAPABILITIES)
+        : "";
+    return raw
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
@@ -88,7 +92,10 @@ class RuntimeConfigStore {
     const needle = String(name || "")
       .trim()
       .toLowerCase();
-    return needle !== "" && this.extensionCapabilities().includes(needle);
+    return (
+      needle !== "" &&
+      this.extensionCapabilities().some((cap) => cap.toLowerCase() === needle)
+    );
   }
 
   // userPathHeader is the canonical header name the gateway reads user paths

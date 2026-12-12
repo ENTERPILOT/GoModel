@@ -251,6 +251,7 @@ func TestSQLiteStoreRecalculatePricingUpdatesRoutingCostSaved(t *testing.T) {
 			OutputTokens:         500_000,
 			TotalTokens:          1_500_000,
 			TotalCost:            &staleTotal,
+			RawData:              map[string]any{rawKeyRoutingClassifierCost: 0.10},
 			RoutingBaselineModel: "anthropic/claude-opus-4-6",
 			RoutingCostSaved:     &staleSaved,
 		},
@@ -274,10 +275,11 @@ func TestSQLiteStoreRecalculatePricingUpdatesRoutingCostSaved(t *testing.T) {
 
 	// Actual = 1M * $0.2 + 0.5M * $0.8 = $0.60
 	// Baseline = 1M * $15.0 + 0.5M * $75.0 = $52.50
-	// Saved = $52.50 - $0.60 = $51.90
+	// Classifier = $0.10
+	// Saved = $52.50 - $0.60 - $0.10 = $51.80
 	var totalCost, routingCostSaved float64
 	err = db.QueryRow(`SELECT total_cost, routing_cost_saved FROM usage WHERE id = 'usage-routed'`).Scan(&totalCost, &routingCostSaved)
 	require.NoError(t, err)
 	require.InDelta(t, 0.60, totalCost, 1e-9)
-	require.InDelta(t, 51.90, routingCostSaved, 1e-9)
+	require.InDelta(t, 51.80, routingCostSaved, 1e-9)
 }

@@ -47,17 +47,23 @@ func (e redirectEntry) sessionAffinity() bool {
 
 // followsFailover reports whether a session that a failover target served is
 // re-pinned to it: core keeps the redirect's session pins (session affinity
-// on, more than one target) and no route selector owns them.
-func (e *redirectEntry) followsFailover() bool {
+// on, more than one target) and no active route plugin or registered route
+// engine owns them. Unregistered extension strategies fall back to round-robin,
+// so core retains failover re-pinning for them.
+func (e *redirectEntry) followsFailover(hasEngine func(string) bool) bool {
 	if !e.sessionAffinity() || len(e.targets) < 2 {
 		return false
 	}
 	switch normalizeStrategy(e.strategy) {
 	case StrategyRoundRobin, StrategyCost, StrategyFailover:
 		return true
-	default:
-		// Plugin and extension route engines own their session pins.
+	case StrategyPlugin:
 		return false
+	default:
+		if hasEngine != nil && hasEngine(e.strategy) {
+			return false
+		}
+		return true
 	}
 }
 

@@ -423,6 +423,8 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 		}
 		if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
 			observers = append(observers, observer)
+		} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context())); tokenObserver != nil {
+			observers = append(observers, tokenObserver)
 		}
 		observers = append(observers, extraObservers...)
 		wrappedStream := streaming.NewObservedSSEStream(paceForResponseCost(c, resp.Body), observers...)

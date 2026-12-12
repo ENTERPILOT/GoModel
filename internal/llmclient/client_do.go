@@ -86,6 +86,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			return nil, err
 		}
 
+		attemptStarted := c.fireAttemptStart(scope)
 		resp, err := c.doRequest(ctx, req)
 		if err != nil {
 			lastErr = err
@@ -96,9 +97,11 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			// entirely (a 400 with cbErr=nil would otherwise be recorded as
 			// a success by recordCircuitBreakerCompletion).
 			if isLocalRequestBuildError(err) {
+				c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
 				c.finishRequestWithoutBreaker(scope, lastStatusCode, err)
 				return nil, err
 			}
+			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, err)
 			lastErrFromTransport = true
 			// Client-side timeouts are already the caller's latency budget. Do
 			// not retry them, or the logical request can outlive HTTP_TIMEOUT.
@@ -114,6 +117,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			lastErr = attachResponseHeaders(core.ParseProviderError(c.config.ProviderName, resp.StatusCode, resp.Body, nil), resp.Header)
 			lastStatusCode = resp.StatusCode
 			lastErrFromTransport = false
+			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, lastErr)
 			if scope.halfOpenProbe {
 				c.completeScope(scope, lastStatusCode, lastErr, nil)
 				return nil, lastErr
@@ -124,6 +128,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 		// Non-retryable error
 		if resp.StatusCode != http.StatusOK {
 			parsedErr := attachResponseHeaders(core.ParseProviderError(c.config.ProviderName, resp.StatusCode, resp.Body, nil), resp.Header)
+			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, false, parsedErr)
 			c.completeScope(scope, resp.StatusCode, parsedErr, nil)
 			return nil, parsedErr
 		}
@@ -134,6 +139,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			lastErr = attachResponseHeaders(embedded, resp.Header)
 			lastStatusCode = embedded.StatusCode
 			lastErrFromTransport = false
+			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, lastErr)
 			if c.isRetryable(embedded.StatusCode) && !scope.halfOpenProbe {
 				continue
 			}
@@ -142,6 +148,7 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 		}
 
 		// Success
+		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, false, nil)
 		c.completeScope(scope, resp.StatusCode, nil, nil)
 		return resp, nil
 	}
@@ -179,9 +186,11 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 		return nil, err
 	}
 
+	attemptStarted := c.fireAttemptStart(scope)
 	resp, err := c.doHTTPRequest(scope.ctx, req)
 	if err != nil {
 		statusCode := extractStatusCode(err)
+		c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, true, err)
 		// Caller-side build errors never reached the upstream — skip the
 		// breaker entirely so neither RecordFailure nor RecordSuccess fires.
 		if isLocalRequestBuildError(err) {
@@ -200,6 +209,7 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 		_ = resp.Body.Close()
 
 		providerErr := attachResponseHeaders(core.ParseProviderError(c.config.ProviderName, resp.StatusCode, respBody, nil), resp.Header)
+		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, true, providerErr)
 		c.completeScope(scope, resp.StatusCode, providerErr, nil)
 		return nil, providerErr
 	}
@@ -210,6 +220,7 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 	// Errors arriving mid-stream inside genuine SSE remain the caller's.
 	if embedded := interceptEmbeddedStreamError(c.config.ProviderName, resp); embedded != nil {
 		providerErr := attachResponseHeaders(embedded, resp.Header)
+		c.fireAttemptEnd(scope, attemptStarted, embedded.StatusCode, 0, true, providerErr)
 		c.completeScope(scope, embedded.StatusCode, providerErr, nil)
 		return nil, providerErr
 	}
@@ -217,6 +228,7 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 	// for the same reason: before headers are committed, so it can fail over.
 	if startErr := interceptStreamStart(c.config.ProviderName, resp); startErr != nil {
 		providerErr := attachResponseHeaders(startErr, resp.Header)
+		c.fireAttemptEnd(scope, attemptStarted, startErr.StatusCode, 0, true, providerErr)
 		c.completeScope(scope, startErr.StatusCode, providerErr, nil)
 		return nil, providerErr
 	}
@@ -231,6 +243,7 @@ func (c *Client) DoStreamResponse(ctx context.Context, req Request) (*Response, 
 	}
 
 	resp.Body = c.withStreamIdleTimeout(resp.Body)
+	c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, true, nil)
 	c.completeScope(scope, resp.StatusCode, nil, nil)
 	c.observeFirstChunk(scope, resp, true)
 	return &Response{
@@ -292,9 +305,11 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			return nil, err
 		}
 
+		attemptStarted := c.fireAttemptStart(scope)
 		resp, err := c.doHTTPRequest(ctx, req)
 		if err != nil {
 			statusCode := extractStatusCode(err)
+			c.fireAttemptEnd(scope, attemptStarted, statusCode, 0, stream, err)
 			// Caller-side build errors will repeat and never hit the upstream;
 			// skip the breaker entirely (cbErr=nil would otherwise record a
 			// spurious success for a 400-class status).
@@ -309,9 +324,12 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			continue
 		}
 
+		retryAfter := parseRetryAfterHeaders(resp.Header)
 		retryable := c.isRetryable(resp.StatusCode)
 		if retryable {
+			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, false, nil)
 			if scope.halfOpenProbe || attempt == maxAttempts-1 {
+				scope.retryAfter = retryAfter
 				c.completeScope(scope, resp.StatusCode, nil, nil)
 				return resp, nil
 			}
@@ -326,10 +344,13 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			responseStream := stream || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
 			scope.requestInfo.Stream = responseStream
 			scope.requestInfo.StreamUncertain = false
+			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, 0, responseStream, nil)
 			c.completeScope(scope, resp.StatusCode, nil, nil)
 			c.observeFirstChunk(scope, resp, responseStream)
 			return resp, nil
 		}
+		scope.retryAfter = retryAfter
+		c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, false, nil)
 		c.completeScope(scope, resp.StatusCode, nil, nil)
 		return resp, nil
 	}

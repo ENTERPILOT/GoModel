@@ -37,6 +37,7 @@ type requestScope struct {
 	requestInfo   RequestInfo
 	breaker       *circuitBreaker
 	halfOpenProbe bool
+	retryAfter    time.Duration
 }
 
 func (c *Client) beginRequest(ctx context.Context, req Request, stream bool) (requestScope, error) {
@@ -113,6 +114,10 @@ func (c *Client) finishRequest(scope requestScope, statusCode int, err error) {
 	if scope.breaker != nil && scope.breaker != c.circuitBreaker {
 		modelCircuitState = scope.breaker.State()
 	}
+	retryAfter := parseRetryAfter(err)
+	if retryAfter == 0 {
+		retryAfter = scope.retryAfter
+	}
 	c.config.Hooks.OnRequestEnd(scope.ctx, ResponseInfo{
 		Provider:          c.config.ProviderName,
 		ProviderType:      scope.requestInfo.ProviderType,
@@ -122,12 +127,45 @@ func (c *Client) finishRequest(scope requestScope, statusCode int, err error) {
 		Method:            scope.requestInfo.Method,
 		StatusCode:        statusCode,
 		Duration:          time.Since(scope.startedAt),
-		RetryAfter:        parseRetryAfter(err),
+		RetryAfter:        retryAfter,
 		Stream:            scope.requestInfo.Stream,
 		StreamUncertain:   scope.requestInfo.StreamUncertain,
 		Error:             err,
 		CircuitState:      circuitState,
 		ModelCircuitState: modelCircuitState,
+	})
+}
+
+func (c *Client) fireAttemptStart(scope requestScope) time.Time {
+	started := time.Now()
+	if c.config.Hooks.OnAttemptStart != nil {
+		info := scope.requestInfo
+		info.Provider = c.config.ProviderName
+		c.config.Hooks.OnAttemptStart(scope.ctx, info)
+	}
+	return started
+}
+
+func (c *Client) fireAttemptEnd(scope requestScope, attemptStarted time.Time, statusCode int, retryAfter time.Duration, stream bool, err error) {
+	if c.config.Hooks.OnAttemptEnd == nil {
+		return
+	}
+	if retryAfter == 0 {
+		retryAfter = parseRetryAfter(err)
+	}
+	c.config.Hooks.OnAttemptEnd(scope.ctx, ResponseInfo{
+		Provider:        c.config.ProviderName,
+		ProviderType:    scope.requestInfo.ProviderType,
+		Model:           scope.requestInfo.Model,
+		Operation:       scope.requestInfo.Operation,
+		Endpoint:        scope.requestInfo.Endpoint,
+		Method:          scope.requestInfo.Method,
+		StatusCode:      statusCode,
+		Duration:        time.Since(attemptStarted),
+		RetryAfter:      retryAfter,
+		Stream:          stream,
+		StreamUncertain: scope.requestInfo.StreamUncertain,
+		Error:           err,
 	})
 }
 
@@ -227,18 +265,26 @@ func (r *firstChunkReadCloser) Read(p []byte) (int, error) {
 	case err != nil:
 		r.once.Do(func() { r.onEmpty(err) })
 	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		r.mu.Lock()
-		if r.readErr == nil {
-			r.readErr = err
+	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			r.mu.Lock()
+			if r.readErr == nil {
+				r.readErr = err
+			}
+			r.mu.Unlock()
 		}
-		r.mu.Unlock()
+		r.fireClose()
 	}
 	return n, err
 }
 
 func (r *firstChunkReadCloser) Close() error {
 	err := r.ReadCloser.Close()
+	r.fireClose()
+	return err
+}
+
+func (r *firstChunkReadCloser) fireClose() {
 	r.closeOnce.Do(func() {
 		if r.onClose == nil {
 			return
@@ -248,7 +294,6 @@ func (r *firstChunkReadCloser) Close() error {
 		r.mu.Unlock()
 		r.onClose(terminal)
 	})
-	return err
 }
 
 // parseRetryAfter extracts an upstream Retry-After (seconds or HTTP-date) or
@@ -258,10 +303,17 @@ func parseRetryAfter(err error) time.Duration {
 		return 0
 	}
 	var gatewayErr *core.GatewayError
-	if !errors.As(err, &gatewayErr) || gatewayErr == nil || len(gatewayErr.ResponseHeaders) == 0 {
+	if !errors.As(err, &gatewayErr) || gatewayErr == nil {
 		return 0
 	}
-	if raw := strings.TrimSpace(gatewayErr.ResponseHeaders.Get("Retry-After")); raw != "" {
+	return parseRetryAfterHeaders(gatewayErr.ResponseHeaders)
+}
+
+func parseRetryAfterHeaders(headers http.Header) time.Duration {
+	if len(headers) == 0 {
+		return 0
+	}
+	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
 		if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
 			return time.Duration(secs * float64(time.Second))
 		}
@@ -272,7 +324,7 @@ func parseRetryAfter(err error) time.Duration {
 		}
 	}
 	for _, key := range []string{"x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"} {
-		if raw := strings.TrimSpace(gatewayErr.ResponseHeaders.Get(key)); raw != "" {
+		if raw := strings.TrimSpace(headers.Get(key)); raw != "" {
 			if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
 				return d
 			}

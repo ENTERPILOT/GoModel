@@ -50,6 +50,23 @@ func TestUpsertVirtualModelPluginStrategyRoundTrip(t *testing.T) {
 	assert.Contains(t, listRec.Body.String(), `"strategy_plugin":"cheapest_healthy"`)
 }
 
+func TestUpsertVirtualModelTargetMetaRoundTrip(t *testing.T) {
+	h := newPluginVMHandler(t)
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/virtual-models", `{"source":"tiered","strategy":"round_robin",
+		"targets":[
+			{"model":"openai/gpt-4o","meta":{"tier":"premium"}},
+			{"model":"openai/gpt-4o-mini","meta":{"tier":"budget"}}
+		]}`)
+	err := h.UpsertVirtualModel(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	view := echotest.Decode[virtualmodels.View](t, rec)
+	require.Len(t, view.Targets, 2)
+	assert.Equal(t, map[string]any{"tier": "premium"}, view.Targets[0].Meta)
+	assert.Equal(t, map[string]any{"tier": "budget"}, view.Targets[1].Meta)
+}
+
 func TestUpsertVirtualModelPluginStrategyRejectsBadInput(t *testing.T) {
 	cases := []struct{ name, body, wantErr string }{
 		{

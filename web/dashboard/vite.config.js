@@ -31,7 +31,8 @@ function resolveExtensionDeps(extDir) {
       ) {
         return null;
       }
-      if (!path.resolve(importer).startsWith(extDir)) {
+      const rel = path.relative(extDir, path.resolve(importer));
+      if (rel.startsWith("..") || path.isAbsolute(rel)) {
         return null;
       }
       return this.resolve(source, anchor, { ...options, skipSelf: true });

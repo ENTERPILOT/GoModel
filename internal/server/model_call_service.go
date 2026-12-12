@@ -72,7 +72,7 @@ func (s *modelCallService) prepare(c *echo.Context, model, providerHint string) 
 // (unknown alias, registry not ready, malformed selector) surface instead of
 // authorizing an unresolved selector.
 func (s *modelCallService) authorizedSelector(c *echo.Context, model, providerHint string) (core.ModelSelector, []string, error) {
-	selector, route, err := resolveServiceModelRoute(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
+	selector, route, plan, err := resolveServiceModelPlan(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
 	if err != nil {
 		return core.ModelSelector{}, nil, err
 	}
@@ -81,6 +81,7 @@ func (s *modelCallService) authorizedSelector(c *echo.Context, model, providerHi
 			return core.ModelSelector{}, nil, err
 		}
 	}
+	applyRoutePlanResponse(c, plan)
 	return selector, route, nil
 }
 

@@ -18,7 +18,14 @@ import {
   defaultVirtualModelForm,
   vmFormShowWeights,
 } from "../src/pages/models/vmForm.js";
-import { mapRedirectView, strategyLabel, strategyOptions } from "../src/pages/models/routing.js";
+import {
+  aliasSearchText,
+  aliasTargetLabel,
+  mapRedirectView,
+  maskingRoutingLabel,
+  strategyLabel,
+  strategyOptions,
+} from "../src/pages/models/routing.js";
 
 test("default extensionManifest is empty and frozen", () => {
   assert.deepEqual(defaultManifest.pages, []);
@@ -41,6 +48,23 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
       Component: FakePage,
     },
     {
+      id: "ext-routing-2",
+      label: "Second Routing",
+      after: "models",
+      icon: "icon-ref-second",
+      Component: FakePage,
+    },
+    {
+      id: "audit-logs",
+      label: "Reserved Alias",
+      Component: FakePage,
+    },
+    {
+      id: "overview",
+      label: "Shadow Attempt",
+      Component: FakePage,
+    },
+    {
       id: "ext-extra",
       label: () => "Extra Page",
       icon: "icon-ref-2",
@@ -53,6 +77,7 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
     "models",
     "settings",
     "ext-routing",
+    "ext-routing-2",
     "ext-extra",
   ]);
 
@@ -66,21 +91,27 @@ test("merge helpers safely integrate extension pages, nav items, access rules, a
   );
   assert.deepEqual(
     nav.map((item) => item.page),
-    ["overview", "models", "ext-routing", "ext-extra", "settings"],
+    ["overview", "models", "ext-routing", "ext-routing-2", "ext-extra", "settings"],
   );
   assert.equal(nav[2].label(), "Custom Routing");
-  assert.equal(nav[3].label(), "Extra Page");
+  assert.equal(nav[3].label(), "Second Routing");
+  assert.equal(nav[4].label(), "Extra Page");
 
-  const extraReqs = mergePageRequirements({}, extPages);
+  const extraReqs = mergePageRequirements({}, [
+    ...extPages,
+    { id: "toString", access: { permission: "settings:write", global: true } },
+  ]);
   const globalCred = parseAccessScope({ scope: "global", permissions: { "models:read": "/" } });
   const scopedCred = parseAccessScope({ scope: "user_path", user_path: "/team", permissions: { "models:read": "/team" } });
   assert.equal(pageVisible("ext-routing", globalCred, extraReqs), true);
   assert.equal(pageVisible("ext-routing", scopedCred, extraReqs), false);
   assert.equal(pageVisible("ext-extra", scopedCred, extraReqs), true);
+  assert.equal(pageVisible("toString", globalCred, extraReqs), false);
 
   const components = mergePageComponents({ overview: "CoreOverview" }, extPages);
   assert.equal(components["ext-routing"], FakePage);
   assert.equal(components.overview, "CoreOverview");
+  assert.equal(Object.hasOwn(components, "audit-logs"), false);
 });
 
 test("extension strategies integrate with vmForm payload persistence, target meta, and labels", () => {
@@ -131,6 +162,18 @@ test("extension strategies integrate with vmForm payload persistence, target met
   assert.deepEqual(togglePayload.strategy_config, { objective: "balanced" });
   assert.deepEqual(togglePayload.targets[0].meta, { tier: "standard" });
   assert.deepEqual(togglePayload.targets[1].meta, { tier: "expert" });
+  assert.equal(
+    aliasTargetLabel(mapped, extStrategies),
+    "openai/gpt-4o-mini, openai/gpt-5 · Engine X",
+  );
+  assert.equal(
+    aliasSearchText(mapped, extStrategies),
+    "openai/gpt-4o-mini, openai/gpt-5 · Engine X",
+  );
+  assert.equal(
+    maskingRoutingLabel({ ...mapped, name: "openai/gpt-4o-mini" }, "balanced", extStrategies),
+    "openai/gpt-5 · Engine X",
+  );
 });
 
 test("normalizeExtensionManifest handles null and partial objects", () => {
@@ -140,4 +183,15 @@ test("normalizeExtensionManifest handles null and partial objects", () => {
   assert.equal(empty.RequestTraceComponent, null);
   assert.equal(empty.PlaygroundBadgeComponent, null);
   assert.deepEqual(empty.settingsSections, []);
+
+  const TraceStub = () => {};
+  const partial = normalizeExtensionManifest({
+    pages: [{ id: "custom" }],
+    RequestTraceComponent: TraceStub,
+  });
+  assert.deepEqual(partial.pages, [{ id: "custom" }]);
+  assert.deepEqual(partial.vmStrategies, {});
+  assert.equal(partial.RequestTraceComponent, TraceStub);
+  assert.equal(partial.PlaygroundBadgeComponent, null);
+  assert.deepEqual(partial.settingsSections, []);
 });

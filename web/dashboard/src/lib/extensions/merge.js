@@ -23,12 +23,20 @@ export function normalizeExtensionManifest(raw) {
   };
 }
 
+// Reserved legacy route aliases in router.svelte.js that redirect on load.
+const RESERVED_PAGE_IDS = new Set(["audit", "audit-logs"]);
+
+function validExtensionPageId(rawId) {
+  const id = String(rawId || "").trim();
+  return id && !RESERVED_PAGE_IDS.has(id) ? id : "";
+}
+
 // mergePages appends extension page ids not already present in basePages.
 export function mergePages(basePages, extPages) {
   const result = [...asArray(basePages)];
   const seen = new Set(result);
   for (const page of asArray(extPages)) {
-    const id = String((page && page.id) || "").trim();
+    const id = validExtensionPageId(page && page.id);
     if (id && !seen.has(id)) {
       seen.add(id);
       result.push(id);
@@ -42,9 +50,9 @@ export function mergePages(basePages, extPages) {
 export function mergePageRequirements(baseRequirements, extPages) {
   const merged = { ...asObject(baseRequirements) };
   for (const page of asArray(extPages)) {
-    const id = String((page && page.id) || "").trim();
+    const id = validExtensionPageId(page && page.id);
     const access = page && page.access;
-    if (id && access && typeof access === "object" && access.permission) {
+    if (id && !Object.hasOwn(merged, id) && access && typeof access === "object" && access.permission) {
       merged[id] = {
         permission: String(access.permission),
         ...(access.global ? { global: true } : {}),
@@ -59,8 +67,9 @@ export function mergePageRequirements(baseRequirements, extPages) {
 // it is inserted right before `"settings"` (or appended if absent).
 export function mergeNavItems(baseItems, extPages) {
   const items = [...asArray(baseItems)];
+  const lastInsertedForAnchor = new Map();
   for (const page of asArray(extPages)) {
-    const id = String((page && page.id) || "").trim();
+    const id = validExtensionPageId(page && page.id);
     if (!id || items.some((item) => item && item.page === id)) {
       continue;
     }
@@ -79,9 +88,11 @@ export function mergeNavItems(baseItems, extPages) {
     const after = String(page.after || "").trim();
     let insertAt = -1;
     if (after) {
-      const idx = items.findIndex((item) => item && item.page === after);
+      const targetPage = lastInsertedForAnchor.get(after) || after;
+      const idx = items.findIndex((item) => item && item.page === targetPage);
       if (idx >= 0) {
         insertAt = idx + 1;
+        lastInsertedForAnchor.set(after, id);
       }
     }
     if (insertAt < 0) {
@@ -99,8 +110,8 @@ export function mergeNavItems(baseItems, extPages) {
 export function mergePageComponents(baseComponents, extPages) {
   const merged = { ...asObject(baseComponents) };
   for (const page of asArray(extPages)) {
-    const id = String((page && page.id) || "").trim();
-    if (id && page.Component) {
+    const id = validExtensionPageId(page && page.id);
+    if (id && page.Component && !Object.hasOwn(merged, id)) {
       merged[id] = page.Component;
     }
   }

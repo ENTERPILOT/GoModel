@@ -221,7 +221,10 @@ func (f *ProviderFactory) create(cfg ProviderConfig, keys *Keyring) (core.Provid
 }
 
 func hooksWithProviderIdentity(hooks llmclient.Hooks, providerName, providerType string) llmclient.Hooks {
-	if hooks.OnRequestStart == nil && hooks.OnRequestEnd == nil && hooks.OnStreamFirstChunk == nil && hooks.OnStreamEmpty == nil {
+	if hooks.OnRequestStart == nil && hooks.OnRequestEnd == nil &&
+		hooks.OnAttemptStart == nil && hooks.OnAttemptEnd == nil &&
+		hooks.OnStreamFirstChunk == nil && hooks.OnStreamEmpty == nil &&
+		hooks.OnStreamClose == nil && hooks.OnEmptyResponse == nil {
 		return hooks
 	}
 	setIdentity := func(provider *string, implementation *string) {
@@ -243,6 +246,18 @@ func hooksWithProviderIdentity(hooks llmclient.Hooks, providerName, providerType
 			hooks.OnRequestEnd(ctx, info)
 		}
 	}
+	if hooks.OnAttemptStart != nil {
+		typed.OnAttemptStart = func(ctx context.Context, info llmclient.RequestInfo) {
+			setIdentity(&info.Provider, &info.ProviderType)
+			hooks.OnAttemptStart(ctx, info)
+		}
+	}
+	if hooks.OnAttemptEnd != nil {
+		typed.OnAttemptEnd = func(ctx context.Context, info llmclient.ResponseInfo) {
+			setIdentity(&info.Provider, &info.ProviderType)
+			hooks.OnAttemptEnd(ctx, info)
+		}
+	}
 	if hooks.OnStreamFirstChunk != nil {
 		typed.OnStreamFirstChunk = func(ctx context.Context, info llmclient.ResponseInfo) {
 			setIdentity(&info.Provider, &info.ProviderType)
@@ -253,6 +268,18 @@ func hooksWithProviderIdentity(hooks llmclient.Hooks, providerName, providerType
 		typed.OnStreamEmpty = func(ctx context.Context, info llmclient.ResponseInfo) {
 			setIdentity(&info.Provider, &info.ProviderType)
 			hooks.OnStreamEmpty(ctx, info)
+		}
+	}
+	if hooks.OnStreamClose != nil {
+		typed.OnStreamClose = func(ctx context.Context, info llmclient.StreamCloseInfo) {
+			setIdentity(&info.Provider, &info.ProviderType)
+			hooks.OnStreamClose(ctx, info)
+		}
+	}
+	if hooks.OnEmptyResponse != nil {
+		typed.OnEmptyResponse = func(ctx context.Context, info llmclient.EmptyResponseInfo) {
+			setIdentity(&info.Provider, &info.ProviderType)
+			hooks.OnEmptyResponse(ctx, info)
 		}
 	}
 	return typed

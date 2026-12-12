@@ -142,7 +142,7 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			result.TotalCost,
 			entry.RoutingBaselineModel,
 			baselinePricing,
-			0,
+			routingClassifierCostFromRaw(entry.RawData),
 		),
 		BilledCost:     entryBilledCost(entry, result.TotalCost),
 		KeepBilledCost: !entry.Billing.Enabled,
@@ -157,6 +157,13 @@ func effectiveRecalculationPricingProvider(provider, providerName string) string
 		return name
 	}
 	return strings.TrimSpace(provider)
+}
+
+func routingClassifierCostFromRaw(rawData map[string]any) float64 {
+	if cost, ok := extractFloat(rawData, rawKeyRoutingClassifierCost); ok && cost > 0 && isFiniteCost(cost) {
+		return cost
+	}
+	return 0
 }
 
 func updateRecalculatePricingResult(result *RecalculatePricingResult, update recalculationUpdate) {

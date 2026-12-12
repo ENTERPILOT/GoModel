@@ -187,16 +187,18 @@
   {/if}
   {#if extStrategy?.TargetBadgeComponent}
     {@const TargetBadge = extStrategy.TargetBadgeComponent}
-    <TargetBadge
-      {model}
-      {provider}
-      {meta}
-      strategyConfig={vm.vmForm.strategy_config}
-      disabled={vm.vmFormManaged}
-      onchange={(nextMeta) => {
-        meta = nextMeta;
-      }}
-    />
+    <div class="vm-target-ext">
+      <TargetBadge
+        {model}
+        {provider}
+        {meta}
+        strategyConfig={vm.vmForm.strategy_config}
+        disabled={vm.vmFormManaged}
+        onchange={(nextMeta) => {
+          meta = nextMeta;
+        }}
+      />
+    </div>
   {/if}
   {#if showRemove}
     <TableActionButton

@@ -193,7 +193,7 @@ import {
       </div>
       {#if !row.is_alias && row.masking_alias}
         <div class="model-name-secondary">
-          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind)}</span>
+          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind, extensionManifest.vmStrategies)}</span>
           {#if virtualModels.editable && rowRedirectCanRemove(row)}
             <button
               type="button"

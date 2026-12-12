@@ -64,7 +64,7 @@
           (section.global
             ? access.canGlobally(section.permission)
             : access.can(section.permission))}
-        {@const shown = !section.visible || section.visible()}
+        {@const shown = allowed && (!section.visible || section.visible())}
         {#if SectionComponent && allowed && shown}
           <SectionComponent />
         {/if}

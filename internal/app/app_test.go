@@ -57,8 +57,8 @@ func TestRouteEngineHooksExposeRouteAffinityAndStreamClose(t *testing.T) {
 		ResolvedSelector: core.ModelSelector{Provider: "openai", Model: "gpt"},
 		AliasApplied:     true,
 	}})
-	ctx = hooks.OnRequestStart(ctx, llmclient.RequestInfo{Provider: "openai", Model: "gpt", Stream: true})
-	hooks.OnRequestEnd(ctx, llmclient.ResponseInfo{Provider: "openai", Model: "gpt", StatusCode: http.StatusOK, Stream: true})
+	hooks.OnAttemptStart(ctx, llmclient.RequestInfo{Provider: "openai", Model: "gpt", Stream: true})
+	hooks.OnAttemptEnd(ctx, llmclient.ResponseInfo{Provider: "openai", Model: "gpt", StatusCode: http.StatusOK, Stream: true})
 	hooks.OnStreamClose(ctx, llmclient.StreamCloseInfo{Provider: "openai", Model: "gpt", OutputTokens: 120, BodyDuration: 2 * time.Second})
 
 	require.Equal(t, "smart", engine.outcome.Source)

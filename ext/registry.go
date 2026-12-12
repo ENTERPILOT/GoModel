@@ -3,6 +3,7 @@ package ext
 import (
 	"io/fs"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -201,11 +202,24 @@ func (r *Registry) Capabilities() []Capability {
 	return out
 }
 
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // RegisterRouteEngine installs a virtual-model routing strategy engine.
 // Registering an engine with the same Strategy() replaces the earlier one.
-// Passing nil is ignored.
+// Passing nil (including a typed nil pointer) is ignored.
 func (r *Registry) RegisterRouteEngine(engine RouteEngine) {
-	if engine == nil {
+	if isNilValue(engine) {
 		return
 	}
 	strategy := strings.ToLower(strings.TrimSpace(engine.Strategy()))

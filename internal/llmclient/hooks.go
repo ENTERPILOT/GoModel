@@ -8,6 +8,8 @@ import "context"
 func JoinHooks(hooks ...Hooks) Hooks {
 	var starts []func(ctx context.Context, info RequestInfo) context.Context
 	var ends []func(ctx context.Context, info ResponseInfo)
+	var attemptStarts []func(ctx context.Context, info RequestInfo)
+	var attemptEnds []func(ctx context.Context, info ResponseInfo)
 	var firstChunks []func(ctx context.Context, info ResponseInfo)
 	var empties []func(ctx context.Context, info ResponseInfo)
 	var streamCloses []func(ctx context.Context, info StreamCloseInfo)
@@ -18,6 +20,12 @@ func JoinHooks(hooks ...Hooks) Hooks {
 		}
 		if h.OnRequestEnd != nil {
 			ends = append(ends, h.OnRequestEnd)
+		}
+		if h.OnAttemptStart != nil {
+			attemptStarts = append(attemptStarts, h.OnAttemptStart)
+		}
+		if h.OnAttemptEnd != nil {
+			attemptEnds = append(attemptEnds, h.OnAttemptEnd)
 		}
 		if h.OnStreamFirstChunk != nil {
 			firstChunks = append(firstChunks, h.OnStreamFirstChunk)
@@ -49,6 +57,24 @@ func JoinHooks(hooks ...Hooks) Hooks {
 	} else if len(ends) > 1 {
 		joined.OnRequestEnd = func(ctx context.Context, info ResponseInfo) {
 			for _, end := range ends {
+				end(ctx, info)
+			}
+		}
+	}
+	if len(attemptStarts) == 1 {
+		joined.OnAttemptStart = attemptStarts[0]
+	} else if len(attemptStarts) > 1 {
+		joined.OnAttemptStart = func(ctx context.Context, info RequestInfo) {
+			for _, start := range attemptStarts {
+				start(ctx, info)
+			}
+		}
+	}
+	if len(attemptEnds) == 1 {
+		joined.OnAttemptEnd = attemptEnds[0]
+	} else if len(attemptEnds) > 1 {
+		joined.OnAttemptEnd = func(ctx context.Context, info ResponseInfo) {
+			for _, end := range attemptEnds {
 				end(ctx, info)
 			}
 		}

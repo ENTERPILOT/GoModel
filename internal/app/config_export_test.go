@@ -217,7 +217,7 @@ virtual_models:
 	}
 	saved := virtualmodels.VirtualModel{
 		Source:  "capped",
-		Targets: []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o"}},
+		Targets: []virtualmodels.Target{{Provider: "openai", Model: "gpt-4o", Meta: map[string]any{"tier": "premium"}}},
 		Params: sets(map[string]any{
 			"max_tokens":           256,
 			"store":                false,
@@ -275,6 +275,8 @@ virtual_models:
 	assertParams(sets(map[string]any{"temperature": 0.7}), bySource["declared"].DefaultParams)
 	assertParams(saved.Params, bySource["capped"].Params)
 	assertParams(saved.DefaultParams, bySource["capped"].DefaultParams)
+	require.Len(t, bySource["capped"].Targets, 1)
+	assert.Equal(t, map[string]any{"tier": "premium"}, bySource["capped"].Targets[0].Meta)
 	// A secret in a parameter is written as a reference, like any other.
 	assert.Contains(t, string(bySource["signed"].Params["extra_body"]), "${env:")
 }

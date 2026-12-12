@@ -174,7 +174,7 @@ func loadableWith(existing map[string]VirtualModel, declared []VirtualModel, cfg
 	}
 	rows = append(rows, declared...)
 	rows = append(rows, failoverConfigModels(cfg, declared, stored, false)...)
-	_, err := buildSnapshot(rows, true, nil)
+	_, err := buildSnapshot(rows, true, func(VirtualModel) bool { return true })
 	return err
 }
 

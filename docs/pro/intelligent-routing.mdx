@@ -64,7 +64,7 @@ Exploration traffic (`min_weight_fraction`, default `0.05`) stays isolated withi
 | --- | --- |
 | `auto` (default) | Uses `smart` when `PRO_ROUTING_DECISION_MODEL` is configured; otherwise runs `fast`. |
 | `fast` | Deterministic multi-signal heuristic (`0 ms` external latency). |
-| `smart` | Calls the configured decision model (`POST /v1/decisions`) for a calibrated 4-level probability distribution and picks the cheapest tier whose cumulative coverage meets `quality_target`. Falls back to `fast` on timeout or error. |
+| `smart` | Calls a configured decision model through `POST /v1/decisions` for a calibrated 4-level probability distribution (OpenAI/Azure `gpt-6-luna` answer natively; Jev/Kev, Microsoft-Decision-1, and Gemini routes are translated) and picks the cheapest tier whose cumulative coverage meets `quality_target`. Falls back to `fast` on timeout or error. |
 | `verified` | Runs `smart` and calls `PRO_ROUTING_JUDGE_MODEL` only when the probability falls within `0.10` of `quality_target`. Protected by a 3-strike, 60-second circuit breaker. |
 
 ### Session pins and trajectory escalation
