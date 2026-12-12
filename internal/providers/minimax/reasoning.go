@@ -31,7 +31,8 @@ func isReasoningModel(model string) bool {
 		"minimax-m2.5-highspeed",
 		"minimax-m2.7",
 		"minimax-m2.7-highspeed",
-		"minimax-m3":
+		"minimax-m3",
+		"minimax-m4":
 		return true
 	default:
 		return false

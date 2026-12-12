@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -521,4 +522,83 @@ func TestRequestBodyBytes_AttachesReadBodyToSnapshot(t *testing.T) {
 	view := updated.CapturedBodyView()
 	require.NotEmpty(t, view)
 	require.Same(t, &view[0], &second[0])
+}
+
+// largeChatBody returns a JSON chat body past the request log capture limit,
+// which the snapshot therefore keeps no copy of.
+func largeChatBody() string {
+	padding := strings.Repeat("x", int(requestlog.MaxBodyCapture))
+	return `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"` + padding + `"}]}`
+}
+
+func largeBodyTestContext(t testing.TB, body io.Reader) *echo.Context {
+	t.Helper()
+	c, _ := echotest.Post(t, "/v1/chat/completions", body)
+	frame := core.NewRequestSnapshot(
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+		nil,
+		c.Request().Header,
+		"application/json",
+		nil,
+		false,
+		"req-large-body-123",
+		nil,
+	)
+	c.SetRequest(c.Request().WithContext(core.WithRequestSnapshot(c.Request().Context(), frame)))
+	return c
+}
+
+// The snapshot keeps no copy of a body past the request log capture limit, so
+// the second and later readers must get the buffer the first one read rather
+// than reading and scanning the whole body again.
+func TestRequestBodyBytes_ReadsBodyPastCaptureLimitOnce(t *testing.T) {
+	reqBody := largeChatBody()
+	stream := &countingReadCloser{reader: strings.NewReader(reqBody)}
+	c := largeBodyTestContext(t, stream)
+
+	first, err := requestBodyBytes(c)
+	require.NoError(t, err)
+	require.Equal(t, reqBody, string(first))
+
+	snapshot := core.GetRequestSnapshot(c.Request().Context())
+	require.NotNil(t, snapshot)
+	require.True(t, snapshot.BodyNotCaptured)
+	require.Nil(t, snapshot.CapturedBodyView())
+	semantics := core.GetWhiteBoxPrompt(c.Request().Context())
+	require.NotNil(t, semantics)
+	assert.Equal(t, "gpt-4o-mini", semantics.RouteHints.Model)
+
+	second, err := requestBodyBytes(c)
+	require.NoError(t, err)
+	require.Same(t, &first[0], &second[0])
+	assert.Equal(t, int64(len(reqBody)), stream.read)
+	assert.Same(t, snapshot, core.GetRequestSnapshot(c.Request().Context()))
+	assert.Same(t, semantics, core.GetWhiteBoxPrompt(c.Request().Context()))
+
+	// The handler still decodes the live request body.
+	remaining, err := io.ReadAll(c.Request().Body)
+	require.NoError(t, err)
+	assert.Equal(t, reqBody, string(remaining))
+}
+
+func BenchmarkRequestBodyBytes_PastCaptureLimit(b *testing.B) {
+	reqBody := []byte(largeChatBody())
+	b.ReportAllocs()
+	b.SetBytes(int64(len(reqBody)))
+	for b.Loop() {
+		// Building the request is not what is measured.
+		b.StopTimer()
+		c := largeBodyTestContext(b, bytes.NewReader(reqBody))
+		b.StartTimer()
+		// One request reads its body several times: tag stripping, model
+		// validation, then the handler's decode.
+		for range 3 {
+			body, err := requestBodyBytes(c)
+			if err != nil || len(body) != len(reqBody) {
+				b.Fatalf("requestBodyBytes() = %d bytes, %v", len(body), err)
+			}
+		}
+	}
 }

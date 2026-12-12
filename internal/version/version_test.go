@@ -26,15 +26,15 @@ func TestChannelFor(t *testing.T) {
 	}
 }
 
-// Channel must stay a thin wrapper so the update check and anything else
-// reading the distribution name can never disagree about the manifest.
+// The running distribution's channel is ChannelFor(App), so the update check
+// and anything else reading the distribution name agree about the manifest.
 func TestChannelFollowsApp(t *testing.T) {
 	original := App
 	t.Cleanup(func() { App = original })
 
 	App = AppPro
-	require.Equal(t, "pro", Channel())
+	require.Equal(t, "pro", ChannelFor(App))
 
 	App = AppCore
-	require.Equal(t, "core", Channel())
+	require.Equal(t, "core", ChannelFor(App))
 }

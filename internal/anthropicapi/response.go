@@ -30,7 +30,7 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 		choice := resp.Choices[0]
 		if blocks, ok := thinkingBlocks(choice.Message.ExtraFields); ok {
 			out.Content = append(out.Content, blocks...)
-		} else if thinking := reasoningContent(choice.Message.ExtraFields); thinking != "" {
+		} else if thinking := core.ChatReasoningText(choice.Message.ExtraFields); thinking != "" {
 			out.Content = append(out.Content, unsignedThinkingBlock(thinking))
 		}
 		if text := core.ExtractTextContent(choice.Message.Content); text != "" {
@@ -152,24 +152,6 @@ func emptySignature() *string {
 	return &empty
 }
 
-// reasoningContent extracts the reasoning text surfaced by providers in a
-// response message's extra fields: "reasoning_content" (the anthropic
-// provider, DeepSeek, Fireworks) or "reasoning" (Groq, OpenRouter), matching
-// the member precedence the streaming codec uses.
-func reasoningContent(fields core.UnknownJSONFields) string {
-	for _, member := range []string{"reasoning_content", "reasoning"} {
-		raw := fields.Lookup(member)
-		if len(raw) == 0 {
-			continue
-		}
-		var text string
-		if err := json.Unmarshal(raw, &text); err == nil && text != "" {
-			return text
-		}
-	}
-	return ""
-}
-
 // argumentsToRaw renders a tool-call arguments string as a JSON object value.
 func argumentsToRaw(arguments string) json.RawMessage {
 	trimmed := strings.TrimSpace(arguments)
@@ -185,13 +167,15 @@ func argumentsToRaw(arguments string) json.RawMessage {
 
 // stopReasonFromFinish maps an OpenAI finish_reason to an Anthropic stop_reason.
 //
-// A response carrying tool calls always reports "tool_use" regardless of the
-// upstream finish_reason: OpenAI-family providers report finish_reason "stop"
-// alongside tool calls when a tool is forced via tool_choice, and the Anthropic
-// Messages API contract guarantees "tool_use" whenever the content holds
-// tool_use blocks.
+// "length" and "content_filter" always keep their own reason, with or without
+// tool calls: the reply was cut off, so a tool_use block may hold incomplete
+// input that the client must not run.
+//
+// Otherwise a response carrying tool calls reports "tool_use": OpenAI-family
+// providers report finish_reason "stop" alongside tool calls when a tool is
+// forced via tool_choice.
 func stopReasonFromFinish(finish string, hasToolCalls bool) string {
-	if hasToolCalls {
+	if hasToolCalls && finish != "length" && finish != "content_filter" {
 		return "tool_use"
 	}
 	switch finish {

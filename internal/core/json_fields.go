@@ -242,6 +242,82 @@ func (fields UnknownJSONFields) Lookup(key string) json.RawMessage {
 	return found
 }
 
+// LookupAll returns every raw value stored under key, in document order. A
+// body may repeat a member, and most upstream decoders keep the last
+// occurrence where Lookup reports the first, so a check that bounds a value
+// must see them all.
+func (fields UnknownJSONFields) LookupAll(key string) []json.RawMessage {
+	var found []json.RawMessage
+	fields.forEachMember(func(name string, value gjson.Result) bool {
+		if name == key && decoderAcceptsJSONValue(value.Raw) {
+			found = append(found, CloneRawJSON(json.RawMessage(value.Raw)))
+		}
+		return true
+	})
+	return found
+}
+
+// Respelled returns the names of the members that spell one of keys in
+// another letter case. A decoder that matches member names
+// case-insensitively, as Go's do, reads such a member as the key itself, so
+// a check that bounds a key must not let its respellings through.
+func (fields UnknownJSONFields) Respelled(keys ...string) []string {
+	var names []string
+	fields.forEachMember(func(name string, _ gjson.Result) bool {
+		if !slices.Contains(keys, name) && slices.ContainsFunc(keys, func(key string) bool { return strings.EqualFold(key, name) }) {
+			names = append(names, name)
+		}
+		return true
+	})
+	return names
+}
+
+// Rewritten returns the fields with every member replaced by what rewrite
+// returns for it; see RewriteJSONObject. The fields are returned as they are
+// when rewrite changes nothing.
+func (fields UnknownJSONFields) Rewritten(rewrite func(name string, value json.RawMessage) json.RawMessage) UnknownJSONFields {
+	raw, changed := RewriteJSONObject(fields.raw, rewrite)
+	if !changed {
+		return fields
+	}
+	return UnknownJSONFields{raw: raw}
+}
+
+// RewriteJSONObject returns object with every member replaced by what rewrite
+// returns for it: the value to keep, or nil to drop the member. Members are
+// visited in document order, a repeated one once per occurrence, so the
+// rewrite reaches every occurrence whichever one a decoder keeps. changed is
+// false, and object is returned as it is, when rewrite changes nothing or
+// object is not a JSON object.
+func RewriteJSONObject(object json.RawMessage, rewrite func(name string, value json.RawMessage) json.RawMessage) (rewritten json.RawMessage, changed bool) {
+	root := gjson.ParseBytes(object)
+	if !root.IsObject() {
+		return object, false
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, len(object)))
+	buf.WriteByte('{')
+	root.ForEach(func(key, value gjson.Result) bool {
+		kept := rewrite(key.String(), json.RawMessage(value.Raw))
+		if kept == nil {
+			changed = true
+			return true
+		}
+		changed = changed || string(kept) != value.Raw
+		if buf.Len() > 1 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(key.Raw)
+		buf.WriteByte(':')
+		buf.Write(kept)
+		return true
+	})
+	if !changed {
+		return object, false
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), true
+}
+
 // HasAny reports whether any of the named members is present, in one pass over
 // the stored object rather than one pass per key. Callers that only test for
 // presence — the prompt-cache planner checks six directive keys on every
@@ -402,6 +478,17 @@ func extractUnknownJSONFields(data []byte, knownFields ...string) (UnknownJSONFi
 	})
 }
 
+// extractUnknownJSONFieldsFold is extractUnknownJSONFields for a request whose
+// known fields are checked before it is forwarded. A key that spells a known
+// field in another letter case is one the decoder already read as that field,
+// so it is dropped: forwarded beside the checked value, it could be the one a
+// provider reads.
+func extractUnknownJSONFieldsFold(data []byte, knownFields ...string) (UnknownJSONFields, error) {
+	return extractUnknownJSONFieldsWith(data, func(key string) bool {
+		return slices.ContainsFunc(knownFields, func(known string) bool { return strings.EqualFold(known, key) })
+	})
+}
+
 // extractUnknownJSONFieldsSet is extractUnknownJSONFields with a precomputed
 // known-field set, for the struct-derived lists too large to scan per key.
 func extractUnknownJSONFieldsSet(data []byte, known jsonFieldSet) (UnknownJSONFields, error) {
@@ -417,7 +504,9 @@ func extractUnknownJSONFieldsWith(data []byte, isKnown func(string) bool) (Unkno
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}
 
-	root := gjson.ParseBytes(data)
+	// Parsed in place: isKnown only compares the key, and every byte kept is
+	// copied into buf below.
+	root := parseJSONInPlace(data)
 	if !root.IsObject() {
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}
@@ -461,14 +550,10 @@ func extractUnknownJSONFieldsWith(data []byte, isKnown func(string) bool) (Unkno
 }
 
 func marshalWithUnknownJSONFields(base any, extraFields UnknownJSONFields) ([]byte, error) {
-	baseBody, err := json.Marshal(base)
-	if err != nil {
-		return nil, err
-	}
 	if extraFields.IsEmpty() {
-		return baseBody, nil
+		return json.Marshal(base)
 	}
-	return mergeUnknownJSONObject(baseBody, extraFields.raw)
+	return marshalMergingUnknownJSONObject(base, extraFields.raw)
 }
 
 func mergeUnknownJSONObject(baseBody, extraBody []byte) ([]byte, error) {
