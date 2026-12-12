@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -504,4 +506,16 @@ func TestSourceConcurrentCallersShareOneExchange(t *testing.T) {
 		assert.Equal(t, "access-1", r.token)
 	}
 	assert.Equal(t, 1, server.count())
+}
+
+func TestErrorDetailTruncatesOnRuneBoundary(t *testing.T) {
+	// "é" is two bytes, so the byte at maxErrorDetail falls inside a character.
+	description := strings.Repeat("é", maxErrorDetail)
+	raw := []byte(`{"error":"invalid_grant","error_description":"` + description + `"}`)
+
+	detail := errorDetail(raw, "")
+
+	assert.True(t, utf8.ValidString(detail), "detail must stay valid UTF-8: %q", detail)
+	assert.True(t, strings.HasSuffix(detail, "..."))
+	assert.LessOrEqual(t, len(detail), maxErrorDetail+len("..."))
 }

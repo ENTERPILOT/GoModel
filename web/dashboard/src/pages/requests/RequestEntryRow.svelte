@@ -21,6 +21,8 @@
   import RequestEntrySummary from "./RequestEntrySummary.svelte";
   import RequestLogPaneTabs from "./RequestLogPaneTabs.svelte";
   import { requestList } from "./requestList.svelte.js";
+  import { liveLogs } from "./liveLogs.svelte.js";
+  import * as m from "$lib/paraglide/messages.js";
   import { requestWorkflows } from "./request-workflows.svelte.js";
   import { conversationDrawer } from "./conversationDrawer.svelte.js";
   import { usagePage } from "../usage/usage.svelte.js";
@@ -81,7 +83,11 @@
       {#if workflowChart}
         <WorkflowChart chart={workflowChart} />
       {/if}
-      <RequestLogPaneTabs {entry} {panes} />
+      {#if liveLogs.canReadBodies(entry)}
+        <RequestLogPaneTabs {entry} {panes} />
+      {:else}
+        <p class="form-hint request-log-entry-no-bodies">{m.access_request_bodies_denied()}</p>
+      {/if}
       <RequestEntryMetadata {entry} />
     </div>
   {/if}
@@ -112,6 +118,10 @@
     padding: 12px;
     background: var(--bg-surface);
     overflow: hidden;
+  }
+
+  .request-log-entry-no-bodies {
+    margin: 0 0 12px;
   }
 
 </style>

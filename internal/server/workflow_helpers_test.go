@@ -20,10 +20,9 @@ func TestEnsureTranslatedRequestWorkflow_CompletesPartialWorkflowFromDecodedSele
 
 	desc := core.DescribeEndpoint(http.MethodPost, "/v1/chat/completions")
 	c.SetRequest(c.Request().WithContext(core.WithWorkflow(c.Request().Context(), &core.Workflow{
-		RequestID:    "req-partial-workflow",
-		Endpoint:     desc,
-		Mode:         core.ExecutionModeTranslated,
-		Capabilities: core.CapabilitiesForEndpoint(desc),
+		RequestID: "req-partial-workflow",
+		Endpoint:  desc,
+		Mode:      core.ExecutionModeTranslated,
 	})))
 	model := "gpt-4o-mini"
 	providerHint := ""

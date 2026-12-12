@@ -408,6 +408,41 @@ func TestInitializeProviders_UnavailableProviderCanRefreshLater(t *testing.T) {
 	require.True(t, registry.Supports("later-model"))
 }
 
+// TestInitializeProviders_UnlistedProbeWithConfiguredModelsIsAvailable covers a
+// probe that reports no model listing (no /models endpoint, or a Bedrock
+// principal without the list grant): with configured models the provider is
+// reachable from the first probe, not only after a later recheck.
+func TestInitializeProviders_UnlistedProbeWithConfiguredModelsIsAvailable(t *testing.T) {
+	tests := []struct {
+		name          string
+		models        []string
+		wantAvailable bool
+	}{
+		{name: "configured models", models: []string{"model-a"}, wantAvailable: true},
+		{name: "no configured models"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			factory := NewProviderFactory()
+			factory.Add(Registration{
+				Type: "test",
+				New: func(ProviderConfig, ProviderOptions) core.Provider {
+					return &initTestProvider{availabilityErr: core.ErrModelListingUnsupported}
+				},
+			})
+
+			registry := NewModelRegistry()
+			count, _, err := initializeProviders(t.Context(), map[string]ProviderConfig{
+				"test": {Type: "test", APIKey: "sk-test", Models: tt.models},
+			}, factory, registry)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+
+			require.Equal(t, tt.wantAvailable, registry.providerRuntime["test"].lastAvailabilityError == "")
+		})
+	}
+}
+
 func TestInitializeProviders_AvailabilityCheckUsesCallerContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
