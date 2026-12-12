@@ -49,7 +49,9 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"outpu
 		{name: "cut right after message_start", upstream: messageStart, want: []string{`"role":"assistant"`}},
 		{name: "cut after two text deltas", upstream: twoDeltas, want: []string{`"content":"Hel"`, `"content":"lo"`}},
 		{name: "stop_reason without message_stop", upstream: stopped, want: []string{`"finish_reason":"stop"`}, complete: true},
+		{name: "stop_reason without trailing newline", upstream: strings.TrimRight(stopped, "\n"), want: []string{`"finish_reason":"stop"`}, complete: true},
 		{name: "message_stop", upstream: stopped + "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", complete: true},
+		{name: "message_stop without trailing newline", upstream: twoDeltas + "event: message_stop\ndata: {\"type\":\"message_stop\"}", complete: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -117,6 +117,26 @@ func (sc *streamConverter) Read(p []byte) (n int, err error) {
 	// Read the next SSE event from Anthropic
 	for {
 		line, err := sc.reader.ReadBytes('\n')
+		if len(line) > 0 && (err == nil || err == io.EOF) {
+			n, handled, convErr := consumeAnthropicSSELine(p, line, sc.body, &sc.buffer, sc.convertEvent)
+			if convErr != nil {
+				sc.closed = true
+				sc.releaseBuffer()
+				return 0, convErr
+			}
+			if handled {
+				if sc.failed {
+					// Nothing follows the error, not even [DONE]. The rest of it
+					// stays buffered for the next Read.
+					sc.closed = true
+					_ = sc.body.Close() //nolint:errcheck
+					return n, nil
+				}
+				if n > 0 {
+					return n, nil
+				}
+			}
+		}
 		if err != nil {
 			if err == io.EOF {
 				sc.closed = true
@@ -130,26 +150,6 @@ func (sc *streamConverter) Read(p []byte) (n int, err error) {
 				return sc.buffer.Read(p), nil
 			}
 			return 0, err
-		}
-
-		n, handled, err := consumeAnthropicSSELine(p, line, sc.body, &sc.buffer, sc.convertEvent)
-		if err != nil {
-			sc.closed = true
-			sc.releaseBuffer()
-			return 0, err
-		}
-		if handled {
-			if sc.failed {
-				// Nothing follows the error, not even [DONE]. The rest of it
-				// stays buffered for the next Read.
-				sc.closed = true
-				_ = sc.body.Close() //nolint:errcheck
-				return n, nil
-			}
-			if n == 0 {
-				continue
-			}
-			return n, nil
 		}
 	}
 }
