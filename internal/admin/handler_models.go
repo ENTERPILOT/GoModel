@@ -64,6 +64,7 @@ func (h *Handler) ListModels(c *echo.Context) error {
 		models = []providers.ModelWithProvider{}
 	}
 	access := h.modelAccessResolver()
+	scope := requestScope(c)
 	response := make([]modelInventoryResponse, 0, len(models))
 	for _, model := range models {
 		selector := core.ModelSelector{
@@ -72,11 +73,45 @@ func (h *Handler) ListModels(c *echo.Context) error {
 		}
 		response = append(response, modelInventoryResponse{
 			ModelWithProvider: model,
-			Access:            access(selector),
+			Access:            scopedModelAccess(scope, access(selector)),
 		})
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+// scopedModelAccess narrows a model's access view to what a user-path scoped
+// credential may see. Access rows are gateway-wide configuration and name
+// other tenants' user paths, so a scoped caller gets neither the policy rows
+// nor those paths: only the paths inside its subtree remain, and a path that
+// grants the whole subtree (the scope root or an ancestor) is reported as the
+// scope root. A model restricted to paths that never reach the subtree is
+// reported as disabled, since no request under the scope can use it.
+func scopedModelAccess(scope core.AccessScope, access modelAccessResponse) modelAccessResponse {
+	if scope.Global() {
+		return access
+	}
+	// Copied field by field, so a field added to the response later stays
+	// hidden from scoped callers until it is listed here.
+	scoped := modelAccessResponse{
+		Selector:         access.Selector,
+		DefaultEnabled:   access.DefaultEnabled,
+		EffectiveEnabled: access.EffectiveEnabled,
+	}
+	for _, userPath := range access.UserPaths {
+		switch {
+		case core.UserPathContains(userPath, scope.UserPath):
+			scoped.UserPaths = append(scoped.UserPaths, scope.UserPath)
+		case scope.Allows(userPath):
+			scoped.UserPaths = append(scoped.UserPaths, userPath)
+		}
+	}
+	slices.Sort(scoped.UserPaths)
+	scoped.UserPaths = slices.Compact(scoped.UserPaths)
+	if len(access.UserPaths) > 0 && len(scoped.UserPaths) == 0 {
+		scoped.EffectiveEnabled = false
+	}
+	return scoped
 }
 
 // modelAccessResolver returns a function that produces the access view for a
