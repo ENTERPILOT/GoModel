@@ -21,7 +21,7 @@ import (
 )
 
 func TestStreamConverter_DrainsBufferedDoneMessage(t *testing.T) {
-	stream := newStreamConverter(io.NopCloser(strings.NewReader("")), "claude-sonnet-4-5-20250929", "anthropic")
+	stream := newStreamConverter(io.NopCloser(strings.NewReader("data: {\"type\":\"message_stop\"}\n\n")), "claude-sonnet-4-5-20250929", "anthropic")
 	defer func() { _ = stream.Close() }()
 
 	buf := make([]byte, 4)

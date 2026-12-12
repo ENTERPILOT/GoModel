@@ -32,12 +32,16 @@ var Registration = providers.Registration{
 // Provider implements the core.Provider interface for llama.cpp.
 type Provider struct {
 	compatible *openai.CompatibleProvider
-	rootClient *llmclient.Client
+	// RootPassthrough serves Passthrough: OpenAI-shaped endpoints go through
+	// the /v1 base, and llama-server's native endpoints (/health, /props,
+	// /slots, /rerank, /infill, /tokenize, ...) live at the server root.
+	*openai.RootPassthrough
 	// propsClient issues the optional /props metadata call. It is deliberately
-	// separate from rootClient: /props is best-effort enrichment, so it must not
-	// spend the retry budget or trip the circuit breaker that native passthrough
-	// routes share. A server that fails /props with a retryable status would
-	// otherwise take /health, /rerank and /tokenize down with it.
+	// separate from the root passthrough client: /props is best-effort
+	// enrichment, so it must not spend the retry budget or trip the circuit
+	// breaker that native passthrough routes share. A server that fails /props
+	// with a retryable status would otherwise take /health, /rerank and
+	// /tokenize down with it.
 	propsClient *llmclient.Client
 }
 
@@ -49,26 +53,19 @@ var (
 // New creates a new llama.cpp provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	// One keyring shared by both clients, resolved per request rather than
+	// One keyring shared by every client, resolved per request rather than
 	// captured, so native root endpoints rotate across configured keys exactly
 	// like the OpenAI-compatible surface.
 	keys := opts.Keyring(cfg.APIKey)
 	opts.Keys = keys
+	compatible := openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
+		ProviderName: "llamacpp",
+		BaseURL:      baseURL,
+		SetHeaders:   setHeaders,
+	})
 	return &Provider{
-		compatible: openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-			ProviderName: "llamacpp",
-			BaseURL:      baseURL,
-			SetHeaders:   setHeaders,
-		}),
-		rootClient: llmclient.NewWithOptionalHTTPClient(opts.HTTPClient, llmclient.Config{
-			ProviderName:   opts.ClientName("llamacpp"),
-			BaseURL:        providers.PassthroughBaseURL(baseURL),
-			Retry:          opts.Resilience.Retry,
-			Hooks:          opts.Hooks,
-			CircuitBreaker: opts.Resilience.CircuitBreaker,
-		}, func(req *http.Request) {
-			setHeaders(req, keys.NextForContext(req.Context()))
-		}),
+		compatible:      compatible,
+		RootPassthrough: openai.NewRootPassthrough(compatible, opts, setHeaders, v1PassthroughPrefixes),
 		propsClient: newPropsClient(opts.ClientName("llamacpp"), baseURL, opts.Hooks, opts.HTTPClient, func(req *http.Request) {
 			setHeaders(req, keys.NextForContext(req.Context()))
 		}),
@@ -88,8 +85,7 @@ func newPropsClient(providerName, baseURL string, hooks llmclient.Hooks, httpCli
 
 // SetBaseURL allows configuring a custom base URL for the provider.
 func (p *Provider) SetBaseURL(url string) {
-	p.compatible.SetBaseURL(url)
-	p.rootClient.SetBaseURL(providers.PassthroughBaseURL(url))
+	p.RootPassthrough.SetBaseURL(url)
 	p.propsClient.SetBaseURL(providers.PassthroughBaseURL(url))
 }
 
@@ -125,38 +121,6 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 // must use a pooling type other than none for llama-server to serve it.
 func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	return p.compatible.Embeddings(ctx, req)
-}
-
-// Passthrough routes an opaque provider-native request to llama-server.
-// OpenAI-shaped endpoints go through the /v1 base; llama-server's native
-// endpoints (/health, /props, /slots, /rerank, /infill, /tokenize, ...) live
-// at the server root.
-func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
-	if req == nil {
-		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
-	}
-	endpoint := providers.PassthroughEndpoint(req.Endpoint)
-	if !providers.UsesV1PassthroughBase(endpoint, v1PassthroughPrefixes) {
-		resp, err := p.rootClient.DoPassthrough(ctx, llmclient.Request{
-			Method:          req.Method,
-			Endpoint:        endpoint,
-			Operation:       req.Operation,
-			Model:           req.Model,
-			Stream:          req.Stream,
-			StreamUncertain: req.StreamUncertain,
-			RawBodyReader:   req.Body,
-			Headers:         req.Headers,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return &core.PassthroughResponse{
-			StatusCode: resp.StatusCode,
-			Headers:    providers.CloneHTTPHeaders(resp.Header),
-			Body:       resp.Body,
-		}, nil
-	}
-	return p.compatible.Passthrough(ctx, req)
 }
 
 // v1PassthroughPrefixes are the paths llamacpp serves from its
