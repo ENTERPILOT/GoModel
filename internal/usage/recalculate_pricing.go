@@ -118,6 +118,26 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			caveat = retained + "; " + caveat
 		}
 	}
+	actualType := entry.Provider
+	if entry.ProviderName != "" && strings.EqualFold(entry.Provider, entry.ProviderName) {
+		actualType = ResolveCanonicalProviderType(resolver, entry.ProviderName)
+	}
+	var recalculatedRoutingSaved *float64
+	if !routingInheritedCostFromRaw(entry.RawData) || !isProviderReportedCostSource(result.Source) {
+		recalculatedRoutingSaved = routingCostSaved(
+			entry.Timestamp,
+			entry.Endpoint,
+			actualType,
+			entry.InputTokens,
+			outputTokens,
+			entry.RawData,
+			result.TotalCost,
+			entry.RoutingBaselineModel,
+			ResolveRoutingBaselineProviderType(resolver, entry.RoutingBaselineModel, actualType),
+			baselinePricing,
+			routingClassifierCostFromRaw(entry.RawData),
+		)
+	}
 	return recalculationUpdate{
 		ID:         entry.ID,
 		InputCost:  result.InputCost,
@@ -132,19 +152,7 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			effectivePricing,
 			entry.RewriteTokensSaved,
 		),
-		RoutingCostSaved: routingCostSaved(
-			entry.Timestamp,
-			entry.Endpoint,
-			entry.Provider,
-			entry.InputTokens,
-			outputTokens,
-			entry.RawData,
-			result.TotalCost,
-			entry.RoutingBaselineModel,
-			ResolveRoutingBaselineProviderType(resolver, entry.RoutingBaselineModel, entry.Provider),
-			baselinePricing,
-			routingClassifierCostFromRaw(entry.RawData),
-		),
+		RoutingCostSaved: recalculatedRoutingSaved,
 		BilledCost:     entryBilledCost(entry, result.TotalCost),
 		KeepBilledCost: !entry.Billing.Enabled,
 		CostSource:     result.Source,
@@ -165,6 +173,14 @@ func routingClassifierCostFromRaw(rawData map[string]any) float64 {
 		return cost
 	}
 	return 0
+}
+
+func routingInheritedCostFromRaw(rawData map[string]any) bool {
+	if len(rawData) == 0 {
+		return false
+	}
+	flagged, _ := rawData[rawKeyRoutingInheritedCost].(bool)
+	return flagged
 }
 
 func updateRecalculatePricingResult(result *RecalculatePricingResult, update recalculationUpdate) {

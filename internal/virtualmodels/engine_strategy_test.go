@@ -388,12 +388,13 @@ func TestRouteEngineNestedOverridesOuterFailoversAndValidationPanic(t *testing.T
 	require.Len(t, rootFailovers2, 1, "outer sibling remains while nested engine-excluded target stays excluded")
 	assert.Equal(t, "anthropic/claude-opus", rootFailovers2[0].QualifiedModel())
 
-	// 5. Concurrent session pin race re-evaluates plan so selector and headers/trace never disagree.
+	// 5. Concurrent session pin race re-evaluates plan so selector and headers/trace never disagree,
+	// while preserving incurred classifier cost if the first call billed a classifier.
 	raceEngine := &concurrentPinRaceEngine{
-		svc:     svc,
-		source:  "smart",
-		session: "sess-race-decline",
-		winner:  "groq/llama",
+		svc:             svc,
+		source:          "smart",
+		session:         "sess-race-decline",
+		winner:          "groq/llama",
 		declineOnReeval: true,
 	}
 	svc.SetRouteEngines([]ext.RouteEngine{raceEngine})
@@ -403,6 +404,36 @@ func TestRouteEngineNestedOverridesOuterFailoversAndValidationPanic(t *testing.T
 	require.True(t, raceChanged)
 	assert.Equal(t, "groq/llama", raceSel.QualifiedModel())
 	assert.Nil(t, racePlan, "losing plan headers/trace must be dropped when engine declines on winning pin")
+
+	raceCostEngine := &concurrentPinRaceEngine{
+		svc:             svc,
+		source:          "smart",
+		session:         "sess-race-decline-cost",
+		winner:          "groq/llama",
+		declineOnReeval: true,
+		initialCostUSD:  0.0025,
+		baseline:        "openai/gpt-4o",
+	}
+	svc.SetRouteEngines([]ext.RouteEngine{raceCostEngine})
+	raceCostCtx := core.WithSessionID(context.Background(), "sess-race-decline-cost")
+	raceCostSel, raceCostRoute, raceCostPlan, _, err := svc.ResolveModelPlanForUserPath(raceCostCtx, core.NewRequestedModelSelector("smart", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "groq/llama", raceCostSel.QualifiedModel())
+	require.NotNil(t, raceCostPlan)
+	assert.InDelta(t, 0.0025, raceCostPlan.ClassifierCostUSD, 1e-9)
+	assert.Equal(t, "openai/gpt-4o", raceCostPlan.BaselineModel)
+	assert.Empty(t, raceCostPlan.ResponseHeaders)
+	assert.Nil(t, raceCostPlan.Trace)
+	assert.Equal(t, core.ModelSelector{}, raceCostPlan.Primary)
+	costFailovers := svc.ResolveFailovers(&core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("smart", ""),
+		ResolvedSelector: raceCostSel,
+		AliasApplied:     true,
+		VirtualModelPath: raceCostRoute,
+		RoutePlan:        raceCostPlan,
+	}, core.OperationChatCompletions)
+	require.Len(t, costFailovers, 1, "cost-only residual plan must still allow core failover")
+	assert.Equal(t, "openai/gpt-4o", costFailovers[0].QualifiedModel())
 }
 
 func TestRouteEngineTimeoutCanonicalRouterAndDeclinedFailoverRepin(t *testing.T) {
@@ -449,13 +480,20 @@ func TestRouteEngineTimeoutCanonicalRouterAndDeclinedFailoverRepin(t *testing.T)
 	assert.Less(t, time.Since(start), 500*time.Millisecond)
 	assert.Equal(t, "gpt-4o", sel.QualifiedModel(), "timed-out engine falls back cleanly to declared round-robin target")
 
-	// 2. Active engine receives canonicalized RouteCandidate via SetTargetRouter (Provider="west", Qualified="west/gpt-4o").
+	// 2. Active engine receives canonicalized RouteCandidate via SetTargetRouter (Provider="west", Qualified="west/gpt-4o"),
+	// and SetTargetCapacity probes canonical "west/gpt-4o" rather than bare "gpt-4o".
+	var capacityProbed []string
+	svc.SetTargetCapacity(func(qualified string) bool {
+		capacityProbed = append(capacityProbed, qualified)
+		return qualified == "west/gpt-4o" || qualified == "groq/llama"
+	})
 	active := &blockingOrDecliningEngine{}
 	svc.SetRouteEngines([]ext.RouteEngine{active})
 	selActive, _, planActive, changedActive, err := svc.ResolveModelPlanForUserPath(context.Background(), core.NewRequestedModelSelector("auto", ""))
 	require.NoError(t, err)
 	require.True(t, changedActive)
 	require.NotNil(t, planActive)
+	assert.Contains(t, capacityProbed, "west/gpt-4o")
 	require.NotEmpty(t, active.lastCandidates)
 	assert.Equal(t, "west", active.lastCandidates[0].Provider)
 	assert.Equal(t, "west/gpt-4o", active.lastCandidates[0].Qualified)
@@ -516,6 +554,8 @@ type concurrentPinRaceEngine struct {
 	session         string
 	winner          string
 	declineOnReeval bool
+	initialCostUSD  float64
+	baseline        string
 }
 
 func (e *concurrentPinRaceEngine) Name() string     { return "race-engine" }
@@ -528,9 +568,11 @@ func (e *concurrentPinRaceEngine) Route(_ context.Context, req ext.RouteContext)
 		// Simulate a concurrent sibling request pinning e.winner before repin runs.
 		e.svc.sticky.set(e.source, e.session, e.winner)
 		return ext.RoutePlan{
-			Primary:         "openai/gpt-4o",
-			ResponseHeaders: map[string]string{"X-Routed": "gpt-4o"},
-			Trace:           map[string]any{"chosen": "gpt-4o"},
+			Primary:           "openai/gpt-4o",
+			BaselineModel:     e.baseline,
+			ClassifierCostUSD: e.initialCostUSD,
+			ResponseHeaders:   map[string]string{"X-Routed": "gpt-4o"},
+			Trace:             map[string]any{"chosen": "gpt-4o"},
 		}, true
 	}
 	if e.declineOnReeval {

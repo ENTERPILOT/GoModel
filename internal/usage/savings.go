@@ -10,7 +10,10 @@ import (
 // rawKeyRoutingClassifierCost records the USD charge of an internal routing
 // classifier call inside UsageEntry.RawData so pricing recalculation preserves
 // net routing savings without extra table columns.
-const rawKeyRoutingClassifierCost = "routing_classifier_cost"
+const (
+	rawKeyRoutingClassifierCost = "routing_classifier_cost"
+	rawKeyRoutingInheritedCost  = "routing_inherited_cost"
+)
 
 // ResolveRoutingBaselinePricing resolves pricing metadata for a counterfactual
 // routing baseline model ("provider/model" or an unqualified model name falling
@@ -37,18 +40,31 @@ func ResolveRoutingBaselinePricing(resolver PricingResolver, baselineModel, fall
 // provider shares that canonical type.
 func ResolveRoutingBaselineProviderType(resolver PricingResolver, baselineModel, fallbackProviderType string) string {
 	baselineModel = strings.TrimSpace(baselineModel)
-	prov := strings.TrimSpace(fallbackProviderType)
 	if prefix, _, hasProv := strings.Cut(baselineModel, "/"); hasProv && strings.TrimSpace(prefix) != "" {
-		prov = strings.TrimSpace(prefix)
-	}
-	if prov == "" {
-		return ""
-	}
-	if resolver != nil {
-		if typed, ok := resolver.(core.ProviderNameTypeResolver); ok {
-			if canonical := strings.TrimSpace(typed.GetProviderTypeForName(prov)); canonical != "" {
-				return canonical
+		prov := strings.TrimSpace(prefix)
+		if resolver != nil {
+			if typed, ok := resolver.(core.ProviderNameTypeResolver); ok {
+				if canonical := strings.TrimSpace(typed.GetProviderTypeForName(prov)); canonical != "" {
+					return canonical
+				}
 			}
+		}
+		return prov
+	}
+	return strings.TrimSpace(fallbackProviderType)
+}
+
+// ResolveCanonicalProviderType maps a configured provider instance name to its
+// canonical provider type when resolver implements ProviderNameTypeResolver,
+// returning providerOrType unchanged when no mapping matches.
+func ResolveCanonicalProviderType(resolver PricingResolver, providerOrType string) string {
+	prov := strings.TrimSpace(providerOrType)
+	if prov == "" || resolver == nil {
+		return prov
+	}
+	if typed, ok := resolver.(core.ProviderNameTypeResolver); ok {
+		if canonical := strings.TrimSpace(typed.GetProviderTypeForName(prov)); canonical != "" {
+			return canonical
 		}
 	}
 	return prov
@@ -58,9 +74,10 @@ func ResolveRoutingBaselineProviderType(resolver PricingResolver, baselineModel,
 // to entry.Model instead of baselineModel: max(0, baselineTotalCost - actualTotalCost - classifierCostUSD).
 // It normalizes the actual provider's token segments before pricing them against
 // baselinePricing so cross-provider prompt-cache and reasoning token schemas
-// never inflate or undercount savings. An optional canonical baselineProviderType
-// may be supplied when baselineModel names a configured provider instance.
-func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64, baselineProviderType ...string) {
+// never inflate or undercount savings. Optional providerTypes may supply
+// [baselineProviderType] or [baselineProviderType, actualProviderType] so
+// configured provider instances compare canonical types on both sides.
+func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64, providerTypes ...string) {
 	baselineModel = strings.TrimSpace(baselineModel)
 	if entry == nil || baselineModel == "" {
 		return
@@ -78,14 +95,18 @@ func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricin
 		delete(entry.RawData, rawKeyRoutingClassifierCost)
 	}
 	resolvedBaselineType := ""
-	if len(baselineProviderType) > 0 {
-		resolvedBaselineType = strings.TrimSpace(baselineProviderType[0])
+	if len(providerTypes) > 0 {
+		resolvedBaselineType = strings.TrimSpace(providerTypes[0])
 	}
-	completedOutput := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
+	actualProviderType := strings.TrimSpace(entry.Provider)
+	if len(providerTypes) > 1 && strings.TrimSpace(providerTypes[1]) != "" {
+		actualProviderType = strings.TrimSpace(providerTypes[1])
+	}
+	completedOutput := completeOutputTokens(actualProviderType, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
 	entry.RoutingCostSaved = routingCostSaved(
 		entry.Timestamp,
 		entry.Endpoint,
-		entry.Provider,
+		actualProviderType,
 		entry.InputTokens,
 		completedOutput,
 		entry.RawData,

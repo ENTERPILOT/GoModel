@@ -187,12 +187,22 @@ func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
 	if o.inheritedCost {
 		// The cost the provider reported for other token counts is not the
 		// cost of these, so this event is returned without one, and routing
-		// savings derived against that stale TotalCost must not be persisted.
+		// savings derived against that stale TotalCost must not be persisted
+		// or recreated during pricing recalculation.
 		if o.cachedEntry != nil {
 			o.cachedEntry.RoutingCostSaved = nil
+			if o.routingBaselineModel != "" {
+				if o.cachedEntry.RawData == nil {
+					o.cachedEntry.RawData = make(map[string]any, 1)
+				}
+				o.cachedEntry.RawData[rawKeyRoutingInheritedCost] = true
+			}
 		}
 		o.costReport.Forget()
 		return
+	}
+	if o.cachedEntry != nil && len(o.cachedEntry.RawData) > 0 {
+		delete(o.cachedEntry.RawData, rawKeyRoutingInheritedCost)
 	}
 	o.costReport.Record(o.logger, o.cachedEntry)
 }
@@ -382,8 +392,12 @@ func (o *StreamUsageObserver) applySavingsAndCounter(entry *UsageEntry, pricing 
 	ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
 	if o.routingBaselineModel != "" {
 		baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routingBaselineModel, o.pricingProvider())
-		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routingBaselineModel, o.provider)
-		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost, baselineType)
+		actualType := o.provider
+		if o.providerName != "" && strings.EqualFold(o.provider, o.providerName) {
+			actualType = ResolveCanonicalProviderType(o.pricingResolver, o.providerName)
+		}
+		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routingBaselineModel, actualType)
+		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost, baselineType, actualType)
 	}
 	if o.outputTokenCounter != nil {
 		completed := completeOutputTokens(o.provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)

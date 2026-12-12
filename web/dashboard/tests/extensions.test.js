@@ -18,6 +18,7 @@ import {
   defaultVirtualModelForm,
   vmFormEngineStrategyPending,
   vmFormStrategyPending,
+  vmFormStrategySelectPending,
   vmFormShowWeights,
 } from "../src/pages/models/vmForm.js";
 import {
@@ -213,6 +214,27 @@ test("extension strategies integrate with vmForm payload persistence, target met
   singleForm.strategy_config = { objective: "cost" };
   assert.equal(vmFormStrategyPending(singleForm), true);
   assert.equal(vmFormEngineStrategyPending(singleForm), false);
+  // Even while round_robin is currently selected, having an engine option in the dropdown
+  // unlocks strategy selection as soon as one redirect target is set.
+  const defaultSingleRedirect = { ...singleForm, strategy: "round_robin" };
+  assert.equal(
+    vmFormStrategySelectPending(defaultSingleRedirect, [{ value: "round_robin" }]),
+    true,
+  );
+  assert.equal(
+    vmFormStrategySelectPending(defaultSingleRedirect, [
+      { value: "round_robin" },
+      { value: "engine_x" },
+    ]),
+    false,
+  );
+  assert.equal(
+    vmFormStrategySelectPending(
+      { ...defaultSingleRedirect, target_model: "" },
+      [{ value: "round_robin" }, { value: "engine_x" }],
+    ),
+    true,
+  );
 
   const { payload: singlePayload } = buildVirtualModelSavePayload(
     singleForm,
@@ -250,6 +272,30 @@ test("extension strategies integrate with vmForm payload persistence, target met
     label: "",
     enabled: false,
   });
+
+  // Single-target engine strategies with usesWeights: true preserve configured target weight on save and toggle.
+  const weightedExt = {
+    weighted_engine: { label: "Weighted Engine", usesWeights: true },
+  };
+  singleForm.strategy = "weighted_engine";
+  singleForm.target_weight = 3;
+  const { payload: weightedSingleSave } = buildVirtualModelSavePayload(
+    singleForm,
+    "",
+    "create",
+    weightedExt,
+  );
+  assert.equal(weightedSingleSave.targets[0].weight, 3);
+  const weightedSingleToggle = buildAliasTogglePayload(
+    mapRedirectView({
+      kind: "redirect",
+      source: "single-smart",
+      strategy: "weighted_engine",
+      targets: [{ provider: "openai", model: "gpt-4o-mini", weight: 3 }],
+    }),
+    weightedExt,
+  );
+  assert.equal(weightedSingleToggle.targets[0].weight, 3);
 
   // Usage savings percentage omits reconstructed baseline when model/provider/endpoint filters split /v1/decisions rows.
   const routedSummary = {

@@ -438,11 +438,13 @@ func TestApplyRoutingSavings(t *testing.T) {
 			TotalCost: new(0.20),
 		}
 		resolver := namedInstancePricingResolver{
-			types:   map[string]string{"anthropic-prod": "anthropic"},
+			types:   map[string]string{"anthropic-prod": "anthropic", "openai": "azure"},
 			pricing: opus1hPricing,
 		}
 		baselineType := ResolveRoutingBaselineProviderType(resolver, "anthropic-prod/claude-opus-4-6", "anthropic")
 		require.Equal(t, "anthropic", baselineType)
+		// Unqualified baseline keeps fallbackProviderType without treating it as an instance name.
+		require.Equal(t, "openai", ResolveRoutingBaselineProviderType(resolver, "claude-opus-4-6", "openai"))
 		// 100k 1h cache writes ($3.00 at $30/Mtok) + 100k uncached input ($1.50 at $15/Mtok) = $4.50 baseline.
 		ApplyRoutingSavings(
 			entry,
@@ -454,27 +456,57 @@ func TestApplyRoutingSavings(t *testing.T) {
 		require.NotNil(t, entry.RoutingCostSaved)
 		require.InDelta(t, 4.50-0.20, *entry.RoutingCostSaved, 1e-9)
 
-		// Stream observer drops stale RoutingCostSaved when a later delta alters tokens without repricing an inherited provider cost.
+		// Stream observer computes non-nil savings on the initial costed chunk, then drops stale
+		// RoutingCostSaved (and marks raw_data so RecalculatePricing keeps it nil) when a later
+		// delta alters tokens without repricing an inherited provider cost.
 		var written []*UsageEntry
 		logger := &recordingStreamLogger{onWrite: func(e *UsageEntry) { written = append(written, e) }}
-		obs := NewStreamUsageObserver(logger, "custom-model", "openrouter", "req-inherited", "/v1/chat/completions", nil)
+		obs := NewStreamUsageObserver(logger, "custom-model", "openrouter", "req-inherited", "/v1/chat/completions", resolver)
 		obs.SetRoutingSavings("anthropic/claude-opus-4-6", 0)
 		obs.OnJSONEvent(map[string]any{
 			"usage": map[string]any{
-				"prompt_tokens":     float64(1000),
-				"completion_tokens": float64(10),
+				"prompt_tokens":     float64(1_000_000),
+				"completion_tokens": float64(10_000),
 				"cost":              float64(0.01),
 			},
 		})
+		require.NotNil(t, obs.cachedEntry)
+		require.NotNil(t, obs.cachedEntry.RoutingCostSaved, "first costed chunk must establish non-nil routing savings")
 		obs.OnJSONEvent(map[string]any{
 			"usage": map[string]any{
-				"prompt_tokens":     float64(1000),
-				"completion_tokens": float64(500),
+				"prompt_tokens":     float64(1_000_000),
+				"completion_tokens": float64(500_000),
 			},
 		})
 		obs.OnStreamClose()
 		require.Len(t, written, 1)
 		require.Nil(t, written[0].RoutingCostSaved)
+		require.Equal(t, true, written[0].RawData[rawKeyRoutingInheritedCost])
+
+		recalc := recalculateEntryCosts(recalculationEntry{
+			ID:                   "req-inherited",
+			Model:                written[0].Model,
+			Provider:             written[0].Provider,
+			Endpoint:             written[0].Endpoint,
+			InputTokens:          written[0].InputTokens,
+			OutputTokens:         written[0].OutputTokens,
+			TotalTokens:          written[0].TotalTokens,
+			RoutingBaselineModel: written[0].RoutingBaselineModel,
+			RawData:              written[0].RawData,
+		}, resolver)
+		require.Nil(t, recalc.RoutingCostSaved, "pricing recalculation must not recreate savings from inherited provider cost")
+
+		// When a subsequent stream chunk supplies its own cost, the inherited-cost marker is cleared.
+		var recovered []*UsageEntry
+		obsRecovered := NewStreamUsageObserver(&recordingStreamLogger{onWrite: func(e *UsageEntry) { recovered = append(recovered, e) }}, "custom-model", "openrouter", "req-recovered", "/v1/chat/completions", resolver)
+		obsRecovered.SetRoutingSavings("anthropic/claude-opus-4-6", 0)
+		obsRecovered.OnJSONEvent(map[string]any{"usage": map[string]any{"prompt_tokens": float64(1_000_000), "completion_tokens": float64(10_000), "cost": float64(0.01)}})
+		obsRecovered.OnJSONEvent(map[string]any{"usage": map[string]any{"prompt_tokens": float64(1_000_000), "completion_tokens": float64(500_000)}})
+		obsRecovered.OnJSONEvent(map[string]any{"usage": map[string]any{"prompt_tokens": float64(1_000_000), "completion_tokens": float64(500_000), "cost": float64(0.50)}})
+		obsRecovered.OnStreamClose()
+		require.Len(t, recovered, 1)
+		require.NotNil(t, recovered[0].RoutingCostSaved)
+		require.NotContains(t, recovered[0].RawData, rawKeyRoutingInheritedCost)
 	})
 
 	t.Run("clamps negative savings to zero", func(t *testing.T) {

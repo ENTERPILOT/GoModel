@@ -33,7 +33,7 @@ func (s *Service) ResolveFailovers(resolution *core.RequestModelResolution, _ co
 	// request, honor that plan directly when the engine owns the outer redirect;
 	// when a nested redirect produced the plan, keep its ordered failovers first
 	// and append any remaining outer sibling leaves behind them.
-	if resolution.RoutePlan != nil {
+	if resolution.RoutePlan != nil && resolution.RoutePlan.Primary != (core.ModelSelector{}) {
 		if resolution.RoutePlan.OwnerSource == "" || resolution.RoutePlan.OwnerSource == entry.vm.Source {
 			if len(resolution.RoutePlan.Failovers) == 0 {
 				return nil

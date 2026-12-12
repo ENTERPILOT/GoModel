@@ -171,10 +171,24 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 				// RoutePlan (headers, trace, failovers) always agree, while
 				// retaining total incurred classifier cost.
 				if qualified != choice.target.qualified {
-					initialClassifierCost := plan.ClassifierCostUSD
+					accumulatedCost := plan.ClassifierCostUSD
+					initialBaseline := plan.BaselineModel
+					discardedCostPlan := func() *core.ResolvedRoutePlan {
+						if accumulatedCost > 0 {
+							return &core.ResolvedRoutePlan{
+								BaselineModel:     initialBaseline,
+								ClassifierCostUSD: accumulatedCost,
+							}
+						}
+						return nil
+					}
 					if pinnedChoice, pinnedPlan, pinnedOK := selectorChoice(qualified); pinnedOK && pinnedPlan != nil {
+						accumulatedCost += pinnedPlan.ClassifierCostUSD
+						if pinnedPlan.BaselineModel != "" {
+							initialBaseline = pinnedPlan.BaselineModel
+						}
 						mergedPlan := *pinnedPlan
-						mergedPlan.ClassifierCostUSD += initialClassifierCost
+						mergedPlan.ClassifierCostUSD = accumulatedCost
 						choice = pinnedChoice
 						plan = &mergedPlan
 						if choice.target.qualified != qualified {
@@ -182,13 +196,13 @@ func (s *Service) balancedResolution(ctx context.Context, snap *snapshot, reques
 							if winner != choice.target.qualified {
 								if matched, found := findFlattenedEngineLeaf(flattenedLeaves(), winner); found {
 									choice = matched
-									plan = nil
+									plan = discardedCostPlan()
 								}
 							}
 						}
 					} else if matched, found := findFlattenedEngineLeaf(flattenedLeaves(), qualified); found {
 						choice = matched
-						plan = nil
+						plan = discardedCostPlan()
 					}
 				}
 				if path != nil && len(choice.hops) > 0 {
@@ -282,7 +296,13 @@ func (s *Service) targetsWithCapacity(snap *snapshot, entry *redirectEntry, targ
 	out := make([]resolvedTarget, 0, len(targets))
 	for _, target := range targets {
 		for _, leaf := range snap.leaves(entry, target, s.catalog) {
-			if allow(leaf.selector) && s.targetCapacity(leaf.qualified) {
+			routed := s.routed(leaf)
+			qualified := routed.QualifiedModel()
+			if qualified == "" {
+				routed = leaf.selector
+				qualified = leaf.qualified
+			}
+			if allow(routed) && s.targetCapacity(qualified) {
 				out = append(out, target)
 				break
 			}

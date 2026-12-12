@@ -198,7 +198,7 @@ func (s *Service) engineRoute(
 	for i, item := range leaves {
 		byQualified[item.target.qualified] = item
 		meta := s.candidateMetadata(item.target.qualified, now)
-		if item.declaredQualified != "" && item.declaredQualified != item.target.qualified && meta.InputPerMtok == nil && meta.OutputPerMtok == nil && meta.ContextWindow == nil {
+		if item.declaredQualified != "" && item.declaredQualified != item.target.qualified && isEmptyCandidateMetadata(meta) {
 			meta = s.candidateMetadata(item.declaredQualified, now)
 		}
 		candidates[i] = ext.RouteCandidate{
@@ -361,7 +361,7 @@ func (s *Service) collectFlattenedLeaves(
 			if allowed != nil && !allowed(t.selector) {
 				continue
 			}
-			if s.targetCapacity != nil && !s.targetCapacity(t.qualified) && (declaredQualified == t.qualified || !s.targetCapacity(declaredQualified)) {
+			if s.targetCapacity != nil && !s.targetCapacity(t.qualified) {
 				continue
 			}
 			if _, dup := seen[t.qualified]; dup {
@@ -400,6 +400,17 @@ func findFlattenedEngineLeaf(leaves []flattenedEngineLeaf, qualified string) (fl
 		}
 	}
 	return flattenedEngineLeaf{}, false
+}
+
+func isEmptyCandidateMetadata(meta ext.CandidateMetadata) bool {
+	return meta.InputPerMtok == nil &&
+		meta.CachedInputPerMtok == nil &&
+		meta.OutputPerMtok == nil &&
+		meta.ContextWindow == nil &&
+		meta.MaxOutputTokens == nil &&
+		len(meta.ModalitiesInput) == 0 &&
+		len(meta.Capabilities) == 0 &&
+		meta.BenchmarkElo == nil
 }
 
 func (s *Service) candidateMetadata(qualified string, now time.Time) ext.CandidateMetadata {

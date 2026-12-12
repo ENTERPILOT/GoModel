@@ -53,6 +53,7 @@ func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestMo
 			// actually produced the active RoutePlan for this redirect; when the
 			// engine declined, core handled affinity and retains failover pinning.
 			return resolution.RoutePlan != nil &&
+				resolution.RoutePlan.Primary != (core.ModelSelector{}) &&
 				(resolution.RoutePlan.OwnerSource == "" || resolution.RoutePlan.OwnerSource == hop.entry.vm.Source)
 		}
 		if hop.entry.followsFailover(engineOwnedForHop) {

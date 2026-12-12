@@ -172,11 +172,19 @@ export function vmFormPluginStrategy(form) {
   return String((form && form.strategy) || "").toLowerCase() === "plugin";
 }
 
+export function isEngineStrategyName(value) {
+  const strategy = String(value || "").toLowerCase();
+  return (
+    !BUILTIN_STRATEGIES.has(strategy) &&
+    strategy !== "plugin" &&
+    !strategy.startsWith("plugin:")
+  );
+}
+
 // vmFormEngineStrategy reports whether the form uses a non-builtin, non-plugin
 // route-engine strategy (which may carry its own strategy_config object).
 export function vmFormEngineStrategy(form) {
-  const strategy = String((form && form.strategy) || "").toLowerCase();
-  return !BUILTIN_STRATEGIES.has(strategy) && strategy !== "plugin";
+  return isEngineStrategyName(form && form.strategy);
 }
 
 // pluginStrategyFields returns the strategy_plugin/strategy_config pair to
@@ -403,6 +411,22 @@ export function vmFormStrategyPending(form) {
 // strategies can execute with a single target, unlike built-in balancers).
 export function vmFormEngineStrategyPending(form) {
   return !vmFormIsRedirect(form);
+}
+
+// vmFormStrategySelectPending reports whether the strategy dropdown itself
+// should be disabled. When any route-engine strategy is available in options
+// (or already selected on the form), a single redirect target is enough to
+// choose it without adding a dummy second target row first.
+export function vmFormStrategySelectPending(form, options = null) {
+  const hasEngineOption =
+    vmFormEngineStrategy(form) ||
+    (Array.isArray(options) &&
+      options.some((opt) =>
+        isEngineStrategyName(opt && typeof opt === "object" ? opt.value : opt),
+      ));
+  return hasEngineOption
+    ? vmFormEngineStrategyPending(form)
+    : vmFormStrategyPending(form);
 }
 
 // vmFormShowWeights: weights are hidden for strategies that ignore them, to
@@ -683,10 +707,9 @@ export function buildVirtualModelSavePayload(
       // also carry their chosen strategy and strategy_config. Strategies that
       // ignore weight drop it rather than persist a value with no effect.
       const strategy = form.strategy || "round_robin";
-      payload.targets =
-        targets.length > 1 && strategyUsesWeights(strategy, extStrategies)
-          ? targets
-          : targets.map(weightless);
+      payload.targets = strategyUsesWeights(strategy, extStrategies)
+        ? targets
+        : targets.map(weightless);
       payload.strategy = strategy;
       if (vmFormPluginStrategy(form)) {
         Object.assign(payload, pluginStrategyFields(form));
@@ -758,10 +781,9 @@ export function buildAliasTogglePayload(alias, extStrategies = null) {
         target.meta,
       ),
     );
-    payload.targets =
-      lbTargets.length > 1 && strategyUsesWeights(payload.strategy, extStrategies)
-        ? targets
-        : targets.map(weightless);
+    payload.targets = strategyUsesWeights(payload.strategy, extStrategies)
+      ? targets
+      : targets.map(weightless);
   } else if (lbTargets.length === 1 && needsTargetsList(lbTargets[0])) {
     payload.targets = [
       targetEntry(
