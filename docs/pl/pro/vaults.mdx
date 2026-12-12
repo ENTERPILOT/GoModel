@@ -1,0 +1,384 @@
+---
+title: "Sejfy"
+sidebarTitle: "Sejfy"
+description: "Odczytuj klucze providerów i inne sekrety z HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager lub Azure Key Vault za pomocą referencji ${vault:...}, z rotacją bez restartów, opakowywaniem kluczy przez KMS i zapisem zwrotnym."
+icon: "vault"
+tag: "Pro"
+keywords: ["GoModel Pro", "sejfy", "vaults", "menedżer sekretów", "secret manager", "HashiCorp Vault", "AWS Secrets Manager", "GCP Secret Manager", "Azure Key Vault", "referencje do sekretów", "secret references", "rotacja sekretów", "secret rotation", "dynamiczne sekrety", "dynamic secrets", "KMS", "zapis zwrotny", "write-back"]
+---
+
+## Przegląd
+
+Sejfy (vaults) dodają schemat `vault` do
+[referencji do sekretów](/pl/advanced/secret-references). Referencja działa
+wszędzie tam, gdzie GoModel akceptuje `${env:...}`: w `config.yaml`, w
+zmiennych środowiskowych providerów i w sekcjach innych rozszerzeń Pro.
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        auth:
+          method: kubernetes
+          role: gomodel
+
+providers:
+  openai:
+    api_key: ${vault:prod/llm#openai}
+```
+
+- Sekrety są buforowane w pamięci i odczytywane ponownie co
+  `refresh_interval`. Nowa wartość jest stosowana bez restartu.
+- Każdy magazyn musi odpowiedzieć przy starcie. Nie ma cache'u na dysku.
+- Rozwiązane wartości o długości co najmniej 8 bajtów są w każdym wierszu
+  logu zastępowane przez `[vault:<store>/<path>]`.
+
+<Warning>
+  Sejfy wymagają uprawnienia `vaults`, które zawiera licencja `pro`.
+  Włączenie sejfów bez niego przerywa start, a bez sejfów każda referencja
+  `${vault:...}` przerywa start z komunikatem podającym, czego brakuje.
+</Warning>
+
+## Referencje
+
+```text
+${vault:<store>/<path>[#<field>][@<version>]}
+```
+
+- **`#field`** wybiera klucz najwyższego poziomu w sekrecie JSON. Sekret
+  HashiCorp z dokładnie jednym kluczem nie wymaga pola.
+- **`@version`** przypina wersję. Przypięta wersja nigdy nie jest odczytywana
+  ponownie. Ostatni znak `@` zawsze rozpoczyna wersję, więc ścieżka lub pole
+  zawierające `@` muszą kończyć się na `@latest`, które nie jest przypięte.
+- Sekrety binarne (AWS `SecretBinary`, payloady GCP inne niż UTF-8) są
+  odrzucane.
+
+| Typ magazynu | `path` | `@version` |
+| --- | --- | --- |
+| `hashicorp` | ścieżka pod mountem | numer wersji KV v2, przypięty |
+| `aws_secrets_manager` | nazwa lub ARN | ID wersji, przypięte; albo etykieta etapu, np. `@AWSPREVIOUS`, śledzona między rotacjami |
+| `gcp_secret_manager` | ID sekretu | numer wersji, przypięty; albo alias; domyślnie `latest` |
+| `azure_key_vault` | nazwa sekretu | ID wersji, przypięte |
+
+## Ustawienia
+
+| YAML w `extensions.vaults` | Zmienna środowiskowa | Wartość domyślna | Znaczenie |
+| --- | --- | --- | --- |
+| `enabled` | `PRO_VAULTS_ENABLED` | `false` | Włącza sejfy. |
+| `refresh_interval` | `PRO_VAULTS_REFRESH_INTERVAL` | `5m` | Jak często buforowane sekrety są odczytywane ponownie, z 10% jitterem. |
+| `negative_ttl` | `PRO_VAULTS_NEGATIVE_TTL` | `30s` | Jak długo buforowana jest odpowiedź „nie znaleziono”. |
+| `stale_ttl` | `PRO_VAULTS_STALE_TTL` | `24h` | Jak długo serwowana jest ostatnia wartość, gdy magazyn nie działa. `0` to wyłącza. |
+| `stores` | brak | wymagane | Nazwane magazyny, tylko w YAML. |
+
+Dane uwierzytelniające magazynów pochodzą z `${env:...}`, `${file:...}` lub
+z tożsamości otoczenia maszyny. `${vault:...}` wewnątrz `extensions.vaults`
+jest błędem.
+
+## Magazyny
+
+<Tabs>
+  <Tab title="HashiCorp Vault">
+    ```yaml
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        namespace: ai-platform    # opcjonalne, Vault Enterprise
+        mount: secret             # domyślne
+        kv_version: 2             # domyślne; 1 dla KV v1
+        auth:
+          method: kubernetes      # token | approle | kubernetes | jwt | aws_iam
+          role: gomodel
+        tls:
+          ca_file: /etc/vault/ca.pem
+    ```
+
+    | `auth.method` | Ustawienia |
+    | --- | --- |
+    | `token` | `token` albo `VAULT_TOKEN` z Vault Agenta |
+    | `approle` | `role_id`, `secret_id` |
+    | `kubernetes` | `role`; `jwt_file` domyślnie wskazuje token konta usługi |
+    | `jwt` | `jwt_file`, opcjonalnie `role` |
+    | `aws_iam` | opcjonalnie `role`, `header_value`, `aws_region` |
+
+    Mount uwierzytelniania to domyślnie nazwa metody (`aws` dla `aws_iam`).
+    Tokeny są odnawiane po dwóch trzecich ich TTL, a gateway loguje się
+    ponownie, gdy Vault odrzuci token lub przestanie go przedłużać. Nadaj
+    `update` na `auth/token/renew-self`, aby tokeny dało się odnawiać.
+
+    Gdy ustawisz `aws_region`, logowanie jest podpisywane dla endpointu STS
+    tego regionu, więc konfiguracja uwierzytelniania AWS w Vaulcie wymaga
+    pasujących `sts_endpoint` i `sts_region`.
+  </Tab>
+  <Tab title="AWS Secrets Manager">
+    ```yaml
+    stores:
+      aws:
+        type: aws_secrets_manager
+        region: eu-central-1
+        assume_role_arn: arn:aws:iam::123456789012:role/gomodel-secrets  # opcjonalne
+        external_id: gomodel                                             # opcjonalne
+    ```
+
+    Dane uwierzytelniające pochodzą z domyślnego łańcucha AWS.
+  </Tab>
+  <Tab title="GCP Secret Manager">
+    ```yaml
+    stores:
+      gcp:
+        type: gcp_secret_manager
+        project: my-project
+        credentials_file: /etc/gcp/sa.json   # opcjonalne
+    ```
+
+    Bez `credentials_file` używane są Application Default Credentials.
+  </Tab>
+  <Tab title="Azure Key Vault">
+    ```yaml
+    stores:
+      azure:
+        type: azure_key_vault
+        vault_url: https://gomodel.vault.azure.net
+        # Opcjonalny service principal.
+        tenant_id: ${env:AZURE_TENANT_ID}
+        client_id: ${env:AZURE_CLIENT_ID}
+        client_secret: ${file:/run/secrets/azure-client-secret}
+    ```
+
+    Bez service principala używane jest `DefaultAzureCredential`, a samo
+    `client_id` wybiera tożsamość przypisaną przez użytkownika. `vault_url`
+    musi używać HTTPS.
+  </Tab>
+</Tabs>
+
+Magazyny AWS i GCP przyjmują opcjonalny `endpoint` dla LocalStacka lub
+emulatora. `address` magazynu HashiCorp lub `endpoint` magazynu mogą używać
+zwykłego `http`, ale poza loopbackiem dane uwierzytelniające i każdy sekret
+są wtedy przesyłane bez szyfrowania, a przy starcie logowane jest ostrzeżenie
+z nazwą magazynu.
+
+### Dynamiczne sekrety
+
+Odczyt z Vaulta, który zwraca lease, np. dane uwierzytelniające do bazy
+danych, podąża za lease'em zamiast za `refresh_interval`. Odczytuj go przez
+magazyn z `kv_version: 1`, którego `mount` jest mountem silnika:
+
+```yaml
+stores:
+  db:
+    type: hashicorp
+    address: https://vault.internal:8200
+    mount: database
+    kv_version: 1
+    auth: { method: kubernetes, role: gomodel }
+```
+
+- Lease jest odnawiany po dwóch trzecich czasu trwania, dopóki da się go
+  odnawiać, a gdy nie można go już przedłużyć, sekret jest odczytywany
+  ponownie, z nowymi danymi uwierzytelniającymi. Polityka wymaga `update` na
+  `sys/leases/renew`.
+- Vault unieważnia lease, gdy wygasa token, który go odczytał. Dlatego po
+  każdym nowym logowaniu gateway od razu ponownie odczytuje sekrety z
+  lease'em. Gdy `token_max_ttl` jest krótsze niż `max_ttl` sekretu, dane
+  uwierzytelniające są wydawane ponownie raz na `token_max_ttl`; ustaw
+  dłuższe `token_max_ttl` albo użyj tokenu okresowego, aby tego uniknąć.
+- Zastąpione lease'y i lease'y aktywne w chwili zamknięcia wygasają same i
+  nie są unieważniane, więc dane uwierzytelniające będące nadal w użyciu
+  działają dalej.
+
+## Rotacja
+
+Gdy ponowny odczyt znajdzie nową wartość, GoModel ponownie rozwiązuje każdą
+referencję: klucze API providerów są podmieniane w miejscu, a każda inna
+zmiana w `config.yaml` lub środowisku przeładowuje konfigurację, tak jak
+`SIGHUP`. Referencja zapisana z Dashboardu jest odczytywana ponownie tylko
+dla swojej encji i nigdy nie przeładowuje konfiguracji. Zobacz
+[Rotacja](/pl/advanced/secret-references#rotacja).
+
+`POST /admin/vaults/refresh` odczytuje wszystko ponownie od razu, na replice,
+która odbierze request.
+
+## Gdy magazyn nie działa
+
+- **Przy starcie** magazyn, który nie odpowiada, zatrzymuje gateway.
+- **W trakcie działania** nieudany ponowny odczyt nadal serwuje ostatnią
+  wartość, maksymalnie przez `stale_ttl`. Potem wpis jest usuwany, a następne
+  rozwiązanie kończy się błędem.
+- **Dynamiczny sekret** jest serwowany do wygaśnięcia jego lease'a,
+  niezależnie od `stale_ttl`, i wtedy usuwany.
+- **Gotowość.** Gdy magazyn nie działa lub sekret jest serwowany jako
+  nieaktualny, `GET /health/ready` raportuje komponent `vaults` jako
+  `degraded` z HTTP 200, więc replika pozostaje w rotacji. Nigdy nie jest to
+  `down`, a `GET /health` go ignoruje.
+
+## Co wymaga restartu
+
+- **Definicje magazynów.** Przeładowanie zachowuje działające magazyny i
+  ostrzega, że zmiana w `extensions.vaults` wymaga restartu.
+- **Dane uwierzytelniające magazynów, które podajesz sam** (`auth.token`,
+  `auth.secret_id`, `client_secret`). Przeładowanie, które rozwiąże jedno z
+  nich do nowej wartości, np. `${file:...}` po rotacji, ostrzega i zachowuje
+  wartość odczytaną przy starcie.
+
+Dane uwierzytelniające, które gateway uzyskuje sam, odświeżają się bez
+restartu: token logowania do Vaulta, `jwt_file` (odczytywany przy każdym
+logowaniu) oraz dane uwierzytelniające otoczenia AWS, GCP i Azure.
+
+## Status, metryki i logi
+
+`GET /admin/vaults/status` wyświetla magazyny i buforowane referencje, nigdy
+wartości, oraz podaje ustawienie, które używa każdej referencji. Oba
+endpointy sejfów używają autoryzacji
+[Admin API](/pl/advanced/admin-endpoints). Tożsamość ograniczona do
+uprawnień administracyjnych potrzebuje `settings:read` dla statusu i
+`settings:write` dla odświeżenia.
+
+| Metryka | Zlicza |
+| --- | --- |
+| `gomodel_pro_vault_resolutions_total{store,result}` | Rozwiązania |
+| `gomodel_pro_vault_refresh_errors_total{store}` | Nieudane ponowne odczyty |
+| `gomodel_pro_vault_stale_reads_total{store}` | Wartości serwowane jako nieaktualne |
+| `gomodel_pro_vault_rotations_total{store}` | Znalezione zmienione wartości |
+| `gomodel_pro_vault_secret_age_seconds{store}` | Wiek najstarszego sekretu, który jest odczytywany ponownie co `refresh_interval` |
+
+Pierwsze rozwiązania, rotacje, odczyty nieaktualnych wartości i błędy są
+logowane z `audit=vault`, bez wartości. Każdy rekord podaje ustawienie
+przechowujące referencję jako `consumer`, na przykład
+`providers.openai.api_keys[1]` lub `OPENAI_API_KEY`.
+
+Każda rozwiązana wartość o długości co najmniej 8 bajtów jest zastępowana
+przez `[vault:<store>/<path>]` wszędzie, gdzie pojawia się w komunikacie lub
+atrybucie logu, łącznie z błędami, także w formach z escapowaniem JSON, w
+cudzysłowach i z escapowaniem URL. Poprzednia wartość pozostaje maskowana po
+rotacji.
+
+## Opakowywanie kluczy przez KMS
+
+<Note>
+  Opakowywanie kluczy przez KMS i zapis zwrotny wymagają licencji
+  `enterprise` (uprawnienia `kms` i `vault_writeback`). Skonfigurowanie
+  któregokolwiek z nich bez niej przerywa start. Oba są konfigurowane tylko
+  przy starcie.
+</Note>
+
+Klucz KMS zastępuje klucz wyprowadzony z `GOMODEL_ENCRYPTION_KEY`, który
+opakowuje klucz danych dla sekretów zarządzanych z dashboardu
+([Szyfrowanie danych w spoczynku](/pl/advanced/encryption-at-rest)).
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    kms:
+      type: aws_kms        # aws_kms | gcp_kms | azure_key_vault | vault_transit
+      key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-...
+      store: aws           # opcjonalne: użyj danych uwierzytelniających magazynu; wymagane dla vault_transit
+      previous:            # zastępowane klucze; ich klucze danych są opakowywane ponownie przy starcie
+        - { type: vault_transit, store: prod, key: gomodel }
+```
+
+| `type` | `key` | Dane uwierzytelniające | Uprawnienia |
+| --- | --- | --- | --- |
+| `aws_kms` | ARN klucza lub alias; klucze w `previous` muszą być ARN-ami kluczy | domyślny łańcuch albo rola przyjęta przez magazyn `aws_secrets_manager` | `kms:Encrypt`, `kms:Decrypt` |
+| `gcp_kms` | `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>` | Application Default Credentials albo `credentials_file` magazynu `gcp_secret_manager` | `cloudkms.cryptoKeyVersions.useToEncrypt`, `useToDecrypt` |
+| `azure_key_vault` | `https://<vault>/keys/<name>` albo `<name>` z magazynem `azure_key_vault` | dane uwierzytelniające magazynu albo `DefaultAzureCredential` | klucze: `wrapKey`, `unwrapKey` |
+| `vault_transit` | nazwa klucza transit; `mount` to domyślnie `transit` | uwierzytelnianie magazynu `hashicorp` | `update` na `<mount>/encrypt/<key>` i `<mount>/decrypt/<key>` |
+
+Poprzedni klucz wymaga tylko uprawnienia do odszyfrowywania.
+
+- **Pierwszy start.** Klucz jest sprawdzany przy starcie przez opakowanie i
+  rozpakowanie, a klucz, którego nie da się użyć, przerywa start. Przy
+  pierwszym starcie z kluczem KMS zostaw ustawione `GOMODEL_ENCRYPTION_KEY`,
+  aby istniejący klucz danych mógł zostać na niego przeniesiony.
+- **Rotacja wewnątrz usługi** (nowa wersja klucza KMS lub transit) nie wymaga
+  żadnej zmiany.
+- **Przejście na inny klucz.** Skonfiguruj nowy klucz i wymień stary w
+  `previous`, dopóki każda instancja nie uruchomi się raz.
+
+<Warning>
+  Klucz danych pozostaje opakowany tą wersją klucza, która opakowała go jako
+  pierwsza. Zostaw włączoną każdą starą wersję. Zniszczenie wersji klucza
+  GCP, wyłączenie starej wersji klucza Azure lub podniesienie
+  `min_decryption_version` w transit przerywa start, a gdy zniszczenie w GCP
+  się zakończy, każdy sekret z dashboardu jest bezpowrotnie utracony. Aby
+  wycofać starą wersję, przejdź na nowy klucz, jak opisano wyżej.
+</Warning>
+
+### Rezygnacja z KMS
+
+Wymień stare klucze w `kms.previous`, każdy ze swoim `type` i `key`. Samych
+`kms.type` i `kms.key` nie ustawiaj, a ustaw `GOMODEL_ENCRYPTION_KEY`. Każdy klucz danych jest przy starcie opakowywany
+ponownie kluczem lokalnym. Usuń `kms`, gdy każda instancja się uruchomi.
+
+```yaml
+extensions:
+  vaults:
+    kms:
+      previous:
+        - { type: aws_kms, key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-... }
+```
+
+Ta forma nie wymaga uprawnienia `kms` i działa przy wyłączonych sejfach lub
+po wygaśnięciu licencji, więc gateway zawsze może odczytać swoje sekrety z
+dashboardu i zrezygnować z KMS. Usunięcie `kms` w całości, gdy klucz danych
+jest nadal nim opakowany, przerywa start.
+
+## Zapis zwrotny
+
+Przy włączonym zapisie zwrotnym (write-back) dosłowny sekret zapisany przez
+Dashboard jest przechowywany w menedżerze sekretów, a baza danych zachowuje
+tylko referencję `${vault:...}`.
+
+```yaml
+extensions:
+  vaults:
+    stores:
+      prod:
+        type: hashicorp
+        # ...
+        access_mode: read_write    # domyślnie read_only
+        writeback: true            # najwyżej jeden magazyn
+        writeback_prefix: gomodel  # domyślne
+```
+
+- Każdy zapis tworzy nowy sekret pod
+  `<prefix>/<entity>/<id>/<field>/<write id>`. Zapis zwrotny nigdy nie
+  nadpisuje istniejącego sekretu, więc nieudany zapis zachowuje poprzedni
+  sekret.
+- Gdy zapis zostanie zatwierdzony, zastąpiony przez niego sekret jest
+  usuwany. Usunięcie encji usuwa jej sekrety.
+- Zapis zwrotny usuwa tylko sekrety, które sam zapisał i które mają znacznik
+  `managed-by=gomodel`. Mimo to nie trzymaj ręcznie tworzonych sekretów w
+  `<prefix>/`.
+- `writeback: true` w magazynie `hashicorp` wymaga `kv_version: 2`.
+
+| Magazyn | Zapisywane jako | Usuwanie | Uprawnienia |
+| --- | --- | --- | --- |
+| `hashicorp` | pole KV `value` | każda wersja zniszczona | `create`, `read` na `<mount>/data/<prefix>/*`; `create`, `update`, `read`, `delete` na `<mount>/metadata/<prefix>/*` |
+| `aws_secrets_manager` | surowy tekst; opcjonalnie `kms_key_id` | zaplanowane, 30-dniowe okno odzyskiwania | `secretsmanager:CreateSecret`, `TagResource`, `GetSecretValue`, `DescribeSecret`, `DeleteSecret`; z `kms_key_id` także `kms:GenerateDataKey` i `kms:Decrypt` |
+| `gcp_secret_manager` | surowy tekst | natychmiastowe i trwałe | `secretmanager.secrets.create`, `secrets.get`, `secrets.delete`, `versions.add`, `versions.access` |
+| `azure_key_vault` | surowy tekst | miękkie usunięcie, retencja sejfu | sekrety: `get`, `set`, `delete` |
+
+<Warning>
+  Nie zmieniaj prefiksu ani magazynu. Zmiana `writeback_prefix`, przeniesienie
+  `writeback: true` do innego magazynu lub wyłączenie zapisu zwrotnego
+  pozostawia każdy dotychczas zapisany sekret bez właściciela: GoModel nigdy
+  ich nie usuwa i musisz posprzątać je ręcznie.
+</Warning>
+
+Przy włączonym zapisie zwrotnym każdy sekret zapisany przez Dashboard jest
+referencją, więc reguła dla
+[danych uwierzytelniających zarządzanych z dashboardu](/pl/advanced/secret-references#dane-uwierzytelniające-zarządzane-z-dashboardu)
+dotyczy ich wszystkich. Gdy skonfigurowany jest master key, tylko on może
+zmienić miejsce, do którego encja wysyła swój sekret (na przykład `base_url`
+providera), zachowując zapisany sekret. Pozostali administratorzy otrzymują
+`403 secret_reference_requires_master_key` i muszą wpisać sekret ponownie w
+tym samym zapisie.
+
+Zapisy, usunięcia i wywołania KMS są logowane z `audit=vault` i zliczane w
+`gomodel_pro_vault_writes_total{store,operation,result}` oraz
+`gomodel_pro_vault_kms_operations_total{type,operation,result}`.
