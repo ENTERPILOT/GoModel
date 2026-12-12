@@ -462,6 +462,8 @@ func TestBuildConverseParts_ToolHistoryWithoutToolConfigIsSentAsText(t *testing.
 		{Role: "tool", ToolCallID: "c1", Content: []core.ContentPart{
 			{Type: "text", Text: "Sunny, 22C"},
 			imagePart("data:image/jpeg;base64,aGVsbG8="),
+			{Type: "text", Text: "Evening, 18C"},
+			imagePart("data:image/jpeg;base64,d29ybGQ="),
 		}},
 		{Role: "user", Content: "answer without tools"},
 	}
@@ -511,6 +513,8 @@ func TestBuildConverseParts_ToolHistoryWithoutToolConfigIsSentAsText(t *testing.
 			}, texts(t, buffered.Messages[1].Content))
 			assert.Equal(t, []string{
 				"Result of tool call c1:\nSunny, 22C",
+				"<image>",
+				"Evening, 18C",
 				"<image>",
 				"answer without tools",
 			}, texts(t, buffered.Messages[2].Content))

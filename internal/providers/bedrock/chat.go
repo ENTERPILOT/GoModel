@@ -375,12 +375,15 @@ func toolBlocksAsText(messages []brtypes.Message) {
 					"Called tool %s (call id %s) with arguments: %s",
 					awssdk.ToString(b.Value.Name), awssdk.ToString(b.Value.ToolUseId), args)})
 			case *brtypes.ContentBlockMemberToolResult:
-				text := &brtypes.ContentBlockMemberText{Value: "Result of tool call " + awssdk.ToString(b.Value.ToolUseId) + ":"}
-				replacement = append(replacement, text)
+				replacement = append(replacement, &brtypes.ContentBlockMemberText{Value: "Result of tool call " + awssdk.ToString(b.Value.ToolUseId) + ":"})
 				for _, part := range b.Value.Content {
 					switch p := part.(type) {
 					case *brtypes.ToolResultContentBlockMemberText:
-						text.Value += "\n" + p.Value
+						if prev, ok := replacement[len(replacement)-1].(*brtypes.ContentBlockMemberText); ok {
+							prev.Value += "\n" + p.Value
+						} else {
+							replacement = append(replacement, &brtypes.ContentBlockMemberText{Value: p.Value})
+						}
 					case *brtypes.ToolResultContentBlockMemberImage:
 						replacement = append(replacement, &brtypes.ContentBlockMemberImage{Value: p.Value})
 					}
