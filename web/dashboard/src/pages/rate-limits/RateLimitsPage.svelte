@@ -7,6 +7,7 @@
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import { router } from "$lib/stores/router.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { rateLimits } from "./rateLimits.svelte.js";
   import RateLimitEditor from "./RateLimitEditor.svelte";
   import RateLimitList from "./RateLimitList.svelte";
@@ -94,7 +95,7 @@
       </InlineHelpSection>
     </div>
     <div class="page-header-controls">
-      {#if rateLimits.rateLimitsEnabled() && rateLimits.rateLimitsAvailable && !auth.authError}
+      {#if rateLimits.rateLimitsEnabled() && rateLimits.rateLimitsAvailable && !auth.authError && access.can("rate_limits:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"

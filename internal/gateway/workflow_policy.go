@@ -63,10 +63,9 @@ func TranslatedWorkflow(
 	policyResolver WorkflowPolicyResolver,
 ) (*core.Workflow, error) {
 	workflow := &core.Workflow{
-		RequestID:    requestID,
-		Endpoint:     endpoint,
-		Mode:         core.ExecutionModeTranslated,
-		Capabilities: core.CapabilitiesForEndpoint(endpoint),
+		RequestID: requestID,
+		Endpoint:  endpoint,
+		Mode:      core.ExecutionModeTranslated,
 	}
 	if resolution != nil {
 		workflow.ProviderType = strings.TrimSpace(resolution.ProviderType)

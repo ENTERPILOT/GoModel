@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -163,5 +164,59 @@ func TestProviderPassthroughRoute_RejectsEndpointsThatEscapeTheBasePath(t *testi
 			require.NotNil(t, mock.lastPassthroughReq)
 			assert.Equal(t, tt.wantEndpoint, mock.lastPassthroughReq.Endpoint)
 		})
+	}
+}
+
+// OpenRouter's native body carries "provider" as a routing object, not the
+// gateway's provider name. The model named beside it is still the one the
+// upstream runs, so it is checked like any other: a key limited to one model
+// keeps working, and cannot reach another by adding the object.
+func TestProviderPassthroughRoute_AuthorizesModelBesideProviderRoutingObject(t *testing.T) {
+	const routing = `"provider":{"order":["anthropic"],"allow_fallbacks":false,"sort":{"by":"price"}}`
+	bodies := []struct {
+		name        string
+		body        string
+		knownLength bool
+	}{
+		{name: "small body captured inline", body: `{"model":"moonshotai/kimi-k3.1-pro",` + routing + `,"stream":true}`, knownLength: true},
+		{name: "routing object first", body: `{` + routing + `,"model":"moonshotai/kimi-k3.1-pro","stream":true}`, knownLength: true},
+		{name: "unknown length", body: `{"model":"moonshotai/kimi-k3.1-pro",` + routing + `,"stream":true}`},
+		{name: "past the peek limit", body: `{"padding":"` + strings.Repeat("x", 65*1024) + `",` + routing + `,"model":"moonshotai/kimi-k3.1-pro","stream":true}`, knownLength: true},
+	}
+	denied := core.NewInvalidRequestError("requested model is not available for this API key", nil).WithCode("model_access_denied")
+	for _, body := range bodies {
+		for _, allowed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/allowed=%t", body.name, allowed), func(t *testing.T) {
+				mock := &mockProvider{passthroughResponse: okPassthroughResponse()}
+				authorizer := &recordingModelAuthorizer{}
+				if !allowed {
+					authorizer.err = denied
+				}
+				srv := New(mock, &Config{ModelAuthorizer: authorizer})
+				req := httptest.NewRequest(http.MethodPost, "/p/openrouter/v1/chat/completions", strings.NewReader(body.body))
+				if !body.knownLength {
+					req.ContentLength = -1
+				}
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+
+				srv.ServeHTTP(rec, req)
+
+				assert.Equal(t, "moonshotai/kimi-k3.1-pro", authorizer.lastSelector.Model, "the model beside the routing object is the one checked")
+				assert.Empty(t, authorizer.lastProvider, "a body that names a model needs no provider-wide grant")
+				if !allowed {
+					require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+					assert.Nil(t, mock.lastPassthroughReq, "a denied request must not reach the provider")
+					return
+				}
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.NotNil(t, mock.lastPassthroughReq)
+				assert.Equal(t, "moonshotai/kimi-k3.1-pro", mock.lastPassthroughReq.Model)
+				assert.True(t, mock.lastPassthroughReq.Stream)
+				forwarded, err := io.ReadAll(mock.lastPassthroughReq.Body)
+				require.NoError(t, err)
+				assert.Equal(t, body.body, string(forwarded))
+			})
+		}
 	}
 }

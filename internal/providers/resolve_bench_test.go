@@ -108,3 +108,62 @@ func BenchmarkListModelsWithProvider(b *testing.B) {
 		})
 	}
 }
+
+// buildSlashBenchRegistry creates an aggregator-style registry: totalModels
+// models spread round-robin across providersN providers, every model ID
+// slash-shaped ("vendor<v>/model-<i>"). Each provider is registered once, so
+// provider lookups cost what they do in production.
+func buildSlashBenchRegistry(providersN, vendorsN, totalModels int) *ModelRegistry {
+	registry := NewModelRegistry()
+	provs := make([]*mockProvider, providersN)
+	for p := range provs {
+		provs[p] = &mockProvider{name: fmt.Sprintf("prov%d", p)}
+		registry.RegisterProviderWithNameAndType(provs[p], provs[p].name, provs[p].name)
+		registry.discoveredByProvider[provs[p].name] = make(map[string]*ModelInfo)
+	}
+	for i := range totalModels {
+		p := provs[i%providersN]
+		id := fmt.Sprintf("vendor%d/model-%d", i%vendorsN, i)
+		registry.discoveredByProvider[p.name][id] = &ModelInfo{
+			Model:        core.Model{ID: id, Object: "model"},
+			Provider:     p,
+			ProviderName: p.name,
+			ProviderType: p.name,
+		}
+	}
+	registry.publishFilteredInventoryLocked()
+	return registry
+}
+
+// BenchmarkResolveSlashModelID measures ResolveModel for a request that names
+// a slash-shaped model ID without a provider prefix ("vendor/model"). "owned"
+// is a model the catalog lists; "unknown" is one it does not (typos, probing).
+func BenchmarkResolveSlashModelID(b *testing.B) {
+	const providersN, vendorsN = 6, 20
+	for _, n := range []int{1000, 5000} {
+		router, err := NewRouter(buildSlashBenchRegistry(providersN, vendorsN, n))
+		if err != nil {
+			b.Fatalf("NewRouter: %v", err)
+		}
+		mid := n / 2
+		cases := []struct {
+			name, model string
+			wantChanged bool
+		}{
+			{name: "owned", model: fmt.Sprintf("vendor%d/model-%d", mid%vendorsN, mid), wantChanged: true},
+			{name: "unknown", model: "vendor0/missing"},
+		}
+		for _, tc := range cases {
+			b.Run(fmt.Sprintf("%s/models=%d", tc.name, n), func(b *testing.B) {
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					_, changed, err := router.ResolveModel(core.NewRequestedModelSelector(tc.model, ""))
+					if err != nil || changed != tc.wantChanged {
+						b.Fatalf("ResolveModel(%q) changed=%v err=%v", tc.model, changed, err)
+					}
+				}
+			})
+		}
+	}
+}

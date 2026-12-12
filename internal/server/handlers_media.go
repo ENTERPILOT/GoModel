@@ -74,15 +74,15 @@ func (h *Handler) ImageGenerations(c *echo.Context) error {
 // @Accept       mpfd
 // @Produce      json
 // @Security     BearerAuth
-// @Param        image            formData  file    false  "Source image to edit (single-image form; gpt-image-1 and DALL·E 2). At least one of image or image[] is required"
-// @Param        image[]          formData  file    false  "Repeatable field carrying several source images (gpt-image-1, up to 16). At least one of image or image[] is required"
+// @Param        image            formData  file    false  "Source image to edit (single-image form). At least one of image or image[] is required"
+// @Param        image[]          formData  file    false  "Repeatable field carrying several source images, for models that accept more than one. At least one of image or image[] is required"
 // @Param        prompt           formData  string  true   "Text description of the desired edit"
 // @Param        model            formData  string  true   "Model ID"
 // @Param        mask             formData  file    false  "PNG whose transparent areas mark where the image should be edited"
 // @Param        n                formData  integer false  "Number of images to generate"  minimum(1)
 // @Param        size             formData  string  false  "Output size, e.g. 1024x1024"
 // @Param        quality          formData  string  false  "Output quality (model-specific)"
-// @Param        response_format  formData  string  false  "url or b64_json (DALL·E 2 only; gpt-image-1 always returns b64_json)"
+// @Param        response_format  formData  string  false  "url or b64_json (DALL·E 2 only; GPT Image models return b64_json)"
 // @Param        user             formData  string  false  "End-user identifier forwarded to the provider"
 // @Success      200      {object}  core.ImageGenerationResponse
 // @Failure      400      {object}  core.OpenAIErrorEnvelope

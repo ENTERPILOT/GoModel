@@ -189,6 +189,11 @@ są odrzucane jako źródła tagów.
 `do_not_pass` usuwa nagłówek przed przekazaniem na trasach passthrough i realtime;
 trasy z translacją i tak nigdy nie przekazują nagłówków klienta.
 
+Jeden request wnosi z nagłówków tagujących najwyżej **64** różne etykiety, w kolejności reguł;
+pozostałe są odrzucane. Etykiety dłuższe niż **256** bajtów lub niebędące poprawnym UTF-8 są
+odrzucane, a nie przycinane. Request, który nie przeszedł uwierzytelnienia, jest zapisywany w logu
+bez etykiet podanych w jego nagłówkach.
+
 ## Tagi LiteLLM
 
 Klienci napisani dla LiteLLM zachowują swoje tagi bez żadnej konfiguracji. GoModel

@@ -85,6 +85,8 @@ console.log(completion.choices[0].message.content);
 Chat streaming, system and developer messages, image URL parts, JSON response
 formats, tool definitions, tool calls, and tool results are translated to the
 Cohere v2 format. `/v1/responses` uses the same chat adapter.
+Image URL parts are supported in user messages. Tool results accept text only
+and return HTTP 400 if they include images or other non-text content.
 
 Cohere reasoning models enable thinking by default. To control Cohere's native
 reasoning behavior, include its `thinking` object as an extension:
@@ -96,6 +98,16 @@ reasoning behavior, include its `thinking` object as an extension:
   "thinking": {"type": "enabled", "token_budget": 4000}
 }
 ```
+
+A `reasoning_effort` (or `reasoning.effort`) is translated to the same control
+when the request carries no `thinking` object of its own: `none` turns thinking
+off, and on a reasoning model `minimal` and `low` set a `token_budget` of 1024,
+`medium` 8192, and `high` and `xhigh` 24576, while `max` keeps Cohere's default
+of unlimited thinking. These budgets are upper bounds: when the request sets
+`max_tokens`, the budget is lowered to leave 1024 tokens of it for the answer
+(`high` with `max_tokens: 4000` sends 2976), and thinking is turned off when no
+budget fits. Reasoning models are `command-a-reasoning` and `command-a-plus`; the others
+refuse thinking that is enabled, so they ignore every effort but `none`.
 
 Thinking output is returned as the OpenAI-compatible `reasoning_content`
 extension in both normal and streaming responses.

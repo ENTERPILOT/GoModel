@@ -302,7 +302,7 @@ func TestTryFailoverStreamSkipsWhenContextCanceled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestShouldAttemptFailover(t *testing.T) {
+func TestDefaultFailoverPolicyShouldRetry(t *testing.T) {
 	tests := []struct {
 		name    string
 		status  int
@@ -344,7 +344,7 @@ func TestShouldAttemptFailover(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := core.NewProviderError("anthropic", tt.status, tt.message, nil)
-			got := ShouldAttemptFailover(err)
+			got := defaultFailoverPolicy.ShouldRetry(err)
 			require.Equal(t, tt.want, got)
 		})
 	}

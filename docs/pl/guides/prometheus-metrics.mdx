@@ -37,7 +37,7 @@ docker run --rm -p 8080:8080 \
 ```
 
 ```bash Binary (make build)
-# Wymaga Go 1.27.4+; tworzy bin/gomodel.
+# Wymaga Go 1.27.5+; tworzy bin/gomodel.
 make build
 
 export METRICS_ENABLED=true
@@ -92,6 +92,7 @@ METRICS_ENDPOINT=/internal/prometheus
 | -------------------------------- | ---------------- | ----------------------------------------------------------- |
 | `METRICS_ENABLED`                | `false`          | Włącza/wyłącza zbieranie metryk                             |
 | `METRICS_ENDPOINT`               | `/metrics`       | Ścieżka HTTP endpointu metryk                               |
+| `METRICS_REQUIRE_AUTH`           | `false`          | Wymagaj poświadczenia bearer dla endpointu metryk           |
 | `METRICS_CALLER_USER_PATH`       | `false`          | Dodaje user path do [metryk wywołującego](#wymiary-wywołującego) |
 | `METRICS_CALLER_USER_PATH_DEPTH` | `2`              | Liczba początkowych segmentów user path, które są zachowywane |
 | `METRICS_CALLER_AUTH_KEY`        | `false`          | Dodaje nazwę zarządzanego klucza API                        |
@@ -270,10 +271,31 @@ try {
 
 ### Udostępnianie endpointu metryk
 
-Endpoint `/metrics` jest chroniony uwierzytelnianiem master key, gdy master key
-jest skonfigurowany – tak samo jak inne endpointy HTTP. Jeśli master key nie jest
-skonfigurowany, endpoint jest dostępny bez uwierzytelniania, co pozwala
-Prometheusowi scrapować metryki bez danych uwierzytelniających.
+Domyślnie endpoint metryk pomija uwierzytelnianie, nawet gdy skonfigurowano
+master key lub zarządzane klucze API, aby Prometheus mógł go scrapować bez
+poświadczeń. Może go wtedy odczytać każdy, kto dociera do gatewaya, także przez
+ingress kierujący `/` do GoModel.
+
+Ustaw `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), aby objąć go
+zwykłym uwierzytelnianiem bearer gatewaya: akceptowany jest master key lub dowolny
+zarządzany klucz API. Dla Prometheusa lepiej użyć osobnego zarządzanego klucza
+niż master key. Bez skonfigurowanego uwierzytelniania ustawienie nic nie zmienia.
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["gomodel:8080"]
+    metrics_path: "/metrics"
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gomodel-token
+```
+
+Z Prometheus Operatorem ustaw to samo poświadczenie na endpoincie ServiceMonitor
+(`authorization.credentials` wskazujące klucz w Secret); chart Helm robi to przez
+`metrics.serviceMonitor.bearerTokenSecret`. Secret musi znajdować się w namespace
+ServiceMonitora.
 
 Jeśli potrzebujesz dodatkowo zabezpieczyć endpoint metryk:
 
@@ -337,6 +359,25 @@ proces może się zakończyć, zanim Prometheus odczyta licznik, więc stratę z
 
 ```promql
 sum(increase(gomodel_usage_entries_dropped_total[5m])) by (reason) > 0
+```
+
+## Alertowanie o niedostarczonych alertach budżetowych
+
+[Alerty budżetowe](/pl/features/budgets#alerty) są dostarczane do webhooka,
+więc niedziałający webhook milczy, jeśli go nie obserwujesz.
+`gomodel_budget_alerts_fired_total` zlicza alerty zgłoszone przez instancję,
+a `gomodel_budget_alert_delivery_failures_total` te, których cel nie
+otrzymał: webhook, który zawiódł mimo ponowień, sink, który zawiódł, alert
+odrzucony, bo kolejka tego celu była pełna, albo porzucony przy zamykaniu. Przyczynę znajdziesz w logu serwera.
+
+| Metryka                                        | Etykieta      | Wartości                                       |
+| ---------------------------------------------- | ------------- | ---------------------------------------------- |
+| `gomodel_budget_alerts_fired_total`            | `scope`       | `user_path`, `label` albo `provider`           |
+|                                                | `threshold`   | Próg w procentach, np. `80`                    |
+| `gomodel_budget_alert_delivery_failures_total` | `destination` | `webhook` albo nazwa zarejestrowanego sinka    |
+
+```promql
+sum(increase(gomodel_budget_alert_delivery_failures_total[1h])) by (destination) > 0
 ```
 
 ## Metryki tokenów i kosztów

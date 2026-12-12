@@ -27,9 +27,12 @@ type StoredResponse struct {
 	ProviderResponseID string                  `json:"provider_response_id,omitempty"`
 	RequestID          string                  `json:"request_id,omitempty"`
 	UserPath           string                  `json:"user_path,omitempty"`
-	WorkflowVersionID  string                  `json:"workflow_version_id,omitempty"`
-	StoredAt           time.Time               `json:"stored_at"`
-	ExpiresAt          time.Time               `json:"expires_at"`
+	// SessionID is the detected session the response was served in; a request
+	// chained on the response inherits it.
+	SessionID         string    `json:"session_id,omitempty"`
+	WorkflowVersionID string    `json:"workflow_version_id,omitempty"`
+	StoredAt          time.Time `json:"stored_at"`
+	ExpiresAt         time.Time `json:"expires_at"`
 }
 
 // Store defines persistence operations for Responses lifecycle APIs.
@@ -84,11 +87,6 @@ func Detach(src *StoredResponse) (*DetachedSnapshot, error) {
 		storedAt:  normalized.StoredAt,
 		expiresAt: normalized.ExpiresAt,
 	}, nil
-}
-
-// ID returns the response id the snapshot persists under.
-func (d *DetachedSnapshot) ID() string {
-	return d.id
 }
 
 // Persist upserts the snapshot: Create first, falling back to Update when the

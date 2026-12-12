@@ -246,17 +246,24 @@ func (l *Logger) flushBatch(batch []*UsageEntry) {
 	}
 
 	if err := l.store.WriteBatch(ctx, batch); err != nil {
+		// A store that names the entries it could not write stored the rest.
+		failed, named := failedEntryIDs(err)
 		dropped := len(batch)
-		if partial, ok := errors.AsType[*PartialWriteError](err); ok {
-			dropped = partial.FailedCount
+		if named {
+			dropped = len(failed)
 		}
 		usageEntriesDropped.WithLabelValues(dropWriteFailed).Add(float64(dropped))
 		slog.Error("failed to write usage batch",
 			"error", err,
 			"count", len(batch),
+			"failed", dropped,
 		)
 		for _, entry := range batch {
-			l.publishLiveEvent(LiveEventUsageFailed, entry)
+			event := LiveEventUsageFailed
+			if _, lost := failed[entry.ID]; named && !lost {
+				event = LiveEventUsageFlushed
+			}
+			l.publishLiveEvent(event, entry)
 		}
 		return
 	}
@@ -264,6 +271,24 @@ func (l *Logger) flushBatch(batch []*UsageEntry) {
 	for _, entry := range batch {
 		l.publishLiveEvent(LiveEventUsageFlushed, entry)
 	}
+}
+
+// failedEntryIDs returns the entries a store error names as not stored, and
+// whether it names them at all. Both stores' partial-write errors do.
+func failedEntryIDs(err error) (map[string]struct{}, bool) {
+	var named interface{ FailedEntryIDs() ([]string, bool) }
+	if !errors.As(err, &named) {
+		return nil, false
+	}
+	ids, known := named.FailedEntryIDs()
+	if !known {
+		return nil, false
+	}
+	failed := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		failed[id] = struct{}{}
+	}
+	return failed, true
 }
 
 // NoopLogger is a logger that does nothing (used when usage tracking is disabled)
