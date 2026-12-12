@@ -182,7 +182,7 @@ var credentialPayloadFields = []string{
 
 func TestDefaultProviderFactoryRegistersAllProviderTypes(t *testing.T) {
 	expected := []string{
-		"aimlapi", "anthropic", "assetfeed", "audiocpp", "azure", "bailian", "bedrock", "bedrock-mantle", "chatgpt", "chutes", "cohere", "coreweave", "deepinfra", "deepseek", "edenai", "elevenlabs",
+		"aimlapi", "anthropic", "assetfeed", "atlara", "audiocpp", "azure", "bailian", "bedrock", "bedrock-mantle", "chatgpt", "chutes", "cohere", "coreweave", "deepinfra", "deepseek", "edenai", "elevenlabs",
 		"fireworks", "gemini", "github-copilot", "groq", "hetzner", "jev", "kilo", "kimicode", "llamacpp", "llmd", "meta", "minimax", "mistral", "ollama", "openai", "opencode_go",
 		"openrouter", "oracle", "sglang", "together", "trustedrouter", "vertex", "vllm", "xai", "xiaomi", "zai",
 	}
