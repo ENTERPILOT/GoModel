@@ -36,17 +36,24 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 	observation := p.beginCallObservation(ctx, req.Model, false)
 	ctx = observation.ctx
 
+	attemptStart := observation.beginAttempt()
 	out, err := p.runtime.Converse(ctx, converseInput(parts))
 	if err != nil && partsHaveCachePoints(parts) && isCachePointValidationError(err) {
+		mappedFirstErr := mapAWSError(err)
+		observation.endAttempt(attemptStart, statusCodeFromError(mappedFirstErr), mappedFirstErr)
 		parts = withoutCachePoints(parts)
+		attemptStart = observation.beginAttempt()
 		out, err = p.runtime.Converse(ctx, converseInput(parts))
 	}
 	if err != nil {
 		mappedErr := mapAWSError(err)
-		observation.end(statusCodeFromError(mappedErr), mappedErr)
+		code := statusCodeFromError(mappedErr)
+		observation.endAttempt(attemptStart, code, mappedErr)
+		observation.endRequest(code, mappedErr)
 		return nil, mappedErr
 	}
-	observation.end(http.StatusOK, nil)
+	observation.endAttempt(attemptStart, http.StatusOK, nil)
+	observation.endRequest(http.StatusOK, nil)
 
 	return convertConverseOutput(req.Model, out), nil
 }

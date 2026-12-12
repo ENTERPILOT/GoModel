@@ -10242,6 +10242,10 @@ const docTemplate = `{
                 "DEMO_MODE": {
                     "type": "string"
                 },
+                "EXTENSION_CAPABILITIES": {
+                    "description": "ExtensionCapabilities is the comma-separated list of enabled ext.Capability\nnames reported by registered extensions.",
+                    "type": "string"
+                },
                 "FAILOVER_ENABLED": {
                     "type": "string"
                 },
@@ -10313,7 +10317,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "VIRTUAL_MODEL_STRATEGIES": {
-                    "description": "VirtualModelStrategies is the comma-separated list of load-balancing\nstrategies this deployment supports. \"adaptive\" appears only when a\nroute-selector extension is registered, so the dashboard never offers\na strategy that would silently fall back to round robin.",
+                    "description": "VirtualModelStrategies is the comma-separated list of load-balancing\nstrategies this deployment supports, including any registered\next.RouteEngine strategies and routing-strategy plugins.",
                     "type": "string"
                 }
             }
@@ -11634,6 +11638,10 @@ const docTemplate = `{
         "admin.virtualModelTargetRequest": {
             "type": "object",
             "properties": {
+                "meta": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "model": {
                     "type": "string"
                 },
@@ -15122,6 +15130,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "routing_trace": {
+                    "description": "RoutingTrace holds an optional, JSON-serializable decision summary\nproduced by a registered ext.RouteEngine. It must never carry secrets\nor raw prompt text."
+                },
                 "temperature": {
                     "description": "Request parameters",
                     "type": "number"
@@ -15474,11 +15485,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
+                },
+                "routing_cost_saved": {
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "start_date": {
                     "type": "string"
@@ -16152,6 +16168,9 @@ const docTemplate = `{
                 "rewrite_tokens_saved": {
                     "type": "integer"
                 },
+                "routing_cost_saved": {
+                    "type": "number"
+                },
                 "total_tokens": {
                     "type": "integer"
                 },
@@ -16375,6 +16394,12 @@ const docTemplate = `{
                 "rewrite_tokens_saved": {
                     "type": "integer"
                 },
+                "routing_baseline_model": {
+                    "type": "string"
+                },
+                "routing_cost_saved": {
+                    "type": "number"
+                },
                 "session_id": {
                     "type": "string"
                 },
@@ -16429,11 +16454,16 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
+                },
+                "routing_cost_saved": {
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "total_billed_cost": {
                     "description": "TotalBilledCost is what the period was billed at: provider cost plus\nmarkup. Unlike the other cost fields it includes billed response-cache\nhits in every cache mode, because those are billed to the caller too.",
@@ -16544,6 +16574,10 @@ const docTemplate = `{
         "virtualmodels.Target": {
             "type": "object",
             "properties": {
+                "meta": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "model": {
                     "type": "string"
                 },

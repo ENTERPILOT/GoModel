@@ -4,6 +4,8 @@
 // editor reads its aliases and refreshes it after a save.
 
 import { errorMessage, sendJSON } from "$lib/api/client.js";
+import { extensionManifest } from "$ext";
+import { resolveStrategyMeta } from "$lib/extensions/merge.js";
 import { flash } from "$lib/stores/flash.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { modelsStore } from "$lib/stores/models.svelte.js";
@@ -77,6 +79,7 @@ class VirtualModelEditorStore {
       model: "",
       weight: 1,
       reasoning_effort: "",
+      meta: null,
     });
   }
 
@@ -156,6 +159,7 @@ class VirtualModelEditorStore {
     return strategyOptions(
       runtimeConfig.virtualModelStrategies(),
       this.vmStrategySelection(),
+      extensionManifest.vmStrategies,
     );
   }
 
@@ -170,18 +174,32 @@ class VirtualModelEditorStore {
   // plugin strategy keeps nothing plugin-specific.
   setVmStrategy(value) {
     const parsed = parseStrategyDropdownValue(value);
+    const previousStrategy = this.vmForm.strategy;
     const previousPlugin = this.vmForm.strategy_plugin;
     this.vmForm.strategy = parsed.strategy;
     this.vmForm.strategy_plugin = parsed.strategy_plugin;
-    if (parsed.strategy !== "plugin") {
-      this.vmForm.strategy_config = {};
+    if (parsed.strategy === "plugin") {
+      if (parsed.strategy_plugin !== previousPlugin) {
+        this.vmForm.strategy_config = schemaFieldDefaults(
+          this.vmRouteFields(),
+        );
+      }
       return;
     }
-    if (parsed.strategy_plugin !== previousPlugin) {
-      this.vmForm.strategy_config = schemaFieldDefaults(
-        this.vmRouteFields(),
-      );
+    const ext = resolveStrategyMeta(
+      extensionManifest.vmStrategies,
+      parsed.strategy,
+    );
+    if (ext) {
+      if (parsed.strategy !== previousStrategy) {
+        this.vmForm.strategy_config =
+          typeof ext.defaultConfig === "function"
+            ? cloneSchemaConfig(ext.defaultConfig())
+            : {};
+      }
+      return;
     }
+    this.vmForm.strategy_config = {};
   }
 
   // vmRouteFields lists the chosen routing plugin's per-virtual-model
@@ -205,7 +223,11 @@ class VirtualModelEditorStore {
     const sourceIsModel = modelsStore.models.some(
       (model) => qualifiedModelName(model) === source,
     );
-    return vmRoutingSummary(this.vmForm, sourceIsModel);
+    return vmRoutingSummary(
+      this.vmForm,
+      sourceIsModel,
+      extensionManifest.vmStrategies,
+    );
   }
 
   vmTargetOptions() {
@@ -301,6 +323,7 @@ class VirtualModelEditorStore {
       primaryModel,
       primaryWeight,
       primaryReasoningEffort,
+      primaryMeta,
       extraTargets,
     } = aliasFormTargets(alias);
     this.vmForm = {
@@ -309,6 +332,7 @@ class VirtualModelEditorStore {
       target_model: primaryModel,
       target_weight: primaryWeight,
       target_reasoning_effort: primaryReasoningEffort,
+      target_meta: primaryMeta,
       targets: extraTargets,
       strategy: alias.strategy || "round_robin",
       strategy_plugin: String(alias.strategy_plugin || "").trim(),
@@ -367,13 +391,20 @@ class VirtualModelEditorStore {
     // strategy, so adding a target makes a fallback for this model rather than
     // silently replacing it. An existing redirect over the model is shown as
     // saved.
-    const { primaryModel, primaryWeight, primaryReasoningEffort, extraTargets } =
+    const {
+      primaryModel,
+      primaryWeight,
+      primaryReasoningEffort,
+      primaryMeta,
+      extraTargets,
+    } =
       override && Array.isArray(override.targets) && override.targets.length > 0
         ? aliasFormTargets(override)
         : {
             primaryModel: selector,
             primaryWeight: 1,
             primaryReasoningEffort: "",
+            primaryMeta: null,
             extraTargets: [],
           };
     this.vmForm = {
@@ -382,6 +413,7 @@ class VirtualModelEditorStore {
       target_model: primaryModel,
       target_weight: primaryWeight,
       target_reasoning_effort: primaryReasoningEffort,
+      target_meta: primaryMeta,
       targets: extraTargets,
       strategy: (override && override.strategy) || "failover",
       strategy_plugin: String((override && override.strategy_plugin) || "").trim(),
@@ -475,6 +507,7 @@ class VirtualModelEditorStore {
       this.vmForm,
       this.vmFormOriginalSource,
       this.vmFormMode,
+      extensionManifest.vmStrategies,
     );
     const { payload, source, isRedirect, isRename } = built;
 

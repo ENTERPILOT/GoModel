@@ -4,23 +4,10 @@
 // /admin/dashboard/settings/guardrails -> guardrails.
 
 import { gomodelPath, unprefixedPath } from "$lib/api/paths.js";
+import { extensionManifest } from "$ext";
+import { CORE_PAGE_IDS, mergePages } from "$lib/extensions/merge.js";
 
-export const PAGES = [
-  "overview",
-  "usage",
-  "budgets",
-  "rate-limits",
-  "models",
-  "playground",
-  "workflows",
-  "requests",
-  "guardrails",
-  "mcp-servers",
-  "providers-config",
-  "auth-keys",
-  "users",
-  "settings",
-];
+export const PAGES = mergePages(CORE_PAGE_IDS, extensionManifest.pages);
 
 // stripViteBase removes the Vite base prefix when the app is served under
 // one (defensive: shouldn't occur since dev runs at "/", but keeps routes

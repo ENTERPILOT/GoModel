@@ -94,6 +94,7 @@ const (
 	DashboardConfigMCPEnabled           = "MCP_ENABLED"
 	DashboardConfigMCPToolDiscovery     = "MCP_TOOL_DISCOVERY"
 	DashboardConfigVMStrategies         = "VIRTUAL_MODEL_STRATEGIES"
+	DashboardConfigExtensionCaps        = "EXTENSION_CAPABILITIES"
 	DashboardConfigUserPathHeader       = "USER_PATH_HEADER"
 	DashboardConfigLicenseBadge         = "LICENSE_BADGE"
 	DashboardConfigLicenseTrial         = "LICENSE_TRIAL"
@@ -135,10 +136,12 @@ type DashboardConfigResponse struct {
 	// ("off" or "search"), so the dashboard can show how clients see tools.
 	MCPToolDiscovery string `json:"MCP_TOOL_DISCOVERY,omitempty"`
 	// VirtualModelStrategies is the comma-separated list of load-balancing
-	// strategies this deployment supports. "adaptive" appears only when a
-	// route-selector extension is registered, so the dashboard never offers
-	// a strategy that would silently fall back to round robin.
+	// strategies this deployment supports, including any registered
+	// ext.RouteEngine strategies and routing-strategy plugins.
 	VirtualModelStrategies string `json:"VIRTUAL_MODEL_STRATEGIES,omitempty"`
+	// ExtensionCapabilities is the comma-separated list of enabled ext.Capability
+	// names reported by registered extensions.
+	ExtensionCapabilities string `json:"EXTENSION_CAPABILITIES,omitempty"`
 	// UserPathHeader is the canonical name of the inbound header the gateway
 	// reads user paths from (server.user_path_header), so the Playground sends
 	// the header this deployment actually honors.
@@ -509,6 +512,7 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		MCPEnabled:             strings.TrimSpace(values.MCPEnabled),
 		MCPToolDiscovery:       strings.TrimSpace(values.MCPToolDiscovery),
 		VirtualModelStrategies: strings.TrimSpace(values.VirtualModelStrategies),
+		ExtensionCapabilities:  strings.TrimSpace(values.ExtensionCapabilities),
 		UserPathHeader:         strings.TrimSpace(values.UserPathHeader),
 		APIKeyDeletionPolicy:   strings.TrimSpace(values.APIKeyDeletionPolicy),
 		LicenseBadge:           strings.TrimSpace(values.LicenseBadge),

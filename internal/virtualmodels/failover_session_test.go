@@ -222,19 +222,21 @@ func TestRedirectEntry_FollowsFailover(t *testing.T) {
 	off := false
 	two := []resolvedTarget{{qualified: "a/x"}, {qualified: "b/y"}}
 	tests := []struct {
-		name  string
-		entry redirectEntry
-		want  bool
+		name      string
+		entry     redirectEntry
+		hasEngine func(string) bool
+		want      bool
 	}{
-		{"round robin", redirectEntry{strategy: StrategyRoundRobin, targets: two}, true},
-		{"failover", redirectEntry{strategy: StrategyFailover, targets: two}, true},
-		{"affinity off", redirectEntry{vm: VirtualModel{SessionAffinity: &off}, strategy: StrategyFailover, targets: two}, false},
-		{"single target", redirectEntry{strategy: StrategyFailover, targets: two[:1]}, false},
-		{"adaptive owns affinity", redirectEntry{strategy: StrategyAdaptive, targets: two}, false},
-		{"plugin owns affinity", redirectEntry{strategy: StrategyPlugin, targets: two}, false},
+		{"round robin", redirectEntry{strategy: StrategyRoundRobin, targets: two}, nil, true},
+		{"failover", redirectEntry{strategy: StrategyFailover, targets: two}, nil, true},
+		{"affinity off", redirectEntry{vm: VirtualModel{SessionAffinity: &off}, strategy: StrategyFailover, targets: two}, nil, false},
+		{"single target", redirectEntry{strategy: StrategyFailover, targets: two[:1]}, nil, false},
+		{"registered engine owns affinity", redirectEntry{strategy: "intelligent", targets: two}, func(s string) bool { return s == "intelligent" }, false},
+		{"unregistered engine fallback uses core affinity", redirectEntry{strategy: "intelligent", targets: two}, nil, true},
+		{"plugin owns affinity", redirectEntry{strategy: StrategyPlugin, targets: two}, nil, false},
 	}
 	for _, tt := range tests {
-		assert.Equal(t, tt.want, tt.entry.followsFailover(), tt.name)
+		assert.Equal(t, tt.want, tt.entry.followsFailover(tt.hasEngine), tt.name)
 	}
 }
 

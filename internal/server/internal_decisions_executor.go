@@ -138,7 +138,7 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 // provider, and the caller must be allowed to use the model.
 func (e *InternalDecisionsExecutor) resolve(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, error) {
 	s := e.service
-	if resolution, ok := s.unlistedJevResolution(ctx, requested); ok {
+	if resolution, ok := s.directOrUnlistedJevResolution(ctx, requested); ok {
 		if s.modelAuthorizer != nil {
 			if err := s.modelAuthorizer.ValidateModelAccess(ctx, resolution.Requested, resolution.ResolvedSelector); err != nil {
 				return nil, err

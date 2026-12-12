@@ -40,6 +40,16 @@ func (o *InferenceOrchestrator) logUsage(
 		entry.AuthKeyID = core.GetAuthKeyID(ctx)
 		entry.Labels = core.RequestLabelsFromContext(ctx)
 		usage.ApplyRewriteSavings(entry, core.RewriteTokensSavedFromContext(ctx), pricing)
+		if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil && workflow.Resolution.RoutePlan.BaselineModel != "" {
+			baselineModel := workflow.Resolution.RoutePlan.BaselineModel
+			baselinePricing := usage.ResolveRoutingBaselinePricing(o.pricingResolver, baselineModel, effectivePricingProvider(providerType, providerName))
+			actualType := strings.TrimSpace(providerType)
+			if actualType == "" {
+				actualType = usage.ResolveCanonicalProviderType(o.pricingResolver, entry.Provider)
+			}
+			baselineType := usage.ResolveRoutingBaselineProviderType(o.pricingResolver, baselineModel, actualType)
+			usage.ApplyRoutingSavings(entry, baselineModel, baselinePricing, workflow.Resolution.RoutePlan.ClassifierCostUSD, baselineType, actualType)
+		}
 		usage.ReportCost(ctx, o.usageLogger, entry)
 		o.usageLogger.Write(entry)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -23,8 +24,11 @@ type StreamUsageObserver struct {
 	authKeyID       string
 	labels          []string
 	operation       *core.GenAIOperation
-	rewriteSaved    int
-	costReport      *CostReport
+	rewriteSaved          int
+	routingBaselineModel  string
+	routingClassifierCost float64
+	outputTokenCounter    *atomic.Int64
+	costReport            *CostReport
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -107,6 +111,25 @@ func (o *StreamUsageObserver) SetRewriteTokensSaved(tokensSaved int) {
 	o.rewriteSaved = tokensSaved
 }
 
+// SetRoutingSavings attaches the routing baseline model and internal classifier
+// cost so the usage entry extracted from the stream computes net routing savings.
+func (o *StreamUsageObserver) SetRoutingSavings(baselineModel string, classifierCostUSD float64) {
+	if o == nil {
+		return
+	}
+	o.routingBaselineModel = strings.TrimSpace(baselineModel)
+	o.routingClassifierCost = classifierCostUSD
+}
+
+// SetOutputTokenCounter attaches an atomic counter updated with observed output
+// tokens so stream-close telemetry hooks can compute streaming throughput (TPOT).
+func (o *StreamUsageObserver) SetOutputTokenCounter(counter *atomic.Int64) {
+	if o == nil {
+		return
+	}
+	o.outputTokenCounter = counter
+}
+
 // SetCostReport makes the observer report the cost of the usage it has seen
 // so far each time an event adds to it, so a stream can carry its cost in the
 // event that carries its final usage.
@@ -163,9 +186,23 @@ func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
 	o.inheritedCost = !reportsCost && (o.inheritedCost || inheritsProviderCost(o.cachedEntry, cached))
 	if o.inheritedCost {
 		// The cost the provider reported for other token counts is not the
-		// cost of these, so this event is returned without one.
+		// cost of these, so this event is returned without one, and routing
+		// savings derived against that stale TotalCost must not be persisted
+		// or recreated during pricing recalculation.
+		if o.cachedEntry != nil {
+			o.cachedEntry.RoutingCostSaved = nil
+			if o.routingBaselineModel != "" {
+				if o.cachedEntry.RawData == nil {
+					o.cachedEntry.RawData = make(map[string]any, 1)
+				}
+				o.cachedEntry.RawData[rawKeyRoutingInheritedCost] = true
+			}
+		}
 		o.costReport.Forget()
 		return
+	}
+	if o.cachedEntry != nil && len(o.cachedEntry.RawData) > 0 {
+		delete(o.cachedEntry.RawData, rawKeyRoutingInheritedCost)
 	}
 	o.costReport.Record(o.logger, o.cachedEntry)
 }
@@ -219,10 +256,13 @@ func (o *StreamUsageObserver) mergeWithCachedEntry(entry *UsageEntry) *UsageEntr
 		entry.TotalTokens = entry.InputTokens + entry.OutputTokens
 	}
 	var pricingArgs []*core.ModelPricing
+	var pricing *core.ModelPricing
 	if p := o.resolvePricing(entry.Model); p != nil {
 		pricingArgs = append(pricingArgs, p)
+		pricing = p
 	}
 	applyUsageCosts(entry, o.provider, o.endpoint, pricingArgs...)
+	o.applySavingsAndCounter(entry, pricing)
 	return entry
 }
 
@@ -340,10 +380,117 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 		if len(pricingArgs) > 0 {
 			pricing = pricingArgs[0]
 		}
-		ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
+		o.applySavingsAndCounter(entry, pricing)
 	}
 	return entry
 }
+
+func (o *StreamUsageObserver) applySavingsAndCounter(entry *UsageEntry, pricing *core.ModelPricing) {
+	if o == nil || entry == nil {
+		return
+	}
+	ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
+	if o.routingBaselineModel != "" {
+		baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routingBaselineModel, o.pricingProvider())
+		actualType := o.provider
+		if o.providerName != "" && strings.EqualFold(o.provider, o.providerName) {
+			actualType = ResolveCanonicalProviderType(o.pricingResolver, o.providerName)
+		}
+		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routingBaselineModel, actualType)
+		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost, baselineType, actualType)
+	}
+	if o.outputTokenCounter != nil {
+		completed := completeOutputTokens(o.provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
+		if completed > 0 {
+			o.outputTokenCounter.Store(int64(completed))
+		}
+	}
+}
+
+// StreamOutputTokenObserver records streaming output token counts into an
+// atomic counter when usage persistence is disabled, so stream-close routing
+// telemetry (TPOT) stays active regardless of usage logging settings.
+type StreamOutputTokenObserver struct {
+	counter         *atomic.Int64
+	provider        string
+	lastInputTokens int
+}
+
+// NewStreamOutputTokenObserver returns a lightweight SSE observer that updates
+// counter from usage events (applying provider-specific reasoning-token rules
+// such as xAI chat completions), or nil when counter is nil.
+func NewStreamOutputTokenObserver(counter *atomic.Int64, provider string) *StreamOutputTokenObserver {
+	if counter == nil {
+		return nil
+	}
+	return &StreamOutputTokenObserver{
+		counter:  counter,
+		provider: strings.TrimSpace(provider),
+	}
+}
+
+func (o *StreamOutputTokenObserver) WantsJSONEvent(raw []byte) bool {
+	return HasUsageObject(raw)
+}
+
+func (o *StreamOutputTokenObserver) OnJSONEvent(chunk map[string]any) {
+	if o == nil || o.counter == nil || chunk == nil {
+		return
+	}
+	usageRaw, ok := chunk["usage"]
+	if !ok {
+		switch eventType, _ := chunk["type"].(string); eventType {
+		case "response.completed", "response.done", "response.incomplete", "response.failed":
+			if response, respOK := chunk["response"].(map[string]any); respOK {
+				usageRaw, ok = response["usage"]
+			}
+		case "message_start":
+			if message, msgOK := chunk["message"].(map[string]any); msgOK {
+				usageRaw, ok = message["usage"]
+			}
+		}
+	}
+	if !ok {
+		return
+	}
+	usageMap, ok := usageRaw.(map[string]any)
+	if !ok {
+		return
+	}
+	inputTokens := 0
+	if v, ok := numericUsageValue(usageMap["prompt_tokens"]); ok {
+		inputTokens = v
+	}
+	if v, ok := numericUsageValue(usageMap["input_tokens"]); ok && v > 0 {
+		inputTokens = v
+	}
+	if inputTokens > 0 {
+		o.lastInputTokens = inputTokens
+	} else {
+		inputTokens = o.lastInputTokens
+	}
+	outputTokens := 0
+	if v, ok := numericUsageValue(usageMap["completion_tokens"]); ok {
+		outputTokens = v
+	}
+	if v, ok := numericUsageValue(usageMap["output_tokens"]); ok && v > 0 {
+		outputTokens = v
+	}
+	totalTokens := 0
+	if v, ok := numericUsageValue(usageMap["total_tokens"]); ok {
+		totalTokens = v
+	}
+	rawData := make(map[string]any)
+	copyExtendedUsageFields(rawData, usageMap)
+	copyUsageDetailsFields(rawData, usageMap["completion_tokens_details"], "completion_")
+	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
+	completed := completeOutputTokens(o.provider, inputTokens, outputTokens, totalTokens, rawData)
+	if completed > 0 {
+		o.counter.Store(int64(completed))
+	}
+}
+
+func (o *StreamOutputTokenObserver) OnStreamClose() {}
 
 func (o *StreamUsageObserver) pricingModel(responseModel string) string {
 	if o == nil {

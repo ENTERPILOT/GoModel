@@ -34,8 +34,9 @@ import {
   import ModelDetails from "./ModelDetails.svelte";
   import { modelDetailsState } from "./modelDetails.svelte.js";
   import { rowHasModelDetails } from "./modelDetails.js";
+  import { extensionManifest } from "$ext";
+  import { resolveStrategyMeta } from "$lib/extensions/merge.js";
   import {
-    Activity,
     ArrowRight,
     ChevronRight,
     CircleDollarSign,
@@ -67,10 +68,21 @@ import {
     round_robin: Repeat,
     cost: PiggyBank,
     failover: ShieldCheck,
-    adaptive: Activity,
     plugin: Puzzle,
   };
-  const aliasRoute = $derived(row.is_alias ? aliasRouting(row.alias) : null);
+  const aliasRoute = $derived(
+    row.is_alias
+      ? aliasRouting(row.alias, extensionManifest.vmStrategies)
+      : null,
+  );
+  const aliasRouteIcon = $derived(
+    aliasRoute
+      ? STRATEGY_ICONS[aliasRoute.kind] ||
+          resolveStrategyMeta(extensionManifest.vmStrategies, aliasRoute.kind)
+            ?.icon ||
+          Split
+      : Split,
+  );
 
   const pricing = $derived(pricingOverrides.modelRowPricing(row));
   // What the virtual model over this real model does with its requests: the
@@ -165,7 +177,7 @@ import {
         {#if aliasRoute}
           {#if aliasRoute.kind}
             <span class="alias-strategy">
-              <Icon icon={STRATEGY_ICONS[aliasRoute.kind] || Split} class="alias-route-icon" />
+              <Icon icon={aliasRouteIcon} class="alias-route-icon" />
               {aliasRoute.label}
             </span>
           {:else}
@@ -181,7 +193,7 @@ import {
       </div>
       {#if !row.is_alias && row.masking_alias}
         <div class="model-name-secondary">
-          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind)}</span>
+          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind, extensionManifest.vmStrategies)}</span>
           {#if virtualModels.editable && rowRedirectCanRemove(row)}
             <button
               type="button"
