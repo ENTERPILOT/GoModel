@@ -20,7 +20,7 @@ first:
 | --- | --- | --- |
 | Round-robin | rotates across targets (weighted) | the other targets, in declared order |
 | Lowest cost | the cheapest available target | the other targets, in declared order |
-| **Failover** | the first available target, always | the next targets, in declared order |
+| **Failover** | the first available target, unless a [session stays on a fallback](#sessions-stay-on-the-fallback) | the next targets, in declared order |
 
 Pick **Failover** when the target list is a priority order — always use the
 best model unless it is down, and only then cascade to the backups.
@@ -38,8 +38,8 @@ the model is already pinned as the first target, so add the fallbacks below
 it in priority order and save — the strategy defaults to **Failover**. To
 fail over under a new name instead, create a virtual model, list the targets
 in priority order, and pick **Failover** in the **Load-balancing strategy**
-dropdown. Weights and session keeping do not apply to this strategy, so the
-editor hides them. Removing the pinned row turns the entry into a plain
+dropdown. Weights do not apply to this strategy, so the editor hides them.
+Removing the pinned row turns the entry into a plain
 redirect: requests for the model go to the remaining targets instead.
 
 As code (`config.yaml` or the `VIRTUAL_MODELS` environment variable):
@@ -102,7 +102,7 @@ Failover is attempted only after an attempt returns:
 
 It applies to translated `/v1/chat/completions`, `/v1/responses`,
 `/v1/messages`, and `/v1/embeddings` requests. The request log shows every
-attempt, so a served failover is visible in the audit trail and priced at the
+attempt, so a served failover is visible there and priced at the
 model that answered.
 
 Embedding requests use the same configured failover chain and global/workflow
@@ -129,6 +129,45 @@ failover to the model rather than replacing it.
   target is down, the chain therefore stops adding cache entries; entries
   written before the outage still serve until their TTL expires.
 </Note>
+
+## Sessions stay on the fallback
+
+When a request that belongs to a detected
+[client session](/features/session-keeping) is answered by a failover target,
+the session moves there: its next requests go to that target first and stay
+on it even after the original target recovers. Returning would find a cold
+provider prompt cache and abandon the one the fallback just warmed, and a
+flapping target would bounce the session between two cold caches.
+
+- **Failover strategy:** a session with no pin still starts at the first
+  available target, and the first target is never pinned. A session is pinned
+  to a lower entry when that entry answers after the entries above it failed,
+  or when it is selected because the entries above it are unavailable or
+  rate-limited by GoModel. The session then stays on that entry.
+- **Round-robin and lowest cost:** the session's pin moves from the target
+  that failed to the one that answered.
+- The session leaves the fallback when it becomes unavailable, disabled, or
+  rate-limited by GoModel, when it fails over in turn (the session then
+  follows the next target that answers), or after 6 idle hours. Requests
+  without a session are routed as before.
+
+Set `session_affinity: false` on the virtual model (untick **Session keeping**
+in the editor) to turn session pinning off: every request is routed by the
+strategy alone. For `strategy: failover` that means the first available
+target again; round-robin keeps rotating and lowest cost keeps choosing the
+cheapest target. The `adaptive` and `plugin` strategies leave this decision
+to their route selector. Pins are kept in memory per instance; see
+[Session Keeping](/features/session-keeping).
+
+```yaml
+virtual_models:
+  - source: resilient-chat
+    strategy: failover
+    session_affinity: false   # default: true; false uses the first available target
+    targets:
+      - { model: kimicode/kimi-k2 }
+      - { model: openai/gpt-4o }
+```
 
 Set `FAILOVER_ENABLED=false` (or `failover.enabled: false`) to switch the
 sweep off globally; a [workflow](/advanced/workflows) can also turn it off for

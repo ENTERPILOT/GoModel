@@ -30,6 +30,7 @@ const (
 	OperationAudioTranslations   Operation = "audio_translations"
 	OperationImageGenerations    Operation = "image_generations"
 	OperationImageEdits          Operation = "image_edits"
+	OperationModerations         Operation = "moderations"
 	OperationRealtime            Operation = "realtime"
 	OperationProviderPassthrough Operation = "provider_passthrough"
 	OperationMCP                 Operation = "mcp"
@@ -82,7 +83,7 @@ func describeEndpointPath(path string) EndpointDescriptor {
 		// Conversations are a gateway-managed resource store (no provider
 		// call), but they are an ingress-managed /v1 endpoint and are
 		// classified as a model interaction path so they appear in request
-		// and audit logs alongside the other /v1 endpoints.
+		// logs alongside the other /v1 endpoints.
 		return EndpointDescriptor{
 			ModelInteraction: true,
 			IngressManaged:   true,
@@ -116,6 +117,17 @@ func describeEndpointPath(path string) EndpointDescriptor {
 			Dialect:          "anthropic",
 			Operation:        OperationChatCompletions,
 		}
+	case isGeminiInferencePath(path):
+		// Gemini API dialect (generateContent, streamGenerateContent). Like
+		// the Anthropic Messages dialect it is translated to the canonical
+		// chat type at ingress, so it is a chat-completions operation (see
+		// ADR-0017). The model comes from the path, not the body.
+		return EndpointDescriptor{
+			ModelInteraction: true,
+			IngressManaged:   true,
+			Dialect:          "gemini",
+			Operation:        OperationChatCompletions,
+		}
 	case path == "/v1/batches" || strings.HasPrefix(path, "/v1/batches/"):
 		return EndpointDescriptor{
 			ModelInteraction: true,
@@ -132,7 +144,7 @@ func describeEndpointPath(path string) EndpointDescriptor {
 		}
 	case path == "/v1/audio/speech":
 		// Audio endpoints call a provider and incur usage, so they are model
-		// interactions and must appear in audit/request logs. They are not
+		// interactions and must appear in request logs. They are not
 		// IngressManaged: the handlers parse the body themselves (JSON for
 		// speech, multipart for transcriptions) rather than going through the
 		// translated inference pipeline.
@@ -170,6 +182,14 @@ func describeEndpointPath(path string) EndpointDescriptor {
 			ModelInteraction: true,
 			Dialect:          "openai_compat",
 			Operation:        OperationImageEdits,
+		}
+	case path == "/v1/moderations":
+		// Moderation calls a provider, so it is a model interaction. Like
+		// images it is not IngressManaged: the handler decodes the JSON body.
+		return EndpointDescriptor{
+			ModelInteraction: true,
+			Dialect:          "openai_compat",
+			Operation:        OperationModerations,
 		}
 	case path == "/v1/systemone" || path == "/v1/systemone/permute" || path == "/v1/systemone/separate":
 		// TypeSafe's System One decision API (Jev, Kev) and the diagnostic
@@ -261,7 +281,7 @@ func bodyModeForEndpoint(method, path string, operation Operation) BodyMode {
 			return BodyModeMultipart
 		}
 		return BodyModeNone
-	case OperationAudioSpeech, OperationImageGenerations, OperationSystemOne, OperationDecisions:
+	case OperationAudioSpeech, OperationImageGenerations, OperationModerations, OperationSystemOne, OperationDecisions:
 		return BodyModeJSON
 	case OperationAudioTranscriptions, OperationAudioTranslations, OperationImageEdits:
 		return BodyModeMultipart

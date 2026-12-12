@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
@@ -349,4 +352,35 @@ func TestListModels_RejectsNonFinitePricing(t *testing.T) {
 	require.NotNil(t, partial.Pricing.InputPerMtok)
 	assert.Equal(t, float64(1), *partial.Pricing.InputPerMtok)
 	assert.Nil(t, partial.Pricing.OutputPerMtok)
+}
+
+// OpenRouter reads its provider routing preferences from a "provider" object.
+// A client that sends one through the translated routes reaches the upstream
+// with it intact; the gateway's own provider hint is a string and is not sent.
+func TestTranslatedRequests_ForwardProviderRoutingObject(t *testing.T) {
+	const routing = `{"order":["anthropic"],"allow_fallbacks":false,"sort":{"by":"price"}}`
+
+	t.Run("chat completions", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+		provider := newTestProvider(server.URL, server.Client())
+		var req core.ChatRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"model":"anthropic/claude-opus-4.6","provider":`+routing+`,"messages":[{"role":"user","content":"hi"}]}`), &req))
+
+		_, err := provider.ChatCompletion(context.Background(), &req)
+
+		require.NoError(t, err)
+		assert.JSONEq(t, routing, gjson.GetBytes(capture.Last(t).Body, "provider").Raw)
+	})
+
+	t.Run("responses", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, `{"id":"resp_1","object":"response","model":"anthropic/claude-opus-4.6","status":"completed","output":[]}`)
+		provider := newTestProvider(server.URL, server.Client())
+		var req core.ResponsesRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"model":"anthropic/claude-opus-4.6","provider":`+routing+`,"input":"hi"}`), &req))
+
+		_, err := provider.Responses(context.Background(), &req)
+
+		require.NoError(t, err)
+		assert.JSONEq(t, routing, gjson.GetBytes(capture.Last(t).Body, "provider").Raw)
+	})
 }

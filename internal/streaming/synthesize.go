@@ -14,6 +14,18 @@ import (
 // chunk per tool call and a finish chunk; then a usage chunk when
 // includeUsage is set, and [DONE].
 func SynthesizeChatStream(resp *core.ChatResponse, includeUsage bool) []byte {
+	return append(synthesizeChatChunks(resp, includeUsage, true), doneEventBytes...)
+}
+
+// SynthesizeTruncatedChatStream renders a chat completion assembled from a
+// provider stream that stopped before its end. It is SynthesizeChatStream
+// without the finish chunks and [DONE], so the stream still ends early and
+// is reported as incomplete downstream instead of as a finished answer.
+func SynthesizeTruncatedChatStream(resp *core.ChatResponse, includeUsage bool) []byte {
+	return synthesizeChatChunks(resp, includeUsage, false)
+}
+
+func synthesizeChatChunks(resp *core.ChatResponse, includeUsage, finish bool) []byte {
 	var out []byte
 	envelope := chatTerminalChunk{
 		ID:                resp.ID,
@@ -48,8 +60,10 @@ func SynthesizeChatStream(resp *core.ChatResponse, includeUsage bool) []byte {
 		delta(choice.Index, map[string]any{"role": role})
 		// Reasoning goes out under the member it came in: the
 		// reasoning_content extension, or the vendor "reasoning" member.
-		for _, member := range []string{"reasoning_content", "reasoning"} {
-			if raw := choice.Message.ExtraFields.Lookup(member); len(raw) > 0 {
+		// An empty or null member is skipped, as the stream codec does.
+		for _, member := range core.ChatReasoningMembers() {
+			raw := choice.Message.ExtraFields.Lookup(member)
+			if !core.IsJSONNull(raw) && string(raw) != `""` {
 				delta(choice.Index, map[string]any{member: json.RawMessage(raw)})
 				break
 			}
@@ -75,6 +89,9 @@ func SynthesizeChatStream(resp *core.ChatResponse, includeUsage bool) []byte {
 				"function": map[string]any{"name": call.Function.Name, "arguments": call.Function.Arguments},
 			}}})
 		}
+		if !finish {
+			continue
+		}
 		reason := choice.FinishReason
 		if reason == "" {
 			reason = "stop"
@@ -85,7 +102,7 @@ func SynthesizeChatStream(resp *core.ChatResponse, includeUsage bool) []byte {
 		usage := resp.Usage
 		emit(nil, &usage)
 	}
-	return append(out, doneEventBytes...)
+	return out
 }
 
 // SynthesizeResponsesStream renders a Responses API response as an event

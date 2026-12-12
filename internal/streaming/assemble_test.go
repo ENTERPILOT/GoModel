@@ -73,6 +73,26 @@ func TestSynthesizeChatStream_Shape(t *testing.T) {
 	assert.Equal(t, "tool_calls", last["finish_reason"], "last chunk = %v", last)
 }
 
+// A truncated stream carries the same chunks without what ends a stream: no
+// finish chunk, not even for a choice that has a finish_reason, and no [DONE].
+func TestSynthesizeTruncatedChatStream_OmitsFinishAndDone(t *testing.T) {
+	for name, resp := range chatFixtureResponses() {
+		t.Run(name, func(t *testing.T) {
+			for _, includeUsage := range []bool{false, true} {
+				var want []string
+				for event := range strings.SplitAfterSeq(string(SynthesizeChatStream(resp, includeUsage)), "\n\n") {
+					if !strings.Contains(event, "[DONE]") && !strings.Contains(event, `"finish_reason":"`) {
+						want = append(want, event)
+					}
+				}
+				got := string(SynthesizeTruncatedChatStream(resp, includeUsage))
+				assert.Equal(t, strings.Join(want, ""), got)
+				assert.Equal(t, includeUsage, strings.Contains(got, `"usage"`))
+			}
+		})
+	}
+}
+
 func TestAssembleChatResponse_ProviderShapes(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -334,6 +354,32 @@ func TestSynthesizeChatStream_VendorReasoningMember(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `"hm"`, string(assembled.Choices[0].Message.ExtraFields.Lookup("reasoning")))
 	assert.Nil(t, assembled.Choices[0].Message.ExtraFields.Lookup("reasoning_content"))
+}
+
+// An empty or null reasoning_content must not hide the vendor "reasoning"
+// member: the real stream codec skips it the same way.
+func TestSynthesizeChatStream_SkipsEmptyReasoningContent(t *testing.T) {
+	for _, empty := range []string{`null`, `""`} {
+		t.Run(empty, func(t *testing.T) {
+			resp := &core.ChatResponse{
+				ID: "chatcmpl-6",
+				Choices: []core.Choice{{
+					Message: core.ResponseMessage{
+						Role:    "assistant",
+						Content: "done",
+						ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+							"reasoning_content": json.RawMessage(empty),
+							"reasoning":         json.RawMessage(`"hm"`),
+						}),
+					},
+					FinishReason: "stop",
+				}},
+			}
+			assembled, err := AssembleChatResponse(decodeChatEvents(t, SynthesizeChatStream(resp, false)))
+			require.NoError(t, err)
+			assert.Equal(t, "hm", core.ChatReasoningText(assembled.Choices[0].Message.ExtraFields))
+		})
+	}
 }
 
 // Generated images arrive as their own deltas and carry thought signatures;

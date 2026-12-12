@@ -15,13 +15,15 @@ import (
 	"syscall"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
 // maxErrorBodyBytes caps how much of an upstream error body is read into
-// memory. It matches core's audit capture cap; a misbehaving upstream that
+// memory. It matches core's request log capture cap; a misbehaving upstream that
 // answers an error status with an endless body must not be buffered whole.
 const maxErrorBodyBytes = 64 * 1024
 
@@ -57,6 +59,32 @@ func extractModel(body any) string {
 	return UnknownModel
 }
 
+// marshalBody encodes a request body. A chat or Responses request encodes
+// itself, so its MarshalJSON is called directly: json.Marshal would copy the
+// whole result a second time to compact and HTML-escape it. That pass only
+// ever changed the request's top-level unknown members, which now go out as
+// the client wrote them. The result is still checked to be valid JSON; one
+// that is not is left to json.Marshal to report.
+func marshalBody(body any) ([]byte, error) {
+	var self json.Marshaler
+	switch b := body.(type) {
+	case *core.ChatRequest:
+		if b != nil {
+			self = b
+		}
+	case *core.ResponsesRequest:
+		if b != nil {
+			self = b
+		}
+	}
+	if self != nil {
+		if out, err := self.MarshalJSON(); err == nil && gjson.ValidBytes(out) {
+			return out, nil
+		}
+	}
+	return json.Marshal(body)
+}
+
 // extractStatusCode tries to extract HTTP status code from an error
 func extractStatusCode(err error) int {
 	if gwErr, ok := errors.AsType[*core.GatewayError](err); ok {
@@ -71,7 +99,7 @@ func extractStatusCode(err error) int {
 // live upstream response. Metrics hooks are called at the logical request
 // level, not here, to avoid counting each attempt separately.
 func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response, error) {
-	httpReq, err := c.buildRequest(ctx, req)
+	httpReq, err := c.buildRequest(withUpstreamTimeouts(ctx), req)
 	if err != nil {
 		// The transport owns closing the body once the request reaches it;
 		// a request that never gets there must release the reader here.
@@ -79,12 +107,39 @@ func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response
 		return nil, err
 	}
 
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpclient.Do(c.httpClient, httpReq)
 	if err != nil {
 		logTransportError("provider request failed", c.config.ProviderName, req.Endpoint, err)
 		return nil, core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), transportErrorMessage(err), err)
 	}
 	return resp, nil
+}
+
+// withUpstreamTimeouts applies the per-attempt timeouts resolved for the
+// request's model (see core.RequestModelResolution.Timeouts) unless the
+// context already carries explicit overrides.
+func withUpstreamTimeouts(ctx context.Context) context.Context {
+	if !httpclient.AttemptTimeoutsFromContext(ctx).IsZero() {
+		return ctx
+	}
+	return httpclient.WithAttemptTimeouts(ctx, upstreamTimeouts(ctx))
+}
+
+// upstreamTimeouts returns the per-attempt timeouts in effect for ctx:
+// explicit overrides first, then the ones resolved for the request's model.
+func upstreamTimeouts(ctx context.Context) httpclient.AttemptTimeouts {
+	if timeouts := httpclient.AttemptTimeoutsFromContext(ctx); !timeouts.IsZero() {
+		return timeouts
+	}
+	workflow := core.GetWorkflow(ctx)
+	if workflow == nil || workflow.Resolution == nil {
+		return httpclient.AttemptTimeouts{}
+	}
+	timeouts := workflow.Resolution.Timeouts
+	return httpclient.AttemptTimeouts{
+		Timeout:               timeouts.Timeout,
+		ResponseHeaderTimeout: timeouts.ResponseHeaderTimeout,
+	}
 }
 
 // logTransportError records the transport error for operators, including the
@@ -204,7 +259,7 @@ func (c *Client) doRequest(ctx context.Context, req Request) (*Response, error) 
 	}()
 
 	// Successful responses are read whole (large results are legitimate);
-	// error bodies are bounded — they only feed error parsing and audit
+	// error bodies are bounded — they only feed error parsing and request log
 	// capture, both of which cap at the same size.
 	reader := io.Reader(resp.Body)
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -263,7 +318,7 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	} else if req.RawBody != nil {
 		bodyReader = bytes.NewReader(req.RawBody)
 	} else if req.Body != nil {
-		bodyBytes, err := json.Marshal(req.Body)
+		bodyBytes, err := marshalBody(req.Body)
 		if err != nil {
 			return nil, core.NewInvalidRequestError("failed to marshal request", err)
 		}

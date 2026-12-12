@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -12,9 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/enterpilot/gomodel/internal/auditlog"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
 type explodingReadCloser struct{}
@@ -143,7 +144,7 @@ func TestRequestSnapshotCapture_PeeksSelectorsWithoutReadingWholeBody(t *testing
 }
 
 func TestSemanticJSONBodyRefreshesPromptFromFullBody(t *testing.T) {
-	largeContent := strings.Repeat("x", int(auditlog.MaxBodyCapture)+1)
+	largeContent := strings.Repeat("x", int(requestlog.MaxBodyCapture)+1)
 	reqBody := `{"messages":[{"role":"user","content":"` + largeContent + `"}],"model":"gpt-5-mini","provider":"openai"}`
 	c, _ := echotest.Post(t, "/v1/chat/completions", reqBody)
 
@@ -204,7 +205,7 @@ func TestStoreRequestBodySnapshot_PreservesPassthroughEnrichment(t *testing.T) {
 		SemanticOperation:  "vllm.chat_completions",
 		GenAIOperation:     "chat",
 		StreamUncertain:    true,
-		AuditPath:          "/v1/chat/completions",
+		RequestLogPath:     "/v1/chat/completions",
 		Model:              "stub-model",
 	})
 	ctx := core.WithRequestSnapshot(c.Request().Context(), snapshot)
@@ -222,7 +223,7 @@ func TestStoreRequestBodySnapshot_PreservesPassthroughEnrichment(t *testing.T) {
 	assert.Equal(t, "chat/completions", info.NormalizedEndpoint)
 	assert.Equal(t, "vllm.chat_completions", info.SemanticOperation)
 	assert.Equal(t, "chat", info.GenAIOperation)
-	assert.Equal(t, "/v1/chat/completions", info.AuditPath)
+	assert.Equal(t, "/v1/chat/completions", info.RequestLogPath)
 	assert.Equal(t, "stub-model", info.Model)
 	assert.True(t, info.Stream)
 	assert.False(t, info.StreamUncertain)
@@ -338,7 +339,7 @@ func TestRequestSnapshotCapture_PreservesPassthroughRouteParams(t *testing.T) {
 	if info := capturedEnv.CachedPassthroughRouteInfo(); assert.NotNil(t, info) {
 		assert.Equal(t, "openai", info.Provider)
 		assert.Equal(t, "responses", info.RawEndpoint)
-		assert.Equal(t, "/p/openai/responses", info.AuditPath)
+		assert.Equal(t, "/p/openai/responses", info.RequestLogPath)
 	}
 }
 
@@ -411,7 +412,7 @@ func TestModelValidation_UsesSemanticEnvelopeWithoutReadingBody(t *testing.T) {
 }
 
 func TestRequestSnapshotCapture_SkipsOversizedBodies(t *testing.T) {
-	largeContent := strings.Repeat("x", int(auditlog.MaxBodyCapture)+128)
+	largeContent := strings.Repeat("x", int(requestlog.MaxBodyCapture)+128)
 	reqBody := `{"model":"gpt-5-mini","messages":[{"role":"user","content":"` + largeContent + `"}]}`
 	c, _ := echotest.Post(t, "/v1/chat/completions", reqBody)
 
@@ -521,4 +522,83 @@ func TestRequestBodyBytes_AttachesReadBodyToSnapshot(t *testing.T) {
 	view := updated.CapturedBodyView()
 	require.NotEmpty(t, view)
 	require.Same(t, &view[0], &second[0])
+}
+
+// largeChatBody returns a JSON chat body past the request log capture limit,
+// which the snapshot therefore keeps no copy of.
+func largeChatBody() string {
+	padding := strings.Repeat("x", int(requestlog.MaxBodyCapture))
+	return `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"` + padding + `"}]}`
+}
+
+func largeBodyTestContext(t testing.TB, body io.Reader) *echo.Context {
+	t.Helper()
+	c, _ := echotest.Post(t, "/v1/chat/completions", body)
+	frame := core.NewRequestSnapshot(
+		http.MethodPost,
+		"/v1/chat/completions",
+		nil,
+		nil,
+		c.Request().Header,
+		"application/json",
+		nil,
+		false,
+		"req-large-body-123",
+		nil,
+	)
+	c.SetRequest(c.Request().WithContext(core.WithRequestSnapshot(c.Request().Context(), frame)))
+	return c
+}
+
+// The snapshot keeps no copy of a body past the request log capture limit, so
+// the second and later readers must get the buffer the first one read rather
+// than reading and scanning the whole body again.
+func TestRequestBodyBytes_ReadsBodyPastCaptureLimitOnce(t *testing.T) {
+	reqBody := largeChatBody()
+	stream := &countingReadCloser{reader: strings.NewReader(reqBody)}
+	c := largeBodyTestContext(t, stream)
+
+	first, err := requestBodyBytes(c)
+	require.NoError(t, err)
+	require.Equal(t, reqBody, string(first))
+
+	snapshot := core.GetRequestSnapshot(c.Request().Context())
+	require.NotNil(t, snapshot)
+	require.True(t, snapshot.BodyNotCaptured)
+	require.Nil(t, snapshot.CapturedBodyView())
+	semantics := core.GetWhiteBoxPrompt(c.Request().Context())
+	require.NotNil(t, semantics)
+	assert.Equal(t, "gpt-4o-mini", semantics.RouteHints.Model)
+
+	second, err := requestBodyBytes(c)
+	require.NoError(t, err)
+	require.Same(t, &first[0], &second[0])
+	assert.Equal(t, int64(len(reqBody)), stream.read)
+	assert.Same(t, snapshot, core.GetRequestSnapshot(c.Request().Context()))
+	assert.Same(t, semantics, core.GetWhiteBoxPrompt(c.Request().Context()))
+
+	// The handler still decodes the live request body.
+	remaining, err := io.ReadAll(c.Request().Body)
+	require.NoError(t, err)
+	assert.Equal(t, reqBody, string(remaining))
+}
+
+func BenchmarkRequestBodyBytes_PastCaptureLimit(b *testing.B) {
+	reqBody := []byte(largeChatBody())
+	b.ReportAllocs()
+	b.SetBytes(int64(len(reqBody)))
+	for b.Loop() {
+		// Building the request is not what is measured.
+		b.StopTimer()
+		c := largeBodyTestContext(b, bytes.NewReader(reqBody))
+		b.StartTimer()
+		// One request reads its body several times: tag stripping, model
+		// validation, then the handler's decode.
+		for range 3 {
+			body, err := requestBodyBytes(c)
+			if err != nil || len(body) != len(reqBody) {
+				b.Fatalf("requestBodyBytes() = %d bytes, %v", len(body), err)
+			}
+		}
+	}
 }

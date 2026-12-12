@@ -4,6 +4,7 @@
 // listed so they can be unchecked.
 
 import { getJSON, isAbortError } from "$lib/api/client.js";
+import { access } from "$lib/stores/access.svelte.js";
 import { providerDisplayValue } from "$lib/utils/format.js";
 import {
   authKeyInactiveIDs,
@@ -131,8 +132,15 @@ class UsageFacetsState {
   }
 
   // Key names change rarely, so they load when the page opens rather than on
-  // every filter change. The list is already scoped to the caller.
+  // every filter change. The list is already scoped to the caller. Without
+  // keys:read the filter shows key ids instead of names.
   async fetchAuthKeyNames() {
+    await access.ensureLoaded();
+    if (!access.can("keys:read")) {
+      this.authKeyNames = {};
+      this.inactiveAuthKeys = {};
+      return;
+    }
     const controller = this.#start("authKeys");
     try {
       const result = await getJSON("/admin/auth-keys", {
@@ -157,6 +165,13 @@ class UsageFacetsState {
   // with the key names. Any failure (feature off, no access, network) leaves
   // the set null so the filter falls back to every facet path.
   async fetchKnownUserPaths() {
+    await access.ensureLoaded();
+    // The directory counts as complete only when users:read reaches all that
+    // usage:read does; a narrower one would mark the rest as inactive.
+    if (!access.allows(access.scopeFor("usage:read") || "/", "users:read")) {
+      this.knownUserPaths = null;
+      return;
+    }
     const controller = this.#start("users");
     try {
       const result = await getJSON("/admin/users", {

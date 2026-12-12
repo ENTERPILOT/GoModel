@@ -107,6 +107,26 @@ function applySpeechVoiceOneOf() {
   properties.voice = voice;
 }
 
+// proxy_url is one proxy URL or an array with one per API key. It is written
+// by a custom marshaler (config.ProviderProxy), which swag cannot see.
+function applyProxyURLOneOf() {
+  for (const name of [
+    "admin.upsertProviderCredentialRequest",
+    "admin.providerCredentialViewResponse",
+  ]) {
+    const properties = schema(name).properties;
+    if (!properties?.proxy_url) {
+      throw new Error(`missing proxy_url property on schema: ${name}`);
+    }
+    const proxy = {};
+    if (properties.proxy_url.description) {
+      proxy.description = properties.proxy_url.description;
+    }
+    proxy.oneOf = [{ type: "string" }, { type: "array", items: { type: "string" } }];
+    properties.proxy_url = proxy;
+  }
+}
+
 function ensureResponsesInputElementSchema() {
   const schemas = spec.components?.schemas;
   if (!schemas) {
@@ -436,6 +456,71 @@ function ensureBearerAuthSecurityScheme() {
   };
 }
 
+// OpenAI takes moderation input as a string, an array of strings, or an array
+// of text / image_url parts.
+function applyModerationInputOneOf() {
+  const properties = schema("core.ModerationRequest").properties;
+  if (!properties?.input) {
+    throw new Error("missing input property on schema: core.ModerationRequest");
+  }
+
+  const input = {};
+  if (properties.input.description) {
+    input.description = properties.input.description;
+  }
+  input.oneOf = [
+    { type: "string" },
+    { type: "array", minItems: 1, items: { type: "string" } },
+    {
+      type: "array",
+      minItems: 1,
+      items: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["type", "text"],
+            properties: {
+              type: { type: "string", enum: ["text"] },
+              text: { type: "string" },
+            },
+          },
+          {
+            type: "object",
+            required: ["type", "image_url"],
+            properties: {
+              type: { type: "string", enum: ["image_url"] },
+              image_url: {
+                type: "object",
+                required: ["url"],
+                properties: { url: { type: "string" } },
+              },
+            },
+          },
+        ],
+      },
+    },
+  ];
+  properties.input = input;
+}
+
+// The workflow feature snapshot of a request log entry still carries its
+// request_logs flag under the name it had through v0.2.5 as well. That alias is
+// written by a custom marshaler (internal/requestlog), which swag cannot see.
+function applyDeprecatedAuditFeatureAlias() {
+  const target = schema("requestlog.WorkflowFeaturesSnapshot");
+  if (!target.properties?.request_logs) {
+    throw new Error("missing request_logs property on schema: requestlog.WorkflowFeaturesSnapshot");
+  }
+  target.properties.audit = {
+    description: "Deprecated alias of request_logs, which was named audit through v0.2.5. Always equal to request_logs.",
+    type: "boolean",
+    deprecated: true,
+  };
+  target.properties = Object.fromEntries(
+    Object.entries(target.properties).sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 function ensureRequiredProperty(schemaName, propertyName) {
   const target = schema(schemaName);
   if (!target.properties?.[propertyName]) {
@@ -506,6 +591,24 @@ function applySlowdownSchemaConstraints() {
   }
 }
 
+function applyUpstreamTimeoutSchemaConstraints() {
+  for (const name of [
+    "admin.upsertVirtualModelRequest",
+    "virtualmodels.View",
+    "virtualmodels.VirtualModel",
+  ]) {
+    const properties = schema(name).properties;
+    for (const field of ["timeout", "response_header_timeout"]) {
+      const property = properties?.[field];
+      if (!property || property.type !== "integer") {
+        throw new Error(`expected integer ${field} property on schema: ${name}`);
+      }
+      property.minimum = 1;
+      property.maximum = 86400;
+    }
+  }
+}
+
 // applyPathSidebarTitles sets the API Reference sidebar entry of every
 // operation to its path so endpoints are listed by URL rather than by
 // natural-language summary. Mintlify renders the HTTP method as a colored
@@ -530,6 +633,21 @@ function applyPathSidebarTitles() {
       operation["x-mint"] ??= {};
       operation["x-mint"].metadata ??= {};
       operation["x-mint"].metadata.sidebarTitle = path;
+    }
+  }
+}
+
+// markDeprecatedSummaries appends "(deprecated)" to the summary of every
+// deprecated operation. A deprecated alias shares its handler, and so its
+// summary, with the route that replaces it; the suffix keeps the two API
+// Reference pages apart and tells readers which one to use.
+function markDeprecatedSummaries() {
+  for (const pathItem of Object.values(spec.paths || {})) {
+    if (!pathItem || typeof pathItem !== "object") continue;
+    for (const operation of Object.values(pathItem)) {
+      if (!operation || typeof operation !== "object" || operation.deprecated !== true) continue;
+      if (typeof operation.summary !== "string" || operation.summary.endsWith("(deprecated)")) continue;
+      operation.summary = `${operation.summary} (deprecated)`;
     }
   }
 }
@@ -613,6 +731,7 @@ applyImageEditMultiImageSchema();
 ensureBearerAuthSecurityScheme();
 ensureRequiredProperty("core.AudioSpeechRequest", "model");
 applySpeechVoiceOneOf();
+applyModerationInputOneOf();
 ensureRequiredProperty("core.AudioSpeechRequest", "input");
 ensureRequiredProperty("admin.recalculatePricingRequest", "confirmation");
 ensureRequiredProperty("admin.upsertBudgetRequest", "amount");
@@ -627,7 +746,9 @@ ensureRequiredProperty("core.ResponsesConversationRef", "id");
 applyBudgetKeySchemaConstraints();
 applyStringArrayPropertyBounds("admin.upsertVirtualModelRequest", "user_paths", 100, 1024);
 applySlowdownSchemaConstraints();
+applyUpstreamTimeoutSchemaConstraints();
 applyPricingSchemaConstraints();
+markDeprecatedSummaries();
 applyPathSidebarTitles();
 applyMintlifyOperationMetadata();
 
@@ -653,6 +774,9 @@ for (const name of [
   applyResponseInputOneOf(name);
   applyResponseConversationOneOf(name);
 }
+
+applyDeprecatedAuditFeatureAlias();
+applyProxyURLOneOf();
 
 const inputItemList = schema("core.ResponseInputItemListResponse");
 if (!inputItemList.properties?.data) {

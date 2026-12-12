@@ -135,7 +135,7 @@ standardmäßig höchstens 4 MiB, daher beendet ein größeres Bild einen Stream
 durch sie läuft. Fordern Sie 2K- und 4K-Bilder ohne Streaming an, wenn solche
 Plugins aktiv sind.
 
-Jedes Bild umfasst mehrere Megabyte Base64. Audit-Logs erfassen höchstens 1 MB
+Jedes Bild umfasst mehrere Megabyte Base64. Request-Logs erfassen höchstens 1 MB
 eines Response-Bodys, sodass ein protokollierter Body gekürzt und entsprechend
 markiert wird. Der Response-Cache speichert die gesamte Response.
 
@@ -307,6 +307,58 @@ Client.
 
 Eine `allowed_tools`-Auswahl mit leerer `tools`-Liste wird mit 400 abgelehnt,
 wie bei OpenAI.
+
+## Realtime-Übersetzung
+
+`gemini-3.5-live-translate-preview` übersetzt einen Live-Audiostream über den
+[Realtime-Übersetzungs-Websocket](/de/advanced/api-endpoints#realtime-übersetzungs-sessions) in eine
+andere Sprache. Die Gemini Live API hat ein eigenes Websocket-Protokoll, das GoModel übersetzt:
+Clients senden und empfangen OpenAI-Realtime-Übersetzungs-Events und brauchen keinen
+Gemini-spezifischen Code.
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gemini-3.5-live-translate-preview"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+| OpenAI-Realtime-Übersetzungs-Event  | Client    | Gemini-Live-Nachricht                            |
+| ----------------------------------- | --------- | ------------------------------------------------ |
+| `session.update`                    | sendet    | bestimmt die `setup`-Nachricht, die mit dem ersten Audio gesendet wird |
+| `session.input_audio_buffer.append` | sendet    | `realtimeInput.audio`                            |
+| `session.close`                     | sendet    | `realtimeInput.audioStreamEnd`                   |
+| `session.created`, `session.updated`, `session.closed` | empfängt | von GoModel beantwortet       |
+| `session.output_audio.delta`        | empfängt  | Audio aus `serverContent.modelTurn`              |
+| `session.output_transcript.delta`   | empfängt  | `serverContent.outputTranscription`              |
+| `session.input_transcript.delta`    | empfängt  | `serverContent.inputTranscription`               |
+
+Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
+
+- **Die Zielsprache ist standardmäßig `en`.** Legen Sie sie per `session.update` fest, bevor Sie
+  Audio senden. Sie wird beim Senden des ersten Audios fixiert, daher führt eine spätere Änderung
+  zu einem `error`-Event; öffnen Sie stattdessen eine neue Session. Die gesprochene Sprache
+  wird automatisch erkannt.
+- **Audio ist PCM16 mono mit 24 kHz** in beide Richtungen, wie bei OpenAI. Ein `session.update`,
+  das ein anderes Format verlangt, erhält ein `error`-Event.
+- **Das Quelltranskript ist optional**, wie bei OpenAI: Setzen Sie
+  `session.audio.input.transcription` auf ein Objekt, um `session.input_transcript.delta` zu
+  erhalten. Gemini transkribiert mit dem Übersetzungsmodell selbst, das dort genannte `model` wird
+  nicht verwendet.
+- **`session.close` wartet nicht auf die restliche Übersetzung.** Gemini signalisiert nicht, wann es
+  fertig ist, daher wird `session.closed` sofort gesendet. Senden Sie vor dem Schließen ein bis zwei
+  Sekunden Stille, um das Ende der Übersetzung zu erhalten.
+- **Deltas enthalten kein `elapsed_ms`**, und Einstellungen zur Rauschunterdrückung werden nicht
+  angewendet.
+- **Eine fehlgeschlagene Session schließt den Websocket.** Gemini meldet Fehler, etwa einen nicht
+  unterstützten Sprachcode, als Close-Grund, den GoModel weitergibt.
+- **Die Nutzung wird einmal am Ende der Session erfasst**, anhand der Tokens, die Gemini für jede
+  Richtung meldet. Der Audio-Anteil wird zu den Audio-Preisen des Modells berechnet.
+
+Auf diese Weise werden nur Live-Translate-Modelle bedient, und nur über das AI-Studio-Backend.
+Andere Gemini-Live-Modelle, WebRTC-Calls und Client-Secrets werden nicht unterstützt.
 
 ## Noch nicht integriert
 

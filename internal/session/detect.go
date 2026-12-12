@@ -1,9 +1,11 @@
 package session
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unsafe"
 
 	"github.com/goccy/go-json"
 	"github.com/tidwall/gjson"
@@ -15,14 +17,23 @@ import (
 // over body rules, which win over content-based auto-detection.
 type Detector struct {
 	headerRules []Rule
-	bodyRules   []Rule
+	bodyRules   []bodyRule
 	autoDetect  bool
+	// fields lists the top-level body members detection reads: the content
+	// anchor members at their fixed indexes, then each body rule's first path
+	// component. One walk over the body collects all of them.
+	fields []string
+	tools  *segmentCache
 }
 
 // NewDetector builds a Detector from an ordered rule list. Rules keep their
 // relative order within each source; header rules are always evaluated first.
 func NewDetector(rules []Rule, autoDetect bool) *Detector {
-	d := &Detector{autoDetect: autoDetect}
+	d := &Detector{
+		autoDetect: autoDetect,
+		fields:     append([]string(nil), contentFields...),
+		tools:      newSegmentCache(toolsCacheEntries, toolsCacheBytes),
+	}
 	for _, rule := range rules {
 		switch rule.Source {
 		case SourceHeader:
@@ -31,18 +42,31 @@ func NewDetector(rules []Rule, autoDetect bool) *Detector {
 			}
 		case SourceBody:
 			if rule.BodyPath != "" {
-				d.bodyRules = append(d.bodyRules, rule)
+				d.bodyRules = append(d.bodyRules, d.compileBodyRule(rule))
 			}
 		}
 	}
 	return d
 }
 
+// PreviousSession returns the session of the stored response a Responses
+// request continues, or "" when the caller may not inherit one.
+type PreviousSession func(ctx context.Context, previousResponseID string) string
+
 // Detect returns the stable session id for the captured request, or "" when
 // the request carries no session signal. Explicit client-provided ids are
 // scoped by user path so no caller-controlled value can collide across
 // tenants.
 func (d *Detector) Detect(snapshot *core.RequestSnapshot, userPath string) string {
+	return d.DetectChained(context.Background(), snapshot, userPath, nil)
+}
+
+// DetectChained is Detect for a caller that can resolve previous_response_id.
+// A Responses follow-up resends only its new input, so nothing in it is
+// stable across turns: without an explicit signal it takes the session of the
+// response it continues, and falls back to content detection when previous
+// knows none.
+func (d *Detector) DetectChained(ctx context.Context, snapshot *core.RequestSnapshot, userPath string, previous PreviousSession) string {
 	if d == nil || snapshot == nil {
 		return ""
 	}
@@ -53,11 +77,27 @@ func (d *Detector) Detect(snapshot *core.RequestSnapshot, userPath string) strin
 	if snapshot.BodyNotCaptured || len(body) == 0 || !gjson.ValidBytes(body) {
 		return ""
 	}
-	if id := d.detectFromBody(body); id != "" {
+	if len(d.bodyRules) == 0 && !d.autoDetect && previous == nil {
+		return ""
+	}
+	// The body is viewed as a string without copying, so every gjson result
+	// below aliases the snapshot's buffer. Nothing derived from it may outlive
+	// this call uncopied: rule matches are cloned before they are returned and
+	// content segments are re-encoded into fresh buffers.
+	raw := unsafe.String(unsafe.SliceData(body), len(body))
+	var storage [maxBodyFields]bodyMember
+	members := storage[:len(d.fields)]
+	isObject := d.collectMembers(raw, members)
+	if id := d.detectFromBody(raw, members, isObject); id != "" {
 		return scopeSessionID(id, userPath)
 	}
-	if d.autoDetect {
-		return contentSessionID(snapshot, body, userPath)
+	if previous != nil && isObject {
+		if id := previousSessionID(ctx, snapshot, members, previous); id != "" {
+			return id
+		}
+	}
+	if d.autoDetect && isObject {
+		return d.contentSessionID(snapshot, members, userPath)
 	}
 	return ""
 }
@@ -82,17 +122,33 @@ func (d *Detector) detectFromHeaders(snapshot *core.RequestSnapshot) string {
 	return ""
 }
 
-func (d *Detector) detectFromBody(body []byte) string {
+func (d *Detector) detectFromBody(raw string, members []bodyMember, isObject bool) string {
 	for _, rule := range d.bodyRules {
-		result := gjson.GetBytes(body, rule.BodyPath)
+		result := bodyRuleResult(raw, members, isObject, rule)
 		if result.Type != gjson.String {
 			continue
 		}
 		if id := cleanSessionID(applyTransform(strings.TrimSpace(result.Str), rule.Transform)); id != "" {
-			return id
+			return strings.Clone(id)
 		}
 	}
 	return ""
+}
+
+// previousSessionID asks previous for the session behind a Responses request's
+// previous_response_id. The stored id is already scoped, so it is returned as
+// is. A repeated field is ambiguous about which response the request
+// continues, so it inherits nothing.
+func previousSessionID(ctx context.Context, snapshot *core.RequestSnapshot, members []bodyMember, previous PreviousSession) string {
+	member := members[fieldPreviousResponse]
+	responseID := member.value
+	if member.dup || responseID.Type != gjson.String || strings.TrimSpace(responseID.Str) == "" {
+		return ""
+	}
+	if core.DescribeEndpoint(snapshot.Method, snapshot.Path).Operation != core.OperationResponses {
+		return ""
+	}
+	return cleanSessionID(previous(ctx, strings.Clone(strings.TrimSpace(responseID.Str))))
 }
 
 // scopeSessionID namespaces every client-provided id by user path. UUID syntax
@@ -125,23 +181,22 @@ type contentAnchor struct {
 // contentSessionID derives a session id from the conversation prefix of chat
 // and responses requests (precedent: the xAI provider's generated Grok
 // conversation id). Other operations return "".
-func contentSessionID(snapshot *core.RequestSnapshot, body []byte, userPath string) string {
+func (d *Detector) contentSessionID(snapshot *core.RequestSnapshot, members []bodyMember, userPath string) string {
 	switch core.DescribeEndpoint(snapshot.Method, snapshot.Path).Operation {
 	case core.OperationChatCompletions, core.OperationResponses:
 	default:
 		return ""
 	}
-	root := gjson.ParseBytes(body)
 	anchor := contentAnchor{
 		UserPath:     userPath,
-		Model:        canonicalSegment(root.Get("model")),
-		System:       canonicalSegment(root.Get("system")),
-		Instructions: canonicalSegment(root.Get("instructions")),
-		Tools:        canonicalSegment(root.Get("tools")),
+		Model:        canonicalSegment(members[fieldModel].value),
+		System:       canonicalSegment(members[fieldSystem].value),
+		Instructions: canonicalSegment(members[fieldInstructions].value),
+		Tools:        d.tools.canonical(members[fieldTools].value),
 	}
-	messages := root.Get("messages")
+	messages := members[fieldMessages].value
 	if !messages.Exists() {
-		messages = root.Get("input")
+		messages = members[fieldInput].value
 	}
 	if messages.Type == gjson.String {
 		anchor.Opening = []json.RawMessage{canonicalSegment(messages)}

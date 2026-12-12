@@ -102,6 +102,10 @@ type ChatCompatible struct {
 	// SkipKeyless leaves keyless requests to the provider's own tests, for
 	// providers whose keyless mode signs with ambient cloud credentials.
 	SkipKeyless bool
+	// NoStreaming marks providers whose upstream is non-streaming only: the
+	// stream subtests then expect a typed invalid-request error and no
+	// upstream call.
+	NoStreaming bool
 	// ForwardsAllowedTools reports whether an allowed_tools tool_choice
 	// reaches the upstream unchanged. When false the helper expects the
 	// declared tools narrowed to the allowed subset.
@@ -127,8 +131,9 @@ func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 
 // AssertChatCompatible checks the contract shared by providers that embed
 // the OpenAI-compatible adapter: registration metadata, constructor safety,
-// and that chat, streaming, model listing, Responses, and embeddings reach
-// the expected upstream paths with the API key attached.
+// that chat, streaming, model listing, Responses, and embeddings reach the
+// expected upstream paths with the API key attached, and that upstream errors
+// and cancelled contexts surface as errors.
 func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 	t.Helper()
 	if p.AuthHeader == "" {
@@ -179,6 +184,7 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 		req := capture.Last(t)
 		assertUpstream(t, req, http.MethodPost, path("/chat/completions"), p.AuthHeader, wantAuth)
 		assertChatRequest(t, req.JSON(t), false)
+		assert.Equal(t, "chatcmpl-test", resp.ID)
 		assert.Equal(t, Model, resp.Model)
 		require.Len(t, resp.Choices, 1)
 		assert.Equal(t, Reply, resp.Choices[0].Message.Content)
@@ -200,6 +206,10 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 
 	t.Run("stream chat completion", func(t *testing.T) {
 		server, capture := SSEServer(t, ChatChunkSSE)
+		if p.NoStreaming {
+			assertStreamingRejected(t, p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{}), capture)
+			return
+		}
 		provider := p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{})
 		stream, err := provider.StreamChatCompletion(context.Background(), chatRequest())
 		require.NoError(t, err)
@@ -260,6 +270,10 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 
 	t.Run("stream responses "+responsesMode, func(t *testing.T) {
 		server, capture := SSEServer(t, responsesStream)
+		if p.NoStreaming {
+			assertStreamingRejected(t, p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{}), capture)
+			return
+		}
 		provider := p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{})
 		stream, err := provider.StreamResponses(context.Background(), responsesRequest())
 		require.NoError(t, err)
@@ -278,8 +292,67 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 		assert.Equal(t, Model, created["model"], "response.created model")
 	})
 
+	// Each call must surface an upstream rejection as a typed gateway error
+	// carrying the upstream status, not as a reply or a bare transport error.
+	t.Run("upstream errors surface as gateway errors", func(t *testing.T) {
+		server, _ := JSONServer(t, http.StatusUnauthorized, `{"error":{"message":"invalid api key"}}`)
+		provider := p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{})
+		calls := map[string]func() error{
+			"chat completion": func() error {
+				_, err := provider.ChatCompletion(context.Background(), chatRequest())
+				return err
+			},
+			"stream chat completion": func() error {
+				_, err := provider.StreamChatCompletion(context.Background(), chatRequest())
+				return err
+			},
+			"list models": func() error {
+				_, err := provider.ListModels(context.Background())
+				return err
+			},
+			"responses": func() error {
+				_, err := provider.Responses(context.Background(), responsesRequest())
+				return err
+			},
+			"stream responses": func() error {
+				_, err := provider.StreamResponses(context.Background(), responsesRequest())
+				return err
+			},
+		}
+		for name, call := range calls {
+			if p.NoStreaming && strings.HasPrefix(name, "stream") {
+				continue
+			}
+			err := call()
+			var gwErr *core.GatewayError
+			if assert.ErrorAs(t, err, &gwErr, name) {
+				assert.Equal(t, http.StatusUnauthorized, gwErr.HTTPStatusCode(), name)
+			}
+		}
+	})
+
+	// The upstream answers successfully, so a provider that ignores the
+	// cancelled context returns a reply and fails here instead of hanging.
+	t.Run("cancelled context surfaces as an error", func(t *testing.T) {
+		server, _ := Server(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			body := ChatCompletionJSON
+			if strings.HasSuffix(r.URL.Path, "/responses") {
+				body = ResponsesJSON
+			}
+			_, _ = io.WriteString(w, body)
+		})
+		provider := p.New(apiKey, server.URL, server.Client(), llmclient.Hooks{})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := provider.ChatCompletion(ctx, chatRequest())
+		require.ErrorIs(t, err, context.Canceled, "chat completion")
+		_, err = provider.Responses(ctx, responsesRequest())
+		require.ErrorIs(t, err, context.Canceled, "responses")
+	})
+
 	t.Run("allowed_tools tool_choice", func(t *testing.T) {
-		AssertAllowedTools(t, p.ForwardsAllowedTools, func(baseURL string, client *http.Client) core.Provider {
+		assertAllowedTools(t, p.ForwardsAllowedTools, p.NoStreaming, func(baseURL string, client *http.Client) core.Provider {
 			return p.New(apiKey, baseURL, client, llmclient.Hooks{})
 		})
 	})
@@ -307,6 +380,17 @@ func AssertChatCompatible(t *testing.T, p ChatCompatible) {
 		require.NoError(t, json.Unmarshal(resp.Data[0].Embedding, &vector))
 		assert.Equal(t, []float64{0.1, 0.2}, vector)
 	})
+}
+
+// assertStreamingRejected checks that both stream calls fail locally with the
+// typed unsupported error and never reach the upstream.
+func assertStreamingRejected(t *testing.T, provider core.Provider, capture *Capture) {
+	t.Helper()
+	_, err := provider.StreamChatCompletion(context.Background(), chatRequest())
+	AssertUnsupported(t, err)
+	_, err = provider.StreamResponses(context.Background(), responsesRequest())
+	AssertUnsupported(t, err)
+	assert.Zero(t, capture.Count(), "streaming must not reach the upstream")
 }
 
 // AssertUnsupported checks that err is the typed invalid-request error a
@@ -449,4 +533,7 @@ func assertUpstream(t testing.TB, req Recorded, method, path, authHeader, wantAu
 	assert.Equal(t, method, req.Method, "upstream method")
 	assert.Equal(t, path, req.Path, "upstream path")
 	assert.Equal(t, wantAuth, req.Header.Get(authHeader), "upstream %s header", authHeader)
+	if method == http.MethodPost {
+		assert.Equal(t, "application/json", req.Header.Get("Content-Type"), "upstream Content-Type")
+	}
 }
