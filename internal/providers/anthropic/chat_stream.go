@@ -61,6 +61,7 @@ type streamConverter struct {
 	buffer            streaming.StreamBuffer
 	closed            bool
 	failed            bool // upstream sent an error event
+	finished          bool // upstream sent a stop_reason or message_stop
 	emittedToolCalls  bool
 }
 
@@ -118,12 +119,15 @@ func (sc *streamConverter) Read(p []byte) (n int, err error) {
 		line, err := sc.reader.ReadBytes('\n')
 		if err != nil {
 			if err == io.EOF {
-				// Send final [DONE] message
-				sc.buffer.AppendString("data: [DONE]\n\n")
-				n = sc.buffer.Read(p)
 				sc.closed = true
 				_ = sc.body.Close() //nolint:errcheck
-				return n, nil
+				if !sc.finished {
+					// The upstream closed mid-turn: [DONE] would present the
+					// cut-off answer as a complete one.
+					return 0, streaming.IncompleteStreamError(err)
+				}
+				sc.buffer.AppendString("data: [DONE]\n\n")
+				return sc.buffer.Read(p), nil
 			}
 			return 0, err
 		}
@@ -351,6 +355,7 @@ func (sc *streamConverter) convertEvent(event *anthropicStreamEvent) string {
 			var finishReason any
 			delta := map[string]any{}
 			if event.Delta != nil && event.Delta.StopReason != "" {
+				sc.finished = true
 				finishReason = sc.mapStreamStopReason(event.Delta.StopReason)
 				// Carry the matched stop sequence as a delta extension field:
 				// OpenAI's finish_reason "stop" cannot express it.
@@ -366,6 +371,7 @@ func (sc *streamConverter) convertEvent(event *anthropicStreamEvent) string {
 		}
 
 	case "message_stop":
+		sc.finished = true
 		return ""
 	}
 
