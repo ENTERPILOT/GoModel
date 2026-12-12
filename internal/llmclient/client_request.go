@@ -98,7 +98,10 @@ func extractStatusCode(err error) int {
 // doHTTPRequest executes a single HTTP request without retries and returns the
 // live upstream response. Metrics hooks are called at the logical request
 // level, not here, to avoid counting each attempt separately.
-func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response, error) {
+// When onDispatch is non-nil, it is invoked only after local request building
+// succeeds and right before the upstream HTTP round-trip begins, so local
+// request-build errors never emit upstream attempt telemetry.
+func (c *Client) doHTTPRequest(ctx context.Context, req Request, onDispatch func()) (*http.Response, error) {
 	httpReq, err := c.buildRequest(withUpstreamTimeouts(ctx), req)
 	if err != nil {
 		// The transport owns closing the body once the request reaches it;
@@ -107,6 +110,9 @@ func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response
 		return nil, err
 	}
 
+	if onDispatch != nil {
+		onDispatch()
+	}
 	resp, err := httpclient.Do(c.httpClient, httpReq)
 	if err != nil {
 		logTransportError("provider request failed", c.config.ProviderName, req.Endpoint, err)
@@ -249,8 +255,8 @@ func closeRawBodyReader(req Request) {
 // doRequest executes a single HTTP request without retries.
 // Note: Metrics hooks are called at the DoRaw level, not here, to avoid
 // counting each retry attempt as a separate request.
-func (c *Client) doRequest(ctx context.Context, req Request) (*Response, error) {
-	resp, err := c.doHTTPRequest(ctx, req)
+func (c *Client) doRequest(ctx context.Context, req Request, onDispatch func()) (*Response, error) {
+	resp, err := c.doHTTPRequest(ctx, req, onDispatch)
 	if err != nil {
 		return nil, err
 	}

@@ -72,6 +72,13 @@ func SummarizeRequestUsage(entries []UsageLogEntry) *RequestUsageSummary {
 			}
 			summary.RewriteCostSaved = &total
 		}
+		if entry.RoutingCostSaved != nil {
+			total := *entry.RoutingCostSaved
+			if summary.RoutingCostSaved != nil {
+				total += *summary.RoutingCostSaved
+			}
+			summary.RoutingCostSaved = &total
+		}
 	}
 
 	summary.TotalTokens = summary.InputTokens + summary.OutputTokens

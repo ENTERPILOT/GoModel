@@ -45,6 +45,8 @@ type mongoUsageLogRow struct {
 	CostsCalculationCaveat string         `bson:"costs_calculation_caveat"`
 	RewriteTokensSaved     int64          `bson:"rewrite_tokens_saved"`
 	RewriteCostSaved       *float64       `bson:"rewrite_cost_saved"`
+	RoutingBaselineModel   string         `bson:"routing_baseline_model"`
+	RoutingCostSaved       *float64       `bson:"routing_cost_saved"`
 }
 
 // mongoSessionUsageRow is the decoded shape produced by the session grouping pipeline.
@@ -98,6 +100,8 @@ func (row mongoUsageLogRow) toUsageLogEntry() UsageLogEntry {
 		CostsCalculationCaveat: row.CostsCalculationCaveat,
 		RewriteTokensSaved:     row.RewriteTokensSaved,
 		RewriteCostSaved:       row.RewriteCostSaved,
+		RoutingBaselineModel:   row.RoutingBaselineModel,
+		RoutingCostSaved:       row.RoutingCostSaved,
 	}
 }
 
@@ -191,6 +195,8 @@ func (r *MongoDBReader) GetSummary(ctx context.Context, params UsageQueryParams)
 		{Key: "rewrite_tokens_saved", Value: bson.D{{Key: "$sum", Value: "$rewrite_tokens_saved"}}},
 		{Key: "rewrite_cost_saved", Value: mongoCostSum("$rewrite_cost_saved")},
 		{Key: "has_rewrite_cost_saved", Value: mongoCostPresenceCount("$rewrite_cost_saved")},
+		{Key: "routing_cost_saved", Value: mongoCostSum("$routing_cost_saved")},
+		{Key: "has_routing_cost_saved", Value: mongoCostPresenceCount("$routing_cost_saved")},
 	}}})
 
 	cursor, err := r.collection.Aggregate(ctx, pipeline)
@@ -218,6 +224,8 @@ func (r *MongoDBReader) GetSummary(ctx context.Context, params UsageQueryParams)
 			RewriteTokensSaved  int64   `bson:"rewrite_tokens_saved"`
 			RewriteCostSaved    float64 `bson:"rewrite_cost_saved"`
 			HasRewriteCostSaved int     `bson:"has_rewrite_cost_saved"`
+			RoutingCostSaved    float64 `bson:"routing_cost_saved"`
+			HasRoutingCostSaved int     `bson:"has_routing_cost_saved"`
 		}
 		if err := cursor.Decode(&result); err != nil {
 			return nil, fmt.Errorf("failed to decode usage summary: %w", err)
@@ -232,6 +240,7 @@ func (r *MongoDBReader) GetSummary(ctx context.Context, params UsageQueryParams)
 		summary.TotalBilledCost = costPtr(result.HasBilledCost, result.BilledCost)
 		summary.RewriteTokensSaved = result.RewriteTokensSaved
 		summary.RewriteCostSaved = costPtr(result.HasRewriteCostSaved, result.RewriteCostSaved)
+		summary.RoutingCostSaved = costPtr(result.HasRoutingCostSaved, result.RoutingCostSaved)
 	}
 
 	if err := cursor.Err(); err != nil {

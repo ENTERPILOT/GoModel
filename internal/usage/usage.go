@@ -140,6 +140,12 @@ type UsageEntry struct {
 	// (nil = cost unavailable).
 	RewriteCostSaved *float64 `json:"rewrite_cost_saved,omitempty" bson:"rewrite_cost_saved,omitempty"`
 
+	// RoutingBaselineModel is the counterfactual baseline model a routing engine
+	// recorded for savings attribution, and RoutingCostSaved is the estimated
+	// net USD saved versus that baseline (after subtracting classifier cost).
+	RoutingBaselineModel string   `json:"routing_baseline_model,omitempty" bson:"routing_baseline_model,omitempty"`
+	RoutingCostSaved     *float64 `json:"routing_cost_saved,omitempty" bson:"routing_cost_saved,omitempty"`
+
 	// Stamp marks the batch write that persisted the entry; other replicas
 	// read it to show the entry in their live log view. The logger sets it
 	// when it flushes, so it is nil until then.

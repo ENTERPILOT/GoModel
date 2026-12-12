@@ -78,6 +78,7 @@ type UsageSummary struct {
 	// matched row had a priced savings estimate).
 	RewriteTokensSaved int64    `json:"rewrite_tokens_saved"`
 	RewriteCostSaved   *float64 `json:"rewrite_cost_saved"`
+	RoutingCostSaved   *float64 `json:"routing_cost_saved"`
 }
 
 // addInputSegments folds one usage row's provider-cache split into the summary
@@ -408,6 +409,8 @@ type UsageLogEntry struct {
 	CostsCalculationCaveat string         `json:"costs_calculation_caveat,omitempty"`
 	RewriteTokensSaved     int64          `json:"rewrite_tokens_saved,omitempty"`
 	RewriteCostSaved       *float64       `json:"rewrite_cost_saved,omitempty"`
+	RoutingBaselineModel   string         `json:"routing_baseline_model,omitempty"`
+	RoutingCostSaved       *float64       `json:"routing_cost_saved,omitempty"`
 }
 
 // EnrichUsageLogEntry populates the derived provider-cache fields on entry
@@ -458,6 +461,7 @@ type RequestUsageSummary struct {
 	EstimatedCachedCharacters int64    `json:"estimated_cached_characters"`
 	RewriteTokensSaved        int64    `json:"rewrite_tokens_saved,omitempty"`
 	RewriteCostSaved          *float64 `json:"rewrite_cost_saved,omitempty"`
+	RoutingCostSaved          *float64 `json:"routing_cost_saved,omitempty"`
 }
 
 // CacheOverviewSummary holds cached-only aggregate statistics over a time period.

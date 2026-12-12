@@ -1,6 +1,178 @@
 package usage
 
-import "github.com/enterpilot/gomodel/internal/core"
+import (
+	"strings"
+	"time"
+
+	"github.com/enterpilot/gomodel/internal/core"
+)
+
+// rawKeyRoutingClassifierCost records the USD charge of an internal routing
+// classifier call inside UsageEntry.RawData so pricing recalculation preserves
+// net routing savings without extra table columns.
+const rawKeyRoutingClassifierCost = "routing_classifier_cost"
+
+// ResolveRoutingBaselinePricing resolves pricing metadata for a counterfactual
+// routing baseline model ("provider/model" or an unqualified model name falling
+// back to fallbackPricingProvider).
+func ResolveRoutingBaselinePricing(resolver PricingResolver, baselineModel, fallbackPricingProvider string) *core.ModelPricing {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if resolver == nil || baselineModel == "" {
+		return nil
+	}
+	if prov, model, hasProv := strings.Cut(baselineModel, "/"); hasProv {
+		prov = strings.TrimSpace(prov)
+		model = strings.TrimSpace(model)
+		if prov != "" && model != "" {
+			return resolver.ResolvePricing(model, prov)
+		}
+	}
+	return resolver.ResolvePricing(baselineModel, strings.TrimSpace(fallbackPricingProvider))
+}
+
+// ApplyRoutingSavings computes the counterfactual savings of routing a request
+// to entry.Model instead of baselineModel: max(0, baselineTotalCost - actualTotalCost - classifierCostUSD).
+// It normalizes the actual provider's token segments before pricing them against
+// baselinePricing so cross-provider prompt-cache and reasoning token schemas
+// never inflate or undercount savings.
+func ApplyRoutingSavings(entry *UsageEntry, baselineModel string, baselinePricing *core.ModelPricing, classifierCostUSD float64) {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if entry == nil || baselineModel == "" {
+		return
+	}
+	if classifierCostUSD < 0 || !isFiniteCost(classifierCostUSD) {
+		classifierCostUSD = 0
+	}
+	entry.RoutingBaselineModel = baselineModel
+	if classifierCostUSD > 0 {
+		if entry.RawData == nil {
+			entry.RawData = make(map[string]any, 1)
+		}
+		entry.RawData[rawKeyRoutingClassifierCost] = classifierCostUSD
+	} else if len(entry.RawData) > 0 {
+		delete(entry.RawData, rawKeyRoutingClassifierCost)
+	}
+	completedOutput := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
+	entry.RoutingCostSaved = routingCostSaved(
+		entry.Timestamp,
+		entry.Endpoint,
+		entry.Provider,
+		entry.InputTokens,
+		completedOutput,
+		entry.RawData,
+		entry.TotalCost,
+		baselineModel,
+		baselinePricing,
+		classifierCostUSD,
+	)
+}
+
+func routingCostSaved(
+	timestamp time.Time,
+	endpoint string,
+	actualProvider string,
+	inputTokens, completedOutputTokens int,
+	rawData map[string]any,
+	actualTotalCost *float64,
+	baselineModel string,
+	baselinePricing *core.ModelPricing,
+	classifierCostUSD float64,
+) *float64 {
+	baselineModel = strings.TrimSpace(baselineModel)
+	if baselineModel == "" || baselinePricing == nil || actualTotalCost == nil || !isFiniteCost(*actualTotalCost) {
+		return nil
+	}
+	if classifierCostUSD < 0 || !isFiniteCost(classifierCostUSD) {
+		classifierCostUSD = 0
+	}
+	baselineProvider := actualProvider
+	if prov, _, ok := strings.Cut(baselineModel, "/"); ok && strings.TrimSpace(prov) != "" {
+		baselineProvider = strings.TrimSpace(prov)
+	}
+	effective := pricingForEndpoint(baselinePricing.AtTime(timestamp), endpoint)
+	if effective == nil {
+		return nil
+	}
+
+	var baseline CostResult
+	if strings.EqualFold(strings.TrimSpace(baselineProvider), strings.TrimSpace(actualProvider)) {
+		baseline = CalculateGranularCost(inputTokens, completedOutputTokens, rawData, actualProvider, effective)
+	} else {
+		normInput, normRaw := normalizeBaselineUsageSegments(actualProvider, inputTokens, rawData)
+		baseline = CalculateGranularCost(normInput, completedOutputTokens, normRaw, "openai", effective)
+		if isXAIProvider(actualProvider) {
+			if images := extractInt(rawData, "image_tokens"); images > 0 && effective.InputPerImage != nil && isFiniteCost(*effective.InputPerImage) {
+				imageCost := float64(images) * *effective.InputPerImage
+				if baseline.TotalCost != nil {
+					total := *baseline.TotalCost + imageCost
+					baseline.TotalCost = &total
+				} else {
+					baseline.TotalCost = &imageCost
+				}
+			}
+		}
+	}
+	if baseline.TotalCost == nil || !isFiniteCost(*baseline.TotalCost) {
+		return nil
+	}
+	saved := *baseline.TotalCost - *actualTotalCost - classifierCostUSD
+	if saved < 0 {
+		saved = 0
+	}
+	return &saved
+}
+
+// normalizeBaselineUsageSegments translates actualProvider's token segments into
+// the canonical OpenAI-compatible usage shape (where cached reads and cache
+// writes are subsets of total input tokens) so cross-provider baseline pricing
+// neither double-counts OpenAI cached tokens on an Anthropic baseline nor drops
+// Anthropic split cache tokens on an OpenAI baseline.
+func normalizeBaselineUsageSegments(actualProvider string, inputTokens int, rawData map[string]any) (int, map[string]any) {
+	uncached, cached, cacheWrite := EntryInputSegments(UsageLogEntry{
+		InputTokens: inputTokens,
+		Provider:    actualProvider,
+		RawData:     rawData,
+	})
+	totalInput := int(uncached + cached + cacheWrite)
+	var norm map[string]any
+	putInt := func(key string, v int) {
+		if v <= 0 {
+			return
+		}
+		if norm == nil {
+			norm = make(map[string]any, 4)
+		}
+		norm[key] = v
+	}
+	putInt("prompt_cached_tokens", int(cached))
+	putInt("prompt_cache_write_tokens", int(cacheWrite))
+	if reasoning := max(
+		extractInt(rawData, "reasoning_tokens"),
+		extractInt(rawData, "completion_reasoning_tokens"),
+		extractInt(rawData, "completion_thinking_tokens"),
+		extractInt(rawData, "thought_tokens"),
+		extractInt(rawData, "thoughts_token_count"),
+	); reasoning > 0 {
+		putInt("completion_reasoning_tokens", reasoning)
+	}
+	putInt("prompt_audio_tokens", extractInt(rawData, "prompt_audio_tokens"))
+	putInt("completion_audio_tokens", extractInt(rawData, "completion_audio_tokens"))
+	for _, mediaKey := range []string{
+		rawKeyImages,
+		rawKeyInputCharacters,
+		rawKeyAudioSeconds,
+		rawKeyAudioOutputSeconds,
+		rawKeyAudioOutputFormat,
+	} {
+		if val, ok := rawData[mediaKey]; ok {
+			if norm == nil {
+				norm = make(map[string]any, 4)
+			}
+			norm[mediaKey] = val
+		}
+	}
+	return totalInput, norm
+}
 
 // ApplyRewriteSavings folds a request-rewrite savings estimate into a usage
 // entry: RewriteTokensSaved always, and RewriteCostSaved when the request's

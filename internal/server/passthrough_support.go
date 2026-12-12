@@ -423,6 +423,8 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 		}
 		if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
 			observers = append(observers, observer)
+		} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context()), providerType); tokenObserver != nil {
+			observers = append(observers, tokenObserver)
 		}
 		observers = append(observers, extraObservers...)
 		wrappedStream := streaming.NewObservedSSEStream(paceForResponseCost(c, resp.Body), observers...)
@@ -725,6 +727,10 @@ func passthroughUsageObserver(c *echo.Context, usageLogger usage.LoggerInterface
 	observer.SetLabels(core.RequestLabelsFromContext(c.Request().Context()))
 	observer.SetGenAIOperation(core.GenAIOperationFromContext(c.Request().Context()))
 	observer.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
+	if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil {
+		observer.SetRoutingSavings(workflow.Resolution.RoutePlan.BaselineModel, workflow.Resolution.RoutePlan.ClassifierCostUSD)
+	}
+	observer.SetOutputTokenCounter(core.StreamOutputTokensFromContext(c.Request().Context()))
 	observer.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 	return observer
 }

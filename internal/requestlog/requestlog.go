@@ -200,6 +200,11 @@ type LogData struct {
 	// outcome did not run (an earlier block, a cache hit).
 	Guardrails []GuardrailOutcomeSnapshot `json:"guardrails,omitempty" bson:"guardrails,omitempty"`
 
+	// RoutingTrace holds an optional, JSON-serializable decision summary
+	// produced by a registered ext.RouteEngine. It must never carry secrets
+	// or raw prompt text.
+	RoutingTrace any `json:"routing_trace,omitempty" bson:"routing_trace,omitempty"`
+
 	// Request parameters
 	Temperature *float64 `json:"temperature,omitempty" bson:"temperature,omitempty"`
 	MaxTokens   *int     `json:"max_tokens,omitempty" bson:"max_tokens,omitempty"`

@@ -207,7 +207,16 @@ func TestProviderFactory_Create_PassesResolvedProviderConfig(t *testing.T) {
 
 func TestProviderFactory_SetHooks(t *testing.T) {
 	factory := NewProviderFactory()
-	var startName, startType, endName, endType, chunkName, chunkType string
+	var (
+		startName, startType     string
+		attemptStartName         string
+		attemptStartType         string
+		attemptEndName           string
+		attemptEndType           string
+		endName, endType         string
+		chunkName, chunkType     string
+		closeName, closeType     string
+	)
 
 	mockHooks := llmclient.Hooks{
 		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
@@ -215,12 +224,22 @@ func TestProviderFactory_SetHooks(t *testing.T) {
 			startType = info.ProviderType
 			return ctx
 		},
+		OnAttemptStart: func(_ context.Context, info llmclient.RequestInfo) {
+			attemptStartName, attemptStartType = info.Provider, info.ProviderType
+		},
+		OnAttemptEnd: func(_ context.Context, info llmclient.ResponseInfo) {
+			attemptEndName, attemptEndType = info.Provider, info.ProviderType
+		},
 		OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
 			endName, endType = info.Provider, info.ProviderType
 		},
 		OnStreamFirstChunk: func(_ context.Context, info llmclient.ResponseInfo) {
 			chunkName, chunkType = info.Provider, info.ProviderType
 		},
+		OnStreamClose: func(_ context.Context, info llmclient.StreamCloseInfo) {
+			closeName, closeType = info.Provider, info.ProviderType
+		},
+		OnEmptyResponse: func(_ context.Context, _ llmclient.EmptyResponseInfo) {},
 	}
 	factory.SetHooks(mockHooks)
 
@@ -241,17 +260,33 @@ func TestProviderFactory_SetHooks(t *testing.T) {
 
 	_, err := factory.Create(cfg)
 	require.NoError(t, err)
-	assert.NotNil(t, receivedOpts.Hooks.OnRequestStart)
+	require.NotNil(t, receivedOpts.Hooks.OnRequestStart)
+	require.NotNil(t, receivedOpts.Hooks.OnAttemptStart)
+	require.NotNil(t, receivedOpts.Hooks.OnAttemptEnd)
+	require.NotNil(t, receivedOpts.Hooks.OnRequestEnd)
+	require.NotNil(t, receivedOpts.Hooks.OnStreamFirstChunk)
+	require.NotNil(t, receivedOpts.Hooks.OnStreamClose)
+	// OnEmptyResponse is router-owned and must not be forwarded to provider opts.
+	assert.Nil(t, receivedOpts.Hooks.OnEmptyResponse)
 
 	receivedOpts.Hooks.OnRequestStart(t.Context(), llmclient.RequestInfo{})
+	receivedOpts.Hooks.OnAttemptStart(t.Context(), llmclient.RequestInfo{})
+	receivedOpts.Hooks.OnAttemptEnd(t.Context(), llmclient.ResponseInfo{})
 	receivedOpts.Hooks.OnRequestEnd(t.Context(), llmclient.ResponseInfo{})
 	receivedOpts.Hooks.OnStreamFirstChunk(t.Context(), llmclient.ResponseInfo{})
-	require.Equal(t, "test-eu", startName)
-	require.Equal(t, "test-eu", endName)
-	require.Equal(t, "test-eu", chunkName)
-	require.Equal(t, "test", startType)
-	require.Equal(t, "test", endType)
-	require.Equal(t, "test", chunkType)
+	receivedOpts.Hooks.OnStreamClose(t.Context(), llmclient.StreamCloseInfo{})
+	assert.Equal(t, "test-eu", startName)
+	assert.Equal(t, "test-eu", attemptStartName)
+	assert.Equal(t, "test-eu", attemptEndName)
+	assert.Equal(t, "test-eu", endName)
+	assert.Equal(t, "test-eu", chunkName)
+	assert.Equal(t, "test-eu", closeName)
+	assert.Equal(t, "test", startType)
+	assert.Equal(t, "test", attemptStartType)
+	assert.Equal(t, "test", attemptEndType)
+	assert.Equal(t, "test", endType)
+	assert.Equal(t, "test", chunkType)
+	assert.Equal(t, "test", closeType)
 }
 
 func TestProviderFactory_ZeroHooks(t *testing.T) {

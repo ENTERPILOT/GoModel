@@ -18,8 +18,9 @@ import (
 // upsertVirtualModelRequest is the unified admin upsert contract. Presence of
 // target_model (or its alias target) or targets makes the row a redirect; absence makes it an access
 // policy. A single target_model is a plain alias; multiple targets are load
-// balanced across by strategy ("round_robin", "cost", "failover", "adaptive",
-// or "plugin" with strategy_plugin naming the routing-strategy plugin).
+// balanced across by strategy ("round_robin", "cost", "failover", a registered
+// extension routing strategy, or "plugin" with strategy_plugin naming the
+// routing-strategy plugin).
 type upsertVirtualModelRequest struct {
 	Source      string `json:"source"`
 	OldSource   string `json:"old_source,omitempty"`
@@ -68,10 +69,11 @@ type upsertVirtualModelRequest struct {
 // effort of requests sent to this target, beating the virtual model's own
 // reasoning_effort.
 type virtualModelTargetRequest struct {
-	Provider        string  `json:"provider,omitempty"`
-	Model           string  `json:"model"`
-	Weight          float64 `json:"weight,omitempty"`
-	ReasoningEffort string  `json:"reasoning_effort,omitempty"`
+	Provider        string         `json:"provider,omitempty"`
+	Model           string         `json:"model"`
+	Weight          float64        `json:"weight,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Meta            map[string]any `json:"meta,omitempty"`
 }
 
 type deleteVirtualModelRequest struct {
@@ -267,6 +269,7 @@ func buildVirtualModelTargets(req upsertVirtualModelRequest) ([]virtualmodels.Ta
 			}
 			target.Weight = t.Weight
 			target.ReasoningEffort = t.ReasoningEffort
+			target.Meta = t.Meta
 			targets = append(targets, target)
 		}
 		// A targets list with only blank entries is a malformed redirect, not an

@@ -13,19 +13,19 @@ import (
 
 func TestDashboardVirtualModelStrategies_IncludesRoutePlugins(t *testing.T) {
 	cases := []struct {
-		name            string
-		adaptiveRouting bool
-		plugins         []string
-		want            string
+		name    string
+		engines []string
+		plugins []string
+		want    string
 	}{
 		{name: "no plugins", want: "round_robin,cost,failover"},
 		{name: "plugins appended", plugins: []string{"cheapest_healthy", " latency_aware "}, want: "round_robin,cost,failover,plugin:cheapest_healthy,plugin:latency_aware"},
-		{name: "adaptive before plugins", adaptiveRouting: true, plugins: []string{"cheapest_healthy"}, want: "round_robin,cost,failover,adaptive,plugin:cheapest_healthy"},
+		{name: "engine before plugins", engines: []string{"intelligent"}, plugins: []string{"cheapest_healthy"}, want: "round_robin,cost,failover,intelligent,plugin:cheapest_healthy"},
 		{name: "blank names skipped", plugins: []string{"", "x"}, want: "round_robin,cost,failover,plugin:x"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := dashboardVirtualModelStrategies(tc.adaptiveRouting, tc.plugins)
+			got := dashboardVirtualModelStrategies(tc.engines, tc.plugins)
 			require.Equal(t, tc.want, got)
 		})
 	}

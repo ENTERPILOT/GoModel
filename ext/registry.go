@@ -1,8 +1,11 @@
 package ext
 
 import (
+	"io/fs"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/labstack/echo/v5"
@@ -40,8 +43,9 @@ type Registry struct {
 	adminRoutes     []func(*echo.Group)
 	healthCheckers  []HealthChecker
 	publicPaths     []string
-	routeSelector   RouteSelector
+	routeEngines    []RouteEngine
 	proxySelector   ProxySelector
+	dashboardAssets fs.FS
 	settings        []RuntimeSetting
 	authenticators  []RequestAuthenticator
 	alertSinks      []AlertSink
@@ -183,13 +187,61 @@ func (r *Registry) AddPublicPaths(paths ...string) {
 	r.publicPaths = append(r.publicPaths, paths...)
 }
 
-// RegisterRouteSelector installs the route selector consulted by virtual
-// models using the "adaptive" load-balancing strategy. Only one selector can
-// be active; a later registration replaces an earlier one.
-func (r *Registry) RegisterRouteSelector(sel RouteSelector) {
+// Capabilities returns a sorted snapshot of all enabled capabilities.
+func (r *Registry) Capabilities() []Capability {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.routeSelector = sel
+	if len(r.capabilities) == 0 {
+		return nil
+	}
+	out := make([]Capability, 0, len(r.capabilities))
+	for c := range r.capabilities {
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+// RegisterRouteEngine installs a virtual-model routing strategy engine.
+// Registering an engine with the same Strategy() replaces the earlier one.
+// Passing nil (including a typed nil pointer) is ignored.
+func (r *Registry) RegisterRouteEngine(engine RouteEngine) {
+	if isNilValue(engine) {
+		return
+	}
+	strategy := strings.ToLower(strings.TrimSpace(engine.Strategy()))
+	if strategy == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, existing := range r.routeEngines {
+		if strings.ToLower(strings.TrimSpace(existing.Strategy())) == strategy {
+			r.routeEngines[i] = engine
+			return
+		}
+	}
+	r.routeEngines = append(r.routeEngines, engine)
+}
+
+// RouteEngines returns a defensive copy of the registered routing engines.
+func (r *Registry) RouteEngines() []RouteEngine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.routeEngines)
 }
 
 // RegisterProxySelector installs the selector consulted for the outbound
@@ -258,13 +310,6 @@ func (r *Registry) PublicPaths() []string {
 	return slices.Clone(r.publicPaths)
 }
 
-// RouteSelector returns the registered route selector, or nil.
-func (r *Registry) RouteSelector() RouteSelector {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.routeSelector
-}
-
 // Settings returns a defensive copy of the registered runtime settings.
 func (r *Registry) Settings() []RuntimeSetting {
 	r.mu.Lock()
@@ -304,8 +349,8 @@ func RegisterHealthChecker(checker HealthChecker) { Default.RegisterHealthChecke
 // AddPublicPaths registers auth-skip paths on the Default registry.
 func AddPublicPaths(paths ...string) { Default.AddPublicPaths(paths...) }
 
-// RegisterRouteSelector installs a route selector on the Default registry.
-func RegisterRouteSelector(sel RouteSelector) { Default.RegisterRouteSelector(sel) }
+// RegisterRouteEngine registers a routing strategy engine on the Default registry.
+func RegisterRouteEngine(engine RouteEngine) { Default.RegisterRouteEngine(engine) }
 
 // RegisterProxySelector installs a proxy selector on the Default registry.
 func RegisterProxySelector(sel ProxySelector) { Default.RegisterProxySelector(sel) }

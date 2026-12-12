@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,4 +299,185 @@ func TestSQLiteRecalculatePricingRefreshesRewriteCostSaved(t *testing.T) {
 	require.NotNil(t, summary.RewriteCostSaved)
 
 	require.InDelta(t, 1.0, *summary.RewriteCostSaved, 1e-9, "500k tokens at $2/Mtok")
+}
+
+func TestApplyRoutingSavings(t *testing.T) {
+	opusPricing := &core.ModelPricing{
+		InputPerMtok:       new(15.0),
+		CachedInputPerMtok: new(1.5),
+		OutputPerMtok:      new(75.0),
+	}
+
+	t.Run("subtracts actual and classifier cost from baseline", func(t *testing.T) {
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "gpt-5-mini",
+			Provider:     "openai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1_000_000,
+			OutputTokens: 100_000,
+			TotalCost:    new(0.45),
+		}
+		// Baseline cost = 15.0 + 7.5 = 22.5; net saved = 22.5 - 0.45 - 0.05 = 22.0
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0.05)
+		require.Equal(t, "anthropic/claude-opus-4-6", entry.RoutingBaselineModel)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 22.0, *entry.RoutingCostSaved, 1e-9)
+		require.Equal(t, 0.05, entry.RawData[rawKeyRoutingClassifierCost])
+	})
+
+	t.Run("cross-provider OpenAI cached tokens do not double-count against Anthropic baseline", func(t *testing.T) {
+		// OpenAI includes prompt_cached_tokens (500k) inside InputTokens (1M).
+		// Baseline cost must be 500k * $15 + 500k * $1.5 + 100k * $75 = $7.50 + $0.75 + $7.50 = $15.75
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "gpt-5-mini",
+			Provider:     "openai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1_000_000,
+			OutputTokens: 100_000,
+			RawData:      map[string]any{"prompt_cached_tokens": 500_000},
+			TotalCost:    new(0.75),
+		}
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 15.00, *entry.RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("Anthropic split stream events recompute routing savings after merge", func(t *testing.T) {
+		resolver := staticTestPricingResolver{
+			"anthropic/claude-haiku-4-5": {
+				InputPerMtok:  new(1.0),
+				OutputPerMtok: new(5.0),
+			},
+			"anthropic/claude-opus-4-6": opusPricing,
+		}
+		var written []*UsageEntry
+		logger := &recordingStreamLogger{onWrite: func(e *UsageEntry) { written = append(written, e) }}
+		obs := NewStreamUsageObserver(logger, "claude-haiku-4-5", "anthropic", "req-stream-1", "/v1/messages", resolver)
+		obs.SetRoutingSavings("anthropic/claude-opus-4-6", 0.01)
+
+		// Event 1: message_start with input_tokens only (1,000,000)
+		obs.OnJSONEvent(map[string]any{
+			"type": "message_start",
+			"message": map[string]any{
+				"id":    "msg_1",
+				"model": "claude-haiku-4-5",
+				"usage": map[string]any{"input_tokens": float64(1_000_000)},
+			},
+		})
+		// Event 2: message_delta with output_tokens only (100,000)
+		obs.OnJSONEvent(map[string]any{
+			"type":  "message_delta",
+			"usage": map[string]any{"output_tokens": float64(100_000)},
+		})
+		obs.OnStreamClose()
+
+		require.Len(t, written, 1)
+		// Actual = 1M * $1 + 0.1M * $5 = $1.50
+		// Baseline = 1M * $15 + 0.1M * $75 = $22.50
+		// Saved = $22.50 - $1.50 - $0.01 = $20.99
+		require.NotNil(t, written[0].RoutingCostSaved)
+		require.InDelta(t, 20.99, *written[0].RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("xAI multimodal cross-provider baseline preserves InputPerImage", func(t *testing.T) {
+		xaiEnterprisePricing := &core.ModelPricing{
+			InputPerMtok:  new(5.0),
+			OutputPerMtok: new(15.0),
+			InputPerImage: new(0.02),
+		}
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "grok-2-vision-mini",
+			Provider:     "xai",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  100_000,
+			OutputTokens: 50_000,
+			RawData:      map[string]any{"image_tokens": 2},
+			TotalCost:    new(0.10),
+		}
+		ApplyRoutingSavings(entry, "xai-enterprise/grok-4", xaiEnterprisePricing, 0)
+		require.NotNil(t, entry.RoutingCostSaved)
+		// Baseline = 0.1M * $5 + 0.05M * $15 + 2 * $0.02 = $0.50 + $0.75 + $0.04 = $1.29
+		// Saved = $1.29 - $0.10 = $1.19
+		require.InDelta(t, 1.19, *entry.RoutingCostSaved, 1e-9)
+	})
+
+	t.Run("clamps negative savings to zero", func(t *testing.T) {
+		entry := &UsageEntry{
+			Timestamp:    time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+			Model:        "claude-opus-4-6",
+			Provider:     "anthropic",
+			Endpoint:     "/v1/chat/completions",
+			InputTokens:  1000,
+			OutputTokens: 100,
+			TotalCost:    new(5.0),
+		}
+		ApplyRoutingSavings(entry, "anthropic/claude-opus-4-6", opusPricing, 0.01)
+		require.NotNil(t, entry.RoutingCostSaved)
+		require.InDelta(t, 0.0, *entry.RoutingCostSaved, 1e-9)
+	})
+}
+
+type recordingStreamLogger struct {
+	onWrite func(*UsageEntry)
+}
+
+func (l *recordingStreamLogger) Config() Config { return Config{Enabled: true} }
+func (l *recordingStreamLogger) Write(e *UsageEntry) {
+	if l.onWrite != nil {
+		l.onWrite(e)
+	}
+}
+func (l *recordingStreamLogger) Close() error { return nil }
+
+func TestStreamOutputTokenObserver(t *testing.T) {
+	require.Nil(t, NewStreamOutputTokenObserver(nil, "openai"))
+
+	t.Run("xAI chat completions includes reasoning tokens on top of completion_tokens", func(t *testing.T) {
+		var counter atomic.Int64
+		obs := NewStreamOutputTokenObserver(&counter, "xai")
+		require.NotNil(t, obs)
+		require.True(t, obs.WantsJSONEvent([]byte(`{"usage":{"completion_tokens":20}}`)))
+
+		obs.OnJSONEvent(map[string]any{
+			"usage": map[string]any{
+				"prompt_tokens":     float64(50),
+				"completion_tokens": float64(20),
+				"total_tokens":      float64(100),
+				"completion_tokens_details": map[string]any{
+					"reasoning_tokens": float64(30),
+				},
+			},
+		})
+		obs.OnStreamClose()
+		require.Equal(t, int64(50), counter.Load())
+	})
+
+	t.Run("Anthropic message_start followed by message_delta and Responses completed", func(t *testing.T) {
+		var counter atomic.Int64
+		obs := NewStreamOutputTokenObserver(&counter, "anthropic")
+		obs.OnJSONEvent(map[string]any{
+			"type": "message_start",
+			"message": map[string]any{
+				"usage": map[string]any{"input_tokens": float64(200)},
+			},
+		})
+		require.Zero(t, counter.Load())
+
+		obs.OnJSONEvent(map[string]any{
+			"type":  "message_delta",
+			"usage": map[string]any{"output_tokens": float64(75)},
+		})
+		require.Equal(t, int64(75), counter.Load())
+
+		obs.OnJSONEvent(map[string]any{
+			"type": "response.completed",
+			"response": map[string]any{
+				"usage": map[string]any{"output_tokens": float64(90)},
+			},
+		})
+		require.Equal(t, int64(90), counter.Load())
+	})
 }

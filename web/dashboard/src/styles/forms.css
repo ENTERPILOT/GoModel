@@ -190,6 +190,11 @@
   width: 88px;
 }
 
+:is(.vm-target-row, .vm-target-head) .vm-target-ext {
+  flex: 0 0 108px;
+  width: 108px;
+}
+
 .vm-target-row .vm-target-weight input {
   width: 100%;
   min-width: 0;
@@ -229,7 +234,8 @@
     flex-basis: calc(100% - 8px);
   }
 
-  .vm-target-columns .vm-target-effort {
+  .vm-target-columns .vm-target-effort,
+  .vm-target-columns .vm-target-ext {
     flex: 1 1 96px;
     width: auto;
     min-width: 0;
@@ -246,6 +252,7 @@
 
   .vm-target-head .vm-target-effort,
   .vm-target-head .vm-target-weight,
+  .vm-target-head .vm-target-ext,
   .vm-target-remove-space {
     display: none;
   }

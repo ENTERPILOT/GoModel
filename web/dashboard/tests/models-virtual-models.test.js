@@ -1168,10 +1168,17 @@ test("render batching advances in paint-separated steps (50 / 100 / 130)", () =>
 });
 
 test("strategyOptions serves the deployment's strategies with labels", () => {
-  const options = strategyOptions(["round_robin", "cost", "adaptive"], "round_robin");
+  const extStrategies = {
+    custom_engine: { label: "Custom Engine (extension-provided)" },
+  };
+  const options = strategyOptions(
+    ["round_robin", "cost", "custom_engine"],
+    "round_robin",
+    extStrategies,
+  );
   assert.deepEqual(
     options.map((option) => option.value),
-    ["round_robin", "cost", "adaptive"],
+    ["round_robin", "cost", "custom_engine"],
   );
   for (const option of options) {
     assert.notEqual(option.label, option.value, `expected a human label for ${option.value}`);
@@ -1179,10 +1186,10 @@ test("strategyOptions serves the deployment's strategies with labels", () => {
 });
 
 test("strategyOptions keeps the edited value selectable when unsupported", () => {
-  const options = strategyOptions(["round_robin", "cost"], "adaptive");
+  const options = strategyOptions(["round_robin", "cost"], "custom_engine");
   assert.deepEqual(
     options.map((option) => option.value),
-    ["round_robin", "cost", "adaptive"],
+    ["round_robin", "cost", "custom_engine"],
   );
 });
 

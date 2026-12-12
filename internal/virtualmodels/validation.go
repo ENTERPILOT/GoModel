@@ -31,7 +31,9 @@ func newValidationError(message string, err error) error {
 // normalizeRedirect trims and validates a redirect virtual model, returning the
 // normalized row and the parsed selector for every target. A redirect may carry
 // one target (a plain alias) or several (load balanced by Strategy).
-func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, error) {
+// allowedStrategy reports whether a non-builtin strategy is accepted (for
+// example a registered ext.RouteEngine, or lenient loading of persisted rows).
+func normalizeRedirect(vm VirtualModel, allowedStrategy func(string) bool) (VirtualModel, []core.ModelSelector, error) {
 	vm.Source = strings.TrimSpace(vm.Source)
 	vm.Description = strings.TrimSpace(vm.Description)
 	vm.Strategy = normalizeStrategy(vm.Strategy)
@@ -49,9 +51,10 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 	if vm.Source == "" {
 		return VirtualModel{}, nil, newValidationError("source is required", nil)
 	}
-	if !validStrategy(vm.Strategy) {
+	builtin := isBuiltinStrategy(vm.Strategy)
+	if !builtin && (allowedStrategy == nil || !allowedStrategy(vm.Strategy)) {
 		return VirtualModel{}, nil, newValidationError(
-			fmt.Sprintf("unknown load-balancing strategy %q (use %q, %q, %q, %q, or %q)", vm.Strategy, StrategyRoundRobin, StrategyCost, StrategyFailover, StrategyAdaptive, StrategyPlugin), nil)
+			fmt.Sprintf("unknown load-balancing strategy %q (use %q, %q, %q, or %q)", vm.Strategy, StrategyRoundRobin, StrategyCost, StrategyFailover, StrategyPlugin), nil)
 	}
 	if vm.Strategy == StrategyPlugin {
 		if vm.StrategyPlugin == "" {
@@ -60,8 +63,14 @@ func normalizeRedirect(vm VirtualModel) (VirtualModel, []core.ModelSelector, err
 		if vm.StrategyConfig == nil {
 			vm.StrategyConfig = map[string]any{}
 		}
+	} else if !builtin {
+		// Extension route engine strategy: keep StrategyConfig, clear plugin name.
+		vm.StrategyPlugin = ""
+		if vm.StrategyConfig == nil {
+			vm.StrategyConfig = map[string]any{}
+		}
 	} else {
-		// The plugin fields only mean something under the plugin strategy;
+		// The plugin/engine fields only mean something under plugin or engine strategies;
 		// dropping them keeps a row switched back to round robin tidy.
 		vm.StrategyPlugin = ""
 		vm.StrategyConfig = nil

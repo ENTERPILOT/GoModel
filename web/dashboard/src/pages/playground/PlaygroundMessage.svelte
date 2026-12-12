@@ -4,6 +4,7 @@
   // directly, which keeps the JSON preview in sync as the user types.
   import Icon from "$lib/components/atoms/Icon.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
+  import { extensionManifest } from "$ext";
   import { GripVertical, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
   import { playgroundStore as store } from "./playground.svelte.js";
@@ -63,6 +64,10 @@
         <span class="loading-spinner" aria-hidden="true"></span>
         <span>{m.playground_sending()}</span>
       </span>
+    {/if}
+    {#if message.role === "assistant" && message.routeHeaders && extensionManifest.PlaygroundBadgeComponent}
+      {@const BadgeComponent = extensionManifest.PlaygroundBadgeComponent}
+      <BadgeComponent routeHeaders={message.routeHeaders} {message} />
     {/if}
     <TableActionButton
       label={m.playground_remove_message()}

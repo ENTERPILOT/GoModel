@@ -1,198 +1,134 @@
 ---
-title: "Intelligent Routing"
-description: "Route each request to an easy or hard model tier by its content, then pick the healthiest and cheapest provider inside that tier."
+title: "Intelligent routing"
+description: "Route each request to the right capability tier and the healthiest, most cost-effective provider using one unified virtual-model strategy."
 icon: "route"
-tag: "Pro · Beta"
-keywords: ["GoModel Pro", "intelligent routing", "smart routing", "model tiers", "adaptive routing", "load balancing", "cost optimization"]
+tag: "Pro"
+keywords: ["GoModel Pro", "intelligent routing", "model tiers", "load balancing", "cost optimization", "decision model"]
 ---
-
-<Warning>
-  Intelligent routing is in beta. The scoring signals, defaults, and
-  configuration surface may change between releases; the response headers
-  and metrics let you verify every decision it makes.
-</Warning>
 
 ## Overview
 
-Intelligent routing has two licensed extensions that compose with Core
-[virtual models](/features/virtual-models):
+Intelligent routing unifies content-aware capability tiering and live provider health, latency, and cost balancing under a single [virtual model](/features/virtual-models) strategy: `strategy: intelligent`.
 
-- **Smart tier routing** answers *which quality tier does this request
-  deserve?* It classifies a configured model alias into an `easy` or `hard`
-  tier before provider selection, so short chat goes to a cheap model and
-  reasoning-heavy, code-heavy, or tool-heavy work goes to a strong one.
-- **Adaptive routing** answers *which provider inside that tier?* It selects
-  an upstream target from a virtual model's pool using observed latency,
-  errors, cooldowns, and the configured cost or latency objective.
+Configure one virtual model with your pool of targets. On every request, GoModel Pro runs a four-stage pipeline:
 
-The two stack: a request for `model: "normal"` is rewritten to `normal-easy` or
-`normal-hard`, and if either of those is a virtual model using the `adaptive`
-strategy, the selector then picks the best provider for it.
+1. **Stage 0 — Profile extraction (`< 0.1 ms`)**: Inspects Chat Completions, Responses, Anthropic Messages, and Gemini requests for token size, required modalities (`image`, `audio`, `video`, `pdf`), tool/JSON-schema requirements, explicit reasoning asks, and consecutive tool errors.
+2. **Stage 1 — Hard capability and health gate**: Filters out targets that lack required modalities or capabilities, cannot fit the estimated context window, or are in active backoff cooldown.
+3. **Stage 2 — Difficulty classification**: Assigns a required capability tier (`trivial`, `standard`, `complex`, or `expert`). When all targets share the same capability tier (for example, the same model across Anthropic, Bedrock, and Vertex), Stage 2 is skipped in `0 ms`.
+4. **Stage 3 — Multi-objective scoring and failover**: Scores viable peers inside the selected tier using live Peak-EWMA TTFT, streaming TPOT, decayed error rate, request-aware cached-token cost, soft SLO ceilings, and warm prompt-cache affinity. Picks the primary target with Power-of-Two-Choices and orders failovers by same tier, then higher tiers ascending, then lower tiers descending.
 
-## Smart tier routing
+## Quick start
 
-Configure a tiered alias with ordinary GoModel model names. The tier targets can
-be concrete models or virtual models:
-
-```bash
-PRO_SMART_ROUTING_ROUTES='{"normal":{"easy":"normal-easy","hard":"normal-hard"}}'
-```
-
-Only aliases listed in `PRO_SMART_ROUTING_ROUTES` are rewritten; every other
-model name passes through untouched. With no routes configured the feature is
-idle and startup logs a hint.
-
-### How a request is scored
-
-Classification is deterministic, runs in-process, and makes no model call. A
-request that explicitly asks for reasoning (`reasoning_effort` of medium or
-higher, or an Anthropic `thinking` block) goes straight to the hard tier.
-Otherwise the request accumulates points, and a score at or above
-`PRO_SMART_ROUTING_THRESHOLD` (default `4`) selects the hard tier:
-
-| Signal | Points |
-| --- | --- |
-| Effort keywords in the latest user message (`think hard`, `step by step`, `root cause`, …) | +4 |
-| Code or diagnostics (fenced code, `diff --git`, tracebacks, `panic:`) | +3 |
-| Tools declared | +2, and +2 more at 5 or more tools |
-| Structured output (JSON schema / response format) | +2 |
-| Attachments (images, files) | +2 |
-| Context size | +1 at 2k chars, +2 more at 8k, +3 more at 32k |
-| Thread depth of 7 or more messages | +1 |
-
-With the defaults, a short code snippet alone (3) stays on the easy tier, while
-code plus 2k characters of context (4) escalates. Lower the threshold to send
-more traffic to the hard tier, or raise it to protect the cheap tier.
-
-### Session pinning
-
-The selected tier is pinned per routed alias and detected session (see
-[Session Keeping](/features/session-keeping)). The pin is **escalation-only**:
-a conversation can move from easy to hard while the pin is active, but it never
-silently downgrades, so a follow-up such as "thanks!" cannot bounce a hard
-conversation to the cheap tier or invalidate its provider prompt cache. The
-pin expires after `PRO_SMART_ROUTING_SESSION_TTL` of inactivity.
-
-### Configure smart tier routing
-
-| Environment variable | Default | Purpose |
-| --- | --- | --- |
-| `PRO_SMART_ROUTING_ENABLED` | `true` | Enable smart tier routing. |
-| `PRO_SMART_ROUTING_ROUTES` | — | JSON map from requested aliases to `easy` and `hard` models. No routes leaves the feature idle. |
-| `PRO_SMART_ROUTING_THRESHOLD` | `4` | Score at or above this value selects the hard tier. |
-| `PRO_SMART_ROUTING_SESSION_TTL` | `30m` | Sliding lifetime of an escalation-only session pin. |
-
-### Override and inspect a decision
-
-Send `X-GoModel-Smart-Routing: off` to bypass classification for one request,
-or `X-GoModel-Tier: easy` or `X-GoModel-Tier: hard` to force its tier without
-changing the session pin.
-
-Every routed response reports the decision:
-
-```http
-X-GoModel-Pro-Tier: hard
-X-GoModel-Pro-Tier-Target: normal-hard
-X-GoModel-Pro-Tier-Score: 5
-```
-
-The same verdict and its reasons are recorded in the request log's revision detail.
-Prometheus exposes request, escalation, and score metrics under the
-`gomodel_pro_smartroute_` prefix; the score histogram is the tool for tuning
-the threshold against real traffic.
-
-## Adaptive routing
-
-Adaptive routing replaces the Core `round_robin` and `cost` strategies with a
-health-aware selector. It is registered once at startup for the whole
-gateway, but **only virtual models configured with `strategy: adaptive` use
-it** — every other virtual model keeps the strategy it has.
+Add a virtual model with `strategy: intelligent` in `config.yaml` or create one in the Dashboard under **Models -> New virtual model**:
 
 ```yaml
 virtual_models:
-  - source: normal-hard
-    strategy: adaptive
+  - source: auto
+    strategy: intelligent
+    strategy_config:
+      mode: auto           # auto | fast | smart | verified
+      objective: balanced  # balanced | cost | latency | quality
+      quality_target: 0.85
     targets:
-      - { model: anthropic/claude-opus-4-6 }
-      - { model: bedrock/anthropic.claude-opus-4-6 }
-      - { model: vertex/claude-opus-4-6 }
+      - model: groq/llama-4-scout
+      - model: openai/gpt-5-mini
+      - model: anthropic/claude-opus-4-6
 ```
 
-In the Dashboard, `adaptive` appears in the virtual-model strategy dropdown
-only when a Pro build with the `routing` entitlement is running. On an
-open-source build a `strategy: adaptive` virtual model falls back to
-round-robin.
+Targets are clustered into capability tiers automatically using catalog benchmarks and output pricing. You can pin any target explicitly with `meta.tier` (`auto`, `trivial`, `standard`, `complex`, or `expert`):
 
-### How a target is chosen
+```yaml
+virtual_models:
+  - source: auto-explicit
+    strategy: intelligent
+    targets:
+      - model: vllm-a/small-model
+        meta:
+          tier: trivial
+      - model: vllm-b/frontier-model
+        meta:
+          tier: expert
+```
 
-Selection is power-of-two-choices: two candidates are drawn in proportion to
-their weights, and the one with the lower instantaneous load (latency estimate
-× in-flight requests) wins. Weights are recomputed per request from in-process
-state — there is no external store on the request path.
+### Works with 1-tier, 2-model, and 3-model pools
 
-- **Latency** — each target keeps a peak-EWMA latency estimate (time to first
-  byte for streams) fed by every upstream attempt, including retries and
-  failovers.
-- **Cooldowns** — a `429` starts a cooldown of `PRO_ROUTING_COOLDOWN_BASE`
-  that doubles on each consecutive trigger up to `PRO_ROUTING_COOLDOWN_MAX`;
-  `401`, `403`, and `404` cool down for the maximum immediately; repeated 5xx
-  or network failures cool down after three in a row. Cooling targets are
-  skipped while any other target is available.
-- **Weight floor** — every non-cooling target keeps at least
-  `PRO_ROUTING_MIN_WEIGHT_FRACTION` of the heaviest candidate's weight, so a
-  slow or recovering target still receives a trickle of traffic and its
-  recovery is proven on real requests.
-- **Prompt-cache warmth** — the provider that served a detected session last
-  is boosted by `PRO_ROUTING_WARM_CACHE_WEIGHT` for `PRO_ROUTING_WARM_CACHE_TTL`,
-  so a conversation stays on the same credential, endpoint, and region while
-  its prompt cache is likely warm. A cooling target loses the boost.
+- **1-tier peer pool** (such as Claude Sonnet across Anthropic and Bedrock): Clusters into one tier, bypasses classification in `0 ms`, and balances purely on live TTFT, TPOT, errors, cooldowns, and prompt-cache warmth.
+- **2-model pool** (such as `gpt-5-mini` + `claude-opus-4-6`): Automatically maps Tier 0 to cover both `trivial` and `standard` requests and Tier 1 to cover `complex` and `expert` requests.
+- **3-model pool** (such as `llama-4-scout` + `gpt-5-mini` + `claude-opus-4-6`): Automatically maps coverage so a strong mid-tier absorbs `standard` and `complex` work while reserving the frontier tier for `expert` prompts.
 
-The objective decides how price enters the weight:
+Exploration traffic (`min_weight_fraction`, default `0.05`) stays isolated within the selected tier so routine prompts never spill randomly into a higher tier.
 
-| `PRO_ROUTING_OBJECTIVE` | Behaviour |
+## Classification modes
+
+| Mode | Behavior |
 | --- | --- |
-| `latency` | Weigh targets by observed latency and health only. |
-| `cost` | Additionally weigh by inverse-square price: a target at twice the cheapest price receives a quarter of its share. Unlike the Core `cost` strategy, an unhealthy cheap target still sheds traffic. |
-| `balanced` | Blend latency and price weighting. The default. |
+| `auto` (default) | Uses `smart` when `PRO_ROUTING_DECISION_MODEL` is configured; otherwise runs `fast`. |
+| `fast` | Deterministic multi-signal heuristic (`0 ms` external latency). |
+| `smart` | Calls a configured decision model through `POST /v1/decisions` for a calibrated 4-level probability distribution (OpenAI/Azure `gpt-6-luna` answer natively; Jev/Kev, Microsoft-Decision-1, and Gemini routes are translated) and picks the cheapest tier whose cumulative coverage meets `quality_target`. Falls back to `fast` on timeout or error. |
+| `verified` | Runs `smart` and calls `PRO_ROUTING_JUDGE_MODEL` only when the probability falls within `0.10` of `quality_target`. Protected by a 3-strike, 60-second circuit breaker. |
 
-### Configure adaptive routing
+### Session pins and trajectory escalation
 
-| Environment variable | Default | Purpose |
+When [Session Keeping](/features/session-keeping) identifies a session:
+
+- **Escalation-only pins**: The session's tier is stored in memory and replicated across replicas via GoModel's shared store. A session can escalate to a stronger tier on harder turns, but never downgrades mid-session.
+- **Zero-latency tool-loop replay**: Tool-result follow-ups reuse the active session pin in `0 ms`.
+- **Trajectory escalation**: When `trajectory_escalation` is enabled (default `true`), two consecutive tool errors automatically escalate the session by one tier.
+
+## Per-virtual-model policy (`strategy_config`)
+
+| Field | Default | Description |
 | --- | --- | --- |
-| `PRO_ROUTING_ENABLED` | `true` | Register the adaptive selector. |
-| `PRO_ROUTING_OBJECTIVE` | `balanced` | `latency`, `cost`, or `balanced`. |
-| `PRO_ROUTING_MIN_WEIGHT_FRACTION` | `0.05` | Weight floor for non-cooling targets, as a fraction of the heaviest candidate (`0`–`0.5`). |
-| `PRO_ROUTING_COOLDOWN_BASE` | `30s` | First cooldown after a `429` or repeated upstream failures; doubles on consecutive triggers. |
-| `PRO_ROUTING_COOLDOWN_MAX` | `5m` | Cooldown ceiling; also the immediate cooldown for `401`, `403`, and `404`. |
-| `PRO_ROUTING_WARM_CACHE_WEIGHT` | `8` | Weight multiplier for the provider that last served a session. |
-| `PRO_ROUTING_WARM_CACHE_TTL` | `10m` | How long prompt-cache warmth is assumed for a session. |
+| `mode` | `auto` | `auto`, `fast`, `smart`, or `verified`. |
+| `objective` | `balanced` | `balanced`, `cost`, `latency`, or `quality`. |
+| `quality_target` | `0.85` | Minimum cumulative probability (`0.50`–`0.99`) required to accept a tier. |
+| `baseline_model` | Highest-tier target | Counterfactual model used to calculate `routing_cost_saved` on usage records. |
+| `max_ttft_ms` | `0` (unset) | Soft TTFT ceiling in milliseconds; targets exceeding it are down-weighted. |
+| `max_cost_usd` | `0` (unset) | Soft per-request estimated cost ceiling in USD. |
+| `strict_capabilities` | `false` | Reject targets whose catalog metadata omits a requested capability or modality. |
+| `trajectory_escalation` | `true` | Escalate +1 tier after 2 consecutive tool-result errors in an agent session. |
+| `strict_tier_failover` | `false` | When `true`, failovers never degrade to lower tiers if the top tier fails. |
+| `allow_client_override` | `false` | When `true`, honors the `X-GoModel-Route-Tier` request header without mutating session pins. |
 
-### Session keeping and health
+## Global configuration
 
-With [Session keeping](/features/session-keeping) on (the default), the
-gateway hands the selector the target already serving each session and lets
-it decide, request by request, whether the session keeps it — whenever more
-than one target is viable. (With a single viable target there is nothing to
-choose, so the selector is skipped.) The pin holds
-while that target is healthy — moving a session throws away the provider
-prompt cache the pin exists to protect, so even a much cheaper or much faster
-alternative does not take it. A pin is released only when its target enters a
-cooldown, and the session then re-pins to the target the selector picks
-instead.
+Set deployment-wide defaults in `config.yaml` under `extensions.routing`, via `PRO_ROUTING_*` environment variables (which lock those fields in the Dashboard), or live through the **Routing** page in the Pro Dashboard.
 
-This is the one judgement the gateway cannot make on its own: a target that
-is serving `429`s or timing out is still a configured, catalog-supported
-target, so it passes every check the core pin applies. Without the selector
-in the path, an agent session — one session id, thousands of requests — pins
-on its first request and rides a failing target for the pin's whole lifetime,
-visible only as latency and wasted upstream spend, because failover still
-returns `200`s to the client.
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `PRO_ROUTING_ENABLED` | `true` | Enable the intelligent routing engine. |
+| `PRO_ROUTING_OBJECTIVE` | `balanced` | Default scoring objective (`balanced`, `cost`, `latency`, `quality`). |
+| `PRO_ROUTING_DECISION_MODEL` | — | Model used by `smart` and `verified` modes (for example, `jev/jev-latest`). |
+| `PRO_ROUTING_JUDGE_MODEL` | — | Chat model used by `verified` mode for borderline checks. |
+| `PRO_ROUTING_DECISION_TIMEOUT` | `1500ms` | Timeout for decision model calls before falling back to `fast`. |
+| `PRO_ROUTING_JUDGE_TIMEOUT` | `3500ms` | Timeout for boundary judge calls. |
+| `PRO_ROUTING_VERDICT_CACHE_SIZE` | `10000` | Maximum cached classification verdicts (`0` disables cache). |
+| `PRO_ROUTING_VERDICT_CACHE_TTL` | `10m` | Verdict cache lifetime. |
+| `PRO_ROUTING_SESSION_PIN_TTL` | `30m` | Sliding lifetime of escalation-only session pins. |
+| `PRO_ROUTING_COOLDOWN_BASE` | `30s` | Initial backoff cooldown for rate-limited or repeatedly failing targets. |
+| `PRO_ROUTING_COOLDOWN_MAX` | `5m` | Maximum cooldown ceiling (also applied after two `401`/`403` responses within 30s). |
+| `PRO_ROUTING_MIN_WEIGHT_FRACTION` | `0.05` | Same-tier exploration floor (`0`–`0.5`). |
+| `PRO_ROUTING_WARM_CACHE_WEIGHT` | `8` | Score multiplier for the target with a warm prompt cache for the session. |
+| `PRO_ROUTING_WARM_CACHE_TTL` | `10m` | Assumed lifetime of provider prompt-cache warmth. |
 
-`gomodel_pro_routing_session_affinity_total{outcome}` counts pins `honored`
-and pins `released` to a cooldown, so the behaviour is visible in Prometheus
-rather than only in a provider invoice.
+## Observability and admin endpoints
 
-Prometheus metrics use the `gomodel_pro_routing_` prefix (selections,
-declines, outcomes, cooldowns, session affinity, and a latency-estimate
-gauge). Scoring state is per node; replicas learn independently and share
-nothing.
+Every routed response emits trace headers:
+
+```http
+X-GoModel-Route-Target: openai/gpt-5-mini
+X-GoModel-Route-Tier: standard
+X-GoModel-Route-Stage: decision_model
+X-GoModel-Route-Score: 1.42
+X-GoModel-Route-Est-Savings: 74.2%
+X-GoModel-Route-Latency-Ms: 42.3
+```
+
+GoModel Pro records the structured routing trace on request logs, folds counterfactual `routing_cost_saved` into the Usage **Pro Saved** card, exposes Prometheus metrics under `gomodel_pro_routing_*`, and provides admin endpoints under `/admin/routing/`:
+
+- `GET /admin/routing/status` — Engine status, active settings, env locks, verdict cache hit rate, and pin count.
+- `PUT /admin/routing/settings` — Update unlocked global settings and persist them across replicas.
+- `GET /admin/routing/targets` — Live per-target TTFT, TPOT, error rate, in-flight count, and cooldown status.
+- `POST /admin/routing/targets/reset` — Clear cooldowns for a target (`{"qualified": "provider/model"}`) or all targets (`{"qualified": "*"}`).
+- `POST /admin/routing/simulate` — Dry-run Stages 0–3 on a sample prompt without mutating session pins.
+- `GET /admin/routing/analytics` — Routed request totals, median/p95 decision latency, and stage/tier breakdowns.

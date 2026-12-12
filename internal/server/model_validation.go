@@ -2,6 +2,7 @@ package server
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/labstack/echo/v5"
 	"github.com/tidwall/gjson"
@@ -148,9 +149,17 @@ func storeWorkflow(c *echo.Context, workflow *core.Workflow) {
 	}
 	// Resolution stores the workflow once and the inference path stores it
 	// again after preparation; skip the context wrap (and request copy) when
-	// the context already carries this exact workflow.
-	if ctx := c.Request().Context(); core.GetWorkflow(ctx) != workflow {
-		c.SetRequest(c.Request().WithContext(core.WithWorkflow(ctx, workflow)))
+	// the context already carries this exact workflow and stream counter.
+	ctx := c.Request().Context()
+	nextCtx := ctx
+	if core.GetWorkflow(nextCtx) != workflow {
+		nextCtx = core.WithWorkflow(nextCtx, workflow)
+	}
+	if core.StreamOutputTokensFromContext(nextCtx) == nil {
+		nextCtx = core.WithStreamOutputTokens(nextCtx, &atomic.Int64{})
+	}
+	if nextCtx != ctx {
+		c.SetRequest(c.Request().WithContext(nextCtx))
 	}
 	requestlog.EnrichEntryWithWorkflow(c, workflow)
 }

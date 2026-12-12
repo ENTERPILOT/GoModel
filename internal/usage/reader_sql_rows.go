@@ -149,7 +149,7 @@ func scanUsageLogEntries(rows sqlx.Rows) ([]UsageLogEntry, error) {
 		var billable bool
 		if err := rows.Scan(&e.ID, &e.RequestID, &e.ProviderID, &ts, &e.Model, &e.Provider, &providerName, &e.Endpoint, &userPath, &sessionID, &cacheType, &labelsJSON,
 			&e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.InputCost, &e.OutputCost, &e.TotalCost, &e.CostSource, &rawDataJSON, &e.CostsCalculationCaveat,
-			&e.RewriteTokensSaved, &e.RewriteCostSaved, &e.AuthKeyID,
+			&e.RewriteTokensSaved, &e.RewriteCostSaved, &e.RoutingBaselineModel, &e.RoutingCostSaved, &e.AuthKeyID,
 			&e.MarkupPercent, &e.MarkupSelector, &e.BilledCost, &billable); err != nil {
 			return nil, fmt.Errorf("failed to scan usage log row: %w", err)
 		}

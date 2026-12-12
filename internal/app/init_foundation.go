@@ -106,14 +106,14 @@ func (b *bootstrap) initProviders() error {
 	b.requestHealth = health.NewTracker()
 	b.cfg.Factory.AddHooks(b.requestHealth.Hooks())
 
-	// An extension route selector observes every upstream attempt — primaries,
-	// retries, and failovers — to steer adaptive load balancing. Like the
-	// health tracker, its hooks must be attached before any provider exists.
+	// Registered extension route engines observe every upstream attempt —
+	// primaries, retries, failovers, and stream closures. Like the health
+	// tracker, their hooks must be attached before any provider exists.
 	if b.cfg.Extensions != nil {
-		b.routeSelector = b.cfg.Extensions.RouteSelector()
+		b.routeEngines = b.cfg.Extensions.RouteEngines()
 	}
-	if b.routeSelector != nil {
-		b.cfg.Factory.AddHooks(routeSelectorHooks(b.routeSelector))
+	for _, engine := range b.routeEngines {
+		b.cfg.Factory.AddHooks(routeEngineHooks(engine))
 	}
 	// An extension proxy selector steers the egress of every provider without
 	// its own proxy_url. Providers capture their transport at construction,
@@ -310,43 +310,52 @@ func (b *bootstrap) initStores() error {
 	return nil
 }
 
-// routeSelectorHooks adapts upstream client lifecycle events into route
-// selector observations. Selector callbacks are extension code running on
-// the request path, so panics are contained rather than failing the request.
-// The selector's name is captured once, panic-safe, and the recovery path
-// logs only fixed metadata: it never calls back into extension code
-// mid-panic, and never logs the recovered value, which the extension
-// controls and could fill with request data.
-func routeSelectorHooks(selector ext.RouteSelector) llmclient.Hooks {
-	name := selectorLabel(selector)
+// routeEngineHooks adapts upstream client lifecycle events into route
+// engine observations. Engine callbacks are extension code running on the
+// request path, so panics are contained rather than failing the request.
+func routeEngineHooks(engine ext.RouteEngine) llmclient.Hooks {
+	name := engineLabel(engine)
 	observe := func(event string, fn func()) {
 		defer func() {
 			if recover() != nil {
-				slog.Error("route selector panicked during observation",
-					"selector", name, "event", event)
+				slog.Error("route engine panicked during observation",
+					"engine", name, "event", event)
 			}
 		}()
 		fn()
 	}
 	return llmclient.Hooks{
-		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+		OnAttemptStart: func(_ context.Context, info llmclient.RequestInfo) {
 			observe("attempt_start", func() {
-				selector.OnAttemptStart(ext.RouteTarget{Provider: info.Provider, Model: info.Model})
+				engine.OnAttemptStart(ext.RouteTarget{Provider: info.Provider, Model: info.Model})
 			})
-			return ctx
 		},
-		OnRequestEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
-			observe("attempt_end", func() {
+		OnAttemptEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
+			observe("attempt_header", func() {
 				source, sessionID := routeAffinityContext(ctx)
-				selector.OnAttemptEnd(ext.RouteOutcome{
+				engine.OnAttemptHeader(ext.AttemptHeaderOutcome{
 					Provider: info.Provider, Model: info.Model,
 					Source:     source,
 					SessionID:  sessionID,
 					Endpoint:   info.Endpoint,
 					StatusCode: info.StatusCode,
 					Duration:   info.Duration,
+					RetryAfter: info.RetryAfter,
 					Stream:     info.Stream,
 					Err:        info.Error,
+				})
+			})
+		},
+		OnStreamClose: func(ctx context.Context, info llmclient.StreamCloseInfo) {
+			observe("stream_close", func() {
+				source, sessionID := routeAffinityContext(ctx)
+				engine.OnStreamClose(ext.StreamCloseOutcome{
+					Provider: info.Provider, Model: info.Model,
+					Source:       source,
+					SessionID:    sessionID,
+					BodyDuration: info.BodyDuration,
+					OutputTokens: info.OutputTokens,
+					Err:          info.Error,
 				})
 			})
 		},
@@ -362,10 +371,10 @@ func routeAffinityContext(ctx context.Context) (source, sessionID string) {
 	return workflow.Resolution.RequestedQualifiedModel(), sessionID
 }
 
-// selectorLabel returns the selector's name for logs, tolerating a panicking
+// engineLabel returns the engine's name for logs, tolerating a panicking
 // Name implementation, so recovery paths never re-enter extension code.
-func selectorLabel(selector ext.RouteSelector) (name string) {
-	if selector == nil {
+func engineLabel(engine ext.RouteEngine) (name string) {
+	if engine == nil {
 		return ""
 	}
 	defer func() {
@@ -373,7 +382,7 @@ func selectorLabel(selector ext.RouteSelector) (name string) {
 			name = "unknown"
 		}
 	}()
-	return selector.Name()
+	return engine.Name()
 }
 
 // mediaCaptureEnabled reports whether any enabled feature writes media: today

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -164,39 +165,51 @@ func TestRegistryConcurrentRegistration(t *testing.T) {
 	assert.True(t, reg.HasCapability(CapabilityQuotaTemplates))
 }
 
-type namedSelector struct{ name string }
+type namedRouteEngine struct {
+	name     string
+	strategy string
+}
 
-func (s *namedSelector) Name() string                       { return s.name }
-func (s *namedSelector) Select(RouteRequest) (string, bool) { return "", false }
-func (s *namedSelector) OnAttemptStart(RouteTarget)         {}
-func (s *namedSelector) OnAttemptEnd(RouteOutcome)          {}
+func (e *namedRouteEngine) Name() string                                          { return e.name }
+func (e *namedRouteEngine) Strategy() string                                      { return e.strategy }
+func (e *namedRouteEngine) ValidateConfig(map[string]any, []map[string]any) error { return nil }
+func (e *namedRouteEngine) Route(context.Context, RouteContext) (RoutePlan, bool) {
+	return RoutePlan{}, false
+}
+func (e *namedRouteEngine) OnAttemptStart(RouteTarget)          {}
+func (e *namedRouteEngine) OnAttemptHeader(AttemptHeaderOutcome) {}
+func (e *namedRouteEngine) OnStreamClose(StreamCloseOutcome)    {}
 
-func TestRegistryRouteSelectorSingleSlot(t *testing.T) {
-	tests := []struct {
-		name     string
-		register []RouteSelector
-		want     string // Name() of the expected selector; "" means nil
-	}{
-		{name: "unset", register: nil, want: ""},
-		{name: "single registration", register: []RouteSelector{&namedSelector{name: "only"}}, want: "only"},
-		{name: "later registration replaces earlier", register: []RouteSelector{&namedSelector{name: "first"}, &namedSelector{name: "second"}}, want: "second"},
-		{name: "nil registration resets the slot", register: []RouteSelector{&namedSelector{name: "first"}, nil}, want: ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			reg := &Registry{}
-			for _, sel := range tt.register {
-				reg.RegisterRouteSelector(sel)
-			}
-			got := reg.RouteSelector()
-			if tt.want == "" {
-				assert.Nil(t, got)
-				return
-			}
-			require.NotNil(t, got)
-			assert.Equal(t, tt.want, got.Name())
-		})
-	}
+func TestRegistryRouteEngines(t *testing.T) {
+	reg := &Registry{}
+	assert.Empty(t, reg.RouteEngines())
+
+	reg.RegisterRouteEngine(nil)
+	var typedNil *namedRouteEngine
+	reg.RegisterRouteEngine(typedNil)
+	reg.RegisterRouteEngine(&namedRouteEngine{name: "blank", strategy: ""})
+	assert.Empty(t, reg.RouteEngines())
+
+	reg.RegisterRouteEngine(&namedRouteEngine{name: "first", strategy: "intelligent"})
+	reg.RegisterRouteEngine(&namedRouteEngine{name: "other", strategy: "custom"})
+	reg.RegisterRouteEngine(&namedRouteEngine{name: "replacement", strategy: "INTELLIGENT"})
+
+	got := reg.RouteEngines()
+	require.Len(t, got, 2)
+	assert.Equal(t, "replacement", got[0].Name())
+	assert.Equal(t, "other", got[1].Name())
+}
+
+func TestRegistryDashboardAssets(t *testing.T) {
+	reg := &Registry{}
+	assert.Nil(t, reg.DashboardAssets())
+
+	fsys := fstest.MapFS{"static/dist/index.html": {Data: []byte("<html></html>")}}
+	reg.SetDashboardAssets(fsys)
+	require.NotNil(t, reg.DashboardAssets())
+
+	reg.SetDashboardAssets(nil)
+	assert.Nil(t, reg.DashboardAssets())
 }
 
 func TestRouteTargetQualified(t *testing.T) {

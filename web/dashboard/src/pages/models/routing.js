@@ -3,6 +3,10 @@
 // relative imports keep it loadable outside Vite.
 
 import * as m from "../../lib/paraglide/messages.js";
+import {
+  resolveLabelText,
+  resolveStrategyMeta,
+} from "../../lib/extensions/merge.js";
 
 import { normalizedAliasName, qualifyTarget } from "./modelIdentity.js";
 
@@ -27,13 +31,32 @@ function parseWeight(value) {
   return parsed;
 }
 
-// targetEntry builds a {provider?, model, weight?, reasoning_effort?} API
+function cloneMeta(meta) {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    return null;
+  }
+  const entries = Object.entries(meta).filter(
+    ([, value]) => value !== undefined && value !== null && value !== "",
+  );
+  if (entries.length === 0) {
+    return null;
+  }
+  return Object.fromEntries(entries);
+}
+
+// targetEntry builds a {provider?, model, weight?, reasoning_effort?, meta?} API
 // target from the qualified name the editor shows, attaching weight only when
 // it parses to a positive number and the reasoning effort only when one is
 // set. An explicit provider is kept (it pins the target to a concrete model,
 // where a bare name may reach a virtual model) and split off the name again,
 // since the backend stores the two separately.
-export function targetEntry(model, weightValue, provider = "", effort = "") {
+export function targetEntry(
+  model,
+  weightValue,
+  provider = "",
+  effort = "",
+  meta = null,
+) {
   const pinned = String(provider || "").trim();
   const name = String(model || "").trim();
   const entry = pinned
@@ -47,6 +70,10 @@ export function targetEntry(model, weightValue, provider = "", effort = "") {
   if (reasoningEffort) {
     entry.reasoning_effort = reasoningEffort;
   }
+  const cleanMeta = cloneMeta(meta);
+  if (cleanMeta) {
+    entry.meta = cleanMeta;
+  }
   return entry;
 }
 
@@ -59,7 +86,13 @@ export function collectExtraTargets(rows) {
     const model = String((row && row.model) || "").trim();
     if (model) {
       targets.push(
-        targetEntry(model, row.weight, row.provider, row.reasoning_effort),
+        targetEntry(
+          model,
+          row.weight,
+          row.provider,
+          row.reasoning_effort,
+          row.meta,
+        ),
       );
     }
   }
@@ -68,22 +101,27 @@ export function collectExtraTargets(rows) {
 
 // strategyLabel is the short strategy name used in list cells and summaries
 // (the editor dropdown carries the long, explanatory labels). A plugin
-// strategy is named after its plugin.
-export function strategyLabel(strategy, pluginName = "") {
-  switch (String(strategy || "").toLowerCase()) {
+// strategy is named after its plugin; extension strategies supply their own
+// shortLabel/label through the dashboard extension manifest.
+export function strategyLabel(strategy, pluginName = "", extStrategies = null) {
+  const normalized = String(strategy || "").toLowerCase();
+  switch (normalized) {
     case "cost":
       return m.models_strategy_name_cost();
     case "failover":
       return m.models_strategy_name_failover();
-    case "adaptive":
-      return m.models_strategy_name_adaptive();
     case "plugin":
       return String(pluginName || "").trim() || m.models_strategy_name_plugin();
     case "round_robin":
     case "":
       return m.models_strategy_name_round_robin();
-    default:
+    default: {
+      const ext = resolveStrategyMeta(extStrategies, normalized);
+      if (ext) {
+        return resolveLabelText(ext.shortLabel || ext.label, strategy);
+      }
       return strategy;
+    }
   }
 }
 
@@ -117,23 +155,35 @@ export function parseStrategyDropdownValue(value) {
 // editor hides weights and the save path strips them.
 const WEIGHTLESS_STRATEGIES = new Set(["cost", "failover"]);
 
-export function strategyUsesWeights(strategy) {
-  return !WEIGHTLESS_STRATEGIES.has(String(strategy || "").toLowerCase());
+export function strategyUsesWeights(strategy, extStrategies = null) {
+  const normalized = String(strategy || "").toLowerCase();
+  if (WEIGHTLESS_STRATEGIES.has(normalized)) {
+    return false;
+  }
+  const ext = resolveStrategyMeta(extStrategies, normalized);
+  if (ext && ext.usesWeights === false) {
+    return false;
+  }
+  return true;
 }
 
 // Editor labels per strategy value. Values come from the backend
 // (VIRTUAL_MODEL_STRATEGIES); presentation stays here so copy does not ship
-// with the gateway. Unknown values fall back to the raw value.
+// with the gateway. Unknown values fall back to the extension manifest or the
+// raw value.
 const STRATEGY_OPTION_LABELS = {
   round_robin: m.models_strategy_round_robin(),
   cost: m.models_strategy_cost(),
-  adaptive: m.models_strategy_adaptive(),
   failover: m.models_strategy_failover(),
 };
 
-function strategyOptionLabel(value) {
+function strategyOptionLabel(value, extStrategies = null) {
   if (STRATEGY_OPTION_LABELS[value]) {
     return STRATEGY_OPTION_LABELS[value];
+  }
+  const ext = resolveStrategyMeta(extStrategies, value);
+  if (ext) {
+    return resolveLabelText(ext.label || ext.shortLabel, value);
   }
   const parsed = parseStrategyDropdownValue(value);
   if (parsed.strategy === "plugin" && parsed.strategy_plugin) {
@@ -147,7 +197,7 @@ function strategyOptionLabel(value) {
 // value: "round_robin", "plugin:<name>", ...) so an existing virtual model
 // never renders a blank select (and never gets silently rewritten to another
 // strategy on save). Plugin names keep their case; built-ins are lowercased.
-export function strategyOptions(supported, current) {
+export function strategyOptions(supported, current, extStrategies = null) {
   const values = (Array.isArray(supported) ? supported : [])
     .map((value) => String(value || "").trim())
     .filter(Boolean);
@@ -157,7 +207,7 @@ export function strategyOptions(supported, current) {
   }
   return values.map((value) => ({
     value,
-    label: strategyOptionLabel(value),
+    label: strategyOptionLabel(value, extStrategies),
   }));
 }
 
@@ -174,6 +224,10 @@ export function mapRedirectView(view) {
     }
     if (entry.reasoning_effort) {
       mapped.reasoning_effort = entry.reasoning_effort;
+    }
+    const cleanMeta = cloneMeta(entry.meta);
+    if (cleanMeta) {
+      mapped.meta = cleanMeta;
     }
     return mapped;
   });
@@ -276,12 +330,12 @@ function targetListLabel(targets, separator, limit = 3) {
 // picks among its targets (kind "" for a plain alias, which has one target and
 // nothing to pick), the targets as the row shows them, and the full list. The
 // row names two targets, so name, strategy, and targets stay on one line.
-export function aliasRouting(alias) {
+export function aliasRouting(alias, extStrategies = null) {
   const targets = aliasTargets(alias);
   if (targets.length > 1) {
     return {
       kind: String(alias.strategy || "").toLowerCase() || "round_robin",
-      label: strategyLabel(alias.strategy, alias.strategy_plugin),
+      label: strategyLabel(alias.strategy, alias.strategy_plugin, extStrategies),
       targets: targetListLabel(targets, ", ", 2),
       all: targets.join(", "),
     };
@@ -290,17 +344,17 @@ export function aliasRouting(alias) {
   return { kind: "", label: "", targets: target, all: target };
 }
 
-export function aliasTargetLabel(alias) {
+export function aliasTargetLabel(alias, extStrategies = null) {
   if (!alias) return "—";
-  const routing = aliasRouting(alias);
+  const routing = aliasRouting(alias, extStrategies);
   return routing.kind ? routing.targets + " · " + routing.label : routing.targets;
 }
 
 // aliasSearchText is what the list filter matches for a virtual model: every
 // target, including the ones the row has no room to show, and the strategy.
-export function aliasSearchText(alias) {
+export function aliasSearchText(alias, extStrategies = null) {
   if (!alias) return "";
-  const routing = aliasRouting(alias);
+  const routing = aliasRouting(alias, extStrategies);
   return routing.kind ? routing.all + " · " + routing.label : routing.all;
 }
 
@@ -344,7 +398,7 @@ export function maskingFailsOver(alias, globalFailover = true) {
 // maskingRoutingLabel is the secondary line next to the kind's prefix: the
 // fallbacks in order, the balancing peers with the strategy, or the redirect
 // destination.
-export function maskingRoutingLabel(alias, kind) {
+export function maskingRoutingLabel(alias, kind, extStrategies = null) {
   const source = normalizedAliasName(alias && alias.name);
   const others = aliasTargets(alias).filter(
     (target) => normalizedAliasName(target) !== source,
@@ -356,10 +410,14 @@ export function maskingRoutingLabel(alias, kind) {
       return (
         targetListLabel(others, ", ") +
         " · " +
-        strategyLabel(alias && alias.strategy, alias && alias.strategy_plugin)
+        strategyLabel(
+          alias && alias.strategy,
+          alias && alias.strategy_plugin,
+          extStrategies,
+        )
       );
     default:
-      return aliasTargetLabel(alias);
+      return aliasTargetLabel(alias, extStrategies);
   }
 }
 

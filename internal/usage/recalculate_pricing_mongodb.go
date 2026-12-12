@@ -78,43 +78,45 @@ func (s *MongoDBStore) recalculatePricingInMongoTransaction(ctx context.Context,
 	result := RecalculatePricingResult{}
 	for cursor.Next(ctx) {
 		var row struct {
-			ID                 string         `bson:"_id"`
-			Timestamp          time.Time      `bson:"timestamp"`
-			Model              string         `bson:"model"`
-			Provider           string         `bson:"provider"`
-			ProviderName       string         `bson:"provider_name"`
-			Endpoint           string         `bson:"endpoint"`
-			InputTokens        int            `bson:"input_tokens"`
-			OutputTokens       int            `bson:"output_tokens"`
-			TotalTokens        int            `bson:"total_tokens"`
-			RewriteTokensSaved int            `bson:"rewrite_tokens_saved"`
-			RawData            map[string]any `bson:"raw_data"`
-			Caveat             string         `bson:"costs_calculation_caveat"`
-			CacheType          string         `bson:"cache_type"`
-			MarkupPercent      *float64       `bson:"markup_percent"`
-			Billable           *bool          `bson:"billable"`
+			ID                   string         `bson:"_id"`
+			Timestamp            time.Time      `bson:"timestamp"`
+			Model                string         `bson:"model"`
+			Provider             string         `bson:"provider"`
+			ProviderName         string         `bson:"provider_name"`
+			Endpoint             string         `bson:"endpoint"`
+			InputTokens          int            `bson:"input_tokens"`
+			OutputTokens         int            `bson:"output_tokens"`
+			TotalTokens          int            `bson:"total_tokens"`
+			RewriteTokensSaved   int            `bson:"rewrite_tokens_saved"`
+			RoutingBaselineModel string         `bson:"routing_baseline_model"`
+			RawData              map[string]any `bson:"raw_data"`
+			Caveat               string         `bson:"costs_calculation_caveat"`
+			CacheType            string         `bson:"cache_type"`
+			MarkupPercent        *float64       `bson:"markup_percent"`
+			Billable             *bool          `bson:"billable"`
 		}
 		if err := cursor.Decode(&row); err != nil {
 			return RecalculatePricingResult{}, fmt.Errorf("scan mongodb usage cost row: %w", err)
 		}
 
 		update := recalculateEntryCosts(recalculationEntry{
-			ID:                 row.ID,
-			Timestamp:          row.Timestamp,
-			Model:              row.Model,
-			Provider:           row.Provider,
-			ProviderName:       row.ProviderName,
-			Endpoint:           row.Endpoint,
-			InputTokens:        row.InputTokens,
-			OutputTokens:       row.OutputTokens,
-			TotalTokens:        row.TotalTokens,
-			RewriteTokensSaved: row.RewriteTokensSaved,
-			RawData:            row.RawData,
-			Caveat:             row.Caveat,
-			CacheType:          row.CacheType,
-			MarkupPercent:      row.MarkupPercent,
-			NonBillable:        row.Billable != nil && !*row.Billable,
-			Billing:            billing,
+			ID:                   row.ID,
+			Timestamp:            row.Timestamp,
+			Model:                row.Model,
+			Provider:             row.Provider,
+			ProviderName:         row.ProviderName,
+			Endpoint:             row.Endpoint,
+			InputTokens:          row.InputTokens,
+			OutputTokens:         row.OutputTokens,
+			TotalTokens:          row.TotalTokens,
+			RewriteTokensSaved:   row.RewriteTokensSaved,
+			RoutingBaselineModel: row.RoutingBaselineModel,
+			RawData:              row.RawData,
+			Caveat:               row.Caveat,
+			CacheType:            row.CacheType,
+			MarkupPercent:        row.MarkupPercent,
+			NonBillable:          row.Billable != nil && !*row.Billable,
+			Billing:              billing,
 		}, resolver)
 
 		if _, err := s.collection.UpdateByID(ctx, update.ID, mongoRecalculationUpdate(update)); err != nil {
@@ -155,6 +157,11 @@ func mongoRecalculationUpdate(update recalculationUpdate) bson.D {
 		set = append(set, bson.E{Key: "rewrite_cost_saved", Value: *update.RewriteCostSaved})
 	} else {
 		unset = append(unset, bson.E{Key: "rewrite_cost_saved", Value: ""})
+	}
+	if update.RoutingCostSaved != nil {
+		set = append(set, bson.E{Key: "routing_cost_saved", Value: *update.RoutingCostSaved})
+	} else {
+		unset = append(unset, bson.E{Key: "routing_cost_saved", Value: ""})
 	}
 	switch {
 	case update.KeepBilledCost:

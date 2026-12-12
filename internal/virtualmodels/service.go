@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modelselectors"
 )
@@ -41,12 +40,11 @@ type Service struct {
 	// startup, before serving.
 	targetRouter func(core.RequestedModelSelector) (core.ModelSelector, bool, error)
 
-	// routeSelector optionally delegates target choice for redirects using
-	// the adaptive strategy. Set once during startup, before serving.
-	// routeSelectorName is captured panic-safe at install time so failure
-	// paths never call back into extension code.
-	routeSelector     ext.RouteSelector
-	routeSelectorName string
+	// routeEngines holds extension routing engines keyed by normalized strategy name.
+	// Set once during startup, before serving.
+	routeEngines map[string]registeredRouteEngine
+	// routeEngineTimeout overrides defaultRouteEngineTimeout when positive (used in tests).
+	routeEngineTimeout time.Duration
 
 	// routeResolver optionally serves the routing-strategy plugins consulted
 	// by redirects using the plugin strategy, and validates their
@@ -136,31 +134,6 @@ func (s *Service) routed(target resolvedTarget) core.ModelSelector {
 	return selector
 }
 
-// SetRouteSelector installs the extension route selector consulted by
-// redirects using the adaptive strategy. Must be called before the service
-// starts resolving requests.
-func (s *Service) SetRouteSelector(selector ext.RouteSelector) {
-	if s == nil {
-		return
-	}
-	s.routeSelector = selector
-	s.routeSelectorName = selectorLabel(selector)
-}
-
-// selectorLabel returns the selector's name for logs, tolerating a panicking
-// Name implementation, so recovery paths never re-enter extension code.
-func selectorLabel(selector ext.RouteSelector) (name string) {
-	if selector == nil {
-		return ""
-	}
-	defer func() {
-		if recover() != nil {
-			name = "unknown"
-		}
-	}()
-	return selector.Name()
-}
-
 // NewService creates a virtual models service backed by the store and catalog.
 // defaultEnabled is the process-wide model availability default consulted when
 // no policy matches.
@@ -201,7 +174,7 @@ func (s *Service) refreshLocked(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list virtual models: %w", err)
 	}
-	next, err := buildSnapshot(s.mergeConfigModels(rows), s.defaultEnabled)
+	next, err := buildSnapshot(s.mergeConfigModels(rows), s.defaultEnabled, s.snapshotStrategyAllowed)
 	if err != nil {
 		return err
 	}
@@ -291,6 +264,15 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 		}
 		if err := s.validateRouteStrategy(vm); err != nil {
 			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
+		}
+		if err := s.validateEngineStrategy(vm, true); err != nil {
+			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
+		}
+		if !isBuiltinStrategy(vm.Strategy) {
+			if _, registered := s.lookupRouteEngine(vm.Strategy); !registered {
+				slog.Warn("virtual model declares an unregistered routing strategy; falling back to round_robin",
+					"source", sanitizeLogValue(vm.Source), "strategy", sanitizeLogValue(vm.Strategy))
+			}
 		}
 	}
 	return nil
@@ -472,7 +454,7 @@ func (s *Service) Upsert(ctx context.Context, vm VirtualModel) error {
 	if err := s.validateRedirectTarget(current, normalized, priorRow(previous, existed)); err != nil {
 		return err
 	}
-	if _, err := buildSnapshot(upsertRow(baseRows, normalized), s.defaultEnabled); err != nil {
+	if _, err := buildSnapshot(upsertRow(baseRows, normalized), s.defaultEnabled, s.snapshotStrategyAllowed); err != nil {
 		return fmt.Errorf("validate virtual models: %w", err)
 	}
 
@@ -543,7 +525,7 @@ func (s *Service) Rename(ctx context.Context, oldSource string, vm VirtualModel)
 		return err
 	}
 	rows := upsertRow(baseRows, normalized)
-	if _, err := buildSnapshot(rows, s.defaultEnabled); err != nil {
+	if _, err := buildSnapshot(rows, s.defaultEnabled, s.snapshotStrategyAllowed); err != nil {
 		return fmt.Errorf("validate virtual models: %w", err)
 	}
 
@@ -608,7 +590,7 @@ func (s *Service) policyIsRedundant(policy VirtualModel, fallbackRows []VirtualM
 	if policy.IsRedirect() {
 		return false, nil
 	}
-	fallback, err := buildSnapshot(fallbackRows, s.defaultEnabled)
+	fallback, err := buildSnapshot(fallbackRows, s.defaultEnabled, s.snapshotStrategyAllowed)
 	if err != nil {
 		return false, fmt.Errorf("validate inherited virtual models: %w", err)
 	}
@@ -649,9 +631,17 @@ func policyIsNoop(policy VirtualModel, fallback snapshot) bool {
 	}
 }
 
+func (s *Service) snapshotStrategyAllowed(_ VirtualModel) bool {
+	// Both persisted and declarative rows referencing an extension strategy that
+	// is currently absent (e.g. OSS build or unlicensed downgrade) load cleanly
+	// and fail open to round-robin at request time. When an engine is registered,
+	// ValidateManagedConfig and validateRedirectTarget enforce its schema.
+	return true
+}
+
 func (s *Service) normalizeForUpsert(vm VirtualModel) (VirtualModel, error) {
 	if vm.IsRedirect() {
-		normalized, _, err := normalizeRedirect(vm)
+		normalized, _, err := normalizeRedirect(vm, func(string) bool { return true })
 		return normalized, err
 	}
 	normalized, err := normalizePolicyInput(s.catalog, vm)
@@ -679,6 +669,10 @@ func (s *Service) validateRedirectTarget(current *snapshot, vm VirtualModel, pre
 		return err
 	}
 	if err := s.validateRouteStrategy(vm); err != nil {
+		return err
+	}
+	keepExistingUnregistered := previous != nil && normalizeStrategy(previous.Strategy) == normalizeStrategy(vm.Strategy)
+	if err := s.validateEngineStrategy(vm, keepExistingUnregistered); err != nil {
 		return err
 	}
 	introduced := vm

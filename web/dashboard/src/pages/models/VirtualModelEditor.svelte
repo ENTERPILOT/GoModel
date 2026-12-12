@@ -7,6 +7,8 @@
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import SchemaFields from "$lib/components/molecules/SchemaFields.svelte";
+  import { extensionManifest } from "$ext";
+  import { resolveLabelText, resolveStrategyMeta } from "$lib/extensions/merge.js";
   import { pluginsStore } from "$lib/stores/plugins.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
@@ -34,7 +36,17 @@
   // Row indices must match the flattened target list the move logic operates
   // on: an empty primary row is not in that list, so extras start at 0 then.
   const hasPrimary = $derived(vmFormHasPrimaryTarget(vm.vmForm));
-  const columns = $derived(vmFormTargetColumns(vm.vmForm));
+  const columns = $derived(
+    vmFormTargetColumns(vm.vmForm, extensionManifest.vmStrategies),
+  );
+  const extStrategy = $derived(
+    resolveStrategyMeta(extensionManifest.vmStrategies, vm.vmForm.strategy),
+  );
+  const extTargetColumnLabel = $derived(
+    extStrategy?.TargetBadgeComponent
+      ? resolveLabelText(extStrategy.targetColumnLabel)
+      : "",
+  );
   // Parameter maps are edited as JSON text; a malformed map shows its error
   // inline and the store refuses to save until it parses.
   const paramsInvalid = $derived(parseParamsJSON(vm.vmForm.params) === null);
@@ -116,7 +128,10 @@
       {#if columns.weight}
         <span class="form-field-label vm-target-weight">{m.models_weight()}</span>
       {/if}
-      {#if columns.effort || columns.weight}
+      {#if extTargetColumnLabel}
+        <span class="form-field-label vm-target-ext">{extTargetColumnLabel}</span>
+      {/if}
+      {#if columns.effort || columns.weight || Boolean(extStrategy?.TargetBadgeComponent)}
         <span class="vm-target-remove-space" aria-hidden="true"></span>
       {/if}
     </div>
@@ -128,6 +143,7 @@
       bind:model={vm.vmForm.target_model}
       bind:weight={vm.vmForm.target_weight}
       bind:reasoningEffort={vm.vmForm.target_reasoning_effort}
+      bind:meta={vm.vmForm.target_meta}
       showRemove={vmFormHasPrimaryTarget(vm.vmForm)}
       onremove={() => vm.removePrimaryTarget()}
     />
@@ -140,6 +156,7 @@
         bind:model={target.model}
         bind:weight={target.weight}
         bind:reasoningEffort={target.reasoning_effort}
+        bind:meta={target.meta}
         onremove={() => vm.removeVmTarget(index)}
       />
     {/each}
@@ -197,6 +214,16 @@
         fields={vm.vmRouteFields()}
         config={vm.vmForm.strategy_config}
         idPrefix="virtual-model-strategy-field"
+        disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+        onchange={(config) => vm.setVmStrategyConfig(config)}
+      />
+    </div>
+  {:else if extStrategy?.EditorComponent}
+    {@const StrategyEditor = extStrategy.EditorComponent}
+    <div class="vm-strategy-fields">
+      <StrategyEditor
+        config={vm.vmForm.strategy_config}
+        form={vm.vmForm}
         disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
         onchange={(config) => vm.setVmStrategyConfig(config)}
       />

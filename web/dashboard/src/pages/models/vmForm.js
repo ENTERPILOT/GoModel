@@ -67,6 +67,8 @@ export function defaultVirtualModelForm() {
     target_weight: 1,
     // Reasoning effort forced on the first target; extra rows carry their own.
     target_reasoning_effort: "",
+    // Strategy-specific per-target metadata (e.g. tier hints) on the first target.
+    target_meta: null,
     targets: [],
     strategy: "round_robin",
     // A "plugin" strategy names its routing plugin and carries that plugin's
@@ -163,9 +165,18 @@ export const REASONING_EFFORT_LEVELS = [
   "max",
 ];
 
+const BUILTIN_STRATEGIES = new Set(["", "round_robin", "cost", "failover"]);
+
 // vmFormPluginStrategy reports whether the form routes through a plugin.
 export function vmFormPluginStrategy(form) {
   return String((form && form.strategy) || "").toLowerCase() === "plugin";
+}
+
+// vmFormEngineStrategy reports whether the form uses a non-builtin, non-plugin
+// route-engine strategy (which may carry its own strategy_config object).
+export function vmFormEngineStrategy(form) {
+  const strategy = String((form && form.strategy) || "").toLowerCase();
+  return !BUILTIN_STRATEGIES.has(strategy) && strategy !== "plugin";
 }
 
 // pluginStrategyFields returns the strategy_plugin/strategy_config pair to
@@ -179,6 +190,23 @@ function pluginStrategyFields(source) {
     fields.strategy_config = config;
   }
   return fields;
+}
+
+// engineStrategyFields returns strategy_config for a registered route-engine
+// strategy when non-empty.
+function engineStrategyFields(source) {
+  const config = cloneSchemaConfig(source && source.strategy_config);
+  return Object.keys(config).length > 0 ? { strategy_config: config } : {};
+}
+
+function cloneTargetMeta(meta) {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    return null;
+  }
+  const entries = Object.entries(meta).filter(
+    ([, value]) => value !== undefined && value !== null && value !== "",
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
 }
 
 export function vmFormHasPrimaryTarget(form) {
@@ -211,21 +239,27 @@ export function flattenFormTargets(form) {
   if (!form) return [];
   const list = [];
   if (vmFormHasPrimaryTarget(form)) {
-    list.push({
+    const primary = {
       provider: String(form.target_provider || ""),
       model: String(form.target_model || "").trim(),
       weight: normalizedTargetWeight(form.target_weight),
       reasoning_effort: String(form.target_reasoning_effort || ""),
-    });
+    };
+    const primaryMeta = cloneTargetMeta(form.target_meta);
+    if (primaryMeta) primary.meta = primaryMeta;
+    list.push(primary);
   }
   if (Array.isArray(form.targets)) {
     for (const target of form.targets) {
-      list.push({
+      const entry = {
         provider: String((target && target.provider) || ""),
         model: String((target && target.model) || ""),
         weight: normalizedTargetWeight((target && target.weight)),
         reasoning_effort: String((target && target.reasoning_effort) || ""),
-      });
+      };
+      const entryMeta = cloneTargetMeta(target && target.meta);
+      if (entryMeta) entry.meta = entryMeta;
+      list.push(entry);
     }
   }
   return list;
@@ -248,12 +282,18 @@ export function moveFormTarget(form, from, to) {
   form.target_model = first.model || "";
   form.target_weight = normalizedTargetWeight(first.weight);
   form.target_reasoning_effort = first.reasoning_effort;
-  form.targets = list.slice(1).map((row) => ({
-    provider: row.provider || "",
-    model: row.model || "",
-    weight: normalizedTargetWeight(row.weight),
-    reasoning_effort: row.reasoning_effort,
-  }));
+  form.target_meta = cloneTargetMeta(first.meta);
+  form.targets = list.slice(1).map((row) => {
+    const mapped = {
+      provider: row.provider || "",
+      model: row.model || "",
+      weight: normalizedTargetWeight(row.weight),
+      reasoning_effort: row.reasoning_effort,
+    };
+    const rowMeta = cloneTargetMeta(row.meta);
+    if (rowMeta) mapped.meta = rowMeta;
+    return mapped;
+  });
   return true;
 }
 
@@ -361,9 +401,10 @@ export function vmFormStrategyPending(form) {
 // vmFormShowWeights: weights are hidden for strategies that ignore them, to
 // avoid implying they have an effect, and until there is something to
 // balance against.
-export function vmFormShowWeights(form) {
+export function vmFormShowWeights(form, extStrategies = null) {
   return (
-    vmFormHasExtraTargetRows(form) && strategyUsesWeights(form && form.strategy)
+    vmFormHasExtraTargetRows(form) &&
+    strategyUsesWeights(form && form.strategy, extStrategies)
   );
 }
 
@@ -379,10 +420,10 @@ export function vmFormShowTargetEffort(form, effort) {
 // vmFormTargetColumns: which column labels sit above the target rows. They
 // follow the rows: with one row only its own effort can show the dropdown,
 // with more every row has it.
-export function vmFormTargetColumns(form) {
+export function vmFormTargetColumns(form, extStrategies = null) {
   return {
     effort: vmFormShowTargetEffort(form, form && form.target_reasoning_effort),
-    weight: vmFormShowWeights(form),
+    weight: vmFormShowWeights(form, extStrategies),
   };
 }
 
@@ -400,7 +441,7 @@ export function vmFormShowFailoverOption(form) {
 // above all that a real model listed without itself as a target is replaced,
 // not backed up. It returns "" for a form with no target (an access policy)
 // and flags the replacement case so the editor can make it stand out.
-export function vmRoutingSummary(form, sourceIsModel) {
+export function vmRoutingSummary(form, sourceIsModel, extStrategies = null) {
   const source = String((form && form.source) || "").trim();
   const targets = [];
   const primary = String((form && form.target_model) || "").trim();
@@ -410,7 +451,11 @@ export function vmRoutingSummary(form, sourceIsModel) {
   );
   if (!source || targets.length === 0) return { text: "", replaces: false };
 
-  const strategy = strategyLabel(form.strategy, form.strategy_plugin);
+  const strategy = strategyLabel(
+    form.strategy,
+    form.strategy_plugin,
+    extStrategies,
+  );
   const failover = isFailoverStrategy(form && form.strategy);
   const others = targets.filter((target) => target !== source);
   const selfFirst = targets[0] === source;
@@ -489,12 +534,14 @@ export function removePrimaryTarget(form) {
     form.target_model = next.model || "";
     form.target_weight = next.weight || 1;
     form.target_reasoning_effort = next.reasoning_effort || "";
+    form.target_meta = cloneTargetMeta(next.meta);
     return;
   }
   form.target_provider = "";
   form.target_model = "";
   form.target_weight = 1;
   form.target_reasoning_effort = "";
+  form.target_meta = null;
 }
 
 // aliasFormTargets maps a stored alias onto the editor's primary/extra target
@@ -509,12 +556,18 @@ export function aliasFormTargets(alias) {
       primaryModel: qualifyTarget(lbTargets[0]),
       primaryWeight: lbTargets[0].weight || 1,
       primaryReasoningEffort: lbTargets[0].reasoning_effort || "",
-      extraTargets: lbTargets.slice(1).map((target) => ({
-        provider: target.provider || "",
-        model: qualifyTarget(target),
-        weight: target.weight || 1,
-        reasoning_effort: target.reasoning_effort || "",
-      })),
+      primaryMeta: cloneTargetMeta(lbTargets[0].meta),
+      extraTargets: lbTargets.slice(1).map((target) => {
+        const mapped = {
+          provider: target.provider || "",
+          model: qualifyTarget(target),
+          weight: target.weight || 1,
+          reasoning_effort: target.reasoning_effort || "",
+        };
+        const targetMeta = cloneTargetMeta(target.meta);
+        if (targetMeta) mapped.meta = targetMeta;
+        return mapped;
+      }),
     };
   }
   return {
@@ -525,6 +578,7 @@ export function aliasFormTargets(alias) {
         : (alias && alias.target_model) || "",
     primaryWeight: 1,
     primaryReasoningEffort: "",
+    primaryMeta: null,
     extraTargets: [],
   };
 }
@@ -535,10 +589,12 @@ function weightless({ weight: _ignored, ...target }) {
   return target;
 }
 
-// needsTargetsList: a single target that pins a provider or forces a
-// reasoning effort cannot ride the back-compat target_model field.
+// needsTargetsList: a single target that pins a provider, forces a reasoning
+// effort, or carries strategy metadata cannot ride the back-compat target_model field.
 function needsTargetsList(target) {
-  return Boolean(target.provider || target.reasoning_effort);
+  return Boolean(
+    target.provider || target.reasoning_effort || cloneTargetMeta(target.meta),
+  );
 }
 
 export function normalizeUserPaths(raw) {
@@ -553,7 +609,12 @@ export function normalizeUserPaths(raw) {
 // buildVirtualModelSavePayload assembles the unified editor's PUT body: a
 // filled target makes a redirect/alias (several targets load balance by
 // strategy), an empty one makes an access policy.
-export function buildVirtualModelSavePayload(form, originalSource, mode) {
+export function buildVirtualModelSavePayload(
+  form,
+  originalSource,
+  mode,
+  extStrategies = null,
+) {
   const source = String((form && form.source) || "").trim();
   const primaryTarget = String((form && form.target_model) || "").trim();
   const extraTargets = collectExtraTargets(form && form.targets);
@@ -605,6 +666,7 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
           form.target_weight,
           form.target_provider,
           form.target_reasoning_effort,
+          form.target_meta,
         ),
       );
     }
@@ -613,12 +675,14 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
       // Multiple targets load balance; carry the chosen strategy. Strategies
       // that ignore weight drop it rather than persist a value with no effect.
       const strategy = form.strategy || "round_robin";
-      payload.targets = strategyUsesWeights(strategy)
+      payload.targets = strategyUsesWeights(strategy, extStrategies)
         ? targets
         : targets.map(weightless);
       payload.strategy = strategy;
       if (vmFormPluginStrategy(form)) {
         Object.assign(payload, pluginStrategyFields(form));
+      } else if (vmFormEngineStrategy(form)) {
+        Object.assign(payload, engineStrategyFields(form));
       }
       // Affinity defaults to on server-side; only an explicit opt-out is sent.
       if (form && form.session_affinity === false) {
@@ -642,7 +706,7 @@ export function buildVirtualModelSavePayload(form, originalSource, mode) {
 // buildAliasTogglePayload flips an alias's enabled flag, round-tripping every
 // target and the strategy so toggling a load-balanced redirect never
 // collapses it to its first target.
-export function buildAliasTogglePayload(alias) {
+export function buildAliasTogglePayload(alias, extStrategies = null) {
   const payload = {
     source: alias.name,
     description: String(alias.description || "").trim(),
@@ -665,6 +729,8 @@ export function buildAliasTogglePayload(alias) {
     payload.strategy = alias.strategy || "round_robin";
     if (vmFormPluginStrategy(alias)) {
       Object.assign(payload, pluginStrategyFields(alias));
+    } else if (vmFormEngineStrategy(alias)) {
+      Object.assign(payload, engineStrategyFields(alias));
     }
     if (alias.session_affinity === false) {
       payload.session_affinity = false;
@@ -680,9 +746,10 @@ export function buildAliasTogglePayload(alias) {
         target.weight,
         target.provider,
         target.reasoning_effort,
+        target.meta,
       ),
     );
-    payload.targets = strategyUsesWeights(payload.strategy)
+    payload.targets = strategyUsesWeights(payload.strategy, extStrategies)
       ? targets
       : targets.map(weightless);
   } else if (lbTargets.length === 1 && needsTargetsList(lbTargets[0])) {
@@ -692,6 +759,7 @@ export function buildAliasTogglePayload(alias) {
         null,
         lbTargets[0].provider,
         lbTargets[0].reasoning_effort,
+        lbTargets[0].meta,
       ),
     ];
   } else if (lbTargets.length === 1) {

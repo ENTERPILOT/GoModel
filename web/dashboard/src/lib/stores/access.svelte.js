@@ -13,6 +13,8 @@
 // server decides and answers 403 `admin_permission_denied`.
 
 import { getJSON } from "$lib/api/client.js";
+import { extensionManifest } from "$ext";
+import { mergePageRequirements } from "$lib/extensions/merge.js";
 import { auth } from "$lib/stores/auth.svelte.js";
 import {
   PENDING_ACCESS,
@@ -27,6 +29,11 @@ import {
   pageVisible,
   parseAccessScope,
 } from "./accessScope.js";
+
+const EXTRA_PAGE_REQUIREMENTS = mergePageRequirements(
+  {},
+  extensionManifest.pages,
+);
 
 // How long to wait before asking again after a load that got no answer.
 const RETRY_DELAY_MS = 5000;
@@ -122,7 +129,7 @@ class AccessStore {
 
   // pageVisible reports whether a route id is usable by this credential.
   pageVisible(page) {
-    return pageVisible(page, this.#state);
+    return pageVisible(page, this.#state, EXTRA_PAGE_REQUIREMENTS);
   }
 
   fetch() {

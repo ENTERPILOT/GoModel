@@ -63,12 +63,34 @@ func resolveServiceModelRoute(
 	resolver RequestModelResolver,
 	model, providerHint string,
 ) (core.ModelSelector, []string, error) {
+	selector, route, _, err := resolveServiceModelPlan(ctx, provider, resolver, model, providerHint)
+	return selector, route, err
+}
+
+// resolveServiceModelPlan is resolveServiceModelRoute that also returns the
+// optional ResolvedRoutePlan produced by a registered ext.RouteEngine.
+func resolveServiceModelPlan(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver RequestModelResolver,
+	model, providerHint string,
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, error) {
 	// Parse first so a malformed selector is a 400 rather than whatever the
 	// resolver chain reports for it.
 	if _, err := core.ParseModelSelector(model, providerHint); err != nil {
-		return core.ModelSelector{}, nil, core.NewInvalidRequestError(err.Error(), err)
+		return core.ModelSelector{}, nil, nil, core.NewInvalidRequestError(err.Error(), err)
 	}
-	return gateway.ResolveExecutionRoute(ctx, provider, resolver, core.NewRequestedModelSelector(model, providerHint))
+	return gateway.ResolveExecutionPlan(ctx, provider, resolver, core.NewRequestedModelSelector(model, providerHint))
+}
+
+func applyRoutePlanResponse(c *echo.Context, plan *core.ResolvedRoutePlan) {
+	if c == nil || plan == nil {
+		return
+	}
+	for k, v := range plan.ResponseHeaders {
+		c.Response().Header().Set(k, v)
+	}
+	requestlog.EnrichEntryWithRoutePlan(c, plan)
 }
 
 func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelResolution) {
@@ -84,6 +106,14 @@ func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelR
 		ctx = core.WithWorkflow(ctx, &cloned)
 		c.SetRequest(c.Request().WithContext(ctx))
 		requestlog.EnrichEntryWithWorkflow(c, &cloned)
+	}
+	if resolution.RoutePlan != nil && len(resolution.RoutePlan.ResponseHeaders) > 0 {
+		for k, v := range resolution.RoutePlan.ResponseHeaders {
+			c.Response().Header().Set(k, v)
+		}
+	}
+	if core.GetWorkflow(ctx) == nil && resolution.RoutePlan != nil {
+		requestlog.EnrichEntryWithRoutePlan(c, resolution.RoutePlan)
 	}
 	if env := core.GetWhiteBoxPrompt(ctx); env != nil {
 		env.RouteHints.Model = resolution.ResolvedSelector.Model

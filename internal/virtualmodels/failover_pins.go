@@ -44,8 +44,12 @@ func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestMo
 	if route == nil {
 		route = snap.routeTo(entry, func(target resolvedTarget) bool { return targetMatches(target, served) })
 	}
+	hasEngine := func(strategy string) bool {
+		_, ok := s.lookupRouteEngine(strategy)
+		return ok
+	}
 	for _, hop := range route {
-		if hop.entry.followsFailover() {
+		if hop.entry.followsFailover(hasEngine) {
 			s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, hop.leg))
 		}
 	}

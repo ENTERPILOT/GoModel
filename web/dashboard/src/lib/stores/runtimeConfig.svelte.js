@@ -28,6 +28,7 @@ const CONFIG_KEYS = [
   "MCP_ENABLED",
   "MCP_TOOL_DISCOVERY",
   "VIRTUAL_MODEL_STRATEGIES",
+  "EXTENSION_CAPABILITIES",
   "USER_PATH_HEADER",
   "API_KEY_DELETION_POLICY",
   "LICENSE_BADGE",
@@ -64,14 +65,37 @@ class RuntimeConfigStore {
 
   // virtualModelStrategies lists the load-balancing strategies this
   // deployment supports (comma-separated server-side). The backend is the
-  // source of truth so extension-provided strategies (e.g. "adaptive") only
-  // show up where they actually do something.
+  // source of truth so extension-provided strategies only show up where
+  // they actually do something.
   virtualModelStrategies() {
     const list = this.flag("VIRTUAL_MODEL_STRATEGIES")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     return list.length > 0 ? list : DEFAULT_VM_STRATEGIES;
+  }
+
+  // extensionCapabilities lists active runtime capabilities reported by
+  // registered extensions (comma-separated server-side), preserving case.
+  extensionCapabilities() {
+    const raw =
+      this.config && this.config.EXTENSION_CAPABILITIES != null
+        ? String(this.config.EXTENSION_CAPABILITIES)
+        : "";
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  hasExtensionCapability(name) {
+    const needle = String(name || "")
+      .trim()
+      .toLowerCase();
+    return (
+      needle !== "" &&
+      this.extensionCapabilities().some((cap) => cap.toLowerCase() === needle)
+    );
   }
 
   // userPathHeader is the canonical header name the gateway reads user paths

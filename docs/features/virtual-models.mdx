@@ -348,11 +348,11 @@ them. Add more than one target in the editor (**Add target**) and pick a
   order listed: the targets form a priority list, and lower entries serve only
   while every entry above them is unavailable or fails. Weights do not apply;
   session keeping holds a session on a lower entry once it has served it.
-- **Adaptive** (GoModel Pro) picks the target with the best observed latency,
-  error rate, and price, backs off rate-limited or failing targets, and keeps
-  a session on the provider whose prompt cache is warm. See
-  [Intelligent Routing](/pro/intelligent-routing). On an open-source build the
-  strategy falls back to round-robin.
+- **Intelligent** (`strategy: intelligent`, GoModel Pro) unifies capability-aware
+  tiering with live health, latency, prompt-cache, and cost-aware target selection
+  inside one virtual model. See [Intelligent Routing](/pro/intelligent-routing).
+  On an open-source build or without a valid `routing` entitlement, stored rows
+  fall back to round-robin.
 - **Plugin** (`strategy: plugin`) delegates the choice to a loaded
   [routing strategy plugin](/advanced/plugins#routing-strategy-plugins) named
   by `strategy_plugin`, configured per redirect through `strategy_config`.
@@ -375,7 +375,9 @@ A redirect with a single target behaves exactly like a plain alias.
 
 Whatever the strategy, the remaining targets are the redirect's **failover
 chain**: when the chosen target fails with a retryable error, the request is
-retried against the other available targets in the order listed. The editor's
+retried against the other available targets (in listed order for built-in and
+**Plugin** strategies, or in the tier-aware failover order produced by
+**Intelligent** routing). The editor's
 **Failover** checkbox (on by default; `failover: false` as code) switches that
 off for one redirect, so a failed request is answered with the error instead;
 it can also be switched off globally or by the request's workflow. See
@@ -385,7 +387,9 @@ adding a failover chain to a real model by shadowing it.
 Requests belonging to one detected client session stick to the target that
 served the session (**Session keeping**, on by default), so conversations keep
 their provider prompt cache warm across turns — including a failover target
-that took over when the chosen one failed. Untick the
+that took over when the chosen one failed (built-in strategies re-pin the
+serving failover leg automatically, while **Intelligent** and **Plugin**
+strategies manage their own session pins). Untick the
 editor's **Session keeping** checkbox (or set `session_affinity: false`) to
 restore stateless balancing — see
 [Session Keeping](/features/session-keeping).
