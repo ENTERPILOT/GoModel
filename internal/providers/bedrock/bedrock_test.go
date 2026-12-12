@@ -999,3 +999,93 @@ func TestBuildConverseParts_StopSequences(t *testing.T) {
 		})
 	}
 }
+
+// fakeConverseStreamReader replays events and then reports err, the way the
+// SDK reader surfaces an exception that arrives inside the event stream.
+type fakeConverseStreamReader struct {
+	events chan brtypes.ConverseStreamOutput
+	err    error
+}
+
+func newFakeConverseStream(err error, events ...brtypes.ConverseStreamOutput) *bedrockruntime.ConverseStreamEventStream {
+	ch := make(chan brtypes.ConverseStreamOutput, len(events))
+	for _, ev := range events {
+		ch <- ev
+	}
+	close(ch)
+	return bedrockruntime.NewConverseStreamEventStream(func(es *bedrockruntime.ConverseStreamEventStream) {
+		es.Reader = &fakeConverseStreamReader{events: ch, err: err}
+	})
+}
+
+func (r *fakeConverseStreamReader) Events() <-chan brtypes.ConverseStreamOutput { return r.events }
+func (r *fakeConverseStreamReader) Close() error                                { return nil }
+func (r *fakeConverseStreamReader) Err() error                                  { return r.err }
+
+func TestStreamConverter_MidStreamExceptionEmitsErrorFrame(t *testing.T) {
+	stream := newFakeConverseStream(
+		&brtypes.ThrottlingException{Message: awssdk.String("Too many tokens, please wait before trying again.")},
+		&brtypes.ConverseStreamOutputMemberMessageStart{Value: brtypes.MessageStartEvent{Role: brtypes.ConversationRoleAssistant}},
+		&brtypes.ConverseStreamOutputMemberContentBlockDelta{Value: brtypes.ContentBlockDeltaEvent{
+			ContentBlockIndex: awssdk.Int32(0),
+			Delta:             &brtypes.ContentBlockDeltaMemberText{Value: "Hello"},
+		}},
+	)
+	sc := newOpenAIStream(stream, "test-model", providerName)
+
+	// A short buffer forces the frame out over several reads. The mapped
+	// error comes back only after those bytes, so a caller that writes
+	// what it reads before checking the error still delivers the frame.
+	var body []byte
+	buf := make([]byte, 8)
+	var readErr error
+	for {
+		n, err := sc.Read(buf)
+		body = append(body, buf[:n]...)
+		if err != nil {
+			readErr = err
+			break
+		}
+	}
+	require.Error(t, readErr)
+	require.NotErrorIs(t, readErr, io.EOF)
+	gwErr, ok := readErr.(*core.GatewayError)
+	require.True(t, ok)
+	assert.Equal(t, core.ErrorTypeRateLimit, gwErr.Type)
+	out := string(body)
+	assert.Contains(t, out, `"content":"Hello"`)
+	assert.NotContains(t, out, "[DONE]")
+
+	frames := strings.Split(strings.TrimSpace(out), "\n\n")
+	last := strings.TrimPrefix(frames[len(frames)-1], "data: ")
+	var payload struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(last), &payload), last)
+	assert.Equal(t, string(core.ErrorTypeRateLimit), payload.Error.Type)
+	assert.Contains(t, payload.Error.Message, "ThrottlingException")
+}
+
+func TestMapAWSError_StreamExceptionsWithoutHTTPStatus(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"throttling", &brtypes.ThrottlingException{Message: awssdk.String("slow down")}, http.StatusTooManyRequests},
+		{"service unavailable", &brtypes.ServiceUnavailableException{Message: awssdk.String("try later")}, http.StatusServiceUnavailable},
+		{"internal", &brtypes.InternalServerException{Message: awssdk.String("oops")}, http.StatusInternalServerError},
+		{"validation", &brtypes.ValidationException{Message: awssdk.String("bad input")}, http.StatusBadRequest},
+		{"model stream error", &brtypes.ModelStreamErrorException{Message: awssdk.String("bad")}, http.StatusBadGateway},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gwErr, ok := mapAWSError(tt.err).(*core.GatewayError)
+			require.True(t, ok)
+			assert.Equal(t, tt.status, gwErr.HTTPStatusCode())
+		})
+	}
+}

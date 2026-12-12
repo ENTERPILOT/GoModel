@@ -2,6 +2,8 @@ package bedrock
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -44,7 +46,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	}
 	observation.end(http.StatusOK, nil)
 
-	return observedStream(newOpenAIStream(out, req.Model, p.responseProviderName()), observation), nil
+	return observedStream(newOpenAIStream(out.GetStream(), req.Model, p.responseProviderName()), observation), nil
 }
 
 func converseStreamInput(parts converseParts) *bedrockruntime.ConverseStreamInput {
@@ -67,7 +69,7 @@ func converseStreamInput(parts converseParts) *bedrockruntime.ConverseStreamInpu
 // the metadata arrives (so we can include usage) or the event stream closes
 // (so we emit a finish chunk without usage rather than swallow it).
 type streamConverter struct {
-	stream       *bedrockruntime.ConverseStreamOutput
+	stream       *bedrockruntime.ConverseStreamEventStream
 	model        string
 	providerName string
 	id           string
@@ -75,6 +77,11 @@ type streamConverter struct {
 	closeOnce    sync.Once
 	buf          []byte
 	done         bool
+	// pendingErr is the mapped mid-stream failure. It is returned only after
+	// its error frame has been copied out, so the client still sees the
+	// frame and flushStream still records the failure. EOF would leave the
+	// request log as a clean 200.
+	pendingErr error
 
 	// per-block tool-use accumulators keyed by content_block index.
 	toolByIndex map[int32]*toolStreamState
@@ -98,7 +105,7 @@ type toolStreamState struct {
 	name        string
 }
 
-func newOpenAIStream(out *bedrockruntime.ConverseStreamOutput, model, providerName string) *streamConverter {
+func newOpenAIStream(out *bedrockruntime.ConverseStreamEventStream, model, providerName string) *streamConverter {
 	now := time.Now()
 	return &streamConverter{
 		stream:       out,
@@ -117,16 +124,32 @@ func (s *streamConverter) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	if s.done {
+		if s.pendingErr != nil {
+			err := s.pendingErr
+			s.pendingErr = nil
+			return 0, err
+		}
 		return 0, io.EOF
 	}
 
-	events := s.stream.GetStream().Events()
+	events := s.stream.Events()
 	for {
 		ev, ok := <-events
 		if !ok {
-			if streamErr := s.stream.GetStream().Err(); streamErr != nil {
+			if streamErr := s.stream.Err(); streamErr != nil {
+				// Headers are already out. The client only sees bytes, so
+				// the failure goes out as a final frame (nothing follows it,
+				// not even [DONE]). The mapped error is returned on the next
+				// Read, after that frame is copied, so flushStream still
+				// records it. Returning it in place of the frame would drop
+				// the frame; returning EOF would log a clean 200.
 				s.done = true
-				return 0, mapAWSError(streamErr)
+				mapped := mapAWSError(streamErr)
+				if !s.appendError(mapped) {
+					return 0, mapped
+				}
+				s.pendingErr = mapped
+				break
 			}
 			// Metadata never arrived — emit the deferred finish chunk now
 			// (without usage) so we never swallow it.
@@ -152,9 +175,24 @@ func (s *streamConverter) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
 		s.done = true
-		err = s.stream.GetStream().Close()
+		err = s.stream.Close()
 	})
 	return err
+}
+
+// appendError buffers err as an OpenAI-style SSE error frame. It reports
+// false when err cannot be rendered as one.
+func (s *streamConverter) appendError(err error) bool {
+	gwErr, ok := errors.AsType[*core.GatewayError](err)
+	if !ok {
+		return false
+	}
+	frame, marshalErr := json.Marshal(gwErr.ToJSON())
+	if marshalErr != nil {
+		return false
+	}
+	s.append("data: " + string(frame) + "\n\n")
+	return true
 }
 
 func (s *streamConverter) append(chunk string) {
