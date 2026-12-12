@@ -31,7 +31,7 @@ func FromChatResponse(resp *core.ChatResponse, opts ResponseOptions) *GenerateCo
 	for _, choice := range resp.Choices {
 		var parts []ResponsePart
 		if opts.IncludeThoughts {
-			if thinking := reasoningContent(choice.Message.ExtraFields); thinking != "" {
+			if thinking := core.ChatReasoningText(choice.Message.ExtraFields); thinking != "" {
 				parts = append(parts, ResponsePart{Text: &thinking, Thought: true})
 			}
 		}
@@ -123,23 +123,6 @@ func geminiUsage(promptTokens, completionTokens, reasoningTokens, nativeRead, na
 		ThoughtsTokenCount:      reasoningTokens,
 		TotalTokenCount:         prompt + completionTokens,
 	}
-}
-
-// reasoningContent extracts the reasoning text providers surface in a
-// response message's extra fields: "reasoning_content" or "reasoning", in the
-// precedence the streaming codec uses.
-func reasoningContent(fields core.UnknownJSONFields) string {
-	for _, member := range []string{"reasoning_content", "reasoning"} {
-		raw := fields.Lookup(member)
-		if len(raw) == 0 {
-			continue
-		}
-		var text string
-		if err := json.Unmarshal(raw, &text); err == nil && text != "" {
-			return text
-		}
-	}
-	return ""
 }
 
 // argumentsToRaw renders a tool-call arguments string as the JSON object

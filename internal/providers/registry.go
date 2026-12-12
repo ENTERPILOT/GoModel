@@ -3,7 +3,6 @@ package providers
 
 import (
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 
@@ -291,18 +290,6 @@ func (r *ModelRegistry) SetProviderModelFilter(providerName string, filter confi
 		r.publishFilteredInventoryLocked()
 		r.invalidateSortedCaches()
 	}
-}
-
-// snapshotProviderModelFilters copies the configured filters under a read lock.
-func (r *ModelRegistry) snapshotProviderModelFilters() map[string]modelFilter {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.providerModelFilters) == 0 {
-		return nil
-	}
-	out := make(map[string]modelFilter, len(r.providerModelFilters))
-	maps.Copy(out, r.providerModelFilters)
-	return out
 }
 
 // RegisterProviderWithNameAndType adds a provider with a configured provider instance name and type.
