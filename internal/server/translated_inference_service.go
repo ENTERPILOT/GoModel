@@ -726,6 +726,7 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 
 	c.Response().WriteHeader(http.StatusOK)
 	if err := flushStream(c.Response(), wrappedStream); err != nil {
+		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
 		if s.streamDisconnectGrace(workflow) > 0 && clientGone(c.Request().Context(), err) {
 			// The provider reports the stream's usage in its last event, so
 			// the rest is read for the observers without being relayed. The
@@ -733,7 +734,6 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			// grace (see outliveClient), which ends the read once it passed.
 			_, _ = io.Copy(io.Discard, wrappedStream)
 		}
-		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
 	}
 	return nil
 }
