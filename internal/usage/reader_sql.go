@@ -30,6 +30,11 @@ const usageCostColumns = `, SUM(input_cost), SUM(output_cost), SUM(total_cost)`
 // usageBilledCostColumns adds the billed total to usageCostColumns.
 const usageBilledCostColumns = usageCostColumns + `, SUM(billed_cost)`
 
+// usageSummaryAggregateColumns are the aggregate columns of the usage
+// summary, in scan order.
+const usageSummaryAggregateColumns = `COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(total_tokens), 0)` +
+	usageBilledCostColumns + `, COALESCE(SUM(rewrite_tokens_saved), 0), SUM(rewrite_cost_saved), SUM(routing_cost_saved)`
+
 // GetSummary returns aggregated usage statistics for the given query parameters.
 func (r *SQLReader) GetSummary(ctx context.Context, params UsageQueryParams) (*UsageSummary, error) {
 	conditions, args, err := r.dialect.usageConditions(params)
@@ -38,18 +43,14 @@ func (r *SQLReader) GetSummary(ctx context.Context, params UsageQueryParams) (*U
 	}
 	where := sqlutil.BuildWhereClause(conditions)
 
-	savingsCols := `, COALESCE(SUM(rewrite_tokens_saved), 0), SUM(rewrite_cost_saved), SUM(routing_cost_saved)`
-	query := `SELECT COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(total_tokens), 0)` + usageBilledCostColumns + savingsCols + `
-			FROM usage` + where
-
 	summary := &UsageSummary{}
-	err = r.db.QueryRow(ctx, query, args...).Scan(
-		&summary.TotalRequests, &summary.TotalInput, &summary.TotalOutput, &summary.TotalTokens,
-		&summary.TotalInputCost, &summary.TotalOutputCost, &summary.TotalCost, &summary.TotalBilledCost,
-		&summary.RewriteTokensSaved, &summary.RewriteCostSaved, &summary.RoutingCostSaved,
-	)
+	if r.dialect.splitsUsageInSQL() {
+		err = r.scanUsageSummarySplit(ctx, where, args, summary)
+	} else {
+		err = r.scanUsageSummary(ctx, where, args, summary)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to query usage summary: %w", err)
+		return nil, err
 	}
 
 	if mode := billedCacheHitsMode(params.CacheMode); mode != "" {
@@ -60,11 +61,46 @@ func (r *SQLReader) GetSummary(ctx context.Context, params UsageQueryParams) (*U
 		summary.TotalBilledCost = addCost(summary.TotalBilledCost, hits)
 	}
 
-	if err := r.accumulateInputSegments(ctx, where, args, summary); err != nil {
-		return nil, err
+	return summary, nil
+}
+
+// scanUsageSummary aggregates the matched rows and folds the provider
+// prompt-cache split in Go.
+func (r *SQLReader) scanUsageSummary(ctx context.Context, where string, args []any, summary *UsageSummary) error {
+	query := `SELECT ` + usageSummaryAggregateColumns + `
+		FROM usage` + where
+
+	if err := r.db.QueryRow(ctx, query, args...).Scan(
+		&summary.TotalRequests, &summary.TotalInput, &summary.TotalOutput, &summary.TotalTokens,
+		&summary.TotalInputCost, &summary.TotalOutputCost, &summary.TotalCost, &summary.TotalBilledCost,
+		&summary.RewriteTokensSaved, &summary.RewriteCostSaved, &summary.RoutingCostSaved,
+	); err != nil {
+		return fmt.Errorf("failed to query usage summary: %w", err)
 	}
 
-	return summary, nil
+	return r.accumulateInputSegments(ctx, where, args, summary)
+}
+
+// scanUsageSummarySplit aggregates the matched rows and their provider
+// prompt-cache split in a single query, so the dashboard never has to stream
+// the rows' raw_data out of the database.
+func (r *SQLReader) scanUsageSummarySplit(ctx context.Context, where string, args []any, summary *UsageSummary) error {
+	query := postgresUsageSplitCTE(where, "") + `
+		SELECT ` + usageSummaryAggregateColumns + `,
+			` + postgresUsageSplitSum(postgresUsageSplitUncached, "") + `,
+			` + postgresUsageSplitSum("cached", "") + `,
+			` + postgresUsageSplitSum("write", "") + `
+		FROM usage_write`
+
+	if err := r.db.QueryRow(ctx, query, args...).Scan(
+		&summary.TotalRequests, &summary.TotalInput, &summary.TotalOutput, &summary.TotalTokens,
+		&summary.TotalInputCost, &summary.TotalOutputCost, &summary.TotalCost, &summary.TotalBilledCost,
+		&summary.RewriteTokensSaved, &summary.RewriteCostSaved, &summary.RoutingCostSaved,
+		&summary.UncachedInputTokens, &summary.CachedInputTokens, &summary.CacheWriteInputTokens,
+	); err != nil {
+		return fmt.Errorf("failed to query usage summary: %w", err)
+	}
+	return nil
 }
 
 // billedCost sums billed_cost over the rows params matches in cacheMode.
@@ -452,6 +488,29 @@ func (r *SQLReader) GetDailyUsage(ctx context.Context, params UsageQueryParams) 
 	}
 	where := sqlutil.BuildWhereClause(conditions)
 
+	var result []DailyUsage
+	if r.dialect.splitsUsageInSQL() {
+		result, err = r.queryDailyUsageSplit(ctx, where, groupExpr, append(groupArgs, args...))
+	} else {
+		result, err = r.queryDailyUsage(ctx, where, groupExpr, append(groupArgs, args...))
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if mode := billedCacheHitsMode(params.CacheMode); mode != "" {
+		hits, err := r.periodBilledCost(ctx, params, groupExpr, groupArgs, mode)
+		if err != nil {
+			return nil, err
+		}
+		result = addPeriodBilledCost(result, hits)
+	}
+	return result, nil
+}
+
+// queryDailyUsage groups the matched rows by period and folds the provider
+// prompt-cache split in Go.
+func (r *SQLReader) queryDailyUsage(ctx context.Context, where, groupExpr string, args []any) ([]DailyUsage, error) {
 	// The period is computed once in the CTE: on SQLite it can carry bound
 	// arguments, which a GROUP BY repeating the expression would need twice.
 	query := `WITH usage_periods AS (
@@ -462,9 +521,7 @@ func (r *SQLReader) GetDailyUsage(ctx context.Context, params UsageQueryParams) 
 	SELECT period, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(total_tokens), 0)` + usageBilledCostColumns + `
 		FROM usage_periods GROUP BY period ORDER BY period`
 
-	queryArgs := append(groupArgs, args...)
-
-	rows, err := r.db.Query(ctx, query, queryArgs...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query daily usage: %w", err)
 	}
@@ -487,7 +544,7 @@ func (r *SQLReader) GetDailyUsage(ctx context.Context, params UsageQueryParams) 
 	// Second pass: fold the per-period prompt-cache split from raw_data (the
 	// GROUP BY above cannot also return per-row raw_data), reusing the same
 	// group expression so the period keys line up.
-	splitRows, err := r.db.Query(ctx, `SELECT `+groupExpr+` AS period, cache_type, input_tokens, provider, raw_data FROM usage`+where, queryArgs...)
+	splitRows, err := r.db.Query(ctx, `SELECT `+groupExpr+` AS period, cache_type, input_tokens, provider, raw_data FROM usage`+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query daily input segments: %w", err)
 	}
@@ -498,12 +555,38 @@ func (r *SQLReader) GetDailyUsage(ctx context.Context, params UsageQueryParams) 
 	}
 	applyDailyInputSplit(result, splits)
 
-	if mode := billedCacheHitsMode(params.CacheMode); mode != "" {
-		hits, err := r.periodBilledCost(ctx, params, groupExpr, groupArgs, mode)
-		if err != nil {
-			return nil, err
+	return result, nil
+}
+
+// queryDailyUsageSplit groups the matched rows by period and aggregates their
+// provider prompt-cache split in a single query, so the dashboard never has to
+// stream the rows' raw_data out of the database.
+func (r *SQLReader) queryDailyUsageSplit(ctx context.Context, where, groupExpr string, args []any) ([]DailyUsage, error) {
+	query := postgresUsageSplitCTE(where, groupExpr) + `
+		SELECT period, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(total_tokens), 0)` + usageBilledCostColumns + `,
+			` + postgresUsageSplitSum(postgresUsageSplitUncached, postgresUsageSplitNotLocalCache) + `,
+			` + postgresUsageSplitSum("cached", postgresUsageSplitNotLocalCache) + `,
+			` + postgresUsageSplitSum("write", postgresUsageSplitNotLocalCache) + `
+		FROM usage_write GROUP BY period ORDER BY period`
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query daily usage: %w", err)
+	}
+	defer rows.Close()
+
+	result := make([]DailyUsage, 0)
+	for rows.Next() {
+		var d DailyUsage
+		if err := rows.Scan(&d.Date, &d.Requests, &d.InputTokens, &d.OutputTokens, &d.TotalTokens, &d.InputCost, &d.OutputCost, &d.TotalCost, &d.BilledCost,
+			&d.UncachedInputTokens, &d.CachedInputTokens, &d.CacheWriteInputTokens); err != nil {
+			return nil, fmt.Errorf("failed to scan daily usage row: %w", err)
 		}
-		result = addPeriodBilledCost(result, hits)
+		result = append(result, d)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating daily usage rows: %w", err)
 	}
 	return result, nil
 }

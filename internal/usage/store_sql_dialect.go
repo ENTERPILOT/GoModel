@@ -95,6 +95,15 @@ func usageDialectFor(dialect sqlx.Dialect) usageDialect {
 	}
 }
 
+// splitsUsageInSQL reports whether the database can aggregate the provider
+// prompt-cache split itself instead of streaming every matched row's raw_data
+// out to Go. PostgreSQL stores raw_data as jsonb, so every provider field is
+// a binary lookup; SQLite's json_extract re-parses the document on every
+// call, which makes the SQL split slower than folding it in Go.
+func (d usageDialect) splitsUsageInSQL() bool {
+	return d.Dialect == sqlx.PostgreSQL
+}
+
 const (
 	sqliteTimestampTextExpr  = "REPLACE(timestamp, ' ', 'T')"
 	sqliteTimestampEpochExpr = "unixepoch(" + sqliteTimestampTextExpr + ")"
