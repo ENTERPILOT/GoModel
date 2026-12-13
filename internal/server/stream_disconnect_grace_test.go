@@ -2,10 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/guardrails"
+	"github.com/enterpilot/gomodel/internal/streaming"
 	"github.com/enterpilot/gomodel/internal/usage"
 	"github.com/enterpilot/gomodel/pluginapi"
 )
@@ -105,6 +110,60 @@ func TestStreamDisconnectGrace(t *testing.T) {
 			handler := NewHandler(&mockProvider{}, nil, tt.logger, nil)
 
 			assert.Equal(t, tt.want, handler.translatedInference().streamDisconnectGrace(tt.workflow))
+		})
+	}
+}
+
+func TestClientGone(t *testing.T) {
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{
+			name: "client stall with canceled context does not drain",
+			ctx:  canceledCtx,
+			err:  fmt.Errorf("%w for 1m0s: write tcp: i/o timeout", ErrClientStall),
+			want: false,
+		},
+		{
+			name: "upstream read error with canceled context does not drain",
+			ctx:  canceledCtx,
+			err:  &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET},
+			want: false,
+		},
+		{
+			name: "incomplete provider stream with canceled context does not drain",
+			ctx:  canceledCtx,
+			err:  streaming.IncompleteStreamError(io.ErrUnexpectedEOF),
+			want: false,
+		},
+		{
+			name: "canceled context with client write error drains",
+			ctx:  canceledCtx,
+			err:  errors.New("broken pipe"),
+			want: true,
+		},
+		{
+			name: "epipe with active context drains",
+			ctx:  context.Background(),
+			err:  syscall.EPIPE,
+			want: true,
+		},
+		{
+			name: "provider error with active context does not drain",
+			ctx:  context.Background(),
+			err:  errors.New("upstream closed"),
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, clientGone(tt.ctx, tt.err))
 		})
 	}
 }

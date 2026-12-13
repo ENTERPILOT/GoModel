@@ -741,6 +741,9 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 // clientGone reports whether relaying a stream stopped because its client
 // went away, rather than because the client stalled or the provider failed.
 func clientGone(ctx context.Context, err error) bool {
+	if errors.Is(err, ErrClientStall) || isNetworkReadError(err) || errors.Is(err, streaming.ErrStreamIncomplete) {
+		return false
+	}
 	return ctx.Err() != nil || isClientDisconnect(ctx, err)
 }
 
