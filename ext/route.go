@@ -144,3 +144,36 @@ type RouteEngine interface {
 	// OnStreamClose fires when a streaming upstream response body closes.
 	OnStreamClose(outcome StreamCloseOutcome)
 }
+
+// RouteUsageOutcome reports final token and prompt-cache usage once a routed
+// upstream request (non-streaming or streaming) completes at a provider.
+// Response-cache hits never reach a provider and do not emit RouteUsageOutcome.
+type RouteUsageOutcome struct {
+	// RouteTarget is the configured provider instance name and catalog model ID
+	// that served the request (preserved across upstream snapshot date aliasing
+	// and failover).
+	RouteTarget
+	// ProviderType is the canonical provider family (e.g. "openai", "anthropic", "bedrock").
+	ProviderType string
+	// Source is the virtual model name owned by the RouteEngine that produced the plan.
+	Source string
+	// SessionID is the detected client session ID, when present.
+	SessionID string
+	// Endpoint is the HTTP request path (e.g. "/v1/chat/completions", "/v1/messages").
+	Endpoint string
+	// InputTokens is the complete prompt token count (uncached + cache reads + cache writes).
+	InputTokens int
+	// CachedInputTokens is the number of prompt tokens served from provider prompt cache.
+	CachedInputTokens int
+	// CacheWriteInputTokens is the number of prompt tokens written to provider prompt cache.
+	CacheWriteInputTokens int
+	// OutputTokens is the complete output token count (including reasoning tokens).
+	OutputTokens int
+}
+
+// RouteUsageObserver is an optional companion interface implemented by a
+// RouteEngine to receive final provider token and prompt-cache usage directly
+// without registering a RequestRewriter. Panics are contained and never fail inference.
+type RouteUsageObserver interface {
+	OnRouteUsage(outcome RouteUsageOutcome)
+}

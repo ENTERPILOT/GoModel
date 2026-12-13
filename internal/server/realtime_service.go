@@ -438,6 +438,11 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 	entry.SessionID = route.sessionID
 	entry.AuthKeyID = route.authKeyID
 	entry.Labels = route.labels
+	if route.routePlan != nil {
+		if src, strat := strings.TrimSpace(route.routePlan.OwnerSource), strings.TrimSpace(route.routePlan.Strategy); src != "" || strat != "" {
+			entry.RouteOrigin = &usage.RouteOrigin{Source: src, Strategy: strat}
+		}
+	}
 	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
 		pricingProvider := route.providerName
 		if pricingProvider == "" {

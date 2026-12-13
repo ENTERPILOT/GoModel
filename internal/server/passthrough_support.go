@@ -728,7 +728,9 @@ func passthroughUsageObserver(c *echo.Context, usageLogger usage.LoggerInterface
 	observer.SetGenAIOperation(core.GenAIOperationFromContext(c.Request().Context()))
 	observer.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
 	if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil {
-		observer.SetRoutingSavings(workflow.Resolution.RoutePlan.BaselineModel, workflow.Resolution.RoutePlan.ClassifierCostUSD)
+		plan := workflow.Resolution.RoutePlan
+		observer.SetRouteOrigin(plan.OwnerSource, plan.Strategy)
+		observer.SetRoutingSavings(plan.BaselineModel, plan.ClassifierCostUSD)
 	}
 	observer.SetOutputTokenCounter(core.StreamOutputTokensFromContext(c.Request().Context()))
 	observer.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
