@@ -290,6 +290,7 @@ server:
 | `USAGE_RESPONSE_COST_ENABLED`  | 把 GoModel 为请求计算出的成本（已知时）返回给调用方：`usage.cost`（OpenRouter 的形式），缓冲响应另有 `X-GoModel-Cost` 和 `X-GoModel-Cost-Currency` 响应头。需要 `USAGE_ENABLED=true`。参见[随响应返回成本](/zh/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | 刷写前的内存缓冲区大小                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | 刷写间隔（秒）                      | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | 客户端断开连接后，网关继续读取经转换的 Chat 或 Responses 流式响应的秒数，以便记录提供商在最后一个事件中返回的用量。提供商在此期间会继续生成，超过断开后的该时长即截断流。需要 `USAGE_ENABLED=true`；不包含透传路由（`/p/{provider}/...`）。`0` 表示随客户端一同关闭提供商流，此类请求不记录用量 | `0` |
 | `USAGE_RETENTION_DAYS`         | N 天后自动删除（0 = 永久保留）         | `90`    |
 
 #### 预算
