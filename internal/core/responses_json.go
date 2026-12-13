@@ -291,7 +291,7 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 		return marshalWithUnknownJSONFields(struct {
 			Type   string `json:"type"`
 			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output,omitempty"`
+			Output string `json:"output"`
 			Status string `json:"status,omitempty"`
 		}{
 			Type:   "function_call_output",

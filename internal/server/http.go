@@ -100,6 +100,7 @@ type Config struct {
 	PricingResolver                 usage.PricingResolver                  // Optional: Resolves pricing for cost calculation
 	ModelResolver                   RequestModelResolver                   // Optional: explicit model resolver used during workflow resolution
 	ModelAuthorizer                 RequestModelAuthorizer                 // Optional: request-scoped concrete model access controller
+	UserPathAPIAccess               UserPathAPIAccess                      // Optional: the API access limits user paths set on the requests under them
 	WorkflowPolicyResolver          RequestWorkflowPolicyResolver          // Optional: persisted workflow resolver used during workflow resolution
 	FailoverResolver                RequestFailoverResolver                // Optional: translated-route failover resolver
 	FailoverPolicy                  *gateway.FailoverPolicy                // Optional: which errors trigger failover and how many targets to try; nil applies the defaults
@@ -231,9 +232,11 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	var workflowPolicyResolver RequestWorkflowPolicyResolver
 	var failoverResolver RequestFailoverResolver
 	var translatedRequestPatcher TranslatedRequestPatcher
+	var userPathAPIAccess UserPathAPIAccess
 	if cfg != nil {
 		modelResolver = cfg.ModelResolver
 		modelAuthorizer = cfg.ModelAuthorizer
+		userPathAPIAccess = cfg.UserPathAPIAccess
 		workflowPolicyResolver = cfg.WorkflowPolicyResolver
 		failoverResolver = cfg.FailoverResolver
 		translatedRequestPatcher = cfg.TranslatedRequestPatcher
@@ -470,7 +473,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	// API access: which routes the authenticated credential may call. Every
 	// route below declares the group it belongs to by registering through
 	// routes; the guard denies before the body is read.
-	routes := newRouteAccess(e)
+	routes := newRouteAccess(e, userPathAPIAccess)
 	e.Use(routes.guard())
 
 	// The body is read only once the caller is authenticated: a request
@@ -502,6 +505,10 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	if cfg != nil && len(cfg.RequestRewriters) > 0 {
 		e.Use(RequestRewriteMiddleware(cfg.RequestRewriters, requestLogger))
 	}
+
+	// File references are checked on the body the handlers will read, so
+	// after the rewriters, and before routing spends anything on the request.
+	e.Use(fileReferenceScope(routes, func() filestore.Store { return handler.fileStore }))
 
 	// Workflow resolution resolves the request-scoped workflow after auth so
 	// managed auth key user-path overrides are visible to policy resolution while
@@ -601,6 +608,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	openai.POST("/v1/audio/translations", handler.AudioTranslations)
 	openai.POST("/v1/images/generations", handler.ImageGenerations)
 	openai.POST("/v1/images/edits", handler.ImageEdits)
+	openai.POST("/v1/moderations", handler.Moderations)
 	// System One decisions (Jev / Kev, Microsoft-Decision-1). The handler
 	// answers 404 until a jev, openrouter, or azure provider is configured.
 	openai.POST("/v1/systemone", handler.SystemOne)

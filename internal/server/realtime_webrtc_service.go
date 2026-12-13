@@ -108,6 +108,7 @@ func (s *realtimeService) realtimeCalls(c *echo.Context, intent string) error {
 		s.calls.Register(callID, realtime.CallRoute{
 			Model: route.model, Provider: callProvider,
 			RequestedModel: offer.model, RequestedProvider: providerHint,
+			UserPath: route.userPath,
 		})
 		c.Response().Header().Set("Location", callsPath+"/"+callID)
 		slog.Info("realtime call created", "request_id", route.requestID, "model", route.model, "provider", route.providerType, "call_id", callID)

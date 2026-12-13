@@ -4,8 +4,10 @@ import (
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/observability"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/aimlapi"
 	"github.com/enterpilot/gomodel/internal/providers/anthropic"
 	"github.com/enterpilot/gomodel/internal/providers/assetfeed"
+	"github.com/enterpilot/gomodel/internal/providers/atlara"
 	"github.com/enterpilot/gomodel/internal/providers/audiocpp"
 	"github.com/enterpilot/gomodel/internal/providers/azure"
 	"github.com/enterpilot/gomodel/internal/providers/bailian"
@@ -61,8 +63,10 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(azure.Registration)
 	factory.Add(bailian.Registration)
 	factory.Add(oracle.Registration)
+	factory.Add(aimlapi.Registration)
 	factory.Add(anthropic.Registration)
 	factory.Add(assetfeed.Registration)
+	factory.Add(atlara.Registration)
 	factory.Add(audiocpp.Registration)
 	factory.Add(bedrock.Registration)
 	factory.Add(bedrockmantle.Registration)

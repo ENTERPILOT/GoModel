@@ -14,11 +14,13 @@ type mongoUserDocument struct {
 	ID            string   `bson:"_id"`
 	AllowedModels []string `bson:"allowed_models"`
 	Description   string   `bson:"description,omitempty"`
-	// The request policy fields are absent on documents written before they
-	// existed and decode to their zero values: no default, no ceiling.
+	// The request policy fields and the API access list are absent on
+	// documents written before they existed and decode to their zero values:
+	// no default, no ceiling, no limit.
 	DefaultModel       string    `bson:"default_model,omitempty"`
 	MaxReasoningEffort string    `bson:"max_reasoning_effort,omitempty"`
 	MaxOutputTokens    int       `bson:"max_output_tokens,omitempty"`
+	APIAccess          []string  `bson:"api_access,omitempty"`
 	CreatedAt          time.Time `bson:"created_at"`
 	UpdatedAt          time.Time `bson:"updated_at"`
 }
@@ -65,6 +67,9 @@ func (s *MongoDBStore) List(ctx context.Context) ([]User, error) {
 		if len(doc.AllowedModels) > 0 {
 			user.AllowedModels = doc.AllowedModels
 		}
+		if len(doc.APIAccess) > 0 {
+			user.APIAccess = doc.APIAccess
+		}
 		result = append(result, user)
 	}
 	if err := cursor.Err(); err != nil {
@@ -78,9 +83,14 @@ func (s *MongoDBStore) Upsert(ctx context.Context, user User) error {
 	if allowed == nil {
 		allowed = []string{}
 	}
+	apiAccess := user.APIAccess
+	if apiAccess == nil {
+		apiAccess = []string{}
+	}
 	update := bson.M{
 		"$set": bson.M{
 			"allowed_models":       allowed,
+			"api_access":           apiAccess,
 			"description":          user.Description,
 			"default_model":        user.DefaultModel,
 			"max_reasoning_effort": user.MaxReasoningEffort,

@@ -88,6 +88,34 @@ func TestRecalculateUsagePricingResolvesAliasAndFilters(t *testing.T) {
 	assert.Equal(t, int64(2), result.WithPricing)
 }
 
+func TestRecalculateUsagePricingRejectsMultiTargetVirtualModel(t *testing.T) {
+	catalog := newVMTestCatalog()
+	catalog.add("openai/gpt-4o-mini", "openai")
+	catalog.add("openai/gpt-4o", "openai")
+	service := newVMService(t, catalog, newVMTestStore(virtualmodels.VirtualModel{
+		Source:   "auto",
+		Strategy: virtualmodels.StrategyRoundRobin,
+		Targets: []virtualmodels.Target{
+			{Provider: "openai", Model: "gpt-4o-mini"},
+			{Provider: "openai", Model: "gpt-4o"},
+		},
+		Enabled: true,
+	}), true)
+
+	recalculator := &mockPricingRecalculator{}
+	h := NewHandler(nil, providers.NewModelRegistry(),
+		WithVirtualModels(service),
+		WithUsagePricingRecalculator(recalculator),
+	)
+
+	c, rec := echotest.Post(t, "/admin/usage/recalculate-pricing", `{"confirmation":"recalculate","selector":"auto"}`)
+	err := h.RecalculateUsagePricing(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "multiple targets")
+	assert.Equal(t, 0, recalculator.calls)
+}
+
 func TestRecalculateUsagePricingConfirmation(t *testing.T) {
 	tests := []struct {
 		name      string

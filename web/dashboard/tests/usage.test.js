@@ -611,6 +611,31 @@ test("emptyUsagePageSummary carries the cache split and rewrite fields", () => {
   assert.equal(summary.total_billed_cost, null);
   assert.equal(summary.rewrite_tokens_saved, 0);
   assert.equal(summary.rewrite_cost_saved, null);
+  assert.equal(summary.routing_cost_saved, null);
+});
+
+test("Pro Saved card folds routing_cost_saved into visibility, totals, and tooltips", () => {
+  const routingOnly = {
+    total_cost: 0.30,
+    total_input_tokens: 1000,
+    routing_cost_saved: 0.10,
+  };
+  assert.equal(rewriteSavingsVisible(routingOnly), true);
+  assert.equal(proSavedValueText(routingOnly, "costs"), "$0.10");
+  assert.equal(proSavedValueText(routingOnly, "tokens"), "$0.10");
+  assert.equal(proSavedPercentText(routingOnly, "costs"), "25.0% less");
+  assert.match(proSavedTitle(routingOnly, "costs"), /\$0\.10 estimated cost avoided via model routing/);
+
+  const combined = {
+    total_cost: 0.60,
+    total_input_tokens: 8000,
+    rewrite_tokens_saved: 2000,
+    rewrite_cost_saved: 0.10,
+    routing_cost_saved: 0.30,
+  };
+  assert.equal(proSavedValueText(combined, "costs"), "$0.40");
+  assert.equal(proSavedPercentText(combined, "costs"), "40.0% less");
+  assert.equal(proSavedValueText(combined, "tokens"), "2K");
 });
 
 // --- Labels ---

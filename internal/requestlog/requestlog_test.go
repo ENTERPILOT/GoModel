@@ -89,6 +89,38 @@ func TestRedactHeaders(t *testing.T) {
 			},
 		},
 		{
+			name: "redact query key from proxy url headers",
+			input: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=sk-gom-SECRET",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=sk-gom-SECRET",
+				"X-Forwarded-Uri":       "/v1beta/models?key=sk-gom-SECRET",
+				"Referer":               "https://gw.example.com/v1beta/models?key=sk-gom-SECRET",
+			},
+			expected: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=REDACTED",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=REDACTED",
+				"X-Forwarded-Uri":       "/v1beta/models?key=REDACTED",
+				"Referer":               "https://gw.example.com/v1beta/models?key=REDACTED",
+			},
+		},
+		{
+			name: "keep non-url values containing a question mark",
+			input: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
+			},
+			expected: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
+			},
+		},
+		{
 			name: "redact authorization",
 			input: map[string]string{
 				"Authorization": "Bearer sk-secret-key",

@@ -263,9 +263,8 @@ func (o *BatchOrchestrator) workflowForBatch(ctx context.Context, meta BatchMeta
 	workflow := cloneWorkflow(meta.Workflow)
 	if workflow == nil {
 		workflow = &core.Workflow{
-			RequestID:    strings.TrimSpace(meta.RequestID),
-			Endpoint:     meta.Endpoint,
-			Capabilities: core.CapabilitiesForEndpoint(meta.Endpoint),
+			RequestID: strings.TrimSpace(meta.RequestID),
+			Endpoint:  meta.Endpoint,
 		}
 	}
 	workflow.Mode = core.ExecutionModeNativeBatch

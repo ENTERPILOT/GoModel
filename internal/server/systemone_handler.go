@@ -181,9 +181,10 @@ func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model str
 		return workflow, nil
 	}
 	requested := core.NewRequestedModelSelector(model, "")
-	resolution, ok := s.unlistedJevResolution(c.Request().Context(), requested)
+	resolution, ok := s.directOrUnlistedJevResolution(c.Request().Context(), requested)
 	if ok {
 		enrichRequestLogEntryWithRequestedModel(c, requested)
+		storeRequestModelResolution(c, resolution)
 	} else {
 		var err error
 		resolution, err = resolveAndStoreRequestModelResolution(c, s.provider, s.modelResolver, nil, model, "")
@@ -205,19 +206,19 @@ type providerNamesByType interface {
 	ProviderNamesForType(providerType string) []string
 }
 
-// unlistedJevResolution routes a model the catalog does not list to a jev
-// provider. TypeSafe lists only its aliases, yet accepts every versioned ID
-// (jev-1.13.0) in the model field, so a pinned version must work without
-// being declared first. The provider is the one the model names
-// (jev/jev-1.13.0, kev/...), or for a bare name the only jev provider
-// configured; virtual models apply first, so one can pin a version too. It
-// is checked before the regular resolution, which would refresh the
-// provider's model list on every such request; the upstream reports a name
-// it rejects.
-func (s *translatedInferenceService) unlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
-	selector, aliasApplied, err := gateway.ResolveExecutionSelector(ctx, s.provider, s.modelResolver, requested)
-	if err != nil || selector.Model == "" || s.provider.Supports(selector.QualifiedModel()) {
+// directOrUnlistedJevResolution resolves requested once and either returns the
+// ready catalog-backed resolution directly (so route engines never execute
+// twice per request) or maps an unlisted pinned model version to a jev provider
+// without triggering a catalog refresh. It returns false only when resolution
+// fails or targets an unsupported non-jev model that requires normal refresh
+// handling.
+func (s *translatedInferenceService) directOrUnlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
+	selector, route, plan, aliasApplied, err := gateway.ResolveExecutionSelection(ctx, s.provider, s.modelResolver, requested)
+	if err != nil || selector.Model == "" {
 		return nil, false
+	}
+	if s.provider != nil && s.provider.Supports(selector.QualifiedModel()) {
+		return gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, selector, route, plan, aliasApplied), true
 	}
 	providerName := ""
 	switch named, _ := s.provider.(core.ProviderNameTypeResolver); {
@@ -237,13 +238,11 @@ func (s *translatedInferenceService) unlistedJevResolution(ctx context.Context, 
 	if strings.TrimSpace(providerName) == "" {
 		return nil, false
 	}
-	return &core.RequestModelResolution{
-		Requested:        requested,
-		ResolvedSelector: core.ModelSelector{Provider: providerName, Model: selector.Model},
-		ProviderType:     jevProviderType,
-		ProviderName:     providerName,
-		AliasApplied:     aliasApplied,
-	}, true
+	resolvedSelector := core.ModelSelector{Provider: providerName, Model: selector.Model}
+	resolution := gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, resolvedSelector, route, plan, aliasApplied)
+	resolution.ProviderType = jevProviderType
+	resolution.ProviderName = providerName
+	return resolution, true
 }
 
 // modelCatalog describes single catalog models; the provider router

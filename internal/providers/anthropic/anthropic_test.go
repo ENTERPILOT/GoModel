@@ -21,7 +21,7 @@ import (
 )
 
 func TestStreamConverter_DrainsBufferedDoneMessage(t *testing.T) {
-	stream := newStreamConverter(io.NopCloser(strings.NewReader("")), "claude-sonnet-4-5-20250929", "anthropic")
+	stream := newStreamConverter(io.NopCloser(strings.NewReader("data: {\"type\":\"message_stop\"}\n\n")), "claude-sonnet-4-5-20250929", "anthropic")
 	defer func() { _ = stream.Close() }()
 
 	buf := make([]byte, 4)
@@ -2115,6 +2115,47 @@ func TestConvertToAnthropicRequest_ToolChoiceRequiresTools(t *testing.T) {
 	require.ErrorAs(t, err, &gatewayErr)
 	require.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
 	require.Equal(t, http.StatusBadRequest, gatewayErr.HTTPStatusCode())
+}
+
+func TestConvertToAnthropicRequest_ToolChoiceNoneKeepsToolsForToolHistory(t *testing.T) {
+	tools := []map[string]any{{
+		"type": "function",
+		"function": map[string]any{
+			"name":       "lookup_weather",
+			"parameters": map[string]any{"type": "object"},
+		},
+	}}
+	history := []core.Message{
+		{Role: "user", Content: "Weather in Paris?"},
+		{Role: "assistant", ToolCalls: []core.ToolCall{{
+			ID:       "call_1",
+			Type:     "function",
+			Function: core.FunctionCall{Name: "lookup_weather", Arguments: `{}`},
+		}}},
+		{Role: "tool", ToolCallID: "call_1", Content: "sunny"},
+	}
+
+	req, err := convertToAnthropicRequest(&core.ChatRequest{
+		Model:      "claude-sonnet-4-5-20250929",
+		Messages:   history,
+		Tools:      tools,
+		ToolChoice: "none",
+	})
+	require.NoError(t, err)
+	require.Len(t, req.Tools, 1, "tools must stay declared while the history has tool_use/tool_result blocks")
+	require.NotNil(t, req.ToolChoice)
+	require.Equal(t, "none", req.ToolChoice.Type)
+
+	// Without tool history, "none" still just drops the tools.
+	req, err = convertToAnthropicRequest(&core.ChatRequest{
+		Model:      "claude-sonnet-4-5-20250929",
+		Messages:   []core.Message{{Role: "user", Content: "Hi"}},
+		Tools:      tools,
+		ToolChoice: "none",
+	})
+	require.NoError(t, err)
+	require.Empty(t, req.Tools)
+	require.Nil(t, req.ToolChoice)
 }
 
 func TestConvertToAnthropicRequest_ToolArgumentsMustBeJSONObject(t *testing.T) {

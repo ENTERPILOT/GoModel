@@ -34,6 +34,10 @@ nie unaufgelöst.
     Schützen Sie das Dashboard mit Ihrem OIDC- oder SAML-2.0-Identity-Provider
     und ordnen Sie dessen Gruppen User-Paths zu.
   </Card>
+  <Card title="Rollen (RBAC)" icon="shield-check" href="/de/pro/sso#rollen">
+    Geben Sie Gruppen Ihres Identity-Providers die Rolle admin, auditor
+    oder viewer über einen User-Path-Teilbaum. Noch in keinem Release.
+  </Card>
   <Card title="Intelligentes Routing" icon="route" href="/de/pro/intelligent-routing">
     Einstufung jedes Requests als einfach oder schwer sowie adaptive,
     zustandsabhängige Provider-Auswahl innerhalb eines virtuellen Modells. Beta.
@@ -45,6 +49,10 @@ nie unaufgelöst.
   <Card title="Höflichkeitsantworten" icon="hand-heart" href="/de/pro/courtesy-replies">
     Dank und Abschied im Gateway beantworten, wenn der Prompt-Cache kalt ist,
     statt die ganze Unterhaltung erneut abzurechnen.
+  </Card>
+  <Card title="Vaults" icon="vault" href="/de/pro/vaults">
+    Lesen Sie Provider-Keys und andere Secrets aus HashiCorp Vault, AWS,
+    GCP oder Azure, mit Rotation ohne Neustart.
   </Card>
 </CardGroup>
 
@@ -88,6 +96,9 @@ providers:
 Secrets werden zwischengespeichert und alle `refresh_interval` (Standard `5m`)
 neu gelesen. Werden Vaults ohne das Entitlement `vaults` aktiviert, bricht der
 Start ab.
+
+Unter [Vaults](/de/pro/vaults) finden Sie alle Store-Typen, Rotation,
+KMS-Key-Wrapping und Write-back.
 
 ## Lizenzierung
 

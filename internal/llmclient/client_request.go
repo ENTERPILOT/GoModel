@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -58,6 +59,32 @@ func extractModel(body any) string {
 	return UnknownModel
 }
 
+// marshalBody encodes a request body. A chat or Responses request encodes
+// itself, so its MarshalJSON is called directly: json.Marshal would copy the
+// whole result a second time to compact and HTML-escape it. That pass only
+// ever changed the request's top-level unknown members, which now go out as
+// the client wrote them. The result is still checked to be valid JSON; one
+// that is not is left to json.Marshal to report.
+func marshalBody(body any) ([]byte, error) {
+	var self json.Marshaler
+	switch b := body.(type) {
+	case *core.ChatRequest:
+		if b != nil {
+			self = b
+		}
+	case *core.ResponsesRequest:
+		if b != nil {
+			self = b
+		}
+	}
+	if self != nil {
+		if out, err := self.MarshalJSON(); err == nil && gjson.ValidBytes(out) {
+			return out, nil
+		}
+	}
+	return json.Marshal(body)
+}
+
 // extractStatusCode tries to extract HTTP status code from an error
 func extractStatusCode(err error) int {
 	if gwErr, ok := errors.AsType[*core.GatewayError](err); ok {
@@ -71,7 +98,10 @@ func extractStatusCode(err error) int {
 // doHTTPRequest executes a single HTTP request without retries and returns the
 // live upstream response. Metrics hooks are called at the logical request
 // level, not here, to avoid counting each attempt separately.
-func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response, error) {
+// When onDispatch is non-nil, it is invoked only after local request building
+// succeeds and right before the upstream HTTP round-trip begins, so local
+// request-build errors never emit upstream attempt telemetry.
+func (c *Client) doHTTPRequest(ctx context.Context, req Request, onDispatch func()) (*http.Response, error) {
 	httpReq, err := c.buildRequest(withUpstreamTimeouts(ctx), req)
 	if err != nil {
 		// The transport owns closing the body once the request reaches it;
@@ -80,6 +110,9 @@ func (c *Client) doHTTPRequest(ctx context.Context, req Request) (*http.Response
 		return nil, err
 	}
 
+	if onDispatch != nil {
+		onDispatch()
+	}
 	resp, err := httpclient.Do(c.httpClient, httpReq)
 	if err != nil {
 		logTransportError("provider request failed", c.config.ProviderName, req.Endpoint, err)
@@ -222,8 +255,8 @@ func closeRawBodyReader(req Request) {
 // doRequest executes a single HTTP request without retries.
 // Note: Metrics hooks are called at the DoRaw level, not here, to avoid
 // counting each retry attempt as a separate request.
-func (c *Client) doRequest(ctx context.Context, req Request) (*Response, error) {
-	resp, err := c.doHTTPRequest(ctx, req)
+func (c *Client) doRequest(ctx context.Context, req Request, onDispatch func()) (*Response, error) {
+	resp, err := c.doHTTPRequest(ctx, req, onDispatch)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +274,7 @@ func (c *Client) doRequest(ctx context.Context, req Request) (*Response, error) 
 	body, err := io.ReadAll(reader)
 	if err != nil {
 		logTransportError("reading provider response failed", c.config.ProviderName, req.Endpoint, err)
-		return nil, core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), readErrorMessage(err), err)
+		return nil, attachResponseHeaders(core.NewProviderError(c.config.ProviderName, providerErrorStatusCode(err), readErrorMessage(err), err), resp.Header)
 	}
 
 	return &Response{
@@ -291,7 +324,7 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	} else if req.RawBody != nil {
 		bodyReader = bytes.NewReader(req.RawBody)
 	} else if req.Body != nil {
-		bodyBytes, err := json.Marshal(req.Body)
+		bodyBytes, err := marshalBody(req.Body)
 		if err != nil {
 			return nil, core.NewInvalidRequestError("failed to marshal request", err)
 		}

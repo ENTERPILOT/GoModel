@@ -32,17 +32,24 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	observation := p.beginCallObservation(ctx, req.Model, true)
 	ctx = observation.ctx
 
+	attemptStart := observation.beginAttempt()
 	out, err := p.runtime.ConverseStream(ctx, converseStreamInput(parts))
 	if err != nil && partsHaveCachePoints(parts) && isCachePointValidationError(err) {
+		mappedFirstErr := mapAWSError(err)
+		observation.endAttempt(attemptStart, statusCodeFromError(mappedFirstErr), mappedFirstErr)
 		parts = withoutCachePoints(parts)
+		attemptStart = observation.beginAttempt()
 		out, err = p.runtime.ConverseStream(ctx, converseStreamInput(parts))
 	}
 	if err != nil {
 		mappedErr := mapAWSError(err)
-		observation.end(statusCodeFromError(mappedErr), mappedErr)
+		code := statusCodeFromError(mappedErr)
+		observation.endAttempt(attemptStart, code, mappedErr)
+		observation.endRequest(code, mappedErr)
 		return nil, mappedErr
 	}
-	observation.end(http.StatusOK, nil)
+	observation.endAttempt(attemptStart, http.StatusOK, nil)
+	observation.endRequest(http.StatusOK, nil)
 
 	return observedStream(newOpenAIStream(out, req.Model, p.responseProviderName()), observation), nil
 }

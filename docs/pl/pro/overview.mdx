@@ -31,6 +31,10 @@ po cichu wspólne, a sekrety nigdy nie zostają nierozwiązane.
     Chroń Dashboard za pomocą swojego dostawcy tożsamości OIDC lub SAML 2.0 i mapuj jego grupy
     na ścieżki użytkowników.
   </Card>
+  <Card title="Role (RBAC)" icon="shield-check" href="/pl/pro/sso#role">
+    Nadaj grupom dostawcy tożsamości rolę admin, auditor lub viewer
+    nad poddrzewem ścieżek użytkowników. Jeszcze niewydane.
+  </Card>
   <Card title="Inteligentny routing" icon="route" href="/pl/pro/intelligent-routing">
     Klasyfikacja każdego requestu do poziomu łatwy/trudny oraz adaptacyjny, uwzględniający stan zdrowia
     wybór providera w ramach modelu wirtualnego. Beta.
@@ -42,6 +46,10 @@ po cichu wspólne, a sekrety nigdy nie zostają nierozwiązane.
   <Card title="Odpowiedzi grzecznościowe" icon="hand-heart" href="/pl/pro/courtesy-replies">
     Odpowiadaj na podziękowania i pożegnania w gatewayu, gdy prompt cache
     jest zimny, zamiast ponownie płacić za całą rozmowę.
+  </Card>
+  <Card title="Sejfy" icon="vault" href="/pl/pro/vaults">
+    Czytaj klucze providerów i inne sekrety z HashiCorp Vault, AWS, GCP
+    lub Azure, z rotacją bez restartu.
   </Card>
 </CardGroup>
 
@@ -81,6 +89,9 @@ providers:
 
 Sekrety są buforowane i odczytywane ponownie co `refresh_interval` (domyślnie `5m`).
 Włączenie sejfów bez uprawnienia licencyjnego `vaults` przerywa start.
+
+Wszystkie typy magazynów, rotację, opakowywanie kluczy przez KMS i zapis
+zwrotny opisuje strona [Sejfy](/pl/pro/vaults).
 
 ## Licencjonowanie
 

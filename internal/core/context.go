@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 )
 
 // contextKey is a custom type for context keys to avoid collisions.
@@ -63,6 +64,10 @@ const (
 	// requestOriginKey stores the logical request origin for internal execution
 	// flows that still reuse the translated request pipeline.
 	requestOriginKey contextKey = "request-origin"
+
+	// streamOutputTokensKey carries a shared atomic counter updated with
+	// observed streaming output tokens so stream-close telemetry can compute TPOT.
+	streamOutputTokensKey contextKey = "stream-output-tokens"
 
 	// rewriteTokensSavedKey stores the total prompt tokens that applied
 	// request rewriters estimate they removed from the request body. Usage
@@ -390,6 +395,23 @@ func RewriteTokensSavedFromContext(ctx context.Context) int {
 		}
 	}
 	return 0
+}
+
+// WithStreamOutputTokens attaches a shared atomic output-token counter to ctx.
+func WithStreamOutputTokens(ctx context.Context, counter *atomic.Int64) context.Context {
+	if counter == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, streamOutputTokensKey, counter)
+}
+
+// StreamOutputTokensFromContext returns the shared streaming output-token counter, or nil.
+func StreamOutputTokensFromContext(ctx context.Context) *atomic.Int64 {
+	if ctx == nil {
+		return nil
+	}
+	counter, _ := ctx.Value(streamOutputTokensKey).(*atomic.Int64)
+	return counter
 }
 
 // WithRequestOrigin returns a new context with the logical request origin attached.

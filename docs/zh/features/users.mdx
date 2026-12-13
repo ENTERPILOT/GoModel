@@ -1,8 +1,8 @@
 ---
 title: "用户"
-description: "通过沿用户路径树向下继承的允许列表，限制某个组、用户或 API 密钥可以调用哪些模型，并设置默认模型和请求上限。"
+description: "通过沿用户路径树向下继承的允许列表，限制某个组、用户或 API 密钥可以调用哪些模型和端点，并设置默认模型和请求上限。"
 icon: "users"
-keywords: ["用户", "组", "模型访问", "允许的模型", "访问策略", "users", "groups", "model access", "allowed models", "user_path", "API key", "access policy", "默认模型", "推理强度", "default model", "reasoning effort", "max output tokens"]
+keywords: ["用户", "组", "模型访问", "允许的模型", "访问策略", "users", "groups", "model access", "allowed models", "user_path", "API key", "access policy", "默认模型", "推理强度", "default model", "reasoning effort", "max output tokens", "api_access", "端点访问"]
 ---
 
 ## 概览
@@ -202,25 +202,44 @@ users:
 
 **默认模型**仅在 Chat Completions、Responses 或 Messages 请求（包括 Messages 的 token 计数）既未指定 `model` 也未指定 `provider` 时使用；客户端指定的模型始终优先。它的解析方式与客户端发送的模型完全相同：可以是[虚拟模型](/zh/features/virtual-models)，并且仍要通过允许列表检查，因此路径无权使用的默认模型会被拒绝。没有用户路径的请求使用 `/` 上的默认模型（如果设置了）；没有默认模型的路径仍会收到 `400 model is required`。
 
+## API 访问限制
+
+节点还可以限制其下的请求可以调用哪些网关端点。`api_access` 接受的条目与托管密钥的 [API 访问列表](/zh/advanced/admin-endpoints#api-访问)相同：组 `standard`、`openai`、`anthropic`、`gemini`、`mcp`、`info` 和 `passthrough`，以及 `POST /v1/embeddings` 这样的端点模式。默认不设置，即没有限制。
+
+```yaml
+users:
+  - path: /acme
+    api_access: [standard] # /acme 下任何位置都不能使用提供商直通
+  - path: /acme/batch
+    api_access: ["POST /v1/embeddings", "/v1/batches/*"]
+```
+
+请求必须同时符合其 API 密钥、其用户路径以及直到 `/` 的每个祖先的列表。子节点可以收窄其组允许的范围，但永远不能扩大：`/acme` 下持有 `passthrough` 的密钥仍然不能调用 `/p/...`。被路径拒绝的请求会收到 `403`，错误码为 `user_path_api_access_denied`，错误信息会指出是哪个路径。
+
+- `/` 上的列表约束每个请求，包括没有用户路径的请求，以及发往不要求凭据的网关的请求。
+- 管理 API 不受路径限制，路径的列表也不能包含 `admin`。控制台和管理访问仍取决于每个密钥自身的列表及其管理权限。
+- 主密钥永不受限，公开路由（例如 `/health` 和控制台页面）也不受限。
+- 未绑定 `user_path` 的密钥通过请求头选择路径，因此只有 `/` 上的列表一定会约束它。请把密钥绑定到某个路径，使其受该路径的限制约束。
+
 ## 管理策略
 
 ### 控制台
 
-`Users` 列出每个节点及其自身的允许列表、其**有效模型**（即应用自身列表、每个父节点的列表以及模型侧虚拟模型策略之后的路径级结果；红色的 **None** 表示该节点的列表交集为空），以及绑定到该节点的 API 密钥数量。当节点只能按名称使用某个虚拟模型时，该虚拟模型会出现在有效模型中。模型选择器会在提供商通配符之后列出您的虚拟模型，并标记为**虚拟模型**；使用绑定到用户路径的控制台密钥时，请改为手动输入名称。托管 API 密钥自身的 `allowed_models` 可以比路径显示的结果进一步缩小请求范围。在您输入时，如果列表会导致没有可用模型，编辑器会发出警告。添加或编辑节点即可设置其模型、默认模型和上限；移除策略则会回退到父节点的限制。**请求策略**列显示生效的值以及每个值来自的路径。
+`Users` 列出每个节点及其自身的允许列表、其**有效模型**（即应用自身列表、每个父节点的列表以及模型侧虚拟模型策略之后的路径级结果；红色的 **None** 表示该节点的列表交集为空），以及绑定到该节点的 API 密钥数量。当节点只能按名称使用某个虚拟模型时，该虚拟模型会出现在有效模型中。模型选择器会在提供商通配符之后列出您的虚拟模型，并标记为**虚拟模型**；使用绑定到用户路径的控制台密钥时，请改为手动输入名称。托管 API 密钥自身的 `allowed_models` 可以比路径显示的结果进一步缩小请求范围。在您输入时，如果列表会导致没有可用模型，编辑器会发出警告。添加或编辑节点即可设置其模型、默认模型、上限和 API 访问限制；移除策略则会回退到父节点的限制。**请求策略**列显示生效的值以及每个值来自的路径。**API 访问**列显示节点上生效的列表，继承的列表会标出其来源路径。
 
 密钥数量链接到 **API Keys** 页面，并按该路径的子树过滤；每一行都有一个 *Add API key* 操作，会打开预填好该路径的创建密钥表单。
 
-按密钥设置的允许列表位于 **API Keys** 页面：创建密钥时设置 `Allowed models`，或稍后在该密钥所在行中编辑。其 **Effective models** 列就是该凭据的最终结果，综合了路径策略、密钥自身的列表和模型侧策略。
+按密钥设置的允许列表位于 **API Keys** 页面：创建密钥时设置 `Allowed models`，或稍后在该密钥所在行中编辑。其 **Effective models** 列就是该凭据的最终结果，综合了路径策略、密钥自身的列表和模型侧策略。位于设有 API 访问限制的路径之下的密钥，会在其自身的 API 访问旁显示**受……限制**及该路径。
 
 ### 配置
 
 可以在 `config.yaml` 的 `users:` 下声明策略（参见上面的示例），也可以在 `USERS` 环境变量中以包含相同字段的 JSON 数组声明：
 
 ```bash
-USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096}]'
+USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096,"api_access":["standard"]}]'
 ```
 
-声明的策略会覆盖控制台中同一路径的条目，并在控制台中显示为只读。声明的策略中如果提供商名称拼写错误、推理强度未知、token 上限为负数或默认模型为通配符，会导致启动失败。
+声明的策略会覆盖控制台中同一路径的条目，并在控制台中显示为只读。声明的策略中如果提供商名称拼写错误、推理强度未知、token 上限为负数、默认模型为通配符或 `api_access` 条目无效，会导致启动失败。
 
 ### Admin API
 
@@ -231,6 +250,6 @@ USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"te
 | `DELETE` | `/admin/users?user_path=/acme/eng`      | 移除某个节点的策略                  |
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | 替换某个 API 密钥的允许列表           |
 
-`PUT /admin/users` 接受 `user_path`、`allowed_models`、`default_model`、`max_reasoning_effort`、`max_output_tokens` 和 `description`。该调用会替换允许列表和描述，而请求体省略或设为 `null` 的请求策略字段（`default_model`、`max_reasoning_effort`、`max_output_tokens`）保持原值，因此不发送这些字段的客户端无法解除上限；发送 `""` 或 `0` 可清空某个字段。`GET /admin/users` 返回每个节点自身的字段，以及一个 `request_policy` 对象，其中包含生效的值和每个值来自的路径（`default_model_from`、`max_reasoning_effort_from`、`max_output_tokens_from`）。限定在某个子树的凭据不能修改其自身作用域根节点的策略，只能修改其下的路径。
+`PUT /admin/users` 接受 `user_path`、`allowed_models`、`default_model`、`max_reasoning_effort`、`max_output_tokens`、`api_access` 和 `description`。该调用会替换允许列表和描述，而请求体省略或设为 `null` 的请求策略字段（`default_model`、`max_reasoning_effort`、`max_output_tokens`）或 `api_access` 列表保持原值，因此不发送这些字段的客户端无法解除上限或限制；发送 `""`、`0` 或 `[]` 可清空某个字段。`GET /admin/users` 返回每个节点自身的字段、一个 `request_policy` 对象（其中包含生效的值和每个值来自的路径：`default_model_from`、`max_reasoning_effort_from`、`max_output_tokens_from`），以及 `api_access_limits`，即生效的 API 访问列表及各自所在的路径。限定在某个子树的凭据不能修改其自身作用域根节点的策略，只能修改其下的路径。
 
 `POST /admin/auth-keys` 在创建时接受 `allowed_models`。请求和响应格式请参阅 [Admin 端点](/zh/advanced/admin-endpoints)。

@@ -153,10 +153,10 @@ func TestCheckBatchJSONKeys_ReadsDeeplyNestedBodiesOnce(t *testing.T) {
 func TestRewriteBatchSource_ForwardsCheckableLinesUnchanged(t *testing.T) {
 	lines := strings.Join([]string{
 		`{"custom_id":"chat","method":"POST","url":"/v1/chat/completions","body":` + batchChatBody + `}`,
-		`{"custom_id":"azure","url":"/chat/completions","body":` + batchChatBody + `}`,
-		`{"custom_id":"default","body":` + batchChatBody + `}`,
-		`{"custom_id":"schema","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"id":{"type":"string"},"ID":{"type":"string"}}}}}]}}`,
-		`{"custom_id":"embed","url":"/v1/embeddings","body":{"model":"text-embedding-3-small","input":"hi"}}`,
+		`{"custom_id":"azure","method":"POST","url":"/chat/completions","body":` + batchChatBody + `}`,
+		`{"custom_id":"default","method":"POST","body":` + batchChatBody + `}`,
+		`{"custom_id":"schema","method":"POST","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"id":{"type":"string"},"ID":{"type":"string"}}}}}]}}`,
+		`{"custom_id":"embed","method":"POST","url":"/v1/embeddings","body":{"model":"text-embedding-3-small","input":"hi"}}`,
 	}, "\n") + "\n"
 	file := &batchInputFile{data: []byte(lines)}
 
@@ -205,7 +205,7 @@ func TestRewriteBatchSource_PassesTheWrittenLineToTheRewrite(t *testing.T) {
 }
 
 // A method accepted generously is forwarded as POST, the method that was
-// checked; an item that leaves it out is forwarded as written.
+// checked, and so is an item that leaves it out: OpenAI requires one.
 func TestRewriteBatchSource_ForwardsPOSTAsTheMethod(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -216,7 +216,7 @@ func TestRewriteBatchSource_ForwardsPOSTAsTheMethod(t *testing.T) {
 		{name: "lower case", method: `"method":"post",`, wantMethod: "POST", wantRewritten: true},
 		{name: "padded", method: `"method":" POST ",`, wantMethod: "POST", wantRewritten: true},
 		{name: "canonical", method: `"method":"POST",`, wantMethod: "POST"},
-		{name: "omitted"},
+		{name: "omitted", wantMethod: "POST", wantRewritten: true},
 	}
 	identity := func(_ context.Context, item BatchRequestItem, _ *DecodedBatchItemRequest) (json.RawMessage, error) {
 		return item.Body, nil

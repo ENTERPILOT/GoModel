@@ -47,6 +47,8 @@ function emptyAPIAccessEditor() {
     id: "",
     name: "",
     held: [],
+    // The lists of the user paths the key is under, which bound it too.
+    limits: [],
     groups: [],
     patterns: "",
     grants: {},
@@ -503,6 +505,7 @@ class AuthKeysStore {
       id: key.id,
       name: this.displayName(key),
       held,
+      limits: key.api_access_limits || [],
       grants: {
         onPath,
         global: onPath && access.canAttemptGlobally("keys:write") && access.canAttemptGlobally("keys:grant_access"),
