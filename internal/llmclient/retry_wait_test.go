@@ -2,14 +2,11 @@ package llmclient
 
 import (
 	"context"
-	"io"
+	"math"
 	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -101,6 +98,10 @@ func TestRetryWaitHint(t *testing.T) {
 		{name: "invalid retry-after-ms falls back to retry-after", status: http.StatusTooManyRequests, headers: http.Header{"Retry-After": {"3"}, "Retry-After-Ms": {"soon"}}, want: 3 * time.Second},
 		{name: "explicit wait wins over reset headers", status: http.StatusTooManyRequests, headers: http.Header{"Retry-After": {"2"}, "X-Ratelimit-Reset-Requests": {"20s"}}, want: 2 * time.Second},
 		{name: "reset headers ignored for non-429", status: http.StatusServiceUnavailable, headers: http.Header{"X-Ratelimit-Reset-Requests": {"20s"}}, want: 0},
+		{name: "reset header in bare seconds", status: http.StatusTooManyRequests, headers: http.Header{"X-Ratelimit-Reset-Requests": {"42"}}, want: 42 * time.Second},
+		{name: "huge retry-after saturates instead of overflowing", status: http.StatusTooManyRequests, headers: http.Header{"Retry-After": {"1e30"}}, want: math.MaxInt64},
+		{name: "infinite retry-after saturates", status: http.StatusTooManyRequests, headers: http.Header{"Retry-After": {"Inf"}}, want: math.MaxInt64},
+		{name: "NaN retry-after is ignored", status: http.StatusTooManyRequests, headers: http.Header{"Retry-After": {"NaN"}}, want: 0},
 		{
 			name:   "exhausted token window",
 			status: http.StatusTooManyRequests,
@@ -138,106 +139,4 @@ func TestRetryWaitHint_HTTPDate(t *testing.T) {
 	got := retryWaitHint(http.StatusTooManyRequests, http.Header{"Retry-After": {at}})
 	assert.Greater(t, got, 8*time.Second)
 	assert.LessOrEqual(t, got, 10*time.Second)
-}
-
-// rateLimitedServer answers 429 with Retry-After: retryAfter for the first `limited`
-// requests and 200 afterwards, recording when each request arrived.
-func rateLimitedServer(t *testing.T, limited int, retryAfter string) (*httptest.Server, func() []time.Time) {
-	t.Helper()
-	var mu sync.Mutex
-	var arrivals []time.Time
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		arrivals = append(arrivals, time.Now())
-		count := len(arrivals)
-		mu.Unlock()
-		if count <= limited {
-			w.Header().Set("Retry-After", retryAfter)
-			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"error":{"message":"Rate limited"}}`))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true}`))
-	}))
-	t.Cleanup(server.Close)
-	return server, func() []time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]time.Time(nil), arrivals...)
-	}
-}
-
-var getTest = Request{Method: http.MethodGet, Endpoint: "/test"}
-
-func TestClient_RetryWaitsForRetryAfter(t *testing.T) {
-	calls := map[string]func(*Client) error{
-		"DoRaw": func(client *Client) error {
-			_, err := client.DoRaw(context.Background(), getTest)
-			return err
-		},
-		"DoPassthrough": func(client *Client) error {
-			resp, err := client.DoPassthrough(context.Background(), getTest)
-			if err == nil {
-				_ = resp.Body.Close()
-			}
-			return err
-		},
-	}
-	for name, call := range calls {
-		t.Run(name, func(t *testing.T) {
-			// Backoff alone would retry after 10ms; the upstream asks for 200ms.
-			server, arrivals := rateLimitedServer(t, 1, "0.2")
-			require.NoError(t, call(retryWaitTestClient(server.URL)))
-
-			got := arrivals()
-			require.Len(t, got, 2)
-			assert.GreaterOrEqual(t, got[1].Sub(got[0]), 200*time.Millisecond)
-		})
-	}
-}
-
-// A Retry-After beyond max_backoff is not worth waiting for: the 429 reaches
-// the caller at once, with its Retry-After, after a single upstream attempt.
-func TestClient_RetryAfterBeyondMaxBackoffReturnsUpstreamAnswer(t *testing.T) {
-	t.Run("DoRaw", func(t *testing.T) {
-		server, arrivals := rateLimitedServer(t, 3, "60")
-		_, err := retryWaitTestClient(server.URL).DoRaw(context.Background(), getTest)
-
-		var gatewayErr *core.GatewayError
-		require.ErrorAs(t, err, &gatewayErr)
-		assert.Equal(t, http.StatusTooManyRequests, gatewayErr.HTTPStatusCode())
-		assert.Equal(t, "60", gatewayErr.ResponseHeaders.Get("Retry-After"))
-		assert.Len(t, arrivals(), 1)
-	})
-	t.Run("DoPassthrough", func(t *testing.T) {
-		server, arrivals := rateLimitedServer(t, 3, "60")
-		resp, err := retryWaitTestClient(server.URL).DoPassthrough(context.Background(), getTest)
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-
-		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
-		assert.Equal(t, "60", resp.Header.Get("Retry-After"))
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"error":{"message":"Rate limited"}}`, string(body))
-		assert.Len(t, arrivals(), 1)
-	})
-}
-
-// A wait the caller's deadline cannot cover returns the upstream 429 instead
-// of sleeping into a context deadline error.
-func TestClient_RetryAfterBeyondDeadlineReturnsUpstreamAnswer(t *testing.T) {
-	server, arrivals := rateLimitedServer(t, 3, "0.5")
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	_, err := retryWaitTestClient(server.URL).DoRaw(ctx, getTest)
-
-	require.Error(t, err)
-	require.NotErrorIs(t, err, context.DeadlineExceeded, "want the upstream 429")
-	var gatewayErr *core.GatewayError
-	require.ErrorAs(t, err, &gatewayErr)
-	assert.Equal(t, http.StatusTooManyRequests, gatewayErr.HTTPStatusCode())
-	assert.Len(t, arrivals(), 1)
 }

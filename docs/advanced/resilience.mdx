@@ -75,14 +75,16 @@ retry less than the table suggests:
   `Idempotency-Key` header.
 
 **Provider-requested waits** are honored. When a retryable response names a
-wait (`Retry-After`, `retry-after-ms`, or, on a `429`, the
-`x-ratelimit-reset-*` headers), the next attempt waits at least that long,
+wait (`Retry-After`, `retry-after-ms`, or, on a `429`,
+`x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` as a duration
+such as `6m0s` or in seconds), the next attempt waits at least that long,
 plus up to `jitter_factor` of it so that rejected requests do not all return
 at once. A wait longer than `max_backoff`, or longer than the remaining
-request deadline, is not retried: the provider's response, with its
-`Retry-After`, goes straight to the caller. With the defaults a request can
-spend up to 90 seconds in retry waits; lower `max_backoff` when your clients
-time out sooner.
+request deadline, is not retried: the provider's error goes straight to the
+caller. Passthrough requests return the provider's response unchanged,
+`Retry-After` included. With the defaults a request can spend up to 90
+seconds in retry waits; lower `max_backoff` when your clients time out
+sooner.
 
 **Idempotency keys** reach the provider. When a client sends an
 `Idempotency-Key` header, GoModel forwards it unchanged on the provider call

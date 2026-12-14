@@ -330,12 +330,12 @@ func explicitRetryAfter(headers http.Header) time.Duration {
 	}
 	if raw := strings.TrimSpace(headers.Get("Retry-After-Ms")); raw != "" {
 		if ms, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && ms > 0 {
-			return time.Duration(ms * float64(time.Millisecond))
+			return floatDuration(ms, time.Millisecond)
 		}
 	}
 	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
 		if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
-			return time.Duration(secs * float64(time.Second))
+			return floatDuration(secs, time.Second)
 		}
 		if ts, parseErr := http.ParseTime(raw); parseErr == nil {
 			if d := time.Until(ts); d > 0 {
@@ -346,13 +346,32 @@ func explicitRetryAfter(headers http.Header) time.Duration {
 	return 0
 }
 
+// durationHeader reads a reset header as a Go duration ("6m0s", as OpenAI
+// sends it) or as bare seconds ("42", as GoModel and others send it).
 func durationHeader(headers http.Header, key string) time.Duration {
-	if raw := strings.TrimSpace(headers.Get(key)); raw != "" {
-		if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
-			return d
-		}
+	raw := strings.TrimSpace(headers.Get(key))
+	if raw == "" {
+		return 0
+	}
+	if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
+		return floatDuration(secs, time.Second)
+	}
+	if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
+		return d
 	}
 	return 0
+}
+
+// floatDuration converts a positive count of unit to a Duration, saturating
+// instead of overflowing: an out-of-range float-to-int conversion is
+// implementation-defined and can turn a huge Retry-After negative, which
+// would read as no hint at all.
+func floatDuration(count float64, unit time.Duration) time.Duration {
+	d := count * float64(unit)
+	if d >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(d)
 }
 
 // completeScope is the standard terminal step for a request that has passed
