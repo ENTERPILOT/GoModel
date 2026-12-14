@@ -114,6 +114,7 @@ type DashboardConfigResponse struct {
 	LoggingEnabled        string `json:"LOGGING_ENABLED,omitempty"`
 	LoggingRetentionDays  string `json:"LOGGING_RETENTION_DAYS,omitempty"`
 	UsageEnabled          string `json:"USAGE_ENABLED,omitempty"`
+	UsageRetentionDays    string `json:"USAGE_RETENTION_DAYS,omitempty"`
 	BudgetsEnabled        string `json:"BUDGETS_ENABLED,omitempty"`
 	RateLimitsEnabled     string `json:"RATE_LIMITS_ENABLED,omitempty"`
 	QuotaTemplatesEnabled string `json:"PER_CHILD_QUOTAS_ENABLED,omitempty"`
@@ -496,6 +497,7 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		LoggingEnabled:         strings.TrimSpace(values.LoggingEnabled),
 		LoggingRetentionDays:   strings.TrimSpace(values.LoggingRetentionDays),
 		UsageEnabled:           strings.TrimSpace(values.UsageEnabled),
+		UsageRetentionDays:     strings.TrimSpace(values.UsageRetentionDays),
 		BudgetsEnabled:         strings.TrimSpace(values.BudgetsEnabled),
 		RateLimitsEnabled:      strings.TrimSpace(values.RateLimitsEnabled),
 		QuotaTemplatesEnabled:  strings.TrimSpace(values.QuotaTemplatesEnabled),

@@ -205,10 +205,12 @@ class McpServersState {
   }
 }
 
-// Activity calendar data: always the trailing 365 days regardless of the
-// selected reporting window. That series only changes when the day rolls
-// over, when the effective timezone changes, or when the credential changes,
-// so switching the reporting window must not ask for it again.
+// Activity calendar data: the trailing year, clamped to usage retention,
+// regardless of the selected reporting window. That series only changes when
+// the day rolls over, the effective timezone changes, the credential changes
+// or retention changes, so switching the reporting window must not ask for it
+// again. When the reporting window already covers the calendar range, the
+// chart's daily series is reused instead of fetching the same days twice.
 class CalendarState {
   data = $state([]);
   mode = $state("tokens");
@@ -219,26 +221,43 @@ class CalendarState {
 
   // ensureLoaded fetches the calendar only when its data is missing or
   // belongs to another scope.
-  async ensureLoaded() {
+  async ensureLoaded(windowDays) {
     const key = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
       timezone.currentDateKey(),
+      windowDays,
     );
     if (!calendarNeedsLoad(this.loadedKey, key)) return;
-    await this.load(key);
+    await this.load(key, windowDays);
   }
 
-  async load(key) {
+  // adopt marks a series that already covers the calendar window as loaded,
+  // so a visible calendar never fetches a window the page just fetched.
+  adopt(data, windowDays) {
+    if (!Array.isArray(data)) return;
+    this.data = data;
+    this.loadedKey = calendarLoadKey(
+      auth.generation,
+      timezone.effectiveTimezone(),
+      timezone.currentDateKey(),
+      windowDays,
+    );
+  }
+
+  async load(key, windowDays) {
     if (this.#controller) this.#controller.abort();
     const controller = new AbortController();
     this.#controller = controller;
     this.loading = true;
     try {
-      const result = await getJSON("/admin/usage/daily?days=365&interval=daily", {
-        label: "calendar",
-        signal: controller.signal,
-      });
+      const result = await getJSON(
+        "/admin/usage/daily?days=" + windowDays + "&interval=daily",
+        {
+          label: "calendar",
+          signal: controller.signal,
+        },
+      );
       if (result.stale || controller.signal.aborted) return;
       if (!result.ok) {
         this.data = [];

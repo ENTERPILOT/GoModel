@@ -21,12 +21,33 @@ const CALENDAR_LEVELS = 10;
 // Exponent (<1) for the intensity scale; see calendarLevel() for rationale.
 const CALENDAR_SCALE_EXPONENT = 0.7;
 
-// The calendar covers the trailing 365 days in the caller's timezone for the
-// caller's credential. A new day, a different timezone or a different
-// credential moves the series it shows; switching the reporting window does
-// not, so the overview must not ask for it again then.
-export function calendarLoadKey(generation, timeZone, dayKey) {
-  return generation + "|" + timeZone + "|" + dayKey;
+// The calendar covers the trailing year in the caller's timezone for the
+// caller's credential, but only as far back as usage retention keeps rows:
+// older days can never have data. A new day, a different timezone, a
+// different credential or a different retention window moves the series it
+// shows; switching the reporting window does not, so the overview must not
+// ask for it again then.
+export const CALENDAR_MAX_DAYS = 365;
+
+export function calendarWindowDays(retentionDays) {
+  const days = Number(retentionDays);
+  if (!Number.isFinite(days) || days <= 0) return CALENDAR_MAX_DAYS;
+  return Math.min(CALENDAR_MAX_DAYS, Math.floor(days));
+}
+
+export function calendarLoadKey(generation, timeZone, dayKey, windowDays = CALENDAR_MAX_DAYS) {
+  return generation + "|" + timeZone + "|" + dayKey + "|" + windowDays;
+}
+
+// calendarReusesDaily reports whether the loaded daily series already covers
+// the calendar window, so the calendar needs no request of its own. Only the
+// daily interval yields one point per day; a custom range or a coarser
+// interval cannot stand in for the calendar.
+export function calendarReusesDaily(range, windowDays) {
+  if (!range || range.interval !== "daily") return false;
+  if (range.customStartDate || range.customEndDate) return false;
+  const days = Number(range.days);
+  return Number.isFinite(days) && days >= windowDays;
 }
 
 export function calendarNeedsLoad(loadedKey, loadKey) {

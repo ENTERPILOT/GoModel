@@ -5,6 +5,9 @@
   import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
+  import { dateRange } from "$lib/stores/dateRange.svelte.js";
+  import { usageData } from "$lib/stores/usageData.svelte.js";
   import { calendarState } from "./overviewState.svelte.js";
   import {
     buildCalendarGrid,
@@ -14,45 +17,70 @@
     calendarTooltipText,
     calendarLoadKey,
     calendarNeedsLoad,
+    calendarReusesDaily,
+    calendarWindowDays,
   } from "./calendarLogic.js";
   import * as m from "$lib/paraglide/messages.js";
 
   let tooltip = $state({ show: false, x: 0, y: 0, text: "" });
 
   const todayKey = $derived(timezone.currentDateKey());
+  // Never ask for more days than usage retention keeps; older days are gone.
+  const windowDays = $derived(calendarWindowDays(runtimeConfig.usageRetentionDays()));
+  // The chart's daily series already covers the calendar window, so reuse it.
+  const reusesDaily = $derived(calendarReusesDaily(dateRange, windowDays));
   const weeks = $derived(
     buildCalendarGrid(calendarState.data, calendarState.mode, todayKey),
   );
   const monthLabels = $derived(calendarMonthLabels(todayKey));
 
-  // The calendar covers the trailing 365 days, the heaviest query on the
-  // overview. It loads when the section scrolls into view, so it never
-  // competes with the summary cards for the server.
+  // The calendar is the heaviest query on the overview. It loads when the
+  // section scrolls into view, so it never competes with the summary cards
+  // for the server, and it fetches nothing at all when the chart already
+  // covers the same days.
+  function ensureCalendar() {
+    if (reusesDaily) {
+      // The chart is still loading: its effect adopts the series once it
+      // lands. Adopting an empty placeholder now would suppress that.
+      if (!usageData.loading) calendarState.adopt(usageData.daily, windowDays);
+      return;
+    }
+    void calendarState.ensureLoaded(windowDays);
+  }
+
   function loadWhenVisible(node) {
     if (typeof IntersectionObserver === "undefined") {
-      void calendarState.ensureLoaded();
+      ensureCalendar();
       return;
     }
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
-      void calendarState.ensureLoaded();
+      ensureCalendar();
     });
     observer.observe(node);
     return () => observer.disconnect();
   }
 
-  // A new day, a timezone override or a new credential moves the series the
-  // calendar covers: reload it once it has been on screen.
+  // Keep the reused series in step with the chart while it covers the window.
+  $effect(() => {
+    if (!reusesDaily || usageData.loading) return;
+    calendarState.adopt(usageData.daily, windowDays);
+  });
+
+  // A new day, a timezone override, a new credential or a different retention
+  // window moves the series the calendar covers: reload it once it has been
+  // on screen.
   $effect(() => {
     const key = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
       todayKey,
+      windowDays,
     );
     if (!calendarState.loadedKey) return;
     if (!calendarNeedsLoad(calendarState.loadedKey, key)) return;
-    void calendarState.ensureLoaded();
+    ensureCalendar();
   });
 
   function showTooltip(event, day) {
@@ -73,7 +101,7 @@
 <div class="contribution-calendar-section" {@attach loadWhenVisible}>
   <div class="contribution-calendar-header">
     <h3>{m.overview_activity()}</h3>
-    {#if calendarState.loading && calendarState.data.length === 0}
+    {#if (calendarState.loading || (reusesDaily && usageData.loading)) && calendarState.data.length === 0}
       <Spinner size={14} label={m.overview_loading_activity()} />
     {/if}
     <SegmentedControl
