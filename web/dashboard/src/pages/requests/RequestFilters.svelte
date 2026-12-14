@@ -204,21 +204,26 @@
   @media (max-width: 768px) {
     /* Requests page mobile */
     .request-log-toolbar {
-        gap: 8px;
-      }
+      gap: 8px;
+    }
 
     .request-log-filter-row {
-        grid-template-columns: 1fr;
-      }
+      grid-template-columns: 1fr;
+    }
 
-    .request-log-filter-row :global(.filter-input-wrap), .request-log-filter-row :global(.filter-input), .request-log-filter-select, .request-log-filter-row :global(.btn) {
-        grid-column: auto;
-      }
+    .request-log-filter-row :global(.filter-input-wrap),
+    .request-log-filter-row :global(.filter-input),
+    .request-log-filter-select,
+    .request-log-filter-row-controls .request-log-filter-select,
+    .request-log-filter-row-controls .request-log-type-filter,
+    .request-log-filter-row :global(.btn) {
+      grid-column: auto;
+    }
 
     /* The field selector stacks above the search input. */
     .request-log-filter-row-search .request-log-search-field,
     .request-log-filter-row-search :global(.filter-input-wrap) {
-        grid-column: 1 / -1;
-      }
+      grid-column: 1 / -1;
+    }
   }
 </style>
