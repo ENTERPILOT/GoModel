@@ -38,6 +38,14 @@ type LiveEventPublisher interface {
 	PublishUsageEvent(eventType string, entry *UsageEntry)
 }
 
+// RouteOrigin identifies the virtual model, ext.RouteEngine strategy, and
+// executed catalog model ID for a request's ResolvedRoutePlan.
+type RouteOrigin struct {
+	Source   string
+	Strategy string
+	Model    string
+}
+
 // UsageEntry represents a single token usage record.
 type UsageEntry struct {
 	// ID is a unique identifier for this usage entry (UUID)
@@ -95,6 +103,13 @@ type UsageEntry struct {
 	// the answering Model (e.g. gpt-4o-mini answered as gpt-4o-mini-2024-07-18).
 	// Markup selection prefers it, as pricing does. Not persisted.
 	RoutedModel string `json:"-" bson:"-"`
+
+	// RouteOrigin records the owning virtual model, ext.RouteEngine strategy,
+	// and executed catalog model ID for the request's ResolvedRoutePlan so
+	// optional ext.RouteUsageObserver hooks receive post-execution cache usage.
+	// Kept as a nil pointer on unrouted traffic to avoid allocating route
+	// metadata strings on unrouted requests. Not persisted.
+	RouteOrigin *RouteOrigin `json:"-" bson:"-"`
 
 	// Operation is the GenAI operation of the provider call that served the
 	// entry (core.GenAIOperation), so token metrics name the same operation

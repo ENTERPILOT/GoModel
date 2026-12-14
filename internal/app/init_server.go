@@ -79,6 +79,7 @@ func (b *bootstrap) initServerDependencies() error {
 	if app.rateLimits.Service != nil {
 		b.serverUsageLogger = ratelimit.NewUsageTap(b.serverUsageLogger, app.rateLimits.Service)
 	}
+	b.serverUsageLogger = wrapUsageLoggerForRouteEngines(b.serverUsageLogger, b.routeEngines, appCfg.Usage.Enabled)
 
 	// Initialize the MCP gateway (aggregated upstream MCP servers behind /mcp).
 	if appCfg.MCP.Enabled {

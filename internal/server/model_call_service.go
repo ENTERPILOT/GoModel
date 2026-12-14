@@ -140,6 +140,11 @@ func (s *modelCallService) logUsage(ctx context.Context, route modelCallRoute, e
 	entry.SessionID = core.SessionIDFromContext(ctx)
 	entry.AuthKeyID = core.GetAuthKeyID(ctx)
 	entry.Labels = core.RequestLabelsFromContext(ctx)
+	if route.routePlan != nil {
+		if src, strat := strings.TrimSpace(route.routePlan.OwnerSource), strings.TrimSpace(route.routePlan.Strategy); src != "" || strat != "" {
+			entry.RouteOrigin = &usage.RouteOrigin{Source: src, Strategy: strat}
+		}
+	}
 	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
 		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
 		actualType := strings.TrimSpace(route.providerType)

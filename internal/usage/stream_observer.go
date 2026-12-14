@@ -9,26 +9,32 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
+type streamRoutingInfo struct {
+	source         string
+	strategy       string
+	baselineModel  string
+	classifierCost float64
+}
+
 // StreamUsageObserver extracts usage data from parsed SSE JSON payloads.
 type StreamUsageObserver struct {
-	logger          LoggerInterface
-	pricingResolver PricingResolver
-	cachedEntry     *UsageEntry
-	model           string
-	provider        string
-	providerName    string
-	requestID       string
-	endpoint        string
-	userPath        string
-	sessionID       string
-	authKeyID       string
-	labels          []string
-	operation       *core.GenAIOperation
-	rewriteSaved          int
-	routingBaselineModel  string
-	routingClassifierCost float64
-	outputTokenCounter    *atomic.Int64
-	costReport            *CostReport
+	logger             LoggerInterface
+	pricingResolver    PricingResolver
+	cachedEntry        *UsageEntry
+	model              string
+	provider           string
+	providerName       string
+	requestID          string
+	endpoint           string
+	userPath           string
+	sessionID          string
+	authKeyID          string
+	labels             []string
+	operation          *core.GenAIOperation
+	rewriteSaved       int
+	routing            *streamRoutingInfo
+	outputTokenCounter *atomic.Int64
+	costReport         *CostReport
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -111,14 +117,39 @@ func (o *StreamUsageObserver) SetRewriteTokensSaved(tokensSaved int) {
 	o.rewriteSaved = tokensSaved
 }
 
+// SetRouteOrigin records the virtual model source and ext.RouteEngine strategy
+// that produced the request's routing plan for post-stream usage callbacks.
+func (o *StreamUsageObserver) SetRouteOrigin(source, strategy string) {
+	if o == nil {
+		return
+	}
+	source = strings.TrimSpace(source)
+	strategy = strings.TrimSpace(strategy)
+	if source == "" && strategy == "" {
+		return
+	}
+	if o.routing == nil {
+		o.routing = &streamRoutingInfo{}
+	}
+	o.routing.source = source
+	o.routing.strategy = strategy
+}
+
 // SetRoutingSavings attaches the routing baseline model and internal classifier
 // cost so the usage entry extracted from the stream computes net routing savings.
 func (o *StreamUsageObserver) SetRoutingSavings(baselineModel string, classifierCostUSD float64) {
 	if o == nil {
 		return
 	}
-	o.routingBaselineModel = strings.TrimSpace(baselineModel)
-	o.routingClassifierCost = classifierCostUSD
+	baselineModel = strings.TrimSpace(baselineModel)
+	if baselineModel == "" && classifierCostUSD == 0 {
+		return
+	}
+	if o.routing == nil {
+		o.routing = &streamRoutingInfo{}
+	}
+	o.routing.baselineModel = baselineModel
+	o.routing.classifierCost = classifierCostUSD
 }
 
 // SetOutputTokenCounter attaches an atomic counter updated with observed output
@@ -191,7 +222,7 @@ func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
 		// or recreated during pricing recalculation.
 		if o.cachedEntry != nil {
 			o.cachedEntry.RoutingCostSaved = nil
-			if o.routingBaselineModel != "" {
+			if o.routing != nil && o.routing.baselineModel != "" {
 				if o.cachedEntry.RawData == nil {
 					o.cachedEntry.RawData = make(map[string]any, 1)
 				}
@@ -349,7 +380,7 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
-	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 {
+	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData) {
 		return nil
 	}
 	if len(rawData) == 0 {
@@ -371,6 +402,12 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	if entry != nil {
 		entry.ProviderName = o.providerName
 		entry.RoutedModel = strings.TrimSpace(o.model)
+		if o.routing != nil && (o.routing.source != "" || o.routing.strategy != "") {
+			entry.RouteOrigin = &RouteOrigin{
+				Source:   o.routing.source,
+				Strategy: o.routing.strategy,
+			}
+		}
 		entry.Operation = o.operation.Name()
 		entry.UserPath = o.userPath
 		entry.SessionID = o.sessionID
@@ -390,14 +427,14 @@ func (o *StreamUsageObserver) applySavingsAndCounter(entry *UsageEntry, pricing 
 		return
 	}
 	ApplyRewriteSavings(entry, o.rewriteSaved, pricing)
-	if o.routingBaselineModel != "" {
-		baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routingBaselineModel, o.pricingProvider())
+	if o.routing != nil && o.routing.baselineModel != "" {
+		baselinePricing := ResolveRoutingBaselinePricing(o.pricingResolver, o.routing.baselineModel, o.pricingProvider())
 		actualType := o.provider
 		if o.providerName != "" && strings.EqualFold(o.provider, o.providerName) {
 			actualType = ResolveCanonicalProviderType(o.pricingResolver, o.providerName)
 		}
-		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routingBaselineModel, actualType)
-		ApplyRoutingSavings(entry, o.routingBaselineModel, baselinePricing, o.routingClassifierCost, baselineType, actualType)
+		baselineType := ResolveRoutingBaselineProviderType(o.pricingResolver, o.routing.baselineModel, actualType)
+		ApplyRoutingSavings(entry, o.routing.baselineModel, baselinePricing, o.routing.classifierCost, baselineType, actualType)
 	}
 	if o.outputTokenCounter != nil {
 		completed := completeOutputTokens(o.provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
@@ -592,4 +629,19 @@ func numericUsageValue(value any) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// hasAdditiveCacheUsageTokens reports whether rawData carries Anthropic-style
+// additive cache token counts that can be nonzero even when uncached
+// input_tokens is 0 (e.g. a 100%-cached message_start event).
+func hasAdditiveCacheUsageTokens(rawData map[string]any) bool {
+	for _, key := range []string{
+		"cache_read_input_tokens",
+		"cache_creation_input_tokens",
+	} {
+		if n, ok := numericUsageValue(rawData[key]); ok && n > 0 {
+			return true
+		}
+	}
+	return false
 }
