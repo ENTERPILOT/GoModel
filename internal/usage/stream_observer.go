@@ -637,6 +637,9 @@ func hasCacheUsageTokens(rawData map[string]any) bool {
 		"cache_creation_input_tokens",
 		"prompt_cached_tokens",
 		"cached_tokens",
+		"prompt_cache_hit_tokens",
+		"cache_write_input_tokens",
+		"prompt_cache_write_tokens",
 	} {
 		if n, ok := numericUsageValue(rawData[key]); ok && n > 0 {
 			return true

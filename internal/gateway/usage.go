@@ -24,7 +24,11 @@ func (o *InferenceOrchestrator) logUsage(
 	model, providerType, providerName string,
 	extractFn func(*core.ModelPricing) *usage.UsageEntry,
 ) {
-	o.logUsageWithExecutedModel(ctx, workflow, model, "", providerType, providerName, extractFn)
+	executedModel := ""
+	if workflow != nil && workflow.Resolution != nil {
+		executedModel = strings.TrimSpace(workflow.Resolution.ResolvedSelector.Model)
+	}
+	o.logUsageWithExecutedModel(ctx, workflow, model, executedModel, providerType, providerName, extractFn)
 }
 
 func (o *InferenceOrchestrator) logUsageWithExecutedModel(
