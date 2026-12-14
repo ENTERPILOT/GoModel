@@ -150,6 +150,21 @@
   "usage_interval_yearly": "Yearly",
   "usage_loading": "Loading usage",
   "usage_title": "Usage Analytics",
+  "usage_retention_help_label": "Retention help",
+  "usage_retention_help": "To change the retention period, set USAGE_RETENTION_DAYS (environment variable) or usage.retention_days (config.yaml) and restart the gateway. The default is 90 days; 0 keeps usage logs forever.",
+  "usage_retention_prefix_indefinite": "Usage logs are retained ",
+  "usage_retention_prefix_days": "Usage logs are retained for ",
+  "usage_retention_indefinitely": "indefinitely",
+  "usage_retention_days": [
+    {
+      "declarations": ["input count", "local count_plural = count: plural"],
+      "selectors": ["count_plural"],
+      "match": {
+        "count_plural=one": "{count} day",
+        "count_plural=*": "{count} days"
+      }
+    }
+  ],
   "usage_mode_label": "Usage mode",
   "usage_filters_label": "Usage data filters",
   "usage_filter_model": "Filter by model",
