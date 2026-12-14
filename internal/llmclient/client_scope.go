@@ -372,9 +372,10 @@ func (c *Client) failAfterRetries(scope requestScope) error {
 
 // waitForRetryAttempt sleeps for the per-attempt backoff (a no-op for
 // attempt 0) and finalises the scope if the context cancels mid-wait. The
-// caller should return early when this returns a non-nil error.
-func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, attempt int) error {
-	if err := c.waitForRetry(ctx, attempt); err != nil {
+// caller should return early when this returns a non-nil error. retryAfter is
+// the wait the previous response asked for, or 0.
+func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, attempt int, retryAfter time.Duration) error {
+	if err := c.waitForRetry(ctx, attempt, retryAfter); err != nil {
 		c.finishRequest(scope, 0, err)
 		return err
 	}
@@ -425,13 +426,20 @@ func (c *Client) maxAttempts() int {
 	return maxAttempts
 }
 
-func (c *Client) waitForRetry(ctx context.Context, attempt int) error {
+func (c *Client) waitForRetry(ctx context.Context, attempt int, retryAfter time.Duration) error {
 	if attempt <= 0 {
 		return nil
 	}
+	wait := c.calculateBackoff(attempt)
+	// An upstream that names a wait is not ready sooner: retrying early burns an
+	// attempt on a response that cannot succeed. MaxBackoff still bounds the
+	// wait, so a long or hostile Retry-After cannot stall the request.
+	if retryAfter > wait {
+		wait = min(retryAfter, max(c.config.Retry.MaxBackoff, wait))
+	}
 	// A stopped timer releases its resources immediately; time.After would
 	// keep the timer alive until it fires even after the context is cancelled.
-	timer := time.NewTimer(c.calculateBackoff(attempt))
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

@@ -33,7 +33,7 @@ you need.
 | `scope` | `provider` | Breaker isolation: `provider` or `model` |
 | `max_retries`       | `3`     | Maximum retry attempts per request             |
 | `initial_backoff`   | `1s`    | First retry wait                               |
-| `max_backoff`       | `30s`   | Upper cap on retry wait                        |
+| `max_backoff`       | `30s`   | Upper cap on retry wait, also for a wait the provider requests with `Retry-After` |
 | `backoff_factor`    | `2.0`   | Exponential multiplier between retries         |
 | `jitter_factor`     | `0.1`   | Random jitter as a fraction of the backoff     |
 | `enabled`           | `true`  | Switches the circuit breaker on or off         |
