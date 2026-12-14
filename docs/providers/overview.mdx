@@ -210,8 +210,11 @@ support, not every individual model capability exposed by an upstream provider.
   hosted MCP server can be exposed with `mcp.provider_servers` (see
   [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
 - **Kunavo** — set `KUNAVO_API_KEY` to an inference key. GoModel defaults to
-  `https://api.kunavo.com/v1`. Use the exact ID from `/v1/models` for a model
-  whose `kunavo.endpoint` is `chat`. Both chat completions and Responses go
+  `https://api.kunavo.com/v1`. For chat, request Kunavo’s upstream catalog at
+  `GET https://api.kunavo.com/v1/models` with your inference key. Choose the
+  exact `id` of an entry whose `kunavo.endpoint` is `chat`. In GoModel’s own
+  `/v1/models`, look for `chat` in `metadata.modes` instead.
+  Both chat completions and Responses go
   directly to their upstream endpoints, including streaming. Discovery skips
   media models and includes embeddings only when the catalog lists an
   `embedding` model. To forward Claude Messages through `/p/kunavo/messages`,
