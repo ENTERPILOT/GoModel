@@ -380,7 +380,7 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
-	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasCacheUsageTokens(rawData) {
+	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData) {
 		return nil
 	}
 	if len(rawData) == 0 {
@@ -631,14 +631,13 @@ func numericUsageValue(value any) (int, bool) {
 	}
 }
 
-func hasCacheUsageTokens(rawData map[string]any) bool {
+// hasAdditiveCacheUsageTokens reports whether rawData carries Anthropic-style
+// additive cache token counts that can be nonzero even when uncached
+// input_tokens is 0 (e.g. a 100%-cached message_start event).
+func hasAdditiveCacheUsageTokens(rawData map[string]any) bool {
 	for _, key := range []string{
 		"cache_read_input_tokens",
 		"cache_creation_input_tokens",
-		"prompt_cached_tokens",
-		"cached_tokens",
-		"prompt_cache_hit_tokens",
-		"prompt_cache_write_tokens",
 	} {
 		if n, ok := numericUsageValue(rawData[key]); ok && n > 0 {
 			return true
