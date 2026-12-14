@@ -43,7 +43,7 @@ Unter [Aufschläge und abgerechnete Kosten](/de/features/cost-tracking#aufschlä
 
 ## Budgets auf abgerechnete Kosten
 
-Setzen Sie `cost_basis: billed` für ein Budget (bei aktiviertem `pricing.markups_enabled: true` und vorhandenem Entitlement `billing`), damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
+Setzen Sie `cost_basis: billed` für ein Budget (erfordert `pricing.markups_enabled: true` und das Entitlement `billing`; `per_child: true` erfordert zusätzlich `quota_templates` – beides ist im `pro`-Paket enthalten), damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
 
 ```yaml
 budgets:

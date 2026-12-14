@@ -43,7 +43,7 @@ Zobacz [Narzuty i koszt rozliczeniowy](/pl/features/cost-tracking#narzuty-i-kosz
 
 ## Budżety na koszcie rozliczeniowym
 
-Ustaw `cost_basis: billed` w budżecie (przy włączonym `pricing.markups_enabled: true` i uprawnieniu `billing`), aby limity wydatków śledziły `billed_cost` zamiast kosztu providera:
+Ustaw `cost_basis: billed` w budżecie (wymaga `pricing.markups_enabled: true` i uprawnienia `billing`; użycie `per_child: true` wymaga także `quota_templates` — oba są zawarte w pakiecie `pro`), aby limity wydatków śledziły `billed_cost` zamiast kosztu providera:
 
 ```yaml
 budgets:

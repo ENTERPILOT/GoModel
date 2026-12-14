@@ -1,13 +1,13 @@
 ---
 title: "Realtime API"
-description: "Proxy realtime speech-to-speech (OpenAI, xAI, Azure OpenAI), live translation (OpenAI, Gemini), and realtime transcription (OpenAI, ElevenLabs) over WebSocket and WebRTC."
+description: "Proxy realtime speech-to-speech (OpenAI, xAI, Azure OpenAI over WebSocket and WebRTC), live translation (OpenAI over WebSocket/WebRTC, Gemini over WebSocket), and realtime transcription (OpenAI over WebSocket/WebRTC, ElevenLabs over WebSocket)."
 icon: "radio"
 keywords: ["realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "live translation", "transcription"]
 ---
 
 ## Overview
 
-GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions and gateway-created WebRTC calls (via a sideband observer); ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
+GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions, and on a best-effort basis for gateway-created WebRTC calls (the sideband observer attaches in the background after call creation; if it fails to attach, the call still succeeds without recording usage). Ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
 
 Realtime endpoints are enabled by default (`REALTIME_ENABLED=true`). Set `REALTIME_ENABLED=false` to disable them:
 

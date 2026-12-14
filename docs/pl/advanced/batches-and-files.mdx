@@ -9,7 +9,7 @@ keywords: ["batches", "zadania wsadowe", "files", "pliki", "/v1/batches", "/v1/f
 
 GoModel udostępnia kompatybilne z OpenAI endpointy **Files** (`/v1/files`) oraz **Batches** (`/v1/batches`), a także kompatybilne z Anthropic **Message Batches** (`/v1/messages/batches`). Metadane zadań wsadowych i rekordy plików są utrwalane w skonfigurowanym magazynie danych (SQLite, PostgreSQL lub MongoDB), dzięki czemu zadania pozostają widoczne po restartach i na wszystkich replikach.
 
-Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) co inferencja synchroniczna, a elementy zadań wsadowych egzekwują listy dozwolonych modeli oraz śledzenie zużycia i kosztów.
+Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) co inferencja synchroniczna. Elementy zadań wsadowych egzekwują listy dozwolonych modeli przed wysłaniem, a wpisy zużycia i kosztów dla poszczególnych elementów są zapisywane dopiero wtedy, gdy klient pobierze wyniki zadania (samo odpytywanie statusu zadania ich nie zapisuje).
 
 ## Files API kompatybilne z OpenAI
 
@@ -21,7 +21,7 @@ Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem
 | `/v1/files/{id}` | `DELETE` | Usuń plik |
 | `/v1/files/{id}/content` | `GET` | Strumieniuj surową zawartość pliku |
 
-Prześlij wejściowy plik JSONL przed utworzeniem zadania wsadowego OpenAI opartego na pliku. Gdy skonfigurowano więcej niż jednego providera obsługującego pliki, przekaż `?provider=<nazwa>`, aby wybrać docelowego providera:
+Prześlij wejściowy plik JSONL przed utworzeniem zadania wsadowego OpenAI opartego na pliku. Gdy skonfigurowano więcej niż jednego providera obsługującego pliki, przekaż `?provider=<typ>`, aby wybrać docelowy typ providera (na przykład `openai`; parametr wskazuje typ providera, a nie nazwę konkretnej instancji):
 
 ```bash
 curl "http://localhost:8080/v1/files?provider=openai" \

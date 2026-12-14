@@ -43,7 +43,7 @@ pricing:
 
 ## 基于计费成本的预算
 
-在预算上设置 `cost_basis: billed`（需要启用 `pricing.markups_enabled: true` 并具备 `billing` 授权），使支出上限跟踪 `billed_cost` 而非提供商成本：
+在预算上设置 `cost_basis: billed`（需要启用 `pricing.markups_enabled: true` 并具备 `billing` 授权；使用 `per_child: true` 还需具备 `quota_templates` 授权，两者均包含在 `pro` 套件中），使支出上限跟踪 `billed_cost` 而非提供商成本：
 
 ```yaml
 budgets:

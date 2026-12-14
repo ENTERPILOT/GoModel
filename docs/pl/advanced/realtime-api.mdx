@@ -1,13 +1,13 @@
 ---
 title: "Realtime API"
-description: "Pośrednicz w sesjach mowy na mowę (OpenAI, xAI, Azure OpenAI), tłumaczenia na żywo (OpenAI, Gemini) oraz transkrypcji w czasie rzeczywistym (OpenAI, ElevenLabs) przez WebSocket i WebRTC."
+description: "Pośrednicz w sesjach mowy na mowę (OpenAI, xAI, Azure OpenAI przez WebSocket i WebRTC), tłumaczenia na żywo (OpenAI przez WebSocket/WebRTC, Gemini tylko przez WebSocket) oraz transkrypcji w czasie rzeczywistym (OpenAI przez WebSocket/WebRTC, ElevenLabs tylko przez WebSocket)."
 icon: "radio"
 keywords: ["realtime", "czas rzeczywisty", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "tłumaczenie na żywo", "live translation", "transkrypcja", "transcription"]
 ---
 
 ## Przegląd
 
-GoModel pośredniczy w sesjach audio w czasie rzeczywistym zarówno przez **WebSocket**, jak i **WebRTC**, stosując uwierzytelnianie kluczem API, ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) i kontrolę dostępu do modeli. Zużycie jest śledzone dla sesji WebSocket oraz połączeń WebRTC utworzonych przez gateway (poprzez obserwatora sideband); sesje korzystające z efemerycznych sekretów `client_secrets` łączą się bezpośrednio z providerem, więc gateway nie obserwuje ich zużycia.
+GoModel pośredniczy w sesjach audio w czasie rzeczywistym zarówno przez **WebSocket**, jak i **WebRTC**, stosując uwierzytelnianie kluczem API, ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) i kontrolę dostępu do modeli. Zużycie jest śledzone dla sesji WebSocket oraz w trybie best-effort dla połączeń WebRTC utworzonych przez gateway (obserwator sideband podpina się w tle po utworzeniu połączenia; jeśli to się nie powiedzie, połączenie nadal działa bez zapisu zużycia). Sesje korzystające z efemerycznych sekretów `client_secrets` łączą się bezpośrednio z providerem, więc gateway nie obserwuje ich zużycia.
 
 Endpointy realtime są domyślnie włączone (`REALTIME_ENABLED=true`). Ustaw `REALTIME_ENABLED=false`, aby je wyłączyć:
 

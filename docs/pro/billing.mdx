@@ -43,7 +43,7 @@ See [Markups and billed cost](/features/cost-tracking#markups-and-billed-cost) f
 
 ## Budgets on billed cost
 
-Set `cost_basis: billed` on a budget (with `pricing.markups_enabled: true` and the `billing` entitlement) so spend limits track `billed_cost` rather than provider cost:
+Set `cost_basis: billed` on a budget (requires `pricing.markups_enabled: true` and the `billing` entitlement; `per_child: true` also requires `quota_templates`, both included in the `pro` bundle) so spend limits track `billed_cost` rather than provider cost:
 
 ```yaml
 budgets:

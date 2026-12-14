@@ -9,7 +9,7 @@ keywords: ["批处理", "文件", "异步", "batches", "files", "/v1/batches", "
 
 GoModel 提供兼容 OpenAI 的 **Files**（`/v1/files`）和 **Batches**（`/v1/batches`）端点，以及兼容 Anthropic 的 **Message Batches**（`/v1/messages/batches`）端点。批处理元数据和文件记录会通过您配置的存储后端（SQLite、PostgreSQL 或 MongoDB）持久化，因此任务在重启和多个副本之间仍可查询。
 
-每个请求都会经过与同步推理相同的身份认证和[用户路径](/zh/features/user-path)作用域限制，且批处理条目会执行模型访问允许列表检查与用量/成本追踪。
+每个请求都会经过与同步推理相同的身份认证和[用户路径](/zh/features/user-path)作用域限制。批处理条目会在提交前执行模型访问允许列表检查，且逐条用量与成本记录仅在客户端获取批处理结果时写入（仅轮询批处理状态不会写入）。
 
 ## 兼容 OpenAI 的 Files API
 
@@ -21,7 +21,7 @@ GoModel 提供兼容 OpenAI 的 **Files**（`/v1/files`）和 **Batches**（`/v1
 | `/v1/files/{id}` | `DELETE` | 删除文件 |
 | `/v1/files/{id}/content` | `GET` | 流式获取原始文件内容 |
 
-在创建基于文件的 OpenAI 批处理之前，先上传 JSONL 输入文件。配置了多个支持文件的提供商时，请传入 `?provider=<name>` 指定目标提供商：
+在创建基于文件的 OpenAI 批处理之前，先上传 JSONL 输入文件。配置了多个支持文件的提供商时，请传入 `?provider=<type>` 指定目标提供商类型（例如 `openai`；该参数选择提供商类型而非单个实例名称）：
 
 ```bash
 curl "http://localhost:8080/v1/files?provider=openai" \

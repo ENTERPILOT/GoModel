@@ -1,13 +1,13 @@
 ---
 title: "Realtime-API"
-description: "Leiten Sie Realtime-Sprach-zu-Sprach-Sessions (OpenAI, xAI, Azure OpenAI), Live-Übersetzungen (OpenAI, Gemini) und Realtime-Transkriptionen (OpenAI, ElevenLabs) über WebSocket und WebRTC weiter."
+description: "Leiten Sie Realtime-Sprach-zu-Sprach-Sessions (OpenAI, xAI, Azure OpenAI über WebSocket und WebRTC), Live-Übersetzungen (OpenAI über WebSocket/WebRTC, Gemini nur über WebSocket) und Realtime-Transkriptionen (OpenAI über WebSocket/WebRTC, ElevenLabs nur über WebSocket) weiter."
 icon: "radio"
 keywords: ["Realtime", "realtime", "WebSocket", "websocket", "WebRTC", "/v1/realtime", "Sprach-zu-Sprache", "speech-to-speech", "Live-Übersetzung", "live translation", "Transkription", "transcription"]
 ---
 
 ## Übersicht
 
-GoModel leitet Realtime-Audio-Sessions sowohl über **WebSocket** als auch über **WebRTC** weiter – mit API-Key-Authentifizierung, [User-Path](/de/features/user-path)-Scoping und Modell-Zugriffskontrolle. Die Nutzung wird für WebSocket-Sessions und vom Gateway erstellte WebRTC-Calls (über einen Sideband-Observer) erfasst; temporäre `client_secrets`-Sessions verbinden sich direkt mit dem Provider, sodass das Gateway deren Session-Nutzung nicht beobachten kann.
+GoModel leitet Realtime-Audio-Sessions sowohl über **WebSocket** als auch über **WebRTC** weiter – mit API-Key-Authentifizierung, [User-Path](/de/features/user-path)-Scoping und Modell-Zugriffskontrolle. Die Nutzung wird für WebSocket-Sessions sowie nach Best-Effort-Prinzip für vom Gateway erstellte WebRTC-Calls erfasst (der Sideband-Observer verbindet sich nach der Call-Erstellung im Hintergrund; schlägt dies fehl, gelingt der Call dennoch ohne Nutzungserfassung). Temporäre `client_secrets`-Sessions verbinden sich direkt mit dem Provider, sodass das Gateway deren Session-Nutzung nicht beobachten kann.
 
 Die Realtime-Endpunkte sind standardmäßig aktiviert (`REALTIME_ENABLED=true`). Setzen Sie `REALTIME_ENABLED=false`, um sie zu deaktivieren:
 
