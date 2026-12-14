@@ -1,0 +1,62 @@
+---
+title: "Realtime API"
+description: "Pośrednicz w sesjach mowy na mowę (speech-to-speech), transkrypcji i tłumaczenia na żywo w czasie rzeczywistym przez WebSocket i WebRTC dla OpenAI, Gemini, xAI, Azure i ElevenLabs."
+icon: "radio"
+keywords: ["realtime", "czas rzeczywisty", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "tłumaczenie na żywo", "live translation", "transkrypcja", "transcription"]
+---
+
+## Przegląd
+
+GoModel pośredniczy w sesjach audio w czasie rzeczywistym zarówno przez **WebSocket**, jak i **WebRTC**, stosując to samo uwierzytelnianie kluczem API, ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path), kontrolę dostępu do modeli i śledzenie zużycia co przy inferencji HTTP.
+
+Włącz endpointy realtime za pomocą:
+
+```bash
+REALTIME_ENABLED=true
+```
+
+## Endpointy
+
+| Endpoint | Metoda | Przeznaczenie |
+| --- | --- | --- |
+| `/v1/realtime` | `GET` | Upgrade WebSocket do sesji speech-to-speech lub transkrypcji (`?model=...`, `?intent=transcription` lub kanał sideband `?call_id=...`) |
+| `/v1/realtime/calls` | `POST` | Wymiana SDP WebRTC (`application/sdp` z `?model=` lub multipart `sdp` + `session`) |
+| `/v1/realtime/client_secrets` | `POST` | Wystawienie efemerycznego sekretu klienta dla przeglądarek WebRTC, kierowanego według `session.model` |
+| `/v1/realtime/translations` | `GET` | Upgrade WebSocket do tłumaczenia mowy na żywo (odpowiednik `/v1/realtime?intent=translation`) |
+| `/v1/realtime/translations/calls` | `POST` | Wymiana SDP WebRTC dla sesji tłumaczenia |
+| `/v1/realtime/translations/client_secrets` | `POST` | Wystawienie efemerycznego sekretu klienta dla sesji tłumaczenia |
+
+Połączenia WebRTC są obsługiwane w **OpenAI**, **xAI** (dostępne zespołowo) i **Azure OpenAI** (wersja GA `v1`). GoModel podpina obserwatora sideband do tworzonych połączeń, dzięki czemu zdarzenia sesji i zużycie pozostają widoczne tam, gdzie jest to wspierane.
+
+## Tryby sesji
+
+### Speech-to-speech
+
+Połącz się bezpośrednio dowolnym klientem OpenAI Realtime WebSocket, kierując go na `ws://<host>:8080/v1/realtime?model=<model>` z poświadczeniem gatewaya w nagłówku `Authorization: Bearer <key>`.
+
+### Tłumaczenie mowy na żywo
+
+Połącz się z `/v1/realtime/translations` (lub `/v1/realtime?intent=translation`) dla modeli tłumaczących, takich jak OpenAI `gpt-realtime-translate` czy Gemini `gemini-3.5-live-translate-preview`:
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gpt-realtime-translate"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+Ramki OpenAI są przekazywane bez zmian, a GoModel tłumaczy protokół WebSocket Gemini Live Translate na ten sam kształt zdarzeń. Skierowanie sesji tłumaczenia do modelu, który nie obsługuje tłumaczenia, zwraca `400`.
+
+### Transkrypcja w czasie rzeczywistym
+
+Połącz się z `/v1/realtime?intent=transcription&model=<model>`. GoModel przypina model transkrypcji w ramach sesji do żądanego parametru `model` i tłumaczy protokoły specyficzne dla providerów, takie jak **ElevenLabs Scribe Realtime** (`scribe_v2_realtime`, `scribe_v3_live`), na standardowe zdarzenia transkrypcji OpenAI.
+
+## Zużycie i rozliczanie
+
+- **Sesje raportujące tokeny** (na przykład Gemini Live i większość modeli transkrypcji) zapisują raportowane przez providera zużycie tokenów lub sekund audio po zakończeniu sesji.
+- **Awaryjne naliczanie według czasu trwania audio**: gdy model tłumaczenia lub transkrypcji WebSocket pomija zdarzenia zużycia (jak sesje tłumaczenia OpenAI), GoModel nalicza przesyłane audio wejściowe według stawki modelu za sekundę wejścia.
+- **Media WebRTC**: ponieważ strumienie audio WebRTC płyną peer-to-peer poza gatewayem, gateway nie może mierzyć czasu trwania mediów w sesjach tłumaczenia i transkrypcji WebRTC.
+
+Mapowania zdarzeń specyficzne dla providerów opisują strony [Endpointy API](/pl/advanced/api-endpoints#sesje-tłumaczenia-w-czasie-rzeczywistym), [Gemini](/pl/providers/gemini#tłumaczenie-w-czasie-rzeczywistym) i [ElevenLabs](/pl/providers/elevenlabs).

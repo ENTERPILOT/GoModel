@@ -1,0 +1,72 @@
+---
+title: "批处理与文件 API"
+description: "通过 GoModel 运行异步 OpenAI 和 Anthropic 批处理任务并管理已上传的文件，同时具备统一的访问控制、护栏和用量统计。"
+icon: "layers"
+keywords: ["批处理", "文件", "异步", "batches", "files", "/v1/batches", "/v1/files", "/v1/messages/batches", "async", "OpenAI", "Anthropic"]
+---
+
+## 概览
+
+GoModel 提供兼容 OpenAI 的 **Files**（`/v1/files`）和 **Batches**（`/v1/batches`）端点，以及兼容 Anthropic 的 **Message Batches**（`/v1/messages/batches`）端点。批处理元数据和文件记录会通过您配置的存储后端（SQLite、PostgreSQL 或 MongoDB）持久化，因此任务在重启和多个副本之间仍可查询。
+
+每个请求都会经过与同步推理相同的身份认证、[用户路径](/zh/features/user-path)作用域限制、模型访问允许列表和成本追踪。
+
+## 兼容 OpenAI 的 Files API
+
+| 端点 | 方法 | 用途 |
+| --- | --- | --- |
+| `/v1/files` | `POST` | 上传文件（multipart 表单） |
+| `/v1/files` | `GET` | 列出已存储的文件 |
+| `/v1/files/{id}` | `GET` | 获取文件元数据 |
+| `/v1/files/{id}` | `DELETE` | 删除文件 |
+| `/v1/files/{id}/content` | `GET` | 流式获取原始文件内容 |
+
+在创建基于文件的 OpenAI 批处理之前，先上传 JSONL 输入文件：
+
+```bash
+curl http://localhost:8080/v1/files \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -F purpose="batch" \
+  -F file="@requests.jsonl"
+```
+
+## 兼容 OpenAI 的 Batches API
+
+| 端点 | 方法 | 用途 |
+| --- | --- | --- |
+| `/v1/batches` | `POST` | 创建原生提供商批处理（基于文件，或在支持时使用内联 `requests`） |
+| `/v1/batches` | `GET` | 列出已存储的批处理 |
+| `/v1/batches/{id}` | `GET` | 获取批处理状态和元数据 |
+| `/v1/batches/{id}/cancel` | `POST` | 取消进行中的批处理 |
+| `/v1/batches/{id}/results` | `GET` | 在可用时获取批处理结果 |
+
+### 允许的条目端点与校验
+
+每个批处理条目——无论是内联条目还是输入文件中的一行——都必须以 `POST` 方式指向 `/v1/chat/completions`、`/v1/responses` 或 `/v1/embeddings`（接受并规范化不带版本的 Azure 路径，例如 `/chat/completions`）。GoModel 在将批处理转发给提供商之前，会逐条检查模型访问允许列表。
+
+指向 `/v1/completions`、`/v1/moderations`、音频或图像端点的条目会被返回 `400` 拒绝；包含重复 JSON 键或字段大小写不匹配的畸形条目同样会被拒绝。
+
+### 批处理护栏
+
+针对内联批处理条目的护栏默认关闭。可通过以下环境变量启用：
+
+```bash
+ENABLE_GUARDRAILS_FOR_BATCH_PROCESSING=true
+```
+
+启用后，已配置的请求[护栏](/zh/advanced/guardrails)会在提交前对内联 `/v1/batches` 条目（例如 `/v1/chat/completions` 和 `/v1/responses` 负载）进行评估。
+
+## 兼容 Anthropic 的 Message Batches
+
+Anthropic SDK 客户端无需更改端点，即可原生提交并轮询消息批处理：
+
+| 端点 | 方法 | 用途 |
+| --- | --- | --- |
+| `/v1/messages/batches` | `POST` | 创建 Anthropic 消息批处理 |
+| `/v1/messages/batches` | `GET` | 列出消息批处理 |
+| `/v1/messages/batches/{id}` | `GET` | 获取消息批处理 |
+| `/v1/messages/batches/{id}/cancel` | `POST` | 取消消息批处理 |
+| `/v1/messages/batches/{id}` | `DELETE` | 删除消息批处理 |
+| `/v1/messages/batches/{id}/results` | `GET` | 流式获取批处理结果 |
+
+完整的协议级细节请参阅 [API 端点](/zh/advanced/api-endpoints) 和 [Anthropic Messages API](/zh/advanced/anthropic-messages-api)。

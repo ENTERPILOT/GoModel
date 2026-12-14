@@ -1,0 +1,77 @@
+---
+title: "计费"
+description: "按用户路径配置各客户加价、基于计费成本执行预算限额，以及面向 AI 代理商和内部成本分摊的时区感知 CSV 或 JSON 账单导出。"
+icon: "receipt"
+tag: "Pro"
+keywords: ["GoModel Pro", "计费", "加价", "计费成本", "账单", "代理商", "内部成本分摊", "billing", "markups", "billed cost", "invoices", "reseller", "chargeback", "CSV", "JSON"]
+---
+
+## 概览
+
+GoModel Pro 计费功能构建在开源版[成本追踪与加价](/zh/features/cost-tracking#加价与计费成本)之上，面向代理商、服务机构以及需要开展内部成本分摊的平台团队。
+
+它在 `billing` 授权（包含在 `pro` 许可证套件中）下新增了三项能力：
+
+- **按客户加价**（`pricing.user_path_markups`）：按[用户路径](/zh/features/user-path)子树覆盖全局加价比例，使每个客户或部门都能使用各自的费率。
+- **基于计费成本的预算**（`cost_basis: billed`）：按您向客户计费的金额（提供商成本加上加价，包括计费的响应缓存命中）而不是原始提供商成本来执行支出上限。
+- **账单导出**（`GET /admin/usage/invoice`）：按您指定的计费时区，将任意时间段内按客户汇总的计费用量导出为 CSV 或 JSON。
+
+<Warning>
+  当 `pricing.markups_enabled: true` 时，如果在配置中声明了按客户加价（`pricing.user_path_markups`）或基于计费成本的预算，但缺少 `billing` 授权，启动将会中止，以确保绝不会按错误费率向客户计费。没有该授权时，`GET /admin/usage/invoice` 会返回 `403 invoice_export_not_entitled`。
+</Warning>
+
+## 按客户加价
+
+在 `config.yaml` 中全局启用加价，并在 `pricing.user_path_markups` 下定义覆盖规则：
+
+```yaml
+pricing:
+  markups_enabled: true
+  markups:
+    "*": 0.15                     # 默认 15% 加价
+  user_path_markups:
+    /customers/acme:
+      "*": 0.25                   # Acme 默认 25% 加价
+      "openai/gpt-5": 0.20        # 按模型覆盖
+    /customers/beta:
+      "*": 0.10
+```
+
+路径会被规范化（`acme/` 和 `/acme` 匹配同一个节点），并应用匹配度最高的用户路径规则。请求日志会在 `markup_selector` 中以 `<user path>:<selector>` 的格式记录命中的规则（例如 `/customers/acme:openai/gpt-5`）。
+
+选择器优先级、响应缓存计费规则和非计费用量的处理方式，请参阅[加价与计费成本](/zh/features/cost-tracking#加价与计费成本)。
+
+## 基于计费成本的预算
+
+在预算上设置 `cost_basis: billed`，使支出上限跟踪 `billed_cost` 而非提供商成本：
+
+```yaml
+budgets:
+  enabled: true
+  user_paths:
+    /customers:
+      - period: monthly
+        amount: 500
+        cost_basis: billed
+        per_child: true           # 每个客户独立享有 $500 计费预算
+```
+
+计费预算同时限制计费的响应缓存命中和上游调用。如果之后移除了 `billing` 授权，先前在控制台中保存的计费预算仍会按提供商成本继续执行（并输出警告）而不会直接失效，但新的计费预算写入请求会被拒绝。
+
+完整的执行语义与控制台标识，请参阅[基于计费成本的预算](/zh/features/budgets#基于计费成本的预算（gomodel-pro）)。
+
+## 账单导出
+
+使用 `GET /admin/usage/invoice` 导出按客户分组的计费用量：
+
+```bash
+curl -OJ "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=2026-10-01&end_date=2026-10-31&format=csv" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "X-GoModel-Timezone: America/New_York"
+```
+
+- 传入 `parent=/customers` 可将每个直接子路径子树（例如 `/customers/acme/app1` 和 `/customers/acme/app2`）汇总到 `/customers/acme` 下的单个客户区块中。
+- 选择 `format=csv`（默认）或 `format=json`，或者直接在控制台 Usage 页面点击 **Export invoice**。
+- 在各计费周期内保持一致的 `X-GoModel-Timezone`，使月份边界对齐到同一时区（默认为 UTC）。
+
+所有查询参数和输出字段请参阅[账单导出](/zh/features/cost-tracking#账单导出（gomodel-pro）)。

@@ -1,0 +1,62 @@
+---
+title: "Realtime API"
+description: "通过 WebSocket 和 WebRTC 代理 OpenAI、Gemini、xAI、Azure 和 ElevenLabs 的实时语音对话、转录与实时翻译会话。"
+icon: "radio"
+keywords: ["实时 API", "语音对话", "实时翻译", "转录", "realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "live translation", "transcription"]
+---
+
+## 概览
+
+GoModel 同时通过 **WebSocket** 和 **WebRTC** 代理实时音频会话，并提供与 HTTP 推理相同的 API 密钥认证、[用户路径](/zh/features/user-path)作用域限制、模型访问控制和用量追踪。
+
+通过以下环境变量启用实时端点：
+
+```bash
+REALTIME_ENABLED=true
+```
+
+## 端点
+
+| 端点 | 方法 | 用途 |
+| --- | --- | --- |
+| `/v1/realtime` | `GET` | 语音对话或转录 WebSocket 升级（`?model=...`、`?intent=transcription` 或 `?call_id=...` 旁路通道） |
+| `/v1/realtime/calls` | `POST` | WebRTC SDP 交换（带 `?model=` 的 `application/sdp`，或 multipart `sdp` + `session`） |
+| `/v1/realtime/client_secrets` | `POST` | 为浏览器 WebRTC 客户端签发临时客户端密钥，按 `session.model` 路由 |
+| `/v1/realtime/translations` | `GET` | 实时语音翻译 WebSocket 升级（等价于 `/v1/realtime?intent=translation`） |
+| `/v1/realtime/translations/calls` | `POST` | 翻译会话的 WebRTC SDP 交换 |
+| `/v1/realtime/translations/client_secrets` | `POST` | 为翻译会话签发临时客户端密钥 |
+
+WebRTC 通话支持 **OpenAI**、**xAI**（团队门控）和 **Azure OpenAI**（GA `v1` 接口）。GoModel 会为其创建的通话附加旁路观察器，以便在受支持的情况下持续观测会话事件和用量。
+
+## 会话模式
+
+### 语音对话
+
+将任意 OpenAI Realtime WebSocket 客户端直接指向 `ws://<host>:8080/v1/realtime?model=<model>`，并在 `Authorization: Bearer <key>` 中携带您的网关凭据即可连接。
+
+### 实时语音翻译
+
+连接到 `/v1/realtime/translations`（或 `/v1/realtime?intent=translation`）以使用翻译模型，例如 OpenAI `gpt-realtime-translate` 或 Gemini `gemini-3.5-live-translate-preview`：
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gpt-realtime-translate"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+OpenAI 帧会原样中继，GoModel 还会将 Gemini Live Translate 的 WebSocket 协议转换为相同的事件结构。将翻译会话路由到不支持翻译的模型会返回 `400`。
+
+### 实时转录
+
+连接到 `/v1/realtime?intent=transcription&model=<model>`。GoModel 会将会话内转录模型固定为请求的 `model` 参数，并将提供商特定协议（例如 **ElevenLabs Scribe Realtime** 的 `scribe_v2_realtime`、`scribe_v3_live`）转换为标准 OpenAI 转录事件。
+
+## 用量与计费
+
+- **上报 Token 的会话**（例如 Gemini Live 和大多数转录模型）会在会话结束时记录提供商上报的 Token 或音频秒数用量。
+- **音频时长回退**：当 WebSocket 翻译或转录模型省略用量事件时（例如 OpenAI 翻译会话），GoModel 会按模型的每秒输入费率对中继的输入音频进行计量。
+- **WebRTC 媒体**：由于 WebRTC 音频在网关之外点对点传输，网关无法对 WebRTC 翻译和转录媒体按时长计量。
+
+各提供商的具体事件映射请参阅 [API 端点](/zh/advanced/api-endpoints#实时翻译会话)、[Gemini](/zh/providers/gemini#实时翻译) 和 [ElevenLabs](/zh/providers/elevenlabs)。

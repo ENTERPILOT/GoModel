@@ -1,0 +1,72 @@
+---
+title: "Batches and Files API"
+description: "Run asynchronous OpenAI and Anthropic batch jobs and manage uploaded files through GoModel with unified access control, guardrails, and usage accounting."
+icon: "layers"
+keywords: ["batches", "files", "/v1/batches", "/v1/files", "/v1/messages/batches", "async", "OpenAI", "Anthropic"]
+---
+
+## Overview
+
+GoModel exposes OpenAI-compatible **Files** (`/v1/files`) and **Batches** (`/v1/batches`) endpoints as well as Anthropic-compatible **Message Batches** (`/v1/messages/batches`). Batch metadata and file records are persisted through your configured storage backend (SQLite, PostgreSQL, or MongoDB), so jobs remain inspectable across restarts and replicas.
+
+Every request goes through the same authentication, [user path](/features/user-path) scoping, model access allowlists, and cost tracking as synchronous inference.
+
+## OpenAI-compatible Files API
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/v1/files` | `POST` | Upload a file (multipart form) |
+| `/v1/files` | `GET` | List stored files |
+| `/v1/files/{id}` | `GET` | Retrieve file metadata |
+| `/v1/files/{id}` | `DELETE` | Delete a file |
+| `/v1/files/{id}/content` | `GET` | Stream raw file content |
+
+Upload a JSONL input file before creating a file-backed OpenAI batch:
+
+```bash
+curl http://localhost:8080/v1/files \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -F purpose="batch" \
+  -F file="@requests.jsonl"
+```
+
+## OpenAI-compatible Batches API
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/v1/batches` | `POST` | Create a native provider batch (file-backed or inline `requests` where supported) |
+| `/v1/batches` | `GET` | List stored batches |
+| `/v1/batches/{id}` | `GET` | Retrieve batch status and metadata |
+| `/v1/batches/{id}/cancel` | `POST` | Cancel an in-progress batch |
+| `/v1/batches/{id}/results` | `GET` | Retrieve batch results when available |
+
+### Allowed item endpoints and validation
+
+Every batch item — whether inline or a line in an input file — must `POST` to `/v1/chat/completions`, `/v1/responses`, or `/v1/embeddings` (unversioned Azure paths such as `/chat/completions` are accepted and normalized). GoModel checks model access allowlists on every item before forwarding the batch to the provider.
+
+Items targeting `/v1/completions`, `/v1/moderations`, audio, or image endpoints are rejected with `400`, as are malformed items with duplicate JSON keys or mismatched field casing.
+
+### Batch guardrails
+
+Guardrails on inline batch items are off by default. Enable them with:
+
+```bash
+ENABLE_GUARDRAILS_FOR_BATCH_PROCESSING=true
+```
+
+When enabled, configured request [guardrails](/advanced/guardrails) evaluate inline `/v1/batches` items (such as `/v1/chat/completions` and `/v1/responses` payloads) before submission.
+
+## Anthropic-compatible Message Batches
+
+Anthropic SDK clients can submit and poll message batches natively without changing endpoints:
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/v1/messages/batches` | `POST` | Create an Anthropic message batch |
+| `/v1/messages/batches` | `GET` | List message batches |
+| `/v1/messages/batches/{id}` | `GET` | Retrieve a message batch |
+| `/v1/messages/batches/{id}/cancel` | `POST` | Cancel a message batch |
+| `/v1/messages/batches/{id}` | `DELETE` | Delete a message batch |
+| `/v1/messages/batches/{id}/results` | `GET` | Stream batch results |
+
+See [API Endpoints](/advanced/api-endpoints) and [Anthropic Messages API](/advanced/anthropic-messages-api) for full wire-level details.

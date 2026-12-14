@@ -1,10 +1,10 @@
 ---
 title: "GoModel Pro"
 sidebarTitle: "Übersicht"
-description: "GoModel Pro erweitert das GoModel Gateway um lizenzierte Prompt-Komprimierung, Höflichkeitsantworten, intelligentes Routing, OIDC- und SAML-SSO, Egress-Proxy-Pools und Secret-Manager-Vaults. 21 Tage kostenlos testen."
+description: "GoModel Pro erweitert das GoModel Gateway um lizenzierte Prompt-Komprimierung, Höflichkeitsantworten, intelligentes Routing, OIDC- und SAML-SSO, RBAC, Reseller-Abrechnung, Quota-Templates pro untergeordnetem Pfad, Egress-Proxy-Pools und Secret-Manager-Vaults. 21 Tage kostenlos testen."
 icon: "gem"
 tag: "Pro"
-keywords: ["GoModel Pro", "Prompt-Komprimierung", "prompt compression", "intelligentes Routing", "intelligent routing", "OIDC", "SAML", "SSO", "Quota-Templates", "Egress-Proxy-Pools", "egress proxy pools", "Vaults", "vaults", "Lizenz", "license", "kostenlose Testversion", "free trial"]
+keywords: ["GoModel Pro", "Prompt-Komprimierung", "prompt compression", "Höflichkeitsantworten", "courtesy replies", "intelligentes Routing", "intelligent routing", "OIDC", "SAML", "SSO", "RBAC", "Abrechnung", "billing", "Quota-Templates", "quota templates", "Egress-Proxy-Pools", "egress proxy pools", "Vaults", "vaults", "Lizenz", "license", "kostenlose Testversion", "free trial"]
 ---
 
 ## Was Pro ist
@@ -13,7 +13,7 @@ GoModel Pro ist die kommerzielle Distribution von GoModel. Sie verwendet
 dasselbe Gateway, dieselbe Konfiguration, dieselben Provider, dasselbe
 Dashboard und dieselben APIs wie das Open-Source-GoModel, ergänzt um
 lizenzierte Erweiterungen für Prompt-Komprimierung, Höflichkeitsantworten, intelligentes Routing,
-Single Sign-On mit OIDC und SAML, Egress-Proxy-Pools, Quota-Templates pro
+Single Sign-On mit OIDC und SAML, RBAC, Reseller-Abrechnung, Egress-Proxy-Pools, Quota-Templates pro
 untergeordnetem Pfad und Secret-Manager-Vaults.
 
 Ohne gültige Lizenz startet das Pro-Binary als Open-Source-Gateway und
@@ -36,11 +36,19 @@ nie unaufgelöst.
   </Card>
   <Card title="Rollen (RBAC)" icon="shield-check" href="/de/pro/sso#rollen">
     Geben Sie Gruppen Ihres Identity-Providers die Rolle admin, auditor
-    oder viewer über einen User-Path-Teilbaum. Noch in keinem Release.
+    oder viewer über einen User-Path-Teilbaum.
+  </Card>
+  <Card title="Abrechnung" icon="receipt" href="/de/pro/billing">
+    Kundenspezifische Aufschläge pro User-Path, Budgets auf Basis abgerechneter
+    Kosten sowie CSV- oder JSON-Rechnungsexporte.
+  </Card>
+  <Card title="Quota-Templates" icon="users" href="#quota-templates">
+    Definieren Sie eine Budget- oder Rate-Limit-Regel auf einem übergeordneten
+    User-Path und geben Sie jedem direkten Kind ein eigenes, unabhängiges Limit.
   </Card>
   <Card title="Intelligentes Routing" icon="route" href="/de/pro/intelligent-routing">
-    Einstufung jedes Requests als einfach oder schwer sowie adaptive,
-    zustandsabhängige Provider-Auswahl innerhalb eines virtuellen Modells. Beta.
+    Einheitliche fähigkeitsbasierte Stufenauswahl sowie Live-Routing nach Latenz,
+    Zustand und Kosten unter einer einzigen Strategie für virtuelle Modelle.
   </Card>
   <Card title="Egress-Proxy-Pools" icon="route" href="/de/pro/egress">
     Per Health Check überwachte Pools aus HTTP- oder SOCKS5-Proxys mit Failover
@@ -59,12 +67,13 @@ nie unaufgelöst.
 ## Quota-Templates
 
 Mit Quota-Templates pro untergeordnetem Pfad gilt eine einzige
-Budget-Definition für einen `user_path` unabhängig für jeden direkt
-untergeordneten Pfad, statt eines gemeinsamen Budgets für den gesamten
+Budget- oder Rate-Limit-Definition für einen `user_path` unabhängig für jeden direkt
+untergeordneten Pfad, statt eines gemeinsamen Limits für den gesamten
 Teilbaum. Setzen Sie `per_child: true` in einem Eintrag unter
-`budgets.user_paths` – YAML- und Umgebungsvariablen-Beispiele sowie die
+`budgets.user_paths` oder `rate_limits.user_paths` – YAML- und Umgebungsvariablen-Beispiele sowie die
 Abgleichsregeln finden Sie unter
-[Budgets](/de/features/budgets#dynamische-budgets-pro-kind). Ohne das
+[Budgets](/de/features/budgets#dynamische-budgets-pro-kind) und
+[Rate-Limits](/de/features/rate-limits#wie-abgleich-und-zählung-funktionieren). Ohne das
 Entitlement `quota_templates` bricht `per_child: true` in der Konfiguration den
 Start ab, und Schreibzugriffe über die Admin API werden mit 403
 `quota_templates_not_entitled` abgelehnt.
