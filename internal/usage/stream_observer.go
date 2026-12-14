@@ -34,7 +34,7 @@ type StreamUsageObserver struct {
 	rewriteSaved       int
 	routing            *streamRoutingInfo
 	outputTokenCounter *atomic.Int64
-	costReport            *CostReport
+	costReport         *CostReport
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -380,7 +380,7 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
-	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 {
+	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasCacheUsageTokens(rawData) {
 		return nil
 	}
 	if len(rawData) == 0 {
@@ -629,4 +629,18 @@ func numericUsageValue(value any) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func hasCacheUsageTokens(rawData map[string]any) bool {
+	for _, key := range []string{
+		"cache_read_input_tokens",
+		"cache_creation_input_tokens",
+		"prompt_cached_tokens",
+		"cached_tokens",
+	} {
+		if n, ok := numericUsageValue(rawData[key]); ok && n > 0 {
+			return true
+		}
+	}
+	return false
 }

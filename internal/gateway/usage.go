@@ -24,6 +24,15 @@ func (o *InferenceOrchestrator) logUsage(
 	model, providerType, providerName string,
 	extractFn func(*core.ModelPricing) *usage.UsageEntry,
 ) {
+	o.logUsageWithExecutedModel(ctx, workflow, model, "", providerType, providerName, extractFn)
+}
+
+func (o *InferenceOrchestrator) logUsageWithExecutedModel(
+	ctx context.Context,
+	workflow *core.Workflow,
+	model, executedModel, providerType, providerName string,
+	extractFn func(*core.ModelPricing) *usage.UsageEntry,
+) {
 	if o.usageLogger == nil || !o.usageLogger.Config().Enabled || (workflow != nil && !workflow.UsageEnabled()) {
 		return
 	}
@@ -43,7 +52,11 @@ func (o *InferenceOrchestrator) logUsage(
 		if workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil {
 			plan := workflow.Resolution.RoutePlan
 			if src, strat := strings.TrimSpace(plan.OwnerSource), strings.TrimSpace(plan.Strategy); src != "" || strat != "" {
-				entry.RouteOrigin = &usage.RouteOrigin{Source: src, Strategy: strat}
+				entry.RouteOrigin = &usage.RouteOrigin{
+					Source:   src,
+					Strategy: strat,
+					Model:    strings.TrimSpace(executedModel),
+				}
 			}
 			if plan.BaselineModel != "" {
 				baselineModel := plan.BaselineModel

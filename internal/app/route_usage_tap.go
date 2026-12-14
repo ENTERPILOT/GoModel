@@ -92,7 +92,10 @@ func (t *routeUsageTap) observe(entry *usage.UsageEntry) {
 	if provider == "" {
 		provider = strings.TrimSpace(entry.Provider)
 	}
-	model := strings.TrimSpace(entry.RoutedModel)
+	model := strings.TrimSpace(entry.RouteOrigin.Model)
+	if model == "" {
+		model = strings.TrimSpace(entry.RoutedModel)
+	}
 	if model == "" {
 		model = strings.TrimSpace(entry.Model)
 	}
@@ -113,6 +116,10 @@ func (t *routeUsageTap) observe(entry *usage.UsageEntry) {
 	if !included {
 		outputTokens += reasoning
 	}
+	inputTokens := uncached + cached + cacheWrite
+	if inputTokens <= 0 && outputTokens <= 0 && cached <= 0 && cacheWrite <= 0 {
+		return
+	}
 
 	outcome := ext.RouteUsageOutcome{
 		Provider:              provider,
@@ -121,7 +128,7 @@ func (t *routeUsageTap) observe(entry *usage.UsageEntry) {
 		Source:                source,
 		SessionID:             strings.TrimSpace(entry.SessionID),
 		Endpoint:              strings.TrimSpace(entry.Endpoint),
-		InputTokens:           int(uncached + cached + cacheWrite),
+		InputTokens:           int(inputTokens),
 		CachedInputTokens:     int(cached),
 		CacheWriteInputTokens: int(cacheWrite),
 		OutputTokens:          int(outputTokens),

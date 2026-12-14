@@ -174,6 +174,12 @@ type RouteUsageOutcome struct {
 // RouteUsageObserver is an optional companion interface implemented by a
 // RouteEngine to receive final provider token and prompt-cache usage directly
 // without registering a RequestRewriter. Panics are contained and never fail inference.
+//
+// Delivery requires usage tracking to be enabled (USAGE_ENABLED=true); when
+// usage tracking is disabled OnRouteUsage never fires. OnRouteUsage runs
+// synchronously on the request or stream-close path and may be called
+// concurrently across requests, so implementations must be concurrency-safe,
+// fast, and non-blocking.
 type RouteUsageObserver interface {
 	OnRouteUsage(outcome RouteUsageOutcome)
 }

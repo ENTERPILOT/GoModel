@@ -323,7 +323,11 @@ func executeWithUsage[Resp any](
 	}
 	meta.Model = modelFromResponse(resp)
 	pricingModel := usagePricingModel(workflow, requestedModel, meta.FailoverModel, meta.Model)
-	o.logUsage(ctx, workflow, pricingModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
+	executedModel := strings.TrimSpace(meta.ExecutedModel)
+	if executedModel == "" {
+		executedModel = ResolvedModelFromWorkflow(workflow, requestedModel)
+	}
+	o.logUsageWithExecutedModel(ctx, workflow, pricingModel, executedModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
 		return entry(resp, meta.ProviderType, pricing)
 	})
 	return resp, meta, nil

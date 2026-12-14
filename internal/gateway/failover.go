@@ -139,6 +139,7 @@ func tryFailoverResponse[T any](
 				ProviderType:  resolvedProviderType,
 				ProviderName:  providerName,
 				FailoverModel: qualified,
+				ExecutedModel: selector.Model,
 				UsedFailover:  true,
 			}, nil
 		}
