@@ -7,7 +7,7 @@ keywords: ["realtime", "czas rzeczywisty", "websocket", "WebRTC", "/v1/realtime"
 
 ## Przegląd
 
-GoModel pośredniczy w sesjach audio w czasie rzeczywistym zarówno przez **WebSocket**, jak i **WebRTC**, stosując uwierzytelnianie kluczem API, ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) i kontrolę dostępu do modeli. Zużycie jest śledzone dla sesji WebSocket oraz w trybie best-effort dla połączeń WebRTC utworzonych przez gateway (obserwator sideband podpina się w tle po utworzeniu połączenia; jeśli to się nie powiedzie, połączenie nadal działa bez zapisu zużycia). Sesje korzystające z efemerycznych sekretów `client_secrets` łączą się bezpośrednio z providerem, więc gateway nie obserwuje ich zużycia.
+GoModel pośredniczy w sesjach audio w czasie rzeczywistym zarówno przez **WebSocket**, jak i **WebRTC**, stosując uwierzytelnianie kluczem API, ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) i kontrolę dostępu do modeli. Zużycie jest śledzone dla sesji WebSocket u providerów raportujących zużycie w `response.done` (`response.usage`) lub zdarzeniach transkrypcji (zużycie WebSocket w xAI nie jest obecnie zapisywane, ponieważ xAI pomija `response.usage`), oraz w trybie best-effort dla połączeń WebRTC utworzonych przez gateway (obserwator sideband podpina się w tle po utworzeniu połączenia; jeśli to się nie powiedzie, połączenie nadal działa bez zapisu zużycia). Sesje korzystające z efemerycznych sekretów `client_secrets` łączą się bezpośrednio z providerem, więc gateway nie obserwuje ich zużycia.
 
 Endpointy realtime są domyślnie włączone (`REALTIME_ENABLED=true`). Ustaw `REALTIME_ENABLED=false`, aby je wyłączyć:
 

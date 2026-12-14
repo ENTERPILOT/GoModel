@@ -9,7 +9,7 @@ keywords: ["batches", "zadania wsadowe", "files", "pliki", "/v1/batches", "/v1/f
 
 GoModel udostępnia kompatybilne z OpenAI endpointy **Files** (`/v1/files`) oraz **Batches** (`/v1/batches`), a także kompatybilne z Anthropic **Message Batches** (`/v1/messages/batches`). Metadane zadań wsadowych i rekordy plików są utrwalane w skonfigurowanym magazynie danych (SQLite, PostgreSQL lub MongoDB), dzięki czemu zadania pozostają widoczne po restartach i na wszystkich replikach.
 
-Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) co inferencja synchroniczna. Elementy zadań wsadowych egzekwują listy dozwolonych modeli przed wysłaniem, a wpisy zużycia i kosztów dla poszczególnych elementów są zapisywane dopiero wtedy, gdy klient pobierze wyniki zadania (samo odpytywanie statusu zadania ich nie zapisuje).
+Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) co inferencja synchroniczna. Elementy zadań wsadowych egzekwują listy dozwolonych modeli przed wysłaniem, a wpisy zużycia i kosztów dla poszczególnych elementów są zapisywane dopiero wtedy, gdy klient pobierze wyniki przez `/v1/batches/{id}/results` lub `/v1/messages/batches/{id}/results` (odpytywanie statusu zadania lub pobieranie pliku wyjściowego przez `/v1/files/{id}/content` ich nie zapisuje).
 
 ## Files API kompatybilne z OpenAI
 

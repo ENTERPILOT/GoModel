@@ -7,7 +7,7 @@ keywords: ["realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech"
 
 ## Overview
 
-GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions, and on a best-effort basis for gateway-created WebRTC calls (the sideband observer attaches in the background after call creation; if it fails to attach, the call still succeeds without recording usage). Ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
+GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions on providers that report usage in `response.done` (`response.usage`) or transcription events (xAI realtime WebSocket usage is not currently recorded because xAI omits `response.usage`), and on a best-effort basis for gateway-created WebRTC calls (the sideband observer attaches in the background after call creation; if it fails to attach, the call still succeeds without recording usage). Ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
 
 Realtime endpoints are enabled by default (`REALTIME_ENABLED=true`). Set `REALTIME_ENABLED=false` to disable them:
 

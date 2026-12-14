@@ -7,7 +7,7 @@ keywords: ["实时 API", "语音对话", "实时翻译", "转录", "realtime", "
 
 ## 概览
 
-GoModel 同时通过 **WebSocket** 和 **WebRTC** 代理实时音频会话，并提供 API 密钥认证、[用户路径](/zh/features/user-path)作用域限制和模型访问控制。WebSocket 会话会记录用量，由网关创建的 WebRTC 通话则按尽力而为（best-effort）方式记录用量（旁路观察器在通话创建后于后台附加；若附加失败，通话仍会正常建立但不会记录用量）。临时 `client_secrets` 会话直接连接提供商，因此网关无法观测其会话用量。
+GoModel 同时通过 **WebSocket** 和 **WebRTC** 代理实时音频会话，并提供 API 密钥认证、[用户路径](/zh/features/user-path)作用域限制和模型访问控制。对于在 `response.done`（`response.usage`）或转录事件中上报用量的提供商，WebSocket 会话会记录用量（xAI 省略了 `response.usage`，因此目前不会记录 xAI 的实时 WebSocket 用量）；由网关创建的 WebRTC 通话则按尽力而为（best-effort）方式记录用量（旁路观察器在通话创建后于后台附加；若附加失败，通话仍会正常建立但不会记录用量）。临时 `client_secrets` 会话直接连接提供商，因此网关无法观测其会话用量。
 
 实时端点默认启用（`REALTIME_ENABLED=true`）。设置 `REALTIME_ENABLED=false` 可将其关闭：
 

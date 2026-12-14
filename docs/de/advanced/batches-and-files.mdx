@@ -9,7 +9,7 @@ keywords: ["Batches", "batches", "Files", "files", "/v1/batches", "/v1/files", "
 
 GoModel stellt OpenAI-kompatible **Files**- (`/v1/files`) und **Batches**-Endpunkte (`/v1/batches`) sowie Anthropic-kompatible **Message Batches** (`/v1/messages/batches`) bereit. Batch-Metadaten und Dateidatensätze werden über Ihr konfiguriertes Speicher-Backend (SQLite, PostgreSQL oder MongoDB) persistiert, sodass Jobs über Neustarts und Replikas hinweg einsehbar bleiben.
 
-Jeder Request durchläuft dieselbe Authentifizierung und das [User-Path](/de/features/user-path)-Scoping wie synchrone Inferenz. Batch-Elemente setzen vor der Übermittlung Modell-Zugriffs-Allowlists durch, und Nutzungs- sowie Kosteneinträge pro Element werden erst geschrieben, wenn der Client die Batch-Ergebnisse abruft (das reine Abfragen des Batch-Status schreibt sie nicht).
+Jeder Request durchläuft dieselbe Authentifizierung und das [User-Path](/de/features/user-path)-Scoping wie synchrone Inferenz. Batch-Elemente setzen vor der Übermittlung Modell-Zugriffs-Allowlists durch, und Nutzungs- sowie Kosteneinträge pro Element werden erst geschrieben, wenn der Client Ergebnisse über `/v1/batches/{id}/results` oder `/v1/messages/batches/{id}/results` abruft (das Abfragen des Batch-Status oder Herunterladen über `/v1/files/{id}/content` schreibt sie nicht).
 
 ## OpenAI-kompatible Files-API
 
