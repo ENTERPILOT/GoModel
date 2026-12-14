@@ -29,6 +29,11 @@ const CALENDAR_SCALE_EXPONENT = 0.7;
 // ask for it again then.
 export const CALENDAR_MAX_DAYS = 365;
 
+// calendarWindowDays follows the same trailing-N-days convention as the usage
+// API's days=N query. Retention is timestamp based, so the oldest day can
+// still hold a partial day of rows; intentionally counting N calendar days
+// keeps a preset at the retention cap (for example 90 days) reusable from the
+// chart series instead of requiring a separate calendar request.
 export function calendarWindowDays(retentionDays) {
   const days = Number(retentionDays);
   if (!Number.isFinite(days) || days <= 0) return CALENDAR_MAX_DAYS;
@@ -39,15 +44,76 @@ export function calendarLoadKey(generation, timeZone, dayKey, windowDays = CALEN
   return generation + "|" + timeZone + "|" + dayKey + "|" + windowDays;
 }
 
+// calendarWindowStartKey is the first day in the trailing calendar window, or
+// an empty string when the day or window is unusable.
+export function calendarWindowStartKey(windowDays, todayKey) {
+  const days = Number(windowDays);
+  if (!todayKey || !Number.isFinite(days) || days < 1) return "";
+  return addDaysToDateKey(todayKey, -(days - 1));
+}
+
+// calendarWindowRows keeps only rows inside the trailing calendar window, so a
+// covering custom or longer preset series cannot add rows outside it.
+export function calendarWindowRows(data, windowDays, todayKey) {
+  if (!Array.isArray(data)) return [];
+  const startKey = calendarWindowStartKey(windowDays, todayKey);
+  if (!startKey) return data;
+  return data.filter((row) => {
+    const date = row && row.date;
+    return typeof date === "string" && date >= startKey && date <= todayKey;
+  });
+}
+
 // calendarReusesDaily reports whether the loaded daily series already covers
 // the calendar window, so the calendar needs no request of its own. Only the
-// daily interval yields one point per day; a custom range or a coarser
-// interval cannot stand in for the calendar.
-export function calendarReusesDaily(range, windowDays) {
+// daily interval yields one point per day. A custom range counts when it still
+// spans the whole trailing window ending today.
+export function calendarReusesDaily(range, windowDays, todayKey) {
   if (!range || range.interval !== "daily") return false;
-  if (range.customStartDate || range.customEndDate) return false;
+  if (range.customStartDate || range.customEndDate) {
+    if (!range.customStartDate || !range.customEndDate || !todayKey) {
+      return false;
+    }
+    const startKey = dateToDateKey(range.customStartDate);
+    const endKey = dateToDateKey(range.customEndDate);
+    const windowStartKey = calendarWindowStartKey(windowDays, todayKey);
+    if (!startKey || !endKey || !windowStartKey) return false;
+    return startKey <= windowStartKey && endKey >= todayKey;
+  }
   const days = Number(range.days);
   return Number.isFinite(days) && days >= windowDays;
+}
+
+// sameUsageSeriesScope reports whether the chart's daily series was fetched
+// for the same credential, timezone, day, reporting query and interval. A
+// series from another scope must never stand in for the calendar's rows.
+export function sameUsageSeriesScope(scope, current) {
+  return (
+    Boolean(scope && current) &&
+    scope.generation === current.generation &&
+    scope.timeZone === current.timeZone &&
+    scope.dayKey === current.dayKey &&
+    scope.query === current.query &&
+    scope.interval === current.interval
+  );
+}
+
+// calendarCanAdoptDaily reports whether the loaded chart series is a
+// successful response for the current scope and covers the calendar window.
+export function calendarCanAdoptDaily(
+  scope,
+  data,
+  range,
+  currentScope,
+  windowDays,
+) {
+  if (!scope || !Array.isArray(data)) return false;
+  if (
+    !calendarReusesDaily(range, windowDays, currentScope && currentScope.dayKey)
+  ) {
+    return false;
+  }
+  return sameUsageSeriesScope(scope, currentScope);
 }
 
 export function calendarNeedsLoad(loadedKey, loadKey) {

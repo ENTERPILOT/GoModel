@@ -19,7 +19,11 @@ import { emptyRequestStats, normalizeRequestStats } from "./requestStatsLogic.js
 import { browserStorage } from "$lib/utils/storage.js";
 import { timezone } from "$lib/stores/timezone.svelte.js";
 import { auth } from "$lib/stores/auth.svelte.js";
-import { calendarLoadKey, calendarNeedsLoad } from "./calendarLogic.js";
+import {
+  calendarLoadKey,
+  calendarNeedsLoad,
+  calendarWindowRows,
+} from "./calendarLogic.js";
 
 class ProviderStatusState {
   status = $state(emptyProviderStatus());
@@ -221,14 +225,14 @@ class CalendarState {
 
   // ensureLoaded fetches the calendar only when its data is missing or
   // belongs to another scope.
-  async ensureLoaded(windowDays) {
+  async ensureLoaded(windowDays, { force = false } = {}) {
     const key = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
-      timezone.currentDateKey(),
+      timezone.todayKey || timezone.currentDateKey(),
       windowDays,
     );
-    if (!calendarNeedsLoad(this.loadedKey, key)) return;
+    if (!force && !calendarNeedsLoad(this.loadedKey, key)) return;
     await this.load(key, windowDays);
   }
 
@@ -236,11 +240,19 @@ class CalendarState {
   // so a visible calendar never fetches a window the page just fetched.
   adopt(data, windowDays) {
     if (!Array.isArray(data)) return;
-    this.data = data;
+    // A fresh reused series supersedes a calendar request that is still in
+    // flight; its late result must not overwrite the adopted rows.
+    if (this.#controller) {
+      this.#controller.abort();
+      this.#controller = null;
+    }
+    this.loading = false;
+    const dayKey = timezone.todayKey || timezone.currentDateKey();
+    this.data = calendarWindowRows(data, windowDays, dayKey);
     this.loadedKey = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
-      timezone.currentDateKey(),
+      dayKey,
       windowDays,
     );
   }
@@ -260,7 +272,7 @@ class CalendarState {
       );
       if (result.stale || controller.signal.aborted) return;
       if (!result.ok) {
-        this.data = [];
+        if (this.loadedKey !== key) this.data = [];
         return;
       }
       this.data = Array.isArray(result.data) ? result.data : [];
@@ -268,7 +280,7 @@ class CalendarState {
     } catch (e) {
       if (isAbortError(e)) return;
       console.error("Failed to fetch calendar data:", e);
-      this.data = [];
+      if (this.loadedKey !== key) this.data = [];
     } finally {
       if (this.#controller === controller) {
         this.#controller = null;

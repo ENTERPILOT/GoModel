@@ -127,6 +127,7 @@ class DateRangeStore {
   // over. Presets are computed from today already, so they need no shift.
   // Returns true when the window moved.
   syncToToday() {
+    timezone.syncToday();
     if (!this.followsToday || !this.customStartDate || !this.customEndDate) {
       return false;
     }

@@ -11,6 +11,7 @@ import {
 
 const DEFAULT_TIMEZONE = "UTC";
 const TIMEZONE_STORAGE_KEY = "gomodel_timezone_override";
+const DAY_SYNC_INTERVAL_MS = 60_000;
 const formatterCache = new Map();
 const supportedTimeZoneCache = new Map();
 
@@ -66,10 +67,25 @@ class TimezoneStore {
   override = $state("");
   options = $state([]);
   optionsLoaded = $state(false);
+  // Current calendar day in the effective timezone. It is reactive so views
+  // that key data by day notice a rollover without waiting for another input.
+  todayKey = $state("");
 
   init() {
     this.detectedTimezone = detectBrowserTimeZone();
     this.override = loadTimezonePreference();
+    this.syncToday();
+    if (typeof setInterval === "function") {
+      setInterval(() => this.syncToday(), DAY_SYNC_INTERVAL_MS);
+    }
+  }
+
+  syncToday() {
+    const key = this.currentDateKey();
+    if (key !== this.todayKey) {
+      this.todayKey = key;
+    }
+    return this.todayKey;
   }
 
   effectiveTimezone() {
@@ -247,6 +263,7 @@ class TimezoneStore {
     }
     this.optionsLoaded = false;
     this.ensureOptions();
+    this.syncToday();
   }
 
   clearOverride() {
@@ -259,6 +276,7 @@ class TimezoneStore {
       }
     }
     this.override = "";
+    this.syncToday();
   }
 
   calendarTimeZoneText() {

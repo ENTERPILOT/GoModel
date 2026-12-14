@@ -15,6 +15,7 @@
     calendarLegendLevels,
     calendarSummaryText,
     calendarTooltipText,
+    calendarCanAdoptDaily,
     calendarLoadKey,
     calendarNeedsLoad,
     calendarReusesDaily,
@@ -23,64 +24,103 @@
   import * as m from "$lib/paraglide/messages.js";
 
   let tooltip = $state({ show: false, x: 0, y: 0, text: "" });
+  // The calendar is the heaviest query on the overview. It loads when the
+  // section scrolls into view, so it never competes with the summary cards
+  // for the server, and it fetches nothing at all when the chart already
+  // covers the same days.
+  let visible = $state(false);
+  let configSettled = $state(false);
+  // Returning to the overview refreshes a previously loaded calendar even
+  // when the chart does not cover its window, so today's cell stays current.
+  let pendingVisitRefresh = calendarState.loadedKey !== null;
 
-  const todayKey = $derived(timezone.currentDateKey());
+  const todayKey = $derived(timezone.todayKey || timezone.currentDateKey());
   // Never ask for more days than usage retention keeps; older days are gone.
   const windowDays = $derived(calendarWindowDays(runtimeConfig.usageRetentionDays()));
   // The chart's daily series already covers the calendar window, so reuse it.
-  const reusesDaily = $derived(calendarReusesDaily(dateRange, windowDays));
+  const reusesDaily = $derived(
+    calendarReusesDaily(dateRange, windowDays, todayKey),
+  );
+  const dailyScope = $derived({
+    generation: auth.generation,
+    timeZone: timezone.effectiveTimezone(),
+    dayKey: todayKey,
+    query: dateRange.queryStr(),
+    interval: dateRange.interval,
+  });
+  const canAdoptDaily = $derived(
+    calendarCanAdoptDaily(
+      usageData.dailyScope,
+      usageData.daily,
+      dateRange,
+      dailyScope,
+      windowDays,
+    ),
+  );
+  const dailyReady = $derived(canAdoptDaily && !usageData.loading);
+  const configReady = $derived(runtimeConfig.loaded || configSettled);
   const weeks = $derived(
     buildCalendarGrid(calendarState.data, calendarState.mode, todayKey),
   );
   const monthLabels = $derived(calendarMonthLabels(todayKey));
 
-  // The calendar is the heaviest query on the overview. It loads when the
-  // section scrolls into view, so it never competes with the summary cards
-  // for the server, and it fetches nothing at all when the chart already
-  // covers the same days.
-  function ensureCalendar() {
-    if (reusesDaily) {
-      // The chart is still loading: its effect adopts the series once it
-      // lands. Adopting an empty placeholder now would suppress that.
-      if (!usageData.loading) calendarState.adopt(usageData.daily, windowDays);
-      return;
-    }
-    void calendarState.ensureLoaded(windowDays);
-  }
-
   function loadWhenVisible(node) {
     if (typeof IntersectionObserver === "undefined") {
-      ensureCalendar();
+      visible = true;
       return;
     }
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
+      visible = true;
       observer.disconnect();
-      ensureCalendar();
     });
     observer.observe(node);
     return () => observer.disconnect();
   }
 
-  // Keep the reused series in step with the chart while it covers the window.
+  // The retention window is only known once runtime config has answered; wait
+  // for it so a slow config response cannot trigger a 365-day request first.
   $effect(() => {
-    if (!reusesDaily || usageData.loading) return;
-    calendarState.adopt(usageData.daily, windowDays);
+    if (!visible || configSettled || runtimeConfig.loaded) return;
+    let active = true;
+    void runtimeConfig.ensureLoaded().then(() => {
+      if (active) configSettled = true;
+    });
+    return () => {
+      active = false;
+    };
+  });
+
+  // Adopt only a successful chart series fetched for this exact scope.
+  $effect(() => {
+    if (!configReady || !dailyReady) return;
+    const daily = usageData.daily;
+    if (!Array.isArray(daily)) return;
+    calendarState.adopt(daily, windowDays);
+    pendingVisitRefresh = false;
   });
 
   // A new day, a timezone override, a new credential or a different retention
   // window moves the series the calendar covers: reload it once it has been
-  // on screen.
+  // on screen. A failed load leaves loadedKey unset so the next scope change
+  // retries it.
   $effect(() => {
+    if (!visible || !configReady) return;
     const key = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
       todayKey,
       windowDays,
     );
-    if (!calendarState.loadedKey) return;
+    if (dailyReady) return;
+    if (reusesDaily && usageData.loading) return;
+    if (pendingVisitRefresh) {
+      pendingVisitRefresh = false;
+      void calendarState.ensureLoaded(windowDays, { force: true });
+      return;
+    }
     if (!calendarNeedsLoad(calendarState.loadedKey, key)) return;
-    ensureCalendar();
+    void calendarState.ensureLoaded(windowDays);
   });
 
   function showTooltip(event, day) {
