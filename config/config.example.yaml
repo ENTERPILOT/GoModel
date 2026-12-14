@@ -794,6 +794,11 @@ providers:
     api_key: "${AIMLAPI_API_KEY}"
     # base_url defaults to "https://api.aimlapi.com/v1".
 
+  kunavo:
+    type: kunavo
+    api_key: "${KUNAVO_API_KEY}"
+    # base_url defaults to "https://api.kunavo.com/v1".
+
   trustedrouter:
     type: trustedrouter
     api_key: "${TRUSTEDROUTER_API_KEY}"
