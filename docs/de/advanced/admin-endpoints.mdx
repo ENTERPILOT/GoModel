@@ -7,25 +7,25 @@ keywords: ["Admin API", "Dashboard", "REST API", "Monitoring", "Überwachung", "
 
 ## Philosophie
 
-GoModel wird mit **standardmäßig aktivierten** Admin-Endpunkten ausgeliefert. Das Ziel ist einfach: Sie sollen GoModel deployen können und sofort sehen, was passiert – ohne zusätzliche Dienste, ohne separaten Monitoring-Stack, ohne Konfiguration.
+GoModel wird mit **standardmäßig aktivierten** Admin-Endpunkten ausgeliefert. Das Ziel ist einfach: Du sollst GoModel deployen können und sofort sehen, was passiert – ohne zusätzliche Dienste, ohne separaten Monitoring-Stack, ohne Konfiguration.
 
 Die Admin-Schicht besteht aus zwei unabhängig steuerbaren Teilen:
 
 1. **Admin-REST-API** (`/admin/*`) – maschinenlesbare JSON-Endpunkte für Nutzungsdaten, Budgets und den Modellbestand. Wie alle anderen API-Routen durch `GOMODEL_MASTER_KEY` geschützt.
 2. **Admin-Dashboard-UI** (`/admin/dashboard`) – ein schlankes, eingebettetes HTML-Dashboard, das dieselben Daten visualisiert. Keine externen Abhängigkeiten, keine zu installierenden JavaScript-Frameworks – es ist in das Binary einkompiliert.
 
-Beide sind standardmäßig aktiv, denn Observability sollte kein Opt-in sein. Wenn Sie sie nicht benötigen, schalten Sie sie mit einer einzigen Umgebungsvariable ab.
+Beide sind standardmäßig aktiv, denn Observability sollte kein Opt-in sein. Wenn du sie nicht benötigst, schalte sie mit einer einzigen Umgebungsvariable ab.
 
 ## Konfiguration
 
 Das Verhalten von Admin-Schicht und Dashboard wird über Umgebungsvariablen (oder den
 entsprechenden YAML-Block `admin:`) gesteuert. Unter
-[Admin-Konfiguration](/de/advanced/configuration#admin) finden Sie die vollständige Tabelle der
+[Admin-Konfiguration](/de/advanced/configuration#admin) findest du die vollständige Tabelle der
 Variablen, Standardwerte und den entsprechenden YAML-Block `admin:`.
 
 <Note>
-  Die Dashboard-UI setzt eine aktivierte REST-API voraus. Wenn Sie
-  `ADMIN_ENDPOINTS_ENABLED=false` setzen, aber `ADMIN_UI_ENABLED=true` belassen, wird die UI
+  Die Dashboard-UI setzt eine aktivierte REST-API voraus. Wenn du
+  `ADMIN_ENDPOINTS_ENABLED=false` setzt, aber `ADMIN_UI_ENABLED=true` belässt, wird die UI
   automatisch deaktiviert und eine Warnung in die Logs geschrieben.
 </Note>
 
@@ -78,14 +78,14 @@ User-Path-Richtlinien, der eigenen Allowlist des Keys und der modellseitigen Ric
 Ein virtuelles Modell wird ebenfalls aufgeführt, wenn der Key es nur nutzen kann, weil eine
 Allowlist [es nennt](/de/features/users#virtuelle-modelle).
 
-Beschränken Sie einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
+Beschränke einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
 `POST /admin/auth-keys` (fehlt es, gibt es wie bei jedem anderen optionalen Erstellungsfeld
 keine Beschränkung auf Key-Ebene) oder nachträglich mit
 `PUT /admin/auth-keys/<key-id>/allowed-models` (`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`;
 eine explizit leere Liste hebt die Beschränkung auf Key-Ebene auf; ein fehlendes Feld wird abgelehnt). Allowlists auf Gruppen- und
-Benutzerebene verwalten Sie über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
+Benutzerebene verwaltest du über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
 
-Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benennen Sie
+Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benenne
 einen Key mit `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`)
 um; die Antwort enthält den aktualisierten Key. Der Name wird wie beim Erstellen
 getrimmt und darf nicht leer sein. Ein Key kann sich nicht selbst umbenennen
@@ -126,12 +126,12 @@ als ganzes Segment passt auf genau ein Segment, ein abschließendes `/*` auf
 alles darunter. Das erste Segment ist wörtlich und darf nicht `admin` sein. Ein
 Request-Pfad mit `.`-, `..`- oder leeren Segmenten passt auf kein Muster.
 
-Setzen Sie die Liste mit `api_access` bei `POST /admin/auth-keys` (weggelassen
+Setze die Liste mit `api_access` bei `POST /admin/auth-keys` (weggelassen
 oder leer bedeutet `["standard"]`), auf der Seite „API Keys“ des Dashboards
 oder später mit `PUT /admin/auth-keys/<key-id>/api-access`, das sie ersetzt
 (`{"api_access": ["standard", "admin"]}`; eine leere Liste setzt auf
 `standard` zurück, das Weglassen des Feldes wird abgelehnt). Damit eine
-Bearbeitung keine fremde Änderung überschreibt, senden Sie zusätzlich die
+Bearbeitung keine fremde Änderung überschreibt, sende zusätzlich die
 gelesene Liste als `expected_api_access`; die Anfrage liefert
 `409 api_access_changed`, wenn der Key inzwischen eine andere Liste hat. Eine
 unbekannte Gruppe oder ein fehlerhaftes Muster liefert `400`. Dieser Seat-Key kann ein
@@ -163,7 +163,7 @@ Keys, die vor `api_access` erstellt wurden, behalten, was ihre Flags erlaubten.
 Eine Version vor `api_access` liest nur die beiden Flags. Nach einem Rollback
 auf eine solche Version kann ein unter `standard` eingeschränkter Key wieder
 jeden Standard-Endpunkt aufrufen, und ein auf Muster unter `/p/` beschränkter
-Key hat keinen Passthrough-Zugriff. Behandeln Sie ein solches Rollback als
+Key hat keinen Passthrough-Zugriff. Behandle ein solches Rollback als
 Erweiterung des Zugriffs.
 
 ### Keys aus LiteLLM importieren
@@ -207,11 +207,11 @@ mit dem Code `auth_key_exists`.
 Ein importierter Key passt nur zum vollständigen LiteLLM-Token `sk-...`, ein
 von GoModel ausgestellter Key wird über sein Secret (den Teil nach dem Präfix)
 erkannt, sodass keiner für den anderen einspringen kann. Das gilt auch für ein eigenes Key-Präfix, das mit
-`sk-` beginnt. Ohne importierte Keys werden LiteLLM-Tokens wie bisher abgelehnt. Deaktivieren Sie einen importierten Key wie jeden
+`sk-` beginnt. Ohne importierte Keys werden LiteLLM-Tokens wie bisher abgelehnt. Deaktiviere einen importierten Key wie jeden
 anderen. Der Import-Endpunkt erfordert globalen Admin-Zugriff.
 
-Ein importierter Key ist genau so stark wie der LiteLLM-Key. Bei LiteLLM können Sie
-benutzerdefinierte Keys wie `sk-1234` wählen; ersetzen Sie solche durch einen neuen GoModel-Key, statt
+Ein importierter Key ist genau so stark wie der LiteLLM-Key. Bei LiteLLM kannst du
+benutzerdefinierte Keys wie `sk-1234` wählen; ersetze solche durch einen neuen GoModel-Key, statt
 sie zu importieren.
 
 ### Bereichsbeschränkter Admin-Zugriff
@@ -227,7 +227,7 @@ Erweiterungsidentitäten wie SSO-Sessions folgen derselben Regel: Der User-Path 
 ist der Teilbaum, den sie verwaltet. Eine Erweiterung bindet daher Gateway-Admins
 an `/` und Team-Admins an die Wurzel des Teams.
 
-Mit `GET /admin/access` finden Sie heraus, um welche Art es sich bei Zugangsdaten handelt:
+Mit `GET /admin/access` findest du heraus, um welche Art es sich bei Zugangsdaten handelt:
 
 ```json
 {"scope": "global"}
@@ -331,8 +331,8 @@ Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
 Die Seiten der Dashboard-UI (`/admin/dashboard`), die statischen Assets (`/admin/static/*`) und die Weiterleitungen von `/`, `/admin` und `/admin/` zum Dashboard **überspringen die Authentifizierung**, damit die Dashboard-Oberfläche erreichbar ist, ohne API-Keys im Browser zu konfigurieren – die Daten, die sie lädt, erfordern weiterhin einen Key mit Dashboard-Zugriff.
 
 <Warning>
-  Wenn Ihre GoModel-Instanz öffentlich erreichbar ist, beachten Sie, dass die Dashboard-UI
-  nicht authentifiziert ist. Deaktivieren Sie sie mit `ADMIN_UI_ENABLED=false` oder beschränken Sie
+  Wenn deine GoModel-Instanz öffentlich erreichbar ist, beachte, dass die Dashboard-UI
+  nicht authentifiziert ist. Deaktiviere sie mit `ADMIN_UI_ENABLED=false` oder beschränke
   den Zugriff auf Netzwerkebene.
 </Warning>
 
@@ -344,7 +344,7 @@ Alle Admin-API-Endpunkte sind unter `/admin` eingehängt.
   **Alter Pfad-Alias** – bis zum **09.08.2026** sind dieselben Endpunkte auch
   unter `/admin/api/v1/*` erreichbar. Responses auf dem alten Pfad enthalten
   `Deprecation: true`, `Sunset: Sun, 09 Aug 2026 00:00:00 GMT` und einen `Link`-Header,
-  der auf den neuen Pfad verweist. Zur Migration ersetzen Sie in Ihren Skripten `/admin/api/v1/` durch
+  der auf den neuen Pfad verweist. Zur Migration ersetzt du in deinen Skripten `/admin/api/v1/` durch
   `/admin/`. Ein Endpunkt wurde zusätzlich innerhalb von `/admin` verschoben:
   `/admin/api/v1/dashboard/config` → `/admin/runtime/config`.
 </Note>
@@ -394,7 +394,7 @@ Gibt aggregierte Statistiken zur Token-Nutzung für ein konfigurierbares Zeitfen
 | `cache_mode` | string | Welche Requests gezählt werden: `uncached`, `cached`, `all` (siehe [Cache-Modus](/de/advanced/admin-endpoints#cache-modus)) | `uncached` |
 | `auth_key_id` | string | Exakte ID des verwalteten Auth-Keys, der die Requests authentifiziert hat | —   |
 
-Verwenden Sie `start_date`/`end_date` für explizite Zeiträume oder `days` als Kurzform. Sind beide angegeben, haben `start_date`/`end_date` Vorrang.
+Verwende `start_date`/`end_date` für explizite Zeiträume oder `days` als Kurzform. Sind beide angegeben, haben `start_date`/`end_date` Vorrang.
 
 Jede Nutzungszeile erfasst den verwalteten Auth-Key, der den Request gestellt hat. Daher
 beantwortet `auth_key_id` die Frage „Wie viel hat dieser Key ausgegeben?“. Jeder Reporting-Endpunkt
@@ -508,10 +508,10 @@ enthalten nur Requests, die an Provider gingen, sodass vermiedene Cache-Kosten n
 
 ### GET /admin/usage/endpoints
 
-Gibt die Nutzung gruppiert nach Request-Endpunkt zurück, sodass Sie sehen, was Chat, Audio oder
+Gibt die Nutzung gruppiert nach Request-Endpunkt zurück, sodass du siehst, was Chat, Audio oder
 Embeddings kosten. Jede Zeile enthält die `operation`, zu der ihr Endpunkt gehört;
 Endpunkte mit derselben Bedeutung teilen sich eine Operation, sodass `/v1/chat/completions` und
-`/v1/messages` beide `chat_completions` sind. Summieren Sie die Zeilen nach `operation`, um eine
+`/v1/messages` beide `chat_completions` sind. Summiere die Zeilen nach `operation`, um eine
 Ansicht pro Operation zu erhalten. Für Endpunkte, die das Gateway nicht klassifiziert, wird `operation`
 weggelassen.
 
@@ -569,7 +569,7 @@ curl "http://localhost:8080/admin/usage/summary?operation=audio_speech,audio_tra
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
 ```
 
-Beide akzeptieren Listen, sodass Sie Dialekte vergleichen oder zusammenrechnen können:
+Beide akzeptieren Listen, sodass du Dialekte vergleichen oder zusammenrechnen kannst:
 
 ```bash
 # Chat Completions, Responses und Messages zusammen
@@ -582,7 +582,7 @@ curl "http://localhost:8080/admin/usage/summary?endpoint=/v1/chat/completions,/v
 ### Mehrwertige Filter
 
 Die Datenfilter `model`, `provider`, `label`, `auth_key_id`, `user_path` und
-`endpoint` nehmen jeweils mehrere Werte an. Wiederholen Sie den Parameter, um
+`endpoint` nehmen jeweils mehrere Werte an. Wiederhole den Parameter, um
 mehr als einen Wert zu übergeben. Ein Request erfüllt einen Filter, wenn er
 einen der Werte hat, und er muss jeden gesetzten Filter erfüllen:
 
@@ -693,8 +693,8 @@ curl "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=202
 - Die Tage des Zeitraums gelten in der Zeitzone des Headers `X-GoModel-Timezone`,
   ohne ihn in UTC, und `time_zone` meldet sie (auch als letzte CSV-Spalte).
 - Eine Rechnung enthält höchstens 50.000 Positionen (Kunde × Modell ×
-  Provider); darüber antwortet der Endpunkt mit `400`. Grenzen Sie Zeitraum
-  oder Filter ein oder fassen Sie Kunden mit `parent` zusammen.
+  Provider); darüber antwortet der Endpunkt mit `400`. Grenze Zeitraum
+  oder Filter ein oder fasse Kunden mit `parent` zusammen.
 - Kosten und `effective_markup_percent` sind `null`, wenn sie unbekannt sind;
   `effective_markup_percent` ist das Verhältnis von abgerechneten Kosten zu
   Provider-Kosten minus eins.
@@ -771,7 +771,7 @@ curl "http://localhost:8080/admin/usage/benchmark?parent=/eng&months=12&top_user
   Requests an Provider, wie auf der Rechnung.
 - Jeder Nutzer wird gezählt, nichts wird unter „other“ zusammengefasst. Ein
   Benchmark enthält höchstens 100.000 Nutzermonate; darüber antwortet der
-  Endpunkt mit `400`. Wählen Sie einen tieferen `parent`, weniger Monate oder
+  Endpunkt mit `400`. Wähle einen tieferen `parent`, weniger Monate oder
   engere Filter.
 
 | Status | Code | Wann |
@@ -785,7 +785,7 @@ curl "http://localhost:8080/admin/usage/benchmark?parent=/eng&months=12&top_user
 Jeder Treffer im [Response-Cache](/de/features/cache) wird als Nutzungseintrag erfasst, mit
 dem `user_path` des Aufrufers und einem `cache_type` von `exact` oder `semantic`. Die Nutzungs-Endpunkte
 lassen diese Einträge standardmäßig weg, sodass Requests, Tokens und Kosten durchweg
-die Ausgaben bei Providern beschreiben. Übergeben Sie `cache_mode`, um das zu ändern:
+die Ausgaben bei Providern beschreiben. Übergib `cache_mode`, um das zu ändern:
 
 | Wert       | Zählt                                                     |
 | ---------- | --------------------------------------------------------- |
@@ -938,7 +938,7 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   wird das Speichern abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
-  Ihnen nicht schuldet; siehe
+  dir nicht schuldet; siehe
   [Budgets](/de/features/budgets#nicht-abrechenbare-provider).
 - `DELETE` liefert `204` bzw. `404` für einen unbekannten Namen.
 
@@ -960,7 +960,7 @@ verfügbar, wenn die Budgetverwaltung aktiviert ist.
 `PUT`, `DELETE` und `reset-one` identifizieren ein Budget über den zusammengesetzten
 Schlüssel `(user_path, period)` bzw. `(user_path, period_seconds)` für benutzerdefinierte Zeiträume.
 Diese Operationen wirken nicht global pro Zeitraum. Für die pfadbezogenen Routen `PUT` und
-`DELETE` muss `user_path` URL-kodiert werden; die Form des Requests finden Sie unter [Budgets](/de/features/budgets).
+`DELETE` muss `user_path` URL-kodiert werden; die Form des Requests findest du unter [Budgets](/de/features/budgets).
 
 `GET /admin/budgets` liefert jedes Budget mit seinem Status und, sobald 5 % seines
 Zeitraums vergangen sind, `projected_spend`. `projected_exhaustion_at` kommt nur
@@ -971,7 +971,7 @@ beiden Felder. Das Objekt `alerts` auf oberster Ebene meldet, ob
 ihre `default_thresholds`; ein Budget mit eigenen Schwellen trägt
 `alert_thresholds`, die `PUT` akzeptiert.
 
-Unter [Budgets](/de/features/budgets) finden Sie Request-Beispiele und das Durchsetzungsverhalten.
+Unter [Budgets](/de/features/budgets) findest du Request-Beispiele und das Durchsetzungsverhalten.
 
 ### Benutzer-Endpunkte
 
@@ -1027,14 +1027,14 @@ und gibt den aktualisierten Baum zurück. Der Aufruf ersetzt `allowed_models` un
 ausgelassenes davon wird geleert. `default_model`,
 `max_reasoning_effort` und `max_output_tokens` sind die Request-Policy des Knotens, und ein ausgelassenes dieser Felder
 (oder `null`) behält seinen Wert; ein Client, der sie nicht sendet, kann so beim Speichern des Knotens keine Obergrenze
-aufheben. Senden Sie `""` oder `0`, um eines zu leeren. Ein Knoten in
+aufheben. Sende `""` oder `0`, um eines zu leeren. Ein Knoten in
 `GET /admin/users` trägt in diesen Feldern seine eigenen Werte und in `request_policy` die Werte, die nach dem
 Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie stammen (zum Beispiel
 `max_output_tokens_from`). `api_access` ist die
 [API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze) des Knotens: die Einträge, die die Liste eines Keys
 nimmt, ohne `admin`. Ausgelassen bleibt sie ebenso erhalten, und `[]` leert sie; `api_access_limits` an einem
 Knoten listet die dort geltenden Listen, Wurzel zuerst, jede mit ihrem `user_path`. Selektoren werden gegen die konfigurierten
-Provider validiert. Die Abgleichsregeln finden Sie unter [Benutzer](/de/features/users).
+Provider validiert. Die Abgleichsregeln findest du unter [Benutzer](/de/features/users).
 
 ### GET /admin/models
 
@@ -1069,7 +1069,7 @@ Gibt alle registrierten Modelle mit Provider-Typ und konfiguriertem Provider-Nam
 ]
 ```
 
-Das unterscheidet sich vom Standard-Endpunkt `/v1/models`: Die Admin-Version enthält für jedes Modell sowohl `provider_type` als auch `provider_name`. So erkennen Sie sowohl die Provider-Familie als auch die konkret konfigurierte Provider-Instanz, die das Modell bereitstellt.
+Das unterscheidet sich vom Standard-Endpunkt `/v1/models`: Die Admin-Version enthält für jedes Modell sowohl `provider_type` als auch `provider_name`. So erkennst du sowohl die Provider-Familie als auch die konkret konfigurierte Provider-Instanz, die das Modell bereitstellt.
 
 
 ### GET /admin/models/metadata
@@ -1081,7 +1081,7 @@ Provider in seiner eigenen Modellliste gemeldet hat, `catalog` der Eintrag in
 `config` die Metadaten-Überschreibung aus `config.yaml`; eine Ebene mit `null` weiß nichts
 über das Modell. `sources` nennt für jedes effektive Feld die maßgebliche Ebene
 (`config`, `provider`, `catalog` oder `inferred` für Modi, die aus der
-Modell-ID abgeleitet wurden). Die Rangfolge finden Sie unter [Modell-Metadaten](/de/advanced/model-metadata).
+Modell-ID abgeleitet wurden). Die Rangfolge findest du unter [Modell-Metadaten](/de/advanced/model-metadata).
 
 Die Seite **Models** des Dashboards ruft diesen Endpunkt ab, wenn eine Zeile aufgeklappt wird. Dafür wird
 nichts gespeichert: Die Ebenen werden bereits pro Modell vorgehalten, und der Katalogeintrag
@@ -1212,7 +1212,7 @@ ausgeschaltet ist (`PLUGINS_ENABLED=false` und `GUARDRAILS_ENABLED=false`).
 
 ## Admin-Dashboard
 
-Das Dashboard ist eine serverseitig gerenderte HTML-Seite, die in das GoModel-Binary eingebettet ist. Sie erreichen es unter:
+Das Dashboard ist eine serverseitig gerenderte HTML-Seite, die in das GoModel-Binary eingebettet ist. Du erreichst es unter:
 
 ```
 http://localhost:8080/admin/dashboard
@@ -1253,11 +1253,11 @@ in `types` nennt, erhält die neuen Namen. Ein Stream, der nur den alten Alias
 `audit` nennt oder kein `types` übergibt, erhält weiterhin `audit.*` (als
 SSE-Eventname, im Feld `type` und im `_live_state` der Nutzlast), bis die
 veralteten Namen entfernt werden; ein Entfernungsdatum steht noch nicht fest.
-Mit `types=request_log,usage` wechseln Sie zu den neuen Namen.
+Mit `types=request_log,usage` wechselst du zu den neuen Namen.
 
 ## Admin-Features deaktivieren
 
-So deaktivieren Sie alle Admin-Features:
+So deaktivierst du alle Admin-Features:
 
 ```bash
 export ADMIN_ENDPOINTS_ENABLED=false

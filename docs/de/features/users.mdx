@@ -1,6 +1,6 @@
 ---
 title: "Benutzer"
-description: "Legen Sie fest, welche Modelle und Endpunkte eine Gruppe, ein Benutzer oder ein API-Key aufrufen darf – mit Allowlists sowie einem Standardmodell und Request-Obergrenzen, die im Baum der User Paths nach unten vererbt werden."
+description: "Lege fest, welche Modelle und Endpunkte eine Gruppe, ein Benutzer oder ein API-Key aufrufen darf – mit Allowlists sowie einem Standardmodell und Request-Obergrenzen, die im Baum der User Paths nach unten vererbt werden."
 icon: "users"
 keywords: ["Benutzer", "users", "Gruppen", "groups", "Modellzugriff", "model access", "erlaubte Modelle", "allowed models", "user_path", "API-Key", "API key", "Zugriffsrichtlinie", "access policy", "Standardmodell", "default model", "Reasoning-Effort", "max output tokens", "api_access", "Endpunkt-Zugriff"]
 ---
@@ -8,7 +8,7 @@ keywords: ["Benutzer", "users", "Gruppen", "groups", "Modellzugriff", "model acc
 ## Übersicht
 
 Die Seite **Users** macht aus der [`user_path`](/de/features/user-path)-Hierarchie
-hinter Ihren API-Keys einen Baum aus Gruppen und Benutzern und erlaubt es,
+hinter deinen API-Keys einen Baum aus Gruppen und Benutzern und erlaubt es,
 für jeden Knoten einzuschränken, welche Modelle Requests darunter aufrufen
 dürfen:
 
@@ -16,8 +16,8 @@ dürfen:
 - `/acme/eng/alice` ist ein **Benutzer** – API-Keys sind direkt daran gebunden.
 
 Nichts muss vorab angelegt werden. Der Baum wird aus den User Paths
-bestehender API-Keys abgeleitet; fügen Sie einem Knoten nur dann eine
-Richtlinie hinzu, wenn Sie ihn einschränken möchten.
+bestehender API-Keys abgeleitet; füge einem Knoten nur dann eine
+Richtlinie hinzu, wenn du ihn einschränken möchtest.
 
 ## Regeln
 
@@ -111,7 +111,7 @@ Jeder Eintrag in einer Allowlist ist ein Selektor:
 | `anthropic/*`      | jedes Modell des Providers `anthropic`             |
 | `openai/gpt-4o`    | ein Modell bei einem Provider                           |
 | `gpt-4o`           | diese Modell-ID bei jedem Provider                       |
-| `*`                | jedes Modell; überflüssig, sofern Sie keine explizite Zeile wünschen, und erweitert niemals die Liste eines übergeordneten Knotens (Regel 3) |
+| `*`                | jedes Modell; überflüssig, sofern du keine explizite Zeile wünschst, und erweitert niemals die Liste eines übergeordneten Knotens (Regel 3) |
 | `team-model`       | Requests für das [virtuelle Modell](/de/features/virtual-models) dieses Namens, egal zu welchen Modellen es routet |
 
 Provider-Namen müssen einem konfigurierten Provider entsprechen; unbekannte
@@ -128,7 +128,7 @@ zwei Arten zugelassen:
   gewählt hat, oder
 - die Liste nennt das virtuelle Modell.
 
-Nennen Sie das virtuelle Modell, um einem Aufrufer einen Alias oder einen Load
+Nenne das virtuelle Modell, um einem Aufrufer einen Alias oder einen Load
 Balancer zu geben, ohne die Modelle dahinter:
 
 ```yaml
@@ -151,7 +151,7 @@ users:
 
 Der Name deckt die Modelle ab, zu denen das virtuelle Modell routet, auch über
 verkettete virtuelle Modelle, und nur für einen Request, der diesen Namen
-anfragt. Ändern Sie später die Ziele, muss die Liste nicht angepasst werden.
+anfragt. Änderst du später die Ziele, muss die Liste nicht angepasst werden.
 
 - Jede Liste der Kette muss weiterhin für sich bestehen (Regel 3). Ein Key, der
   `team-model` nennt, wird unter einem Pfad abgelehnt, dessen Liste weder
@@ -229,7 +229,7 @@ Schreibweise, die der Client verwendet hat, auch innerhalb von `extra_body`,
 und ein Request ohne Limit erhält die Obergrenze als Limit, in dem Feld, das
 das Upstream-Modell erwartet. Das Gateway wählt dieses Feld anhand des
 Modellnamens: Für ein Deployment, das es nicht als OpenAI-Reasoning-Modell
-erkennen kann, etwa ein Azure-Deployment mit eigenem Namen, setzen Sie
+erkennen kann, etwa ein Azure-Deployment mit eigenem Namen, setzt du
 `default_params.max_completion_tokens` am
 [Modell](/de/features/virtual-models#request-parameter-setzen), damit Requests
 das Limit in dem Feld tragen, das das Deployment erwartet. Kennt
@@ -330,12 +330,12 @@ gecacht wurde, wird unter der neuen nicht ausgeliefert.
 Batches, Realtime-Sessions (`/v1/realtime`) und Provider-Passthrough unter
 `/p/` werden **nicht** begrenzt: Ihre Bodys gehen unverändert upstream.
 Ein begrenzter Key, der sie ebenfalls nutzen darf, kann die Policy umgehen;
-sperren Sie diese Endpunkte daher für Keys, die Sie begrenzen. Der Provider [ChatGPT](/de/providers/chatgpt)
+sperre diese Endpunkte daher für Keys, die du begrenzt. Der Provider [ChatGPT](/de/providers/chatgpt)
 akzeptiert kein Ausgabe-Token-Limit, daher wird `max_output_tokens` bei seinen
 Modellen nicht durchgesetzt. Die Token-Obergrenze begrenzt jede einzelne
 Antwort: Ein Chat-Completions-Request, der mehrere Antwortvarianten anfordert
 (`n`), kann entsprechend ein Vielfaches der Obergrenze erhalten. Wo das zählt,
-erzwingen Sie `n` über die
+erzwinge `n` über die
 [`params`](/de/features/virtual-models#request-parameter-setzen) des Modells.
 </Warning>
 
@@ -344,8 +344,8 @@ Eine Policy auf `/` gilt für jeden Request, auch für Requests ohne User Path
 Ein Credential ohne gebundenen Pfad wählt seinen Pfad selbst über den
 [User-Path-Header](/de/features/user-path) und damit die Policy seines eigenen
 Teilbaums, sodass es einer weiter unten gesetzten Obergrenze ausweichen kann.
-Binden Sie Obergrenzen über [API-Keys](/de/features/user-path#api-keys) mit
-festem `user_path` an Aufrufer oder setzen Sie sie auf `/`.
+Binde Obergrenzen über [API-Keys](/de/features/user-path#api-keys) mit
+festem `user_path` an Aufrufer oder setze sie auf `/`.
 
 Das **Standardmodell** wird nur verwendet, wenn ein Chat-Completions-,
 Responses- oder Messages-Request (einschließlich Messages-Token-Zählung) weder
@@ -389,7 +389,7 @@ Pfad.
 - Der Master-Key ist nie eingeschränkt, ebenso wenig die öffentlichen Routen,
   etwa `/health` und die Seiten des Dashboards.
 - Ein Key ohne gebundenen `user_path` wählt seinen Pfad über den Header, daher
-  gilt für ihn nur die Liste auf `/` sicher. Binden Sie einen Key an einen
+  gilt für ihn nur die Liste auf `/` sicher. Binde einen Key an einen
   Pfad, um ihn an dessen Grenze zu halten.
 
 ## Richtlinien verwalten
@@ -403,14 +403,14 @@ Modelle angewendet wurden (ein rotes **None** kennzeichnet einen Knoten, dessen
 Listen keine gemeinsame Schnittmenge haben) – und der Anzahl der daran
 gebundenen API-Keys. Ein virtuelles Modell erscheint unter den effective
 models, wenn der Knoten es nur über den Namen nutzen kann. Die Modellauswahl
-listet Ihre virtuellen Modelle nach den Provider-Wildcards, markiert als
+listet deine virtuellen Modelle nach den Provider-Wildcards, markiert als
 **Virtuelles Modell**; mit einem an einen User Path gebundenen Dashboard-Key
-tippen Sie den Namen stattdessen ein. Die eigenen `allowed_models` eines verwalteten API-Keys
+tippst du den Namen stattdessen ein. Die eigenen `allowed_models` eines verwalteten API-Keys
 können einen Request weiter einschränken, als der Pfad anzeigt. Der Editor
 warnt bereits während der Eingabe, wenn die Liste kein Modell mehr übrig
-lassen würde. Fügen Sie einen Knoten hinzu oder bearbeiten Sie ihn, um seine
+lassen würde. Füge einen Knoten hinzu oder bearbeite ihn, um seine
 Modelle, sein Standardmodell, seine Obergrenzen und seine API-Zugriffsgrenze
-festzulegen; entfernen Sie
+festzulegen; entferne
 die Richtlinie, um auf die Limits der übergeordneten Knoten zurückzufallen. Die
 Spalte **Request-Policy** zeigt die geltenden Werte und den Pfad, aus dem jeder
 stammt. Die Spalte **API-Zugriff** zeigt die auf einem Knoten geltenden Listen,
@@ -420,8 +420,8 @@ Die Anzahl der Keys verlinkt auf die Seite **API Keys**, gefiltert auf den
 Teilbaum dieses Pfads, und jede Zeile hat eine Aktion *Add API key*, die das
 Formular zum Anlegen eines Keys mit vorausgefülltem Pfad öffnet.
 
-Allowlists pro Key befinden sich auf der Seite **API Keys**: Setzen Sie
-`Allowed models` beim Anlegen eines Keys oder bearbeiten Sie sie später in der
+Allowlists pro Key befinden sich auf der Seite **API Keys**: Setze
+`Allowed models` beim Anlegen eines Keys oder bearbeite sie später in der
 Zeile des Keys. Die Spalte **Effective models** dort ist die endgültige
 Antwort für diese Zugangsdaten – Pfadrichtlinien, die eigene Liste des Keys und
 modellseitige Richtlinien kombiniert. Ein Key unter einem Pfad mit
@@ -430,7 +430,7 @@ und diesen Pfad.
 
 ### Konfiguration
 
-Deklarieren Sie Richtlinien in `config.yaml` unter `users:` (siehe Beispiel
+Deklariere Richtlinien in `config.yaml` unter `users:` (siehe Beispiel
 oben) oder in der Umgebungsvariable `USERS` als JSON-Array mit denselben
 Feldern:
 
@@ -459,7 +459,7 @@ Aufruf ersetzt die Allowlist und die Beschreibung und behält ein Feld der
 Request-Policy (`default_model`, `max_reasoning_effort`, `max_output_tokens`)
 oder eine `api_access`-Liste,
 die der Body weglässt oder auf `null` setzt; ein Client, der diese Felder nicht sendet, kann so keine
-Obergrenze oder Grenze aufheben. Senden Sie `""`, `0` oder `[]`, um eines zu leeren.
+Obergrenze oder Grenze aufheben. Sende `""`, `0` oder `[]`, um eines zu leeren.
 `GET /admin/users` liefert die eigenen Felder jedes Knotens, ein Objekt `request_policy` mit den
 geltenden Werten und dem Pfad, aus dem jeder stammt (`default_model_from`,
 `max_reasoning_effort_from`, `max_output_tokens_from`), und `api_access_limits`,
@@ -468,4 +468,4 @@ beschränktes Credential kann die Policy seiner eigenen Scope-Wurzel nicht
 ändern, nur die von Pfaden darunter.
 
 `POST /admin/auth-keys` akzeptiert `allowed_models` beim Anlegen. Request- und
-Response-Formate finden Sie unter [Admin-Endpunkte](/de/advanced/admin-endpoints).
+Response-Formate findest du unter [Admin-Endpunkte](/de/advanced/admin-endpoints).
