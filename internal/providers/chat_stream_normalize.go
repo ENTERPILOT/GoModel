@@ -43,8 +43,13 @@ func EnsureChatCompletionSSE(stream io.ReadCloser) io.ReadCloser {
 	// (raw when the JSON is truncated) and appends [DONE], so generated content
 	// is never dropped and the client always receives a terminator.
 	body, _ := io.ReadAll(reader)
-	_ = stream.Close() //nolint:errcheck
-	return io.NopCloser(bytes.NewReader(bufferedCompletionToSSE(body)))
+	// Defer closing the upstream ReadCloser until the normalized SSE stream is
+	// closed so outer stream observers record token usage before llmclient's
+	// OnStreamClose callback reads the context output-token counter.
+	return &bufferedReadCloser{
+		Reader: bufio.NewReader(bytes.NewReader(bufferedCompletionToSSE(body))),
+		closer: stream,
+	}
 }
 
 // firstNonSpaceByte reports the first non-whitespace byte buffered by reader,

@@ -741,7 +741,7 @@ func (h *Handler) recalculatePricingSelector(raw string) (provider, model string
 	}
 
 	if h.virtualModels != nil {
-		selector, changed, err := h.virtualModels.ResolveModel(core.NewRequestedModelSelector(raw, ""))
+		selector, changed, err := h.virtualModels.ResolveStaticSelector(core.NewRequestedModelSelector(raw, ""))
 		if err != nil {
 			return "", "", core.NewInvalidRequestError("invalid selector: "+err.Error(), err)
 		}

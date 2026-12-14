@@ -29,31 +29,42 @@ import (
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 )
 
-type routeObservationSelector struct {
-	outcome ext.RouteOutcome
+type routeObservationEngine struct {
+	outcome ext.AttemptHeaderOutcome
+	closed  ext.StreamCloseOutcome
 }
 
-func (*routeObservationSelector) Name() string                           { return "observer" }
-func (*routeObservationSelector) Select(ext.RouteRequest) (string, bool) { return "", false }
-func (*routeObservationSelector) OnAttemptStart(ext.RouteTarget)         {}
-func (s *routeObservationSelector) OnAttemptEnd(outcome ext.RouteOutcome) {
-	s.outcome = outcome
+func (*routeObservationEngine) Name() string                                          { return "observer" }
+func (*routeObservationEngine) Strategy() string                                      { return "intelligent" }
+func (*routeObservationEngine) ValidateConfig(map[string]any, []map[string]any) error { return nil }
+func (*routeObservationEngine) Route(context.Context, ext.RouteContext) (ext.RoutePlan, bool) {
+	return ext.RoutePlan{}, false
+}
+func (*routeObservationEngine) OnAttemptStart(ext.RouteTarget) {}
+func (e *routeObservationEngine) OnAttemptHeader(outcome ext.AttemptHeaderOutcome) {
+	e.outcome = outcome
+}
+func (e *routeObservationEngine) OnStreamClose(outcome ext.StreamCloseOutcome) {
+	e.closed = outcome
 }
 
-func TestRouteSelectorHooksExposeSuccessfulRouteAffinityContext(t *testing.T) {
-	selector := &routeObservationSelector{}
-	hooks := routeSelectorHooks(selector)
+func TestRouteEngineHooksExposeRouteAffinityAndStreamClose(t *testing.T) {
+	engine := &routeObservationEngine{}
+	hooks := routeEngineHooks(engine)
 	ctx := core.WithSessionID(context.Background(), "session-a")
 	ctx = core.WithWorkflow(ctx, &core.Workflow{Resolution: &core.RequestModelResolution{
 		Requested:        core.NewRequestedModelSelector("smart", ""),
 		ResolvedSelector: core.ModelSelector{Provider: "openai", Model: "gpt"},
 		AliasApplied:     true,
 	}})
-	ctx = hooks.OnRequestStart(ctx, llmclient.RequestInfo{Provider: "openai", Model: "gpt"})
-	hooks.OnRequestEnd(ctx, llmclient.ResponseInfo{Provider: "openai", Model: "gpt", StatusCode: http.StatusOK})
+	hooks.OnAttemptStart(ctx, llmclient.RequestInfo{Provider: "openai", Model: "gpt", Stream: true})
+	hooks.OnAttemptEnd(ctx, llmclient.ResponseInfo{Provider: "openai", Model: "gpt", StatusCode: http.StatusOK, Stream: true})
+	hooks.OnStreamClose(ctx, llmclient.StreamCloseInfo{Provider: "openai", Model: "gpt", OutputTokens: 120, BodyDuration: 2 * time.Second})
 
-	require.Equal(t, "smart", selector.outcome.Source)
-	require.Equal(t, "session-a", selector.outcome.SessionID)
+	require.Equal(t, "smart", engine.outcome.Source)
+	require.Equal(t, "session-a", engine.outcome.SessionID)
+	require.Equal(t, 120, engine.closed.OutputTokens)
+	require.Equal(t, 2*time.Second, engine.closed.BodyDuration)
 }
 
 type runtimeRefreshMockProvider struct {
@@ -424,7 +435,7 @@ func TestDashboardRuntimeConfig_ExposesFailoverEnabled(t *testing.T) {
 		},
 	}
 
-	values := dashboardRuntimeConfig(cfg, false, false, false)
+	values := dashboardRuntimeConfig(cfg, false, false, nil)
 	got := values.FailoverEnabled
 	require.Equal(t, "on", got, "dashboardRuntimeConfig()[%q] = %q, want on", admin.DashboardConfigFailoverEnabled, got)
 }
@@ -473,7 +484,7 @@ func TestSetDashboardLicense(t *testing.T) {
 }
 
 func TestDashboardRuntimeConfig_ExposesDemoMode(t *testing.T) {
-	values := dashboardRuntimeConfig(&config.Config{}, false, true, false)
+	values := dashboardRuntimeConfig(&config.Config{}, false, true, nil)
 	got := values.DemoMode
 	require.Equal(t, "on", got, "dashboardRuntimeConfig()[%q] = %q, want on", admin.DashboardConfigDemoMode, got)
 }
@@ -495,7 +506,7 @@ func TestDashboardRuntimeConfig_PricingMarkups(t *testing.T) {
 			cfg := &config.Config{
 				Pricing: config.PricingConfig{MarkupsEnabled: tt.enabled, Markups: tt.markups},
 			}
-			assert.Equal(t, tt.want, dashboardRuntimeConfig(cfg, false, false, false).PricingMarkups)
+			assert.Equal(t, tt.want, dashboardRuntimeConfig(cfg, false, false, nil).PricingMarkups)
 		})
 	}
 }
@@ -507,7 +518,7 @@ func TestDashboardRuntimeConfig_FailoverDisabled(t *testing.T) {
 		},
 	}
 
-	values := dashboardRuntimeConfig(cfg, false, false, false)
+	values := dashboardRuntimeConfig(cfg, false, false, nil)
 	got := values.FailoverEnabled
 	require.Equal(t, "off", got, "dashboardRuntimeConfig()[%q] = %q, want off", admin.DashboardConfigFailoverEnabled, got)
 }
@@ -520,7 +531,7 @@ func TestDashboardRuntimeConfig_DefaultModeDoesNotEnableFailover(t *testing.T) {
 		},
 	}
 
-	values := dashboardRuntimeConfig(cfg, false, false, false)
+	values := dashboardRuntimeConfig(cfg, false, false, nil)
 	got := values.FailoverEnabled
 	require.Equal(t, "off", got, "dashboardRuntimeConfig()[%q] = %q, want off", admin.DashboardConfigFailoverEnabled, got)
 }
@@ -559,7 +570,7 @@ func TestDashboardRuntimeConfig_ExposesFeatureAvailabilityFlags(t *testing.T) {
 		},
 	}
 
-	values := dashboardRuntimeConfig(cfg, true, false, false)
+	values := dashboardRuntimeConfig(cfg, true, false, nil)
 	got := values.LoggingEnabled
 	require.Equal(t, "on", got, "dashboardRuntimeConfig()[%q] = %q, want on", admin.DashboardConfigLoggingEnabled, got)
 	got = values.LoggingRetentionDays
@@ -590,12 +601,12 @@ func TestDashboardRuntimeConfig_ExposesFeatureAvailabilityFlags(t *testing.T) {
 func TestDashboardRuntimeConfig_ExposesMCPToolDiscovery(t *testing.T) {
 	values := dashboardRuntimeConfig(&config.Config{
 		MCP: config.MCPConfig{Enabled: true, ToolDiscovery: config.MCPToolDiscoverySearch},
-	}, false, false, false)
+	}, false, false, nil)
 	require.Equal(t, "search", values.MCPToolDiscovery)
 }
 
 func TestDashboardRuntimeConfig_ExposesIndefiniteLoggingRetention(t *testing.T) {
-	values := dashboardRuntimeConfig(&config.Config{}, false, false, false)
+	values := dashboardRuntimeConfig(&config.Config{}, false, false, nil)
 	got := values.LoggingRetentionDays
 	require.Equal(t, "0", got, "dashboardRuntimeConfig()[%q] = %q, want 0", admin.DashboardConfigLoggingRetentionDays, got)
 }
@@ -603,23 +614,23 @@ func TestDashboardRuntimeConfig_ExposesIndefiniteLoggingRetention(t *testing.T) 
 func TestDashboardRuntimeConfig_HidesMCPWhenDisabled(t *testing.T) {
 	values := dashboardRuntimeConfig(&config.Config{
 		MCP: config.MCPConfig{Enabled: false},
-	}, false, false, false)
+	}, false, false, nil)
 	got := values.MCPEnabled
 	require.Equal(t, "off", got, "dashboardRuntimeConfig()[%q] = %q, want off", admin.DashboardConfigMCPEnabled, got)
 }
 
 func TestDashboardRuntimeConfig_VirtualModelStrategies(t *testing.T) {
 	tests := []struct {
-		name            string
-		adaptiveRouting bool
-		want            string
+		name    string
+		engines []string
+		want    string
 	}{
-		{name: "core strategies without a route selector", adaptiveRouting: false, want: "round_robin,cost,failover"},
-		{name: "adaptive offered with a route selector", adaptiveRouting: true, want: "round_robin,cost,failover,adaptive"},
+		{name: "core strategies without a route engine", engines: nil, want: "round_robin,cost,failover"},
+		{name: "engine strategy offered when registered", engines: []string{"intelligent"}, want: "round_robin,cost,failover,intelligent"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			values := dashboardRuntimeConfig(&config.Config{}, false, false, tt.adaptiveRouting)
+			values := dashboardRuntimeConfig(&config.Config{}, false, false, tt.engines)
 			got := values.VirtualModelStrategies
 			require.Equal(t, tt.want, got, "dashboardRuntimeConfig()[%q] = %q, want %q", admin.DashboardConfigVMStrategies, got, tt.want)
 		})
@@ -642,7 +653,7 @@ func TestDashboardRuntimeConfig_ExposesUserPathHeader(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			values := dashboardRuntimeConfig(tt.cfg, false, false, false)
+			values := dashboardRuntimeConfig(tt.cfg, false, false, nil)
 			got := values.UserPathHeader
 			require.Equal(t, tt.want, got, "dashboardRuntimeConfig()[%q] = %q, want %q", admin.DashboardConfigUserPathHeader, got, tt.want)
 		})
@@ -665,7 +676,7 @@ func TestDashboardRuntimeConfig_HidesCacheAnalyticsWhenUsageDisabled(t *testing.
 		},
 	}
 
-	values := dashboardRuntimeConfig(cfg, false, false, false)
+	values := dashboardRuntimeConfig(cfg, false, false, nil)
 	got := values.UsageEnabled
 	require.Equal(t, "off", got, "dashboardRuntimeConfig()[%q] = %q, want off", admin.DashboardConfigUsageEnabled, got)
 	got = values.CacheEnabled
@@ -892,7 +903,7 @@ func TestDashboardRuntimeConfig_PluginsFlag(t *testing.T) {
 		{"plugins on", &config.Config{Plugins: config.PluginsConfig{Enabled: true}}, "on"},
 		{"guardrails imply plugins", &config.Config{Guardrails: config.GuardrailsConfig{Enabled: true}}, "on"},
 	} {
-		got := dashboardRuntimeConfig(tt.cfg, false, false, false).PluginsEnabled
+		got := dashboardRuntimeConfig(tt.cfg, false, false, nil).PluginsEnabled
 		assert.Equal(t, tt.want, got, "%s: PLUGINS_ENABLED = %q, want %q", tt.name, got, tt.want)
 	}
 }

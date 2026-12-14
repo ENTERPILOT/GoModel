@@ -14,8 +14,12 @@ var ErrStreamIncomplete = errors.New("provider stream ended before completion")
 
 // IncompleteStreamError wraps the read failure that ended a provider stream
 // early; a clean close is reported as io.ErrUnexpectedEOF. Both
-// ErrStreamIncomplete and the underlying error stay visible to errors.Is.
+// ErrStreamIncomplete and the underlying error stay visible to errors.Is. An
+// error a converter further down already marked is returned as it is.
 func IncompleteStreamError(err error) error {
+	if errors.Is(err, ErrStreamIncomplete) {
+		return err
+	}
 	if err == nil || err == io.EOF {
 		err = io.ErrUnexpectedEOF
 	}

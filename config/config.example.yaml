@@ -112,7 +112,7 @@ models:
 #       min_p: 0.0
 #       repetition_penalty: 1.0
 #   - source: smart # weighted round-robin load balancer
-#     strategy: round_robin # round_robin (default) | cost | failover | adaptive (uses a routing extension when registered; otherwise falls back to round_robin) | plugin (see smart-router below)
+#     strategy: round_robin # round_robin (default) | cost | failover | plugin (see smart-router below) | or a registered extension strategy
 #     targets:
 #       - { model: openai/gpt-4o, weight: 2 }
 #       - { model: anthropic/claude-sonnet-4-6 }
@@ -206,7 +206,8 @@ models:
 #   tool_discovery: off # env: MCP_TOOL_DISCOVERY
 #   # Configured provider names whose own hosted MCP servers to expose, using the
 #   # provider's API key. Default: none (each call costs on that key). Supported:
-#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys).
+#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys);
+#   # aimlapi -> aimlapi-mcp (only when base_url is on the default API origin https://api.aimlapi.com).
 #   # A server in `servers` with the same slug replaces the provider-hosted one.
 #   provider_servers: [] # env: MCP_PROVIDER_SERVERS (comma-separated)
 #   servers:
@@ -334,6 +335,7 @@ usage:
   # response_cost_enabled: false # env: USAGE_RESPONSE_COST_ENABLED; true returns the cost calculated for a request to its caller, when it is known, as usage.cost (OpenRouter's shape) and in the X-GoModel-Cost and X-GoModel-Cost-Currency headers on buffered responses: billed cost with markups enabled, provider cost otherwise; requires enabled: true
   buffer_size: 1000
   flush_interval: 5
+  # stream_disconnect_grace: 0 # seconds; env: USAGE_STREAM_DISCONNECT_GRACE. A provider reports a stream's usage in its last event, so a stream whose client disconnects first records no usage and never reaches a budget. Above 0, the gateway keeps reading a translated chat or responses stream after the client is gone, and records its usage if the provider reports it before that many seconds have passed since the disconnect; the stream is cut off then. The provider keeps generating meanwhile. Requires enabled: true; passthrough routes (/p/{provider}/...) are not covered. 0 closes the provider stream with the client.
   retention_days: 90
 
 # Billed cost = provider cost + markup, recorded per usage row. Provider cost,
@@ -772,6 +774,11 @@ providers:
     api_key: "${COREWEAVE_API_KEY}"
     # base_url defaults to "https://api.inference.wandb.ai/v1".
 
+  atlara:
+    type: atlara
+    api_key: "${ATLARA_API_KEY}"
+    # base_url defaults to "https://api.atlara.ai/v1".
+
   nvidia-nim:
     type: nvidia-nim
     api_key: "${NVIDIA_NIM_API_KEY}"
@@ -786,6 +793,11 @@ providers:
     type: together
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
+
+  aimlapi:
+    type: aimlapi
+    api_key: "${AIMLAPI_API_KEY}"
+    # base_url defaults to "https://api.aimlapi.com/v1".
 
   trustedrouter:
     type: trustedrouter

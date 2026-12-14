@@ -57,13 +57,33 @@ export function rewriteTokensSaved(summary) {
   return Number.isFinite(saved) && saved > 0 ? saved : 0;
 }
 
-export function rewriteSavingsVisible(summary) {
-  return rewriteTokensSaved(summary) > 0;
+export function routingCostSaved(summary) {
+  const s = summary || {};
+  if (s.routing_cost_saved === undefined || s.routing_cost_saved === null) {
+    return null;
+  }
+  const value = Number(s.routing_cost_saved);
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 export function rewriteCostSaved(summary) {
   const s = summary || {};
   return s.rewrite_cost_saved === undefined ? null : s.rewrite_cost_saved;
+}
+
+export function totalProCostSaved(summary) {
+  const rewrite = rewriteCostSaved(summary);
+  const routing = routingCostSaved(summary);
+  const hasRewrite = rewrite !== null && rewrite !== undefined && Number.isFinite(Number(rewrite));
+  const hasRouting = routing !== null && routing !== undefined && Number.isFinite(Number(routing));
+  if (!hasRewrite && !hasRouting) {
+    return null;
+  }
+  return (hasRewrite ? Number(rewrite) : 0) + (hasRouting ? Number(routing) : 0);
+}
+
+export function rewriteSavingsVisible(summary) {
+  return rewriteTokensSaved(summary) > 0 || routingCostSaved(summary) !== null;
 }
 
 // Keep the estimator disclosure in one helper so every future surface uses
@@ -72,28 +92,58 @@ export function rewriteTokenEstimateMethodText() {
   return m.usage_rewrite_estimate();
 }
 
-// Card value: priced savings in costs mode, removed prompt tokens otherwise.
+// Card value: priced savings in costs mode, removed prompt tokens otherwise
+// (falling back to routing cost saved when only routing savings exist).
 // Tokens use the short form the overview cards and chart axes use — the exact
 // count stays in the tooltip.
 export function proSavedValueText(summary, mode) {
-  if (mode === "costs") return formatCost(rewriteCostSaved(summary));
-  return formatTokensShort(rewriteTokensSaved(summary));
+  if (mode === "costs") return formatCost(totalProCostSaved(summary));
+  const tokens = rewriteTokensSaved(summary);
+  if (tokens > 0) return formatTokensShort(tokens);
+  const routing = routingCostSaved(summary);
+  if (routing !== null) return formatCost(routing);
+  return formatTokensShort(0);
 }
 
-// Share of the pre-rewrite baseline that the rewriters removed. Tokens mode
-// compares prompt savings with recorded input only; output is unaffected by
-// prompt compression and must not dilute the percentage. Costs mode keeps
-// comparing saved input cost with the period's total recorded spend.
-// Null when the baseline is unknown (costs mode with no pricing), so the card
-// shows the value alone instead of a bogus 0%.
-export function proSavedPercent(summary, mode) {
-  const costs = mode === "costs";
-  const saved = costs ? Number(rewriteCostSaved(summary)) : rewriteTokensSaved(summary);
+function filtersSplitClassifierRows(filters) {
+  if (!filters || typeof filters !== "object") return false;
+  return (
+    (Array.isArray(filters.models) && filters.models.length > 0) ||
+    (Array.isArray(filters.providers) && filters.providers.length > 0) ||
+    (Array.isArray(filters.endpoints) && filters.endpoints.length > 0)
+  );
+}
+
+// Share of the pre-optimization baseline saved. Tokens mode compares prompt
+// savings with recorded input only (or falls back to cost share when only
+// routing savings are present); Costs mode compares combined saved cost with
+// the period's total recorded spend.
+// Null when the baseline is unknown (costs mode with no pricing, or when a
+// model/provider/endpoint filter separates routed rows from separate internal
+// classifier rows without an explicit counterfactual baseline), so the card
+// shows the value alone instead of an inaccurate percentage.
+export function proSavedPercent(summary, mode, filters = null) {
+  const tokens = rewriteTokensSaved(summary);
+  const hasRouting = routingCostSaved(summary) !== null;
+  const useCosts = mode === "costs" || (tokens <= 0 && hasRouting);
+  const saved = useCosts ? Number(totalProCostSaved(summary)) : tokens;
   if (!Number.isFinite(saved) || saved <= 0) return null;
+  if (useCosts && hasRouting) {
+    if (summary && summary.routing_baseline_cost !== null && summary.routing_baseline_cost !== undefined) {
+      const explicitBaseline = Number(summary.routing_baseline_cost);
+      if (Number.isFinite(explicitBaseline) && explicitBaseline > 0) {
+        return Math.min(100, (saved / explicitBaseline) * 100);
+      }
+      return null;
+    }
+    if (filtersSplitClassifierRows(filters)) {
+      return null;
+    }
+  }
   // Read the baseline before coercing: a null total_cost means "not priced",
   // and coercing it to 0 would put the whole baseline in the savings and
   // claim "100% less" for a period whose spend is simply unknown.
-  const raw = summary && (costs ? summary.total_cost : summary.total_input_tokens);
+  const raw = summary && (useCosts ? summary.total_cost : summary.total_input_tokens);
   if (raw === null || raw === undefined) return null;
   const recorded = Number(raw);
   if (!Number.isFinite(recorded) || recorded < 0) return null;
@@ -101,31 +151,39 @@ export function proSavedPercent(summary, mode) {
   return (saved / (recorded + saved)) * 100;
 }
 
-export function proSavedPercentText(summary, mode) {
-  const pct = proSavedPercent(summary, mode);
+export function proSavedPercentText(summary, mode, filters = null) {
+  const pct = proSavedPercent(summary, mode, filters);
   if (pct === null) return "";
   return m.usage_less({ percent: pct < 0.1 ? "<0.1" : pct.toFixed(1) });
 }
 
-export function proSavedTitle(summary, mode) {
+export function proSavedTitle(summary, mode, filters = null) {
   const tokens = rewriteTokensSaved(summary);
-  if (tokens <= 0) return "";
-  const lines = [
-    m.usage_rewrite_tokens_removed({ count: formatNumber(tokens) }),
-    rewriteTokenEstimateMethodText(),
-    m.usage_rewrite_summed(),
-  ];
-  const cost = rewriteCostSaved(summary);
-  if (cost !== null && cost !== undefined) {
-    lines.push(m.usage_rewrite_cost_avoided({ cost: formatCost(cost) }));
-    lines.push(m.usage_rewrite_cache_excluded());
+  const routing = routingCostSaved(summary);
+  if (tokens <= 0 && routing === null) return "";
+  const lines = [];
+  if (tokens > 0) {
+    lines.push(
+      m.usage_rewrite_tokens_removed({ count: formatNumber(tokens) }),
+      rewriteTokenEstimateMethodText(),
+      m.usage_rewrite_summed(),
+    );
+    const cost = rewriteCostSaved(summary);
+    if (cost !== null && cost !== undefined) {
+      lines.push(m.usage_rewrite_cost_avoided({ cost: formatCost(cost) }));
+      lines.push(m.usage_rewrite_cache_excluded());
+    }
   }
-  const pct = proSavedPercentText(summary, mode);
+  if (routing !== null) {
+    lines.push(m.usage_routing_cost_saved({ cost: formatCost(routing) }));
+  }
+  const pct = proSavedPercentText(summary, mode, filters);
   if (pct) {
+    const effectiveCostsMode = mode === "costs" || (tokens <= 0 && routing !== null);
     lines.push(
       m.usage_rewrite_comparison({
         percent: pct,
-        mode: mode === "costs" ? m.usage_mode_cost() : m.usage_mode_tokens(),
+        mode: effectiveCostsMode ? m.usage_mode_cost() : m.usage_mode_tokens(),
       }),
     );
   }

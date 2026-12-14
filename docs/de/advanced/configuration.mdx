@@ -520,6 +520,7 @@ gespeicherte Logs sichtbar sind.
 | `USAGE_RESPONSE_COST_ENABLED`  | Gibt die Kosten, die GoModel für einen Request berechnet hat, an den Aufrufer zurück, sofern sie bekannt sind: `usage.cost` (Form von OpenRouter), dazu die Header `X-GoModel-Cost` und `X-GoModel-Cost-Currency` bei gepufferten Antworten. Erfordert `USAGE_ENABLED=true`. Siehe [Kosten in der Antwort](/de/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | Puffer im Arbeitsspeicher vor dem Schreiben                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Schreibintervall in Sekunden                      | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Sekunden, die das Gateway einen übersetzten Chat- oder Responses-Stream nach dem Trennen des Clients weiterliest, damit die vom Provider im letzten Event gemeldete Nutzung noch erfasst wird. Der Provider generiert währenddessen weiter, und der Stream wird nach Ablauf dieser Zeit seit dem Verbindungsabbruch beendet. Erfordert `USAGE_ENABLED=true`; Passthrough-Routen (`/p/{provider}/...`) werden nicht abgedeckt. `0` schließt den Provider-Stream zusammen mit dem Client, sodass solche Requests keine Nutzung erfassen | `0` |
 | `USAGE_RETENTION_DAYS`         | Automatisches Löschen nach N Tagen (0 = nie)         | `90`    |
 
 #### Budgets

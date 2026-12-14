@@ -19,6 +19,7 @@ export function emptyUsagePageSummary() {
     total_billed_cost: null,
     rewrite_tokens_saved: 0,
     rewrite_cost_saved: null,
+    routing_cost_saved: null,
   };
 }
 

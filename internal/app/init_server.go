@@ -79,6 +79,7 @@ func (b *bootstrap) initServerDependencies() error {
 	if app.rateLimits.Service != nil {
 		b.serverUsageLogger = ratelimit.NewUsageTap(b.serverUsageLogger, app.rateLimits.Service)
 	}
+	b.serverUsageLogger = wrapUsageLoggerForRouteEngines(b.serverUsageLogger, b.routeEngines, appCfg.Usage.Enabled)
 
 	// Initialize the MCP gateway (aggregated upstream MCP servers behind /mcp).
 	if appCfg.MCP.Enabled {
@@ -168,11 +169,11 @@ func (b *bootstrap) initServerConfig() error {
 		KeepOnlyAliasesAtModelsEndpoint: appCfg.Models.KeepOnlyAliasesAtModelsEndpoint,
 		VLLMDiscoveryCompat:             appCfg.Models.VLLMDiscoveryCompat,
 		PassthroughSemanticEnrichers:    b.cfg.Factory.PassthroughSemanticEnrichers(),
-		BatchStore:                      app.batch.Store,
-		FileStore:                       app.fileStore.Store,
+		BatchStore:                      app.batch,
+		FileStore:                       app.fileStore,
 		MediaStore:                      app.media.Service,
-		ResponseStore:                   app.responseStore.Store,
-		ConversationStore:               app.conversations.Store,
+		ResponseStore:                   app.responseStore,
+		ConversationStore:               app.conversations,
 		LogOnlyModelInteractions:        appCfg.Logging.OnlyModelInteractions,
 		DisablePassthroughRoutes:        !appCfg.Server.EnablePassthroughRoutes,
 		DisableLiteLLMTags:              !appCfg.Tagging.LiteLLMTagsEnabled,

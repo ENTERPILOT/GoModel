@@ -608,6 +608,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	openai.POST("/v1/audio/translations", handler.AudioTranslations)
 	openai.POST("/v1/images/generations", handler.ImageGenerations)
 	openai.POST("/v1/images/edits", handler.ImageEdits)
+	openai.POST("/v1/moderations", handler.Moderations)
 	// System One decisions (Jev / Kev, Microsoft-Decision-1). The handler
 	// answers 404 until a jev, openrouter, or azure provider is configured.
 	openai.POST("/v1/systemone", handler.SystemOne)

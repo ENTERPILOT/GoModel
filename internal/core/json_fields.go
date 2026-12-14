@@ -476,7 +476,9 @@ func extractUnknownJSONFieldsWith(data []byte, isKnown func(string) bool) (Unkno
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}
 
-	root := gjson.ParseBytes(data)
+	// Parsed in place: isKnown only compares the key, and every byte kept is
+	// copied into buf below.
+	root := parseJSONInPlace(data)
 	if !root.IsObject() {
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}

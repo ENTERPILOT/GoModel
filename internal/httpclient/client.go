@@ -105,8 +105,7 @@ func SetConfiguredMaxIdleConnsPerHost(n int) {
 }
 
 // ConfiguredMaxIdleConnsPerHost returns the value installed by
-// SetConfiguredMaxIdleConnsPerHost, or 0 when none is, so a caller can put it
-// back after a rejected reload.
+// SetConfiguredMaxIdleConnsPerHost, or 0 when none is.
 func ConfiguredMaxIdleConnsPerHost() int {
 	return int(configuredMaxIdleConnsPerHost.Load())
 }

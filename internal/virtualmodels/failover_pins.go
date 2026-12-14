@@ -45,7 +45,26 @@ func (s *Service) RecordFailover(ctx context.Context, resolution *core.RequestMo
 		route = snap.routeTo(entry, func(target resolvedTarget) bool { return targetMatches(target, served) })
 	}
 	for _, hop := range route {
-		if hop.entry.followsFailover() {
+		engineOwnedForHop := func(strategy string) bool {
+			if _, ok := s.lookupRouteEngine(strategy); !ok {
+				return false
+			}
+			// Only suppress core failover re-pinning when the registered engine
+			// actually produced the active RoutePlan for this redirect; when the
+			// engine declined, core handled affinity and retains failover pinning.
+			return resolution.RoutePlan != nil &&
+				resolution.RoutePlan.Primary != (core.ModelSelector{}) &&
+				(resolution.RoutePlan.OwnerSource == "" || resolution.RoutePlan.OwnerSource == hop.entry.vm.Source)
+		}
+		if _, hasRegEngine := s.lookupRouteEngine(hop.entry.strategy); hasRegEngine {
+			if !engineOwnedForHop(hop.entry.strategy) &&
+				hop.entry.sessionAffinity() &&
+				(len(hop.entry.targets) > 1 || len(snap.declaredLeaves(hop.entry)) > 1) {
+				s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, qualified))
+			}
+			continue
+		}
+		if hop.entry.followsFailover(engineOwnedForHop) {
 			s.sticky.set(hop.entry.vm.Source, session, pinCandidate(hop.entry, hop.leg))
 		}
 	}

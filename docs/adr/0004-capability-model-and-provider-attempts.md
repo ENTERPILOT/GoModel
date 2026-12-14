@@ -44,6 +44,8 @@ Examples include:
 
 `Workflow` may only enable behaviors that are valid for the request's capability set.
 
+Implementation status: no capability registry exists, and nothing enforces the rule above. A `CapabilitySet` on `core.Workflow` was filled in per operation but never read, so it was removed. Today each operation's handler decides which stages run, the matched workflow's `WorkflowFeatures` flags (`Workflow.CacheEnabled()` and its siblings) switch cache, request logs, usage, budget, guardrails and failover per request, and provider support is detected by type-asserting the optional interfaces in `internal/core/interfaces.go`.
+
 ### ProviderAttempt
 
 `ProviderAttempt` is the explicit outbound execution unit produced from the workflow.

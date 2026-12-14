@@ -263,6 +263,18 @@ func TestExtractUnknownJSONFields_DoesNotRetainBodySizedCapacity(t *testing.T) {
 	require.LessOrEqual(t, c, 4096)
 }
 
+// The object is parsed in place, so the extras must be copies: a caller may
+// reuse the body's bytes once decoding returns.
+func TestExtractUnknownJSONFields_DoesNotAliasInput(t *testing.T) {
+	body := []byte(`{"model":"gpt-test","custom":{"a":"b"},"esc\u0061ped":"x\ny"}`)
+
+	fields, err := extractUnknownJSONFields(body, "model")
+	require.NoError(t, err)
+	clear(body)
+
+	require.Equal(t, `{"custom":{"a":"b"},"esc\u0061ped":"x\ny"}`, string(fields.raw))
+}
+
 // Member names are matched literally. A gjson path would read "a.b" as a
 // nested lookup and "x*" as a wildcard, quietly answering for a member the
 // caller never asked about.

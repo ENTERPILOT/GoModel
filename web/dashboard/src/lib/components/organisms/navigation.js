@@ -13,6 +13,8 @@
 import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
 import { access } from "$lib/stores/access.svelte.js";
 import { versionStore } from "$lib/stores/version.svelte.js";
+import { extensionManifest } from "$ext";
+import { mergeNavItems } from "$lib/extensions/merge.js";
 import * as m from "$lib/paraglide/messages.js";
 import {
   Box,
@@ -31,7 +33,7 @@ import {
   Workflow,
 } from "lucide";
 
-export const NAV_ITEMS = [
+const CORE_NAV_ITEMS = [
   { page: "overview", label: m.navigation_overview, icon: LayoutDashboard },
   {
     page: "providers-config",
@@ -84,6 +86,8 @@ export const NAV_ITEMS = [
     notify: () => versionStore.updateAvailable,
   },
 ];
+
+export const NAV_ITEMS = mergeNavItems(CORE_NAV_ITEMS, extensionManifest.pages);
 
 // navItemVisible applies the access requirement and the feature gate.
 export function navItemVisible(item) {

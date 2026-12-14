@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   # Pull requests run the suites in -short mode: it skips the plugin fixture
   # builds (`go build -buildmode=plugin` of the whole gateway) and the e2e
   # shared-object round trip, which together cost about a minute of runner
