@@ -275,7 +275,12 @@ class CalendarState {
         if (this.loadedKey !== key) this.data = [];
         return;
       }
-      this.data = Array.isArray(result.data) ? result.data : [];
+      const dailyRows = Array.isArray(result.data) ? result.data : null;
+      if (!dailyRows) {
+        if (this.loadedKey !== key) this.data = [];
+        return;
+      }
+      this.data = dailyRows;
       this.loadedKey = key;
     } catch (e) {
       if (isAbortError(e)) return;
