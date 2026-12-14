@@ -4,6 +4,7 @@
   import Spinner from "$lib/components/atoms/Spinner.svelte";
   import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
+  import { auth } from "$lib/stores/auth.svelte.js";
   import { calendarState } from "./overviewState.svelte.js";
   import {
     buildCalendarGrid,
@@ -11,6 +12,8 @@
     calendarLegendLevels,
     calendarSummaryText,
     calendarTooltipText,
+    calendarLoadKey,
+    calendarNeedsLoad,
   } from "./calendarLogic.js";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -21,6 +24,36 @@
     buildCalendarGrid(calendarState.data, calendarState.mode, todayKey),
   );
   const monthLabels = $derived(calendarMonthLabels(todayKey));
+
+  // The calendar covers the trailing 365 days, the heaviest query on the
+  // overview. It loads when the section scrolls into view, so it never
+  // competes with the summary cards for the server.
+  function loadWhenVisible(node) {
+    if (typeof IntersectionObserver === "undefined") {
+      void calendarState.ensureLoaded();
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void calendarState.ensureLoaded();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }
+
+  // A new day, a timezone override or a new credential moves the series the
+  // calendar covers: reload it once it has been on screen.
+  $effect(() => {
+    const key = calendarLoadKey(
+      auth.generation,
+      timezone.effectiveTimezone(),
+      todayKey,
+    );
+    if (!calendarState.loadedKey) return;
+    if (!calendarNeedsLoad(calendarState.loadedKey, key)) return;
+    void calendarState.ensureLoaded();
+  });
 
   function showTooltip(event, day) {
     if (day.empty) return;
@@ -37,7 +70,7 @@
   }
 </script>
 
-<div class="contribution-calendar-section">
+<div class="contribution-calendar-section" {@attach loadWhenVisible}>
   <div class="contribution-calendar-header">
     <h3>{m.overview_activity()}</h3>
     {#if calendarState.loading && calendarState.data.length === 0}

@@ -17,6 +17,9 @@ import {
 } from "./providersLogic.js";
 import { emptyRequestStats, normalizeRequestStats } from "./requestStatsLogic.js";
 import { browserStorage } from "$lib/utils/storage.js";
+import { timezone } from "$lib/stores/timezone.svelte.js";
+import { auth } from "$lib/stores/auth.svelte.js";
+import { calendarLoadKey, calendarNeedsLoad } from "./calendarLogic.js";
 
 class ProviderStatusState {
   status = $state(emptyProviderStatus());
@@ -203,14 +206,30 @@ class McpServersState {
 }
 
 // Activity calendar data: always the trailing 365 days regardless of the
-// selected reporting window.
+// selected reporting window. That series only changes when the day rolls
+// over, when the effective timezone changes, or when the credential changes,
+// so switching the reporting window must not ask for it again.
 class CalendarState {
   data = $state([]);
   mode = $state("tokens");
   loading = $state(false);
+  // The scope the loaded series belongs to: credential, timezone and day.
+  loadedKey = $state(null);
   #controller = null;
 
-  async fetch() {
+  // ensureLoaded fetches the calendar only when its data is missing or
+  // belongs to another scope.
+  async ensureLoaded() {
+    const key = calendarLoadKey(
+      auth.generation,
+      timezone.effectiveTimezone(),
+      timezone.currentDateKey(),
+    );
+    if (!calendarNeedsLoad(this.loadedKey, key)) return;
+    await this.load(key);
+  }
+
+  async load(key) {
     if (this.#controller) this.#controller.abort();
     const controller = new AbortController();
     this.#controller = controller;
@@ -226,6 +245,7 @@ class CalendarState {
         return;
       }
       this.data = Array.isArray(result.data) ? result.data : [];
+      this.loadedKey = key;
     } catch (e) {
       if (isAbortError(e)) return;
       console.error("Failed to fetch calendar data:", e);

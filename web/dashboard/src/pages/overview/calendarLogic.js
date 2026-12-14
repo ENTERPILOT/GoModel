@@ -21,6 +21,18 @@ const CALENDAR_LEVELS = 10;
 // Exponent (<1) for the intensity scale; see calendarLevel() for rationale.
 const CALENDAR_SCALE_EXPONENT = 0.7;
 
+// The calendar covers the trailing 365 days in the caller's timezone for the
+// caller's credential. A new day, a different timezone or a different
+// credential moves the series it shows; switching the reporting window does
+// not, so the overview must not ask for it again then.
+export function calendarLoadKey(generation, timeZone, dayKey) {
+  return generation + "|" + timeZone + "|" + dayKey;
+}
+
+export function calendarNeedsLoad(loadedKey, loadKey) {
+  return loadedKey !== loadKey;
+}
+
 export function calendarLevel(value, max) {
   if (value <= 0 || max <= 0) return 0;
   // Power scale (exponent < 1) against the busiest day. Token counts span
