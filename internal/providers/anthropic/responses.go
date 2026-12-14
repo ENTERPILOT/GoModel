@@ -21,7 +21,7 @@ import (
 )
 
 // convertAnthropicResponseToResponses converts an Anthropic response to ResponsesResponse
-func convertAnthropicResponseToResponses(resp *anthropicResponse, model string) *core.ResponsesResponse {
+func convertAnthropicResponseToResponses(resp *anthropicResponse, model string, toolNames ...*providers.ResponsesToolNameMap) *core.ResponsesResponse {
 	content := extractTextContent(resp.Content)
 	toolCalls := extractToolCalls(resp.Content)
 
@@ -40,7 +40,7 @@ func convertAnthropicResponseToResponses(resp *anthropicResponse, model string) 
 	// The reasoning item carries the signatures Anthropic needs back; without
 	// them a Responses client cannot continue a thinking conversation.
 	msg.ExtraFields = withThinkingReplay(msg.ExtraFields, resp.Content)
-	output := providers.BuildResponsesOutputItems(msg)
+	output := providers.BuildResponsesOutputItems(msg, toolNames...)
 
 	converted := &core.ResponsesResponse{
 		ID:        resp.ID,
@@ -98,7 +98,7 @@ func anthropicResponsesUsagePayload(usage *anthropicUsage) map[string]any {
 
 // Responses sends a Responses API request to Anthropic (converted to messages format)
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
-	anthropicReq, err := convertResponsesRequestToAnthropic(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +116,12 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 		return nil, err
 	}
 
-	return convertAnthropicResponseToResponses(&anthropicResp, req.Model), nil
+	return convertAnthropicResponseToResponses(&anthropicResp, req.Model, toolNames), nil
 }
 
 // StreamResponses returns a raw response body for streaming Responses API (caller must close)
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
-	anthropicReq, err := convertResponsesRequestToAnthropic(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	}
 
 	// Return a reader that converts Anthropic SSE format to Responses API format
-	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName()), nil
+	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName(), toolNames), nil
 }
 
 // responsesStreamConverter wraps an Anthropic stream and converts it to Responses API format
@@ -161,8 +161,15 @@ type responsesStreamConverter struct {
 	hasUsage             bool
 }
 
-func newResponsesStreamConverter(body io.ReadCloser, model, providerName string) *responsesStreamConverter {
+func newResponsesStreamConverter(body io.ReadCloser, model, providerName string, toolNames ...*providers.ResponsesToolNameMap) *responsesStreamConverter {
 	responseID := "resp_" + uuid.New().String()
+	output := providers.NewResponsesOutputEventState(responseID)
+	for _, names := range toolNames {
+		if names != nil {
+			output.SetToolNames(names)
+			break
+		}
+	}
 	return &responsesStreamConverter{
 		reader:       bufio.NewReader(body),
 		body:         body,
@@ -170,7 +177,7 @@ func newResponsesStreamConverter(body io.ReadCloser, model, providerName string)
 		providerName: providerName,
 		responseID:   responseID,
 		createdAt:    time.Now().Unix(),
-		output:       providers.NewResponsesOutputEventState(responseID),
+		output:       output,
 		toolCalls:    make(map[int]*providers.ResponsesOutputToolCallState),
 		thinking:     newThinkingReplayState(),
 		buffer:       streaming.NewStreamBuffer(1024),

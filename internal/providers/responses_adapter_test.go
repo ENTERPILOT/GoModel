@@ -594,11 +594,14 @@ func TestConvertResponsesRequestToChat_IgnoresUnsupportedTools(t *testing.T) {
 
 	chatReq, err := ConvertResponsesRequestToChat(req)
 	require.NoError(t, err)
-	require.Len(t, chatReq.Tools, 1)
+	require.Len(t, chatReq.Tools, 2)
 
 	function, ok := chatReq.Tools[0]["function"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, "exec_command", function["name"], "Tools[0] = %#v, want exec_command function", chatReq.Tools[0])
+	require.Equal(t, "multi_agent_v1__spawn_agent", function["name"], "Tools[0] = %#v, want flattened spawn_agent function", chatReq.Tools[0])
+	function, ok = chatReq.Tools[1]["function"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "exec_command", function["name"], "Tools[1] = %#v, want exec_command function", chatReq.Tools[1])
 	require.Equal(t, "auto", chatReq.ToolChoice)
 }
 
@@ -658,21 +661,26 @@ func TestConvertResponsesRequestToChat_DropsToolChoiceWithoutTools(t *testing.T)
 	}
 }
 
-func TestConvertResponsesRequestToChat_DropsChoiceForOmittedNamespaceChild(t *testing.T) {
+func TestConvertResponsesRequestToChat_DropsChoiceForUnmappedNamespaceChild(t *testing.T) {
 	parallelToolCalls := true
 	tests := []struct {
 		name       string
 		toolChoice map[string]any
-		wantChoice bool
+		wantChoice any
 	}{
 		{
-			name:       "omitted namespace child",
-			toolChoice: map[string]any{"type": "function", "name": "spawn_agent"},
+			name:       "unmapped namespace child",
+			toolChoice: map[string]any{"type": "function", "name": "missing", "namespace": "multi_agent_v1"},
+		},
+		{
+			name:       "namespace child resolves to flattened name",
+			toolChoice: map[string]any{"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1"},
+			wantChoice: map[string]any{"type": "function", "function": map[string]any{"name": "multi_agent_v1__spawn_agent"}},
 		},
 		{
 			name:       "retained function",
 			toolChoice: map[string]any{"type": "function", "name": "exec_command"},
-			wantChoice: true,
+			wantChoice: map[string]any{"type": "function", "function": map[string]any{"name": "exec_command"}},
 		},
 	}
 
@@ -701,12 +709,15 @@ func TestConvertResponsesRequestToChat_DropsChoiceForOmittedNamespaceChild(t *te
 
 			chatReq, err := ConvertResponsesRequestToChat(req)
 			require.NoError(t, err)
-			require.Len(t, chatReq.Tools, 1)
+			require.Len(t, chatReq.Tools, 2)
 
 			function, ok := chatReq.Tools[0]["function"].(map[string]any)
 			require.True(t, ok)
-			require.Equal(t, "exec_command", function["name"], "Tools[0] = %#v, want exec_command function", chatReq.Tools[0])
-			require.Equal(t, tt.wantChoice, chatReq.ToolChoice != nil, "ToolChoice = %#v, want present %v", chatReq.ToolChoice, tt.wantChoice)
+			require.Equal(t, "multi_agent_v1__spawn_agent", function["name"], "Tools[0] = %#v, want flattened spawn_agent", chatReq.Tools[0])
+			function, ok = chatReq.Tools[1]["function"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, "exec_command", function["name"], "Tools[1] = %#v, want exec_command function", chatReq.Tools[1])
+			require.Equal(t, tt.wantChoice, chatReq.ToolChoice)
 			require.NotNil(t, chatReq.ParallelToolCalls)
 			require.True(t, *chatReq.ParallelToolCalls)
 		})

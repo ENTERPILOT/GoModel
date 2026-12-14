@@ -206,6 +206,9 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 		if v, ok := raw["name"]; ok {
 			_ = json.Unmarshal(v, &e.Name)
 		}
+		if v, ok := raw["namespace"]; ok {
+			_ = json.Unmarshal(v, &e.Namespace)
+		}
 		// Accept both call_id and id for compatibility.
 		if v, ok := raw["call_id"]; ok {
 			_ = json.Unmarshal(v, &e.CallID)
@@ -221,6 +224,9 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 	case "function_call_output":
 		if v, ok := raw["call_id"]; ok {
 			_ = json.Unmarshal(v, &e.CallID)
+		}
+		if v, ok := raw["namespace"]; ok {
+			_ = json.Unmarshal(v, &e.Namespace)
 		}
 		if v, ok := raw["status"]; ok {
 			_ = json.Unmarshal(v, &e.Status)
@@ -254,9 +260,9 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 	knownFields := []string{"type"}
 	switch e.Type {
 	case "function_call":
-		knownFields = append(knownFields, "call_id", "id", "name", "arguments", "status")
+		knownFields = append(knownFields, "call_id", "id", "name", "namespace", "arguments", "status")
 	case "function_call_output":
-		knownFields = append(knownFields, "call_id", "status", "output")
+		knownFields = append(knownFields, "call_id", "namespace", "status", "output")
 	case "", "message":
 		knownFields = append(knownFields, "role", "status", "content")
 	}
@@ -278,26 +284,30 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 			Type      string `json:"type"`
 			CallID    string `json:"call_id,omitempty"`
 			Name      string `json:"name,omitempty"`
+			Namespace string `json:"namespace,omitempty"`
 			Arguments string `json:"arguments,omitempty"`
 			Status    string `json:"status,omitempty"`
 		}{
 			Type:      "function_call",
 			CallID:    e.CallID,
 			Name:      e.Name,
+			Namespace: e.Namespace,
 			Arguments: e.Arguments,
 			Status:    e.Status,
 		}, e.ExtraFields)
 	case "function_call_output":
 		return marshalWithUnknownJSONFields(struct {
-			Type   string `json:"type"`
-			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output"`
-			Status string `json:"status,omitempty"`
+			Type      string `json:"type"`
+			CallID    string `json:"call_id,omitempty"`
+			Namespace string `json:"namespace,omitempty"`
+			Output    string `json:"output"`
+			Status    string `json:"status,omitempty"`
 		}{
-			Type:   "function_call_output",
-			CallID: e.CallID,
-			Output: e.Output,
-			Status: e.Status,
+			Type:      "function_call_output",
+			CallID:    e.CallID,
+			Namespace: e.Namespace,
+			Output:    e.Output,
+			Status:    e.Status,
 		}, e.ExtraFields)
 	case "", "message":
 		type msg struct {

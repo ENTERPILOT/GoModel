@@ -131,7 +131,15 @@ func buildResponsesContentItemsFromParts(parts []core.ContentPart) []core.Respon
 }
 
 // BuildResponsesOutputItems converts a response message into Responses API output items.
-func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputItem {
+// An optional per-request tool-name map restores namespaced function calls.
+func BuildResponsesOutputItems(msg core.ResponseMessage, toolNames ...*ResponsesToolNameMap) []core.ResponsesOutputItem {
+	var names *ResponsesToolNameMap
+	for _, candidate := range toolNames {
+		if candidate != nil {
+			names = candidate
+			break
+		}
+	}
 	reasoningContent := core.ChatReasoningText(msg.ExtraFields)
 	// Replay state on the assistant message belongs to its reasoning, not to
 	// its text: Anthropic thinking signatures ride here. It is emitted even
@@ -183,15 +191,18 @@ func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputI
 	output = append(output, images...)
 	for _, toolCall := range msg.ToolCalls {
 		callID := ResponsesFunctionCallCallID(toolCall.ID)
-		output = append(output, core.ResponsesOutputItem{
+		name, namespace := responsesToolCallName(toolCall.Function.Name, names)
+		item := core.ResponsesOutputItem{
 			ID:          ResponsesFunctionCallItemID(callID),
 			Type:        "function_call",
 			Status:      "completed",
 			CallID:      callID,
-			Name:        toolCall.Function.Name,
+			Name:        name,
 			Arguments:   toolCall.Function.Arguments,
 			ExtraFields: toolCallExtraContent(toolCall.ExtraFields),
-		})
+		}
+		setResponsesOutputItemNamespace(&item, namespace)
+		output = append(output, item)
 	}
 	return output
 }
@@ -327,11 +338,28 @@ func ApplyResponsesFinishReason(resp *core.ResponsesResponse, finishReason strin
 	}
 }
 
+// responsesToolCallName maps a flattened Chat Completions tool name back to the
+// Responses name and namespace when the current request's map created it.
+func responsesToolCallName(flat string, toolNames *ResponsesToolNameMap) (name, namespace string) {
+	if decoded, ok := toolNames.Decode(flat); ok {
+		return decoded.Name, decoded.Namespace
+	}
+	return flat, ""
+}
+
+func setResponsesOutputItemNamespace(item *core.ResponsesOutputItem, namespace string) {
+	if item == nil || strings.TrimSpace(namespace) == "" {
+		return
+	}
+	item.Namespace = namespace
+}
+
 // ConvertChatResponseToResponses converts a ChatResponse to a ResponsesResponse.
-func ConvertChatResponseToResponses(resp *core.ChatResponse) *core.ResponsesResponse {
+// An optional per-request tool-name map restores namespaced function calls.
+func ConvertChatResponseToResponses(resp *core.ChatResponse, toolNames ...*ResponsesToolNameMap) *core.ResponsesResponse {
 	var output []core.ResponsesOutputItem
 	if len(resp.Choices) > 0 {
-		output = BuildResponsesOutputItems(resp.Choices[0].Message)
+		output = BuildResponsesOutputItems(resp.Choices[0].Message, toolNames...)
 	} else {
 		output = []core.ResponsesOutputItem{
 			{

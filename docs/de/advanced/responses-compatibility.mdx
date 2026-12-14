@@ -38,7 +38,8 @@ gehostete Tools können sie nicht sicher ausführen.
 | Function-Call-Output-Items | Weitergeleitet | In Chat-Nachrichten mit Tool-Ergebnissen umgewandelt |
 | Metadaten wiedergegebener Output-Items (`id`, `status`, `annotations`, `logprobs`) | Weitergeleitet | Vor dem Versand verworfen: Chat-Provider haben keinen Platz dafür, und Groq und Fireworks lehnen sie strikt ab |
 | Structured Output über `text.format` | Weitergeleitet | In `response_format` umgewandelt, sofern der Provider es unterstützt |
-| Reine Responses-Tools (`web_search`, `file_search`, `computer_use_preview` und `namespace`) | Provider entscheidet | Akzeptiert und weggelassen |
+| Namespace-Tools (`type: "namespace"`) | Weitergeleitet | In flache Function-Tools expandiert und bei Aufrufen wieder zu `namespace` + `name` dekodiert |
+| Gehostete reine Responses-Tools (`web_search`, `file_search`, `computer_use_preview`) | Provider entscheidet | Akzeptiert und weggelassen |
 | `previous_response_id` | Weitergeleitet, außer GoModel hat die ID für einen Chat-übersetzten Provider erzeugt oder ein inhaltsverändernder Prompt-Guardrail läuft: Dann wird sie wie rechts beschrieben aufgelöst | Von GoModel aufgelöst: Die Input-Items und die Ausgabe der gespeicherten vorherigen Response werden dem Input vorangestellt. Die vorherige Response muss gespeichert sein (`store` aktiviert gelassen), sonst liefert der Request 404 (siehe [Gespeicherte Responses](/de/advanced/responses-api#gespeicherte-responses)) |
 | `conversation` | Von GoModel aus der vom Gateway verwalteten Conversation aufgelöst | Von GoModel aus der vom Gateway verwalteten Conversation aufgelöst |
 | `include`-Annotationen | Weitergeleitet | Akzeptiert und ignoriert, außer `message.output_text.logprobs` |
@@ -83,20 +84,35 @@ GoModel übersetzt diese nicht in Tool Calls für Anthropic, Gemini oder andere
 Chat-Provider. Eine vorgetäuschte Übersetzung würde ändern, wo das Tool läuft,
 wie der Zustand gespeichert wird und welche Sicherheitskontrollen greifen.
 Chat-übersetzte Provider akzeptieren den Request daher, lassen aber vor dem
-Versand an den Provider jedes Nicht-Function-Tool weg. Unterstützte Function
-Tools im selben Request funktionieren weiterhin normal.
+Versand an den Provider gehostete Tools weg. Unterstützte Function Tools im
+selben Request funktionieren weiterhin normal.
 
-`namespace`-Tools werden als Einheit weggelassen, statt abgeflacht zu werden.
-Ein Abflachen würde die Tool-Namen ändern und den Routing-Vertrag des Clients
-brechen. Ein `tool_choice`, das ein weggelassenes Tool auswählt, wird ebenfalls
-weggelassen. Werden alle Tools weggelassen, wird auch `parallel_tool_calls` aus
-dem übersetzten Request entfernt.
+## Namespace-Tools
 
-Das ist eine kontrollierte Einschränkung der Fähigkeiten, keine Emulation
-gehosteter Tools. Insbesondere bedeutet eine Response eines Chat-übersetzten
-Providers nicht, dass eine Websuche, Dateisuche oder Computer-Aktion
-stattgefunden hat. Verwenden Sie einen nativen Responses-Provider, wenn das
-Ergebnis davon abhängt, dass eines dieser Tools ausgeführt wird.
+`namespace`-Tools sind keine gehosteten Tools: Sie gruppieren clientseitig
+ausgeführte Funktionen unter einem Namen, etwa Codex' `multi_agent_v1`
+(`spawn_agent`, `wait_agent` usw.) und MCP-Server-Namespaces (`mcp__t3_code`).
+Chat-übersetzte Provider flachen jedes Namespace-Mitglied zu einem normalen
+Chat-Completions-Function-Tool ab, mit deterministischem, kollisionssicherem
+Namen (z. B. `multi_agent_v1__spawn_agent`), der das Tool-Namen-Zeichensatz und
+die 64-Zeichen-Grenze des Providers respektiert und beim Kürzen einen Hash-Suffix
+ergänzt.
+
+Die Zuordnung pro Request stellt auf Nicht-Streaming- und Streaming-Responses
+`{"type":"function_call","name":"spawn_agent","namespace":"multi_agent_v1"}`
+wieder her, einschließlich aller Lifecycle-Events und der Terminal-Ausgabe.
+Wiedergegebene `function_call`-History-Items mit `namespace` werden mit demselben
+Schema abgeflacht, während `function_call_output` über `call_id` zugeordnet
+bleibt. Namespace-Einträge in `tool_choice` und `allowed_tools` werden auf die
+abgeflachten Namen abgebildet; eine Auswahl für ein weggelassenes oder nicht
+zugeordnetes Tool wird entfernt, und `parallel_tool_calls` bleibt erhalten,
+sofern Tools verbleiben.
+
+Das ist eine kontrollierte Einschränkung für gehostete Tools, keine Emulation.
+Insbesondere bedeutet eine Response eines Chat-übersetzten Providers nicht, dass
+eine Websuche, Dateisuche oder Computer-Aktion stattgefunden hat. Verwenden Sie
+einen nativen Responses-Provider, wenn das Ergebnis davon abhängt, dass eines
+dieser Tools ausgeführt wird.
 
 ## Agent-SDKs
 

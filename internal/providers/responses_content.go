@@ -64,8 +64,9 @@ var responsesOnlyTextKeys = []string{"annotations", "logprobs"}
 // for. Replayed Responses output items always carry an "id" (the OpenAI SDK
 // emits one on every output item), and strict chat providers reject it:
 // Groq answers "property 'id' is unsupported", Fireworks "Extra inputs are not
-// permitted, field: 'messages[1].id'".
-var responsesOnlyItemKeys = []string{"id"}
+// permitted, field: 'messages[1].id'". "namespace" is encoded into the
+// replayed tool_call name instead of being forwarded as a member.
+var responsesOnlyItemKeys = []string{"id", "namespace"}
 
 // chatExtraFieldsFromResponsesItem copies the unknown members of a Responses
 // input item onto a chat message, dropping the Responses-only ones.
