@@ -209,17 +209,19 @@ support, not every individual model capability exposed by an upstream provider.
   operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
   hosted MCP server can be exposed with `mcp.provider_servers` (see
   [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
-- **Kunavo** — set `KUNAVO_API_KEY` to an inference key. GoModel defaults to
-  `https://api.kunavo.com/v1`. For chat, request Kunavo’s upstream catalog at
-  `GET https://api.kunavo.com/v1/models` with your inference key. Choose the
-  exact `id` of an entry whose `kunavo.endpoint` is `chat`. In GoModel’s own
-  `/v1/models`, look for `chat` in `metadata.modes` instead.
-  Both chat completions and Responses go
-  directly to their upstream endpoints, including streaming. Discovery skips
-  media models and includes embeddings only when the catalog lists an
-  `embedding` model. To forward Claude Messages through `/p/kunavo/messages`,
-  add `kunavo` to `ENABLED_PASSTHROUGH_PROVIDERS` and review
-  [passthrough access](/features/passthrough-api#access-control).
+- **Kunavo** — set `KUNAVO_API_KEY` to an inference key. `KUNAVO_BASE_URL`
+  defaults to `https://api.kunavo.com/v1`. For model discovery, request
+  `GET {base_url}/models` at the configured upstream with its inference key.
+  In Kunavo's catalog, choose the exact `id` where `kunavo.endpoint` is
+  `chat`. GoModel's own `/v1/models` exposes this as `chat` in `metadata.modes`.
+  Discovery skips Kunavo media entries and accepts entries marked `embedding`.
+  Custom endpoints may return plain OpenAI records without either field.
+  GoModel retains their IDs without assigning modes. Check the custom
+  endpoint's documentation for supported operations before using those IDs.
+  Chat completions and Responses use their respective upstream endpoints
+  and support streaming. To forward Claude Messages through
+  `/p/kunavo/messages`, add `kunavo` to `ENABLED_PASSTHROUGH_PROVIDERS`
+  and review [passthrough access](/features/passthrough-api#access-control).
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token
   pricing from the live `/v1/models` catalog, including routing presets such as
