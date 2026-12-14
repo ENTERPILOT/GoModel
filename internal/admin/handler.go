@@ -78,6 +78,7 @@ const (
 	DashboardConfigLoggingEnabled       = "LOGGING_ENABLED"
 	DashboardConfigLoggingRetentionDays = "LOGGING_RETENTION_DAYS"
 	DashboardConfigUsageEnabled         = "USAGE_ENABLED"
+	DashboardConfigUsageRetentionDays   = "USAGE_RETENTION_DAYS"
 	DashboardConfigBudgetsEnabled       = "BUDGETS_ENABLED"
 	DashboardConfigRateLimitsEnabled    = "RATE_LIMITS_ENABLED"
 	DashboardConfigQuotaTemplates       = "PER_CHILD_QUOTAS_ENABLED"
