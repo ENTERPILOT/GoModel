@@ -7,6 +7,7 @@ package bailian
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -103,12 +104,57 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	return providers.StreamResponsesViaChat(ctx, p, req, p.compatible.ProviderName())
 }
 
+// maxEmbedBatchSize is the most texts Bailian's text-embedding-v3/v4 accept
+// per call; larger input arrays are split across calls.
+const maxEmbedBatchSize = 10
+
 // Embeddings sends an embedding request to Bailian's compatible-mode API.
 // Embedding models (text-embedding-v3, text-embedding-v4) must be configured
 // via BAILIAN_MODELS as they are not auto-discovered from the upstream
 // /v1/models endpoint.
 func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
-	return p.compatible.Embeddings(ctx, req)
+	if req == nil {
+		return p.compatible.Embeddings(ctx, req)
+	}
+	var texts []any
+	switch input := req.Input.(type) {
+	case []any:
+		texts = input
+	case []string:
+		texts = make([]any, len(input))
+		for i, text := range input {
+			texts[i] = text
+		}
+	}
+	if len(texts) <= maxEmbedBatchSize {
+		return p.compatible.Embeddings(ctx, req)
+	}
+	var merged *core.EmbeddingResponse
+	for start := 0; start < len(texts); start += maxEmbedBatchSize {
+		end := min(start+maxEmbedBatchSize, len(texts))
+		batch := *req
+		batch.Input = texts[start:end]
+		resp, err := p.compatible.Embeddings(ctx, &batch)
+		if err != nil {
+			return nil, err
+		}
+		// A mismatched count would silently misalign indexes with inputs.
+		if len(resp.Data) != end-start {
+			return nil, core.NewProviderError(p.compatible.ProviderName(), http.StatusBadGateway,
+				fmt.Sprintf("Bailian returned %d embeddings for %d inputs", len(resp.Data), end-start), nil)
+		}
+		for i := range resp.Data {
+			resp.Data[i].Index += start
+		}
+		if merged == nil {
+			merged = resp
+			continue
+		}
+		merged.Data = append(merged.Data, resp.Data...)
+		merged.Usage.PromptTokens += resp.Usage.PromptTokens
+		merged.Usage.TotalTokens += resp.Usage.TotalTokens
+	}
+	return merged, nil
 }
 
 // Passthrough routes an opaque provider-native request to Bailian.
