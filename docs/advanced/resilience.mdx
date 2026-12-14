@@ -33,7 +33,7 @@ you need.
 | `scope` | `provider` | Breaker isolation: `provider` or `model` |
 | `max_retries`       | `3`     | Maximum retry attempts per request             |
 | `initial_backoff`   | `1s`    | First retry wait                               |
-| `max_backoff`       | `30s`   | Upper cap on retry wait, also for a wait the provider requests with `Retry-After` |
+| `max_backoff`       | `30s`   | Upper cap on retry wait; a longer provider `Retry-After` is not retried |
 | `backoff_factor`    | `2.0`   | Exponential multiplier between retries         |
 | `jitter_factor`     | `0.1`   | Random jitter as a fraction of the backoff     |
 | `enabled`           | `true`  | Switches the circuit breaker on or off         |
@@ -73,6 +73,16 @@ retry less than the table suggests:
 - **Passthrough** requests are retried only when they are replay-safe:
   `GET`, `HEAD`, `OPTIONS`, `PUT`, or any request carrying an
   `Idempotency-Key` header.
+
+**Provider-requested waits** are honored. When a retryable response names a
+wait (`Retry-After`, `retry-after-ms`, or, on a `429`, the
+`x-ratelimit-reset-*` headers), the next attempt waits at least that long,
+plus up to `jitter_factor` of it so that rejected requests do not all return
+at once. A wait longer than `max_backoff`, or longer than the remaining
+request deadline, is not retried: the provider's response, with its
+`Retry-After`, goes straight to the caller. With the defaults a request can
+spend up to 90 seconds in retry waits; lower `max_backoff` when your clients
+time out sooner.
 
 **Idempotency keys** reach the provider. When a client sends an
 `Idempotency-Key` header, GoModel forwards it unchanged on the provider call
@@ -192,7 +202,7 @@ in YAML.
 | `RETRY_ON_STATUSES` | comma-separated list | `429,502,503,504,522,524` | HTTP statuses that trigger retries |
 | `RETRY_MAX_RETRIES`      | int      | `3`     | Maximum retry attempts per request         |
 | `RETRY_INITIAL_BACKOFF`  | duration | `1s`    | First retry wait (e.g. `500ms`, `2s`)      |
-| `RETRY_MAX_BACKOFF`      | duration | `30s`   | Upper cap on retry wait, also for a wait the provider requests with `Retry-After` |
+| `RETRY_MAX_BACKOFF`      | duration | `30s`   | Upper cap on retry wait; a longer provider `Retry-After` is not retried |
 | `RETRY_BACKOFF_FACTOR`   | float    | `2.0`   | Exponential multiplier between retries     |
 | `RETRY_JITTER_FACTOR`    | float    | `0.1`   | Random jitter as a fraction of the backoff |
 

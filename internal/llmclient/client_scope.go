@@ -311,8 +311,27 @@ func parseRetryAfter(err error) time.Duration {
 }
 
 func parseRetryAfterHeaders(headers http.Header) time.Duration {
+	if d := explicitRetryAfter(headers); d > 0 {
+		return d
+	}
+	for _, limit := range rateLimitWindows {
+		if d := durationHeader(headers, limit.reset); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// explicitRetryAfter reads the wait an upstream names outright:
+// retry-after-ms (OpenAI, Azure) or Retry-After in seconds or as an HTTP-date.
+func explicitRetryAfter(headers http.Header) time.Duration {
 	if len(headers) == 0 {
 		return 0
+	}
+	if raw := strings.TrimSpace(headers.Get("Retry-After-Ms")); raw != "" {
+		if ms, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && ms > 0 {
+			return time.Duration(ms * float64(time.Millisecond))
+		}
 	}
 	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
 		if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
@@ -324,11 +343,13 @@ func parseRetryAfterHeaders(headers http.Header) time.Duration {
 			}
 		}
 	}
-	for _, key := range []string{"x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"} {
-		if raw := strings.TrimSpace(headers.Get(key)); raw != "" {
-			if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
-				return d
-			}
+	return 0
+}
+
+func durationHeader(headers http.Header, key string) time.Duration {
+	if raw := strings.TrimSpace(headers.Get(key)); raw != "" {
+		if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
+			return d
 		}
 	}
 	return 0
@@ -370,12 +391,11 @@ func (c *Client) failAfterRetries(scope requestScope) error {
 	return err
 }
 
-// waitForRetryAttempt sleeps for the per-attempt backoff (a no-op for
-// attempt 0) and finalises the scope if the context cancels mid-wait. The
-// caller should return early when this returns a non-nil error. retryAfter is
-// the wait the previous response asked for, or 0.
-func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, attempt int, retryAfter time.Duration) error {
-	if err := c.waitForRetry(ctx, attempt, retryAfter); err != nil {
+// waitForRetryAttempt sleeps for wait (see nextRetry; 0 before the first
+// attempt) and finalises the scope if the context cancels mid-wait. The
+// caller should return early when this returns a non-nil error.
+func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, wait time.Duration) error {
+	if err := c.waitForRetry(ctx, wait); err != nil {
 		c.finishRequest(scope, 0, err)
 		return err
 	}
@@ -426,16 +446,9 @@ func (c *Client) maxAttempts() int {
 	return maxAttempts
 }
 
-func (c *Client) waitForRetry(ctx context.Context, attempt int, retryAfter time.Duration) error {
-	if attempt <= 0 {
+func (c *Client) waitForRetry(ctx context.Context, wait time.Duration) error {
+	if wait <= 0 {
 		return nil
-	}
-	wait := c.calculateBackoff(attempt)
-	// An upstream that names a wait is not ready sooner: retrying early burns an
-	// attempt on a response that cannot succeed. MaxBackoff still bounds the
-	// wait, so a long or hostile Retry-After cannot stall the request.
-	if retryAfter > wait {
-		wait = max(wait, min(retryAfter, c.config.Retry.MaxBackoff))
 	}
 	// A stopped timer releases its resources immediately; time.After would
 	// keep the timer alive until it fires even after the context is cancelled.

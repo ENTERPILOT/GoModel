@@ -76,14 +76,14 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 	var lastErr error
 	var lastStatusCode int
 	lastErrFromTransport := false
-	var retryAfter time.Duration
+	var nextWait time.Duration
 	maxAttempts := c.maxAttempts()
 	if req.RawBodyReader != nil {
 		maxAttempts = 1
 	}
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err := c.waitForRetryAttempt(ctx, scope, attempt, retryAfter); err != nil {
+		if err := c.waitForRetryAttempt(ctx, scope, nextWait); err != nil {
 			closeRawBodyReader(req)
 			return nil, err
 		}
@@ -95,7 +95,6 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 		if err != nil {
 			lastErr = err
 			lastStatusCode = extractStatusCode(err)
-			retryAfter = 0
 			// Caller-side build errors (validation, body conflicts, marshal
 			// failures) will repeat deterministically and never reached the
 			// upstream — short-circuit without retrying and skip the breaker
@@ -118,6 +117,11 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 				c.completeScope(scope, lastStatusCode, lastErr, lastErr)
 				return nil, lastErr
 			}
+			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, 0)
+			if !retry {
+				break
+			}
+			nextWait = wait
 			continue
 		}
 
@@ -126,12 +130,16 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			lastErr = attachResponseHeaders(core.ParseProviderError(c.config.ProviderName, resp.StatusCode, resp.Body, nil), resp.Header)
 			lastStatusCode = resp.StatusCode
 			lastErrFromTransport = false
-			retryAfter = parseRetryAfterHeaders(resp.Header)
 			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, lastErr)
 			if scope.halfOpenProbe {
 				c.completeScope(scope, lastStatusCode, lastErr, nil)
 				return nil, lastErr
 			}
+			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header))
+			if !retry {
+				break
+			}
+			nextWait = wait
 			continue
 		}
 
@@ -149,10 +157,12 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			lastErr = attachResponseHeaders(embedded, resp.Header)
 			lastStatusCode = embedded.StatusCode
 			lastErrFromTransport = false
-			retryAfter = parseRetryAfterHeaders(resp.Header)
 			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, lastErr)
-			if c.isRetryable(embedded.StatusCode) && !scope.halfOpenProbe {
-				continue
+			if c.isRetryable(embedded.StatusCode) {
+				if wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(embedded.StatusCode, resp.Header)); retry {
+					nextWait = wait
+					continue
+				}
 			}
 			c.completeScope(scope, lastStatusCode, lastErr, nil)
 			return nil, lastErr
@@ -313,10 +323,10 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 	if canRetryPassthrough(req) {
 		maxAttempts = c.maxAttempts()
 	}
-	var retryAfter time.Duration
+	var nextWait time.Duration
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err := c.waitForRetryAttempt(ctx, scope, attempt, retryAfter); err != nil {
+		if err := c.waitForRetryAttempt(ctx, scope, nextWait); err != nil {
 			closeRawBodyReader(req)
 			return nil, err
 		}
@@ -337,24 +347,28 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 				c.finishRequestWithoutBreaker(scope, statusCode, err)
 				return nil, err
 			}
-			if scope.halfOpenProbe || isClientTimeoutGatewayError(err) || attempt == maxAttempts-1 {
+			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, 0)
+			if !retry || isClientTimeoutGatewayError(err) {
 				c.completeScope(scope, statusCode, err, err)
 				return nil, err
 			}
-			retryAfter = 0
+			nextWait = wait
 			continue
 		}
 
-		retryAfter = parseRetryAfterHeaders(resp.Header)
-		retryable := c.isRetryable(resp.StatusCode)
-		if retryable {
+		retryAfter := parseRetryAfterHeaders(resp.Header)
+		if c.isRetryable(resp.StatusCode) {
 			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, stream, nil)
-			if scope.halfOpenProbe || attempt == maxAttempts-1 {
+			// A response that will not be retried is proxied as it is, so the
+			// caller sees the upstream status, body and Retry-After.
+			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header))
+			if !retry {
 				scope.retryAfter = retryAfter
 				c.completeScope(scope, resp.StatusCode, nil, nil)
 				return resp, nil
 			}
 			_ = resp.Body.Close()
+			nextWait = wait
 			continue
 		}
 
