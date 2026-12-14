@@ -197,8 +197,8 @@ func TestClient_Do_Retries(t *testing.T) {
 }
 
 // retryAfterGap serves 429 with a Retry-After of one second until the third
-// attempt and returns the shortest gap between consecutive attempts.
-func retryAfterGap(t *testing.T, call func(client *Client)) time.Duration {
+// attempt and returns the gaps between consecutive attempts.
+func retryAfterGap(t *testing.T, call func(client *Client)) []time.Duration {
 	t.Helper()
 	var mu sync.Mutex
 	var arrivals []time.Time
@@ -231,28 +231,32 @@ func retryAfterGap(t *testing.T, call func(client *Client)) time.Duration {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, arrivals, 3)
-	return min(arrivals[1].Sub(arrivals[0]), arrivals[2].Sub(arrivals[1]))
+	return []time.Duration{arrivals[1].Sub(arrivals[0]), arrivals[2].Sub(arrivals[1])}
 }
 
 // A 429 that names a wait is not retried sooner than that wait, bounded by
 // MaxBackoff; the exponential backoff alone here is 1ms.
 func TestClient_Do_RetryHonorsRetryAfter(t *testing.T) {
-	gap := retryAfterGap(t, func(client *Client) {
+	gaps := retryAfterGap(t, func(client *Client) {
 		var result struct{}
 		require.NoError(t, client.Do(context.Background(), Request{Method: http.MethodGet, Endpoint: "/test"}, &result))
 	})
-	assert.GreaterOrEqual(t, gap, 140*time.Millisecond)
-	assert.Less(t, gap, 900*time.Millisecond, "MaxBackoff must cap the Retry-After wait")
+	for _, gap := range gaps {
+		assert.GreaterOrEqual(t, gap, 140*time.Millisecond)
+		assert.Less(t, gap, 900*time.Millisecond, "MaxBackoff must cap the Retry-After wait")
+	}
 }
 
 func TestClient_DoPassthrough_RetryHonorsRetryAfter(t *testing.T) {
-	gap := retryAfterGap(t, func(client *Client) {
+	gaps := retryAfterGap(t, func(client *Client) {
 		resp, err := client.DoPassthrough(context.Background(), Request{Method: http.MethodGet, Endpoint: "/test"})
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 	})
-	assert.GreaterOrEqual(t, gap, 140*time.Millisecond)
-	assert.Less(t, gap, 900*time.Millisecond, "MaxBackoff must cap the Retry-After wait")
+	for _, gap := range gaps {
+		assert.GreaterOrEqual(t, gap, 140*time.Millisecond)
+		assert.Less(t, gap, 900*time.Millisecond, "MaxBackoff must cap the Retry-After wait")
+	}
 }
 
 func TestClient_Do_RetriesContinueAfterCircuitTrips(t *testing.T) {

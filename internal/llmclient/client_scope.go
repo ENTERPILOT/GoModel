@@ -435,7 +435,7 @@ func (c *Client) waitForRetry(ctx context.Context, attempt int, retryAfter time.
 	// attempt on a response that cannot succeed. MaxBackoff still bounds the
 	// wait, so a long or hostile Retry-After cannot stall the request.
 	if retryAfter > wait {
-		wait = min(retryAfter, max(c.config.Retry.MaxBackoff, wait))
+		wait = max(wait, min(retryAfter, c.config.Retry.MaxBackoff))
 	}
 	// A stopped timer releases its resources immediately; time.After would
 	// keep the timer alive until it fires even after the context is cancelled.

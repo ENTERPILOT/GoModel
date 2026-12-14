@@ -192,7 +192,7 @@ in YAML.
 | `RETRY_ON_STATUSES` | comma-separated list | `429,502,503,504,522,524` | HTTP statuses that trigger retries |
 | `RETRY_MAX_RETRIES`      | int      | `3`     | Maximum retry attempts per request         |
 | `RETRY_INITIAL_BACKOFF`  | duration | `1s`    | First retry wait (e.g. `500ms`, `2s`)      |
-| `RETRY_MAX_BACKOFF`      | duration | `30s`   | Upper cap on retry wait                    |
+| `RETRY_MAX_BACKOFF`      | duration | `30s`   | Upper cap on retry wait, also for a wait the provider requests with `Retry-After` |
 | `RETRY_BACKOFF_FACTOR`   | float    | `2.0`   | Exponential multiplier between retries     |
 | `RETRY_JITTER_FACTOR`    | float    | `0.1`   | Random jitter as a fraction of the backoff |
 
