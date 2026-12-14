@@ -298,7 +298,7 @@ func applyUpstreamRetryAfterHeader(c *echo.Context, err error) {
 		return
 	}
 	status := gatewayErr.HTTPStatusCode()
-	if status != http.StatusTooManyRequests && status < http.StatusInternalServerError {
+	if status != http.StatusTooManyRequests && (status < http.StatusInternalServerError || status >= 600) {
 		return
 	}
 	if value := upstreamRetryAfterHeader(gatewayErr.ResponseHeaders); value != "" {
@@ -308,32 +308,30 @@ func applyUpstreamRetryAfterHeader(c *echo.Context, err error) {
 
 func upstreamRetryAfterHeader(headers http.Header) string {
 	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
-		if _, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			return raw
-		}
-		if secs, ok := parseDecimalSeconds(raw); ok {
-			return formatCeilSeconds(secs)
+		if value, ok := ceilDecimalSeconds(raw, 0); ok {
+			return value
 		}
 		if _, err := http.ParseTime(raw); err == nil {
 			return raw
 		}
 	}
 	if raw := strings.TrimSpace(headers.Get("Retry-After-Ms")); raw != "" {
-		if ms, ok := parseDecimalSeconds(raw); ok && ms > 0 {
-			return formatCeilSeconds(ms / 1000)
+		if value, ok := ceilDecimalSeconds(raw, 3); ok {
+			return value
 		}
 	}
 	return ""
 }
 
-// parseDecimalSeconds parses a non-negative plain decimal number (digits with
-// an optional decimal point), rejecting signs, underscores, exponents, and hex
-// floats that strconv.ParseFloat would otherwise accept.
-func parseDecimalSeconds(raw string) (float64, bool) {
+// ceilDecimalSeconds parses a non-negative plain decimal string (digits with an
+// optional decimal point), divides it by 10^shiftRight without floating-point
+// precision loss, and returns its ceiling as decimal integer seconds saturated
+// at math.MaxInt64.
+func ceilDecimalSeconds(raw string, shiftRight int) (string, bool) {
 	if raw == "" {
-		return 0, false
+		return "", false
 	}
-	seenDot := false
+	dotIdx := -1
 	seenDigit := false
 	for i := range len(raw) {
 		ch := raw[i]
@@ -341,28 +339,53 @@ func parseDecimalSeconds(raw string) (float64, bool) {
 			seenDigit = true
 			continue
 		}
-		if ch == '.' && !seenDot {
-			seenDot = true
+		if ch == '.' && dotIdx == -1 {
+			dotIdx = i
 			continue
 		}
-		return 0, false
+		return "", false
 	}
 	if !seenDigit {
-		return 0, false
+		return "", false
 	}
-	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0, false
+
+	intPart := raw
+	fracPart := ""
+	if dotIdx != -1 {
+		intPart = raw[:dotIdx]
+		fracPart = raw[dotIdx+1:]
 	}
-	return v, true
+	if shiftRight > 0 {
+		if len(intPart) <= shiftRight {
+			fracPart = intPart + fracPart
+			intPart = "0"
+		} else {
+			split := len(intPart) - shiftRight
+			fracPart = intPart[split:] + fracPart
+			intPart = intPart[:split]
+		}
+	}
+	if intPart == "" {
+		intPart = "0"
+	}
+
+	secs, err := strconv.ParseUint(intPart, 10, 64)
+	if err != nil || secs >= math.MaxInt64 {
+		return strconv.FormatInt(math.MaxInt64, 10), true
+	}
+	if hasNonZeroDigit(fracPart) {
+		secs++
+	}
+	return strconv.FormatUint(secs, 10), true
 }
 
-func formatCeilSeconds(secs float64) string {
-	ceiled := math.Ceil(secs)
-	if ceiled >= math.MaxInt64 {
-		return strconv.FormatInt(math.MaxInt64, 10)
+func hasNonZeroDigit(s string) bool {
+	for i := range len(s) {
+		if s[i] != '0' {
+			return true
+		}
 	}
-	return strconv.FormatInt(int64(ceiled), 10)
+	return false
 }
 
 func logHandledError(c *echo.Context, gatewayErr *core.GatewayError) {

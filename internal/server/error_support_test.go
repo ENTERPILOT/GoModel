@@ -616,10 +616,31 @@ func TestHandleError_ForwardsUpstreamRetryAfterOnly(t *testing.T) {
 			wantRetryAfter:  "2",
 		},
 		{
+			name:            "429 tiny fractional tail preserves precision",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"1.0000000000000001"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 retry-after-ms zero forwarded as 0",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"0"}},
+			wantRetryAfter:  "0",
+		},
+		{
 			name:            "429 retry-after-ms converted to ceiling seconds",
 			path:            "/v1/chat/completions",
 			statusCode:      http.StatusTooManyRequests,
 			upstreamHeaders: http.Header{"Retry-After-Ms": {"1500"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 retry-after-ms tiny fractional tail preserves precision",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"1000.00000000000001"}},
 			wantRetryAfter:  "2",
 		},
 		{
@@ -642,6 +663,13 @@ func TestHandleError_ForwardsUpstreamRetryAfterOnly(t *testing.T) {
 			statusCode:      http.StatusServiceUnavailable,
 			upstreamHeaders: http.Header{"Retry-After": {"15"}},
 			wantRetryAfter:  "15",
+		},
+		{
+			name:            "600 does not forward Retry-After",
+			path:            "/v1/chat/completions",
+			statusCode:      600,
+			upstreamHeaders: http.Header{"Retry-After": {"60"}},
+			wantRetryAfter:  "",
 		},
 		{
 			name:            "400 does not forward Retry-After",
