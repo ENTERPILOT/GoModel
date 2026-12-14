@@ -9,7 +9,7 @@ keywords: ["batches", "files", "/v1/batches", "/v1/files", "/v1/messages/batches
 
 GoModel exposes OpenAI-compatible **Files** (`/v1/files`) and **Batches** (`/v1/batches`) endpoints as well as Anthropic-compatible **Message Batches** (`/v1/messages/batches`). Batch metadata and file records are persisted through your configured storage backend (SQLite, PostgreSQL, or MongoDB), so jobs remain inspectable across restarts and replicas.
 
-Every request goes through the same authentication, [user path](/features/user-path) scoping, model access allowlists, and cost tracking as synchronous inference.
+Every request goes through the same authentication and [user path](/features/user-path) scoping as synchronous inference, and batch items enforce model access allowlists and usage/cost tracking.
 
 ## OpenAI-compatible Files API
 
@@ -21,10 +21,10 @@ Every request goes through the same authentication, [user path](/features/user-p
 | `/v1/files/{id}` | `DELETE` | Delete a file |
 | `/v1/files/{id}/content` | `GET` | Stream raw file content |
 
-Upload a JSONL input file before creating a file-backed OpenAI batch:
+Upload a JSONL input file before creating a file-backed OpenAI batch. When more than one file-capable provider is configured, pass `?provider=<name>` to select the target provider:
 
 ```bash
-curl http://localhost:8080/v1/files \
+curl "http://localhost:8080/v1/files?provider=openai" \
   -H "Authorization: Bearer $GOMODEL_API_KEY" \
   -F purpose="batch" \
   -F file="@requests.jsonl"

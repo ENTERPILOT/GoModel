@@ -14,7 +14,7 @@ Sie ergänzt unter dem Entitlement `billing` (im Lizenzpaket `pro` enthalten) dr
 
 - **Kundenspezifische Aufschläge** (`pricing.user_path_markups`): Überschreiben Sie den globalen Aufschlag pro [User-Path](/de/features/user-path)-Teilbaum, sodass jeder Kunde oder jede Abteilung einen eigenen Satz erhält.
 - **Budgets auf abgerechnete Kosten** (`cost_basis: billed`): Setzen Sie Ausgabenlimits auf den Betrag durch, den Sie dem Kunden in Rechnung stellen (Provider-Kosten plus Aufschlag, einschließlich abgerechneter Response-Cache-Treffer), statt auf rohe Provider-Kosten.
-- **Rechnungsexporte** (`GET /admin/usage/invoice`): Exportieren Sie die abgerechnete Nutzung pro Kunde für beliebige Zeiträume als CSV oder JSON, ausgerichtet an Ihrer Abrechnungszeitzone.
+- **Rechnungsexporte** (`GET /admin/usage/invoice`): Exportieren Sie die abgerechnete Nutzung pro Kunde für bis zu 365 Tage pro Anfrage als CSV oder JSON (teilen Sie längere Zeiträume in mehrere Anfragen auf), ausgerichtet an Ihrer Abrechnungszeitzone.
 
 <Warning>
   Bei aktiviertem `pricing.markups_enabled: true` brechen in der Konfiguration hinterlegte kundenspezifische Aufschläge (`pricing.user_path_markups`) und Budgets auf abgerechnete Kosten den Start ab, wenn das Entitlement `billing` fehlt – so werden Kunden niemals zum falschen Satz abgerechnet. Ohne das Entitlement liefert `GET /admin/usage/invoice` den Status `403 invoice_export_not_entitled`.
@@ -28,13 +28,13 @@ Aktivieren Sie Aufschläge global und definieren Sie Überschreibungen unter `pr
 pricing:
   markups_enabled: true
   markups:
-    "*": 0.15                     # Standard-Aufschlag von 15 %
+    "/": 15                       # Standard-Aufschlag von 15 %
   user_path_markups:
     /customers/acme:
-      "*": 0.25                   # 25 % Standard für Acme
-      "openai/gpt-5": 0.20        # modellspezifische Überschreibung
+      "/": 25                     # 25 % Standard für Acme
+      "openai/gpt-5": 20          # modellspezifische Überschreibung
     /customers/beta:
-      "*": 0.10
+      "/": 10
 ```
 
 Pfade werden normalisiert (`acme/` und `/acme` treffen denselben Knoten), und es gilt der spezifischste passende User-Path. Request-Logs erfassen die greifende Regel in `markup_selector` als `<user path>:<selector>` (zum Beispiel `/customers/acme:openai/gpt-5`).
@@ -43,17 +43,18 @@ Unter [Aufschläge und abgerechnete Kosten](/de/features/cost-tracking#aufschlä
 
 ## Budgets auf abgerechnete Kosten
 
-Setzen Sie `cost_basis: billed` für ein Budget, damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
+Setzen Sie `cost_basis: billed` für ein Budget (bei aktiviertem `pricing.markups_enabled: true` und vorhandenem Entitlement `billing`), damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
 
 ```yaml
 budgets:
   enabled: true
   user_paths:
-    /customers:
-      - period: monthly
-        amount: 500
-        cost_basis: billed
-        per_child: true           # unabhängiges abgerechnetes Budget von 500 $ pro Kunde
+    - path: /customers
+      per_child: true             # unabhängiges abgerechnetes Budget von 500 $ pro Kunde
+      limits:
+        - period: monthly
+          amount: 500
+          cost_basis: billed
 ```
 
 Abgerechnete Budgets prüfen sowohl abgerechnete Response-Cache-Treffer als auch Upstream-Aufrufe. Wird das Entitlement `billing` später entfernt, bleiben bestehende im Dashboard gespeicherte Budgets auf abgerechnete Kosten weiterhin auf Basis der Provider-Kosten aktiv (mit einer Warnung), statt das Limit fallen zu lassen, während neue Schreibzugriffe für Budgets auf abgerechnete Kosten abgelehnt werden.

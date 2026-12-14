@@ -14,7 +14,7 @@ It adds three capabilities under the `billing` entitlement (included in the `pro
 
 - **Per-customer markups** (`pricing.user_path_markups`): override the global markup per [user path](/features/user-path) subtree so each customer or department carries its own rate.
 - **Billed-cost budgets** (`cost_basis: billed`): enforce spend limits on what you bill the customer (provider cost plus markup, including billed response-cache hits) instead of raw provider cost.
-- **Invoice exports** (`GET /admin/usage/invoice`): export per-customer billed usage over any period as CSV or JSON, aligned to your billing time zone.
+- **Invoice exports** (`GET /admin/usage/invoice`): export per-customer billed usage over up to 365 days per request as CSV or JSON (split longer periods into multiple requests), aligned to your billing time zone.
 
 <Warning>
   With `pricing.markups_enabled: true`, per-customer markups (`pricing.user_path_markups`) and billed-cost budgets declared in configuration abort startup when the `billing` entitlement is missing, so customers are never billed at the wrong rate. Without the entitlement, `GET /admin/usage/invoice` returns `403 invoice_export_not_entitled`.
@@ -28,13 +28,13 @@ Enable markups globally and define overrides under `pricing.user_path_markups` i
 pricing:
   markups_enabled: true
   markups:
-    "*": 0.15                     # default 15% markup
+    "/": 15                       # default 15% markup
   user_path_markups:
     /customers/acme:
-      "*": 0.25                   # 25% default for Acme
-      "openai/gpt-5": 0.20        # model-specific override
+      "/": 25                     # 25% default for Acme
+      "openai/gpt-5": 20          # model-specific override
     /customers/beta:
-      "*": 0.10
+      "/": 10
 ```
 
 Paths are normalized (`acme/` and `/acme` match the same node), and the most specific matching user path applies. Request logs record the winning rule in `markup_selector` as `<user path>:<selector>` (for example `/customers/acme:openai/gpt-5`).
@@ -43,17 +43,18 @@ See [Markups and billed cost](/features/cost-tracking#markups-and-billed-cost) f
 
 ## Budgets on billed cost
 
-Set `cost_basis: billed` on a budget so spend limits track `billed_cost` rather than provider cost:
+Set `cost_basis: billed` on a budget (with `pricing.markups_enabled: true` and the `billing` entitlement) so spend limits track `billed_cost` rather than provider cost:
 
 ```yaml
 budgets:
   enabled: true
   user_paths:
-    /customers:
-      - period: monthly
-        amount: 500
-        cost_basis: billed
-        per_child: true           # independent $500 billed budget per customer
+    - path: /customers
+      per_child: true             # independent $500 billed budget per customer
+      limits:
+        - period: monthly
+          amount: 500
+          cost_basis: billed
 ```
 
 Billed budgets gate billed response-cache hits as well as upstream calls. If the `billing` entitlement is removed later, existing dashboard-saved billed budgets remain enforced on provider cost (with a warning) rather than dropping the limit, while new billed budget writes are rejected.

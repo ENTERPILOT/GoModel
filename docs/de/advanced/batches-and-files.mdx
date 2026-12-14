@@ -9,7 +9,7 @@ keywords: ["Batches", "batches", "Files", "files", "/v1/batches", "/v1/files", "
 
 GoModel stellt OpenAI-kompatible **Files**- (`/v1/files`) und **Batches**-Endpunkte (`/v1/batches`) sowie Anthropic-kompatible **Message Batches** (`/v1/messages/batches`) bereit. Batch-Metadaten und Dateidatensätze werden über Ihr konfiguriertes Speicher-Backend (SQLite, PostgreSQL oder MongoDB) persistiert, sodass Jobs über Neustarts und Replikas hinweg einsehbar bleiben.
 
-Jeder Request durchläuft dieselbe Authentifizierung, das [User-Path](/de/features/user-path)-Scoping, Modell-Zugriffs-Allowlists und die Kostenerfassung wie synchrone Inferenz.
+Jeder Request durchläuft dieselbe Authentifizierung und das [User-Path](/de/features/user-path)-Scoping wie synchrone Inferenz, und Batch-Elemente setzen Modell-Zugriffs-Allowlists sowie die Nutzungs- und Kostenerfassung durch.
 
 ## OpenAI-kompatible Files-API
 
@@ -21,10 +21,10 @@ Jeder Request durchläuft dieselbe Authentifizierung, das [User-Path](/de/featur
 | `/v1/files/{id}` | `DELETE` | Datei löschen |
 | `/v1/files/{id}/content` | `GET` | Rohen Dateiinhalt streamen |
 
-Laden Sie eine JSONL-Eingabedatei hoch, bevor Sie einen dateibasierten OpenAI-Batch erstellen:
+Laden Sie eine JSONL-Eingabedatei hoch, bevor Sie einen dateibasierten OpenAI-Batch erstellen. Wenn mehr als ein dateifähiger Provider konfiguriert ist, geben Sie `?provider=<name>` an, um den Ziel-Provider auszuwählen:
 
 ```bash
-curl http://localhost:8080/v1/files \
+curl "http://localhost:8080/v1/files?provider=openai" \
   -H "Authorization: Bearer $GOMODEL_API_KEY" \
   -F purpose="batch" \
   -F file="@requests.jsonl"

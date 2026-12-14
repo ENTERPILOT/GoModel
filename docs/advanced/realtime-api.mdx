@@ -1,18 +1,18 @@
 ---
 title: "Realtime API"
-description: "Proxy OpenAI, Gemini, xAI, Azure, and ElevenLabs realtime speech-to-speech, transcription, and live translation sessions over WebSocket and WebRTC."
+description: "Proxy realtime speech-to-speech (OpenAI, xAI, Azure OpenAI), live translation (OpenAI, Gemini), and realtime transcription (OpenAI, ElevenLabs) over WebSocket and WebRTC."
 icon: "radio"
 keywords: ["realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "live translation", "transcription"]
 ---
 
 ## Overview
 
-GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with the same API-key authentication, [user path](/features/user-path) scoping, model access control, and usage tracking as HTTP inference.
+GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions and gateway-created WebRTC calls (via a sideband observer); ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
 
-Enable the realtime endpoints with:
+Realtime endpoints are enabled by default (`REALTIME_ENABLED=true`). Set `REALTIME_ENABLED=false` to disable them:
 
 ```bash
-REALTIME_ENABLED=true
+REALTIME_ENABLED=false
 ```
 
 ## Endpoints
@@ -26,7 +26,7 @@ REALTIME_ENABLED=true
 | `/v1/realtime/translations/calls` | `POST` | WebRTC SDP exchange for a translation session |
 | `/v1/realtime/translations/client_secrets` | `POST` | Mint an ephemeral client secret for a translation session |
 
-WebRTC calls are supported on **OpenAI**, **xAI** (team-gated), and **Azure OpenAI** (GA `v1` surface). GoModel attaches a sideband observer to calls it creates so session events and usage remain observable where supported.
+WebRTC calls are supported on **OpenAI**, **xAI** (team-gated), and **Azure OpenAI** (GA `v1` surface). Provider mode coverage differs by capability: **OpenAI** supports speech-to-speech, translation, and transcription; **xAI** and **Azure OpenAI** support speech-to-speech (and reject specialized translation/transcription intents); **Gemini** supports live translation; and **ElevenLabs** supports realtime transcription. GoModel attaches a sideband observer to WebRTC calls it creates so session events and usage remain observable where supported.
 
 ## Session modes
 

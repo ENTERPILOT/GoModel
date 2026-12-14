@@ -55,7 +55,7 @@ virtual_models:
 ### Funktioniert mit 1-Stufen-, 2-Modell- und 3-Modell-Pools
 
 - **1-Stufen-Peer-Pool** (etwa Claude Sonnet über Anthropic und Bedrock): Gruppiert sich in eine einzige Stufe, überspringt die Klassifizierung in `0 ms` und verteilt rein nach Live-TTFT, TPOT, Fehlern, Cooldowns und Prompt-Cache-Wärme.
-- **2-Modell-Pool** (etwa `gpt-5-mini` + `claude-opus-4-6`): Ordnet Stufe 0 automatisch sowohl `trivial`- als auch `standard`-Requests zu und Stufe 1 sowohl `complex`- als auch `expert`-Requests.
+- **2-Modell-Pool** (etwa `gpt-5-mini` + `claude-opus-4-6`): Ordnet Fähigkeitsstufe 0 automatisch sowohl `trivial`- als auch `standard`-Requests zu und Fähigkeitsstufe 1 sowohl `complex`- als auch `expert`-Requests.
 - **3-Modell-Pool** (etwa `llama-4-scout` + `gpt-5-mini` + `claude-opus-4-6`): Ordnet die Abdeckung automatisch so zu, dass eine starke Mittelstufe `standard`- und `complex`-Arbeit übernimmt, während die Spitzenstufe für `expert`-Prompts reserviert bleibt.
 
 Explorations-Traffic (`min_weight_fraction`, Standardwert `0.05`) bleibt innerhalb der gewählten Stufe isoliert, sodass Routine-Prompts niemals zufällig in eine höhere Stufe abwandern.

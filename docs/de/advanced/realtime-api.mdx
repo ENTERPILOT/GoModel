@@ -1,18 +1,18 @@
 ---
 title: "Realtime-API"
-description: "Leiten Sie Realtime-Sprach-zu-Sprach-, Transkriptions- und Live-Übersetzungs-Sessions von OpenAI, Gemini, xAI, Azure und ElevenLabs über WebSocket und WebRTC weiter."
+description: "Leiten Sie Realtime-Sprach-zu-Sprach-Sessions (OpenAI, xAI, Azure OpenAI), Live-Übersetzungen (OpenAI, Gemini) und Realtime-Transkriptionen (OpenAI, ElevenLabs) über WebSocket und WebRTC weiter."
 icon: "radio"
 keywords: ["Realtime", "realtime", "WebSocket", "websocket", "WebRTC", "/v1/realtime", "Sprach-zu-Sprache", "speech-to-speech", "Live-Übersetzung", "live translation", "Transkription", "transcription"]
 ---
 
 ## Übersicht
 
-GoModel leitet Realtime-Audio-Sessions sowohl über **WebSocket** als auch über **WebRTC** weiter – mit derselben API-Key-Authentifizierung, demselben [User-Path](/de/features/user-path)-Scoping, derselben Modell-Zugriffskontrolle und derselben Nutzungserfassung wie bei HTTP-Inferenz.
+GoModel leitet Realtime-Audio-Sessions sowohl über **WebSocket** als auch über **WebRTC** weiter – mit API-Key-Authentifizierung, [User-Path](/de/features/user-path)-Scoping und Modell-Zugriffskontrolle. Die Nutzung wird für WebSocket-Sessions und vom Gateway erstellte WebRTC-Calls (über einen Sideband-Observer) erfasst; temporäre `client_secrets`-Sessions verbinden sich direkt mit dem Provider, sodass das Gateway deren Session-Nutzung nicht beobachten kann.
 
-Aktivieren Sie die Realtime-Endpunkte mit:
+Die Realtime-Endpunkte sind standardmäßig aktiviert (`REALTIME_ENABLED=true`). Setzen Sie `REALTIME_ENABLED=false`, um sie zu deaktivieren:
 
 ```bash
-REALTIME_ENABLED=true
+REALTIME_ENABLED=false
 ```
 
 ## Endpunkte
@@ -26,7 +26,7 @@ REALTIME_ENABLED=true
 | `/v1/realtime/translations/calls` | `POST` | WebRTC-SDP-Austausch für eine Übersetzungs-Session |
 | `/v1/realtime/translations/client_secrets` | `POST` | Temporäres Client-Secret für eine Übersetzungs-Session ausstellen |
 
-WebRTC-Calls werden für **OpenAI**, **xAI** (team-freigeschaltet) und **Azure OpenAI** (GA-`v1`-Oberfläche) unterstützt. GoModel hängt an erstellte Calls einen Sideband-Observer an, sodass Session-Ereignisse und Nutzung überall dort beobachtbar bleiben, wo der Provider dies unterstützt.
+WebRTC-Calls werden für **OpenAI**, **xAI** (team-freigeschaltet) und **Azure OpenAI** (GA-`v1`-Oberfläche) unterstützt. Die unterstützten Modi variieren je nach Provider: **OpenAI** unterstützt Sprache-zu-Sprache, Übersetzung und Transkription; **xAI** und **Azure OpenAI** unterstützen Sprache-zu-Sprache (und lehnen spezialisierte Übersetzungs-/Transkriptions-Intents ab); **Gemini** unterstützt Live-Übersetzung; und **ElevenLabs** unterstützt Realtime-Transkription. GoModel hängt an erstellte WebRTC-Calls einen Sideband-Observer an, sodass Session-Ereignisse und Nutzung überall dort beobachtbar bleiben, wo der Provider dies unterstützt.
 
 ## Session-Modi
 

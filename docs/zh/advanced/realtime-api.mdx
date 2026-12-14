@@ -1,18 +1,18 @@
 ---
 title: "Realtime API"
-description: "通过 WebSocket 和 WebRTC 代理 OpenAI、Gemini、xAI、Azure 和 ElevenLabs 的实时语音对话、转录与实时翻译会话。"
+description: "通过 WebSocket 和 WebRTC 代理实时语音对话（OpenAI、xAI、Azure OpenAI）、实时翻译（OpenAI、Gemini）与实时转录（OpenAI、ElevenLabs）会话。"
 icon: "radio"
 keywords: ["实时 API", "语音对话", "实时翻译", "转录", "realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "live translation", "transcription"]
 ---
 
 ## 概览
 
-GoModel 同时通过 **WebSocket** 和 **WebRTC** 代理实时音频会话，并提供与 HTTP 推理相同的 API 密钥认证、[用户路径](/zh/features/user-path)作用域限制、模型访问控制和用量追踪。
+GoModel 同时通过 **WebSocket** 和 **WebRTC** 代理实时音频会话，并提供 API 密钥认证、[用户路径](/zh/features/user-path)作用域限制和模型访问控制。WebSocket 会话及由网关创建的 WebRTC 通话（通过旁路观察器）会记录用量；临时 `client_secrets` 会话直接连接提供商，因此网关无法观测其会话用量。
 
-通过以下环境变量启用实时端点：
+实时端点默认启用（`REALTIME_ENABLED=true`）。设置 `REALTIME_ENABLED=false` 可将其关闭：
 
 ```bash
-REALTIME_ENABLED=true
+REALTIME_ENABLED=false
 ```
 
 ## 端点
@@ -26,7 +26,7 @@ REALTIME_ENABLED=true
 | `/v1/realtime/translations/calls` | `POST` | 翻译会话的 WebRTC SDP 交换 |
 | `/v1/realtime/translations/client_secrets` | `POST` | 为翻译会话签发临时客户端密钥 |
 
-WebRTC 通话支持 **OpenAI**、**xAI**（团队门控）和 **Azure OpenAI**（GA `v1` 接口）。GoModel 会为其创建的通话附加旁路观察器，以便在受支持的情况下持续观测会话事件和用量。
+WebRTC 通话支持 **OpenAI**、**xAI**（团队门控）和 **Azure OpenAI**（GA `v1` 接口）。各提供商支持的模式有所不同：**OpenAI** 支持语音对话、实时翻译和转录；**xAI** 和 **Azure OpenAI** 支持语音对话（会拒绝专用的翻译/转录意图）；**Gemini** 支持实时翻译；**ElevenLabs** 支持实时转录。GoModel 会为其创建的 WebRTC 通话附加旁路观察器，以便在受支持的情况下持续观测会话事件和用量。
 
 ## 会话模式
 

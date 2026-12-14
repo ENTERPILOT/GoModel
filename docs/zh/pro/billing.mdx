@@ -14,7 +14,7 @@ GoModel Pro 计费功能构建在开源版[成本追踪与加价](/zh/features/c
 
 - **按客户加价**（`pricing.user_path_markups`）：按[用户路径](/zh/features/user-path)子树覆盖全局加价比例，使每个客户或部门都能使用各自的费率。
 - **基于计费成本的预算**（`cost_basis: billed`）：按您向客户计费的金额（提供商成本加上加价，包括计费的响应缓存命中）而不是原始提供商成本来执行支出上限。
-- **账单导出**（`GET /admin/usage/invoice`）：按您指定的计费时区，将任意时间段内按客户汇总的计费用量导出为 CSV 或 JSON。
+- **账单导出**（`GET /admin/usage/invoice`）：按您指定的计费时区，将按客户汇总的计费用量导出为 CSV 或 JSON（单次请求最多 365 天，更长周期请拆分为多次请求）。
 
 <Warning>
   当 `pricing.markups_enabled: true` 时，如果在配置中声明了按客户加价（`pricing.user_path_markups`）或基于计费成本的预算，但缺少 `billing` 授权，启动将会中止，以确保绝不会按错误费率向客户计费。没有该授权时，`GET /admin/usage/invoice` 会返回 `403 invoice_export_not_entitled`。
@@ -28,13 +28,13 @@ GoModel Pro 计费功能构建在开源版[成本追踪与加价](/zh/features/c
 pricing:
   markups_enabled: true
   markups:
-    "*": 0.15                     # 默认 15% 加价
+    "/": 15                       # 默认 15% 加价
   user_path_markups:
     /customers/acme:
-      "*": 0.25                   # Acme 默认 25% 加价
-      "openai/gpt-5": 0.20        # 按模型覆盖
+      "/": 25                     # Acme 默认 25% 加价
+      "openai/gpt-5": 20          # 按模型覆盖
     /customers/beta:
-      "*": 0.10
+      "/": 10
 ```
 
 路径会被规范化（`acme/` 和 `/acme` 匹配同一个节点），并应用匹配度最高的用户路径规则。请求日志会在 `markup_selector` 中以 `<user path>:<selector>` 的格式记录命中的规则（例如 `/customers/acme:openai/gpt-5`）。
@@ -43,17 +43,18 @@ pricing:
 
 ## 基于计费成本的预算
 
-在预算上设置 `cost_basis: billed`，使支出上限跟踪 `billed_cost` 而非提供商成本：
+在预算上设置 `cost_basis: billed`（需要启用 `pricing.markups_enabled: true` 并具备 `billing` 授权），使支出上限跟踪 `billed_cost` 而非提供商成本：
 
 ```yaml
 budgets:
   enabled: true
   user_paths:
-    /customers:
-      - period: monthly
-        amount: 500
-        cost_basis: billed
-        per_child: true           # 每个客户独立享有 $500 计费预算
+    - path: /customers
+      per_child: true             # 每个客户独立享有 $500 计费预算
+      limits:
+        - period: monthly
+          amount: 500
+          cost_basis: billed
 ```
 
 计费预算同时限制计费的响应缓存命中和上游调用。如果之后移除了 `billing` 授权，先前在控制台中保存的计费预算仍会按提供商成本继续执行（并输出警告）而不会直接失效，但新的计费预算写入请求会被拒绝。
