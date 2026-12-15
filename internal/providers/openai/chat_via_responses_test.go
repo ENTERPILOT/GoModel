@@ -916,3 +916,42 @@ func TestChatToResponsesRequest_KeepsClientReasoningSummary(t *testing.T) {
 		})
 	}
 }
+
+// DisableModelPolicy lets a caller with its own effort policy translate without
+// OpenAI's model-name heuristics: the effort travels unchanged, sampling fields
+// are kept, and an explicit summary is emitted even for a non-OpenAI model name.
+func TestChatToResponsesRequest_DisableModelPolicy(t *testing.T) {
+	temperature := 0.3
+	topP := 0.9
+	t.Run("effort is forwarded without supportedEffort", func(t *testing.T) {
+		got, err := chatToResponsesRequestWithOptions(&core.ChatRequest{
+			Model:       "gpt-5.6-luna",
+			Messages:    []core.Message{{Role: "user", Content: "hi"}},
+			Temperature: &temperature,
+			TopP:        &topP,
+			Reasoning:   &core.Reasoning{Effort: "max"},
+		}, ChatViaResponsesOptions{DisableModelPolicy: true})
+		require.NoError(t, err)
+		assert.Equal(t, &core.Reasoning{Effort: "max", Summary: "auto"}, got.Reasoning)
+		assert.Same(t, &temperature, got.Temperature, "sampling fields are not filtered by OpenAI model-name heuristics")
+		assert.Same(t, &topP, got.TopP)
+	})
+	t.Run("summary-only reasoning is kept for any model", func(t *testing.T) {
+		got, err := chatToResponsesRequestWithOptions(&core.ChatRequest{
+			Model:     "muse-spark-1.3-contributor",
+			Messages:  []core.Message{{Role: "user", Content: "hi"}},
+			Reasoning: &core.Reasoning{Summary: "detailed"},
+		}, ChatViaResponsesOptions{DisableModelPolicy: true})
+		require.NoError(t, err)
+		assert.Equal(t, &core.Reasoning{Summary: "detailed"}, got.Reasoning)
+	})
+	t.Run("default model policy still remaps", func(t *testing.T) {
+		got, err := chatToResponsesRequest(&core.ChatRequest{
+			Model:     "gpt-5.6-luna",
+			Messages:  []core.Message{{Role: "user", Content: "hi"}},
+			Reasoning: &core.Reasoning{Effort: "max"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, &core.Reasoning{Effort: "xhigh", Summary: "auto"}, got.Reasoning)
+	})
+}
