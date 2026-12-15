@@ -616,6 +616,10 @@ func TestDashboardRuntimeConfig_ExposesIndefiniteLoggingRetention(t *testing.T) 
 	require.Equal(t, "0", got, "dashboardRuntimeConfig()[%q] = %q, want 0", admin.DashboardConfigUsageRetentionDays, got)
 }
 
+func TestDashboardUsageRetentionDays_NilConfig(t *testing.T) {
+	require.Empty(t, dashboardUsageRetentionDays(nil))
+}
+
 func TestDashboardRuntimeConfig_HidesMCPWhenDisabled(t *testing.T) {
 	values := dashboardRuntimeConfig(&config.Config{
 		MCP: config.MCPConfig{Enabled: false},

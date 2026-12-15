@@ -13,6 +13,7 @@ import {
   usageRetentionPrefix,
   usageRetentionText,
 } from "../src/pages/usage/usage-helpers.js";
+import { parseUsageRetentionDays } from "../src/lib/utils/usageRetention.js";
 import {
   authKeyDisplayName,
   authKeyInactiveIDs,
@@ -820,6 +821,18 @@ test("usageRetentionText hides missing or invalid retention values", () => {
   assert.equal(usageRetentionText(undefined), "");
   assert.equal(usageRetentionText("-1"), "");
   assert.equal(usageRetentionText("unknown"), "");
+});
+
+test("parseUsageRetentionDays separates indefinite retention from missing values", () => {
+  assert.equal(parseUsageRetentionDays("90"), 90);
+  assert.equal(parseUsageRetentionDays(" 30 "), 30);
+  assert.equal(parseUsageRetentionDays("0"), 0);
+  assert.equal(parseUsageRetentionDays(undefined), null);
+  assert.equal(parseUsageRetentionDays(null), null);
+  assert.equal(parseUsageRetentionDays(""), null);
+  assert.equal(parseUsageRetentionDays("-1"), null);
+  assert.equal(parseUsageRetentionDays("1.5"), null);
+  assert.equal(parseUsageRetentionDays("unknown"), null);
 });
 
 test("usageRetentionPrefix and usageRetentionHighlight split finite and indefinite retention", () => {

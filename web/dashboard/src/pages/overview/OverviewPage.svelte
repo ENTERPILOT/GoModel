@@ -20,7 +20,6 @@
     providerStatusState,
     requestStatsState,
     mcpServersState,
-    calendarState,
   } from "./overviewState.svelte.js";
   import { liveTokensState } from "./liveTokensState.svelte.js";
   import * as m from "$lib/paraglide/messages.js";
@@ -39,7 +38,6 @@
 
   function loadPage() {
     refetchWindow();
-    if (usage) calendarState.fetch();
     if (providers) providerStatusState.fetch();
     if (mcp) mcpServersState.fetch();
   }
@@ -54,7 +52,6 @@
 
   function onDateRangeChange() {
     refetchWindow();
-    if (usage) calendarState.fetch();
   }
 
   // Fetch when the page becomes active or the API key changes; stop the live

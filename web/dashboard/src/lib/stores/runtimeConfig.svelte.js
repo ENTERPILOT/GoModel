@@ -5,6 +5,7 @@
 // of trusting an empty config.
 
 import { getJSON } from "$lib/api/client.js";
+import { parseUsageRetentionDays } from "$lib/utils/usageRetention.js";
 
 const CONFIG_KEYS = [
   "DEMO_MODE",
@@ -130,6 +131,16 @@ class RuntimeConfigStore {
 
   usageVisible() {
     return this.booleanFlag("USAGE_ENABLED", true);
+  }
+
+  // usageRetentionDays is how far back the gateway keeps usage rows: 0 when it
+  // keeps them forever, or null when the backend predates the key. Callers
+  // clamp queries to this so they never ask for a range the database cannot
+  // hold.
+  usageRetentionDays() {
+    return parseUsageRetentionDays(
+      this.config && this.config.USAGE_RETENTION_DAYS,
+    );
   }
 
   budgetsVisible() {

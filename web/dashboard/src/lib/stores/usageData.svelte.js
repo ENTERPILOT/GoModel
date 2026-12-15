@@ -3,8 +3,10 @@
 // (the usage page filters everything; the overview stays unfiltered).
 
 import { getJSON, isAbortError } from "$lib/api/client.js";
+import { auth } from "./auth.svelte.js";
 import { dateRange } from "./dateRange.svelte.js";
 import { runtimeConfig } from "./runtimeConfig.svelte.js";
+import { timezone } from "./timezone.svelte.js";
 
 export function emptyUsageSummary() {
   return {
@@ -37,6 +39,10 @@ export function emptyCacheOverview() {
 class UsageDataStore {
   summary = $state(emptyUsageSummary());
   daily = $state([]);
+  // Snapshot of the request that produced `daily`, or null when the last
+  // request failed. Consumers that reuse this series (the activity calendar)
+  // compare it against their current scope before adopting it.
+  dailyScope = $state(null);
   cacheOverview = $state(emptyCacheOverview());
   loading = $state(false);
   cacheLoading = $state(false);
@@ -53,7 +59,16 @@ class UsageDataStore {
     this.#usageController = controller;
     this.loading = true;
     try {
-      const queryStr = dateRange.queryStr() + "&interval=" + dateRange.interval;
+      const query = dateRange.queryStr();
+      const interval = dateRange.interval;
+      const scope = {
+        generation: auth.generation,
+        timeZone: timezone.effectiveTimezone(),
+        dayKey: timezone.syncToday(),
+        query,
+        interval,
+      };
+      const queryStr = query + "&interval=" + interval;
       const [summaryResult, dailyResult] = await Promise.all([
         getJSON("/admin/usage/summary?" + queryStr, {
           label: "usage summary",
@@ -72,16 +87,20 @@ class UsageDataStore {
         // hits next to the empty summary.
         this.summary = emptyUsageSummary();
         this.daily = [];
+        this.dailyScope = null;
         this.cacheOverview = emptyCacheOverview();
         return;
       }
+      const dailyRows = Array.isArray(dailyResult.data) ? dailyResult.data : null;
       this.summary = summaryResult.data || emptyUsageSummary();
-      this.daily = Array.isArray(dailyResult.data) ? dailyResult.data : [];
+      this.daily = dailyRows || [];
+      this.dailyScope = dailyRows ? scope : null;
     } catch (e) {
       if (isAbortError(e)) return;
       console.error("Failed to fetch usage:", e);
       this.summary = emptyUsageSummary();
       this.daily = [];
+      this.dailyScope = null;
     } finally {
       if (this.#usageController === controller) {
         this.#usageController = null;

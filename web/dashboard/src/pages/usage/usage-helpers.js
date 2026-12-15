@@ -3,6 +3,7 @@
 // Kept free of Svelte/DOM dependencies so node:test can exercise it.
 
 import * as m from "../../lib/paraglide/messages.js";
+import { parseUsageRetentionDays } from "../../lib/utils/usageRetention.js";
 
 // emptyUsagePageSummary: the filtered usage-page summaries carry the cache
 // split and rewrite-savings fields on top of the shared totals.
@@ -42,23 +43,14 @@ export function shortSessionID(value) {
 // --- Retention note ---------------------------------------------------------
 // `raw` is the raw USAGE_RETENTION_DAYS runtime-config value.
 
-function usageRetentionDays(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === "")
-    return null;
-
-  const days = Number(raw);
-  if (!Number.isInteger(days) || days < 0) return null;
-  return days;
-}
-
 export function usageRetentionText(raw) {
-  const days = usageRetentionDays(raw);
+  const days = parseUsageRetentionDays(raw);
   if (days === null) return "";
   return usageRetentionPrefix(raw) + usageRetentionHighlight(raw) + ".";
 }
 
 export function usageRetentionPrefix(raw) {
-  const days = usageRetentionDays(raw);
+  const days = parseUsageRetentionDays(raw);
   if (days === null) return "";
   return days === 0
     ? m.usage_retention_prefix_indefinite()
@@ -66,7 +58,7 @@ export function usageRetentionPrefix(raw) {
 }
 
 export function usageRetentionHighlight(raw) {
-  const days = usageRetentionDays(raw);
+  const days = parseUsageRetentionDays(raw);
   if (days === null) return "";
   if (days === 0) return m.usage_retention_indefinitely();
   return m.usage_retention_days({ count: days });

@@ -4,6 +4,10 @@
   import Spinner from "$lib/components/atoms/Spinner.svelte";
   import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
+  import { auth } from "$lib/stores/auth.svelte.js";
+  import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
+  import { dateRange } from "$lib/stores/dateRange.svelte.js";
+  import { usageData } from "$lib/stores/usageData.svelte.js";
   import { calendarState } from "./overviewState.svelte.js";
   import {
     buildCalendarGrid,
@@ -11,16 +15,115 @@
     calendarLegendLevels,
     calendarSummaryText,
     calendarTooltipText,
+    calendarCanAdoptDaily,
+    calendarLoadKey,
+    calendarNeedsLoad,
+    calendarReusesDaily,
+    calendarWindowDays,
   } from "./calendarLogic.js";
   import * as m from "$lib/paraglide/messages.js";
 
   let tooltip = $state({ show: false, x: 0, y: 0, text: "" });
+  // The calendar is the heaviest query on the overview. It loads when the
+  // section scrolls into view, so it never competes with the summary cards
+  // for the server, and it fetches nothing at all when the chart already
+  // covers the same days.
+  let visible = $state(false);
+  let configSettled = $state(false);
+  // Returning to the overview refreshes a previously loaded calendar even
+  // when the chart does not cover its window, so today's cell stays current.
+  let pendingVisitRefresh = calendarState.loadedKey !== null;
 
-  const todayKey = $derived(timezone.currentDateKey());
+  const todayKey = $derived(timezone.todayKey || timezone.currentDateKey());
+  // Never ask for more days than usage retention keeps; older days are gone.
+  const windowDays = $derived(calendarWindowDays(runtimeConfig.usageRetentionDays()));
+  // The chart's daily series already covers the calendar window, so reuse it.
+  const reusesDaily = $derived(
+    calendarReusesDaily(dateRange, windowDays, todayKey),
+  );
+  const dailyScope = $derived({
+    generation: auth.generation,
+    timeZone: timezone.effectiveTimezone(),
+    dayKey: todayKey,
+    query: dateRange.queryStr(),
+    interval: dateRange.interval,
+  });
+  const canAdoptDaily = $derived(
+    calendarCanAdoptDaily(
+      usageData.dailyScope,
+      usageData.daily,
+      dateRange,
+      dailyScope,
+      windowDays,
+    ),
+  );
+  const dailyReady = $derived(canAdoptDaily && !usageData.loading);
+  const configReady = $derived(runtimeConfig.loaded || configSettled);
   const weeks = $derived(
     buildCalendarGrid(calendarState.data, calendarState.mode, todayKey),
   );
   const monthLabels = $derived(calendarMonthLabels(todayKey));
+
+  function loadWhenVisible(node) {
+    if (typeof IntersectionObserver === "undefined") {
+      visible = true;
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      visible = true;
+      observer.disconnect();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }
+
+  // The retention window is only known once runtime config has answered; wait
+  // for it so a slow config response cannot trigger a 365-day request first.
+  $effect(() => {
+    if (!visible || configSettled || runtimeConfig.loaded) return;
+    let active = true;
+    void runtimeConfig.ensureLoaded().then(() => {
+      if (active) configSettled = true;
+    });
+    return () => {
+      active = false;
+    };
+  });
+
+  // Adopt only a successful chart series fetched for this exact scope.
+  $effect(() => {
+    if (!configReady || !dailyReady) return;
+    const daily = usageData.daily;
+    if (!Array.isArray(daily)) return;
+    calendarState.adopt(daily, windowDays);
+    pendingVisitRefresh = false;
+  });
+
+  // A new day, a timezone override, a new credential or a different retention
+  // window moves the series the calendar covers: drop rows from the old scope
+  // right away even while off screen, and reload once on screen. A failed load
+  // leaves loadedKey unset so the next scope change retries it.
+  $effect(() => {
+    if (!configReady) return;
+    const key = calendarLoadKey(
+      auth.generation,
+      timezone.effectiveTimezone(),
+      todayKey,
+      windowDays,
+    );
+    calendarState.cancelStale(key);
+    if (!visible) return;
+    if (dailyReady) return;
+    if (reusesDaily && usageData.loading) return;
+    if (pendingVisitRefresh) {
+      pendingVisitRefresh = false;
+      void calendarState.ensureLoaded(windowDays, { force: true });
+      return;
+    }
+    if (!calendarNeedsLoad(calendarState.loadedKey, key)) return;
+    void calendarState.ensureLoaded(windowDays);
+  });
 
   function showTooltip(event, day) {
     if (day.empty) return;
@@ -37,10 +140,10 @@
   }
 </script>
 
-<div class="contribution-calendar-section">
+<div class="contribution-calendar-section" {@attach loadWhenVisible}>
   <div class="contribution-calendar-header">
     <h3>{m.overview_activity()}</h3>
-    {#if calendarState.loading && calendarState.data.length === 0}
+    {#if (calendarState.loading || (reusesDaily && usageData.loading)) && calendarState.data.length === 0}
       <Spinner size={14} label={m.overview_loading_activity()} />
     {/if}
     <SegmentedControl
