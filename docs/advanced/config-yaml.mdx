@@ -392,12 +392,13 @@ Indent provider entries two spaces under `providers:`. Before strict parsing,
 this booted with zero YAML providers and no error. With `CONFIG_STRICT=false` it
 boots with zero YAML providers and one warning per unindented key.
 
-### Per-provider resilience can only come from YAML
+### Most per-provider resilience can only come from YAML
 
 The env-var override walk skips `map` fields. `RETRY_MAX_RETRIES` changes the
 global default for all providers but cannot target a single provider.
 Per-provider tuning requires a `providers.<name>.resilience:` block in
-`config.yaml`.
+`config.yaml`, except for `resilience.circuit_breaker.enabled`, which also
+accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`.
 
 ### Partial YAML leaves the rest at defaults
 

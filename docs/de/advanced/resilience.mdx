@@ -44,11 +44,21 @@ sind. Nur überschreiben, was tatsächlich gebraucht wird.
 | `timeout`           | `30s`   | Wie lange der Circuit offen bleibt, bevor geprobt wird |
 | `slow_call_threshold` | `0` (aus) | Antworten, die langsamer sind, zählen als Breaker-Fehler |
 
-Um Retries zu deaktivieren, wird `max_retries: 0` gesetzt – jeder Request
-erhält dann genau einen Versuch. Um den Circuit Breaker zu deaktivieren, wird
-`circuit_breaker.enabled: false` (oder `CIRCUIT_BREAKER_ENABLED=false`)
-gesetzt; die Schwellenwerte bleiben erhalten, werden aber nie ausgewertet. Wird
-er wieder eingeschaltet, gilt die bisherige Abstimmung wieder. Auch
+<<<<<<< HEAD
+Um Retries zu deaktivieren, setze `max_retries: 0` – jeder Request erhält
+dann genau einen Versuch. Um den Circuit Breaker zu deaktivieren, setze
+`circuit_breaker.enabled: false` (oder `CIRCUIT_BREAKER_ENABLED=false` global
+oder `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` für einen Provider);
+die Schwellenwerte bleiben erhalten, werden aber nie ausgewertet. Beim
+Wiedereinschalten gilt die bisherige Abstimmung wieder. Auch
+=======
+Um Retries zu deaktivieren, setzen Sie `max_retries: 0` – jeder Request erhält
+dann genau einen Versuch. Um den Circuit Breaker zu deaktivieren, setzen Sie
+`circuit_breaker.enabled: false` (oder `CIRCUIT_BREAKER_ENABLED=false` global
+oder `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` für einen Provider);
+die Schwellenwerte bleiben erhalten, werden aber nie ausgewertet. Wenn Sie ihn
+wieder einschalten, gilt Ihre bisherige Abstimmung wieder. Auch
+>>>>>>> 7a7a5356 (feat(providers): override circuit breaker per provider from env)
 `failure_threshold: 0` deaktiviert den Breaker. Beide Schalter funktionieren
 global oder pro Provider, und ein `enabled: true` pro Provider aktiviert den
 Breaker für diesen Provider wieder, wenn er global ausgeschaltet ist.
@@ -236,6 +246,10 @@ sofern sie nicht in YAML überschrieben werden.
 | `CIRCUIT_BREAKER_TIMEOUT`           | duration | `30s`   | Wie lange der Circuit offen bleibt, bevor geprobt wird |
 | `CIRCUIT_BREAKER_SLOW_CALL_THRESHOLD` | duration | `0`   | Antworten, die langsamer sind, zählen als Fehler; `0` deaktiviert |
 
+`CIRCUIT_BREAKER_ENABLED` kann auch einen einzelnen Provider ansprechen:
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` – zum Beispiel
+`OPENAI_CIRCUIT_BREAKER_ENABLED=false` oder `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`.
+
 ## YAML
 
 Dieselben Felder stehen im globalen Block `resilience:` zur Verfügung und können
@@ -284,9 +298,11 @@ werden überschrieben. Alles andere wird vom globalen Abschnitt geerbt, der
 seinerseits von den eingebauten Standardwerten erbt.
 
 <Note>
-  Die Abstimmung pro Provider **muss** aus YAML kommen. Umgebungsvariablen legen
-  nur globale Standardwerte fest – `RETRY_MAX_RETRIES` kann nicht auf einen
-  einzelnen Provider zielen. Siehe
+  Der Großteil der Abstimmung pro Provider **muss** aus YAML kommen.
+  Umgebungsvariablen legen globale Standardwerte fest; nur
+  `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` kann den Breaker eines einzelnen
+  Providers ein- oder ausschalten. `RETRY_MAX_RETRIES` kann zum Beispiel nicht
+  auf einen einzelnen Provider zielen. Siehe
   [Fallstricke bei config.yaml](/de/advanced/config-yaml#stolpersteine).
 </Note>
 
