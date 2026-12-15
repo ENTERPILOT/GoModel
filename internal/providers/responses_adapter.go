@@ -37,6 +37,9 @@ func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*co
 		return nil, nil, err
 	}
 	tools, toolNames := normalizeResponsesToolsForChat(req.Tools)
+	if toolNames == nil {
+		toolNames = newResponsesToolNameMap()
+	}
 	toolChoice := normalizeResponsesToolChoiceForChat(req.ToolChoice, toolNames)
 	// Checked before the cleanup below, which clears the choice when no
 	// function tool is declared: a required subset must fail, not vanish.

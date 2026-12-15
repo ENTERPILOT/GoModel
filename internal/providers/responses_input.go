@@ -15,6 +15,9 @@ func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
 }
 
 func convertResponsesInputToMessagesWithToolNames(input any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
+	if toolNames == nil {
+		toolNames = newResponsesToolNameMap()
+	}
 	switch in := input.(type) {
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil

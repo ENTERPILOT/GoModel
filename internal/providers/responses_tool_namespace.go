@@ -23,6 +23,10 @@ type ResponsesToolNameMap struct {
 	byFlat map[string]ResponsesToolName
 }
 
+func newResponsesToolNameMap() *ResponsesToolNameMap {
+	return &ResponsesToolNameMap{byFlat: map[string]ResponsesToolName{}}
+}
+
 func (m *ResponsesToolNameMap) Decode(flat string) (ResponsesToolName, bool) {
 	if m == nil {
 		return ResponsesToolName{}, false
@@ -39,12 +43,17 @@ func (m *ResponsesToolNameMap) Encode(namespace, name string) string {
 	if m == nil {
 		return flattenNamespaceToolName(namespace, name, nil)
 	}
+	if m.byFlat == nil {
+		m.byFlat = map[string]ResponsesToolName{}
+	}
 	for flat, source := range m.byFlat {
 		if source.Namespace == namespace && source.Name == name {
 			return flat
 		}
 	}
-	return flattenNamespaceToolName(namespace, name, m.byFlat)
+	flat := flattenNamespaceToolName(namespace, name, m.byFlat)
+	m.byFlat[flat] = ResponsesToolName{Namespace: namespace, Name: name}
+	return flat
 }
 
 func flattenNamespaceToolName(namespace, name string, used map[string]ResponsesToolName) string {
@@ -107,7 +116,7 @@ func normalizeResponsesToolsForChat(tools []map[string]any) ([]map[string]any, *
 		return nil, nil
 	}
 
-	names := &ResponsesToolNameMap{byFlat: map[string]ResponsesToolName{}}
+	names := newResponsesToolNameMap()
 	for _, tool := range tools {
 		if trimmedString(tool, "type") != "function" {
 			continue

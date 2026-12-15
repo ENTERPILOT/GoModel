@@ -587,6 +587,47 @@ func TestConvertResponsesRequestToChat_PreservesFlatToolChoiceNames(t *testing.T
 	}, chatReq.ToolChoice)
 }
 
+func TestConvertResponsesRequestToChat_ReservesHistoricalNamespaceAliases(t *testing.T) {
+	history := []map[string]any{
+		{"type": "function_call", "call_id": "call_1", "namespace": "a", "name": "b__run", "arguments": "{}"},
+		{"type": "function_call", "call_id": "call_2", "namespace": "a__b", "name": "run", "arguments": "{}"},
+		{"type": "function_call", "call_id": "call_3", "namespace": "a", "name": "b__run", "arguments": "{}"},
+	}
+	for name, tools := range map[string][]map[string]any{
+		"no tools": nil,
+		"flat tool": {
+			{"type": "function", "name": "keep", "parameters": map[string]any{"type": "object"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(&core.ResponsesRequest{
+				Model: "test-model",
+				Input: history,
+				Tools: tools,
+			})
+			require.NoError(t, err)
+			require.Len(t, chatReq.Messages, 1)
+			require.Len(t, chatReq.Messages[0].ToolCalls, 3)
+
+			first := chatReq.Messages[0].ToolCalls[0].Function.Name
+			second := chatReq.Messages[0].ToolCalls[1].Function.Name
+			third := chatReq.Messages[0].ToolCalls[2].Function.Name
+			assert.Equal(t, "a__b__run", first)
+			assert.NotEqual(t, first, second)
+			assert.Equal(t, first, third)
+
+			decoded, ok := toolNames.Decode(first)
+			require.True(t, ok)
+			assert.Equal(t, ResponsesToolName{Namespace: "a", Name: "b__run"}, decoded)
+			decoded, ok = toolNames.Decode(second)
+			require.True(t, ok)
+			assert.Equal(t, ResponsesToolName{Namespace: "a__b", Name: "run"}, decoded)
+		})
+	}
+
+	assert.Equal(t, "a__b", (&ResponsesToolNameMap{}).Encode("a", "b"))
+}
+
 func TestResponsesToolChoiceSelectsNamespaceTool(t *testing.T) {
 	tools := codexNamespaceTools()
 	assert.False(t, ResponsesToolChoiceSelectsNamespaceTool("auto", tools))
@@ -605,6 +646,9 @@ func TestResponsesToolChoiceSelectsNamespaceTool(t *testing.T) {
 	assert.True(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
 		"type": "function", "name": "run",
 	}, tools))
+	assert.False(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
+		"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1",
+	}, nil))
 }
 
 func TestOpenAIResponsesStreamConverter_NamespaceToolCallRoundTrip(t *testing.T) {

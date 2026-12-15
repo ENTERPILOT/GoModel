@@ -96,7 +96,9 @@ returned calls back to `namespace` + `name`. Namespaced `tool_choice` /
 
 Native Anthropic batches cannot carry per-item tool-name maps to their results,
 so batch translation omits namespace tools rather than returning undecodable
-names.
+names. An explicit `tool_choice` selecting a declared namespace function is
+rejected before batch submission; `allowed_tools` instead filters unavailable
+entries and rejects an empty subset.
 
 Hosted-tool handling remains graceful capability degradation, not emulation. In
 particular, a response from a chat-translated provider does not imply that a web

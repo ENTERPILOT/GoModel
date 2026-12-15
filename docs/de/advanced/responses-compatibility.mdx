@@ -102,7 +102,10 @@ verbleibende Function-Tools wird abgelehnt.
 
 Native Anthropic-Batches können keine Tool-Name-Zuordnung pro Element zu ihren
 Ergebnissen zurücktragen; Namespace-Tools werden daher bei der Batch-Übersetzung
-weggelassen, statt nicht dekodierbare Namen zurückzugeben.
+weggelassen, statt nicht dekodierbare Namen zurückzugeben. Ein explizites
+`tool_choice` für eine deklarierte Namespace-Funktion wird vor dem Batch-Versand
+abgelehnt; `allowed_tools` filtert stattdessen nicht verfügbare Einträge und
+lehnt eine leere Auswahl ab.
 
 Die Behandlung gehosteter Tools bleibt eine kontrollierte Einschränkung, keine
 Emulation. Insbesondere bedeutet eine Response eines Chat-übersetzten Providers
