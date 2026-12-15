@@ -112,6 +112,7 @@
       todayKey,
       windowDays,
     );
+    calendarState.cancelStale(key);
     if (dailyReady) return;
     if (reusesDaily && usageData.loading) return;
     if (pendingVisitRefresh) {

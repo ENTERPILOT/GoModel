@@ -22,6 +22,7 @@ import { auth } from "$lib/stores/auth.svelte.js";
 import {
   calendarLoadKey,
   calendarNeedsLoad,
+  calendarWindowDays,
   calendarWindowRows,
 } from "./calendarLogic.js";
 
@@ -222,16 +223,46 @@ class CalendarState {
   // The scope the loaded series belongs to: credential, timezone and day.
   loadedKey = $state(null);
   #controller = null;
+  #pendingKey = null;
 
-  // ensureLoaded fetches the calendar only when its data is missing or
-  // belongs to another scope.
-  async ensureLoaded(windowDays, { force = false } = {}) {
-    const key = calendarLoadKey(
+  #currentKey(windowDays) {
+    return calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
       timezone.todayKey || timezone.currentDateKey(),
       windowDays,
     );
+  }
+
+  #isCurrent(key) {
+    return (
+      this.#currentKey(
+        calendarWindowDays(runtimeConfig.usageRetentionDays()),
+      ) === key
+    );
+  }
+
+  #clearOtherScope(key) {
+    if (this.loadedKey === key) return;
+    this.data = [];
+    this.loadedKey = null;
+  }
+
+  // cancelStale aborts an in-flight request whose scope no longer matches the
+  // current scope, so a late response cannot overwrite valid rows.
+  cancelStale(key) {
+    if (!this.#controller || this.#pendingKey === key) return;
+    this.#controller.abort();
+    this.#controller = null;
+    this.#pendingKey = null;
+    this.loading = false;
+  }
+
+  // ensureLoaded fetches the calendar only when its data is missing or
+  // belongs to another scope.
+  async ensureLoaded(windowDays, { force = false } = {}) {
+    const key = this.#currentKey(windowDays);
+    this.cancelStale(key);
     if (!force && !calendarNeedsLoad(this.loadedKey, key)) return;
     await this.load(key, windowDays);
   }
@@ -245,6 +276,7 @@ class CalendarState {
     if (this.#controller) {
       this.#controller.abort();
       this.#controller = null;
+      this.#pendingKey = null;
     }
     this.loading = false;
     const dayKey = timezone.todayKey || timezone.currentDateKey();
@@ -261,6 +293,7 @@ class CalendarState {
     if (this.#controller) this.#controller.abort();
     const controller = new AbortController();
     this.#controller = controller;
+    this.#pendingKey = key;
     this.loading = true;
     try {
       const result = await getJSON(
@@ -270,25 +303,29 @@ class CalendarState {
           signal: controller.signal,
         },
       );
-      if (result.stale || controller.signal.aborted) return;
+      if (result.stale || controller.signal.aborted || !this.#isCurrent(key)) {
+        return;
+      }
       if (!result.ok) {
-        if (this.loadedKey !== key) this.data = [];
+        this.#clearOtherScope(key);
         return;
       }
       const dailyRows = Array.isArray(result.data) ? result.data : null;
       if (!dailyRows) {
-        if (this.loadedKey !== key) this.data = [];
+        this.#clearOtherScope(key);
         return;
       }
       this.data = dailyRows;
       this.loadedKey = key;
     } catch (e) {
       if (isAbortError(e)) return;
+      if (!this.#isCurrent(key)) return;
       console.error("Failed to fetch calendar data:", e);
-      if (this.loadedKey !== key) this.data = [];
+      this.#clearOtherScope(key);
     } finally {
       if (this.#controller === controller) {
         this.#controller = null;
+        this.#pendingKey = null;
         this.loading = false;
       }
     }
