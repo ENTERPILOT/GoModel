@@ -30,10 +30,17 @@
   const PAGE = "models";
 
   // Page data: virtual models and pricing overrides are gateway-wide and load
-  // only when the credential holds models:read over the whole gateway.
+  // only when the credential holds models:read over the whole gateway. Clear
+  // cached global data whenever global read access is absent so switching from
+  // a global credential to a scoped one never leaves stale aliases or pricing.
   $effect(() => {
     void auth.refreshTick;
-    if (router.page !== PAGE || !access.loaded || !access.canGlobally("models:read")) return;
+    if (!access.loaded || !access.canGlobally("models:read")) {
+      virtualModels.clear();
+      pricingOverrides.clear();
+      return;
+    }
+    if (router.page !== PAGE) return;
     virtualModels.fetchVirtualModels();
     pricingOverrides.fetchModelPricingOverrides();
   });

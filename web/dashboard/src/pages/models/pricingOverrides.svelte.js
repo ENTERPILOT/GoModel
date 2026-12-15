@@ -55,6 +55,11 @@ class PricingOverridesStore {
     return pricingFieldLabel(field);
   }
 
+  clear() {
+    this.modelPricingOverrideViews = [];
+    this.modelPricingOverrideError = "";
+  }
+
   async fetchModelPricingOverrides() {
     this.modelPricingOverrideError = "";
     try {

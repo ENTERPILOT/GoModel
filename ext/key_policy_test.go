@@ -26,4 +26,8 @@ func TestRegistryKeyPolicy(t *testing.T) {
 
 	reg.RegisterKeyPolicy(nil)
 	assert.Nil(t, reg.KeyPolicy())
+
+	var typedNil *stubKeyPolicy
+	reg.RegisterKeyPolicy(typedNil)
+	assert.Nil(t, reg.KeyPolicy())
 }

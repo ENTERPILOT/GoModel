@@ -290,6 +290,9 @@ func (r *Registry) ProxySelector() ProxySelector {
 func (r *Registry) RegisterKeyPolicy(policy KeyPolicy) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if isNilValue(policy) {
+		policy = nil
+	}
 	r.keyPolicy = policy
 }
 

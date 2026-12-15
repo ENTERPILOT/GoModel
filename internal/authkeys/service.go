@@ -61,6 +61,9 @@ type Service struct {
 	// through its local apply, so the cache never ends on the access of an
 	// earlier commit than the last one.
 	accessMu sync.Mutex
+	// createMu serializes policy-checked key creations on this instance so
+	// concurrent requests for the same owner cannot both pass an active-key cap.
+	createMu sync.Mutex
 
 	// changed is called after every successful write; see SetChangeNotifier.
 	changed func(context.Context)
@@ -274,6 +277,100 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*IssuedKey, er
 	if err := s.store.Create(ctx, key); err != nil {
 		return nil, fmt.Errorf("create auth key: %w", err)
 	}
+	s.applyUpsert(key, now)
+	s.refreshBestEffort(ctx, "create")
+
+	return &IssuedKey{
+		AuthKey: key,
+		Active:  key.Active(now),
+		Value:   value,
+	}, nil
+}
+
+type ownerAtomicStore interface {
+	CreateForOwner(ctx context.Context, ownerPrincipalID string, build func(owned []AuthKey) (AuthKey, error)) (AuthKey, error)
+}
+
+// CreateWithAuthorize reads the owner's current keys from storage, invokes
+// authorize to approve and optionally modify the creation input, and persists
+// the resulting key under serialized/transactional coordination.
+func (s *Service) CreateWithAuthorize(ctx context.Context, ownerPrincipalID string, authorize func(owned []AuthKey) (CreateInput, error)) (*IssuedKey, error) {
+	if s == nil {
+		return nil, fmt.Errorf("auth key service is required")
+	}
+	if authorize == nil {
+		return nil, fmt.Errorf("authorize callback is required")
+	}
+	ownerPrincipalID = strings.TrimSpace(ownerPrincipalID)
+
+	value, redactedValue, secretHash, err := generateTokenMaterial(s.tokenPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("generate auth key: %w", err)
+	}
+
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+
+	var now time.Time
+	build := func(owned []AuthKey) (AuthKey, error) {
+		input, err := authorize(owned)
+		if err != nil {
+			return AuthKey{}, err
+		}
+		input.OwnerPrincipalID = ownerPrincipalID
+		normalized, err := normalizeCreateInput(input)
+		if err != nil {
+			return AuthKey{}, err
+		}
+		now = time.Now().UTC()
+		return AuthKey{
+			ID:                uuid.NewString(),
+			Name:              normalized.Name,
+			Description:       normalized.Description,
+			UserPath:          normalized.UserPath,
+			Labels:            normalized.Labels,
+			AllowedModels:     normalized.AllowedModels,
+			APIAccess:         normalized.APIAccess,
+			DashboardAccess:   normalized.DashboardAccess,
+			PassthroughAccess: normalized.PassthroughAccess,
+			RedactedValue:     redactedValue,
+			SecretHash:        secretHash,
+			OwnerPrincipalID:  normalized.OwnerPrincipalID,
+			Enabled:           true,
+			ExpiresAt:         normalized.ExpiresAt,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		}, nil
+	}
+
+	var key AuthKey
+	if atomicStore, ok := s.store.(ownerAtomicStore); ok {
+		key, err = atomicStore.CreateForOwner(ctx, ownerPrincipalID, build)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		all, err := s.store.List(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list auth keys: %w", err)
+		}
+		var owned []AuthKey
+		if ownerPrincipalID != "" {
+			for _, k := range all {
+				if k.OwnerPrincipalID == ownerPrincipalID {
+					owned = append(owned, k)
+				}
+			}
+		}
+		key, err = build(owned)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.Create(ctx, key); err != nil {
+			return nil, fmt.Errorf("create auth key: %w", err)
+		}
+	}
+
 	s.applyUpsert(key, now)
 	s.refreshBestEffort(ctx, "create")
 

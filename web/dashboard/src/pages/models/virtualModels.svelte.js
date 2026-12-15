@@ -60,8 +60,8 @@ class VirtualModelsStore {
   displayModels = $derived(
     buildDisplayModels({
       models: modelsStore.models,
-      aliases: this.aliases,
-      virtualModelsAvailable: this.virtualModelsAvailable,
+      aliases: access.canGlobally("models:read") ? this.aliases : [],
+      virtualModelsAvailable: this.virtualModelsAvailable && access.canGlobally("models:read"),
       activeCategory: modelsStore.activeCategory,
       extStrategies: extensionManifest.vmStrategies,
     }),
@@ -71,9 +71,16 @@ class VirtualModelsStore {
     groupDisplayModels(
       this.displayModels,
       modelsStore.models,
-      this.modelOverrideViews,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
     ),
   );
+
+  clear() {
+    this.aliases = [];
+    this.modelOverrideViews = [];
+    this.aliasError = "";
+    this.aliasLoading = false;
+  }
 
   // Status first, text second: the text filter decides which bucket answers
   // for the whole list, so running it before the status filter would let a

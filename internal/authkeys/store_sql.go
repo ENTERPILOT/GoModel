@@ -48,6 +48,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 var sqlIndexes = []string{
 	`CREATE INDEX IF NOT EXISTS idx_auth_keys_enabled ON auth_keys(enabled)`,
 	`CREATE INDEX IF NOT EXISTS idx_auth_keys_created_at ON auth_keys(created_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_auth_keys_owner_principal_id ON auth_keys(owner_principal_id)`,
 }
 
 // sqlMigrations backfill columns added after the table's first release.
@@ -104,7 +105,52 @@ func (s *SQLStore) List(ctx context.Context) ([]AuthKey, error) {
 }
 
 func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
-	affected, err := s.db.Exec(ctx, `
+	return insertSQLAuthKey(ctx, s.db, key)
+}
+
+// CreateForOwner reads the keys currently owned by ownerPrincipalID, lets build
+// authorize and construct the new key, and inserts it inside a single
+// transaction. SQLite acquires the write lock up front (BEGIN IMMEDIATE);
+// PostgreSQL takes a transaction-scoped advisory lock per owner principal so
+// concurrent requests across replicas cannot race past active-key caps.
+func (s *SQLStore) CreateForOwner(ctx context.Context, ownerPrincipalID string, build func(owned []AuthKey) (AuthKey, error)) (AuthKey, error) {
+	var created AuthKey
+	err := s.db.InTx(ctx, func(tx sqlx.Querier) error {
+		var owned []AuthKey
+		if ownerPrincipalID != "" {
+			if s.db.Dialect() == sqlx.PostgreSQL {
+				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "auth_keys:owner:"+ownerPrincipalID); err != nil {
+					return fmt.Errorf("lock auth key owner: %w", err)
+				}
+			}
+			rows, err := tx.Query(ctx, selectAuthKeyColumns+`WHERE owner_principal_id = ? ORDER BY created_at DESC, id ASC`, ownerPrincipalID)
+			if err != nil {
+				return fmt.Errorf("list owned auth keys: %w", err)
+			}
+			owned, err = collectAuthKeys(rows, scanSQLAuthKey)
+			rows.Close()
+			if err != nil {
+				return fmt.Errorf("iterate owned auth keys: %w", err)
+			}
+		}
+		key, err := build(owned)
+		if err != nil {
+			return err
+		}
+		if err := insertSQLAuthKey(ctx, tx, key); err != nil {
+			return err
+		}
+		created = key
+		return nil
+	})
+	if err != nil {
+		return AuthKey{}, err
+	}
+	return created, nil
+}
+
+func insertSQLAuthKey(ctx context.Context, q sqlx.Querier, key AuthKey) error {
+	affected, err := q.Exec(ctx, `
 		INSERT INTO auth_keys (
 			id, name, description, user_path, labels, allowed_models, dashboard_access,
 			passthrough_access, api_access, redacted_value, secret_hash, imported_from, owner_principal_id, enabled, expires_at,
