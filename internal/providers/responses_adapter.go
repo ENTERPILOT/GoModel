@@ -335,35 +335,36 @@ func normalizeResponsesFunctionToolChoiceForChat(choiceMap map[string]any, toolN
 		delete(function, "namespace")
 	}
 	name, _ := function["name"].(string)
-	flat, ok := resolveToolChoiceName(toolNames, namespace, name)
-	if ok {
+	flat, isFlat := resolveToolChoiceName(toolNames, namespace, name)
+	if flat != "" {
 		function["name"] = flat
-	} else if strings.TrimSpace(namespace) != "" {
+	} else if strings.TrimSpace(namespace) != "" || (strings.TrimSpace(name) != "" && !isFlat) {
 		return nil
 	}
 	return normalized
 }
 
 // resolveToolChoiceName maps a namespaced or unique bare tool choice.
+// The bool result reports whether a genuine flat function owns the bare name.
 func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name string) (string, bool) {
 	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
 	if toolNames == nil || name == "" {
 		return "", false
 	}
+	if namespace == "" {
+		if tool, ok := toolNames.byFlat[name]; ok && tool.Namespace == "" {
+			return "", true
+		}
+	}
 	match := ""
 	for flat, source := range toolNames.byFlat {
-		if source.Name != name || (namespace != "" && source.Namespace != namespace) {
+		if source.Namespace == "" || source.Name != name || (namespace != "" && source.Namespace != namespace) {
 			continue
 		}
 		if match != "" {
 			return "", false
 		}
 		match = flat
-	}
-	if namespace == "" {
-		if _, flat := toolNames.flatTools[name]; flat {
-			return "", false
-		}
 	}
 	return match, match != ""
 }
@@ -384,7 +385,7 @@ func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *Res
 	tools := make([]any, 0, len(entries))
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
-		if entryType, _ := entry["type"].(string); strings.TrimSpace(entryType) != "function" {
+		if trimmedString(entry, "type") != "function" {
 			continue
 		}
 		name, _ := entry["name"].(string)
@@ -397,12 +398,10 @@ func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *Res
 				namespace = inner
 			}
 		}
-		if flat, ok := resolveToolChoiceName(toolNames, namespace, name); ok {
+		flat, isFlat := resolveToolChoiceName(toolNames, namespace, name)
+		if flat != "" {
 			name = flat
-		} else if strings.TrimSpace(namespace) != "" {
-			continue
-		}
-		if strings.TrimSpace(name) == "" {
+		} else if strings.TrimSpace(namespace) != "" || !isFlat {
 			continue
 		}
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": name}})

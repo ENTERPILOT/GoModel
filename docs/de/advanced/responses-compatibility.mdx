@@ -89,20 +89,26 @@ selben Request funktionieren weiterhin normal.
 
 ## Namespace-Tools
 
-`namespace`-Tools sind keine gehosteten Tools, sondern clientseitig
-ausgeführte Funktionen wie `multi_agent_v1` (`spawn_agent`, `wait_agent`) oder
-`mcp__t3_code`. Chat-übersetzte Provider flachen jedes Mitglied zu einem
-normalen Function-Tool mit deterministischem, kollisionssicherem Namen
-(`namespace__name`, 64-Zeichen-Grenze mit Hash-Suffix) ab, stellen
-`namespace` bei Aufrufen und wiedergegebener History wieder her und bilden
-Namespace-Einträge in `tool_choice` / `allowed_tools` ab. Nicht zugeordnete
-Auswahlen werden entfernt.
+`namespace`-Tools sind keine gehosteten Tools, sondern Gruppen clientseitig
+ausgeführter Funktionen unter einem Namen, etwa `multi_agent_v1`
+(`spawn_agent`, `wait_agent`) oder `mcp__t3_code`. Chat-übersetzte Provider
+flachen jedes Mitglied zu einem normalen Function-Tool mit deterministischem,
+kollisionssicherem Namen (`namespace__name`, 64-Zeichen-Grenze, Hash-Suffix nur
+bei Kürzung oder Kollision) ab, flachen wiedergegebene `function_call`-History
+nach demselben Schema ab und dekodieren Aufrufe zurück zu `namespace` + `name`.
+Namespace-Einträge in `tool_choice` / `allowed_tools` werden abgebildet: Nicht
+zugeordnete Einträge werden entfernt; eine `allowed_tools`-Auswahl ohne
+verbleibende Function-Tools wird abgelehnt.
 
-Das ist eine kontrollierte Einschränkung für gehostete Tools, keine Emulation.
-Insbesondere bedeutet eine Response eines Chat-übersetzten Providers nicht, dass
-eine Websuche, Dateisuche oder Computer-Aktion stattgefunden hat. Verwenden Sie
-einen nativen Responses-Provider, wenn das Ergebnis davon abhängt, dass eines
-dieser Tools ausgeführt wird.
+Native Anthropic-Batches können keine Tool-Name-Zuordnung pro Element zu ihren
+Ergebnissen zurücktragen; Namespace-Tools werden daher bei der Batch-Übersetzung
+weggelassen, statt nicht dekodierbare Namen zurückzugeben.
+
+Die Behandlung gehosteter Tools bleibt eine kontrollierte Einschränkung, keine
+Emulation. Insbesondere bedeutet eine Response eines Chat-übersetzten Providers
+nicht, dass eine Websuche, Dateisuche oder Computer-Aktion stattgefunden hat.
+Verwenden Sie einen nativen Responses-Provider, wenn das Ergebnis davon abhängt,
+dass eines dieser Tools ausgeführt wird.
 
 ## Agent-SDKs
 

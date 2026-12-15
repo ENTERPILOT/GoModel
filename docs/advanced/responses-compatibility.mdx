@@ -84,15 +84,21 @@ Supported function tools in the same request continue to work normally.
 
 ## Namespace tools
 
-`namespace` tools are not hosted tools: they are client-executed functions
-grouped under a name, such as `multi_agent_v1` (`spawn_agent`, `wait_agent`) or
+`namespace` tools are not hosted tools: they group client-executed functions
+under a name, such as `multi_agent_v1` (`spawn_agent`, `wait_agent`) or
 `mcp__t3_code`. Chat-translated providers flatten each member into a regular
 function tool with a deterministic, collision-safe name (`namespace__name`,
-64-character limit with a hash suffix), restore the `namespace` on calls and
-replayed history, and map namespaced `tool_choice` / `allowed_tools` entries.
-Unmapped choices are dropped.
+64-character limit, with a hash suffix only for truncation or collisions),
+flatten replayed `function_call` history by the same scheme, and decode
+returned calls back to `namespace` + `name`. Namespaced `tool_choice` /
+`allowed_tools` entries are mapped; unmapped entries are removed, and an
+`allowed_tools` subset with no mapped function tools is rejected.
 
-This is graceful capability degradation for hosted tools, not emulation. In
+Native Anthropic batches cannot carry per-item tool-name maps to their results,
+so batch translation omits namespace tools rather than returning undecodable
+names.
+
+Hosted-tool handling remains graceful capability degradation, not emulation. In
 particular, a response from a chat-translated provider does not imply that a web
 search, file search, or computer action occurred. Use a native Responses
 provider when the result depends on one of those tools running.

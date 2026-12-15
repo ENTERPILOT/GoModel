@@ -18,7 +18,7 @@ func codexNamespaceTools() []map[string]any {
 		{
 			"type":        "namespace",
 			"name":        "multi_agent_v1",
-			"description": "Tools in the multi_agent_v1 namespace.",
+			"description": "Use these tools to manage sub-agents.",
 			"tools": []any{
 				map[string]any{
 					"type":        "function",
@@ -95,7 +95,7 @@ func TestConvertResponsesRequestToChat_ExpandsNamespaceTools(t *testing.T) {
 	assert.False(t, ok)
 
 	spawn := chatReq.Tools[0]["function"].(map[string]any)
-	assert.Equal(t, "Spawns an agent.\n\n(Namespace: multi_agent_v1)", spawn["description"])
+	assert.Equal(t, "Spawns an agent.\n\nUse these tools to manage sub-agents.\n\n(Namespace: multi_agent_v1)", spawn["description"])
 	require.NotNil(t, spawn["parameters"])
 	_, hasStrict := spawn["strict"]
 	assert.True(t, hasStrict)
@@ -105,7 +105,7 @@ func TestConvertResponsesRequestToChat_ExpandsNamespaceTools(t *testing.T) {
 	assert.False(t, hasNamespace)
 
 	wait := chatReq.Tools[1]["function"].(map[string]any)
-	assert.Equal(t, "Tools in the multi_agent_v1 namespace.", wait["description"])
+	assert.Equal(t, "Use these tools to manage sub-agents.\n\n(Namespace: multi_agent_v1)", wait["description"])
 }
 
 func TestNamespacedToolName_DeterministicLongAndCharsetSafe(t *testing.T) {
@@ -444,6 +444,107 @@ func TestConvertResponsesRequestToChat_DropsAmbiguousBareNamespaceToolChoice(t *
 	assert.Nil(t, chatReq.ToolChoice)
 }
 
+func TestConvertResponsesRequestToChat_DropsAmbiguousBareAliasToolChoice(t *testing.T) {
+	tools := []map[string]any{
+		{
+			"type": "namespace",
+			"name": "a",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "run", "parameters": map[string]any{"type": "object"}},
+			},
+		},
+		{
+			"type": "namespace",
+			"name": "b",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "a__run", "parameters": map[string]any{"type": "object"}},
+			},
+		},
+		{
+			"type": "namespace",
+			"name": "c",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "a__run", "parameters": map[string]any{"type": "object"}},
+			},
+		},
+		{"type": "function", "name": "keep", "parameters": map[string]any{"type": "object"}},
+	}
+
+	chatReq, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model:      "test-model",
+		Input:      "Hello",
+		Tools:      tools,
+		ToolChoice: map[string]any{"type": "function", "name": "a__run"},
+	})
+	require.NoError(t, err)
+	assert.Nil(t, chatReq.ToolChoice)
+
+	chatReq, err = ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: "Hello",
+		Tools: tools,
+		ToolChoice: map[string]any{
+			"type": "allowed_tools",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "a__run"},
+				map[string]any{"type": "function", "name": "keep"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"type": "allowed_tools",
+		"allowed_tools": map[string]any{"tools": []any{
+			map[string]any{"type": "function", "function": map[string]any{"name": "keep"}},
+		}},
+	}, chatReq.ToolChoice)
+}
+
+func TestResponsesToolNameMapEncode_ReservesDeclaredNames(t *testing.T) {
+	_, toolNames, err := ConvertResponsesRequestToChatWithToolNames(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: "Hello",
+		Tools: []map[string]any{
+			{"type": "function", "name": "a__run", "parameters": map[string]any{"type": "object"}},
+			{
+				"type": "namespace",
+				"name": "a.b",
+				"tools": []any{
+					map[string]any{"type": "function", "name": "run", "parameters": map[string]any{"type": "object"}},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "a_b__run", toolNames.Encode("a.b", "run"))
+	for _, pair := range []ResponsesToolName{{Namespace: "a", Name: "run"}, {Namespace: "a-b", Name: "run"}} {
+		flat := toolNames.Encode(pair.Namespace, pair.Name)
+		assert.LessOrEqual(t, len(flat), maxChatToolNameLength)
+		assert.NotEqual(t, "a__run", flat)
+		assert.NotEqual(t, "a_b__run", flat)
+	}
+	assert.Equal(t, " padded ", (&ResponsesToolNameMap{}).Encode("  ", " padded "))
+	var nilMap *ResponsesToolNameMap
+	assert.Equal(t, "multi_agent_v1__spawn_agent", nilMap.Encode("multi_agent_v1", "spawn_agent"))
+}
+
+func TestConvertResponsesRequestToChat_PreservesFlatFunctionCallNamesInHistory(t *testing.T) {
+	chatReq, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: []map[string]any{{
+			"type": "function_call", "call_id": "call_1", "name": " padded ", "arguments": "{}",
+		}},
+		Tools: []map[string]any{{
+			"type": "function", "name": " padded ", "parameters": map[string]any{"type": "object"},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, chatReq.Messages, 1)
+	require.Len(t, chatReq.Messages[0].ToolCalls, 1)
+	assert.Equal(t, " padded ", chatReq.Messages[0].ToolCalls[0].Function.Name)
+}
+
 func TestOpenAIResponsesStreamConverter_NamespaceToolCallRoundTrip(t *testing.T) {
 	stream := `data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"content":"Spawning."},"finish_reason":null}]}
 
@@ -573,6 +674,7 @@ func TestConvertResponsesRequestToChat_NamespaceEdgeCases(t *testing.T) {
 					{"name": "untyped_member", "parameters": map[string]any{"type": "object"}},
 					{},
 					{"type": "custom", "name": "ignored_custom"},
+					{"type": 7, "name": "non_string_type"},
 				},
 			},
 			{

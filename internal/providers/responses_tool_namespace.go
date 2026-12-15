@@ -17,9 +17,10 @@ type ResponsesToolName struct {
 }
 
 // ResponsesToolNameMap maps flattened Chat tool names for one request.
+// Entries with an empty Namespace mark genuine flat tools so namespace
+// aliases and replayed calls avoid their names.
 type ResponsesToolNameMap struct {
-	byFlat    map[string]ResponsesToolName
-	flatTools map[string]struct{}
+	byFlat map[string]ResponsesToolName
 }
 
 func (m *ResponsesToolNameMap) Decode(flat string) (ResponsesToolName, bool) {
@@ -27,25 +28,26 @@ func (m *ResponsesToolNameMap) Decode(flat string) (ResponsesToolName, bool) {
 		return ResponsesToolName{}, false
 	}
 	tool, ok := m.byFlat[flat]
-	return tool, ok
+	return tool, ok && tool.Namespace != ""
 }
 
 func (m *ResponsesToolNameMap) Encode(namespace, name string) string {
-	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
-	if namespace == "" {
+	if strings.TrimSpace(namespace) == "" {
 		return name
 	}
-	if m != nil {
-		for flat, source := range m.byFlat {
-			if source.Namespace == namespace && source.Name == name {
-				return flat
-			}
+	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
+	if m == nil {
+		return flattenNamespaceToolName(namespace, name, nil)
+	}
+	for flat, source := range m.byFlat {
+		if source.Namespace == namespace && source.Name == name {
+			return flat
 		}
 	}
-	return flattenNamespaceToolName(namespace, name, nil)
+	return flattenNamespaceToolName(namespace, name, m.byFlat)
 }
 
-func flattenNamespaceToolName(namespace, name string, used map[string]struct{}) string {
+func flattenNamespaceToolName(namespace, name string, used map[string]ResponsesToolName) string {
 	base := sanitizeChatToolNamePart(namespace) + "__" + sanitizeChatToolNamePart(name)
 	if len(base) <= maxChatToolNameLength {
 		if _, taken := used[base]; !taken {
@@ -58,10 +60,7 @@ func flattenNamespaceToolName(namespace, name string, used map[string]struct{}) 
 		if attempt > 0 {
 			suffix += strconv.Itoa(attempt)
 		}
-		candidate := base
-		if limit := maxChatToolNameLength - len(suffix); len(candidate) > limit {
-			candidate = candidate[:limit]
-		}
+		candidate := base[:min(len(base), maxChatToolNameLength-len(suffix))]
 		if _, taken := used[candidate+suffix]; !taken {
 			return candidate + suffix
 		}
@@ -71,7 +70,7 @@ func flattenNamespaceToolName(namespace, name string, used map[string]struct{}) 
 // sanitizeChatToolNamePart keeps [A-Za-z0-9_-], replacing anything else.
 func sanitizeChatToolNamePart(value string) string {
 	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+		if r == '_' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 			return r
 		}
 		return '_'
@@ -84,10 +83,8 @@ func toolNameHash(namespace, name string) string {
 }
 
 func firstToolNames(candidates []*ResponsesToolNameMap) *ResponsesToolNameMap {
-	for _, candidate := range candidates {
-		if candidate != nil {
-			return candidate
-		}
+	if len(candidates) > 0 {
+		return candidates[0]
 	}
 	return nil
 }
@@ -99,51 +96,53 @@ func responsesToolCallName(flat string, toolNames *ResponsesToolNameMap) (name, 
 	return flat, ""
 }
 
+func trimmedString(values map[string]any, key string) string {
+	value, _ := values[key].(string)
+	return strings.TrimSpace(value)
+}
+
 // normalizeResponsesToolsForChat expands namespaces and omits hosted tools.
 func normalizeResponsesToolsForChat(tools []map[string]any) ([]map[string]any, *ResponsesToolNameMap) {
 	if len(tools) == 0 {
 		return nil, nil
 	}
 
-	names := &ResponsesToolNameMap{
-		byFlat:    make(map[string]ResponsesToolName),
-		flatTools: make(map[string]struct{}),
-	}
-	used := make(map[string]struct{}, len(tools))
+	names := &ResponsesToolNameMap{byFlat: map[string]ResponsesToolName{}}
 	for _, tool := range tools {
-		if toolType, _ := tool["type"].(string); strings.TrimSpace(toolType) != "function" {
+		if trimmedString(tool, "type") != "function" {
 			continue
 		}
 		function, _ := normalizeResponsesToolForChat(tool)["function"].(map[string]any)
 		if name, _ := function["name"].(string); strings.TrimSpace(name) != "" {
-			used[name] = struct{}{}
-			names.flatTools[name] = struct{}{}
+			names.byFlat[name] = ResponsesToolName{Name: name}
 		}
 	}
 
 	normalized := make([]map[string]any, 0, len(tools))
 	seen := make(map[ResponsesToolName]struct{})
 	for _, tool := range tools {
-		switch toolType, _ := tool["type"].(string); strings.TrimSpace(toolType) {
+		switch trimmedString(tool, "type") {
 		case "function":
 			normalized = append(normalized, normalizeResponsesToolForChat(tool))
 		case "namespace":
-			namespace, _ := tool["name"].(string)
+			namespace := trimmedString(tool, "name")
+			namespaceDescription := trimmedString(tool, "description")
 			for _, rawMember := range namespaceFunctionTools(tool["tools"]) {
 				function := namespaceMemberFunction(rawMember)
-				name, _ := function["name"].(string)
-				pair := ResponsesToolName{Namespace: strings.TrimSpace(namespace), Name: strings.TrimSpace(name)}
-				if function == nil || pair.Namespace == "" || pair.Name == "" {
+				if function == nil {
+					continue
+				}
+				pair := ResponsesToolName{Namespace: namespace, Name: trimmedString(function, "name")}
+				if pair.Namespace == "" || pair.Name == "" {
 					continue
 				}
 				if _, duplicate := seen[pair]; duplicate {
 					continue
 				}
 				seen[pair] = struct{}{}
-				flat := flattenNamespaceToolName(pair.Namespace, pair.Name, used)
-				used[flat] = struct{}{}
+				flat := flattenNamespaceToolName(pair.Namespace, pair.Name, names.byFlat)
 				names.byFlat[flat] = pair
-				normalized = append(normalized, flattenedNamespaceMemberTool(function, flat, pair.Namespace))
+				normalized = append(normalized, flattenedNamespaceMemberTool(function, flat, pair.Namespace, namespaceDescription))
 			}
 		}
 	}
@@ -154,14 +153,14 @@ func normalizeResponsesToolsForChat(tools []map[string]any) ([]map[string]any, *
 }
 
 func namespaceFunctionTools(raw any) (out []map[string]any) {
-	switch tools := raw.(type) {
-	case []map[string]any:
+	if tools, ok := raw.([]map[string]any); ok {
 		return tools
-	case []any:
-		for _, item := range tools {
-			if tool, ok := item.(map[string]any); ok {
-				out = append(out, tool)
-			}
+	}
+	items, _ := raw.([]any)
+	out = make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if tool, ok := item.(map[string]any); ok {
+			out = append(out, tool)
 		}
 	}
 	return out
@@ -171,25 +170,35 @@ func namespaceMemberFunction(member map[string]any) map[string]any {
 	if len(member) == 0 {
 		return nil
 	}
-	memberType, _ := member["type"].(string)
-	if memberType = strings.TrimSpace(memberType); memberType != "" && memberType != "function" {
-		return nil
-	}
 	cloned := maps.Clone(member)
-	if memberType == "" {
-		cloned["type"] = "function"
+	if rawType, ok := cloned["type"]; ok {
+		memberType, ok := rawType.(string)
+		if !ok {
+			return nil
+		}
+		if memberType = strings.TrimSpace(memberType); memberType != "" && memberType != "function" {
+			return nil
+		}
 	}
+	cloned["type"] = "function"
 	function, _ := normalizeResponsesToolForChat(cloned)["function"].(map[string]any)
 	return function
 }
 
-func flattenedNamespaceMemberTool(function map[string]any, flat, namespace string) map[string]any {
+func flattenedNamespaceMemberTool(function map[string]any, flat, namespace, namespaceDescription string) map[string]any {
 	flattened := maps.Clone(function)
 	flattened["name"] = flat
-	if description, _ := flattened["description"].(string); strings.TrimSpace(description) == "" {
+	parts := make([]string, 0, 2)
+	if description := trimmedString(flattened, "description"); description != "" {
+		parts = append(parts, description)
+	}
+	if namespaceDescription != "" {
+		parts = append(parts, namespaceDescription)
+	}
+	if len(parts) == 0 {
 		flattened["description"] = "Tools in the " + namespace + " namespace."
 	} else {
-		flattened["description"] = description + "\n\n(Namespace: " + namespace + ")"
+		flattened["description"] = strings.Join(append(parts, "(Namespace: "+namespace+")"), "\n\n")
 	}
 	return map[string]any{"type": "function", "function": flattened}
 }

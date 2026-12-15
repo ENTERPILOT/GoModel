@@ -1575,6 +1575,12 @@ func TestConvertResponsesRequestToChat_RejectsEmptyAllowedTools(t *testing.T) {
 			"mode":  "required",
 			"tools": []any{map[string]any{"type": "function", "name": "tool_a"}},
 		}},
+		{name: "chat shape, only hosted tools declared", tools: []map[string]any{hostedTool}, choice: map[string]any{
+			"type": "allowed_tools",
+			"allowed_tools": map[string]any{"tools": []any{
+				map[string]any{"type": "function", "function": map[string]any{"name": "tool_a"}},
+			}},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

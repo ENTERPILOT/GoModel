@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -717,7 +718,10 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 			if req.Stream {
 				return nil, core.NewInvalidRequestError("streaming is not supported for native batch", nil)
 			}
-			params, err := convertResponsesRequestToAnthropic(req)
+			// Batch results cannot carry a tool-name map, so omit namespace tools.
+			batchReq := *req
+			batchReq.Tools = nonNamespaceTools(req.Tools)
+			params, err := convertResponsesRequestToAnthropic(&batchReq)
 			if err != nil {
 				return nil, err
 			}
@@ -730,6 +734,13 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 		Default: func(decoded *core.DecodedBatchItemRequest) (*anthropicRequest, error) {
 			return nil, core.NewInvalidRequestError(fmt.Sprintf("unsupported anthropic batch url: %s", decoded.Endpoint), nil)
 		},
+	})
+}
+
+func nonNamespaceTools(tools []map[string]any) []map[string]any {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool map[string]any) bool {
+		toolType, _ := tool["type"].(string)
+		return strings.TrimSpace(toolType) == "namespace"
 	})
 }
 

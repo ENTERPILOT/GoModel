@@ -407,8 +407,7 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 		if strings.TrimSpace(name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
-		namespace, _ := item["namespace"].(string)
-		name = toolNames.Encode(namespace, name)
+		name = toolNames.Encode(trimmedString(item, "namespace"), name)
 		callID = ResponsesFunctionCallCallID(callID)
 		return core.Message{
 			Role:        "assistant",
