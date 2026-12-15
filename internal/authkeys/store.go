@@ -123,7 +123,10 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.APIAccess = access
 	input.DashboardAccess, input.PassthroughAccess = apiaccess.Flags(access)
 	if input.ExpiresAt != nil {
-		expiresAt := input.ExpiresAt.UTC()
+		// SQL stores expires_at in whole Unix seconds, so truncate before
+		// checking that the deadline lies in the future and keep the normalized
+		// whole-second value for both storage and the creation response.
+		expiresAt := input.ExpiresAt.UTC().Truncate(time.Second)
 		now := time.Now().UTC()
 		if !expiresAt.After(now) {
 			return CreateInput{}, newValidationError("expires_at must be in the future", nil)
@@ -223,4 +226,36 @@ func collectAuthKeys(rows authKeyRows, scan func(authKeyScanner) (AuthKey, error
 		return nil, err
 	}
 	return result, nil
+}
+
+var errOwnerStateChanged = errors.New("auth key owner state changed concurrently")
+
+const maxOwnerCreateRetries = 32
+
+func equalOptionalTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// ownedSnapshotMatches reports whether the owner's stored keys still match the
+// snapshot evaluated by a policy callback before committing a new key.
+func ownedSnapshotMatches(before, after []AuthKey) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i := range before {
+		a, b := before[i], after[i]
+		if a.ID != b.ID ||
+			a.Name != b.Name ||
+			a.UserPath != b.UserPath ||
+			a.OwnerPrincipalID != b.OwnerPrincipalID ||
+			a.Enabled != b.Enabled ||
+			!equalOptionalTime(a.ExpiresAt, b.ExpiresAt) ||
+			!equalOptionalTime(a.DeactivatedAt, b.DeactivatedAt) {
+			return false
+		}
+	}
+	return true
 }

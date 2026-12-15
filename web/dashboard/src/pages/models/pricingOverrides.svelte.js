@@ -46,6 +46,11 @@ class PricingOverridesStore {
   modelPricingOverrideRows = $state([]);
   modelPricingOverrideForm = $state({ selector: "" });
   _modelPricingOverrideRowID = 0;
+  #fetchGeneration = 0;
+
+  get #visibleOverrideViews() {
+    return access.canGlobally("models:read") ? this.modelPricingOverrideViews : [];
+  }
 
   pricingFieldOptions() {
     return PRICE_FIELDS;
@@ -56,22 +61,24 @@ class PricingOverridesStore {
   }
 
   clear() {
+    this.#fetchGeneration++;
     this.modelPricingOverrideViews = [];
     this.modelPricingOverrideError = "";
   }
 
   async fetchModelPricingOverrides() {
+    const fetchGeneration = ++this.#fetchGeneration;
     this.modelPricingOverrideError = "";
     try {
       const result = await getJSON("/admin/model-pricing-overrides", {
         label: "model pricing overrides",
       });
+      if (result.stale || fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       if (result.status === 503) {
         this.modelPricingOverridesAvailable = false;
         this.modelPricingOverrideViews = [];
-        return;
-      }
-      if (result.stale) {
         return;
       }
       this.modelPricingOverridesAvailable = true;
@@ -81,6 +88,9 @@ class PricingOverridesStore {
       }
       this.modelPricingOverrideViews = Array.isArray(result.data) ? result.data : [];
     } catch (e) {
+      if (fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       console.error("Failed to fetch model pricing overrides:", e);
       this.modelPricingOverrideViews = [];
       this.modelPricingOverrideError = m.models_pricing_load_failed();
@@ -88,7 +98,7 @@ class PricingOverridesStore {
   }
 
   findModelPricingOverrideView(selector) {
-    return findModelPricingOverrideView(this.modelPricingOverrideViews, selector);
+    return findModelPricingOverrideView(this.#visibleOverrideViews, selector);
   }
 
   hasGlobalPricingOverride() {
@@ -117,13 +127,13 @@ class PricingOverridesStore {
   }
 
   modelRowPricing(row) {
-    return modelRowPricingState(row, this.modelPricingOverrideViews).pricing;
+    return modelRowPricingState(row, this.#visibleOverrideViews).pricing;
   }
 
   // Per-field source labels (model registry, config.yaml, or the override
   // scope) matching modelRowPricing's fields.
   modelRowPricingSources(row) {
-    return modelRowPricingState(row, this.modelPricingOverrideViews).sources;
+    return modelRowPricingState(row, this.#visibleOverrideViews).sources;
   }
 
   // ---- Editor ----

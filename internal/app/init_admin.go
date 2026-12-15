@@ -68,7 +68,9 @@ func (b *bootstrap) initAdmin() error {
 				setDashboardLicense(&adminRuntimeConfig, license)
 			}
 			dashboardAssets = b.cfg.Extensions.DashboardAssets()
-			keyPolicy = b.cfg.Extensions.KeyPolicy()
+			if policy := b.cfg.Extensions.KeyPolicy(); !nilInterface(policy) {
+				keyPolicy = policy
+			}
 			adminRuntimeConfig.ExtensionCapabilities = dashboardExtensionCapabilities(b.cfg.Extensions.Capabilities())
 		}
 		adminHandler, dashHandler, requestLogReader, adminErr := newAdminHandlers(

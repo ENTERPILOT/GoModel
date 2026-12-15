@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -338,7 +339,23 @@ func WithAuthKeys(service *authkeys.Service) Option {
 // WithKeyPolicy installs an extension key policy consulted on auth key creation.
 func WithKeyPolicy(policy ext.KeyPolicy) Option {
 	return func(h *Handler) {
+		if isNilInterface(policy) {
+			policy = nil
+		}
 		h.keyPolicy = policy
+	}
+}
+
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
 	}
 }
 

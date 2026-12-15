@@ -109,44 +109,69 @@ func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
 }
 
 // CreateForOwner reads the keys currently owned by ownerPrincipalID, lets build
-// authorize and construct the new key, and inserts it inside a single
-// transaction. SQLite acquires the write lock up front (BEGIN IMMEDIATE);
-// PostgreSQL takes a transaction-scoped advisory lock per owner principal so
-// concurrent requests across replicas cannot race past active-key caps.
+// authorize and construct the new key outside the database transaction (so
+// extension policies that perform SharedStore I/O never deadlock SQLite's
+// single connection or hold a PostgreSQL lock across I/O), and then commits
+// the insert inside a transaction after verifying the owner's keys have not
+// changed concurrently.
 func (s *SQLStore) CreateForOwner(ctx context.Context, ownerPrincipalID string, build func(owned []AuthKey) (AuthKey, error)) (AuthKey, error) {
-	var created AuthKey
-	err := s.db.InTx(ctx, func(tx sqlx.Querier) error {
-		var owned []AuthKey
-		if ownerPrincipalID != "" {
-			if s.db.Dialect() == sqlx.PostgreSQL {
-				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "auth_keys:owner:"+ownerPrincipalID); err != nil {
-					return fmt.Errorf("lock auth key owner: %w", err)
-				}
-			}
-			rows, err := tx.Query(ctx, selectAuthKeyColumns+`WHERE owner_principal_id = ? ORDER BY created_at DESC, id ASC`, ownerPrincipalID)
-			if err != nil {
-				return fmt.Errorf("list owned auth keys: %w", err)
-			}
-			owned, err = collectAuthKeys(rows, scanSQLAuthKey)
-			rows.Close()
-			if err != nil {
-				return fmt.Errorf("iterate owned auth keys: %w", err)
-			}
+	if ownerPrincipalID == "" {
+		key, err := build(nil)
+		if err != nil {
+			return AuthKey{}, err
+		}
+		if err := insertSQLAuthKey(ctx, s.db, key); err != nil {
+			return AuthKey{}, err
+		}
+		return key, nil
+	}
+
+	for range maxOwnerCreateRetries {
+		owned, err := listSQLAuthKeysByOwner(ctx, s.db, ownerPrincipalID)
+		if err != nil {
+			return AuthKey{}, err
 		}
 		key, err := build(owned)
 		if err != nil {
-			return err
+			return AuthKey{}, err
 		}
-		if err := insertSQLAuthKey(ctx, tx, key); err != nil {
-			return err
+		err = s.db.InTx(ctx, func(tx sqlx.Querier) error {
+			if s.db.Dialect() == sqlx.PostgreSQL {
+				if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "auth_keys:owner:"+ownerPrincipalID); lockErr != nil {
+					return fmt.Errorf("lock auth key owner: %w", lockErr)
+				}
+			}
+			current, listErr := listSQLAuthKeysByOwner(ctx, tx, ownerPrincipalID)
+			if listErr != nil {
+				return listErr
+			}
+			if !ownedSnapshotMatches(owned, current) {
+				return errOwnerStateChanged
+			}
+			return insertSQLAuthKey(ctx, tx, key)
+		})
+		if errors.Is(err, errOwnerStateChanged) {
+			continue
 		}
-		created = key
-		return nil
-	})
-	if err != nil {
-		return AuthKey{}, err
+		if err != nil {
+			return AuthKey{}, err
+		}
+		return key, nil
 	}
-	return created, nil
+	return AuthKey{}, fmt.Errorf("create auth key: concurrent modifications for owner %q exceeded retry budget", ownerPrincipalID)
+}
+
+func listSQLAuthKeysByOwner(ctx context.Context, q sqlx.Querier, ownerPrincipalID string) ([]AuthKey, error) {
+	rows, err := q.Query(ctx, selectAuthKeyColumns+`WHERE owner_principal_id = ? ORDER BY created_at DESC, id ASC`, ownerPrincipalID)
+	if err != nil {
+		return nil, fmt.Errorf("list owned auth keys: %w", err)
+	}
+	defer rows.Close()
+	owned, err := collectAuthKeys(rows, scanSQLAuthKey)
+	if err != nil {
+		return nil, fmt.Errorf("iterate owned auth keys: %w", err)
+	}
+	return owned, nil
 }
 
 func insertSQLAuthKey(ctx context.Context, q sqlx.Querier, key AuthKey) error {

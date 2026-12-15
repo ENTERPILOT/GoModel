@@ -37,7 +37,9 @@
     void auth.refreshTick;
     if (!access.loaded || !access.canGlobally("models:read")) {
       virtualModels.clear();
+      virtualModelEditor.closeVirtualModelForm();
       pricingOverrides.clear();
+      pricingOverrides.closeModelPricingOverrideForm();
       return;
     }
     if (router.page !== PAGE) return;

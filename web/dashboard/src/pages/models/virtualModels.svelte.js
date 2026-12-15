@@ -47,6 +47,7 @@ class VirtualModelsStore {
   modelRenderBatchSize = 75;
   modelsRendering = $state(false);
   #renderGeneration = 0;
+  #fetchGeneration = 0;
   aliasLoading = $state(false);
   // Load failures only; mutation feedback goes through the flash store.
   aliasError = $state("");
@@ -76,6 +77,7 @@ class VirtualModelsStore {
   );
 
   clear() {
+    this.#fetchGeneration++;
     this.aliases = [];
     this.modelOverrideViews = [];
     this.aliasError = "";
@@ -105,7 +107,7 @@ class VirtualModelsStore {
     return groupDisplayModels(
       filtered.slice(0, limit),
       modelsStore.models,
-      this.modelOverrideViews,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
     );
   });
 
@@ -113,7 +115,10 @@ class VirtualModelsStore {
   // level reuses the same enable/restrict/disable switch as models, aliases,
   // and provider groups.
   globalScopeRow = $derived(
-    buildGlobalScopeRow(modelsStore.models, this.modelOverrideViews),
+    buildGlobalScopeRow(
+      modelsStore.models,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
+    ),
   );
 
   filtersActive() {
@@ -184,19 +189,20 @@ class VirtualModelsStore {
   // ---- Fetch ----
 
   async fetchVirtualModels() {
+    const fetchGeneration = ++this.#fetchGeneration;
     this.aliasLoading = true;
     this.aliasError = "";
     try {
       const result = await getJSON("/admin/virtual-models", {
         label: "virtual models",
       });
+      if (result.stale || fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       if (result.status === 503) {
         this.virtualModelsAvailable = false;
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
-      }
-      if (result.stale) {
         return;
       }
       this.virtualModelsAvailable = true;
@@ -209,12 +215,17 @@ class VirtualModelsStore {
       this.aliases = aliases;
       this.modelOverrideViews = policies;
     } catch (e) {
+      if (fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       console.error("Failed to fetch virtual models:", e);
       this.aliases = [];
       this.modelOverrideViews = [];
       this.aliasError = m.models_load_failed();
     } finally {
-      this.aliasLoading = false;
+      if (fetchGeneration === this.#fetchGeneration) {
+        this.aliasLoading = false;
+      }
     }
   }
 

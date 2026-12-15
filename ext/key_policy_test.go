@@ -17,17 +17,19 @@ func (stubKeyPolicy) AuthorizeKey(_ context.Context, _ ext.Authentication, req e
 }
 
 func TestRegistryKeyPolicy(t *testing.T) {
+	isUntypedNil := func(p ext.KeyPolicy) bool { return p == nil }
+
 	reg := &ext.Registry{}
-	assert.Nil(t, reg.KeyPolicy())
+	assert.True(t, isUntypedNil(reg.KeyPolicy()))
 
 	p := stubKeyPolicy{}
 	reg.RegisterKeyPolicy(p)
 	require.Equal(t, p, reg.KeyPolicy())
 
 	reg.RegisterKeyPolicy(nil)
-	assert.Nil(t, reg.KeyPolicy())
+	assert.True(t, isUntypedNil(reg.KeyPolicy()))
 
 	var typedNil *stubKeyPolicy
 	reg.RegisterKeyPolicy(typedNil)
-	assert.Nil(t, reg.KeyPolicy())
+	assert.True(t, isUntypedNil(reg.KeyPolicy()))
 }
