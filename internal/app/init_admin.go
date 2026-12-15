@@ -264,6 +264,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode bool, eng
 		LoggingEnabled:         dashboardEnabledValue(cfg != nil && cfg.Logging.Enabled),
 		LoggingRetentionDays:   dashboardLoggingRetentionDays(cfg),
 		UsageEnabled:           dashboardEnabledValue(cfg != nil && cfg.Usage.Enabled),
+		UsageRetentionDays:     dashboardUsageRetentionDays(cfg),
 		BudgetsEnabled:         dashboardEnabledValue(cfg != nil && cfg.Budgets.Enabled),
 		RateLimitsEnabled:      dashboardEnabledValue(cfg != nil && cfg.RateLimits.Enabled),
 		GuardrailsEnabled:      dashboardEnabledValue(cfg != nil && cfg.Guardrails.Enabled),
@@ -410,6 +411,13 @@ func dashboardLoggingRetentionDays(cfg *config.Config) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", cfg.Logging.RetentionDays)
+}
+
+func dashboardUsageRetentionDays(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", cfg.Usage.RetentionDays)
 }
 
 func usagePricingRecalculationConfigured(cfg *config.Config) bool {
