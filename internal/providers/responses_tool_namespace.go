@@ -20,11 +20,59 @@ type ResponsesToolName struct {
 // Entries with an empty Namespace mark genuine flat tools so namespace
 // aliases and replayed calls avoid their names.
 type ResponsesToolNameMap struct {
-	byFlat map[string]ResponsesToolName
+	byFlat       map[string]ResponsesToolName
+	byName       map[ResponsesToolName]string
+	declaredFlat map[string]struct{}
 }
 
 func newResponsesToolNameMap() *ResponsesToolNameMap {
-	return &ResponsesToolNameMap{byFlat: map[string]ResponsesToolName{}}
+	return &ResponsesToolNameMap{
+		byFlat:       map[string]ResponsesToolName{},
+		byName:       map[ResponsesToolName]string{},
+		declaredFlat: map[string]struct{}{},
+	}
+}
+
+func (m *ResponsesToolNameMap) ensureIndexes() {
+	if m.byFlat == nil {
+		m.byFlat = map[string]ResponsesToolName{}
+	}
+	if m.byName == nil {
+		m.byName = map[ResponsesToolName]string{}
+	}
+	if m.declaredFlat == nil {
+		m.declaredFlat = map[string]struct{}{}
+	}
+}
+
+func (m *ResponsesToolNameMap) reserveFlat(name string) {
+	if m == nil || strings.TrimSpace(name) == "" {
+		return
+	}
+	m.ensureIndexes()
+	if _, exists := m.byFlat[name]; exists {
+		return
+	}
+	source := ResponsesToolName{Name: name}
+	m.byFlat[name] = source
+	m.byName[source] = name
+}
+
+func (m *ResponsesToolNameMap) declareFlat(name string) {
+	m.reserveFlat(name)
+	m.declaredFlat[name] = struct{}{}
+}
+
+func (m *ResponsesToolNameMap) addNamespace(namespace, name string) string {
+	source := ResponsesToolName{Namespace: namespace, Name: name}
+	m.ensureIndexes()
+	if flat, ok := m.byName[source]; ok {
+		return flat
+	}
+	flat := flattenNamespaceToolName(namespace, name, m.byFlat)
+	m.byFlat[flat] = source
+	m.byName[source] = flat
+	return flat
 }
 
 func (m *ResponsesToolNameMap) Decode(flat string) (ResponsesToolName, bool) {
@@ -37,23 +85,14 @@ func (m *ResponsesToolNameMap) Decode(flat string) (ResponsesToolName, bool) {
 
 func (m *ResponsesToolNameMap) Encode(namespace, name string) string {
 	if strings.TrimSpace(namespace) == "" {
+		m.reserveFlat(name)
 		return name
 	}
 	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
 	if m == nil {
 		return flattenNamespaceToolName(namespace, name, nil)
 	}
-	if m.byFlat == nil {
-		m.byFlat = map[string]ResponsesToolName{}
-	}
-	for flat, source := range m.byFlat {
-		if source.Namespace == namespace && source.Name == name {
-			return flat
-		}
-	}
-	flat := flattenNamespaceToolName(namespace, name, m.byFlat)
-	m.byFlat[flat] = ResponsesToolName{Namespace: namespace, Name: name}
-	return flat
+	return m.addNamespace(namespace, name)
 }
 
 func flattenNamespaceToolName(namespace, name string, used map[string]ResponsesToolName) string {
@@ -111,19 +150,21 @@ func trimmedString(values map[string]any, key string) string {
 }
 
 // normalizeResponsesToolsForChat expands namespaces and omits hosted tools.
-func normalizeResponsesToolsForChat(tools []map[string]any) ([]map[string]any, *ResponsesToolNameMap) {
+// A non-nil names map may carry names reserved before tool expansion.
+func normalizeResponsesToolsForChat(tools []map[string]any, names *ResponsesToolNameMap) ([]map[string]any, *ResponsesToolNameMap) {
 	if len(tools) == 0 {
-		return nil, nil
+		return nil, names
 	}
-
-	names := newResponsesToolNameMap()
+	if names == nil {
+		names = newResponsesToolNameMap()
+	}
 	for _, tool := range tools {
 		if trimmedString(tool, "type") != "function" {
 			continue
 		}
 		function, _ := normalizeResponsesToolForChat(tool)["function"].(map[string]any)
 		if name, _ := function["name"].(string); strings.TrimSpace(name) != "" {
-			names.byFlat[name] = ResponsesToolName{Name: name}
+			names.declareFlat(name)
 		}
 	}
 
@@ -149,8 +190,7 @@ func normalizeResponsesToolsForChat(tools []map[string]any) ([]map[string]any, *
 					continue
 				}
 				seen[pair] = struct{}{}
-				flat := flattenNamespaceToolName(pair.Namespace, pair.Name, names.byFlat)
-				names.byFlat[flat] = pair
+				flat := names.addNamespace(pair.Namespace, pair.Name)
 				normalized = append(normalized, flattenedNamespaceMemberTool(function, flat, pair.Namespace, namespaceDescription))
 			}
 		}

@@ -18,6 +18,7 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 	if toolNames == nil {
 		toolNames = newResponsesToolNameMap()
 	}
+	reserveResponsesFlatFunctionNames(input, toolNames)
 	switch in := input.(type) {
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil
@@ -39,6 +40,40 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
 	default:
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
+	}
+}
+
+// reserveResponsesFlatFunctionNames reserves replayed flat function names
+// before any namespace alias is allocated, so flattened namespace members
+// receive a collision suffix instead of shadowing genuine flat functions.
+func reserveResponsesFlatFunctionNames(input any, toolNames *ResponsesToolNameMap) {
+	switch in := input.(type) {
+	case []map[string]any:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	case []any:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	case []core.ResponsesInputElement:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	}
+}
+
+func reserveResponsesFlatFunctionName(item any, toolNames *ResponsesToolNameMap) {
+	switch typed := item.(type) {
+	case map[string]any:
+		if itemType, _ := typed["type"].(string); itemType == "function_call" && trimmedString(typed, "namespace") == "" {
+			name, _ := typed["name"].(string)
+			toolNames.reserveFlat(name)
+		}
+	case core.ResponsesInputElement:
+		if typed.Type == "function_call" && strings.TrimSpace(typed.Namespace) == "" {
+			toolNames.reserveFlat(strings.TrimSpace(typed.Name))
+		}
 	}
 }
 

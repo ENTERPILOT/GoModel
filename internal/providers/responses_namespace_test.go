@@ -527,6 +527,7 @@ func TestResponsesToolNameMapEncode_ReservesDeclaredNames(t *testing.T) {
 	assert.Equal(t, " padded ", (&ResponsesToolNameMap{}).Encode("  ", " padded "))
 	var nilMap *ResponsesToolNameMap
 	assert.Equal(t, "multi_agent_v1__spawn_agent", nilMap.Encode("multi_agent_v1", "spawn_agent"))
+	assert.Equal(t, " padded ", nilMap.Encode("", " padded "))
 }
 
 func TestConvertResponsesRequestToChat_PreservesFlatFunctionCallNamesInHistory(t *testing.T) {
@@ -626,6 +627,86 @@ func TestConvertResponsesRequestToChat_ReservesHistoricalNamespaceAliases(t *tes
 	}
 
 	assert.Equal(t, "a__b", (&ResponsesToolNameMap{}).Encode("a", "b"))
+}
+
+func TestConvertResponsesRequestToChat_ReservesFlatHistoricalNames(t *testing.T) {
+	flatCall := map[string]any{"type": "function_call", "call_id": "call_flat", "name": "a__run", "arguments": "{}"}
+	namespaceCall := map[string]any{"type": "function_call", "call_id": "call_ns", "namespace": "a", "name": "run", "arguments": "{}"}
+	flatElement := core.ResponsesInputElement{Type: "function_call", CallID: "call_flat", Name: "a__run", Arguments: "{}"}
+	namespaceElement := core.ResponsesInputElement{Type: "function_call", CallID: "call_ns", Namespace: "a", Name: "run", Arguments: "{}"}
+
+	declaredNamespaceTool := map[string]any{
+		"type": "namespace",
+		"name": "a",
+		"tools": []any{
+			map[string]any{"type": "function", "name": "run", "parameters": map[string]any{"type": "object"}},
+		},
+	}
+
+	for name, tc := range map[string]struct {
+		input any
+		tools []map[string]any
+	}{
+		"map flat first":               {input: []map[string]any{flatCall, namespaceCall}},
+		"map namespace first":          {input: []map[string]any{namespaceCall, flatCall}},
+		"any flat first":               {input: []any{flatCall, namespaceCall}},
+		"element flat first":           {input: []core.ResponsesInputElement{flatElement, namespaceElement}},
+		"element namespace first":      {input: []core.ResponsesInputElement{namespaceElement, flatElement}},
+		"declared namespace collision": {input: []map[string]any{namespaceCall, flatCall}, tools: []map[string]any{declaredNamespaceTool}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(&core.ResponsesRequest{
+				Model: "test-model",
+				Input: tc.input,
+				Tools: tc.tools,
+			})
+			require.NoError(t, err)
+
+			namesByCallID := make(map[string]string)
+			for _, message := range chatReq.Messages {
+				for _, call := range message.ToolCalls {
+					namesByCallID[call.ID] = call.Function.Name
+				}
+			}
+			assert.Equal(t, "a__run", namesByCallID["call_flat"])
+			namespaceName := namesByCallID["call_ns"]
+			require.NotEmpty(t, namespaceName)
+			assert.NotEqual(t, "a__run", namespaceName)
+
+			decoded, ok := toolNames.Decode(namespaceName)
+			require.True(t, ok)
+			assert.Equal(t, ResponsesToolName{Namespace: "a", Name: "run"}, decoded)
+			_, ok = toolNames.Decode("a__run")
+			assert.False(t, ok)
+			assert.Equal(t, namespaceName, toolNames.byName[ResponsesToolName{Namespace: "a", Name: "run"}])
+
+			if tc.tools != nil {
+				assert.Equal(t, []string{namespaceName}, chatToolNames(chatReq.Tools))
+			}
+		})
+	}
+}
+
+func TestConvertResponsesRequestToChat_HistoricalFlatDoesNotShadowToolChoice(t *testing.T) {
+	chatReq, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: []map[string]any{
+			{"type": "function_call", "call_id": "call_previous", "name": "run", "arguments": "{}"},
+		},
+		Tools: []map[string]any{{
+			"type": "namespace",
+			"name": "a",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "run", "parameters": map[string]any{"type": "object"}},
+			},
+		}},
+		ToolChoice: map[string]any{"type": "function", "name": "run"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"type":     "function",
+		"function": map[string]any{"name": "a__run"},
+	}, chatReq.ToolChoice)
 }
 
 func TestResponsesToolChoiceSelectsNamespaceTool(t *testing.T) {

@@ -36,10 +36,9 @@ func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*co
 	if err := validateResponsesRequestForChatTranslation(req); err != nil {
 		return nil, nil, err
 	}
-	tools, toolNames := normalizeResponsesToolsForChat(req.Tools)
-	if toolNames == nil {
-		toolNames = newResponsesToolNameMap()
-	}
+	toolNames := newResponsesToolNameMap()
+	reserveResponsesFlatFunctionNames(req.Input, toolNames)
+	tools, toolNames := normalizeResponsesToolsForChat(req.Tools, toolNames)
 	toolChoice := normalizeResponsesToolChoiceForChat(req.ToolChoice, toolNames)
 	// Checked before the cleanup below, which clears the choice when no
 	// function tool is declared: a required subset must fail, not vanish.
@@ -357,7 +356,7 @@ func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name stri
 	}
 	if namespace == "" {
 		for _, candidate := range []string{rawName, name} {
-			if tool, ok := toolNames.byFlat[candidate]; ok && tool.Namespace == "" {
+			if _, ok := toolNames.declaredFlat[candidate]; ok {
 				return "", true
 			}
 		}
@@ -382,7 +381,7 @@ func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name stri
 // declared namespace member. Callers that omit namespace tools must reject such
 // a choice instead of silently dropping the constraint.
 func ResponsesToolChoiceSelectsNamespaceTool(choice any, tools []map[string]any) bool {
-	_, toolNames := normalizeResponsesToolsForChat(tools)
+	_, toolNames := normalizeResponsesToolsForChat(tools, nil)
 	normalized, _ := normalizeResponsesToolChoiceForChat(choice, toolNames).(map[string]any)
 	if normalized == nil || trimmedString(normalized, "type") != "function" {
 		return false
