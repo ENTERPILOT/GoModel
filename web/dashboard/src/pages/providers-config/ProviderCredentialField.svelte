@@ -52,6 +52,10 @@
   function onInput() {
     providersConfig.clearFieldError(field.name);
   }
+
+  function optionLabel(option) {
+    return (field.optionLabels && field.optionLabels[option]) || option;
+  }
 </script>
 
 <div class="form-field">
@@ -172,9 +176,9 @@
       bind:value={providersConfig.form[field.name]}
       onchange={onInput}
     >
-      <option value="">{m.providers_default()}</option>
+      <option value="">{field.defaultOptionLabel || m.providers_default()}</option>
       {#each options as option (option)}
-        <option value={option}>{option}</option>
+        <option value={option}>{optionLabel(option)}</option>
       {/each}
     </select>
   {:else if field.control === "checkbox"}

@@ -286,6 +286,82 @@ func TestUpsertProviderCredential_CanMarkNonBillable(t *testing.T) {
 	assert.True(t, echotest.Decode[providerCredentialViewResponse](t, rec).Billable)
 }
 
+func TestUpsertProviderCredential_CircuitBreakerOverride(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"flaky","type":"openai","api_keys":["sk-real"],"circuit_breaker_enabled":false}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	stored := fake.rows["flaky"]
+	require.NotNil(t, stored.CircuitBreakerEnabled)
+	assert.False(t, *stored.CircuitBreakerEnabled)
+	response := echotest.Decode[providerCredentialViewResponse](t, rec)
+	require.NotNil(t, response.CircuitBreakerEnabled)
+	assert.False(t, *response.CircuitBreakerEnabled)
+
+	// An edit that leaves the field out keeps the stored override.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"flaky","type":"openai","api_keys":["***"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	stored = fake.rows["flaky"]
+	require.NotNil(t, stored.CircuitBreakerEnabled)
+	assert.False(t, *stored.CircuitBreakerEnabled)
+	response = echotest.Decode[providerCredentialViewResponse](t, rec)
+	require.NotNil(t, response.CircuitBreakerEnabled)
+	assert.False(t, *response.CircuitBreakerEnabled)
+
+	// An explicit null clears the override so the global setting applies.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"flaky","type":"openai","api_keys":["***"],"circuit_breaker_enabled":null}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, fake.rows["flaky"].CircuitBreakerEnabled)
+	assert.Nil(t, echotest.Decode[providerCredentialViewResponse](t, rec).CircuitBreakerEnabled)
+
+	// A new provider inherits the global setting unless it sets an override.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"new-openai","type":"openai","api_keys":["sk-real"],"circuit_breaker_enabled":true}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, fake.rows["new-openai"].CircuitBreakerEnabled)
+	assert.True(t, *fake.rows["new-openai"].CircuitBreakerEnabled)
+	response = echotest.Decode[providerCredentialViewResponse](t, rec)
+	require.NotNil(t, response.CircuitBreakerEnabled)
+	assert.True(t, *response.CircuitBreakerEnabled)
+
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"inherits","type":"openai","api_keys":["sk-real"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, fake.rows["inherits"].CircuitBreakerEnabled)
+	assert.Nil(t, echotest.Decode[providerCredentialViewResponse](t, rec).CircuitBreakerEnabled)
+
+	// Non-boolean values are rejected by request binding.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"flaky","type":"openai","api_keys":["***"],"circuit_breaker_enabled":"yes"}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+}
+
+func TestListProviderCredentials_DeclaredCarriesCircuitBreaker(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.addManaged("openai")
+	h := newProviderCredentialsHandlerWithConfigured(fake, []providers.SanitizedProviderConfig{
+		{
+			Name: "openai",
+			Type: "openai",
+			Resilience: providers.SanitizedResilienceConfig{
+				CircuitBreaker: providers.SanitizedCircuitBreakerConfig{Enabled: false},
+			},
+		},
+	})
+
+	c, rec := echotest.Get(t, "/admin/provider-credentials")
+	require.NoError(t, h.ListProviderCredentials(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	body := echotest.Decode[[]providerCredentialViewResponse](t, rec)
+	require.Len(t, body, 1)
+	require.NotNil(t, body[0].CircuitBreakerEnabled)
+	assert.False(t, *body[0].CircuitBreakerEnabled)
+}
+
 func TestUpsertProviderCredential_ModelsMode(t *testing.T) {
 	fake := newProviderCredentialsAdminFake()
 	h := newProviderCredentialsHandler(fake)

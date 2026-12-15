@@ -49,6 +49,15 @@ billed at zero. Set it with `providers.<name>.billable: false` in
 provider billable by accident; an empty value is ignored. See
 [Budgets](/features/budgets#non-billable-providers).
 
+Each provider also has a circuit breaker override. **Inherit global default**
+uses the gateway-wide setting, **Enabled** uses the circuit breaker for this
+provider, and **Disabled** turns the circuit breaker off so every request is
+attempted. Set it with `providers.<name>.resilience.circuit_breaker.enabled` in
+`config.yaml`, the **Circuit breaker** control under the dashboard form's
+advanced fields, or `circuit_breaker_enabled` on `PUT /admin/provider-credentials`
+(`true`, `false`, or `null` to clear the override). See
+[Resilience](/advanced/resilience).
+
 ## Supported providers
 
 Example model identifiers are illustrative and subject to change; consult
