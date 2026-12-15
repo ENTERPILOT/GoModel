@@ -50,15 +50,8 @@ func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*co
 	// without tools, so drop them whenever no translatable tool remains,
 	// including when the caller sent none at all.
 	if len(tools) == 0 {
-		// An allowed_tools subset is rejected instead of dropped: no function
-		// it names can be sent, and dropping it would widen the choice.
-		if _, _, ok := core.AllowedToolsChoice(toolChoice); ok {
-			return nil, nil, core.NewInvalidRequestError("tool_choice.allowed_tools.tools must list at least one declared function", nil)
-		}
 		toolChoice = nil
 		parallelToolCalls = nil
-	} else {
-		toolChoice = dropUnavailableResponsesToolChoice(toolChoice, tools)
 	}
 
 	chatReq := &core.ChatRequest{
@@ -264,11 +257,19 @@ func normalizeResponsesToolForChat(tool map[string]any) map[string]any {
 	if strings.TrimSpace(toolType) != "function" {
 		return maps.Clone(tool)
 	}
-	if _, ok := tool["function"].(map[string]any); ok {
-		return maps.Clone(tool)
+	if function, ok := tool["function"].(map[string]any); ok {
+		normalized := maps.Clone(tool)
+		delete(normalized, "defer_loading")
+		if _, hasDefer := function["defer_loading"]; hasDefer {
+			fn := maps.Clone(function)
+			delete(fn, "defer_loading")
+			normalized["function"] = fn
+		}
+		return normalized
 	}
 
 	normalized := maps.Clone(tool)
+	delete(normalized, "defer_loading")
 	function := map[string]any{}
 	for _, key := range []string{"name", "description", "parameters", "strict"} {
 		if value, ok := normalized[key]; ok {
@@ -337,44 +338,15 @@ func normalizeResponsesFunctionToolChoiceForChat(choiceMap map[string]any, toolN
 		delete(function, "namespace")
 	}
 	name, _ := function["name"].(string)
-	flat, isFlat := resolveToolChoiceName(toolNames, namespace, name)
-	if flat != "" {
-		function["name"] = flat
-	} else if strings.TrimSpace(namespace) != "" || (strings.TrimSpace(name) != "" && !isFlat) {
+	if strings.TrimSpace(name) == "" && strings.TrimSpace(namespace) == "" {
+		return normalized
+	}
+	resolved, ok := toolNames.resolveChoice(namespace, name)
+	if !ok {
 		return nil
 	}
+	function["name"] = resolved
 	return normalized
-}
-
-// resolveToolChoiceName maps a namespaced or unique bare tool choice.
-// The bool result reports whether a genuine flat function owns the bare name.
-func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name string) (string, bool) {
-	rawName := name
-	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
-	if toolNames == nil {
-		return "", false
-	}
-	if namespace == "" {
-		for _, candidate := range []string{rawName, name} {
-			if _, ok := toolNames.declaredFlat[candidate]; ok {
-				return "", true
-			}
-		}
-	}
-	if name == "" {
-		return "", false
-	}
-	match := ""
-	for flat, source := range toolNames.byFlat {
-		if source.Namespace == "" || source.Name != name || (namespace != "" && source.Namespace != namespace) {
-			continue
-		}
-		if match != "" {
-			return "", false
-		}
-		match = flat
-	}
-	return match, match != ""
 }
 
 // ResponsesToolChoiceSelectsNamespaceTool reports whether choice resolves to a
@@ -401,10 +373,11 @@ func ResponsesToolChoiceSelectsNamespaceTool(choice any, tools []map[string]any)
 // left, and each adapter honors or rejects the rest, so the choice is never
 // dropped and the model never gets every declared tool.
 func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *ResponsesToolNameMap) map[string]any {
-	if _, ok := choice["allowed_tools"].(map[string]any); ok {
-		return maps.Clone(choice)
+	source := choice
+	if nested, ok := choice["allowed_tools"].(map[string]any); ok {
+		source = nested
 	}
-	entries, _ := choice["tools"].([]any)
+	entries, _ := source["tools"].([]any)
 	tools := make([]any, 0, len(entries))
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
@@ -421,42 +394,17 @@ func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *Res
 				namespace = inner
 			}
 		}
-		flat, isFlat := resolveToolChoiceName(toolNames, namespace, name)
-		if flat != "" {
-			name = flat
-		} else if strings.TrimSpace(namespace) != "" || !isFlat {
+		resolved, ok := toolNames.resolveChoice(namespace, name)
+		if !ok {
 			continue
 		}
-		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": name}})
+		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": resolved}})
 	}
 	spec := map[string]any{"tools": tools}
-	if mode, ok := choice["mode"]; ok {
+	if mode, ok := source["mode"]; ok {
 		spec["mode"] = mode
 	}
 	return map[string]any{"type": "allowed_tools", "allowed_tools": spec}
-}
-
-func dropUnavailableResponsesToolChoice(choice any, tools []map[string]any) any {
-	choiceMap, ok := choice.(map[string]any)
-	if !ok || choiceMap["type"] != "function" {
-		return choice
-	}
-	function, ok := choiceMap["function"].(map[string]any)
-	if !ok {
-		return choice
-	}
-	name, ok := function["name"].(string)
-	if !ok || strings.TrimSpace(name) == "" {
-		return choice
-	}
-
-	for _, tool := range tools {
-		toolFunction, ok := tool["function"].(map[string]any)
-		if ok && toolFunction["name"] == name {
-			return choice
-		}
-	}
-	return nil
 }
 
 // ResponsesViaChat implements the Responses API by converting to/from Chat format.

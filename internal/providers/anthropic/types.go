@@ -1,10 +1,6 @@
 package anthropic
 
-import (
-	"github.com/goccy/go-json"
-
-	"github.com/enterpilot/gomodel/internal/providers"
-)
+import "github.com/goccy/go-json"
 
 // anthropicThinking represents the thinking configuration for Anthropic's extended thinking.
 // For adaptive-thinking models (Opus 4.6+): {type: "adaptive"} (budget_tokens omitted).
@@ -40,7 +36,6 @@ type anthropicRequest struct {
 	Thinking      *anthropicThinking     `json:"thinking,omitempty"`
 	OutputConfig  *anthropicOutputConfig `json:"output_config,omitempty"`
 	CacheControl  json.RawMessage        `json:"cache_control,omitempty"`
-	toolNames     *providers.ResponsesToolNameMap
 }
 
 type anthropicTool struct {

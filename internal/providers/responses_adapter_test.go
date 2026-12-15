@@ -21,7 +21,8 @@ type capturingChatProvider struct {
 	streamErr   error
 }
 
-func (p *capturingChatProvider) ChatCompletion(_ context.Context, _ *core.ChatRequest) (*core.ChatResponse, error) {
+func (p *capturingChatProvider) ChatCompletion(_ context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
+	p.capturedReq = req
 	return p.chatResp, nil
 }
 
@@ -318,10 +319,24 @@ func TestConvertResponsesRequestToChat(t *testing.T) {
 			expectErr: true,
 		},
 		{
+			name:      "nil request fails",
+			expectErr: true,
+		},
+		{
 			name: "nil input fails",
 			input: &core.ResponsesRequest{
 				Model: "test-model",
 				Input: nil,
+			},
+			expectErr: true,
+		},
+		{
+			name: "invalid extra fields merge with text fails",
+			input: &core.ResponsesRequest{
+				Model:       "test-model",
+				Input:       "Hello",
+				ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"bad": json.RawMessage("{")}),
+				Text:        map[string]any{"verbosity": "low"},
 			},
 			expectErr: true,
 		},

@@ -3810,11 +3810,11 @@ func TestConvertDecodedBatchItemToAnthropic_ResponsesOmitsNamespaceTools(t *test
 	require.Len(t, batch.Tools, 1)
 	assert.Equal(t, "exec_command", batch.Tools[0].Name)
 
-	direct, err := convertResponsesRequestToAnthropic(req)
+	direct, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
 	require.NoError(t, err)
 	require.Len(t, direct.Tools, 2)
 	assert.Equal(t, "multi_agent_v1__spawn_agent", direct.Tools[0].Name)
-	decoded, ok := direct.toolNames.Decode("multi_agent_v1__spawn_agent")
+	decoded, ok := toolNames.Decode("multi_agent_v1__spawn_agent")
 	require.True(t, ok)
 	assert.Equal(t, providers.ResponsesToolName{Namespace: "multi_agent_v1", Name: "spawn_agent"}, decoded)
 }

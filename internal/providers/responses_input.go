@@ -17,8 +17,8 @@ func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
 func convertResponsesInputToMessagesWithToolNames(input any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
 	if toolNames == nil {
 		toolNames = newResponsesToolNameMap()
+		reserveResponsesFlatFunctionNames(input, toolNames)
 	}
-	reserveResponsesFlatFunctionNames(input, toolNames)
 	switch in := input.(type) {
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil
@@ -64,17 +64,24 @@ func reserveResponsesFlatFunctionNames(input any, toolNames *ResponsesToolNameMa
 }
 
 func reserveResponsesFlatFunctionName(item any, toolNames *ResponsesToolNameMap) {
+	if name, namespace, ok := responsesInputFunctionCall(item); ok && namespace == "" {
+		toolNames.reserveFlat(name)
+	}
+}
+
+func responsesInputFunctionCall(item any) (name, namespace string, ok bool) {
 	switch typed := item.(type) {
 	case map[string]any:
-		if itemType, _ := typed["type"].(string); itemType == "function_call" && trimmedString(typed, "namespace") == "" {
-			name, _ := typed["name"].(string)
-			toolNames.reserveFlat(name)
+		if itemType, _ := typed["type"].(string); itemType == "function_call" {
+			name, _ = typed["name"].(string)
+			return name, trimmedString(typed, "namespace"), true
 		}
 	case core.ResponsesInputElement:
-		if typed.Type == "function_call" && strings.TrimSpace(typed.Namespace) == "" {
-			toolNames.reserveFlat(strings.TrimSpace(typed.Name))
+		if typed.Type == "function_call" {
+			return typed.Name, strings.TrimSpace(typed.Namespace), true
 		}
 	}
+	return "", "", false
 }
 
 func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
@@ -373,11 +380,10 @@ func convertResponsesInputItem(item any, index int, toolNames *ResponsesToolName
 func convertResponsesInputElement(item core.ResponsesInputElement, index int, toolNames *ResponsesToolNameMap) (core.Message, string, error) {
 	switch item.Type {
 	case "function_call":
-		name := strings.TrimSpace(item.Name)
-		if name == "" {
+		if strings.TrimSpace(item.Name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
-		name = toolNames.Encode(item.Namespace, name)
+		name := toolNames.encode(item.Namespace, item.Name)
 		callID := ResponsesFunctionCallCallID(item.CallID)
 		return core.Message{
 			Role:        "assistant",
@@ -445,7 +451,7 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 		if strings.TrimSpace(name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
-		name = toolNames.Encode(trimmedString(item, "namespace"), name)
+		name = toolNames.encode(trimmedString(item, "namespace"), name)
 		callID = ResponsesFunctionCallCallID(callID)
 		return core.Message{
 			Role:        "assistant",

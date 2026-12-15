@@ -612,7 +612,7 @@ func (s *ResponsesOutputEventState) RenderToolCallItem(state *ResponsesOutputToo
 		"name":      name,
 		"arguments": arguments,
 	}
-	if strings.TrimSpace(namespace) != "" {
+	if namespace != "" {
 		item["namespace"] = namespace
 	}
 	if len(state.ExtraContent) > 0 {

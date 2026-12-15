@@ -186,19 +186,16 @@ func BuildResponsesOutputItems(msg core.ResponseMessage, toolNames ...*Responses
 	for _, toolCall := range msg.ToolCalls {
 		callID := ResponsesFunctionCallCallID(toolCall.ID)
 		name, namespace := responsesToolCallName(toolCall.Function.Name, names)
-		item := core.ResponsesOutputItem{
+		output = append(output, core.ResponsesOutputItem{
 			ID:          ResponsesFunctionCallItemID(callID),
 			Type:        "function_call",
 			Status:      "completed",
 			CallID:      callID,
 			Name:        name,
+			Namespace:   namespace,
 			Arguments:   toolCall.Function.Arguments,
 			ExtraFields: toolCallExtraContent(toolCall.ExtraFields),
-		}
-		if strings.TrimSpace(namespace) != "" {
-			item.Namespace = namespace
-		}
-		output = append(output, item)
+		})
 	}
 	return output
 }

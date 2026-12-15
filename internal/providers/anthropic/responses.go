@@ -98,7 +98,7 @@ func anthropicResponsesUsagePayload(usage *anthropicUsage) map[string]any {
 
 // Responses sends a Responses API request to Anthropic (converted to messages format)
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
-	anthropicReq, err := convertResponsesRequestToAnthropic(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +116,12 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 		return nil, err
 	}
 
-	return convertAnthropicResponseToResponses(&anthropicResp, req.Model, anthropicReq.toolNames), nil
+	return convertAnthropicResponseToResponses(&anthropicResp, req.Model, toolNames), nil
 }
 
 // StreamResponses returns a raw response body for streaming Responses API (caller must close)
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
-	anthropicReq, err := convertResponsesRequestToAnthropic(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	}
 
 	// Return a reader that converts Anthropic SSE format to Responses API format
-	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName(), anthropicReq.toolNames), nil
+	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName(), toolNames), nil
 }
 
 // responsesStreamConverter wraps an Anthropic stream and converts it to Responses API format
