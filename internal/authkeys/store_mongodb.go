@@ -26,9 +26,10 @@ type mongoAuthKeyDocument struct {
 	// A missing field marks a key stored before the list existed.
 	APIAccess     []string   `bson:"api_access,omitempty"`
 	RedactedValue string     `bson:"redacted_value"`
-	SecretHash    string     `bson:"secret_hash"`
-	ImportedFrom  string     `bson:"imported_from,omitempty"`
-	Enabled       bool       `bson:"enabled"`
+	SecretHash       string     `bson:"secret_hash"`
+	ImportedFrom     string     `bson:"imported_from,omitempty"`
+	OwnerPrincipalID string     `bson:"owner_principal_id,omitempty"`
+	Enabled          bool       `bson:"enabled"`
 	ExpiresAt     *time.Time `bson:"expires_at,omitempty"`
 	DeactivatedAt *time.Time `bson:"deactivated_at,omitempty"`
 	CreatedAt     time.Time  `bson:"created_at"`
@@ -107,6 +108,7 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		RedactedValue:     key.RedactedValue,
 		SecretHash:        key.SecretHash,
 		ImportedFrom:      key.ImportedFrom,
+		OwnerPrincipalID:  key.OwnerPrincipalID,
 		Enabled:           key.Enabled,
 		ExpiresAt:         key.ExpiresAt,
 		DeactivatedAt:     key.DeactivatedAt,
@@ -304,6 +306,7 @@ func authKeyFromMongo(doc mongoAuthKeyDocument) AuthKey {
 		RedactedValue:     doc.RedactedValue,
 		SecretHash:        doc.SecretHash,
 		ImportedFrom:      doc.ImportedFrom,
+		OwnerPrincipalID:  doc.OwnerPrincipalID,
 		Enabled:           doc.Enabled,
 		ExpiresAt:         timePtrUTC(doc.ExpiresAt),
 		DeactivatedAt:     timePtrUTC(doc.DeactivatedAt),

@@ -37,6 +37,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		redacted_value TEXT NOT NULL,
 		secret_hash TEXT NOT NULL UNIQUE,
 		imported_from TEXT,
+		owner_principal_id TEXT NOT NULL DEFAULT '',
 		enabled ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE,
 		expires_at ` + sqlx.TypeInt64 + `,
 		deactivated_at ` + sqlx.TypeInt64 + `,
@@ -60,11 +61,12 @@ var sqlMigrations = []string{
 	`ALTER TABLE auth_keys ADD COLUMN imported_from TEXT`,
 	`ALTER TABLE auth_keys ADD COLUMN passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE`,
 	`ALTER TABLE auth_keys ADD COLUMN api_access TEXT`,
+	`ALTER TABLE auth_keys ADD COLUMN owner_principal_id TEXT NOT NULL DEFAULT ''`,
 }
 
 const selectAuthKeyColumns = `
 	SELECT id, name, description, user_path, labels, allowed_models, dashboard_access,
-		passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
+		passthrough_access, api_access, redacted_value, secret_hash, imported_from, owner_principal_id, enabled, expires_at,
 		deactivated_at, created_at, updated_at
 	FROM auth_keys
 `
@@ -105,17 +107,17 @@ func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
 	affected, err := s.db.Exec(ctx, `
 		INSERT INTO auth_keys (
 			id, name, description, user_path, labels, allowed_models, dashboard_access,
-			passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
+			passthrough_access, api_access, redacted_value, secret_hash, imported_from, owner_principal_id, enabled, expires_at,
 			deactivated_at, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (secret_hash) DO NOTHING
 	`, key.ID, key.Name, key.Description,
 		sqlutil.NullableString(key.UserPath), sqlutil.NullableJSONStrings(key.Labels, key.ID),
 		sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
 		key.DashboardAccess, key.PassthroughAccess, sqlutil.NullableString(apiAccessText(key.APIAccess)),
 		key.RedactedValue, key.SecretHash,
-		sqlutil.NullableString(key.ImportedFrom), key.Enabled,
+		sqlutil.NullableString(key.ImportedFrom), key.OwnerPrincipalID, key.Enabled,
 		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt),
 		key.CreatedAt.Unix(), key.UpdatedAt.Unix())
 	if err != nil {
@@ -283,6 +285,7 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 		&key.RedactedValue,
 		&key.SecretHash,
 		&importedFrom,
+		&key.OwnerPrincipalID,
 		&key.Enabled,
 		&expiresAt,
 		&deactivatedAt,

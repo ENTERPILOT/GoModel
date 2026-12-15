@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -63,6 +64,21 @@ func (h *Handler) ListModels(c *echo.Context) error {
 	if models == nil {
 		models = []providers.ModelWithProvider{}
 	}
+	scope := requestScope(c)
+	scoped := !scope.Global()
+	var allowedSet map[string]struct{}
+	if scoped {
+		ctx := core.WithEffectiveUserPath(context.Background(), scope.UserPath)
+		if credModels := core.GetCredentialAllowedModels(c.Request().Context()); len(credModels) > 0 {
+			ctx = core.WithCredentialAllowedModels(ctx, credModels)
+		}
+		if effective := h.effectiveModels(ctx, h.userCatalog()); effective != nil {
+			allowedSet = make(map[string]struct{}, len(effective))
+			for _, m := range effective {
+				allowedSet[m] = struct{}{}
+			}
+		}
+	}
 	access := h.modelAccessResolver()
 	response := make([]modelInventoryResponse, 0, len(models))
 	for _, model := range models {
@@ -70,9 +86,26 @@ func (h *Handler) ListModels(c *echo.Context) error {
 			Provider: strings.TrimSpace(model.ProviderName),
 			Model:    strings.TrimSpace(model.Model.ID),
 		}
+		if allowedSet != nil {
+			if _, ok := allowedSet[selector.QualifiedModel()]; !ok {
+				if _, ok := allowedSet[selector.Model]; !ok {
+					continue
+				}
+			}
+		}
+		var modelAccess modelAccessResponse
+		if scoped {
+			modelAccess = modelAccessResponse{
+				Selector:         selector.QualifiedModel(),
+				DefaultEnabled:   true,
+				EffectiveEnabled: true,
+			}
+		} else {
+			modelAccess = access(selector)
+		}
 		response = append(response, modelInventoryResponse{
 			ModelWithProvider: model,
-			Access:            access(selector),
+			Access:            modelAccess,
 		})
 	}
 

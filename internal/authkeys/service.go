@@ -264,6 +264,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*IssuedKey, er
 		PassthroughAccess: normalized.PassthroughAccess,
 		RedactedValue:     redactedValue,
 		SecretHash:        secretHash,
+		OwnerPrincipalID:  normalized.OwnerPrincipalID,
 		Enabled:           true,
 		ExpiresAt:         normalized.ExpiresAt,
 		CreatedAt:         now,

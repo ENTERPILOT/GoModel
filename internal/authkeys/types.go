@@ -87,6 +87,8 @@ type AuthKey struct {
 	// ImportedFrom names the gateway an imported key came from, such as
 	// ImportedFromLiteLLM. Empty for keys GoModel issued.
 	ImportedFrom string `json:"imported_from,omitempty" bson:"imported_from,omitempty"`
+	// OwnerPrincipalID is the extension principal that created this key, if any.
+	OwnerPrincipalID string `json:"owner_principal_id,omitempty" bson:"owner_principal_id,omitempty"`
 }
 
 // View is the admin-facing representation of a managed auth key.
@@ -118,6 +120,7 @@ type CreateInput struct {
 	DashboardAccess   bool
 	PassthroughAccess bool
 	ExpiresAt         *time.Time
+	OwnerPrincipalID  string
 }
 
 // ImportInput captures the admin request for importing a key another gateway

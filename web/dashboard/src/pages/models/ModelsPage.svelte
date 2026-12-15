@@ -29,10 +29,11 @@
 
   const PAGE = "models";
 
-  // Page data: virtual models and pricing overrides load on boot/refresh.
+  // Page data: virtual models and pricing overrides are gateway-wide and load
+  // only when the credential holds models:read over the whole gateway.
   $effect(() => {
     void auth.refreshTick;
-    if (router.page !== PAGE) return;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("models:read")) return;
     virtualModels.fetchVirtualModels();
     pricingOverrides.fetchModelPricingOverrides();
   });

@@ -102,6 +102,7 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	}
 	input.Name = name
 	input.Description = strings.TrimSpace(input.Description)
+	input.OwnerPrincipalID = strings.TrimSpace(input.OwnerPrincipalID)
 	userPath, err := core.NormalizeUserPath(input.UserPath)
 	if err != nil {
 		return CreateInput{}, newValidationError("invalid user_path", err)

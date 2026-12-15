@@ -84,23 +84,25 @@
           {store.formNameWarning}
         </p>
       {/if}
-      <div class="form-field">
-        <InlineHelpSection copyId="auth-key-user-path-help-copy" label={m.api_keys_user_path_help_label()}>
-          {#snippet title()}
-            <label class="form-field-label" for="auth-key-user-path">{m.api_keys_user_path()}</label>
-          {/snippet}
-          {#snippet help()}
-            {m.api_keys_user_path_help()}
-          {/snippet}
-        </InlineHelpSection>
-        <input
-          id="auth-key-user-path"
-          type="text"
-          placeholder="ex. /department1/team-a"
-          aria-describedby="auth-key-user-path-help-copy"
-          bind:value={store.form.user_path}
-        />
-      </div>
+      {#if access.canGlobally("keys:write") || access.role !== "member"}
+        <div class="form-field">
+          <InlineHelpSection copyId="auth-key-user-path-help-copy" label={m.api_keys_user_path_help_label()}>
+            {#snippet title()}
+              <label class="form-field-label" for="auth-key-user-path">{m.api_keys_user_path()}</label>
+            {/snippet}
+            {#snippet help()}
+              {m.api_keys_user_path_help()}
+            {/snippet}
+          </InlineHelpSection>
+          <input
+            id="auth-key-user-path"
+            type="text"
+            placeholder="ex. /department1/team-a"
+            aria-describedby="auth-key-user-path-help-copy"
+            bind:value={store.form.user_path}
+          />
+        </div>
+      {/if}
       <div class="form-field">
         <InlineHelpSection copyId="auth-key-labels-help-copy" label={m.api_keys_labels_help_label()}>
           {#snippet title()}
