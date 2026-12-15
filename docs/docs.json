@@ -284,6 +284,7 @@
                                     "pro/saml",
                                     "pro/google-workspace-sso",
                                     "pro/intelligent-routing",
+                                    "pro/billing",
                                     "pro/egress",
                                     "pro/vaults"
                                 ]
@@ -321,7 +322,9 @@
                                     "advanced/systemone-api",
                                     "advanced/extra-content",
                                     "advanced/audio-api",
+                                    "advanced/realtime-api",
                                     "advanced/images-api",
+                                    "advanced/batches-and-files",
                                     "advanced/moderations-api",
                                     "advanced/usage-api",
                                     "advanced/guardrails",
@@ -479,6 +482,7 @@
                                     "de/pro/saml",
                                     "de/pro/google-workspace-sso",
                                     "de/pro/intelligent-routing",
+                                    "de/pro/billing",
                                     "de/pro/egress",
                                     "de/pro/vaults"
                                 ]
@@ -516,7 +520,9 @@
                                     "de/advanced/systemone-api",
                                     "de/advanced/extra-content",
                                     "de/advanced/audio-api",
+                                    "de/advanced/realtime-api",
                                     "de/advanced/images-api",
+                                    "de/advanced/batches-and-files",
                                     "de/advanced/moderations-api",
                                     "de/advanced/usage-api",
                                     "de/advanced/guardrails",
@@ -666,6 +672,7 @@
                                     "zh/pro/saml",
                                     "zh/pro/google-workspace-sso",
                                     "zh/pro/intelligent-routing",
+                                    "zh/pro/billing",
                                     "zh/pro/egress",
                                     "zh/pro/vaults"
                                 ]
@@ -703,7 +710,9 @@
                                     "zh/advanced/systemone-api",
                                     "zh/advanced/extra-content",
                                     "zh/advanced/audio-api",
+                                    "zh/advanced/realtime-api",
                                     "zh/advanced/images-api",
+                                    "zh/advanced/batches-and-files",
                                     "zh/advanced/moderations-api",
                                     "zh/advanced/usage-api",
                                     "zh/advanced/guardrails",
@@ -853,6 +862,7 @@
                                     "pl/pro/saml",
                                     "pl/pro/google-workspace-sso",
                                     "pl/pro/intelligent-routing",
+                                    "pl/pro/billing",
                                     "pl/pro/egress",
                                     "pl/pro/vaults"
                                 ]
@@ -890,7 +900,9 @@
                                     "pl/advanced/systemone-api",
                                     "pl/advanced/extra-content",
                                     "pl/advanced/audio-api",
+                                    "pl/advanced/realtime-api",
                                     "pl/advanced/images-api",
+                                    "pl/advanced/batches-and-files",
                                     "pl/advanced/moderations-api",
                                     "pl/advanced/usage-api",
                                     "pl/advanced/guardrails",

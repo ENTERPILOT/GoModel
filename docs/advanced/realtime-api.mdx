@@ -1,0 +1,62 @@
+---
+title: "Realtime API"
+description: "Proxy realtime speech-to-speech (OpenAI, xAI, Azure OpenAI over WebSocket and WebRTC), live translation (OpenAI over WebSocket/WebRTC, Gemini over WebSocket), and realtime transcription (OpenAI over WebSocket/WebRTC, ElevenLabs over WebSocket)."
+icon: "radio"
+keywords: ["realtime", "websocket", "WebRTC", "/v1/realtime", "speech-to-speech", "live translation", "transcription"]
+---
+
+## Overview
+
+GoModel proxies realtime audio sessions over both **WebSocket** and **WebRTC**, with API-key authentication, [user path](/features/user-path) scoping, and model access control. Usage is tracked for WebSocket sessions on providers that report usage in `response.done` (`response.usage`) or transcription events (xAI realtime WebSocket usage is not currently recorded because xAI omits `response.usage`), and on a best-effort basis for gateway-created WebRTC calls (the sideband observer attaches in the background after call creation; if it fails to attach, the call still succeeds without recording usage). Ephemeral `client_secrets` sessions connect directly to the provider, so the gateway cannot observe their session usage.
+
+Realtime endpoints are enabled by default (`REALTIME_ENABLED=true`). Set `REALTIME_ENABLED=false` to disable them:
+
+```bash
+REALTIME_ENABLED=false
+```
+
+## Endpoints
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/v1/realtime` | `GET` | Speech-to-speech or transcription WebSocket upgrade (`?model=...`, `?intent=transcription`, or `?call_id=...` sideband channel) |
+| `/v1/realtime/calls` | `POST` | WebRTC SDP exchange (`application/sdp` with `?model=`, or multipart `sdp` + `session`) |
+| `/v1/realtime/client_secrets` | `POST` | Mint an ephemeral client secret for browser WebRTC clients, routed by `session.model` |
+| `/v1/realtime/translations` | `GET` | Live speech translation WebSocket upgrade (equivalent to `/v1/realtime?intent=translation`) |
+| `/v1/realtime/translations/calls` | `POST` | WebRTC SDP exchange for a translation session |
+| `/v1/realtime/translations/client_secrets` | `POST` | Mint an ephemeral client secret for a translation session |
+
+WebRTC calls are supported on **OpenAI**, **xAI** (team-gated), and **Azure OpenAI** (GA `v1` surface). Provider mode coverage differs by capability: **OpenAI** supports speech-to-speech, translation, and transcription; **xAI** and **Azure OpenAI** support speech-to-speech (and reject specialized translation/transcription intents); **Gemini** supports live translation; and **ElevenLabs** supports realtime transcription. GoModel attaches a sideband observer to WebRTC calls it creates so session events and usage remain observable where supported.
+
+## Session modes
+
+### Speech-to-speech
+
+Connect directly with any OpenAI Realtime WebSocket client by pointing it at `ws://<host>:8080/v1/realtime?model=<model>` with your gateway credential in `Authorization: Bearer <key>`.
+
+### Live speech translation
+
+Connect to `/v1/realtime/translations` (or `/v1/realtime?intent=translation`) for translation models such as OpenAI `gpt-realtime-translate` or Gemini `gemini-3.5-live-translate-preview`:
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gpt-realtime-translate"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+OpenAI frames relay verbatim, and GoModel translates Gemini Live Translate's WebSocket protocol into the same event shape. Routing a translation session to a model that does not support translation returns `400`.
+
+### Realtime transcription
+
+Connect to `/v1/realtime?intent=transcription&model=<model>`. GoModel pins the in-session transcription model to the requested `model` parameter and translates provider-specific protocols such as **ElevenLabs Scribe Realtime** (`scribe_v2_realtime`, `scribe_v3_live`) into standard OpenAI transcription events.
+
+## Usage and billing
+
+- **Token-reporting sessions** (for example Gemini Live and most transcription models) record provider-reported token or audio-second usage when the session completes.
+- **Audio-duration fallback**: When a WebSocket translation or transcription model omits usage events (such as OpenAI translation sessions), GoModel meters relayed input audio at the model's per-second input rate.
+- **WebRTC media**: Because WebRTC audio streams peer-to-peer outside the gateway, WebRTC translation and transcription media cannot be duration-metered by the gateway.
+
+See [API Endpoints](/advanced/api-endpoints#realtime-translation-sessions), [Gemini](/providers/gemini#realtime-translation), and [ElevenLabs](/providers/elevenlabs) for provider-specific event mappings.

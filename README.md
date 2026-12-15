@@ -124,6 +124,10 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - OpenRouter
 - TrustedRouter
 - AI/ML API
+- Atlara
+- Chutes
+- CoreWeave
+- AssetFeed
 - Z.ai
 - Alibaba Cloud Model Studio (Bailian)
 - Kilo AI
