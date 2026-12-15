@@ -347,14 +347,20 @@ func normalizeResponsesFunctionToolChoiceForChat(choiceMap map[string]any, toolN
 // resolveToolChoiceName maps a namespaced or unique bare tool choice.
 // The bool result reports whether a genuine flat function owns the bare name.
 func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name string) (string, bool) {
+	rawName := name
 	namespace, name = strings.TrimSpace(namespace), strings.TrimSpace(name)
-	if toolNames == nil || name == "" {
+	if toolNames == nil {
 		return "", false
 	}
 	if namespace == "" {
-		if tool, ok := toolNames.byFlat[name]; ok && tool.Namespace == "" {
-			return "", true
+		for _, candidate := range []string{rawName, name} {
+			if tool, ok := toolNames.byFlat[candidate]; ok && tool.Namespace == "" {
+				return "", true
+			}
 		}
+	}
+	if name == "" {
+		return "", false
 	}
 	match := ""
 	for flat, source := range toolNames.byFlat {
@@ -367,6 +373,21 @@ func resolveToolChoiceName(toolNames *ResponsesToolNameMap, namespace, name stri
 		match = flat
 	}
 	return match, match != ""
+}
+
+// ResponsesToolChoiceSelectsNamespaceTool reports whether choice resolves to a
+// declared namespace member. Callers that omit namespace tools must reject such
+// a choice instead of silently dropping the constraint.
+func ResponsesToolChoiceSelectsNamespaceTool(choice any, tools []map[string]any) bool {
+	_, toolNames := normalizeResponsesToolsForChat(tools)
+	normalized, _ := normalizeResponsesToolChoiceForChat(choice, toolNames).(map[string]any)
+	if normalized == nil || trimmedString(normalized, "type") != "function" {
+		return false
+	}
+	function, _ := normalized["function"].(map[string]any)
+	name, _ := function["name"].(string)
+	_, ok := toolNames.Decode(name)
+	return ok
 }
 
 // normalizeResponsesAllowedToolsForChat converts a Responses allowed_tools

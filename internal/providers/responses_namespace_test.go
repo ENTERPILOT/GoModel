@@ -545,6 +545,68 @@ func TestConvertResponsesRequestToChat_PreservesFlatFunctionCallNamesInHistory(t
 	assert.Equal(t, " padded ", chatReq.Messages[0].ToolCalls[0].Function.Name)
 }
 
+func TestConvertResponsesRequestToChat_PreservesFlatToolChoiceNames(t *testing.T) {
+	tools := []map[string]any{
+		{"type": "function", "name": " padded ", "parameters": map[string]any{"type": "object"}},
+		{
+			"type": "namespace",
+			"name": "ns",
+			"tools": []any{
+				map[string]any{"type": "function", "name": "run", "parameters": map[string]any{"type": "object"}},
+			},
+		},
+	}
+
+	chatReq, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model:      "test-model",
+		Input:      "Hello",
+		Tools:      tools,
+		ToolChoice: map[string]any{"type": "function", "name": " padded "},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"type":     "function",
+		"function": map[string]any{"name": " padded "},
+	}, chatReq.ToolChoice)
+
+	chatReq, err = ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: "Hello",
+		Tools: tools,
+		ToolChoice: map[string]any{
+			"type":  "allowed_tools",
+			"tools": []any{map[string]any{"type": "function", "name": " padded "}},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"type": "allowed_tools",
+		"allowed_tools": map[string]any{"tools": []any{
+			map[string]any{"type": "function", "function": map[string]any{"name": " padded "}},
+		}},
+	}, chatReq.ToolChoice)
+}
+
+func TestResponsesToolChoiceSelectsNamespaceTool(t *testing.T) {
+	tools := codexNamespaceTools()
+	assert.False(t, ResponsesToolChoiceSelectsNamespaceTool("auto", tools))
+	assert.False(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
+		"type": "allowed_tools",
+		"tools": []any{
+			map[string]any{"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1"},
+		},
+	}, tools))
+	assert.False(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
+		"type": "function", "name": "exec_command",
+	}, tools))
+	assert.True(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
+		"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1",
+	}, tools))
+	assert.True(t, ResponsesToolChoiceSelectsNamespaceTool(map[string]any{
+		"type": "function", "name": "run",
+	}, tools))
+}
+
 func TestOpenAIResponsesStreamConverter_NamespaceToolCallRoundTrip(t *testing.T) {
 	stream := `data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"content":"Spawning."},"finish_reason":null}]}
 

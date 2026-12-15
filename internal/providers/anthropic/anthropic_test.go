@@ -3819,6 +3819,29 @@ func TestConvertDecodedBatchItemToAnthropic_ResponsesOmitsNamespaceTools(t *test
 	assert.Equal(t, providers.ResponsesToolName{Namespace: "multi_agent_v1", Name: "spawn_agent"}, decoded)
 }
 
+func TestConvertDecodedBatchItemToAnthropic_RejectsNamespaceToolChoice(t *testing.T) {
+	req := &core.ResponsesRequest{
+		Model: "claude-sonnet-4-5-20250929",
+		Input: "Hello",
+		Tools: []map[string]any{{
+			"type": "namespace",
+			"name": "multi_agent_v1",
+			"tools": []any{map[string]any{
+				"type": "function", "name": "spawn_agent", "parameters": map[string]any{"type": "object"},
+			}},
+		}},
+		ToolChoice: map[string]any{"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1"},
+	}
+
+	_, err := convertDecodedBatchItemToAnthropic(&core.DecodedBatchItemRequest{
+		Endpoint:  "/v1/responses",
+		Operation: core.OperationResponses,
+		Request:   req,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "namespace tool")
+}
+
 func TestConvertDecodedBatchItemToAnthropic_RejectsStreaming(t *testing.T) {
 	decoded := &core.DecodedBatchItemRequest{
 		Endpoint:  "/v1/chat/completions",

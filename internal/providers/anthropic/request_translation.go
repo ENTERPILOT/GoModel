@@ -718,6 +718,9 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 			if req.Stream {
 				return nil, core.NewInvalidRequestError("streaming is not supported for native batch", nil)
 			}
+			if providers.ResponsesToolChoiceSelectsNamespaceTool(req.ToolChoice, req.Tools) {
+				return nil, core.NewInvalidRequestError("tool_choice selects a namespace tool, which Anthropic batches do not support", nil)
+			}
 			// Batch results cannot carry a tool-name map, so omit namespace tools.
 			batchReq := *req
 			batchReq.Tools = nonNamespaceTools(req.Tools)
