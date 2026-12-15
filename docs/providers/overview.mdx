@@ -68,6 +68,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Straitly | `STRAITLY_API_KEY` (`STRAITLY_BASE_URL` optional) | `claude-sonnet-5-5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Straitly docs](https://straitly.ai/docs) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA API reference](https://docs.api.nvidia.com/nim/reference/) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
@@ -186,6 +187,13 @@ support, not every individual model capability exposed by an upstream provider.
   embeddings (for example `gemini-embedding-2`); model IDs are case-sensitive
   (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
   through chat.
+- **Straitly** — set `STRAITLY_API_KEY` to a [Straitly](https://straitly.ai) API
+  key (created at https://straitly.ai/app/keys). Straitly is an
+  OpenAI-compatible AI gateway: one key covers Claude, GPT, Gemini, DeepSeek,
+  Qwen and other models. GoModel discovers models at
+  `https://api.straitly.ai/v1/models` and forwards chat and streaming with the
+  model IDs unchanged (`claude-sonnet-5-5`, `z-ai/glm-5.3`); Straitly has no
+  embeddings endpoint. GoModel translates Responses requests through chat.
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`

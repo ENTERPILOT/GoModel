@@ -779,6 +779,11 @@ providers:
     api_key: "${ATLARA_API_KEY}"
     # base_url defaults to "https://api.atlara.ai/v1".
 
+  straitly:
+    type: straitly
+    api_key: "${STRAITLY_API_KEY}"
+    # base_url defaults to "https://api.straitly.ai/v1".
+
   nvidia-nim:
     type: nvidia-nim
     api_key: "${NVIDIA_NIM_API_KEY}"
