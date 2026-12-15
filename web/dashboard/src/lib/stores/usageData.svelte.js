@@ -64,7 +64,7 @@ class UsageDataStore {
       const scope = {
         generation: auth.generation,
         timeZone: timezone.effectiveTimezone(),
-        dayKey: timezone.currentDateKey(),
+        dayKey: timezone.syncToday(),
         query,
         interval,
       };

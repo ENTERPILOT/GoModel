@@ -101,11 +101,11 @@
   });
 
   // A new day, a timezone override, a new credential or a different retention
-  // window moves the series the calendar covers: reload it once it has been
-  // on screen. A failed load leaves loadedKey unset so the next scope change
-  // retries it.
+  // window moves the series the calendar covers: drop rows from the old scope
+  // right away even while off screen, and reload once on screen. A failed load
+  // leaves loadedKey unset so the next scope change retries it.
   $effect(() => {
-    if (!visible || !configReady) return;
+    if (!configReady) return;
     const key = calendarLoadKey(
       auth.generation,
       timezone.effectiveTimezone(),
@@ -113,6 +113,7 @@
       windowDays,
     );
     calendarState.cancelStale(key);
+    if (!visible) return;
     if (dailyReady) return;
     if (reusesDaily && usageData.loading) return;
     if (pendingVisitRefresh) {

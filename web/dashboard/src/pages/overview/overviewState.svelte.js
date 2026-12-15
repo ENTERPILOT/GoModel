@@ -248,9 +248,11 @@ class CalendarState {
     this.loadedKey = null;
   }
 
-  // cancelStale aborts an in-flight request whose scope no longer matches the
-  // current scope, so a late response cannot overwrite valid rows.
+  // cancelStale drops rows from another scope and aborts an in-flight request
+  // whose scope no longer matches, so stale rows disappear immediately and a
+  // late response cannot overwrite valid rows.
   cancelStale(key) {
+    this.#clearOtherScope(key);
     if (!this.#controller || this.#pendingKey === key) return;
     this.#controller.abort();
     this.#controller = null;

@@ -43,6 +43,7 @@ test("the load key covers the credential, the timezone, the day and the window",
 
 test("the calendar window never exceeds a year and follows retention", () => {
   assert.equal(calendarWindowDays(0), 365);
+  assert.equal(calendarWindowDays(null), 365);
   assert.equal(calendarWindowDays(undefined), 365);
   assert.equal(calendarWindowDays(30), 30);
   assert.equal(calendarWindowDays(90), 90);

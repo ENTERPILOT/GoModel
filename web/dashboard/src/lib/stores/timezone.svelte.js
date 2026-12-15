@@ -11,7 +11,6 @@ import {
 
 const DEFAULT_TIMEZONE = "UTC";
 const TIMEZONE_STORAGE_KEY = "gomodel_timezone_override";
-const DAY_SYNC_INTERVAL_MS = 60_000;
 const formatterCache = new Map();
 const supportedTimeZoneCache = new Map();
 
@@ -75,9 +74,6 @@ class TimezoneStore {
     this.detectedTimezone = detectBrowserTimeZone();
     this.override = loadTimezonePreference();
     this.syncToday();
-    if (typeof setInterval === "function") {
-      setInterval(() => this.syncToday(), DAY_SYNC_INTERVAL_MS);
-    }
   }
 
   syncToday() {
