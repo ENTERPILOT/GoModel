@@ -67,6 +67,10 @@ type ManagedProviderCredential struct {
 	// this provider: "fallback", "allowlist", or "merge". Empty uses the
 	// global mode.
 	ModelsMode string
+	// CircuitBreakerEnabled overrides the global circuit breaker for this
+	// provider. Nil inherits the global setting; false keeps requests flowing
+	// even after consecutive upstream failures.
+	CircuitBreakerEnabled *bool
 
 	// Enabled controls whether this credential is applied to the running
 	// registry. Disabling one keeps the row (and its keys) on file without
@@ -101,6 +105,12 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		Proxy:                    config.ProviderProxy{URL: m.ProxyURL},
 		Models:                   rawProviderModelsFromIDs(m.Models),
 		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
+	}
+	if m.CircuitBreakerEnabled != nil {
+		enabled := *m.CircuitBreakerEnabled
+		raw.Resilience = &config.RawResilienceConfig{
+			CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &enabled},
+		}
 	}
 	if len(m.APIKeys) > 0 {
 		raw.APIKey = m.APIKeys[0]

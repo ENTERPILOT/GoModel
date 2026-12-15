@@ -50,6 +50,16 @@ rozliczane na zero. Ustawisz je przez `providers.<name>.billable: false` w
 `1`, `0`, `t`, `F` lub `TRUE`), blokuje start, więc literówka nigdy nie zostawi
 providera przypadkiem rozliczanego; pusta wartość jest ignorowana. Zobacz [Budżety](/pl/features/budgets#providerzy-nierozliczani).
 
+Każdy provider ma też tryb Circuit Breakera. **Domyślne dostawcy** dziedziczy
+ustawienie globalne, **Auto breaker** szybko odrzuca requesty po powtarzających
+się błędach upstreamu, a **Force closed** nadal wysyła requesty, nawet gdy
+breaker normalnie by się otworzył — przydatne po zresetowaniu limitu poza
+GoModel. Ustaw go przez `providers.<name>.resilience.circuit_breaker.enabled` w
+`config.yaml`, kontrolkę **Circuit Breaker** wśród pól zaawansowanych formularza
+dashboardu lub `circuit_breaker_enabled` w `PUT /admin/provider-credentials`
+(`true`, `false` lub `null`, aby usunąć nadpisanie). Zobacz
+[Odporność na awarie](/pl/advanced/resilience).
+
 ## Obsługiwani providerzy
 
 Przykładowe identyfikatory modeli są poglądowe i mogą się zmienić; aktualne
