@@ -18,6 +18,7 @@ import (
 // on in "api", which is what the provider routes by.
 const modelsListing = `{"object":"list","data":[
 	{"id":"muse-spark-1.3-contributor","object":"model","api":{"responses":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
+	{"id":"gpt-5.6-luna","object":"model","api":{"responses":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
 	{"id":"grok-4.7","object":"model","api":{"responses":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
 	{"id":"glm-5.1","object":"model","api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
 	{"id":"hybrid-model","object":"model","api":{"responses":{},"chat-completions":{}}}
@@ -275,6 +276,107 @@ func TestStreamResponses_ResponsesModel_UsesNativeEndpoint(t *testing.T) {
 	assert.Contains(t, string(body), "response.completed")
 
 	assert.Equal(t, "/responses", capture.Last(t).Path)
+}
+
+// TestChatCompletion_ResponsesModel_PreservesProviderEffort pins the OpenCode Go
+// reasoning policy against the OpenAI translation: the adapter already maps the
+// effort onto low/high/max, so the chat-to-Responses translation must not remap
+// it again with OpenAI's model-name policy (max -> xhigh on gpt-5.6-luna). The
+// native /responses route keeps max, so both chat paths must match it.
+func TestChatCompletion_ResponsesModel_PreservesProviderEffort(t *testing.T) {
+	tests := []struct {
+		name string
+		send func(t *testing.T, p *Provider, req *core.ChatRequest) error
+	}{
+		{name: "buffered", send: func(t *testing.T, p *Provider, req *core.ChatRequest) error {
+			t.Helper()
+			_, err := p.ChatCompletion(context.Background(), req)
+			return err
+		}},
+		{name: "streaming", send: func(t *testing.T, p *Provider, req *core.ChatRequest) error {
+			t.Helper()
+			req.Stream = true
+			stream, err := p.StreamChatCompletion(context.Background(), req)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = stream.Close() }()
+			_, err = io.Copy(io.Discard, stream)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url, capture := routedServer(t)
+			req := chatRequest("gpt-5.6-luna")
+			req.Reasoning = &core.Reasoning{Effort: "max"}
+			require.NoError(t, tt.send(t, newTestProvider(url, nil), req))
+
+			sent := capture.Last(t)
+			assert.Equal(t, "/responses", sent.Path)
+			body := sent.JSON(t)
+			reasoning, ok := body["reasoning"].(map[string]any)
+			require.True(t, ok, "missing reasoning object in %v", body)
+			assert.Equal(t, "max", reasoning["effort"], "the provider's own effort policy must survive the translation")
+		})
+	}
+
+	t.Run("native route keeps max", func(t *testing.T) {
+		url, capture := routedServer(t)
+		_, err := newTestProvider(url, nil).Responses(context.Background(), &core.ResponsesRequest{
+			Model:     "gpt-5.6-luna",
+			Input:     "hi",
+			Reasoning: &core.Reasoning{Effort: "max"},
+		})
+		require.NoError(t, err)
+
+		body := capture.Last(t).JSON(t)
+		reasoning, ok := body["reasoning"].(map[string]any)
+		require.True(t, ok, "missing reasoning object in %v", body)
+		assert.Equal(t, "max", reasoning["effort"])
+	})
+}
+
+// TestChatCompletion_ResponsesModel_KeepsSummaryOnlyRequest pins the summary
+// when no effort travels: with the default effort disabled a request that asks
+// only for a summary keeps it for any model name, instead of losing it to
+// OpenAI's model-name heuristic. Applies to buffered and streaming.
+func TestChatCompletion_ResponsesModel_KeepsSummaryOnlyRequest(t *testing.T) {
+	t.Setenv(defaultReasoningEffortEnvVar, "none")
+	tests := []struct {
+		name   string
+		stream bool
+	}{
+		{name: "buffered"},
+		{name: "streaming", stream: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url, capture := routedServer(t)
+			req := chatRequest("muse-spark-1.3-contributor")
+			req.Reasoning = &core.Reasoning{Summary: "detailed"}
+			provider := newTestProvider(url, nil)
+			if tt.stream {
+				req.Stream = true
+				stream, err := provider.StreamChatCompletion(context.Background(), req)
+				require.NoError(t, err)
+				defer func() { _ = stream.Close() }()
+				_, err = io.Copy(io.Discard, stream)
+				require.NoError(t, err)
+			} else {
+				_, err := provider.ChatCompletion(context.Background(), req)
+				require.NoError(t, err)
+			}
+
+			sent := capture.Last(t)
+			assert.Equal(t, "/responses", sent.Path)
+			body := sent.JSON(t)
+			reasoning, ok := body["reasoning"].(map[string]any)
+			require.True(t, ok, "missing reasoning object in %v", body)
+			assert.Equal(t, "detailed", reasoning["summary"], "an explicit summary must survive a summary-only request")
+			assert.NotContains(t, reasoning, "effort", "no effort may be injected with the default disabled")
+		})
+	}
 }
 
 // TestChatCompletion_ResponsesModel_KeepsClientReasoningSummary pins the summary

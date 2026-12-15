@@ -180,7 +180,17 @@ func (p *Provider) chatCompletionViaResponses(ctx context.Context, req *core.Cha
 	if err != nil {
 		return nil, err
 	}
-	return openai.ChatViaResponses(ctx, p.Compatible(), adapted, p.ProviderName())
+	return openai.ChatViaResponsesWithOptions(ctx, p.Compatible(), adapted, p.chatViaResponsesOptions())
+}
+
+// chatViaResponsesOptions opts out of the OpenAI model-name policy: this
+// provider already normalized the effort onto low/high/max and owns its
+// reasoning and sampling rules, so the translation must not remap them again.
+func (p *Provider) chatViaResponsesOptions() openai.ChatViaResponsesOptions {
+	return openai.ChatViaResponsesOptions{
+		ProviderName:       p.ProviderName(),
+		DisableModelPolicy: true,
+	}
 }
 
 // chatRequestForResponses prepares a chat request for ChatViaResponses, which
@@ -246,7 +256,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 			if err != nil {
 				return nil, err
 			}
-			return openai.StreamChatViaResponses(ctx, p.Compatible(), adapted, p.ProviderName())
+			return openai.StreamChatViaResponsesWithOptions(ctx, p.Compatible(), adapted, p.chatViaResponsesOptions())
 		}
 	}
 	return p.ChatCompatible.StreamChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))
