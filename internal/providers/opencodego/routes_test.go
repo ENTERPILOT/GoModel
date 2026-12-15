@@ -1,9 +1,13 @@
 package opencodego
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
@@ -12,6 +16,74 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// A lookup waiting for another caller's fetch returns as soon as its own
+// context ends instead of blocking until the shared fetch finishes.
+func TestModelRoutes_LookupHonorsContextWhileFetchInFlight(t *testing.T) {
+	routes := &modelRoutes{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startedOnce sync.Once
+	var releaseOnce sync.Once
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFetch()
+	fetch := func(context.Context) error {
+		startedOnce.Do(func() { close(started) })
+		<-release
+		return nil
+	}
+	leader := make(chan []string, 1)
+	go func() { leader <- routes.lookup(context.Background(), "new-model", fetch) }()
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	got := make(chan []string, 1)
+	go func() { got <- routes.lookup(ctx, "new-model", fetch) }()
+
+	select {
+	case apis := <-got:
+		assert.Nil(t, apis, "an unknown model whose lookup context ended routes to chat completions")
+		assert.Less(t, time.Since(start), time.Second,
+			"lookup must return when its context ends, not wait for the shared fetch")
+	case <-time.After(2 * time.Second):
+		t.Fatal("lookup blocked on another caller's fetch")
+	}
+
+	releaseFetch()
+	assert.Nil(t, <-leader)
+}
+
+// Concurrent lookups for an unknown model share one listing fetch instead of
+// each starting their own.
+func TestModelRoutes_ConcurrentLookupsShareOneFetch(t *testing.T) {
+	routes := &modelRoutes{}
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var fetches atomic.Int32
+	fetch := func(context.Context) error {
+		if fetches.Add(1) == 1 {
+			started <- struct{}{}
+		}
+		<-release
+		routes.set(map[string][]string{"new-model": {"responses"}})
+		return nil
+	}
+	const callers = 8
+	results := make(chan []string, callers)
+	for range callers {
+		go func() {
+			results <- routes.lookup(context.Background(), "new-model", fetch)
+		}()
+	}
+	<-started
+	close(release)
+	for range callers {
+		assert.Equal(t, []string{"responses"}, <-results)
+	}
+	assert.Equal(t, int32(1), fetches.Load(), "concurrent lookups must share one fetch")
+}
 
 // A failed GET /models is a control-plane failure: it says nothing about
 // inference, so it must not open the provider-level circuit breaker. With the
