@@ -545,7 +545,7 @@ func TestDashboardRuntimeConfig_ExposesFeatureAvailabilityFlags(t *testing.T) {
 		},
 		Usage: config.UsageConfig{
 			Enabled:       true,
-			RetentionDays: 14,
+			RetentionDays: 60,
 		},
 		Budgets: config.BudgetsConfig{
 			Enabled: true,
@@ -579,7 +579,7 @@ func TestDashboardRuntimeConfig_ExposesFeatureAvailabilityFlags(t *testing.T) {
 	got = values.UsageEnabled
 	require.Equal(t, "on", got, "dashboardRuntimeConfig()[%q] = %q, want on", admin.DashboardConfigUsageEnabled, got)
 	got = values.UsageRetentionDays
-	require.Equal(t, "14", got, "dashboardRuntimeConfig()[%q] = %q, want 14", admin.DashboardConfigUsageRetentionDays, got)
+	require.Equal(t, "60", got, "dashboardRuntimeConfig()[%q] = %q, want 60", admin.DashboardConfigUsageRetentionDays, got)
 	got = values.BudgetsEnabled
 	require.Equal(t, "on", got, "dashboardRuntimeConfig()[%q] = %q, want on", admin.DashboardConfigBudgetsEnabled, got)
 	got = values.GuardrailsEnabled
@@ -612,11 +612,7 @@ func TestDashboardRuntimeConfig_ExposesIndefiniteLoggingRetention(t *testing.T) 
 	values := dashboardRuntimeConfig(&config.Config{}, false, false, nil)
 	got := values.LoggingRetentionDays
 	require.Equal(t, "0", got, "dashboardRuntimeConfig()[%q] = %q, want 0", admin.DashboardConfigLoggingRetentionDays, got)
-}
-
-func TestDashboardRuntimeConfig_ExposesIndefiniteUsageRetention(t *testing.T) {
-	values := dashboardRuntimeConfig(&config.Config{}, false, false, nil)
-	got := values.UsageRetentionDays
+	got = values.UsageRetentionDays
 	require.Equal(t, "0", got, "dashboardRuntimeConfig()[%q] = %q, want 0", admin.DashboardConfigUsageRetentionDays, got)
 }
 

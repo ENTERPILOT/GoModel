@@ -6948,3 +6948,197 @@ func TestRefusalSurfacesAsContentFilter(t *testing.T) {
 		assert.Equal(t, map[string]any{"reason": "content_filter"}, response["incomplete_details"])
 	})
 }
+
+func TestConvertToAnthropicRequest_ThinkingSamplingConstraints(t *testing.T) {
+	tests := []struct {
+		name            string
+		model           string
+		reasoning       *core.Reasoning
+		temperature     *float64
+		topP            *float64
+		wantTemperature *float64
+		wantTopP        *float64
+	}{
+		{
+			name:      "adaptive thinking drops top_p below 0.95",
+			model:     "claude-sonnet-4-6",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.9),
+		},
+		{
+			name:      "manual thinking drops top_p below 0.95",
+			model:     "claude-haiku-4-5",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.8),
+		},
+		{
+			name:      "adaptive thinking keeps top_p at 0.95",
+			model:     "claude-sonnet-4-6",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.95),
+			wantTopP:  new(0.95),
+		},
+		{
+			name:      "manual thinking keeps top_p above 0.95",
+			model:     "claude-haiku-4-5",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.99),
+			wantTopP:  new(0.99),
+		},
+		{
+			name:        "adaptive thinking drops temperature other than 1",
+			model:       "claude-sonnet-4-6",
+			reasoning:   &core.Reasoning{Effort: "low"},
+			temperature: new(0.2),
+		},
+		{
+			name:            "adaptive thinking keeps temperature equal to 1",
+			model:           "claude-sonnet-4-6",
+			reasoning:       &core.Reasoning{Effort: "low"},
+			temperature:     new(1.0),
+			wantTemperature: new(1.0),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := convertToAnthropicRequest(&core.ChatRequest{
+				Model:       tt.model,
+				Reasoning:   tt.reasoning,
+				Temperature: tt.temperature,
+				TopP:        tt.topP,
+				Messages:    []core.Message{{Role: "user", Content: "Hello"}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, out.Thinking)
+			assert.Equal(t, tt.wantTemperature, out.Temperature)
+			assert.Equal(t, tt.wantTopP, out.TopP)
+		})
+	}
+}
+
+func TestConvertToAnthropicRequest_ThinkingWithForcedToolChoice(t *testing.T) {
+	tools := []map[string]any{{
+		"type": "function",
+		"function": map[string]any{
+			"name":       "get_weather",
+			"parameters": map[string]any{"type": "object"},
+		},
+	}}
+	namedTool := map[string]any{"type": "function", "function": map[string]any{"name": "get_weather"}}
+
+	tests := []struct {
+		name            string
+		model           string
+		reasoning       *core.Reasoning
+		toolChoice      any
+		maxTokens       *int
+		temperature     *float64
+		topP            *float64
+		wantToolType    string
+		wantToolName    string
+		wantThinking    *anthropicThinking
+		wantEffort      string
+		wantMaxTokens   int
+		wantTemperature *float64
+		wantTopP        *float64
+	}{
+		{
+			name:         "adaptive thinking and low effort kept when tool_choice is required",
+			model:        "claude-sonnet-4-6",
+			reasoning:    &core.Reasoning{Effort: "low"},
+			toolChoice:   "required",
+			temperature:  new(0.2),
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "low",
+		},
+		{
+			name:         "adaptive thinking and effort kept when tool_choice forces a named tool",
+			model:        "claude-opus-4-6",
+			reasoning:    &core.Reasoning{Effort: "medium"},
+			toolChoice:   namedTool,
+			topP:         new(0.9),
+			wantToolType: "tool",
+			wantToolName: "get_weather",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "medium",
+		},
+		{
+			name:            "manual thinking omitted without inflating max_tokens or dropping sampling",
+			model:           "claude-haiku-4-5",
+			reasoning:       &core.Reasoning{Effort: "high"},
+			toolChoice:      "required",
+			maxTokens:       new(1000),
+			temperature:     new(0.2),
+			wantToolType:    "any",
+			wantMaxTokens:   1000,
+			wantTemperature: new(0.2),
+		},
+		{
+			name:         "summary-only adaptive thinking kept when tool_choice forces a tool",
+			model:        "claude-opus-5",
+			reasoning:    &core.Reasoning{Summary: "auto"},
+			toolChoice:   "required",
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive", Display: "summarized"},
+		},
+		{
+			name:         "disabled thinking is kept when tool_choice forces a tool",
+			model:        "claude-opus-5",
+			reasoning:    &core.Reasoning{Effort: "none"},
+			toolChoice:   "required",
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "disabled"},
+		},
+		{
+			name:         "thinking is kept when forced tool_choice is relaxed to auto",
+			model:        "claude-fable-5-1",
+			reasoning:    &core.Reasoning{Effort: "high"},
+			toolChoice:   "required",
+			wantToolType: "auto",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "high",
+		},
+		{
+			name:         "thinking is kept when tool_choice is auto",
+			model:        "claude-sonnet-4-6",
+			reasoning:    &core.Reasoning{Effort: "high"},
+			toolChoice:   "auto",
+			wantToolType: "auto",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "high",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := convertToAnthropicRequest(&core.ChatRequest{
+				Model:       tt.model,
+				Reasoning:   tt.reasoning,
+				Tools:       tools,
+				ToolChoice:  tt.toolChoice,
+				MaxTokens:   tt.maxTokens,
+				Temperature: tt.temperature,
+				TopP:        tt.topP,
+				Messages:    []core.Message{{Role: "user", Content: "Weather in Warsaw?"}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, out.ToolChoice)
+			assert.Equal(t, tt.wantToolType, out.ToolChoice.Type)
+			assert.Equal(t, tt.wantToolName, out.ToolChoice.Name)
+			assert.Equal(t, tt.wantThinking, out.Thinking)
+			if tt.wantEffort == "" {
+				assert.Nil(t, out.OutputConfig)
+			} else {
+				require.NotNil(t, out.OutputConfig)
+				assert.Equal(t, tt.wantEffort, out.OutputConfig.Effort)
+			}
+			if tt.wantMaxTokens > 0 {
+				assert.Equal(t, tt.wantMaxTokens, out.MaxTokens)
+			}
+			assert.Equal(t, tt.wantTemperature, out.Temperature)
+			assert.Equal(t, tt.wantTopP, out.TopP)
+		})
+	}
+}

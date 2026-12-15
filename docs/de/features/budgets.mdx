@@ -51,6 +51,15 @@ Nutzungseinträge, die nie gespeichert werden, weil der Puffer
 geloggt und in `gomodel_usage_entries_dropped_total` gezählt und erreichen nie
 ein Budget.
 
+Ein Stream, dessen Client die Verbindung vor dem letzten Event des Providers
+trennt, erfasst ebenfalls keine Nutzung, da dieses Event sie übermittelt; seine
+Ausgaben erreichen daher nie ein Budget. Setzen Sie
+`USAGE_STREAM_DISCONNECT_GRACE` (Standard `0`, aus), um übersetzte Chat- und
+Responses-Streams nach dem Trennen des Clients bis zu so viele Sekunden
+weiterzulesen: Der Provider generiert weiter, und die Nutzung wird erfasst,
+wenn der Provider sie vor Ablauf der Frist meldet. Passthrough-Routen
+(`/p/{provider}/...`) werden nicht abgedeckt.
+
 ## Budgets aktivieren
 
 Budgets sind standardmäßig aktiviert:

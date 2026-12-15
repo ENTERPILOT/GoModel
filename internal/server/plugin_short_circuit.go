@@ -28,7 +28,10 @@ func shortCircuitOf(err error) *plugins.ShortCircuit {
 // syntheticMeta describes the resolved route for a response the gateway
 // produced itself.
 func syntheticMeta(workflow *core.Workflow, fallbackModel string) gateway.ExecutionMeta {
-	meta := gateway.ExecutionMeta{Model: resolvedModelFromWorkflow(workflow, fallbackModel)}
+	meta := gateway.ExecutionMeta{
+		Model:     resolvedModelFromWorkflow(workflow, fallbackModel),
+		Synthetic: true,
+	}
 	if workflow != nil {
 		meta.ProviderType = workflow.ProviderType
 		meta.ProviderName = gateway.ProviderNameFromWorkflow(workflow)

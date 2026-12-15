@@ -1,10 +1,10 @@
 ---
 title: "GoModel Pro"
 sidebarTitle: "Overview"
-description: "GoModel Pro adds licensed prompt compression, courtesy replies, intelligent routing, OIDC and SAML SSO, egress proxy pools, and secret manager vaults to the GoModel gateway. Try it free for 21 days."
+description: "GoModel Pro adds licensed prompt compression, courtesy replies, intelligent routing, OIDC and SAML SSO, RBAC, reseller billing, per-child quota templates, egress proxy pools, and secret manager vaults to the GoModel gateway. Try it free for 21 days."
 icon: "gem"
 tag: "Pro"
-keywords: ["GoModel Pro", "prompt compression", "courtesy replies", "intelligent routing", "OIDC", "SAML", "SSO", "quota templates", "egress proxy pools", "vaults", "license", "free trial"]
+keywords: ["GoModel Pro", "prompt compression", "courtesy replies", "intelligent routing", "OIDC", "SAML", "SSO", "RBAC", "billing", "quota templates", "egress proxy pools", "vaults", "license", "free trial"]
 ---
 
 ## What Pro is
@@ -12,7 +12,7 @@ keywords: ["GoModel Pro", "prompt compression", "courtesy replies", "intelligent
 GoModel Pro is the commercial distribution of GoModel. It uses the same
 gateway, configuration, providers, dashboard, and APIs as open-source
 GoModel, with licensed extensions for prompt compression, courtesy replies, intelligent routing,
-OIDC and SAML single sign-on, egress proxy pools, per-child quota templates,
+OIDC and SAML single sign-on, RBAC, reseller billing, egress proxy pools, per-child quota templates,
 and secret manager vaults.
 
 Without a valid license, the Pro binary starts as the open-source gateway and
@@ -33,7 +33,15 @@ address, limits are not quietly shared, and secrets are never left unresolved.
   </Card>
   <Card title="Roles (RBAC)" icon="shield-check" href="/pro/sso#roles">
     Give identity-provider groups the admin, auditor, or viewer role
-    over a user-path subtree. Not yet in a release.
+    over a user-path subtree.
+  </Card>
+  <Card title="Billing" icon="receipt" href="/pro/billing">
+    Per-customer markups by user path, budgets enforced on billed cost,
+    and CSV or JSON invoice exports.
+  </Card>
+  <Card title="Quota templates" icon="users" href="#quota-templates">
+    Define one budget or rate-limit rule on a parent user path and give
+    every direct child its own independent limit.
   </Card>
   <Card title="Intelligent routing" icon="route" href="/pro/intelligent-routing">
     Unified capability-aware tiering and live latency, health, and cost routing
@@ -55,11 +63,13 @@ address, limits are not quietly shared, and secrets are never left unresolved.
 
 ## Quota templates
 
-Per-child quota templates let one `user_path` budget definition apply
-independently to each direct child path instead of one shared subtree budget.
-Set `per_child: true` on a `budgets.user_paths` entry — see
-[Budgets](/features/budgets#dynamic-per-child-budgets) for YAML and
-environment-variable examples and matching rules. Without the
+Per-child quota templates let one `user_path` budget or rate-limit definition
+apply independently to each direct child path instead of one shared subtree
+limit. Set `per_child: true` on a `budgets.user_paths` or
+`rate_limits.user_paths` entry — see
+[Budgets](/features/budgets#dynamic-per-child-budgets) and
+[Rate limits](/features/rate-limits#how-matching-and-counting-work) for YAML
+and environment-variable examples and matching rules. Without the
 `quota_templates` entitlement, `per_child: true` in configuration aborts
 startup and admin API writes are rejected with 403
 `quota_templates_not_entitled`.

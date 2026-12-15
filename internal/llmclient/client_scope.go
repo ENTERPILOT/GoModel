@@ -311,12 +311,31 @@ func parseRetryAfter(err error) time.Duration {
 }
 
 func parseRetryAfterHeaders(headers http.Header) time.Duration {
+	if d := explicitRetryAfter(headers); d > 0 {
+		return d
+	}
+	for _, limit := range rateLimitWindows {
+		if d := durationHeader(headers, limit.reset); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// explicitRetryAfter reads the wait an upstream names outright:
+// retry-after-ms (OpenAI, Azure) or Retry-After in seconds or as an HTTP-date.
+func explicitRetryAfter(headers http.Header) time.Duration {
 	if len(headers) == 0 {
 		return 0
 	}
+	if raw := strings.TrimSpace(headers.Get("Retry-After-Ms")); raw != "" {
+		if ms, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && ms > 0 {
+			return floatDuration(ms, time.Millisecond)
+		}
+	}
 	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
 		if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
-			return time.Duration(secs * float64(time.Second))
+			return floatDuration(secs, time.Second)
 		}
 		if ts, parseErr := http.ParseTime(raw); parseErr == nil {
 			if d := time.Until(ts); d > 0 {
@@ -324,14 +343,35 @@ func parseRetryAfterHeaders(headers http.Header) time.Duration {
 			}
 		}
 	}
-	for _, key := range []string{"x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"} {
-		if raw := strings.TrimSpace(headers.Get(key)); raw != "" {
-			if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
-				return d
-			}
-		}
+	return 0
+}
+
+// durationHeader reads a reset header as a Go duration ("6m0s", as OpenAI
+// sends it) or as bare seconds ("42", as GoModel and others send it).
+func durationHeader(headers http.Header, key string) time.Duration {
+	raw := strings.TrimSpace(headers.Get(key))
+	if raw == "" {
+		return 0
+	}
+	if secs, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && secs > 0 {
+		return floatDuration(secs, time.Second)
+	}
+	if d, parseErr := time.ParseDuration(raw); parseErr == nil && d > 0 {
+		return d
 	}
 	return 0
+}
+
+// floatDuration converts a positive count of unit to a Duration, saturating
+// instead of overflowing: an out-of-range float-to-int conversion is
+// implementation-defined and can turn a huge Retry-After negative, which
+// would read as no hint at all.
+func floatDuration(count float64, unit time.Duration) time.Duration {
+	d := count * float64(unit)
+	if d >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(d)
 }
 
 // completeScope is the standard terminal step for a request that has passed
@@ -370,11 +410,11 @@ func (c *Client) failAfterRetries(scope requestScope) error {
 	return err
 }
 
-// waitForRetryAttempt sleeps for the per-attempt backoff (a no-op for
-// attempt 0) and finalises the scope if the context cancels mid-wait. The
+// waitForRetryAttempt sleeps for wait (see nextRetry; 0 before the first
+// attempt) and finalises the scope if the context cancels mid-wait. The
 // caller should return early when this returns a non-nil error.
-func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, attempt int) error {
-	if err := c.waitForRetry(ctx, attempt); err != nil {
+func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, wait time.Duration) error {
+	if err := c.waitForRetry(ctx, wait); err != nil {
 		c.finishRequest(scope, 0, err)
 		return err
 	}
@@ -425,13 +465,13 @@ func (c *Client) maxAttempts() int {
 	return maxAttempts
 }
 
-func (c *Client) waitForRetry(ctx context.Context, attempt int) error {
-	if attempt <= 0 {
+func (c *Client) waitForRetry(ctx context.Context, wait time.Duration) error {
+	if wait <= 0 {
 		return nil
 	}
 	// A stopped timer releases its resources immediately; time.After would
 	// keep the timer alive until it fires even after the context is cancelled.
-	timer := time.NewTimer(c.calculateBackoff(attempt))
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

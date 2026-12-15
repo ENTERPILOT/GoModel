@@ -150,6 +150,21 @@
   "usage_interval_yearly": "Jährlich",
   "usage_loading": "Nutzung wird geladen",
   "usage_title": "Nutzungsanalyse",
+  "usage_retention_help_label": "Hilfe zur Aufbewahrung",
+  "usage_retention_help": "Um die Aufbewahrungsdauer zu ändern, setze USAGE_RETENTION_DAYS (Umgebungsvariable) oder usage.retention_days (config.yaml) und starte das Gateway neu. Der Standardwert ist 90 Tage; 0 bewahrt Nutzungs-Logs dauerhaft auf. Bei MongoDB muss nach einer Änderung zusätzlich der bestehende TTL-Index auf timestamp angepasst oder entfernt werden.",
+  "usage_retention_prefix_indefinite": "Aufbewahrung der Nutzungs-Logs: ",
+  "usage_retention_prefix_days": "Aufbewahrung der Nutzungs-Logs: ",
+  "usage_retention_indefinitely": "unbefristet",
+  "usage_retention_days": [
+    {
+      "declarations": ["input count", "local count_plural = count: plural"],
+      "selectors": ["count_plural"],
+      "match": {
+        "count_plural=one": "{count} Tag",
+        "count_plural=*": "{count} Tage"
+      }
+    }
+  ],
   "usage_mode_label": "Nutzungsmodus",
   "usage_filters_label": "Filter für Nutzungsdaten",
   "usage_filter_model": "Nach Modell filtern",

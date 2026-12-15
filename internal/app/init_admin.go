@@ -406,18 +406,18 @@ func dashboardVirtualModelStrategies(engineStrategies, routePlugins []string) st
 	return strings.Join(strategies, ",")
 }
 
-func dashboardUsageRetentionDays(cfg *config.Config) string {
-	if cfg == nil {
-		return ""
-	}
-	return fmt.Sprintf("%d", cfg.Usage.RetentionDays)
-}
-
 func dashboardLoggingRetentionDays(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
 	return fmt.Sprintf("%d", cfg.Logging.RetentionDays)
+}
+
+func dashboardUsageRetentionDays(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", cfg.Usage.RetentionDays)
 }
 
 func usagePricingRecalculationConfigured(cfg *config.Config) bool {

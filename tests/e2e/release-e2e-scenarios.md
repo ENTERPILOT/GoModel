@@ -1195,7 +1195,7 @@ assert_chat_response_contains "$RESP_FILE" "anthropic" "QA_ALIAS_SONNET_OK"
 
 ### S26 Latest GPT reasoning on chat
 
-Checks that `reasoning` on `gpt-5-nano` via chat completions is accepted and
+Checks that `reasoning` on `gpt-5.4-nano` via chat completions is accepted and
 mapped to OpenAI's `reasoning_effort`. The generous `max_tokens` leaves room for
 reasoning before the final content.
 
@@ -1203,7 +1203,7 @@ reasoning before the final content.
 RESP_FILE="$QA_RUN_DIR/s26.chat.json"
 curl -fsS "$BASE_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5-nano","messages":[{"role":"user","content":"Reply with exactly QA_GPT5_REASONING_OK"}],"reasoning":{"effort":"low"},"max_tokens":2000}' \
+  -d '{"model":"gpt-5.4-nano","messages":[{"role":"user","content":"Reply with exactly QA_GPT5_REASONING_OK"}],"reasoning":{"effort":"low"},"max_tokens":2000}' \
   > "$RESP_FILE"
 jq '{model,provider,usage,answer:.choices[0].message.content}' "$RESP_FILE"
 assert_chat_response_contains "$RESP_FILE" "openai" "QA_GPT5_REASONING_OK"
@@ -1247,7 +1247,7 @@ Checks the preferred latest-GPT reasoning path.
 RESP_FILE="$QA_RUN_DIR/s29.responses.json"
 curl -fsS "$BASE_URL/v1/responses" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5-nano","input":"Reply with exactly QA_GPT5_RESP_REASONING_OK","reasoning":{"effort":"low"},"max_output_tokens":120}' \
+  -d '{"model":"gpt-5.4-nano","input":"Reply with exactly QA_GPT5_RESP_REASONING_OK","reasoning":{"effort":"low"},"max_output_tokens":120}' \
   > "$RESP_FILE"
 jq '{status,model,usage,output}' "$RESP_FILE"
 assert_responses_response_contains "$RESP_FILE" "openai" "QA_GPT5_RESP_REASONING_OK"
@@ -1475,12 +1475,20 @@ jq -e '.error.type == "invalid_request_error" and (.error.message | test("not re
 
 ### S46 Cancel OpenAI batch
 
-Cancels the newest OpenAI batch.
+Cancels the newest OpenAI batch. OpenAI answers a cancel that races the
+batch's own validating -> in_progress transition with `409` "Batch state changed
+while cancelling; please retry", so the cancel is retried a few times.
 
 ```bash
 BATCH_ID=$(curl -fsS "$BASE_URL/v1/batches?limit=10" | jq -er '.data[] | select(.provider=="openai") | .id' | head -n1)
-curl -fsS -X POST "$BASE_URL/v1/batches/$BATCH_ID/cancel" \
-  | jq -e --arg batch_id "$BATCH_ID" '.object == "batch" and .id == $batch_id and .provider == "openai" and (.status | type == "string" and length > 0)' >/dev/null
+F="$QA_RUN_DIR/s46.cancel.json"
+for _ in 1 2 3 4 5; do
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$BASE_URL/v1/batches/$BATCH_ID/cancel")
+  [ "$CODE" != 409 ] && break
+  sleep 1
+done
+assert_http_status 200 "$CODE" "$F"
+jq -e --arg batch_id "$BATCH_ID" '.object == "batch" and .id == $batch_id and .provider == "openai" and (.status | type == "string" and length > 0)' "$F" >/dev/null
 ```
 
 ### S47 Create inline Anthropic batch
@@ -9142,4 +9150,109 @@ for _ in $(seq 1 30); do
   sleep 0.1
 done
 assert_http_status 200 "$CODE" "$F"
+```
+
+## 47. Anthropic thinking with forced tools and sampling
+
+Post-v0.2.12 regressions for #1690. Claude rejects manual extended thinking
+(`thinking.type: "enabled"`) together with a forced `tool_choice`, and rejects a
+`temperature` other than 1 or a `top_p` below 0.95 while thinking. GoModel
+leaves manual thinking out when the tool use is forced, keeps adaptive thinking
+(it accepts forced tools), and drops the sampling values thinking rejects. These
+scenarios are read-only and rerunnable in any order.
+
+### S275 Reasoning plus a forced tool on a manual-thinking Claude model calls the tool
+
+Claude Haiku 4.5 uses manual thinking. Before #1690 Anthropic answered `400`
+"Thinking may not be enabled when tool_choice forces tool use".
+
+```bash
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+F="$QA_RUN_DIR/s275.json"
+for choice in '"required"' '{"type":"function","function":{"name":"get_weather"}}'; do
+  BODY=$(jq -nc --argjson tools "$TOOLS" --argjson choice "$choice" --arg q "Weather in Paris? $QA_SUFFIX" \
+    '{model:"anthropic/claude-haiku-4-5-20251001",max_tokens:3000,reasoning_effort:"high",tools:$tools,tool_choice:$choice,messages:[{role:"user",content:$q}]}')
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY")
+  assert_http_status 200 "$CODE" "$F"
+  jq -c '{finish: .choices[0].finish_reason, tool: .choices[0].message.tool_calls[0].function.name}' "$F"
+  jq -e '.choices[0].finish_reason == "tool_calls" and .choices[0].message.tool_calls[0].function.name == "get_weather"' "$F" >/dev/null
+done
+```
+
+### S276 Thinking drops a low temperature and top_p instead of failing
+
+```bash
+F="$QA_RUN_DIR/s276.json"
+for model in anthropic/claude-haiku-4-5-20251001 anthropic/claude-sonnet-4-6; do
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$model\",\"max_tokens\":3000,\"reasoning_effort\":\"low\",\"temperature\":0.2,\"top_p\":0.5,\"messages\":[{\"role\":\"user\",\"content\":\"What is 17*23? Answer with the number only. $QA_SUFFIX\"}]}")
+  assert_http_status 200 "$CODE" "$F"
+  jq -c --arg m "$model" '{model: $m, answer: .choices[0].message.content}' "$F"
+  jq -e '.choices[0].message.content | test("391")' "$F" >/dev/null
+done
+# top_p alone, without thinking, still reaches the model.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"anthropic/claude-haiku-4-5-20251001\",\"max_tokens\":50,\"top_p\":0.5,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK $QA_SUFFIX\"}]}")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S277 Adaptive thinking keeps working with a forced tool, on chat and Responses
+
+Claude Opus 4.8 uses adaptive thinking, which Anthropic accepts with forced
+tool use; the Responses path goes through the same translation.
+
+```bash
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+F="$QA_RUN_DIR/s277.json"
+BODY=$(jq -nc --argjson tools "$TOOLS" --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-opus-4-8",max_tokens:3000,reasoning_effort:"medium",tools:$tools,tool_choice:"required",messages:[{role:"user",content:$q}]}')
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.choices[0].message.tool_calls[0].function.name == "get_weather"' "$F" >/dev/null
+
+BODY=$(jq -nc --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-haiku-4-5-20251001",max_output_tokens:3000,reasoning:{effort:"high"},tool_choice:"required",tools:[{type:"function",name:"get_weather",parameters:{type:"object",properties:{city:{type:"string"}},required:["city"]}}],input:$q}')
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -c '[.output[].type]' "$F"
+jq -e 'any(.output[]; .type == "function_call" and .name == "get_weather")' "$F" >/dev/null
+```
+
+### S278 Streaming reasoning plus a forced tool streams the tool call
+
+```bash
+F="$QA_RUN_DIR/s278.sse"
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+BODY=$(jq -nc --argjson tools "$TOOLS" --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-haiku-4-5-20251001",stream:true,max_tokens:3000,reasoning_effort:"high",tools:$tools,tool_choice:"required",messages:[{role:"user",content:$q}]}')
+curl -fsS -N "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY" > "$F"
+grep -q '^data: \[DONE\]' "$F"
+grep '^data: {' "$F" | sed 's/^data: //' | jq -se '
+  any(.[]; .choices[0].delta.tool_calls[0].function.name? == "get_weather")
+  and any(.[]; .choices[0].finish_reason? == "tool_calls")
+  and all(.[]; .error == null)' >/dev/null
+```
+
+## 48. New providers
+
+### S279 AI/ML API and Atlara list their models when configured
+
+Post-v0.2.12 providers (#1744, #1772). Each prints `SKIPPED:` when its key is
+not configured on the main gateway, and fails when it is configured but cannot
+answer a chat call.
+
+```bash
+F="$QA_RUN_DIR/s279.json"
+curl -fsS "$BASE_URL/v1/models" > "$F"
+for provider in aimlapi atlara; do
+  MODEL=$(jq -r --arg p "$provider/" '[.data[] | select((.id | startswith($p)) and ((.metadata.modes // ["chat"]) | index("chat")))][0].id // empty' "$F")
+  if [ -z "$MODEL" ]; then
+    echo "SKIPPED: $provider has no models listed (not configured)"
+    continue
+  fi
+  CODE=$(curl -sS -o "$QA_RUN_DIR/s279.$provider.json" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$MODEL\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK $QA_SUFFIX\"}]}")
+  assert_http_status 200 "$CODE" "$QA_RUN_DIR/s279.$provider.json"
+  jq -e '.choices[0].message.content | length > 0' "$QA_RUN_DIR/s279.$provider.json" >/dev/null
+done
 ```
