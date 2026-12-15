@@ -106,7 +106,7 @@
   "usage_loading": "正在加载用量",
   "usage_title": "用量分析",
   "usage_retention_help_label": "保留期限帮助",
-  "usage_retention_help": "要更改保留期限，请设置 USAGE_RETENTION_DAYS（环境变量）或 usage.retention_days（config.yaml），然后重启网关。默认为 90 天；0 表示永久保留用量日志。",
+  "usage_retention_help": "要更改保留期限，请设置 USAGE_RETENTION_DAYS（环境变量）或 usage.retention_days（config.yaml），然后重启网关。默认为 90 天；0 表示永久保留用量日志。使用 MongoDB 时，更改此设置后还需更新或删除 timestamp 字段上已有的 TTL 索引。",
   "usage_retention_prefix_indefinite": "用量日志保留时间为",
   "usage_retention_prefix_days": "用量日志保留时间为",
   "usage_retention_indefinitely": "永久",
