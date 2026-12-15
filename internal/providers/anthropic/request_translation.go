@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -672,15 +673,24 @@ func relaxForcedToolChoice(choice *anthropicToolChoice, model string) (*anthropi
 // first mapping it onto shared chat semantics and then translating that semantic
 // request into Anthropic's native message payload.
 func convertResponsesRequestToAnthropic(req *core.ResponsesRequest) (*anthropicRequest, error) {
+	anthropicReq, _, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	return anthropicReq, err
+}
+
+func convertResponsesRequestToAnthropicWithToolNames(req *core.ResponsesRequest) (*anthropicRequest, *providers.ResponsesToolNameMap, error) {
 	if req == nil {
-		return nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
+		return nil, nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
 	}
 
-	chatReq, err := providers.ConvertResponsesRequestToChat(req)
+	chatReq, toolNames, err := providers.ConvertResponsesRequestToChatWithToolNames(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return convertToAnthropicRequest(chatReq)
+	anthropicReq, err := convertToAnthropicRequest(chatReq)
+	if err != nil {
+		return nil, nil, err
+	}
+	return anthropicReq, toolNames, nil
 }
 
 // convertDecodedBatchItemToAnthropic translates a canonical known batch item
@@ -712,7 +722,13 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 			if req.Stream {
 				return nil, core.NewInvalidRequestError("streaming is not supported for native batch", nil)
 			}
-			params, err := convertResponsesRequestToAnthropic(req)
+			if providers.ResponsesToolChoiceSelectsNamespaceTool(req.ToolChoice, req.Tools) {
+				return nil, core.NewInvalidRequestError("tool_choice selects a namespace tool, which Anthropic batches do not support", nil)
+			}
+			// Batch results cannot carry a tool-name map, so omit namespace tools.
+			batchReq := *req
+			batchReq.Tools = nonNamespaceTools(req.Tools)
+			params, err := convertResponsesRequestToAnthropic(&batchReq)
 			if err != nil {
 				return nil, err
 			}
@@ -725,6 +741,13 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 		Default: func(decoded *core.DecodedBatchItemRequest) (*anthropicRequest, error) {
 			return nil, core.NewInvalidRequestError(fmt.Sprintf("unsupported anthropic batch url: %s", decoded.Endpoint), nil)
 		},
+	})
+}
+
+func nonNamespaceTools(tools []map[string]any) []map[string]any {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool map[string]any) bool {
+		toolType, _ := tool["type"].(string)
+		return strings.TrimSpace(toolType) == "namespace"
 	})
 }
 
