@@ -37,6 +37,7 @@ class DateRangeStore {
   // watches it and fires its onchange, so the page reloads its data instead
   // of showing yesterday's numbers under today's dates.
   syncTick = $state(0);
+  #lastTodayKey = "";
 
   // init restores the saved window and keeps a today-anchored one current.
   // Call after timezone.init(), since "today" is timezone dependent.
@@ -128,8 +129,9 @@ class DateRangeStore {
   // its stored dates do not, so either rollover bumps syncTick for the host
   // refetch. Returns true when the visible window needs a refetch.
   syncToToday() {
-    const previousTodayKey = timezone.todayKey;
     const todayKey = timezone.syncToday();
+    const previousTodayKey = this.#lastTodayKey;
+    this.#lastTodayKey = todayKey;
     const dayRolledOver = Boolean(
       previousTodayKey && todayKey && previousTodayKey !== todayKey,
     );
