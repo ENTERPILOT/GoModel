@@ -721,6 +721,24 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabled(t *testing.T) {
 			wantThreshold: &threshold,
 		},
 		{
+			name:     "environment creates resilience when yaml has none",
+			env:      map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "false"},
+			raw:      map[string]config.RawProviderConfig{"openai": {Type: "openai", APIKey: "sk-yaml"}},
+			provider: "openai",
+			want:     &disabled,
+		},
+		{
+			name: "environment creates circuit breaker inside existing yaml resilience",
+			env:  map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "true"},
+			raw: map[string]config.RawProviderConfig{"openai": {
+				Type:       "openai",
+				APIKey:     "sk-yaml",
+				Resilience: &config.RawResilienceConfig{},
+			}},
+			provider: "openai",
+			want:     &enabled,
+		},
+		{
 			name:              "unset leaves breaker unspecified",
 			env:               map[string]string{"OPENAI_API_KEY": "sk-env"},
 			provider:          "openai",
