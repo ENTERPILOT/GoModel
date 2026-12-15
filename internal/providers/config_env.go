@@ -671,6 +671,9 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 	if values.empty() {
 		return nil
 	}
+	if values.invalid != nil {
+		return values.invalid
+	}
 
 	result := overlay.providers
 	candidates := envOverlayCandidates(result, providerType, source)
@@ -717,6 +720,9 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 func applySuffixedProviderEnvVars(overlay *providerOverlay, providerType string, spec DiscoveryConfig, source providerEnvSource, suffix string, values providerEnvValues) error {
 	if values.empty() {
 		return nil
+	}
+	if values.invalid != nil {
+		return values.invalid
 	}
 
 	targetKey := providerNameForEnvSuffix(source, suffix)

@@ -224,6 +224,10 @@ in YAML.
 `CIRCUIT_BREAKER_ENABLED` can also target one provider with
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` — for example,
 `OPENAI_CIRCUIT_BREAKER_ENABLED=false` or `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`.
+The provider-specific value overrides YAML for the matching provider. For a
+differently named YAML provider, a bare variable only fills fields not set in
+YAML. Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid
+values fail startup.
 
 ## YAML
 

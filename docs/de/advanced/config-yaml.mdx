@@ -323,6 +323,8 @@ aber keinen einzelnen Provider gezielt ansprechen. Die Feinabstimmung pro
 Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`;
 nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`.
+Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Werte
+verhindern den Start.
 
 ### Unvollständiges YAML belässt den Rest bei den Standardwerten
 
