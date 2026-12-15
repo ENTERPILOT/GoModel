@@ -1,7 +1,8 @@
 <script>
-  // Overview page: live token throughput, usage summary over the shared
-  // reporting window, cache meter, usage chart, activity calendar, request
-  // status/latency charts, and the providers overview grid.
+  // Overview page: live token throughput, the first-run checklist, usage
+  // summary over the shared reporting window, cache meter, usage chart,
+  // activity calendar, request status/latency charts, and the providers
+  // overview grid.
   import AuthBanner from "$lib/components/organisms/AuthBanner.svelte";
   import { untrack } from "svelte";
   import { router } from "$lib/stores/router.svelte.js";
@@ -16,6 +17,7 @@
   import ContributionCalendar from "./ContributionCalendar.svelte";
   import RequestStatsCharts from "./RequestStatsCharts.svelte";
   import ProviderStatusSection from "./ProviderStatusSection.svelte";
+  import GettingStarted from "./GettingStarted.svelte";
   import {
     providerStatusState,
     requestStatsState,
@@ -38,6 +40,10 @@
   const mcp = $derived(access.canGlobally("mcp:read"));
 
   function loadPage() {
+    // The checklist judges this visit (and this key) by its own answers, not
+    // by what the previous one left in the shared state.
+    providerStatusState.loadSucceeded = false;
+    calendarState.loadSucceeded = false;
     refetchWindow();
     if (usage) calendarState.fetch();
     if (providers) providerStatusState.fetch();
@@ -93,6 +99,11 @@
 
   {#if access.loaded && !usage && !requestStats && !providers && !mcp}
     <p class="empty-state">{m.access_overview_denied()}</p>
+  {/if}
+  <!-- The checklist is built on the provider list, so it needs the same
+       permission as the provider cards. -->
+  {#if providers}
+    <GettingStarted />
   {/if}
   <!-- The summary row carries the usage cards and the provider and MCP
        status cards; each shows under its own permission. -->
