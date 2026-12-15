@@ -89,24 +89,14 @@ selben Request funktionieren weiterhin normal.
 
 ## Namespace-Tools
 
-`namespace`-Tools sind keine gehosteten Tools: Sie gruppieren clientseitig
-ausgeführte Funktionen unter einem Namen, etwa Codex' `multi_agent_v1`
-(`spawn_agent`, `wait_agent` usw.) und MCP-Server-Namespaces (`mcp__t3_code`).
-Chat-übersetzte Provider flachen jedes Namespace-Mitglied zu einem normalen
-Chat-Completions-Function-Tool ab, mit deterministischem, kollisionssicherem
-Namen (z. B. `multi_agent_v1__spawn_agent`), der das Tool-Namen-Zeichensatz und
-die 64-Zeichen-Grenze des Providers respektiert und beim Kürzen einen Hash-Suffix
-ergänzt.
-
-Die Zuordnung pro Request stellt auf Nicht-Streaming- und Streaming-Responses
-`{"type":"function_call","name":"spawn_agent","namespace":"multi_agent_v1"}`
-wieder her, einschließlich aller Lifecycle-Events und der Terminal-Ausgabe.
-Wiedergegebene `function_call`-History-Items mit `namespace` werden mit demselben
-Schema abgeflacht, während `function_call_output` über `call_id` zugeordnet
-bleibt. Namespace-Einträge in `tool_choice` und `allowed_tools` werden auf die
-abgeflachten Namen abgebildet; eine Auswahl für ein weggelassenes oder nicht
-zugeordnetes Tool wird entfernt, und `parallel_tool_calls` bleibt erhalten,
-sofern Tools verbleiben.
+`namespace`-Tools sind keine gehosteten Tools, sondern clientseitig
+ausgeführte Funktionen wie `multi_agent_v1` (`spawn_agent`, `wait_agent`) oder
+`mcp__t3_code`. Chat-übersetzte Provider flachen jedes Mitglied zu einem
+normalen Function-Tool mit deterministischem, kollisionssicherem Namen
+(`namespace__name`, 64-Zeichen-Grenze mit Hash-Suffix) ab, stellen
+`namespace` bei Aufrufen und wiedergegebener History wieder her und bilden
+Namespace-Einträge in `tool_choice` / `allowed_tools` ab. Nicht zugeordnete
+Auswahlen werden entfernt.
 
 Das ist eine kontrollierte Einschränkung für gehostete Tools, keine Emulation.
 Insbesondere bedeutet eine Response eines Chat-übersetzten Providers nicht, dass

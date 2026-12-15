@@ -48,20 +48,13 @@ type OpenAIResponsesStreamConverter struct {
 // OpenAI-format SSE streams to Responses API format.
 func NewOpenAIResponsesStreamConverter(reader io.ReadCloser, model, provider string, toolNames ...*ResponsesToolNameMap) *OpenAIResponsesStreamConverter {
 	responseID := "resp_" + uuid.New().String()
-	state := NewResponsesOutputEventState(responseID)
-	for _, names := range toolNames {
-		if names != nil {
-			state.SetToolNames(names)
-			break
-		}
-	}
 	return &OpenAIResponsesStreamConverter{
 		reader:     reader,
 		model:      model,
 		provider:   provider,
 		responseID: responseID,
 		createdAt:  time.Now().Unix(),
-		output:     state,
+		output:     NewResponsesOutputEventState(responseID, toolNames...),
 		toolCalls:  make(map[int]*ResponsesOutputToolCallState),
 		buffer:     streaming.NewStreamBuffer(4096),
 		lineBuffer: streaming.NewStreamBuffer(1024),

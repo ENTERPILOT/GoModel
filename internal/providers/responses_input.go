@@ -39,14 +39,7 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 	}
 }
 
-func convertResponsesInputItems(items []any, maps ...*ResponsesToolNameMap) ([]core.Message, error) {
-	var toolNames *ResponsesToolNameMap
-	for _, candidate := range maps {
-		if candidate != nil {
-			toolNames = candidate
-			break
-		}
-	}
+func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
 	messages := make([]core.Message, 0, len(items))
 	var pendingAssistant *core.Message
 	var pendingReasoning string
@@ -346,9 +339,7 @@ func convertResponsesInputElement(item core.ResponsesInputElement, index int, to
 		if name == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
-		if namespace := strings.TrimSpace(item.Namespace); namespace != "" {
-			name = toolNames.Encode(namespace, name)
-		}
+		name = toolNames.Encode(item.Namespace, name)
 		callID := ResponsesFunctionCallCallID(item.CallID)
 		return core.Message{
 			Role:        "assistant",
@@ -416,9 +407,8 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 		if strings.TrimSpace(name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
-		if namespace, _ := item["namespace"].(string); strings.TrimSpace(namespace) != "" {
-			name = toolNames.Encode(strings.TrimSpace(namespace), strings.TrimSpace(name))
-		}
+		namespace, _ := item["namespace"].(string)
+		name = toolNames.Encode(namespace, name)
 		callID = ResponsesFunctionCallCallID(callID)
 		return core.Message{
 			Role:        "assistant",
@@ -452,7 +442,7 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 			Role:        "tool",
 			ToolCallID:  callID,
 			Content:     content,
-			ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "status", "output")),
+			ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "namespace", "status", "output")),
 		}, "function_call_output", nil
 	case "", "message":
 	case "reasoning":

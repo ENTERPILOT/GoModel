@@ -98,7 +98,7 @@ func anthropicResponsesUsagePayload(usage *anthropicUsage) map[string]any {
 
 // Responses sends a Responses API request to Anthropic (converted to messages format)
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
-	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	anthropicReq, err := convertResponsesRequestToAnthropic(req)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +116,12 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 		return nil, err
 	}
 
-	return convertAnthropicResponseToResponses(&anthropicResp, req.Model, toolNames), nil
+	return convertAnthropicResponseToResponses(&anthropicResp, req.Model, anthropicReq.toolNames), nil
 }
 
 // StreamResponses returns a raw response body for streaming Responses API (caller must close)
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
-	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	anthropicReq, err := convertResponsesRequestToAnthropic(req)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	}
 
 	// Return a reader that converts Anthropic SSE format to Responses API format
-	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName(), toolNames), nil
+	return newResponsesStreamConverter(stream, req.Model, p.responseProviderName(), anthropicReq.toolNames), nil
 }
 
 // responsesStreamConverter wraps an Anthropic stream and converts it to Responses API format
@@ -163,13 +163,6 @@ type responsesStreamConverter struct {
 
 func newResponsesStreamConverter(body io.ReadCloser, model, providerName string, toolNames ...*providers.ResponsesToolNameMap) *responsesStreamConverter {
 	responseID := "resp_" + uuid.New().String()
-	output := providers.NewResponsesOutputEventState(responseID)
-	for _, names := range toolNames {
-		if names != nil {
-			output.SetToolNames(names)
-			break
-		}
-	}
 	return &responsesStreamConverter{
 		reader:       bufio.NewReader(body),
 		body:         body,
@@ -177,7 +170,7 @@ func newResponsesStreamConverter(body io.ReadCloser, model, providerName string,
 		providerName: providerName,
 		responseID:   responseID,
 		createdAt:    time.Now().Unix(),
-		output:       output,
+		output:       providers.NewResponsesOutputEventState(responseID, toolNames...),
 		toolCalls:    make(map[int]*providers.ResponsesOutputToolCallState),
 		thinking:     newThinkingReplayState(),
 		buffer:       streaming.NewStreamBuffer(1024),

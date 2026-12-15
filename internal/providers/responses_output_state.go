@@ -68,12 +68,6 @@ type ResponsesOutputEventState struct {
 	toolNames *ResponsesToolNameMap
 }
 
-// SetToolNames attaches the per-request tool-name map used to restore
-// namespaced function calls on emitted function_call items.
-func (s *ResponsesOutputEventState) SetToolNames(toolNames *ResponsesToolNameMap) {
-	s.toolNames = toolNames
-}
-
 // indexedOutputItem is a rendered output item and its output_index.
 type indexedOutputItem struct {
 	index int
@@ -90,8 +84,8 @@ func finalStatusOrCompleted(status string) string {
 }
 
 // NewResponsesOutputEventState creates a new Responses output-item state manager.
-func NewResponsesOutputEventState(responseID string) *ResponsesOutputEventState {
-	return &ResponsesOutputEventState{responseID: responseID}
+func NewResponsesOutputEventState(responseID string, toolNames ...*ResponsesToolNameMap) *ResponsesOutputEventState {
+	return &ResponsesOutputEventState{responseID: responseID, toolNames: firstToolNames(toolNames)}
 }
 
 // WriteEvent renders one SSE event in Responses API format, stamping it with

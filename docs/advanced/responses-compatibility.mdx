@@ -84,21 +84,13 @@ Supported function tools in the same request continue to work normally.
 
 ## Namespace tools
 
-`namespace` tools are not hosted tools: they group client-executed functions
-under a name, such as Codex's `multi_agent_v1` (`spawn_agent`, `wait_agent`,
-and friends) and MCP server namespaces (`mcp__t3_code`). Chat-translated
-providers flatten each namespace member into a regular Chat Completions
-function tool using a deterministic, collision-safe name (for example
-`multi_agent_v1__spawn_agent`), keeping the provider's tool-name charset and
-64-character limit with a hash suffix when truncating.
-
-The per-request mapping restores `{"type":"function_call","name":"spawn_agent","namespace":"multi_agent_v1"}`
-on non-streaming and streaming responses, including every lifecycle event and
-the terminal output. Replayed `function_call` history items carrying a
-`namespace` are flattened with the same scheme, while `function_call_output`
-stays keyed by `call_id`. Namespaced `tool_choice` and `allowed_tools`
-entries map onto the flattened names; a choice for an omitted or unmapped tool
-is dropped, and `parallel_tool_calls` is kept whenever tools remain.
+`namespace` tools are not hosted tools: they are client-executed functions
+grouped under a name, such as `multi_agent_v1` (`spawn_agent`, `wait_agent`) or
+`mcp__t3_code`. Chat-translated providers flatten each member into a regular
+function tool with a deterministic, collision-safe name (`namespace__name`,
+64-character limit with a hash suffix), restore the `namespace` on calls and
+replayed history, and map namespaced `tool_choice` / `allowed_tools` entries.
+Unmapped choices are dropped.
 
 This is graceful capability degradation for hosted tools, not emulation. In
 particular, a response from a chat-translated provider does not imply that a web

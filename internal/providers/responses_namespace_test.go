@@ -384,6 +384,21 @@ func TestConvertResponsesRequestToChat_MapsNamespacedToolChoice(t *testing.T) {
 				}},
 			},
 		},
+		{
+			name: "allowed tools maps nested function namespace",
+			choice: map[string]any{
+				"type": "allowed_tools",
+				"tools": []any{
+					map[string]any{"type": "function", "function": map[string]any{"name": "spawn_agent", "namespace": "multi_agent_v1"}},
+				},
+			},
+			wantChoice: map[string]any{
+				"type": "allowed_tools",
+				"allowed_tools": map[string]any{"tools": []any{
+					map[string]any{"type": "function", "function": map[string]any{"name": "multi_agent_v1__spawn_agent"}},
+				}},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -514,4 +529,98 @@ func (p *funcChatProvider) StreamChatCompletion(_ context.Context, req *core.Cha
 		return io.NopCloser(strings.NewReader("data: [DONE]\n\n")), nil
 	}
 	return p.stream(req)
+}
+
+func TestConvertResponsesRequestToChatWithToolNames_NilRequest(t *testing.T) {
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(nil)
+	require.Error(t, err)
+	assert.Nil(t, chatReq)
+	assert.Nil(t, toolNames)
+}
+
+func TestConvertResponsesRequestToChat_PropagatesTextMergeError(t *testing.T) {
+	_, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model:       "test-model",
+		Input:       "Hello",
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"bad": json.RawMessage("{")}),
+		Text:        map[string]any{"verbosity": "low"},
+	})
+	require.Error(t, err)
+}
+
+func TestConvertResponsesRequestToChat_SupportsMapInputHistory(t *testing.T) {
+	chatReq, err := ConvertResponsesRequestToChat(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: []map[string]any{
+			{"type": "message", "role": "user", "content": "Hello"},
+		},
+		Tools: codexNamespaceTools(),
+	})
+	require.NoError(t, err)
+	require.Len(t, chatReq.Messages, 1)
+	assert.Equal(t, "user", chatReq.Messages[0].Role)
+}
+
+func TestConvertResponsesRequestToChat_NamespaceEdgeCases(t *testing.T) {
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: "Hello",
+		Tools: []map[string]any{
+			{
+				"type": "namespace",
+				"name": "multi_agent_v1",
+				"tools": []map[string]any{
+					{"name": "untyped_member", "parameters": map[string]any{"type": "object"}},
+					{},
+					{"type": "custom", "name": "ignored_custom"},
+				},
+			},
+			{
+				"type": "namespace",
+				"name": "empty_namespace",
+				"tools": []any{
+					map[string]any{"type": "function", "name": "   "},
+					map[string]any{"type": "function", "name": "ok"},
+				},
+			},
+			{
+				"type":  "namespace",
+				"name":  "   ",
+				"tools": []any{map[string]any{"type": "function", "name": "ignored"}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"multi_agent_v1__untyped_member", "empty_namespace__ok"}, chatToolNames(chatReq.Tools))
+	decoded, ok := toolNames.Decode("multi_agent_v1__untyped_member")
+	require.True(t, ok)
+	assert.Equal(t, ResponsesToolName{Namespace: "multi_agent_v1", Name: "untyped_member"}, decoded)
+}
+
+func TestConvertResponsesRequestToChat_NamespaceNameCollisionFallback(t *testing.T) {
+	const namespace, name = "multi_agent_v1", "spawn_agent"
+	base := namespace + "__" + name
+	firstHash := base + "_" + toolNameHash(namespace, name)
+	want := firstHash + "1"
+
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(&core.ResponsesRequest{
+		Model: "test-model",
+		Input: "Hello",
+		Tools: []map[string]any{
+			{"type": "function", "name": base, "parameters": map[string]any{"type": "object"}},
+			{"type": "function", "name": firstHash, "parameters": map[string]any{"type": "object"}},
+			{
+				"type": "namespace",
+				"name": namespace,
+				"tools": []any{
+					map[string]any{"type": "function", "name": name, "parameters": map[string]any{"type": "object"}},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, chatToolNames(chatReq.Tools), want)
+	decoded, ok := toolNames.Decode(want)
+	require.True(t, ok)
+	assert.Equal(t, ResponsesToolName{Namespace: namespace, Name: name}, decoded)
 }

@@ -672,24 +672,20 @@ func relaxForcedToolChoice(choice *anthropicToolChoice, model string) (*anthropi
 // first mapping it onto shared chat semantics and then translating that semantic
 // request into Anthropic's native message payload.
 func convertResponsesRequestToAnthropic(req *core.ResponsesRequest) (*anthropicRequest, error) {
-	anthropicReq, _, err := convertResponsesRequestToAnthropicWithToolNames(req)
-	return anthropicReq, err
-}
-
-func convertResponsesRequestToAnthropicWithToolNames(req *core.ResponsesRequest) (*anthropicRequest, *providers.ResponsesToolNameMap, error) {
 	if req == nil {
-		return nil, nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
+		return nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
 	}
 
 	chatReq, toolNames, err := providers.ConvertResponsesRequestToChatWithToolNames(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	anthropicReq, err := convertToAnthropicRequest(chatReq)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return anthropicReq, toolNames, nil
+	anthropicReq.toolNames = toolNames
+	return anthropicReq, nil
 }
 
 // convertDecodedBatchItemToAnthropic translates a canonical known batch item
