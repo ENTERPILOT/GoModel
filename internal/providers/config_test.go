@@ -1956,3 +1956,44 @@ func mustResolveProviders(t *testing.T, raw map[string]config.RawProviderConfig,
 	require.NoError(t, err)
 	return resolved, filtered
 }
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedIgnoredValue(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		raw  map[string]config.RawProviderConfig
+		want string
+	}{
+		{
+			name: "unsuffixed with several providers",
+			env:  map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			raw: map[string]config.RawProviderConfig{
+				"alpha": {Type: "openai"},
+				"beta":  {Type: "openai"},
+			},
+			want: "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+		{
+			name: "unsuffixed provider missing required base URL",
+			env:  map[string]string{"LLMD_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			want: "LLMD_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+		{
+			name: "suffixed provider has a different type",
+			env:  map[string]string{"OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			raw:  map[string]config.RawProviderConfig{"openai-eu": {Type: "anthropic"}},
+			want: "OPENAI_EU_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			_, _, err := applyProviderEnvVars(t.Context(), nil, tt.raw, testDiscoveryConfigs, os.Environ())
+			require.ErrorContains(t, err, tt.want)
+			require.NotContains(t, err.Error(), "maybe", "the value may have come from a secret reference")
+		})
+	}
+}
