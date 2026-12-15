@@ -38,7 +38,8 @@ GoModel 的处理方式，请参阅[提供商故障模式](/zh/advanced/provider
 | `slow_call_threshold` | `0`（关闭） | 慢于此值的响应计为熔断器失败 |
 
 要禁用重试，请设置 `max_retries: 0`，每个请求只会尝试一次。要禁用熔断器，请设置
-`circuit_breaker.enabled: false`（或 `CIRCUIT_BREAKER_ENABLED=false`）；阈值会被保留但不再生效，
+`circuit_breaker.enabled: false`（或全局设置 `CIRCUIT_BREAKER_ENABLED=false`，或按提供商设置
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false`）；阈值会被保留但不再生效，
 因此重新开启后您的调优设置会恢复。设置 `failure_threshold: 0` 也会禁用熔断器。
 两个开关都可以全局设置或按提供商设置；当全局关闭熔断器时，按提供商设置 `enabled: true`
 可以为该提供商重新启用熔断器。
@@ -155,6 +156,10 @@ multipart 音频上传使用其显式指定的模型名称。
 | `CIRCUIT_BREAKER_TIMEOUT`           | duration | `30s`   | 熔断器保持打开状态多久后开始探测              |
 | `CIRCUIT_BREAKER_SLOW_CALL_THRESHOLD` | duration | `0`   | 慢于此值的响应计为失败；`0` 表示禁用 |
 
+`CIRCUIT_BREAKER_ENABLED` 也可按提供商设置：使用
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`，例如
+`OPENAI_CIRCUIT_BREAKER_ENABLED=false` 或 `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`。
+
 ## YAML
 
 全局 `resilience:` 块中提供相同的字段，并可按提供商覆盖：
@@ -201,7 +206,8 @@ providers:
 而全局部分又继承自内置默认值。
 
 <Note>
-  按提供商的调优**必须**通过 YAML 设置。环境变量只设置全局默认值，
+  大多数按提供商的调优**必须**通过 YAML 设置。环境变量设置全局默认值；
+  只有 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` 可以单独开关某个提供商的熔断器。
   `RETRY_MAX_RETRIES` 无法针对单个提供商。请参阅
   [config.yaml 注意事项](/zh/advanced/config-yaml#注意事项)。
 </Note>
