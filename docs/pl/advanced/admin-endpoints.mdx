@@ -287,7 +287,7 @@ gatewaya, a kluczami zarządzać tylko na własnej ścieżce.
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
 | `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
-| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides`, `/admin/model-metadata-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
 | `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
@@ -1065,10 +1065,11 @@ Różni się to od standardowego endpointu `/v1/models`: wersja administracyjna 
 Zwraca źródła metadanych jednego modelu: scalone metadane, które serwuje gateway
 (`effective`), oraz każdą warstwę, z której zostały scalone. `provider` to dane, które
 provider zwrócił we własnej liście modeli, `catalog` to wpis z
-[ai-model-list](https://github.com/ENTERPILOT/ai-model-list), a
-`config` to nadpisanie metadanych w `config.yaml`; warstwa `null` nie ma żadnych informacji
+[ai-model-list](https://github.com/ENTERPILOT/ai-model-list),
+`config` to nadpisanie metadanych w `config.yaml`, a `dashboard` to nadpisanie metadanych
+zarządzane w dashboardzie; warstwa `null` nie ma żadnych informacji
 o modelu. `sources` wskazuje zwycięską warstwę dla każdego efektywnego pola
-(`config`, `provider`, `catalog` lub `inferred` dla trybów odgadniętych z
+(`dashboard`, `config`, `provider`, `catalog` lub `inferred` dla trybów odgadniętych z
 ID modelu). Kolejność pierwszeństwa opisuje strona [Metadane modeli](/pl/advanced/model-metadata).
 
 Strona **Models** w dashboardzie pobiera te dane po rozwinięciu wiersza. Nic
@@ -1089,6 +1090,7 @@ jest rozwiązywany na żądanie.
   "provider": { "context_window": 4096 },
   "catalog": { "display_name": "Gemma 3 4B IT", "modes": ["chat"], "context_window": 131072 },
   "config": { "display_name": "Gemma (local)" },
+  "dashboard": null,
   "sources": {
     "display_name": "config",
     "context_window": "provider",
@@ -1100,6 +1102,19 @@ jest rozwiązywany na żądanie.
 
 Zwraca `400`, gdy brakuje parametru, i `404`, gdy model nie jest
 zarejestrowany.
+
+### Endpointy nadpisań metadanych modeli
+
+| Metoda | Ścieżka | Opis |
+| ------ | ------- | ---- |
+| `GET` | `/admin/model-metadata-overrides` | Wszystkie zapisane nadpisania |
+| `PUT` | `/admin/model-metadata-overrides` | Tworzy lub zastępuje nadpisanie dla jednego selektora `provider/model` |
+| `DELETE` | `/admin/model-metadata-overrides` | Usuwa jedno nadpisanie (`{"selector": "..."}`) |
+
+`metadata` przyjmuje `categories`, `capabilities` (`vision`, `audio_input`,
+`video_input`, `pdf_input`), `context_window` i `max_output_tokens`; `PUT`
+musi ustawić co najmniej jedno z nich. Zobacz
+[Metadane modeli](/pl/advanced/model-metadata#nadpisywanie-metadanych-w-dashboardzie).
 
 ### GET /admin/mcp-servers/catalog
 

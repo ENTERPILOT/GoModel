@@ -118,6 +118,10 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.PUT("/model-pricing-overrides", h.UpsertModelPricingOverride, gateway(ext.AdminModelsWrite))
 	g.DELETE("/model-pricing-overrides", h.DeleteModelPricingOverride, gateway(ext.AdminModelsWrite))
 
+	g.GET("/model-metadata-overrides", h.ListModelMetadataOverrides, gateway(ext.AdminModelsRead))
+	g.PUT("/model-metadata-overrides", h.UpsertModelMetadataOverride, gateway(ext.AdminModelsWrite))
+	g.DELETE("/model-metadata-overrides", h.DeleteModelMetadataOverride, gateway(ext.AdminModelsWrite))
+
 	// Giving a key admin or passthrough access, or taking it away, needs
 	// keys:grant_access besides keys:write: the two flag routes require both,
 	// and the create, import and api-access handlers check it for a write

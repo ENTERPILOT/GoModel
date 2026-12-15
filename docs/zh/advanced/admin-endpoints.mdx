@@ -213,7 +213,7 @@ SSO 会话等扩展身份遵循相同的规则：会话的用户路径就是它�
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
 | `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
-| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides`, `/admin/model-metadata-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
 | `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
@@ -828,8 +828,8 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 
 返回某个模型元数据的来源：网关对外提供的合并后元数据（`effective`）以及参与合并的每一层。`provider` 是提供商在其自身模型列表中报告的内容，`catalog` 是
 [ai-model-list](https://github.com/ENTERPILOT/ai-model-list) 中的条目，
-`config` 是 `config.yaml` 中的元数据覆盖；值为 `null` 的层表示该层对此模型一无所知。`sources` 指明每个有效字段胜出的层
-（`config`、`provider`、`catalog`，或 `inferred`，表示根据模型 ID 推断出的模式）。优先级参见[模型元数据](/zh/advanced/model-metadata)。
+`config` 是 `config.yaml` 中的元数据覆盖，`dashboard` 是在控制台中管理的元数据覆盖；值为 `null` 的层表示该层对此模型一无所知。`sources` 指明每个有效字段胜出的层
+（`dashboard`、`config`、`provider`、`catalog`，或 `inferred`，表示根据模型 ID 推断出的模式）。优先级参见[模型元数据](/zh/advanced/model-metadata)。
 
 控制台的 **Models** 页面在展开某一行时会获取此数据。不会为此额外存储任何内容：各层数据本就按模型保存，目录条目则按需解析。
 
@@ -847,6 +847,7 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   "provider": { "context_window": 4096 },
   "catalog": { "display_name": "Gemma 3 4B IT", "modes": ["chat"], "context_window": 131072 },
   "config": { "display_name": "Gemma (local)" },
+  "dashboard": null,
   "sources": {
     "display_name": "config",
     "context_window": "provider",
@@ -857,6 +858,19 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 ```
 
 缺少参数时返回 `400`，模型未注册时返回 `404`。
+
+### 模型元数据覆盖端点
+
+| 方法 | 路径 | 说明 |
+| ---- | ---- | ---- |
+| `GET` | `/admin/model-metadata-overrides` | 所有已存储的覆盖 |
+| `PUT` | `/admin/model-metadata-overrides` | 为一个 `provider/model` 选择器创建或替换覆盖 |
+| `DELETE` | `/admin/model-metadata-overrides` | 移除一个覆盖（`{"selector": "..."}`） |
+
+`metadata` 接受 `categories`、`capabilities`（`vision`、`audio_input`、
+`video_input`、`pdf_input`）、`context_window` 和 `max_output_tokens`；`PUT`
+必须至少设置其中一项。请参阅
+[模型元数据](/zh/advanced/model-metadata#在控制台中覆盖元数据)。
 
 ### GET /admin/mcp-servers/catalog
 

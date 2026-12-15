@@ -291,7 +291,7 @@ aber nur auf ihrem eigenen Pfad verwalten.
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
 | `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
-| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides`, `/admin/model-metadata-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
 | `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
@@ -1077,10 +1077,11 @@ Das unterscheidet sich vom Standard-Endpunkt `/v1/models`: Die Admin-Version ent
 Gibt zurück, woher die Metadaten eines Modells stammen: die zusammengeführten Metadaten, die das Gateway
 ausliefert (`effective`), und jede Ebene, aus der sie zusammengeführt wurden. `provider` ist das, was der
 Provider in seiner eigenen Modellliste gemeldet hat, `catalog` der Eintrag in
-[ai-model-list](https://github.com/ENTERPILOT/ai-model-list) und
-`config` die Metadaten-Überschreibung aus `config.yaml`; eine Ebene mit `null` weiß nichts
+[ai-model-list](https://github.com/ENTERPILOT/ai-model-list),
+`config` die Metadaten-Überschreibung aus `config.yaml` und `dashboard` der im Dashboard
+verwaltete Metadaten-Override; eine Ebene mit `null` weiß nichts
 über das Modell. `sources` nennt für jedes effektive Feld die maßgebliche Ebene
-(`config`, `provider`, `catalog` oder `inferred` für Modi, die aus der
+(`dashboard`, `config`, `provider`, `catalog` oder `inferred` für Modi, die aus der
 Modell-ID abgeleitet wurden). Die Rangfolge finden Sie unter [Modell-Metadaten](/de/advanced/model-metadata).
 
 Die Seite **Models** des Dashboards ruft diesen Endpunkt ab, wenn eine Zeile aufgeklappt wird. Dafür wird
@@ -1101,6 +1102,7 @@ wird bei Bedarf aufgelöst.
   "provider": { "context_window": 4096 },
   "catalog": { "display_name": "Gemma 3 4B IT", "modes": ["chat"], "context_window": 131072 },
   "config": { "display_name": "Gemma (local)" },
+  "dashboard": null,
   "sources": {
     "display_name": "config",
     "context_window": "provider",
@@ -1112,6 +1114,19 @@ wird bei Bedarf aufgelöst.
 
 Gibt `400` zurück, wenn ein Parameter fehlt, und `404`, wenn das Modell nicht
 registriert ist.
+
+### Endpunkte für Modell-Metadaten-Overrides
+
+| Methode | Pfad | Beschreibung |
+| ------- | ---- | ------------ |
+| `GET` | `/admin/model-metadata-overrides` | Alle gespeicherten Overrides |
+| `PUT` | `/admin/model-metadata-overrides` | Legt den Override für einen `provider/model`-Selektor an oder ersetzt ihn |
+| `DELETE` | `/admin/model-metadata-overrides` | Entfernt einen Override (`{"selector": "..."}`) |
+
+`metadata` akzeptiert `categories`, `capabilities` (`vision`, `audio_input`,
+`video_input`, `pdf_input`), `context_window` und `max_output_tokens`; ein `PUT`
+muss mindestens eines davon setzen. Siehe
+[Modell-Metadaten](/de/advanced/model-metadata#metadaten-im-dashboard-überschreiben).
 
 ### GET /admin/mcp-servers/catalog
 

@@ -7,12 +7,13 @@ keywords: ["metadane modeli", "model metadata", "cennik", "pricing", "okno konte
 
 Każdy model w katalogu ma metadane – cennik, okno kontekstu, maksymalną liczbę tokenów
 wyjściowych, możliwości i tryby (które decydują, czy pojawia się jako model czatu,
-embeddingów, obrazów czy audio). GoModel składa je z pięciu źródeł,
+embeddingów, obrazów czy audio). GoModel składa je z sześciu źródeł,
 od najsilniejszego:
 
 ```mermaid
 flowchart LR
-    A[Nadpisania cen] -->|tylko pola cennika| B[Metadane config.yaml]
+    A[Nadpisania cen] -->|tylko pola cennika| M[Nadpisania metadanych]
+    M -->|ustawione pola wygrywają| B[Metadane config.yaml]
     B -->|zadeklarowane pola wygrywają| C[Wykrywanie u providera]
     C -->|pola raportowane przez providera| D[Katalog ai-model-list]
     D -.->|wciąż brakujące tryby| E[Heurystyka ID]
@@ -23,12 +24,16 @@ flowchart LR
 1. **Nadpisania cen** – ustawiane dla każdego modelu na stronie **Models** w dashboardzie.
    Najwyższa warstwa, ale tylko dla pól cennika; nieustawione typy cen nadal są dziedziczone.
    Zobacz [Śledzenie kosztów](/pl/features/cost-tracking).
-2. **Metadane w `config.yaml`** – wpisy `providers.<name>.models` mogą dołączać
+2. **Nadpisania metadanych** – ustawiane dla każdego modelu w dashboardzie (zobacz
+   [poniżej](#nadpisywanie-metadanych-w-dashboardzie)): kategorie, akceptowane media
+   wejściowe, okno kontekstu i maksymalna liczba tokenów wyjściowych. Ustawione pola wygrywają
+   ze wszystkim poniżej; puste pola nadal są dziedziczone.
+3. **Metadane w `config.yaml`** – wpisy `providers.<name>.models` mogą dołączać
    `metadata` (`pricing`, `context_window`, `modes`, `capabilities`, …). Zadeklarowane
    pola wygrywają pole po polu ze wszystkim poniżej; pominięte pola są dziedziczone. To
    furtka dla modeli lokalnych: zadeklarowanie `modes: [embedding]` wyznacza też
    kategorię modelu.
-3. **Wykrywanie u providera** – większość providerów opisuje swoje modele na własnych
+4. **Wykrywanie u providera** – większość providerów opisuje swoje modele na własnych
    listach, a to, co provider mówi o własnym wdrożeniu, wygrywa z
    katalogiem pole po polu: nazwa wyświetlana, limity tokenów i flagi możliwości
    Anthropic; nazwa wyświetlana, opis, limity tokenów i obsługa thinking w Gemini
@@ -46,7 +51,7 @@ flowchart LR
    znaczenie dla serwerów self-hosted, gdzie działający proces jest jedynym źródłem,
    które może znać rzeczywiste okno kontekstu. Modele zadeklarowane przez skonfigurowane
    listy modeli pomijają ten krok.
-4. **Katalog modeli** – rejestr
+5. **Katalog modeli** – rejestr
    [`ai-model-list`](https://github.com/ENTERPILOT/ai-model-list),
    pobierany z `MODEL_LIST_URL` (domyślnie: `models.min.json` rejestru na
    GitHubie) przy starcie i przy każdym odświeżeniu katalogu. Dostarcza bogate
@@ -57,19 +62,49 @@ flowchart LR
    deklaruje `vision` (analogicznie `audio_input`, `video_input`, `pdf_input`),
    chyba że jego możliwości ustawiają ten klucz jawnie. Błędne lub brakujące dane najlepiej
    poprawić, wnosząc zmianę do rejestru; do natychmiastowej poprawki użyj nadpisania.
-5. **Heurystyka ID** – sprawdzenie nazwy w ostateczności dla modeli, które w ogóle
+6. **Heurystyka ID** – sprawdzenie nazwy w ostateczności dla modeli, które w ogóle
    nie mają trybów (typowe dla llama.cpp i LM Studio): ID zawierające `embed` lub
    pasujące do znanych rodzin embeddingów (`bge`, `e5`, `gte`, `minilm`) stają się
    modelami embeddingów, a ID zawierające `rerank` – modelami rerankingu. ID z przestrzenią
    nazw są dopasowywane po ostatnim segmencie ścieżki. W razie wątpliwości heurystyka
    niczego nie przypisuje.
 
+## Nadpisywanie metadanych w dashboardzie
+
+Gdy wykrywanie lub katalog mylą się co do modelu – model obrazów od providera zgodnego
+z OpenAI nie trafia do żadnej kategorii, model vision nie ma zaraportowanego wejścia
+obrazów, okno kontekstu w twoim wdrożeniu jest inne – popraw to na stronie **Models**.
+Akcja z ikoną suwaków w wierszu modelu otwiera edytor metadanych:
+
+- **Categories** decyduje, w których zakładkach model jest widoczny (generowanie tekstu,
+  embeddingi, obrazy, audio, wideo, narzędzia).
+- **Accepts images / audio / video / PDF** ustawia możliwości `vision`, `audio_input`,
+  `video_input` i `pdf_input` jako obsługiwane lub nieobsługiwane.
+- **Context window** i **Max output tokens** zastępują limity z katalogu.
+
+Zostaw pole puste (lub na **Inherit**), aby zachować wartość z warstw poniżej.
+Nadpisania są zapisywane w bazie danych gatewaya pod dokładnym selektorem
+`provider/model` i działają od razu – na stronie Models, w `GET /v1/models` i wszędzie
+w gatewayu, gdzie czytane są metadane modeli. Pozostałe repliki przejmują je w ciągu
+kilku sekund. Możesz je automatyzować przez `PUT /admin/model-metadata-overrides`:
+
+```bash
+curl -X PUT http://localhost:8080/admin/model-metadata-overrides \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"selector": "pollinations/flux", "metadata": {"categories": ["image"]}}'
+```
+
+`GET` zwraca listę nadpisań, a `DELETE` z `{"selector": "..."}` usuwa jedno z nich.
+Wybierz metadane w `config.yaml`, gdy wartość powinna trafić do kontroli wersji.
+
 ## Sprawdzanie, skąd pochodzi wartość
 
 Rozwiń wiersz na stronie **Models** w dashboardzie, aby zobaczyć efektywne
 metadane modelu wraz z warstwą, która dostarczyła każde pole, i przełącz panel na
-**Provider**, **Catalog** lub **Config**, aby zobaczyć pojedynczą warstwę. Te same
-dane zwraca
+**Provider**, **Catalog**, **Config** lub **Override**, aby zobaczyć pojedynczą warstwę.
+**Accepted input** zawsze wymienia obrazy, audio, wideo i PDF, wyszarzone, gdy żadne
+źródło ich nie raportuje. Te same dane zwraca
 [`GET /admin/models/metadata`](/pl/advanced/admin-endpoints#get-/admin/models/metadata).
 
 ## Na co wpływają metadane
@@ -88,7 +123,7 @@ dane zwraca
 
 Jeśli pobranie katalogu się nie powiedzie albo wdrożenie jest odcięte od sieci (air-gapped),
 gateway działa normalnie – brakuje tylko wartości domyślnych z katalogu (w tym cen
-z katalogu). Nadpisania cen, metadane z `config.yaml`, sygnały z wykrywania u providera
+z katalogu). Nadpisania cen i metadanych, metadane z `config.yaml`, sygnały z wykrywania u providera
 i heurystyka ID nadal obowiązują.
 
 `MODEL_LIST_URL` przyjmuje zarówno lokalny plik, jak i URL HTTP:

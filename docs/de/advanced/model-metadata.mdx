@@ -7,11 +7,12 @@ keywords: ["Modell-Metadaten", "model metadata", "Preise", "pricing", "Kontextfe
 
 Jedes Modell im Katalog trägt Metadaten – Preise, Kontextfenster, maximale Output-Tokens,
 Fähigkeiten und Modi (die entscheiden, ob es als Chat-, Embeddings-, Bild- oder Audiomodell
-erscheint). GoModel setzt sie aus fünf Quellen zusammen, die stärkste zuerst:
+erscheint). GoModel setzt sie aus sechs Quellen zusammen, die stärkste zuerst:
 
 ```mermaid
 flowchart LR
-    A[Preis-Overrides] -->|nur Preisfelder| B[config.yaml-Metadaten]
+    A[Preis-Overrides] -->|nur Preisfelder| M[Metadaten-Overrides]
+    M -->|gesetzte Felder haben Vorrang| B[config.yaml-Metadaten]
     B -->|deklarierte Felder haben Vorrang| C[Provider-Discovery]
     C -->|vom Provider gemeldete Felder| D[ai-model-list-Katalog]
     D -.->|noch fehlende Modi| E[ID-Heuristik]
@@ -22,12 +23,16 @@ flowchart LR
 1. **Preis-Overrides** – werden pro Modell auf der Seite **Models** im Dashboard festgelegt.
    Sie bilden die oberste Ebene, allerdings nur für Preisfelder; nicht gesetzte Preistypen werden
    weiterhin geerbt. Siehe [Kostenerfassung](/de/features/cost-tracking).
-2. **Metadaten in `config.yaml`** – Einträge unter `providers.<name>.models` können `metadata`
+2. **Metadaten-Overrides** – werden pro Modell im Dashboard festgelegt (siehe
+   [unten](#metadaten-im-dashboard-überschreiben)): Kategorien, akzeptierte Input-Medien,
+   Kontextfenster und maximale Output-Tokens. Gesetzte Felder haben Vorrang vor allen
+   darunterliegenden Ebenen; leere Felder werden weiterhin geerbt.
+3. **Metadaten in `config.yaml`** – Einträge unter `providers.<name>.models` können `metadata`
    anhängen (`pricing`, `context_window`, `modes`, `capabilities`, …). Deklarierte Felder haben
    Feld für Feld Vorrang vor allen darunterliegenden Ebenen; weggelassene Felder werden geerbt. Dies
    ist der Ausweg für lokale Modelle: Die Deklaration `modes: [embedding]` leitet zugleich die
    Kategorie des Modells ab.
-3. **Provider-Discovery** – die meisten Provider beschreiben ihre Modelle in eigenen Listings, und
+4. **Provider-Discovery** – die meisten Provider beschreiben ihre Modelle in eigenen Listings, und
    was ein Provider über sein eigenes Deployment angibt, hat Feld für Feld Vorrang vor dem Katalog:
    bei Anthropic Anzeigename, Token-Limits und Capability-Flags; bei Gemini Anzeigename,
    Beschreibung, Token-Limits und Thinking-Unterstützung (auch auf Vertex); bei Groq
@@ -43,7 +48,7 @@ flowchart LR
    Feature unter demselben Key beschreiben. Das ist vor allem bei self-hosted Servern wichtig, bei
    denen der laufende Prozess die einzige Quelle ist, die das tatsächliche Kontextfenster kennen
    kann. Modelle, die über konfigurierte Modelllisten deklariert sind, überspringen diesen Schritt.
-4. **Der Modellkatalog** – die Registry
+5. **Der Modellkatalog** – die Registry
    [`ai-model-list`](https://github.com/ENTERPILOT/ai-model-list), die beim Start und bei jeder
    Aktualisierung des Katalogs von `MODEL_LIST_URL` abgerufen wird (Standardwert: die Datei
    `models.min.json` der Registry auf GitHub). Sie liefert die umfangreichen Standardwerte – Preise,
@@ -54,18 +59,49 @@ flowchart LR
    `video_input`, `pdf_input`), sofern seine Fähigkeiten diesen Key nicht explizit setzen. Falsche
    oder fehlende Daten werden am besten durch einen Beitrag zur Registry korrigiert; für eine
    sofortige Korrektur verwenden Sie einen Override.
-5. **ID-Heuristik** – eine Namensprüfung als letztes Mittel für Modelle, die am Ende gar keine Modi
+6. **ID-Heuristik** – eine Namensprüfung als letztes Mittel für Modelle, die am Ende gar keine Modi
    haben (typisch für llama.cpp und LM Studio): IDs, die `embed` enthalten oder bekannten
    Embedding-Familien entsprechen (`bge`, `e5`, `gte`, `minilm`), werden zu Embedding-Modellen; IDs,
    die `rerank` enthalten, werden zu Reranking-Modellen. IDs mit Namensraum werden anhand ihres
    letzten Pfadsegments abgeglichen. Im Zweifel ordnet die Heuristik nichts zu.
 
+## Metadaten im Dashboard überschreiben
+
+Wenn Discovery oder Katalog bei einem Modell falsch liegen – ein Bildmodell eines
+OpenAI-kompatiblen Providers, das in keiner Kategorie erscheint, ein Vision-Modell, dessen
+Bild-Input nicht gemeldet wird, ein Kontextfenster, das in Ihrem Deployment abweicht –,
+korrigieren Sie das auf der Seite **Models**. Die Schieberegler-Aktion in einer Modellzeile
+öffnet den Metadaten-Editor:
+
+- **Categories** legt fest, unter welchen Tabs das Modell aufgeführt wird (Textgenerierung,
+  Embeddings, Bild, Audio, Video, Utility).
+- **Accepts images / audio / video / PDF** setzt die Fähigkeiten `vision`, `audio_input`,
+  `video_input` und `pdf_input` auf unterstützt oder nicht unterstützt.
+- **Context window** und **Max output tokens** ersetzen die Limits des Katalogs.
+
+Lassen Sie ein Feld leer (oder auf **Inherit**), um den Wert aus den darunterliegenden Ebenen
+zu behalten. Overrides werden in der Datenbank des Gateways gespeichert, unter dem exakten
+`provider/model`-Selektor, und gelten sofort – für die Seite Models, `GET /v1/models` und alles
+im Gateway, das Modell-Metadaten liest. Andere Replikate übernehmen sie innerhalb weniger
+Sekunden. Automatisieren lassen sie sich mit `PUT /admin/model-metadata-overrides`:
+
+```bash
+curl -X PUT http://localhost:8080/admin/model-metadata-overrides \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"selector": "pollinations/flux", "metadata": {"categories": ["image"]}}'
+```
+
+`GET` listet die Overrides auf, und `DELETE` mit `{"selector": "..."}` entfernt einen.
+Bevorzugen Sie Metadaten in `config.yaml`, wenn der Wert in die Versionsverwaltung gehört.
+
 ## Herkunft eines Werts prüfen
 
 Klappen Sie auf der Seite **Models** im Dashboard eine Zeile auf, um die effektiven Metadaten des
 Modells zusammen mit der Ebene zu sehen, die jedes Feld geliefert hat, und schalten Sie das Panel
-auf **Provider**, **Catalog** oder **Config** um, um eine einzelne Ebene für sich zu sehen. Dieselben
-Daten liefert
+auf **Provider**, **Catalog**, **Config** oder **Override** um, um eine einzelne Ebene für sich zu
+sehen. **Accepted input** führt immer Bilder, Audio, Video und PDF auf, abgeblendet, wenn keine
+Quelle sie meldet. Dieselben Daten liefert
 [`GET /admin/models/metadata`](/de/advanced/admin-endpoints#get-/admin/models/metadata).
 
 ## Worauf sich Metadaten auswirken
@@ -83,7 +119,7 @@ Daten liefert
 
 Wenn der Abruf des Katalogs fehlschlägt oder das Deployment air-gapped ist, läuft das Gateway
 normal weiter – es fehlen lediglich die vom Katalog gelieferten Standardwerte (einschließlich der
-Katalogpreise). Preis-Overrides, Metadaten in `config.yaml`, Signale aus der Provider-Discovery und
+Katalogpreise). Preis- und Metadaten-Overrides, Metadaten in `config.yaml`, Signale aus der Provider-Discovery und
 die ID-Heuristik gelten weiterhin.
 
 `MODEL_LIST_URL` akzeptiert neben einer HTTP-URL auch eine lokale Datei:
