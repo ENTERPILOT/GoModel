@@ -1,7 +1,7 @@
 # OpenCode Go Responses review fixes (PR #1300)
 
-Status: implementing (2026-12-15). Three open CodeRabbit threads on the OpenCode
-Go Responses routing work.
+Status: completed (2026-12-15). The three CodeRabbit threads on the OpenCode Go
+Responses routing work are resolved.
 
 ## Impact surfaces
 

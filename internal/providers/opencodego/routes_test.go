@@ -55,12 +55,31 @@ func TestModelRoutes_LookupHonorsContextWhileFetchInFlight(t *testing.T) {
 	assert.Nil(t, <-leader)
 }
 
+// doneCountingContext records when a lookup reaches its wait over the shared
+// fetch (lookup calls ctx.Done() only in that select), so the test can wait for
+// every caller before releasing the fetch.
+type doneCountingContext struct {
+	context.Context
+	done      chan struct{}
+	doneCalls atomic.Int32
+}
+
+func (c *doneCountingContext) Done() <-chan struct{} {
+	c.doneCalls.Add(1)
+	return c.done
+}
+
 // Concurrent lookups for an unknown model share one listing fetch instead of
-// each starting their own.
+// each starting their own. Every caller must be blocked on the shared fetch
+// before it is released; otherwise a follower arriving after the release would
+// read the populated cache and a single-flight bug would go unnoticed.
 func TestModelRoutes_ConcurrentLookupsShareOneFetch(t *testing.T) {
 	routes := &modelRoutes{}
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFetch()
 	var fetches atomic.Int32
 	fetch := func(context.Context) error {
 		if fetches.Add(1) == 1 {
@@ -71,14 +90,18 @@ func TestModelRoutes_ConcurrentLookupsShareOneFetch(t *testing.T) {
 		return nil
 	}
 	const callers = 8
+	ctx := &doneCountingContext{Context: context.Background(), done: make(chan struct{})}
 	results := make(chan []string, callers)
 	for range callers {
 		go func() {
-			results <- routes.lookup(context.Background(), "new-model", fetch)
+			results <- routes.lookup(ctx, "new-model", fetch)
 		}()
 	}
 	<-started
-	close(release)
+	require.Eventually(t, func() bool { return ctx.doneCalls.Load() >= callers },
+		2*time.Second, time.Millisecond,
+		"every caller must be blocked on the shared fetch before it is released")
+	releaseFetch()
 	for range callers {
 		assert.Equal(t, []string{"responses"}, <-results)
 	}
