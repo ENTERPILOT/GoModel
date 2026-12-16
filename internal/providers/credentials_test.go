@@ -144,6 +144,7 @@ func TestCredentialsService_UpsertRegistersAndRoutesImmediately(t *testing.T) {
 		Name:    "my-openai",
 		Type:    "test",
 		APIKeys: []string{"sk-test"},
+		ModelFilter: config.ModelFilter{Include: []string{"test-*"}},
 		Enabled: true,
 	})
 	require.NoError(t, err)
@@ -152,6 +153,26 @@ func TestCredentialsService_UpsertRegistersAndRoutesImmediately(t *testing.T) {
 	stored, err := store.Get(ctx, "my-openai")
 	require.NoError(t, err)
 	assert.Equal(t, "test", stored.Type)
+	assert.Equal(t, []string{"test-*"}, stored.ModelFilter.Include)
+}
+
+func TestCredentialsService_UpsertAppliesModelFilter(t *testing.T) {
+	ctx := t.Context()
+	factory := newCredentialsTestFactory(t)
+	registry := NewModelRegistry()
+	store := newFakeCredentialStore()
+
+	svc, err := NewCredentialsService(ctx, factory, registry, store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name:        "filtered",
+		Type:        "test",
+		APIKeys:     []string{"sk-test"},
+		ModelFilter: config.ModelFilter{Include: []string{"not-test-model"}},
+		Enabled:     true,
+	}))
+
+	assert.False(t, registry.Supports("filtered/test-model"))
 }
 
 // TestCredentialsService_UpsertSucceedsWhenTheProviderRejectsTheKey covers the

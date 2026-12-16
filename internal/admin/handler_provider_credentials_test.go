@@ -386,6 +386,21 @@ func TestUpsertProviderCredential_ModelsMode(t *testing.T) {
 	assert.Empty(t, fake.rows["router"].ModelsMode)
 }
 
+func TestUpsertProviderCredential_ModelFilter(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	h := newProviderCredentialsHandler(fake)
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"router","type":"openai","api_keys":["sk-real"],"model_filter":{"include":["*:free"],"exclude":["*-preview:free"],"max_price_per_mtok":0}}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	stored := fake.rows["router"]
+	assert.Equal(t, []string{"*:free"}, stored.ModelFilter.Include)
+	assert.Equal(t, []string{"*-preview:free"}, stored.ModelFilter.Exclude)
+	require.NotNil(t, stored.ModelFilter.MaxPricePerMtok)
+	assert.Zero(t, *stored.ModelFilter.MaxPricePerMtok)
+	assert.Equal(t, stored.ModelFilter, echotest.Decode[providerCredentialViewResponse](t, rec).ModelFilter)
+}
+
 func TestUpsertProviderCredential_RedactedKeyPreservesStoredValuePositionally(t *testing.T) {
 	fake := newProviderCredentialsAdminFake()
 	fake.rows["multi"] = providers.ManagedProviderCredential{

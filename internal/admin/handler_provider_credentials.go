@@ -104,6 +104,7 @@ type upsertProviderCredentialRequest struct {
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
+	ModelFilter config.ModelFilter `json:"model_filter,omitempty"`
 	// CircuitBreakerEnabled overrides the global circuit breaker for this
 	// provider. Null clears the override; omitted keeps the stored value.
 	CircuitBreakerEnabled optionalBoolField `json:"circuit_breaker_enabled,omitempty" swaggertype:"boolean" extensions:"x-nullable"`
@@ -159,6 +160,7 @@ type providerCredentialViewResponse struct {
 	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
 	Models     []string             `json:"models,omitempty"`
 	ModelsMode string               `json:"models_mode,omitempty"`
+	ModelFilter config.ModelFilter `json:"model_filter,omitempty"`
 	// CircuitBreakerEnabled is nil when the provider inherits the global
 	// circuit breaker setting.
 	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled" extensions:"x-nullable"`
@@ -410,6 +412,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
 		ModelsMode:               string(config.NormalizeConfiguredProviderModelsMode(config.ConfiguredProviderModelsMode(req.ModelsMode))),
+		ModelFilter:              req.ModelFilter.Normalize(),
 		CircuitBreakerEnabled:    req.CircuitBreakerEnabled.Value,
 		Enabled:                  enabled,
 	}
@@ -630,6 +633,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		ProxyURL:              redactProxy(cred),
 		Models:                cred.Models,
 		ModelsMode:            cred.ModelsMode,
+		ModelFilter:           cred.ModelFilter.Normalize(),
 		CircuitBreakerEnabled: cred.CircuitBreakerEnabled,
 		Enabled:               cred.Enabled,
 		Managed:               h.providerCredentials.IsManaged(cred.Name),
@@ -664,6 +668,7 @@ func (h *Handler) declaredProviderCredentialView(cfg providers.SanitizedProvider
 		APIVersion:            cfg.APIVersion,
 		Models:                cfg.Models,
 		ModelsMode:            cfg.ModelsMode,
+		ModelFilter:           cfg.ModelFilter.Normalize(),
 		CircuitBreakerEnabled: cfg.CircuitBreakerEnabled,
 		SessionStickyKeys:     cfg.SessionStickyKeys,
 		Billable:              cfg.Billable,

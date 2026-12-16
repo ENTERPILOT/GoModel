@@ -28,6 +28,7 @@ const (
 	CredentialFieldProxyURL                 = "proxy_url"
 	CredentialFieldModels                   = "models"
 	CredentialFieldModelsMode               = "models_mode"
+	CredentialFieldModelFilter              = "model_filter"
 )
 
 // CredentialField describes one field of a provider type's credential form.
@@ -104,7 +105,7 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 		fields = defaultCredentialFields(spec)
 	}
 	schema := CredentialSchema{Type: providerType, DefaultBaseURL: spec.DefaultBaseURL,
-		Fields: make([]CredentialField, 0, len(fields)+6)}
+		Fields: make([]CredentialField, 0, len(fields)+7)}
 	schema.Fields = append(schema.Fields, fields...)
 	for _, field := range fields {
 		if field.Name == CredentialFieldAPIKeys {
@@ -121,7 +122,8 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 			string(config.ConfiguredProviderModelsModeMerge),
 		}},
 		CredentialField{Name: CredentialFieldBillable, Advanced: true},
-		CredentialField{Name: CredentialFieldCircuitBreakerEnabled, Advanced: true})
+		CredentialField{Name: CredentialFieldCircuitBreakerEnabled, Advanced: true},
+		CredentialField{Name: CredentialFieldModelFilter, Advanced: true})
 	return schema
 }
 

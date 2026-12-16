@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/enterpilot/gomodel/config"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -30,6 +31,7 @@ type mongoCredentialDocument struct {
 	APIKeyProxyURLs          []string  `bson:"api_key_proxy_urls,omitempty"`
 	Models                   []string  `bson:"models,omitempty"`
 	ModelsMode               string    `bson:"models_mode,omitempty"`
+	ModelFilter              config.ModelFilter `bson:"model_filter,omitempty"`
 	SessionStickyKeys        *bool     `bson:"session_sticky_keys,omitempty"`
 	Billable                 *bool     `bson:"billable,omitempty"`
 	CircuitBreakerEnabled    *bool     `bson:"circuit_breaker_enabled,omitempty"`
@@ -122,6 +124,7 @@ func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProvide
 			"api_key_proxy_urls":          cred.APIKeyProxyURLs,
 			"models":                      cred.Models,
 			"models_mode":                 cred.ModelsMode,
+			"model_filter":                cred.ModelFilter.Normalize(),
 			"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
 			"billable":                    enabledByDefault(cred.Billable),
 			"circuit_breaker_enabled":     cred.CircuitBreakerEnabled,
@@ -215,6 +218,7 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		GCPScope:                 doc.GCPScope,
 		ProxyURL:                 doc.ProxyURL,
 		ModelsMode:               doc.ModelsMode,
+		ModelFilter:              doc.ModelFilter.Normalize(),
 		SessionStickyKeys:        doc.SessionStickyKeys,
 		Billable:                 doc.Billable,
 		CircuitBreakerEnabled:    doc.CircuitBreakerEnabled,

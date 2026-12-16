@@ -60,7 +60,7 @@
 
 <div class="form-field">
   <div class="form-field-label-row">
-    <label class="form-field-label" for={id}>
+    <label class="form-field-label" for={field.control === "model-filter" ? id + "-include" : id}>
       {field.label}
       {#if field.required}<span class="form-field-required" aria-hidden="true">*</span>{/if}
     </label>
@@ -167,6 +167,39 @@
     {/if}
   {:else if field.control === "models"}
     <ProviderModelsControl {id} invalid={Boolean(error)} {describedBy} />
+  {:else if field.control === "model-filter"}
+    <div class="provider-model-filter-fields">
+      <label class="form-field-label" for={id + "-include"}>{m.providers_model_filter_include()}</label>
+      <textarea
+        id={id + "-include"}
+        rows="3"
+        class="mono"
+        placeholder="*:free"
+        bind:value={providersConfig.form.model_filter.include}
+        oninput={onInput}
+      ></textarea>
+      <small class="form-hint">{m.providers_model_filter_patterns_hint()}</small>
+      <label class="form-field-label" for={id + "-exclude"}>{m.providers_model_filter_exclude()}</label>
+      <textarea
+        id={id + "-exclude"}
+        rows="3"
+        class="mono"
+        placeholder="*-preview:free"
+        bind:value={providersConfig.form.model_filter.exclude}
+        oninput={onInput}
+      ></textarea>
+      <label class="form-field-label" for={id + "-max-price"}>{m.providers_model_filter_max_price()}</label>
+      <input
+        id={id + "-max-price"}
+        type="number"
+        min="0"
+        step="any"
+        bind:value={providersConfig.form.model_filter.max_price_per_mtok}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={describedBy}
+        oninput={onInput}
+      />
+    </div>
   {:else if field.control === "select"}
     <select
       {id}
@@ -259,5 +292,10 @@
     font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .provider-model-filter-fields {
+    display: grid;
+    gap: 8px;
   }
 </style>

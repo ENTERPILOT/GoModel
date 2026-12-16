@@ -58,6 +58,17 @@ func TestValidateCredential_RequiredFields(t *testing.T) {
 			cred:   ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}},
 			schema: keyed,
 		},
+		{
+			name: "negative model filter price cap",
+			cred: ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}, ModelFilter: config.ModelFilter{MaxPricePerMtok: new(-1.0)}},
+			schema: keyed,
+			field: CredentialFieldModelFilter,
+		},
+		{
+			name: "zero model filter price cap",
+			cred: ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}, ModelFilter: config.ModelFilter{MaxPricePerMtok: new(0.0)}},
+			schema: keyed,
+		},
 	}
 
 	for _, tt := range tests {

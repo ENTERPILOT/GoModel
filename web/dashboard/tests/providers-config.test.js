@@ -318,6 +318,54 @@ test("providerCredentialFormFields splits a schema into primary and advanced", (
   assert.equal(advanced[1].control, "checkbox");
 });
 
+test("model_filter editor round-trips pattern lists and price cap", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  const form = providerCredentialRowToForm({
+    model_filter: {
+      include: ["*:free", "qwen/*"],
+      exclude: ["*-preview:free"],
+      max_price_per_mtok: 0,
+    },
+  });
+  assert.deepEqual(form.model_filter, {
+    include: "*:free\nqwen/*",
+    exclude: "*-preview:free",
+    max_price_per_mtok: "0",
+  });
+  const body = buildProviderCredentialPayload({
+    ...defaultProviderCredentialForm(),
+    name: "router",
+    type: "openai",
+    api_keys: [{ value: "sk-live" }],
+    model_filter: { include: "*:free, qwen/*", exclude: "*-preview:free", max_price_per_mtok: 0 },
+  }, schema);
+  assert.deepEqual(body.model_filter, {
+    include: ["*:free", "qwen/*"],
+    exclude: ["*-preview:free"],
+    max_price_per_mtok: 0,
+  });
+});
+
+test("model_filter rejects invalid price caps", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  for (const value of ["-1", "NaN", "Infinity"]) {
+    const form = {
+      ...defaultProviderCredentialForm(),
+      name: "router",
+      type: "openai",
+      api_keys: [{ value: "sk-live" }],
+      model_filter: { include: "", exclude: "", max_price_per_mtok: value },
+    };
+    assert.ok(validateProviderCredentialForm(form, "create", [], schema).model_filter);
+  }
+});
+
 test("billable defaults on, maps from the row, and is always sent when advertised", () => {
   assert.equal(defaultProviderCredentialForm().billable, true);
   assert.equal(providerCredentialRowToForm({ billable: false }).billable, false);

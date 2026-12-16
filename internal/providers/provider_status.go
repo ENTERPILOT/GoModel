@@ -43,6 +43,7 @@ type SanitizedProviderConfig struct {
 	BaseURL    string   `json:"base_url,omitempty"`
 	APIVersion string   `json:"api_version,omitempty"`
 	Models     []string `json:"models,omitempty"`
+	ModelFilter config.ModelFilter `json:"model_filter,omitempty"`
 	// ModelsMode is the provider's override of the global configured
 	// provider models mode; empty when the global mode applies.
 	ModelsMode string `json:"models_mode,omitempty"`
@@ -138,6 +139,7 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 			APIVersion:            strings.TrimSpace(cfg.APIVersion),
 			Models:                models,
 			ModelsMode:            string(cfg.ModelsMode),
+			ModelFilter:           cfg.ModelFilter.Normalize(),
 			CircuitBreakerEnabled: cfg.CircuitBreakerEnabled,
 			SessionStickyKeys:     cfg.SessionStickyKeys,
 			Billable:              cfg.Billable,
