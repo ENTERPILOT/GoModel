@@ -36,7 +36,7 @@ export const PENDING_ACCESS = Object.freeze({
 // sections.
 export const PAGE_REQUIREMENTS = Object.freeze({
   "providers-config": { permission: "providers:read", global: true },
-  models: { permission: "models:read", global: true },
+  models: { permission: "models:read" },
   requests: { permission: "request_logs:read" },
   usage: { permission: "usage:read" },
   budgets: { permission: "budgets:read" },

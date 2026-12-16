@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -42,6 +44,8 @@ type Handler struct {
 	pricingResolver     usage.PricingResolver
 	billing             usage.Billing
 	authKeys            *authkeys.Service
+	keyPolicy           ext.KeyPolicy
+	keyPolicyMu         sync.Mutex
 	users               *users.Service
 	virtualModels       *virtualmodels.Service
 	mcpServers          MCPServerAdmin
@@ -332,6 +336,29 @@ func WithProviderCredentials(service ProviderCredentialsAdmin) Option {
 func WithAuthKeys(service *authkeys.Service) Option {
 	return func(h *Handler) {
 		h.authKeys = service
+	}
+}
+
+// WithKeyPolicy installs an extension key policy consulted on auth key creation.
+func WithKeyPolicy(policy ext.KeyPolicy) Option {
+	return func(h *Handler) {
+		if isNilInterface(policy) {
+			policy = nil
+		}
+		h.keyPolicy = policy
+	}
+}
+
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
 	}
 }
 
