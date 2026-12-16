@@ -106,7 +106,7 @@ type upsertProviderCredentialRequest struct {
 	ModelsMode string `json:"models_mode,omitempty"`
 	// CircuitBreakerEnabled overrides the global circuit breaker for this
 	// provider. Null clears the override; omitted keeps the stored value.
-	CircuitBreakerEnabled optionalBoolField `json:"circuit_breaker_enabled,omitempty" swaggertype:"boolean"`
+	CircuitBreakerEnabled optionalBoolField `json:"circuit_breaker_enabled,omitempty" swaggertype:"boolean" extensions:"x-nullable"`
 	Enabled               *bool             `json:"enabled,omitempty"`
 }
 
@@ -161,7 +161,7 @@ type providerCredentialViewResponse struct {
 	ModelsMode string               `json:"models_mode,omitempty"`
 	// CircuitBreakerEnabled is nil when the provider inherits the global
 	// circuit breaker setting.
-	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled,omitempty"`
+	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled,omitempty" extensions:"x-nullable"`
 	Enabled               bool       `json:"enabled"`
 	Managed               bool       `json:"managed"`
 	CreatedAt             *time.Time `json:"created_at,omitempty"`
@@ -657,7 +657,6 @@ func redactCredentialValue(value string) string {
 // or service-account secrets, so those fields stay empty here by design —
 // there is nothing to redact because nothing sensitive was ever loaded.
 func (h *Handler) declaredProviderCredentialView(cfg providers.SanitizedProviderConfig) providerCredentialViewResponse {
-	circuitBreakerEnabled := cfg.Resilience.CircuitBreaker.Enabled
 	return providerCredentialViewResponse{
 		Name:                  cfg.Name,
 		Type:                  cfg.Type,
@@ -665,7 +664,7 @@ func (h *Handler) declaredProviderCredentialView(cfg providers.SanitizedProvider
 		APIVersion:            cfg.APIVersion,
 		Models:                cfg.Models,
 		ModelsMode:            cfg.ModelsMode,
-		CircuitBreakerEnabled: &circuitBreakerEnabled,
+		CircuitBreakerEnabled: cfg.CircuitBreakerEnabled,
 		SessionStickyKeys:     cfg.SessionStickyKeys,
 		Billable:              cfg.Billable,
 		ProxyURL:              cfg.ProxyURL,

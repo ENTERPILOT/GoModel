@@ -10816,7 +10816,8 @@ const docTemplate = `{
                 },
                 "circuit_breaker_enabled": {
                     "description": "CircuitBreakerEnabled is nil when the provider inherits the global\ncircuit breaker setting.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "created_at": {
                     "type": "string"
@@ -11479,7 +11480,8 @@ const docTemplate = `{
                 },
                 "circuit_breaker_enabled": {
                     "description": "CircuitBreakerEnabled overrides the global circuit breaker for this\nprovider. Null clears the override; omitted keeps the stored value.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "enabled": {
                     "type": "boolean"
