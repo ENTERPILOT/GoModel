@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">
-  GoModel - The AI gateway for coding agents
+  GoModel - The AI gateway for agents
 </h1>
 
 <p align="center">
@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  Run Claude Code, Codex, T3 Code, and every other coding agent your team uses through one self-hosted gateway - with per-developer keys, budgets, usage tracking, and failover. Your apps and official SDKs work through the same endpoint.
+  Run coding agents like Claude Code, Codex, and T3 Code - and the agents you build yourself - through one self-hosted gateway, with per-developer keys, budgets, usage tracking, and failover. Your apps and official SDKs work through the same endpoint.
 </p>
 
 <p align="center">
@@ -39,12 +39,12 @@
   (click on the animation ↑ to see the live demo)
 </p>
 
-## Why a gateway for coding agents
+## Why a gateway for agents
 
-This year, enterprises use AI through coding agents more than through hand-written SDK integrations. Every developer runs Claude Code or Codex for hours a day, and that traffic is where most of the spend, the risk, and the outages are. GoModel puts it behind one endpoint you control:
+This year, enterprises use AI through agents more than through plain SDK calls. Developers run coding agents like Claude Code or Codex for hours a day, and teams ship their own agents on the OpenAI Agents SDK, n8n, or OpenClaw. That traffic is where most of the spend, the risk, and the outages are. GoModel puts it behind one endpoint you control:
 
-- **One key per developer** - hand out GoModel keys instead of sharing provider keys, and revoke them in one place
-- **Budgets and rate limits** - cap spend and throughput per developer, team, or key
+- **One key per developer or agent** - hand out GoModel keys instead of sharing provider keys, and revoke them in one place
+- **Budgets and rate limits** - cap spend and throughput per developer, team, agent, or key
 - **Usage and cost per developer** - see who spends what, on which model, in which session
 - **Model access control** - choose which models each team's agents may use
 - **Warm prompt caches** - session keeping pins a long agent session to one provider and key
@@ -99,7 +99,7 @@ gomodel
 http://localhost:8080/admin/dashboard
 ```
 
-**Step 3:** Point your coding agent at GoModel
+**Step 3:** Point your agent at GoModel (Claude Code and Codex shown)
 
 **Claude Code**
 
@@ -135,9 +135,9 @@ curl http://localhost:8080/v1/responses \
   }'
 ```
 
-## Supported coding agents
+## Supported agents
 
-Step-by-step guides:
+Step-by-step guides for coding agents:
 
 - [Claude Code](https://gomodel.enterpilot.io/docs/guides/claude-code?utm_source=readme)
 - [Codex](https://gomodel.enterpilot.io/docs/guides/codex?utm_source=readme) (T3 Code uses the same Claude Code and Codex setup)
@@ -146,6 +146,12 @@ Step-by-step guides:
 - [Kimi Code CLI](https://gomodel.enterpilot.io/docs/guides/kimi-code-cli?utm_source=readme)
 - [Oh My Pi](https://gomodel.enterpilot.io/docs/guides/oh-my-pi?utm_source=readme)
 - [Cline, Roo Code, Kilo Code, and other OpenAI-compatible agents](https://gomodel.enterpilot.io/docs/guides/other-coding-agents?utm_source=readme)
+
+And for agent frameworks and platforms:
+
+- [OpenAI Agents SDK](https://gomodel.enterpilot.io/docs/guides/openai-agents-sdk?utm_source=readme)
+- [OpenClaw](https://gomodel.enterpilot.io/docs/guides/openclaw?utm_source=readme)
+- [n8n](https://gomodel.enterpilot.io/docs/guides/n8n?utm_source=readme)
 
 ## Apps and official SDKs
 
