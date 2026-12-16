@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,7 +56,7 @@ func TestSQLCredentialStoreReopenKeepsRows(t *testing.T) {
 			APIKeys:               []string{"sk-one"},
 			SessionStickyKeys:     &sticky,
 			CircuitBreakerEnabled: &circuitBreakerEnabled,
-			ModelFilter: config.ModelFilter{Include: []string{"*:free"}, Exclude: []string{"*-preview"}, MaxPricePerMtok: &maxPrice},
+			ModelFilter:           config.ModelFilter{Include: []string{"*:free"}, Exclude: []string{"*-preview"}, MaxPricePerMtok: &maxPrice},
 			Enabled:               true,
 		})
 		require.NoError(t, err)
@@ -97,5 +98,18 @@ func TestCredentialStore_ModelFilterRoundTrip(t *testing.T) {
 		assert.Equal(t, want.Exclude, got.ModelFilter.Exclude)
 		require.NotNil(t, got.ModelFilter.MaxPricePerMtok)
 		assert.Zero(t, *got.ModelFilter.MaxPricePerMtok)
+	})
+}
+
+func TestSQLCredentialStoreUpsertRejectsInvalidModelFilterPrice(t *testing.T) {
+	runSQLCredentialStoreTest(t, func(t *testing.T, store *SQLCredentialStore, _ sqlx.DB) {
+		maxPrice := math.NaN()
+		err := store.Upsert(context.Background(), ManagedProviderCredential{
+			Name:        "router",
+			Type:        "openai",
+			ModelFilter: config.ModelFilter{MaxPricePerMtok: &maxPrice},
+		})
+		require.ErrorContains(t, err, "encode provider model filter")
+		require.ErrorContains(t, err, "unsupported value: NaN")
 	})
 }
