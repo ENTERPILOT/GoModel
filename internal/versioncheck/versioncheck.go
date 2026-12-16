@@ -106,6 +106,7 @@ type Checker struct {
 
 	mu            sync.Mutex
 	latest        string
+	latestRelease string
 	latestEdge    string
 	checkedAt     time.Time
 	lastScheduled time.Time
@@ -306,12 +307,13 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	if edge.err == nil && c.edgeURL != "" {
-		if c.latestEdge == "" || IsNewer(c.latestEdge, edge.version) {
-			c.latestEdge = edge.version
-		}
+	if release.err == nil && (c.latestRelease == "" || IsNewer(c.latestRelease, release.version)) {
+		c.latestRelease = release.version
 	}
-	c.latest = chooseLatest(c.cfg.Version, release.version, c.latestEdge)
+	if edge.err == nil && c.edgeURL != "" && (c.latestEdge == "" || IsNewer(c.latestEdge, edge.version)) {
+		c.latestEdge = edge.version
+	}
+	c.latest = chooseLatest(c.cfg.Version, c.latestRelease, c.latestEdge)
 	c.checkedAt = now
 	c.mu.Unlock()
 	return c.Status(), nil

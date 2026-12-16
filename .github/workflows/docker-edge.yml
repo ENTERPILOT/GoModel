@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   docker-edge:
-    name: Build and push edge image
+    name: Build, push, and publish edge image
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -23,10 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: docker-edge
-      cancel-in-progress: true
-    outputs:
-      version: ${{ steps.build_meta.outputs.version }}
-      commit: ${{ steps.build_meta.outputs.commit }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -125,7 +122,7 @@ jobs:
         with:
           images: ${{ steps.build_meta.outputs.image }}
 
-      - name: Build and push edge image
+      - name: Build, push, and publish edge image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -142,41 +139,20 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  publish-edge-manifest:
-    name: Publish edge version manifest
-    runs-on: ubuntu-latest
-    concurrency:
-      group: docker-edge
-      cancel-in-progress: true
-    needs: docker-edge
-    steps:
-      - name: Checkout source repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ github.repository }}
-          ref: main
-          path: source
-          persist-credentials: false
-
-      - name: Verify source is current
-        env:
-          COMMIT_SHA: ${{ needs.docker-edge.outputs.commit }}
-        run: |
-          set -euo pipefail
-          git -C source fetch --no-tags origin main
-          expected_sha="$(git -C source rev-parse refs/remotes/origin/main)"
-          [[ "$COMMIT_SHA" == "$expected_sha" ]] || { echo "::error::Edge build is stale; a newer main commit exists"; exit 1; }
-
       # The manifest is a one-line edge.txt in the website repository, not an
-      # artifact: it has to stay downloadable until the next edge build.
+      # artifact: it has to stay downloadable until the next edge build. It is
+      # published in the same serialized job as the image so the two cannot
+      # diverge when main advances during a build.
       - name: Checkout website repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ENTERPILOT/gomodel.enterpilot.io
           ssh-key: ${{ secrets.WEBSITE_PUSH_KEY }}
+          path: website
 
       - name: Publish edge.txt
+        working-directory: website
         env:
-          VERSION: ${{ needs.docker-edge.outputs.version }}
+          VERSION: ${{ steps.build_meta.outputs.version }}
         run: |
           ./scripts/publish-version.sh edge "$VERSION"

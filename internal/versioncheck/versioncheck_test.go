@@ -149,6 +149,8 @@ func TestChooseLatest(t *testing.T) {
 		{"newer release base wins", "1.2.3+edge.100.abc1234", "1.2.4", "1.2.3+edge.101.def5678", "1.2.4"},
 		{"later RC edge wins over earlier RC release", "1.0.0-rc1+edge.100.abc1234", "1.0.0-rc1", "1.0.0-rc2+edge.101.def5678", "1.0.0-rc2+edge.101.def5678"},
 		{"stable release wins over RC edge", "1.0.0-rc1+edge.100.abc1234", "1.0.0", "1.0.0-rc2+edge.101.def5678", "1.0.0"},
+		{"stable edge wins over RC release", "1.0.0-rc1+edge.100.abc1234", "1.0.0-rc1", "1.0.0+edge.101.def5678", "1.0.0+edge.101.def5678"},
+		{"later RC release wins over earlier RC edge", "1.0.0-rc2+edge.100.abc1234", "1.0.0-rc2", "1.0.0-rc1+edge.101.def5678", "1.0.0-rc2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,6 +240,67 @@ func TestRefreshDoesNotOverwriteCachedEdgeWithOlderManifest(t *testing.T) {
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
 	require.Equal(t, "0.2.13+edge.101.abc1234", status.Latest)
+}
+
+func TestRefreshPreservesCachedReleaseWhenManifestFails(t *testing.T) {
+	failRelease := false
+	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	checker, _ := newTestChecker(t, Config{
+		Version: "0.2.13+edge.100.abc1234",
+		Now:     func() time.Time { return now },
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "core.txt") {
+			if failRelease {
+				http.Error(w, "unavailable", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte("0.2.14"))
+			return
+		}
+		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
+	failRelease = true
+	now = now.Add(2 * minRefreshInterval)
+
+	status, err = checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
+	require.True(t, status.UpdateAvailable)
+}
+
+func TestRefreshFallsBackToEdgeWhenReleaseManifestFails(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "core.txt") {
+			http.Error(w, "unavailable", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
+	require.True(t, status.UpdateAvailable)
+}
+
+func TestRefreshDoesNotOverwriteCachedReleaseWithOlderManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("0.2.13"))
+	})
+
+	checker.mu.Lock()
+	checker.latestRelease = "0.2.14"
+	checker.latest = checker.latestRelease
+	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	checker.mu.Unlock()
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
 }
 
 func TestRefreshEdgeManifestConsumesTwoBudgetRequests(t *testing.T) {
