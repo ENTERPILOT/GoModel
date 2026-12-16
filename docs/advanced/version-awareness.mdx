@@ -41,8 +41,8 @@ Edge builds are published after successful CI runs on `main`; a newer run may
 supersede an older run before it publishes. They keep the last release number
 in the `X.Y.Z` prefix, so a newer stable release still wins the comparison,
 and use the edge count only to order builds from the same release. When the
-published edge build matches the running edge build, the edge version is
-reported as latest instead of the plain release with the same base.
+published edge build uses the same release base as the latest release, the
+edge version is reported as latest instead of the plain release.
 
 ## When it runs
 

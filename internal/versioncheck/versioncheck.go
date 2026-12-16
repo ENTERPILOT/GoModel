@@ -400,6 +400,9 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 	if !edgeOk {
 		return releaseLatest
 	}
+	if !isEdgeVersion(edgeLatest) {
+		return releaseLatest
+	}
 	if cmp := compareReleaseNumbers(releaseNumbers, edgeNumbers); cmp != 0 {
 		if cmp > 0 {
 			return releaseLatest
@@ -418,12 +421,7 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 		}
 		return releaseLatest
 	}
-	currentEdge, _ := parseEdgeCount(current)
-	latestEdge, ok := parseEdgeCount(edgeLatest)
-	if ok && latestEdge >= currentEdge {
-		return edgeLatest
-	}
-	return releaseLatest
+	return edgeLatest
 }
 
 func (c *Checker) fetch(ctx context.Context, rawURL string, beacon Beacon) (string, error) {
