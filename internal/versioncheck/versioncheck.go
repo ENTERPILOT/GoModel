@@ -290,6 +290,11 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	if edgeResult != nil {
 		edge = <-edgeResult
 	}
+	if release.err == nil {
+		if _, _, ok := parseVersion(release.version); !ok {
+			release.err = fmt.Errorf("version manifest did not contain a version")
+		}
+	}
 	if edge.err == nil && c.edgeURL != "" {
 		if _, _, ok := parseVersion(edge.version); !ok || !isEdgeVersion(edge.version) {
 			edge.err = fmt.Errorf("edge version manifest did not contain an edge version")
@@ -307,7 +312,7 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	if release.err == nil && (c.latestRelease == "" || IsNewer(c.latestRelease, release.version)) {
+	if release.err == nil {
 		c.latestRelease = release.version
 	}
 	if edge.err == nil && c.edgeURL != "" && (c.latestEdge == "" || IsNewer(c.latestEdge, edge.version)) {
@@ -409,7 +414,7 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 	}
 	currentEdge, _ := parseEdgeCount(current)
 	latestEdge, ok := parseEdgeCount(edgeLatest)
-	if ok && latestEdge > currentEdge {
+	if ok && latestEdge >= currentEdge {
 		return edgeLatest
 	}
 	return releaseLatest

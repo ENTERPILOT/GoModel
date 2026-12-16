@@ -24,6 +24,7 @@ jobs:
     concurrency:
       group: docker-edge
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -138,6 +139,9 @@ jobs:
           push: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Log out of Docker Hub
+        run: docker logout
 
       # The manifest is a one-line edge.txt in the website repository, not an
       # artifact: it has to stay downloadable until the next edge build. It is
