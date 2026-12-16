@@ -47,7 +47,7 @@ type SanitizedProviderConfig struct {
 	// provider models mode; empty when the global mode applies.
 	ModelsMode string `json:"models_mode,omitempty"`
 	// CircuitBreakerEnabled is nil when the provider inherits the global setting.
-	CircuitBreakerEnabled *bool `json:"circuit_breaker_enabled,omitempty" extensions:"x-nullable"`
+	CircuitBreakerEnabled *bool `json:"circuit_breaker_enabled" extensions:"x-nullable"`
 	SessionStickyKeys     bool  `json:"session_sticky_keys"`
 	// Billable is false for a provider whose cost the caller does not owe the
 	// operator; see config.RawProviderConfig.Billable.
