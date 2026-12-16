@@ -222,47 +222,33 @@ func sanitizeReasoningMap(item map[string]any) (map[string]any, bool) {
 }
 
 // reasoningItemUsable reports whether a serialized reasoning item carries
-// replay state the backend can use: encrypted_content or a non-empty summary.
+// replay state the backend can use: a non-empty encrypted_content string or a
+// non-empty summary array.
 // An item with neither would be sent as an empty reasoning echo, so callers
 // drop it entirely rather than risk an invalid request.
 func reasoningItemUsable(fields map[string]json.RawMessage) bool {
-	if raw, ok := fields["encrypted_content"]; ok && hasJSONValue(raw) {
+	var encrypted string
+	if raw, ok := fields["encrypted_content"]; ok && json.Unmarshal(raw, &encrypted) == nil && encrypted != "" {
 		return true
 	}
-	summary, ok := fields["summary"]
-	if !ok {
-		return false
-	}
 	var parts []json.RawMessage
-	if err := json.Unmarshal(summary, &parts); err != nil {
-		return hasJSONValue(summary)
+	if summary, ok := fields["summary"]; ok && json.Unmarshal(summary, &parts) == nil {
+		return len(parts) > 0
 	}
-	return len(parts) > 0
+	return false
 }
 
 func reasoningMapUsable(item map[string]any) bool {
-	if encrypted, ok := item["encrypted_content"]; ok && reasoningValuePresent(encrypted) {
+	if encrypted, ok := item["encrypted_content"].(string); ok && encrypted != "" {
 		return true
 	}
-	summary, ok := item["summary"]
-	if !ok {
-		return false
-	}
-	return reasoningValuePresent(summary)
-}
-
-func reasoningValuePresent(value any) bool {
-	switch typed := value.(type) {
-	case nil:
-		return false
-	case string:
-		return typed != ""
+	switch summary := item["summary"].(type) {
 	case []any:
-		return len(typed) > 0
-	case map[string]any:
-		return len(typed) > 0
+		return len(summary) > 0
+	case []map[string]any:
+		return len(summary) > 0
 	default:
-		return true
+		return false
 	}
 }
 
@@ -288,10 +274,4 @@ func marshalReasoningFields(fields map[string]json.RawMessage) json.RawMessage {
 	}
 	out.WriteByte('}')
 	return out.Bytes()
-}
-
-// hasJSONValue reports whether raw is a present, non-null, non-empty value.
-func hasJSONValue(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte(`""`))
 }

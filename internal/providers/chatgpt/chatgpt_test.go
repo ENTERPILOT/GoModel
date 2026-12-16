@@ -239,9 +239,13 @@ func TestSanitizeReasoningElement_RejectsUnusableItems(t *testing.T) {
 		{name: "no encrypted content or summary", raw: `{"type":"reasoning","id":"rs_1"}`},
 		{name: "null encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":null,"summary":[]}`},
 		{name: "empty encrypted content and empty summary", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":"","summary":[]}`},
+		{name: "non-string encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":{"data":"gAAA"},"summary":[]}`},
 		{name: "missing summary", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":null}`},
 		{name: "empty summary", raw: `{"type":"reasoning","id":"rs_1","summary":[]}`},
 		{name: "null summary", raw: `{"type":"reasoning","id":"rs_1","summary":null}`},
+		{name: "scalar summary", raw: `{"type":"reasoning","id":"rs_1","summary":true}`},
+		{name: "object summary", raw: `{"type":"reasoning","id":"rs_1","summary":{"text":"thinking"}}`},
+		{name: "string summary", raw: `{"type":"reasoning","id":"rs_1","summary":"thinking"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,9 +261,8 @@ func TestSanitizeReasoningElement_KeepsSummaryReplayState(t *testing.T) {
 		name string
 		raw  string
 	}{
-		{name: "summary object", raw: `{"type":"reasoning","id":"rs_1","summary":{"text":"thinking"}}`},
-		{name: "summary string", raw: `{"type":"reasoning","id":"rs_1","summary":"thinking"}`},
 		{name: "encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":"gAAA"}`},
+		{name: "summary array", raw: `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,34 +326,43 @@ func TestNormalizeInput_AdaptsReasoningMapReplayState(t *testing.T) {
 			wantLen: 0,
 		},
 		{
-			name: "usable encrypted content object",
+			name: "usable encrypted content string",
+			item: map[string]any{
+				"type":              "reasoning",
+				"id":                "rs_1",
+				"encrypted_content": "gAAA",
+				"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "empty encrypted content with typed summary slice",
+			item: map[string]any{
+				"type":              "reasoning",
+				"id":                "rs_1",
+				"encrypted_content": "",
+				"summary":           []map[string]any{{"type": "summary_text", "text": "thinking"}},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "non-string encrypted content",
 			item: map[string]any{
 				"type":              "reasoning",
 				"id":                "rs_1",
 				"encrypted_content": map[string]any{"data": "gAAA"},
-				"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
 			},
-			wantLen: 1,
+			wantLen: 0,
 		},
 		{
-			name: "null encrypted content with scalar summary",
-			item: map[string]any{
-				"type":              "reasoning",
-				"id":                "rs_1",
-				"encrypted_content": nil,
-				"summary":           true,
-				"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
-			},
-			wantLen: 1,
+			name:    "scalar summary",
+			item:    map[string]any{"type": "reasoning", "id": "rs_1", "summary": true},
+			wantLen: 0,
 		},
 		{
-			name: "summary object",
-			item: map[string]any{
-				"type":    "reasoning",
-				"id":      "rs_1",
-				"summary": map[string]any{"type": "summary_text", "text": "thinking"},
-			},
-			wantLen: 1,
+			name:    "empty typed summary slice",
+			item:    map[string]any{"type": "reasoning", "id": "rs_1", "summary": []map[string]any{}},
+			wantLen: 0,
 		},
 		{
 			name:    "empty summary",
