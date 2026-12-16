@@ -67,7 +67,8 @@ const PROVIDER_CREDENTIAL_FIELD_NAMES = [
 // Capability toggles that only exist when the gateway's credential schema
 // advertises them. The schema-less fallback form neither shows nor sends them:
 // an older gateway would drop the value, and a save that looks successful
-// must not lose a setting.
+// must not lose a setting. The gateway keeps a stored model_filter when the
+// field is omitted, so a schema-less save preserves a filter it cannot render.
 const SCHEMA_ONLY_TOGGLES = new Set([
   FIELD_SESSION_STICKY_KEYS,
   FIELD_MODEL_FILTER,

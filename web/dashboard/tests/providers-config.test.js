@@ -349,6 +349,18 @@ test("model_filter editor round-trips pattern lists and price cap", () => {
   });
 });
 
+test("a schema-less payload omits a stored model_filter so the gateway keeps it", () => {
+  const form = providerCredentialRowToForm({
+    name: "router",
+    type: "openai",
+    model_filter: { include: ["*:free"], max_price_per_mtok: 0 },
+  });
+  const body = buildProviderCredentialPayload({ ...form, api_keys: [{ value: "sk-live" }] }, null);
+  // The gateway preserves an omitted filter; sending it to an older gateway
+  // that cannot read it would look saved without applying it.
+  assert.equal("model_filter" in body, false);
+});
+
 test("model_filter rejects invalid price caps", () => {
   const schema = {
     ...OPENAI_SCHEMA,

@@ -915,7 +915,8 @@ rotation set), `base_url`, `api_version`, `backend`, `auth_type`, `api_mode`,
 provider; when omitted on an update they keep their stored value. A disabled
 provider stays on file but is unregistered from routing.
 
-`model_filter` narrows the provider inventory after configured models mode applies. Its
+`model_filter` narrows the provider inventory after configured models mode applies. Omitting
+it on an update keeps the stored filter; an explicit empty object clears it. Its
 `include` and `exclude` fields accept arrays of case-insensitive glob patterns;
 `exclude` applies after `include`. `max_price_per_mtok` drops models whose higher
 input or output rate exceeds the cap. Models with unknown prices are dropped when

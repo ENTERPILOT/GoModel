@@ -104,7 +104,11 @@ type upsertProviderCredentialRequest struct {
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
-	ModelFilter config.ModelFilter `json:"model_filter,omitempty"`
+	// ModelFilter narrows the provider's routable models. Omitted keeps the
+	// stored filter; an explicit empty object clears it. The dashboard omits
+	// the field when the credential schema did not load, so treating omission
+	// as "clear" would silently drop a stored filter on an unrelated edit.
+	ModelFilter *config.ModelFilter `json:"model_filter,omitempty"`
 	// CircuitBreakerEnabled overrides the global circuit breaker for this
 	// provider. Null clears the override; omitted keeps the stored value.
 	CircuitBreakerEnabled optionalBoolField `json:"circuit_breaker_enabled,omitempty" swaggertype:"boolean" extensions:"x-nullable"`
@@ -157,10 +161,10 @@ type providerCredentialViewResponse struct {
 	GCPScope                 string   `json:"gcp_scope,omitempty"`
 	// ProxyURL is the provider's outbound proxy, or an array with the proxy
 	// of each API key, entry i for api_keys entry i. Passwords are masked.
-	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
-	Models     []string             `json:"models,omitempty"`
-	ModelsMode string               `json:"models_mode,omitempty"`
-	ModelFilter config.ModelFilter `json:"model_filter,omitempty"`
+	ProxyURL    config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
+	Models      []string             `json:"models,omitempty"`
+	ModelsMode  string               `json:"models_mode,omitempty"`
+	ModelFilter config.ModelFilter   `json:"model_filter,omitempty"`
 	// CircuitBreakerEnabled is nil when the provider inherits the global
 	// circuit breaker setting.
 	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled" extensions:"x-nullable"`
@@ -391,6 +395,11 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		enabled = current.Enabled
 	}
 
+	var modelFilter config.ModelFilter
+	if req.ModelFilter != nil {
+		modelFilter = req.ModelFilter.Normalize()
+	}
+
 	cred := providers.ManagedProviderCredential{
 		Name:                     name,
 		Type:                     strings.TrimSpace(req.Type),
@@ -412,7 +421,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
 		ModelsMode:               string(config.NormalizeConfiguredProviderModelsMode(config.ConfiguredProviderModelsMode(req.ModelsMode))),
-		ModelFilter:              req.ModelFilter.Normalize(),
+		ModelFilter:              modelFilter.Normalize(),
 		CircuitBreakerEnabled:    req.CircuitBreakerEnabled.Value,
 		Enabled:                  enabled,
 	}
@@ -426,6 +435,9 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		}
 		if !req.CircuitBreakerEnabled.Set {
 			cred.CircuitBreakerEnabled = current.CircuitBreakerEnabled
+		}
+		if req.ModelFilter == nil {
+			cred.ModelFilter = current.ModelFilter.Normalize()
 		}
 	}
 	return cred, kept, nil

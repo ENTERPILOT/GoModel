@@ -401,6 +401,37 @@ func TestUpsertProviderCredential_ModelFilter(t *testing.T) {
 	assert.Equal(t, stored.ModelFilter, echotest.Decode[providerCredentialViewResponse](t, rec).ModelFilter)
 }
 
+func TestUpsertProviderCredential_ModelFilterOmittedKeepsStoredFilter(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	savedPrice := 1.5
+	fake.rows["router"] = providers.ManagedProviderCredential{
+		Name:        "router",
+		Type:        "openai",
+		APIKeys:     []string{"sk-real"},
+		ModelFilter: config.ModelFilter{Include: []string{"*:free"}, Exclude: []string{"*-preview:free"}, MaxPricePerMtok: &savedPrice},
+		Enabled:     true,
+	}
+	h := newProviderCredentialsHandler(fake)
+
+	// An unrelated edit that omits model_filter (the schema-less dashboard
+	// fallback does exactly this) must not clear the stored filter.
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"router","type":"openai","api_keys":["***"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	stored := fake.rows["router"]
+	assert.Equal(t, []string{"*:free"}, stored.ModelFilter.Include)
+	assert.Equal(t, []string{"*-preview:free"}, stored.ModelFilter.Exclude)
+	require.NotNil(t, stored.ModelFilter.MaxPricePerMtok)
+	assert.Equal(t, 1.5, *stored.ModelFilter.MaxPricePerMtok)
+
+	// An explicit empty filter is a deliberate clear and replaces it.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"router","type":"openai","api_keys":["***"],"model_filter":{}}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, fake.rows["router"].ModelFilter.Empty())
+}
+
 func TestUpsertProviderCredential_RedactedKeyPreservesStoredValuePositionally(t *testing.T) {
 	fake := newProviderCredentialsAdminFake()
 	fake.rows["multi"] = providers.ManagedProviderCredential{
