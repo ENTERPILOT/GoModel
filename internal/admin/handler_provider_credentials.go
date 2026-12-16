@@ -161,7 +161,7 @@ type providerCredentialViewResponse struct {
 	ModelsMode string               `json:"models_mode,omitempty"`
 	// CircuitBreakerEnabled is nil when the provider inherits the global
 	// circuit breaker setting.
-	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled,omitempty" extensions:"x-nullable"`
+	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled" extensions:"x-nullable"`
 	Enabled               bool       `json:"enabled"`
 	Managed               bool       `json:"managed"`
 	CreatedAt             *time.Time `json:"created_at,omitempty"`
