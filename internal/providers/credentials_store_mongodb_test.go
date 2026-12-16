@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -66,6 +67,42 @@ func TestMongoDBCredentialStoreListDecodeError(t *testing.T) {
 
 		rows, err := store.List(ctx)
 		require.ErrorContains(t, err, "decode provider credential")
+		assert.Nil(t, rows)
+	})
+}
+
+func TestMongoDBCredentialStoreListCursorError(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		ctx := context.Background()
+		store, err := NewMongoDBCredentialStore(db)
+		require.NoError(t, err)
+
+		documents := make([]any, 120)
+		for index := range documents {
+			documents[index] = bson.M{"_id": fmt.Sprintf("provider-%03d", index), "type": "openai", "enabled": true}
+		}
+		_, err = store.collection.InsertMany(ctx, documents)
+		require.NoError(t, err)
+
+		admin := db.Client().Database("admin")
+		err = admin.RunCommand(ctx, bson.D{
+			{Key: "configureFailPoint", Value: "failCommand"},
+			{Key: "mode", Value: bson.D{{Key: "times", Value: 1}}},
+			{Key: "data", Value: bson.D{
+				{Key: "failCommands", Value: bson.A{"getMore"}},
+				{Key: "errorCode", Value: 11600},
+			}},
+		}).Err()
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = admin.RunCommand(context.Background(), bson.D{
+				{Key: "configureFailPoint", Value: "failCommand"},
+				{Key: "mode", Value: "off"},
+			}).Err()
+		})
+
+		rows, err := store.List(ctx)
+		require.ErrorContains(t, err, "iterate provider credentials")
 		assert.Nil(t, rows)
 	})
 }
