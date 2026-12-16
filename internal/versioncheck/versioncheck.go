@@ -307,7 +307,9 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	now := c.cfg.Now()
 	c.mu.Lock()
 	if edge.err == nil && c.edgeURL != "" {
-		c.latestEdge = edge.version
+		if c.latestEdge == "" || IsNewer(c.latestEdge, edge.version) {
+			c.latestEdge = edge.version
+		}
 	}
 	c.latest = chooseLatest(c.cfg.Version, release.version, c.latestEdge)
 	c.checkedAt = now

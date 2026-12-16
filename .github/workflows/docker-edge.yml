@@ -146,7 +146,7 @@ jobs:
     name: Publish edge version manifest
     runs-on: ubuntu-latest
     concurrency:
-      group: docker-edge-manifest
+      group: docker-edge
       cancel-in-progress: true
     needs: docker-edge
     steps:

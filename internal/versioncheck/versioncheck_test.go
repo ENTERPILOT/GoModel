@@ -220,6 +220,26 @@ func TestRefreshPreservesCachedEdgeWhenManifestFails(t *testing.T) {
 	require.True(t, status.UpdateAvailable)
 }
 
+func TestRefreshDoesNotOverwriteCachedEdgeWithOlderManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "edge.txt") {
+			_, _ = w.Write([]byte("0.2.13+edge.100.def5678"))
+			return
+		}
+		_, _ = w.Write([]byte("0.2.13"))
+	})
+
+	checker.mu.Lock()
+	checker.latestEdge = "0.2.13+edge.101.abc1234"
+	checker.latest = checker.latestEdge
+	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	checker.mu.Unlock()
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.13+edge.101.abc1234", status.Latest)
+}
+
 func TestRefreshEdgeManifestConsumesTwoBudgetRequests(t *testing.T) {
 	var calls atomic.Int64
 	checker, _ := newTestChecker(t, Config{
