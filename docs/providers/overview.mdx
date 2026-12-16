@@ -199,10 +199,13 @@ support, not every individual model capability exposed by an upstream provider.
   [models mode](/advanced/config-yaml#models-modes), `NVIDIA_NIM_MODELS`
   exposes only the IDs you list.
 - **Fluence** - set `FLUENCE_API_KEY` to a [Fluence Inference](https://inference.fluence.cloud)
-  API key (sign-up is open). GoModel discovers models at
+  API key. GoModel discovers models at
   `https://api.fluence.cloud/v1/models` and forwards chat, streaming and
   embeddings; model IDs use the `vendor/model` form (for example
   `openai/gpt-oss-120b`). GoModel translates Responses requests through chat.
+  For passthrough access at `/p/fluence/...`, add `fluence` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`. See
+  [passthrough access](/features/passthrough-api#access-control).
 - **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
   discovers models at
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
