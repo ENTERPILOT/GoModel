@@ -108,6 +108,8 @@ type Checker struct {
 	latest        string
 	latestRelease string
 	latestEdge    string
+	requestSeq    uint64
+	releaseSeq    uint64
 	checkedAt     time.Time
 	lastScheduled time.Time
 	budgetDay     string
@@ -259,7 +261,8 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 		return c.Status(), nil
 	}
 	dashboard := beacon.dashboard()
-	if !c.reserve(dashboard) {
+	seq, ok := c.reserve(dashboard)
+	if !ok {
 		return c.Status(), nil
 	}
 	defer c.release(dashboard)
@@ -312,8 +315,9 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	if release.err == nil {
+	if release.err == nil && seq > c.releaseSeq {
 		c.latestRelease = release.version
+		c.releaseSeq = seq
 	}
 	if edge.err == nil && c.edgeURL != "" && (c.latestEdge == "" || IsNewer(c.latestEdge, edge.version)) {
 		c.latestEdge = edge.version
@@ -327,21 +331,21 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 // reserve claims one slot from the daily budget, which bounds every caller,
 // plus the limit that applies to this trigger: scheduled checks collapse onto
 // one another, dashboard visits run concurrently up to maxConcurrentBeacons.
-func (c *Checker) reserve(dashboard bool) bool {
+func (c *Checker) reserve(dashboard bool) (uint64, bool) {
 	now := c.cfg.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if dashboard {
 		if c.beacons >= maxConcurrentBeacons {
-			return false
+			return 0, false
 		}
 	} else {
 		if c.inflight {
-			return false
+			return 0, false
 		}
 		if !c.lastScheduled.IsZero() && now.Sub(c.lastScheduled) < minRefreshInterval {
-			return false
+			return 0, false
 		}
 	}
 
@@ -355,9 +359,11 @@ func (c *Checker) reserve(dashboard bool) bool {
 		requestCount++
 	}
 	if c.budgetUsed+requestCount > c.cfg.MaxDailyChecks {
-		return false
+		return 0, false
 	}
 	c.budgetUsed += requestCount
+	c.requestSeq++
+	seq := c.requestSeq
 	if dashboard {
 		c.beacons++
 	} else {
@@ -366,7 +372,7 @@ func (c *Checker) reserve(dashboard bool) bool {
 		c.lastScheduled = now
 		c.inflight = true
 	}
-	return true
+	return seq, true
 }
 
 func (c *Checker) release(dashboard bool) {

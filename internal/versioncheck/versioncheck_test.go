@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,6 +112,25 @@ func TestRefreshUsesEdgeManifestForEdgeBuild(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
 	require.True(t, status.UpdateAvailable, "got %+v, want the newer edge build to be reported", status)
+}
+
+func TestRefreshReportsMatchingEdgeBuildOverRelease(t *testing.T) {
+	const edge = "0.2.14+edge.100.abc1234"
+	checker, _ := newTestChecker(t, Config{Version: edge}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version/core.txt":
+			_, _ = w.Write([]byte("0.2.14\n"))
+		case "/version/edge.txt":
+			_, _ = w.Write([]byte(edge + "\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, edge, status.Latest)
+	require.False(t, status.UpdateAvailable)
 }
 
 func TestRefreshPrefersNewerReleaseBase(t *testing.T) {
@@ -327,6 +347,60 @@ func TestRefreshRecoversFromMalformedReleaseManifest(t *testing.T) {
 
 	status, err = checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
+	require.True(t, status.UpdateAvailable)
+}
+
+func TestRefreshIgnoresOlderReleaseCompletion(t *testing.T) {
+	var coreCalls, edgeCalls atomic.Int64
+	aEdgeStarted := make(chan struct{})
+	aReleaseWritten := make(chan struct{})
+	releaseAEdge := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockA := func() { releaseOnce.Do(func() { close(releaseAEdge) }) }
+	t.Cleanup(unblockA)
+
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "core.txt") && coreCalls.Add(1) == 1 {
+			_, _ = w.Write([]byte("0.2.13"))
+			close(aReleaseWritten)
+			return
+		}
+		if coreCalls.Load() == 2 && strings.HasSuffix(r.URL.Path, "core.txt") {
+			_, _ = w.Write([]byte("0.2.14"))
+			return
+		}
+		if edgeCalls.Add(1) == 1 {
+			close(aEdgeStarted)
+			<-releaseAEdge
+		}
+		_, _ = w.Write([]byte("0.2.13+edge.100.abc1234"))
+	})
+
+	type refreshResult struct {
+		status Status
+		err    error
+	}
+	aDone := make(chan refreshResult, 1)
+	go func() {
+		status, err := checker.Refresh(context.Background(), Beacon{UserAgent: "test"})
+		aDone <- refreshResult{status: status, err: err}
+	}()
+	<-aEdgeStarted
+	<-aReleaseWritten
+
+	statusB, err := checker.Refresh(context.Background(), Beacon{UserAgent: "test"})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", statusB.Latest)
+	require.True(t, statusB.UpdateAvailable)
+
+	unblockA()
+	resultA := <-aDone
+	require.NoError(t, resultA.err)
+	require.Equal(t, "0.2.14", resultA.status.Latest)
+	require.True(t, resultA.status.UpdateAvailable)
+
+	status := checker.Status()
 	require.Equal(t, "0.2.14", status.Latest)
 	require.True(t, status.UpdateAvailable)
 }
