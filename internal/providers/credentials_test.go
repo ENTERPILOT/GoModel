@@ -485,20 +485,33 @@ func TestCredentialsService_CircuitBreakerOverrideFollowsTheRow(t *testing.T) {
 
 	cred := ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk-test"}, Enabled: true}
 	require.NoError(t, svc.Upsert(ctx, cred))
-	require.Len(t, svc.ConfiguredProviders(), 1)
-	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled, "nil override inherits the global setting")
+	configured := svc.ConfiguredProviders()
+	require.Len(t, configured, 1)
+	assert.Nil(t, configured[0].CircuitBreakerEnabled, "nil override remains nil in the dashboard-facing view")
+	assert.True(t, configured[0].Resilience.CircuitBreaker.Enabled, "nil override inherits the global setting")
 
 	cred.CircuitBreakerEnabled = new(false)
 	require.NoError(t, svc.Upsert(ctx, cred))
-	assert.False(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled)
+	configured = svc.ConfiguredProviders()
+	require.Len(t, configured, 1)
+	require.NotNil(t, configured[0].CircuitBreakerEnabled)
+	assert.False(t, *configured[0].CircuitBreakerEnabled)
+	assert.False(t, configured[0].Resilience.CircuitBreaker.Enabled)
 
 	cred.CircuitBreakerEnabled = nil
 	require.NoError(t, svc.Upsert(ctx, cred))
-	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled, "clearing the override restores the global setting")
+	configured = svc.ConfiguredProviders()
+	require.Len(t, configured, 1)
+	assert.Nil(t, configured[0].CircuitBreakerEnabled, "clearing the override is visible in the dashboard-facing view")
+	assert.True(t, configured[0].Resilience.CircuitBreaker.Enabled, "clearing the override restores the global setting")
 
 	cred.CircuitBreakerEnabled = new(true)
 	require.NoError(t, svc.Upsert(ctx, cred))
-	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled)
+	configured = svc.ConfiguredProviders()
+	require.Len(t, configured, 1)
+	require.NotNil(t, configured[0].CircuitBreakerEnabled)
+	assert.True(t, *configured[0].CircuitBreakerEnabled)
+	assert.True(t, configured[0].Resilience.CircuitBreaker.Enabled)
 }
 
 type unconfirmedCredentialStore struct{ *fakeCredentialStore }

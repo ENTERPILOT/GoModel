@@ -172,28 +172,29 @@
       <label class="form-field-label" for={id + "-include"}>{m.providers_model_filter_include()}</label>
       <textarea
         id={id + "-include"}
+        aria-describedby={id + "-patterns-hint"}
         rows="3"
         class="mono"
         placeholder="*:free"
         bind:value={providersConfig.form.model_filter.include}
         oninput={onInput}
       ></textarea>
-      <small class="form-hint">{m.providers_model_filter_patterns_hint()}</small>
+      <small class="form-hint" id={id + "-patterns-hint"}>{m.providers_model_filter_patterns_hint()}</small>
       <label class="form-field-label" for={id + "-exclude"}>{m.providers_model_filter_exclude()}</label>
       <textarea
         id={id + "-exclude"}
+        aria-describedby={id + "-patterns-hint"}
         rows="3"
         class="mono"
         placeholder="*-preview:free"
         bind:value={providersConfig.form.model_filter.exclude}
         oninput={onInput}
       ></textarea>
-      <label class="form-field-label" for={id + "-max-price"}>{m.providers_model_filter_max_price()}</label>
+      <label class="form-field-label" for={id}>{m.providers_model_filter_max_price()}</label>
       <input
-        id={id + "-max-price"}
-        type="number"
-        min="0"
-        step="any"
+        {id}
+        type="text"
+        inputmode="decimal"
         bind:value={providersConfig.form.model_filter.max_price_per_mtok}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={describedBy}

@@ -1746,7 +1746,7 @@
   "providers_model_filter_hint": "Narrow routable models after discovery. Include keeps matches; exclude then removes matches. A price cap also drops models with unknown pricing.",
   "providers_model_filter_include": "Include patterns",
   "providers_model_filter_exclude": "Exclude patterns",
-  "providers_model_filter_patterns_hint": "One case-insensitive glob per line or comma. * matches any characters, including /.",
+  "providers_model_filter_patterns_hint": "One case-insensitive glob per line. Commas stay literal. * matches any characters, including /; ? matches exactly one character.",
   "providers_model_filter_max_price": "Maximum price per million tokens",
   "providers_model_filter_price_invalid": "Price cap must be a finite number of 0 or more.",
   "providers_api_key": "API key {number}",

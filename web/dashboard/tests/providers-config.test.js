@@ -340,10 +340,10 @@ test("model_filter editor round-trips pattern lists and price cap", () => {
     name: "router",
     type: "openai",
     api_keys: [{ value: "sk-live" }],
-    model_filter: { include: "*:free, qwen/*", exclude: "*-preview:free", max_price_per_mtok: 0 },
+    model_filter: { include: "*:free\nqwen/*,comma", exclude: "*-preview:free", max_price_per_mtok: 0 },
   }, schema);
   assert.deepEqual(body.model_filter, {
-    include: ["*:free", "qwen/*"],
+    include: ["*:free", "qwen/*,comma"],
     exclude: ["*-preview:free"],
     max_price_per_mtok: 0,
   });
@@ -354,7 +354,7 @@ test("model_filter rejects invalid price caps", () => {
     ...OPENAI_SCHEMA,
     fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
   };
-  for (const value of ["-1", "NaN", "Infinity"]) {
+  for (const value of ["-1", "NaN", "Infinity", "1e"]) {
     const form = {
       ...defaultProviderCredentialForm(),
       name: "router",
@@ -437,6 +437,7 @@ test("circuit breaker defaults to inheritance and round-trips as a tri-state", (
   // A gateway that does not advertise the field never receives it.
   assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, OPENAI_SCHEMA), false);
   assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, null), false);
+  assert.equal("model_filter" in buildProviderCredentialPayload(form, null), false);
 });
 
 test("session stickiness defaults on and can be disabled", () => {
@@ -482,6 +483,7 @@ test("a missing schema falls back to every known field", () => {
   assert.equal(names.includes("session_sticky_keys"), false);
   assert.equal(names.includes("billable"), false);
   assert.equal(names.includes("circuit_breaker_enabled"), false);
+  assert.equal(names.includes("model_filter"), false);
 });
 
 test("providerCredentialFieldMeta humanizes a field the dashboard has no copy for", () => {
