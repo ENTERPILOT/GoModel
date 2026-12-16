@@ -131,6 +131,31 @@ func TestRefreshPrefersNewerReleaseBase(t *testing.T) {
 	require.True(t, status.UpdateAvailable, "got %+v, want the newer release to win over an older-base edge build", status)
 }
 
+func TestChooseLatest(t *testing.T) {
+	tests := []struct {
+		name    string
+		current string
+		release string
+		edge    string
+		want    string
+	}{
+		{"release build ignores edge", "1.2.3", "1.2.3", "1.2.4+edge.100.abc1234", "1.2.3"},
+		{"missing edge falls back to release", "1.2.3+edge.100.abc1234", "1.2.3", "", "1.2.3"},
+		{"invalid release falls back to edge", "1.2.3+edge.100.abc1234", "not-a-version", "1.2.3+edge.101.def5678", "1.2.3+edge.101.def5678"},
+		{"invalid edge falls back to release", "1.2.3+edge.100.abc1234", "1.2.3", "not-a-version", "1.2.3"},
+		{"newer edge count wins", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.3+edge.101.def5678", "1.2.3+edge.101.def5678"},
+		{"older edge count falls back to release", "1.2.3+edge.101.abc1234", "1.2.3", "1.2.3+edge.100.def5678", "1.2.3"},
+		{"newer edge base wins", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.4+edge.1.def5678", "1.2.4+edge.1.def5678"},
+		{"newer release base wins", "1.2.3+edge.100.abc1234", "1.2.4", "1.2.3+edge.101.def5678", "1.2.4"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := chooseLatest(tt.current, tt.release, tt.edge)
+			require.Equal(t, tt.want, got, "chooseLatest(%q, %q, %q)", tt.current, tt.release, tt.edge)
+		})
+	}
+}
+
 func TestRefreshKeepsReleaseWhenEdgeManifestFails(t *testing.T) {
 	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/version/core.txt" {

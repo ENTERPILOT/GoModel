@@ -359,10 +359,7 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 		}
 		return edgeLatest
 	}
-	currentEdge, ok := parseEdgeCount(current)
-	if !ok {
-		return releaseLatest
-	}
+	currentEdge, _ := parseEdgeCount(current)
 	latestEdge, ok := parseEdgeCount(edgeLatest)
 	if ok && latestEdge > currentEdge {
 		return edgeLatest
