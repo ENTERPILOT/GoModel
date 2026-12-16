@@ -196,7 +196,7 @@ func (h *Handler) ModelMetadataLayers(c *echo.Context) error {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
 	layers, ok := h.registry.ModelMetadataLayers(resolved.Provider, resolved.Model)
-	if !ok {
+	if !ok || layers.Selector != resolved.QualifiedModel() {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
 	return c.JSON(http.StatusOK, layers)

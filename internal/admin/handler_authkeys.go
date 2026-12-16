@@ -181,12 +181,17 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 			if !writeScope.Allows(v.UserPath) && (whoPath == "" || !core.UserPathContains(whoPath, v.UserPath)) {
 				continue
 			}
+			var expiresAt *time.Time
+			if v.ExpiresAt != nil {
+				copied := *v.ExpiresAt
+				expiresAt = &copied
+			}
 			existing = append(existing, ext.KeyInfo{
 				ID:        v.ID,
 				Name:      v.Name,
 				UserPath:  v.UserPath,
 				Enabled:   v.Enabled && v.DeactivatedAt == nil,
-				ExpiresAt: v.ExpiresAt,
+				ExpiresAt: expiresAt,
 			})
 		}
 		approved, authErr := h.keyPolicy.AuthorizeKey(c.Request().Context(), who, keyReq, existing)

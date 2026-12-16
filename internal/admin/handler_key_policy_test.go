@@ -450,8 +450,9 @@ func TestCreateAuthKey_KeyPolicyIncludesKeysWriteGrantScope(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.Refresh(context.Background()))
 
+	origExpiry := time.Now().UTC().Truncate(time.Second).Add(48 * time.Hour)
 	for _, in := range []authkeys.CreateInput{
-		{Name: "team-existing", UserPath: "/team/alpha"},
+		{Name: "team-existing", UserPath: "/team/alpha", ExpiresAt: &origExpiry},
 		{Name: "lead-personal", UserPath: "/users/lead@acme.com"},
 		{Name: "other-team", UserPath: "/team-other"},
 	} {
@@ -464,10 +465,14 @@ func TestCreateAuthKey_KeyPolicyIncludesKeysWriteGrantScope(t *testing.T) {
 		seenNames = seenNames[:0]
 		for _, k := range existing {
 			seenNames = append(seenNames, k.Name)
+			if k.ExpiresAt != nil {
+				*k.ExpiresAt = k.ExpiresAt.Add(365 * 24 * time.Hour)
+			}
 		}
 		return req, nil
 	})
 	h := NewHandler(nil, nil, WithAuthKeys(svc), WithKeyPolicy(policy))
+	createRoute := RequirePermission(ext.AdminKeysWrite)(h.CreateAuthKey)
 
 	// 1. Caller with personal UserPath "/users/lead@acme.com" granted keys:write over "/team"
 	// sees both "/team/*" and "/users/lead@acme.com/*", never "/team-other".
@@ -481,11 +486,18 @@ func TestCreateAuthKey_KeyPolicyIncludesKeysWriteGrantScope(t *testing.T) {
 			Grants: map[ext.AdminPermission]string{ext.AdminKeysWrite: "/team"},
 		},
 	})
-	ctx1 = core.WithAccessScope(ctx1, core.AccessScope{UserPath: "/team"})
 	c1.SetRequest(c1.Request().WithContext(ctx1))
-	require.NoError(t, h.CreateAuthKey(c1))
+	require.NoError(t, createRoute(c1))
 	require.Equal(t, http.StatusCreated, rec1.Code)
 	assert.ElementsMatch(t, []string{"team-existing", "lead-personal"}, seenNames)
+
+	// Mutating KeyInfo.ExpiresAt inside the policy callback must not alter cached key state.
+	for _, v := range svc.ListViews() {
+		if v.Name == "team-existing" {
+			require.NotNil(t, v.ExpiresAt)
+			assert.Equal(t, origExpiry, *v.ExpiresAt)
+		}
+	}
 
 	// 2. Scoped extension identity with empty personal UserPath does not widen existing to global.
 	c2, rec2 := echotest.Post(t, "/admin/auth-keys", `{"name":"team-svc","user_path":"/team/svc"}`)
@@ -498,9 +510,8 @@ func TestCreateAuthKey_KeyPolicyIncludesKeysWriteGrantScope(t *testing.T) {
 			Grants: map[ext.AdminPermission]string{ext.AdminKeysWrite: "/team"},
 		},
 	})
-	ctx2 = core.WithAccessScope(ctx2, core.AccessScope{UserPath: "/team"})
 	c2.SetRequest(c2.Request().WithContext(ctx2))
-	require.NoError(t, h.CreateAuthKey(c2))
+	require.NoError(t, createRoute(c2))
 	require.Equal(t, http.StatusCreated, rec2.Code)
 	assert.ElementsMatch(t, []string{"team-existing", "team-new"}, seenNames)
 }
