@@ -135,7 +135,10 @@ func TestDefaultProviderFactoryCredentialForms(t *testing.T) {
 	}
 
 	for index := range tests {
-		tests[index].fields = append(tests[index].fields, providers.CredentialFieldCircuitBreakerEnabled)
+		tests[index].fields = append(tests[index].fields,
+			providers.CredentialFieldCircuitBreakerEnabled,
+			providers.CredentialFieldModelFilter,
+		)
 	}
 
 	for _, tt := range tests {
@@ -181,7 +184,8 @@ func TestDefaultProviderFactoryCredentialForms(t *testing.T) {
 var credentialPayloadFields = []string{
 	"api_keys", "session_sticky_keys", "base_url", "api_version", "backend", "auth_type", "api_mode",
 	"vertex_project", "vertex_location", "service_account_file", "service_account_json",
-	"service_account_json_base64", "gcp_scope", "proxy_url", "models", "models_mode", "billable", providers.CredentialFieldCircuitBreakerEnabled,
+	"service_account_json_base64", "gcp_scope", "proxy_url", "models", "models_mode", "billable",
+	providers.CredentialFieldCircuitBreakerEnabled, providers.CredentialFieldModelFilter,
 }
 
 func TestDefaultProviderFactoryRegistersAllProviderTypes(t *testing.T) {
