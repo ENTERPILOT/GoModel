@@ -58,9 +58,7 @@ func edgePair(current, latest string) (int, int, bool) {
 
 func parseEdgeCount(raw string) (int, bool) {
 	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "v") {
-		raw = raw[1:]
-	}
+	raw = strings.TrimPrefix(raw, "v")
 	fields := strings.Split(raw, ".")
 	if len(fields) != 3 || fields[0] != "edge" {
 		return 0, false

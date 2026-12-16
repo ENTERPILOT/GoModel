@@ -96,38 +96,44 @@ func TestRefreshReportsUpdate(t *testing.T) {
 }
 
 func TestRefreshUsesEdgeManifestForEdgeBuild(t *testing.T) {
+	var manifestPath string
 	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		manifestPath = r.URL.Path
 		_, _ = w.Write([]byte("edge.101.def5678\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
 	require.Equal(t, "edge.101.def5678", status.Latest)
 	require.True(t, status.UpdateAvailable)
 }
 
 func TestRefreshReportsNoUpdateForMatchingEdgeBuild(t *testing.T) {
 	const edge = "edge.100.abc1234"
+	var manifestPath string
 	checker, _ := newTestChecker(t, Config{Version: edge}, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		manifestPath = r.URL.Path
 		_, _ = w.Write([]byte(edge + "\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
 	require.Equal(t, edge, status.Latest)
 	require.False(t, status.UpdateAvailable)
 }
 
 func TestRefreshRejectsReleaseVersionInEdgeManifest(t *testing.T) {
+	var manifestPath string
 	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		manifestPath = r.URL.Path
 		_, _ = w.Write([]byte("0.2.14\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.Error(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
 	require.Empty(t, status.Latest)
 }
 
