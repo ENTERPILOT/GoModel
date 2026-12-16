@@ -1788,6 +1788,33 @@ func TestResolveProviders_RejectsMalformedModelFilterPrice(t *testing.T) {
 	assert.Contains(t, err.Error(), "providers.openrouter.model_filter.max_price_per_mtok")
 }
 
+func TestResolveProviders_RejectsUnresolvedSelector(t *testing.T) {
+	t.Setenv("GOMODEL_TEST_EMPTY_PROVIDER_SELECTOR", "")
+	_, _, err := resolveProviders(t.Context(), nil, map[string]config.RawProviderConfig{
+		"broken": {Type: "${env:GOMODEL_TEST_EMPTY_PROVIDER_SELECTOR}"},
+	}, globalResilience, testDiscoveryConfigs)
+	require.Error(t, err)
+}
+
+func TestResolveProviders_RejectsUnresolvedProviderField(t *testing.T) {
+	t.Setenv("GOMODEL_TEST_EMPTY_PROVIDER_BASE_URL", "")
+	_, _, err := resolveProviders(t.Context(), nil, map[string]config.RawProviderConfig{
+		"openai": {
+			Type:    "openai",
+			APIKey:  "sk-test",
+			BaseURL: "${env:GOMODEL_TEST_EMPTY_PROVIDER_BASE_URL}",
+		},
+	}, globalResilience, testDiscoveryConfigs)
+	require.Error(t, err)
+}
+
+func TestRawProviderModelsFromIDsSkipsEmptyIDs(t *testing.T) {
+	got := rawProviderModelsFromIDs([]string{"gpt-4o", "", "gpt-4o-mini"})
+	require.Len(t, got, 2)
+	assert.Equal(t, "gpt-4o", got[0].ID)
+	assert.Equal(t, "gpt-4o-mini", got[1].ID)
+}
+
 func TestBuildProviderConfig_NormalizesModelFilter(t *testing.T) {
 	resolved := buildProviderConfig(config.RawProviderConfig{
 		Type:        "openrouter",

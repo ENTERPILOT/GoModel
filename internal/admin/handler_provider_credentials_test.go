@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,10 @@ type providerCredentialsAdminFake struct {
 	managed    map[string]struct{}
 	types      []string
 	configured []providers.SanitizedProviderConfig
+	listErr    error
+	getErr     error
+	getErrAt   int
+	getCalls   int
 	upsertErr  error
 	deleteErr  error
 	// upsertCtx is the context of the last Upsert, which carries the secrets
@@ -51,6 +56,9 @@ func (f *providerCredentialsAdminFake) addManaged(name string) {
 }
 
 func (f *providerCredentialsAdminFake) List(context.Context) ([]providers.ManagedProviderCredential, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	names := make([]string, 0, len(f.rows))
 	for name := range f.rows {
 		names = append(names, name)
@@ -64,6 +72,10 @@ func (f *providerCredentialsAdminFake) List(context.Context) ([]providers.Manage
 }
 
 func (f *providerCredentialsAdminFake) Get(_ context.Context, name string) (*providers.ManagedProviderCredential, error) {
+	f.getCalls++
+	if f.getErrAt > 0 && f.getCalls == f.getErrAt {
+		return nil, f.getErr
+	}
 	row, ok := f.rows[name]
 	if !ok {
 		return nil, providers.ErrCredentialNotFound
@@ -225,6 +237,16 @@ func TestListProviderCredentials_ShadowedStoreRowIsHiddenNotDuplicated(t *testin
 	assert.NotContains(t, rec.Body.String(), "sk-stale")
 }
 
+func TestListProviderCredentials_StoreErrorIs502(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.listErr = errors.New("store unavailable")
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Get(t, "/admin/provider-credentials")
+	require.NoError(t, h.ListProviderCredentials(c))
+	assert.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
+}
+
 func TestUpsertProviderCredential_CreatesAndRegistersImmediately(t *testing.T) {
 	fake := newProviderCredentialsAdminFake()
 	h := newProviderCredentialsHandler(fake)
@@ -255,6 +277,90 @@ func TestUpsertProviderCredential_CanDisableSessionStickyKeys(t *testing.T) {
 	assert.False(t, *stored.SessionStickyKeys)
 	response := echotest.Decode[providerCredentialViewResponse](t, rec)
 	assert.False(t, response.SessionStickyKeys)
+}
+
+func TestUpsertProviderCredential_GetErrorDuringBuildIs502(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.getErr = errors.New("store unavailable")
+	fake.getErrAt = 1
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"my-openai","type":"openai","api_keys":["sk-real"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	assert.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
+	assert.NotContains(t, fake.rows, "my-openai")
+}
+
+func TestUpsertProviderCredential_GetErrorAfterSaveReturns204(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.getErr = errors.New("store unavailable")
+	fake.getErrAt = 2
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"my-openai","type":"openai","api_keys":["sk-real"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Contains(t, fake.rows, "my-openai")
+}
+
+func TestUpsertProviderCredential_ExplicitEnabled(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"off","type":"openai","api_keys":["sk-real"],"enabled":false}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.False(t, fake.rows["off"].Enabled)
+	assert.False(t, echotest.Decode[providerCredentialViewResponse](t, rec).Enabled)
+}
+
+func TestUpsertProviderCredential_RedactedServiceAccountFields(t *testing.T) {
+	tests := []struct {
+		name      string
+		field     string
+		store     string
+		wantCode  int
+		wantError bool
+	}{
+		{name: "service account JSON without stored value", field: "service_account_json", wantCode: http.StatusBadRequest, wantError: true},
+		{name: "service account JSON preserves stored value", field: "service_account_json", store: `{"type":"service_account"}`, wantCode: http.StatusOK},
+		{name: "service account JSON base64 without stored value", field: "service_account_json_base64", wantCode: http.StatusBadRequest, wantError: true},
+		{name: "service account JSON base64 preserves stored value", field: "service_account_json_base64", store: "e30=", wantCode: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newProviderCredentialsAdminFake()
+			if tt.store != "" {
+				row := providers.ManagedProviderCredential{Name: "sa", Type: "openai", APIKeys: []string{"sk-secret"}, Enabled: true}
+				if tt.field == "service_account_json" {
+					row.ServiceAccountJSON = tt.store
+				} else {
+					row.ServiceAccountJSONBase64 = tt.store
+				}
+				fake.rows["sa"] = row
+			}
+			h := newProviderCredentialsHandler(fake)
+			body := `{"name":"sa","type":"openai","api_keys":["sk-real"],"` + tt.field + `":"***********"}`
+			if tt.store != "" {
+				body = `{"name":"sa","type":"openai","api_keys":["***"],"` + tt.field + `":"***********"}`
+			}
+
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", body)
+			require.NoError(t, h.UpsertProviderCredential(c))
+			require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
+			if tt.wantError {
+				assert.Equal(t, tt.field, errorParam(t, rec))
+				assert.NotContains(t, fake.rows, "sa")
+				return
+			}
+			if tt.field == "service_account_json" {
+				assert.Equal(t, tt.store, fake.rows["sa"].ServiceAccountJSON)
+			} else {
+				assert.Equal(t, tt.store, fake.rows["sa"].ServiceAccountJSONBase64)
+			}
+		})
+	}
 }
 
 func TestUpsertProviderCredential_CanMarkNonBillable(t *testing.T) {
@@ -655,6 +761,54 @@ func TestUpsertProviderCredential_ServiceFieldErrorIsABadRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	assert.Equal(t, providers.CredentialFieldAPIKeys, errorParam(t, rec))
+}
+
+func TestUpsertProviderCredential_FieldErrorWithoutFieldIsBadRequest(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.upsertErr = &providers.CredentialFieldError{Message: "provider could not be applied"}
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"x","type":"openai","api_keys":["sk"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	var body struct {
+		Error struct {
+			Param *string `json:"param"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Nil(t, body.Error.Param)
+}
+
+func TestUpsertProviderCredential_SecretReferenceRestrictionIs403(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.upsertErr = &config.SecretError{
+		Field:  "providers.x.api_key",
+		Scheme: "env",
+		Err:    config.ErrSecretReferenceRestricted,
+	}
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"x","type":"openai","api_keys":["${env:KEY}"]}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), codeSecretReferenceRequiresMasterKey)
+}
+
+func TestStoredAPIKeySlotEdgeCases(t *testing.T) {
+	assert.Equal(t, -1, storedAPIKeySlot([]string{"sk-a"}, 1, []string{"sk-a"}))
+	assert.Equal(t, -1, storedAPIKeySlot([]string{"***********#5"}, 0, []string{"sk-a"}))
+}
+
+func TestNonZeroTime(t *testing.T) {
+	ts := time.Date(2026, time.December, 16, 3, 0, 0, 0, time.UTC)
+	require.NotNil(t, nonZeroTime(ts))
+	assert.Equal(t, ts, *nonZeroTime(ts))
+	assert.Nil(t, nonZeroTime(time.Time{}))
+}
+
+func TestProviderCredentialWriteErrorNil(t *testing.T) {
+	assert.NoError(t, providerCredentialWriteError(nil))
 }
 
 func TestProviderCredentialTypes_ServesEachTypesCredentialForm(t *testing.T) {

@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 
@@ -14,6 +15,34 @@ import (
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 )
+
+type failingSQLDB struct {
+	sqlx.DB
+	schemaErr error
+	queryErr  error
+	execErr   error
+}
+
+func (db failingSQLDB) Schema(ctx context.Context, statements ...string) error {
+	if db.schemaErr != nil {
+		return db.schemaErr
+	}
+	return db.DB.Schema(ctx, statements...)
+}
+
+func (db failingSQLDB) Query(ctx context.Context, query string, args ...any) (sqlx.Rows, error) {
+	if db.queryErr != nil {
+		return nil, db.queryErr
+	}
+	return db.DB.Query(ctx, query, args...)
+}
+
+func (db failingSQLDB) Exec(ctx context.Context, query string, args ...any) (int64, error) {
+	if db.execErr != nil {
+		return 0, db.execErr
+	}
+	return db.DB.Exec(ctx, query, args...)
+}
 
 func runSQLCredentialStoreTest(t *testing.T, body func(t *testing.T, store *SQLCredentialStore, db sqlx.DB)) {
 	t.Helper()
@@ -126,5 +155,57 @@ func TestSQLCredentialStoreGetRejectsInvalidModelFilterJSON(t *testing.T) {
 
 		_, err = store.Get(ctx, "router")
 		require.ErrorContains(t, err, "decode provider model filter")
+	})
+}
+
+func TestNewSQLCredentialStoreRejectsNilDB(t *testing.T) {
+	_, err := NewSQLCredentialStore(context.Background(), nil)
+	require.ErrorContains(t, err, "database connection is required")
+}
+
+func TestNewSQLCredentialStoreWrapsSchemaAndMigrationErrors(t *testing.T) {
+	t.Run("schema", func(t *testing.T) {
+		db := failingSQLDB{DB: sqlxtest.NewSQLite(t), schemaErr: errors.New("schema unavailable")}
+		_, err := NewSQLCredentialStore(context.Background(), db)
+		require.ErrorContains(t, err, "failed to create provider_credentials table")
+	})
+	t.Run("migration", func(t *testing.T) {
+		db := failingSQLDB{DB: sqlxtest.NewSQLite(t), queryErr: errors.New("columns unavailable")}
+		_, err := NewSQLCredentialStore(context.Background(), db)
+		require.ErrorContains(t, err, "migrate provider_credentials")
+	})
+}
+
+func TestSQLCredentialStoreOperationErrors(t *testing.T) {
+	ctx := context.Background()
+	db := sqlxtest.NewSQLite(t)
+	_, err := NewSQLCredentialStore(ctx, db)
+	require.NoError(t, err)
+
+	queryFailing := &SQLCredentialStore{db: failingSQLDB{DB: db, queryErr: errors.New("query unavailable")}}
+	_, err = queryFailing.List(ctx)
+	require.ErrorContains(t, err, "list provider credentials")
+
+	execFailing := &SQLCredentialStore{db: failingSQLDB{DB: db, execErr: errors.New("exec unavailable")}}
+	err = execFailing.Upsert(ctx, ManagedProviderCredential{Name: "router", Type: "openai"})
+	require.ErrorContains(t, err, "upsert provider credential")
+	err = execFailing.Delete(ctx, "router")
+	require.ErrorContains(t, err, "delete provider credential")
+	_, err = execFailing.swapSecrets(ctx, ManagedProviderCredential{Name: "router"}, ManagedProviderCredential{Name: "router"})
+	require.ErrorContains(t, err, "swap provider credential secrets")
+}
+
+func TestSQLCredentialStoreGetRejectsInvalidJSONColumns(t *testing.T) {
+	runSQLCredentialStoreTest(t, func(t *testing.T, store *SQLCredentialStore, db sqlx.DB) {
+		ctx := context.Background()
+		for _, column := range []string{"api_keys", "api_key_proxy_urls", "models"} {
+			name := "router-" + column
+			require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: name, Type: "openai"}))
+			_, err := db.Exec(ctx, `UPDATE provider_credentials SET `+column+` = ? WHERE name = ?`, "{invalid", name)
+			require.NoError(t, err)
+
+			_, err = store.Get(ctx, name)
+			require.Error(t, err)
+		}
 	})
 }
