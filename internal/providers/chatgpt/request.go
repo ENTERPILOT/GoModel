@@ -3,6 +3,8 @@ package chatgpt
 import (
 	"bytes"
 	"context"
+	"maps"
+	"sort"
 
 	"github.com/goccy/go-json"
 
@@ -118,26 +120,46 @@ func sanitizeReasoningElements(elements []core.ResponsesInputElement) ([]core.Re
 			out = append(out, element)
 			continue
 		}
-		raw, err := json.Marshal(element)
-		if err != nil {
-			return nil, err
-		}
-		sanitized, keep, err := sanitizeReasoningRaw(raw)
+		keep, err := sanitizeReasoningElement(&element)
 		if err != nil {
 			return nil, err
 		}
 		if !keep {
 			continue
 		}
-		if bytes.Equal(sanitized, raw) {
-			out = append(out, element)
-			continue
-		}
-		element.Raw = sanitized
-		element.ExtraFields = core.UnknownJSONFields{}
 		out = append(out, element)
 	}
 	return out, nil
+}
+
+// sanitizeReasoningElement adapts one decoded reasoning input item in place.
+// Reasoning items keep their full payload in Raw, so the decoding that
+// produced them — a chat-backed provider's reasoning_text content on a
+// previous turn, replayed through a failover — reaches the backend as-is
+// unless it is adapted here. An item without replay state in Raw carries
+// nothing the backend can use, so it is dropped.
+func sanitizeReasoningElement(element *core.ResponsesInputElement) (bool, error) {
+	raw := bytes.TrimSpace(element.Raw)
+	if len(raw) == 0 {
+		return false, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return false, err
+	}
+	if !reasoningItemUsable(fields) {
+		return false, nil
+	}
+	_, hasContent := fields["content"]
+	_, hasExtraContent := fields[core.ExtraContentField]
+	if !hasContent && !hasExtraContent {
+		return true, nil
+	}
+	delete(fields, "content")
+	delete(fields, core.ExtraContentField)
+	element.Raw = marshalReasoningFields(fields)
+	element.ExtraFields = core.UnknownJSONFields{}
+	return true, nil
 }
 
 func sanitizeReasoningAnyItems(items []any) ([]any, error) {
@@ -149,18 +171,15 @@ func sanitizeReasoningAnyItems(items []any) ([]any, error) {
 				out = append(out, item)
 				continue
 			}
-			elements, err := sanitizeReasoningElements([]core.ResponsesInputElement{typed})
+			keep, err := sanitizeReasoningElement(&typed)
 			if err != nil {
 				return nil, err
 			}
-			if len(elements) == 1 {
-				out = append(out, elements[0])
+			if keep {
+				out = append(out, typed)
 			}
 		case map[string]any:
-			sanitized, keep, err := sanitizeReasoningMap(typed)
-			if err != nil {
-				return nil, err
-			}
+			sanitized, keep := sanitizeReasoningMap(typed)
 			if keep {
 				out = append(out, sanitized)
 			}
@@ -174,10 +193,7 @@ func sanitizeReasoningAnyItems(items []any) ([]any, error) {
 func sanitizeReasoningMapItems(items []map[string]any) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		sanitized, keep, err := sanitizeReasoningMap(item)
-		if err != nil {
-			return nil, err
-		}
+		sanitized, keep := sanitizeReasoningMap(item)
 		if keep {
 			out = append(out, sanitized)
 		}
@@ -187,57 +203,28 @@ func sanitizeReasoningMapItems(items []map[string]any) ([]map[string]any, error)
 
 // sanitizeReasoningMap returns the item unchanged unless it is a reasoning
 // item the backend would reject or cannot use.
-func sanitizeReasoningMap(item map[string]any) (map[string]any, bool, error) {
+func sanitizeReasoningMap(item map[string]any) (map[string]any, bool) {
 	if itemType, _ := item["type"].(string); itemType != "reasoning" {
-		return item, true, nil
+		return item, true
 	}
-	raw, err := json.Marshal(item)
-	if err != nil {
-		return nil, false, err
+	if !reasoningMapUsable(item) {
+		return nil, false
 	}
-	sanitized, keep, err := sanitizeReasoningRaw(raw)
-	if err != nil || !keep {
-		return nil, keep, err
-	}
-	if bytes.Equal(sanitized, raw) {
-		return item, true, nil
-	}
-	var adapted map[string]any
-	if err := json.Unmarshal(sanitized, &adapted); err != nil {
-		return nil, false, err
-	}
-	return adapted, true, nil
-}
-
-// sanitizeReasoningRaw adapts one serialized reasoning input item. The
-// backend validates reasoning content with a maximum length of zero — only
-// summary and encrypted_content replay — so a content array from another
-// provider's reasoning output is dropped. Foreign extra_content replay
-// state is dropped with it. An item left with neither encrypted_content
-// nor a summary carries nothing the backend can use, so it is dropped
-// entirely rather than sent as an empty reasoning echo.
-func sanitizeReasoningRaw(raw []byte) ([]byte, bool, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, false, err
-	}
-	if !reasoningItemUsable(fields) {
-		return nil, false, nil
-	}
-	_, hasContent := fields["content"]
-	_, hasExtraContent := fields[core.ExtraContentField]
+	_, hasContent := item["content"]
+	_, hasExtraContent := item[core.ExtraContentField]
 	if !hasContent && !hasExtraContent {
-		return raw, true, nil
+		return item, true
 	}
-	delete(fields, "content")
-	delete(fields, core.ExtraContentField)
-	sanitized, err := json.Marshal(fields)
-	if err != nil {
-		return nil, false, err
-	}
-	return sanitized, true, nil
+	adapted := maps.Clone(item)
+	delete(adapted, "content")
+	delete(adapted, core.ExtraContentField)
+	return adapted, true
 }
 
+// reasoningItemUsable reports whether a serialized reasoning item carries
+// replay state the backend can use: encrypted_content or a non-empty summary.
+// An item with neither would be sent as an empty reasoning echo, so callers
+// drop it entirely rather than risk an invalid request.
 func reasoningItemUsable(fields map[string]json.RawMessage) bool {
 	if raw, ok := fields["encrypted_content"]; ok && hasJSONValue(raw) {
 		return true
@@ -251,6 +238,56 @@ func reasoningItemUsable(fields map[string]json.RawMessage) bool {
 		return hasJSONValue(summary)
 	}
 	return len(parts) > 0
+}
+
+func reasoningMapUsable(item map[string]any) bool {
+	if encrypted, ok := item["encrypted_content"]; ok && reasoningValuePresent(encrypted) {
+		return true
+	}
+	summary, ok := item["summary"]
+	if !ok {
+		return false
+	}
+	return reasoningValuePresent(summary)
+}
+
+func reasoningValuePresent(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return typed != ""
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
+}
+
+// marshalReasoningFields re-encodes the sanitized reasoning item without the
+// error path of a generic Marshal call: every value came from a decoded JSON
+// object, so it is already valid JSON.
+func marshalReasoningFields(fields map[string]json.RawMessage) json.RawMessage {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, key := range keys {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		keyJSON, _ := json.Marshal(key)
+		out.Write(keyJSON)
+		out.WriteByte(':')
+		out.Write(fields[key])
+	}
+	out.WriteByte('}')
+	return out.Bytes()
 }
 
 // hasJSONValue reports whether raw is a present, non-null, non-empty value.

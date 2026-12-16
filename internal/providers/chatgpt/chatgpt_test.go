@@ -231,6 +231,197 @@ func TestNormalizeInput_AdaptsReasoningItemsInGenericSlices(t *testing.T) {
 	assert.NotContains(t, mapItems[0], "content")
 }
 
+func TestSanitizeReasoningElement_RejectsUnusableItems(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "no encrypted content or summary", raw: `{"type":"reasoning","id":"rs_1"}`},
+		{name: "null encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":null,"summary":[]}`},
+		{name: "empty encrypted content and empty summary", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":"","summary":[]}`},
+		{name: "missing summary", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":null}`},
+		{name: "empty summary", raw: `{"type":"reasoning","id":"rs_1","summary":[]}`},
+		{name: "null summary", raw: `{"type":"reasoning","id":"rs_1","summary":null}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			keep, err := sanitizeReasoningElement(&core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)})
+			require.NoError(t, err)
+			require.False(t, keep)
+		})
+	}
+}
+
+func TestSanitizeReasoningElement_KeepsSummaryReplayState(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "summary object", raw: `{"type":"reasoning","id":"rs_1","summary":{"text":"thinking"}}`},
+		{name: "summary string", raw: `{"type":"reasoning","id":"rs_1","summary":"thinking"}`},
+		{name: "encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":"gAAA"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			element := core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)}
+			keep, err := sanitizeReasoningElement(&element)
+			require.NoError(t, err)
+			require.True(t, keep)
+			require.JSONEq(t, tc.raw, string(element.Raw))
+		})
+	}
+}
+
+func TestNormalizeInput_AdaptsReplayReasoningShapes(t *testing.T) {
+	native := core.ResponsesInputElement{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","id":"rs_native","summary":[],"encrypted_content":"gAAA","content":[{"type":"reasoning_text","text":"raw"}]}`),
+	}
+	foreign := core.ResponsesInputElement{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","id":"rs_foreign","summary":[]}`),
+	}
+	message := core.ResponsesInputElement{Type: "message", Role: "user"}
+
+	anyInput, err := normalizeInput([]any{native, foreign, message, "text"})
+	require.NoError(t, err)
+	items, ok := anyInput.([]any)
+	require.True(t, ok)
+	require.Len(t, items, 3)
+	adapted, ok := items[0].(core.ResponsesInputElement)
+	require.True(t, ok)
+	require.NotContains(t, string(adapted.Raw), "reasoning_text")
+	assert.Equal(t, message, items[1])
+	assert.Equal(t, "text", items[2])
+
+	malformed := core.ResponsesInputElement{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","summary":[]`),
+	}
+	_, err = normalizeInput([]any{malformed})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected end of JSON input")
+
+	elements, err := normalizeInput([]core.ResponsesInputElement{foreign, native})
+	require.NoError(t, err)
+	adaptedElements, ok := elements.([]core.ResponsesInputElement)
+	require.True(t, ok)
+	require.Len(t, adaptedElements, 1)
+	assert.Contains(t, string(adaptedElements[0].Raw), `"id":"rs_native"`)
+	require.Empty(t, adaptedElements[0].ExtraFields)
+}
+
+func TestNormalizeInput_AdaptsReasoningMapReplayState(t *testing.T) {
+	tests := []struct {
+		name    string
+		item    map[string]any
+		wantLen int
+	}{
+		{
+			name:    "unusable without encrypted content or summary",
+			item:    map[string]any{"type": "reasoning", "id": "rs_1"},
+			wantLen: 0,
+		},
+		{
+			name: "usable encrypted content object",
+			item: map[string]any{
+				"type":              "reasoning",
+				"id":                "rs_1",
+				"encrypted_content": map[string]any{"data": "gAAA"},
+				"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "null encrypted content with scalar summary",
+			item: map[string]any{
+				"type":              "reasoning",
+				"id":                "rs_1",
+				"encrypted_content": nil,
+				"summary":           true,
+				"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "summary object",
+			item: map[string]any{
+				"type":    "reasoning",
+				"id":      "rs_1",
+				"summary": map[string]any{"type": "summary_text", "text": "thinking"},
+			},
+			wantLen: 1,
+		},
+		{
+			name:    "empty summary",
+			item:    map[string]any{"type": "reasoning", "id": "rs_1", "summary": []any{}},
+			wantLen: 0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			normalized, err := normalizeInput([]map[string]any{tc.item})
+			require.NoError(t, err)
+			items, ok := normalized.([]map[string]any)
+			require.True(t, ok)
+			require.Len(t, items, tc.wantLen)
+			if tc.wantLen == 1 {
+				assert.NotContains(t, items[0], "content")
+			}
+		})
+	}
+
+	emptyRaw := core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(`   `)}
+	keep, err := sanitizeReasoningElement(&emptyRaw)
+	require.NoError(t, err)
+	require.False(t, keep)
+}
+
+func TestNormalizeInput_AdaptsUsableReasoningWithoutChanges(t *testing.T) {
+	reasoning := core.ResponsesInputElement{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}]}`),
+	}
+	kept, err := normalizeInput([]core.ResponsesInputElement{reasoning})
+	require.NoError(t, err)
+	elements, ok := kept.([]core.ResponsesInputElement)
+	require.True(t, ok)
+	require.Len(t, elements, 1)
+	assert.Equal(t, reasoning, elements[0])
+
+	mapReasoning := map[string]any{
+		"type":    "reasoning",
+		"id":      "rs_1",
+		"summary": []any{map[string]any{"type": "summary_text", "text": "thinking"}},
+	}
+	mapKept, err := normalizeInput([]map[string]any{mapReasoning})
+	require.NoError(t, err)
+	mapItems, ok := mapKept.([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, mapItems, 1)
+	assert.Equal(t, mapReasoning, mapItems[0])
+}
+
+func TestNormalizeInput_RejectsMalformedReasoningRaw(t *testing.T) {
+	_, err := normalizeInput([]core.ResponsesInputElement{{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","summary":[]`),
+	}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected end of JSON input")
+}
+
+func TestNewUpstreamRequest_ValidatesAndPassesThroughInput(t *testing.T) {
+	_, err := newUpstreamRequest(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "responses input is required")
+
+	value := 42
+	upstream, err := newUpstreamRequest(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: value})
+	require.NoError(t, err)
+	assert.Equal(t, value, upstream.Input)
+}
+
 // TestStreamResponses_ForwardsPromptCacheAffinity covers the cache signals the
 // Codex CLI sends: prompt_cache_key in the body and the session-id header.
 // The backend routes its cache on the header, so a client key without a
