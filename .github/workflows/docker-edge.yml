@@ -44,6 +44,62 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify dashboard build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s internal/admin/dashboard/static/dist/index.html ]]; then
+            echo "::error::Downloaded dashboard build is missing index.html"
+            exit 1
+          fi
+
+      - name: Set build metadata
+        id: build_meta
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKERHUB_PROJECT_NAME: ${{ secrets.DOCKERHUB_PROJECT_NAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          [[ -n "${DOCKER_USERNAME:-}" ]] || fail "DOCKER_USERNAME secret is not set"
+          [[ -n "${DOCKERHUB_PROJECT_NAME:-}" ]] || fail "DOCKERHUB_PROJECT_NAME secret is not set"
+          [[ -n "${DOCKERHUB_TOKEN:-}" ]] || fail "DOCKERHUB_TOKEN secret is not set"
+          [[ "$DOCKER_USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKER_USERNAME secret is invalid"
+          [[ "$DOCKERHUB_PROJECT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKERHUB_PROJECT_NAME secret is invalid"
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Workflow run head SHA is invalid"
+
+          image="${DOCKER_USERNAME}/${DOCKERHUB_PROJECT_NAME}"
+          short_sha="${COMMIT_SHA:0:7}"
+          [[ ${#short_sha} -eq 7 ]] || fail "Short SHA could not be derived from the workflow run head SHA"
+
+          if ! latest_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null)"; then
+            fail "No reachable v* release tag found for the edge base version"
+          fi
+          [[ -n "$latest_tag" ]] || fail "No reachable v* release tag found for the edge base version"
+          git rev-parse --verify --quiet "refs/tags/${latest_tag}^{commit}" >/dev/null || fail "Latest release tag does not point to a commit"
+          base_version="${latest_tag#v}"
+          [[ "$base_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "Latest release tag is not a valid base version"
+
+          edge_count="$(git rev-list --count HEAD)"
+          [[ "$edge_count" =~ ^[1-9][0-9]*$ ]] || fail "Edge commit count is invalid"
+          date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          version="${base_version}+edge.${edge_count}.${short_sha}"
+          {
+            echo "image=${image}"
+            echo "version=${version}"
+            echo "short=${short_sha}"
+            echo "commit=${COMMIT_SHA}"
+            echo "date=${date}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up QEMU (for multi-platform builds)
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
@@ -55,30 +111,6 @@ jobs:
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Set build metadata
-        id: build_meta
-        shell: bash
-        env:
-          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
-          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-          DOCKERHUB_PROJECT_NAME: ${{ secrets.DOCKERHUB_PROJECT_NAME }}
-        run: |
-          image="${DOCKER_USERNAME}/${DOCKERHUB_PROJECT_NAME}"
-          short_sha="${COMMIT_SHA:0:7}"
-          latest_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
-          base_version="${latest_tag#v}"
-          if [[ -z "$base_version" ]]; then
-            base_version="0.0.0"
-          fi
-          edge_count="$(git rev-list --count HEAD)"
-          {
-            echo "image=${image}"
-            echo "version=${base_version}+edge.${edge_count}.${short_sha}"
-            echo "short=${short_sha}"
-            echo "commit=${COMMIT_SHA}"
-            echo "date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Extract Docker labels
         id: meta
