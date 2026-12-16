@@ -14,6 +14,20 @@ import (
 	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
+// pendingContent is the content of one chat chunk that arrived while a
+// tool_use block was still streaming its arguments.
+type pendingEvent struct {
+	// thinking is the reasoning text of the chunk.
+	thinking string
+	// text is the answer text of the chunk.
+	text string
+	// replay is the Anthropic replay state that came with the chunk.
+	replay json.RawMessage
+	// call is a tool-call delta that arrived while another tool block was
+	// still open. The call is rendered when the open block can be closed.
+	call *chatToolCallDelta
+}
+
 // chatChunk is the subset of an OpenAI chat.completion.chunk consumed by the
 // stream converter.
 type chatChunk struct {
@@ -126,6 +140,12 @@ type streamConverter struct {
 	toolBlock    map[int]int
 	stopReason   string
 	stopSequence string
+	// pending holds content that arrived while a tool_use block was still
+	// open. Anthropic streams one content block at a time, so neither content
+	// nor another tool call can open a block of its own yet, and the open
+	// tool_use block must not close before its arguments are complete. The
+	// pending items are flushed once the upstream finishes the turn.
+	pending []pendingEvent
 	// thinkingSeen counts the thinking blocks already rendered from the
 	// cumulative replay state, so a later chunk repeating them adds nothing.
 	thinkingSeen  int
@@ -158,6 +178,7 @@ func (sc *streamConverter) finish(err error) {
 		sc.finalize()
 		return
 	}
+	sc.flushPending()
 	sc.finalized = true
 	errType, message := "api_error", streaming.ErrStreamIncomplete.Error()
 	if upstream := sc.upstreamErr; upstream != nil && strings.TrimSpace(upstream.Message) != "" {
@@ -212,10 +233,7 @@ func (sc *streamConverter) Read(p []byte) (int, error) {
 			if sc.buffer.Len() > 0 {
 				return sc.buffer.Read(p), nil
 			}
-			if sc.endErr != nil {
-				return 0, sc.endErr
-			}
-			return 0, io.EOF
+			return 0, sc.endErr
 		}
 		if sc.buffer.Len() > 0 {
 			return sc.buffer.Read(p), nil
@@ -266,15 +284,8 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 	for _, choice := range chunk.Choices {
 		// "reasoning_content" wins over "reasoning" (Groq, OpenRouter), the
 		// same precedence the streaming codec applies.
-		if thinking := cmp.Or(choice.Delta.ReasoningContent, choice.Delta.Reasoning); thinking != "" {
-			sc.ensureBlock("thinking")
-			sc.emitDelta(sc.curIndex, blockDelta{Type: "thinking_delta", Thinking: thinking})
-		}
-		sc.handleThinkingReplay(choice.Delta.ExtraContent)
-		if choice.Delta.Content != "" {
-			sc.ensureBlock("text")
-			sc.emitDelta(sc.curIndex, blockDelta{Type: "text_delta", Text: choice.Delta.Content})
-		}
+		thinking := cmp.Or(choice.Delta.ReasoningContent, choice.Delta.Reasoning)
+		sc.addContent(thinking, choice.Delta.Content, choice.Delta.ExtraContent)
 		for _, call := range choice.Delta.ToolCalls {
 			sc.handleToolCall(call)
 		}
@@ -283,6 +294,83 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 		}
 		if choice.FinishReason != "" {
 			sc.stopReason = stopReasonFromFinish(choice.FinishReason, len(sc.toolBlock) > 0)
+			// The turn ends here, so no further tool arguments arrive
+			// and the content held back while they streamed is
+			// rendered.
+			sc.flushPending()
+		}
+	}
+}
+
+// addContent renders the content of one chat chunk: the reasoning text as an
+// Anthropic thinking block, the replay state as a signature, and the answer
+// text as a text block.
+//
+// While a tool_use block is still streaming its arguments the whole chunk is
+// held back. Anthropic streams one content block at a time, so the chunk
+// cannot open a block of its own yet, and the tool_use block must not close
+// before its arguments are complete: a later argument delta would then land
+// on a stopped block index.
+func (sc *streamConverter) addContent(thinking, text string, replay json.RawMessage) {
+	if thinking == "" && text == "" && len(replay) == 0 {
+		return
+	}
+	if sc.blockOpen && sc.blockType == "tool_use" {
+		sc.pending = append(sc.pending, pendingEvent{thinking: thinking, text: text, replay: replay})
+		return
+	}
+	sc.renderContent(thinking, text, replay)
+}
+
+// renderContent renders one chunk's content in the order Anthropic expects:
+// the thinking block first, its signature next, the answer text last.
+func (sc *streamConverter) renderContent(thinking, text string, replay json.RawMessage) {
+	if thinking != "" {
+		sc.ensureBlock("thinking")
+		sc.emitDelta(sc.curIndex, blockDelta{Type: "thinking_delta", Thinking: thinking})
+	}
+	sc.handleThinkingReplay(replay)
+	if text != "" {
+		sc.ensureBlock("text")
+		sc.emitDelta(sc.curIndex, blockDelta{Type: "text_delta", Text: text})
+	}
+}
+
+// flushPending renders the content that arrived while a tool_use block was
+// streaming its arguments. It runs once the tool call has no more arguments
+// to deliver, so the tool_use block can close and the held content opens its
+// own blocks.
+func (sc *streamConverter) flushPending() {
+	if len(sc.pending) == 0 {
+		return
+	}
+	pending := sc.pending
+	sc.pending = nil
+	sc.closeBlock()
+	// Each queued tool call must render contiguously: content queued between
+	// two of its argument fragments would close its block, and the later
+	// fragment would then target a stopped index. Group every queued fragment
+	// for a call in one pass, in arrival order, and render the gathered run
+	// before any intervening content.
+	fragments := make(map[int][]chatToolCallDelta, len(pending))
+	for _, item := range pending {
+		if item.call != nil {
+			fragments[item.call.Index] = append(fragments[item.call.Index], *item.call)
+		}
+	}
+	rendered := make(map[int]bool, len(fragments))
+	for _, item := range pending {
+		if item.call == nil {
+			sc.renderContent(item.thinking, item.text, item.replay)
+			continue
+		}
+		index := item.call.Index
+		if rendered[index] {
+			continue
+		}
+		rendered[index] = true
+		for _, fragment := range fragments[index] {
+			sc.renderToolCall(fragment)
 		}
 	}
 }
@@ -329,6 +417,26 @@ func (sc *streamConverter) handleThinkingReplay(raw json.RawMessage) {
 }
 
 func (sc *streamConverter) handleToolCall(call chatToolCallDelta) {
+	if sc.blockOpen && sc.blockType == "tool_use" {
+		index, seen := sc.toolBlock[call.Index]
+		if !seen || index != sc.curIndex {
+			if call.ID == "" && call.Function.Name == "" && call.Function.Arguments == "" &&
+				(len(bytes.TrimSpace(call.ExtraContent)) == 0 || core.IsJSONNull(call.ExtraContent)) {
+				return
+			}
+			sc.pending = append(sc.pending, pendingEvent{call: &call})
+			return
+		}
+		if call.Function.Arguments == "" {
+			return
+		}
+		sc.emitDelta(index, blockDelta{Type: "input_json_delta", PartialJSON: call.Function.Arguments})
+		return
+	}
+	sc.renderToolCall(call)
+}
+
+func (sc *streamConverter) renderToolCall(call chatToolCallDelta) {
 	index, seen := sc.toolBlock[call.Index]
 	if !seen {
 		sc.closeBlock()
@@ -425,6 +533,11 @@ func (sc *streamConverter) finalize() {
 	}
 	sc.finalized = true
 	sc.ensureStarted("", "")
+	// Content held back while a tool call streamed its arguments still
+	// belongs to the turn, so it is rendered before the message ends. It is
+	// flushed BEFORE the block is closed: the flush opens the block of the
+	// held content, and that block needs its own close.
+	sc.flushPending()
 	sc.closeBlock()
 
 	stopReason := sc.stopReason

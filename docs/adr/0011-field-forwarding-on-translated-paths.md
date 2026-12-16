@@ -159,6 +159,50 @@ every other line keeps the upstream bytes. Anything that would force a decode
 of *every* chunk needs the same justification, because the verbatim relay of
 chat SSE is a deliberate hot-path property.
 
+On the Messages streaming path, reasoning that arrives while a `tool_use`
+block is open is held until the tool block can close. The reasoning then opens
+its own thinking block, so the `tool_use` block never closes before its
+arguments are done.
+
+## Request replay and response rendering are separate directions
+
+A translated path moves a request in one direction and an answer in the other.
+The two directions do not carry the same artifacts, and the difference is a
+contract, not a gap.
+
+**Request replay** sends the client's own history to the upstream. An Anthropic
+`thinking` block in that history is the client's artifact: it carries a
+`signature` that Anthropic itself issued for a previous turn. A Responses-only
+upstream normally stores nothing (`store: false` by default, unless the caller
+sets it) and has no concept of a signed thinking block, so the block is not
+replayed. What travels is the text of the turn and the tool calls with their
+IDs and arguments; the tool result travels as the output of the call whose ID
+it carries. In Responses-to-chat translation, a Responses reasoning item is
+replayed from its readable `content.reasoning_text` first, with
+`summary.summary_text` as a fallback; an encrypted-only reasoning item has no
+readable text and is omitted. That readable reasoning attaches only to an
+assistant turn that has tool calls; reasoning before a plain assistant answer
+is dropped. Responses-only upstreams do not use this translation. The gateway
+sends `reasoning.summary: "auto"` only when the caller asks for reasoning and
+does not set a summary itself. A reasoning summary is not a signed thinking
+block and is not replayed as one.
+
+**Response rendering** moves the upstream's answer back to the client. A
+buffered Responses response renders only `summary_text` as the chat
+`reasoning_content` extension, and only when a summary is present. The
+Anthropic adapter renders that reasoning as an Anthropic `thinking` block.
+Streaming additionally handles raw `reasoning_text` deltas. The signature
+stays empty, because the upstream issued no signature for it.
+
+The consequence for ordering: the canonical chat shape carries the reasoning in
+one member beside the answer text and the tool calls. The buffered response
+therefore renders `thinking` first, then `text`, then `tool_use`, which is what
+the Anthropic contract asks for, and the upstream's interleaving of reasoning
+and tool calls is not representable in that shape. The streaming response can
+keep the upstream order as it emits blocks, except that content arriving while
+a `tool_use` block streams is held until that block closes. A later tool call
+is held until the turn ends, so argument deltas never target a closed block.
+
 ## Consequences
 
 - Clients get one predictable answer per field and provider, and a 400 only
