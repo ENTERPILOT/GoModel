@@ -71,6 +71,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"kilo": {
 		DefaultBaseURL: "https://api.kilo.ai/api/gateway",
 	},
+	"iteracompute": {
+		DefaultBaseURL: "https://api.iteracompute.com/v1",
+	},
 	"zai": {
 		DefaultBaseURL: "https://api.z.ai/api/paas/v4",
 	},
