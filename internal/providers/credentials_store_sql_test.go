@@ -113,3 +113,18 @@ func TestSQLCredentialStoreUpsertRejectsInvalidModelFilterPrice(t *testing.T) {
 		require.ErrorContains(t, err, "unsupported value: NaN")
 	})
 }
+
+func TestSQLCredentialStoreGetRejectsInvalidModelFilterJSON(t *testing.T) {
+	runSQLCredentialStoreTest(t, func(t *testing.T, store *SQLCredentialStore, db sqlx.DB) {
+		ctx := context.Background()
+		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{
+			Name: "router",
+			Type: "openai",
+		}))
+		_, err := db.Exec(ctx, `UPDATE provider_credentials SET model_filter = ? WHERE name = ?`, "{invalid", "router")
+		require.NoError(t, err)
+
+		_, err = store.Get(ctx, "router")
+		require.ErrorContains(t, err, "decode provider model filter")
+	})
+}
