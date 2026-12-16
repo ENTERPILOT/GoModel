@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">
-  GoModel - The last AI gateway you will ever need
+  GoModel - The AI gateway for coding agents
 </h1>
 
 <p align="center">
@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  Run Claude Code, Codex, T3 Code, and every other coding agent your team uses through one self-hosted gateway - with per-developer keys, budgets, usage tracking, and failover. Your apps and official SDKs work through the same endpoint.
+</p>
+
+<p align="center">
   GoModel is the fastest and the most resource-efficient AI Gateway (<a href="https://gomodel.enterpilot.io/docs/about/benchmarks?utm_source=readme">the self-reproducible benchmarks</a>). It's an alternative to LiteLLM (which was hacked recently) and Portkey (which is no longer maintained on GitHub).
 </p>
 
@@ -34,6 +38,18 @@
 <p align="center">
   (click on the animation ↑ to see the live demo)
 </p>
+
+## Why a gateway for coding agents
+
+This year, enterprises use AI through coding agents more than through hand-written SDK integrations. Every developer runs Claude Code or Codex for hours a day, and that traffic is where most of the spend, the risk, and the outages are. GoModel puts it behind one endpoint you control:
+
+- **One key per developer** - hand out GoModel keys instead of sharing provider keys, and revoke them in one place
+- **Budgets and rate limits** - cap spend and throughput per developer, team, or key
+- **Usage and cost per developer** - see who spends what, on which model, in which session
+- **Model access control** - choose which models each team's agents may use
+- **Warm prompt caches** - session keeping pins a long agent session to one provider and key
+- **Failover** - agents keep working when a provider has an outage
+- **Audit logs and an MCP gateway** - every request is recorded, and agent tools sit behind the same auth
 
 <p>
   GoModel saves you money and nerves.
@@ -83,7 +99,32 @@ gomodel
 http://localhost:8080/admin/dashboard
 ```
 
-**Step 3:** Make an API call
+**Step 3:** Point your coding agent at GoModel
+
+**Claude Code**
+
+```bash
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=your-gomodel-key
+claude
+```
+
+**Codex** (`~/.codex/config.toml`, then `export GOMODEL_API_KEY=your-gomodel-key`)
+
+```toml
+model_provider = "gomodel"
+model = "gpt-5.6-sol" # or any model your GoModel serves
+
+[model_providers.gomodel]
+name = "GoModel"
+base_url = "http://localhost:8080/v1"
+env_key = "GOMODEL_API_KEY"
+wire_api = "responses"
+```
+
+**T3 Code** runs Claude Code and Codex under the hood, so it picks up the settings above.
+
+**Or call the API directly**
 
 ```bash
 curl http://localhost:8080/v1/responses \
@@ -94,9 +135,21 @@ curl http://localhost:8080/v1/responses \
   }'
 ```
 
-## GoModel and official SDKs
+## Supported coding agents
 
-GoModel accepts requests in three compatible formats:
+Step-by-step guides:
+
+- [Claude Code](https://gomodel.enterpilot.io/docs/guides/claude-code?utm_source=readme)
+- [Codex](https://gomodel.enterpilot.io/docs/guides/codex?utm_source=readme) (T3 Code uses the same Claude Code and Codex setup)
+- [Cursor](https://gomodel.enterpilot.io/docs/guides/cursor?utm_source=readme)
+- [OpenCode](https://gomodel.enterpilot.io/docs/guides/opencode?utm_source=readme)
+- [Kimi Code CLI](https://gomodel.enterpilot.io/docs/guides/kimi-code-cli?utm_source=readme)
+- [Oh My Pi](https://gomodel.enterpilot.io/docs/guides/oh-my-pi?utm_source=readme)
+- [Cline, Roo Code, Kilo Code, and other OpenAI-compatible agents](https://gomodel.enterpilot.io/docs/guides/other-coding-agents?utm_source=readme)
+
+## Apps and official SDKs
+
+Agents are not the only clients. GoModel accepts requests in three compatible formats:
 
 - OpenAI-compatible at `/v1`
 - Anthropic-compatible at `/v1/messages`

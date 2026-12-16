@@ -134,6 +134,22 @@ console.log(message.content[0].text);
   configured provider's model can be used there, not only Anthropic's.
 </Tip>
 
+### 4. Connect a coding agent (optional)
+
+Most teams send the bulk of their traffic from coding agents. Point Claude Code
+at GoModel with two environment variables:
+
+```bash
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=change-me
+claude
+```
+
+For Codex, T3 Code, Cursor, OpenCode, and others, see the
+[Claude Code](/guides/claude-code), [Codex](/guides/codex), and
+[other coding agents](/guides/other-coding-agents) guides. T3 Code runs Claude
+Code and Codex under the hood, so it uses the same setup.
+
 ## Admin Panel Preview
 
 Open this URL in your browser to see the management dashboard and real-time request logs and more:
@@ -157,6 +173,7 @@ Open this URL in your browser to see the management dashboard and real-time requ
 ## Next Steps
 
 - Take it to production: [Production Deployment](/guides/production)
+- Route your coding agents: [Claude Code](/guides/claude-code), [Codex](/guides/codex)
 - Update, pin a version, or uninstall: [FAQ](/about/faq)
 - Understand response caching: [Cache](/features/cache)
 - Add spend limits: [Budgets](/features/budgets)
