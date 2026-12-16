@@ -141,6 +141,96 @@ func TestStreamResponses_PreservesEmptyToolOutput(t *testing.T) {
 	}, input[1])
 }
 
+// TestStreamResponses_AdaptsReplayedReasoningItems covers a failover onto
+// chatgpt mid-conversation: reasoning items produced by another provider
+// carry reasoning_text content, which the Codex backend rejects (reasoning
+// content is capped at length zero). A native item keeps its encrypted
+// replay state, a summary-only item keeps its summary, and an empty foreign
+// echo is dropped instead of failing the request.
+func TestStreamResponses_AdaptsReplayedReasoningItems(t *testing.T) {
+	srv, capture := providertest.SSEServer(t, codexSSE)
+	provider := newTestProvider(tokenWithAccount(t, "acct-123"), srv.URL, srv.Client(), llmclient.Hooks{})
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5.6-terra",
+		"stream": true,
+		"input": [
+			{"id":"rs_foreign","type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"thinking from another provider"}]},
+			{"id":"rs_native","type":"reasoning","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAA","content":[{"type":"reasoning_text","text":"raw"}],"extra_content":{"google":{"thought_signature":"sig"}}},
+			{"id":"rs_summary","type":"reasoning","summary":[{"type":"summary_text","text":"summary only"}],"content":[{"type":"reasoning_text","text":"raw"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}
+		]
+	}`), &req))
+
+	stream, err := provider.StreamResponses(t.Context(), &req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+
+	input, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 4, "the empty foreign reasoning echo must be dropped, input = %v", input)
+
+	native, _ := input[0].(map[string]any)
+	assert.Equal(t, "reasoning", native["type"])
+	assert.Equal(t, "rs_native", native["id"])
+	assert.Equal(t, "gAAA", native["encrypted_content"])
+	assert.NotContains(t, native, "content", "reasoning content must not reach the Codex backend")
+	assert.NotContains(t, native, "extra_content", "foreign replay state must not reach the Codex backend")
+	summary, _ := native["summary"].([]any)
+	require.Len(t, summary, 1)
+	assert.Equal(t, map[string]any{"type": "summary_text", "text": "plan"}, summary[0])
+
+	summaryOnly, _ := input[1].(map[string]any)
+	assert.Equal(t, "rs_summary", summaryOnly["id"])
+	assert.NotContains(t, summaryOnly, "content")
+	summary, _ = summaryOnly["summary"].([]any)
+	require.Len(t, summary, 1)
+	assert.Equal(t, map[string]any{"type": "summary_text", "text": "summary only"}, summary[0])
+
+	// The caller's request is not mutated: adaptation happens on the copy
+	// sent upstream, so a retry on another provider still sees the original.
+	elements, ok := req.Input.([]core.ResponsesInputElement)
+	require.True(t, ok)
+	require.Len(t, elements, 5)
+	assert.Contains(t, string(elements[1].Raw), `"reasoning_text"`)
+}
+
+// TestNormalizeInput_AdaptsReasoningItemsInGenericSlices covers the non-typed
+// input shapes a translated request can carry: the same adaptation applies
+// to []any and []map[string]any items, and non-reasoning items pass through.
+func TestNormalizeInput_AdaptsReasoningItemsInGenericSlices(t *testing.T) {
+	reasoning := map[string]any{
+		"type":              "reasoning",
+		"id":                "rs_1",
+		"summary":           []any{},
+		"encrypted_content": "gAAA",
+		"content":           []any{map[string]any{"type": "reasoning_text", "text": "raw"}},
+	}
+	message := map[string]any{"type": "message", "role": "user", "content": "hi"}
+
+	anyInput, err := normalizeInput([]any{reasoning, message})
+	require.NoError(t, err)
+	items, ok := anyInput.([]any)
+	require.True(t, ok)
+	require.Len(t, items, 2)
+	adapted, _ := items[0].(map[string]any)
+	assert.Equal(t, "gAAA", adapted["encrypted_content"])
+	assert.NotContains(t, adapted, "content")
+	assert.Equal(t, message, items[1])
+	assert.Contains(t, reasoning, "content", "the caller's item must not be mutated")
+
+	mapInput, err := normalizeInput([]map[string]any{reasoning})
+	require.NoError(t, err)
+	mapItems, ok := mapInput.([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, mapItems, 1)
+	assert.NotContains(t, mapItems[0], "content")
+}
+
 // TestStreamResponses_ForwardsPromptCacheAffinity covers the cache signals the
 // Codex CLI sends: prompt_cache_key in the body and the session-id header.
 // The backend routes its cache on the header, so a client key without a
