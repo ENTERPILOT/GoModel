@@ -345,8 +345,9 @@ func TestListProviderCredentials_DeclaredCarriesCircuitBreaker(t *testing.T) {
 	fake.addManaged("openai")
 	h := newProviderCredentialsHandlerWithConfigured(fake, []providers.SanitizedProviderConfig{
 		{
-			Name: "openai",
-			Type: "openai",
+			Name:                  "openai",
+			Type:                  "openai",
+			CircuitBreakerEnabled: new(false),
 			Resilience: providers.SanitizedResilienceConfig{
 				CircuitBreaker: providers.SanitizedCircuitBreakerConfig{Enabled: false},
 			},
@@ -360,6 +361,11 @@ func TestListProviderCredentials_DeclaredCarriesCircuitBreaker(t *testing.T) {
 	require.Len(t, body, 1)
 	require.NotNil(t, body[0].CircuitBreakerEnabled)
 	assert.False(t, *body[0].CircuitBreakerEnabled)
+
+	configs := providers.SanitizeProviderConfigs(map[string]providers.ProviderConfig{
+		"inherited": {Type: "openai"},
+	})
+	assert.Nil(t, configs[0].CircuitBreakerEnabled)
 }
 
 func TestUpsertProviderCredential_ModelsMode(t *testing.T) {

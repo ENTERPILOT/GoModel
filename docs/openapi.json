@@ -15582,7 +15582,8 @@
           },
           "circuit_breaker_enabled": {
             "description": "CircuitBreakerEnabled is nil when the provider inherits the global\ncircuit breaker setting.",
-            "type": "boolean"
+            "type": "boolean",
+            "nullable": true
           },
           "created_at": {
             "type": "string"
@@ -16256,7 +16257,8 @@
           },
           "circuit_breaker_enabled": {
             "description": "CircuitBreakerEnabled overrides the global circuit breaker for this\nprovider. Null clears the override; omitted keeps the stored value.",
-            "type": "boolean"
+            "type": "boolean",
+            "nullable": true
           },
           "enabled": {
             "type": "boolean"
