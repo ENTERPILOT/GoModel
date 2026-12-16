@@ -139,17 +139,33 @@ console.log(message.content[0].text);
 Most teams send the bulk of their traffic from agents. For example, point
 Claude Code at GoModel with two environment variables:
 
-```bash
+<CodeGroup>
+
+```bash macOS / Linux
 export ANTHROPIC_BASE_URL=http://localhost:8080
 export ANTHROPIC_AUTH_TOKEN=change-me
 claude
 ```
 
-For Codex, T3 Code, Cursor, OpenCode, and others, see the
+```powershell Windows
+$env:ANTHROPIC_BASE_URL = "http://localhost:8080"
+$env:ANTHROPIC_AUTH_TOKEN = "change-me"
+claude
+```
+
+</CodeGroup>
+
+Claude Code requests Claude models, so GoModel needs an Anthropic provider, or
+[virtual models](/features/virtual-models) that map those names to another
+provider. Otherwise requests fail with `model not found`.
+
+For Codex, OpenCode, Cline, and others, see the
 [Claude Code](/guides/claude-code), [Codex](/guides/codex), and
-[other coding agents](/guides/other-coding-agents) guides. T3 Code runs Claude
-Code and Codex under the hood, so it uses the same setup. Building your own
-agent? See the [OpenAI Agents SDK](/guides/openai-agents-sdk) guide.
+[other coding agents](/guides/other-coding-agents) guides. Cursor has its own
+[Cursor guide](/guides/cursor). T3 Code runs Claude Code and Codex under the
+hood: start it from the shell where you set the variables, or put them in the
+`env` block of `~/.claude/settings.json`. Building your own agent? See the
+[OpenAI Agents SDK](/guides/openai-agents-sdk) guide.
 
 ## Admin Panel Preview
 

@@ -44,12 +44,12 @@
 This year, enterprises use AI through agents more than through plain SDK calls. Developers run coding agents like Claude Code or Codex for hours a day, and teams ship their own agents on the OpenAI Agents SDK, n8n, or OpenClaw. That traffic is where most of the spend, the risk, and the outages are. GoModel puts it behind one endpoint you control:
 
 - **One key per developer or agent** - hand out GoModel keys instead of sharing provider keys, and revoke them in one place
-- **Budgets and rate limits** - cap spend and throughput per developer, team, agent, or key
+- **Budgets and rate limits** - cap spend and throughput per user path, so each developer, team, or agent gets its own limit
 - **Usage and cost per developer** - see who spends what, on which model, in which session
 - **Model access control** - choose which models each team's agents may use
 - **Warm prompt caches** - session keeping pins a long agent session to one provider and key
 - **Failover** - agents keep working when a provider has an outage
-- **Audit logs and an MCP gateway** - every request is recorded, and agent tools sit behind the same auth
+- **Request logs and an MCP gateway** - model requests are logged with their usage and cost, and agent tools sit behind the same auth
 
 <p>
   GoModel saves you money and nerves.
@@ -101,7 +101,9 @@ http://localhost:8080/admin/dashboard
 
 **Step 3:** Point your agent at GoModel (Claude Code and Codex shown)
 
-**Claude Code**
+Use your `GOMODEL_MASTER_KEY` or a key created in the dashboard as `your-gomodel-key`. Without a master key, GoModel accepts any request, which is fine for a local test but not for a shared gateway.
+
+**Claude Code** (requests Claude models, so add an Anthropic provider in step 2 or map those model names with [virtual models](https://gomodel.enterpilot.io/docs/features/virtual-models?utm_source=readme))
 
 ```bash
 export ANTHROPIC_BASE_URL=http://localhost:8080
@@ -122,7 +124,7 @@ env_key = "GOMODEL_API_KEY"
 wire_api = "responses"
 ```
 
-**T3 Code** runs Claude Code and Codex under the hood, so it picks up the settings above.
+**T3 Code** runs Claude Code and Codex under the hood. Codex reads `config.toml` as usual. For Claude Code, start T3 Code from the shell where you exported the variables, or put them in the `env` block of `~/.claude/settings.json` so every launch picks them up.
 
 **Or call the API directly**
 
