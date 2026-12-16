@@ -12,10 +12,6 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: docker-edge
-  cancel-in-progress: true
-
 jobs:
   docker-edge:
     name: Build and push edge image
@@ -25,13 +21,18 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    concurrency:
+      group: docker-edge
+      cancel-in-progress: true
     outputs:
       version: ${{ steps.build_meta.outputs.version }}
+      commit: ${{ steps.build_meta.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          repository: ${{ github.repository }}
+          ref: main
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -75,6 +76,12 @@ jobs:
           [[ "$DOCKER_USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKER_USERNAME secret is invalid"
           [[ "$DOCKERHUB_PROJECT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKERHUB_PROJECT_NAME secret is invalid"
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Workflow run head SHA is invalid"
+
+          git fetch --no-tags origin main
+          checkout_sha="$(git rev-parse HEAD)"
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+          [[ "$COMMIT_SHA" == "$checkout_sha" ]] || fail "Checked-out main commit does not match the successful CI run"
+          [[ "$COMMIT_SHA" == "$main_sha" ]] || fail "Workflow run is stale; a newer main commit exists"
 
           image="${DOCKER_USERNAME}/${DOCKERHUB_PROJECT_NAME}"
           short_sha="${COMMIT_SHA:0:7}"
@@ -138,10 +145,28 @@ jobs:
   publish-edge-manifest:
     name: Publish edge version manifest
     runs-on: ubuntu-latest
+    concurrency:
+      group: docker-edge-manifest
+      cancel-in-progress: true
     needs: docker-edge
-    # Best-effort: a stale edge manifest must not fail a published image.
-    continue-on-error: true
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: source
+          persist-credentials: false
+
+      - name: Verify source is current
+        env:
+          COMMIT_SHA: ${{ needs.docker-edge.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git -C source fetch --no-tags origin main
+          expected_sha="$(git -C source rev-parse refs/remotes/origin/main)"
+          [[ "$COMMIT_SHA" == "$expected_sha" ]] || { echo "::error::Edge build is stale; a newer main commit exists"; exit 1; }
+
       # The manifest is a one-line edge.txt in the website repository, not an
       # artifact: it has to stay downloadable until the next edge build.
       - name: Checkout website repository

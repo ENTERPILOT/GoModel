@@ -26,7 +26,8 @@ If you have any concerns about this data, please tell us: open an issue on
 [Discord](https://discord.gg/gaEB9BQSPH). For anything security-sensitive, use
 the contact in [SECURITY.md](https://github.com/ENTERPILOT/GoModel/blob/main/SECURITY.md).
 
-The check reads one plain-text file:
+Release builds read one plain-text file. Edge builds also read `edge.txt` to
+compare against newer main builds. Mirrors for edge builds must serve both files:
 
 | Distribution | URL                              | Contents    |
 | ------------ | -------------------------------- | ----------- |
@@ -34,10 +35,12 @@ The check reads one plain-text file:
 | GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro`                   |
 | Edge builds  | `(thiswebsite)/version/edge.txt` | `X.Y.Z+edge.<count>.<short>` |
 
-Edge builds are published after every successful CI run on `main`. They keep the
-last release number in the `X.Y.Z` prefix, so a newer stable release still wins
-the comparison, and use the edge count only to order builds from the same
-release.
+Edge checks count as two manifest requests against `max_daily_checks`.
+
+Edge builds are published after successful CI runs on `main`; a newer run may
+supersede an older run before it publishes. They keep the last release number
+in the `X.Y.Z` prefix, so a newer stable release still wins the comparison,
+and use the edge count only to order builds from the same release.
 
 ## When it runs
 

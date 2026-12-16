@@ -13,6 +13,7 @@ package versioncheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -105,6 +106,7 @@ type Checker struct {
 
 	mu            sync.Mutex
 	latest        string
+	latestEdge    string
 	checkedAt     time.Time
 	lastScheduled time.Time
 	budgetDay     string
@@ -264,24 +266,50 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	releaseLatest, releaseErr := c.fetch(ctx, c.url, beacon)
-	latestEdge, edgeErr := "", error(nil)
+	type result struct {
+		version string
+		err     error
+	}
+	releaseResult := make(chan result, 1)
+	go func() {
+		latest, err := c.fetch(ctx, c.url, beacon)
+		releaseResult <- result{version: latest, err: err}
+	}()
+	var edgeResult <-chan result
 	if c.edgeURL != "" {
-		latestEdge, edgeErr = c.fetch(ctx, c.edgeURL, beacon)
+		channel := make(chan result, 1)
+		edgeResult = channel
+		go func() {
+			latest, err := c.fetch(ctx, c.edgeURL, beacon)
+			channel <- result{version: latest, err: err}
+		}()
 	}
-	if edgeErr != nil {
-		slog.Debug("edge version check failed", "error", edgeErr, "host", c.safeURL)
+	release := <-releaseResult
+	edge := result{}
+	if edgeResult != nil {
+		edge = <-edgeResult
 	}
-	if releaseErr != nil {
-		slog.Debug("version check failed", "error", releaseErr, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
+	if edge.err == nil && c.edgeURL != "" {
+		if _, _, ok := parseVersion(edge.version); !ok || !isEdgeVersion(edge.version) {
+			edge.err = fmt.Errorf("edge version manifest did not contain an edge version")
+		}
 	}
-	if releaseErr != nil && (c.edgeURL == "" || edgeErr != nil) {
-		return c.Status(), releaseErr
+	if edge.err != nil && !errors.Is(edge.err, context.Canceled) {
+		slog.Debug("edge version check failed", "error", edge.err, "host", c.safeURL)
+	}
+	if release.err != nil && !errors.Is(release.err, context.Canceled) {
+		slog.Debug("version check failed", "error", release.err, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
+	}
+	if release.err != nil && (c.edgeURL == "" || edge.err != nil) {
+		return c.Status(), release.err
 	}
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	c.latest = chooseLatest(c.cfg.Version, releaseLatest, latestEdge)
+	if edge.err == nil && c.edgeURL != "" {
+		c.latestEdge = edge.version
+	}
+	c.latest = chooseLatest(c.cfg.Version, release.version, c.latestEdge)
 	c.checkedAt = now
 	c.mu.Unlock()
 	return c.Status(), nil
@@ -313,10 +341,14 @@ func (c *Checker) reserve(dashboard bool) bool {
 		c.budgetDay = day
 		c.budgetUsed = 0
 	}
-	if c.budgetUsed >= c.cfg.MaxDailyChecks {
+	requestCount := 1
+	if c.edgeURL != "" {
+		requestCount++
+	}
+	if c.budgetUsed+requestCount > c.cfg.MaxDailyChecks {
 		return false
 	}
-	c.budgetUsed++
+	c.budgetUsed += requestCount
 	if dashboard {
 		c.beacons++
 	} else {
@@ -345,8 +377,8 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 	if edgeLatest == "" {
 		return releaseLatest
 	}
-	releaseNumbers, _, releaseOk := parseVersion(releaseLatest)
-	edgeNumbers, _, edgeOk := parseVersion(edgeLatest)
+	releaseNumbers, releasePre, releaseOk := parseVersion(releaseLatest)
+	edgeNumbers, edgePre, edgeOk := parseVersion(edgeLatest)
 	if !releaseOk {
 		return edgeLatest
 	}
@@ -358,6 +390,18 @@ func chooseLatest(current, releaseLatest, edgeLatest string) string {
 			return releaseLatest
 		}
 		return edgeLatest
+	}
+	if releasePre != edgePre {
+		if releasePre == "" || edgePre == "" {
+			if releasePre == "" {
+				return releaseLatest
+			}
+			return edgeLatest
+		}
+		if prereleaseLess(releasePre, edgePre) {
+			return edgeLatest
+		}
+		return releaseLatest
 	}
 	currentEdge, _ := parseEdgeCount(current)
 	latestEdge, ok := parseEdgeCount(edgeLatest)

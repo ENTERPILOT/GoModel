@@ -35,6 +35,8 @@ func TestIsNewer(t *testing.T) {
 		{"edge built on exact release commit", "0.2.14+edge.100.abc1234", "0.2.14", false},
 		{"newer base edge", "0.2.13+edge.999.abc1234", "0.2.14+edge.1.def5678", true},
 		{"edge release supersedes prerelease", "1.0.0-rc1+edge.100.abc1234", "1.0.0+edge.101.def5678", true},
+		{"edge prerelease advances to later prerelease", "1.0.0-rc1+edge.100.abc1234", "1.0.0-rc2+edge.101.def5678", true},
+		{"stable release supersedes edge prerelease", "1.0.0-rc2+edge.100.abc1234", "1.0.0", true},
 		{"empty current", "", "0.1.82", false},
 		{"empty latest", "0.1.81", "", false},
 		{"garbage manifest", "0.1.81", "<!doctype html>", false},

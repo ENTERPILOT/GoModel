@@ -28,7 +28,10 @@ func IsNewer(current, latest string) bool {
 			return cmp < 0
 		}
 		if currentPre != latestPre {
-			return currentPre != "" && latestPre == ""
+			if currentPre == "" || latestPre == "" {
+				return currentPre != "" && latestPre == ""
+			}
+			return prereleaseLess(currentPre, latestPre)
 		}
 		return latestEdge > currentEdge
 	}
