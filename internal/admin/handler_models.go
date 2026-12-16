@@ -188,10 +188,14 @@ func (h *Handler) ModelMetadataLayers(c *echo.Context) error {
 	if h.registry == nil {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
-	if allows, scoped := h.scopedModelAllows(c); scoped && !allows(selector) {
+	resolved, ok := h.registry.ResolveProviderSelector(selector.Provider, selector.Model)
+	if !ok {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
-	layers, ok := h.registry.ModelMetadataLayers(selector.Provider, selector.Model)
+	if allows, scoped := h.scopedModelAllows(c); scoped && !allows(resolved) {
+		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
+	}
+	layers, ok := h.registry.ModelMetadataLayers(resolved.Provider, resolved.Model)
 	if !ok {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}

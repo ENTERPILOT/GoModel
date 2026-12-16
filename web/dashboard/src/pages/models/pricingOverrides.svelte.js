@@ -25,9 +25,14 @@ class PricingOverridesStore {
   modelPricingOverridesAvailable = $state(true);
 
   // editable gates the pricing override controls: the feature is on and the
-  // credential holds models:write.
+  // credential holds both models:read and models:write over the whole gateway
+  // (existing overrides must be loaded before a PUT can safely edit them).
   get editable() {
-    return this.modelPricingOverridesAvailable && access.canGlobally("models:write");
+    return (
+      this.modelPricingOverridesAvailable &&
+      access.canGlobally("models:read") &&
+      access.canGlobally("models:write")
+    );
   }
   modelPricingOverrideViews = $state([]);
   // Load and in-form errors only; mutation feedback goes through the

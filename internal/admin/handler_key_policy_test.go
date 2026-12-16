@@ -409,3 +409,98 @@ func TestWithKeyPolicy_TypedNilIgnored(t *testing.T) {
 	require.NoError(t, h.CreateAuthKey(c))
 	assert.Equal(t, http.StatusCreated, rec.Code)
 }
+
+func TestModelMetadataLayers_ScopedResolvesProviderTypeAlias(t *testing.T) {
+	registry := providers.NewModelRegistry()
+	mock := &handlerMockProvider{
+		models: &core.ModelsResponse{
+			Object: "list",
+			Data: []core.Model{
+				{ID: "gemma-3-4b-it", Object: "model", OwnedBy: "local"},
+				{ID: "qwen-2.5-coder", Object: "model", OwnedBy: "local"},
+			},
+		},
+	}
+	registry.RegisterProviderWithNameAndType(mock, "local", "llamacpp")
+	require.NoError(t, registry.Initialize(context.Background()))
+
+	h := NewHandler(nil, registry)
+	scopedWithAllowlist := func(req *http.Request) *http.Request {
+		ctx := core.WithAccessScope(req.Context(), core.AccessScope{UserPath: "/users/alice@acme.com"})
+		ctx = core.WithCredentialAllowedModels(ctx, []string{"local/gemma-3-4b-it"})
+		return req.WithContext(ctx)
+	}
+
+	// Querying an allowed instance via its provider-type alias ("llamacpp") resolves to "local" and succeeds.
+	okCtx, okRec := echotest.Get(t, "/admin/models/metadata?provider=llamacpp&model=gemma-3-4b-it")
+	okCtx.SetRequest(scopedWithAllowlist(okCtx.Request()))
+	require.NoError(t, h.ModelMetadataLayers(okCtx))
+	assert.Equal(t, http.StatusOK, okRec.Code)
+
+	// Querying a disallowed model on "local" via its provider-type alias ("llamacpp") is rejected with 404.
+	denyCtx, denyRec := echotest.Get(t, "/admin/models/metadata?provider=llamacpp&model=qwen-2.5-coder")
+	denyCtx.SetRequest(scopedWithAllowlist(denyCtx.Request()))
+	require.NoError(t, h.ModelMetadataLayers(denyCtx))
+	assert.Equal(t, http.StatusNotFound, denyRec.Code)
+}
+
+func TestCreateAuthKey_KeyPolicyIncludesKeysWriteGrantScope(t *testing.T) {
+	store := newAuthKeyTestStore()
+	svc, err := authkeys.NewService(store)
+	require.NoError(t, err)
+	require.NoError(t, svc.Refresh(context.Background()))
+
+	for _, in := range []authkeys.CreateInput{
+		{Name: "team-existing", UserPath: "/team/alpha"},
+		{Name: "lead-personal", UserPath: "/users/lead@acme.com"},
+		{Name: "other-team", UserPath: "/team-other"},
+	} {
+		_, createErr := svc.Create(context.Background(), in)
+		require.NoError(t, createErr)
+	}
+
+	var seenNames []string
+	policy := funcKeyPolicy(func(_ context.Context, _ ext.Authentication, req ext.KeyRequest, existing []ext.KeyInfo) (ext.KeyRequest, error) {
+		seenNames = seenNames[:0]
+		for _, k := range existing {
+			seenNames = append(seenNames, k.Name)
+		}
+		return req, nil
+	})
+	h := NewHandler(nil, nil, WithAuthKeys(svc), WithKeyPolicy(policy))
+
+	// 1. Caller with personal UserPath "/users/lead@acme.com" granted keys:write over "/team"
+	// sees both "/team/*" and "/users/lead@acme.com/*", never "/team-other".
+	c1, rec1 := echotest.Post(t, "/admin/auth-keys", `{"name":"team-new","user_path":"/team/beta"}`)
+	ctx1 := ext.WithAuthentication(c1.Request().Context(), ext.Authentication{
+		PrincipalID:     "oidc:lead",
+		UserPath:        "/users/lead@acme.com",
+		DashboardAccess: true,
+		AdminAccess: &ext.AdminAccess{
+			Role:   "team_lead",
+			Grants: map[ext.AdminPermission]string{ext.AdminKeysWrite: "/team"},
+		},
+	})
+	ctx1 = core.WithAccessScope(ctx1, core.AccessScope{UserPath: "/team"})
+	c1.SetRequest(c1.Request().WithContext(ctx1))
+	require.NoError(t, h.CreateAuthKey(c1))
+	require.Equal(t, http.StatusCreated, rec1.Code)
+	assert.ElementsMatch(t, []string{"team-existing", "lead-personal"}, seenNames)
+
+	// 2. Scoped extension identity with empty personal UserPath does not widen existing to global.
+	c2, rec2 := echotest.Post(t, "/admin/auth-keys", `{"name":"team-svc","user_path":"/team/svc"}`)
+	ctx2 := ext.WithAuthentication(c2.Request().Context(), ext.Authentication{
+		PrincipalID:     "svc:team",
+		UserPath:        "",
+		DashboardAccess: true,
+		AdminAccess: &ext.AdminAccess{
+			Role:   "team_bot",
+			Grants: map[ext.AdminPermission]string{ext.AdminKeysWrite: "/team"},
+		},
+	})
+	ctx2 = core.WithAccessScope(ctx2, core.AccessScope{UserPath: "/team"})
+	c2.SetRequest(c2.Request().WithContext(ctx2))
+	require.NoError(t, h.CreateAuthKey(c2))
+	require.Equal(t, http.StatusCreated, rec2.Code)
+	assert.ElementsMatch(t, []string{"team-existing", "team-new"}, seenNames)
+}

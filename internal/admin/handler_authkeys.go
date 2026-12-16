@@ -173,11 +173,12 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 		h.keyPolicyMu.Lock()
 		defer h.keyPolicyMu.Unlock()
 
-		whoScope := core.AccessScope{UserPath: strings.TrimSpace(who.UserPath)}
+		writeScope := requestScope(c)
+		whoPath := strings.TrimSpace(who.UserPath)
 		views := h.authKeys.ListViews()
 		existing := make([]ext.KeyInfo, 0, len(views))
 		for _, v := range views {
-			if !whoScope.Allows(v.UserPath) {
+			if !writeScope.Allows(v.UserPath) && (whoPath == "" || !core.UserPathContains(whoPath, v.UserPath)) {
 				continue
 			}
 			existing = append(existing, ext.KeyInfo{
