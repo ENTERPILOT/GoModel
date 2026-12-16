@@ -236,9 +236,6 @@ class AuthKeysStore {
     // What follows reads the credential's permissions, which a reload leaves
     // empty until it lands.
     await access.ensureLoaded();
-    if (!access.canGlobally("keys:write") && access.role === "member") {
-      this.form.user_path = access.defaultPath("", "keys:write");
-    }
     // The server rejects a path outside the key's scope; say so before the
     // round trip. An empty path binds to the scope root server-side.
     const userPath = normalizeScopePath(this.form.user_path);

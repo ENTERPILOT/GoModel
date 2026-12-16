@@ -160,7 +160,6 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 		return handleError(c, err)
 	}
 
-	var ownerPrincipalID string
 	keyReq := ext.KeyRequest{
 		Name:          req.Name,
 		Description:   req.Description,
@@ -170,91 +169,72 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 		APIAccess:     access,
 		ExpiresAt:     req.ExpiresAt,
 	}
-	var (
-		issued    *authkeys.IssuedKey
-		policyErr error
-	)
-	if who, ok := ext.AuthenticationFromContext(c.Request().Context()); ok {
-		ownerPrincipalID = strings.TrimSpace(who.PrincipalID)
-		if h.keyPolicy != nil {
-			issued, err = h.authKeys.CreateWithAuthorize(c.Request().Context(), ownerPrincipalID, func(ownedKeys []authkeys.AuthKey) (authkeys.CreateInput, error) {
-				owned := make([]ext.KeyInfo, 0, len(ownedKeys))
-				for _, k := range ownedKeys {
-					owned = append(owned, ext.KeyInfo{
-						ID:               k.ID,
-						Name:             k.Name,
-						UserPath:         k.UserPath,
-						OwnerPrincipalID: k.OwnerPrincipalID,
-						Enabled:          k.Enabled,
-						ExpiresAt:        k.ExpiresAt,
-					})
-				}
-				approved, authErr := h.keyPolicy.AuthorizeKey(c.Request().Context(), who, keyReq, owned)
-				if authErr != nil {
-					if _, isGatewayErr := errors.AsType[*core.GatewayError](authErr); isGatewayErr {
-						policyErr = authErr
-					} else {
-						policyErr = core.NewPermissionError(authErr.Error()).WithCode("key_policy_denied")
-					}
-					return authkeys.CreateInput{}, policyErr
-				}
-				approvedPath, pathErr := scopedUserPath(c, "user_path", approved.UserPath)
-				if pathErr != nil {
-					policyErr = pathErr
-					return authkeys.CreateInput{}, policyErr
-				}
-				approvedModels, modelsErr := h.normalizeAllowedModels(approved.AllowedModels)
-				if modelsErr != nil {
-					policyErr = modelsErr
-					return authkeys.CreateInput{}, policyErr
-				}
-				if scopeErr := h.requireAllowedModelsWithinCaller(c, approvedModels); scopeErr != nil {
-					policyErr = scopeErr
-					return authkeys.CreateInput{}, policyErr
-				}
-				approvedAccess, accessErr := authkeys.NormalizeAPIAccess(approved.APIAccess)
-				if accessErr != nil {
-					policyErr = authKeyWriteError(accessErr)
-					return authkeys.CreateInput{}, policyErr
-				}
-				if grantErr := requireAPIAccessGrant(c, approvedPath, nil, approvedAccess); grantErr != nil {
-					policyErr = grantErr
-					return authkeys.CreateInput{}, policyErr
-				}
-				return authkeys.CreateInput{
-					Name:             approved.Name,
-					Description:      approved.Description,
-					UserPath:         approvedPath,
-					Labels:           approved.Labels,
-					AllowedModels:    approvedModels,
-					APIAccess:        approvedAccess,
-					ExpiresAt:        approved.ExpiresAt,
-					OwnerPrincipalID: ownerPrincipalID,
-				}, nil
+	if who, ok := ext.AuthenticationFromContext(c.Request().Context()); ok && h.keyPolicy != nil {
+		h.keyPolicyMu.Lock()
+		defer h.keyPolicyMu.Unlock()
+
+		whoScope := core.AccessScope{UserPath: strings.TrimSpace(who.UserPath)}
+		views := h.authKeys.ListViews()
+		existing := make([]ext.KeyInfo, 0, len(views))
+		for _, v := range views {
+			if !whoScope.Allows(v.UserPath) {
+				continue
+			}
+			existing = append(existing, ext.KeyInfo{
+				ID:        v.ID,
+				Name:      v.Name,
+				UserPath:  v.UserPath,
+				Enabled:   v.Enabled && v.DeactivatedAt == nil,
+				ExpiresAt: v.ExpiresAt,
 			})
-			if policyErr != nil {
-				return handleError(c, policyErr)
+		}
+		approved, authErr := h.keyPolicy.AuthorizeKey(c.Request().Context(), who, keyReq, existing)
+		if authErr != nil {
+			if _, isGatewayErr := errors.AsType[*core.GatewayError](authErr); isGatewayErr {
+				return handleError(c, authErr)
 			}
-			if err != nil {
-				return handleError(c, authKeyWriteError(err))
-			}
+			return handleError(c, core.NewPermissionError(authErr.Error()).WithCode("key_policy_denied"))
+		}
+		approvedPath, pathErr := scopedUserPath(c, "user_path", approved.UserPath)
+		if pathErr != nil {
+			return handleError(c, pathErr)
+		}
+		approvedModels, modelsErr := h.normalizeAllowedModels(approved.AllowedModels)
+		if modelsErr != nil {
+			return handleError(c, modelsErr)
+		}
+		if scopeErr := h.requireAllowedModelsWithinCaller(c, approvedModels); scopeErr != nil {
+			return handleError(c, scopeErr)
+		}
+		approvedAccess, accessErr := authkeys.NormalizeAPIAccess(approved.APIAccess)
+		if accessErr != nil {
+			return handleError(c, authKeyWriteError(accessErr))
+		}
+		if grantErr := requireAPIAccessGrant(c, approvedPath, nil, approvedAccess); grantErr != nil {
+			return handleError(c, grantErr)
+		}
+		keyReq = ext.KeyRequest{
+			Name:          approved.Name,
+			Description:   approved.Description,
+			UserPath:      approvedPath,
+			Labels:        approved.Labels,
+			AllowedModels: approvedModels,
+			APIAccess:     approvedAccess,
+			ExpiresAt:     approved.ExpiresAt,
 		}
 	}
 
-	if issued == nil {
-		issued, err = h.authKeys.Create(c.Request().Context(), authkeys.CreateInput{
-			Name:             keyReq.Name,
-			Description:      keyReq.Description,
-			UserPath:         keyReq.UserPath,
-			Labels:           keyReq.Labels,
-			AllowedModels:    keyReq.AllowedModels,
-			APIAccess:        keyReq.APIAccess,
-			ExpiresAt:        keyReq.ExpiresAt,
-			OwnerPrincipalID: ownerPrincipalID,
-		})
-		if err != nil {
-			return handleError(c, authKeyWriteError(err))
-		}
+	issued, err := h.authKeys.Create(c.Request().Context(), authkeys.CreateInput{
+		Name:          keyReq.Name,
+		Description:   keyReq.Description,
+		UserPath:      keyReq.UserPath,
+		Labels:        keyReq.Labels,
+		AllowedModels: keyReq.AllowedModels,
+		APIAccess:     keyReq.APIAccess,
+		ExpiresAt:     keyReq.ExpiresAt,
+	})
+	if err != nil {
+		return handleError(c, authKeyWriteError(err))
 	}
 	if issued == nil {
 		requestID := strings.TrimSpace(core.GetRequestID(c.Request().Context()))

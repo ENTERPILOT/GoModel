@@ -102,7 +102,6 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	}
 	input.Name = name
 	input.Description = strings.TrimSpace(input.Description)
-	input.OwnerPrincipalID = strings.TrimSpace(input.OwnerPrincipalID)
 	userPath, err := core.NormalizeUserPath(input.UserPath)
 	if err != nil {
 		return CreateInput{}, newValidationError("invalid user_path", err)
@@ -226,36 +225,4 @@ func collectAuthKeys(rows authKeyRows, scan func(authKeyScanner) (AuthKey, error
 		return nil, err
 	}
 	return result, nil
-}
-
-var errOwnerStateChanged = errors.New("auth key owner state changed concurrently")
-
-const maxOwnerCreateRetries = 32
-
-func equalOptionalTime(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return a.Equal(*b)
-}
-
-// ownedSnapshotMatches reports whether the owner's stored keys still match the
-// snapshot evaluated by a policy callback before committing a new key.
-func ownedSnapshotMatches(before, after []AuthKey) bool {
-	if len(before) != len(after) {
-		return false
-	}
-	for i := range before {
-		a, b := before[i], after[i]
-		if a.ID != b.ID ||
-			a.Name != b.Name ||
-			a.UserPath != b.UserPath ||
-			a.OwnerPrincipalID != b.OwnerPrincipalID ||
-			a.Enabled != b.Enabled ||
-			!equalOptionalTime(a.ExpiresAt, b.ExpiresAt) ||
-			!equalOptionalTime(a.DeactivatedAt, b.DeactivatedAt) {
-			return false
-		}
-	}
-	return true
 }

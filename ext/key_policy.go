@@ -16,23 +16,22 @@ type KeyRequest struct {
 	ExpiresAt     *time.Time
 }
 
-// KeyInfo summarizes an existing auth key owned by a principal for policy checks.
-// OwnerPrincipalID holds the owning Authentication.PrincipalID, which authenticators
-// namespace per protocol/provider (for example "oidc:<hash>" or "saml:<hash>").
+// KeyInfo summarizes an existing auth key within the caller's user_path subtree
+// for policy checks.
 type KeyInfo struct {
-	ID               string
-	Name             string
-	UserPath         string
-	OwnerPrincipalID string
-	Enabled          bool
-	ExpiresAt        *time.Time
+	ID        string
+	Name      string
+	UserPath  string
+	Enabled   bool
+	ExpiresAt *time.Time
 }
 
 // KeyPolicy governs managed auth key creation (POST /admin/auth-keys) for
 // extension-authenticated callers. Gateway-admin key imports
 // (POST /admin/auth-keys/import) are outside this contract.
-// AuthorizeKey may return a modified KeyRequest (for example applying a default TTL)
-// or an error to deny creation.
+// AuthorizeKey receives the existing keys within who.UserPath's subtree and may
+// return a modified KeyRequest (for example applying a default TTL) or an error
+// to deny creation.
 type KeyPolicy interface {
-	AuthorizeKey(ctx context.Context, who Authentication, req KeyRequest, owned []KeyInfo) (KeyRequest, error)
+	AuthorizeKey(ctx context.Context, who Authentication, req KeyRequest, existing []KeyInfo) (KeyRequest, error)
 }

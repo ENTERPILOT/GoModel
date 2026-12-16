@@ -45,6 +45,7 @@ type Handler struct {
 	billing             usage.Billing
 	authKeys            *authkeys.Service
 	keyPolicy           ext.KeyPolicy
+	keyPolicyMu         sync.Mutex
 	users               *users.Service
 	virtualModels       *virtualmodels.Service
 	mcpServers          MCPServerAdmin

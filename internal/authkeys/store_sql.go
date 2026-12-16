@@ -37,7 +37,6 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 		redacted_value TEXT NOT NULL,
 		secret_hash TEXT NOT NULL UNIQUE,
 		imported_from TEXT,
-		owner_principal_id TEXT NOT NULL DEFAULT '',
 		enabled ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE,
 		expires_at ` + sqlx.TypeInt64 + `,
 		deactivated_at ` + sqlx.TypeInt64 + `,
@@ -48,7 +47,6 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS auth_keys (
 var sqlIndexes = []string{
 	`CREATE INDEX IF NOT EXISTS idx_auth_keys_enabled ON auth_keys(enabled)`,
 	`CREATE INDEX IF NOT EXISTS idx_auth_keys_created_at ON auth_keys(created_at DESC)`,
-	`CREATE INDEX IF NOT EXISTS idx_auth_keys_owner_principal_id ON auth_keys(owner_principal_id)`,
 }
 
 // sqlMigrations backfill columns added after the table's first release.
@@ -62,12 +60,11 @@ var sqlMigrations = []string{
 	`ALTER TABLE auth_keys ADD COLUMN imported_from TEXT`,
 	`ALTER TABLE auth_keys ADD COLUMN passthrough_access ` + sqlx.TypeBool + ` NOT NULL DEFAULT TRUE`,
 	`ALTER TABLE auth_keys ADD COLUMN api_access TEXT`,
-	`ALTER TABLE auth_keys ADD COLUMN owner_principal_id TEXT NOT NULL DEFAULT ''`,
 }
 
 const selectAuthKeyColumns = `
 	SELECT id, name, description, user_path, labels, allowed_models, dashboard_access,
-		passthrough_access, api_access, redacted_value, secret_hash, imported_from, owner_principal_id, enabled, expires_at,
+		passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
 		deactivated_at, created_at, updated_at
 	FROM auth_keys
 `
@@ -105,90 +102,20 @@ func (s *SQLStore) List(ctx context.Context) ([]AuthKey, error) {
 }
 
 func (s *SQLStore) Create(ctx context.Context, key AuthKey) error {
-	return insertSQLAuthKey(ctx, s.db, key)
-}
-
-// CreateForOwner reads the keys currently owned by ownerPrincipalID, lets build
-// authorize and construct the new key outside the database transaction (so
-// extension policies that perform SharedStore I/O never deadlock SQLite's
-// single connection or hold a PostgreSQL lock across I/O), and then commits
-// the insert inside a transaction after verifying the owner's keys have not
-// changed concurrently.
-func (s *SQLStore) CreateForOwner(ctx context.Context, ownerPrincipalID string, build func(owned []AuthKey) (AuthKey, error)) (AuthKey, error) {
-	if ownerPrincipalID == "" {
-		key, err := build(nil)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		if err := insertSQLAuthKey(ctx, s.db, key); err != nil {
-			return AuthKey{}, err
-		}
-		return key, nil
-	}
-
-	for range maxOwnerCreateRetries {
-		owned, err := listSQLAuthKeysByOwner(ctx, s.db, ownerPrincipalID)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		key, err := build(owned)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		err = s.db.InTx(ctx, func(tx sqlx.Querier) error {
-			if s.db.Dialect() == sqlx.PostgreSQL {
-				if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "auth_keys:owner:"+ownerPrincipalID); lockErr != nil {
-					return fmt.Errorf("lock auth key owner: %w", lockErr)
-				}
-			}
-			current, listErr := listSQLAuthKeysByOwner(ctx, tx, ownerPrincipalID)
-			if listErr != nil {
-				return listErr
-			}
-			if !ownedSnapshotMatches(owned, current) {
-				return errOwnerStateChanged
-			}
-			return insertSQLAuthKey(ctx, tx, key)
-		})
-		if errors.Is(err, errOwnerStateChanged) {
-			continue
-		}
-		if err != nil {
-			return AuthKey{}, err
-		}
-		return key, nil
-	}
-	return AuthKey{}, fmt.Errorf("create auth key: concurrent modifications for owner %q exceeded retry budget", ownerPrincipalID)
-}
-
-func listSQLAuthKeysByOwner(ctx context.Context, q sqlx.Querier, ownerPrincipalID string) ([]AuthKey, error) {
-	rows, err := q.Query(ctx, selectAuthKeyColumns+`WHERE owner_principal_id = ? ORDER BY created_at DESC, id ASC`, ownerPrincipalID)
-	if err != nil {
-		return nil, fmt.Errorf("list owned auth keys: %w", err)
-	}
-	defer rows.Close()
-	owned, err := collectAuthKeys(rows, scanSQLAuthKey)
-	if err != nil {
-		return nil, fmt.Errorf("iterate owned auth keys: %w", err)
-	}
-	return owned, nil
-}
-
-func insertSQLAuthKey(ctx context.Context, q sqlx.Querier, key AuthKey) error {
-	affected, err := q.Exec(ctx, `
+	affected, err := s.db.Exec(ctx, `
 		INSERT INTO auth_keys (
 			id, name, description, user_path, labels, allowed_models, dashboard_access,
-			passthrough_access, api_access, redacted_value, secret_hash, imported_from, owner_principal_id, enabled, expires_at,
+			passthrough_access, api_access, redacted_value, secret_hash, imported_from, enabled, expires_at,
 			deactivated_at, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (secret_hash) DO NOTHING
 	`, key.ID, key.Name, key.Description,
 		sqlutil.NullableString(key.UserPath), sqlutil.NullableJSONStrings(key.Labels, key.ID),
 		sqlutil.NullableJSONStrings(key.AllowedModels, key.ID),
 		key.DashboardAccess, key.PassthroughAccess, sqlutil.NullableString(apiAccessText(key.APIAccess)),
 		key.RedactedValue, key.SecretHash,
-		sqlutil.NullableString(key.ImportedFrom), key.OwnerPrincipalID, key.Enabled,
+		sqlutil.NullableString(key.ImportedFrom), key.Enabled,
 		sqlutil.UnixOrNil(key.ExpiresAt), sqlutil.UnixOrNil(key.DeactivatedAt),
 		key.CreatedAt.Unix(), key.UpdatedAt.Unix())
 	if err != nil {
@@ -356,7 +283,6 @@ func scanSQLAuthKey(scanner authKeyScanner) (AuthKey, error) {
 		&key.RedactedValue,
 		&key.SecretHash,
 		&importedFrom,
-		&key.OwnerPrincipalID,
 		&key.Enabled,
 		&expiresAt,
 		&deactivatedAt,

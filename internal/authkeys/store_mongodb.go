@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -27,10 +26,9 @@ type mongoAuthKeyDocument struct {
 	// A missing field marks a key stored before the list existed.
 	APIAccess     []string   `bson:"api_access,omitempty"`
 	RedactedValue string     `bson:"redacted_value"`
-	SecretHash       string     `bson:"secret_hash"`
-	ImportedFrom     string     `bson:"imported_from,omitempty"`
-	OwnerPrincipalID string     `bson:"owner_principal_id,omitempty"`
-	Enabled          bool       `bson:"enabled"`
+	SecretHash    string     `bson:"secret_hash"`
+	ImportedFrom  string     `bson:"imported_from,omitempty"`
+	Enabled       bool       `bson:"enabled"`
 	ExpiresAt     *time.Time `bson:"expires_at,omitempty"`
 	DeactivatedAt *time.Time `bson:"deactivated_at,omitempty"`
 	CreatedAt     time.Time  `bson:"created_at"`
@@ -44,13 +42,7 @@ type mongoAuthKeyIDFilter struct {
 // MongoDBStore stores auth keys in MongoDB.
 type MongoDBStore struct {
 	collection *mongo.Collection
-	ownerLocks *mongo.Collection
 }
-
-const (
-	mongoOwnerLeaseTTL   = 15 * time.Second
-	mongoOwnerLeaseRetry = 10 * time.Millisecond
-)
 
 // NewMongoDBStore creates collection indexes if needed.
 func NewMongoDBStore(database *mongo.Database) (*MongoDBStore, error) {
@@ -58,7 +50,6 @@ func NewMongoDBStore(database *mongo.Database) (*MongoDBStore, error) {
 		return nil, fmt.Errorf("database is required")
 	}
 	coll := database.Collection("auth_keys")
-	ownerLocks := database.Collection("auth_key_owner_locks")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -66,16 +57,9 @@ func NewMongoDBStore(database *mongo.Database) (*MongoDBStore, error) {
 		{Keys: bson.D{{Key: "secret_hash", Value: 1}}, Options: options.Index().SetUnique(true)},
 		{Keys: bson.D{{Key: "enabled", Value: 1}}},
 		{Keys: bson.D{{Key: "created_at", Value: -1}}},
-		{Keys: bson.D{{Key: "owner_principal_id", Value: 1}}},
 	}
 	if _, err := coll.Indexes().CreateMany(ctx, indexes); err != nil {
 		return nil, fmt.Errorf("create auth_keys indexes: %w", err)
-	}
-	if _, err := ownerLocks.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys:    bson.D{{Key: "expires_at", Value: 1}},
-		Options: options.Index().SetExpireAfterSeconds(0),
-	}); err != nil {
-		return nil, fmt.Errorf("create auth_key_owner_locks indexes: %w", err)
 	}
 	// Keys issued before passthrough_access existed keep passthrough, as the
 	// SQL column default does for SQL stores.
@@ -85,7 +69,7 @@ func NewMongoDBStore(database *mongo.Database) (*MongoDBStore, error) {
 	); err != nil {
 		return nil, fmt.Errorf("backfill auth_keys passthrough_access: %w", err)
 	}
-	return &MongoDBStore{collection: coll, ownerLocks: ownerLocks}, nil
+	return &MongoDBStore{collection: coll}, nil
 }
 
 func (s *MongoDBStore) List(ctx context.Context) ([]AuthKey, error) {
@@ -123,7 +107,6 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		RedactedValue:     key.RedactedValue,
 		SecretHash:        key.SecretHash,
 		ImportedFrom:      key.ImportedFrom,
-		OwnerPrincipalID:  key.OwnerPrincipalID,
 		Enabled:           key.Enabled,
 		ExpiresAt:         key.ExpiresAt,
 		DeactivatedAt:     key.DeactivatedAt,
@@ -137,121 +120,6 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		return fmt.Errorf("create auth key: %w", err)
 	}
 	return nil
-}
-
-// CreateForOwner evaluates build against the owner's stored keys outside any
-// lock, then acquires a short per-owner lease document in auth_key_owner_locks
-// to verify the snapshot has not changed before inserting the approved key.
-// Using single-document atomic leases enforces active-key caps across gateway
-// replicas on standalone MongoDB and replica sets alike.
-func (s *MongoDBStore) CreateForOwner(ctx context.Context, ownerPrincipalID string, build func(owned []AuthKey) (AuthKey, error)) (AuthKey, error) {
-	if ownerPrincipalID == "" {
-		key, err := build(nil)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		if err := s.Create(ctx, key); err != nil {
-			return AuthKey{}, err
-		}
-		return key, nil
-	}
-
-	for range maxOwnerCreateRetries {
-		owned, err := s.listByOwner(ctx, ownerPrincipalID)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		key, err := build(owned)
-		if err != nil {
-			return AuthKey{}, err
-		}
-
-		release, err := s.acquireOwnerLease(ctx, ownerPrincipalID)
-		if err != nil {
-			return AuthKey{}, err
-		}
-		current, listErr := s.listByOwner(ctx, ownerPrincipalID)
-		if listErr != nil {
-			release()
-			return AuthKey{}, listErr
-		}
-		if !ownedSnapshotMatches(owned, current) {
-			release()
-			continue
-		}
-		createErr := s.Create(ctx, key)
-		release()
-		if createErr != nil {
-			return AuthKey{}, createErr
-		}
-		return key, nil
-	}
-	return AuthKey{}, fmt.Errorf("create auth key: concurrent modifications for owner %q exceeded retry budget", ownerPrincipalID)
-}
-
-func (s *MongoDBStore) listByOwner(ctx context.Context, ownerPrincipalID string) ([]AuthKey, error) {
-	cursor, err := s.collection.Find(ctx,
-		bson.D{{Key: "owner_principal_id", Value: ownerPrincipalID}},
-		options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: 1}}),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list owned auth keys: %w", err)
-	}
-	defer cursor.Close(ctx)
-
-	result := make([]AuthKey, 0)
-	for cursor.Next(ctx) {
-		var doc mongoAuthKeyDocument
-		if err := cursor.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("decode auth key: %w", err)
-		}
-		result = append(result, authKeyFromMongo(doc))
-	}
-	if err := cursor.Err(); err != nil {
-		return nil, fmt.Errorf("iterate owned auth keys: %w", err)
-	}
-	return result, nil
-}
-
-func (s *MongoDBStore) acquireOwnerLease(ctx context.Context, ownerPrincipalID string) (func(), error) {
-	token := uuid.NewString()
-	timer := time.NewTimer(mongoOwnerLeaseRetry)
-	if !timer.Stop() {
-		<-timer.C
-	}
-	defer timer.Stop()
-
-	for {
-		now := time.Now().UTC()
-		_, err := s.ownerLocks.UpdateOne(ctx,
-			bson.D{
-				{Key: "_id", Value: ownerPrincipalID},
-				{Key: "expires_at", Value: bson.D{{Key: "$lte", Value: now}}},
-			},
-			bson.D{{Key: "$set", Value: bson.D{
-				{Key: "token", Value: token},
-				{Key: "expires_at", Value: now.Add(mongoOwnerLeaseTTL)},
-			}}},
-			options.UpdateOne().SetUpsert(true),
-		)
-		if err == nil {
-			return func() {
-				_, _ = s.ownerLocks.DeleteOne(context.WithoutCancel(ctx), bson.D{
-					{Key: "_id", Value: ownerPrincipalID},
-					{Key: "token", Value: token},
-				})
-			}, nil
-		}
-		if !mongo.IsDuplicateKeyError(err) {
-			return nil, fmt.Errorf("lock auth key owner: %w", err)
-		}
-		timer.Reset(mongoOwnerLeaseRetry)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
 }
 
 func (s *MongoDBStore) UpdateImported(ctx context.Context, key AuthKey) error {
@@ -436,7 +304,6 @@ func authKeyFromMongo(doc mongoAuthKeyDocument) AuthKey {
 		RedactedValue:     doc.RedactedValue,
 		SecretHash:        doc.SecretHash,
 		ImportedFrom:      doc.ImportedFrom,
-		OwnerPrincipalID:  doc.OwnerPrincipalID,
 		Enabled:           doc.Enabled,
 		ExpiresAt:         timePtrUTC(doc.ExpiresAt),
 		DeactivatedAt:     timePtrUTC(doc.DeactivatedAt),
