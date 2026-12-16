@@ -667,12 +667,35 @@ func sortedProviderEnvSuffixes(groups map[string]providerEnvValues) []string {
 	return suffixes
 }
 
+func (o *providerOverlay) validateCircuitBreakerEnabled(values providerEnvValues) (providerEnvValues, error) {
+	setting, pending := values.pending[providerEnvFieldCircuitBreakerEnabled]
+	if !pending {
+		return values, nil
+	}
+
+	resolved, err := o.resolve(setting.name, setting.value)
+	if err != nil {
+		return values, err
+	}
+	values.pending = maps.Clone(values.pending)
+	delete(values.pending, providerEnvFieldCircuitBreakerEnabled)
+	values.setField(providerEnvFieldCircuitBreakerEnabled, 0, setting.name, resolved)
+	if values.invalid != nil {
+		return values, values.invalid
+	}
+	return values, nil
+}
+
 func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType string, spec DiscoveryConfig, source providerEnvSource, values providerEnvValues) error {
 	if values.empty() {
 		return nil
 	}
 	if values.invalid != nil {
 		return values.invalid
+	}
+	values, err := overlay.validateCircuitBreakerEnabled(values)
+	if err != nil {
+		return err
 	}
 
 	result := overlay.providers
@@ -723,6 +746,10 @@ func applySuffixedProviderEnvVars(overlay *providerOverlay, providerType string,
 	}
 	if values.invalid != nil {
 		return values.invalid
+	}
+	values, err := overlay.validateCircuitBreakerEnabled(values)
+	if err != nil {
+		return err
 	}
 
 	targetKey := providerNameForEnvSuffix(source, suffix)
