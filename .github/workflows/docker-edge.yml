@@ -32,7 +32,6 @@ jobs:
           repository: ${{ github.repository }}
           ref: main
           fetch-depth: 0
-          fetch-tags: true
           persist-credentials: false
 
       - name: Download dashboard build
@@ -85,18 +84,11 @@ jobs:
           short_sha="${COMMIT_SHA:0:7}"
           [[ ${#short_sha} -eq 7 ]] || fail "Short SHA could not be derived from the workflow run head SHA"
 
-          if ! latest_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null)"; then
-            fail "No reachable v* release tag found for the edge base version"
-          fi
-          [[ -n "$latest_tag" ]] || fail "No reachable v* release tag found for the edge base version"
-          git rev-parse --verify --quiet "refs/tags/${latest_tag}^{commit}" >/dev/null || fail "Latest release tag does not point to a commit"
-          base_version="${latest_tag#v}"
-          [[ "$base_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "Latest release tag is not a valid base version"
-
           edge_count="$(git rev-list --count HEAD)"
           [[ "$edge_count" =~ ^[1-9][0-9]*$ ]] || fail "Edge commit count is invalid"
+          [[ "$short_sha" =~ ^[0-9a-f]{7}$ ]] || fail "Edge short SHA is invalid"
           date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          version="${base_version}+edge.${edge_count}.${short_sha}"
+          version="edge.${edge_count}.${short_sha}"
           {
             echo "image=${image}"
             echo "version=${version}"

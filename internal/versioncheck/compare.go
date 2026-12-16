@@ -12,9 +12,16 @@ import (
 // is ignored, so a Pro build stamped "1.0.0+core.0.1.81" compares as 1.0.0.
 // Within one release number a prerelease ranks below the final release
 // ("1.0.0-rc1" < "1.0.0"), matching semantic versioning.
-// Edge builds are the one exception: when both sides carry "+edge.<count>."
-// metadata, a higher count on the same release base is newer.
+// Edge builds track their own channel: only versions shaped
+// "edge.<count>.<short-sha>" compare, and a higher count is newer. Edge and
+// release versions never compare across channels.
 func IsNewer(current, latest string) bool {
+	if currentEdge, latestEdge, ok := edgePair(current, latest); ok {
+		return latestEdge > currentEdge
+	}
+	if isEdgeVersion(current) || isEdgeVersion(latest) {
+		return false
+	}
 	currentNumbers, currentPre, ok := parseVersion(current)
 	if !ok {
 		return false
@@ -22,18 +29,6 @@ func IsNewer(current, latest string) bool {
 	latestNumbers, latestPre, ok := parseVersion(latest)
 	if !ok {
 		return false
-	}
-	if currentEdge, latestEdge, ok := edgePair(current, latest); ok {
-		if cmp := compareReleaseNumbers(currentNumbers, latestNumbers); cmp != 0 {
-			return cmp < 0
-		}
-		if currentPre != latestPre {
-			if currentPre == "" || latestPre == "" {
-				return currentPre != "" && latestPre == ""
-			}
-			return prereleaseLess(currentPre, latestPre)
-		}
-		return latestEdge > currentEdge
 	}
 	for i := range max(len(currentNumbers), len(latestNumbers)) {
 		a, b := at(currentNumbers, i), at(latestNumbers, i)
@@ -52,19 +47,6 @@ func IsNewer(current, latest string) bool {
 	return prereleaseLess(currentPre, latestPre)
 }
 
-func compareReleaseNumbers(current, latest []int) int {
-	for i := range max(len(current), len(latest)) {
-		a, b := at(current, i), at(latest, i)
-		switch {
-		case a > b:
-			return 1
-		case a < b:
-			return -1
-		}
-	}
-	return 0
-}
-
 func edgePair(current, latest string) (int, int, bool) {
 	currentEdge, ok := parseEdgeCount(current)
 	if !ok {
@@ -75,16 +57,19 @@ func edgePair(current, latest string) (int, int, bool) {
 }
 
 func parseEdgeCount(raw string) (int, bool) {
-	plus := strings.IndexByte(raw, '+')
-	if plus < 0 {
-		return 0, false
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "v") {
+		raw = raw[1:]
 	}
-	fields := strings.Split(raw[plus+1:], ".")
-	if len(fields) < 3 || fields[0] != "edge" {
+	fields := strings.Split(raw, ".")
+	if len(fields) != 3 || fields[0] != "edge" {
 		return 0, false
 	}
 	count, err := strconv.Atoi(fields[1])
-	if err != nil || count < 0 {
+	if err != nil || count <= 0 {
+		return 0, false
+	}
+	if !isShortSHA(fields[2]) {
 		return 0, false
 	}
 	return count, true
@@ -93,6 +78,19 @@ func parseEdgeCount(raw string) (int, bool) {
 func isEdgeVersion(raw string) bool {
 	_, ok := parseEdgeCount(raw)
 	return ok
+}
+
+func isShortSHA(raw string) bool {
+	if len(raw) != 7 {
+		return false
+	}
+	for i := range len(raw) {
+		c := raw[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // prereleaseLess compares two semantic-versioning prerelease strings. Fields

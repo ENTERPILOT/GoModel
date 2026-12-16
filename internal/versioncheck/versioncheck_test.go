@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,34 +96,22 @@ func TestRefreshReportsUpdate(t *testing.T) {
 }
 
 func TestRefreshUsesEdgeManifestForEdgeBuild(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/version/core.txt":
-			_, _ = w.Write([]byte("0.2.13\n"))
-		case "/version/edge.txt":
-			_, _ = w.Write([]byte("0.2.13+edge.101.def5678\n"))
-		default:
-			http.NotFound(w, r)
-		}
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		_, _ = w.Write([]byte("edge.101.def5678\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
-	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
-	require.True(t, status.UpdateAvailable, "got %+v, want the newer edge build to be reported", status)
+	require.Equal(t, "edge.101.def5678", status.Latest)
+	require.True(t, status.UpdateAvailable)
 }
 
-func TestRefreshReportsMatchingEdgeBuildOverRelease(t *testing.T) {
-	const edge = "0.2.14+edge.100.abc1234"
+func TestRefreshReportsNoUpdateForMatchingEdgeBuild(t *testing.T) {
+	const edge = "edge.100.abc1234"
 	checker, _ := newTestChecker(t, Config{Version: edge}, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/version/core.txt":
-			_, _ = w.Write([]byte("0.2.14\n"))
-		case "/version/edge.txt":
-			_, _ = w.Write([]byte(edge + "\n"))
-		default:
-			http.NotFound(w, r)
-		}
+		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		_, _ = w.Write([]byte(edge + "\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
@@ -133,292 +120,52 @@ func TestRefreshReportsMatchingEdgeBuildOverRelease(t *testing.T) {
 	require.False(t, status.UpdateAvailable)
 }
 
-func TestRefreshPrefersNewerReleaseBase(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/version/core.txt":
-			_, _ = w.Write([]byte("0.2.14\n"))
-		case "/version/edge.txt":
-			_, _ = w.Write([]byte("0.2.13+edge.101.def5678\n"))
-		default:
-			http.NotFound(w, r)
-		}
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", status.Latest)
-	require.True(t, status.UpdateAvailable, "got %+v, want the newer release to win over an older-base edge build", status)
-}
-
-func TestChooseLatest(t *testing.T) {
-	tests := []struct {
-		name    string
-		current string
-		release string
-		edge    string
-		want    string
-	}{
-		{"release build ignores edge", "1.2.3", "1.2.3", "1.2.4+edge.100.abc1234", "1.2.3"},
-		{"missing edge falls back to release", "1.2.3+edge.100.abc1234", "1.2.3", "", "1.2.3"},
-		{"invalid release falls back to edge", "1.2.3+edge.100.abc1234", "not-a-version", "1.2.3+edge.101.def5678", "1.2.3+edge.101.def5678"},
-		{"invalid edge falls back to release", "1.2.3+edge.100.abc1234", "1.2.3", "not-a-version", "1.2.3"},
-		{"non-edge edge manifest falls back to release", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.3", "1.2.3"},
-		{"newer edge count wins", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.3+edge.101.def5678", "1.2.3+edge.101.def5678"},
-		{"older edge build still wins over release", "1.2.3+edge.101.abc1234", "1.2.3", "1.2.3+edge.100.def5678", "1.2.3+edge.100.def5678"},
-		{"identical edge build wins over release", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.3+edge.100.abc1234", "1.2.3+edge.100.abc1234"},
-		{"newer edge base wins", "1.2.3+edge.100.abc1234", "1.2.3", "1.2.4+edge.1.def5678", "1.2.4+edge.1.def5678"},
-		{"newer release base wins", "1.2.3+edge.100.abc1234", "1.2.4", "1.2.3+edge.101.def5678", "1.2.4"},
-		{"later RC edge wins over earlier RC release", "1.0.0-rc1+edge.100.abc1234", "1.0.0-rc1", "1.0.0-rc2+edge.101.def5678", "1.0.0-rc2+edge.101.def5678"},
-		{"stable release wins over RC edge", "1.0.0-rc1+edge.100.abc1234", "1.0.0", "1.0.0-rc2+edge.101.def5678", "1.0.0"},
-		{"stable edge wins over RC release", "1.0.0-rc1+edge.100.abc1234", "1.0.0-rc1", "1.0.0+edge.101.def5678", "1.0.0+edge.101.def5678"},
-		{"later RC release wins over earlier RC edge", "1.0.0-rc2+edge.100.abc1234", "1.0.0-rc2", "1.0.0-rc1+edge.101.def5678", "1.0.0-rc2"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := chooseLatest(tt.current, tt.release, tt.edge)
-			require.Equal(t, tt.want, got, "chooseLatest(%q, %q, %q)", tt.current, tt.release, tt.edge)
-		})
-	}
-}
-
-func TestRefreshKeepsReleaseWhenEdgeManifestFails(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/version/core.txt" {
-			_, _ = w.Write([]byte("0.2.14\n"))
-			return
-		}
-		http.NotFound(w, r)
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", status.Latest)
-	require.True(t, status.UpdateAvailable, "got %+v, want the release result when edge.txt is unavailable", status)
-}
-
-func TestRefreshEdgeFetchDoesNotWaitForReleaseManifest(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{
-		Version: "0.2.13+edge.100.abc1234",
-		Timeout: 100 * time.Millisecond,
-	}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "core.txt") {
-			<-r.Context().Done()
-			return
-		}
-		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
-}
-
-func TestRefreshPreservesCachedEdgeWhenManifestFails(t *testing.T) {
-	failEdge := false
-	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
-	checker, _ := newTestChecker(t, Config{
-		Version: "0.2.13+edge.100.abc1234",
-		Now:     func() time.Time { return now },
-	}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "core.txt") {
-			_, _ = w.Write([]byte("0.2.13"))
-			return
-		}
-		if failEdge {
-			_, _ = w.Write([]byte("not-a-version"))
-			return
-		}
-		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.True(t, status.UpdateAvailable)
-	failEdge = true
-	now = now.Add(2 * minRefreshInterval)
-
-	status, err = checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
-	require.True(t, status.UpdateAvailable)
-}
-
-func TestRefreshDoesNotOverwriteCachedEdgeWithOlderManifest(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "edge.txt") {
-			_, _ = w.Write([]byte("0.2.13+edge.100.def5678"))
-			return
-		}
-		_, _ = w.Write([]byte("0.2.13"))
-	})
-
-	checker.mu.Lock()
-	checker.latestEdge = "0.2.13+edge.101.abc1234"
-	checker.latest = checker.latestEdge
-	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
-	checker.mu.Unlock()
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.13+edge.101.abc1234", status.Latest)
-}
-
-func TestRefreshPreservesCachedReleaseWhenManifestFails(t *testing.T) {
-	failRelease := false
-	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
-	checker, _ := newTestChecker(t, Config{
-		Version: "0.2.13+edge.100.abc1234",
-		Now:     func() time.Time { return now },
-	}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "core.txt") {
-			if failRelease {
-				http.Error(w, "unavailable", http.StatusInternalServerError)
-				return
-			}
-			_, _ = w.Write([]byte("0.2.14"))
-			return
-		}
-		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", status.Latest)
-	failRelease = true
-	now = now.Add(2 * minRefreshInterval)
-
-	status, err = checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", status.Latest)
-	require.True(t, status.UpdateAvailable)
-}
-
-func TestRefreshFallsBackToEdgeWhenReleaseManifestFails(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "core.txt") {
-			http.Error(w, "unavailable", http.StatusInternalServerError)
-			return
-		}
-		_, _ = w.Write([]byte("0.2.13+edge.101.def5678"))
-	})
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
-	require.True(t, status.UpdateAvailable)
-}
-
-func TestRefreshAllowsReleaseManifestWithdrawal(t *testing.T) {
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13"}, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("0.2.13"))
-	})
-
-	checker.mu.Lock()
-	checker.latestRelease = "0.2.14"
-	checker.latest = checker.latestRelease
-	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
-	checker.mu.Unlock()
-
-	status, err := checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.13", status.Latest)
-	require.False(t, status.UpdateAvailable)
-}
-
-func TestRefreshRecoversFromMalformedReleaseManifest(t *testing.T) {
-	valid := false
-	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
-	checker, _ := newTestChecker(t, Config{
-		Version: "0.2.13",
-		Now:     func() time.Time { return now },
-	}, func(w http.ResponseWriter, _ *http.Request) {
-		if valid {
-			_, _ = w.Write([]byte("0.2.14"))
-			return
-		}
-		_, _ = w.Write([]byte("not-a-version"))
+func TestRefreshRejectsReleaseVersionInEdgeManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/version/edge.txt", r.URL.Path)
+		_, _ = w.Write([]byte("0.2.14\n"))
 	})
 
 	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.Error(t, err)
 	require.Empty(t, status.Latest)
-	valid = true
-	now = now.Add(2 * minRefreshInterval)
-
-	status, err = checker.Refresh(context.Background(), Beacon{})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", status.Latest)
-	require.True(t, status.UpdateAvailable)
 }
 
-func TestRefreshIgnoresOlderReleaseCompletion(t *testing.T) {
-	var coreCalls, edgeCalls atomic.Int64
-	aEdgeStarted := make(chan struct{})
-	aReleaseWritten := make(chan struct{})
-	releaseAEdge := make(chan struct{})
-	var releaseOnce sync.Once
-	unblockA := func() { releaseOnce.Do(func() { close(releaseAEdge) }) }
-	t.Cleanup(unblockA)
-
-	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "core.txt") && coreCalls.Add(1) == 1 {
-			_, _ = w.Write([]byte("0.2.13"))
-			close(aReleaseWritten)
-			return
-		}
-		if coreCalls.Load() == 2 && strings.HasSuffix(r.URL.Path, "core.txt") {
-			_, _ = w.Write([]byte("0.2.14"))
-			return
-		}
-		if edgeCalls.Add(1) == 1 {
-			close(aEdgeStarted)
-			<-releaseAEdge
-		}
-		_, _ = w.Write([]byte("0.2.13+edge.100.abc1234"))
+func TestRefreshRejectsMalformedReleaseManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not-a-version\n"))
 	})
 
-	type refreshResult struct {
-		status Status
-		err    error
-	}
-	aDone := make(chan refreshResult, 1)
-	go func() {
-		status, err := checker.Refresh(context.Background(), Beacon{UserAgent: "test"})
-		aDone <- refreshResult{status: status, err: err}
-	}()
-	<-aEdgeStarted
-	<-aReleaseWritten
-
-	statusB, err := checker.Refresh(context.Background(), Beacon{UserAgent: "test"})
-	require.NoError(t, err)
-	require.Equal(t, "0.2.14", statusB.Latest)
-	require.True(t, statusB.UpdateAvailable)
-
-	unblockA()
-	resultA := <-aDone
-	require.NoError(t, resultA.err)
-	require.Equal(t, "0.2.14", resultA.status.Latest)
-	require.True(t, resultA.status.UpdateAvailable)
-
-	status := checker.Status()
-	require.Equal(t, "0.2.14", status.Latest)
-	require.True(t, status.UpdateAvailable)
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.Error(t, err)
+	require.Empty(t, status.Latest)
 }
 
-func TestRefreshEdgeManifestConsumesTwoBudgetRequests(t *testing.T) {
-	var calls atomic.Int64
-	checker, _ := newTestChecker(t, Config{
-		Version:        "0.2.13+edge.100.abc1234",
-		MaxDailyChecks: 1,
-	}, func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		_, _ = w.Write([]byte("0.2.13"))
+func TestRefreshAllowsEdgeManifestWithdrawal(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "edge.101.def5678"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("edge.100.abc1234"))
 	})
 
-	_, err := checker.Refresh(context.Background(), Beacon{})
+	checker.mu.Lock()
+	checker.latest = "edge.100.abc1234"
+	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	checker.mu.Unlock()
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
 	require.NoError(t, err)
-	require.Zero(t, calls.Load(), "edge checks need two request budget slots")
+	require.Equal(t, "edge.100.abc1234", status.Latest)
+	require.False(t, status.UpdateAvailable)
+}
+
+func TestRefreshIgnoresOlderEdgeManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("edge.99.def5678"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "edge.99.def5678", status.Latest)
+	require.False(t, status.UpdateAvailable)
 }
 
 func TestRefreshSendsIdentityHeaders(t *testing.T) {

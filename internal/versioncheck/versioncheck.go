@@ -98,18 +98,13 @@ type Status struct {
 
 // Checker owns the cached manifest result and the request budget.
 type Checker struct {
-	cfg     Config
-	url     string
-	edgeURL string
+	cfg Config
+	url string
 	// safeURL is url with credentials and query stripped, for errors and logs.
 	safeURL string
 
 	mu            sync.Mutex
 	latest        string
-	latestRelease string
-	latestEdge    string
-	requestSeq    uint64
-	releaseSeq    uint64
 	checkedAt     time.Time
 	lastScheduled time.Time
 	budgetDay     string
@@ -140,11 +135,10 @@ func New(cfg Config) *Checker {
 		cfg.Client = httpclient.NewDownloadClient(cfg.Timeout)
 	}
 	manifest := manifestURL(cfg.URL, cfg.App)
-	var edgeManifest string
 	if isEdgeVersion(cfg.Version) {
-		edgeManifest = channelURL(cfg.URL, "edge")
+		manifest = channelURL(cfg.URL, "edge")
 	}
-	return &Checker{cfg: cfg, url: manifest, edgeURL: edgeManifest, safeURL: SafeURL(manifest)}
+	return &Checker{cfg: cfg, url: manifest, safeURL: SafeURL(manifest)}
 }
 
 func (c *Checker) installID(ctx context.Context) string {
@@ -261,8 +255,7 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 		return c.Status(), nil
 	}
 	dashboard := beacon.dashboard()
-	seq, ok := c.reserve(dashboard)
-	if !ok {
+	if !c.reserve(dashboard) {
 		return c.Status(), nil
 	}
 	defer c.release(dashboard)
@@ -270,59 +263,26 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	type result struct {
-		version string
-		err     error
-	}
-	releaseResult := make(chan result, 1)
-	go func() {
-		latest, err := c.fetch(ctx, c.url, beacon)
-		releaseResult <- result{version: latest, err: err}
-	}()
-	var edgeResult <-chan result
-	if c.edgeURL != "" {
-		channel := make(chan result, 1)
-		edgeResult = channel
-		go func() {
-			latest, err := c.fetch(ctx, c.edgeURL, beacon)
-			channel <- result{version: latest, err: err}
-		}()
-	}
-	release := <-releaseResult
-	edge := result{}
-	if edgeResult != nil {
-		edge = <-edgeResult
-	}
-	if release.err == nil {
-		if _, _, ok := parseVersion(release.version); !ok {
-			release.err = fmt.Errorf("version manifest did not contain a version")
+	latest, err := c.fetch(ctx, c.url, beacon)
+	if err == nil {
+		if isEdgeVersion(c.cfg.Version) {
+			if !isEdgeVersion(latest) {
+				err = fmt.Errorf("edge version manifest did not contain an edge version")
+			}
+		} else if _, _, ok := parseVersion(latest); !ok {
+			err = fmt.Errorf("version manifest did not contain a version")
 		}
 	}
-	if edge.err == nil && c.edgeURL != "" {
-		if _, _, ok := parseVersion(edge.version); !ok || !isEdgeVersion(edge.version) {
-			edge.err = fmt.Errorf("edge version manifest did not contain an edge version")
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			slog.Debug("version check failed", "error", err, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
 		}
-	}
-	if edge.err != nil && !errors.Is(edge.err, context.Canceled) {
-		slog.Debug("edge version check failed", "error", edge.err, "host", c.safeURL)
-	}
-	if release.err != nil && !errors.Is(release.err, context.Canceled) {
-		slog.Debug("version check failed", "error", release.err, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
-	}
-	if release.err != nil && (c.edgeURL == "" || edge.err != nil) {
-		return c.Status(), release.err
+		return c.Status(), err
 	}
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	if release.err == nil && seq > c.releaseSeq {
-		c.latestRelease = release.version
-		c.releaseSeq = seq
-	}
-	if edge.err == nil && c.edgeURL != "" && (c.latestEdge == "" || IsNewer(c.latestEdge, edge.version)) {
-		c.latestEdge = edge.version
-	}
-	c.latest = chooseLatest(c.cfg.Version, c.latestRelease, c.latestEdge)
+	c.latest = latest
 	c.checkedAt = now
 	c.mu.Unlock()
 	return c.Status(), nil
@@ -331,21 +291,21 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 // reserve claims one slot from the daily budget, which bounds every caller,
 // plus the limit that applies to this trigger: scheduled checks collapse onto
 // one another, dashboard visits run concurrently up to maxConcurrentBeacons.
-func (c *Checker) reserve(dashboard bool) (uint64, bool) {
+func (c *Checker) reserve(dashboard bool) bool {
 	now := c.cfg.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if dashboard {
 		if c.beacons >= maxConcurrentBeacons {
-			return 0, false
+			return false
 		}
 	} else {
 		if c.inflight {
-			return 0, false
+			return false
 		}
 		if !c.lastScheduled.IsZero() && now.Sub(c.lastScheduled) < minRefreshInterval {
-			return 0, false
+			return false
 		}
 	}
 
@@ -355,15 +315,10 @@ func (c *Checker) reserve(dashboard bool) (uint64, bool) {
 		c.budgetUsed = 0
 	}
 	requestCount := 1
-	if c.edgeURL != "" {
-		requestCount++
-	}
 	if c.budgetUsed+requestCount > c.cfg.MaxDailyChecks {
-		return 0, false
+		return false
 	}
 	c.budgetUsed += requestCount
-	c.requestSeq++
-	seq := c.requestSeq
 	if dashboard {
 		c.beacons++
 	} else {
@@ -372,7 +327,7 @@ func (c *Checker) reserve(dashboard bool) (uint64, bool) {
 		c.lastScheduled = now
 		c.inflight = true
 	}
-	return seq, true
+	return true
 }
 
 func (c *Checker) release(dashboard bool) {
@@ -383,45 +338,6 @@ func (c *Checker) release(dashboard bool) {
 		c.inflight = false
 	}
 	c.mu.Unlock()
-}
-
-func chooseLatest(current, releaseLatest, edgeLatest string) string {
-	if !isEdgeVersion(current) {
-		return releaseLatest
-	}
-	if edgeLatest == "" {
-		return releaseLatest
-	}
-	releaseNumbers, releasePre, releaseOk := parseVersion(releaseLatest)
-	edgeNumbers, edgePre, edgeOk := parseVersion(edgeLatest)
-	if !releaseOk {
-		return edgeLatest
-	}
-	if !edgeOk {
-		return releaseLatest
-	}
-	if !isEdgeVersion(edgeLatest) {
-		return releaseLatest
-	}
-	if cmp := compareReleaseNumbers(releaseNumbers, edgeNumbers); cmp != 0 {
-		if cmp > 0 {
-			return releaseLatest
-		}
-		return edgeLatest
-	}
-	if releasePre != edgePre {
-		if releasePre == "" || edgePre == "" {
-			if releasePre == "" {
-				return releaseLatest
-			}
-			return edgeLatest
-		}
-		if prereleaseLess(releasePre, edgePre) {
-			return edgeLatest
-		}
-		return releaseLatest
-	}
-	return edgeLatest
 }
 
 func (c *Checker) fetch(ctx context.Context, rawURL string, beacon Beacon) (string, error) {

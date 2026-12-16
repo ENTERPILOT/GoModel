@@ -26,23 +26,20 @@ If you have any concerns about this data, please tell us: open an issue on
 [Discord](https://discord.gg/gaEB9BQSPH). For anything security-sensitive, use
 the contact in [SECURITY.md](https://github.com/ENTERPILOT/GoModel/blob/main/SECURITY.md).
 
-Release builds read one plain-text file. Edge builds also read `edge.txt` to
-compare against newer main builds. Mirrors for edge builds must serve both files:
+Release builds read one plain-text file. Edge builds also read one file,
+`edge.txt`, because the edge channel tracks its own versions:
 
 | Distribution | URL                              | Contents    |
 | ------------ | -------------------------------- | ----------- |
 | GoModel      | `(thiswebsite)/version/core.txt` | `X.Y.Z`                       |
 | GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro`                   |
-| Edge builds  | `(thiswebsite)/version/edge.txt` | `X.Y.Z+edge.<count>.<short>` |
+| Edge builds  | `(thiswebsite)/version/edge.txt` | `edge.<count>.<short>` |
 
-Edge checks count as two manifest requests against `max_daily_checks`.
+Edge checks count as one manifest request against `max_daily_checks`.
 
 Edge builds are published after successful CI runs on `main`; a newer run may
-supersede an older run before it publishes. They keep the last release number
-in the `X.Y.Z` prefix, so a newer stable release still wins the comparison,
-and use the edge count only to order builds from the same release. When the
-published edge build uses the same release base as the latest release, the
-edge version is reported as latest instead of the plain release.
+supersede an older run before it publishes. A higher edge count is a newer
+build, and edge builds are not compared with release versions.
 
 ## When it runs
 
@@ -164,7 +161,7 @@ dashboard simply shows no update notice.
 catalog download; see the
 [production guide](/guides/production#air-gapped-and-offline-deployments).
 
-To keep update notices inside an air gap instead, point the check at your own host and serve `core.txt` (or `pro.txt`) from it. If you run edge builds, also serve `edge.txt`.
+To keep update notices inside an air gap instead, point the check at your own host and serve `core.txt` (or `pro.txt`) from it. Edge builds need `edge.txt` instead.
 
 ```bash
 GOMODEL_VERSION_CHECK_URL=https://releases.internal.example.com/version
