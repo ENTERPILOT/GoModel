@@ -95,6 +95,57 @@ func TestRefreshReportsUpdate(t *testing.T) {
 	require.NotEmpty(t, status.CheckedAt)
 }
 
+func TestRefreshUsesEdgeManifestForEdgeBuild(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version/core.txt":
+			_, _ = w.Write([]byte("0.2.13\n"))
+		case "/version/edge.txt":
+			_, _ = w.Write([]byte("0.2.13+edge.101.def5678\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.13+edge.101.def5678", status.Latest)
+	require.True(t, status.UpdateAvailable, "got %+v, want the newer edge build to be reported", status)
+}
+
+func TestRefreshPrefersNewerReleaseBase(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version/core.txt":
+			_, _ = w.Write([]byte("0.2.14\n"))
+		case "/version/edge.txt":
+			_, _ = w.Write([]byte("0.2.13+edge.101.def5678\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
+	require.True(t, status.UpdateAvailable, "got %+v, want the newer release to win over an older-base edge build", status)
+}
+
+func TestRefreshKeepsReleaseWhenEdgeManifestFails(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13+edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version/core.txt" {
+			_, _ = w.Write([]byte("0.2.14\n"))
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "0.2.14", status.Latest)
+	require.True(t, status.UpdateAvailable, "got %+v, want the release result when edge.txt is unavailable", status)
+}
+
 func TestRefreshSendsIdentityHeaders(t *testing.T) {
 	var got http.Header
 	checker, _ := newTestChecker(t, Config{

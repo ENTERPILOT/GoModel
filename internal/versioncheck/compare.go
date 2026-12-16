@@ -12,6 +12,8 @@ import (
 // is ignored, so a Pro build stamped "1.0.0+core.0.1.81" compares as 1.0.0.
 // Within one release number a prerelease ranks below the final release
 // ("1.0.0-rc1" < "1.0.0"), matching semantic versioning.
+// Edge builds are the one exception: when both sides carry "+edge.<count>."
+// metadata, a higher count on the same release base is newer.
 func IsNewer(current, latest string) bool {
 	currentNumbers, currentPre, ok := parseVersion(current)
 	if !ok {
@@ -20,6 +22,15 @@ func IsNewer(current, latest string) bool {
 	latestNumbers, latestPre, ok := parseVersion(latest)
 	if !ok {
 		return false
+	}
+	if currentEdge, latestEdge, ok := edgePair(current, latest); ok {
+		if cmp := compareReleaseNumbers(currentNumbers, latestNumbers); cmp != 0 {
+			return cmp < 0
+		}
+		if currentPre != latestPre {
+			return currentPre != "" && latestPre == ""
+		}
+		return latestEdge > currentEdge
 	}
 	for i := range max(len(currentNumbers), len(latestNumbers)) {
 		a, b := at(currentNumbers, i), at(latestNumbers, i)
@@ -36,6 +47,49 @@ func IsNewer(current, latest string) bool {
 		return currentPre != "" && latestPre == ""
 	}
 	return prereleaseLess(currentPre, latestPre)
+}
+
+func compareReleaseNumbers(current, latest []int) int {
+	for i := range max(len(current), len(latest)) {
+		a, b := at(current, i), at(latest, i)
+		switch {
+		case a > b:
+			return 1
+		case a < b:
+			return -1
+		}
+	}
+	return 0
+}
+
+func edgePair(current, latest string) (int, int, bool) {
+	currentEdge, ok := parseEdgeCount(current)
+	if !ok {
+		return 0, 0, false
+	}
+	latestEdge, ok := parseEdgeCount(latest)
+	return currentEdge, latestEdge, ok
+}
+
+func parseEdgeCount(raw string) (int, bool) {
+	plus := strings.IndexByte(raw, '+')
+	if plus < 0 {
+		return 0, false
+	}
+	fields := strings.Split(raw[plus+1:], ".")
+	if len(fields) < 3 || fields[0] != "edge" {
+		return 0, false
+	}
+	count, err := strconv.Atoi(fields[1])
+	if err != nil || count < 0 {
+		return 0, false
+	}
+	return count, true
+}
+
+func isEdgeVersion(raw string) bool {
+	_, ok := parseEdgeCount(raw)
+	return ok
 }
 
 // prereleaseLess compares two semantic-versioning prerelease strings. Fields

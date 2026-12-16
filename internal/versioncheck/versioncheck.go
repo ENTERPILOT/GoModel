@@ -13,7 +13,6 @@ package versioncheck
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -98,8 +97,9 @@ type Status struct {
 
 // Checker owns the cached manifest result and the request budget.
 type Checker struct {
-	cfg Config
-	url string
+	cfg     Config
+	url     string
+	edgeURL string
 	// safeURL is url with credentials and query stripped, for errors and logs.
 	safeURL string
 
@@ -135,7 +135,11 @@ func New(cfg Config) *Checker {
 		cfg.Client = httpclient.NewDownloadClient(cfg.Timeout)
 	}
 	manifest := manifestURL(cfg.URL, cfg.App)
-	return &Checker{cfg: cfg, url: manifest, safeURL: SafeURL(manifest)}
+	var edgeManifest string
+	if isEdgeVersion(cfg.Version) {
+		edgeManifest = channelURL(cfg.URL, "edge")
+	}
+	return &Checker{cfg: cfg, url: manifest, edgeURL: edgeManifest, safeURL: SafeURL(manifest)}
 }
 
 func (c *Checker) installID(ctx context.Context) string {
@@ -152,7 +156,11 @@ func (c *Checker) installID(ctx context.Context) string {
 // produce ".../version?token=abc/core.txt", leaving the path pointing at the
 // wrong file.
 func manifestURL(base, app string) string {
-	channel := version.ChannelFor(app) + ".txt"
+	return channelURL(base, version.ChannelFor(app))
+}
+
+func channelURL(base, channel string) string {
+	channel += ".txt"
 	parsed, err := url.Parse(base)
 	if err != nil {
 		// Left for http.NewRequest to reject, so the operator sees the parse
@@ -256,20 +264,24 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	latest, err := c.fetch(ctx, beacon)
-	if err != nil {
-		// Logged here rather than at each call site: the dashboard dispatches
-		// its refresh in the background and has nowhere to surface an error,
-		// so a mirror that is persistently failing would otherwise be silent.
-		if !errors.Is(err, context.Canceled) {
-			slog.Debug("version check failed", "error", err, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
-		}
-		return c.Status(), err
+	releaseLatest, releaseErr := c.fetch(ctx, c.url, beacon)
+	latestEdge, edgeErr := "", error(nil)
+	if c.edgeURL != "" {
+		latestEdge, edgeErr = c.fetch(ctx, c.edgeURL, beacon)
+	}
+	if edgeErr != nil {
+		slog.Debug("edge version check failed", "error", edgeErr, "host", c.safeURL)
+	}
+	if releaseErr != nil {
+		slog.Debug("version check failed", "error", releaseErr, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
+	}
+	if releaseErr != nil && (c.edgeURL == "" || edgeErr != nil) {
+		return c.Status(), releaseErr
 	}
 
 	now := c.cfg.Now()
 	c.mu.Lock()
-	c.latest = latest
+	c.latest = chooseLatest(c.cfg.Version, releaseLatest, latestEdge)
 	c.checkedAt = now
 	c.mu.Unlock()
 	return c.Status(), nil
@@ -326,8 +338,40 @@ func (c *Checker) release(dashboard bool) {
 	c.mu.Unlock()
 }
 
-func (c *Checker) fetch(ctx context.Context, beacon Beacon) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+func chooseLatest(current, releaseLatest, edgeLatest string) string {
+	if !isEdgeVersion(current) {
+		return releaseLatest
+	}
+	if edgeLatest == "" {
+		return releaseLatest
+	}
+	releaseNumbers, _, releaseOk := parseVersion(releaseLatest)
+	edgeNumbers, _, edgeOk := parseVersion(edgeLatest)
+	if !releaseOk {
+		return edgeLatest
+	}
+	if !edgeOk {
+		return releaseLatest
+	}
+	if cmp := compareReleaseNumbers(releaseNumbers, edgeNumbers); cmp != 0 {
+		if cmp > 0 {
+			return releaseLatest
+		}
+		return edgeLatest
+	}
+	currentEdge, ok := parseEdgeCount(current)
+	if !ok {
+		return releaseLatest
+	}
+	latestEdge, ok := parseEdgeCount(edgeLatest)
+	if ok && latestEdge > currentEdge {
+		return edgeLatest
+	}
+	return releaseLatest
+}
+
+func (c *Checker) fetch(ctx context.Context, rawURL string, beacon Beacon) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}

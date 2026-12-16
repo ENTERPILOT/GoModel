@@ -30,8 +30,14 @@ The check reads one plain-text file:
 
 | Distribution | URL                              | Contents    |
 | ------------ | -------------------------------- | ----------- |
-| GoModel      | `(thiswebsite)/version/core.txt` | `X.Y.Z`     |
-| GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro` |
+| GoModel      | `(thiswebsite)/version/core.txt` | `X.Y.Z`                       |
+| GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro`                   |
+| Edge builds  | `(thiswebsite)/version/edge.txt` | `X.Y.Z+edge.<count>.<short>` |
+
+Edge builds are published after every successful CI run on `main`. They keep the
+last release number in the `X.Y.Z` prefix, so a newer stable release still wins
+the comparison, and use the edge count only to order builds from the same
+release.
 
 ## When it runs
 
@@ -153,7 +159,7 @@ dashboard simply shows no update notice.
 catalog download; see the
 [production guide](/guides/production#air-gapped-and-offline-deployments).
 
-To keep update notices inside an air gap instead, point the check at your own host and serve `core.txt` (or `pro.txt`) from it:
+To keep update notices inside an air gap instead, point the check at your own host and serve `core.txt` (or `pro.txt`) from it. If you run edge builds, also serve `edge.txt`.
 
 ```bash
 GOMODEL_VERSION_CHECK_URL=https://releases.internal.example.com/version
