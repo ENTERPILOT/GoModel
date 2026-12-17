@@ -58,9 +58,9 @@ curl -s http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer change-me" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "omlx/your-loaded-model",
+    "model": "llamacpp-omlx/your-loaded-model",
     "messages": [{"role": "user", "content": "Reply with exactly ok."}]
   }'
 ```
 
-Ersetzen Sie `omlx/your-loaded-model` durch eine Modell-ID aus `GET /v1/models`.
+Ersetzen Sie `llamacpp-omlx/your-loaded-model` durch eine Modell-ID aus `GET /v1/models` (oder `omlx/<model>` bei Konfiguration über `config.yaml`).

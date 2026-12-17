@@ -15,7 +15,7 @@ Ablauf: `ComfyUI-Node -> GoModel /v1 -> OpenAI / Anthropic / Gemini / lokale Mod
 Starten Sie GoModel mit einem Gateway-Key und mindestens einem Upstream-Provider:
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v gomodel_data:/app/data \
   -e GOMODEL_MASTER_KEY="change-me" \
   -e OPENAI_API_KEY="sk-..." \
@@ -25,7 +25,7 @@ docker run --rm -p 8080:8080 \
 ## 2. `comfyui-openai-api` installieren und `OPENAI_API_KEY` setzen
 
 1. Öffnen Sie in ComfyUI **Manager -> Custom Nodes Manager**, suchen Sie nach **OpenAI API** (`hekmon/comfyui-openai-api`), installieren Sie das Paket und stoppen Sie ComfyUI.
-2. Exportieren Sie Ihren GoModel-Key als `OPENAI_API_KEY`, bevor Sie ComfyUI neu starten (`comfyui-openai-api` liest den Key absichtlich aus der Umgebung statt aus Workflow-Dateien):
+2. Setzen Sie `OPENAI_API_KEY` auf Ihren GoModel-Key in der Umgebung des ComfyUI-Servers, bevor Sie ihn neu starten (bei Docker per `-e OPENAI_API_KEY=change-me` oder `environment:` in Compose; `comfyui-openai-api` liest den Key absichtlich aus der Umgebung statt aus Workflow-Dateien):
 
 ```bash
 export OPENAI_API_KEY="change-me"
@@ -33,12 +33,12 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. Nodes konfigurieren
 
-1. Fügen Sie **OpenAI API - Client** hinzu und setzen Sie **Base URL** auf `http://localhost:8080/v1` (oder `http://host.docker.internal:8080/v1`, wenn ComfyUI in Docker läuft).
-2. Fügen Sie **OpenAI API - Chat Completion** hinzu, verbinden Sie den Client mit **API Client** und setzen Sie **Model** auf eine Modell-ID aus `GET /v1/models` (z. B. `gpt-4.1-mini` oder `claude-sonnet-4-6`).
+1. Fügen Sie **OpenAI API - Client** hinzu und setzen Sie **Base URL** auf `http://localhost:8080/v1` (oder `http://host.docker.internal:8080/v1`, wenn ComfyUI in Docker läuft — unter Linux `--add-host=host.docker.internal:host-gateway` ergänzen).
+2. Fügen Sie **OpenAI API - Chat Completion** hinzu, verbinden Sie den Client mit **API Client**, setzen Sie **Model** auf eine Chat-fähige Modell-ID aus `GET /v1/models` (z. B. `openai/gpt-4.1-mini` oder `anthropic/claude-sonnet-4-6`) und tragen Sie einen **Prompt** ein.
 3. Verbinden Sie **Response** mit **Preview Any** und starten Sie den Workflow.
 
 <Tip>
-  Erstellen Sie für ComfyUI einen eigenen GoModel API-Key mit [Budget](/de/features/budgets) und [Rate Limit](/de/features/rate-limits). Batch-Workflows können in einem Durchlauf Dutzende Prompts senden.
+  Erstellen Sie für ComfyUI einen eigenen GoModel API-Key mit eigenem [User Path](/de/features/user-path), um [Budget](/de/features/budgets) und [Rate Limit](/de/features/rate-limits) anzuwenden. Batch-Workflows können in einem Durchlauf Dutzende Prompts senden.
 </Tip>
 
 ## 4. Traffic prüfen

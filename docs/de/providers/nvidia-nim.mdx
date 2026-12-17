@@ -35,7 +35,7 @@ providers:
 ## GoModel starten
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v gomodel_data:/app/data \
   -e GOMODEL_MASTER_KEY="change-me" \
   -e NVIDIA_NIM_API_KEY="nvapi-..." \
@@ -71,4 +71,4 @@ curl -s http://localhost:8080/v1/embeddings \
 
 ## Hinweise zur Modellliste
 
-Der `/v1/models`-Katalog auf `build.nvidia.com` enthält auch Modelle außerhalb von Chat und Embeddings (z. B. Bild-, Audio- und Guardrail-Endpunkte). Nutzen Sie `NVIDIA_NIM_MODELS` oder [virtuelle Modelle](/de/features/virtual-models), um die für Clients sichtbaren Modelle einzugrenzen.
+Der `/v1/models`-Katalog auf `build.nvidia.com` enthält auch Modelle außerhalb von Chat und Embeddings (z. B. Bild-, Audio- und Guardrail-Endpunkte). Im Standardmodus `allowlist` ([config.yaml](/de/advanced/config-yaml#providers)) grenzt `NVIDIA_NIM_MODELS` die exponierten Modelle ein.

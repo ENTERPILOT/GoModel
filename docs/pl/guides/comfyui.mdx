@@ -15,7 +15,7 @@ Przepływ: `Node ComfyUI -> GoModel /v1 -> OpenAI / Anthropic / Gemini / modele 
 Uruchom GoModel z kluczem bramy i co najmniej jednym dostawcą:
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v gomodel_data:/app/data \
   -e GOMODEL_MASTER_KEY="change-me" \
   -e OPENAI_API_KEY="sk-..." \
@@ -25,7 +25,7 @@ docker run --rm -p 8080:8080 \
 ## 2. Zainstaluj `comfyui-openai-api` i ustaw `OPENAI_API_KEY`
 
 1. W ComfyUI otwórz **Manager -> Custom Nodes Manager**, wyszukaj **OpenAI API** (`hekmon/comfyui-openai-api`), zainstaluj pakiet i zatrzymaj ComfyUI.
-2. Przed ponownym uruchomieniem ComfyUI ustaw klucz GoModel w zmiennej `OPENAI_API_KEY` (`comfyui-openai-api` celowo czyta klucz ze zmiennej środowiskowej zamiast z workflow):
+2. Przed ponownym uruchomieniem ComfyUI ustaw klucz GoModel w zmiennej `OPENAI_API_KEY` w środowisku serwera ComfyUI (w Dockerze przez `-e OPENAI_API_KEY=change-me` lub `environment:` w Compose; `comfyui-openai-api` celowo czyta klucz ze zmiennej środowiskowej zamiast z workflow):
 
 ```bash
 export OPENAI_API_KEY="change-me"
@@ -33,12 +33,12 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. Skonfiguruj nody
 
-1. Dodaj **OpenAI API - Client** i ustaw **Base URL** na `http://localhost:8080/v1` (lub `http://host.docker.internal:8080/v1`, jeśli ComfyUI działa w Dockerze).
-2. Dodaj **OpenAI API - Chat Completion**, połącz klienta z wejściem **API Client** i ustaw **Model** na dowolne ID modelu z `GET /v1/models` (np. `gpt-4.1-mini` lub `claude-sonnet-4-6`).
+1. Dodaj **OpenAI API - Client** i ustaw **Base URL** na `http://localhost:8080/v1` (lub `http://host.docker.internal:8080/v1`, jeśli ComfyUI działa w Dockerze — na Linuksie dodaj `--add-host=host.docker.internal:host-gateway`).
+2. Dodaj **OpenAI API - Chat Completion**, połącz klienta z wejściem **API Client**, ustaw **Model** na model obsługujący czat z `GET /v1/models` (np. `openai/gpt-4.1-mini` lub `anthropic/claude-sonnet-4-6`) i wpisz **Prompt**.
 3. Połącz **Response** z **Preview Any** i uruchom workflow.
 
 <Tip>
-  Utwórz dedykowany klucz API GoModel dla ComfyUI z [budżetem](/pl/features/budgets) i [limitem zapytań](/pl/features/rate-limits). Workflow wsadowe potrafią wysłać dziesiątki promptów w jednym uruchomieniu.
+  Utwórz dedykowany klucz API GoModel dla ComfyUI przypisany do własnego [user path](/pl/features/user-path), aby zastosować [budżet](/pl/features/budgets) i [limit zapytań](/pl/features/rate-limits). Workflow wsadowe potrafią wysłać dziesiątki promptów w jednym uruchomieniu.
 </Tip>
 
 ## 4. Zweryfikuj ruch

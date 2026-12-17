@@ -21,11 +21,14 @@ helm install gomodel ./helm -n gomodel --create-namespace \
   --set secretEnv.OPENAI_API_KEY=sk-...
 ```
 
-Verify the release:
+Verify the release (`kubectl port-forward` blocks the shell, so run `curl` in a second terminal):
 
 ```bash
 helm test gomodel -n gomodel
 kubectl -n gomodel port-forward svc/gomodel 8080:8080
+```
+
+```bash
 curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 ```
 
@@ -33,7 +36,7 @@ By default, the chart runs one non-root pod (UID `65532`) with a read-only root 
 
 ## Configuration and secrets
 
-Map any [GoModel environment variable](/advanced/configuration) into `env` (ConfigMap) or `secretEnv` (Secret), or load an existing Kubernetes Secret with `extraEnvFrom`:
+Map [GoModel environment variables](/advanced/configuration) into `env` (ConfigMap) or `secretEnv` (Secret), or load an existing Kubernetes Secret with `extraEnvFrom`. `PORT`, `STORAGE_TYPE`, and `METRICS_ENABLED` are managed by dedicated chart values (`service.port`, `storage.type`, `metrics.enabled`) and rejected in `env`.
 
 ```yaml values.yaml
 env:
@@ -65,6 +68,10 @@ storage:
 ## Exposing the gateway
 
 Enable either standard **Ingress** (`ingress.enabled: true`) or Gateway API **HTTPRoute** (`httpRoute.enabled: true` with `httpRoute.parentRefs`). If you serve under a path prefix, set `env.BASE_PATH` — probes, metrics, and HTTPRoute paths follow automatically.
+
+<Warning>
+  An Ingress or HTTPRoute on `/` also exposes `/metrics` without authentication by default. Set `env.METRICS_REQUIRE_AUTH: "true"` or exclude `/metrics` at the ingress.
+</Warning>
 
 For pod-to-pod HTTPS, see [Native TLS](/guides/production#native-tls).
 

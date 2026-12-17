@@ -15,7 +15,7 @@ ComfyUI 内置的 OpenAI 节点不支持自定义 Base URL，最简单的配置�
 使用网关密钥和至少一个上游提供商启动 GoModel：
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v gomodel_data:/app/data \
   -e GOMODEL_MASTER_KEY="change-me" \
   -e OPENAI_API_KEY="sk-..." \
@@ -25,7 +25,7 @@ docker run --rm -p 8080:8080 \
 ## 2. 安装 `comfyui-openai-api` 并设置 `OPENAI_API_KEY`
 
 1. 在 ComfyUI 中打开 **Manager -> Custom Nodes Manager**，搜索 **OpenAI API** (`hekmon/comfyui-openai-api`)，安装后停止 ComfyUI。
-2. 重启 ComfyUI 前将 GoModel 密钥导出为 `OPENAI_API_KEY`（`comfyui-openai-api` 刻意从环境变量读取密钥，而不是保存在工作流中）：
+2. 重启 ComfyUI 前，在 ComfyUI 服务环境中将 `OPENAI_API_KEY` 设为 GoModel 密钥（Docker 环境请通过 `-e OPENAI_API_KEY=change-me` 或 Compose 的 `environment:` 传入；`comfyui-openai-api` 刻意从环境变量读取密钥，而不是保存在工作流中）：
 
 ```bash
 export OPENAI_API_KEY="change-me"
@@ -33,12 +33,12 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. 配置节点
 
-1. 添加 **OpenAI API - Client**，将 **Base URL** 设为 `http://localhost:8080/v1`（若 ComfyUI 运行在 Docker 中则用 `http://host.docker.internal:8080/v1`）。
-2. 添加 **OpenAI API - Chat Completion**，将客户端连接到 **API Client**，并将 **Model** 设为 `GET /v1/models` 返回的任意模型 ID（如 `gpt-4.1-mini` 或 `claude-sonnet-4-6`）。
+1. 添加 **OpenAI API - Client**，将 **Base URL** 设为 `http://localhost:8080/v1`（若 ComfyUI 运行在 Docker 中则用 `http://host.docker.internal:8080/v1`，Linux 需加 `--add-host=host.docker.internal:host-gateway`）。
+2. 添加 **OpenAI API - Chat Completion**，将客户端连接到 **API Client**，将 **Model** 设为 `GET /v1/models` 中支持对话的模型 ID（如 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-6`），并填写 **Prompt**。
 3. 将 **Response** 连接到 **Preview Any** 并运行工作流。
 
 <Tip>
-  建议为 ComfyUI 创建带[预算](/zh/features/budgets)和[限流](/zh/features/rate-limits)的专用 GoModel API 密钥。批量工作流一次队列可能会发出数十次请求。
+  建议为 ComfyUI 创建绑定到独立 [用户路径](/zh/features/user-path) 的专用 GoModel API 密钥，以便配置[预算](/zh/features/budgets)和[限流](/zh/features/rate-limits)。批量工作流一次队列可能会发出数十次请求。
 </Tip>
 
 ## 4. 验证流量

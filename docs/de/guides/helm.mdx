@@ -21,11 +21,14 @@ helm install gomodel ./helm -n gomodel --create-namespace \
   --set secretEnv.OPENAI_API_KEY=sk-...
 ```
 
-Release prüfen:
+Release prüfen (`kubectl port-forward` blockiert die Shell; führen Sie `curl` in einem zweiten Terminal aus):
 
 ```bash
 helm test gomodel -n gomodel
 kubectl -n gomodel port-forward svc/gomodel 8080:8080
+```
+
+```bash
 curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 ```
 
@@ -33,7 +36,7 @@ Standardmäßig startet das Chart einen Non-Root-Pod (UID `65532`) mit schreibge
 
 ## Konfiguration und Secrets
 
-Ordnen Sie beliebige [GoModel-Umgebungsvariablen](/de/advanced/configuration) in `env` (ConfigMap) oder `secretEnv` (Secret) ein, oder binden Sie ein bestehendes Kubernetes-Secret über `extraEnvFrom` ein:
+Ordnen Sie [GoModel-Umgebungsvariablen](/de/advanced/configuration) in `env` (ConfigMap) oder `secretEnv` (Secret) ein, oder binden Sie ein bestehendes Kubernetes-Secret über `extraEnvFrom` ein. `PORT`, `STORAGE_TYPE` und `METRICS_ENABLED` werden über eigene Chart-Werte (`service.port`, `storage.type`, `metrics.enabled`) gesteuert und in `env` abgelehnt.
 
 ```yaml values.yaml
 env:
@@ -66,7 +69,11 @@ storage:
 
 Aktivieren Sie entweder **Ingress** (`ingress.enabled: true`) oder Gateway API **HTTPRoute** (`httpRoute.enabled: true` mit `httpRoute.parentRefs`). Bei einem Pfadpräfix (`env.BASE_PATH`) passen sich Probes, Metriken und HTTPRoute automatisch an.
 
-Für Pod-zu-Pod-HTTPS siehe [Native TLS](/de/guides/production#native-tls).
+<Warning>
+  Ein Ingress oder eine HTTPRoute auf `/` gibt standardmäßig auch `/metrics` ohne Authentifizierung frei. Setzen Sie `env.METRICS_REQUIRE_AUTH: "true"` oder schließen Sie `/metrics` am Ingress aus.
+</Warning>
+
+Für Pod-zu-Pod-HTTPS siehe [Natives TLS](/de/guides/production#natives-tls).
 
 ## Wichtige Werte
 

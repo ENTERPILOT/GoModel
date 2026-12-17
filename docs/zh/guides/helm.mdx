@@ -21,11 +21,14 @@ helm install gomodel ./helm -n gomodel --create-namespace \
   --set secretEnv.OPENAI_API_KEY=sk-...
 ```
 
-验证部署：
+验证部署（`kubectl port-forward` 会阻塞当前终端，请在另一个终端运行 `curl`）：
 
 ```bash
 helm test gomodel -n gomodel
 kubectl -n gomodel port-forward svc/gomodel 8080:8080
+```
+
+```bash
 curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 ```
 
@@ -33,7 +36,7 @@ curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 
 ## 配置与密钥
 
-可将任意 [GoModel 环境变量](/zh/advanced/configuration) 填入 `env`（ConfigMap）或 `secretEnv`（Secret），也可以通过 `extraEnvFrom` 引用已有 Secret：
+可将 [GoModel 环境变量](/zh/advanced/configuration) 填入 `env`（ConfigMap）或 `secretEnv`（Secret），也可以通过 `extraEnvFrom` 引用已有 Secret。`PORT`、`STORAGE_TYPE` 和 `METRICS_ENABLED` 由对应的 Chart 配置项（`service.port`、`storage.type`、`metrics.enabled`）管理，不能设置在 `env` 中。
 
 ```yaml values.yaml
 env:
@@ -66,7 +69,11 @@ storage:
 
 可启用 **Ingress**（`ingress.enabled: true`）或 Gateway API **HTTPRoute**（`httpRoute.enabled: true` 并配置 `httpRoute.parentRefs`）。设置 `env.BASE_PATH` 后，探针、指标和 HTTPRoute 路径会自动适配。
 
-如需 Pod 间原生 HTTPS，请参阅 [原生 TLS](/zh/guides/production#native-tls)。
+<Warning>
+  挂载在 `/` 的 Ingress 或 HTTPRoute 默认也会无鉴权暴露 `/metrics`。请设置 `env.METRICS_REQUIRE_AUTH: "true"` 或在网关层排除 `/metrics`。
+</Warning>
+
+如需 Pod 间原生 HTTPS，请参阅 [原生 TLS](/zh/guides/production#原生-tls)。
 
 ## 常用配置项
 

@@ -671,17 +671,17 @@ Deploy GoModel on Kubernetes with the official Helm chart in [`helm/`](https://g
 
 ### Portainer
 
-In Portainer, open **Stacks -> Add stack** and paste a Compose definition that mounts a persistent volume at `/app/data`:
+In Portainer, open **Stacks -> Add stack**, paste this Compose file, and set `GOMODEL_MASTER_KEY` and `OPENAI_API_KEY` under the stack's **Environment variables**:
 
 ```yaml docker-compose.yml
 services:
   gomodel:
     image: enterpilot/gomodel
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
-      GOMODEL_MASTER_KEY: change-me
-      OPENAI_API_KEY: sk-...
+      GOMODEL_MASTER_KEY: ${GOMODEL_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
     volumes:
       - gomodel_data:/app/data
     restart: unless-stopped
@@ -690,11 +690,14 @@ volumes:
   gomodel_data:
 ```
 
-Store `GOMODEL_MASTER_KEY` and provider API keys in Portainer's stack **Environment variables** instead of hardcoding them in the Compose editor.
-
 ### Linux systemd service
 
-To install the binary as a background service on Linux:
+Create a system user and data directory, then install the unit file:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin gomodel
+sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel
+```
 
 ```ini /etc/systemd/system/gomodel.service
 [Unit]
@@ -716,7 +719,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Put `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, and your provider keys in `/etc/gomodel/gomodel.env` (`chmod 600`), then enable and start the service:
+Put `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, and your provider keys in `/etc/gomodel/gomodel.env` (`chmod 600`, owned by `gomodel`), then enable and start the service:
 
 ```bash
 sudo systemctl daemon-reload
