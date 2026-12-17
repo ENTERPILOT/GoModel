@@ -129,6 +129,29 @@ Eden 的 `/embeddings` 路由兼容 OpenAI，并使用相同的 `provider/model`
 
 嵌入响应携带与聊天补全相同的 Eden 扩展字段，因此 Eden 报告的确切 `cost` 同样会被记录。Eden 的 LLM 目录（`GET /v3/models`）不列出嵌入模型，因此嵌入 ID 会在没有发现元数据的情况下转发；如果希望它们出现在 `/v1/models` 中，请在 `models:` 下固定它们。
 
+## OCR
+
+要同步识别文字，请在 `EDENAI_MODELS` 中加入 `ocr/ocr/amazon` 等模型。控制面板会将其列入**文字识别（OCR）**类别。配置虚拟模型后，可直接切换识别引擎。
+
+```yaml
+virtual_models:
+  - source: ocr
+    target: edenai/ocr/ocr/amazon
+```
+
+请提供 Eden AI 可访问的 HTTPS 链接。具有全局权限的调用方也可使用同一账户通过 `POST /p/edenai/upload` 获得的文件 ID。由于 GoModel 无法验证透传上传文件的归属，使用范围受限的密钥提交文件 ID 时会返回 `404`。
+
+```http
+POST /v1/ocr
+Content-Type: application/json
+
+{"model":"ocr","input":{"file":"https://example.org/document.pdf","language":"de"}}
+```
+
+语言为可选参数。使用 `output` 前请检查 `status`。`cost` 表示 Eden AI 报告的费用。链接对应的文件可能会变化，因此 GoModel 不缓存响应。若工作流需要检查提示词或响应，GoModel 会在转发前返回 `400`。
+
+对于多页文档，请使用 `ocr/ocr_async/amazon` 等模型向 `POST /p/edenai/universal-ai/async` 提交任务，并通过 `GET /p/edenai/universal-ai/async/{public_id}` 查询结果。
+
 ## 透传
 
 `edenai` 位于默认的 `ENABLED_PASSTHROUGH_PROVIDERS` 允许列表中，因此 `/p/edenai/...` 路由无需运维人员额外启用即可使用。透传是一个通用转发器：它会使用网关自身的凭据，将您提供的任何路径原样发送给 Eden。

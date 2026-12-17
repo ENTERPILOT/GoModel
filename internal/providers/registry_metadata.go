@@ -11,6 +11,7 @@ import (
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modeldata"
+	"github.com/enterpilot/gomodel/internal/providers/edenai/ocr"
 )
 
 // SetModelList stores the parsed model list and its raw bytes for cache
@@ -439,6 +440,9 @@ func applyInferredModelMetadata(
 				continue
 			}
 			modes := modeldata.InferModesFromID(modelID)
+			if ocr.Supports(current.ProviderType, modelID) {
+				modes = []string{"ocr"}
+			}
 			if len(modes) == 0 {
 				continue
 			}

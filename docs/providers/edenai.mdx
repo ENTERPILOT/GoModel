@@ -224,20 +224,25 @@ virtual_models:
     target: edenai/ocr/ocr/amazon
 ```
 
-Send a file ID from `POST /p/edenai/upload` or a direct URL accessible to
-Eden AI. Upload and extraction must use the same Eden AI account.
-The gateway forwards the file reference. It does not retrieve the document.
+Supply a direct HTTPS URL accessible to Eden AI. Global callers can also
+use a file ID from `POST /p/edenai/upload` on the same Eden AI account.
+Scoped callers receive `404` for upload IDs because GoModel cannot verify
+ownership of passthrough uploads.
 
 ```http
 POST /v1/ocr
 Content-Type: application/json
 
-{"model":"ocr","input":{"file":"YOUR_FILE_ID","language":"de"}}
+{"model":"ocr","input":{"file":"https://example.org/document.pdf","language":"de"}}
 ```
 
 `language` is optional. The response preserves Eden AI's JSON, including
 `status`, `output` and the reported `cost`. Check the status before using the text.
-For multipage OCR, submit a job through `POST /p/edenai/universal-ai/async`
+GoModel skips response caching because the file behind a URL may change
+or expire. Workflows with prompt or response guardrails return `400`
+before forwarding because the native document format cannot run these checks.
+
+For multipage OCR, send a model such as `ocr/ocr_async/amazon` to `POST /p/edenai/universal-ai/async`
 and poll `GET /p/edenai/universal-ai/async/{public_id}`.
 
 ## Passthrough

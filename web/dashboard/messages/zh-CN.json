@@ -1621,7 +1621,7 @@
   "models_category_image": "图像",
   "models_category_audio": "音频",
   "models_category_video": "视频",
-  "models_category_ocr": "文字识别 (OCR)",
+  "models_category_ocr": "文字识别（OCR）",
   "models_category_utility": "工具类",
   "models_virtual_models_group": "虚拟模型",
   "models_global_scope_subject": "所有供应商和模型",

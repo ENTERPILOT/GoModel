@@ -8639,7 +8639,7 @@ const docTemplate = `{
         },
         "/v1/ocr": {
             "post": {
-                "description": "Use a configured Eden AI OCR model or a virtual model. Supply an Eden AI upload ID or a direct file URL in input.file.",
+                "description": "Use a configured Eden AI OCR model or a virtual model. Supply a direct HTTPS URL in input.file. Global callers can also use an Eden AI upload ID.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8676,6 +8676,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/core.OpenAIErrorEnvelope"
                         }

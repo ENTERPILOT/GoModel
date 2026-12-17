@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -26,7 +27,7 @@ type OCRRequest struct {
 // OCR handles synchronous text detection.
 //
 // @Summary      Extract text from a document
-// @Description  Use a configured Eden AI OCR model or a virtual model. Supply an Eden AI upload ID or a direct file URL in input.file.
+// @Description  Use a configured Eden AI OCR model or a virtual model. Supply a direct HTTPS URL in input.file. Global callers can also use an Eden AI upload ID.
 // @Tags         ocr
 // @Accept       json
 // @Produce      json
@@ -35,6 +36,7 @@ type OCRRequest struct {
 // @Success      200 {object} object "Eden AI text detection result"
 // @Failure      400 {object} core.OpenAIErrorEnvelope
 // @Failure      401 {object} core.OpenAIErrorEnvelope
+// @Failure      404 {object} core.OpenAIErrorEnvelope
 // @Failure      429 {object} core.OpenAIErrorEnvelope
 // @Failure      502 {object} core.OpenAIErrorEnvelope
 // @Router       /v1/ocr [post]
@@ -59,6 +61,15 @@ func (h *Handler) OCR(c *echo.Context) error {
 		return handleError(c, core.NewInvalidRequestError("input.file is required", nil).WithParam("input.file"))
 	}
 
+	// Eden AI passthrough uploads are not tracked by the gateway's file
+	// store. A scoped caller must supply a direct link, never an account ID.
+	ctx := c.Request().Context()
+	if !core.AccessScopeFromContext(ctx).Global() {
+		u, err := url.Parse(req.Input.File)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return handleError(c, core.NewNotFoundError("file not found"))
+		}
+	}
 	workflow, err := ensureTranslatedWorkflow(c, s.provider, s.modelResolver, s.workflowPolicyResolver)
 	if err != nil {
 		return handleError(c, err)
@@ -78,6 +89,13 @@ func (h *Handler) OCR(c *echo.Context) error {
 	if !eligible(resolution.ResolvedSelector, resolution.ProviderType) {
 		return handleError(c, core.NewInvalidRequestError("model does not support synchronous OCR", nil).WithParam("model"))
 	}
+	// The native document and result have no chat message representation.
+	// Refuse workflows that require guardrails we cannot apply.
+	if chains := s.pluginChainsFor(c.Request().Context()); chains != nil && (!chains.Prompt.Empty() || !chains.Response.Empty()) {
+		return handleError(c, core.NewInvalidRequestError("OCR cannot run the selected prompt or response guardrails", nil))
+	}
+	// A URL can change or expire. Revalidate it with the provider on every
+	// call instead of returning text cached under a file reference.
 	route := nativeJSONRoute{path: "/v1/ocr", endpoint: ocr.Endpoint, operation: "ocr"}
 	return s.dispatchNativeJSON(c, route, workflow, eligible, func(ctx context.Context, selector core.ModelSelector, providerType, providerName string, headers http.Header) (*core.PassthroughResponse, error) {
 		// Rebuild the body with the authorized target. Do not pass client-supplied

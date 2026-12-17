@@ -11,9 +11,11 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/guardrails"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
+	"github.com/enterpilot/gomodel/pluginapi"
 )
 
 func TestOCR(t *testing.T) {
@@ -76,6 +78,11 @@ func TestOCRConfiguredModel(t *testing.T) {
 	models := registry.ListModelsWithProviderByCategory(core.CategoryOCR)
 	require.Len(t, models, 1)
 	assert.Equal(t, model, models[0].Model.ID)
+	layers, ok := registry.ModelMetadataLayers("east", model)
+	require.True(t, ok)
+	assert.Nil(t, layers.Provider)
+	require.NotNil(t, layers.Effective)
+	assert.Contains(t, layers.Effective.Categories, core.CategoryOCR)
 	router, err := providers.NewRouter(registry)
 	require.NoError(t, err)
 	aliases := systemOneAliasResolver{"reader": {Provider: "east", Model: model}}
@@ -94,5 +101,33 @@ func TestOCRConfiguredModel(t *testing.T) {
 		sent := capture.Last(t)
 		assert.Equal(t, "/v3/universal-ai", sent.Path)
 		assert.JSONEq(t, `{"model":"ocr/ocr/amazon","input":{"file":"id"}}`, string(sent.Body))
+	}
+}
+
+func TestOCRScopedAccess(t *testing.T) {
+	const model = "ocr/ocr/amazon"
+	for _, tc := range []struct {
+		name, file string
+		status     int
+	}{
+		{"untracked upload", "file-id", 404},
+		{"missing host", "https:///file-id", 404},
+		{"direct link", "https://example.org/doc.pdf", 200},
+		{"response guardrail", "https://example.org/doc.pdf", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newScriptedDecisionsProvider(map[string]string{"east/" + model: "edenai"}).mockProvider
+			p.passthroughResponse = &core.PassthroughResponse{StatusCode: 200, Headers: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`))}
+			h := NewHandler(p, nil, nil, nil)
+			if tc.name == "response guardrail" {
+				chains := phaseChains(t, map[string]string{"response": "warn"}, guardrails.StepReference{Ref: "phase", Phase: pluginapi.KindResponse, Step: 1})
+				h.pluginChains = staticChainsResolver{chains: chains}
+			}
+			c, rec := echotest.Post(t, "/v1/ocr", `{"model":"east/ocr/ocr/amazon","input":{"file":"`+tc.file+`"}}`)
+			c.SetRequest(c.Request().WithContext(core.WithAccessScope(c.Request().Context(), core.AccessScope{UserPath: "/team"})))
+			require.NoError(t, h.OCR(c))
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.status == 200, p.lastPassthroughReq != nil)
+		})
 	}
 }

@@ -12642,7 +12642,7 @@
     },
     "/v1/ocr": {
       "post": {
-        "description": "Use a configured Eden AI OCR model or a virtual model. Supply an Eden AI upload ID or a direct file URL in input.file.",
+        "description": "Use a configured Eden AI OCR model or a virtual model. Supply a direct HTTPS URL in input.file. Global callers can also use an Eden AI upload ID.",
         "tags": [
           "ocr"
         ],
@@ -12681,6 +12681,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.OpenAIErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
