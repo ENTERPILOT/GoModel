@@ -206,6 +206,40 @@ exact `cost` Eden reports is recorded for them too. Eden's LLM catalog
 forwarded without discovered metadata; pin them under `models:` if you want
 them advertised on `/v1/models`.
 
+## OCR
+
+For synchronous [text detection](https://www.edenai.co/docs/v3/expert-models/features/ocr/ocr),
+include the OCR models in your configured list alongside any other models you serve.
+The dashboard lists these models under **OCR**.
+
+```bash
+EDENAI_MODELS=openai/gpt-4,ocr/ocr/amazon,ocr/ocr/google
+```
+
+To switch engines without changing clients, point a virtual model at the engine.
+
+```yaml
+virtual_models:
+  - source: ocr
+    target: edenai/ocr/ocr/amazon
+```
+
+Send a file ID from `POST /p/edenai/upload` or a direct URL accessible to
+Eden AI. Upload and extraction must use the same Eden AI account.
+The gateway forwards the file reference. It does not retrieve the document.
+
+```http
+POST /v1/ocr
+Content-Type: application/json
+
+{"model":"ocr","input":{"file":"YOUR_FILE_ID","language":"de"}}
+```
+
+`language` is optional. The response preserves Eden AI's JSON, including
+`status`, `output` and the reported `cost`. Check the status before using the text.
+For multipage OCR, submit a job through `POST /p/edenai/universal-ai/async`
+and poll `GET /p/edenai/universal-ai/async/{public_id}`.
+
 ## Passthrough
 
 `edenai` is in the default `ENABLED_PASSTHROUGH_PROVIDERS` allowlist, so

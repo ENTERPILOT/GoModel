@@ -1643,7 +1643,8 @@ func TestListCategories_WithModels(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	cats := echotest.Decode[[]providers.CategoryCount](t, rec)
-	require.Len(t, cats, 7)
+	require.Len(t, cats, len(core.AllCategories()))
+	assert.Contains(t, cats, providers.CategoryCount{Category: core.CategoryOCR, DisplayName: "OCR"})
 
 	// Find "all" count
 	for _, cat := range cats {

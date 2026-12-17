@@ -139,7 +139,8 @@ const CATEGORY_COLUMNS = {
 };
 
 export function categoryColumns(category) {
-  return CATEGORY_COLUMNS[category] || CATEGORY_COLUMNS.all;
+  // OCR uses the same per-page and per-request rates as other document tools.
+  return CATEGORY_COLUMNS[category === "ocr" ? "utility" : category] || CATEGORY_COLUMNS.all;
 }
 
 // Full table width: the Model column + category columns + the actions column.

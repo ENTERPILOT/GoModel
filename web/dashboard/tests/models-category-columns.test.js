@@ -13,6 +13,7 @@ test("categoryColspan matches each category's rendered columns", () => {
   assert.equal(categoryColspan("image"), 3);
   assert.equal(categoryColspan("audio"), 4);
   assert.equal(categoryColspan("video"), 4);
+  assert.equal(categoryColspan("ocr"), 4);
   assert.equal(categoryColspan("utility"), 4);
 });
 

@@ -98,6 +98,7 @@
     image: m.models_category_image,
     audio: m.models_category_audio,
     video: m.models_category_video,
+    ocr: m.models_category_ocr,
     utility: m.models_category_utility,
   };
 

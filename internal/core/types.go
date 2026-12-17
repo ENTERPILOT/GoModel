@@ -242,6 +242,7 @@ const (
 	CategoryImage          ModelCategory = "image"
 	CategoryAudio          ModelCategory = "audio"
 	CategoryVideo          ModelCategory = "video"
+	CategoryOCR            ModelCategory = "ocr"
 	CategoryUtility        ModelCategory = "utility"
 )
 
@@ -258,7 +259,7 @@ var modeToCategory = map[string]ModelCategory{
 	"audio_speech":        CategoryAudio,
 	"video_generation":    CategoryVideo,
 	"moderation":          CategoryUtility,
-	"ocr":                 CategoryUtility,
+	"ocr":                 CategoryOCR,
 	"search":              CategoryUtility,
 }
 
@@ -290,6 +291,7 @@ func AllCategories() []ModelCategory {
 		CategoryImage,
 		CategoryAudio,
 		CategoryVideo,
+		CategoryOCR,
 		CategoryUtility,
 	}
 }

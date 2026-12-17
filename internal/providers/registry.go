@@ -12,6 +12,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/cache/modelcache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modeldata"
+	"github.com/enterpilot/gomodel/internal/providers/edenai/ocr"
 )
 
 // ModelInfo holds information about a model and its provider
@@ -37,6 +38,10 @@ type ModelInfo struct {
 // compare stored values directly.
 func newModelInfo(model core.Model, provider core.Provider, providerName, providerType string) *ModelInfo {
 	model.ID = strings.TrimSpace(model.ID)
+	// Expert models pinned in configuration are absent from Eden AI's LLM catalog.
+	if ocr.Supports(strings.TrimSpace(providerType), model.ID) && model.Metadata == nil {
+		model.Metadata = &core.ModelMetadata{Modes: []string{"ocr"}, Categories: []core.ModelCategory{core.CategoryOCR}}
+	}
 	return &ModelInfo{
 		Model:        model,
 		Provider:     provider,

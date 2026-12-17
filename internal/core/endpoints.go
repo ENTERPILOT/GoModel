@@ -35,6 +35,7 @@ const (
 	OperationProviderPassthrough Operation = "provider_passthrough"
 	OperationMCP                 Operation = "mcp"
 	OperationSystemOne           Operation = "systemone"
+	OperationOCR                 Operation = "ocr"
 	OperationDecisions           Operation = "decisions"
 )
 
@@ -202,6 +203,13 @@ func describeEndpointPath(path string) EndpointDescriptor {
 			Dialect:          "systemone",
 			Operation:        OperationSystemOne,
 		}
+	case path == "/v1/ocr":
+		return EndpointDescriptor{
+			ModelInteraction: true,
+			IngressManaged:   true,
+			Dialect:          "openai_compat",
+			Operation:        OperationOCR,
+		}
 	case path == "/v1/decisions":
 		// OpenAI's Decisions API. The body is forwarded unchanged apart from
 		// the routed model and guardrail edits to the input; providers with
@@ -281,7 +289,7 @@ func bodyModeForEndpoint(method, path string, operation Operation) BodyMode {
 			return BodyModeMultipart
 		}
 		return BodyModeNone
-	case OperationAudioSpeech, OperationImageGenerations, OperationModerations, OperationSystemOne, OperationDecisions:
+	case OperationAudioSpeech, OperationImageGenerations, OperationModerations, OperationSystemOne, OperationDecisions, OperationOCR:
 		return BodyModeJSON
 	case OperationAudioTranscriptions, OperationAudioTranslations, OperationImageEdits:
 		return BodyModeMultipart

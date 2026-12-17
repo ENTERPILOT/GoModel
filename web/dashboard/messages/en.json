@@ -1855,6 +1855,7 @@
   "models_category_image": "Image",
   "models_category_audio": "Audio",
   "models_category_video": "Video",
+  "models_category_ocr": "OCR",
   "models_category_utility": "Utility",
   "models_virtual_models_group": "Virtual models",
   "models_global_scope_subject": "all providers and models",

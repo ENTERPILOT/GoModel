@@ -8637,6 +8637,69 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1/ocr": {
+            "post": {
+                "description": "Use a configured Eden AI OCR model or a virtual model. Supply an Eden AI upload ID or a direct file URL in input.file.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ocr"
+                ],
+                "summary": "Extract text from a document",
+                "parameters": [
+                    {
+                        "description": "Document and model",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.OCRRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Eden AI text detection result",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/realtime": {
             "get": {
                 "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.",
@@ -13070,6 +13133,7 @@ const docTemplate = `{
                 "image",
                 "audio",
                 "video",
+                "ocr",
                 "utility"
             ],
             "x-enum-varnames": [
@@ -13079,6 +13143,7 @@ const docTemplate = `{
                 "CategoryImage",
                 "CategoryAudio",
                 "CategoryVideo",
+                "CategoryOCR",
                 "CategoryUtility"
             ]
         },
@@ -13905,6 +13970,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "namespace": {
                     "type": "string"
                 },
                 "role": {
@@ -15302,6 +15370,32 @@ const docTemplate = `{
                 },
                 "usage": {
                     "type": "boolean"
+                }
+            }
+        },
+        "server.OCRRequest": {
+            "type": "object",
+            "required": [
+                "input",
+                "model"
+            ],
+            "properties": {
+                "input": {
+                    "type": "object",
+                    "required": [
+                        "file"
+                    ],
+                    "properties": {
+                        "file": {
+                            "type": "string"
+                        },
+                        "language": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "model": {
+                    "type": "string"
                 }
             }
         },

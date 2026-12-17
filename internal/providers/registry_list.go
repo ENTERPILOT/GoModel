@@ -298,6 +298,7 @@ var cacheableCategories = map[core.ModelCategory]struct{}{
 	core.CategoryImage:          {},
 	core.CategoryAudio:          {},
 	core.CategoryVideo:          {},
+	core.CategoryOCR:            {},
 	core.CategoryUtility:        {},
 }
 
@@ -380,6 +381,7 @@ var categoryDisplayNames = map[core.ModelCategory]string{
 	core.CategoryImage:          "Image",
 	core.CategoryAudio:          "Audio",
 	core.CategoryVideo:          "Video",
+	core.CategoryOCR:            "OCR",
 	core.CategoryUtility:        "Utility",
 }
 

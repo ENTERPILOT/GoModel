@@ -410,7 +410,7 @@ func TestCategoriesForModes_KnownModes(t *testing.T) {
 		{[]string{"audio_speech"}, []ModelCategory{CategoryAudio}},
 		{[]string{"video_generation"}, []ModelCategory{CategoryVideo}},
 		{[]string{"moderation"}, []ModelCategory{CategoryUtility}},
-		{[]string{"ocr"}, []ModelCategory{CategoryUtility}},
+		{[]string{"ocr"}, []ModelCategory{CategoryOCR}},
 		{[]string{"search"}, []ModelCategory{CategoryUtility}},
 	}
 
@@ -456,6 +456,7 @@ func TestAllCategories_Order(t *testing.T) {
 		CategoryImage,
 		CategoryAudio,
 		CategoryVideo,
+		CategoryOCR,
 		CategoryUtility,
 	}
 

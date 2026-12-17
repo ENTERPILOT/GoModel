@@ -616,6 +616,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	openai.POST("/v1/systemone/separate", handler.SystemOneSeparate)
 	// OpenAI Decisions. The handler answers 404 until an openai, jev,
 	// openrouter, or azure provider is configured.
+	openai.POST("/v1/ocr", handler.OCR)
 	openai.POST("/v1/decisions", handler.Decisions)
 	if cfg == nil || cfg.RealtimeEnabled {
 		openai.GET("/v1/realtime", handler.Realtime)
