@@ -9278,41 +9278,73 @@ model, and `404` for a disallowed model so model existence is not leaked.
 
 ```bash
 F="$QA_RUN_DIR/s280.json"
+MODELS_F="$QA_RUN_DIR/s280.models.json"
+KEY_F="$QA_RUN_DIR/s280.key.json"
 SCOPED_KEY_ID=""
 cleanup_s280() {
+  rm -f "$KEY_F"
   if [ -n "$SCOPED_KEY_ID" ]; then
-    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
-      -H "$ADMIN_AUTH_HEADER" || true
+    local code
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
+      -H "$ADMIN_AUTH_HEADER" || true)
+    if [ "$code" != "204" ] && [ "$code" != "200" ]; then
+      echo "error: failed to deactivate S280 scoped key $SCOPED_KEY_ID (HTTP ${code:-000}); deactivate it manually on $AUTH_BASE_URL" >&2
+    fi
   fi
 }
 trap cleanup_s280 EXIT
 
-CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" \
-  -H "$ADMIN_AUTH_HEADER" \
-  -H 'Content-Type: application/json' \
-  -d "{\"name\":\"qa-s280-scoped-$QA_SUFFIX\",\"user_path\":\"/qa/scoped-models/$QA_SUFFIX\",\"allowed_models\":[\"openai/gpt-4.1-mini\"],\"api_access\":[\"admin\",\"standard\"]}")
-assert_http_status 201 "$CODE" "$F"
-SCOPED_KEY=$(jq -er '.value' "$F")
-SCOPED_KEY_ID=$(jq -er '.key.id // .id' "$F")
+CODE=$(
+  umask 077
+  curl -sS -o "$KEY_F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" \
+    -H "$ADMIN_AUTH_HEADER" \
+    -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-s280-scoped-$QA_SUFFIX\",\"user_path\":\"/qa/scoped-models/$QA_SUFFIX\",\"allowed_models\":[\"openai/gpt-4.1-mini\"],\"api_access\":[\"admin\",\"standard\"]}"
+)
+assert_http_status 201 "$CODE" "$KEY_F"
+SCOPED_KEY=$(jq -er '.value' "$KEY_F")
+SCOPED_KEY_ID=$(jq -er '.key.id // .id' "$KEY_F")
+rm -f "$KEY_F"
 
-CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models" \
+CODE=$(curl -sS -o "$MODELS_F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models" \
   -H "Authorization: Bearer $SCOPED_KEY")
-assert_http_status 200 "$CODE" "$F"
-jq -e 'length == 1 and .[0].provider_name == "openai" and .[0].model.id == "gpt-4.1-mini" and .[0].access.default_enabled == true and .[0].access.effective_enabled == true' "$F" >/dev/null
+assert_http_status 200 "$CODE" "$MODELS_F"
+jq -e 'length == 1 and .[0].provider_name == "openai" and .[0].model.id == "gpt-4.1-mini" and .[0].access.default_enabled == true and .[0].access.effective_enabled == true' "$MODELS_F" >/dev/null
 
 CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/categories" \
   -H "Authorization: Bearer $SCOPED_KEY")
 assert_http_status 200 "$CODE" "$F"
-jq -e 'any(.[]; .category == "all" and .count == 1)' "$F" >/dev/null
+jq -e --slurpfile models "$MODELS_F" '
+  ($models[0][0].model.metadata.categories // []) as $cats
+  | any(.[]; .category == "all" and .count == 1)
+  and all(.[];
+    .category as $cat
+    | if $cat == "all" then .count == 1
+    elif ($cats | index($cat)) != null then .count == 1
+    else .count == 0
+    end
+  )
+' "$F" >/dev/null
 
 CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=openai&model=gpt-4.1-mini" \
   -H "Authorization: Bearer $SCOPED_KEY")
 assert_http_status 200 "$CODE" "$F"
 jq -e '.selector == "openai/gpt-4.1-mini"' "$F" >/dev/null
 
+# Confirm the disallowed model exists for the admin before asserting 404 for the scoped key.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=anthropic&model=claude-sonnet-4-6" \
+  -H "$ADMIN_AUTH_HEADER")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.selector == "anthropic/claude-sonnet-4-6"' "$F" >/dev/null
+
 CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=anthropic&model=claude-sonnet-4-6" \
   -H "Authorization: Bearer $SCOPED_KEY")
 assert_http_status 404 "$CODE" "$F"
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
+  -H "$ADMIN_AUTH_HEADER")
+assert_http_status 204 "$CODE" "$F"
+SCOPED_KEY_ID=""
 ```
 
 ### S281 Responses chat translation preserves namespaced tools across non-streaming, streaming, and multi-turn
@@ -9346,22 +9378,26 @@ BODY=$(jq -nc --arg q "Use the math namespace compute tool with x=7 and y=6. Do 
 }')
 CODE=$(curl -sS -o "$F1" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
 assert_http_status 200 "$CODE" "$F1"
-jq -e 'any(.output[]?; .type == "function_call" and .namespace == "math" and .name == "compute" and (.call_id | length > 0))' "$F1" >/dev/null
+jq -e 'any(.output[]?; .type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute" and (.call_id | length > 0))' "$F1" >/dev/null
 
-CALL_ID=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "math" and .name == "compute")][0].call_id' "$F1")
-CALL_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "math" and .name == "compute")][0].arguments' "$F1")
+CALL_NS=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].namespace' "$F1")
+CALL_ID=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].call_id' "$F1")
+CALL_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].arguments' "$F1")
 
 # 2. Anthropic multi-turn continuation replaying the namespaced function_call
-BODY=$(jq -nc --arg cid "$CALL_ID" --arg args "$CALL_ARGS" '{
+BODY=$(jq -nc --arg ns "$CALL_NS" --arg cid "$CALL_ID" --arg args "$CALL_ARGS" '{
   model: "anthropic/claude-sonnet-4-6",
   input: [
     {type: "message", role: "user", content: "Use the math namespace compute tool with x=7 and y=6."},
-    {type: "function_call", call_id: $cid, namespace: "math", name: "compute", arguments: $args},
+    {type: "function_call", call_id: $cid, namespace: $ns, name: "compute", arguments: $args},
     {type: "function_call_output", call_id: $cid, output: "42"}
   ],
   tools: [
     {type: "namespace", name: "math", description: "Math operations", tools: [
       {type: "function", name: "compute", description: "Multiply x and y", parameters: {type: "object", properties: {x: {type: "integer"}, y: {type: "integer"}}, required: ["x", "y"]}}
+    ]},
+    {type: "namespace", name: "finance", description: "Finance operations", tools: [
+      {type: "function", name: "compute", description: "Compute interest", parameters: {type: "object", properties: {principal: {type: "number"}}, required: ["principal"]}}
     ]}
   ],
   max_output_tokens: 128
@@ -9473,8 +9509,20 @@ class Handler(BaseHTTPRequestHandler):
             ]})
             return
         self._send(404, {"error": {"message": "not found"}})
+    def _read_body(self):
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            return b"".join(chunks)
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
     def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        payload = json.loads(self._read_body() or b"{}")
         model = payload.get("model", "")
         if self.path.endswith("/embeddings"):
             with open(LOG_FILE, "a") as f:
@@ -9485,6 +9533,13 @@ class Handler(BaseHTTPRequestHandler):
                 "usage": {"prompt_tokens": 3, "total_tokens": 3},
             })
             return
+        if not self.path.endswith("/chat/completions"):
+            self._send(404, {"error": {"message": "unexpected path: " + self.path}})
+            return
+        messages = payload.get("messages")
+        if model != "nvidia/llama-3.1-nemotron-70b-instruct" or not isinstance(messages, list) or len(messages) == 0:
+            self._send(400, {"error": {"message": "invalid chat request"}})
+            return
         self._send(200, {
             "id": "chatcmpl-nim-1", "object": "chat.completion", "created": int(time.time()), "model": model,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": "NIM_CHAT_OK"}, "finish_reason": "stop"}],
@@ -9494,6 +9549,7 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 PY
 
+: > "$DIR/embed.jsonl"
 python3 "$DIR/mock.py" "$MOCK_PORT" "$DIR/embed.jsonl" &
 MOCK_PID=$!
 for _ in $(seq 1 20); do
@@ -9557,7 +9613,7 @@ import json, sys, time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-PORT = int(sys.argv[1])
+PORT, DATE_FILE = int(sys.argv[1]), sys.argv[2]
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args): pass
@@ -9580,15 +9636,30 @@ class Handler(BaseHTTPRequestHandler):
             ]})
             return
         self._send(404, {"error": {"message": "not found"}})
+    def _read_body(self):
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            return b"".join(chunks)
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
     def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        payload = json.loads(self._read_body() or b"{}")
         model = payload.get("model", "")
         if model == "retry-429-sec":
             self._send(429, {"error": {"message": "rate limited", "type": "rate_limit_error"}}, {"Retry-After": "42"})
         elif model == "retry-503-sec":
             self._send(503, {"error": {"message": "overloaded", "type": "server_error"}}, {"Retry-After": "17"})
         elif model == "retry-429-date":
-            self._send(429, {"error": {"message": "rate limited date", "type": "rate_limit_error"}}, {"Retry-After": formatdate(time.time() + 35, usegmt=True)})
+            date_val = formatdate(time.time() + 35, usegmt=True)
+            with open(DATE_FILE, "w") as f:
+                f.write(date_val)
+            self._send(429, {"error": {"message": "rate limited date", "type": "rate_limit_error"}}, {"Retry-After": date_val})
         elif model == "retry-400":
             self._send(400, {"error": {"message": "bad request", "type": "invalid_request_error"}}, {"Retry-After": "99"})
         else:
@@ -9597,7 +9668,8 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 PY
 
-python3 "$DIR/mock.py" "$MOCK_PORT" &
+rm -f "$DIR/expected-date.txt"
+python3 "$DIR/mock.py" "$MOCK_PORT" "$DIR/expected-date.txt" &
 MOCK_PID=$!
 for _ in $(seq 1 20); do
   curl -fsS "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
@@ -9609,29 +9681,35 @@ scratch_gateway_start "$DIR/gw" "$GW_PORT" \
   NVIDIA_NIM_BASE_URL="http://127.0.0.1:$MOCK_PORT/v1" \
   RETRY_MAX_RETRIES="0"
 
+header_value() {
+  tr -d '\r' < "$1" | sed -n -E 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]:[[:space:]]*(.*)$/\1/p' | head -n 1
+}
+
 CODE=$(curl -sS -D "$DIR/h429.hdr" -o "$DIR/h429.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
   -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-sec","messages":[{"role":"user","content":"hi"}]}')
 assert_http_status 429 "$CODE" "$DIR/h429.body"
-grep -Eiq '^retry-after:[[:space:]]*42\r?$' "$DIR/h429.hdr"
+[ "$(header_value "$DIR/h429.hdr")" = "42" ]
 
 CODE=$(curl -sS -D "$DIR/h503.hdr" -o "$DIR/h503.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/responses" \
   -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-503-sec","input":"hi"}')
 assert_http_status 503 "$CODE" "$DIR/h503.body"
-grep -Eiq '^retry-after:[[:space:]]*17\r?$' "$DIR/h503.hdr"
+[ "$(header_value "$DIR/h503.hdr")" = "17" ]
 
 CODE=$(curl -sS -D "$DIR/hanth.hdr" -o "$DIR/hanth.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/messages" \
   -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
   -d '{"model":"nvidia-nim/retry-429-sec","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}')
 assert_http_status 429 "$CODE" "$DIR/hanth.body"
-grep -Eiq '^retry-after:[[:space:]]*42\r?$' "$DIR/hanth.hdr"
+[ "$(header_value "$DIR/hanth.hdr")" = "42" ]
 
 CODE=$(curl -sS -D "$DIR/hdate.hdr" -o "$DIR/hdate.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
   -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-date","messages":[{"role":"user","content":"hi"}]}')
 assert_http_status 429 "$CODE" "$DIR/hdate.body"
-grep -Eiq '^retry-after:[[:space:]]*[A-Z][a-z]{2},[[:space:]].*GMT\r?$' "$DIR/hdate.hdr"
+EXPECTED_DATE=$(cat "$DIR/expected-date.txt")
+[ -n "$EXPECTED_DATE" ]
+[ "$(header_value "$DIR/hdate.hdr")" = "$EXPECTED_DATE" ]
 
 CODE=$(curl -sS -D "$DIR/h400.hdr" -o "$DIR/h400.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
   -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-400","messages":[{"role":"user","content":"hi"}]}')
 assert_http_status 400 "$CODE" "$DIR/h400.body"
-! grep -Eiq '^retry-after:' "$DIR/h400.hdr"
+[ -z "$(header_value "$DIR/h400.hdr")" ]
 ```
