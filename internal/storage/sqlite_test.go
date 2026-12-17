@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -98,9 +99,9 @@ func TestSQLiteTuningPragmas(t *testing.T) {
 		{pragma: "journal_mode", want: "wal"},
 		{pragma: "synchronous", want: "1"},
 		{pragma: "busy_timeout", want: "5000"},
-		{pragma: "cache_size", want: "-65536"},
-		{pragma: "mmap_size", want: "268435456"},
-		{pragma: "journal_size_limit", want: "67108864"},
+		{pragma: "cache_size", want: "-8192"},
+		{pragma: "mmap_size", want: "0"},
+		{pragma: "journal_size_limit", want: "16777216"},
 		{pragma: "analysis_limit", want: "100000"},
 	}
 	for _, tt := range tests {
@@ -143,4 +144,71 @@ func TestSQLiteMaintenanceAfterClose(t *testing.T) {
 
 	// Returns at once without touching the closed database or panicking.
 	assert.NotPanics(t, func() { StartMaintenance(store) })
+}
+
+func TestSQLiteLazyOpen(t *testing.T) {
+	t.Run("does not create file until first use", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "lazy.db")
+		store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+		require.NoError(t, err)
+
+		_, statErr := os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist, "NewSQLite should not open or create the database file eagerly")
+		assert.Equal(t, 0, store.DB().Stats().OpenConnections)
+
+		// Closing an unused handle leaves no file on disk.
+		require.NoError(t, store.Close())
+		_, statErr = os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("opens on first query with pragmas applied", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "lazy-open.db")
+		store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+		require.NoError(t, err)
+		defer store.Close()
+
+		_, statErr := os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+
+		var busyTimeout string
+		require.NoError(t, store.DB().QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout))
+		assert.Equal(t, "5000", busyTimeout)
+
+		_, statErr = os.Stat(dbPath)
+		require.NoError(t, statErr)
+	})
+}
+
+func TestSQLiteLazyOpenConcurrent(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lazy-concurrent.db")
+	store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	defer store.Close()
+
+	hc, ok := store.(HealthChecker)
+	require.True(t, ok)
+
+	const goroutines = 8
+	errCh := make(chan error, goroutines*2)
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Go(func() {
+			if err := hc.Ping(context.Background()); err != nil {
+				errCh <- err
+				return
+			}
+			var v int
+			if err := store.DB().QueryRow("SELECT 1").Scan(&v); err != nil {
+				errCh <- err
+				return
+			}
+			assert.Equal(t, 1, v)
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
 }

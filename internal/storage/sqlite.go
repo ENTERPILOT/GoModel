@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,21 +16,30 @@ import (
 
 // sqliteTuningPragmas size the connection's caches and bound its files. The
 // modernc driver runs each _pragma on every new connection.
-//   - cache_size: 64 MiB page cache instead of the 2 MiB default.
-//   - mmap_size: reads up to 256 MiB of the file through the OS page cache.
-//   - journal_size_limit: truncates the WAL to 64 MiB when it resets, so it
+//   - busy_timeout: wait up to 5 seconds when another connection holds a lock,
+//     applied on every new connection so pooled/reopened connections keep it.
+//   - cache_size: 8 MiB page cache (4x SQLite's 2 MiB default) to keep hot
+//     indexes fast without inflating process RSS under write-heavy workloads.
+//   - mmap_size: disabled (0) so SQLite reads through the OS page cache
+//     instead of mapping up to 256 MiB of the DB file into process RSS.
+//   - journal_size_limit: truncates the WAL to 16 MiB when it resets, so it
 //     shrinks again after large retention deletes. A long-lived reader can
 //     delay the reset.
 //   - analysis_limit: ANALYZE reads at most 100k entries per index, so it
 //     stays well under a second however large a table grows. A lower limit
 //     caps the estimated rows per key too far: at 1000, a day-range usage
 //     query still chose the model index over the timestamp index.
-const sqliteTuningPragmas = "&_pragma=cache_size(-65536)" +
-	"&_pragma=mmap_size(268435456)" +
-	"&_pragma=journal_size_limit(67108864)" +
+const sqliteTuningPragmas = "&_pragma=busy_timeout(5000)" +
+	"&_pragma=cache_size(-8192)" +
+	"&_pragma=mmap_size(0)" +
+	"&_pragma=journal_size_limit(16777216)" +
 	"&_pragma=analysis_limit(100000)"
 
 const (
+	// sqliteConnMaxIdleTime closes an idle file-backed SQLite connection so
+	// SQLite's page cache and driver allocations are released when unused.
+	// Reopening is transparent because all pragmas live in the DSN.
+	sqliteConnMaxIdleTime = 2 * time.Minute
 	// sqliteOptimizeInterval is how often the planner statistics are checked.
 	sqliteOptimizeInterval = time.Hour
 	// sqliteOptimizeTimeout bounds one check, which holds the single
@@ -42,6 +52,9 @@ const (
 	// which would lower analysis_limit to 2000. Without statistics the planner
 	// picks poor indexes for the usage and request log queries.
 	sqliteOptimize = "PRAGMA optimize=0x10002"
+	// sqliteShrinkMemory releases unused page cache memory from the open
+	// connection after startup schema/analyze work and periodic maintenance.
+	sqliteShrinkMemory = "PRAGMA shrink_memory"
 )
 
 // sqliteStorage implements Storage for SQLite
@@ -55,20 +68,25 @@ type sqliteStorage struct {
 	maintenance     sync.WaitGroup
 }
 
-// NewSQLite creates a new SQLite storage connection.
-// It enables WAL mode for better concurrent read/write performance.
+// NewSQLite creates a new lazily-opened SQLite storage handle.
+// The underlying database file and driver memory are not allocated until the
+// first query or Ping. WAL mode and tuning pragmas are applied automatically
+// on every new connection via the DSN.
 func NewSQLite(cfg SQLiteConfig) (SQLiteStorage, error) {
 	if cfg.Path == "" {
 		cfg.Path = DefaultSQLitePath()
 	}
 
-	// Ensure directory exists
-	dir := filepath.Dir(cfg.Path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
+	inMemory := isMemorySQLitePath(cfg.Path)
+	if !inMemory {
+		// Ensure directory exists eagerly so misconfigured paths fail fast.
+		dir := filepath.Dir(cfg.Path)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
+		}
 	}
 
-	// Open database with WAL mode and busy timeout
+	// Open database lazily with WAL mode and tuning pragmas.
 	dsn := fmt.Sprintf("%s?_journal=WAL&_busy_timeout=5000&_synchronous=NORMAL%s", cfg.Path, sqliteTuningPragmas)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -81,22 +99,16 @@ func NewSQLite(cfg SQLiteConfig) (SQLiteStorage, error) {
 	// A single connection lets database/sql queue callers in Go, eliminating contention.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-
-	// Verify connection
-	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to ping SQLite database: %w", err)
-	}
-
-	// Set busy_timeout explicitly as defense-in-depth. The DSN parameter may not be
-	// honored reliably by the pure-Go driver across pooled connections.
-	if _, err := db.Exec("PRAGMA busy_timeout = 5000"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to set busy_timeout pragma: %w", err)
+	if !inMemory {
+		db.SetConnMaxIdleTime(sqliteConnMaxIdleTime)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	return &sqliteStorage{db: db, maintenanceCtx: ctx, stopMaintenance: cancel}, nil
+}
+
+func isMemorySQLitePath(path string) bool {
+	return path == ":memory:" || strings.Contains(path, "mode=memory")
 }
 
 func (s *sqliteStorage) DB() *sql.DB {
@@ -173,5 +185,6 @@ func (s *sqliteStorage) optimize(warned *bool) {
 		slog.Debug("failed to refresh SQLite query planner statistics", "error", err)
 		return
 	}
+	_, _ = s.db.ExecContext(ctx, sqliteShrinkMemory)
 	slog.Debug("refreshed SQLite query planner statistics", "duration", time.Since(started).Round(time.Millisecond))
 }

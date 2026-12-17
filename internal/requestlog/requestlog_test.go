@@ -1679,3 +1679,66 @@ func TestDecompressBodyEmptyInput(t *testing.T) {
 	assert.False(t, decompressed)
 	assert.Nil(t, result)
 }
+
+type noopLogger struct {
+	cfg Config
+}
+
+func (n *noopLogger) Write(*LogEntry) {}
+func (n *noopLogger) Close() error    { return nil }
+func (n *noopLogger) Config() Config  { return n.cfg }
+
+func TestMiddleware_PooledResponseBodyCaptureConcurrent(t *testing.T) {
+	logger := &noopLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+
+	errCh := make(chan error, 16*20)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+			for range 20 {
+				c, rec := echotest.Post(t, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+				handler := mw(func(c *echo.Context) error {
+					c.Response().Header().Set("Content-Type", "application/json")
+					c.Response().WriteHeader(http.StatusOK)
+					_, err := c.Response().Write([]byte(want))
+					return err
+				})
+				if err := handler(c); err != nil {
+					errCh <- err
+					continue
+				}
+				assert.Equal(t, want, rec.Body.String())
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+}
+
+func BenchmarkMiddleware_LogBodies(b *testing.B) {
+	logger := &noopLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+	respBody := []byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"` + strings.Repeat("hello world ", 1024) + `"}}]}`)
+	handler := mw(func(c *echo.Context) error {
+		c.Response().Header().Set("Content-Type", "application/json")
+		c.Response().WriteHeader(http.StatusOK)
+		_, err := c.Response().Write(respBody)
+		return err
+	})
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(respBody)))
+	for b.Loop() {
+		b.StopTimer()
+		c, _ := echotest.Post(b, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+		b.StartTimer()
+		if err := handler(c); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
