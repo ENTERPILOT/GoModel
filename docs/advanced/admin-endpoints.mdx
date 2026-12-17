@@ -284,7 +284,7 @@ only.
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
-| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/providers/:name/refresh`, `/admin/runtime/refresh` |
 | `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
@@ -1299,3 +1299,13 @@ export ADMIN_UI_ENABLED=false
   registry isn't ready, the models endpoint returns an empty array. The gateway
   keeps running regardless.
 </Tip>
+
+
+### Refresh one provider's models
+
+`POST /admin/providers/{name}/refresh` refreshes the model inventory for the
+configured provider with that exact name on the receiving replica. It requires
+gateway-wide `providers:write` access. On success, `added` and `removed` count changes to that provider’s published
+model IDs after filters. An unchanged successful refresh returns zeros. A missing
+provider returns 404. If discovery fails or returns no models, the previous
+inventory is retained. The Providers page exposes this action on each enabled row.

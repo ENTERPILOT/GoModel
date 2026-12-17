@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -15,6 +17,25 @@ import (
 
 func (h *Handler) ProviderStatus(c *echo.Context) error {
 	return c.JSON(http.StatusOK, h.buildProviderStatusResponse())
+}
+
+// RefreshProviderModels handles POST /admin/providers/:name/refresh.
+func (h *Handler) RefreshProviderModels(c *echo.Context) error {
+	if h.registry == nil {
+		return handleError(c, featureUnavailableError("provider model refresh is unavailable"))
+	}
+	// Bound the refresh itself so the caller can receive its result.
+	clearWriteDeadline(c)
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 30*time.Second)
+	defer cancel()
+	delta, err := h.registry.RefreshNamedProviderModels(ctx, c.Param("name"))
+	if err != nil {
+		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok && gatewayErr.StatusCode == http.StatusNotFound {
+			return handleError(c, gatewayErr)
+		}
+		return handleError(c, core.NewProviderError("provider_models", http.StatusServiceUnavailable, "provider model refresh failed", nil))
+	}
+	return c.JSON(http.StatusOK, delta)
 }
 
 // RefreshRuntime handles POST /admin/runtime/refresh

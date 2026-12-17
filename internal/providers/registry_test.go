@@ -2537,3 +2537,37 @@ func TestRoutableModelSelectors_KeepsStaleProviders(t *testing.T) {
 		{Provider: "anthropic", Model: "claude-3"},
 	}, registry.RoutableModelSelectors())
 }
+
+func TestRefreshNamedProviderModelsDoesNotUseProviderType(t *testing.T) {
+	registry := NewModelRegistry()
+	alpha := &registryMockProvider{name: "alpha", modelsResponse: &core.ModelsResponse{Data: []core.Model{{ID: "alpha-model"}}}}
+	beta := &registryMockProvider{name: "beta", modelsResponse: &core.ModelsResponse{Data: []core.Model{{ID: "beta-model"}}}}
+	registry.RegisterProviderWithNameAndType(alpha, "alpha", "shared")
+	registry.RegisterProviderWithNameAndType(beta, "beta", "shared")
+	ctx := context.Background()
+	require.NoError(t, registry.Initialize(ctx))
+
+	alpha.modelsResponse.Data = []core.Model{{ID: "alpha-new"}}
+	beta.modelsResponse.Data = []core.Model{{ID: "beta-new"}}
+	_, err := registry.RefreshNamedProviderModels(ctx, "shared")
+	require.Error(t, err)
+	require.True(t, registry.Supports("alpha/alpha-model"))
+	require.True(t, registry.Supports("beta/beta-model"))
+
+	delta, err := registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.NoError(t, err)
+	require.Equal(t, ProviderModelRefreshDelta{Added: 1, Removed: 1}, delta)
+	require.True(t, registry.Supports("alpha/alpha-new"))
+	require.True(t, registry.Supports("beta/beta-model"))
+	require.False(t, registry.Supports("beta/beta-new"))
+
+	delta, err = registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.NoError(t, err)
+	require.Equal(t, ProviderModelRefreshDelta{}, delta)
+	alpha.err = errors.New("offline")
+	delta, err = registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.Equal(t, ProviderModelRefreshDelta{}, delta)
+	require.Error(t, err)
+	require.True(t, registry.Supports("alpha/alpha-new"))
+	require.True(t, registry.Supports("beta/beta-model"))
+}
