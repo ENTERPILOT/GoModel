@@ -354,6 +354,7 @@
                         "icon": "compass",
                         "pages": [
                             "guides/production",
+                            "guides/helm",
                             "guides/updating",
                             "guides/exporting-config",
                             "guides/migrate-from-litellm",
@@ -556,6 +557,7 @@
                         "icon": "compass",
                         "pages": [
                             "de/guides/production",
+                            "de/guides/helm",
                             "de/guides/updating",
                             "de/guides/exporting-config",
                             "de/guides/migrate-from-litellm",
@@ -750,6 +752,7 @@
                         "icon": "compass",
                         "pages": [
                             "zh/guides/production",
+                            "zh/guides/helm",
                             "zh/guides/updating",
                             "zh/guides/exporting-config",
                             "zh/guides/migrate-from-litellm",
@@ -944,6 +947,7 @@
                         "icon": "compass",
                         "pages": [
                             "pl/guides/production",
+                            "pl/guides/helm",
                             "pl/guides/updating",
                             "pl/guides/exporting-config",
                             "pl/guides/migrate-from-litellm",

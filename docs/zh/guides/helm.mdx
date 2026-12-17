@@ -1,0 +1,85 @@
+---
+title: "Kubernetes 与 Helm Chart"
+sidebarTitle: "Helm Chart"
+description: "使用官方 Helm Chart 在 Kubernetes 上部署 GoModel：快速安装、密钥管理、多副本存储、Ingress、Gateway API 与 Prometheus 指标。"
+icon: "ship"
+keywords: ["helm", "helm chart", "helmchart", "kubernetes", "k8s", "values.yaml", "Ingress", "HTTPRoute", "ServiceMonitor"]
+---
+
+使用仓库 [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) 目录中的官方 Helm Chart 在 Kubernetes 上部署 GoModel（[`Chart.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/Chart.yaml)、[`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml)、[`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)）。
+
+## 快速开始
+
+克隆仓库并从 `./helm` 安装：
+
+```bash
+git clone https://github.com/ENTERPILOT/GoModel.git
+cd GoModel
+
+helm install gomodel ./helm -n gomodel --create-namespace \
+  --set secretEnv.GOMODEL_MASTER_KEY=change-me \
+  --set secretEnv.OPENAI_API_KEY=sk-...
+```
+
+验证部署：
+
+```bash
+helm test gomodel -n gomodel
+kubectl -n gomodel port-forward svc/gomodel 8080:8080
+curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
+```
+
+默认安装会运行一个非 root Pod（UID `65532`）、只读根文件系统、挂载在 `/app/data` 的 `1Gi` SQLite PVC、`/health` 与 `/health/ready` 探针，以及 `/metrics` Prometheus 指标。
+
+## 配置与密钥
+
+可将任意 [GoModel 环境变量](/zh/advanced/configuration) 填入 `env`（ConfigMap）或 `secretEnv`（Secret），也可以通过 `extraEnvFrom` 引用已有 Secret：
+
+```yaml values.yaml
+env:
+  LOG_LEVEL: info
+  REDIS_URL: redis://redis:6379
+
+extraEnvFrom:
+  - secretRef:
+      name: gomodel-keys # keys: GOMODEL_MASTER_KEY, OPENAI_API_KEY, ...
+```
+
+如需挂载 [`config.yaml`](/zh/advanced/config-yaml)，可使用内联 `config` 或通过 `existingConfigMap` 指向包含 `config.yaml` 键的 ConfigMap。
+
+## 多副本存储
+
+SQLite 仅限单 Pod 使用，因此在将 `storage.type` 切换为 `postgresql` 或 `mongodb` 之前，Chart 会拒绝 `replicaCount > 1` 或 `autoscaling.enabled: true`：
+
+```yaml values.yaml
+replicaCount: 3
+storage:
+  type: postgresql
+  url: postgres://gomodel:secret@postgresql:5432/gomodel
+```
+
+<Note>
+  `storage.url` 会写入 Chart 的 Secret。若数据库连接串已保存在已有 Secret 中，请通过 `extraEnvFrom` 加载 `POSTGRES_URL` 或 `MONGODB_URL`，并将 `storage.url` 留空。
+</Note>
+
+## 暴露网关
+
+可启用 **Ingress**（`ingress.enabled: true`）或 Gateway API **HTTPRoute**（`httpRoute.enabled: true` 并配置 `httpRoute.parentRefs`）。设置 `env.BASE_PATH` 后，探针、指标和 HTTPRoute 路径会自动适配。
+
+如需 Pod 间原生 HTTPS，请参阅 [原生 TLS](/zh/guides/production#native-tls)。
+
+## 常用配置项
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `replicaCount` | `1` | Pod 数量（`> 1` 需要 `postgresql` 或 `mongodb`）。 |
+| `env` / `secretEnv` | `{}` | 普通（ConfigMap）和敏感（Secret）环境变量。 |
+| `extraEnvFrom` | `[]` | 以环境变量方式加载已有 Secret 或 ConfigMap。 |
+| `config` / `existingConfigMap` | `""` | 内联 `config.yaml` 或已有 ConfigMap 名称。 |
+| `storage.type` | `sqlite` | `sqlite`、`postgresql` 或 `mongodb`。 |
+| `persistence.size` | `1Gi` | SQLite PVC 大小（`/app/data`）。 |
+| `metrics.serviceMonitor.enabled` | `false` | 创建 Prometheus Operator `ServiceMonitor`。 |
+| `serviceAccount.annotations` | `{}` | 云厂商 IAM 注解（IRSA / Workload Identity）。 |
+| `terminationGracePeriodSeconds` | `45` | 覆盖 GoModel 的 30 秒优雅关闭时间。 |
+
+完整配置项和升级说明请参阅 [`helm/values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) 和 [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)。

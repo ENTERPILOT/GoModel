@@ -1,0 +1,85 @@
+---
+title: "Kubernetes i Helm Chart"
+sidebarTitle: "Helm Chart"
+description: "Wdróż GoModel na Kubernetes przy użyciu oficjalnego Helm Charta: szybka instalacja, sekrety, baza dla wielu replik, Ingress, Gateway API i metryki Prometheus."
+icon: "ship"
+keywords: ["helm", "helm chart", "helmchart", "kubernetes", "k8s", "values.yaml", "Ingress", "HTTPRoute", "ServiceMonitor"]
+---
+
+Wdróż GoModel na Kubernetes przy użyciu oficjalnego Helm Charta z katalogu [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) ([`Chart.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/Chart.yaml), [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml), [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)).
+
+## Szybki start
+
+Sklonuj repozytorium i zainstaluj chart z `./helm`:
+
+```bash
+git clone https://github.com/ENTERPILOT/GoModel.git
+cd GoModel
+
+helm install gomodel ./helm -n gomodel --create-namespace \
+  --set secretEnv.GOMODEL_MASTER_KEY=change-me \
+  --set secretEnv.OPENAI_API_KEY=sk-...
+```
+
+Zweryfikuj wdrożenie:
+
+```bash
+helm test gomodel -n gomodel
+kubectl -n gomodel port-forward svc/gomodel 8080:8080
+curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
+```
+
+Domyślnie chart uruchamia jeden pod non-root (UID `65532`) z systemem plików read-only, SQLite na PVC `1Gi` w `/app/data`, sondami `/health` i `/health/ready` oraz metrykami Prometheus pod `/metrics`.
+
+## Konfiguracja i sekrety
+
+Przekaż dowolną [zmienną środowiskową GoModel](/pl/advanced/configuration) w `env` (ConfigMap) lub `secretEnv` (Secret), albo załaduj istniejący Kubernetes Secret przez `extraEnvFrom`:
+
+```yaml values.yaml
+env:
+  LOG_LEVEL: info
+  REDIS_URL: redis://redis:6379
+
+extraEnvFrom:
+  - secretRef:
+      name: gomodel-keys # keys: GOMODEL_MASTER_KEY, OPENAI_API_KEY, ...
+```
+
+Aby zamontować [`config.yaml`](/pl/advanced/config-yaml), ustaw `config` inline lub wskaż `existingConfigMap` na ConfigMap z kluczem `config.yaml`.
+
+## Baza danych dla wielu replik
+
+SQLite jest lokalny dla poda, więc chart odrzuca `replicaCount > 1` oraz `autoscaling.enabled: true`, dopóki nie przełączysz `storage.type` na `postgresql` lub `mongodb`:
+
+```yaml values.yaml
+replicaCount: 3
+storage:
+  type: postgresql
+  url: postgres://gomodel:secret@postgresql:5432/gomodel
+```
+
+<Note>
+  `storage.url` trafia do Secretu charta. Jeśli adres bazy jest już w Twoim Secrecie, załaduj `POSTGRES_URL` lub `MONGODB_URL` przez `extraEnvFrom` i zostaw `storage.url` puste.
+</Note>
+
+## Udostępnianie bramy
+
+Włącz **Ingress** (`ingress.enabled: true`) lub Gateway API **HTTPRoute** (`httpRoute.enabled: true` z `httpRoute.parentRefs`). Po ustawieniu `env.BASE_PATH` sondy, metryki i ścieżki HTTPRoute dostosowują się automatycznie.
+
+Dla HTTPS pod-to-pod zobacz [Native TLS](/pl/guides/production#native-tls).
+
+## Najważniejsze wartości
+
+| Wartość | Domyślnie | Opis |
+| --- | --- | --- |
+| `replicaCount` | `1` | Liczba podów (`> 1` wymaga `postgresql` lub `mongodb`). |
+| `env` / `secretEnv` | `{}` | Zwykłe (ConfigMap) i poufne (Secret) zmienne środowiskowe. |
+| `extraEnvFrom` | `[]` | Istniejące Secrety lub ConfigMapy jako zmienne środowiskowe. |
+| `config` / `existingConfigMap` | `""` | Inline `config.yaml` lub nazwa istniejącej ConfigMapy. |
+| `storage.type` | `sqlite` | `sqlite`, `postgresql` lub `mongodb`. |
+| `persistence.size` | `1Gi` | Rozmiar PVC dla SQLite (`/app/data`). |
+| `metrics.serviceMonitor.enabled` | `false` | Tworzy `ServiceMonitor` dla Prometheus Operatora. |
+| `serviceAccount.annotations` | `{}` | Adnotacje IAM chmury (IRSA / Workload Identity). |
+| `terminationGracePeriodSeconds` | `45` | Pokrywa 30s zamykania GoModel. |
+
+Pełną listę wartości i instrukcję aktualizacji znajdziesz w [`helm/values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) i [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md).

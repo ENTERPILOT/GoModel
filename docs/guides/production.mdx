@@ -667,15 +667,7 @@ larger.
 
 ### Kubernetes and Helm chart
 
-Deploy GoModel on Kubernetes using the Helm chart in the repository's `helm/` directory:
-
-```bash
-helm install gomodel ./helm -n gomodel --create-namespace \
-  --set secretEnv.GOMODEL_MASTER_KEY=change-me \
-  --set secretEnv.OPENAI_API_KEY=sk-...
-```
-
-Put plain settings (`LOG_LEVEL`, `REDIS_URL`, `BASE_PATH`) under `env` (stored in a ConfigMap) and credentials under `secretEnv` (stored in a Secret), or load an existing Secret with `extraEnvFrom`. For `replicaCount > 1`, switch `storage.type` to `postgresql` or `mongodb`. See `helm/README.md` for all chart values.
+Deploy GoModel on Kubernetes with the official Helm chart in [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm). See the [Helm Chart guide](/guides/helm) for install commands, secret handling, multi-replica storage, Ingress/HTTPRoute, and [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) options.
 
 ### Portainer
 
