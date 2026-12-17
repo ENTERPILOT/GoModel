@@ -251,7 +251,7 @@ For a scoped admin:
 - Only user-path budgets and rate limits are visible and editable; label,
   provider, and model rules are gateway-wide.
 - Gateway-wide endpoints return `403` with code `admin_scope_denied`: provider
-  status and credentials, runtime settings and refresh, API key import,
+  status, credentials, and model refresh; runtime settings and refresh; API key import,
   tagging settings, virtual models, workflows, guardrails, MCP servers, pricing
   overrides, cache overview, live logs, token throughput, pricing
   recalculation, budget and rate-limit reset-all, and budget settings updates. The dashboard hides the
@@ -955,6 +955,24 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   see [Budgets](/features/budgets#non-billable-providers).
 - `DELETE` returns `204`, or `404` for an unknown name.
 
+### Refresh one provider's models
+
+`POST /admin/providers/{name}/refresh` refreshes the exact named provider on
+the receiving replica. It requires gateway-wide `providers:write` access.
+The Providers page exposes the action on each enabled row.
+
+A successful response reports the number of published model IDs `added` and
+`removed` for this provider after filtering. An unchanged refresh returns zero
+for both. If the upstream listing fails or is empty but the registry can use
+its configured or catalog fallback, the response reports changes to that
+fallback inventory; it does not imply a successful upstream discovery.
+
+If no inventory can be refreshed, the endpoint returns `503` and retains
+previously known model IDs. When another provider is healthy, the registry
+can temporarily hide the failed provider's retained models from catalog
+listings until it recovers. An unregistered name returns `404`. A refresh
+that times out waiting for the registry returns `504`.
+
 ### Budget endpoints
 
 Budgets are managed under `/admin/budgets`. These endpoints are
@@ -1299,13 +1317,3 @@ export ADMIN_UI_ENABLED=false
   registry isn't ready, the models endpoint returns an empty array. The gateway
   keeps running regardless.
 </Tip>
-
-
-### Refresh one provider's models
-
-`POST /admin/providers/{name}/refresh` refreshes the model inventory for the
-configured provider with that exact name on the receiving replica. It requires
-gateway-wide `providers:write` access. On success, `added` and `removed` count changes to that provider’s published
-model IDs after filters. An unchanged successful refresh returns zeros. A missing
-provider returns 404. If discovery fails or returns no models, the previous
-inventory is retained. The Providers page exposes this action on each enabled row.

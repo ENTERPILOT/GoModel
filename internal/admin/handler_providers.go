@@ -28,12 +28,15 @@ func (h *Handler) RefreshProviderModels(c *echo.Context) error {
 	clearWriteDeadline(c)
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 30*time.Second)
 	defer cancel()
-	delta, err := h.registry.RefreshNamedProviderModels(ctx, c.Param("name"))
+	delta, err := h.registry.RefreshNamedProviderModels(ctx, pathName(c))
 	if err != nil {
-		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok && gatewayErr.StatusCode == http.StatusNotFound {
-			return handleError(c, gatewayErr)
+		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok {
+			switch gatewayErr.HTTPStatusCode() {
+			case http.StatusNotFound, http.StatusRequestTimeout, http.StatusGatewayTimeout:
+				return handleError(c, gatewayErr)
+			}
 		}
-		return handleError(c, core.NewProviderError("provider_models", http.StatusServiceUnavailable, "provider model refresh failed", nil))
+		return handleError(c, core.NewProviderError("provider_models", http.StatusServiceUnavailable, "provider model refresh failed", err))
 	}
 	return c.JSON(http.StatusOK, delta)
 }

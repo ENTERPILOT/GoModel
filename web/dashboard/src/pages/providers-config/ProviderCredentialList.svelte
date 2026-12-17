@@ -17,7 +17,7 @@
   import { Pencil, RefreshCw, X } from "lucide";
   import { sendJSON } from "$lib/api/client.js";
   import { flash } from "$lib/stores/flash.svelte.js";
-  import { auth } from "$lib/stores/auth.svelte.js";
+  import { modelsStore } from "$lib/stores/models.svelte.js";
 
   let refreshing = $state({});
   async function refreshModels(name) {
@@ -29,12 +29,16 @@
         { label: "provider model refresh" },
       );
       if (result.stale) return;
+      // A failed discovery can also change which models are advertised.
+      if (access.can("models:read")) {
+        void modelsStore.fetchModels();
+        void modelsStore.fetchCategories();
+      }
       if (!result.ok) {
         flash.error(m.providers_refresh_failed({ name }));
         return;
       }
       flash.success(m.providers_refresh_done({ name, added: result.data.added, removed: result.data.removed }));
-      auth.refresh();
     } catch {
       flash.error(m.providers_refresh_failed({ name }));
     } finally {
