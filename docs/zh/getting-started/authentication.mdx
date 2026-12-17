@@ -10,12 +10,16 @@ icon: "key"
 
 使用 `Authorization: Bearer <key>` 发送托管 API 密钥或主密钥。Anthropic 客户端也可以改用 `x-api-key: <key>`。只发送一种请求头：如果 `Authorization` 非空，即使格式错误，也会优先处理该请求头。
 
+网关的 `GOMODEL_MASTER_KEY` 默认留空，但这不代表模型请求可以匿名访问：如果配置了托管密钥、认证扩展或强制要求凭据的设置，仍可能需要认证。将网关提供给他人使用前，请先[配置网关认证](/zh/advanced/configuration)。
+
+运行示例前，请在客户端终端中将 `GOMODEL_API_KEY` 设为已签发的 GoModel 托管 API 密钥。这是示例使用的客户端环境变量，不是服务端的 `GOMODEL_MASTER_KEY` 设置。
+
 ```bash
 curl http://localhost:8080/v1/models \
   -H "Authorization: Bearer $GOMODEL_API_KEY"
 ```
 
-调用管理 REST API 时，请用 `Authorization: Bearer <key>` 发送主密钥，或发送具有所需[管理权限](/zh/advanced/admin-endpoints)的托管密钥。若使用 Google SDK，请参阅 [Gemini 文档](/zh/advanced/gemini-api)了解原生认证方式。
+调用管理 REST API 时，请用 `Authorization: Bearer <key>` 发送主密钥，或发送具有所需[管理权限](/zh/advanced/admin-endpoints#认证)的托管密钥。若使用 Google SDK，请参阅 [Gemini 文档](/zh/advanced/gemini-api#认证)了解原生认证方式。
 
 ## 排查 401 错误
 

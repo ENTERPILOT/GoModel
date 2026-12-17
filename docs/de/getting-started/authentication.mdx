@@ -10,6 +10,10 @@ Senden Sie dem Gateway einen GoModel-Schlüssel, nicht den Schlüssel Ihres Mode
 
 Verwenden Sie `Authorization: Bearer <key>` mit einem verwalteten API-Schlüssel oder dem Hauptschlüssel. Anthropic-Clients können stattdessen `x-api-key: <key>` senden. Senden Sie nur einen Header: Ein nicht leerer `Authorization`-Header hat auch bei falschem Format Vorrang.
 
+Die Gateway-Einstellung `GOMODEL_MASTER_KEY` ist standardmäßig leer. Ein leerer Hauptschlüssel allein bedeutet nicht, dass Modellanfragen ohne Anmeldedaten möglich sind: Verwaltete Schlüssel, eine Authentifizierungserweiterung oder eine Einstellung, die Anmeldedaten verlangt, können weiterhin eine Authentifizierung erfordern. [Konfigurieren Sie die Gateway-Authentifizierung](/de/advanced/configuration), bevor Sie das Gateway gemeinsam nutzen.
+
+Setzen Sie vor dem Beispiel `GOMODEL_API_KEY` in der Client-Shell auf einen ausgestellten, verwalteten GoModel-API-Schlüssel. Diese Variable dient nur dem Beispiel und ist nicht die Servereinstellung `GOMODEL_MASTER_KEY`.
+
 ```bash
 curl http://localhost:8080/v1/models \
   -H "Authorization: Bearer $GOMODEL_API_KEY"
