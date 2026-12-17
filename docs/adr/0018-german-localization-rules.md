@@ -76,6 +76,13 @@ preference.
 - Record recurring terminology decisions in this ADR as they emerge; add a
   glossary only when repeated ambiguity justifies it.
 
+### Changing defaults and locale exceptions
+
+- Change German localization defaults or exceptions by updating this ADR in the
+  same pull request as the feature or source-text change.
+- Other locales follow their own ADR or best effort. German address rules do
+  not apply to them.
+
 ## Consequences
 
 - All German documentation pages and dashboard messages follow one consistent
@@ -84,3 +91,11 @@ preference.
   terminology, and structural fidelity.
 - There is no automated enforcement yet. Add a lint rule only if review finds
   recurring mistakes that cannot be handled by convention.
+
+### Examples
+
+- `Konfigurieren Sie den Endpunkt` → `Konfiguriere den Endpunkt`.
+- `Wenn Sie den Model-Override verwenden möchten` → `Wenn du den Model-Override
+  nutzen möchtest`.
+- `Ihre API-Keys` → `deine API-Keys` for direct address; `API-Keys des Clients`
+  for third-party reference.
