@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1510,4 +1511,81 @@ func TestServerListModelsScopesByConfiguredUserPathHeader(t *testing.T) {
 	code, body = list("X-Tenant-Path", "/acme/../eng")
 	require.Equal(t, http.StatusBadRequest, code)
 	require.Contains(t, body, "invalid X-Tenant-Path header")
+}
+
+func TestAccessLogMiddleware(t *testing.T) {
+	t.Run("disabled by default emits no REQUEST log but still logs panics", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{}, &Config{})
+		srv.echo.GET("/test/panic", func(*echo.Context) error {
+			panic("boom")
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+
+		panicReq := httptest.NewRequest(http.MethodGet, "/test/panic", nil)
+		panicRec := httptest.NewRecorder()
+		srv.ServeHTTP(panicRec, panicReq)
+		require.Equal(t, http.StatusInternalServerError, panicRec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"msg":"request failed"`)
+	})
+
+	t.Run("enabled logs all requests when LogOnlyModelInteractions is false", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{}, &Config{AccessLogEnabled: true})
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"/health"`)
+	})
+
+	t.Run("enabled respects LogOnlyModelInteractions", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{
+			supportedModels: []string{"gpt-4o"},
+			response: &core.ChatResponse{
+				ID:      "chatcmpl-1",
+				Object:  "chat.completion",
+				Model:   "gpt-4o",
+				Choices: []core.Choice{{Index: 0, Message: core.ResponseMessage{Role: "assistant", Content: "hi"}}},
+			},
+		}, &Config{
+			AccessLogEnabled:         true,
+			LogOnlyModelInteractions: true,
+		})
+
+		healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
+		healthRec := httptest.NewRecorder()
+		srv.ServeHTTP(healthRec, healthReq)
+		require.Equal(t, http.StatusOK, healthRec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+
+		chatReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+		chatReq.Header.Set("Content-Type", "application/json")
+		chatRec := httptest.NewRecorder()
+		srv.ServeHTTP(chatRec, chatReq)
+		require.Equal(t, http.StatusOK, chatRec.Code)
+		assert.Contains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"/v1/chat/completions"`)
+	})
 }
