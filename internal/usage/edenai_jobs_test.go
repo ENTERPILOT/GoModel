@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -90,4 +91,36 @@ func TestEdenAIJobExpiryWithTrackingDisabled(t *testing.T) {
 		var n int
 		return db.DB().QueryRow("SELECT COUNT(*) FROM usage_jobs").Scan(&n) == nil && n == 0
 	}, 3*time.Second, 10*time.Millisecond)
+}
+
+type retryJobStore struct {
+	jobStore
+	attempts int
+}
+
+func (s *retryJobStore) rememberJob(ctx context.Context, id string, e *UsageEntry) error {
+	s.attempts++
+	if s.attempts == 1 {
+		return errors.New("temporary database failure")
+	}
+	return s.jobStore.rememberJob(ctx, id, e)
+}
+
+func TestEdenAIJobRetriesAttribution(t *testing.T) {
+	store := &retryJobStore{jobStore: newTestSQLStore(t, sqlxtest.NewSQLite(t))}
+	jobs := EdenAIJobs{store: store}
+	logger := &trackingLogger{enabled: true}
+	const route = "universal-ai/async"
+	jobs.Observer(t.Context(), logger, "POST", route, "primary", "ocr/ocr_async/amazon", "req", route).OnJSONEvent(map[string]any{"public_id": "job"})
+	require.Equal(t, 2, store.attempts)
+	jobs.Observer(t.Context(), logger, "GET", route+"/job", "primary", "", "poll", route).OnJSONEvent(map[string]any{"status": "success", "cost": 0.002})
+	require.Len(t, logger.getEntries(), 1)
+}
+
+func TestEdenAIJobDisabledStorage(t *testing.T) {
+	for _, store := range []jobStore{&SQLStore{jobsDisabled: true}, &MongoDBStore{}} {
+		require.ErrorIs(t, store.rememberJob(t.Context(), "id", &UsageEntry{}), errJobTrackingDisabled)
+		_, err := store.claimJob(t.Context(), "id")
+		require.ErrorIs(t, err, errJobTrackingDisabled)
+	}
 }

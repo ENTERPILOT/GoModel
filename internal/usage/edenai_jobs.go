@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -86,8 +87,22 @@ func (o *edenJobObserver) OnJSONEvent(body map[string]any) {
 			return
 		}
 		key.id = id
-		if err := o.jobs.store.rememberJob(ctx, key.usageID(), o.submission); err != nil {
-			slog.Warn("could not save Eden AI job attribution", "error", err)
+		// The provider has already accepted the job. Retry the idempotent
+		// attribution insert once within the same deadline. Never withhold
+		// the job ID and cause the client to resubmit a paid request.
+		err := o.jobs.store.rememberJob(ctx, key.usageID(), o.submission)
+		if errors.Is(err, errJobTrackingDisabled) {
+			return
+		}
+		if err != nil && ctx.Err() == nil {
+			select {
+			case <-time.After(100 * time.Millisecond):
+				err = o.jobs.store.rememberJob(ctx, key.usageID(), o.submission)
+			case <-ctx.Done():
+			}
+		}
+		if err != nil {
+			slog.Error("Eden AI job usage unavailable: attribution write failed", "request_id", o.submission.RequestID, "error", err)
 			return
 		}
 	} else if id != "" && id != key.id {
@@ -98,6 +113,9 @@ func (o *edenJobObserver) OnJSONEvent(body map[string]any) {
 		return
 	}
 	entry, err := o.jobs.store.claimJob(ctx, key.usageID())
+	if errors.Is(err, errJobTrackingDisabled) {
+		return
+	}
 	if err != nil {
 		slog.Warn("could not claim Eden AI job usage", "error", err)
 		return

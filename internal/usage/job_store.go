@@ -17,6 +17,8 @@ import (
 // The usage row also has a deterministic ID, independent of this short window.
 const jobLifetime = 24 * time.Hour
 
+var errJobTrackingDisabled = errors.New("job tracking disabled for Eden AI")
+
 const jobSchema = `CREATE TABLE IF NOT EXISTS usage_jobs (
  id TEXT PRIMARY KEY,
  attribution ` + sqlx.TypeBytes + ` NOT NULL,
@@ -25,6 +27,9 @@ const jobSchema = `CREATE TABLE IF NOT EXISTS usage_jobs (
 )`
 
 func (s *SQLStore) rememberJob(ctx context.Context, id string, entry *UsageEntry) error {
+	if s.jobsDisabled {
+		return errJobTrackingDisabled
+	}
 	data, err := json.Marshal(entry)
 	if err != nil {
 		return err
@@ -34,6 +39,9 @@ func (s *SQLStore) rememberJob(ctx context.Context, id string, entry *UsageEntry
 }
 
 func (s *SQLStore) claimJob(ctx context.Context, id string) (*UsageEntry, error) {
+	if s.jobsDisabled {
+		return nil, errJobTrackingDisabled
+	}
 	var data []byte
 	err := s.db.QueryRow(ctx, `UPDATE usage_jobs SET claimed = 1 WHERE id = ? AND claimed = 0 AND expires_at > ? RETURNING attribution`, id, time.Now().Unix()).Scan(&data)
 	if errors.Is(err, sqlx.ErrNoRows) {
@@ -50,11 +58,17 @@ func (s *SQLStore) claimJob(ctx context.Context, id string) (*UsageEntry, error)
 }
 
 func (s *MongoDBStore) rememberJob(ctx context.Context, id string, entry *UsageEntry) error {
+	if s.jobs == nil {
+		return errJobTrackingDisabled
+	}
 	_, err := s.jobs.UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$setOnInsert": bson.M{"attribution": entry, "claimed": false, "expires_at": time.Now().Add(jobLifetime)}}, options.UpdateOne().SetUpsert(true))
 	return err
 }
 
 func (s *MongoDBStore) claimJob(ctx context.Context, id string) (*UsageEntry, error) {
+	if s.jobs == nil {
+		return nil, errJobTrackingDisabled
+	}
 	var job struct {
 		Entry UsageEntry `bson:"attribution"`
 	}

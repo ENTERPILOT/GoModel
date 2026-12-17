@@ -146,7 +146,8 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		Keys:    bson.D{{Key: "expires_at", Value: 1}},
 		Options: options.Index().SetExpireAfterSeconds(0),
 	}); err != nil {
-		return nil, fmt.Errorf("create usage jobs expiry index: %w", err)
+		slog.Warn("Eden AI job tracking disabled: could not create expiry index", "error", err)
+		jobs = nil
 	}
 	return &MongoDBStore{
 		jobs:          jobs,

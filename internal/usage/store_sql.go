@@ -32,6 +32,7 @@ type SQLStore struct {
 	dialect                usageDialect
 	retentionDays          int
 	recalculationBatchSize int
+	jobsDisabled           bool
 	stopCleanup            chan struct{}
 	closeOnce              sync.Once
 
@@ -120,7 +121,8 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 		stopCleanup:            make(chan struct{}),
 	}
 	if err := db.Schema(ctx, jobSchema, "CREATE INDEX IF NOT EXISTS idx_usage_jobs_expiry ON usage_jobs(expires_at)"); err != nil {
-		return nil, fmt.Errorf("create usage jobs: %w", err)
+		slog.Warn("Eden AI job tracking disabled: could not initialize storage", "error", err)
+		store.jobsDisabled = true
 	}
 	if retentionDays > 0 {
 		go storage.RunCleanupLoop(store.stopCleanup, CleanupInterval, store.cleanup)
@@ -350,14 +352,19 @@ func (s *SQLStore) Close() error {
 
 // cleanup deletes usage entries older than the retention period.
 func (s *SQLStore) cleanup() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	if _, err := s.db.Exec(ctx, "DELETE FROM usage_jobs WHERE expires_at <= ?", time.Now().Unix()); err != nil {
-		slog.Error("failed to expire usage jobs", "error", err)
+	if !s.jobsDisabled {
+		jobCtx, cancelJobs := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err := s.db.Exec(jobCtx, "DELETE FROM usage_jobs WHERE expires_at <= ?", time.Now().Unix())
+		cancelJobs()
+		if err != nil {
+			slog.Error("failed to expire usage jobs", "error", err)
+		}
 	}
 	if s.retentionDays <= 0 {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 
 	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
 	deleted, err := s.db.Exec(ctx, "DELETE FROM usage WHERE "+s.dialect.timeExpr+" < ?", s.dialect.timeArg(cutoff))
