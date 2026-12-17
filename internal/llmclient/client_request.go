@@ -335,6 +335,9 @@ func (c *Client) buildRequest(ctx context.Context, req Request) (*http.Request, 
 	if err != nil {
 		return nil, core.NewInvalidRequestError("failed to create request", err)
 	}
+	if req.RawBodyReader != nil && req.RawBodyLength > 0 {
+		httpReq.ContentLength = req.RawBodyLength
+	}
 
 	// Set default content type for requests with body
 	if req.Body != nil {
