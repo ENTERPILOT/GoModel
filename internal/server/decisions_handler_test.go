@@ -708,10 +708,11 @@ func TestDecisions_EdenAIAlias(t *testing.T) {
 	require.Len(t, usageLogger.entries, 1)
 	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
 
+	before := capture.Count()
 	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("edenai/chat-model"))
 	require.NoError(t, handler.Decisions(c))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	assert.Equal(t, 2, capture.Count())
+	assert.Equal(t, before, capture.Count())
 	sent := capture.Last(t)
 	assert.Equal(t, "/v3/alpha/decisions", sent.Path)
 	assert.Contains(t, string(sent.Body), model)
