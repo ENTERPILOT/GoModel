@@ -36,7 +36,7 @@ Domyślnie chart uruchamia jeden pod non-root (UID `65532`) z systemem plików r
 
 ## Konfiguracja i sekrety
 
-Przekaż [zmienne środowiskowe GoModel](/pl/advanced/configuration) w `env` (ConfigMap) lub `secretEnv` (Secret), albo załaduj istniejący Kubernetes Secret przez `extraEnvFrom`. `PORT` jest stały (`8080`) w kontenerze, a `STORAGE_TYPE` i `METRICS_ENABLED` są zarządzane przez `storage.type` oraz `metrics.enabled` (wszystkie trzy są odrzucane w `env`).
+Przekaż [zmienne środowiskowe GoModel](/pl/advanced/configuration) w `env` (ConfigMap) lub `secretEnv` (Secret), albo załaduj istniejący Kubernetes Secret przez `extraEnvFrom`. `PORT` jest ustawiany przez chart na `8080`, a `STORAGE_TYPE` i `METRICS_ENABLED` są zarządzane przez `storage.type` oraz `metrics.enabled` — wszystkie trzy są odrzucane w `env`/`secretEnv` i nie należy ich przekazywać przez `extraEnvFrom` ani `extraEnv`.
 
 ```yaml values.yaml
 env:

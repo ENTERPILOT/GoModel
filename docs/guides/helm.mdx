@@ -36,7 +36,7 @@ By default, the chart runs one non-root pod (UID `65532`) with a read-only root 
 
 ## Configuration and secrets
 
-Map [GoModel environment variables](/advanced/configuration) into `env` (ConfigMap) or `secretEnv` (Secret), or load an existing Kubernetes Secret with `extraEnvFrom`. `PORT` is fixed at `8080` in the container, while `STORAGE_TYPE` and `METRICS_ENABLED` are managed by `storage.type` and `metrics.enabled` (all three are rejected in `env`).
+Map [GoModel environment variables](/advanced/configuration) into `env` (ConfigMap) or `secretEnv` (Secret), or load an existing Kubernetes Secret with `extraEnvFrom`. `PORT` is set to `8080` by the chart, while `STORAGE_TYPE` and `METRICS_ENABLED` are managed by `storage.type` and `metrics.enabled` — all three are rejected in `env`/`secretEnv` and should not be set via `extraEnvFrom` or `extraEnv`.
 
 ```yaml values.yaml
 env:

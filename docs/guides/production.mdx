@@ -671,7 +671,7 @@ Deploy GoModel on Kubernetes with the official Helm chart in [`helm/`](https://g
 
 ### Portainer
 
-In Portainer, open **Stacks -> Add stack**, paste this Compose file, and set `GOMODEL_MASTER_KEY` and `OPENAI_API_KEY` under the stack's **Environment variables**. The `127.0.0.1` binding keeps GoModel local to the Portainer host; put a reverse proxy or [native TLS](#native-tls) in front for remote access.
+In Portainer, open **Stacks -> Add stack**, paste this Compose file, and set `GOMODEL_MASTER_KEY` and `OPENAI_API_KEY` under the stack's **Environment variables**. The `127.0.0.1` binding keeps GoModel local to the Portainer host; for remote access, put a reverse proxy in front, or publish `8080:8080` with [native TLS](#native-tls).
 
 ```yaml docker-compose.yml
 services:
@@ -695,7 +695,7 @@ volumes:
 Install the `gomodel` binary to `/usr/local/bin/gomodel` (for example with `curl -fsSL https://gomodel.enterpilot.io/install.sh | sh`), create the system user and directories, then install the unit file:
 
 ```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin gomodel
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gomodel
 sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /etc/gomodel
 ```
 
