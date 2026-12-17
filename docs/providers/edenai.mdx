@@ -213,6 +213,11 @@ them advertised on `/v1/models`.
 forwarder: it sends any path you give it to Eden unchanged, under the
 gateway's own credential.
 
+For successful synchronous `POST /p/edenai/universal-ai` calls, GoModel records
+Eden's reported `cost` even when the response has no token counts. For example,
+an OCR request billed by page appears in usage with zero tokens. This excludes
+asynchronous job submissions and status checks.
+
 ## Unsupported surfaces
 
 Files, batches, and audio are not exposed for Eden. Requests to those gateway

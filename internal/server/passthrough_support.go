@@ -755,6 +755,7 @@ func passthroughJSONResponseObservers(c *echo.Context, usageLogger usage.LoggerI
 
 	observers := make([]streaming.Observer, 0, 1+len(extraObservers))
 	if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
+		observer.SetJSONPassthroughRoute(c.Request().Method, endpoint)
 		observers = append(observers, observer)
 	}
 	return append(observers, extraObservers...)

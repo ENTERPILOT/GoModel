@@ -3,6 +3,7 @@ package usage
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync/atomic"
 
@@ -35,6 +36,7 @@ type StreamUsageObserver struct {
 	routing            *streamRoutingInfo
 	outputTokenCounter *atomic.Int64
 	costReport         *CostReport
+	edenUniversal      bool
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -201,10 +203,17 @@ func HasUsageObject(raw []byte) bool {
 	}
 }
 
+// SetJSONPassthroughRoute identifies synchronous Eden AI expert model calls.
+// Never infer a new charge from a job submission or a repeatable status read.
+func (o *StreamUsageObserver) SetJSONPassthroughRoute(method, endpoint string) {
+	path, _, _ := strings.Cut(endpoint, "?")
+	o.edenUniversal = isEdenAIProvider(o.provider) && method == http.MethodPost && strings.Trim(path, "/") == "universal-ai"
+}
+
 // WantsJSONEvent reports whether the raw SSE payload can carry usage data.
 // This lets the observed stream skip JSON decoding for content-delta chunks.
 func (o *StreamUsageObserver) WantsJSONEvent(raw []byte) bool {
-	return HasUsageObject(raw)
+	return o.edenUniversal || HasUsageObject(raw)
 }
 
 func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
@@ -344,12 +353,12 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 			}
 		}
 	}
-	if !ok {
+	if !ok && !o.edenUniversal {
 		return nil
 	}
 
 	usageMap, ok := usageRaw.(map[string]any)
-	if !ok {
+	if !ok && usageRaw != nil {
 		return nil
 	}
 
@@ -381,7 +390,13 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
 	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData) {
-		return nil
+		// Universal AI can bill by page or image with no token counts.
+		if !o.edenUniversal || chunk["status"] != "success" {
+			return nil
+		}
+		if _, valid := edenAICost(rawData, o.provider); !valid {
+			return nil
+		}
 	}
 	if len(rawData) == 0 {
 		rawData = nil
