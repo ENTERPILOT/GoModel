@@ -1364,6 +1364,7 @@ func TestProviderPassthroughRoute_ReadsOversizedBodyCompletely(t *testing.T) {
 	require.Equal(t, "gpt-5-mini", mock.lastPassthroughReq.Model)
 	require.True(t, mock.lastPassthroughReq.Stream)
 	require.False(t, mock.lastPassthroughReq.StreamUncertain)
+	require.Equal(t, int64(len(body)), mock.lastPassthroughReq.ContentLength)
 	forwarded, err := io.ReadAll(mock.lastPassthroughReq.Body)
 	require.NoError(t, err)
 	require.Equal(t, body, string(forwarded))
