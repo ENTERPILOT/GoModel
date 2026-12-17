@@ -60,9 +60,11 @@ func TestRefreshProviderModelsHTTP(t *testing.T) {
 				req = req.WithContext(ctx)
 			}
 			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
+			writer := &writeDeadlineRecorder{ResponseWriter: rec}
+			e.ServeHTTP(writer, req)
 			require.Equal(t, tc.status, rec.Code, rec.Body.String())
 			if tc.status == http.StatusOK {
+				assert.Equal(t, []time.Time{{}}, writer.deadlines, "provider refresh clears the write deadline exactly once")
 				assert.Equal(t, providers.ProviderModelRefreshDelta{Added: 1, Removed: 1}, echotest.Decode[providers.ProviderModelRefreshDelta](t, rec))
 				want := "after"
 				if tc.fallback {
