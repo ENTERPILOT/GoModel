@@ -24,21 +24,24 @@ preference.
 - When an English change makes a German translation stale, update the German
   page in the same pull request.
 - Translations must not add, remove, or change technical behavior.
+- If an English page appears to contain a semantic or technical error, fix the
+  English source and affected translations in the same pull request. Do not
+  silently diverge in only one locale.
 
 ### Prefer neutral phrasing; use `du` for direct address
 
-- Prefer neutral, impersonal phrasing (such as infinitives, passive voice, or
-  factual statements without addressing the reader directly) whenever it sounds
-  natural and clearer than direct address.
-- When direct address reads better or is needed (for example in tutorials,
-  step-by-step instructions, or interactive dashboard prompts), use informal,
-  gender-neutral `du`: lowercase `du`, `dein`, `dir`, `dich`, and `du`
-  imperatives. Lowercase pronouns do not exempt a sentence from German
-  sentence capitalization.
+- Preserve the meaning and actor of the English sentence before changing reader
+  address. Prefer neutral, impersonal wording — including passive voice or
+  third-person statements — even when a direct-address alternative is possible.
+- Use direct, lowercase informal `du` only when a neutral sentence would obscure
+  the action or when the English page directly guides the reader through steps.
+  Use lowercase `du`, `dein`, `dir`, `dich`, and matching verb forms. Lowercase
+  pronouns do not exempt a sentence from German sentence capitalization.
 - Never use formal `Sie`, `Ihnen`, or `Ihr` to address the reader.
 - Do not mechanically replace every `Sie`. Keep formal-looking pronouns and
   verbs when they refer to a third party or system, such as callers, requests,
-  shapes, or configurations.
+  shapes, records, configurations, or providers. Do not rewrite system behavior
+  as an instruction to the reader.
 - Apply this rule to German documentation and German dashboard messages. New or
   edited strings follow this rule; existing formal strings are migrated as their
   pages or catalogs are updated. Do not apply these German address rules to other
