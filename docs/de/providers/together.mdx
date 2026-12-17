@@ -1,6 +1,6 @@
 ---
 title: "Together AI"
-description: "konfiguriere Together AI in GoModel für Chat, Responses und Embeddings mit offenen Modellen."
+description: "Konfiguriere Together AI in GoModel für Chat, Responses und Embeddings mit offenen Modellen."
 icon: "server"
 tag: "Beta"
 keywords: ["Together AI", "together", "offene Modelle", "open models", "Provider-Einrichtung", "provider setup", "Embeddings"]
@@ -90,8 +90,8 @@ konfigurierten Providers beginnt: Ist ein OpenAI-Provider konfiguriert, wird
   Chat-Modell unterstützt. Mit einem konfigurierten GoModel-Response-Store
   funktionieren `previous_response_id`-Ketten: Das Gateway spielt den
   gespeicherten Verlauf erneut ein.
-- **Passthrough ist opt-in.** füge `together` zu
+- **Passthrough ist opt-in.** Füge `together` zu
   `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/together/...` freizugeben. Dieser
   Pfad leitet jeden Pfad unter der Base-URL mit dem Together-Key des Gateways
-  weiter. nutze ihn für Together-Endpunkte, die GoModel nicht routet, etwa
+  weiter. Nutze ihn für Together-Endpunkte, die GoModel nicht routet, etwa
   Bilder oder Rerank.

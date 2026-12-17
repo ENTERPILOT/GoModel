@@ -1,6 +1,6 @@
 ---
 title: "ChatGPT-Abonnement"
-description: "leite Traffic der Responses API über ein ChatGPT-Abonnement statt über einen API-Key der OpenAI Platform."
+description: "Leite Traffic der Responses API über ein ChatGPT-Abonnement statt über einen API-Key der OpenAI Platform."
 icon: "message-circle"
 keywords: ["ChatGPT", "Codex", "Abonnement", "subscription", "OAuth", "Responses API", "Provider-Einrichtung", "provider setup"]
 ---
@@ -35,7 +35,7 @@ existiert. GoModel leitet die ChatGPT-Konto-ID aus dem Token selbst ab, daher
 ist sonst nichts erforderlich.
 
 <Warning>
-  Das Token läuft etwa alle 10 Tage ab. exportiere es erneut (die Codex CLI
+  Das Token läuft etwa alle 10 Tage ab. Exportiere es erneut (die Codex CLI
   aktualisiert die Datei bei jedem Lauf) oder führe `codex login` erneut
   aus, sobald Requests 401 zurückgeben.
 </Warning>
@@ -106,7 +106,7 @@ tritt die Session-ID an seine Stelle, sofern sie das Limit von 64 Zeichen für
 Keys einhält.
 
 Wenn der Client keinen Key sendet und GoModel keine Session erkennt, erhält das
-Backend keines der beiden Signale. sende `prompt_cache_key`, um
+Backend keines der beiden Signale. Sende `prompt_cache_key`, um
 Cache-Treffer zu erhalten; ein Session-Header wie `X-Session-Id` funktioniert
 ebenfalls, außer bei `SESSION_KEEPING_ENABLED=false`, womit die
 Session-Erkennung deaktiviert wird.
@@ -134,12 +134,12 @@ das Routing. Die Preise dagegen nicht: Sie fließen in die
 
 <Warning>
   Ein **Budget** kann daher `chatgpt`-Traffic ablehnen, weil Geld „ausgegeben“
-  wurde, das das Abonnement nie berechnet. beschränke Budgets auf einen
+  wurde, das das Abonnement nie berechnet. Beschränke Budgets auf einen
   [User Path](/de/features/user-path), der den Abonnement-Traffic ausschließt,
   oder lasse Budgets dafür deaktiviert. Wenn du pro Modell `pricing` und
   `modes: ["responses"]` in den [Modell-Metadaten](/de/advanced/model-metadata)
-  deklarieren, wird korrigiert, was `/v1/models` ausweist, Nutzungsdatensätze
-  werden aber weiterhin zu Katalogpreisen bewertet. deklariere jedes
+  deklarierst, wird korrigiert, was `/v1/models` ausweist, Nutzungsdatensätze
+  werden aber weiterhin zu Katalogpreisen bewertet. Deklariere jedes
   Modell, das bereitgestellt werden soll: Die Liste ersetzt das
   Standardinventar, statt es zu ergänzen.
 </Warning>
@@ -154,7 +154,7 @@ gibt das Gateway einen `429` weiter:
 ```
 
 <Warning>
-  OpenAI autorisiert diese Tokens für Codex-Traffic. verwende diesen
+  OpenAI autorisiert diese Tokens für Codex-Traffic. Verwende diesen
   Provider, um deine eigene Codex-Nutzung über GoModel zu leiten, nicht als
   universelle Inferenz-API.
 </Warning>

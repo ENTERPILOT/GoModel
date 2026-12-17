@@ -33,11 +33,19 @@ preference.
 - When direct address reads better or is needed (for example in tutorials,
   step-by-step instructions, or interactive dashboard prompts), use informal,
   gender-neutral `du`: lowercase `du`, `dein`, `dir`, `dich`, and `du`
-  imperatives.
+  imperatives. Lowercase pronouns do not exempt a sentence from German
+  sentence capitalization.
 - Never use formal `Sie`, `Ihnen`, or `Ihr` to address the reader.
+- Do not mechanically replace every `Sie`. Keep formal-looking pronouns and
+  verbs when they refer to a third party or system, such as callers, requests,
+  shapes, or configurations.
 - Apply this rule to German documentation and German dashboard messages. New or
   edited strings follow this rule; existing formal strings are migrated as their
-  pages or catalogs are updated.
+  pages or catalogs are updated. Do not apply these German address rules to other
+  locales.
+- Review translations against the English source for structural fidelity,
+  technical tokens, links and anchors, terminology, and reader address before
+  merging.
 
 ### Preserve technical content verbatim
 

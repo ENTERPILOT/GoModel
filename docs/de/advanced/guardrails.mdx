@@ -668,7 +668,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `language` | Nein | `en` | Sprachcode, mit dem der Analyzer arbeitet. Das Standard-Image enthält nur `en`; die Instanz wird als beeinträchtigt angezeigt, wenn der Analyzer kein Modell für die Sprache hat. |
 | `entities` | Nein | alle | Zu suchende Entitätstypen (`PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `CREDIT_CARD`, `US_SSN`, ...; siehe `GET /supportedentities` am Analyzer). |
 | `block_entities` | Nein | | Entitätstypen, die den Request unabhängig von der Aktion ablehnen (oder mit `message` beantworten, wenn die Aktion `respond` ist). |
-| `score_threshold` | Nein | Standard des Analyzers | Mindestkonfidenz, 0 bis 1. Der Wert wird erhöht, wenn gewöhnliche Wörter für Namen oder Datumsangaben gehalten werden. |
+| `score_threshold` | Nein | Standard des Analyzers | Mindestkonfidenz, 0 bis 1. Erhöhe den Wert, wenn gewöhnliche Wörter für Namen oder Datumsangaben gehalten werden. |
 | `allow_list` | Nein | | Exakte Wörter, die nie als personenbezogene Daten behandelt werden: Produktnamen, das eigene Unternehmen. |
 | `ad_hoc_recognizers` | Nein | | JSON-Array mit Presidio-Pattern-Recognizern (`supported_entity` plus `patterns` oder `deny_list`) für eigene Bezeichner. |
 | `roles` | Nein | `["user", "assistant", "tool"]` | Analysierte Prompt-Nachrichten, einschließlich Tool-Ergebnistext, Tool-Call-Argumenten und dem Reasoning wiedergegebener Assistant-Turns. In der Response-Phase werden der Assistant-Text und die Tool-Call-Argumente immer analysiert. |
@@ -1046,7 +1046,7 @@ Cache-Typ.
 | **block** | Einen Fehler im nativen Format des Endpunkts: HTTP 400 (Prompt-Phase) oder 502 (Response- und Stream-Phase), sofern der Guardrail kein `block_status` setzt; Code `guardrail_blocked`, sofern das Plugin keinen eigenen setzt. |
 | **respond** | Eine gewöhnliche Assistant-Antwort mit HTTP 200 (bei streamenden Requests ein Stream mit einem Turn). |
 | **warn** | Die unveränderte Response plus einen Header `X-GoModel-Guardrail: warn; code=<code>`; das Detail wird im Request-Log gespeichert. Bei einem Stream wird der Header nur gesendet, wenn die Warnung entschieden wurde, bevor die ersten Bytes hinausgingen (gepufferte Response); spätere Warnungen erscheinen nur im Request-Log. |
-| **Guardrail-Fehler** (`fail_mode: closed`) | HTTP 500 mit dem Typ `internal_error` und dem Code `plugin_failure`. Ein Provider wird nicht genannt, weil der Guardrail fehlgeschlagen ist und nicht der Provider (ein Guardrail der Response-Phase kann fehlschlagen, nachdem der Provider geantwortet hat). Der Name des Guardrails steht in den Logs und im Request-Log-Eintrag, nicht in der Client-Nachricht. |
+| **Guardrail-Fehler** (`fail_mode: closed`) | HTTP 500 mit dem Typ `internal_error` für OpenAI-kompatible Responses und dem Code `plugin_failure`. Native Endpunkte behalten ihr natives Fehlerformat. Ein Provider wird nicht genannt, weil der Guardrail fehlgeschlagen ist und nicht der Provider (ein Guardrail der Response-Phase kann fehlschlagen, nachdem der Provider geantwortet hat). Der Name des Guardrails steht in den Logs und im Request-Log-Eintrag, nicht in der Client-Nachricht. |
 
 Ein blockierter Request erreicht nie den Provider; eine blockierte Response
 erreicht nie den Client. Unter [Plugins](/de/advanced/plugins#entscheidungen)

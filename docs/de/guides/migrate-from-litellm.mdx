@@ -1,6 +1,6 @@
 ---
 title: "Migration von LiteLLM"
-description: "konvertiere eine config.yaml des LiteLLM-Proxys mit einem Befehl in GoModel, betreibe beide Gateways parallel und stelle Clients um, ohne Modellnamen zu ändern."
+description: "Konvertiere eine config.yaml des LiteLLM-Proxys mit einem Befehl in GoModel, betreibe beide Gateways parallel und stelle Clients um, ohne Modellnamen zu ändern."
 icon: "arrow-right-left"
 keywords: ["LiteLLM", "Migration", "migration", "migrieren", "LiteLLM-Alternative", "LiteLLM alternative", "config.yaml", "model_list", "router_settings", "Virtual Keys", "Teams", "Budgets", "Fallbacks"]
 ---
@@ -28,7 +28,7 @@ und die erzeugte Konfiguration aus und schreibt nichts:
 gomodel migrate litellm litellm_config.yaml
 ```
 
-schreibe dann die Dateien:
+Schreibe dann die Dateien:
 
 ```bash
 gomodel migrate litellm --out ./gomodel litellm_config.yaml
@@ -57,7 +57,7 @@ mitverarbeitet.
 
 ## 2. Den Bericht prüfen
 
-lies `MIGRATION_REPORT.md`, bevor du Traffic sendest. Der Bericht enthält
+Lies `MIGRATION_REPORT.md`, bevor du Traffic sendest. Der Bericht enthält
 drei Listen:
 
 - **Review before switching traffic**: Dinge, die du abschließen musst, etwa
@@ -70,7 +70,7 @@ drei Listen:
 
 ## 3. GoModel neben LiteLLM betreiben
 
-Starte GoModel mit den erzeugten Dateien auf einem anderen Port. füge
+Starte GoModel mit den erzeugten Dateien auf einem anderen Port. Füge
 die im Bericht unter **Environment** aufgeführten Variablen (diejenigen, die
 LiteLLM bereits mit `os.environ/` gelesen hat) zu `.env` hinzu und lege die
 Datei an, falls der Konverter keine geschrieben hat. GoModel verweigert den
@@ -107,7 +107,7 @@ curl -s http://localhost:8080/v1/chat/completions \
   -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "ok?"}]}'
 ```
 
-`GET /v1/models` listet dieselben Modellnamen auf wie LiteLLM. stelle dann
+`GET /v1/models` listet dieselben Modellnamen auf wie LiteLLM. Stelle dann
 die Clients Team für Team um.
 
 ## 4. Keys, Teams und Budgets importieren
@@ -179,7 +179,7 @@ deren Name auch ein Provider-Modell ist, etwa `gpt-4o`, solange ein Provider
 dahinter aufgelöst, da der bloße Name dieses Modell auch bei jedem Provider
 erlauben würde. Bei Organisationen, Teams und Benutzern werden Namen in die
 Modelle dahinter aufgelöst; wenn du ein virtuelles Modell später auf andere
-Modelle richten, aktualisiere die erlaubten Modelle, die es genannt haben.
+Modelle richtest, aktualisiere die erlaubten Modelle, die es genannt hat.
 Keys, die eine frühere GoModel-Version importiert hat, behalten ihre aufgelösten
 Listen, bis du den Import erneut ausführst.
 

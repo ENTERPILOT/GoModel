@@ -1,6 +1,6 @@
 ---
 title: "Kimi Code"
-description: "konfiguriere Kimi Code in GoModel und verstehen den Modell-Alias, den Vorbehalt bei Embeddings und das Kontingentverhalten."
+description: "Konfiguriere Kimi Code in GoModel und verstehe den Modell-Alias, den Vorbehalt bei Embeddings und das Kontingentverhalten."
 icon: "code"
 keywords: ["Kimi Code", "Moonshot", "Kontingent", "quota", "Provider-Einrichtung", "provider setup"]
 ---
@@ -71,8 +71,8 @@ virtual_models:
 ## Embeddings
 
 Kimi Code stellt `bge_m3_embed` für Embeddings bereit, dieses Modell ist Upstream jedoch
-nicht dokumentiert. behandle es als experimentell: teste Verfügbarkeit und
-Dimensionalität in deinem Konto, bevor du dich in produktiven Workflows darauf verlassen.
+nicht dokumentiert. Behandle es als experimentell: Teste Verfügbarkeit und
+Dimensionalität in deinem Konto, bevor du dich in produktiven Workflows darauf verlässt.
 
 ## Preise und Kontingent
 
@@ -83,7 +83,7 @@ einordnen, kann aber dennoch auf Kimi Code zurückgreifen, wenn kein Provider mi
 verfügbar ist.
 
 Das Upstream-Kontingent basiert auf einer wöchentlichen Erneuerung plus einem rollierenden
-Fünf-Stunden-Fenster. plane Burst-Limits ein und bevorzuge zurückhaltende
+Fünf-Stunden-Fenster. Plane Burst-Limits ein und bevorzuge zurückhaltende
 Retry-Einstellungen pro Provider:
 
 ```yaml

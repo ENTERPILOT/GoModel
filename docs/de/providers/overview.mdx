@@ -128,10 +128,10 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Tool erlauben. Die eingeschränkte Tool-Liste kann Prompt-Cache-Treffer
   kosten, wenn sich die Teilmenge zwischen Turns ändert. Eine Teilmenge, die
   keine deklarierte Funktion nennt, wird mit 400 abgelehnt.
-- **llm-d** – richte `LLMD_BASE_URL` auf den Router/EPP-Service aus und deklariere
+- **llm-d** – Richte `LLMD_BASE_URL` auf den Router/EPP-Service aus und deklariere
   `LLMD_MODELS`, wenn die Route `/v1/models` nicht bedient. Der dedizierte Provider fügt
   vertrauenswürdige Header für Inference-Objective und User-Path-Fairness ein.
-- **Z.ai GLM Coding Plan** – setze `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4`.
+- **Z.ai GLM Coding Plan** – Setze `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4`.
 - **Z.ai-Reasoning-Effort** – `reasoning.effort` (Chat Completions und Responses) wird als
   `reasoning_effort` auf oberster Ebene an Z.ai gesendet. GLM-5.3 und GLM-5.3-Flash denken immer
   und akzeptieren nur `low`, `high` und `max`, daher werden `none` und `minimal` auf `low`,
@@ -139,7 +139,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   unverändert.
 - **Groq-Reasoning und Transkriptionen** – bei den Familien gpt-oss und qwen3 setzt GoModel Groqs
   `reasoning_format` standardmäßig auf `parsed`, sodass die Chain of Thought in `reasoning`
-  ankommt statt als Inline-Text `<think>…</think>` innerhalb der Antwort. sende
+  ankommt statt als Inline-Text `<think>…</think>` innerhalb der Antwort. Sende
   `reasoning_format` selbst (`raw` oder `hidden`), um dies zu überschreiben. Bei JSON-Responses für
   Transkription und Übersetzung wird Groqs herstellerspezifisches Feld `x_groq` entfernt, damit sie
   dem OpenAI-Format entsprechen.
@@ -164,20 +164,20 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Realtime) werden unterstützt, Chat, `/v1/responses` und Embeddings dagegen nicht (die ❌ oben spiegeln das wider, keine Einschränkung des Gateways). Das
   OpenAI-Feld `voice` muss eine ElevenLabs-voice_id sein. Unterstützte Audioformate und
   Speech-to-Text-Modelle findest du im [ElevenLabs-Leitfaden](/de/providers/elevenlabs).
-- **CoreWeave** – setze `COREWEAVE_API_KEY` auf einen CoreWeave Forge API-Key. GoModel ermittelt
+- **CoreWeave** – Setze `COREWEAVE_API_KEY` auf einen CoreWeave Forge API-Key. GoModel ermittelt
   Modelle unter `https://api.inference.wandb.ai/v1/models` und verwendet deren vollständige IDs für
   Chat und Streaming. GoModel übersetzt Responses-Requests durch Chat. Für eine Projekt-Attribution
   pro Request füge `coreweave` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzu und sende
   `OpenAI-Project: team/project` an `/p/coreweave/chat/completions`. Siehe
   [Passthrough-Zugriff](/de/features/passthrough-api#zugriffskontrolle).
-- **Atlara** – setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
+- **Atlara** – Setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
   (erstellt unter https://cloud.atlara.ai). Atlara ist eine lokale-first, OpenAI-kompatible API: Die
   Atlara-Desktop-App läuft mit offenen Modellen auf dem eigenen Computer, und dieselbe API bedient
   sie in der Cloud. GoModel ermittelt Modelle unter `https://api.atlara.ai/v1/models` und leitet
   Chat, Streaming und Embeddings weiter (zum Beispiel `gemini-embedding-2`); Modell-IDs beachten
   Groß- und Kleinschreibung (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel übersetzt Responses-Requests
   durch Chat.
-- **NVIDIA NIM** – setze `NVIDIA_NIM_API_KEY` auf einen API-Key von
+- **NVIDIA NIM** – Setze `NVIDIA_NIM_API_KEY` auf einen API-Key von
   [build.nvidia.com](https://build.nvidia.com/). Standardmäßig ermittelt GoModel Modelle unter
   `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL` ändert die Base-URL. GoModel
   verwendet die vollständigen Modell-IDs für Chat, Streaming und Embeddings und übersetzt
@@ -187,7 +187,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Start. Die Liste umfasst nicht nur Chat- und Embedding-Modelle; im standardmäßigen
   [Modellmodus](/de/advanced/config-yaml#modellmodi) `allowlist` macht
   `NVIDIA_NIM_MODELS` nur die aufgelisteten IDs verfügbar.
-- **AssetFeed** – setze `ASSETFEED_API_KEY` auf einen AssetFeed API-Key. GoModel ermittelt Modelle
+- **AssetFeed** – Setze `ASSETFEED_API_KEY` auf einen AssetFeed API-Key. GoModel ermittelt Modelle
   unter `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1` bedient
   `/v1/embeddings` (1024, 512 oder 256 Dimensionen, bis 64 Inputs pro Request) und
   `assetfeed/assetfeed-ocr-v1` liest Text aus Bildern, die als `image_url`-Parts an
@@ -217,7 +217,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Passthrough wird nicht unterstützt.
 - **Meta (Muse Spark)** – die Meta Model API ist OpenAI-kompatibel; setze `META_API_KEY` und
   route zu `muse-spark-1.1`. Muse-Spark-Modelle sind noch nicht im Upstream-Modellkatalog
-  enthalten. deklariere daher `context_window` und `pricing` in den Metadaten unter
+  enthalten. Deklariere daher `context_window` und `pricing` in den Metadaten unter
   `providers.meta.models` in `config.yaml`, wenn du Kostenerfassung und Angaben zum
   Kontextfenster wünschen.
 - **Kilo AI** – Modell-IDs haben die Form `provider/model` (zum Beispiel
@@ -238,28 +238,28 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 - **Xiaomi MiMo** – TTS (`mimo-v2.5-tts*`) und ASR (`mimo-v2.5-asr`) werden über
   `/v1/audio/speech` und `/v1/audio/transcriptions` (übersetzt in MiMos Audio-Dialekt für Chat
   Completions) sowie direkt über Chat Completions bedient; für einen Kontext von 1M hänge
-  `[1m]` an die Modell-ID an, führe in `XIAOMI_MODELS` auf und setzen
+  `[1m]` an die Modell-ID an, führe sie in `XIAOMI_MODELS` auf und setze
   `XIAOMI_MODELS_MODE=merge`.
 - **OpenCode Go (OpenCode Zen)** – routet pro Modell: Die meisten Modelle verwenden
   `/chat/completions` im OpenAI-Stil, während reine `/messages`-Modelle (standardmäßig
   `qwen3.7-max`, überschreibbar mit `OPENCODE_GO_MESSAGES_MODELS`) an den Anthropic-nativen
   Endpunkt gesendet werden. Chat-Requests ohne Reasoning-Parameter erhalten
   `reasoning_effort: "low"`, weil manche Modelle immer denken und Requests ablehnen, in denen er
-  fehlt (überschreibbar mit `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). setze
+  fehlt (überschreibbar mit `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Setze
   `OPENCODE_GO_API_KEY`; die Base-URL ist standardmäßig `https://opencode.ai/zen/go/v1`.
 - **ChatGPT-Abonnement** – wird über das Kontingent des ChatGPT-Plans abgerechnet statt über
   API-Guthaben. Der Upstream bedient nur `/v1/responses`; Chat Completions werden in
   Responses-Aufrufe übersetzt. Der Upstream akzeptiert nur eine strikte
   Allowlist von Parametern und ausschließlich Streaming; GoModel passt Requests an und fasst den
-  Stream für Aufrufer ohne Streaming zusammen. setze `CHATGPT_API_KEY` auf das Access-Token
+  Stream für Aufrufer ohne Streaming zusammen. Setze `CHATGPT_API_KEY` auf das Access-Token
   aus `codex login`. Die gemeldeten Kosten sind keine tatsächlichen Ausgaben: Diese Modell-IDs gibt
   es auch auf der OpenAI Platform, daher ordnet die Registry dem pauschal abgerechneten
-  Abonnement-Traffic ihre Preise pro Token zu – halte Budgets und `cost`-Load-Balancing davon
+  Abonnement-Traffic ihre Preise pro Token zu – Halte Budgets und `cost`-Load-Balancing davon
   fern.
 - **GitHub Copilot** – wird pro Token in GitHub AI Credits abgerechnet, zuerst aus dem monatlichen
   Kontingent des Copilot-Plans. Copilot bedient GPT-5 und neuer nur über `/responses` und andere
   Modelle nur über `/chat/completions`; GoModel liest die Endpunkte jedes Modells aus `/models` und
-  übersetzt, sodass beide APIs für jedes Modell funktionieren. setze `GITHUB_COPILOT_API_KEY`
+  übersetzt, sodass beide APIs für jedes Modell funktionieren. Setze `GITHUB_COPILOT_API_KEY`
   auf ein GitHub-OAuth-Token des Kontos, etwa aus `gh auth token`; welche Modelle es aufrufen kann,
   hängt vom Copilot-Plan ab. Die gemeldeten Kosten sind eine Schätzung, die das enthaltene
   Kontingent des Plans nicht berücksichtigt.
@@ -303,11 +303,11 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Namensprüfung für noch unklassifizierte Modelle: IDs, die `embed` enthalten oder bekannten
   Embedding-Familien entsprechen (`bge`, `e5`, `gte`, `minilm`), werden als Embedding-Modelle
   eingeordnet, und IDs, die `rerank` enthalten, als Reranking-Modelle – bei IDs mit Namespace wie
-  `org/model` wird das letzte Pfadsegment geprüft. deklariere Betreiber-Metadaten nur, wenn ein
+  `org/model` wird das letzte Pfadsegment geprüft. Deklariere Betreiber-Metadaten nur, wenn ein
   Modell nach alledem unklassifiziert bleibt. Kategorien wirken sich nur auf die Gruppierung im
   Dashboard aus; `/v1/embeddings` routet unabhängig von der Kategorie zu jedem Modell, das der
   Provider bereitstellt.
-- **vLLM** – setze `VLLM_API_KEY` nur, wenn der Upstream-Server mit `--api-key` gestartet
+- **vLLM** – Setze `VLLM_API_KEY` nur, wenn der Upstream-Server mit `--api-key` gestartet
   wurde.
 - **audio.cpp** – `AUDIOCPP_BASE_URL` ist erforderlich (der Standardport von audiocpp_server
   kollidiert mit GoModels eigenem Port 8080, daher gibt es keinen Standardwert);
@@ -328,21 +328,21 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   `JEV_BASE_URL` und lassen den Key ungesetzt. Siehe [Jev](/de/providers/jev).
 - **llama.cpp / LM Studio** – `LLAMACPP_BASE_URL` ist erforderlich (der Standardport von
   llama-server kollidiert mit GoModels eigenem Port 8080, daher gibt es keinen Standardwert);
-  `LLAMACPP_API_KEY` ist optional. registriere diese Server nicht als `ollama`, da dieser Typ
+  `LLAMACPP_API_KEY` ist optional. Registriere diese Server nicht als `ollama`, da dieser Typ
   die native API von Ollama spricht. Siehe [llama.cpp](/de/providers/llamacpp).
 - **llm-d** – `LLMD_BASE_URL` ist erforderlich. `LLMD_API_KEY` ist optional und wird nur gesendet,
   wenn das Gateway vor dem Router Bearer-Authentifizierung verlangt.
-- **SGLang** – setze `SGLANG_API_KEY` nur, wenn der Upstream-Server mit `--api-key` gestartet
+- **SGLang** – Setze `SGLANG_API_KEY` nur, wenn der Upstream-Server mit `--api-key` gestartet
   wurde; andernfalls genügt `SGLANG_BASE_URL`.
-- **Mehrere API-Keys für einen Provider** – setze `OPENAI_API_KEY_2`, `OPENAI_API_KEY_3` usw.,
+- **Mehrere API-Keys für einen Provider** – Setze `OPENAI_API_KEY_2`, `OPENAI_API_KEY_3` usw.,
   um Sessions auf mehrere Keys zu verteilen, wobei jede Konversation für die Prompt-Cache-Affinität
   bei einem Key bleibt. Siehe [API-Key-Rotation](/de/providers/key-rotation).
-- **Mehrere Instanzen eines Provider-Typs** – verwende ohne `config.yaml` Umgebungsvariablen
+- **Mehrere Instanzen eines Provider-Typs** – Verwende ohne `config.yaml` Umgebungsvariablen
   mit Suffix wie `OPENAI_EAST_API_KEY` und `OPENAI_EAST_BASE_URL`; füge `OPENAI_EAST_MODELS`
   hinzu, um die Modellliste dieser Instanz zu konfigurieren. Damit wird der Provider `openai-east`
   mit dem Typ `openai` registriert. Vertex AI folgt demselben Suffix-Muster – `VERTEX_US_PROJECT`
   registriert den Provider `vertex-us`. Die Umgebungsvariablen für Vertex-Projekt und -Standort
-  müssen zum Präfix der Instanz passen: setze für eine Instanz mit Suffix wie
+  müssen zum Präfix der Instanz passen: Setze für eine Instanz mit Suffix wie
   `VERTEX_US_PROJECT` auch `VERTEX_US_LOCATION` und alle weiteren Einstellungen mit Suffix für
   diese Instanz, statt der generischen `VERTEX_PROJECT` / `VERTEX_LOCATION`. `VERTEX_AUTH_TYPE`
   verwendet standardmäßig Application Default Credentials (`gcp_adc`).
@@ -360,14 +360,14 @@ hat, und leitet alles andere genau so weiter, wie der Provider es gesendet hat.
   Nutzungs-Timings `queue_time` / `prompt_time` / `completion_time` sowie DeepSeeks
   `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` erreichen den Client unverändert – über
   diese Durchreichung erhältst du Provider-eigene Extras, ohne auf ein GoModel-Release zu warten.
-  lies Cache-Treffer aus dem portablen `usage.prompt_tokens_details.cached_tokens`, wenn du
+  Lies Cache-Treffer aus dem portablen `usage.prompt_tokens_details.cached_tokens`, wenn du
   Provider-unabhängigen Code wünschen. Siehe [ADR-0011](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0011-field-forwarding-on-translated-paths.md).
 - **Streams enthalten ein abschließendes `usage`, auch wenn du es nicht angefordert hast.** Bei
   aktivierter Nutzungserfassung fügt GoModel jedem Streaming-Request
   `stream_options.include_usage` hinzu, um den Aufruf bepreisen zu können, und der Usage-Chunk des
   Providers wird unverändert weitergereicht; OpenAIs eigene API lässt die Nutzung weg, sofern der
   Client sie nicht anfordert. Die meisten Provider sende als separaten abschließenden Chunk
-  mit leerem `choices`-Array, DeepSeek hängt sie an seinen letzten Content-Chunk an. ignoriere
+  mit leerem `choices`-Array, DeepSeek hängt sie an seinen letzten Content-Chunk an. Ignoriere
   das Feld, oder setze `ENFORCE_RETURNING_USAGE_DATA=false`, damit GoModel es nicht mehr
   anfordert – auf Kosten von Nutzungsdatensätzen für gestreamte Requests bei Providern, die die
   Nutzung nur auf Anforderung melden.
@@ -428,7 +428,7 @@ Abschnitt **Providers Overview** der Seite **Overview**.
 Die Status-Pill jeder Karte kombiniert zwei Signale – **Modellerkennung** (lässt sich das
 Modellinventar des Providers abrufen?) und **Request-Zustand** (sind echte Requests über das
 Gateway erfolgreich?). Signale aus echtem Traffic können einen Status nur verschlechtern und
-verdecken nie einen Fehler bei der Modellerkennung. fahre mit der Maus über die Pill, um den
+verdecken nie einen Fehler bei der Modellerkennung. Fahre mit der Maus über die Pill, um den
 Grund der Einstufung und den letzten Fehler zu sehen.
 
 | Pill | Bedeutung |
@@ -456,7 +456,7 @@ klappe eine Karte auf (über den Pfeilstreifen unten oder den abschnittsweiten S
 - **Models (Recent Traffic)** – Anzahl der Requests/Fehler pro Modell. Ein Modell mit mindestens
   3 Fehlern, die die Hälfte oder mehr seiner Requests im Zeitfenster ausmachen, wird rot markiert –
   so wird ein einzelnes defektes Modell bei einem ansonsten gesunden Provider erkannt, was die
-  Modellerkennung allein nicht sehen kann. fahre mit der Maus über eine Zeile, um die letzte
+  Modellerkennung allein nicht sehen kann. Fahre mit der Maus über eine Zeile, um die letzte
   Fehlermeldung des Modells zu sehen. Eine `200`-Response ohne Choices, ohne Output oder ohne
   Token-Nutzung zählt hier ebenfalls als Fehler.
 

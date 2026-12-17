@@ -1,6 +1,6 @@
 ---
 title: "Ollama"
-description: "verwende eine GoModel-Instanz mit mehreren Ollama-Providern über Umgebungsvariablen mit Suffix und provider-qualifizierte Modell-IDs."
+description: "Verwende eine GoModel-Instanz mit mehreren Ollama-Providern über Umgebungsvariablen mit Suffix und provider-qualifizierte Modell-IDs."
 icon: "network"
 keywords: ["Ollama", "lokale Modelle", "local models", "self-hosted", "mehrere Provider", "multiple providers"]
 ---
@@ -17,11 +17,11 @@ GOMODEL_MASTER_KEY=change-me
 ```
 
 `OLLAMA_A_BASE_URL` registriert den Provider `ollama-a`; `OLLAMA_B_BASE_URL`
-registriert `ollama-b`. verwende pro Instanz unterschiedliche Ports oder
+registriert `ollama-b`. Verwende pro Instanz unterschiedliche Ports oder
 Hostnamen.
 
 <Tip>
-  füge unter Linux dem Befehl `docker run` die Option
+  Füge unter Linux dem Befehl `docker run` die Option
   `--add-host=host.docker.internal:host-gateway` hinzu, damit der Container Ollama
   auf dem Host erreichen kann.
 </Tip>
@@ -96,14 +96,14 @@ console.log(completion.choices[0].message.content);
 
 `GET /v1/models` liefert provider-qualifizierte IDs wie `ollama-a/llama3.2` und
 `ollama-b/llama3.2`. Ein reiner Modellname wird zu dem Provider geroutet, der ihn in
-der Registrierungsreihenfolge als Erster bereitstellt — verwende die
+der Registrierungsreihenfolge als Erster bereitstellt — Verwende die
 qualifizierte Form, um explizit auszuwählen.
 
 ## Wann YAML dennoch hilft
 
-greife nur dann zur `config.yaml`, wenn generierte Namen wie `ollama-a` nicht
+Greife nur dann zur `config.yaml`, wenn generierte Namen wie `ollama-a` nicht
 ausreichen oder wenn du Einstellungen zur Ausfallsicherheit pro Provider
-überschreiben möchten:
+überschreiben möchtest:
 
 ```yaml
 providers:

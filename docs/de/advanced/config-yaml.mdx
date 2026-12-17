@@ -304,7 +304,7 @@ Secrets werden nicht geschrieben. Jedes erscheint mit seiner Herkunft:
 | ------------- | ----------- |
 | Eine [Secret-Referenz](/de/advanced/secret-references) (`${file:/run/secrets/openai}`, `${vault:...}`) | Dieselbe Referenz |
 | Eine Umgebungsvariable (`OPENAI_API_KEY=sk-...` oder `${OPENAI_API_KEY}` in `config.yaml`) | `${env:OPENAI_API_KEY}` |
-| Ein literaler Wert (in `config.yaml` oder im Dashboard eingegeben) | `${env:NAME}`, mit dem Kommentar `# secret not exported: set NAME` |
+| Ein literaler Wert (in `config.yaml` oder im Dashboard eingegeben) | `${env:NAME}`; wenn keine passende Umgebungsvariable existiert, mit dem Kommentar `# secret not exported: set NAME`. Enthält eine existierende Variable bereits denselben Wert, wird sie ohne diesen Kommentar verwendet. |
 
 ```yaml
 server:
@@ -324,7 +324,8 @@ Verbindungszeichenfolgen, die Werte von Zugangsdaten-Flags in MCP-`args`
 Secret markiert. Unter `extensions:`, in Plugin-Einstellungen und in Maps wie
 `resource_attributes` zählt jeder String unter einem Schlüssel, der Zugangsdaten
 benennt (`token`, `api_key`, `password`, `auth`, ...), ebenfalls als Secret. Das
-gilt auch für jeden anderen Text, der den Wert eines Secrets, ein `Bearer`-Token
+gilt auch für jeden anderen Text, der den Wert eines mindestens acht Bytes
+langen Secrets, ein `Bearer`-Token
 oder eine Zugangsdaten-Zuweisung wie `password=...` enthält. In Plugin-Einstellungen
 und unter `extensions:` ist der Wert einer Header-Zeile `Name: value` dann
 eines, wenn der Name Zugangsdaten benennt (`X-Proxy-Key: ...`) oder der Wert ein

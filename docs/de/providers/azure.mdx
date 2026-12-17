@@ -1,7 +1,7 @@
 ---
 title: "Azure OpenAI: Deployment-URLs und api-version"
 sidebarTitle: "Azure OpenAI"
-description: "konfiguriere Azure OpenAI und Azure AI Foundry in GoModel mit v1- oder Deployment-basierten URLs."
+description: "Konfiguriere Azure OpenAI und Azure AI Foundry in GoModel mit v1- oder Deployment-basierten URLs."
 icon: "/brand/azure.svg"
 keywords: ["Azure OpenAI", "Azure AI Foundry", "openai/v1", "Azure-Endpunkt", "azure endpoint", "Deployment-Name", "deployment name", "api-version", "api_version", "Provider-Einrichtung", "provider setup"]
 ---
@@ -34,7 +34,7 @@ providers:
 
 Endpunkte von Azure AI Foundry wie
 `https://proj1-resource.services.ai.azure.com/openai/v1/responses` verwenden die
-unversionierte v1-API. setze die Base-URL auf alles bis einschließlich `/openai/v1`:
+unversionierte v1-API. Setze die Base-URL auf alles bis einschließlich `/openai/v1`:
 
 ```bash
 AZURE_API_KEY=...
@@ -43,7 +43,7 @@ AZURE_BASE_URL=https://proj1-resource.services.ai.azure.com/openai/v1
 
 Bei einer `/openai/v1`-Base-URL sendet GoModel standardmäßig kein
 `api-version`, und das `model` im Request-Body wählt das Deployment, sodass ein
-Provider alle Deployments der Ressource abdeckt. lasse `AZURE_API_VERSION`
+Provider alle Deployments der Ressource abdeckt. Lasse `AZURE_API_VERSION`
 (und `api_version` im YAML oben) leer; setze `preview` nur, um
 Preview-Features zu aktivieren. Klassische
 URLs `https://your-resource.openai.azure.com/openai/v1` funktionieren genauso.
@@ -51,7 +51,7 @@ Realtime-Sitzungen verwenden den GA-Websocket `/openai/v1/realtime?model=<deploy
 
 `/openai/v1/models` listet die Modelle der Ressource, daher wird ein Deployment,
 das wie sein Modell heißt (Standard in Foundry), direkt geroutet. Eigene
-Deployment-Namen trage in `AZURE_MODELS` ein und setzen
+Deployment-Namen trage in `AZURE_MODELS` ein und setze
 `AZURE_MODELS_MODE=merge`, damit sie neben den erkannten Modellen bestehen
 bleiben (siehe [Modellmodi](/de/advanced/config-yaml#modellmodi)).
 
@@ -149,9 +149,9 @@ Form der `AZURE_BASE_URL`:
 
 GoModel wählt die API pro Deployment: Ein Deployment, das der Modellkatalog von
 GoModel als Chat-Modell beschreibt, etwa `gpt-6-luna`, geht an die Decisions API,
-jedes andere an System One. nenne das `gpt-6-luna`-Deployment `gpt-6-luna`.
+jedes andere an System One. Nenne das `gpt-6-luna`-Deployment `gpt-6-luna`.
 
-Azure lehnt Deployment-Namen ab, die `Microsoft` enthalten. nenne das
+Azure lehnt Deployment-Namen ab, die `Microsoft` enthalten. Nenne das
 Microsoft-Decision-1-Deployment daher zum Beispiel `ms-decision-1` und liste
 es auf, damit GoModel es routen kann:
 
@@ -187,7 +187,7 @@ Kontingent, beantrage also Kontingent, bevor du sie bereitstellst.
 
 ## Mehrere Deployments
 
-Jedes Azure-Deployment ist ein eigener Endpunkt. registriere sie über
+Jedes Azure-Deployment ist ein eigener Endpunkt. Registriere sie über
 Umgebungsvariablen mit Suffix als separate Provider:
 
 ```bash
@@ -210,8 +210,8 @@ stattdessen eine [v1-Base-URL](#azure-ai-foundry-v1-api).
   sodass eine einzige `AZURE_BASE_URL` sowohl Chat- als auch
   Ressourcen-Aufrufe abdeckt.
 - `AZURE_API_VERSION` ist bei Deployment-bezogenen URLs standardmäßig
-  `2024-10-21` und wird bei v1-URLs nicht gesendet. setze es nur, wenn du
-  eine andere stabile oder Preview-Version benötigen – zum Beispiel eine neuere
+  `2024-10-21` und wird bei v1-URLs nicht gesendet. Setze es nur, wenn du
+  eine andere stabile oder Preview-Version benötigst – zum Beispiel eine neuere
   Version der Responses API.
 
 ## Fehlerbehebung
@@ -223,7 +223,7 @@ stattdessen eine [v1-Base-URL](#azure-ai-foundry-v1-api).
   muss der Deployment-Name sein, nicht das zugrunde liegende Basismodell.
 - **`unsupported api version`** – erhöhe `AZURE_API_VERSION` auf eine
   Version, die das aufgerufene Feature unterstützt. Neuere Features der
-  Responses API erfordern aktuelle Preview-Versionen. lasse es bei
+  Responses API erfordern aktuelle Preview-Versionen. Lasse es bei
   v1-Base-URLs leer oder verwende `preview`.
 - **`404` bei Azure AI Foundry** – Die Base-URL muss auf `/openai/v1` enden,
   nicht auf dem vollständigen Endpunkt (`/openai/v1/responses`) oder der

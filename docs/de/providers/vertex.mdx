@@ -1,6 +1,6 @@
 ---
 title: "Google Vertex AI"
-description: "konfiguriere Gemini und Claude auf Google Vertex AI in GoModel, einschließlich ADC- und Service-Account-Authentifizierung, Regionen sowie nativem, OpenAI-kompatiblem oder Anthropic-Routing."
+description: "Konfiguriere Gemini und Claude auf Google Vertex AI in GoModel, einschließlich ADC- und Service-Account-Authentifizierung, Regionen sowie nativem, OpenAI-kompatiblem oder Anthropic-Routing."
 icon: "/brand/vertex.svg"
 keywords: ["Google Vertex AI", "Gemini", "ADC", "Service-Account", "service account", "Provider-Einrichtung"]
 ---
@@ -74,7 +74,7 @@ Die Standard-Basen werden aus Projekt und Standort abgeleitet:
 Ein im Dashboard gespeicherter Provider nutzt die Application Default Credentials
 des Hosts oder eine Service-Account-Datei auf dem Host nur für Googles
 Vertex-AI-Endpunkte: `aiplatform.googleapis.com`, `{location}-aiplatform.googleapis.com`
-und `aiplatform.{location}.rep.googleapis.com`, jeweils über HTTPS. speichere
+und `aiplatform.{location}.rep.googleapis.com`, jeweils über HTTPS. Speichere
 für jede andere Base URL, etwa einen Proxy oder einen Private-Service-Connect-Endpunkt,
 den Auth-Typ `gcp_service_account` und Service-Account-JSON mit dem Provider. Für Provider, die in `config.yaml` oder über
 Umgebungsvariablen deklariert sind, gilt diese Einschränkung nicht.
@@ -114,7 +114,12 @@ VERTEX_LABELS=team=search,environment=prod
 ```
 
 - Standardmäßig werden keine Labels gesendet.
-- Labels erfordern `api_mode: native`; Aufrufe gehen sonst ohne sie heraus. Mit gesetzten Labels schlägt ein Provider im Modus `anthropic` jeden Request mit einem Konfigurationsfehler fehl. Im Modus `openai_compatible` schlagen Chat-, Responses-, Bild- und Modelllisten-Requests fehl; Embeddings funktionieren weiterhin.
+- Labels erfordern `api_mode: native`. In anderen Modi werden die betroffenen
+  Requests abgelehnt, statt ohne Labels gesendet zu werden. Mit gesetzten
+  Labels schlägt ein Provider im Modus `anthropic` jeden Request mit einem
+  Konfigurationsfehler fehl. Im Modus `openai_compatible` schlagen Chat-,
+  Responses-, Bild- und Modelllisten-Requests fehl; Embeddings funktionieren
+  weiterhin.
 - Embeddings und Imagen-Aufrufe tragen in keinem Modus Labels.
 - Vertex AI prüft jedes Label gegen die [Label-Anforderungen](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) und lehnt Requests mit ungültigen Labels ab. Labels werden nur für Pay-as-you-go-Requests an Cloud Billing weitergegeben, nicht für Provisioned Throughput.
 
@@ -127,7 +132,7 @@ authentifiziert mit denselben ADC- oder Service-Account-Credentials.
 
 Die Base-URL kann die `/endpoints/openapi`- oder `/publishers/google`-URL sein, die du bereits
 verwendest; GoModel leitet daraus die `/publishers/anthropic`-URL ab. Vertex listet Claude-Modelle
-nicht pro Projekt auf, führe sie daher unter `models` auf. verwende die Modell-ID von der
+nicht pro Projekt auf, führe sie daher unter `models` auf. Verwende die Modell-ID von der
 Model-Garden-Karte.
 
 ```yaml

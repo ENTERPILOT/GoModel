@@ -92,7 +92,7 @@ Request bedient, wird die Session auf dieses Ziel neu gepinnt und bleibt dort,
 auch wenn das ursprüngliche Ziel wieder verfügbar wird; so behält sie den
 Prompt-Cache, den sie erwärmt hat, statt zu einem kalten zurückzukehren. Wenn
 zwei gleichzeitige Requests einer Session auf verschiedene Ziele ausweichen,
-die Session legt sich auf eines der beiden fest.
+legt sich die Session auf eines der beiden fest.
 
 Bei der Strategie `failover` beginnt eine Session ohne Pin beim ersten
 verfügbaren Ziel, und das erste Ziel wird nie gepinnt. Eine Session wird auf
@@ -120,7 +120,8 @@ schützen soll. Siehe [Intelligentes Routing](/de/pro/intelligent-routing).
 Die Affinität ist standardmäßig bei jeder Strategie aktiviert und kann pro
 Weiterleitung deaktiviert werden. Das schaltet Pinning aus und stellt die
 zustandslose Wahl der Strategie wieder her – bei `strategy: failover` also das
-erste verfügbare Ziel bei jedem Request:
+erste verfügbare Ziel bei jedem Request, bei `round_robin` rotiert die Auswahl
+weiterhin und bei `cost` wird weiterhin das günstigste Ziel gewählt:
 
 ```yaml
 virtual_models:
@@ -239,7 +240,7 @@ Header mit Zugangsdaten (`Authorization`, API-Key-Header, …) werden als
 Session-Quellen abgelehnt, da die Session-ID in Request-Log- und Nutzungsdatensätzen
 gespeichert wird.
 
-**Wann sich die Standardwerte ändern sollten:** setze
+**Wann sich die Standardwerte ändern sollten:** Setze
 `SESSION_AUTO_DETECT=false`, wenn nur explizit gekennzeichnete Sessions
 gruppiert werden sollen; setze `session_affinity: false` bei einer
 Weiterleitung, wenn dir eine strikte Lastverteilung wichtiger ist als

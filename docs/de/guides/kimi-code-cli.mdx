@@ -1,6 +1,6 @@
 ---
 title: "GoModel & Kimi Code CLI"
-description: "leite Kimi Code CLI ohne api.json-Registry-URL über GoModel, konfiguriere ein Modellprofil und prüfe Prompts und Tool-Aufrufe."
+description: "Leite Kimi Code CLI ohne api.json-Registry-URL über GoModel, konfiguriere ein Modellprofil und prüfe Prompts und Tool-Aufrufe."
 icon: "terminal"
 keywords: ["Kimi Code", "Kimi Code CLI", "Kimi CLI", "api.json", "Coding-Agent", "coding agent", "Einrichtungsanleitung", "setup guide"]
 ---
@@ -21,8 +21,8 @@ OpenAI-kompatibles Setup.
 
 GoModel stellt seinen Modellkatalog unter `/v1/models` bereit, diese Response
 verwendet aber das Format der OpenAI-Modellliste und nicht Kimis
-Custom-Registry-Format. füge `http://localhost:8080/v1/models` nicht in
-Kimis `api.json`-Abfrage ein. verlasse diese Abfrage und verwende
+Custom-Registry-Format. Füge `http://localhost:8080/v1/models` nicht in
+Kimis `api.json`-Abfrage ein. Verlasse diese Abfrage und verwende
 stattdessen die unten beschriebene direkte Konfiguration.
 
 <Note>
@@ -33,9 +33,9 @@ stattdessen die unten beschriebene direkte Konfiguration.
 ## Bevor du beginnst
 
 - installiere [Kimi Code CLI](https://moonshotai.github.io/kimi-cli/en/guides/getting-started.html).
-- wähle einen GoModel-Master-Key für die Administration des Gateways,
+- Wähle einen GoModel-Master-Key für die Administration des Gateways,
   zum Beispiel `change-me`.
-- stelle sicher, dass GoModel Upstream-Zugangsdaten für das gewünschte
+- Stelle sicher, dass GoModel Upstream-Zugangsdaten für das gewünschte
   Modell hat.
 
 ## 1. GoModel starten
@@ -51,21 +51,21 @@ docker run --rm -p 8080:8080 \
 ```
 
 `GOMODEL_MASTER_KEY` sind die Bootstrap- und Administrator-Zugangsdaten des
-Gateways. lege ihn nicht in Kimis dauerhafter Konfiguration ab.
+Gateways. Lege ihn nicht in Kimis dauerhafter Konfiguration ab.
 `OPENAI_API_KEY` gehört zu GoModel und wird nur für den Upstream-Request
 verwendet.
 
 ## 2. Einen eigenen API-Key für Kimi anlegen
 
-öffne das GoModel-Dashboard unter
+Öffne das GoModel-Dashboard unter
 [http://localhost:8080/admin/dashboard](http://localhost:8080/admin/dashboard)
-und melde sich mit `GOMODEL_MASTER_KEY` an. gehe zu
+und melde dich mit `GOMODEL_MASTER_KEY` an. Gehe zu
 `API Keys -> Create API Key` und dann:
 
-1. nenne den Key `kimi-code`.
-2. setze **User Path** auf `/agents/kimi`.
-3. lasse **Dashboard access** deaktiviert.
-4. lege den Key an und kopiere den Wert `sk_gom_...`. Er wird nur
+1. Nenne den Key `kimi-code`.
+2. Setze **User Path** auf `/agents/kimi`.
+3. Lasse **Dashboard access** deaktiviert.
+4. Lege den Key an und kopiere den Wert `sk_gom_...`. Er wird nur
    einmal angezeigt.
 
 Der gebundene User Path gibt Kimi einen eigenen Bereich für Nutzung und
@@ -97,13 +97,13 @@ curl -s http://localhost:8080/v1/models \
 ```
 
 Diese Anleitung verwendet `openai/gpt-5-mini` mit einem Kontextfenster von
-400.000 Tokens und einem Ausgabelimit von 128.000 Tokens. verwende
+400.000 Tokens und einem Ausgabelimit von 128.000 Tokens. Verwende
 bevorzugt eine Provider-qualifizierte ID aus dieser Response, damit GoModel
 den Request an den vorgesehenen Provider routet.
 
 ## 4. Kimi Code CLI konfigurieren
 
-öffne `~/.kimi/config.toml` und füge Folgendes hinzu:
+Öffne `~/.kimi/config.toml` und füge Folgendes hinzu:
 
 ```toml
 default_model = "gomodel/gpt-5-mini"
@@ -128,14 +128,14 @@ der exakte Selektor, den Kimi an GoModel sendet.
   Kimi liest gewöhnliche Provider-Zugangsdaten wie `OPENAI_API_KEY` für
   dauerhaft konfigurierte Provider nicht automatisch aus deiner Shell. In dieser
   Datei muss `api_key` den eigens angelegten verwalteten GoModel-Key enthalten,
-  nicht den Master-Key und keinen Key eines Upstream-Providers. schränke
+  nicht den Master-Key und keinen Key eines Upstream-Providers. Schränke
   den Zugriff mit `chmod 600 ~/.kimi/config.toml` ein.
 </Warning>
 
 Verwende den von GoModel zurückgegebenen Wert `context_window` als
 `max_context_size`, wenn du ein anderes Modell konfigurierst. Die Fähigkeit
 `thinking` und `default_thinking = true` passen zum hier verwendeten
-Reasoning-Modell. passe Kimis Fähigkeiten an, wenn du ein anderes Modell
+Reasoning-Modell. Passe Kimis Fähigkeiten an, wenn du ein anderes Modell
 verwendest.
 
 Läuft GoModel auf einem anderen Host, ersetze `localhost:8080`. Behalte
@@ -143,7 +143,7 @@ Läuft GoModel auf einem anderen Host, ersetze `localhost:8080`. Behalte
 
 ## 5. Das Setup prüfen
 
-prüfe die installierte Kimi-Version:
+Prüfe die installierte Kimi-Version:
 
 ```bash
 kimi --version
@@ -175,13 +175,13 @@ tool-ok
 
 ## 6. Den Datenverkehr in GoModel prüfen
 
-öffne die Seite „Anfragen“ im GoModel-Dashboard:
+Öffne die Seite „Anfragen“ im GoModel-Dashboard:
 
 [http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
 
-prüfe anhand des Request-Logs, dass Kimi Streaming-Requests an
+Prüfe anhand des Request-Logs, dass Kimi Streaming-Requests an
 `POST /v1/chat/completions` sendet und dass GoModel sie an den gewählten
-Provider routet. melde sich mit dem Master-Key oder einem separaten
+Provider routet. Melde dich mit dem Master-Key oder einem separaten
 verwalteten Key mit Dashboard-Zugriff an; der Kimi-Key kann diese Seite
 absichtlich nicht öffnen.
 
@@ -189,14 +189,14 @@ absichtlich nicht öffnen.
 
 ### Kimi fragt nach einer `api.json`-URL
 
-Du hast Kimis Import-Ablauf für eine Custom Registry gewählt. brich ihn
+Du hast Kimis Import-Ablauf für eine Custom Registry gewählt. Brich ihn
 ab und bearbeite `~/.kimi/config.toml` wie oben gezeigt. GoModel benötigt
 keinen Registry-Endpunkt, damit Kimi funktioniert.
 
 ### `401 Unauthorized`
 
 Stelle sicher, dass Kimis `api_key` mit dem aktiven verwalteten Key
-`sk_gom_...` übereinstimmt, der für Kimi angelegt wurde. trage weder den
+`sk_gom_...` übereinstimmt, der für Kimi angelegt wurde. Trage weder den
 Master-Key noch einen Key eines Upstream-Providers in Kimis Konfiguration ein.
 
 ### `reasoning_effort` wird abgelehnt

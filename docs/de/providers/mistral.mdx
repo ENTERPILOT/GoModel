@@ -1,6 +1,6 @@
 ---
 title: "Mistral AI"
-description: "konfiguriere Mistral AI (La Plateforme) in GoModel, inklusive Reasoning-Modellen und wie Thinking-Output für Chat-Clients normalisiert wird."
+description: "Konfiguriere Mistral AI (La Plateforme) in GoModel, inklusive Reasoning-Modellen und wie Thinking-Output für Chat-Clients normalisiert wird."
 icon: "sparkles"
 keywords: ["Mistral", "La Plateforme", "reasoning", "thinking", "Provider-Einrichtung"]
 ---
@@ -100,8 +100,8 @@ nicht enthält. GoModel gibt die Chunks deshalb unverändert zurück, statt sie 
 }
 ```
 
-Die Chunks stehen in der Reihenfolge, in der Mistral sie gesendet hat. deine Position im Text
-bleibt nicht erhalten, und `annotations` bleibt leer. In Responses liegen sie in
+Die Chunks stehen in der Reihenfolge, in der Mistral sie gesendet hat. Die Position der
+Chunks im Text bleibt nicht erhalten, und `annotations` bleibt leer. In Responses liegen sie in
 [`extra_content`](/de/advanced/extra-content), weil Clients Output-Items unverändert
 zurückspielen und OpenAI ein Item mit einem unbekannten Member ablehnt: GoModel entfernt
 `extra_content.mistral` aus jedem Request, ein zurückgespieltes Item ist also bei jedem
@@ -150,7 +150,7 @@ MISTRAL_MODELS=mistral-large-4-0,mistral-small-2603,mistral-embed
 
 GoModels `GET /v1/models` ist eine Gateway-weite Liste (die sichtbaren Modelle aller
 konfigurierten Provider, nicht nur die dieses). Was dieser Provider bedient, folgt seinem
-Models-Modus, kann also eine Teilmenge des Bestands deines Mistral-Kontos sein. rufe eines
+Models-Modus, kann also eine Teilmenge des Bestands deines Mistral-Kontos sein. Rufe eines
 seiner Modelle direkt über den OpenAI-kompatiblen Endpunkt `/v1/chat/completions` auf:
 
 ```yaml

@@ -1,6 +1,6 @@
 ---
 title: "Google Gemini"
-description: "konfiguriere Google Gemini über AI Studio in GoModel, wähle natives oder OpenAI-kompatibles Routing und verstehen das Verhalten von image_url."
+description: "Konfiguriere Google Gemini über AI Studio in GoModel, wähle natives oder OpenAI-kompatibles Routing und verstehe das Verhalten von image_url."
 icon: "sparkles"
 keywords: ["Google Gemini", "AI Studio", "native Gemini API", "Provider-Einrichtung", "provider setup"]
 ---
@@ -11,7 +11,7 @@ auf Vertex AI von Google Cloud siehe den
 
 Standardmäßig routet GoModel Gemini-Requests für Chat, Responses, Embeddings
 und [Bilder](/de/advanced/images-api) über die nativen APIs von Gemini
-(`generateContent`, `batchEmbedContents`, Imagen `predict`). wechsle zum
+(`generateContent`, `batchEmbedContents`, Imagen `predict`). Wechsle zum
 OpenAI-kompatiblen Endpunkt, wenn du Kompatibilitätsverhalten benötigst, das
 der native Adapter noch nicht implementiert (insbesondere entfernte
 `image_url`-Werte).
@@ -36,7 +36,7 @@ providers:
 <Note>
   `USE_GOOGLE_GEMINI_NATIVE_API` wird weiterhin als veralteter globaler
   Schalter berücksichtigt, wenn `GEMINI_API_MODE` pro Provider nicht gesetzt
-  ist. verwende bevorzugt `GEMINI_API_MODE`.
+  ist. Verwende bevorzugt `GEMINI_API_MODE`.
 </Note>
 
 Der native AI-Studio-Modus kann außerdem GoModels Prompt-Cache-Pläne nach dem
@@ -132,7 +132,7 @@ Completions im `delta.images` eines Chunks, in der Responses API als fertiges
 Item `image_generation_call`. Ein Upstream-Stream-Event, das ein ganzes Bild als
 Base64 enthält, darf bis zu 32 MiB groß sein; Stream-Plugins halten
 standardmäßig höchstens 4 MiB, daher beendet ein größeres Bild einen Stream, der
-durch sie läuft. fordere 2K- und 4K-Bilder ohne Streaming an, wenn solche
+durch sie läuft. Fordere 2K- und 4K-Bilder ohne Streaming an, wenn solche
 Plugins aktiv sind.
 
 Jedes Bild umfasst mehrere Megabyte Base64. Request-Logs erfassen höchstens 1 MB
@@ -233,7 +233,7 @@ funktioniert:
 Dasselbe `extra_content`-Element erscheint bei gestreamten
 `tool_calls`-Deltas, bei `function_call`-Ausgabeelementen der Responses API,
 bei `tool_use`-Blöcken der Anthropic Messages API und (bei reinen
-Text-Turns) an der Assistant-Nachricht selbst. sende es unverändert
+Text-Turns) an der Assistant-Nachricht selbst. Sende es unverändert
 zurück; nur der erste Aufruf eines parallelen Batches trägt eine Signatur.
 Andere Provider sehen es nie; die gemeinsame Konvention ist unter
 [Extra Content, Thinking-Blöcke und Thought Signatures](/de/advanced/extra-content)
@@ -302,7 +302,7 @@ Gemini bietet keine Möglichkeit, einen Turn auf einen einzigen
 Funktionsaufruf zu beschränken, und das Benennen eines einzelnen Tools hilft
 nicht: Gemini kann dieselbe Funktion in einem Turn mehrfach aufrufen. Wenn
 `parallel_tool_calls: false` (oder Anthropics `disable_parallel_tool_use`)
-wichtig ist, behandle oder verwerfe die zusätzlichen Aufrufe in deinem
+wichtig ist, behandle oder verwirf die zusätzlichen Aufrufe in deinem
 Client.
 
 Eine `allowed_tools`-Auswahl mit leerer `tools`-Liste wird mit 400 abgelehnt,
@@ -343,12 +343,12 @@ Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
   wird automatisch erkannt.
 - **Audio ist PCM16 mono mit 24 kHz** in beide Richtungen, wie bei OpenAI. Ein `session.update`,
   das ein anderes Format verlangt, erhält ein `error`-Event.
-- **Das Quelltranskript ist optional**, wie bei OpenAI: setze
+- **Das Quelltranskript ist optional**, wie bei OpenAI: Setze
   `session.audio.input.transcription` auf ein Objekt, um `session.input_transcript.delta` zu
   erhalten. Gemini transkribiert mit dem Übersetzungsmodell selbst, das dort genannte `model` wird
   nicht verwendet.
 - **`session.close` wartet nicht auf die restliche Übersetzung.** Gemini signalisiert nicht, wann es
-  fertig ist, daher wird `session.closed` sofort gesendet. sende vor dem Schließen ein bis zwei
+  fertig ist, daher wird `session.closed` sofort gesendet. Sende vor dem Schließen ein bis zwei
   Sekunden Stille, um das Ende der Übersetzung zu erhalten.
 - **Deltas enthalten kein `elapsed_ms`**, und Einstellungen zur Rauschunterdrückung werden nicht
   angewendet.

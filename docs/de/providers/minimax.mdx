@@ -1,6 +1,6 @@
 ---
 title: "MiniMax"
-description: "konfiguriere MiniMax in GoModel: Chat-Modelle, Behandlung von temperature und natives Text-to-Speech über den Standard-Audio-Endpunkt."
+description: "Konfiguriere MiniMax in GoModel: Chat-Modelle, Behandlung von temperature und natives Text-to-Speech über den Standard-Audio-Endpunkt."
 icon: "audio-waveform"
 keywords: ["MiniMax", "Text-to-Speech", "text-to-speech", "TTS", "t2a_v2", "Provider-Einrichtung", "provider setup"]
 ---
@@ -40,7 +40,7 @@ Videoeingaben auf `/v1/chat/completions`, auch bei Streaming-Requests:
 
 Das Gateway behält Video-URLs und Verarbeitungseinstellungen bei. Du kannst
 eine URL, eine Base64-Data-URL oder eine bestehende MiniMax-Dateireferenz
-angeben. lade große Videos zuerst über die Files API von MiniMax hoch; das
+angeben. Lade große Videos zuerst über die Files API von MiniMax hoch; das
 Gateway lädt keine Videos hoch. Unterstützte Formate und
 Größenbeschränkungen findest du in der
 [MiniMax-Referenz zur Videoeingabe](https://platform.minimax.io/docs/api-reference/text-openai-api#multimodal-input).
@@ -133,7 +133,7 @@ await writeFile("speech.mp3", Buffer.from(await speech.arrayBuffer()));
 - `speed` unterstützt `0.5`–`2.0` (Standard `1.0`).
 
 Speech-Modelle werden von MiniMax' `/models`-Auflistung meist nicht
-zurückgegeben. trage sie daher in `MINIMAX_MODELS` ein und setze
+zurückgegeben. Trage sie daher in `MINIMAX_MODELS` ein und setze
 `MINIMAX_MODELS_MODE=merge`, damit sie neben den erkannten Modellen routbar sind
 (siehe [Modellmodi](/de/advanced/config-yaml#modellmodi)):
 
@@ -168,7 +168,7 @@ stillschweigend zu verwerfen:
 Sende einen Multipart-Request an `/v1/images/edits` mit `model=image-01`
 oder `model=image-01-live`, einem `prompt` und hochgeladenen `image`-Dateien.
 MiniMax verwendet die Bilder als Referenzporträts für Figuren; maskierte
-Bearbeitungen führt es nicht aus. verwende frontal aufgenommene Porträts
+Bearbeitungen führt es nicht aus. Verwende frontal aufgenommene Porträts
 im Format JPEG oder PNG, jeweils kleiner als 10 MB.
 
 Der Adapter sendet die Porträts als Data-URLs in `subject_reference` an

@@ -1,6 +1,6 @@
 ---
 title: "GoModel & n8n"
-description: "leite jeden Aufruf der n8n-Nodes AI Agent, LLM Chain und OpenAI mit einem einzigen Credential über GoModel und erhalte Request-Logs, Kostenerfassung und Metriken für alle deine Workflows."
+description: "Leite jeden Aufruf der n8n-Nodes AI Agent, LLM Chain und OpenAI mit einem einzigen Credential über GoModel und erhalte Request-Logs, Kostenerfassung und Metriken für alle deine Workflows."
 icon: "workflow"
 keywords: ["n8n", "AI Agent", "OpenAI-Credential", "OpenAI credential", "Base URL", "base URL", "Workflow-Automatisierung", "workflow automation", "LLM-Observability", "LLM observability", "Einrichtungsanleitung", "setup guide"]
 ---
@@ -27,7 +27,7 @@ Was du erhältst:
 
 ## 1. GoModel neben n8n ausführen
 
-führe beide Dienste in einem gemeinsamen Docker-Netzwerk aus, damit n8n GoModel über den
+Führe beide Dienste in einem gemeinsamen Docker-Netzwerk aus, damit n8n GoModel über den
 Containernamen erreicht:
 
 ```yaml docker-compose.yml
@@ -54,7 +54,7 @@ volumes:
   n8n_data:
 ```
 
-prüfe, ob GoModel deine Modelle auflistet:
+Prüfe, ob GoModel deine Modelle auflistet:
 
 ```bash
 curl -s http://localhost:8080/v1/models \
@@ -69,7 +69,7 @@ curl -s http://localhost:8080/v1/models \
 
 ## 2. Das OpenAI-Credential in n8n anlegen
 
-öffne in n8n `Settings -> Credentials -> Add credential -> OpenAI` und fülle Folgendes
+Öffne in n8n `Settings -> Credentials -> Add credential -> OpenAI` und fülle Folgendes
 aus:
 
 | Feld | Wert |
@@ -97,10 +97,10 @@ Jeder Node, der das OpenAI-Credential akzeptiert, läuft jetzt über GoModel:
 - **Embeddings OpenAI** für Vector Stores.
 - Der einfache Node **OpenAI** (Chat-, Bild- und Audio-Operationen).
 
-hänge das Credential an den Sub-Node **OpenAI Chat Model** und wähle ein Modell. Da die
+Hänge das Credential an den Sub-Node **OpenAI Chat Model** und wähle ein Modell. Da die
 Liste von GoModel stammt, kannst du im selben Node, der bisher nur OpenAI unterstützte,
 `anthropic/claude-haiku-4-5-20251001` oder `gemini/gemini-2.5-flash` auswählen. Sowohl die IDs mit
-Provider-Präfix aus der Auswahl als auch einfache IDs wie `gpt-5-mini` funktionieren. führe
+Provider-Präfix aus der Auswahl als auch einfache IDs wie `gpt-5-mini` funktionieren. Führe
 den Workflow aus und öffne anschließend das GoModel-Dashboard: Der Aufruf erscheint im
 Request-Log mit dem vollständigen Prompt, den von n8n angehängten Tool-Definitionen, der Response,
 den Tokens und den Kosten.
@@ -132,22 +132,22 @@ soll oder wenn du ein GoModel-Release verwendest, das älter ist als der unter
 Um Workflows in Nutzungsberichten zu unterscheiden, sende aus n8n einen Tagging-Header und
 deklarieren ihn in GoModel:
 
-1. setze in GoModel `TAGGING_HEADER_1=X-N8N-Workflow` (oder füge ihn im Dashboard unter
+1. Setze in GoModel `TAGGING_HEADER_1=X-N8N-Workflow` (oder füge ihn im Dashboard unter
    `Settings -> Tagging based on headers` hinzu).
-2. aktiviere im n8n-Credential **Add Custom Header** mit dem Namen `X-N8N-Workflow` und einem
+2. Aktiviere im n8n-Credential **Add Custom Header** mit dem Namen `X-N8N-Workflow` und einem
    Wert wie `invoice-triage`.
 
 Der Header-Wert wird zu einem Label für jeden Nutzungseintrag, der mit diesem Credential entsteht;
 die Ansicht „Nutzung nach Label“ im Dashboard zeigt dann Requests, Tokens und Kosten des Workflows.
 n8n normalisiert die Groß-/Kleinschreibung des Header-Namens (`X-N8n-Workflow`); GoModel gleicht
-ihn ohne Beachtung der Groß-/Kleinschreibung ab. lege ein Credential pro Workflow oder Team
+ihn ohne Beachtung der Groß-/Kleinschreibung ab. Lege ein Credential pro Workflow oder Team
 an, wenn du getrennte Labels möchtest; diese können sich denselben GoModel-API-Key teilen. Präfixe,
 Trennzeichen und wie du verhinderst, dass Header den Upstream-Provider erreichen, findest du unter
 [Labeling](/de/features/labelling).
 
 ## Andere Modell-Nodes in n8n
 
-Das n8n-Credential **Anthropic Chat Model** hat ebenfalls ein Feld **Base URL**. richte es mit
+Das n8n-Credential **Anthropic Chat Model** hat ebenfalls ein Feld **Base URL**. Richte es mit
 einem GoModel-API-Key auf `http://gomodel:8080` (ohne `/v1`), um nativen `/v1/messages`-Traffic
 über GoModel zu leiten; der Credential-Test und Tool Calls des AI Agent funktionieren (siehe
 [Anthropic Messages API](/de/advanced/anthropic-messages-api)). In den meisten Workflows ist das
@@ -157,11 +157,11 @@ oben beschriebene einzelne OpenAI-Credential einfacher, da es bereits jeden Prov
 
 | Symptom | Lösung |
 | --- | --- |
-| Credential-Test schlägt mit einem Verbindungsfehler fehl | n8n kann die Base URL nicht auflösen. prüfe das Docker-Netzwerk und verwende den Servicenamen, nicht `localhost`. |
+| Credential-Test schlägt mit einem Verbindungsfehler fehl | n8n kann die Base URL nicht auflösen. Prüfe das Docker-Netzwerk und verwende den Servicenamen, nicht `localhost`. |
 | `401 Unauthorized` in den GoModel-Logs | Der Key im n8n-Credential entspricht weder einem GoModel-API-Key noch `GOMODEL_MASTER_KEY`. |
-| Modellauswahl ist leer | In GoModel ist für dieses Modell kein Provider konfiguriert. prüfe `GET /v1/models` und die Umgebungsvariablen der Provider. |
-| `Cannot read properties of undefined (reading 'map')` bei aktiviertem **Use Responses API** | GoModel-Releases vor dem `annotations`-Fix ließen `annotations: []` in `output_text`-Teilen weg, was der OpenAI-Client von n8n voraussetzt. aktualisiere GoModel oder schalte **Use Responses API** aus. |
-| Derselbe Fehler besteht direkt nach dem Upgrade weiter | Der Response-Cache von GoModel gibt einen Body wieder, der vor dem Upgrade gespeichert wurde. ändere den Prompt oder leere den Cache. |
+| Modellauswahl ist leer | In GoModel ist für dieses Modell kein Provider konfiguriert. Prüfe `GET /v1/models` und die Umgebungsvariablen der Provider. |
+| `Cannot read properties of undefined (reading 'map')` bei aktiviertem **Use Responses API** | GoModel-Releases vor dem `annotations`-Fix ließen `annotations: []` in `output_text`-Teilen weg, was der OpenAI-Client von n8n voraussetzt. Aktualisiere GoModel oder schalte **Use Responses API** aus. |
+| Derselbe Fehler besteht direkt nach dem Upgrade weiter | Der Response-Cache von GoModel gibt einen Body wieder, der vor dem Upgrade gespeichert wurde. Ändere den Prompt oder leere den Cache. |
 | Fehler der Responses API bei Anthropic oder Gemini | entferne `conversation_id` und gehostete Tools; diese lassen sich nicht übersetzen. |
 | Antworten des Modells wirken „seltsam“ | prüfe die Guardrails von GoModel; eine `system_prompt`-Guardrail schreibt den Prompt um, den n8n sendet. |
 

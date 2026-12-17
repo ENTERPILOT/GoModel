@@ -1,6 +1,6 @@
 ---
 title: "Ausgehende Proxys"
-description: "leite den Traffic eines einzelnen Providers über einen HTTP-, HTTPS- oder SOCKS5-Proxy, während die übrigen die gatewayweiten Proxy-Einstellungen behalten."
+description: "Leite den Traffic eines einzelnen Providers über einen HTTP-, HTTPS- oder SOCKS5-Proxy, während die übrigen die gatewayweiten Proxy-Einstellungen behalten."
 icon: "route"
 keywords: ["Proxy", "proxy", "SOCKS5", "HTTP proxy", "HTTP-Proxy", "egress", "ausgehender Traffic", "HTTPS_PROXY", "geo-restricted", "Geoblocking", "static IP", "statische IP"]
 ---
@@ -56,13 +56,13 @@ gesendet, und das Gateway behält den gespeicherten Wert bei.
 ## Ein Proxy pro API-Schlüssel
 
 Ein Provider mit [mehreren API-Schlüsseln](/de/providers/key-rotation) sendet
-jeden Schlüssel über denselben Proxy. gib einem Schlüssel einen eigenen
+jeden Schlüssel über denselben Proxy. Gib einem Schlüssel einen eigenen
 Proxy, wenn die Schlüssel zu verschiedenen Konten gehören, die jeweils über eine
 eigene Adresse ausgehen müssen, zum Beispiel zwei Konten mit getrennten
 IP-Allowlists. Ein Provider deckt dann alle Konten ab, mit einer Modellliste und
 einem Satz Budgets.
 
-schreibe `proxy_url` in der `config.yaml` als Liste statt als einzelne
+Schreibe `proxy_url` in der `config.yaml` als Liste statt als einzelne
 URL. Sie nennt die Proxys in der Reihenfolge von `api_keys`:
 
 ```yaml
@@ -90,7 +90,7 @@ GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
 ```
 
 - Eine einzelne URL ist der Proxy aller Schlüssel; eine Liste bedeutet einen
-  Proxy pro Schlüssel, auch wenn sie nur einen Eintrag enthält. lasse den
+  Proxy pro Schlüssel, auch wenn sie nur einen Eintrag enthält. Lasse den
   Eintrag eines Schlüssels ohne eigenen Proxy leer (`""`). Die Liste gehört
   paarweise zu `api_keys`, trage daher alle Schlüssel dort ein statt
   unter `api_key`.

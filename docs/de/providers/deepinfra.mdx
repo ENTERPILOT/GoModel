@@ -1,6 +1,6 @@
 ---
 title: "DeepInfra"
-description: "konfiguriere DeepInfra in GoModel für Chat, Responses, Embeddings, Bilder, Audio und Batches."
+description: "Konfiguriere DeepInfra in GoModel für Chat, Responses, Embeddings, Bilder, Audio und Batches."
 icon: "server"
 keywords: ["DeepInfra", "offene Modelle", "open models", "Provider-Einrichtung", "provider setup", "Batches", "Bilder", "images", "Audio"]
 ---
@@ -74,11 +74,11 @@ Modellen wie Qwen3 ab.
   GoModel diese Requests über Chat Completions, wo `json_schema` und `json_object`
   funktionieren.
 - **Sprachausgabe standardmäßig als MP3.** DeepInfra antwortet mit WAV, wenn `response_format`
-  fehlt; GoModel sendet stattdessen den Standardwert von OpenAI (`mp3`). setze
+  fehlt; GoModel sendet stattdessen den Standardwert von OpenAI (`mp3`). Setze
   `response_format` explizit, um ein anderes Format zu erhalten.
 - **Bildpreise gelten pro Bildeinheit.** DeepInfra führt Bildpreise pro Bildeinheit auf, und
   GoModel erfasst diesen Tarif als Preis pro Bild. Die Kostenerfassung ist für Modelle, die
   DeepInfra nach Größe oder Schrittzahl abrechnet, nur näherungsweise.
-- **Passthrough muss aktiviert werden.** füge `deepinfra` zu `ENABLED_PASSTHROUGH_PROVIDERS`
+- **Passthrough muss aktiviert werden.** Füge `deepinfra` zu `ENABLED_PASSTHROUGH_PROVIDERS`
   hinzu, um `/p/deepinfra/...` bereitzustellen. Dieser Pfad leitet jeden Pfad unterhalb der
   Base-URL mit dem DeepInfra-Key des Gateways weiter.

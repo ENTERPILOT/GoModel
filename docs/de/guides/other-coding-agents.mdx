@@ -1,7 +1,7 @@
 ---
 title: "Cline, Roo Code & Kilo Code: OpenAI-kompatible Einrichtung"
 sidebarTitle: "Andere Agents"
-description: "verbinde Cline, Roo Code, Kilo Code und andere OpenAI-kompatible Coding-Agents über den Standard-Endpunkt /v1 und einen einzigen Gateway-Key mit GoModel."
+description: "Verbinde Cline, Roo Code, Kilo Code und andere OpenAI-kompatible Coding-Agents über den Standard-Endpunkt /v1 und einen einzigen Gateway-Key mit GoModel."
 icon: "bot"
 keywords: ["Cline", "Roo Code", "Kilo Code", "Coding-Agents", "coding agents", "OpenAI-kompatibel", "OpenAI-compatible", "Einrichtungsanleitung"]
 ---
@@ -16,9 +16,9 @@ Ablauf:
 
 ## Bevor du beginnst
 
-- wähle einen GoModel-Master-Key, zum Beispiel `change-me`.
+- Wähle einen GoModel-Master-Key, zum Beispiel `change-me`.
 - starte GoModel mit dem API-Key mindestens eines Upstream-Providers.
-- verwende die Standard-URL von GoModel `http://localhost:8080/v1`, sofern
+- Verwende die Standard-URL von GoModel `http://localhost:8080/v1`, sofern
   dein Client nicht ausdrücklich eine vollständige Endpunkt-URL verlangt.
 
 ## 1. GoModel starten
@@ -90,11 +90,11 @@ console.log(completion.choices[0].message.content);
 
 Ist das Gateway korrekt angebunden, enthält die Response `ok`.
 
-## 3. deinen Coding-Agent konfigurieren
+## 3. Deinen Coding-Agent konfigurieren
 
 ### Cline
 
-wähle in Cline:
+Wähle in Cline:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -103,7 +103,7 @@ wähle in Cline:
 
 ### Roo Code
 
-wähle in Roo Code:
+Wähle in Roo Code:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -111,13 +111,13 @@ wähle in Roo Code:
 - Model ID: ein Modell, das `GET /v1/models` zurückgibt
 
 <Note>
-  Roo Code erfordert natives Tool Calling. wähle ein Modell und einen
+  Roo Code erfordert natives Tool Calling. Wähle ein Modell und einen
   Provider-Pfad, die OpenAI-kompatibles Tool Calling unterstützen.
 </Note>
 
 ### Kilo Code
 
-wähle in Kilo Code:
+Wähle in Kilo Code:
 
 - API Provider: `OpenAI Compatible`
 - Base URL: `http://localhost:8080/v1`
@@ -144,12 +144,12 @@ Reply with exactly ok and no punctuation.
 
 ## 5. Den Traffic in GoModel prüfen
 
-öffne die Seite „Anfragen“ im GoModel Dashboard:
+Öffne die Seite „Anfragen“ im GoModel Dashboard:
 
 [http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
 
 So bestätigst du am schnellsten, dass dein Coding-Agent GoModel erreicht, und
-kannst du jede Interaktion prüfen. Im selben Dashboard kannst du deinen
+kannst jede Interaktion prüfen. Im selben Dashboard kannst du deinen
 GoModel-Traffic und deine Nutzung weiter verfolgen.
 
 ## Aktueller Stand

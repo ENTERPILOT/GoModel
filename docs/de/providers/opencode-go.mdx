@@ -1,7 +1,7 @@
 ---
 title: "OpenCode Go: Basis-URL und OpenAI-kompatibler Endpunkt"
 sidebarTitle: "OpenCode Go"
-description: "konfiguriere OpenCode Zen (Go-Abonnement) in GoModel über einen OpenAI-kompatiblen Endpunkt."
+description: "Konfiguriere OpenCode Zen (Go-Abonnement) in GoModel über einen OpenAI-kompatiblen Endpunkt."
 icon: "terminal"
 keywords: ["OpenCode Zen", "OpenCode Go", "OPENCODE_GO_BASE_URL", "OpenCode Go endpoint", "OpenCode-Go-Endpunkt", "Provider-Einrichtung", "provider setup"]
 ---
@@ -38,7 +38,7 @@ Console erzeugt wurde.
 
 `GET /v1/models` reicht die Modellliste von OpenCode Zen durch und stellt IDs wie
 `glm-5.1`, `kimi-k2.7-code`, `deepseek-v4-pro` und `mimo-v2.5-pro` bereit.
-beschränke die ausgewiesene Menge mit einer konfigurierten Liste, wenn du nur
+Beschränke die ausgewiesene Menge mit einer konfigurierten Liste, wenn du nur
 eine Teilmenge möchtest:
 
 ```bash
@@ -63,7 +63,7 @@ routet pro Modell:
 
 Die Menge der Modelle, die nur über `/messages` erreichbar sind, wird derzeit manuell
 gepflegt (Standard: `qwen3.7-max`), weil OpenCode Zen noch keine Endpunkt-Metadaten
-pro Modell bereitstellt. überschreibe sie bei Bedarf:
+pro Modell bereitstellt. Überschreibe sie bei Bedarf:
 
 ```bash
 OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
@@ -117,7 +117,7 @@ Reasoning-Parameter fehlt:
 
 GoModel sendet daher auf `/chat/completions` `reasoning_effort: "low"`, wenn ein
 Request überhaupt keinen Reasoning-Parameter enthält. Modelle, die den Parameter
-ignorieren, sind davon nicht betroffen. erhöhe den Standardwert pro Deployment:
+ignorieren, sind davon nicht betroffen. Erhöhe den Standardwert pro Deployment:
 
 ```bash
 OPENCODE_GO_DEFAULT_REASONING_EFFORT=high

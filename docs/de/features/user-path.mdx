@@ -1,6 +1,6 @@
 ---
 title: "User Path"
-description: "verwende user_path, um Keys, Modellzugriff, Modelllisten, Workflows, Nutzung und Request-Logs einem Bereich zuzuordnen."
+description: "Verwende user_path, um Keys, Modellzugriff, Modelllisten, Workflows, Nutzung und Request-Logs einem Bereich zuzuordnen."
 icon: "route"
 keywords: ["user_path", "Mandantenfähigkeit", "multi-tenancy", "Bereichsbeschränkung", "Zugriffskontrolle", "access control", "Team-Isolierung"]
 ---
@@ -68,7 +68,7 @@ handelst, und du siehst diesen Knoten und alles darunter. Eine an
 `/users/alice` gebundene SSO-Session verwaltet daher nur diesen Teilbaum. Eine Erweiterung, die
 Gateway-Admins vergeben möchte, bindet diese Sessions an `/` und Team-Admins an die
 Wurzel des Teams, etwa `/team/alpha` – genau so, wie du einen API-Key unter
-diesem Pfad erstellen würden.
+diesem Pfad erstellen würdest.
 
 Der Bereich gilt an zwei Stellen:
 
@@ -119,7 +119,7 @@ deaktiviert werden, um den Selektor vollständig abzuschalten. Selektoren könne
 `*` ist in einem Richtlinien-Selektor kein Platzhalter: Ein Selektor, der `*`
 ist oder auf `/*` endet, etwa `openai/*`, liefert in der Admin-API `400` und
 wird aus `config.yaml` oder `VIRTUAL_MODELS` nicht geladen, unabhängig davon,
-ob dieser Provider existiert. verwende `openai/` für alle Modelle eines Providers oder `/`
+ob dieser Provider existiert. Verwende `openai/` für alle Modelle eines Providers oder `/`
 für alle Modelle.
 
 Zum Beispiel:
@@ -129,7 +129,7 @@ Zum Beispiel:
 
 Damit sind `/team/alpha` und seine Nachfahren erlaubt, etwa `/team/alpha/service`.
 
-verwalte diese Regeln im Dashboard unter `Models -> New virtual model`: lasse
+Diese Regeln lassen sich im Dashboard unter `Models -> New virtual model` verwalten: Belasse
 **Target model** leer, um eine Zugriffsrichtlinie für den **Source**-Selektor zu erstellen.
 Redirects (Aliase) findest du unter [Virtuelle Modelle](/de/features/virtual-models).
 
@@ -156,7 +156,7 @@ Mindeststufe denken kann, behält diese Mindeststufe auch unter einer
 niedrigeren Effort-Obergrenze. Siehe [Benutzer](/de/features/users#request-policy).
 
 Ein Key ohne gebundenen `user_path` wählt seinen Pfad über den Header oben und
-damit die Policy seines eigenen Teilbaums. setze Obergrenzen auf Keys mit
+damit die Policy seines eigenen Teilbaums. Setze Obergrenzen auf Keys mit
 festem `user_path` oder auf `/`.
 
 <Warning>

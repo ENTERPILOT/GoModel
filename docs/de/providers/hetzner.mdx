@@ -1,13 +1,13 @@
 ---
 title: "Hetzner"
-description: "konfiguriere die experimentelle OpenAI-kompatible Inferenz-API von Hetzner in GoModel."
+description: "Konfiguriere die experimentelle OpenAI-kompatible Inferenz-API von Hetzner in GoModel."
 icon: "server"
 keywords: ["Hetzner", "experimentell", "experimental", "Inferenz", "inference", "Provider-Einrichtung"]
 ---
 
 <Warning>
-  **Experimentell**: Hetzner stuft diese Inferenz-API als experimentell ein. rechne
-  mit Breaking Changes, ohne SLA und ohne Verfügbarkeitsgarantien. verwende sie nicht
+  **Experimentell**: Hetzner stuft diese Inferenz-API als experimentell ein. Rechne
+  mit Breaking Changes, ohne SLA und ohne Verfügbarkeitsgarantien. Verwende sie nicht
   für produktive Workloads. Hetzner kann Modelle, Limits oder den Endpunkt selbst während
   des Experiments ohne Vorankündigung ändern.
 </Warning>
@@ -64,8 +64,8 @@ HETZNER_MODELS=Qwen/Qwen3.6-35B-A3B-FP8
 
 ## Modelle
 
-Der Modellkatalog ändert sich während des Experiments. frage die aktuelle Liste ab,
-statt sich auf Momentaufnahmen in der Dokumentation zu verlassen:
+Der Modellkatalog ändert sich während des Experiments. Frage die aktuelle Liste ab,
+statt dich auf Momentaufnahmen in der Dokumentation zu verlassen:
 
 ```bash
 curl -s https://inference.hetzner.com/v1/models \

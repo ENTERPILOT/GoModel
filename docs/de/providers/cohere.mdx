@@ -129,7 +129,7 @@ Präfix des Requests.
 
 Audio läuft bei Cohere über ein eigenes Speech-to-Text-Modell und einen eigenen
 Endpunkt; Command-Chat-Modelle akzeptieren keine Audioinhalte innerhalb von Chat
-Completions oder Responses. transkribiere Audio über den OpenAI-kompatiblen
+Completions oder Responses. Transkribiere Audio über den OpenAI-kompatiblen
 Endpunkt:
 
 <CodeGroup>
@@ -250,7 +250,7 @@ console.log(embeddings.data[0].embedding);
 
 </CodeGroup>
 
-`input_type` ist standardmäßig `search_document`. setze es auf
+`input_type` ist standardmäßig `search_document`. Setze es auf
 `search_query`, `classification` oder `clustering`, wenn das die Eingabe besser
 beschreibt. `encoding_format` unterstützt `float` (Standard) und `base64`. Die
 Cohere-nativen Felder `truncate`, `max_tokens` und `priority` werden ebenfalls
@@ -258,7 +258,7 @@ durchgereicht.
 
 ## Nativer Passthrough
 
-füge `cohere` zu `server.enabled_passthrough_providers` hinzu und
+Füge `cohere` zu `server.enabled_passthrough_providers` hinzu und
 verwende dann Pfade wie `/p/cohere/v2/chat` oder `/p/cohere/v2/rerank`, um
 Cohere-native APIs aufzurufen, für die es in GoModel keine OpenAI-kompatible
 Oberfläche gibt.

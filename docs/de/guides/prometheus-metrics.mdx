@@ -1,18 +1,18 @@
 ---
 title: "Prometheus-Metriken"
-description: "aktiviere die experimentellen Prometheus-Metriken von GoModel mit METRICS_ENABLED, scrape den /metrics-Endpunkt und sieh, welche Gateway-Metriken exportiert werden."
+description: "Aktiviere die experimentellen Prometheus-Metriken von GoModel mit METRICS_ENABLED, scrape den /metrics-Endpunkt und sieh, welche Gateway-Metriken exportiert werden."
 icon: "chart-line"
 keywords: ["Prometheus", "Metriken", "metrics", "Monitoring", "Observability", "Grafana"]
 ---
 
 <Warning>
   Die Prometheus-Unterstützung ist **experimentell**. Metriknamen, Labels und
-  Konfigurationsoptionen können sich ohne Vorankündigung ändern. pinne eine bestimmte
+  Konfigurationsoptionen können sich ohne Vorankündigung ändern. Pinne eine bestimmte
   GoModel-Version, wenn du auf ein stabiles Schema angewiesen bist.
 </Warning>
 
 Dieser Leitfaden erklärt, wie du den experimentellen Prometheus-Metrik-Endpunkt in GoModel
-konfigurieren.
+konfigurierst.
 
 ## Schnellstart
 
@@ -48,7 +48,7 @@ export METRICS_ENABLED=true
 </CodeGroup>
 
 <Note>
-  Im restlichen Leitfaden wird nur das Setzen der Variablen gezeigt. wende sie über die oben
+  Im restlichen Leitfaden wird nur das Setzen der Variablen gezeigt. Wende sie über die oben
   gewählte Startmethode an – `.env` plus `--env-file`, ein Inline-Flag `-e` oder `export` vor
   `./bin/gomodel` – und starte GoModel neu.
 </Note>
@@ -277,7 +277,7 @@ auch über einen Ingress, der `/` an GoModel weiterleitet.
 
 Setze `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), um ihn hinter
 die normale Bearer-Authentifizierung des Gateways zu legen: Akzeptiert werden der
-Master-Key und jeder verwaltete API-Key. verwende für Prometheus besser einen
+Master-Key und jeder verwaltete API-Key. Verwende für Prometheus besser einen
 eigenen verwalteten Key statt des Master-Keys. Ohne konfigurierte
 Authentifizierung hat die Einstellung keine Wirkung.
 
@@ -299,17 +299,17 @@ Namespace des ServiceMonitors liegen.
 
 Wenn du den Metrik-Endpunkt zusätzlich schützen musst:
 
-1. **verwende einen eigenen internen Pfad:**
+1. **Verwende einen eigenen internen Pfad:**
 
    ```yaml
    metrics:
      endpoint: "/internal/prometheus" # Schwerer zu erraten
    ```
 
-2. **verwende Sicherheit auf Netzwerkebene:**
-   - konfiguriere Firewall-Regeln, die nur den Prometheus-Server zulassen
-   - verwende ein privates Netzwerk für die Erfassung von Metriken
-   - betreibe Prometheus in derselben VPC bzw. demselben Netzwerk
+2. **Verwende Sicherheit auf Netzwerkebene:**
+   - Konfiguriere Firewall-Regeln, die nur den Prometheus-Server zulassen
+   - Verwende ein privates Netzwerk für die Erfassung von Metriken
+   - Betreibe Prometheus in derselben VPC bzw. demselben Netzwerk
 
 3. **Reverse Proxy mit Authentifizierung:**
 
@@ -492,11 +492,11 @@ exportiert; ein Key, der nicht mehr existiert, wird als `{unknown}` gemeldet.
 
 ### Kardinalität begrenzen
 
-Jede aktive Dimension vervielfacht die Anzahl der Serien. schalte daher
+Jede aktive Dimension vervielfacht die Anzahl der Serien. Schalte daher
 nur ein, was du abfragst.
 
 - **User-Path-Tiefe.** Mit der Standardtiefe 2 wird `/team/alice/laptop` als
-  `/team/alice` gemeldet. senke den Wert, um stärker zu gruppieren;
+  `/team/alice` gemeldet. Senke den Wert, um stärker zu gruppieren;
   erhöhe ihn nur, wenn die tieferen Ebenen wenige Werte haben.
 - **Obergrenze für Werte.** Jede Dimension behält die ersten
   `METRICS_CALLER_MAX_VALUES` (Standard 100) unterschiedlichen Werte, die sie
@@ -520,7 +520,7 @@ nur ein, was du abfragst.
   allen drei Dimensionen und der Standardobergrenze kann ein Provider mit
   einem Modell 102 × 103 × 102 ≈ 1,07 Millionen Serien pro Token-Typ
   erreichen. Exportiert werden nur tatsächlich auftretende Kombinationen,
-  aktiviere trotzdem eine Dimension nach der anderen und senke
+  Aktiviere trotzdem eine Dimension nach der anderen und senke
   `METRICS_CALLER_MAX_VALUES` auf die erwartete Anzahl.
 
 ## Prometheus-Konfiguration
@@ -534,8 +534,9 @@ scrape_configs:
   - job_name: "gomodel"
     static_configs:
       - targets: ["localhost:8080"]
-    metrics_path: "/internal/prometheus" # Eigener Pfad
+    metrics_path: "/metrics" # Oder ein eigener Pfad
     scrape_interval: 15s
+    scrape_timeout: 10s
 ```
 
 ### Mit eigenem Endpunkt
@@ -570,7 +571,7 @@ im [Schnellstart](/de/guides/prometheus-metrics#standardmäßig-deaktiviert)) un
 
 **Ursache:** Es wurden noch keine Requests gestellt.
 
-**Lösung:** stelle einige Requests, um Metriken zu erzeugen:
+**Lösung:** Stelle einige Requests, um Metriken zu erzeugen:
 
 <CodeGroup>
 
@@ -649,19 +650,19 @@ export METRICS_ENDPOINT=/metrics  # Mit führendem Schrägstrich
 
 ### Entwicklung
 
-- **deaktiviere Metriken** für einen schnelleren Start und weniger Rauschen
-- aktiviere sie nur, wenn du Observability-Features testest
+- **Deaktiviere Metriken** für einen schnelleren Start und weniger Rauschen
+- Aktiviere sie nur, wenn du Observability-Features testest
 
 ### Staging
 
-- **aktiviere Metriken**, um das Monitoring-Setup zu testen
-- verwende bei Bedarf aus Sicherheitsgründen einen eigenen Endpunkt
+- **Aktiviere Metriken**, um das Monitoring-Setup zu testen
+- Verwende bei Bedarf aus Sicherheitsgründen einen eigenen Endpunkt
 
 ### Produktion
 
-- **aktiviere Metriken** für vollständige Observability
-- richte Alerting in Prometheus ein
-- verwende Grafana-Dashboards zur Visualisierung
+- **Aktiviere Metriken** für vollständige Observability
+- Richte Alerting in Prometheus ein
+- Verwende Grafana-Dashboards zur Visualisierung
 - erwäge aus Sicherheitsgründen einen eigenen Endpunkt
 - überwache die Kardinalität der Metriken, um eine Explosion zu vermeiden
 

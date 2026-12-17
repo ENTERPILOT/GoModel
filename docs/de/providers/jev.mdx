@@ -1,7 +1,7 @@
 ---
 title: "Jev / Kev (TypeSafe System One)"
 sidebarTitle: "Jev / Kev"
-description: "route Entscheidungs-Requests an TypeSafe System One über GoModel, entweder an die gehostete Jev-API oder an einen self-hosted Kev-Server."
+description: "Route Entscheidungs-Requests an TypeSafe System One über GoModel, entweder an die gehostete Jev-API oder an einen self-hosted Kev-Server."
 icon: "scale"
 keywords: ["Jev", "Kev", "TypeSafe", "System One", "Entscheidungsmodell", "decision model", "Decisions API", "Klassifikation", "classification", "noul", "choice", "score", "self-hosted"]
 ---
@@ -134,8 +134,8 @@ nur Text. Die vollständige Zuordnung findest du unter
 
 ## Die TypeSafe SDKs verwenden
 
-Die SDKs senden `POST {base_url}/v1/systemone`. richte sie daher auf das
-Gateway selbst und authentifiziere sich mit deinem GoModel-Key:
+Die SDKs senden `POST {base_url}/v1/systemone`. Richte sie daher auf das
+Gateway selbst und authentifiziere dich mit deinem GoModel-Key:
 
 <CodeGroup>
 ```python Python
@@ -163,7 +163,7 @@ console.log(result.answers.billing.noul);
 
 Dasselbe funktioniert mit `TYPESAFE_BASE_URL=http://localhost:8080` und
 `TYPESAFE_API_KEY=change-me` in der Umgebung. Bei mehreren System-One-Providern
-benenne das Modell mit seinem Provider (`kev/kev-latest`) oder über ein
+Benenne das Modell mit seinem Provider (`kev/kev-latest`) oder über ein
 [virtuelles Modell](/de/features/virtual-models).
 Die Modellauflistung der SDKs erwartet das Format von TypeSafe, während
 `/v1/models` des Gateways dem OpenAI-Format folgt; liste Upstream-Modelle

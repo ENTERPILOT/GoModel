@@ -1,6 +1,6 @@
 ---
 title: "llm-d"
-description: "leite GoModel-Requests über das llm-d Inference Gateway und ergänze vertrauenswürdige Scheduling-Metadaten."
+description: "Leite GoModel-Requests über das llm-d Inference Gateway und ergänze vertrauenswürdige Scheduling-Metadaten."
 icon: "route"
 keywords: ["llm-d", "Inference Gateway", "EPP", "Kubernetes", "Inferenz-Scheduling", "inference scheduling"]
 ---
@@ -19,7 +19,7 @@ vor llm-d ist.
 
 Der [llm-d-Schnellstart](https://llm-d.ai/docs/dev/getting-started/quickstart)
 legt einen EPP-Service an, dessen Name sich aus dem Release der Anleitung
-ableitet. verwende den Service-Namen aus deinem eigenen Deployment.
+ableitet. Verwende den Service-Namen aus deinem eigenen Deployment.
 
 ## Mit Umgebungsvariablen konfigurieren
 
@@ -39,11 +39,11 @@ optional; setze ihn, wenn das Gateway vor llm-d eine
 Bearer-Authentifizierung verlangt.
 
 Wird `LLMD_INFERENCE_OBJECTIVE` weggelassen, sendet GoModel keinen Header für
-das Inference Objective. setze die Variable, wenn das llm-d-Deployment
+das Inference Objective. Setze die Variable, wenn das llm-d-Deployment
 mehrere Inference Objectives definiert und dieser GoModel-Provider eines davon
 auswählen soll.
 
-deklariere `LLMD_MODELS`, wenn deine Route `GET /v1/models` nicht
+Deklariere `LLMD_MODELS`, wenn deine Route `GET /v1/models` nicht
 bereitstellt. GoModel verwendet diese Liste als Modellangebot des Providers.
 
 ## Mit YAML konfigurieren
@@ -61,19 +61,19 @@ providers:
 
 `fairness_from_user_path` ist standardmäßig `true`. GoModel leitet die
 Fairness-ID aus dem effektiven [`user_path`](/de/features/user-path) ab,
-nachdem Authentifizierung und Key-Richtlinie angewendet wurden. setze die
+nachdem Authentifizierung und Key-Richtlinie angewendet wurden. Setze die
 Option auf `false`, wenn eine andere vertrauenswürdige Schicht die
 Fairness-Metadaten setzt.
 
 <Note>
   Ein vom Client mitgegebener `X-GoModel-User-Path` allein reicht nicht aus, um
-  die Fairness-ID festzulegen. binde den Pfad an einen verwalteten
+  die Fairness-ID festzulegen. Binde den Pfad an einen verwalteten
   Auth-Key oder eine Extension-Identität, damit GoModel ihn als effektiven,
   authentifizierten Pfad behandeln kann.
 </Note>
 
 <Warning>
-  leite keine vom Client mitgegebenen llm-d-Scheduling-Header von einem
+  Leite keine vom Client mitgegebenen llm-d-Scheduling-Header von einem
   nicht vertrauenswürdigen Edge weiter. Ein Client könnte sonst ein anderes
   Objective oder eine andere Fairness-Gruppe auswählen. Der dedizierte Provider
   entfernt bei Passthrough-Requests die Steuer-Header von llm-d und der Gateway
@@ -228,5 +228,5 @@ LLMD_DEV_MODELS=Qwen/Qwen2.5-0.5B-Instruct
 LLMD_DEV_INFERENCE_OBJECTIVE=development
 ```
 
-Diese Variablen registrieren `llmd-prod` und `llmd-dev`. wähle sie über
+Diese Variablen registrieren `llmd-prod` und `llmd-dev`. Wähle sie über
 Modellnamen wie `llmd-dev/Qwen/Qwen2.5-0.5B-Instruct` aus.

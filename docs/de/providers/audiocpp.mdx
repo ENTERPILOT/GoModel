@@ -1,6 +1,6 @@
 ---
 title: "audio.cpp"
-description: "route Sprach- und Transkriptions-Requests von GoModel zu einem lokalen audio.cpp-Server, einschließlich seiner nativen Routen für Details, Alignment und Live-Streaming."
+description: "Route Sprach- und Transkriptions-Requests von GoModel zu einem lokalen audio.cpp-Server, einschließlich seiner nativen Routen für Details, Alignment und Live-Streaming."
 icon: "audio-lines"
 keywords: ["audio.cpp", "audiocpp_server", "text-to-speech", "Text-to-Speech", "TTS", "speech-to-text", "Speech-to-Text", "ASR", "lokale Modelle", "local models", "self-hosted", "GGUF"]
 ---
@@ -47,7 +47,7 @@ GOMODEL_MASTER_KEY=change-me
 ```
 
 `AUDIOCPP_API_KEY` ist optional und in der Regel nicht gesetzt: audio.cpp hat keine
-eigene Authentifizierung. setze ihn nur, wenn ein Reverse Proxy vor dem Server
+eigene Authentifizierung. Setze ihn nur, wenn ein Reverse Proxy vor dem Server
 ein Bearer-Token erwartet.
 
 <Note>
@@ -86,7 +86,7 @@ curl -s "http://localhost:8080/v1/audio/voices?model=audiocpp/pocket-tts" \
   -H "Authorization: Bearer change-me"
 ```
 
-lasse `voice` weg, damit audio.cpp das konfigurierte
+Lasse `voice` weg, damit audio.cpp das konfigurierte
 `default_voice_preset` des Modells anwendet.
 
 Parameter für das Klonen von Stimmen (`voice_ref`, `reference_text`, `seed`,
@@ -125,7 +125,7 @@ audio.cpp kann Audio auch von dem Rechner lesen, auf dem es läuft, und seine
 Live-Route überträgt rohes PCM ganz ohne Datei. Keine dieser beiden Formen wird auf
 `/v1/audio/transcriptions` angeboten: Beide lassen den Aufrufer bestimmen, was der
 audio.cpp-Host liest bzw. wie lange er ein Modell belegt, und die Berechtigung für
-ein Modell ist keine Berechtigung für eines davon. Du bleibst auf der unten
+ein Modell ist keine Berechtigung für eines davon. Beide bleiben auf der unten
 beschriebenen nativen Oberfläche, die ein Betreiber bewusst aktiviert und nur
 vertrauenswürdigen Aufrufern zugänglich macht.
 
@@ -164,7 +164,7 @@ Anders als bei den meisten Provider-Typen ist dies standardmäßig nicht aktivie
 Diese Oberfläche ist undurchsichtig, ein Request, der sie erreicht, wird also nicht
 gegen die Modell-Allowlist des Aufrufers geprüft, und audio.cpp stellt dort
 Modellverwaltung (`/models/load`, `/tasks/unload_models`) und serverlokale
-Dateipfade bereit. aktiviere sie nur für vertrauenswürdige Aufrufer.
+Dateipfade bereit. Aktiviere sie nur für vertrauenswürdige Aufrufer.
 
 Das Präfix `/v1` ist optional (`/p/audiocpp/audio/voices` und
 `/p/audiocpp/v1/audio/voices` sind dieselbe Route); `/health` wird vom Server-Root
@@ -210,5 +210,5 @@ Eigenschaft des Modells, nicht der Route.
   konfiguriert ist.
 
 Das sind Standardwerte, keine Festlegungen: Alles, was du in den Modell-Metadaten
-des Providers deklarieren, hat Vorrang — siehe
+des Providers deklarierst, hat Vorrang — siehe
 [Modell-Metadaten](/de/advanced/model-metadata).

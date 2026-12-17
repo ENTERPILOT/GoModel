@@ -44,9 +44,9 @@ du es erhalten hast. GoModel erhält es in beide Richtungen.
 
 ## 1M-Kontext
 
-hänge `[1m]` an eine Modell-ID an (zum Beispiel `mimo-v2.5-pro[1m]`), um
+Hänge `[1m]` an eine Modell-ID an (zum Beispiel `mimo-v2.5-pro[1m]`), um
 einen Kontext von 1M Tokens zu aktivieren. Diese Varianten werden von der
-`/models`-Liste von MiMo meist nicht zurückgegeben. trage sie daher in
+`/models`-Liste von MiMo meist nicht zurückgegeben. Trage sie daher in
 `XIAOMI_MODELS` ein und setze `XIAOMI_MODELS_MODE=merge`, damit sie neben
 den erkannten Modellen geroutet werden können (siehe
 [Modellmodi](/de/advanced/config-yaml#modellmodi)):
@@ -56,7 +56,7 @@ XIAOMI_MODELS=mimo-v2.5-pro,mimo-v2.5-pro[1m]
 XIAOMI_MODELS_MODE=merge
 ```
 
-behalte auch das Basismodell in der Liste: Bis die erste `/models`-Abfrage
+Behalte auch das Basismodell in der Liste: Bis die erste `/models`-Abfrage
 gelingt, stellt `merge` nur die konfigurierten IDs bereit, während eine später
 fehlschlagende Aktualisierung die bereits erkannten Modelle behält.
 
@@ -76,7 +76,7 @@ MiMo hat keine nativen `/audio/*`-Endpunkte – TTS (`mimo-v2.5-tts`,
   Transkription unterstützt die Response-Formate `json` (Standard) und `text`,
   wobei `language` an die `asr_options` von MiMo durchgereicht und
   `temperature` an den Chat-Request weitergeleitet wird.
-- **MiMo-Chat-Dialekt** – sende Chat Completions direkt: den zu
+- **MiMo-Chat-Dialekt** – Sende Chat Completions direkt: den zu
   synthetisierenden Text in einer `assistant`-Nachricht mit einem
   Top-Level-Parameter `audio: {format, voice}` oder, für die Transkription,
   einen `input_audio`-Content-Part, dessen `data` eine base64-kodierte

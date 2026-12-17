@@ -1,6 +1,6 @@
 ---
 title: "DeepSeek"
-description: "konfiguriere DeepSeek V4 in GoModel und erfahre, wie der Reasoning-Aufwand auf das DeepSeek-Feld reasoning_effort abgebildet wird."
+description: "Konfiguriere DeepSeek V4 in GoModel und erfahre, wie der Reasoning-Aufwand auf das DeepSeek-Feld reasoning_effort abgebildet wird."
 icon: "brain"
 keywords: ["DeepSeek", "Reasoning-Aufwand", "reasoning effort", "Provider-Einrichtung", "provider setup"]
 ---
@@ -26,7 +26,7 @@ providers:
 ```
 
 <Note>
-  Wenn du DeepSeek bisher als `type: openai` konfiguriert haben, wechsle zu
+  Wenn du DeepSeek bisher als `type: openai` konfiguriert hast, wechsle zu
   `type: deepseek`. Der generische OpenAI-Provider übersetzt `/responses` nicht und bildet den
   Reasoning-Aufwand nicht um.
 </Note>
@@ -52,7 +52,7 @@ GoModel schreibt das OpenAI-förmige `"reasoning": {"effort": "..."}` in das Dee
 `reasoning_effort` auf oberster Ebene um – eine Änderung am Client ist nicht erforderlich.
 Validiere oder normalisiere benutzerdefinierte Client-Werte auf `high` oder `max`, bevor du
 GoModel aufrufst. DeepSeek nutzt Reasoning standardmäßig, ein weggelassenes Feld `reasoning` lässt es also an;
-sende `none`, um es zu deaktivieren. Jedes andere `reasoning.effort`, auch `low`, wird abgebildet und aktiviert Reasoning. Ein
+Sende `none`, um es zu deaktivieren. Jedes andere `reasoning.effort`, auch `low`, wird abgebildet und aktiviert Reasoning. Ein
 [erzwungener Reasoning-Effort](/de/features/virtual-models#reasoning-effort-erzwingen)
 ersetzt den Wert des Clients in jedem Fall.
 
@@ -81,7 +81,7 @@ DEEPSEEK_JSON_SCHEMA_MODE=error
 
 <Note>
   Herabgestufte Ausgaben sind gültiges JSON, das sich am Schema orientiert, aber DeepSeek erzwingt
-  das Schema nicht. validiere das Ergebnis, wenn du auf die exakte Struktur angewiesen bist,
+  das Schema nicht. Validiere das Ergebnis, wenn du auf die exakte Struktur angewiesen bist,
   oder setze `error`, wenn Clients niemals nicht erzwungene Ausgaben erhalten dürfen.
 </Note>
 

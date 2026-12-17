@@ -1,6 +1,6 @@
 ---
 title: "Prompt-Komprimierung"
-description: "reduziere wiederholten und strukturellen Kontext in Inferenz-Requests, bevor sie den Provider erreichen, ohne die Struktur des Requests zu verändern."
+description: "Reduziere wiederholten und strukturellen Kontext in Inferenz-Requests, bevor sie den Provider erreichen, ohne die Struktur des Requests zu verändern."
 icon: "package-minus"
 tag: "Pro"
 keywords: ["GoModel Pro", "Prompt-Komprimierung", "prompt compression", "Token-Einsparungen", "token savings", "Deduplizierung", "deduplication", "Prompt-Cache", "prompt cache"]
@@ -30,7 +30,7 @@ agentischen Coding-, Chat- und Tool-lastigen Workloads erprobt.
   Anwendungsfall. Agenten, die Dateien erneut lesen, Tool-Ausgaben wiederholen oder lange
   Verläufe mitführen, liegen am oberen Ende dieser Spanne; kurzer, nicht repetitiver Chat liegt
   am unteren Ende, wo der Kompressor Requests einfach unverändert weiterleitet.
-- **Volle Kontrolle.** wähle die Stufe pro Gateway oder pro Request, schließe
+- **Volle Kontrolle.** Wähle die Stufe pro Gateway oder pro Request, schließe
   Modelle per Glob aus, schütze bestehende Verläufe mit `new_messages_only`, behalte
   Quellcode wortgetreu bei und prüfe jede Umschreibung über Response-Header,
   Request-Revisionen und Metriken.
@@ -63,7 +63,7 @@ wenn die zusätzliche Einsparung es wert ist, exakt wiederholten Quellcode durch
 Für eine erkannte Session behält das Gateway den exakten Body, den es zuvor
 upstream gesendet hat, und wiederholt dieses Präfix in späteren Turns Byte für Byte. Das schützt ein
 Prompt-Cache-Präfix beim Provider und erlaubt neuen Nachrichten zugleich, auf wiederholte
-Verläufe zu verweisen. verwende `new_messages_only`, wenn das Gateway einer Unterhaltung beitreten kann, deren
+Verläufe zu verweisen. Verwende `new_messages_only`, wenn das Gateway einer Unterhaltung beitreten kann, deren
 Präfix es nicht beobachtet hat.
 
 ## Komprimierung konfigurieren

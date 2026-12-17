@@ -1,6 +1,6 @@
 ---
 title: "OpenTelemetry"
-description: "exportiere GoModel-Traces und -Metriken mit OTEL_ENABLED über OTLP, konfiguriere den Collector mit den Standardvariablen OTEL_* und erfahre, welche Spans und GenAI-Metriken exportiert werden."
+description: "Exportiere GoModel-Traces und -Metriken mit OTEL_ENABLED über OTLP, konfiguriere den Collector mit den Standardvariablen OTEL_* und erfahre, welche Spans und GenAI-Metriken exportiert werden."
 icon: "network"
 keywords: ["OpenTelemetry", "OTLP", "Tracing", "tracing", "Traces", "Metriken", "metrics", "Observability", "observability", "GenAI semantic conventions", "Jaeger", "Grafana Tempo"]
 ---
@@ -21,7 +21,7 @@ beides kann gleichzeitig laufen.
 
 ## Schnellstart
 
-Der Export ist **standardmäßig deaktiviert**. setze `OTEL_ENABLED=true`
+Der Export ist **standardmäßig deaktiviert**. Setze `OTEL_ENABLED=true`
 und richte den Exporter auf deinen Collector aus:
 
 <CodeGroup>
@@ -181,7 +181,7 @@ Metriken sind Histogramme in Sekunden mit denselben Attributen:
 
 `gomodel.client.empty_responses` zählt gepufferte Chat- und Responses-API-Aufrufe,
 die `200` ohne Choices, ohne Ausgabe oder ohne Token-Nutzung zurückgegeben
-haben. Diese Aufrufe sehen in den obigen Histogrammen erfolgreich aus, richte
+haben. Diese Aufrufe sehen in den obigen Histogrammen erfolgreich aus. Richte
 Alerts daher stattdessen auf diesen Zähler ein. Sein `error.type` ist
 `no_choices`, `no_output` (ein abgeschlossener Responses-API-Aufruf ohne
 Ausgabeelemente) oder `no_usage` (Inhalt ohne Token-Nutzung).
@@ -197,7 +197,7 @@ Ein gestreamter Aufruf von Chat Completions, Responses API oder übersetztem
 Dauer die gesamte Generierung abdeckt. Andere Streams, etwa
 Passthrough-Aufrufe, erhalten keinen Client-Span: Das Gateway sieht nur, wann
 sie aufgebaut wurden, und ein Span, der bei den Headern endet, würde die Latenz
-falsch angeben. dein HTTP-Server-Span deckt dennoch die gesamte Lebensdauer des
+falsch angeben. Dein HTTP-Server-Span deckt dennoch die gesamte Lebensdauer des
 Streams aus Sicht des Clients ab. Ein Stream, der sich nicht aufbauen lässt
 oder vor seinem ersten Chunk endet, erhält immer einen Fehler-Span, sodass
 Fehler im Trace erscheinen.
@@ -272,7 +272,7 @@ haben. Request-Zahlen pro Aufrufer liefert in Prometheus
 
 ### Erfassung von Prompts und Completions
 
-Die Inhaltserfassung ist **standardmäßig deaktiviert**. schalte sie ein,
+Die Inhaltserfassung ist **standardmäßig deaktiviert**. Schalte sie ein,
 um die ausgetauschten Nachrichten in deinem Tracing-Backend zu sehen, zum
 Beispiel als Ein- und Ausgabe einer Generation in [Langfuse](/de/guides/langfuse):
 
@@ -310,7 +310,7 @@ Modusnamen neuerer OpenTelemetry-Instrumentierungen.
 
 <Warning>
   Bei aktivierter Erfassung verlässt jeder gesampelte Prompt und jede
-  gesampelte Completion das Gateway zusammen mit ihrem Trace. aktiviere
+  gesampelte Completion das Gateway zusammen mit ihrem Trace. Aktiviere
   sie nur für ein Backend, das diese Daten speichern darf, und erwäge
   Sampling (`OTEL_TRACES_SAMPLER`), um das Volumen zu begrenzen. Das
   [Request-Log](/de/advanced/configuration#request-logging) behält Inhalte
@@ -333,10 +333,12 @@ Drittanbieters gehen kann, ohne preiszugeben, was durch das Gateway fließt:
   abgeleitete Dimensionen sind von HTTP-Metriken ausgeschlossen, damit ein
   Client die Kardinalität der Metriken nicht über den `Host`-Header aufblähen
   kann.
-- [User Paths](/de/features/user-path), API-Key-Namen und Request-Labels werden nur auf den Token- und
-  Kostenmetriken exportiert, und nur, wenn du das passende
+- Spans tragen den [User Path](/de/features/user-path) des Aufrufers als
+  `gomodel.user_path`, niemals den API-Key-Namen oder Request-Labels.
+- User Paths, API-Key-Namen und Request-Labels erreichen Metriken nur auf den
+  Token- und Kostenmetriken und nur, wenn du das passende
   [Aufrufer-Attribut](/de/guides/opentelemetry#aufrufer-attribute)
-  einschalten. Secrets und IDs von API-Keys werden nie exportiert.
+  einschaltest. Secrets und IDs von API-Keys werden nie exportiert.
 
 ## Pro-Team-Traces
 
@@ -357,7 +359,9 @@ Um jedem Team ein eigenes Tracing-Backend zu geben, richte GoModel auf einen
 [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) aus und route nach dem Attribut mit dem
 [routing connector](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/connector/routingconnector).
 Das Muster `^/team/alpha(/|$)` trifft den ganzen `/team/alpha`-Teilbaum; Traces
-ohne passende Route gehen an die Standard-Pipeline.
+ohne passende Route gehen an die Standard-Pipeline. Der Collector authentifiziert
+nicht, wer das Routing-Attribut gesendet hat; halte den Receiver in einem Netz,
+in dem nur vertrauenswürdige Sender Zugriff haben.
 
 ```yaml otel-collector.yaml
 receivers:
@@ -421,7 +425,7 @@ Halte den Port des Collectors in einem privaten Netzwerk: Er akzeptiert Spans vo
 Gib jedem Team einen API-Key, der an seinen User Path gebunden ist. Bei einem ungebundenen Key wählt der Aufrufer den Pfad über den Header und damit das Backend, an das seine Traces gehen.
 
 <Note>
-  Die [Inhaltserfassung](/de/guides/opentelemetry#erfassung-von-prompts-und-completions) ist global. Ist sie aktiv, erreicht jeder Prompt jedes Teams den Collector, der jeden Trace nur an das Backend des jeweiligen Teams weiterleitet.
+  Die [Inhaltserfassung](/de/guides/opentelemetry#erfassung-von-prompts-und-completions) ist global. Ist sie aktiv, erreicht jeder erfasste Prompt den Collector; die Routing-Tabelle bestimmt das Zielbackend. Traces ohne passende Regel gehen an die Standard-Pipeline. Gib jedem Team einen gebundenen API-Key und trage jeden gebundenen Pfad in die Tabelle ein, damit Inhalte nicht auf der Plattform-Pipeline landen.
 </Note>
 
 ## Neu laden

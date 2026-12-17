@@ -141,8 +141,10 @@ Claude hat eine einzige Zusammenfassungsstufe), um ihn zu erhalten:
 GoModel sendet `thinking.display: "summarized"`. Der Text kommt als
 `reasoning_content` in Chat Completions und im `content` des Reasoning-Items auf
 `/v1/responses` zurück. Thinking wird mit oder ohne Zusammenfassung gleich abgerechnet.
-Anthropic-SDK-Clients auf `/v1/messages` setzen `thinking.display` selbst; ein solcher
-Request wird unverändert weitergeleitet.
+Anthropic-SDK-Clients auf `/v1/messages` setzen `thinking.display` selbst. Es
+bleibt erhalten, wenn der Request nativ weitergeleitet wird; ist ein
+Failover-Selector konfiguriert, wird er übersetzt, wobei `thinking.display`
+entfernt wird.
 
 Eine Zusammenfassung aktiviert Thinking niemals von sich aus: Ohne `reasoning.effort` gilt sie nur
 für Modelle, die von sich aus denken, und bei `effort: "none"` wird sie ignoriert,

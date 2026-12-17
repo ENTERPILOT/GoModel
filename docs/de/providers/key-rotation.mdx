@@ -1,12 +1,12 @@
 ---
 title: "Rotation von API-Keys"
-description: "gib einem Provider mehrere API-Keys, verteile Sessions darauf und erhalte die Prompt-Cache-Affinität."
+description: "Gib einem Provider mehrere API-Keys, verteile Sessions darauf und erhalte die Prompt-Cache-Affinität."
 icon: "key-round"
 keywords: ["Key Rotation", "API key rotation", "mehrere API-Keys", "multiple API keys", "Round Robin", "Rate-Limits"]
 ---
 
 Ein Provider hat normalerweise einen API-Key, und jeder Request an ihn
-verwendet diesen Key. konfiguriere mehr als einen, verteilt GoModel
+verwendet diesen Key. Wenn du mehr als einen Key konfigurierst, verteilt GoModel
 identifizierte Sessions auf diese Keys. Jede Konversation bleibt standardmäßig
 bei einem Key, sodass sie weiterhin den Prompt-Cache des Providers treffen
 kann, während jeder Key nur einen Teil des gesamten Traffics trägt.
@@ -22,7 +22,7 @@ Key verhält sich alles genau wie bisher.
 
 ## Konfigurieren
 
-füge Keys mit nummerierten Umgebungsvariablen hinzu. `<PROVIDER>_API_KEY`
+Füge Keys mit nummerierten Umgebungsvariablen hinzu. `<PROVIDER>_API_KEY`
 ist der erste Key; `<PROVIDER>_API_KEY_2`, `_3` usw. fügen die weiteren hinzu.
 
 ```bash
@@ -151,7 +151,7 @@ unterschiedliche Probleme.
 | Geeignet für | Anheben von Rate-Limits für ein Konto | separate Konten, Regionen oder Base-URLs |
 
 Keys verschiedener Konten, die nur eine eigene ausgehende Adresse brauchen,
-können in einem Provider bleiben: gib jedem Key
+können in einem Provider bleiben: Gib jedem Key
 [einen eigenen Proxy](/de/providers/outbound-proxy).
 
 Separate Provider sind weiterhin sinnvoll, wenn Keys auf unterschiedliche

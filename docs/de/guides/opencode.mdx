@@ -28,7 +28,7 @@ Konfiguriere nur die Provider, die du nutzt.
 
 ## 2. OpenCode konfigurieren
 
-füge dies in `~/.config/opencode/opencode.json` oder in `opencode.json` in
+Füge dies in `~/.config/opencode/opencode.json` oder in `opencode.json` in
 deinem Projekt ein:
 
 ```json
@@ -69,7 +69,7 @@ opencode models
 opencode run -m 'anthropic/claude-opus-4-7#max' 'Reply with exactly ok'
 ```
 
-wähle in der TUI ein Modell mit `/models` und wechsle den Effort mit
+Wähle in der TUI ein Modell mit `/models` und wechsle den Effort mit
 der Tastenbelegung `variant_cycle`. Auf der Kommandozeile hänge
 `#<effort>` an das Modell an.
 
@@ -90,7 +90,7 @@ begrenzen oder festzulegen, verwende
 **`unsupported model: claude-haiku-4-5`.** OpenCode listet jedes ihm bekannte
 Modell auf, einschließlich undatierter Aliase. GoModel bedient die IDs, die deine
 Provider melden, und die sind bei Anthropic oft datiert
-(`claude-haiku-4-5-20251001`). bilde den Alias mit einem
+(`claude-haiku-4-5-20251001`). Bilde den Alias mit einem
 [virtuellen Modell](/de/features/virtual-models#virtuelle-modelle-als-code-definieren) ab:
 
 ```yaml
@@ -142,7 +142,7 @@ dem jedes Modell aufgeführt ist. OpenCode bietet dann nur `low`, `medium` und
 
 Um eine weitere Stufe anzubieten, die das Modell akzeptiert, füge sie dem
 Modelleintrag hinzu, zum Beispiel
-`"variants": { "max": { "reasoningEffort": "max" } }`. blende eine Stufe
+`"variants": { "max": { "reasoningEffort": "max" } }`. Blende eine Stufe
 mit `"high": { "disabled": true }` aus. OpenCode sendet die Stufe als
 `reasoning_effort`.
 

@@ -1,6 +1,6 @@
 ---
 title: "Usage API"
-description: "prüfe deine eigene Nutzung, dein Budget und den Status deiner Rate-Limits mit demselben API-Key, den du für Inferenz verwendest."
+description: "Prüfe deine eigene Nutzung, dein Budget und den Status deiner Rate-Limits mit demselben API-Key, den du für Inferenz verwendest."
 icon: "gauge"
 keywords: ["Usage API", "/v1/usage", "Nutzung per Self-Service", "Budget-Status", "Rate-Limit-Status"]
 ---
@@ -112,7 +112,7 @@ console.log(usage);
 
 - **Verwalteter API-Key** – der an den Key gebundene `user_path` wird verwendet. Es sind keine
   Parameter nötig, und der Inhaber des Keys kann nichts außerhalb seines eigenen Teilbaums lesen.
-- **Master-Key (oder Unsafe-Modus)** – übergebe `X-GoModel-User-Path`, um einen Pfad
+- **Master-Key (oder Unsafe-Modus)** – Übergib `X-GoModel-User-Path`, um einen Pfad
   auszuwählen, oder lasse den Header weg, um `/` (alles) zu sehen:
 
 <CodeGroup>
@@ -201,7 +201,7 @@ Infrastrukturkapazität, nicht den Aufrufer.
 
 ## Datumsfenster
 
-Der `usage`-Block umfasst standardmäßig die letzten 30 Tage (Tagesgrenzen in UTC). schränke
+Der `usage`-Block umfasst standardmäßig die letzten 30 Tage (Tagesgrenzen in UTC). Schränke
 ihn mit Query-Parametern ein – `days` oder explizit `start_date`/`end_date` (YYYY-MM-DD, maximal
 365 Tage):
 

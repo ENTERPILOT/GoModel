@@ -34,13 +34,20 @@ Chat-übersetzter Provider, beschreibt
 
 ## Provider-Zuordnung
 
-Responses und Chat Completions enthalten ein Feld `provider`, das die
-konfigurierte Provider-Instanz nennt, die den Request bedient hat – also
-ihren Schlüssel unter `providers` in `config.yaml`, nicht ihren `type`. Zwei
-Instanzen desselben Typs bleiben so unterscheidbar: Eine Instanz namens
-`deepseek-eu` vom Typ `deepseek` meldet `"provider": "deepseek-eu"`. Fehler,
-Circuit-Breaker-Meldungen und das Workflow-Diagramm im Dashboard nennen
-dieselbe Instanz. Ein ohne Namen registrierter Provider meldet seinen Typ.
+Responses und Chat Completions enthalten ein Feld `provider`. Für
+Gateway-generierte Felder nennt es die konfigurierte Provider-Instanz, die den
+Request bedient hat – also ihren Schlüssel unter `providers` in `config.yaml`,
+nicht ihren `type`. Zwei
+Instanzen desselben Typs bleiben in Gateway-generierten Response-Feldern so
+unterscheidbar: Eine Instanz namens `deepseek-eu` vom Typ `deepseek` meldet
+`"provider": "deepseek-eu"`. Fehler, Circuit-Breaker-Meldungen und das
+Workflow-Diagramm im Dashboard nennen dieselbe Instanz. Ein ohne Namen
+registrierter Provider meldet seinen Typ. Bei direkt vom Upstream
+weitergereichten Streams – native Responses und OpenAI-kompatible Chat
+Completions – behält GoModel den `provider`-Wert des Upstreams unverändert bei
+und fügt kein fehlendes Feld ein; dieses Feld unterscheidet konfigurierte
+Instanzen dort also nicht zuverlässig. Native Stream-Konverter können es
+dagegen auf den konfigurierten Instanznamen setzen.
 
 ## Gespeicherte Responses
 

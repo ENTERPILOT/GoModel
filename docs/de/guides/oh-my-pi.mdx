@@ -1,7 +1,7 @@
 ---
 title: "oh-my-pi (omp): Effort ändern und eigene Provider"
 sidebarTitle: "oh-my-pi"
-description: "leite den Coding-Agent oh-my-pi (omp) über GoModel, mit automatisch erkannten Modellen, funktionierenden Tool Calls und Reasoning-Effort."
+description: "Leite den Coding-Agent oh-my-pi (omp) über GoModel, mit automatisch erkannten Modellen, funktionierenden Tool Calls und Reasoning-Effort."
 icon: "square-terminal"
 keywords: ["oh-my-pi", "omp", "omp change effort", "omp Effort ändern", "omp custom provider", "omp eigener Provider", "models.yml", "Coding-Agent", "Reasoning-Effort", "Einrichtungsanleitung"]
 ---
@@ -19,9 +19,9 @@ Ablauf:
 
 - installiere [oh-my-pi](https://github.com/can1357/oh-my-pi#install), zum Beispiel mit
   `curl -fsSL https://omp.sh/install | sh`.
-- wähle einen GoModel-Master-Key für die Administration des Gateways, zum Beispiel
+- Wähle einen GoModel-Master-Key für die Administration des Gateways, zum Beispiel
   `change-me`.
-- stelle sicher, dass GoModel über Upstream-Zugangsdaten für die Modelle verfügt, die du
+- Stelle sicher, dass GoModel über Upstream-Zugangsdaten für die Modelle verfügt, die du
   verwenden möchtest.
 
 ## 1. GoModel starten
@@ -42,17 +42,17 @@ für den Upstream-Request verwendet.
 
 ## 2. Eigenen API-Key für omp erstellen
 
-öffne das GoModel-Dashboard unter
-[http://localhost:8080/admin/dashboard](http://localhost:8080/admin/dashboard) und melde sich
-mit `GOMODEL_MASTER_KEY` an. gehe zu `API Keys -> Create API Key` und dann:
+Öffne das GoModel-Dashboard unter
+[http://localhost:8080/admin/dashboard](http://localhost:8080/admin/dashboard) und melde dich
+mit `GOMODEL_MASTER_KEY` an. Gehe zu `API Keys -> Create API Key` und dann:
 
-1. nenne den Key `oh-my-pi`.
-2. setze **User Path** auf `/agents/omp`.
-3. lasse **Dashboard access** deaktiviert.
-4. erstelle den Key und kopiere den `sk_gom_...`-Wert. Er wird nur einmal angezeigt.
+1. Nenne den Key `oh-my-pi`.
+2. Setze **User Path** auf `/agents/omp`.
+3. Lasse **Dashboard access** deaktiviert.
+4. Erstelle den Key und kopiere den `sk_gom_...`-Wert. Er wird nur einmal angezeigt.
 
 Der gebundene User Path gibt omp einen eigenen Bereich für Nutzung und Request-Logs. Wenn du
-gatewayweite [Richtlinien für den Modellzugriff](/de/features/user-path#modellzugriff) verwenden,
+gatewayweite [Richtlinien für den Modellzugriff](/de/features/user-path#modellzugriff) verwendest,
 erlaube für `/agents/omp` die Selektoren, die omp benötigt.
 
 <Warning>
@@ -63,7 +63,7 @@ erlaube für `/agents/omp` die Selektoren, die omp benötigt.
 
 ## 3. omp konfigurieren
 
-Erstellen oder bearbeite `~/.omp/agent/models.yml` und füge einen `gomodel`-Provider
+Erstelle oder bearbeite `~/.omp/agent/models.yml` und füge einen `gomodel`-Provider
 hinzu:
 
 ```yaml
@@ -80,15 +80,15 @@ Durch den `discovery`-Block ruft omp beim Start den `/v1/models`-Katalog von GoM
 jedes Modell, das GoModel routen kann, automatisch in omp erscheint – einschließlich Kontextfenster
 und Output-Limits aus den Modell-Metadaten von GoModel. Modelle müssen nicht von Hand aufgelistet werden.
 
-schränke den Zugriff auf die Datei mit `chmod 600 ~/.omp/agent/models.yml` ein. Wenn du den
-Key nicht direkt in der Datei speichern möchten, akzeptiert `apiKey` auch den *Namen* einer
+Schränke den Zugriff auf die Datei mit `chmod 600 ~/.omp/agent/models.yml` ein. Wenn du den
+Key nicht direkt in der Datei speichern möchtest, akzeptiert `apiKey` auch den *Namen* einer
 Umgebungsvariablen (zum Beispiel `apiKey: GOMODEL_API_KEY`) oder einen mit `!` eingeleiteten
 Befehl, dessen stdout das Secret ist (zum Beispiel
 `apiKey: "!op read op://dev/gomodel/api-key"`).
 
 Läuft GoModel auf einem anderen Host, ersetze `localhost:8080` durch eine `https://`-URL,
 wobei TLS an einem Reverse Proxy oder Load Balancer vor GoModel terminiert wird; verwende
-reines HTTP nur für die Entwicklung über Loopback. behalte `/v1` in der Base-URL bei.
+reines HTTP nur für die Entwicklung über Loopback. Behalte `/v1` in der Base-URL bei.
 
 ## 4. Modell wählen und omp starten
 
@@ -117,7 +117,7 @@ Die erwartete Ausgabe ist `ok`.
 
 <Note>
   omp speichert erkannte Kataloge in einer lokalen Datenbank zwischen. Nachdem du Modelle oder
-  Provider in GoModel hinzugefügt haben, führe `omp models refresh` aus, um einen neuen Abruf
+  Provider in GoModel hinzugefügt hast, führe `omp models refresh` aus, um einen neuen Abruf
   zu erzwingen.
 </Note>
 
@@ -130,7 +130,7 @@ Anthropic-Modellen wird daraus ein Thinking-Budget, und das Thinking des Modells
 
 omp sendet `reasoning_effort` nur für Modelle, von denen es weiß, dass sie Reasoning beherrschen,
 und Modelle, die aus einer einfachen `/v1/models`-Liste erkannt wurden, sind nicht entsprechend
-gekennzeichnet. aktiviere sie mit `modelOverrides`:
+gekennzeichnet. Aktiviere sie mit `modelOverrides`:
 
 ```yaml
 providers:
@@ -177,16 +177,16 @@ providers:
 
 Beide Wege laufen über denselben Gateway-Key, dieselben Budgets und dasselbe Request-Log. Der
 OpenAI-kompatible Weg mit automatischer Erkennung ist der empfohlene Standard; verwende das
-Anthropic-Wire-Format, wenn du ausdrücklich durchgängig die Semantik der Messages API wünschen.
+Anthropic-Wire-Format, wenn du ausdrücklich durchgängig die Semantik der Messages API wünschst.
 
 ## 6. Traffic in GoModel prüfen
 
-öffne die Seite „Anfragen“ im GoModel-Dashboard:
+Öffne die Seite „Anfragen“ im GoModel-Dashboard:
 
 [http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
 
-prüfe die Streaming-Requests von omp an `POST /v1/chat/completions` unter dem User Path
-`/agents/omp` und ob GoModel sie an den vorgesehenen Provider routet. melde sich mit dem
+Prüfe die Streaming-Requests von omp an `POST /v1/chat/completions` unter dem User Path
+`/agents/omp` und ob GoModel sie an den vorgesehenen Provider routet. Melde dich mit dem
 Master-Key an; der omp-Key kann diese Seite bewusst nicht öffnen.
 
 ## Fehlerbehebung
@@ -194,13 +194,13 @@ Master-Key an; der omp-Key kann diese Seite bewusst nicht öffnen.
 ### `401 Unauthorized`
 
 Der Wert von `apiKey` in `models.yml` muss der verwaltete `sk_gom_...`-Key sein. Wenn du
-stattdessen eine Umgebungsvariable über ihren Namen referenziert haben, stelle sicher, dass
+stattdessen eine Umgebungsvariable über ihren Namen referenziert hast, stelle sicher, dass
 diese Variable in der Shell exportiert ist, aus der omp gestartet wird.
 
 ### Modell nicht gefunden
 
 Selektoren in omp benötigen die vollständige erkannte ID einschließlich des Provider-Präfixes von
-GoModel: `gomodel/anthropic/claude-sonnet-5`, nicht `gomodel/claude-sonnet-5`. kopiere die
+GoModel: `gomodel/anthropic/claude-sonnet-5`, nicht `gomodel/claude-sonnet-5`. Kopiere die
 exakte ID aus `omp models gomodel`.
 
 ### Neue GoModel-Modelle erscheinen nicht
@@ -209,13 +209,13 @@ führe `omp models refresh` aus. Andernfalls liefert omp den zwischengespeichert
 
 ### `--thinking` hat keine Wirkung
 
-füge für dieses Modell wie oben gezeigt `reasoning: true` unter `modelOverrides` hinzu. Ohne
+Füge für dieses Modell wie oben gezeigt `reasoning: true` unter `modelOverrides` hinzu. Ohne
 diese Angabe sendet omp kein `reasoning_effort`, sodass GoModel nie einen Effort-Wert zum Übersetzen
 erhält.
 
 ### Thinking funktioniert bei Anthropic-Modellen, aber nicht bei anderen
 
-GoModel ordnet `reasoning_effort` pro Provider zu. prüfe das Flag `capabilities.reasoning` des
+GoModel ordnet `reasoning_effort` pro Provider zu. Prüfe das Flag `capabilities.reasoning` des
 Modells in den Metadaten von `/v1/models`; Modelle ohne Reasoning ignorieren Effort-Werte oder
 lehnen sie ab.
 

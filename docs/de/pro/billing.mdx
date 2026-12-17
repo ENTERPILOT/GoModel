@@ -13,7 +13,7 @@ Die Abrechnung in GoModel Pro baut auf der Open-Source-[Kostenerfassung und den 
 Sie ergänzt unter dem Entitlement `billing` (im Lizenzpaket `pro` enthalten) drei Funktionen:
 
 - **Kundenspezifische Aufschläge** (`pricing.user_path_markups`): überschreibe den globalen Aufschlag pro [User-Path](/de/features/user-path)-Teilbaum, sodass jeder Kunde oder jede Abteilung einen eigenen Satz erhält.
-- **Budgets auf abgerechnete Kosten** (`cost_basis: billed`): setze Ausgabenlimits auf den Betrag durch, den du dem Kunden in Rechnung stellst (Provider-Kosten plus Aufschlag, einschließlich abgerechneter Response-Cache-Treffer), statt auf rohe Provider-Kosten.
+- **Budgets auf abgerechnete Kosten** (`cost_basis: billed`): Setze Ausgabenlimits auf den Betrag durch, den du dem Kunden in Rechnung stellst (Provider-Kosten plus Aufschlag, einschließlich abgerechneter Response-Cache-Treffer), statt auf rohe Provider-Kosten.
 - **Rechnungsexporte** (`GET /admin/usage/invoice`): exportiere die abgerechnete Nutzung pro Kunde für bis zu 365 Tage pro Anfrage als CSV oder JSON (teile längere Zeiträume in mehrere Anfragen auf), ausgerichtet an deiner Abrechnungszeitzone.
 
 <Warning>
@@ -71,8 +71,8 @@ curl -OJ "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date
   -H "X-GoModel-Timezone: America/New_York"
 ```
 
-- übergebe `parent=/customers`, um jeden direkt untergeordneten Teilbaum (zum Beispiel `/customers/acme/app1` und `/customers/acme/app2`) zu einem einzigen Kundenblock unter `/customers/acme` zusammenzufassen.
-- wähle `format=csv` (Standard) oder `format=json`, oder klicke im Dashboard auf der Seite „Usage“ auf **Export invoice**.
-- setze `X-GoModel-Timezone` über alle Abrechnungszeiträume hinweg konsistent, damit Monatsgrenzen an einer einheitlichen Zeitzone ausgerichtet sind (Standard ist UTC).
+- Übergib `parent=/customers`, um jeden direkt untergeordneten Teilbaum (zum Beispiel `/customers/acme/app1` und `/customers/acme/app2`) zu einem einzigen Kundenblock unter `/customers/acme` zusammenzufassen.
+- Wähle `format=csv` (Standard) oder `format=json`, oder klicke im Dashboard auf der Seite „Usage“ auf **Export invoice**.
+- Setze `X-GoModel-Timezone` über alle Abrechnungszeiträume hinweg konsistent, damit Monatsgrenzen an einer einheitlichen Zeitzone ausgerichtet sind (Standard ist UTC).
 
 Unter [Rechnungsexport](/de/features/cost-tracking#rechnungsexport-gomodel-pro) findest du alle Abfrageparameter und Ausgabefelder.

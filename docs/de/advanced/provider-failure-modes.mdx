@@ -181,7 +181,7 @@ erfolgreich ist. Gibt es nichts, womit Requests bedient werden können, liefern 
 `/health/ready` meldet `degraded` mit `"models": "down"`, während die Instanz
 in der Rotation bleibt.
 
-Um nie von der Modellerkennung abhängig zu sein, die Modelle selbst auflisten. Der
+Um nie von der Modellerkennung abhängig zu sein, sind die Modelle selbst aufzulisten. Der
 Standardwert `CONFIGURED_PROVIDER_MODELS_MODE=allowlist` stellt dann nur diese Liste bereit und
 nutzt `/models` nur für Metadaten:
 
@@ -203,7 +203,7 @@ Neustarts und mehrere Replikas hinter einem Load Balancer funktionieren also ber
 Dieser Drain ist eine Grenze, keine Abschlussgarantie: Er ist für die
 Requests bemessen, die tatsächlich in zehn Sekunden abgeschlossen werden können, und bei allem, was danach
 noch offen ist – vor allem bei einem laufenden Stream –, wird die Verbindung getrennt. Bei
-langlebigem Traffic die Verbindungen am Load Balancer leeren, die Replikas
+langlebigem Traffic sind die Verbindungen am Load Balancer zu leeren, die Replikas
 lange genug überlappen lassen, um eine Generierung abzudecken, und Clients Retries durchführen lassen.
 
 Was pro Instanz gilt und daher nicht zwischen Replikas geteilt wird: der Zustand des Circuit

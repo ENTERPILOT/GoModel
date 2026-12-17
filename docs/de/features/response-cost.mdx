@@ -70,7 +70,7 @@ for chunk in stream:
 print(cost)  # die Kosten des gesamten Requests
 ```
 
-Die Anthropic Messages API und die Responses API trage auf dieselbe Weise; wo genau, zeigen „Gepufferte Antworten“ und „Gestreamte Antworten“ unten.
+Die Anthropic Messages API und die Responses API tragen die Kosten auf dieselbe Weise; wo genau, zeigen „Gepufferte Antworten“ und „Gestreamte Antworten“ unten.
 
 ## Welche Kosten
 
@@ -133,7 +133,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":
 | `/v1/responses`        | `response.completed` oder `response.incomplete` | `response.usage.cost` |
 | `/v1/messages`         | `message_delta`                               | `usage.cost`          |
 
-Alle anderen Events bleiben unverändert, sofern sie kein Kostenfeld enthalten, das entfernt wird (siehe „Kosten von Upstreams“ unten). Meldet ein Provider Usage in mehreren Chunks, erhält jeder davon `usage.cost`, den GoModel bepreisen kann. Der Wert ist kumuliert für den bisherigen Request, wie die Token-Zahlen im selben Objekt: lies ihn aus dem letzten Event, das Usage trägt, und addiere die Werte nie. Dieser Wert entspricht den Kosten in der Nutzungszeile. Hat das letzte Usage-Event kein `usage.cost`, gilt ein Wert aus einem früheren Event nur für die früheren Token-Zahlen (siehe „Abdeckung und Grenzen“). Ein Stream ohne Usage trägt keine Kosten: GoModel fordert Usage standardmäßig bei den Providern an (`ENFORCE_RETURNING_USAGE_DATA`).
+Alle anderen Events bleiben unverändert, sofern sie kein Kostenfeld enthalten, das entfernt wird (siehe „Kosten von Upstreams“ unten). Meldet ein Provider Usage in mehreren Chunks, erhält jeder davon `usage.cost`, den GoModel bepreisen kann. Der Wert ist kumuliert für den bisherigen Request, wie die Token-Zahlen im selben Objekt: Lies ihn aus dem letzten Event, das Usage trägt, und addiere die Werte nie. Dieser Wert entspricht den Kosten in der Nutzungszeile. Hat das letzte Usage-Event kein `usage.cost`, gilt ein Wert aus einem früheren Event nur für die früheren Token-Zahlen (siehe „Abdeckung und Grenzen“). Ein Stream ohne Usage trägt keine Kosten: GoModel fordert Usage standardmäßig bei den Providern an (`ENFORCE_RETURNING_USAGE_DATA`).
 
 ## Unbekannt ist nicht null
 
@@ -167,7 +167,7 @@ Ein Upstream kann eigene `usage.cost` melden: OpenRouter tut das, ein anderes Go
   | `cost`, `cost_details`, `cost_in_usd_ticks`, `cost_microdollars` | `usage.raw_usage`, worin eine Embeddings-Antwort und manche Streams Usage-Felder des Providers tragen | die oben genannten Provider |
 
   Das sind genau die Felder, aus denen GoModel die Kosten eines Providers für das Nutzungsprotokoll liest: Beides verwendet dieselbe Liste, ein Feld, das GoModel zu lesen lernt, wird also auch entfernt. Bei deaktivierten Aufschlägen werden sie unverändert durchgereicht. GoModel fügt nie eines davon hinzu.
-- **Ein Kostenfeld, das GoModel nicht kennt, kann nicht entfernt werden.** Ein Provider, der die Kosten eines Requests unter einem anderen Namen oder an anderer Stelle meldet, wird samt diesem Feld weitergeleitet, mit oder ohne Aufschläge. prüfe die Antworten eines Providers, der nicht in der Tabelle steht, bevor du ihn weiterverkaufst.
+- **Ein Kostenfeld, das GoModel nicht kennt, kann nicht entfernt werden.** Ein Provider, der die Kosten eines Requests unter einem anderen Namen oder an anderer Stelle meldet, wird samt diesem Feld weitergeleitet, mit oder ohne Aufschläge. Prüfe die Antworten eines Providers, der nicht in der Tabelle steht, bevor du ihn weiterverkaufst.
 - Jeder `X-GoModel-Cost`- und `X-GoModel-Cost-Currency`-Header eines Upstreams wird in jeder Schreibweise verworfen; eine gepufferte Antwort trägt dann die dieses Gateways.
 - Eine weitergeleitete JSON- oder SSE-Antwort mit einem `Content-Encoding` außer `identity` wird mit `502` abgelehnt. GoModel fordert von Upstreams keine Kodierung an und dekodiert gzip selbst; eine solche Antwort wurde also unaufgefordert gesendet und kann weder gelesen noch bereinigt werden. Andere weitergeleitete Inhalte, etwa Audio, werden nicht gelesen und daher unabhängig von ihrer Kodierung weitergeleitet.
 

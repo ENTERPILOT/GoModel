@@ -73,6 +73,35 @@ Documentation in `docs/` directory is Mintlify based. It should be concise, prac
 
 Show defaults, explain when to change them, and include minimal examples when useful.
 
+## Translation and Localization
+
+Consult applicable ADRs before changing a documented translation, terminology,
+or localization decision. German translations follow
+[ADR-0018](docs/adr/0018-german-localization-rules.md).
+
+English is the source of truth for German documentation and dashboard
+translations. For German, prefer neutral phrasing; when direct reader address is
+needed, use lowercase informal `du`, `dein`, `dir`, `dich`, and matching verb
+forms. Never address German readers as `Sie`, `Ihnen`, or `Ihr`. Do not apply
+these German address rules to other locales.
+
+Preserve source meaning and structure, MDX markup, code, commands, endpoint
+paths, field names, environment variables, provider and product names, error
+strings, UI labels, translation keys, interpolation placeholders, plural
+branches, and link targets. Document locale-specific terminology or exceptions
+in the linked ADR.
+
+Review checklist:
+
+- German page matches the English source, code, links, and MDX structure.
+- Reader address is neutral or lowercase informal `du`, never formal `Sie`.
+- Technical identifiers and localized dashboard labels are unchanged.
+- Catalog keys, inputs, and plural branches are unchanged.
+
+Examples: `Konfigurieren Sie den Endpunkt` becomes `Konfiguriere den Endpunkt`;
+`Wenn Sie den Model-Override verwenden möchten` becomes `Wenn du den
+Model-Override nutzen möchtest`.
+
 ## Commit and PR Format
 
 Use Conventional Commits for commit subjects and PR titles:

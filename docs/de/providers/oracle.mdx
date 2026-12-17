@@ -1,6 +1,6 @@
 ---
 title: "Oracle GenAI"
-description: "konfiguriere den OpenAI-kompatiblen Endpunkt von Oracle GenAI in GoModel, einschließlich der erforderlichen OCI-Richtlinie und konfigurierter Modelllisten."
+description: "Konfiguriere den OpenAI-kompatiblen Endpunkt von Oracle GenAI in GoModel, einschließlich der erforderlichen OCI-Richtlinie und konfigurierter Modelllisten."
 icon: "/brand/oracle.svg"
 keywords: ["Oracle GenAI", "OCI", "Provider einrichten", "provider setup"]
 ---
@@ -139,8 +139,8 @@ ORACLE_US_API_KEY=...
 ORACLE_US_MODELS=openai.gpt-oss-120b
 ```
 
-Damit wird der Provider `oracle-us` registriert. greife nur dann zu YAML, wenn die generierten Namen
-nicht passen oder du Ausfallsicherheits-Einstellungen pro Provider überschreiben möchten.
+Damit wird der Provider `oracle-us` registriert. Greife nur dann zu YAML, wenn die generierten Namen
+nicht passen oder du Ausfallsicherheits-Einstellungen pro Provider überschreiben möchtest.
 
 ## Noch nicht integriert
 
@@ -153,7 +153,7 @@ nicht passen oder du Ausfallsicherheits-Einstellungen pro Provider überschreibe
 
 - **`404 Authorization failed or requested resource not found`** – fehlende OCI-Richtlinie,
   falsche Region oder Modell für das Konto nicht verfügbar.
-- **`model registry has no models`** – setze `ORACLE_MODELS` oder YAML `models:`.
+- **`model registry has no models`** – Setze `ORACLE_MODELS` oder YAML `models:`.
 - **OCI CLI funktioniert, aber Bearer-Requests an Oracle schlagen fehl** – unterschiedliche Authentifizierungsabläufe.
   Die OCI CLI verwendet API-Signaturschlüssel; die Inferenz von Oracle Generative AI verwendet den
   Bearer-API-Key von Generative AI.

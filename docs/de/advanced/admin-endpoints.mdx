@@ -78,14 +78,14 @@ User-Path-Richtlinien, der eigenen Allowlist des Keys und der modellseitigen Ric
 Ein virtuelles Modell wird ebenfalls aufgeführt, wenn der Key es nur nutzen kann, weil eine
 Allowlist [es nennt](/de/features/users#virtuelle-modelle).
 
-beschränke einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
+Beschränke einen Key auf bestimmte Modelle mit dem optionalen Feld `allowed_models` bei
 `POST /admin/auth-keys` (fehlt es, gibt es wie bei jedem anderen optionalen Erstellungsfeld
 keine Beschränkung auf Key-Ebene) oder nachträglich mit
 `PUT /admin/auth-keys/<key-id>/allowed-models` (`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`;
 eine explizit leere Liste hebt die Beschränkung auf Key-Ebene auf; ein fehlendes Feld wird abgelehnt). Allowlists auf Gruppen- und
 Benutzerebene verwalte über die [Benutzer-Endpunkte](/de/advanced/admin-endpoints#benutzer-endpunkte).
 
-Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. benenne
+Key-Namen müssen nicht eindeutig sein; eindeutig ist nur das Token. Benenne
 einen Key mit `PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`)
 um; die Antwort enthält den aktualisierten Key. Der Name wird wie beim Erstellen
 getrimmt und darf nicht leer sein. Ein Key kann sich nicht selbst umbenennen
@@ -152,18 +152,18 @@ curl -X POST http://localhost:8080/admin/auth-keys \
 durchlässt.
 
 `dashboard_access` und `passthrough_access` funktionieren weiterhin:
-Key-Antworten leite aus der Liste ab (`true`, wenn sie die ganze Gruppe
-enthält), `true` beim Erstellen fügt die Gruppe hinzu, und
+Key-Antworten leiten die Flags aus der Liste ab (`true`, wenn sie die ganze
+Gruppe enthält), `true` beim Erstellen fügt die Gruppe hinzu, und
 `PUT /admin/auth-keys/<key-id>/dashboard-access`
-(`{"dashboard_access": true}`) sowie `/passthrough-access` füge hinzu
-oder entferne. Das Entziehen des Passthrough-Zugriffs entfernt auch Muster
+(`{"dashboard_access": true}`) sowie `/passthrough-access` fügen die Gruppe
+hinzu oder entfernen sie. Das Entziehen des Passthrough-Zugriffs entfernt auch Muster
 unter `/p/`; ein Entzug, der die Liste leeren würde, wird mit `400` abgelehnt.
 Keys, die vor `api_access` erstellt wurden, behalten, was ihre Flags erlaubten.
 
 Eine Version vor `api_access` liest nur die beiden Flags. Nach einem Rollback
 auf eine solche Version kann ein unter `standard` eingeschränkter Key wieder
 jeden Standard-Endpunkt aufrufen, und ein auf Muster unter `/p/` beschränkter
-Key hat keinen Passthrough-Zugriff. behandle ein solches Rollback als
+Key hat keinen Passthrough-Zugriff. Behandle ein solches Rollback als
 Erweiterung des Zugriffs.
 
 ### Keys aus LiteLLM importieren
@@ -207,7 +207,7 @@ mit dem Code `auth_key_exists`.
 Ein importierter Key passt nur zum vollständigen LiteLLM-Token `sk-...`, ein
 von GoModel ausgestellter Key wird über sein Secret (den Teil nach dem Präfix)
 erkannt, sodass keiner für den anderen einspringen kann. Das gilt auch für ein [eigenes Key-Präfix](/de/advanced/configuration#präfix-verwalteter-keys), das mit
-`sk-` beginnt. Ohne importierte Keys werden LiteLLM-Tokens wie bisher abgelehnt. deaktiviere einen importierten Key wie jeden
+`sk-` beginnt. Ohne importierte Keys werden LiteLLM-Tokens wie bisher abgelehnt. Deaktiviere einen importierten Key wie jeden
 anderen. Der Import-Endpunkt erfordert globalen Admin-Zugriff.
 
 Ein importierter Key ist genau so stark wie der LiteLLM-Key. Bei LiteLLM kannst du
@@ -332,7 +332,7 @@ Die Seiten der Dashboard-UI (`/admin/dashboard`), die statischen Assets (`/admin
 
 <Warning>
   Wenn deine GoModel-Instanz öffentlich erreichbar ist, beachte, dass die Dashboard-UI
-  nicht authentifiziert ist. deaktiviere sie mit `ADMIN_UI_ENABLED=false` oder beschränke
+  nicht authentifiziert ist. Deaktiviere sie mit `ADMIN_UI_ENABLED=false` oder beschränke
   den Zugriff auf Netzwerkebene.
 </Warning>
 
@@ -511,7 +511,7 @@ enthalten nur Requests, die an Provider gingen, sodass vermiedene Cache-Kosten n
 Gibt die Nutzung gruppiert nach Request-Endpunkt zurück, sodass du siehst, was Chat, Audio oder
 Embeddings kosten. Jede Zeile enthält die `operation`, zu der ihr Endpunkt gehört;
 Endpunkte mit derselben Bedeutung teilen sich eine Operation, sodass `/v1/chat/completions` und
-`/v1/messages` beide `chat_completions` sind. summiere die Zeilen nach `operation`, um eine
+`/v1/messages` beide `chat_completions` sind. Summiere die Zeilen nach `operation`, um eine
 Ansicht pro Operation zu erhalten. Für Endpunkte, die das Gateway nicht klassifiziert, wird `operation`
 weggelassen.
 
@@ -582,7 +582,7 @@ curl "http://localhost:8080/admin/usage/summary?endpoint=/v1/chat/completions,/v
 ### Mehrwertige Filter
 
 Die Datenfilter `model`, `provider`, `label`, `auth_key_id`, `user_path` und
-`endpoint` nehmen jeweils mehrere Werte an. wiederhole den Parameter, um
+`endpoint` nehmen jeweils mehrere Werte an. Wiederhole den Parameter, um
 mehr als einen Wert zu übergeben. Ein Request erfüllt einen Filter, wenn er
 einen der Werte hat, und er muss jeden gesetzten Filter erfüllen:
 
@@ -722,7 +722,7 @@ curl "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=202
 - Die Tage des Zeitraums gelten in der Zeitzone des Headers `X-GoModel-Timezone`,
   ohne ihn in UTC, und `time_zone` meldet sie (auch als letzte CSV-Spalte).
 - Eine Rechnung enthält höchstens 50.000 Positionen (Kunde × Modell ×
-  Provider); darüber antwortet der Endpunkt mit `400`. begrenze den Zeitraum
+  Provider); darüber antwortet der Endpunkt mit `400`. Begrenze den Zeitraum
   oder Filter ein oder fasse Kunden mit `parent` zusammen.
 - Kosten und `effective_markup_percent` sind `null`, wenn sie unbekannt sind;
   `effective_markup_percent` ist das Verhältnis von abgerechneten Kosten zu
@@ -800,7 +800,7 @@ curl "http://localhost:8080/admin/usage/benchmark?parent=/eng&months=12&top_user
   Requests an Provider, wie auf der Rechnung.
 - Jeder Nutzer wird gezählt, nichts wird unter „other“ zusammengefasst. Ein
   Benchmark enthält höchstens 100.000 Nutzermonate; darüber antwortet der
-  Endpunkt mit `400`. wähle einen tieferen `parent`, weniger Monate oder
+  Endpunkt mit `400`. Wähle einen tieferen `parent`, weniger Monate oder
   engere Filter.
 
 | Status | Code | Wann |
@@ -814,7 +814,7 @@ curl "http://localhost:8080/admin/usage/benchmark?parent=/eng&months=12&top_user
 Jeder Treffer im [Response-Cache](/de/features/cache) wird als Nutzungseintrag erfasst, mit
 dem `user_path` des Aufrufers und einem `cache_type` von `exact` oder `semantic`. Die Nutzungs-Endpunkte
 lassen diese Einträge standardmäßig weg, sodass Requests, Tokens und Kosten durchweg
-die Ausgaben bei Providern beschreiben. übergebe `cache_mode`, um das zu ändern:
+die Ausgaben bei Providern beschreiben. Übergebe `cache_mode`, um das zu ändern:
 
 | Wert       | Zählt                                                     |
 | ---------- | --------------------------------------------------------- |
@@ -1056,7 +1056,7 @@ und gibt den aktualisierten Baum zurück. Der Aufruf ersetzt `allowed_models` un
 ausgelassenes davon wird geleert. `default_model`,
 `max_reasoning_effort` und `max_output_tokens` sind die [Request-Policy](/de/features/users#request-policy) des Knotens, und ein ausgelassenes dieser Felder
 (oder `null`) behält seinen Wert; ein Client, der sie nicht sendet, kann so beim Speichern des Knotens keine Obergrenze
-aufheben. sende `""` oder `0`, um eines zu leeren. Ein Knoten in
+aufheben. Sende `""` oder `0`, um eines zu leeren. Ein Knoten in
 `GET /admin/users` trägt in diesen Feldern seine eigenen Werte und in `request_policy` die Werte, die nach dem
 Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie stammen (zum Beispiel
 `max_output_tokens_from`). `api_access` ist die
@@ -1286,7 +1286,7 @@ Mit `types=request_log,usage` wechsle zu den neuen Namen.
 
 Bei mehr als einem Replikat auf einer gemeinsamen Datenbank trägt der Stream zusätzlich die Requests, die andere Replikate bedient haben, als `request_log.flushed`-Events (`audit.flushed` bei einem Stream, der weiterhin die alten Namen erhält) und `usage.flushed`-Events, sobald diese Replikate sie persistiert haben, typischerweise innerhalb von 7 Sekunden.
 Ihre Nutzdaten enthalten `_remote_written_at`, den Schreibzeitpunkt des schreibenden Replikats in Unix-Mikrosekunden. `GET /admin/request-logs`, `/admin/request-logs/sessions` und
-`/admin/usage/log` liefern `as_of`, den Zeitpunkt, an dem der Server die Seite gelesen hat, auf derselben Skala. Ein Client erkennt daran, dass ein entfernter Eintrag mit Zeitstempel bis zu diesem Zeitpunkt bereits in den Summen der Seite enthalten ist.
+`/admin/usage/log` liefern `as_of`, den Zeitpunkt, an dem der Server die Seite gelesen hat, auf derselben Skala. Der Vergleich mit `_remote_written_at` ist aber kein Beweis für die Aufnahme in diese Seite: Ein Eintrag kann seinen Schreibzeitstempel vor dem Seitenlesen erhalten haben, während seine Seite-Abfrage bereits vor dem Abschluss seines Schreibvorgangs lief.
 Siehe [Live-Logs über mehrere Replikate](/de/guides/production#live-logs-über-mehrere-replikate).
 
 ## Admin-Features deaktivieren

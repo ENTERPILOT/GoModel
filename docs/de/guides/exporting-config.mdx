@@ -1,6 +1,6 @@
 ---
 title: "Konfiguration exportieren"
-description: "exportiere die Konfiguration, mit der ein jetzt gestartetes GoModel-Gateway laufen würde, als eine config.yaml: mit dem Binary, Docker Compose oder docker. Und warum das Dashboard keinen Export-Button hat."
+description: "Exportiere die Konfiguration, mit der ein jetzt gestartetes GoModel-Gateway laufen würde, als eine config.yaml: mit dem Binary, Docker Compose oder docker. Und warum das Dashboard keinen Export-Button hat."
 icon: "file-output"
 keywords: ["Konfiguration exportieren", "config export", "config.yaml", "Backup", "docker", "docker compose", "Dashboard", "Secrets", "secrets"]
 ---
@@ -8,7 +8,7 @@ keywords: ["Konfiguration exportieren", "config export", "config.yaml", "Backup"
 `gomodel config export` gibt die Konfiguration, mit der ein jetzt gestartetes
 Gateway laufen würde, als eine `config.yaml` aus: deine `config.yaml`,
 Umgebungsvariablen und die im Dashboard gespeicherten Objekte wie Provider,
-virtuelle Modelle, Benutzer und Budgets. nutze den Export, um ein Setup zu
+virtuelle Modelle, Benutzer und Budgets. Nutze den Export, um ein Setup zu
 prüfen, es in Git abzulegen oder eine weitere Instanz daraus zu starten.
 
 ## Exportieren
@@ -50,7 +50,7 @@ demselben Fehler.
 </Tabs>
 
 <Warning>
-  schreibe in eine neue Datei, niemals auf die `config.yaml`, die das
+  Schreibe in eine neue Datei, niemals auf die `config.yaml`, die das
   Gateway liest: Die Shell leert diese Datei, bevor der Befehl startet.
 </Warning>
 
@@ -79,7 +79,7 @@ mit dem Namen der Variable, die zu setzen ist. Ein Gateway, das die Datei lädt,
 startet erst, wenn diese Variable gesetzt ist.
 
 Freitext, etwa eine Beschreibung, wird nur auf Muster von Zugangsdaten geprüft.
-Ein dort eingefügtes Token kann also in der Datei landen. prüfe solchen
+Ein dort eingefügtes Token kann also in der Datei landen. Prüfe solchen
 Text, bevor du die Datei weitergibst.
 
 ## Den Export verwenden

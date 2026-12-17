@@ -1,6 +1,6 @@
 ---
 title: "Rate-Limits"
-description: "begrenze Requests pro Minute, Tokens pro Minute und gleichzeitige Requests pro User Path, Provider oder Modell."
+description: "Begrenze Requests pro Minute, Tokens pro Minute und gleichzeitige Requests pro User Path, Provider oder Modell."
 icon: "gauge"
 keywords: ["Rate-Limits", "rate limits", "rpm", "tpm", "429", "Concurrency", "Drosselung", "throttling", "User Path", "Provider", "Modell"]
 ---
@@ -77,7 +77,7 @@ Rate Limits -> Create Rate Limit
   className="rounded-lg"
 />
 
-wähle den Scope (User Path, Provider oder Modell), das Subjekt, einen
+Wähle den Scope (User Path, Provider oder Modell), das Subjekt, einen
 Zeitraum und die Obergrenzen. Im Dashboard erstellte Regeln werden als `manual`
 gekennzeichnet. Aus YAML oder Umgebungsvariablen geladene Regeln werden als
 `config` gekennzeichnet und sind im Dashboard schreibgeschützt. Jede Zeile
@@ -189,7 +189,7 @@ Regel mit `100 rpm` auf `/team` erlaubt insgesamt 100 Requests pro Minute für
 alles unterhalb von `/team`; eine Regel mit `500 rpm` auf den Provider `openai`
 teilen sich alle Verbraucher und Modelle, die dorthin geroutet werden. Für
 Limits pro Key binde jeden verwalteten API-Key an einen eigenen User Path
-und definieren dort Regeln.
+und definiere dort Regeln.
 
 <Info>
   Dynamische Rate-Limits pro untergeordnetem Pfad sind in GoModel Pro
@@ -280,8 +280,8 @@ Wissenswerte Details:
   Gespeicherte Zählerstände von vor einem Reset oder einer solchen Änderung
   kommen nie zurück, auch nicht nach einem Neustart oder nach dem
   Zurückschalten. Das Bearbeiten eines Limits behält die Zählerstände.
-  schließe ein Rolling Upgrade von einem Release vor den Snapshots pro
-  Replikat ab, bevor du Regeln zurücksetzt oder löschen: Ein Reset oder
+  Schließe ein Rolling Upgrade von einem Release vor den Snapshots pro
+  Replikat ab, bevor du Regeln zurücksetzt oder löschst: Ein Reset oder
   Löschen, das ein älteres Replikat verarbeitet hat, kann nach einem Neustart
   zurückkehren.
 
@@ -316,7 +316,7 @@ Das Limit ist näherungsweise, nicht exakt:
   also synchron (NTP).
 - Eine Obergrenze, die nie überschritten werden darf, etwa `concurrent=1` über
   Replikate hinweg, braucht eine Prüfung gegen gemeinsamen Zustand bei jedem
-  Request, die GoModel noch nicht bietet. verwende dafür ein einzelnes
+  Request, die GoModel noch nicht bietet. Verwende dafür ein einzelnes
   Replikat, oder leite alle Requests, die die Regel zählt, an dasselbe
   Replikat.
 

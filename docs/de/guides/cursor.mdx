@@ -43,9 +43,10 @@ Es stellt GoModel kein Upstream-Modellguthaben bereit:
   kann.
 </Warning>
 
-Wenn GoModel ausgewählt ist, wird daher für den Cursor-Plan und für die Modellnutzung auf dem
-Provider-Konto hinter GoModel. Team- und Enterprise-Kunden zahlen zusätzlich den Token-Tarif von
-Cursor für berechtigte BYOK-Requests an Drittanbieter.
+Daher wird der Cursor-Plan separat bezahlt; die Modellnutzung wird über das
+Provider-Konto hinter GoModel abgerechnet. Team- und Enterprise-Kunden zahlen
+zusätzlich den Token-Tarif von Cursor für berechtigte BYOK-Requests an
+Drittanbieter.
 
 ## Was über GoModel läuft
 
@@ -193,7 +194,7 @@ Modell verwendet hat.
   Ein erfolgreicher Text-Prompt beweist nicht, dass jedes Agent-Tool mit dem ausgewählten Modell
   funktioniert. Cursor hat bei einigen neueren GPT-Modellen bereits Custom Tools im Responses-Stil in
   Chat-Completions-Requests gemischt. Wenn der Agent-Modus fehlschlägt, der Text-Chat aber
-  funktioniert, probierst du zuerst ein Standard-Chat-Modell ohne Reasoning und prüfe die
+  funktioniert, probiere zuerst ein Standard-Chat-Modell ohne Reasoning und prüfe die
   Response im GoModel-Request-Log, bevor du das Gateway änderst.
 </Warning>
 
@@ -243,10 +244,10 @@ verwenden.
 
 Für ein aus dem Internet erreichbares GoModel-Deployment:
 
-- verwende TLS mit einem öffentlich vertrauenswürdigen Zertifikat
-- gib Cursor einen eigenen verwalteten Key statt des Master-Keys
+- Verwende TLS mit einem öffentlich vertrauenswürdigen Zertifikat
+- Gib Cursor einen eigenen verwalteten Key statt des Master-Keys
 - schränke den User Path und den Modellzugriff des Keys ein, wo sinnvoll
-- schütze das Admin-Dashboard getrennt von der öffentlichen API
+- Schütze das Admin-Dashboard getrennt von der öffentlichen API
 - rotiere den Cursor-Key, wenn er versehentlich irgendwo eingefügt oder geloggt wurde
 
 ## Referenzen
@@ -275,4 +276,4 @@ Die lokale Testumgebung enthielt keine lauffähige Cursor-Installation, daher wi
 Cursor nicht als lokal validierter End-to-End-Test ausgewiesen. Die GoModel-Endpunkte und das
 Verhalten von Modellen und Tools wurden separat getestet; wiederhole
 [Schritt 5](/de/guides/cursor#5-cursor-traffic-validieren) mit der bereitgestellten URL und deinem Cursor-Release,
-bevor du dich im Produktivbetrieb auf den Agent-Modus verlassen.
+bevor du dich im Produktivbetrieb auf den Agent-Modus verlässt.

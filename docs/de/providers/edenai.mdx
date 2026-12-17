@@ -1,6 +1,6 @@
 ---
 title: "Eden AI"
-description: "konfiguriere die OpenAI-kompatible Multi-Provider-API von Eden AI in GoModel."
+description: "Konfiguriere die OpenAI-kompatible Multi-Provider-API von Eden AI in GoModel."
 icon: "leaf"
 keywords: ["Eden AI", "edenai", "multi-provider", "Multi-Provider", "OpenAI-compatible", "OpenAI-kompatibel", "Provider-Einrichtung", "provider setup"]
 ---
@@ -21,7 +21,7 @@ EDENAI_API_KEY=
 ```
 
 `EDENAI_BASE_URL` ist optional — der Provider verwendet standardmäßig
-`https://api.edenai.run/v3`. setze die Variable nur, um einen anderen
+`https://api.edenai.run/v3`. Setze die Variable nur, um einen anderen
 Eden-kompatiblen Endpunkt anzusprechen:
 
 ```bash
@@ -44,7 +44,7 @@ EDENAI_BASE_URL=https://api.edenai.run/v3
 
   Unverschlüsselter Traffic zu `localhost` (oder `127.0.0.1`) ist erlaubt, da er
   nie ein Netzwerk erreicht -- so bleibt ein lokaler Eden-kompatibler Proxy
-  nutzbar. Wenn du Eden einen Proxy auf einem anderen Host vorschalten,
+  nutzbar. Wenn du Eden einen Proxy auf einem anderen Host vorschaltest,
   terminiere TLS dort und richte `EDENAI_BASE_URL` auf dessen
   `https://`-Adresse aus.
 </Warning>
@@ -181,7 +181,7 @@ Chat-Completions-Endpunkt übersetzt**.
   Edens eigene Route `/v3/responses` ist **nicht** die OpenAI Responses API. Sie
   nimmt Eden-spezifische Eingaben entgegen (`routing`, `router_candidates`,
   `fallbacks`) und gibt ein eigenes Response-Objekt zurück; GoModel leitet daher nie
-  dorthin weiter. betrachte die Unterstützung von `/v1/responses` hier als
+  dorthin weiter. Betrachte die Unterstützung von `/v1/responses` hier als
   Übersetzung auf Chat Completions, nicht als native Kompatibilität.
 </Warning>
 
@@ -212,7 +212,7 @@ Edens Route `/embeddings` ist OpenAI-kompatibel und verwendet dieselben
 Embeddings-Responses enthalten dieselben Eden-Erweiterungen wie Chat Completions,
 sodass auch für sie die von Eden gemeldeten exakten `cost` erfasst werden. Edens
 LLM-Katalog (`GET /v3/models`) listet keine Embedding-Modelle auf; Embedding-IDs
-werden daher ohne ermittelte Metadaten weitergeleitet. lege sie unter
+werden daher ohne ermittelte Metadaten weitergeleitet. Lege sie unter
 `models:` fest, wenn sie in `/v1/models` ausgewiesen werden sollen.
 
 ## Passthrough

@@ -1,7 +1,7 @@
 ---
 title: "Egress-Proxy-Pools"
 sidebarTitle: "Egress-Proxy-Pools"
-description: "leite Provider-Traffic über benannte Pools von HTTP- oder SOCKS5-Proxys, mit Health Checks, Failover und Regeln, die Provider den Pools zuordnen."
+description: "Leite Provider-Traffic über benannte Pools von HTTP- oder SOCKS5-Proxys, mit Health Checks, Failover und Regeln, die Provider den Pools zuordnen."
 icon: "route"
 tag: "Pro"
 keywords: ["GoModel Pro", "Egress", "Proxy-Pool", "SOCKS5", "HTTP-Proxy", "Failover", "statische IP", "Health Check"]
@@ -84,7 +84,7 @@ PRO_EGRESS_RULES=openai*=eu,type:anthropic=eu,*=us
 | `check_url` | nicht gesetzt (TCP-Verbindung) | setze eine URL, um zu prüfen, dass der Proxy tatsächlich das Internet erreicht und nicht nur Verbindungen annimmt. |
 | `health_check_interval` | `30s` | verringere den Wert, wenn ein ausgefallener Proxy schneller als nach einer halben Minute erkannt werden muss. |
 | `health_check_timeout` | `5s` | erhöhe den Wert für langsame Proxys, die weit vom Gateway entfernt sind. |
-| `failure_threshold` | `2` | Anzahl aufeinanderfolgender fehlgeschlagener Prüfungen, bevor ein Mitglied übersprungen wird. erhöhe den Wert bei instabilen Verbindungen. |
+| `failure_threshold` | `2` | Anzahl aufeinanderfolgender fehlgeschlagener Prüfungen, bevor ein Mitglied übersprungen wird. Erhöhe den Wert bei instabilen Verbindungen. |
 
 ## Health Checks und Failover
 

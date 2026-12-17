@@ -1,13 +1,13 @@
 ---
 title: "GoModel & OpenAI Agents SDK"
-description: "leite Modellaufrufe des OpenAI Agents SDK über die OpenAI-kompatible Responses API von GoModel."
+description: "Leite Modellaufrufe des OpenAI Agents SDK über die OpenAI-kompatible Responses API von GoModel."
 icon: "bot"
 keywords: ["OpenAI Agents SDK", "Responses API", "Agents", "agents", "Python SDK"]
 ---
 
 GoModel lässt sich vor das OpenAI Agents SDK schalten, wenn du Gateway-Keys,
 Budgets, Request-Logs, Modell-Routing und Nutzungserfassung rund um
-Agent-Ausführungen nutzen möchten.
+Agent-Ausführungen nutzen möchtest.
 
 Ablauf:
 
@@ -16,8 +16,8 @@ Ablauf:
 ## Bevor du beginnst
 
 - installiere GoModel.
-- wähle einen GoModel-Master-Key, zum Beispiel `change-me`.
-- konfiguriere mindestens einen Upstream-Modell-Provider.
+- Wähle einen GoModel-Master-Key, zum Beispiel `change-me`.
+- Konfiguriere mindestens einen Upstream-Modell-Provider.
 - installiere das OpenAI Agents SDK für Python oder JavaScript.
 
 <Note>
@@ -244,7 +244,7 @@ Response-Snapshot nicht.
 
 ## Aktuelle Einschränkungen
 
-- Der WebSocket-Transport für Responses ist nicht implementiert. verwende
+- Der WebSocket-Transport für Responses ist nicht implementiert. Verwende
   mit GoModel den HTTP/SSE-Transport des SDK.
 - Gehostete Tools wie Websuche, Dateisuche und Computer Use erfordern einen
   nativen Upstream-Provider, der diese Tool-Payloads unterstützt.
@@ -261,7 +261,7 @@ Response-Snapshot nicht.
   vorherige Response muss daher mit aktiviertem `store` erstellt worden sein.
   `conversation` wird für jeden Provider aus den vom Gateway verwalteten
   Conversations aufgelöst.
-- Tracing ist vom Modell-Routing getrennt. deaktiviere das Tracing des
+- Tracing ist vom Modell-Routing getrennt. Deaktiviere das Tracing des
   SDK oder konfiguriere einen echten OpenAI-Tracing-Key.
 
 ## Weitere Beispiele
