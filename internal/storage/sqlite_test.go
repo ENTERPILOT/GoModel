@@ -212,3 +212,52 @@ func TestSQLiteLazyOpenConcurrent(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+func TestIsMemorySQLitePath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "bare memory", path: ":memory:", want: true},
+		{name: "bare memory with query", path: ":memory:?cache=shared", want: true},
+		{name: "file uri memory", path: "file::memory:", want: true},
+		{name: "file uri memory with query", path: "file::memory:?cache=shared", want: true},
+		{name: "uppercase file scheme memory", path: "FILE::memory:", want: true},
+		{name: "mixed case file scheme memory with query", path: "File::memory:?cache=shared", want: true},
+		{name: "mode=memory query param", path: "file:test.db?mode=memory&cache=shared", want: true},
+		{name: "mode=memory second query param", path: "file:memdb1?cache=shared&mode=memory", want: true},
+		{name: "filename containing mode=memory", path: "mode=memory.db", want: false},
+		{name: "path containing mode=memory dir", path: "/tmp/mode=memory/data.db", want: false},
+		{name: "file uri non-memory mode", path: "file:test.db?mode=rwc", want: false},
+		{name: "file uri memory prefix with extra path", path: "file::memory:/foo.db", want: false},
+		{name: "regular file path", path: "/tmp/gomodel.db", want: false},
+		{name: "empty path", path: "", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isMemorySQLitePath(tt.path))
+		})
+	}
+}
+
+func TestSQLiteFileMemoryURI(t *testing.T) {
+	store, err := NewSQLite(SQLiteConfig{Path: "file::memory:"})
+	require.NoError(t, err)
+	defer store.Close()
+
+	db := store.DB()
+	_, err = db.Exec(`CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO kv (k, v) VALUES ('hello', 'world')`)
+	require.NoError(t, err)
+
+	var got string
+	require.NoError(t, db.QueryRow(`SELECT v FROM kv WHERE k = 'hello'`).Scan(&got))
+	assert.Equal(t, "world", got)
+
+	stats := db.Stats()
+	assert.Equal(t, 1, stats.OpenConnections)
+	assert.Equal(t, int64(0), stats.MaxIdleTimeClosed)
+}

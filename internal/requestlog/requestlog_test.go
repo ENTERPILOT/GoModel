@@ -327,12 +327,15 @@ func (p *capturingRequestLogLivePublisher) snapshot() []capturedRequestLogLiveEv
 }
 
 type capturingLogger struct {
+	mu      sync.Mutex
 	cfg     Config
 	entries []*LogEntry
 }
 
 func (l *capturingLogger) Write(entry *LogEntry) {
+	l.mu.Lock()
 	l.entries = append(l.entries, entry)
+	l.mu.Unlock()
 }
 
 func (l *capturingLogger) Config() Config {
@@ -1689,15 +1692,26 @@ func (n *noopLogger) Close() error    { return nil }
 func (n *noopLogger) Config() Config  { return n.cfg }
 
 func TestMiddleware_PooledResponseBodyCaptureConcurrent(t *testing.T) {
-	logger := &noopLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	const (
+		goroutines = 16
+		iterations = 20
+	)
+
+	logger := &capturingLogger{cfg: Config{Enabled: true, LogBodies: true}}
 	mw := Middleware(logger)
 
-	errCh := make(chan error, 16*20)
+	wantCounts := make(map[string]int, goroutines)
+	for i := range goroutines {
+		want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+		wantCounts[want] = iterations
+	}
+
+	errCh := make(chan error, goroutines*iterations)
 	var wg sync.WaitGroup
-	for i := range 16 {
+	for i := range goroutines {
 		wg.Go(func() {
 			want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
-			for range 20 {
+			for range iterations {
 				c, rec := echotest.Post(t, "/v1/chat/completions", `{"model":"gpt-4o"}`)
 				handler := mw(func(c *echo.Context) error {
 					c.Response().Header().Set("Content-Type", "application/json")
@@ -1718,6 +1732,16 @@ func TestMiddleware_PooledResponseBodyCaptureConcurrent(t *testing.T) {
 	for err := range errCh {
 		require.NoError(t, err)
 	}
+
+	require.Len(t, logger.entries, goroutines*iterations)
+	gotCounts := make(map[string]int, goroutines)
+	for _, entry := range logger.entries {
+		require.NotNil(t, entry.Data)
+		raw, ok := entry.Data.ResponseBody.(json.RawMessage)
+		require.True(t, ok, "ResponseBody type = %T, want json.RawMessage", entry.Data.ResponseBody)
+		gotCounts[string(raw)]++
+	}
+	require.Equal(t, wantCounts, gotCounts)
 }
 
 func BenchmarkMiddleware_LogBodies(b *testing.B) {

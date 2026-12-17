@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +89,11 @@ func NewSQLite(cfg SQLiteConfig) (SQLiteStorage, error) {
 	}
 
 	// Open database lazily with WAL mode and tuning pragmas.
-	dsn := fmt.Sprintf("%s?_journal=WAL&_busy_timeout=5000&_synchronous=NORMAL%s", cfg.Path, sqliteTuningPragmas)
+	sep := "?"
+	if strings.Contains(cfg.Path, "?") {
+		sep = "&"
+	}
+	dsn := fmt.Sprintf("%s%s_journal=WAL&_busy_timeout=5000&_synchronous=NORMAL%s", cfg.Path, sep, sqliteTuningPragmas)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open SQLite database: %w", err)
@@ -108,7 +114,22 @@ func NewSQLite(cfg SQLiteConfig) (SQLiteStorage, error) {
 }
 
 func isMemorySQLitePath(path string) bool {
-	return path == ":memory:" || strings.Contains(path, "mode=memory")
+	base, query, hasQuery := strings.Cut(path, "?")
+	if base == ":memory:" {
+		return true
+	}
+	if len(base) >= len("file:") && strings.EqualFold(base[:len("file:")], "file:") {
+		if base[len("file:"):] == ":memory:" {
+			return true
+		}
+	}
+	if hasQuery {
+		values, err := url.ParseQuery(query)
+		if err == nil && slices.Contains(values["mode"], "memory") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *sqliteStorage) DB() *sql.DB {
@@ -185,6 +206,8 @@ func (s *sqliteStorage) optimize(warned *bool) {
 		slog.Debug("failed to refresh SQLite query planner statistics", "error", err)
 		return
 	}
-	_, _ = s.db.ExecContext(ctx, sqliteShrinkMemory)
+	if _, err := s.db.ExecContext(ctx, sqliteShrinkMemory); err != nil {
+		slog.Debug("failed to release SQLite page cache memory", "error", err)
+	}
 	slog.Debug("refreshed SQLite query planner statistics", "duration", time.Since(started).Round(time.Millisecond))
 }
