@@ -134,6 +134,39 @@ console.log(message.content[0].text);
   configured provider's model can be used there, not only Anthropic's.
 </Tip>
 
+### 4. Connect an agent (optional)
+
+Most teams send the bulk of their traffic from agents. For example, point
+Claude Code at GoModel with two environment variables:
+
+<CodeGroup>
+
+```bash macOS / Linux
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=change-me
+claude
+```
+
+```powershell Windows
+$env:ANTHROPIC_BASE_URL = "http://localhost:8080"
+$env:ANTHROPIC_AUTH_TOKEN = "change-me"
+claude
+```
+
+</CodeGroup>
+
+Claude Code requests Claude models, so GoModel needs an Anthropic provider, or
+[virtual models](/features/virtual-models) that map those names to another
+provider. Otherwise requests fail with `model not found`.
+
+For Codex, OpenCode, Cline, and others, see the
+[Claude Code](/guides/claude-code), [Codex](/guides/codex), and
+[other coding agents](/guides/other-coding-agents) guides. Cursor has its own
+[Cursor guide](/guides/cursor). T3 Code runs Claude Code and Codex under the
+hood: start it from the shell where you set the variables, or put them in the
+`env` block of `~/.claude/settings.json`. Building your own agent? See the
+[OpenAI Agents SDK](/guides/openai-agents-sdk) guide.
+
 ## Admin Panel Preview
 
 Open this URL in your browser to see the management dashboard and real-time request logs and more:
@@ -157,6 +190,7 @@ Open this URL in your browser to see the management dashboard and real-time requ
 ## Next Steps
 
 - Take it to production: [Production Deployment](/guides/production)
+- Route your agents: [Claude Code](/guides/claude-code), [Codex](/guides/codex), [OpenAI Agents SDK](/guides/openai-agents-sdk)
 - Update, pin a version, or uninstall: [FAQ](/about/faq)
 - Understand response caching: [Cache](/features/cache)
 - Add spend limits: [Budgets](/features/budgets)
