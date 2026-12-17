@@ -36,7 +36,7 @@ Standardmäßig startet das Chart einen Non-Root-Pod (UID `65532`) mit schreibge
 
 ## Konfiguration und Secrets
 
-Ordnen Sie [GoModel-Umgebungsvariablen](/de/advanced/configuration) in `env` (ConfigMap) oder `secretEnv` (Secret) ein, oder binden Sie ein bestehendes Kubernetes-Secret über `extraEnvFrom` ein. `PORT`, `STORAGE_TYPE` und `METRICS_ENABLED` werden über eigene Chart-Werte (`service.port`, `storage.type`, `metrics.enabled`) gesteuert und in `env` abgelehnt.
+Ordnen Sie [GoModel-Umgebungsvariablen](/de/advanced/configuration) in `env` (ConfigMap) oder `secretEnv` (Secret) ein, oder binden Sie ein bestehendes Kubernetes-Secret über `extraEnvFrom` ein. `PORT` ist im Container fest auf `8080` gesetzt; `STORAGE_TYPE` und `METRICS_ENABLED` werden über `storage.type` und `metrics.enabled` gesteuert (alle drei werden in `env` abgelehnt).
 
 ```yaml values.yaml
 env:

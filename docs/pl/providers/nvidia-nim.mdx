@@ -42,6 +42,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   enterpilot/gomodel
 ```
 
+Dla self-hosted NIM dodaj też `-e NVIDIA_NIM_BASE_URL="http://nim.internal:8000/v1"`.
+
 ## Weryfikacja
 
 ```bash
@@ -71,4 +73,4 @@ curl -s http://localhost:8080/v1/embeddings \
 
 ## Uwagi o liście modeli
 
-Katalog `/v1/models` na `build.nvidia.com` zawiera także modele spoza chatu i embeddingów (np. obrazy, audio, guardrails). W domyślnym trybie `allowlist` ([config.yaml](/pl/advanced/config-yaml#providers)) ustaw `NVIDIA_NIM_MODELS`, aby ograniczyć listę udostępnianych modeli.
+Katalog `/v1/models` na `build.nvidia.com` zawiera także modele spoza chatu i embeddingów (np. obrazy, audio, guardrails). W domyślnym trybie `allowlist` ([Tryby modeli](/pl/advanced/config-yaml#tryby-modeli)) ustaw `NVIDIA_NIM_MODELS`, aby ograniczyć listę udostępnianych modeli.

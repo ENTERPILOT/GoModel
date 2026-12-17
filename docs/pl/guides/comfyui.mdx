@@ -33,7 +33,7 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. Skonfiguruj nody
 
-1. Dodaj **OpenAI API - Client** i ustaw **Base URL** na `http://localhost:8080/v1` (lub `http://host.docker.internal:8080/v1`, jeśli ComfyUI działa w Dockerze — na Linuksie dodaj `--add-host=host.docker.internal:host-gateway`).
+1. Dodaj **OpenAI API - Client** i ustaw **Base URL** na `http://localhost:8080/v1`. Jeśli ComfyUI działa w Dockerze, umieść oba kontenery we wspólnej sieci Dockera i użyj `http://gomodel:8080/v1` (kontener na Linuksie nie osiągnie portu hosta związanego wyłącznie z `127.0.0.1`).
 2. Dodaj **OpenAI API - Chat Completion**, połącz klienta z wejściem **API Client**, ustaw **Model** na model obsługujący czat z `GET /v1/models` (np. `openai/gpt-4.1-mini` lub `anthropic/claude-sonnet-4-6`) i wpisz **Prompt**.
 3. Połącz **Response** z **Preview Any** i uruchom workflow.
 

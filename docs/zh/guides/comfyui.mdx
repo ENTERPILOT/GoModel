@@ -33,7 +33,7 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. 配置节点
 
-1. 添加 **OpenAI API - Client**，将 **Base URL** 设为 `http://localhost:8080/v1`（若 ComfyUI 运行在 Docker 中则用 `http://host.docker.internal:8080/v1`，Linux 需加 `--add-host=host.docker.internal:host-gateway`）。
+1. 添加 **OpenAI API - Client**，将 **Base URL** 设为 `http://localhost:8080/v1`。若 ComfyUI 运行在 Docker 中，请将两个容器放在同一 Docker 网络并使用 `http://gomodel:8080/v1`（Linux 上容器无法访问仅绑定到 `127.0.0.1` 的宿主机端口）。
 2. 添加 **OpenAI API - Chat Completion**，将客户端连接到 **API Client**，将 **Model** 设为 `GET /v1/models` 中支持对话的模型 ID（如 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-6`），并填写 **Prompt**。
 3. 将 **Response** 连接到 **Preview Any** 并运行工作流。
 

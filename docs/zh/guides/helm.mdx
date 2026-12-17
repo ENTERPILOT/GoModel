@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
 
 ## 配置与密钥
 
-可将 [GoModel 环境变量](/zh/advanced/configuration) 填入 `env`（ConfigMap）或 `secretEnv`（Secret），也可以通过 `extraEnvFrom` 引用已有 Secret。`PORT`、`STORAGE_TYPE` 和 `METRICS_ENABLED` 由对应的 Chart 配置项（`service.port`、`storage.type`、`metrics.enabled`）管理，不能设置在 `env` 中。
+可将 [GoModel 环境变量](/zh/advanced/configuration) 填入 `env`（ConfigMap）或 `secretEnv`（Secret），也可以通过 `extraEnvFrom` 引用已有 Secret。容器内 `PORT` 固定为 `8080`，`STORAGE_TYPE` 和 `METRICS_ENABLED` 分别由 `storage.type` 和 `metrics.enabled` 管理（三者均不能设置在 `env` 中）。
 
 ```yaml values.yaml
 env:
