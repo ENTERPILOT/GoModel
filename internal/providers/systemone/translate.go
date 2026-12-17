@@ -336,6 +336,7 @@ func systemOneHeaders(headers http.Header, images bool) http.Header {
 }
 
 type systemOneAnswer struct {
+	Cost    json.RawMessage            `json:"cost"`
 	Model   string                     `json:"model"`
 	Answers map[string]json.RawMessage `json:"answers"`
 	Usage   struct {
@@ -422,7 +423,7 @@ type refusalAnswer struct {
 // none), and usage in the Responses shape. A question System One left
 // unanswered, or answered with another type, becomes a refusal, which the
 // Decisions API allows for any question.
-func (p *systemOnePlan) decision(body []byte) ([]byte, error) {
+func (p *systemOnePlan) decision(body []byte, opts Options) ([]byte, error) {
 	var answer systemOneAnswer
 	if err := json.Unmarshal(body, &answer); err != nil {
 		return nil, err
@@ -436,6 +437,10 @@ func (p *systemOnePlan) decision(body []byte) ([]byte, error) {
 	out.Usage.TotalTokens = answer.Usage.InputTokens + answer.Usage.OutputTokens
 	if cost := bytes.TrimSpace(answer.Usage.Cost); len(cost) > 0 && !core.IsJSONNull(cost) {
 		out.Usage.Cost = cost
+	} else if opts.DecodeRootCost != nil {
+		if _, ok := opts.DecodeRootCost(answer.Cost); ok {
+			out.Usage.Cost = answer.Cost
+		}
 	}
 	return json.Marshal(out)
 }

@@ -133,7 +133,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, edenai, or azure provider")
 	assert.Empty(t, provider.calls)
 }
 
@@ -675,4 +675,24 @@ func TestDecisions_RecordsOpenRoutersReportedCost(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, usageLogger.entries, 1)
 	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
+}
+
+func TestDecisions_EdenAIAlias(t *testing.T) {
+	const model = "azure/microsoft-decision-1@eu"
+	provider := newScriptedDecisionsProvider(map[string]string{"edenai/" + model: "edenai", "edenai/chat-model": "edenai"}, "edenai")
+	provider.catalog = map[string]core.Model{"edenai/chat-model": {Metadata: &core.ModelMetadata{Modes: []string{"chat"}}}}
+	provider.cost = "0.00003"
+	usageLogger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
+	aliases := systemOneAliasResolver{"classifier": {Provider: "edenai", Model: model}}
+	handler := newHandlerWithAuthorizer(provider, nil, usageLogger, nil, aliases, nil, nil, nil, nil)
+	c, rec := echotest.Post(t, "/v1/decisions", decisionBody("classifier"))
+	require.NoError(t, handler.Decisions(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, usageLogger.entries, 1)
+	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
+
+	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("edenai/chat-model"))
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"edenai edenai " + model}, provider.calls)
 }
