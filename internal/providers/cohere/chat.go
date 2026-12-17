@@ -391,6 +391,10 @@ func stopSequences(raw json.RawMessage) json.RawMessage {
 	}
 	var single string
 	if json.Unmarshal(raw, &single) == nil {
+		// null decodes to "" too; neither is a stop sequence.
+		if single == "" {
+			return nil
+		}
 		encoded, _ := json.Marshal([]string{single})
 		return encoded
 	}

@@ -801,3 +801,29 @@ func TestChatCompletionToolResultContent(t *testing.T) {
 		})
 	}
 }
+
+func TestStopSequencesIgnoreEmptyStop(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra map[string]json.RawMessage
+		want  json.RawMessage
+	}{
+		{name: "null stop", extra: map[string]json.RawMessage{"stop": json.RawMessage(`null`)}},
+		{name: "empty string stop", extra: map[string]json.RawMessage{"stop": json.RawMessage(`""`)}},
+		{name: "null stop falls back to stop_sequences", extra: map[string]json.RawMessage{
+			"stop":           json.RawMessage(`null`),
+			"stop_sequences": json.RawMessage(`["END"]`),
+		}, want: json.RawMessage(`["END"]`)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := toCohereChatRequest(&core.ChatRequest{
+				Model:       "command-a",
+				Messages:    []core.Message{{Role: "user", Content: "hello"}},
+				ExtraFields: core.UnknownJSONFieldsFromMap(tt.extra),
+			}, false)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, out.StopSequences)
+		})
+	}
+}
