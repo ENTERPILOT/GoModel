@@ -112,6 +112,8 @@ func TestOCRScopedAccess(t *testing.T) {
 	}{
 		{"untracked upload", "file-id", 404},
 		{"missing host", "https:///file-id", 404},
+		{"insecure link", "http://example.org/doc.pdf", 404},
+		{"user info", "https://user:pass@example.org/doc.pdf", 404},
 		{"direct link", "https://example.org/doc.pdf", 200},
 		{"response guardrail", "https://example.org/doc.pdf", 400},
 	} {
