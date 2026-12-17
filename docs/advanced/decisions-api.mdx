@@ -19,7 +19,7 @@ provider is configured. Without one, it answers `404`.
 | `openai` | Natively: the body reaches `/v1/decisions` as sent |
 | `jev` (hosted Jev, self-hosted Kev) | Through [System One](/advanced/systemone-api), translated both ways; images on hosted Jev only |
 | `openrouter` | Its System One decision models (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), translated the same way; text only. OpenRouter's chat models do not answer it |
-| `edenai` | Text questions through Eden AI’s Alpha Decisions API. Configure a decision model such as `edenai/jev-latest` first. |
+| `edenai` | System One translation through the Alpha Decisions API. Configure a decision model such as `edenai/jev-latest`. GoModel rejects images and known chat models. |
 | `azure` | `gpt-6-luna` deployments natively, at Foundry's `/openai/v1/decisions`; Microsoft-Decision-1 deployments through Foundry's System One endpoint, translated like `jev`, text and JSON only |
 
 Either way the answer is OpenAI's shape, so the OpenAI SDKs work unchanged.
@@ -169,9 +169,9 @@ virtual_models:
 
 | Situation | Result |
 | --- | --- |
-| No `openai`, `jev`, `openrouter`, or `azure` provider configured | `404` |
-| A chat model on OpenRouter | `400 invalid_request_error`: only its decision models answer Decisions |
+| No `openai`, `jev`, `openrouter`, `edenai`, or `azure` provider configured | `404` |
+| A known chat model on OpenRouter or Eden AI | `400 invalid_request_error` |
 | `model` missing | `400` |
 | Model on a provider without a Decisions API (including through a virtual model) | `400 invalid_request_error`; the gateway logs a warning |
-| An image sent to a text-only model (Kev), an image link or a non-PNG/JPEG image sent to a `jev` model, or another request System One cannot express | `400 invalid_request_error` naming the field |
+| An image sent to a text-only model (Kev, OpenRouter, Eden AI), an image link or a non-PNG/JPEG image sent to a `jev` model, or another request System One cannot express | `400 invalid_request_error` naming the field |
 | Upstream error | The provider's status, with its message |

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,11 +50,13 @@ func TestDecisions(t *testing.T) {
 				assert.Contains(t, string(got), `{"name":"refund","type":"predicate","probability":0.9}`)
 				assert.Contains(t, string(got), `"total_tokens":22`)
 			}
-			if tc.wantCost == "" {
-				assert.NotContains(t, string(got), `"cost"`)
-			} else {
-				assert.Contains(t, string(got), `"cost":`+tc.wantCost)
+			var translated struct {
+				Usage struct {
+					Cost json.RawMessage `json:"cost"`
+				} `json:"usage"`
 			}
+			require.NoError(t, json.Unmarshal(got, &translated))
+			assert.Equal(t, tc.wantCost, string(translated.Usage.Cost))
 		})
 	}
 }

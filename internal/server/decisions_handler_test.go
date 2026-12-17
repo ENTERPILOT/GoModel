@@ -15,6 +15,9 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/plugins"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
@@ -679,9 +682,23 @@ func TestDecisions_RecordsOpenRoutersReportedCost(t *testing.T) {
 
 func TestDecisions_EdenAIAlias(t *testing.T) {
 	const model = "azure/microsoft-decision-1@eu"
-	provider := newScriptedDecisionsProvider(map[string]string{"edenai/" + model: "edenai", "edenai/chat-model": "edenai"}, "edenai")
-	provider.catalog = map[string]core.Model{"edenai/chat-model": {Metadata: &core.ModelMetadata{Modes: []string{"chat"}}}}
-	provider.cost = "0.00003"
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/v3/models": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat-model","capabilities":{"output_modalities":["text"]}}]}`)
+		},
+		"/v3/alpha/decisions": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"answers":{"refund":{"type":"noul","noul":0.9}},"usage":{"input_tokens":20,"output_tokens":2},"cost":0.00003}`)
+		},
+	})
+	p := edenai.New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL + "/v3"}, providers.ProviderOptions{HTTPClient: server.Client()})
+	registry := providers.NewModelRegistry()
+	registry.RegisterProviderWithNameAndType(p, "edenai", "edenai")
+	registry.SetProviderConfiguredModels("edenai", []string{model, "chat-model"})
+	require.NoError(t, registry.Initialize(t.Context()))
+	provider, err := providers.NewRouter(registry)
+	require.NoError(t, err)
 	usageLogger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
 	aliases := systemOneAliasResolver{"classifier": {Provider: "edenai", Model: model}}
 	handler := newHandlerWithAuthorizer(provider, nil, usageLogger, nil, aliases, nil, nil, nil, nil)
@@ -694,5 +711,12 @@ func TestDecisions_EdenAIAlias(t *testing.T) {
 	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("edenai/chat-model"))
 	require.NoError(t, handler.Decisions(c))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	assert.Equal(t, []string{"edenai edenai " + model}, provider.calls)
+	assert.Equal(t, 2, capture.Count())
+	sent := capture.Last(t)
+	assert.Equal(t, "/v3/alpha/decisions", sent.Path)
+	assert.Contains(t, string(sent.Body), model)
+	entry := usageLogger.entries[0]
+	assert.Equal(t, usage.CostSourceEdenAICost, entry.CostSource)
+	require.NotNil(t, entry.TotalCost)
+	assert.InDelta(t, 0.00003, *entry.TotalCost, 1e-12)
 }
