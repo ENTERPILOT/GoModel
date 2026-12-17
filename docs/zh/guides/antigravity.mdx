@@ -1,38 +1,54 @@
 ---
 title: "Google Antigravity 接入 GoModel"
 sidebarTitle: "Antigravity"
-description: "将 Google Antigravity IDE、CLI 和 Python SDK 接入 GoModel，实现统一的 MCP 工具代理与 OpenAI 兼容模型路由。"
+description: "将 Google Antigravity CLI 与 Python SDK 的模型流量路由至 GoModel，并将 Antigravity App、IDE 和 CLI 连接到 GoModel MCP Proxy。"
 icon: "sparkles"
-keywords: ["Antigravity", "Google Antigravity", "agy", "MCP", "Python SDK", "LocalOpenAIAgentConfig", "编程代理"]
+keywords: ["Antigravity", "Google Antigravity", "agy", "GOOGLE_GEMINI_BASE_URL", "MCP", "Python SDK", "LocalOpenAIAgentConfig", "编程代理"]
 ---
 
-Google Antigravity 可通过两种方式与 GoModel 集成：
+Google Antigravity 可在三个入口与 GoModel 集成：
 
-- **Antigravity App、IDE 和 CLI (`agy`)** 通过 Streamable HTTP 连接 GoModel 的 [MCP Proxy](/zh/features/mcp-gateway)，使用单个网关密钥访问 Linear、GitHub 等上游 MCP 服务器。
-- **Antigravity Python SDK (`google-antigravity`)** 通过 GoModel 的 OpenAI 兼容 `/v1` 接口路由模型请求，统一记录日志、追踪成本、设置预算和故障转移。
+- **Antigravity CLI (`agy`)** 通过 `GOOGLE_GEMINI_BASE_URL` 和 `GEMINI_API_KEY` 将模型流量直接路由至 GoModel 的 [Gemini API](/zh/advanced/gemini-api)（`/v1beta`）。
+- **Antigravity App、IDE 和 CLI** 通过 Streamable HTTP 连接 GoModel 的 [MCP Proxy](/zh/features/mcp-gateway)，使用单个网关密钥访问上游 MCP 服务器。
+- **Antigravity Python SDK (`google-antigravity`)** 通过 GoModel 的 OpenAI 兼容 `/v1` 端点路由模型请求。
 
 <Note>
-  Antigravity App、IDE 和 `agy` CLI 的内置模型循环直接通过 Google OAuth 认证，不支持覆盖为自定义 OpenAI Base URL。在 App/IDE/CLI 中请使用 MCP Proxy 集成；如需让模型流量经过 GoModel，请使用 Python SDK。
+  桌面版 **Antigravity App** 不支持自定义模型 Base URL（其内置的 Gemini API Key 设置会直接请求 Google）。在 App 中请使用 MCP Proxy；如需将模型调用经过 GoModel，请使用 **Antigravity CLI** 或 **Python SDK**。
 </Note>
 
-## 将 Antigravity 连接到 GoModel MCP Proxy
+## 1. 通过 GoModel 路由 Antigravity CLI (`agy`)
+
+链路：`agy -> GoModel /v1beta -> Gemini / OpenAI / Anthropic / ...`
+
+1. 在 `~/.gemini/antigravity-cli/settings.json` 中启用 Gemini API Key 模式：
+
+```json ~/.gemini/antigravity-cli/settings.json
+{
+  "modelProvider": "gemini"
+}
+```
+
+2. 导出 GoModel 密钥和网关地址，然后启动 `agy`：
+
+```bash
+export GEMINI_API_KEY="change-me"
+export GOOGLE_GEMINI_BASE_URL="http://localhost:8080"
+agy
+```
+
+`agy` 会跳过 OAuth 登录并将模型请求发送到 GoModel 的 `/v1beta/models/{model}:generateContent` 端点。由于 GoModel 会将 Gemini API 请求转换为统一管线，你可以路由到 Gemini 或任何其他已配置的提供商。
+
+## 2. 将 Antigravity App、IDE 或 CLI 连接到 MCP Proxy
 
 链路：`Antigravity App / IDE / CLI -> GoModel /mcp -> 上游 MCP 服务器`
 
-### 前置条件
-
-- 已运行且配置了至少一个 MCP 服务器的 GoModel 实例。
-- 有权访问该 MCP 服务器的 GoModel 主密钥或托管 API 密钥。
-
-### 1. 在 `mcp_config.json` 中添加 GoModel
-
-在全局 `~/.gemini/config/mcp_config.json` 或工作区 `.agents/mcp_config.json` 中配置：
+在全局 `~/.gemini/config/mcp_config.json` 或工作区 `.agents/mcp_config.json` 中添加 GoModel：
 
 ```json mcp_config.json
 {
   "mcpServers": {
     "gomodel": {
-      "serverUrl": "http://localhost:8080/mcp",
+      "url": "http://localhost:8080/mcp",
       "headers": {
         "Authorization": "Bearer change-me"
       }
@@ -41,34 +57,15 @@ Google Antigravity 可通过两种方式与 GoModel 集成：
 }
 ```
 
-远程部署请使用 `https://gomodel.example.com/mcp`。如果只想暴露单个上游服务器而非聚合目录，可将 `serverUrl` 指向 `/mcp/<server-name>`（例如 `http://localhost:8080/mcp/github`）。
+远程部署请使用 `https://gomodel.example.com/mcp`。如果只想暴露单个上游服务器，可将 `url` 指向 `/mcp/<server-name>`（例如 `http://localhost:8080/mcp/github`）。重新加载 Antigravity 或开启新会话即可看到工具。
 
-### 2. 在 Antigravity 中验证
-
-重新加载 Antigravity 窗口或启动新会话。GoModel MCP 目录中的工具会自动出现，每次工具调用都会记录在 GoModel 控制台。
-
-## 通过 GoModel 路由 Antigravity Python SDK
+## 3. 通过 GoModel 路由 Antigravity Python SDK
 
 链路：`Antigravity Python SDK -> GoModel /v1 -> OpenAI / Anthropic / Gemini / ...`
 
-使用 `LocalOpenAIAgentConfig` 将 Agent 指向 GoModel 的 `/v1` 端点：
+使用 `LocalOpenAIAgentConfig` 指向 `/v1` 端点，并可通过 `McpStreamableHttpServer` 挂载 MCP Proxy：
 
 ```python agent.py
-import os
-from google.antigravity import Agent, LocalOpenAIAgentConfig
-
-config = LocalOpenAIAgentConfig(
-    base_url="http://localhost:8080/v1",
-    api_key=os.environ["GOMODEL_API_KEY"],
-    model="gpt-4.1-mini",
-)
-
-agent = Agent(config=config)
-```
-
-如需同时在 Python SDK 中挂载 GoModel MCP Proxy，可传入 `McpStreamableHttpServer`：
-
-```python agent_mcp.py
 import os
 from google.antigravity import Agent, LocalOpenAIAgentConfig, types
 

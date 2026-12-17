@@ -1,12 +1,12 @@
 ---
 title: "ComfyUI 接入 GoModel"
 sidebarTitle: "ComfyUI"
-description: "将 ComfyUI 中的 LLM、视觉和图像生成自定义节点接入 GoModel，实现统一提供商访问、日志记录与成本控制。"
+description: "将 ComfyUI 中的 LLM 和视觉自定义节点接入 GoModel，实现统一提供商访问、日志记录与成本控制。"
 icon: "workflow"
 keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI 兼容", "LLM 节点", "VLM", "图像生成", "Base URL"]
 ---
 
-将 ComfyUI 的 OpenAI 兼容自定义节点指向 GoModel，即可在工作流中调用 OpenAI、Anthropic、Gemini 或本地模型，无需把提供商密钥写入工作流 JSON 文件。
+ComfyUI 内置的 OpenAI 节点不支持自定义 Base URL，最简单的配置方式是安装 **OpenAI API** (`hekmon/comfyui-openai-api`) 自定义节点包并将其指向 GoModel。这样密钥不会写入工作流 JSON 文件，且请求可路由至 GoModel 中配置的任意提供商。
 
 链路：`ComfyUI 节点 -> GoModel /v1 -> OpenAI / Anthropic / Gemini / 本地模型`
 
@@ -22,23 +22,20 @@ docker run --rm -p 8080:8080 \
   enterpilot/gomodel
 ```
 
-## 2. 安装 OpenAI 兼容自定义节点
+## 2. 安装 `comfyui-openai-api` 并设置 `OPENAI_API_KEY`
 
-在 ComfyUI 中打开 **Manager -> Custom Nodes Manager**，安装任意 OpenAI 兼容节点包并重启 ComfyUI。常用选择：
+1. 在 ComfyUI 中打开 **Manager -> Custom Nodes Manager**，搜索 **OpenAI API** (`hekmon/comfyui-openai-api`)，安装后停止 ComfyUI。
+2. 重启 ComfyUI 前将 GoModel 密钥导出为 `OPENAI_API_KEY`（`comfyui-openai-api` 刻意从环境变量读取密钥，而不是保存在工作流中）：
 
-- **ComfyUI OpenAI API** (`comfyui-openai-api`) — 支持对话补全、视觉/多模态输入与多轮历史。
-- **ComfyUI-OpenAI-Compat-LLM-Node** (`lxe/ComfyUI-OpenAI-Compat-LLM-Node`) — 轻量级文本与图生文节点。
-- **ComfyUI-AI-CustomURL** (`bowtiedbluefin/ComfyUI-AI-CustomURL`) — 支持自定义 OpenAI Base URL 的文本、图像与语音节点。
+```bash
+export OPENAI_API_KEY="change-me"
+```
 
-## 3. 配置节点参数
+## 3. 配置节点
 
-在节点中填写连接参数：
-
-| 字段 | 值 |
-| --- | --- |
-| **Base URL** | `http://localhost:8080/v1`（若 ComfyUI 运行在 Docker 中则用 `http://host.docker.internal:8080/v1`） |
-| **API Key** | GoModel API 密钥（或 `GOMODEL_MASTER_KEY`） |
-| **Model** | `GET /v1/models` 返回的任意模型 ID（如 `gpt-4.1-mini` 或 `claude-sonnet-4-6`） |
+1. 添加 **OpenAI API - Client**，将 **Base URL** 设为 `http://localhost:8080/v1`（若 ComfyUI 运行在 Docker 中则用 `http://host.docker.internal:8080/v1`）。
+2. 添加 **OpenAI API - Chat Completion**，将客户端连接到 **API Client**，并将 **Model** 设为 `GET /v1/models` 返回的任意模型 ID（如 `gpt-4.1-mini` 或 `claude-sonnet-4-6`）。
+3. 将 **Response** 连接到 **Preview Any** 并运行工作流。
 
 <Tip>
   建议为 ComfyUI 创建带[预算](/zh/features/budgets)和[限流](/zh/features/rate-limits)的专用 GoModel API 密钥。批量工作流一次队列可能会发出数十次请求。
@@ -46,6 +43,6 @@ docker run --rm -p 8080:8080 \
 
 ## 4. 验证流量
 
-在 ComfyUI 中提交一个提示词，然后在 GoModel 控制台 `http://localhost:8080/admin/dashboard/requests` 查看请求记录。
+在 GoModel 控制台 `http://localhost:8080/admin/dashboard/requests` 查看请求记录。
 
-如果节点调用图像生成（`/v1/images/generations`），请参阅 [Images API](/zh/advanced/images-api) 了解支持的提供商和参数。
+如果还需要支持自定义 Base URL 的图像或语音生成节点，可使用 `ComfyUI-AI-CustomURL` (`bowtiedbluefin/ComfyUI-AI-CustomURL`)，并参阅 [Images API](/zh/advanced/images-api)。
