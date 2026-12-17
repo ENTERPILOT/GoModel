@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
@@ -600,5 +602,61 @@ func BenchmarkRequestBodyBytes_PastCaptureLimit(b *testing.B) {
 				b.Fatalf("requestBodyBytes() = %d bytes, %v", len(body), err)
 			}
 		}
+	}
+}
+
+func TestReadRequestBody(t *testing.T) {
+	small := []byte("0123456789")
+	large := bytes.Repeat([]byte("x"), 2*maxRequestBodyPresize+3)
+	errBroken := errors.New("broken pipe")
+	tests := []struct {
+		name          string
+		reader        io.Reader
+		contentLength int64
+		want          []byte
+		wantErr       error
+		wantExactCap  bool
+	}{
+		// net/http reports EOF with the last bytes of a Content-Length body.
+		{name: "declared length, EOF with data", reader: iotest.DataErrReader(bytes.NewReader(small)), contentLength: 10, want: small, wantExactCap: true},
+		{name: "declared length, EOF after data", reader: bytes.NewReader(small), contentLength: 10, want: small, wantExactCap: true},
+		{name: "past the pre-size cap", reader: iotest.DataErrReader(bytes.NewReader(large)), contentLength: int64(len(large)), want: large, wantExactCap: true},
+		{name: "body longer than declared", reader: bytes.NewReader(small), contentLength: 4, want: small},
+		{name: "body shorter than declared", reader: bytes.NewReader(small), contentLength: 20, want: small},
+		{name: "unknown length", reader: bytes.NewReader(small), contentLength: -1, want: small},
+		{name: "read error keeps the bytes read", reader: io.MultiReader(bytes.NewReader(small), iotest.ErrReader(errBroken)), contentLength: 20, want: small, wantErr: errBroken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readRequestBody(tt.reader, tt.contentLength)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+			if tt.wantExactCap {
+				assert.Equal(t, len(got), cap(got), "a body of the declared length is retained without spare capacity")
+			}
+		})
+	}
+}
+
+// The first read of a body that was not captured inline: the session
+// middleware or the handler reads all of it into one buffer.
+func BenchmarkRequestBodyBytes_FirstRead(b *testing.B) {
+	const envelope = `{"model":"gpt-4o-mini","messages":[{"role":"user","content":""}]}`
+	for _, size := range []int{1 << 10, 1 << 20} {
+		reqBody := []byte(strings.Replace(envelope, `""`, `"`+strings.Repeat("x", size-len(envelope))+`"`, 1))
+		b.Run(strconv.Itoa(size)+"B", func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(reqBody)))
+			for b.Loop() {
+				// Building the request is not what is measured.
+				b.StopTimer()
+				c := largeBodyTestContext(b, bytes.NewReader(reqBody))
+				b.StartTimer()
+				body, err := requestBodyBytes(c)
+				if err != nil || len(body) != len(reqBody) {
+					b.Fatalf("requestBodyBytes() = %d bytes, %v", len(body), err)
+				}
+			}
+		})
 	}
 }

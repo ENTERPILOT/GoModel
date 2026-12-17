@@ -326,7 +326,7 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 		}
 	}
 
-	bodyBytes, err := io.ReadAll(req.Body)
+	bodyBytes, err := readRequestBody(req.Body, req.ContentLength)
 	if err != nil {
 		return nil, err
 	}
@@ -336,6 +336,45 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 	req.Body = newBytesReadCloser(bodyBytes)
 	storeRequestBodySnapshot(c, bodyBytes)
 	return bodyBytes, nil
+}
+
+// maxRequestBodyPresize caps how much readRequestBody reserves up front, so a
+// client declaring a large body cannot make the server hold that memory
+// before sending it.
+const maxRequestBodyPresize = 1 << 20
+
+// readRequestBody is io.ReadAll for a request body, sized from its declared
+// contentLength so a body of known length is read into one exact allocation
+// instead of growing chunks plus a final copy. Past the first
+// maxRequestBodyPresize bytes it at most doubles per step, capped at
+// contentLength. The read result and its errors are io.ReadAll's.
+func readRequestBody(r io.Reader, contentLength int64) ([]byte, error) {
+	if contentLength <= 0 {
+		return io.ReadAll(r)
+	}
+	b := make([]byte, 0, min(contentLength, maxRequestBodyPresize))
+	for {
+		n, err := r.Read(b[len(b):cap(b)])
+		b = b[:len(b)+n]
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			return b, err
+		}
+		if len(b) < cap(b) {
+			continue
+		}
+		if int64(len(b)) >= contentLength {
+			// The declared length is read; finish like io.ReadAll in case the
+			// reader has not reported EOF yet or the body runs longer.
+			rest, err := io.ReadAll(r)
+			return append(b, rest...), err
+		}
+		grown := make([]byte, len(b), min(contentLength, 2*int64(cap(b))))
+		copy(grown, b)
+		b = grown
+	}
 }
 
 // storeRequestBodySnapshot records the fully read body on the request snapshot
