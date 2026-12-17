@@ -1,0 +1,76 @@
+---
+title: "NVIDIA NIM: Credentials and Model Routing"
+sidebarTitle: "NVIDIA NIM"
+description: "Configure NVIDIA NIM (build.nvidia.com) or self-hosted NIM microservices in GoModel for chat completions, streaming, and embeddings."
+icon: "cpu"
+keywords: ["nvidia", "NVIDIA NIM", "nvidia-nim", "NIM", "build.nvidia.com", "nemotron", "embeddings", "provider setup"]
+---
+
+GoModel has a built-in `nvidia-nim` provider for hosted NVIDIA NIM APIs (`https://integrate.api.nvidia.com/v1`) and self-hosted NIM microservices. It supports chat completions, streaming, embeddings, and passthrough, and translates `/v1/responses` requests through chat completions.
+
+## Configure
+
+Get an API key from [build.nvidia.com](https://build.nvidia.com/) and set `NVIDIA_NIM_API_KEY`:
+
+```bash
+NVIDIA_NIM_API_KEY=nvapi-...
+# NVIDIA_NIM_BASE_URL=https://integrate.api.nvidia.com/v1  # optional; override for self-hosted NIM
+GOMODEL_MASTER_KEY=change-me
+```
+
+Or in `config.yaml`:
+
+```yaml config.yaml
+providers:
+  nvidia-nim:
+    type: nvidia-nim
+    api_key: ${NVIDIA_NIM_API_KEY}
+    # base_url: http://nim.internal:8000/v1  # optional for self-hosted NIM
+```
+
+<Note>
+  NVIDIA serves `/v1/models` without validating the API key, so an invalid `NVIDIA_NIM_API_KEY` fails on the first inference request rather than at startup.
+</Note>
+
+## Run GoModel
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e NVIDIA_NIM_API_KEY="nvapi-..." \
+  enterpilot/gomodel
+```
+
+For self-hosted NIM, also pass `-e NVIDIA_NIM_BASE_URL="http://nim.internal:8000/v1"`.
+
+## Verify
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+## Embeddings
+
+NVIDIA retrieval embedding models expect an `input_type` field (`query` or `passage`). GoModel forwards extra fields unchanged:
+
+```bash
+curl -s http://localhost:8080/v1/embeddings \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nv-embedqa-e5-v5",
+    "input": "How do I configure NVIDIA NIM?",
+    "input_type": "query"
+  }'
+```
+
+## Model list notes
+
+The `/v1/models` catalog on `build.nvidia.com` includes models outside chat and embeddings (such as image, audio, and guardrail endpoints). Under the default `allowlist` [models mode](/advanced/config-yaml#models-modes), set `NVIDIA_NIM_MODELS` to restrict which models GoModel exposes.
