@@ -308,6 +308,7 @@ var credentialFieldName = regexp.MustCompile(`(?i)(key|token|secret|password|cre
 // credential but whose values are not secrets.
 var plainCredentialLookalikes = map[string]bool{
 	"server.user_path_header":                           true,
+	"server.request_control_headers":                    true,
 	"server.auth_key_prefix":                            true,
 	"server.api_key_deletion_policy":                    true,
 	"server.client_ip_header":                           true,
