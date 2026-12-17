@@ -1,0 +1,51 @@
+---
+title: "ComfyUI with GoModel"
+sidebarTitle: "ComfyUI"
+description: "Route ComfyUI LLM, vision, and image-generation custom nodes through GoModel for unified provider access, logging, and spend control."
+icon: "workflow"
+keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI-compatible", "LLM nodes", "VLM", "image generation", "base URL"]
+---
+
+Point ComfyUI's OpenAI-compatible custom nodes at GoModel to call OpenAI, Anthropic, Gemini, or local models from your ComfyUI workflows without storing provider keys inside workflow JSON files.
+
+Flow: `ComfyUI node -> GoModel /v1 -> OpenAI / Anthropic / Gemini / local models`
+
+## 1. Run GoModel
+
+Start GoModel with a gateway key and at least one upstream provider:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+## 2. Install an OpenAI-compatible custom node
+
+In ComfyUI, open **Manager -> Custom Nodes Manager**, install an OpenAI-compatible node pack, and restart ComfyUI. Common choices:
+
+- **ComfyUI OpenAI API** (`comfyui-openai-api`) — chat completions, vision/multimodal inputs, and multi-turn history.
+- **ComfyUI-OpenAI-Compat-LLM-Node** (`lxe/ComfyUI-OpenAI-Compat-LLM-Node`) — lightweight text and image-to-text node.
+- **ComfyUI-AI-CustomURL** (`bowtiedbluefin/ComfyUI-AI-CustomURL`) — text, image, and speech nodes against a custom OpenAI-compatible base URL.
+
+## 3. Configure the node
+
+Set the connection parameters on the node:
+
+| Field | Value |
+| --- | --- |
+| **Base URL** | `http://localhost:8080/v1` (or `http://host.docker.internal:8080/v1` if ComfyUI runs in Docker) |
+| **API Key** | A GoModel API key (or `GOMODEL_MASTER_KEY`) |
+| **Model** | Any model ID from `GET /v1/models` (for example `gpt-4.1-mini` or `claude-sonnet-4-6`) |
+
+<Tip>
+  Create a dedicated GoModel API key for ComfyUI with a spending [budget](/features/budgets) and [rate limit](/features/rate-limits). Batch workflows can send dozens of prompts in a single queue run.
+</Tip>
+
+## 4. Verify traffic
+
+Queue a prompt in ComfyUI and check the request in the GoModel dashboard at `http://localhost:8080/admin/dashboard/requests`.
+
+If a node calls image generation (`/v1/images/generations`), see the [Images API](/advanced/images-api) page for supported upstream providers and parameters.

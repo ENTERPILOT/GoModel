@@ -2,7 +2,7 @@
 title: "Production Deployment"
 description: "A production-grade deployment checklist for GoModel: storage backends, credential handling, air-gapped installs, multi-replica behavior, retention, and hardening."
 icon: "server-cog"
-keywords: ["production", "deployment", "self-hosted", "air-gapped", "offline", "Kubernetes", "hardening", "security"]
+keywords: ["production", "deployment", "self-hosted", "air-gapped", "offline", "Kubernetes", "helm", "helm chart", "helmchart", "Portainer", "systemd", "install service", "system requirements", "requirements", "hardening", "security"]
 ---
 
 This page collects the best practices for running GoModel in production. The
@@ -14,9 +14,11 @@ change it. A condensed [checklist](#production-checklist) is at the end.
 
 ## Small enough to run anywhere
 
-GoModel is a single static Go binary with no runtime dependencies. It is built
-with `CGO_ENABLED=0` and ships on `distroless/static`, so the container has no shell,
-no package manager, and no libc to patch.
+GoModel is a single static Go binary with no runtime dependencies. Minimum
+system requirements are minimal: any Linux, macOS, or Windows host (x86_64 or
+arm64) or container with 128 MB of RAM is enough for typical gateway traffic. It
+is built with `CGO_ENABLED=0` and ships on `distroless/static`, so the container
+has no shell, no package manager, and no libc to patch.
 
 | | GoModel |
 | --- | --- |
@@ -660,6 +662,74 @@ larger.
   limits and budgets possible. Grant the `admin` and
   [`passthrough`](/features/passthrough-api#access-control)
   [API access](/advanced/admin-endpoints#api-access) groups only where needed.
+
+## Deployment options
+
+### Kubernetes and Helm chart
+
+Deploy GoModel on Kubernetes using the Helm chart in the repository's `helm/` directory:
+
+```bash
+helm install gomodel ./helm -n gomodel --create-namespace \
+  --set secretEnv.GOMODEL_MASTER_KEY=change-me \
+  --set secretEnv.OPENAI_API_KEY=sk-...
+```
+
+Put plain settings (`LOG_LEVEL`, `REDIS_URL`, `BASE_PATH`) under `env` (stored in a ConfigMap) and credentials under `secretEnv` (stored in a Secret), or load an existing Secret with `extraEnvFrom`. For `replicaCount > 1`, switch `storage.type` to `postgresql` or `mongodb`. See `helm/README.md` for all chart values.
+
+### Portainer
+
+In Portainer, open **Stacks -> Add stack** and paste a Compose definition that mounts a persistent volume at `/app/data`:
+
+```yaml docker-compose.yml
+services:
+  gomodel:
+    image: enterpilot/gomodel
+    ports:
+      - "8080:8080"
+    environment:
+      GOMODEL_MASTER_KEY: change-me
+      OPENAI_API_KEY: sk-...
+    volumes:
+      - gomodel_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  gomodel_data:
+```
+
+Store `GOMODEL_MASTER_KEY` and provider API keys in Portainer's stack **Environment variables** instead of hardcoding them in the Compose editor.
+
+### Linux systemd service
+
+To install the binary as a background service on Linux:
+
+```ini /etc/systemd/system/gomodel.service
+[Unit]
+Description=GoModel AI Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gomodel
+Group=gomodel
+WorkingDirectory=/var/lib/gomodel
+EnvironmentFile=/etc/gomodel/gomodel.env
+ExecStart=/usr/local/bin/gomodel
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Put `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, and your provider keys in `/etc/gomodel/gomodel.env` (`chmod 600`), then enable and start the service:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now gomodel
+```
 
 ## Production checklist
 

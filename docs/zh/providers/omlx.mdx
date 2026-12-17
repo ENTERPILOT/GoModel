@@ -1,0 +1,66 @@
+---
+title: "oMLX：将 Apple Silicon MLX 本地模型接入 GoModel"
+sidebarTitle: "oMLX"
+description: "通过 OpenAI 兼容的 llamacpp 提供商类型，将 GoModel 请求路由到 Apple Silicon 上的本地 oMLX 服务器。"
+icon: "server"
+keywords: ["omlx", "oMLX", "MLX", "Apple Silicon", "macOS", "本地模型", "OpenAI 兼容服务器"]
+---
+
+[oMLX](https://github.com/jundot/omlx) 是基于 Apple MLX 框架的原生 macOS 推理服务器。它默认在端口 `8000`（`/v1`）提供 OpenAI 兼容 API，因此可以直接使用 GoModel 的 `llamacpp` 提供商类型注册（API 密钥为可选项）。
+
+## 1. 启动 oMLX
+
+在本地启动 oMLX：
+
+```bash
+omlx serve
+# 默认端点：http://localhost:8000/v1
+# 如有需要可添加 --port 11435 或 --api-key token-abc123
+```
+
+## 2. 配置 GoModel
+
+将 oMLX 注册为命名的 `llamacpp` 提供商，使其模型以 `llamacpp-omlx` 前缀（或在 `config.yaml` 中以 `omlx` 前缀）暴露：
+
+<CodeGroup>
+
+```bash 环境变量
+LLAMACPP_OMLX_BASE_URL=http://host.docker.internal:8000/v1
+# LLAMACPP_OMLX_API_KEY=token-abc123  # 仅当 oMLX 启动时指定了 --api-key
+GOMODEL_MASTER_KEY=change-me
+```
+
+```yaml config.yaml
+providers:
+  omlx:
+    type: llamacpp
+    base_url: http://host.docker.internal:8000/v1
+    # api_key: ${OMLX_API_KEY}  # 可选
+```
+
+</CodeGroup>
+
+<Note>
+  当 GoModel 运行在 Docker 中而 oMLX 运行在 macOS 宿主机时，请使用 `http://host.docker.internal:8000/v1`。若 GoModel 直接运行在宿主机，请使用 `http://localhost:8000/v1`。
+</Note>
+
+## 3. 验证
+
+查看发现的模型并发送测试请求：
+
+```bash
+curl -s http://localhost:8080/v1/models \
+  -H "Authorization: Bearer change-me"
+```
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "omlx/your-loaded-model",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+将 `omlx/your-loaded-model` 替换为 `GET /v1/models` 返回的模型 ID。

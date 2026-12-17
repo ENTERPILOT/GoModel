@@ -1,0 +1,51 @@
+---
+title: "ComfyUI mit GoModel"
+sidebarTitle: "ComfyUI"
+description: "Leiten Sie OpenAI-kompatible LLM-, Vision- und Bildgenerierungs-Nodes in ComfyUI über GoModel für einheitlichen Provider-Zugriff, Logging und Kostenkontrolle."
+icon: "workflow"
+keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI-kompatibel", "LLM-Nodes", "VLM", "Bildgenerierung", "Basis-URL"]
+---
+
+Richten Sie OpenAI-kompatible Custom Nodes in ComfyUI auf GoModel, um OpenAI-, Anthropic-, Gemini- oder lokale Modelle aus ComfyUI-Workflows aufzurufen, ohne Provider-Keys in Workflow-JSON-Dateien zu speichern.
+
+Ablauf: `ComfyUI-Node -> GoModel /v1 -> OpenAI / Anthropic / Gemini / lokale Modelle`
+
+## 1. GoModel starten
+
+Starten Sie GoModel mit einem Gateway-Key und mindestens einem Upstream-Provider:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+## 2. OpenAI-kompatiblen Custom Node installieren
+
+Öffnen Sie in ComfyUI **Manager -> Custom Nodes Manager**, installieren Sie ein OpenAI-kompatibles Node-Paket und starten Sie ComfyUI neu. Gängige Optionen:
+
+- **ComfyUI OpenAI API** (`comfyui-openai-api`) — Chat Completions, Vision-/Multimodal-Eingaben und mehrstufiger Verlauf.
+- **ComfyUI-OpenAI-Compat-LLM-Node** (`lxe/ComfyUI-OpenAI-Compat-LLM-Node`) — leichtgewichtiger Text- und Bild-zu-Text-Node.
+- **ComfyUI-AI-CustomURL** (`bowtiedbluefin/ComfyUI-AI-CustomURL`) — Text-, Bild- und Sprach-Nodes gegen eine benutzerdefinierte OpenAI-kompatible Basis-URL.
+
+## 3. Node konfigurieren
+
+Tragen Sie die Verbindungsdaten im Node ein:
+
+| Feld | Wert |
+| --- | --- |
+| **Base URL** | `http://localhost:8080/v1` (oder `http://host.docker.internal:8080/v1`, wenn ComfyUI in Docker läuft) |
+| **API Key** | Ein GoModel API-Key (oder `GOMODEL_MASTER_KEY`) |
+| **Model** | Eine Modell-ID aus `GET /v1/models` (z. B. `gpt-4.1-mini` oder `claude-sonnet-4-6`) |
+
+<Tip>
+  Erstellen Sie für ComfyUI einen eigenen GoModel API-Key mit [Budget](/de/features/budgets) und [Rate Limit](/de/features/rate-limits). Batch-Workflows können in einem Durchlauf Dutzende Prompts senden.
+</Tip>
+
+## 4. Traffic prüfen
+
+Starten Sie einen Prompt in ComfyUI und prüfen Sie die Anfrage im GoModel-Dashboard unter `http://localhost:8080/admin/dashboard/requests`.
+
+Wenn ein Node die Bildgenerierung (`/v1/images/generations`) nutzt, finden Sie unterstützte Provider und Parameter unter [Images API](/de/advanced/images-api).

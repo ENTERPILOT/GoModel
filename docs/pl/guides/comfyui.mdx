@@ -1,0 +1,51 @@
+---
+title: "ComfyUI z GoModel"
+sidebarTitle: "ComfyUI"
+description: "Kieruj nody LLM, vision i generowania obrazów w ComfyUI przez GoModel, aby uzyskać jeden punkt dostępu do dostawców, logi i kontrolę kosztów."
+icon: "workflow"
+keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI-compatible", "nody LLM", "VLM", "generowanie obrazów", "base URL"]
+---
+
+Skieruj kompatybilne z OpenAI custom nody ComfyUI na GoModel, aby wywoływać modele OpenAI, Anthropic, Gemini lub lokalne z workflow ComfyUI bez zapisywania kluczy dostawców w plikach JSON.
+
+Przepływ: `Node ComfyUI -> GoModel /v1 -> OpenAI / Anthropic / Gemini / modele lokalne`
+
+## 1. Uruchom GoModel
+
+Uruchom GoModel z kluczem bramy i co najmniej jednym dostawcą:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+## 2. Zainstaluj custom node kompatybilny z OpenAI
+
+W ComfyUI otwórz **Manager -> Custom Nodes Manager**, zainstaluj pakiet nodów kompatybilny z OpenAI i uruchom ponownie ComfyUI. Popularne opcje:
+
+- **ComfyUI OpenAI API** (`comfyui-openai-api`) — chat completions, wejścia vision/multimodal i historia konwersacji.
+- **ComfyUI-OpenAI-Compat-LLM-Node** (`lxe/ComfyUI-OpenAI-Compat-LLM-Node`) — lekki node tekstowy i image-to-text.
+- **ComfyUI-AI-CustomURL** (`bowtiedbluefin/ComfyUI-AI-CustomURL`) — nody tekstowe, graficzne i mowy z własnym adresem bazowym OpenAI.
+
+## 3. Skonfiguruj node
+
+Ustaw parametry połączenia w nodzie:
+
+| Pole | Wartość |
+| --- | --- |
+| **Base URL** | `http://localhost:8080/v1` (lub `http://host.docker.internal:8080/v1`, jeśli ComfyUI działa w Dockerze) |
+| **API Key** | Klucz API GoModel (lub `GOMODEL_MASTER_KEY`) |
+| **Model** | Dowolne ID modelu z `GET /v1/models` (np. `gpt-4.1-mini` lub `claude-sonnet-4-6`) |
+
+<Tip>
+  Utwórz dedykowany klucz API GoModel dla ComfyUI z [budżetem](/pl/features/budgets) i [limitem zapytań](/pl/features/rate-limits). Workflow wsadowe potrafią wysłać dziesiątki promptów w jednym uruchomieniu.
+</Tip>
+
+## 4. Zweryfikuj ruch
+
+Uruchom prompt w ComfyUI i sprawdź zapytanie w panelu GoModel pod adresem `http://localhost:8080/admin/dashboard/requests`.
+
+Jeśli node wywołuje generowanie obrazów (`/v1/images/generations`), sprawdź stronę [Images API](/pl/advanced/images-api).

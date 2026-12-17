@@ -1,0 +1,66 @@
+---
+title: "oMLX: Connect Apple Silicon MLX Models to GoModel"
+sidebarTitle: "oMLX"
+description: "Route GoModel requests to a local oMLX server on Apple Silicon using the OpenAI-compatible llamacpp provider type."
+icon: "server"
+keywords: ["omlx", "oMLX", "MLX", "Apple Silicon", "macOS", "local models", "OpenAI-compatible server"]
+---
+
+[oMLX](https://github.com/jundot/omlx) is a native macOS inference server built on Apple's MLX framework. It exposes an OpenAI-compatible API on port `8000` by default (`/v1`), so you can register it in GoModel with the `llamacpp` provider type (which treats API keys as optional).
+
+## 1. Start oMLX
+
+Start oMLX locally:
+
+```bash
+omlx serve
+# default endpoint: http://localhost:8000/v1
+# pass --port 11435 or --api-key token-abc123 if needed
+```
+
+## 2. Configure GoModel
+
+Register oMLX using a named `llamacpp` provider so its models appear under the `llamacpp-omlx` prefix (or under `omlx` in `config.yaml`):
+
+<CodeGroup>
+
+```bash Environment variables
+LLAMACPP_OMLX_BASE_URL=http://host.docker.internal:8000/v1
+# LLAMACPP_OMLX_API_KEY=token-abc123  # only if oMLX was started with --api-key
+GOMODEL_MASTER_KEY=change-me
+```
+
+```yaml config.yaml
+providers:
+  omlx:
+    type: llamacpp
+    base_url: http://host.docker.internal:8000/v1
+    # api_key: ${OMLX_API_KEY}  # optional
+```
+
+</CodeGroup>
+
+<Note>
+  Use `http://host.docker.internal:8000/v1` when GoModel runs in Docker and oMLX runs on the macOS host. If GoModel runs directly on the host, use `http://localhost:8000/v1`.
+</Note>
+
+## 3. Verify
+
+Check the discovered models and send a test completion:
+
+```bash
+curl -s http://localhost:8080/v1/models \
+  -H "Authorization: Bearer change-me"
+```
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "omlx/your-loaded-model",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+Replace `omlx/your-loaded-model` with a model ID returned by `GET /v1/models`.

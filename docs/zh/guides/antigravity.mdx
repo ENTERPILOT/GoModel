@@ -1,0 +1,93 @@
+---
+title: "Google Antigravity 接入 GoModel"
+sidebarTitle: "Antigravity"
+description: "将 Google Antigravity IDE、CLI 和 Python SDK 接入 GoModel，实现统一的 MCP 工具代理与 OpenAI 兼容模型路由。"
+icon: "sparkles"
+keywords: ["Antigravity", "Google Antigravity", "agy", "MCP", "Python SDK", "LocalOpenAIAgentConfig", "编程代理"]
+---
+
+Google Antigravity 可通过两种方式与 GoModel 集成：
+
+- **Antigravity App、IDE 和 CLI (`agy`)** 通过 Streamable HTTP 连接 GoModel 的 [MCP Proxy](/zh/features/mcp-gateway)，使用单个网关密钥访问 Linear、GitHub 等上游 MCP 服务器。
+- **Antigravity Python SDK (`google-antigravity`)** 通过 GoModel 的 OpenAI 兼容 `/v1` 接口路由模型请求，统一记录日志、追踪成本、设置预算和故障转移。
+
+<Note>
+  Antigravity App、IDE 和 `agy` CLI 的内置模型循环直接通过 Google OAuth 认证，不支持覆盖为自定义 OpenAI Base URL。在 App/IDE/CLI 中请使用 MCP Proxy 集成；如需让模型流量经过 GoModel，请使用 Python SDK。
+</Note>
+
+## 将 Antigravity 连接到 GoModel MCP Proxy
+
+链路：`Antigravity App / IDE / CLI -> GoModel /mcp -> 上游 MCP 服务器`
+
+### 前置条件
+
+- 已运行且配置了至少一个 MCP 服务器的 GoModel 实例。
+- 有权访问该 MCP 服务器的 GoModel 主密钥或托管 API 密钥。
+
+### 1. 在 `mcp_config.json` 中添加 GoModel
+
+在全局 `~/.gemini/config/mcp_config.json` 或工作区 `.agents/mcp_config.json` 中配置：
+
+```json mcp_config.json
+{
+  "mcpServers": {
+    "gomodel": {
+      "serverUrl": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer change-me"
+      }
+    }
+  }
+}
+```
+
+远程部署请使用 `https://gomodel.example.com/mcp`。如果只想暴露单个上游服务器而非聚合目录，可将 `serverUrl` 指向 `/mcp/<server-name>`（例如 `http://localhost:8080/mcp/github`）。
+
+### 2. 在 Antigravity 中验证
+
+重新加载 Antigravity 窗口或启动新会话。GoModel MCP 目录中的工具会自动出现，每次工具调用都会记录在 GoModel 控制台。
+
+## 通过 GoModel 路由 Antigravity Python SDK
+
+链路：`Antigravity Python SDK -> GoModel /v1 -> OpenAI / Anthropic / Gemini / ...`
+
+使用 `LocalOpenAIAgentConfig` 将 Agent 指向 GoModel 的 `/v1` 端点：
+
+```python agent.py
+import os
+from google.antigravity import Agent, LocalOpenAIAgentConfig
+
+config = LocalOpenAIAgentConfig(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+    model="gpt-4.1-mini",
+)
+
+agent = Agent(config=config)
+```
+
+如需同时在 Python SDK 中挂载 GoModel MCP Proxy，可传入 `McpStreamableHttpServer`：
+
+```python agent_mcp.py
+import os
+from google.antigravity import Agent, LocalOpenAIAgentConfig, types
+
+gomodel_mcp = types.McpStreamableHttpServer(
+    name="gomodel",
+    serverUrl="http://localhost:8080/mcp",
+    headers={"Authorization": f"Bearer {os.environ['GOMODEL_API_KEY']}"},
+)
+
+config = LocalOpenAIAgentConfig(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+    model="gpt-4.1-mini",
+    mcp_servers=[gomodel_mcp],
+)
+
+agent = Agent(config=config)
+```
+
+<Tip>
+  建议在 GoModel 控制台（`API Keys -> Create API Key`）创建带预算或限流的专用 API 密钥，而不是直接复用 `GOMODEL_MASTER_KEY`。
+</Tip>

@@ -1,0 +1,93 @@
+---
+title: "Google Antigravity mit GoModel"
+sidebarTitle: "Antigravity"
+description: "Verbinden Sie Google Antigravity IDE, CLI und Python SDK mit GoModel für einheitlichen MCP-Tool-Zugriff und OpenAI-kompatibles Modell-Routing."
+icon: "sparkles"
+keywords: ["Antigravity", "Google Antigravity", "agy", "MCP", "Python SDK", "LocalOpenAIAgentConfig", "Coding-Agent"]
+---
+
+Google Antigravity lässt sich auf zwei Arten mit GoModel verbinden:
+
+- **Antigravity App, IDE und CLI (`agy`)** verbinden sich über Streamable HTTP mit dem [MCP Proxy](/de/features/mcp-gateway) von GoModel, sodass Agenten über einen einzigen Gateway-Key auf Linear, GitHub und weitere Upstream-MCP-Server zugreifen.
+- **Antigravity Python SDK (`google-antigravity`)** leitet Modellanfragen über den OpenAI-kompatiblen `/v1`-Endpunkt von GoModel weiter — inklusive Logging, Kostentracking, Budgets und Failover.
+
+<Note>
+  Die Antigravity App, IDE und `agy` CLI authentifizieren ihre integrierte Modellschleife direkt per OAuth bei Google und unterstützen keine benutzerdefinierte OpenAI-Basis-URL. Nutzen Sie den MCP Proxy für App/IDE/CLI oder das Python SDK, wenn GoModel im Modellpfad liegen soll.
+</Note>
+
+## Antigravity mit dem GoModel MCP Proxy verbinden
+
+Ablauf: `Antigravity App / IDE / CLI -> GoModel /mcp -> Upstream-MCP-Server`
+
+### Voraussetzungen
+
+- Eine laufende GoModel-Instanz mit mindestens einem konfigurierten MCP-Server.
+- Ein GoModel Master Key oder verwalteter Auth-Key mit Zugriff auf diesen MCP-Server.
+
+### 1. GoModel in `mcp_config.json` eintragen
+
+Konfigurieren Sie GoModel global in `~/.gemini/config/mcp_config.json` oder pro Workspace in `.agents/mcp_config.json`:
+
+```json mcp_config.json
+{
+  "mcpServers": {
+    "gomodel": {
+      "serverUrl": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer change-me"
+      }
+    }
+  }
+}
+```
+
+Verwenden Sie `https://gomodel.example.com/mcp` für ein Remote-Deployment. Um nur einen einzelnen Upstream-Server statt des gesamten Katalogs freizugeben, setzen Sie `serverUrl` auf `/mcp/<server-name>` (z. B. `http://localhost:8080/mcp/github`).
+
+### 2. In Antigravity prüfen
+
+Laden Sie das Antigravity-Fenster neu oder starten Sie eine neue Sitzung. Die Tools aus dem GoModel-MCP-Katalog erscheinen automatisch und jeder Tool-Aufruf wird im GoModel-Dashboard protokolliert.
+
+## Antigravity Python SDK über GoModel routen
+
+Ablauf: `Antigravity Python SDK -> GoModel /v1 -> OpenAI / Anthropic / Gemini / ...`
+
+Nutzen Sie `LocalOpenAIAgentConfig`, um einen Agenten auf den `/v1`-Endpunkt von GoModel zu richten:
+
+```python agent.py
+import os
+from google.antigravity import Agent, LocalOpenAIAgentConfig
+
+config = LocalOpenAIAgentConfig(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+    model="gpt-4.1-mini",
+)
+
+agent = Agent(config=config)
+```
+
+Um zusätzlich den GoModel MCP Proxy im Python SDK anzubinden, übergeben Sie `McpStreamableHttpServer`:
+
+```python agent_mcp.py
+import os
+from google.antigravity import Agent, LocalOpenAIAgentConfig, types
+
+gomodel_mcp = types.McpStreamableHttpServer(
+    name="gomodel",
+    serverUrl="http://localhost:8080/mcp",
+    headers={"Authorization": f"Bearer {os.environ['GOMODEL_API_KEY']}"},
+)
+
+config = LocalOpenAIAgentConfig(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+    model="gpt-4.1-mini",
+    mcp_servers=[gomodel_mcp],
+)
+
+agent = Agent(config=config)
+```
+
+<Tip>
+  Erstellen Sie im GoModel-Dashboard einen eigenen API-Key (`API Keys -> Create API Key`) mit Budget oder Rate Limit, statt `GOMODEL_MASTER_KEY` wiederzuverwenden.
+</Tip>

@@ -1,0 +1,74 @@
+---
+title: "NVIDIA NIM: poświadczenia i routing modeli"
+sidebarTitle: "NVIDIA NIM"
+description: "Skonfiguruj NVIDIA NIM (build.nvidia.com) lub własne mikroserwisy NIM w GoModel dla chat completions, streamingu i embeddingów."
+icon: "cpu"
+keywords: ["nvidia", "NVIDIA NIM", "nvidia-nim", "NIM", "build.nvidia.com", "nemotron", "embeddingi", "konfiguracja dostawcy"]
+---
+
+GoModel ma wbudowanego dostawcę `nvidia-nim` dla hostowanego API NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) oraz własnych mikroserwisów NIM. Obsługuje chat completions, streaming, embeddingi i passthrough, a zapytania `/v1/responses` tłumaczy przez chat completions.
+
+## Konfiguracja
+
+Wygeneruj klucz API na [build.nvidia.com](https://build.nvidia.com/) i ustaw `NVIDIA_NIM_API_KEY`:
+
+```bash
+NVIDIA_NIM_API_KEY=nvapi-...
+# NVIDIA_NIM_BASE_URL=https://integrate.api.nvidia.com/v1  # opcjonalne; nadpisz dla self-hosted NIM
+GOMODEL_MASTER_KEY=change-me
+```
+
+Lub w `config.yaml`:
+
+```yaml config.yaml
+providers:
+  nvidia-nim:
+    type: nvidia-nim
+    api_key: ${NVIDIA_NIM_API_KEY}
+    # base_url: http://nim.internal:8000/v1  # opcjonalne dla self-hosted NIM
+```
+
+<Note>
+  NVIDIA udostępnia `/v1/models` bez sprawdzania klucza API, więc błędny `NVIDIA_NIM_API_KEY` zgłosi błąd dopiero przy pierwszym zapytaniu o inferencję, a nie przy starcie.
+</Note>
+
+## Uruchom GoModel
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e NVIDIA_NIM_API_KEY="nvapi-..." \
+  enterpilot/gomodel
+```
+
+## Weryfikacja
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+## Embeddingi
+
+Modele retrieval embeddings od NVIDIA wymagają pola `input_type` (`query` lub `passage`). GoModel przekazuje dodatkowe pola bez zmian:
+
+```bash
+curl -s http://localhost:8080/v1/embeddings \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nv-embedqa-e5-v5",
+    "input": "How do I configure NVIDIA NIM?",
+    "input_type": "query"
+  }'
+```
+
+## Uwagi o liście modeli
+
+Katalog `/v1/models` na `build.nvidia.com` zawiera także modele spoza chatu i embeddingów (np. obrazy, audio, guardrails). Użyj `NVIDIA_NIM_MODELS` lub [modeli wirtualnych](/pl/features/virtual-models), aby ograniczyć listę modeli widocznych dla klientów.
