@@ -1,0 +1,24 @@
+---
+title: "API 密钥认证"
+description: "了解如何在兼容 OpenAI 和 Anthropic 的请求中发送 GoModel API 密钥。"
+icon: "key"
+---
+
+向网关发送 GoModel 密钥，而不是上游模型供应商的密钥。应用和智能体应使用权限仅覆盖所需操作的托管 GoModel API 密钥。请将主密钥留作管理用途。
+
+## 发送密钥
+
+使用 `Authorization: Bearer <key>` 发送托管 API 密钥或主密钥。Anthropic 客户端也可以改用 `x-api-key: <key>`。只发送一种请求头：如果 `Authorization` 非空，即使格式错误，也会优先处理该请求头。
+
+```bash
+curl http://localhost:8080/v1/models \
+  -H "Authorization: Bearer $GOMODEL_API_KEY"
+```
+
+调用管理 REST API 时，请用 `Authorization: Bearer <key>` 发送主密钥，或发送具有所需[管理权限](/zh/advanced/admin-endpoints)的托管密钥。若使用 Google SDK，请参阅 [Gemini 文档](/zh/advanced/gemini-api)了解原生认证方式。
+
+## 排查 401 错误
+
+- **缺少认证信息：** 确认客户端发送了支持的请求头之一。
+- **Authorization 请求头格式错误：** `Bearer` 后必须有一个空格，再写密钥。
+- **API 密钥或主密钥无效：** 确认密钥仍然有效，并且属于当前 GoModel 网关。

@@ -250,7 +250,8 @@
                                 "group": "Getting Started",
                                 "icon": "rocket",
                                 "pages": [
-                                    "getting-started/quickstart"
+                                    "getting-started/quickstart",
+                                    "getting-started/authentication"
                                 ]
                             },
                             {
@@ -448,7 +449,8 @@
                                 "group": "Erste Schritte",
                                 "icon": "rocket",
                                 "pages": [
-                                    "de/getting-started/quickstart"
+                                    "de/getting-started/quickstart",
+                                    "de/getting-started/authentication"
                                 ]
                             },
                             {
@@ -638,7 +640,8 @@
                                 "group": "入门",
                                 "icon": "rocket",
                                 "pages": [
-                                    "zh/getting-started/quickstart"
+                                    "zh/getting-started/quickstart",
+                                    "zh/getting-started/authentication"
                                 ]
                             },
                             {
@@ -828,7 +831,8 @@
                                 "group": "Pierwsze kroki",
                                 "icon": "rocket",
                                 "pages": [
-                                    "pl/getting-started/quickstart"
+                                    "pl/getting-started/quickstart",
+                                    "pl/getting-started/authentication"
                                 ]
                             },
                             {
