@@ -234,6 +234,12 @@ Stateful note:
 - `S219` asserts the effective resilience configuration on
   `/admin/providers/status`, including the circuit-breaker enable switch;
   read-only and rerunnable in any order
+- `S280`-`S283` cover the post-v0.2.13 changes (`#1794` scoped models view on
+  the auth gateway, `#1786` Responses namespaced tools in chat translation on
+  Anthropic and DeepSeek, `#1746` NVIDIA NIM provider via a scratch gateway and
+  local mock, and `#1781` upstream `Retry-After` forwarding on translated 429
+  and 503 error responses); each cleans up its own artifacts, keys, and scratch
+  processes on exit and is rerunnable in any order
 - For stateful partial reruns, prefer a contiguous range that includes the
   prerequisite setup scenarios, or rerun with the same `--qa-suffix` and
   `--keep-artifacts`
@@ -9255,4 +9261,377 @@ for provider in aimlapi atlara; do
   assert_http_status 200 "$CODE" "$QA_RUN_DIR/s279.$provider.json"
   jq -e '.choices[0].message.content | length > 0' "$QA_RUN_DIR/s279.$provider.json" >/dev/null
 done
+```
+
+## 49. Scoped models, namespaced Responses tools, NVIDIA NIM, and Retry-After forwarding
+
+Post-v0.2.13 scenarios covering `#1794`, `#1786`, `#1746`, and `#1781`. Each
+scenario cleans up its own keys, mock servers, and scratch gateways on exit and
+is rerunnable in any order.
+
+### S280 Scoped managed key sees only allowed models in `/admin/models`, categories, and metadata
+
+Checks `#1794`: a managed key scoped to a user path and `allowed_models` sees
+only its allowed concrete models in `/admin/models`, matching category counts in
+`/admin/models/categories`, `200` on `/admin/models/metadata` for an allowed
+model, and `404` for a disallowed model so model existence is not leaked.
+
+```bash
+F="$QA_RUN_DIR/s280.json"
+SCOPED_KEY_ID=""
+cleanup_s280() {
+  if [ -n "$SCOPED_KEY_ID" ]; then
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
+      -H "$ADMIN_AUTH_HEADER" || true
+  fi
+}
+trap cleanup_s280 EXIT
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" \
+  -H "$ADMIN_AUTH_HEADER" \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"qa-s280-scoped-$QA_SUFFIX\",\"user_path\":\"/qa/scoped-models/$QA_SUFFIX\",\"allowed_models\":[\"openai/gpt-4.1-mini\"],\"api_access\":[\"admin\",\"standard\"]}")
+assert_http_status 201 "$CODE" "$F"
+SCOPED_KEY=$(jq -er '.value' "$F")
+SCOPED_KEY_ID=$(jq -er '.key.id // .id' "$F")
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$F"
+jq -e 'length == 1 and .[0].provider_name == "openai" and .[0].model.id == "gpt-4.1-mini" and .[0].access.default_enabled == true and .[0].access.effective_enabled == true' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/categories" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$F"
+jq -e 'any(.[]; .category == "all" and .count == 1)' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=openai&model=gpt-4.1-mini" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.selector == "openai/gpt-4.1-mini"' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=anthropic&model=claude-sonnet-4-6" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 404 "$CODE" "$F"
+```
+
+### S281 Responses chat translation preserves namespaced tools across non-streaming, streaming, and multi-turn
+
+Checks `#1786`: `/v1/responses` requests carrying `type: "namespace"` tools keep
+their `namespace` and unmangled `name` when translated through chat completions
+(Anthropic and OpenAI-compatible DeepSeek), including colliding inner names,
+streaming SSE, and multi-turn `function_call` + `function_call_output` replay.
+
+```bash
+F1="$QA_RUN_DIR/s281.anth1.json"
+F2="$QA_RUN_DIR/s281.anth2.json"
+FSSE="$QA_RUN_DIR/s281.anth.sse"
+FD1="$QA_RUN_DIR/s281.ds1.json"
+FD2="$QA_RUN_DIR/s281.ds2.json"
+
+# 1. Anthropic non-streaming with colliding inner tool names (math.compute vs finance.compute)
+BODY=$(jq -nc --arg q "Use the math namespace compute tool with x=7 and y=6. Do not answer directly, call the tool. ($QA_SUFFIX)" '{
+  model: "anthropic/claude-sonnet-4-6",
+  input: $q,
+  tools: [
+    {type: "namespace", name: "math", description: "Math operations", tools: [
+      {type: "function", name: "compute", description: "Multiply x and y", parameters: {type: "object", properties: {x: {type: "integer"}, y: {type: "integer"}}, required: ["x", "y"]}}
+    ]},
+    {type: "namespace", name: "finance", description: "Finance operations", tools: [
+      {type: "function", name: "compute", description: "Compute interest", parameters: {type: "object", properties: {principal: {type: "number"}}, required: ["principal"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+CODE=$(curl -sS -o "$F1" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F1"
+jq -e 'any(.output[]?; .type == "function_call" and .namespace == "math" and .name == "compute" and (.call_id | length > 0))' "$F1" >/dev/null
+
+CALL_ID=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "math" and .name == "compute")][0].call_id' "$F1")
+CALL_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "math" and .name == "compute")][0].arguments' "$F1")
+
+# 2. Anthropic multi-turn continuation replaying the namespaced function_call
+BODY=$(jq -nc --arg cid "$CALL_ID" --arg args "$CALL_ARGS" '{
+  model: "anthropic/claude-sonnet-4-6",
+  input: [
+    {type: "message", role: "user", content: "Use the math namespace compute tool with x=7 and y=6."},
+    {type: "function_call", call_id: $cid, namespace: "math", name: "compute", arguments: $args},
+    {type: "function_call_output", call_id: $cid, output: "42"}
+  ],
+  tools: [
+    {type: "namespace", name: "math", description: "Math operations", tools: [
+      {type: "function", name: "compute", description: "Multiply x and y", parameters: {type: "object", properties: {x: {type: "integer"}, y: {type: "integer"}}, required: ["x", "y"]}}
+    ]}
+  ],
+  max_output_tokens: 128
+}')
+CODE=$(curl -sS -o "$F2" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F2"
+jq -e 'any(.output[]?.content[]?; .type == "output_text" and (.text | contains("42")))' "$F2" >/dev/null
+
+# 3. Anthropic streaming preserves namespace and name in output_item.done and completed
+BODY=$(jq -nc --arg q "Call weather.get_temp for Warsaw. ($QA_SUFFIX)" '{
+  model: "anthropic/claude-sonnet-4-6",
+  stream: true,
+  input: $q,
+  tools: [
+    {type: "namespace", name: "weather", description: "Weather tools", tools: [
+      {type: "function", name: "get_temp", description: "Get temperature", parameters: {type: "object", properties: {city: {type: "string"}}, required: ["city"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+curl -fsS -N "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY" > "$FSSE"
+grep '^data: {' "$FSSE" | sed 's/^data: //' | jq -se '
+  any(.[]; .type == "response.output_item.done" and .item.type == "function_call" and .item.namespace == "weather" and .item.name == "get_temp")
+  and any(.[]; .type == "response.completed" and any(.response.output[]?; .type == "function_call" and .namespace == "weather" and .name == "get_temp"))
+' >/dev/null
+
+# 4. DeepSeek (OpenAI ChatCompatible translation) non-streaming + multi-turn
+BODY=$(jq -nc --arg q "Call crm.lookup_customer with id=99. ($QA_SUFFIX)" '{
+  model: "deepseek/deepseek-flash",
+  input: $q,
+  tools: [
+    {type: "namespace", name: "crm", description: "CRM tools", tools: [
+      {type: "function", name: "lookup_customer", description: "Look up customer by id", parameters: {type: "object", properties: {id: {type: "integer"}}, required: ["id"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+CODE=$(curl -sS -o "$FD1" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$FD1"
+jq -e 'any(.output[]?; .type == "function_call" and .namespace == "crm" and .name == "lookup_customer" and (.call_id | length > 0))' "$FD1" >/dev/null
+
+DS_CID=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "crm" and .name == "lookup_customer")][0].call_id' "$FD1")
+DS_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "crm" and .name == "lookup_customer")][0].arguments' "$FD1")
+BODY=$(jq -nc --arg cid "$DS_CID" --arg args "$DS_ARGS" '{
+  model: "deepseek/deepseek-flash",
+  input: [
+    {type: "message", role: "user", content: "Call crm.lookup_customer with id=99 and tell me their name."},
+    {type: "function_call", call_id: $cid, namespace: "crm", name: "lookup_customer", arguments: $args},
+    {type: "function_call_output", call_id: $cid, output: "{\"name\":\"Ada Lovelace\"}"}
+  ],
+  tools: [
+    {type: "namespace", name: "crm", description: "CRM tools", tools: [
+      {type: "function", name: "lookup_customer", description: "Look up customer by id", parameters: {type: "object", properties: {id: {type: "integer"}}, required: ["id"]}}
+    ]}
+  ],
+  max_output_tokens: 128
+}')
+CODE=$(curl -sS -o "$FD2" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$FD2"
+jq -e 'any(.output[]?.content[]?; .type == "output_text" and (.text | contains("Ada")))' "$FD2" >/dev/null
+```
+
+### S282 NVIDIA NIM provider registers, translates chat/responses/embeddings, and passes through
+
+Checks `#1746`: `nvidia-nim` is advertised as a provider type on the main
+gateway and, on a scratch gateway pointed at a local OpenAI-compatible mock,
+lists models, serves `/v1/chat/completions`, translates `/v1/responses` through
+chat completions, forwards `input_type` on `/v1/embeddings`, and relays
+`/p/nvidia-nim/...` passthrough.
+
+```bash
+curl -fsS "$BASE_URL/admin/provider-credentials/types" \
+  | jq -e 'any(.[]; .type == "nvidia-nim")' >/dev/null
+
+DIR="$QA_RUN_DIR/s282"
+MOCK_PORT=18095
+GW_PORT=18089
+MOCK_PID=""
+mkdir -p "$DIR"
+
+cleanup_s282() {
+  scratch_gateway_stop "$DIR/gw"
+  [ -z "$MOCK_PID" ] || kill "$MOCK_PID" 2>/dev/null || true
+}
+trap cleanup_s282 EXIT
+
+cat > "$DIR/mock.py" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT, LOG_FILE = int(sys.argv[1]), sys.argv[2]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args): pass
+    def _send(self, code, body):
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            self._send(200, {"object": "list", "data": [
+                {"id": "nvidia/llama-3.1-nemotron-70b-instruct", "object": "model", "owned_by": "nvidia"},
+                {"id": "nvidia/nv-embedqa-e5-v5", "object": "model", "owned_by": "nvidia"},
+            ]})
+            return
+        self._send(404, {"error": {"message": "not found"}})
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        model = payload.get("model", "")
+        if self.path.endswith("/embeddings"):
+            with open(LOG_FILE, "a") as f:
+                f.write(json.dumps({"input_type": payload.get("input_type")}) + "\n")
+            self._send(200, {
+                "object": "list", "model": model,
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+                "usage": {"prompt_tokens": 3, "total_tokens": 3},
+            })
+            return
+        self._send(200, {
+            "id": "chatcmpl-nim-1", "object": "chat.completion", "created": int(time.time()), "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "NIM_CHAT_OK"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        })
+
+HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY
+
+python3 "$DIR/mock.py" "$MOCK_PORT" "$DIR/embed.jsonl" &
+MOCK_PID=$!
+for _ in $(seq 1 20); do
+  curl -fsS "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+scratch_gateway_start "$DIR/gw" "$GW_PORT" \
+  NVIDIA_NIM_API_KEY="qa-nim-key" \
+  NVIDIA_NIM_BASE_URL="http://127.0.0.1:$MOCK_PORT/v1" \
+  ENABLED_PASSTHROUGH_PROVIDERS="nvidia-nim"
+
+curl -fsS "http://localhost:$GW_PORT/v1/models" \
+  | jq -e 'any(.data[]?; .id == "nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct")' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct","messages":[{"role":"user","content":"hi"}]}' \
+  | jq -e '.choices[0].message.content == "NIM_CHAT_OK"' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/responses" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct","input":"hi"}' \
+  | jq -e 'any(.output[]?.content[]?; .type == "output_text" and .text == "NIM_CHAT_OK")' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/embeddings" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/nv-embedqa-e5-v5","input":"hello","input_type":"query"}' \
+  | jq -e '.data[0].embedding | length == 3' >/dev/null
+grep -q '"input_type": "query"' "$DIR/embed.jsonl"
+
+curl -fsS -X POST "http://localhost:$GW_PORT/p/nvidia-nim/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia/llama-3.1-nemotron-70b-instruct","messages":[{"role":"user","content":"hi"}]}' \
+  | jq -e '.choices[0].message.content == "NIM_CHAT_OK"' >/dev/null
+```
+
+### S283 Upstream `Retry-After` header is forwarded on translated 429 and 503 error responses
+
+Checks `#1781`: translated error responses forward upstream `Retry-After`
+headers on `429` and `503` across OpenAI (`/v1/chat/completions`,
+`/v1/responses`) and Anthropic (`/v1/messages`) wire dialects, preserve RFC 7231
+HTTP-date values, and do not forward `Retry-After` on non-retryable `400`
+errors.
+
+```bash
+DIR="$QA_RUN_DIR/s283"
+MOCK_PORT=18096
+GW_PORT=18088
+MOCK_PID=""
+mkdir -p "$DIR"
+
+cleanup_s283() {
+  scratch_gateway_stop "$DIR/gw"
+  [ -z "$MOCK_PID" ] || kill "$MOCK_PID" 2>/dev/null || true
+}
+trap cleanup_s283 EXIT
+
+cat > "$DIR/mock.py" <<'PY'
+import json, sys, time
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT = int(sys.argv[1])
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args): pass
+    def _send(self, code, body, headers=None):
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            self._send(200, {"object": "list", "data": [
+                {"id": "retry-429-sec", "object": "model", "owned_by": "mock"},
+                {"id": "retry-503-sec", "object": "model", "owned_by": "mock"},
+                {"id": "retry-429-date", "object": "model", "owned_by": "mock"},
+                {"id": "retry-400", "object": "model", "owned_by": "mock"},
+            ]})
+            return
+        self._send(404, {"error": {"message": "not found"}})
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        model = payload.get("model", "")
+        if model == "retry-429-sec":
+            self._send(429, {"error": {"message": "rate limited", "type": "rate_limit_error"}}, {"Retry-After": "42"})
+        elif model == "retry-503-sec":
+            self._send(503, {"error": {"message": "overloaded", "type": "server_error"}}, {"Retry-After": "17"})
+        elif model == "retry-429-date":
+            self._send(429, {"error": {"message": "rate limited date", "type": "rate_limit_error"}}, {"Retry-After": formatdate(time.time() + 35, usegmt=True)})
+        elif model == "retry-400":
+            self._send(400, {"error": {"message": "bad request", "type": "invalid_request_error"}}, {"Retry-After": "99"})
+        else:
+            self._send(404, {"error": {"message": "unknown model"}})
+
+HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY
+
+python3 "$DIR/mock.py" "$MOCK_PORT" &
+MOCK_PID=$!
+for _ in $(seq 1 20); do
+  curl -fsS "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+scratch_gateway_start "$DIR/gw" "$GW_PORT" \
+  NVIDIA_NIM_API_KEY="qa-retry-key" \
+  NVIDIA_NIM_BASE_URL="http://127.0.0.1:$MOCK_PORT/v1" \
+  RETRY_MAX_RETRIES="0"
+
+CODE=$(curl -sS -D "$DIR/h429.hdr" -o "$DIR/h429.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-sec","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/h429.body"
+grep -Eiq '^retry-after:[[:space:]]*42\r?$' "$DIR/h429.hdr"
+
+CODE=$(curl -sS -D "$DIR/h503.hdr" -o "$DIR/h503.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/responses" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-503-sec","input":"hi"}')
+assert_http_status 503 "$CODE" "$DIR/h503.body"
+grep -Eiq '^retry-after:[[:space:]]*17\r?$' "$DIR/h503.hdr"
+
+CODE=$(curl -sS -D "$DIR/hanth.hdr" -o "$DIR/hanth.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/messages" \
+  -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+  -d '{"model":"nvidia-nim/retry-429-sec","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/hanth.body"
+grep -Eiq '^retry-after:[[:space:]]*42\r?$' "$DIR/hanth.hdr"
+
+CODE=$(curl -sS -D "$DIR/hdate.hdr" -o "$DIR/hdate.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-date","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/hdate.body"
+grep -Eiq '^retry-after:[[:space:]]*[A-Z][a-z]{2},[[:space:]].*GMT\r?$' "$DIR/hdate.hdr"
+
+CODE=$(curl -sS -D "$DIR/h400.hdr" -o "$DIR/h400.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-400","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 400 "$CODE" "$DIR/h400.body"
+! grep -Eiq '^retry-after:' "$DIR/h400.hdr"
 ```
