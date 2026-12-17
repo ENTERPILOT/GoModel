@@ -341,6 +341,14 @@ func passthroughRequestLogPath(c *echo.Context, providerType, endpoint string, i
 }
 
 func (s *passthroughService) proxyPassthroughResponse(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse) error {
+	if providerType == "edenai" && s.edenJobs != nil && info != nil && resp != nil && !isSSEContentType(resp.Headers) {
+		ctx := c.Request().Context()
+		if observer := s.edenJobs.Observer(ctx, s.usageLogger, c.Request().Method, endpoint, providerName, info.Model, requestIDFromContextOrHeader(c.Request()), c.Request().URL.Path); observer != nil {
+			// A status read may itself contain token counts. Only the job
+			// observer should account for it, even on repeated reads.
+			return proxyPassthroughResponse(c, s.logger, nil, nil, providerType, providerName, endpoint, info, resp, observer)
+		}
+	}
 	return proxyPassthroughResponse(c, s.logger, s.usageLogger, s.pricingResolver, providerType, providerName, endpoint, info, resp)
 }
 

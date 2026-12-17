@@ -11,6 +11,7 @@ import (
 )
 
 type passthroughService struct {
+	edenJobs                     *usage.EdenAIJobs
 	provider                     core.RoutableProvider
 	modelAuthorizer              RequestModelAuthorizer
 	logger                       requestlog.LoggerInterface

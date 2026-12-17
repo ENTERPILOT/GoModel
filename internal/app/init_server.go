@@ -154,6 +154,7 @@ func (b *bootstrap) initServerConfig() error {
 		PprofEnabled:                    appCfg.Server.PprofEnabled,
 		RequestLogger:                   app.requestLog.Logger,
 		UsageLogger:                     b.serverUsageLogger,
+		EdenJobs:                        app.usage.EdenJobs,
 		BudgetChecker:                   app.budgets.Service,
 		PricingResolver:                 b.pricingResolver,
 		ModelResolver:                   vm,

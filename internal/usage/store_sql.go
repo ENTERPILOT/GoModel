@@ -119,6 +119,9 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 		recalculationBatchSize: defaultRecalculationBatchSize,
 		stopCleanup:            make(chan struct{}),
 	}
+	if err := db.Schema(ctx, jobSchema, "CREATE INDEX IF NOT EXISTS idx_usage_jobs_expiry ON usage_jobs(expires_at)"); err != nil {
+		return nil, fmt.Errorf("create usage jobs: %w", err)
+	}
 	if retentionDays > 0 {
 		go storage.RunCleanupLoop(store.stopCleanup, CleanupInterval, store.cleanup)
 	}
@@ -337,7 +340,7 @@ func (s *SQLStore) Close() error {
 	if s.stopIndexBuild != nil {
 		s.stopIndexBuild()
 	}
-	if s.retentionDays > 0 && s.stopCleanup != nil {
+	if s.stopCleanup != nil {
 		s.closeOnce.Do(func() {
 			close(s.stopCleanup)
 		})
@@ -347,12 +350,14 @@ func (s *SQLStore) Close() error {
 
 // cleanup deletes usage entries older than the retention period.
 func (s *SQLStore) cleanup() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, err := s.db.Exec(ctx, "DELETE FROM usage_jobs WHERE expires_at <= ?", time.Now().Unix()); err != nil {
+		slog.Error("failed to expire usage jobs", "error", err)
+	}
 	if s.retentionDays <= 0 {
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 
 	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
 	deleted, err := s.db.Exec(ctx, "DELETE FROM usage WHERE "+s.dialect.timeExpr+" < ?", s.dialect.timeArg(cutoff))

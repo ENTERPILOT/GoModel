@@ -38,6 +38,7 @@ type Handler struct {
 	vllmDiscoveryCompat             bool
 	logger                          requestlog.LoggerInterface
 	usageLogger                     usage.LoggerInterface
+	edenJobs                        *usage.EdenAIJobs
 	budgetChecker                   BudgetChecker
 	rateLimiter                     RateLimiter
 	usageSummarizer                 UsageSummarizer
@@ -334,6 +335,7 @@ func (h *Handler) mcp() *mcpService {
 
 func (h *Handler) passthrough() *passthroughService {
 	return &passthroughService{
+		edenJobs:                     h.edenJobs,
 		provider:                     h.provider,
 		modelAuthorizer:              h.modelAuthorizer,
 		logger:                       h.logger,

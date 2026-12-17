@@ -16,7 +16,8 @@ import (
 // Result holds the initialized usage logger and its dependencies.
 // The caller is responsible for calling Close() to release resources.
 type Result struct {
-	Logger LoggerInterface
+	Logger   LoggerInterface
+	EdenJobs *EdenAIJobs
 
 	// stopIndexBuild stops the PostgreSQL index build started while usage
 	// tracking is disabled; the store owns it otherwise.
@@ -68,7 +69,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	// Create logger configuration
 	logCfg := buildLoggerConfig(cfg.Usage)
 
-	return &Result{Logger: NewLogger(usageStore, logCfg)}, nil
+	return &Result{Logger: NewLogger(usageStore, logCfg), EdenJobs: &EdenAIJobs{store: usageStore}}, nil
 }
 
 // NewReader creates a UsageReader from a storage backend.
@@ -125,20 +126,29 @@ func ensureSchema(ctx context.Context, store storage.Storage) (stop func(), err 
 	)
 }
 
+type usageBackend interface {
+	UsageStore
+	jobStore
+}
+
 // createUsageStore creates the appropriate UsageStore for the given storage backend.
-func createUsageStore(ctx context.Context, store storage.Storage, retentionDays int) (UsageStore, error) {
-	return storage.ResolveSQLBackend[UsageStore](
+func createUsageStore(ctx context.Context, store storage.Storage, retentionDays int) (usageBackend, error) {
+	return storage.ResolveSQLBackend[usageBackend](
 		ctx,
 		store,
-		func(db sqlx.DB) (UsageStore, error) {
+		func(db sqlx.DB) (usageBackend, error) {
 			sqlStore, err := NewSQLStore(ctx, db, retentionDays)
 			if err != nil {
 				return nil, err
 			}
 			sqlStore.stopIndexBuild = startIndexBuild(store)
+			// Job attribution expires even when usage records are retained indefinitely.
+			if retentionDays <= 0 {
+				go storage.RunCleanupLoop(sqlStore.stopCleanup, CleanupInterval, sqlStore.cleanup)
+			}
 			return sqlStore, nil
 		},
-		func(db *mongo.Database) (UsageStore, error) { return NewMongoDBStore(db, retentionDays) },
+		func(db *mongo.Database) (usageBackend, error) { return NewMongoDBStore(db, retentionDays) },
 	)
 }
 

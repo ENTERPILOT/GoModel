@@ -57,6 +57,7 @@ var usagePartialWriteFailures = promauto.NewCounter(
 
 // MongoDBStore implements UsageStore for MongoDB.
 type MongoDBStore struct {
+	jobs                        *mongo.Collection
 	collection                  *mongo.Collection
 	retentionDays               int
 	startPricingSession         func() (mongoPricingSession, error)
@@ -140,7 +141,15 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		slog.Warn("failed to create some MongoDB indexes for usage", "error", err)
 	}
 
+	jobs := database.Collection("usage_jobs")
+	if _, err := jobs.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "expires_at", Value: 1}},
+		Options: options.Index().SetExpireAfterSeconds(0),
+	}); err != nil {
+		return nil, fmt.Errorf("create usage jobs expiry index: %w", err)
+	}
 	return &MongoDBStore{
+		jobs:          jobs,
 		collection:    collection,
 		retentionDays: retentionDays,
 	}, nil

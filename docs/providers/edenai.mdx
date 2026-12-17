@@ -165,6 +165,21 @@ discovered per-model pricing above.
   the request.
 </Note>
 
+### Async job costs
+
+For Universal AI jobs, send both the submission and the status checks through
+the same configured Eden AI provider. GoModel attributes the first successful
+result with a valid cost to the submitting key, user path, session and labels.
+Repeated checks and concurrent polls across replicas sharing a database count
+once. Single-provider v2 OCR jobs also work with an Eden AI instance whose
+base URL ends in `/v2`.
+
+Usage tracking must be on for both requests. GoModel keeps job attribution
+metadata in `usage_jobs` for 24 hours. This table excludes request and response
+bodies. A result fetched only outside the gateway, after expiry or beyond the
+8 MiB passthrough observation limit cannot contribute a charge. As with other
+usage, a dropped log entry can leave a charge unrecorded.
+
 ## Responses API
 
 GoModel serves `/v1/responses` for Eden by **translating the request to Eden's
