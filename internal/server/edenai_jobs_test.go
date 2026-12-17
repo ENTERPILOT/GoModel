@@ -17,6 +17,18 @@ import (
 	"github.com/enterpilot/gomodel/internal/usage"
 )
 
+type jobResponseWriter struct {
+	http.ResponseWriter
+	beforeWrite func()
+}
+
+func (w jobResponseWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (w jobResponseWriter) Write(b []byte) (int, error) {
+	w.beforeWrite()
+	return w.ResponseWriter.Write(b)
+}
+
 func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 	logger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
 	db, err := storage.NewSQLite(storage.SQLiteConfig{Path: filepath.Join(t.TempDir(), "jobs.db")})
@@ -31,7 +43,23 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 	const result = `{"public_id":"job","status":"success","cost":"0.015","usage":{"input_tokens":10},"output":"private"}`
 	call := func(method, endpoint, instance, body string) {
 		path := "/p/" + instance + "/" + endpoint
-		c, rec := echotest.Request(t, method, path, nil)
+		var opts []echotest.Option
+		if method == http.MethodPost && instance == "alpha" {
+			opts = append(opts, echotest.WithResponseWriter(func(w http.ResponseWriter) http.ResponseWriter {
+				return jobResponseWriter{w, func() {
+					var n int
+					require.NoError(t, db.DB().QueryRow("SELECT COUNT(*) FROM usage_jobs").Scan(&n))
+					assert.Equal(t, 1, n, "submission must be saved before relaying its ID")
+				}}
+			}))
+		}
+		c, rec := echotest.Request(t, method, path, nil, opts...)
+		var report *usage.CostReport
+		if method == http.MethodGet && instance == "v2" {
+			ctx, r := usage.WithCostReport(c.Request().Context(), false)
+			report = r
+			c.SetRequest(c.Request().WithContext(ctx))
+		}
 		info := &core.PassthroughRouteInfo{}
 		if method == http.MethodPost && instance != "v2" {
 			info.Model = "ocr/ocr_async/amazon"
@@ -42,6 +70,11 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 		resp := &core.PassthroughResponse{StatusCode: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
 		require.NoError(t, h.passthrough().proxyPassthroughResponse(c, "edenai", instance, endpoint, info, resp))
 		assert.Equal(t, body, rec.Body.String())
+		if report != nil {
+			cost, ok := report.Cost()
+			require.True(t, ok)
+			assert.InDelta(t, 0.0015, cost, 1e-10)
+		}
 	}
 	call("GET", route+"/job", "alpha", result)
 	call("POST", route, "alpha", submit)

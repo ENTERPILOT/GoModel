@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -30,7 +29,9 @@ func (k edenJobKey) usageID() string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("edenai-job\x00"+k.instance+"\x00"+k.route+"\x00"+k.id)).String()
 }
 
-var edenJobID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
+func validJobID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\x00")
+}
 
 type edenJobObserver struct {
 	ctx        context.Context
@@ -51,7 +52,7 @@ func (jobs *EdenAIJobs) Observer(ctx context.Context, logger LoggerInterface, me
 	switch method {
 	case http.MethodGet:
 		i := strings.LastIndexByte(route, '/')
-		if i < 0 || !edenJobID.MatchString(route[i+1:]) {
+		if i < 0 || !validJobID(route[i+1:]) {
 			return nil
 		}
 		route, id = route[:i], route[i+1:]
@@ -81,7 +82,7 @@ func (o *edenJobObserver) OnJSONEvent(body map[string]any) {
 	id, _ := body["public_id"].(string)
 	key := o.key
 	if o.submission != nil {
-		if !edenJobID.MatchString(id) {
+		if !validJobID(id) {
 			return
 		}
 		key.id = id
@@ -112,6 +113,11 @@ func (o *edenJobObserver) OnJSONEvent(body map[string]any) {
 	}
 	entry.RawData = map[string]any{providerCostMember: cost}
 	applyUsageCosts(entry, "edenai", entry.Endpoint)
+	// A poll may use another key. Do not expose the submitter's billing
+	// details to a different caller.
+	if entry.AuthKeyID == core.GetAuthKeyID(o.ctx) && entry.UserPath == core.UserPathFromContext(o.ctx) {
+		CostReportFromContext(o.ctx).Record(o.logger, entry)
+	}
 	o.logger.Write(entry)
 }
 

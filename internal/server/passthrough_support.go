@@ -385,7 +385,10 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 	// one that cannot be read is answered with a gateway error. That error
 	// carries none of the provider's headers: they are relayed with the
 	// answer, once it was read.
-	readsFirst := returnsCost && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers)
+	// A client can poll immediately after receiving the job ID. The Eden AI
+	// submission observer must persist attribution before the first byte leaves.
+	submitsJob := providerType == "edenai" && c.Request().Method == http.MethodPost && len(extraObservers) > 0
+	readsFirst := (returnsCost || submitsJob) && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers)
 	relayHeaders := func() {
 		copyPassthroughResponseHeaders(c.Response().Header(), http.Header(resp.Headers))
 	}
@@ -505,9 +508,8 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 
 // relayJSONAfterObservers reads a JSON object before relaying it, so its usage
 // is priced in time for the response to carry the cost, in its headers and
-// in its usage.cost. Only requests that return their cost take this path: the
-// answer is complete either way, but the default path relays it as it arrives
-// and accounts for it afterwards.
+// in its usage.cost. Job submissions also take this path
+// so their attribution exists before a client can poll.
 //
 // An answer too large to observe carries no cost, as on the default path; the
 // response cost writer still removes an upstream's usage.cost from it. It is
