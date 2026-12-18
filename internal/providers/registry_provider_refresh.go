@@ -122,7 +122,9 @@ func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelec
 			return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "failed to refresh provider models", fetchedProviderRefreshError(fetched))
 		}
 		if delta == nil {
-			r.applyFetchedProviderInventory(providerTypes, fetched, "", nil)
+			if err := r.applyFetchedProviderInventory(providerTypes, fetched, "", nil); err != nil {
+				return 0, err
+			}
 			r.markFailedRefreshProvidersStale(fetched)
 		}
 		return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "provider returned no models", nil)
