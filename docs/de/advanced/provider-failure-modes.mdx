@@ -69,8 +69,9 @@ nicht fehlschlagenden Zeilen auftauchen.
 
 Die native API von Gemini (der Standard für Gemini und Vertex AI) kann einen Turn mit
 `MALFORMED_FUNCTION_CALL` oder `MALFORMED_RESPONSE` beenden, mit einer Ausgabe, die
-Gemini nicht kodieren konnte (meist ein fehlerhafter Tool-Aufruf), oder mit `STOP`
-und überhaupt keiner Ausgabe. Unverändert weitergeleitet lesen sich diese als
+Gemini nicht kodieren konnte (meist ein fehlerhafter Tool-Aufruf), oder mit `STOP`,
+wenn weder eine Ausgabe noch `candidatesTokenCount`-Tokens vorliegen.
+Unverändert weitergeleitet lesen sich diese als
 abgeschlossener Turn, und ein Agent wie Claude Code bleibt mitten in der Aufgabe
 hängen. GoModel lässt sie stattdessen fehlschlagen, mit
 `502 Gemini returned no usable output: <reason>` und höchstens 240 Bytes von

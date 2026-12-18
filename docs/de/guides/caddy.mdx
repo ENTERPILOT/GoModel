@@ -81,7 +81,7 @@ curl -i http://localhost:8090/ -H "Authorization: Bearer sk_gom_..."
 
 ## Traffic vor dem Gateway filtern
 
-Um dieselbe Prüfung vor GoModel selbst zu schalten, gegen das Gateway verifizieren
+Dieselbe Prüfung vor GoModel selbst schalten: Gegen das Gateway verifizieren
 und per Proxy an es weiterleiten:
 
 ```caddyfile
@@ -128,7 +128,7 @@ ohne Authentifizierung bedient.
   Standard für die Entwicklung – wird jeder Request akzeptiert, `/v1/auth/verify` antwortet
   mit `200` und `{"valid": false, "method": "none"}`, weil es keinen Key zu
   bestätigen gibt, und `forward_auth` lässt alles durch. `GOMODEL_MASTER_KEY` setzen
-  oder [verwaltete Keys](/de/features/users) ausstellen, bevor darauf verlassen
+  oder [verwaltete Keys](/de/features/users) ausstellen, bevor sich darauf verlassen
   wird, dass hiermit etwas blockiert wird.
 </Warning>
 

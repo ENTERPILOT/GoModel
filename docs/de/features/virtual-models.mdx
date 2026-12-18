@@ -27,9 +27,9 @@ angegeben ist:
   [User Path](/de/features/user-path#modellzugriff).
 
 Beides lässt sich im Admin-Dashboard unter `Models -> New virtual model`
-erstellen und verwalten. Ein ausgefülltes **Target model** erzeugt einen
+erstellen und verwalten. Ein ausgefülltes **Zielmodell** erzeugt einen
 Redirect; ein leeres Feld erzeugt eine Zugriffsrichtlinie für den Selektor
-unter **Source**.
+unter **Quelle**.
 
 GoModel speichert keine leeren, wirkungslosen Zugriffsrichtlinien, unabhängig
 davon, ob sie im Dashboard oder über die Admin API gespeichert werden. Hat eine
@@ -292,8 +292,8 @@ langes für Modelle, die berechtigt länger brauchen (Dokumentextraktion, tiefes
 Reasoning), ohne das Limit für jedes andere Modell zu ändern.
 
 Beide Felder sind ganze Sekunden von `1` bis `86400`; leer (Standard) erbt den
-Wert. Im Dashboard heißen sie **Upstream timeout** und
-**Response header timeout** im Editor für virtuelle Modelle.
+Wert. Im Dashboard heißen sie **Upstream-Timeout (Sekunden)** und
+**Timeout für Antwort-Header (Sekunden)** im Editor für virtuelle Modelle.
 
 ```yaml
 virtual_models:
@@ -333,7 +333,7 @@ virtual_models:
   (`openai/gpt-4o`), dann seine modellweite Richtlinie (`gpt-4o`), dann die
   Gateway-Einstellung. Eine Richtlinie, deren `user_paths` den Aufrufer
   ausschließen, wird übersprungen. Auf der Seite Models ist ein Wert, den ein
-  Modell aus seiner modellweiten Richtlinie bezieht, mit `(from gpt-4o)`
+  Modell aus seiner modellweiten Richtlinie bezieht, mit `(von gpt-4o)`
   markiert.
 - Failover-Versuche verwenden die für den Request aufgelösten Timeouts erneut.
 - Nur ein Redirect oder ein konkretes Modell akzeptiert Timeouts; providerweite
@@ -696,8 +696,8 @@ Provider-Eintrag.
 ## Ein Modell überlagern
 
 Ein Redirect kann ein Modell „überlagern“ (Shadowing), indem er denselben Namen
-wie ein vorhandenes Modell verwendet und auf ein anderes Ziel zeigt. So kannst
-du ein angefordertes Modell überschreiben, ohne den Anwendungscode zu ändern.
+wie ein vorhandenes Modell verwendet und auf ein anderes Ziel zeigt. So lässt sich
+ein angefordertes Modell überschreiben, ohne den Anwendungscode zu ändern.
 
 Zum Beispiel:
 

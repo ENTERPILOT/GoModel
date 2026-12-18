@@ -1,6 +1,6 @@
 ---
 title: "Workload Identity Federation"
-description: "OpenAI und Anthropic authentifizieren, indem das Identitätstoken deiner Plattform gegen kurzlebige Zugriffstokens des Anbieters getauscht wird, statt einen statischen API-Schlüssel zu verwenden."
+description: "OpenAI und Anthropic authentifizieren, indem das Identitätstoken der Plattform gegen kurzlebige Zugriffstokens des Anbieters getauscht wird, statt einen statischen API-Schlüssel zu verwenden."
 icon: "fingerprint"
 tag: "Beta"
 keywords: ["Workload Identity", "Federation", "WIF", "OIDC", "Kubernetes", "Servicekonto", "Token-Austausch", "ohne Schlüssel"]
@@ -14,7 +14,7 @@ keywords: ["Workload Identity", "Federation", "WIF", "OIDC", "Kubernetes", "Serv
 
 Mit Workload Identity Federation authentifiziert sich GoModel ohne langlebigen
 API-Schlüssel bei einem Anbieter. Das Gateway liest ein Identitätstoken, das
-deine Plattform bereits ausstellt (ein projiziertes Kubernetes-Servicekonto-Token,
+die Plattform bereits ausstellt (ein projiziertes Kubernetes-Servicekonto-Token,
 AWS-, GCP- oder Azure-Workload-Identity, GitHub-Actions-OIDC, ein SPIFFE
 JWT-SVID), und tauscht es gegen ein kurzlebiges Zugriffstoken des Anbieters.
 

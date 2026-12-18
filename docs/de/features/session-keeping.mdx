@@ -100,9 +100,11 @@ ein tieferes Ziel gepinnt, wenn dieses antwortet, nachdem die Ziele darüber
 fehlerhaft waren, oder wenn es gewählt wird, weil die Ziele darüber nicht
 verfügbar oder ausgelastet sind; danach bleibt sie nach den obigen Regeln dort.
 
-In einer Kette virtueller Modelle wird jede `round_robin`-, `cost`- oder
-`failover`-Ebene auf der Route zum Ziel, das geantwortet hat, neu gepinnt;
-dadurch bleibt die Session beim selben konkreten Modell. `adaptive`- und
+In einer Kette virtueller Modelle werden `round_robin`- und `cost`-Ebenen auf
+der Route zum Ziel, das geantwortet hat, neu gepinnt; eine `failover`-Ebene
+wird dabei nur auf einen tatsächlich genutzten Fallback gepinnt, nicht auf ihr
+erstes Ziel; dadurch bleibt die Session beim selben konkreten Modell.
+`adaptive`- und
 Plugin-Ebenen bleiben bei ihrem Route-Selector.
 
 Bei der Strategie `adaptive` wird der Pin an den Route-Selector übergeben, der
@@ -243,6 +245,6 @@ gespeichert wird.
 **Wann sich die Standardwerte ändern sollten:** Setze
 `SESSION_AUTO_DETECT=false`, wenn nur explizit gekennzeichnete Sessions
 gruppiert werden sollen; setze `session_affinity: false` bei einer
-Weiterleitung, wenn dir eine strikte Lastverteilung wichtiger ist als
+Weiterleitung, wenn strikte Lastverteilung wichtiger ist als
 Cache-Affinität (zum Beispiel reines Round-Robin-Kapazitäts-Balancing über
 identische Deployments).

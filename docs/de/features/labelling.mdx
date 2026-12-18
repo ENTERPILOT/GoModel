@@ -270,7 +270,7 @@ Request ihrer Jobs mit einem Label versehen, das den PR nennt, etwa `pr-1234`. D
 Header `x-litellm-tags` funktioniert ohne Konfiguration, solange
 [LiteLLM-Tags](#litellm-tags) aktiviert sind (Standard); sind sie aus,
 lässt sich ein [Tagging-Header](#tagging-header) konfigurieren und stattdessen
-dieser senden. In GitHub Actions wird das Label einmal für den Job gesetzt.
+senden. In GitHub Actions wird das Label einmal für den Job gesetzt.
 Der Workflow läuft bei `pull_request`: Andere Events wie `push`
 haben keine PR-Nummer, das Label wäre dann nur `pr-`. GitHub gibt
 Repository-Secrets nicht an Pull Requests aus Forks weiter, der Job hätte dort

@@ -130,7 +130,7 @@ soll oder wenn du ein GoModel-Release verwendest, das älter ist als der unter
 ## Workflows mit Labels zuordnen
 
 Um Workflows in Nutzungsberichten zu unterscheiden, sende aus n8n einen Tagging-Header und
-deklarieren ihn in GoModel:
+deklariere ihn in GoModel:
 
 1. Setze in GoModel `TAGGING_HEADER_1=X-N8N-Workflow` (oder füge ihn im Dashboard unter
    `Settings -> Tagging based on headers` hinzu).
@@ -162,8 +162,8 @@ oben beschriebene einzelne OpenAI-Credential einfacher, da es bereits jeden Prov
 | Modellauswahl ist leer | In GoModel ist für dieses Modell kein Provider konfiguriert. Prüfe `GET /v1/models` und die Umgebungsvariablen der Provider. |
 | `Cannot read properties of undefined (reading 'map')` bei aktiviertem **Use Responses API** | GoModel-Releases vor dem `annotations`-Fix ließen `annotations: []` in `output_text`-Teilen weg, was der OpenAI-Client von n8n voraussetzt. Aktualisiere GoModel oder schalte **Use Responses API** aus. |
 | Derselbe Fehler besteht direkt nach dem Upgrade weiter | Der Response-Cache von GoModel gibt einen Body wieder, der vor dem Upgrade gespeichert wurde. Ändere den Prompt oder leere den Cache. |
-| Fehler der Responses API bei Anthropic oder Gemini | entferne `conversation_id` und gehostete Tools; diese lassen sich nicht übersetzen. |
-| Antworten des Modells wirken „seltsam“ | prüfe die Guardrails von GoModel; eine `system_prompt`-Guardrail schreibt den Prompt um, den n8n sendet. |
+| Fehler der Responses API bei Anthropic oder Gemini | Entferne `conversation_id` und gehostete Tools; diese lassen sich nicht übersetzen. |
+| Antworten des Modells wirken „seltsam“ | Prüfe die Guardrails von GoModel; eine `system_prompt`-Guardrail schreibt den Prompt um, den n8n sendet. |
 
 ## Hinweise
 

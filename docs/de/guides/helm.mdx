@@ -1,16 +1,16 @@
 ---
 title: "Kubernetes & Helm Chart"
 sidebarTitle: "Helm Chart"
-description: "Installieren Sie GoModel auf Kubernetes mit dem offiziellen Helm Chart: Schnellstart, Secrets, Multi-Replica-Speicher, Ingress, Gateway API und Prometheus-Metriken."
+description: "GoModel wird auf Kubernetes mit dem offiziellen Helm Chart installiert: Schnellstart, Secrets, Multi-Replica-Speicher, Ingress, Gateway API und Prometheus-Metriken."
 icon: "ship"
 keywords: ["helm", "helm chart", "helmchart", "kubernetes", "k8s", "values.yaml", "Ingress", "HTTPRoute", "ServiceMonitor"]
 ---
 
-Installieren Sie GoModel auf Kubernetes mit dem offiziellen Helm Chart im Verzeichnis [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) ([`Chart.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/Chart.yaml), [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml), [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)).
+GoModel wird auf Kubernetes mit dem offiziellen Helm Chart im Verzeichnis [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) installiert ([`Chart.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/Chart.yaml), [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml), [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)).
 
 ## Schnellstart
 
-Klonen Sie das Repository und installieren Sie das Chart aus `./helm`:
+Das Repository wird geklont, und das Chart wird aus `./helm` installiert:
 
 ```bash
 git clone https://github.com/ENTERPILOT/GoModel.git
@@ -21,7 +21,7 @@ helm install gomodel ./helm -n gomodel --create-namespace \
   --set secretEnv.OPENAI_API_KEY=sk-...
 ```
 
-Release prüfen (`kubectl port-forward` blockiert die Shell; führen Sie `curl` in einem zweiten Terminal aus):
+Release prüfen (`kubectl port-forward` blockiert die Shell; `curl` in einem zweiten Terminal ausführen):
 
 ```bash
 helm test gomodel -n gomodel
@@ -36,7 +36,7 @@ Standardmäßig startet das Chart einen Non-Root-Pod (UID `65532`) mit schreibge
 
 ## Konfiguration und Secrets
 
-Ordnen Sie [GoModel-Umgebungsvariablen](/de/advanced/configuration) in `env` (ConfigMap) oder `secretEnv` (Secret) ein, oder binden Sie ein bestehendes Kubernetes-Secret über `extraEnvFrom` ein. `PORT` wird vom Chart auf `8080` gesetzt; `STORAGE_TYPE` und `METRICS_ENABLED` werden über `storage.type` und `metrics.enabled` gesteuert — alle drei werden in `env`/`secretEnv` abgelehnt und sollten auch nicht über `extraEnvFrom` oder `extraEnv` gesetzt werden.
+[GoModel-Umgebungsvariablen](/de/advanced/configuration) werden in `env` (ConfigMap) oder `secretEnv` (Secret) hinterlegt, oder ein bestehendes Kubernetes-Secret wird über `extraEnvFrom` eingebunden. `PORT` wird vom Chart auf `8080` gesetzt; `STORAGE_TYPE` und `METRICS_ENABLED` werden über `storage.type` und `metrics.enabled` gesteuert — alle drei werden in `env`/`secretEnv` abgelehnt und sollten auch nicht über `extraEnvFrom` oder `extraEnv` gesetzt werden.
 
 ```yaml values.yaml
 env:
@@ -48,7 +48,7 @@ extraEnvFrom:
       name: gomodel-keys # keys: GOMODEL_MASTER_KEY, OPENAI_API_KEY, ...
 ```
 
-Für eine [`config.yaml`](/de/advanced/config-yaml) setzen Sie inline `config` oder `existingConfigMap` auf eine ConfigMap mit dem Schlüssel `config.yaml`.
+Zum Einbinden einer [`config.yaml`](/de/advanced/config-yaml) wird inline `config` verwendet oder `existingConfigMap` wird auf eine ConfigMap mit dem Schlüssel `config.yaml` gesetzt.
 
 ## Speicher für mehrere Replicas
 
@@ -62,15 +62,15 @@ storage:
 ```
 
 <Note>
-  `storage.url` landet im Chart-Secret. Wenn Ihre Datenbank-URL bereits in einem Secret liegt, laden Sie `POSTGRES_URL` oder `MONGODB_URL` über `extraEnvFrom` und lassen Sie `storage.url` leer.
+  `storage.url` landet im Chart-Secret. Wenn die Datenbank-URL bereits in einem Secret liegt, werden `POSTGRES_URL` oder `MONGODB_URL` über `extraEnvFrom` geladen, und `storage.url` bleibt leer.
 </Note>
 
 ## Gateway freigeben
 
-Aktivieren Sie entweder **Ingress** (`ingress.enabled: true`) oder Gateway API **HTTPRoute** (`httpRoute.enabled: true` mit `httpRoute.parentRefs`). Bei einem Pfadpräfix (`env.BASE_PATH`) passen sich Probes, Metriken und HTTPRoute automatisch an.
+Für die Gateway-Freigabe wird entweder **Ingress** (`ingress.enabled: true`) oder Gateway API **HTTPRoute** (`httpRoute.enabled: true` mit `httpRoute.parentRefs`) aktiviert. Bei einem Pfadpräfix (`env.BASE_PATH`) passen sich Probes, Metriken und HTTPRoute automatisch an.
 
 <Warning>
-  Ein Ingress oder eine HTTPRoute auf `/` gibt standardmäßig auch `/metrics` ohne Authentifizierung frei. Setzen Sie `env.METRICS_REQUIRE_AUTH: "true"` oder schließen Sie `/metrics` am Ingress aus.
+  Ein Ingress oder eine HTTPRoute auf `/` gibt standardmäßig auch `/metrics` ohne Authentifizierung frei. Dafür `env.METRICS_REQUIRE_AUTH: "true"` setzen oder `/metrics` am Ingress ausschließen.
 </Warning>
 
 Für Pod-zu-Pod-HTTPS siehe [Natives TLS](/de/guides/production#natives-tls).
@@ -89,4 +89,4 @@ Für Pod-zu-Pod-HTTPS siehe [Natives TLS](/de/guides/production#natives-tls).
 | `serviceAccount.annotations` | `{}` | Cloud-IAM-Annotationen (IRSA / Workload Identity). |
 | `terminationGracePeriodSeconds` | `45` | Deckt GoModels 30s-Teardown ab. |
 
-Alle Werte und Upgrade-Hinweise finden Sie in [`helm/values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) und [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md).
+Alle Werte und Upgrade-Hinweise stehen in [`helm/values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) und [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md).

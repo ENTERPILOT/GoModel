@@ -10,12 +10,12 @@ ChatGPT-Abonnement (Plus, Pro, Business oder Enterprise) enthalten ist. Die
 Nutzung wird auf das Kontingent des Abonnements angerechnet, nicht auf einen
 API-Key der OpenAI Platform.
 
-kombiniere ihn mit dem [Codex-Leitfaden](/de/guides/codex), um
-`Codex -> GoModel -> ChatGPT subscription` zu betreiben.
+Mit dem [Codex-Leitfaden](/de/guides/codex) lässt sich
+`Codex -> GoModel -> ChatGPT subscription` betreiben.
 
 ## Konfiguration
 
-Als Zugangsdaten dient das Access-Token aus deiner Codex-Anmeldung:
+Als Zugangsdaten dient das Access-Token aus der Codex-Anmeldung:
 
 ```bash
 CHATGPT_API_KEY=$(jq -r .tokens.access_token ~/.codex/auth.json)
@@ -30,7 +30,7 @@ providers:
     api_key: "${CHATGPT_API_KEY}"
 ```
 
-führe zuerst `codex login` aus, falls `~/.codex/auth.json` noch nicht
+Führe zuerst `codex login` aus, falls `~/.codex/auth.json` noch nicht
 existiert. GoModel leitet die ChatGPT-Konto-ID aus dem Token selbst ab, daher
 ist sonst nichts erforderlich.
 
@@ -49,7 +49,7 @@ GoModel das Modellinventar mit, das ein ChatGPT-Abonnement aufrufen kann:
 gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5
 ```
 
-überschreibe es, wenn dein Plan andere Modelle bereitstellt:
+Überschreibe es, wenn dein Plan andere Modelle bereitstellt:
 
 ```bash
 CHATGPT_MODELS=gpt-5.6-sol,gpt-5.6-terra
@@ -136,9 +136,9 @@ das Routing. Die Preise dagegen nicht: Sie fließen in die
   Ein **Budget** kann daher `chatgpt`-Traffic ablehnen, weil Geld „ausgegeben“
   wurde, das das Abonnement nie berechnet. Beschränke Budgets auf einen
   [User Path](/de/features/user-path), der den Abonnement-Traffic ausschließt,
-  oder lasse Budgets dafür deaktiviert. Wenn du pro Modell `pricing` und
+  oder lasse Budgets dafür deaktiviert. Wenn pro Modell `pricing` und
   `modes: ["responses"]` in den [Modell-Metadaten](/de/advanced/model-metadata)
-  deklarierst, wird korrigiert, was `/v1/models` ausweist, Nutzungsdatensätze
+  deklariert werden, korrigiert das, was `/v1/models` ausweist; Nutzungsdatensätze
   werden aber weiterhin zu Katalogpreisen bewertet. Deklariere jedes
   Modell, das bereitgestellt werden soll: Die Liste ersetzt das
   Standardinventar, statt es zu ergänzen.

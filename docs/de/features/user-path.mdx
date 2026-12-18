@@ -27,7 +27,7 @@ Du kannst einen User-Path im Admin-Dashboard an einen verwalteten API-Key binden
 />
 
 Die Seite **API Keys** zeigt für jeden Key den gebundenen `user_path` zusammen mit seinen
-Labels, sodass du auf einen Blick erkennst, welchem Teilbaum ein Key zugeordnet ist.
+Labels, sodass auf einen Blick erkennbar ist, welchem Teilbaum ein Key zugeordnet ist.
 
 Verwendet ein Request diesen Key, behandelt GoModel den `user_path` des Keys als
 effektiven User-Path des Requests.
@@ -63,12 +63,11 @@ Pfad, dem ein Request zugeordnet wird.
 | An `/team/alpha` gebundener verwalteter Key | `/team/alpha` und Nachfahren |
 | SSO- oder andere Erweiterungsidentität  | Der User-Path ihrer Session, nach derselben Regel |
 
-Die Regel ist für alle Zugangsdaten gleich: Der User-Path ist der Knoten, als der du
-handelst, und du siehst diesen Knoten und alles darunter. Eine an
+Die Regel ist für alle Zugangsdaten gleich: Der User-Path ist der Knoten, aus dem der Aufrufer handelt, und der Aufrufer sieht diesen Knoten mit allem darunter. Eine an
 `/users/alice` gebundene SSO-Session verwaltet daher nur diesen Teilbaum. Eine Erweiterung, die
 Gateway-Admins vergeben möchte, bindet diese Sessions an `/` und Team-Admins an die
-Wurzel des Teams, etwa `/team/alpha` – genau so, wie du einen API-Key unter
-diesem Pfad erstellen würdest.
+Wurzel des Teams, etwa `/team/alpha` – genau so, wie ein API-Key unter
+diesem Pfad erstellt würde.
 
 Der Bereich gilt an zwei Stellen:
 
@@ -131,7 +130,7 @@ Damit sind `/team/alpha` und seine Nachfahren erlaubt, etwa `/team/alpha/service
 
 Diese Regeln lassen sich im Dashboard unter `Models -> New virtual model` verwalten: Belasse
 **Target model** leer, um eine Zugriffsrichtlinie für den **Source**-Selektor zu erstellen.
-Redirects (Aliase) findest du unter [Virtuelle Modelle](/de/features/virtual-models).
+Redirects (Aliase) stehen unter [Virtuelle Modelle](/de/features/virtual-models).
 
 Die Seite **Users** beantwortet dieselbe Frage von der anderen Seite: Welche Modelle
 darf eine Gruppe, ein Benutzer oder ein API-Key aufrufen? Jeder User-Path-Knoten und jeder verwaltete API-Key hat eine
@@ -183,13 +182,13 @@ unterschiedliche Regeln für den Modellzugriff gelten.
 Workflows können auch `scope_user_path` enthalten, sodass verschiedene Teams oder Dienste
 unterschiedliche Einstellungen für Budget, Cache, Request-Logging, Nutzung, Guardrails und Failover verwenden können.
 
-Du kannst den User-Path mit Provider- und Modellbereich kombinieren, zum Beispiel:
+Der User-Path lässt sich mit Provider- und Modellbereich kombinieren, zum Beispiel:
 
 - `/team/alpha`
 - `openai_primary` + `/team/alpha`
 - `openai_primary` + `gpt-5` + `/team/alpha`
 
-Die vollständige Abgleichsreihenfolge findest du unter [Workflows](/de/advanced/workflows).
+Die vollständige Abgleichsreihenfolge steht unter [Workflows](/de/advanced/workflows).
 
 ## Budgets
 
@@ -197,7 +196,7 @@ Auch Budgets sind über `user_path` einem Bereich zugeordnet. Ein Budget für `/
 `/team/alpha` und Nachfahren wie `/team/alpha/service`, aber nicht für benachbarte
 Pfade wie `/team-alpha`.
 
-Ausgabenlimits und die Durchsetzung über Workflows findest du unter [Budgets](/de/features/budgets).
+Ausgabenlimits und die Durchsetzung über Workflows stehen unter [Budgets](/de/features/budgets).
 
 ## Self-Service für Nutzung und Limits
 
@@ -237,4 +236,4 @@ console.log(usage);
 
 Die Response bezieht sich auf den effektiven User-Path des Aufrufers: die erfasste Nutzung in einem
 Datumsfenster sowie den Status jeder Budget- und Rate-Limit-Regel, die für diesen
-Pfad gilt. Ein vollständiges Beispiel und die Feldreferenz findest du in der [Usage API](/de/advanced/usage-api).
+Pfad gilt. Ein vollständiges Beispiel und die Feldreferenz stehen in der [Usage API](/de/advanced/usage-api).

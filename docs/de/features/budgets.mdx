@@ -242,7 +242,7 @@ ausgeschöpft ist.
 ### Nicht abrechenbare Provider
 
 Ein Provider mit `billable: false` bedient Requests, deren Kosten der Aufrufer
-dir nicht schuldet, typischerweise der eigene API-Key eines Kunden, der als
+dem Betreiber nicht schuldet, typischerweise der eigene API-Key eines Kunden, der als
 eigene Provider-Instanz registriert ist. User-Path- und Label-Budgets prüfen
 einen an einen solchen Provider gerouteten Request weder, noch zählen sie seine
 Ausgaben, auf keiner der beiden Kostenbasen. Provider-Budgets gelten weiterhin
@@ -336,9 +336,9 @@ Vorlage startet für alle ihre Kinder einen neuen Zeitraum.
   Budget (im Dashboard angelegt oder aus einer früheren Konfiguration) blockiert
   den Start nie: Solange Berechtigung oder Aufschläge fehlen, protokolliert
   GoModel einmalig eine Warnung und setzt es auf Provider-Kosten durch, sodass
-  das Limit in Kraft bleibt. Es bleibt als abgerechnet gespeichert: Wenn du den
-  Betrag im Dashboard oder mit `"cost_basis": "billed"` ändern, bleibt es
-  abgerechnet, und sobald Berechtigung und Aufschläge zurück sind, begrenzt es
+  das Limit in Kraft bleibt. Es bleibt als abgerechnet gespeichert: Eine Änderung
+  des Betrags im Dashboard oder mit `"cost_basis": "billed"` lässt es
+  abgerechnet bleiben, und sobald Berechtigung und Aufschläge zurück sind, begrenzt es
   wieder abgerechnete Kosten.
 </Info>
 
@@ -640,8 +640,8 @@ Felder werden nur hinzugefügt. Jede Zustellung trägt außerdem diese Header:
 | `X-GoModel-Delivery`  | Die `id` der Warnung                                                     |
 | `X-GoModel-Signature` | `t=<Unix-Sekunden>,v1=<hex>`: der Zeitpunkt des Versuchs und das HMAC-SHA256 von `<t>.<roher Body>` mit dem `secret` des Webhooks als Schlüssel. Nur gesendet, wenn ein Secret gesetzt ist. |
 
-Prüfe die Signatur gegen den rohen Request-Body, bevor du ihn parst,
-und lehne einen Zeitstempel ab, der mehr als 5 Minuten von deiner Uhr
+Prüfe die Signatur gegen den rohen Request-Body, bevor er geparst wird,
+und lehne einen Zeitstempel ab, der mehr als 5 Minuten von der lokalen Uhr
 abweicht, um Replays zu verhindern. Jeder Versuch wird beim Senden signiert,
 daher bestehen auch Wiederholungen. Ignoriere Paare außer `t` und `v1`:
 Ein späteres Verfahren kommt als `v2=` neben `v1` hinzu.
@@ -942,4 +942,4 @@ console.log(deleted);
 
 </CodeGroup>
 
-Die Liste der Endpunkte findest du unter [Admin-Endpunkte](/de/advanced/admin-endpoints).
+Die Liste der Endpunkte steht unter [Admin-Endpunkte](/de/advanced/admin-endpoints).

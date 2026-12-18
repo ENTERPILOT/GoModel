@@ -65,8 +65,8 @@ einer Docker-`.env`-Datei entfallen sie – dort würden sie Teil des Werts.
 | --- | --- |
 | `OTEL_ENABLED` | Export-Schalter von GoModel; standardmäßig deaktiviert. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Basispfad für die OTLP-Aufnahme von Langfuse. Das SDK hängt `/v1/traces` an. Für die US-Region von Langfuse Cloud `https://us.cloud.langfuse.com/...` verwenden. |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Basic Auth aus dem Public und Secret Key des Projekts sowie der Header, der direkt in das aktuelle (v4-)Datenmodell von Langfuse aufnimmt. |
-| `OTEL_METRICS_EXPORTER` | Langfuse akzeptiert nur Traces, Metriken sind also zu deaktivieren – oder stattdessen mit `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` an einen separaten Collector senden. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Basic Auth aus dem Public und Secret Key des Projekts sowie der Header, der direkt in das aktuelle (v4-)Datenmodell von Langfuse aufgenommen wird. |
+| `OTEL_METRICS_EXPORTER` | Langfuse akzeptiert nur Traces, Metriken sind also zu deaktivieren – oder stattdessen mit `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` an einen separaten Collector zu senden. |
 
 Das Standardprotokoll `http/protobuf` beibehalten: Der OTLP-Endpunkt von Langfuse spricht kein
 gRPC. Die API-Keys stehen in Langfuse unter **Project Settings -> API Keys**; selbst gehostete

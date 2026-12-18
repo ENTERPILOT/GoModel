@@ -84,7 +84,7 @@ Die Preise sind ein Teil einer umfassenderen Metadaten-Pipeline, die auch Kontex
 
 ## Preise überschreiben
 
-Überschreibe Preise, wenn der Katalogpreis falsch ist, fehlt oder von deinem ausgehandelten Preis abweicht. Öffne die Seite **Models**, suche das Modell und öffne dessen Editor **Pricing override**. Lege einen oder mehrere Preistypen (Input, Output, gecachter Input usw.) in USD fest. Gespeicherte Felder überschreiben die Preise aus dem Katalog und aus `config.yaml` für diesen Selektor; nicht gesetzte Felder werden weiterhin geerbt.
+Setze Preise außer Kraft, wenn der Katalogpreis falsch ist, fehlt oder vom ausgehandelten Preis abweicht. Öffne die Seite **Models**, suche das Modell und öffne dessen Editor **Pricing override**. Lege einen oder mehrere Preistypen (Input, Output, gecachter Input usw.) in USD fest. Gespeicherte Felder überschreiben die Preise aus dem Katalog und aus `config.yaml` für diesen Selektor; nicht gesetzte Felder werden weiterhin geerbt.
 
 <Frame caption="Die Seite Models listet die Preise jedes Modells auf; die $-Aktion öffnet dessen Preis-Override">
   <img
@@ -200,11 +200,11 @@ Auf der Nutzungsseite zeigt der Bereich **Kosten pro aktivem Nutzer** unterhalb 
 
 | Parameter | Standard | Ändern, wenn |
 | --- | --- | --- |
-| `parent` | Die Wurzel des [Bereichs](/de/advanced/admin-endpoints#bereichsbeschränkter-admin-zugriff) der Zugangsdaten, oder `/` für globale Zugangsdaten (Nutzer sind dann die Pfade der obersten Ebene) | du die Personen einer Gruppe sehen willst, zum Beispiel `parent=/eng` |
-| `months` | `7`: sechs vollständige Monate plus der aktuelle | du einen längeren oder kürzeren Verlauf willst, `1` bis `12` Monate bis `end_month`. Jeder andere Wert, auch `0`, liefert `400` |
-| `start_month`, `end_month` | `end_month` ist der aktuelle Monat; `start_month` ergibt sich aus `months` | du einen festen Bereich von höchstens 12 Monaten willst (`YYYY-MM`). Mit `start_month` wird `months` ignoriert und nicht geprüft; `end_month` darf nicht nach dem aktuellen Monat liegen |
-| `cost_basis` | `provider` | du Zugang weiterverkaufst: `billed` misst Provider-Kosten plus Aufschlag, einschließlich abgerechneter Treffer des Response-Caches. Erfordert `PRICING_MARKUPS_ENABLED=true`, sonst `409` `markups_disabled` |
-| `top_users` | `0` | du sehen willst, wer die Kosten verursacht: Jeder Monat listet seine N teuersten Nutzer, höchstens `50` |
+| `parent` | Die Wurzel des [Bereichs](/de/advanced/admin-endpoints#bereichsbeschränkter-admin-zugriff) der Zugangsdaten, oder `/` für globale Zugangsdaten (Nutzer sind dann die Pfade der obersten Ebene) | die Personen einer Gruppe sollen sichtbar sein, zum Beispiel `parent=/eng` |
+| `months` | `7`: sechs vollständige Monate plus der aktuelle | ein längerer oder kürzerer Verlauf wird benötigt, `1` bis `12` Monate bis `end_month`. Jeder andere Wert, auch `0`, liefert `400` |
+| `start_month`, `end_month` | `end_month` ist der aktuelle Monat; `start_month` ergibt sich aus `months` | ein fester Bereich von höchstens 12 Monaten wird benötigt (`YYYY-MM`). Mit `start_month` wird `months` ignoriert und nicht geprüft; `end_month` darf nicht nach dem aktuellen Monat liegen |
+| `cost_basis` | `provider` | Zugang wird weiterverkauft: `billed` misst Provider-Kosten plus Aufschlag, einschließlich abgerechneter Treffer des Response-Caches. Erfordert `PRICING_MARKUPS_ENABLED=true`, sonst `409` `markups_disabled` |
+| `top_users` | `0` | die Kostenverursacher sollen sichtbar sein: Jeder Monat listet seine N teuersten Nutzer, höchstens `50` |
 
 <Note>
   Standardmäßig nennt die Antwort keine User Paths: Sie enthält nur Anzahlen,

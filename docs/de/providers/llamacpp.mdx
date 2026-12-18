@@ -60,7 +60,7 @@ curl -s http://localhost:8080/v1/chat/completions \
 
 `/v1/embeddings` funktioniert über GoModel, solange llama-server den Endpunkt bedienen kann: Das
 geladene Modell muss einen anderen Pooling-Typ als `none` verwenden. Spezielle Embedding-GGUFs
-deklarieren das Pooling in der Regel in ihren Metadaten; andernfalls übergebe
+deklarieren das Pooling in der Regel in ihren Metadaten; andernfalls übergib
 `--pooling mean` (oder `cls`/`last`). Das Flag `--embeddings` ist optional – es beschränkt den
 Server ausschließlich auf Embeddings:
 

@@ -76,7 +76,7 @@ metrics:
 
 ### Eigener Metrik-Endpunkt
 
-ändere den Standardpfad `/metrics`:
+Ändere den Standardpfad `/metrics`:
 
 ```bash
 METRICS_ENABLED=true
@@ -352,7 +352,7 @@ zählt GoModel ihn in `gomodel_usage_entries_dropped_total` und loggt ihn.
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `reason` | `buffer_full` (`USAGE_BUFFER_SIZE` erreicht), `write_failed` (das Schreiben des Batches gab einen Fehler zurück) oder `logger_closed` (siehe unten) |
 
-erhöhe `USAGE_BUFFER_SIZE` bei `buffer_full`. Bei `write_failed` enthält das Server-Log
+Erhöhe `USAGE_BUFFER_SIZE` bei `buffer_full`. Bei `write_failed` enthält das Server-Log
 den Schreibfehler. `logger_closed` zählt Nutzung, die erfasst wurde, nachdem der Usage-Logger
 heruntergefahren war, etwa durch einen Request oder eine Session, die beim Herunterfahren noch lief;
 der Prozess kann enden, bevor Prometheus den Wert abruft, daher hält das Log den Verlust fest.
@@ -519,8 +519,8 @@ nur ein, was du abfragst.
   `{other}` und den leeren Wert bei (bei API-Keys zusätzlich `{unknown}`). Mit
   allen drei Dimensionen und der Standardobergrenze kann ein Provider mit
   einem Modell 102 × 103 × 102 ≈ 1,07 Millionen Serien pro Token-Typ
-  erreichen. Exportiert werden nur tatsächlich auftretende Kombinationen,
-  Aktiviere trotzdem eine Dimension nach der anderen und senke
+  erreichen. Exportiert werden nur tatsächlich auftretende Kombinationen;
+  aktiviere trotzdem eine Dimension nach der anderen und senke
   `METRICS_CALLER_MAX_VALUES` auf die erwartete Anzahl.
 
 ## Prometheus-Konfiguration
@@ -663,8 +663,8 @@ export METRICS_ENDPOINT=/metrics  # Mit führendem Schrägstrich
 - **Aktiviere Metriken** für vollständige Observability
 - Richte Alerting in Prometheus ein
 - Verwende Grafana-Dashboards zur Visualisierung
-- erwäge aus Sicherheitsgründen einen eigenen Endpunkt
-- überwache die Kardinalität der Metriken, um eine Explosion zu vermeiden
+- Erwäge aus Sicherheitsgründen einen eigenen Endpunkt
+- Überwache die Kardinalität der Metriken, um eine Explosion zu vermeiden
 
 ## Siehe auch
 

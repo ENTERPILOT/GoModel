@@ -1,6 +1,6 @@
 ---
 title: "MCP-Gateway"
-description: "Bündele deine MCP-Server hinter einem authentifizierten GoModel-Endpunkt – mit Tool-Sichtbarkeit pro Key, Nutzungserfassung und Rate-Limits."
+description: "MCP-Server hinter einem authentifizierten GoModel-Endpunkt bündeln – mit Tool-Sichtbarkeit pro Key, Nutzungserfassung und Rate-Limits."
 icon: "plug"
 keywords: ["MCP gateway", "MCP-Gateway", "Model Context Protocol", "MCP servers", "MCP-Server", "Tool-Aggregation", "tool aggregation", "MCP proxy"]
 ---
@@ -12,7 +12,7 @@ VS Code, …) und den MCP-Servern (Model Context Protocol) stehen, die diese nut
 genauso, wie es bereits zwischen deinen Anwendungen und den Modell-Providern steht:
 
 - **Ein Endpunkt, ein Key.** Clients verbinden sich mit `https://your-gateway/mcp`
-  über einen GoModel-API-Key. Zugangsdaten für die Upstream-MCP-Server werden nie ausgeliefert;
+  über einen GoModel-API-Key. Clients haben niemals Zugangsdaten für die Upstream-MCP-Server;
   das Gateway fügt die Header jedes Servers selbst ein.
 - **Aggregation mit Namespaces.** Tools und Prompts aller konfigurierten Server
   erscheinen in einem gemeinsamen Katalog als `{slug}_{name}` (zum Beispiel
@@ -56,7 +56,7 @@ Die Seite **MCP Servers** im Dashboard enthält ein Panel **Connect a client** m
 der Endpunkt-URL und einer Client-Konfiguration zum direkten Kopieren.
 
 Client-spezifische Befehle, Authentifizierung über Umgebungsvariablen und Schritte
-zur Überprüfung findest du unter
+zur Überprüfung stehen unter
 [Claude Code und Codex verbinden](/de/mcp-proxy/claude-code-and-codex).
 
 Vier Möglichkeiten, einzuschränken, was ein Client sieht:
@@ -69,7 +69,7 @@ Vier Möglichkeiten, einzuschränken, was ein Client sieht:
 
 ## Server zu virtuellen Servern gruppieren
 
-Ein virtueller Server stellt eine feste Teilmenge deiner MCP-Server unter einer
+Ein virtueller Server stellt eine feste Teilmenge konfigurierter MCP-Server unter einer
 eigenen URL bereit. Verwende einen für Clients, die nur eine URL und keine
 benutzerdefinierten Header akzeptieren, oder um jedem Team oder Agent eine
 kuratierte Auswahl bereitzustellen.
@@ -188,7 +188,7 @@ Dashboard-Zeilen mit demselben Slug und sind dort schreibgeschützt:
 
 Öffne **MCP Servers** und klicke auf **Add MCP Server**. Fülle aus:
 
-- **Name** — für Menschen gedacht; du kannst ihn später umbenennen.
+- **Name** — für Menschen gedacht; er kann später umbenannt werden.
 - **Transport** — `http` (Streamable HTTP, Standard) oder `sse` (Legacy).
 - **URL** — der Upstream-MCP-Endpunkt.
 - **Headers** — Upstream-Zugangsdaten (zum Beispiel `Authorization: Bearer …`);
@@ -312,7 +312,7 @@ EXPOSE 8080
 ENTRYPOINT ["/gomodel"]
 ```
 
-Für Updates und Sicherheitspatches dieses Images bist du selbst zuständig.
+Updates und Sicherheitspatches dieses Images liegen dann beim Betreiber.
 
 ## MCP-Server von Providern bereitstellen
 
@@ -433,10 +433,10 @@ Refresh-Token. Antwortet der Server auf ein noch nicht abgelaufenes Token (zum
 Beispiel ein vorzeitig widerrufenes) mit `401 Unauthorized`, erneuert GoModel es
 einmal und wiederholt den Request, sofern der Autorisierungsserver ein
 Refresh-Token ausgestellt hat; andernfalls zeigt die Zeile **Anmeldung prüfen**,
-und du meldest dich erneut an. Die Zeile zeigt **Angemeldet**, **Anmeldung abgelaufen** (kein
-Refresh-Token mehr; melde dich erneut an) oder **Anmeldung prüfen** mit dem
+und muss dann erneut angemeldet werden. Die Zeile zeigt **Angemeldet**, **Anmeldung abgelaufen** (kein
+Refresh-Token mehr; erneut anmelden) oder **Anmeldung prüfen** mit dem
 Fehler. Eine fehlgeschlagene Erneuerung wird bei der nächsten Anfrage
-wiederholt; melde dich nur erneut an, wenn der Fehler bleibt. Das Abmeldesymbol löscht die gespeicherten
+wiederholt; eine erneute Anmeldung ist nur nötig, wenn der Fehler bleibt. Das Abmeldesymbol löscht die gespeicherten
 Tokens.
 
 Hinweise:
@@ -527,9 +527,9 @@ Hinweise stammen vom Upstream; GoModel überprüft sie nicht.
 | Auswahl | Gespeichert als | Neue Upstream-Tools |
 | --- | --- | --- |
 | **Expose automatically** (Standard) | `disallowed_tools`: die nicht aktivierten Tools | Bereitgestellt |
-| **Keep hidden** | `allowed_tools`: die aktivierten Tools | Verborgen, bis du sie aktivierst |
+| **Keep hidden** | `allowed_tools`: die aktivierten Tools | Verborgen, bis sie aktiviert werden |
 
-Wähle **Keep hidden** für Server, die du nicht kontrollierst, damit ein neues
+Wähle **Keep hidden** für Server, die nicht kontrolliert werden, damit ein neues
 Tool Clients nie ohne Prüfung erreicht.
 
 Du kannst ein Tool auch über seinen Namen hinzufügen, zum Beispiel bevor sich der
@@ -568,8 +568,7 @@ Aufrufer aus. Beide gleichen Teilbäume ab, sodass `/contractors` auch
 
 Der User-Path des Aufrufers stammt aus seinem API-Key, sofern der Key einen hat.
 Andernfalls – auch mit dem Master-Key – stammt er aus dem Header
-`X-GoModel-User-Path` (oder dem über `USER_PATH_HEADER` benannten Header); so kannst
-du schnell prüfen, was ein bestimmter Teilbaum sieht.
+`X-GoModel-User-Path` (oder dem über `USER_PATH_HEADER` benannten Header); so lässt sich schnell prüfen, was ein bestimmter Teilbaum sieht.
 
 Verborgene Server fehlen in `tools/list`, und `/mcp/{slug}` gibt für sie 404 zurück.
 Wie bei Tool-Filtern werden Änderungen an der Sichtbarkeit ohne neuen
@@ -580,7 +579,7 @@ daher auch bereits offene MCP-Sessions.
 
 Der Katalog-Inspektor im Dashboard (oder `GET /admin/mcp-servers/{slug}/catalog`)
 listet auf, was ein Server aktuell über das Gateway bereitstellt: Tools, Prompts,
-Ressourcen und Ressourcen-Templates mit ihren Beschreibungen, nach Anwendung deiner
+Ressourcen und Ressourcen-Templates mit ihren Beschreibungen, nach Anwendung der
 `allowed_tools`- / `disallowed_tools`-Filter. Tools, die der Server meldet, die aber
 durch die Filter verborgen werden, sind separat unter `excluded_tools` aufgeführt.
 Die Namen sind die ursprünglichen Upstream-Namen; der aggregierte Endpunkt `/mcp`
@@ -601,7 +600,7 @@ Clients nicht alle aufgeführten Server.
 
 ### Tool-Inventar exportieren
 
-Für ein Security-Review kannst du alle Tools aller Server als eine Datei
+Für ein Security-Review lassen sich alle Tools aller Server als eine Datei
 herunterladen. Klicke in **Alle Tools** auf **CSV herunterladen** oder
 **JSON herunterladen**, oder rufe die Admin-API mit einem globalen
 Admin-Schlüssel auf:
@@ -649,9 +648,9 @@ unter [GET /admin/mcp-servers/catalog](/de/advanced/admin-endpoints#get-adminmcp
   Rebinding: Rebinding ändert nur, zu welcher Adresse ein Hostname aufgelöst wird;
   `Origin` und `Host` einer umgebundenen Seite stimmen also weiterhin überein, und der
   Browser meldet weiterhin `Sec-Fetch-Site: same-origin` — ein Vergleich beweist
-  nichts, und nur eine explizite Allowlist unterscheidet deinen Origin von dem eines
-  Angreifers. Setze `allowed_origins` nur, wenn du einen MCP-Web-Client von
-  einem bekannten Origin auslieferst; `"*"` vertraut jedem Origin, deaktiviert die
+  nichts, und nur eine explizite Allowlist unterscheidet den eigenen Origin von dem eines
+  Angreifers. Setze `allowed_origins` nur, wenn ein MCP-Web-Client von
+  einem bekannten Origin ausgeliefert wird; `"*"` vertraut jedem Origin, deaktiviert die
   Schutzmaßnahme und erzeugt beim Start eine Warnung.
 - **stdio ist nur deklarativ möglich.** stdio-Server starten Subprozesse auf dem
   Gateway-Host und können daher nur in der `config.yaml` / `MCP_SERVERS` deklariert
@@ -664,7 +663,7 @@ unter [GET /admin/mcp-servers/catalog](/de/advanced/admin-endpoints#get-adminmcp
 - **Im Dashboard verwaltete Zugangsdaten liegen in der Gateway-Datenbank.** Header
   von Servern, die über die Admin-Oberfläche erstellt wurden, werden im
   konfigurierten Storage-Backend gespeichert (sie werden nur auf API-/UI-Ebene
-  geschwärzt). Wenn dein Bedrohungsmodell Secrets in der Datenbank ausschließt,
+  geschwärzt). Wenn das Bedrohungsmodell Secrets in der Datenbank ausschließt,
   deklariere diese Server stattdessen in der `config.yaml` / `MCP_SERVERS` —
   `${ENV}`-Referenzen halten das Secret in der Umgebung, und deklarative Server
   berühren den Speicher nie.

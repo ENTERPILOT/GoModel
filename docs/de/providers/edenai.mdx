@@ -36,17 +36,16 @@ EDENAI_BASE_URL=https://api.edenai.run/v3
   mit einem expliziten Fehler fehl, statt irgendetwas zu übertragen.
 
   Für Weiterleitungen gilt derselbe Maßstab: Nur eine Weiterleitung, die auf dem
-  von dir konfigurierten Host bleibt, wird verfolgt. Eine Weiterleitung auf
+  konfigurierten Host bleibt, wird verfolgt. Eine Weiterleitung auf
   `http://` oder auf einen anderen Host — einschließlich einer Subdomain, an die Go
   sonst den `Authorization`-Header mitsenden würde — wird abgelehnt statt verfolgt,
-  sodass ein vom Upstream gewählter `Location`-Header deinen Key oder deinen Prompt
-  nicht an ein Ziel verlagern kann, das du nicht konfiguriert hast.
+  sodass ein vom Upstream gewählter `Location`-Header den Key oder den Prompt
+  nicht an ein Ziel verlagern kann, das nicht konfiguriert wurde.
 
   Unverschlüsselter Traffic zu `localhost` (oder `127.0.0.1`) ist erlaubt, da er
   nie ein Netzwerk erreicht -- so bleibt ein lokaler Eden-kompatibler Proxy
-  nutzbar. Wenn du Eden einen Proxy auf einem anderen Host vorschaltest,
-  terminiere TLS dort und richte `EDENAI_BASE_URL` auf dessen
-  `https://`-Adresse aus.
+  nutzbar. Wird Eden ein Proxy auf einem anderen Host vorgeschaltet, ist TLS dort
+  zu terminieren und `EDENAI_BASE_URL` auf dessen `https://`-Adresse auszurichten.
 </Warning>
 
 Oder in der `config.yaml`:
@@ -59,7 +58,7 @@ providers:
     # base_url: "https://api.edenai.run/v3"
 ```
 
-Du kannst die Zugangsdaten statt über Umgebungsvariablen auch auf der Seite
+Die Zugangsdaten lassen sich statt über Umgebungsvariablen auch auf der Seite
 **Providers** im Admin-Dashboard hinzufügen.
 
 ## Modelle
@@ -81,7 +80,7 @@ Provider-Namen, wenn ein anderer konfigurierter Provider dieselbe rohe ID
 bereitstellt: `edenai/anthropic/claude-sonnet-latest`. GoModel entfernt vor der
 Weiterleitung nur den äußeren Routing-Qualifier `edenai/`.
 
-Optional kannst du eine konfigurierte Teilmenge festlegen:
+Optional lässt sich eine konfigurierte Teilmenge festlegen:
 
 ```bash
 EDENAI_MODELS=openai/gpt-4,anthropic/claude-sonnet-latest
@@ -212,8 +211,8 @@ Edens Route `/embeddings` ist OpenAI-kompatibel und verwendet dieselben
 Embeddings-Responses enthalten dieselben Eden-Erweiterungen wie Chat Completions,
 sodass auch für sie die von Eden gemeldeten exakten `cost` erfasst werden. Edens
 LLM-Katalog (`GET /v3/models`) listet keine Embedding-Modelle auf; Embedding-IDs
-werden daher ohne ermittelte Metadaten weitergeleitet. Lege sie unter
-`models:` fest, wenn sie in `/v1/models` ausgewiesen werden sollen.
+werden daher ohne ermittelte Metadaten weitergeleitet. Sie lassen sich unter
+`models:` festlegen, wenn sie in `/v1/models` ausgewiesen werden sollen.
 
 ## Passthrough
 

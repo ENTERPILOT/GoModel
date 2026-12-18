@@ -18,7 +18,7 @@ Besonderheiten.
 Jede der unten aufgeführten Zugangsdaten (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...) kann
 stattdessen auf der Seite **Providers** im Admin-Dashboard (`/admin/dashboard`) gesetzt werden –
 ohne Neustart. So lässt sich GoModel am einfachsten ganz ohne Provider-Umgebungsvariablen
-betreiben: starte das Gateway ohne konfigurierte Provider (der Katalog ist anfangs leer; das Gateway
+betreiben: Starte das Gateway ohne konfigurierte Provider (der Katalog ist anfangs leer; das Gateway
 startet trotzdem und stellt das Dashboard bereit) und füge die Provider dann über die UI
 hinzu. Ein auf diese Weise hinzugefügter Provider wird sofort im laufenden Gateway registriert.
 
@@ -64,7 +64,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/de/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
-| NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA API reference](https://docs.api.nvidia.com/nim/reference/) |
+| NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/de/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/de/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
@@ -219,7 +219,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   route zu `muse-spark-1.1`. Muse-Spark-Modelle sind noch nicht im Upstream-Modellkatalog
   enthalten. Deklariere daher `context_window` und `pricing` in den Metadaten unter
   `providers.meta.models` in `config.yaml`, wenn du Kostenerfassung und Angaben zum
-  Kontextfenster wünschen.
+  Kontextfenster wünschst.
 - **Kilo AI** – Modell-IDs haben die Form `provider/model` (zum Beispiel
   `anthropic/claude-sonnet-4.5`) und werden unverändert weitergeleitet. GoModel bedient
   `/v1/responses`, indem es den Request in Kilos Chat-Completions-Endpunkt übersetzt. Stellt ein
@@ -284,7 +284,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Beispiel `OPENROUTER_MODELS=openai/gpt-oss-120b,anthropic/claude-sonnet-4` oder
   `ORACLE_MODELS=openai.gpt-oss-120b,xai.grok-3`. DeepSeek verwendet standardmäßig
   `https://api.deepseek.com`; setze `DEEPSEEK_BASE_URL` nur, wenn du einen kompatiblen Proxy
-  oder einen alternativen DeepSeek-Endpunkt verwenden. Standardmäßig werden nur die
+  oder einen alternativen DeepSeek-Endpunkt verwendest. Standardmäßig werden nur die
   konfigurierten Modelle bereitgestellt, andere Modelle liefern 404. Ändern lässt sich das mit
   `CONFIGURED_PROVIDER_MODELS_MODE`, für einen einzelnen Provider mit
   `<PROVIDER>[_SUFFIX]_MODELS_MODE` (zum Beispiel `OPENROUTER_MODELS_MODE=fallback`)
@@ -361,12 +361,12 @@ hat, und leitet alles andere genau so weiter, wie der Provider es gesendet hat.
   `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` erreichen den Client unverändert – über
   diese Durchreichung erhältst du Provider-eigene Extras, ohne auf ein GoModel-Release zu warten.
   Lies Cache-Treffer aus dem portablen `usage.prompt_tokens_details.cached_tokens`, wenn du
-  Provider-unabhängigen Code wünschen. Siehe [ADR-0011](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0011-field-forwarding-on-translated-paths.md).
+  Provider-unabhängigen Code wünschst. Siehe [ADR-0011](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0011-field-forwarding-on-translated-paths.md).
 - **Streams enthalten ein abschließendes `usage`, auch wenn du es nicht angefordert hast.** Bei
   aktivierter Nutzungserfassung fügt GoModel jedem Streaming-Request
   `stream_options.include_usage` hinzu, um den Aufruf bepreisen zu können, und der Usage-Chunk des
   Providers wird unverändert weitergereicht; OpenAIs eigene API lässt die Nutzung weg, sofern der
-  Client sie nicht anfordert. Die meisten Provider sende als separaten abschließenden Chunk
+  Client sie nicht anfordert. Die meisten Provider senden sie als separaten abschließenden Chunk
   mit leerem `choices`-Array, DeepSeek hängt sie an seinen letzten Content-Chunk an. Ignoriere
   das Feld, oder setze `ENFORCE_RETURNING_USAGE_DATA=false`, damit GoModel es nicht mehr
   anfordert – auf Kosten von Nutzungsdatensätzen für gestreamte Requests bei Providern, die die
@@ -442,7 +442,7 @@ Grund der Einstufung und den letzten Fehler zu sehen.
 | `Offline` | Die letzte Aktualisierung oder Verfügbarkeitsprüfung ist fehlgeschlagen; die Modelle des Providers sind in der Modellliste ausgeblendet, bis er sich erholt |
 | `Unhealthy` | Die Modellerkennung ist fehlgeschlagen, und es sind keine Modelle verfügbar |
 
-klappe eine Karte auf (über den Pfeilstreifen unten oder den abschnittsweiten Schalter
+Klappe eine Karte auf (über den Pfeilstreifen unten oder den abschnittsweiten Schalter
 **Show Details**), um Details zum Request-Zustand zu sehen:
 
 - **Recent Requests** – Requests und Fehler über das Gateway in den letzten 10 Minuten.

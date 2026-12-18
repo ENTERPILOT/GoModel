@@ -61,7 +61,7 @@ Drittanbieter.
 | Cursor CLI | Eigene API-Keys und Base-URLs werden derzeit nicht unterstützt |
 
 Das Überschreiben der OpenAI-Base-URL gilt global für das Routing von Modellen der OpenAI-Familie.
-Deaktivieren, bevor ein von Cursor gehostetes Modell verwendet wird, das nicht über GoModel
+Deaktiviere das Überschreiben, bevor ein von Cursor gehostetes Modell verwendet wird, das nicht über GoModel
 laufen soll.
 
 ## Bevor du beginnst
@@ -226,7 +226,7 @@ bevor du zu diesen Modellen zurückwechselst, und starte dann einen neuen Chat.
 ### Agent oder Tool Calls schlagen fehl, Text funktioniert
 
 Aktualisiere Cursor, versuche es erneut mit einem Standard-Chat-Modell von OpenAI und
-prüfe das Request-Log von GoModel auf die Upstream-Response. Die Unterstützung eigener Endpunkte
+Prüfe das Request-Log von GoModel auf die Upstream-Response. Die Unterstützung eigener Endpunkte
 hatte Release-spezifische Payload-Fehler, besonders bei Custom Tools auf neueren GPT-Modellen.
 
 ### Bilder erreichen GoModel nicht
@@ -246,7 +246,7 @@ Für ein aus dem Internet erreichbares GoModel-Deployment:
 
 - Verwende TLS mit einem öffentlich vertrauenswürdigen Zertifikat
 - Gib Cursor einen eigenen verwalteten Key statt des Master-Keys
-- schränke den User Path und den Modellzugriff des Keys ein, wo sinnvoll
+- Schränke den User Path und den Modellzugriff des Keys ein, wo sinnvoll
 - Schütze das Admin-Dashboard getrennt von der öffentlichen API
 - rotiere den Cursor-Key, wenn er versehentlich irgendwo eingefügt oder geloggt wurde
 

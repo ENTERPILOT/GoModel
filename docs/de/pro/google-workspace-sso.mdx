@@ -141,7 +141,7 @@ PRO_SSO_ADMIN_GROUPS=gomodel-admins
   Identity-Provider die Adresse kontrolliert
   ([E-Mail-Vertrauen](/de/pro/saml#e-mail-vertrauen)). In Workspace legt ein
   Administrator die primäre E-Mail-Adresse fest; das ist diese Bestätigung.
-  ordne `email` keinem Profilfeld zu, das Nutzer selbst ändern können.
+  Ordne `email` keinem Profilfeld zu, das Nutzer selbst ändern können.
 - **`allowed_domains`** lehnt jede Adresse außerhalb deiner Domain ab. Google
   meldet an dieser App nur deine eigenen Workspace-Nutzer an; dies ist also
   eine zweite Prüfung.
@@ -178,7 +178,7 @@ Bindung ein `member`, beschränkt auf den eigenen Pfad und die eigenen Keys.
    {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
    ```
 
-beginne immer bei `/sso/login`. GoModel lehnt eine vom IdP initiierte
+Beginne immer bei `/sso/login`. GoModel lehnt eine vom IdP initiierte
 Anmeldung ab; genau die senden die Kachel der App im Google-Launcher und die
 Schaltfläche **Test SAML login** der Admin-Konsole.
 

@@ -135,6 +135,40 @@ console.log(message.content[0].text);
   lässt sich jedes Modell eines konfigurierten Providers nutzen, nicht nur die von Anthropic.
 </Tip>
 
+### 4. Einen Agenten verbinden (optional)
+
+Die meisten Teams senden den Großteil ihres Traffics über Agenten. Beispiel: Claude Code wird mit
+zwei Umgebungsvariablen an GoModel gerichtet:
+
+<CodeGroup>
+
+```bash macOS / Linux
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=change-me
+claude
+```
+
+```powershell Windows
+$env:ANTHROPIC_BASE_URL = "http://localhost:8080"
+$env:ANTHROPIC_AUTH_TOKEN = "change-me"
+claude
+```
+
+</CodeGroup>
+
+Claude Code fragt Claude-Modelle an, daher benötigt GoModel einen Anthropic-Provider oder
+[virtuelle Modelle](/de/features/virtual-models), die diese Namen einem anderen Provider zuordnen.
+Andernfalls schlagen Requests mit `model not found` fehl.
+
+Für Codex, OpenCode, Cline und weitere finden sich die Informationen in den
+Anleitungen zu [Claude Code](/de/guides/claude-code), [Codex](/de/guides/codex)
+und [anderen Coding-Agenten](/de/guides/other-coding-agents). Cursor hat eine
+eigene [Cursor-Anleitung](/de/guides/cursor). T3 Code führt Claude Code und
+Codex aus: Der Start erfolgt aus der Shell, in der die Variablen gesetzt sind,
+oder die Variablen werden im `env`-Block von `~/.claude/settings.json` abgelegt.
+Für einen eigenen Agenten steht die
+[OpenAI Agents SDK](/de/guides/openai-agents-sdk)-Anleitung bereit.
+
 ## Vorschau des Admin-Panels
 
 Unter dieser URL sind das Verwaltungs-Dashboard, Request-Logs in Echtzeit und weitere Ansichten erreichbar:
@@ -158,6 +192,7 @@ Unter dieser URL sind das Verwaltungs-Dashboard, Request-Logs in Echtzeit und we
 ## Nächste Schritte
 
 - In die Produktion gehen: [Deployment im Produktivbetrieb](/de/guides/production)
+- Agenten anbinden: [Claude Code](/de/guides/claude-code), [Codex](/de/guides/codex), [OpenAI Agents SDK](/de/guides/openai-agents-sdk)
 - Aktualisieren, eine Version festlegen oder deinstallieren: [FAQ](/de/about/faq)
 - Response-Caching verstehen: [Cache](/de/features/cache)
 - Ausgabenlimits hinzufügen: [Budgets](/de/features/budgets)

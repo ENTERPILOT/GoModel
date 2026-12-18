@@ -1,6 +1,6 @@
 ---
 title: "Konfiguration"
-description: "GoModel über Umgebungsvariablen, .env-Dateien oder config.yaml konfigurieren und sehen, welche Ebene Vorrang hat. Jede Einstellung hat einen Standardwert, GoModel funktioniert also ganz ohne Konfiguration."
+description: "GoModel über Umgebungsvariablen, .env-Dateien oder config.yaml konfigurieren und erkennen, welche Ebene Vorrang hat. Jede Einstellung hat einen Standardwert, GoModel funktioniert also ganz ohne Konfiguration."
 icon: "sliders-horizontal"
 keywords: ["Konfiguration", "configuration", "Umgebungsvariablen", "environment variables", ".env", "Einstellungen", "settings"]
 ---
@@ -9,7 +9,7 @@ keywords: ["Konfiguration", "configuration", "Umgebungsvariablen", "environment 
 
 GoModel folgt dem Prinzip guter Standardwerte. Die Standardeinstellungen sollen also ausreichen, um GoModel zu nutzen.
 
-## Wie überschreibe ich die Standardeinstellungen?
+## Überschreiben der Standardeinstellungen
 
 GoModel verwendet eine dreistufige Konfigurations-Pipeline. Jede Einstellung hat einen sinnvollen Standardwert, sodass sich der Server ganz ohne Konfiguration starten lässt.
 
@@ -247,7 +247,7 @@ Mit `hard`:
   Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
   Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
   solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
-  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Zum
+  beibehalten, und ein erneutes Löschen liefert `409 auth_key_last_key`. Zum
   Entfernen zuerst einen neuen Key erstellen oder `GOMODEL_MASTER_KEY` setzen
   und das Gateway neu starten.
 
@@ -405,8 +405,8 @@ entfernt.
 | `LOGGING_RETENTION_DAYS`          | Automatisches Löschen nach N Tagen (0 = nie)     | `30`    |
 
 Request-Log-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.
-Hinter einem Reverse Proxy ist das der Proxy, bis du dessen Netzwerk in
-`SERVER_TRUSTED_PROXIES` einträgst – siehe [Client-Adressen hinter einem
+Hinter einem Reverse Proxy ist das der Proxy, bis dessen Netzwerk in
+`SERVER_TRUSTED_PROXIES` eingetragen ist – siehe [Client-Adressen hinter einem
 Proxy](/de/advanced/configuration#client-adressen-hinter-einem-proxy).
 
 Echtzeit-Vorschauen im Dashboard und persistierte Request-Logs sind getrennte
@@ -458,7 +458,7 @@ gespeicherte Logs sichtbar sind.
   Erfassung pro Schritt (die Request-Bodys werden außerhalb des Request-Pfads
   kodiert): Schalte es ab, um die Änderungen einer Kette als eine einzige
   Revision mit dem weitergeleiteten Request zu erfassen, ohne Snapshots pro
-  Schritt. Wenn du `LOGGING_LOG_REVISION_BODIES` deaktivierst, bleiben die
+  Schritt. Wird `LOGGING_LOG_REVISION_BODIES` deaktiviert, bleiben die
   Revisions-Metadaten (Name des Rewriters, Bytegrößen, eingesparte Tokens,
   Details der Änderung) erhalten, die zusätzlichen Body-Kopien entfallen aber.
   Das halbiert den Request-Log-Speicher pro umgeschriebenem Request ungefähr.
@@ -559,7 +559,7 @@ Provider-Konvention, sodass `SET_PROVIDER_BUDGET_OPENAI_PROD` den Provider
 wörtlichen Namen `SET_BUDGET_`, die den Root-Pfad `/` konfiguriert. POSIX
 erlaubt diesen Namen, manche Shells und Orchestratoren, darunter einige
 Kubernetes-Validatoren, lehnen ihn jedoch möglicherweise ab. Verwende
-YAML oder das Dashboard, wenn deine Umgebung ihn nicht setzen kann.
+YAML oder das Dashboard, wenn die Umgebung ihn nicht setzen kann.
 
 Hinweis zur Migration: Die Budgetverwaltung hängt von der Nutzungserfassung
 ab. Bei `USAGE_ENABLED=false` startet GoModel mit deaktivierten Budgets und
@@ -567,14 +567,14 @@ protokolliert eine Warnung, selbst wenn `BUDGETS_ENABLED=true` gesetzt ist.
 Setze sowohl `USAGE_ENABLED=true` als auch `BUDGETS_ENABLED=true`, um
 Budgets durchzusetzen.
 
-Unter [Budgets](/de/features/budgets) findest du YAML-Beispiele, Zeiträume,
+Siehe [Budgets](/de/features/budgets) für YAML-Beispiele, Zeiträume,
 Zuordnungsregeln und die Durchsetzung in Workflows.
 
 #### Metriken
 
 <Note>
-  Die Prometheus-Unterstützung ist **experimentell**. Details findest du im
-  [Leitfaden zu Prometheus-Metriken](/de/guides/prometheus-metrics).
+  Die Prometheus-Unterstützung ist **experimentell**. Siehe
+  [Leitfaden zu Prometheus-Metriken](/de/guides/prometheus-metrics) für Details.
 </Note>
 
 | Variable           | Beschreibung                              | Standardwert    |
@@ -657,8 +657,8 @@ Eine fehlende oder nicht lesbare Datei ist ein Startfehler, sodass ein Tippfehle
 im Pfad nicht stillschweigend dazu führt, dass nichts zusätzlich vertraut wird.
 Bei einem [Reload der Konfiguration](/de/advanced/cli#konfiguration-neu-laden)
 werden die Dateien neu gelesen, aber nicht überwacht. Führe nach dem
-Rotieren also einen Reload oder Neustart aus. Ein vollständiges Beispiel
-findest du im [Produktionsleitfaden](/de/guides/production#private-cas-und-proxys).
+Rotieren also einen Reload oder Neustart aus. Ein vollständiges Beispiel ist im
+[Produktionsleitfaden](/de/guides/production#private-cas-und-proxys).
 
 #### API-Keys der Provider
 
@@ -706,8 +706,8 @@ etwa für Speech-to-Text. In YAML liefert
 <Warning>
 **Breaking Change:** Früher war `fallback` der Standard. Provider mit einer
 konfigurierten Liste bieten jetzt nur diese Modelle an, andere Modelle liefern
-404. Unter [Modellmodi](/de/advanced/config-yaml#modellmodi) steht, wie du das bisherige Verhalten
-wiederherstellst.
+404. Unter [Modellmodi](/de/advanced/config-yaml#modellmodi) steht, wie sich das bisherige Verhalten
+wiederherstellen lässt.
 </Warning>
 
 `GET /v1/models` listet standardmäßig Provider-qualifizierte IDs
@@ -764,7 +764,7 @@ Runtime ihr Limit nicht meldet, erscheint mit `owned_by: "vllm"` und
 `max_model_len: 0`. Null bedeutet, dass das Limit unbekannt ist, nicht dass der
 Eintrag unvollständig ist: Das Feld wird nie weggelassen, weil diese Clients die
 ganze Liste gegen ein Schema prüfen, in dem es Pflicht ist. Fehlt es bei einem
-Eintrag, schlägt die Antwort fehl und alle anderen Modelle verschwinden mit. Ein
+Eintrag, schlägt die Antwort fehl und alle anderen Modelle verschwinden ebenfalls. Ein
 Client, der den Wert nur liest, wenn er positiv ist, behält seinen eigenen
 Standard. Um das echte Fenster anzugeben, deklariere es am Modell:
 
@@ -780,8 +780,8 @@ providers:
           context_window: 32768
 ```
 
-Weitere Felder eines Eintrags findest du unter
-[Modellmetadaten](/de/advanced/model-metadata).
+Weitere Felder eines Eintrags sind unter
+[Modellmetadaten](/de/advanced/model-metadata) beschrieben.
 
 Für OpenRouter sendet GoModel außerdem standardmäßige Attribution-Header, sofern der Request sie nicht bereits setzt. Überschreibe diese Standardwerte mit `OPENROUTER_SITE_URL` und `OPENROUTER_APP_NAME`.
 
@@ -797,7 +797,7 @@ OPENAI_API_KEY=sk-...
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Kopiere `.env.template` nach `.env` und kommentiere die benötigten Werte ein:
+Kopiere `.env.template` nach `.env` und entferne die Kommentarzeichen vor den benötigten Werten:
 
 ```bash
 cp .env.template .env
@@ -811,12 +811,12 @@ cp .env.template .env
 
 ### 3. Konfigurationsdatei (YAML)
 
-Für komplexere Setups kannst du eine optionale YAML-Konfigurationsdatei verwenden. GoModel sucht sie an zwei Orten (in dieser Reihenfolge):
+Für komplexere Setups lässt sich eine optionale YAML-Konfigurationsdatei verwenden. GoModel sucht sie an zwei Orten (in dieser Reihenfolge):
 
 1. `config/config.yaml`
 2. `config.yaml`
 
-Wenn du überlegst, ob du YAML überhaupt brauchst, lies
+Zum Abwägen, ob YAML überhaupt benötigt wird, siehe
 [config.yaml](/de/advanced/config-yaml).
 
 Kopiere für den Einstieg das Beispiel:
@@ -825,7 +825,7 @@ Kopiere für den Einstieg das Beispiel:
 cp config/config.example.yaml config/config.yaml
 ```
 
-Kommentiere dann die gewünschten Einstellungen ein und passe sie an:
+Entferne dann die Kommentarzeichen vor den gewünschten Einstellungen und passe sie an:
 
 ```yaml
 server:
@@ -883,11 +883,11 @@ nicht gesetzten Variable fehlschlagen zu lassen, verwende eine
 `${file:/run/secrets/openai}` oder `${env:OPENAI_API_KEY}`.
 
 <Tip>
-  Die YAML-Datei ist vollständig optional. Jede Einstellung, die du in YAML
-  setzen kannst, lässt sich auch über Umgebungsvariablen setzen. Verwende
-  YAML, wenn du Ausfallsicherheits-Einstellungen pro Provider brauchst, die
-  generierten Provider-Namen nicht ausreichen oder du eine strukturierte
-  Konfigurationsdatei bevorzugst.
+  Die YAML-Datei ist vollständig optional. Jede Einstellung, die in YAML
+  gesetzt werden kann, lässt sich auch über Umgebungsvariablen setzen. Verwende
+  YAML, wenn Ausfallsicherheits-Einstellungen pro Provider benötigt werden, die
+  generierten Provider-Namen nicht ausreichen oder eine strukturierte
+  Konfigurationsdatei bevorzugt wird.
 </Tip>
 
 ## Provider-Konfiguration
@@ -1054,7 +1054,7 @@ providers:
 
 <Note>
   `models:` funktioniert in jedem Provider-Block; wie es mit Upstream `/models`
-  kombiniert wird, hängt vom [Modellmodus](/de/advanced/config-yaml#modellmodi) ab. Für Oracle GenAI findest du im
+  kombiniert wird, hängt vom [Modellmodus](/de/advanced/config-yaml#modellmodi) ab. Für Oracle GenAI enthält der
   [Oracle-GenAI-Leitfaden](/de/providers/oracle) die erforderliche OCI-Policy und
   eine getestete Konfiguration.
 </Note>
@@ -1099,7 +1099,7 @@ docker run --rm -p 8080:8080 \
   enterpilot/gomodel
 ```
 
-Du kannst auch ohne YAML mehr als eine vLLM-Instanz registrieren:
+Auch ohne YAML lässt sich mehr als eine vLLM-Instanz registrieren:
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -1110,8 +1110,8 @@ docker run --rm -p 8080:8080 \
 ```
 
 Dadurch werden die Provider `vllm` und `vllm-test` registriert. Verwende
-YAML nur, wenn die generierten Provider-Namen nicht ausreichen oder du einen
-größeren strukturierten Block benötigst.
+YAML nur, wenn die generierten Provider-Namen nicht ausreichen oder ein
+größerer strukturierter Block benötigt wird.
 
 ## Hinweise zum Provider-Verhalten
 

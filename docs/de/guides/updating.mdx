@@ -11,7 +11,7 @@ neuen Version automatisch. Es gibt also keinen separaten Migrationsschritt und
 kein Wartungsfenster über den Neustart hinaus.
 
 <Warning>
-  **sichere deine Datenbank vor jeder Aktualisierung.** GoModel wird aktiv
+  **Sichere deine Datenbank vor jeder Aktualisierung.** GoModel wird aktiv
   weiterentwickelt und erscheint häufig in neuen Versionen, und manche Upgrades
   wandeln gespeicherte Daten um. Nur eine Kopie macht aus einem
   fehlgeschlagenen Upgrade ein Fünf-Minuten-Problem statt eines verlorenen
@@ -120,7 +120,7 @@ docker run -d --name gomodel -p 8080:8080 \
 
 ### Binary
 
-führe das Installationsskript erneut aus. Es lädt das neueste Release und
+Führe das Installationsskript erneut aus. Es lädt das neueste Release und
 ersetzt das Binary an Ort und Stelle:
 
 <Tabs>
@@ -178,20 +178,24 @@ weshalb die Rückwärtsrichtung Sorgfalt erfordert.
 
 In PostgreSQL ändert ein Start, der das Schema aktuell findet, nichts und
 belegt keine Tabellensperren; das Starten oder Neustarten eines Replicas
-blockiert daher keine anderen Instanzen. Eine Migration, die tatsächlich eine
-Tabelle, Spalte oder einen Index hinzufügt, wartet in Intervallen von je
-einer halben Sekunde, rund eine Minute pro Statement. Diese Schätzung gilt nur
-für Tabellensperren. Startet ein Replica, während ein anderer
-Request-Log-Index baut, wartet es, bis dieser Build die Advisory-Lock
-freigibt; dafür gilt das Minutenbudget nicht.
-Diese Skip-and-Restart-Ausnahme betrifft den synchronen Index-Loop beim Start.
-Auf PostgreSQL baut GoModel die `written_at`-, Modell- und
-Trigramm-Suchindizes im Hintergrund auf; der Builder für `written_at`
-wiederholt fehlgeschlagene Versuche, solange der Prozess läuft. Im synchronen
-Loop wird ein Request-Log-Index, der seine Tabelle nicht erhält, mit einer
-Warnung übersprungen, ebenso die darauf folgenden Request-Log-Indizes; der
-Start läuft weiter. Der nächste Start versucht sie erneut; bei fortbestehender
-Sperre kann der Index trotzdem fehlen.
+blockiert daher keine anderen Instanzen. Zu unterscheiden sind zwei verschiedene
+Wartezeiten: Eine Migration, die tatsächlich eine Tabelle, Spalte oder einen Index
+hinzufügt, wartet je Statement bis zu rund einer Minute auf ihre Tabelle
+(Versuche von je einer halben Sekunde, mit Pausen dazwischen). Dieses
+Minutenbudget gilt nur für das Warten auf die Tabellensperre. Hält ein lang
+laufendes Statement die Tabelle die volle Minute, lässt eine Tabellen- oder
+Spaltenmigration den Start fehlschlagen, statt den Traffic hinter sich
+aufzustauen. Davon zu trennen ist das Warten auf den Advisory-Lock eines anderen
+Replicas, das gerade einen Request-Log-Index baut: Startet ein Replica, während
+ein solcher Build läuft, wartet der Start, bis dieser Build den Lock freigibt;
+für dieses Warten gilt das Minutenbudget nicht. Etwas anderes ist die
+Skip-and-Restart-Ausnahme im synchronen Index-Loop beim Start: Auf PostgreSQL
+baut GoModel die `written_at`-, Modell- und Trigramm-Suchindizes im Hintergrund
+auf; der Builder für `written_at` wiederholt fehlgeschlagene Versuche, solange
+der Prozess läuft. Im synchronen Loop wird ein Request-Log-Index, der seine
+Tabelle nicht erhält, mit einer Warnung übersprungen, ebenso die darauf
+folgenden Request-Log-Indizes; der Start läuft weiter. Der nächste Start
+versucht sie erneut; bei fortbestehender Sperre kann der Index trotzdem fehlen.
 
 Nach v0.2.5 wurde der Speicher des Request-Logs von `audit_logs` in
 `request_logs` umbenannt: die Tabellen bei SQLite und PostgreSQL, die
@@ -235,7 +239,7 @@ bekannten Version zu bleiben, lege diese fest:
   </Tab>
 </Tabs>
 
-ersetze `X.Y.Z` durch ein
+Ersetze `X.Y.Z` durch ein
 [veröffentlichtes Release](https://github.com/ENTERPILOT/GoModel/releases).
 
 ## Zurückrollen

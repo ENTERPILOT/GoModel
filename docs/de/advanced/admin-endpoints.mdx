@@ -19,13 +19,13 @@ Beide sind standardmäßig aktiv, denn Observability sollte kein Opt-in sein. We
 ## Konfiguration
 
 Das Verhalten von Admin-Schicht und Dashboard wird über Umgebungsvariablen (oder den
-entsprechenden YAML-Block `admin:`) gesteuert. Unter
-[Admin-Konfiguration](/de/advanced/configuration#admin) findest du die vollständige Tabelle der
+entsprechenden YAML-Block `admin:`) gesteuert. Siehe
+[Admin-Konfiguration](/de/advanced/configuration#admin) für die vollständige Tabelle der
 Variablen, Standardwerte und den entsprechenden YAML-Block `admin:`.
 
 <Note>
-  Die Dashboard-UI setzt eine aktivierte REST-API voraus. Wenn du
-  `ADMIN_ENDPOINTS_ENABLED=false` setzen, aber `ADMIN_UI_ENABLED=true` belassen, wird die UI
+  Die Dashboard-UI setzt eine aktivierte REST-API voraus. Wird
+  `ADMIN_ENDPOINTS_ENABLED=false` gesetzt, aber `ADMIN_UI_ENABLED=true` belassen, wird die UI
   automatisch deaktiviert und eine Warnung in die Logs geschrieben.
 </Note>
 
@@ -210,7 +210,7 @@ erkannt, sodass keiner für den anderen einspringen kann. Das gilt auch für ein
 `sk-` beginnt. Ohne importierte Keys werden LiteLLM-Tokens wie bisher abgelehnt. Deaktiviere einen importierten Key wie jeden
 anderen. Der Import-Endpunkt erfordert globalen Admin-Zugriff.
 
-Ein importierter Key ist genau so stark wie der LiteLLM-Key. Bei LiteLLM kannst du
+Ein importierter Key ist genau so stark wie der LiteLLM-Key. Bei LiteLLM lassen sich
 benutzerdefinierte Keys wie `sk-1234` wählen; ersetze solche durch einen neuen GoModel-Key, statt
 sie zu importieren.
 
@@ -272,8 +272,8 @@ Derselbe Bereich gilt für `/v1`-Lebenszyklusobjekte; siehe
 
 Jeder Admin-Endpunkt verlangt eine Berechtigung der Form `<Bereich>:<Aktion>`.
 Der Master-Key und verwaltete API-Keys besitzen alle Berechtigungen in ihrem
-Bereich, für sie ändert sich nichts. Eine Identität, die eine Erweiterung
-anmeldet, etwa ein SSO-Login in [GoModel Pro](/de/pro/overview), kann auf
+Bereich, für sie ändert sich nichts. Eine Identität, die von einer Erweiterung
+angemeldet wird, etwa ein SSO-Login in [GoModel Pro](/de/pro/overview), kann auf
 einzelne Berechtigungen beschränkt sein, jede mit eigenem User Path: Eine
 Person darf dann zum Beispiel die Nutzung des gesamten Gateways lesen, Keys
 aber nur auf ihrem eigenen Pfad verwalten.
@@ -331,7 +331,7 @@ Schreibberechtigung die ändernden; `write` schließt `read` nicht ein.
 Die Seiten der Dashboard-UI (`/admin/dashboard`), die statischen Assets (`/admin/static/*`) und die Weiterleitungen von `/`, `/admin` und `/admin/` zum Dashboard **überspringen die Authentifizierung**, damit die Dashboard-Oberfläche erreichbar ist, ohne API-Keys im Browser zu konfigurieren – die Daten, die sie lädt, erfordern weiterhin einen Key mit Dashboard-Zugriff.
 
 <Warning>
-  Wenn deine GoModel-Instanz öffentlich erreichbar ist, beachte, dass die Dashboard-UI
+  Bei einer öffentlich erreichbaren GoModel-Instanz ist zu beachten, dass die Dashboard-UI
   nicht authentifiziert ist. Deaktiviere sie mit `ADMIN_UI_ENABLED=false` oder beschränke
   den Zugriff auf Netzwerkebene.
 </Warning>
@@ -508,7 +508,7 @@ enthalten nur Requests, die an Provider gingen, sodass vermiedene Cache-Kosten n
 
 ### GET /admin/usage/endpoints
 
-Gibt die Nutzung gruppiert nach Request-Endpunkt zurück, sodass du siehst, was Chat, Audio oder
+Gibt die Nutzung gruppiert nach Request-Endpunkt zurück, sodass sichtbar ist, was Chat, Audio oder
 Embeddings kosten. Jede Zeile enthält die `operation`, zu der ihr Endpunkt gehört;
 Endpunkte mit derselben Bedeutung teilen sich eine Operation, sodass `/v1/chat/completions` und
 `/v1/messages` beide `chat_completions` sind. Summiere die Zeilen nach `operation`, um eine
@@ -569,7 +569,7 @@ curl "http://localhost:8080/admin/usage/summary?operation=audio_speech,audio_tra
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
 ```
 
-Beide akzeptieren Listen, sodass du Dialekte vergleichen oder zusammenrechnen kannst:
+Beide akzeptieren Listen, sodass sich Dialekte vergleichen oder zusammenrechnen lassen:
 
 ```bash
 # Chat Completions, Responses und Messages zusammen
@@ -967,7 +967,7 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   wird das Speichern abgelehnt. Siehe
   [Ausgehende Proxys](/de/providers/outbound-proxy).
 - `billable: false` kennzeichnet einen Provider, dessen Kosten der Aufrufer
-  dir nicht schuldet; siehe
+  nicht zu tragen hat; siehe
   [Budgets](/de/features/budgets#nicht-abrechenbare-provider).
 - `DELETE` liefert `204` bzw. `404` für einen unbekannten Namen.
 
@@ -989,7 +989,7 @@ verfügbar, wenn die Budgetverwaltung aktiviert ist.
 `PUT`, `DELETE` und `reset-one` identifizieren ein Budget über den zusammengesetzten
 Schlüssel `(user_path, period)` bzw. `(user_path, period_seconds)` für benutzerdefinierte Zeiträume.
 Diese Operationen wirken nicht global pro Zeitraum. Für die pfadbezogenen Routen `PUT` und
-`DELETE` muss `user_path` URL-kodiert werden; die Form des Requests findest du unter [Budgets](/de/features/budgets).
+`DELETE` muss `user_path` URL-kodiert werden; siehe [Budgets](/de/features/budgets) für die Form des Requests.
 
 `GET /admin/budgets` liefert jedes Budget mit seinem Status und, sobald 5 % seines
 Zeitraums vergangen sind, `projected_spend`. `projected_exhaustion_at` kommt nur
@@ -1000,7 +1000,7 @@ beiden Felder. Das Objekt `alerts` auf oberster Ebene meldet, ob
 ihre `default_thresholds`; ein Budget mit eigenen Schwellen trägt
 `alert_thresholds`, die `PUT` akzeptiert.
 
-Unter [Budgets](/de/features/budgets) findest du Request-Beispiele und das Durchsetzungsverhalten.
+Siehe [Budgets](/de/features/budgets) für Request-Beispiele und das Durchsetzungsverhalten.
 
 ### Benutzer-Endpunkte
 
@@ -1063,7 +1063,7 @@ Zusammenführen mit seinen Vorfahren gelten, jeweils mit dem Pfad, von dem sie s
 [API-Zugriffsgrenze](/de/features/users#api-zugriffsgrenze) des Knotens: die Einträge, die die Liste eines Keys
 nimmt, ohne `admin`. Ausgelassen bleibt sie ebenso erhalten, und `[]` leert sie; `api_access_limits` an einem
 Knoten listet die dort geltenden Listen, Wurzel zuerst, jede mit ihrem `user_path`. Selektoren werden gegen die konfigurierten
-Provider validiert. Die Abgleichsregeln findest du unter [Benutzer](/de/features/users).
+Provider validiert. Siehe [Benutzer](/de/features/users) für die Abgleichsregeln.
 
 ### GET /admin/models
 
@@ -1098,7 +1098,7 @@ Gibt alle registrierten Modelle mit Provider-Typ und konfiguriertem Provider-Nam
 ]
 ```
 
-Das unterscheidet sich vom Standard-Endpunkt `/v1/models`: Die Admin-Version enthält für jedes Modell sowohl `provider_type` als auch `provider_name`. So erkennst du sowohl die Provider-Familie als auch die konkret konfigurierte Provider-Instanz, die das Modell bereitstellt.
+Das unterscheidet sich vom Standard-Endpunkt `/v1/models`: Die Admin-Version enthält für jedes Modell sowohl `provider_type` als auch `provider_name`. Damit lassen sich sowohl die Provider-Familie als auch die konkret konfigurierte Provider-Instanz erkennen, die das Modell bereitstellt.
 
 
 ### GET /admin/models/metadata
@@ -1110,7 +1110,7 @@ Provider in seiner eigenen Modellliste gemeldet hat, `catalog` der Eintrag in
 `config` die Metadaten-Überschreibung aus `config.yaml`; eine Ebene mit `null` weiß nichts
 über das Modell. `sources` nennt für jedes effektive Feld die maßgebliche Ebene
 (`config`, `provider`, `catalog` oder `inferred` für Modi, die aus der
-Modell-ID abgeleitet wurden). Die Rangfolge findest du unter [Modell-Metadaten](/de/advanced/model-metadata).
+Modell-ID abgeleitet wurden). Siehe [Modell-Metadaten](/de/advanced/model-metadata) für die Rangfolge.
 
 Die Seite **Models** des Dashboards ruft diesen Endpunkt ab, wenn eine Zeile aufgeklappt wird. Dafür wird
 nichts gespeichert: Die Ebenen werden bereits pro Modell vorgehalten, und der Katalogeintrag
@@ -1200,7 +1200,7 @@ curl "http://localhost:8080/admin/mcp-servers/catalog?user_path=/team/x" \
   etwa Server `a` mit Tool `b_read` und Server `a_b` mit Tool `read`. Das
   Gateway behält den ersten Server in Slug-Reihenfolge; die Zeile des anderen
   Tools hat daher ein leeres `name` und nennt diesen Server in `shadowed_by`.
-  dein `exposed` bleibt `true`: Das Tool ist weiterhin unter `/mcp/{slug}` mit
+  Sein `exposed` bleibt `true`: Das Tool ist weiterhin unter `/mcp/{slug}` mit
   `upstream_name` aufrufbar. Der Besitzer wird unter den Servern bestimmt, die
   `virtual_server` und `user_path` übrig lassen, ohne diese Filter unter allen
   Servern; `server` ändert ihn nicht. JSON lässt das Feld weg, wenn es leer ist.
@@ -1286,7 +1286,7 @@ Mit `types=request_log,usage` wechsle zu den neuen Namen.
 
 Bei mehr als einem Replikat auf einer gemeinsamen Datenbank trägt der Stream zusätzlich die Requests, die andere Replikate bedient haben, als `request_log.flushed`-Events (`audit.flushed` bei einem Stream, der weiterhin die alten Namen erhält) und `usage.flushed`-Events, sobald diese Replikate sie persistiert haben, typischerweise innerhalb von 7 Sekunden.
 Ihre Nutzdaten enthalten `_remote_written_at`, den Schreibzeitpunkt des schreibenden Replikats in Unix-Mikrosekunden. `GET /admin/request-logs`, `/admin/request-logs/sessions` und
-`/admin/usage/log` liefern `as_of`, den Zeitpunkt, an dem der Server die Seite gelesen hat, auf derselben Skala. Der Vergleich mit `_remote_written_at` ist aber kein Beweis für die Aufnahme in diese Seite: Ein Eintrag kann seinen Schreibzeitstempel vor dem Seitenlesen erhalten haben, während seine Seite-Abfrage bereits vor dem Abschluss seines Schreibvorgangs lief.
+`/admin/usage/log` liefern `as_of`, den Zeitpunkt, an dem der Server die Seite gelesen hat, auf derselben Skala. Der Vergleich mit `_remote_written_at` ist aber kein Beweis für die Aufnahme in diese Seite: Ein Eintrag kann seinen Schreibzeitstempel vor dem Seitenlesen erhalten haben, während seine Seitenabfrage bereits vor dem Abschluss seines Schreibvorgangs lief.
 Siehe [Live-Logs über mehrere Replikate](/de/guides/production#live-logs-über-mehrere-replikate).
 
 ## Admin-Features deaktivieren

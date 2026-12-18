@@ -2,7 +2,7 @@
 title: "OpenTelemetry"
 description: "Exportiere GoModel-Traces und -Metriken mit OTEL_ENABLED über OTLP, konfiguriere den Collector mit den Standardvariablen OTEL_* und erfahre, welche Spans und GenAI-Metriken exportiert werden."
 icon: "network"
-keywords: ["OpenTelemetry", "OTLP", "Tracing", "tracing", "Traces", "Metriken", "metrics", "Observability", "observability", "GenAI semantic conventions", "Jaeger", "Grafana Tempo"]
+keywords: ["OpenTelemetry", "otel", "OTLP", "Tracing", "tracing", "Traces", "Metriken", "metrics", "Observability", "observability", "GenAI semantic conventions", "Jaeger", "Grafana Tempo"]
 ---
 
 GoModel exportiert OpenTelemetry-Traces und -Metriken für eingehende
@@ -15,7 +15,7 @@ wurde, wie lange der Aufruf gedauert hat und ob er fehlgeschlagen ist.
 
 Zugangsdaten und Fehlermeldungen werden nie exportiert. Prompts und
 Completions werden nur exportiert, wenn du die
-[Inhaltserfassung](/de/guides/opentelemetry#erfassung-von-prompts-und-completions) einschalten. Für das
+[Inhaltserfassung](/de/guides/opentelemetry#erfassung-von-prompts-und-completions) einschaltest. Für das
 Scraping durch Prometheus siehe [Prometheus-Metriken](/de/guides/prometheus-metrics);
 beides kann gleichzeitig laufen.
 
@@ -172,7 +172,8 @@ dann einen Usage-Chunk beim Provider an, wenn die Nutzungserfassung aktiv ist
 Anthropic-Provider weiterleitet, und andere Passthrough-Aufrufe tragen nur die
 Request-Attribute.
 
-Metriken sind Histogramme in Sekunden mit denselben Attributen:
+Metriken sind Histogramme in Sekunden mit denselben Attributen außer
+`gomodel.user_path`:
 
 | Metrik | Erfasst für |
 | --- | --- |
@@ -197,7 +198,7 @@ Ein gestreamter Aufruf von Chat Completions, Responses API oder übersetztem
 Dauer die gesamte Generierung abdeckt. Andere Streams, etwa
 Passthrough-Aufrufe, erhalten keinen Client-Span: Das Gateway sieht nur, wann
 sie aufgebaut wurden, und ein Span, der bei den Headern endet, würde die Latenz
-falsch angeben. Dein HTTP-Server-Span deckt dennoch die gesamte Lebensdauer des
+falsch angeben. Der HTTP-Server-Span deckt dennoch die gesamte Lebensdauer des
 Streams aus Sicht des Clients ab. Ein Stream, der sich nicht aufbauen lässt
 oder vor seinem ersten Chunk endet, erhält immer einen Fehler-Span, sodass
 Fehler im Trace erscheinen.
@@ -260,7 +261,9 @@ Jede Dimension behält die ersten `METRICS_CALLER_MAX_VALUES` (Standard 100)
 unterschiedlichen Werte; spätere Werte, Werte über 256 Bytes, Werte, die
 kein gültiges UTF-8 sind, und Werte, die wie `{other}` oder `{unknown}`
 lauten, werden als `{other}` exportiert (`/{other}` bei User Paths). Die
-Dauer-Histogramme tragen nie Aufrufer-Attribute. Spans tragen den vollen User Path, aber kein anderes Aufrufer-Attribut; siehe [Pro-Team-Traces](#pro-team-traces).
+Dauer-Histogramme tragen nie Aufrufer-Attribute. Auf Spans wird der volle User Path
+unabhängig von dieser optionalen Einstellung gesetzt, kein anderes
+Aufrufer-Attribut dagegen; siehe [Pro-Team-Traces](#pro-team-traces).
 
 `gen_ai.client.token.usage` ist kein Aufrufzähler. Ein Aufruf zeichnet je
 Token-Typ einen Messpunkt auf, eine Seite ohne Token keinen und ein
@@ -333,21 +336,25 @@ Drittanbieters gehen kann, ohne preiszugeben, was durch das Gateway fließt:
   abgeleitete Dimensionen sind von HTTP-Metriken ausgeschlossen, damit ein
   Client die Kardinalität der Metriken nicht über den `Host`-Header aufblähen
   kann.
-- Spans tragen den [User Path](/de/features/user-path) des Aufrufers als
-  `gomodel.user_path`, niemals den API-Key-Namen oder Request-Labels.
+- Spans tragen den [User Path](/de/features/user-path) des Aufrufers in voller
+  Länge als `gomodel.user_path` – denselben Wert, den Nutzungs- und
+  Request-Log-Einträge tragen – und niemals den API-Key-Namen oder Request-Labels.
 - User Paths, API-Key-Namen und Request-Labels erreichen Metriken nur auf den
-  Token- und Kostenmetriken und nur, wenn du das passende
-  [Aufrufer-Attribut](/de/guides/opentelemetry#aufrufer-attribute)
-  einschaltest. Secrets und IDs von API-Keys werden nie exportiert.
+  Token- und Kostenmetriken und nur, wenn die passende
+  [Aufrufer-Attribut](/de/guides/opentelemetry#aufrufer-attribute)-Einstellung
+  aktiviert ist; der User Path wird dort auf `METRICS_CALLER_USER_PATH_DEPTH`
+  Segmente gekürzt. Secrets und IDs von API-Keys werden nie exportiert.
 
 ## Pro-Team-Traces
 
 Jeder Gateway-Span eines Requests trägt den
 [User Path](/de/features/user-path) des Aufrufers als `gomodel.user_path`. Es ist
 der effektive Pfad, den Nutzung, Budgets und Request-Logs verwenden: der gebundene
-Pfad des API-Keys, falls vorhanden, sonst der `X-GoModel-User-Path`-Header.
+Pfad des API-Keys, falls vorhanden, sonst der Wert des User-Path-Headers
+(Standardname `X-GoModel-User-Path`; anpassbar über `USER_PATH_HEADER` bzw.
+`server.user_path_header`).
 
-Er ist immer der volle Pfad, unabhängig von der Einstellung der
+Auf Spans ist er immer der volle Pfad, unabhängig von der Einstellung der
 [Aufrufer-Attribute](#aufrufer-attribute), die den Metrikwert auf
 `METRICS_CALLER_USER_PATH_DEPTH` Segmente kürzt.
 

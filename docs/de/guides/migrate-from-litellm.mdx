@@ -21,7 +21,7 @@ eigentliche Arbeit steckt in der Gateway-Konfiguration, und
 
 ## 1. Die Konfiguration konvertieren
 
-führe zuerst einen Probelauf (Dry Run) durch. Er gibt den Migrationsbericht
+Führe zuerst einen Probelauf (Dry Run) durch. Er gibt den Migrationsbericht
 und die erzeugte Konfiguration aus und schreibt nichts:
 
 ```bash
@@ -132,7 +132,7 @@ Master-Key von LiteLLM, und benötigt `https` für ein GoModel auf einem anderen
 Rechner (`--allow-http` in einem vertrauenswürdigen Netzwerk, etwa einem
 Compose-Netzwerk). Ohne `--gomodel-url` führt er den Import nur im Bericht auf.
 
-führe ihn erneut aus, während beide Gateways parallel laufen: Er bringt
+Führe ihn erneut aus, während beide Gateways parallel laufen: Er bringt
 GoModel auf den aktuellen Stand von LiteLLM. Keys erhalten ihren aktuellen Pfad,
 ihre Labels, erlaubten Modelle und ihr Ablaufdatum, und Keys, die LiteLLM
 inzwischen gesperrt hat oder die abgelaufen sind, werden deaktiviert. In GoModel
