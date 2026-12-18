@@ -77,10 +77,9 @@ Show defaults, explain when to change them, and include minimal examples when us
 
 Search applicable ADRs before changing docs, dashboard strings, or translated
 content. Follow the relevant language ADR; otherwise use best effort while
-preserving technical content. For German rules, see
-[ADR-0018](docs/adr/0018-german-localization-rules.md). Update every affected
-locale in the same PR as the feature or source-text change, including its
-dashboard catalog, so available translations remain synchronized.
+preserving technical content. Update every affected locale in the same PR as
+the feature or source-text change, including its dashboard catalog, so available
+translations remain synchronized.
 
 ## Commit and PR Format
 

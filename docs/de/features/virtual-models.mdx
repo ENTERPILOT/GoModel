@@ -76,9 +76,9 @@ Zugriffsregel schaltet das Slowdown eines Modells also nie ab.
 
 ## Reasoning-Effort erzwingen
 
-**Reasoning-Effort überschreiben** auf einem konkreten Modell oder einem
-Redirect sendet diesen Reasoning-Effort upstream, unabhängig davon, was
-der Client angefragt hat. Sinnvoll ist das, wenn ein Modell nur bestimmte Stufen
+Die Einstellung **Reasoning-Effort überschreiben** für ein konkretes Modell
+oder einen Redirect sorgt dafür, dass dieser Reasoning-Effort upstream
+gesendet wird, unabhängig davon, was der Client angefragt hat. Sinnvoll ist das, wenn ein Modell nur bestimmte Stufen
 akzeptiert (zum Beispiel ein selbst gehostetes Modell, das `high` ablehnt), oder
 um Kosten und Latenz eines Modells festzulegen. Mögliche Werte sind `none`,
 `minimal`, `low`, `medium`, `high`, `xhigh` und `max`; ein leeres Feld
@@ -423,7 +423,7 @@ eine Failover-Kette hinzufügen lässt.
 Requests, die zu einer erkannten Client-Session gehören, bleiben bei dem Ziel,
 das die Session zuerst bedient hat (**Sitzungsbindung**, standardmäßig
 aktiviert), sodass Konversationen den Prompt-Cache ihres Providers über mehrere
-Runden hinweg warm halten. Das Deaktivieren der Checkbox **Session keeping** im
+Runden hinweg warm halten. Das Deaktivieren der Checkbox **Sitzungsbindung** im
 Editor (oder `session_affinity: false`) stellt zustandsloses Balancing
 wieder her – siehe [Session Keeping](/de/features/session-keeping).
 
