@@ -640,10 +640,13 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `operator` | No | `replace` | How `anonymize` rewrites a value: `replace` with a numbered placeholder (`<PERSON_1>`, the same one for every occurrence of that value in the request), `mask` with `*` per character, `redact` (removed), `hash` (SHA-256). |
 | `placeholder_format` | No | `<{entity}_{n}>` | How `replace` writes a placeholder. `{entity}` is the entity type, `{n}` its number, or `{id}` a keyed hash of the value (see `id_salt`); it must start and end with a punctuation character and put something between the two. |
 | `id_salt` | No | | Secret of at least 16 characters that keys `{id}` placeholders. Required when the placeholder format uses `{id}`; instances that handle one request must share it. |
+| `id_salt_scope` | No | `instance` | Who shares IDs. `instance`: one key for every client. `user_path`: each user path's key is derived from `id_salt` and that path, so the same value has different IDs for different paths and the same ID within one. Instances that handle one request must share it. |
 | `restore` | No | `false` | Put the original values back where the model repeats a placeholder. Needs `operator: replace`; see below. |
 | `restore_roles` | No | `["user", "assistant", "tool"]` | Prompt roles whose values are put back. Honored on whichever instance (prompt or response phase) sets it; set on both, a role must be in both lists. |
 | `restore_tools` | No | all | Tools (function names) whose call arguments get the values back. The others keep the placeholders. |
 | `restore_tools_exclude` | No | | Tools whose call arguments keep the placeholders even when `restore_tools` selects them. |
+| `unmapped` | No | `allow` | What happens to a placeholder in the response that the restore cannot resolve — one the model made up, or one the response phase allocated for a value the request never mapped — in the reply, in chat reasoning, and in tool-call arguments: `allow` leaves it (the client sees the placeholder), `warn` passes the text and records `unmapped`, `block` rejects with `message` (code `presidio_unmapped`) whatever `action` the instance has, `replace` swaps it for `unmapped_text`. Needs `restore`. Reasoning a Responses client replays, signed reasoning, and a tool in `restore_tools_exclude` keep their placeholders without counting. |
+| `unmapped_text` | With `replace` | | What stands in place of an unmapped placeholder with `replace`, in restored replies and in the tool calls `restore_tools` selects; required there, and empty removes it. Other modes leave it empty. |
 | `message` | No | `Request blocked: it contains personal data` | Error message for `block`, assistant reply for `respond`, request log note for `warn`. |
 | `block_status` | No | phase default | One HTTP status code between 400 and 599 for `block`. Empty means 400 when the prompt is blocked, 502 when the response is blocked. |
 | `stream_chunk` | No | `256` | Characters of streamed text (or tool-call arguments) collected before the analyzer runs on them, so it sees whole sentences and runs once per chunk. The client waits for at most this much text at a time. |
@@ -754,21 +757,67 @@ A Markdown renderer that sanitizes HTML can hide a placeholder left in the
 reply (one the model made up, or one from the system prompt). Set
 `placeholder_format: "[{entity}_{n}]"` to keep them visible. The instances
 working on one request share the placeholders, in the format of the first
-instance that runs, so give them the same format.
+instance that runs, so give them the same format. A reply that still carries
+a placeholder after the response phase — one the model made up, one a tool
+in `restore_tools_exclude` keeps, a fresh one from anonymize without
+restore, or one in reasoning kept as it is for a Responses client — is not
+stored in the response cache, whatever the scope: another request could
+replay it with placeholders it cannot resolve.
+
+**Unmapped placeholders.** A placeholder in the reply that the restore cannot
+resolve reaches the client as it is: one the model made up, one a client carried
+back whose value is not in the request, or one the response phase allocated for a
+value the request never mapped (`bob@example.com` written in clear becomes
+`<EMAIL_ADDRESS_2>` that nothing restores). `unmapped` decides what happens to it —
+in the reply, in chat reasoning, and in tool-call arguments: `block` rejects the response
+(`presidio_unmapped`, with `message`) whatever `action` the instance has, `replace`
+swaps it for `unmapped_text`, `warn` passes it and records the count. The response and
+stream phases decide; placeholder-shaped text in the prompt is left as it is, and a
+tool in `restore_tools_exclude` keeps its placeholders without counting. With `replace`
+in a stream, a placeholder split across deltas is replaced when its window closes,
+which needs `stream_lookbehind` of at least the placeholder's length; shorter, or 0,
+leaves a split one as it is. `warn` and `block` buffer the whole stream, so the client
+gets its first token only once the reply is complete. An object key of tool-call
+arguments is neither analyzed nor rewritten. For a tool whose values are restored, a
+placeholder in one counts for `unmapped` under `warn`, `block` or `replace` — not under
+`allow` — and `replace` does not reach it; for a tool that keeps its placeholders, it only
+keeps the reply out of the cache — in the response, and in a stream that is buffered (this
+instance's own `warn` or `block`, or another plugin's buffer policy), where the host takes the
+response path on the assembled reply. A stream transformed in flight works on argument windows
+of raw text instead: a configured entity in a key is rewritten there like any text, while
+`replace` does not reach such windows at all — values or keys — and their placeholders are
+counted and the reply kept out of the cache, as with `warn`.
 
 **Hashed IDs.** `placeholder_format: "<{entity}_{id}>"` writes
 `<PERSON_x7k2p5q4m3ab>`: the ID is an HMAC of the entity type and the value
 under `id_salt`, so a model cannot produce a valid one by continuing a
 sequence, an ID it makes up stands for no value unless it happens to equal
-the ID of one in the request (about one in 10^18), and a placeholder a client
+the ID of one value in the request (about one in 10^18 per value, so about N in
+10^18 for N values), and a placeholder a client
 carries back into a later request resolves again as long as the value recurs
-and the salt stays the same. Nothing can be computed back from an ID without
+and the salt and scope stay the same. Nothing can be computed back from an ID without
 the secret; the ID hides the value, not equality — the same value has the
-same ID in every request, so whoever sees both can tell they are the same,
+same ID in every request under one scope, so whoever sees both can tell they are the same,
 and the same value has different IDs under different entity types. IDs are
 60 bits; two distinct values colliding needs about 1.26 billion of them for
 an even chance. Each placeholder costs about four more tokens than a
 numbered one. Whitespace around `id_salt` is not part of the key.
+
+To keep clients apart on one installation, set `id_salt_scope: user_path`:
+each request's key is derived from `id_salt` and the request's effective user
+path (the path of its API key, or the request's user-path header when the key
+has none; see [User Path](/features/user-path)), so the same value has
+different IDs for different paths and the same ID within one; requests on the
+same path share IDs, and a placeholder only ever restores for the path it was
+made for. A request without a user path — the master key — is a path of its
+own. The instances that handle one request must share the scope: the first
+one that allocates placeholders keys the request's table, and an allocating
+instance with another scope is refused — with a block on every phase,
+whatever the stage's `fail_mode`, since an open stage would otherwise run on
+without its analysis — rather than silently inheriting IDs that would not
+keep its own clients apart. Switching the scope changes every
+ID, so placeholders from earlier requests no longer resolve; do it in a quiet
+moment.
 
 #### Example
 
