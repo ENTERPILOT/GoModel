@@ -1,6 +1,6 @@
 ---
 title: "Schnellstart"
-description: "GoModel AI-Gateway: Starten Sie in 20 Sekunden ein OpenAI-kompatibles LLM-Gateway, senden Sie Ihren ersten Request und sehen Sie die Logs in Echtzeit."
+description: "GoModel AI-Gateway: In 20 Sekunden ein OpenAI-kompatibles LLM-Gateway starten, den ersten Request senden und Logs in Echtzeit ansehen."
 icon: "rocket"
 keywords: ["Schnellstart", "quick start", "Installation", "install", "Erste Schritte", "AI-Gateway einrichten", "KI-Gateway", "AI gateway setup", "Docker"]
 ---
@@ -45,10 +45,9 @@ die [Seite „Providers“](/de/providers/overview#provider-ohne-umgebungsvariab
 
 ### 3. Den ersten Request senden
 
-Verwenden Sie `curl`, das OpenAI-SDK oder das Anthropic-SDK für Python und JavaScript
-mit demselben Gateway:
+Mit demselben Gateway lassen sich `curl`, das OpenAI-SDK oder das Anthropic-SDK für Python und JavaScript nutzen:
 
-Unter [Authentifizierung mit API-Schlüssel](/de/getting-started/authentication) finden Sie die unterstützten Header und Hinweise zu häufigen 401-Fehlern.
+Unter [Authentifizierung mit API-Schlüssel](/de/getting-started/authentication) stehen die unterstützten Header und Hinweise zu häufigen 401-Fehlern.
 
 <CodeGroup>
 
@@ -133,12 +132,46 @@ console.log(message.content[0].text);
 <Tip>
   Die Beispiele mit dem Anthropic-SDK rufen `POST /v1/messages` auf, den
   [Anthropic-kompatiblen Endpunkt](/de/advanced/anthropic-messages-api) von GoModel. Dort
-  kann das Modell jedes konfigurierten Providers verwendet werden, nicht nur die von Anthropic.
+  lässt sich jedes Modell eines konfigurierten Providers nutzen, nicht nur die von Anthropic.
 </Tip>
+
+### 4. Einen Agenten verbinden (optional)
+
+Die meisten Teams senden den Großteil ihres Traffics über Agenten. Beispiel: Claude Code wird mit
+zwei Umgebungsvariablen an GoModel gerichtet:
+
+<CodeGroup>
+
+```bash macOS / Linux
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=change-me
+claude
+```
+
+```powershell Windows
+$env:ANTHROPIC_BASE_URL = "http://localhost:8080"
+$env:ANTHROPIC_AUTH_TOKEN = "change-me"
+claude
+```
+
+</CodeGroup>
+
+Claude Code fragt Claude-Modelle an, daher benötigt GoModel einen Anthropic-Provider oder
+[virtuelle Modelle](/de/features/virtual-models), die diese Namen einem anderen Provider zuordnen.
+Andernfalls schlagen Requests mit `model not found` fehl.
+
+Für Codex, OpenCode, Cline und weitere finden sich die Informationen in den
+Anleitungen zu [Claude Code](/de/guides/claude-code), [Codex](/de/guides/codex)
+und [anderen Coding-Agenten](/de/guides/other-coding-agents). Cursor hat eine
+eigene [Cursor-Anleitung](/de/guides/cursor). T3 Code führt Claude Code und
+Codex aus: Der Start erfolgt aus der Shell, in der die Variablen gesetzt sind,
+oder die Variablen werden im `env`-Block von `~/.claude/settings.json` abgelegt.
+Für einen eigenen Agenten steht die
+[OpenAI Agents SDK](/de/guides/openai-agents-sdk)-Anleitung bereit.
 
 ## Vorschau des Admin-Panels
 
-Öffnen Sie diese URL im Browser, um das Verwaltungs-Dashboard, die Request-Logs in Echtzeit und mehr zu sehen:
+Unter dieser URL sind das Verwaltungs-Dashboard, Request-Logs in Echtzeit und weitere Ansichten erreichbar:
 
 `http://localhost:8080/admin/dashboard`
 
@@ -158,7 +191,8 @@ console.log(message.content[0].text);
 
 ## Nächste Schritte
 
-- Ab in die Produktion: [Deployment in der Produktion](/de/guides/production)
+- In die Produktion gehen: [Deployment im Produktivbetrieb](/de/guides/production)
+- Agenten anbinden: [Claude Code](/de/guides/claude-code), [Codex](/de/guides/codex), [OpenAI Agents SDK](/de/guides/openai-agents-sdk)
 - Aktualisieren, eine Version festlegen oder deinstallieren: [FAQ](/de/about/faq)
 - Response-Caching verstehen: [Cache](/de/features/cache)
 - Ausgabenlimits hinzufügen: [Budgets](/de/features/budgets)

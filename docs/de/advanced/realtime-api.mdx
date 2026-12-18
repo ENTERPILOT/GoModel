@@ -1,6 +1,6 @@
 ---
 title: "Realtime-API"
-description: "Leiten Sie Realtime-Sprach-zu-Sprach-Sessions (OpenAI, xAI, Azure OpenAI über WebSocket und WebRTC), Live-Übersetzungen (OpenAI über WebSocket/WebRTC, Gemini nur über WebSocket) und Realtime-Transkriptionen (OpenAI über WebSocket/WebRTC, ElevenLabs nur über WebSocket) weiter."
+description: "Leitet Realtime-Sprach-zu-Sprach-Sessions (OpenAI, xAI, Azure OpenAI über WebSocket und WebRTC), Live-Übersetzungen (OpenAI über WebSocket/WebRTC, Gemini nur über WebSocket) und Realtime-Transkriptionen (OpenAI über WebSocket/WebRTC, ElevenLabs nur über WebSocket) weiter."
 icon: "radio"
 keywords: ["Realtime", "realtime", "WebSocket", "websocket", "WebRTC", "/v1/realtime", "Sprach-zu-Sprache", "speech-to-speech", "Live-Übersetzung", "live translation", "Transkription", "transcription"]
 ---
@@ -9,7 +9,7 @@ keywords: ["Realtime", "realtime", "WebSocket", "websocket", "WebRTC", "/v1/real
 
 GoModel leitet Realtime-Audio-Sessions sowohl über **WebSocket** als auch über **WebRTC** weiter – mit API-Key-Authentifizierung, [User-Path](/de/features/user-path)-Scoping und Modell-Zugriffskontrolle. Die Nutzung wird für WebSocket-Sessions bei Providern erfasst, die Nutzung in `response.done` (`response.usage`) oder Transkriptionsereignissen melden (die xAI-Realtime-WebSocket-Nutzung wird derzeit nicht erfasst, da xAI `response.usage` weglässt), sowie nach Best-Effort-Prinzip für vom Gateway erstellte WebRTC-Calls (der Sideband-Observer verbindet sich nach der Call-Erstellung im Hintergrund; schlägt dies fehl, gelingt der Call dennoch ohne Nutzungserfassung). Temporäre `client_secrets`-Sessions verbinden sich direkt mit dem Provider, sodass das Gateway deren Session-Nutzung nicht beobachten kann.
 
-Die Realtime-Endpunkte sind standardmäßig aktiviert (`REALTIME_ENABLED=true`). Setzen Sie `REALTIME_ENABLED=false`, um sie zu deaktivieren:
+Die Realtime-Endpunkte sind standardmäßig aktiviert (`REALTIME_ENABLED=true`). Zum Deaktivieren `REALTIME_ENABLED=false` setzen:
 
 ```bash
 REALTIME_ENABLED=false
@@ -32,11 +32,11 @@ WebRTC-Calls werden für **OpenAI**, **xAI** (team-freigeschaltet) und **Azure O
 
 ### Sprache-zu-Sprache
 
-Verbinden Sie jeden OpenAI-Realtime-WebSocket-Client direkt mit `ws://<host>:8080/v1/realtime?model=<model>` und übergeben Sie Ihren Gateway-Key in `Authorization: Bearer <key>`.
+Jeder OpenAI-Realtime-WebSocket-Client lässt sich direkt mit `ws://<host>:8080/v1/realtime?model=<model>` verbinden; der Gateway-Key gehört in `Authorization: Bearer <key>`.
 
 ### Live-Sprachübersetzung
 
-Verbinden Sie sich mit `/v1/realtime/translations` (oder `/v1/realtime?intent=translation`) für Übersetzungsmodelle wie OpenAI `gpt-realtime-translate` oder Gemini `gemini-3.5-live-translate-preview`:
+Für Übersetzungsmodelle wie OpenAI `gpt-realtime-translate` oder Gemini `gemini-3.5-live-translate-preview` wird `/v1/realtime/translations` (oder `/v1/realtime?intent=translation`) verwendet:
 
 ```bash
 wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
@@ -51,7 +51,7 @@ OpenAI-Frames werden unverändert weitergeleitet, und GoModel übersetzt das Web
 
 ### Realtime-Transkription
 
-Verbinden Sie sich mit `/v1/realtime?intent=transcription&model=<model>`. GoModel fixiert das Transkriptionsmodell innerhalb der Session auf den angefragten `model`-Parameter und übersetzt providerspezifische Protokolle wie **ElevenLabs Scribe Realtime** (`scribe_v2_realtime`, `scribe_v3_live`) in standardmäßige OpenAI-Transkriptionsereignisse.
+Für die Transkription wird eine Verbindung zu `/v1/realtime?intent=transcription&model=<model>` aufgebaut. GoModel fixiert das Transkriptionsmodell innerhalb der Session auf den angefragten `model`-Parameter und übersetzt providerspezifische Protokolle wie **ElevenLabs Scribe Realtime** (`scribe_v2_realtime`, `scribe_v3_live`) in standardmäßige OpenAI-Transkriptionsereignisse.
 
 ## Nutzung und Abrechnung
 
@@ -59,4 +59,4 @@ Verbinden Sie sich mit `/v1/realtime?intent=transcription&model=<model>`. GoMode
 - **Fallback über Audiodauer**: Wenn ein WebSocket-Übersetzungs- oder Transkriptionsmodell keine Nutzungsereignisse liefert (wie etwa OpenAI-Übersetzungs-Sessions), misst GoModel das weitergeleitete Eingabe-Audio zum Eingabesatz pro Sekunde des Modells.
 - **WebRTC-Medien**: Da WebRTC-Audio Peer-to-Peer außerhalb des Gateways gestreamt wird, kann die Dauer von WebRTC-Übersetzungs- und Transkriptionsmedien nicht vom Gateway gemessen werden.
 
-Providerspezifische Ereignis-Mappings finden Sie unter [API-Endpunkte](/de/advanced/api-endpoints#realtime-übersetzungs-sessions), [Gemini](/de/providers/gemini#realtime-übersetzung) und [ElevenLabs](/de/providers/elevenlabs).
+Providerspezifische Ereignis-Mappings stehen unter [API-Endpunkte](/de/advanced/api-endpoints#realtime-übersetzungs-sessions), [Gemini](/de/providers/gemini#realtime-übersetzung) und [ElevenLabs](/de/providers/elevenlabs) zur Verfügung.
