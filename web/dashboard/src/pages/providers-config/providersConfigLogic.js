@@ -20,6 +20,7 @@ export const FIELD_PROXY_URL = "proxy_url";
 export const FIELD_SESSION_STICKY_KEYS = "session_sticky_keys";
 export const FIELD_BILLABLE = "billable";
 export const FIELD_BASE_URL = "base_url";
+export const FIELD_REFRESH_TOKEN = "refresh_token";
 export const FIELD_SERVICE_ACCOUNT_JSON = "service_account_json";
 export const FIELD_MODELS = "models";
 export const FIELD_MODELS_MODE = "models_mode";
@@ -43,6 +44,7 @@ const PROVIDER_CREDENTIAL_FIELD_NAMES = [
   FIELD_API_KEYS,
   FIELD_SESSION_STICKY_KEYS,
   FIELD_BASE_URL,
+  FIELD_REFRESH_TOKEN,
   "api_version",
   "backend",
   "auth_type",
@@ -80,6 +82,11 @@ function providerCredentialFields() {
     [FIELD_BASE_URL]: {
       label: m.providers_base_url(),
       control: "text",
+    },
+    [FIELD_REFRESH_TOKEN]: {
+      label: m.providers_refresh_token(),
+      control: "text",
+      hint: m.providers_refresh_token_hint(),
     },
     api_version: {
       label: m.providers_api_version(),
@@ -187,6 +194,7 @@ export function defaultProviderCredentialForm() {
     api_keys: [],
     session_sticky_keys: true,
     base_url: "",
+    refresh_token: "",
     api_version: "",
     backend: "",
     auth_type: "",
@@ -355,6 +363,9 @@ export function providerCredentialAuthLabel(row) {
   if (keyCount > 0) {
     return m.providers_keys_count({ count: keyCount });
   }
+  if (String((row && row.refresh_token) || "").trim()) {
+    return m.providers_refresh_token();
+  }
   if (
     String((row && row.service_account_json) || "").trim() ||
     String((row && row.service_account_json_base64) || "").trim() ||
@@ -486,6 +497,7 @@ export function providerCredentialRowToForm(row) {
     api_keys: providerCredentialKeysToRows(row && row.api_keys, perKey ? proxy : []),
     session_sticky_keys: !row || row.session_sticky_keys !== false,
     base_url: String((row && row.base_url) || ""),
+    refresh_token: String((row && row.refresh_token) || ""),
     api_version: String((row && row.api_version) || ""),
     backend: String((row && row.backend) || ""),
     auth_type: String((row && row.auth_type) || ""),

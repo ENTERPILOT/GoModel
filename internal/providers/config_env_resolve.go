@@ -26,6 +26,7 @@ var credentialEnvFields = map[providerEnvField]bool{
 	providerEnvFieldFederationRuleID:         true,
 	providerEnvFieldOrganizationID:           true,
 	providerEnvFieldWorkspaceID:              true,
+	providerEnvFieldRefreshToken:             true,
 }
 
 // resolveSetting resolves the secret references in a provider setting that is

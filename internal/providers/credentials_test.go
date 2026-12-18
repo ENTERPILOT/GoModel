@@ -517,3 +517,40 @@ func TestCredentialsService_SaveAndDeleteReturnWithinTheRefreshBudget(t *testing
 	assert.Nil(t, svc.registry.ProviderByName("ok"))
 	assert.NotNil(t, svc.registry.ProviderByName("hang"), "the hanging provider must still be registered for the delete's sweep")
 }
+
+func TestCredentialsServiceUpdateCredentialTokensPersistsAndRebuilds(t *testing.T) {
+	factory := NewProviderFactory()
+	factory.Add(Registration{
+		Type: "chatgpt",
+		New: func(_ ProviderConfig, opts ProviderOptions) core.Provider {
+			assert.NotNil(t, opts.TokenUpdater)
+			return &registryMockProvider{}
+		},
+		Discovery: DiscoveryConfig{
+			AllowAPIKeyless: true,
+			CredentialFields: []CredentialField{
+				{Name: CredentialFieldAPIKeys},
+				{Name: CredentialFieldRefreshToken},
+			},
+		},
+	})
+	store := newFakeCredentialStore()
+	store.rows["chatgpt"] = ManagedProviderCredential{Name: "chatgpt", Type: "chatgpt", APIKeys: []string{"old-access"}, RefreshToken: "old-refresh", Enabled: true}
+	service, err := NewCredentialsService(t.Context(), factory, NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.True(t, service.Installed("chatgpt"))
+
+	require.NoError(t, service.updateCredentialTokens(t.Context(), "chatgpt", "new-access", "new-refresh"))
+
+	stored, err := store.Get(t.Context(), "chatgpt")
+	require.NoError(t, err)
+	require.Equal(t, []string{"new-access"}, stored.APIKeys)
+	require.Equal(t, "new-refresh", stored.RefreshToken)
+	require.True(t, service.Installed("chatgpt"))
+}
+
+func TestCredentialsServiceUpdateCredentialTokensIgnoresMissingRow(t *testing.T) {
+	service, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, service.updateCredentialTokens(t.Context(), "declarative", "access", "refresh"))
+}

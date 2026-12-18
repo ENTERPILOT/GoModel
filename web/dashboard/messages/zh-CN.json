@@ -1587,6 +1587,8 @@
   "providers_default_value": "默认为 {value}",
   "providers_keys_count": "{count} 个密钥",
   "providers_service_account": "服务账号",
+  "providers_refresh_token": "刷新令牌",
+  "providers_refresh_token_hint": "与访问令牌配对；已保存的值会被掩码；保持星号不变即可保留已存储的值。",
   "providers_keyless": "无密钥",
   "providers_auto_discovered": "自动发现",
   "providers_models_count": "{count} 个模型",

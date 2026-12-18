@@ -708,6 +708,8 @@ providers:
   chatgpt:
     type: chatgpt
     api_key: "${CHATGPT_API_KEY}"
+    # Optional refresh token enables automatic access-token refresh.
+    # refresh_token: "${CHATGPT_REFRESH_TOKEN}"
     # models: [gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5]
 
   # GitHub Copilot subscription. The key is a GitHub OAuth token for the

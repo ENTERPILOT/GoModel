@@ -30,10 +30,16 @@ const codexSSE = "event: response.created\n" +
 
 // tokenWithAccount builds an unsigned JWT carrying the ChatGPT account claim.
 func tokenWithAccount(t *testing.T, accountID string) string {
+	return jwtWithExp(t, accountID, 1787235658)
+}
+
+// jwtWithExp builds an unsigned JWT carrying the ChatGPT account claim and the
+// expiry a test needs.
+func jwtWithExp(t *testing.T, accountID string, exp int64) string {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
 		accountIDClaim: map[string]string{"chatgpt_account_id": accountID},
-		"exp":          1787235658,
+		"exp":          exp,
 	})
 	require.NoError(t, err)
 
@@ -525,4 +531,75 @@ func TestAccountIDFromToken(t *testing.T) {
 			assert.Equal(t, tc.want, accountIDFromToken(tc.token))
 		})
 	}
+}
+
+func TestTokenSource_RefreshesExpiredAccessToken(t *testing.T) {
+	expired := jwtWithExp(t, "acct-old", 1)
+	refreshed := jwtWithExp(t, "acct-new", 1787235658)
+	srv, capture := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"`+refreshed+`","refresh_token":"new-refresh"}`)
+	})
+	source := newTokenSource(providers.ProviderConfig{
+		APIKey:       expired,
+		RefreshToken: "old-refresh",
+	}, providers.ProviderOptions{Name: "chatgpt"})
+	source.endpoint = srv.URL + "/oauth/token"
+
+	var updates []string
+	source.tokenUpdate = func(_ context.Context, name, accessToken, refreshToken string) error {
+		updates = append(updates, name+"\x1f"+accessToken+"\x1f"+refreshToken)
+		return nil
+	}
+
+	token, err := source.Token(context.Background(), false)
+	require.NoError(t, err)
+	assert.Equal(t, refreshed, token)
+	assert.Equal(t, refreshed, source.access)
+	assert.Equal(t, "new-refresh", source.refresh)
+	require.Len(t, updates, 1)
+	assert.Equal(t, "chatgpt\x1f"+refreshed+"\x1fnew-refresh", updates[0])
+
+	sent := capture.Last(t)
+	assert.Equal(t, "/oauth/token", sent.Path)
+	assert.Equal(t, codexOAuthClientID, sent.JSON(t)["client_id"])
+	assert.Equal(t, "refresh_token", sent.JSON(t)["grant_type"])
+	assert.Equal(t, "old-refresh", sent.JSON(t)["refresh_token"])
+}
+
+func TestStreamResponses_RefreshesAfterUnauthorized(t *testing.T) {
+	valid := tokenWithAccount(t, "acct-old")
+	refreshed := jwtWithExp(t, "acct-new", 1787235658)
+	srv, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"access_token":"`+refreshed+`","refresh_token":"new-refresh"}`)
+		case "/responses":
+			if r.Header.Get("Authorization") == "Bearer "+valid {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"error":{"message":"expired"}}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, codexSSE)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	provider := newTestProvider(valid, srv.URL, srv.Client(), llmclient.Hooks{})
+	provider.tokens.refresh = "old-refresh"
+	provider.tokens.endpoint = srv.URL + "/oauth/token"
+
+	stream, err := provider.StreamResponses(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: "hi"})
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+
+	require.Equal(t, 2, capture.Count())
+	sent := capture.Last(t)
+	assert.Equal(t, "/responses", sent.Path)
+	assert.Equal(t, "Bearer "+refreshed, sent.Header.Get("Authorization"))
+	assert.Equal(t, "acct-new", sent.Header.Get("chatgpt-account-id"))
 }

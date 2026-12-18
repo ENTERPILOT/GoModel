@@ -32,6 +32,10 @@ type RawProviderConfig struct {
 	ServiceAccountJSON       string `yaml:"service_account_json" export:"secret"`
 	ServiceAccountJSONBase64 string `yaml:"service_account_json_base64" export:"secret"`
 	GCPScope                 string `yaml:"gcp_scope"`
+	// RefreshToken is a short-lived access token's OAuth refresh token.
+	// Providers that consume refresh tokens use it to replace the expired
+	// access token automatically. It is empty for ordinary static API keys.
+	RefreshToken string `yaml:"refresh_token" export:"secret"`
 	// VertexLabels are Vertex AI request labels sent with every Gemini
 	// generateContent call so Cloud Billing can attribute the spend. Only the
 	// Vertex AI backend uses them; nil sends none. VERTEX_LABELS
