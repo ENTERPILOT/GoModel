@@ -78,7 +78,8 @@ Show defaults, explain when to change them, and include minimal examples when us
 Search applicable ADRs before changing docs, dashboard strings, or translated
 content. Follow the relevant language ADR; otherwise use best effort while
 preserving technical content. Update every affected locale in the same PR as the
-feature or source-text change.
+feature or source-text change, including its dashboard catalog, so available
+translations remain synchronized.
 
 ## Commit and PR Format
 
