@@ -1,6 +1,7 @@
 package nvidianim
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -27,6 +28,62 @@ func TestChatCompatibleContract(t *testing.T) {
 		Embeddings: true,
 	})
 	providertest.AssertNoNativeSurfaces(t, New(providers.ProviderConfig{APIKey: "nvapi-test"}, providers.ProviderOptions{}))
+}
+
+func TestChatCompletion_MapsReasoningToReasoningEffort(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+	provider := New(providers.ProviderConfig{APIKey: "nvapi-test", BaseURL: server.URL}, providers.ProviderOptions{})
+
+	_, err := provider.ChatCompletion(t.Context(), &core.ChatRequest{
+		Model:     "nvidia/nemotron-3.5-lightning-30b-a3b",
+		Messages:  []core.Message{{Role: "user", Content: "hi"}},
+		Reasoning: &core.Reasoning{Effort: "medium"},
+	})
+	require.NoError(t, err)
+
+	sent := capture.Last(t).JSON(t)
+	assert.NotContains(t, sent, "reasoning")
+	assert.Equal(t, "medium", sent["reasoning_effort"])
+}
+
+func TestChatCompletion_DropsEmptyReasoning(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+	provider := New(providers.ProviderConfig{APIKey: "nvapi-test", BaseURL: server.URL}, providers.ProviderOptions{})
+
+	_, err := provider.ChatCompletion(t.Context(), &core.ChatRequest{
+		Model:     "nvidia/nemotron-3.5-lightning-30b-a3b",
+		Messages:  []core.Message{{Role: "user", Content: "hi"}},
+		Reasoning: &core.Reasoning{Effort: " "},
+	})
+	require.NoError(t, err)
+
+	sent := capture.Last(t).JSON(t)
+	assert.NotContains(t, sent, "reasoning")
+	assert.NotContains(t, sent, "reasoning_effort")
+}
+
+func TestResponses_MapsReasoningAndDropsClientMetadata(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+	provider := New(providers.ProviderConfig{APIKey: "nvapi-test", BaseURL: server.URL}, providers.ProviderOptions{})
+
+	req := &core.ResponsesRequest{
+		Model:     "nvidia/nemotron-3.5-lightning-30b-a3b",
+		Input:     "hi",
+		Reasoning: &core.Reasoning{Effort: "high"},
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			"client_metadata": json.RawMessage(`{"trace":"secret"}`),
+			"x_trace":         json.RawMessage(`"keep"`),
+		}),
+	}
+	_, err := provider.Responses(t.Context(), req)
+	require.NoError(t, err)
+
+	sent := capture.Last(t).JSON(t)
+	assert.Equal(t, "/chat/completions", capture.Last(t).Path)
+	assert.NotContains(t, sent, "reasoning")
+	assert.Equal(t, "high", sent["reasoning_effort"])
+	assert.Nil(t, sent["client_metadata"])
+	assert.Equal(t, "keep", sent["x_trace"])
 }
 
 // NVIDIA's retrieval models reject an embeddings request without input_type,
