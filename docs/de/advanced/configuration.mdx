@@ -1,6 +1,6 @@
 ---
 title: "Konfiguration"
-description: "Konfigurieren Sie GoModel über Umgebungsvariablen, .env-Dateien oder config.yaml und erfahren Sie, welche Ebene Vorrang hat. Jede Einstellung hat einen Standardwert, GoModel funktioniert also ganz ohne Konfiguration."
+description: "GoModel über Umgebungsvariablen, .env-Dateien oder config.yaml konfigurieren und erkennen, welche Ebene Vorrang hat. Jede Einstellung hat einen Standardwert, GoModel funktioniert also ganz ohne Konfiguration."
 icon: "sliders-horizontal"
 keywords: ["Konfiguration", "configuration", "Umgebungsvariablen", "environment variables", ".env", "Einstellungen", "settings"]
 ---
@@ -9,9 +9,9 @@ keywords: ["Konfiguration", "configuration", "Umgebungsvariablen", "environment 
 
 GoModel folgt dem Prinzip guter Standardwerte. Die Standardeinstellungen sollen also ausreichen, um GoModel zu nutzen.
 
-## Wie überschreibe ich die Standardeinstellungen?
+## Überschreiben der Standardeinstellungen
 
-Wir verwenden eine dreistufige Konfigurations-Pipeline. Jede Einstellung hat einen sinnvollen Standardwert, sodass Sie den Server ganz ohne Konfiguration starten können.
+GoModel verwendet eine dreistufige Konfigurations-Pipeline. Jede Einstellung hat einen sinnvollen Standardwert, sodass sich der Server ganz ohne Konfiguration starten lässt.
 
 {/* Umgebungsvariablen (haben immer Vorrang) → config.yaml (optional) → Standardwerte im Code */}
 
@@ -22,10 +22,10 @@ flowchart LR
 ```
 
 <Tip>
-  Da GoModel ohne Konfigurationsdateien sofort einsatzbereit ist, können Sie es
+  Da GoModel ohne Konfigurationsdateien sofort einsatzbereit ist, lässt es sich
   in einer Minute ausprobieren.
 
-Starten Sie hier: [Schnellstart](/de/getting-started/quickstart)
+Zum Einstieg: [Schnellstart](/de/getting-started/quickstart)
 
 </Tip>
 
@@ -35,7 +35,7 @@ GoModel erkennt Provider automatisch anhand bekannter Umgebungsvariablen.
 
 ### 1. Umgebungsvariablen
 
-Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Variablen, um Standardwerte zu überschreiben.
+Der gängigste Weg, GoModel zu konfigurieren. Eine der folgenden Variablen überschreibt Standardwerte.
 
 #### Server
 
@@ -45,13 +45,13 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `BASE_PATH`          | Präfix des Mount-Pfads, zum Beispiel `/g`                   | `/`                    |
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
-| `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig; siehe [Präfix verwalteter Keys](#präfix-verwalteter-keys) | `sk_gom_`              |
 | `API_KEY_DELETION_POLICY` | Was das Deaktivieren eines [verwalteten Keys](/de/features/users) mit seinem Eintrag macht: `soft`, `soft-and-hide` oder `hard`; siehe [Löschrichtlinie für API-Keys](#löschrichtlinie-für-api-keys) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
 | `USER_PATH_HEADER`   | Header, über den `user_path`-Werte von Requests gelesen und geschrieben werden  | `X-GoModel-User-Path`  |
-| `SERVER_TRUSTED_PROXIES` | Netzwerke, in denen Ihre eigenen Proxys stehen; aktiviert Client-Adressen aus Headern | _(leer)_ |
+| `SERVER_TRUSTED_PROXIES` | Netzwerke, in denen eigene Proxys stehen; aktiviert Client-Adressen aus Headern | _(leer)_ |
 | `SERVER_CLIENT_IP_HEADER` | Header, in dem ein vertrauenswürdiger Proxy die Client-Adresse übergibt | `X-Forwarded-For` |
 | `SERVER_TRUSTED_HOPS` | Anzahl der Proxys zwischen Client und Gateway; `0` durchsucht stattdessen die Kette | `0` |
 | `SERVER_TLS_CERT_FILE` | PEM-Zertifikat, mit dem der Listener HTTPS ausliefert; zusammen mit dem Schlüssel setzen | _(leer, einfaches HTTP)_ |
@@ -81,19 +81,19 @@ greift daher nur, wenn der Socket des Clients so lange voll bleibt, niemals
 während ein langsames Modell nichts zu senden hat. Greift er, wird die
 Verbindung geschlossen, der Upstream-Request an den Provider abgebrochen und
 der Request-Log-Eintrag vermerkt `client_stalled`, auch wenn der Stream aus dem
-Response-Cache bedient wurde. Erhöhen Sie den Wert für Clients, die das Lesen
-eines Streams berechtigterweise länger als eine Minute pausieren; setzen Sie
-`0`, um ihn zu deaktivieren.
+Response-Cache bedient wurde. Ein höherer Wert ist für Clients sinnvoll, die
+das Lesen eines Streams berechtigterweise länger als eine Minute pausieren;
+`0` deaktiviert den Timeout.
 
 #### Client-Adressen hinter einem Proxy
 
 Jede Client-Adresse, die GoModel meldet – in Request-Log-Einträgen, Rate-Limit-Keys,
 Logs –, ist die Adresse der Verbindung, die das Gateway erreicht hat. Hinter
-einem Reverse Proxy zeigen daher alle den Proxy. Setzen Sie
-`SERVER_TRUSTED_PROXIES` auf die Netzwerke, in denen Ihre eigenen Proxys
-stehen, dann liest GoModel stattdessen den weitergeleiteten Client. Nichts gilt
-als vertrauenswürdig, bevor Sie es auflisten, nicht einmal Loopback, und
-Änderungen an diesen Einstellungen erfordern einen Neustart.
+einem Reverse Proxy zeigen daher alle den Proxy. Mit `SERVER_TRUSTED_PROXIES`
+auf die Netzwerke, in denen eigene Proxys stehen, liest GoModel stattdessen den
+weitergeleiteten Client. Nichts gilt als vertrauenswürdig, solange es nicht
+aufgelistet ist, nicht einmal Loopback, und Änderungen an diesen Einstellungen
+erfordern einen Neustart.
 
 ```bash
 SERVER_TRUSTED_PROXIES=10.42.0.0/16,loopback
@@ -106,15 +106,15 @@ Einträge sind CIDR-Netzwerke, einzelne Adressen (ein einzelner Host) oder ein P
 | `loopback` | `127.0.0.0/8`, `::1/128`                             |
 | `private`  | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7` |
 
-Verwenden Sie bevorzugt genau das Subnetz, in dem Ihr Proxy steht. `private`
-erlaubt jedem privaten Client, seine eigene weitergeleitete Adresse zu setzen.
-Das ist die falsche Wahl, wenn auch Ihre Clients private Adressen haben – ein
-Homelab, dessen Clients in `192.168.1.0/24` liegen und dessen Cluster in
-`10.42.0.0/16` läuft, sollte nur `10.42.0.0/16` auflisten.
+Bevorzugt wird genau das Subnetz, in dem der Proxy steht. `private` erlaubt
+jedem privaten Client, seine eigene weitergeleitete Adresse zu setzen. Das ist
+die falsche Wahl, wenn auch die Clients private Adressen haben – ein Homelab,
+dessen Clients in `192.168.1.0/24` liegen und dessen Cluster in `10.42.0.0/16`
+läuft, sollte nur `10.42.0.0/16` auflisten.
 
 Standardmäßig liest GoModel `X-Forwarded-For`, an das jeder Hop die von ihm
-gesehene Adresse anhängt, und erfasst den nächstgelegenen Hop, der nicht zu
-Ihren vertrauenswürdigen Netzwerken gehört: die letzte Adresse, die Ihre eigene
+gesehene Adresse anhängt, und erfasst den nächstgelegenen Hop, der nicht zu den
+vertrauenswürdigen Netzwerken gehört: die letzte Adresse, die die eigene
 Infrastruktur geschrieben hat, und zugleich die am weitesten entfernte, die ein
 Client nicht überschreiben kann. Ein Request von außerhalb der aufgelisteten
 Netzwerke, eine nicht parsebare Kette und eine Kette, die ausschließlich aus
@@ -132,37 +132,37 @@ Zwei Einstellungen ändern, wie der Header gelesen wird:
   `Forwarded`-Header nach RFC 7239 wird nicht unterstützt.
 - `SERVER_TRUSTED_HOPS` nimmt den `X-Forwarded-For`-Eintrag in einer festen
   Tiefe, statt die Kette zu durchsuchen – `1` ist der Eintrag ganz rechts, `2`
-  der davor. Verwenden Sie diese Einstellung, wenn Ihr Edge in einer bekannten
-  Tiefe sitzt, aber wechselnde Adressen nutzt, die Sie nicht aufzählen können.
-  Die Verbindung muss weiterhin aus einem vertrauenswürdigen Netzwerk kommen,
-  und eine Kette, die kürzer als die konfigurierte Tiefe ist, fällt auf die
+  der davor. Diese Einstellung passt, wenn das Edge in einer bekannten Tiefe
+  sitzt, aber wechselnde Adressen nutzt, die sich nicht aufzählen lassen. Die
+  Verbindung muss weiterhin aus einem vertrauenswürdigen Netzwerk kommen, und
+  eine Kette, die kürzer als die konfigurierte Tiefe ist, fällt auf die
   Verbindungsadresse zurück.
 
 Beide setzen `SERVER_TRUSTED_PROXIES` voraus; allein gesetzt führen sie zu
 einem Fehler beim Start, statt stillschweigend wirkungslos zu bleiben.
 
-Setzen Sie `GOMODEL_DEMO_MODE=true` für eine öffentliche oder gemeinsam
-genutzte Demo-Instanz. GoModel protokolliert dann beim Start und alle fünf
-Minuten eine Warnung, zeigt oben im Dashboard eine dauerhafte Warnung an und
-gibt `DEMO_MODE=on` über die freigegebene `/admin/runtime/config`-Response aus.
-Der Demo-Modus setzt den Speicher nicht zurück; planen Sie das separat im
-Deployment ein.
+Für eine öffentliche oder gemeinsam genutzte Demo-Instanz
+`GOMODEL_DEMO_MODE=true` setzen. GoModel protokolliert dann beim Start und alle
+fünf Minuten eine Warnung, zeigt oben im Dashboard eine dauerhafte Warnung an
+und gibt `DEMO_MODE=on` über die freigegebene `/admin/runtime/config`-Response
+aus. Der Demo-Modus setzt den Speicher nicht zurück; das lässt sich separat im
+Deployment einplanen.
 
 Der Demo-Modus umgeht auch nicht die Authentifizierung. Ein Log-Modus
 `managed_keys` beim Start bedeutet, dass der konfigurierte Speicher noch
 mindestens einen verwalteten Gateway-API-Key enthält, sodass Requests ein
 Bearer-Token erfordern, selbst wenn `GOMODEL_MASTER_KEY` leer ist. Deaktivierte
 oder abgelaufene verwaltete Keys lassen die Authentifizierung als
-Fail-Closed-Sicherheitsmaßnahme aktiv. Löschen Sie alle verwalteten Keys, um in
-den nicht authentifizierten Modus zurückzukehren, oder konfigurieren Sie einen
-Master-Key für die Wiederherstellung.
+Fail-Closed-Sicherheitsmaßnahme aktiv. Um in den nicht authentifizierten Modus
+zurückzukehren, sind alle verwalteten Keys zu löschen, alternativ lässt sich ein
+Master-Key für die Wiederherstellung konfigurieren.
 
 #### Master-Key deaktivieren
 
 Der Master-Key ist eine einzige globale Berechtigung: Wer ihn besitzt, ist
 gleichzeitig jeder Benutzer des Gateways. Sobald verwaltete Gateway-API-Keys
-ausgegeben sind, setzen Sie `MASTER_KEY_DISABLED=true`
-(`server.master_key_disabled` in YAML), um ihn stillzulegen. Dann bleiben diese
+ausgegeben sind, `MASTER_KEY_DISABLED=true` (`server.master_key_disabled` in
+YAML) setzen, um ihn stillzulegen. Dann bleiben diese
 Keys – zusammen mit einer eventuell betriebenen Authentifizierungserweiterung
 wie SSO – der einzige Zugang. User Paths, Budgets, Rate-Limits und
 Request-Logs pro Key gelten dann für jeden Request, einschließlich der Admin
@@ -176,29 +176,29 @@ GoModel verwirft einen konfigurierten Master-Key beim Start, sodass nichts ihn
 akzeptiert oder daraus ableitet: Er schlägt am Gateway fehl, an
 [`GET /v1/auth/verify`](/de/advanced/api-endpoints#key-verifizierung) und an
 `/admin`. Ein in der Umgebung oder in `config.yaml` verbliebener Key ist
-wirkungslos statt ein Fehler. Deshalb können Sie den Schalter gefahrlos
-umlegen, bevor Sie den Key entfernen.
+wirkungslos statt ein Fehler. Deshalb lässt sich der Schalter gefahrlos
+umlegen, bevor der Key entfernt wird.
 
 Deaktivieren ist nicht dasselbe, wie `GOMODEL_MASTER_KEY` leer zu lassen. Ein
 leerer Wert betreibt das Gateway ohne Authentifizierung und öffnet `/admin/*`,
 damit das Dashboard seinen ersten verwalteten Key anlegen kann. Sofern keine
 Authentifizierungserweiterung konfiguriert ist, bleibt `/admin/*` auch dann
 offen, wenn bereits verwaltete Keys existieren, und GoModel protokolliert
-währenddessen beim Start eine Sicherheitswarnung. Setzen Sie daher einen
-Master-Key oder deaktivieren Sie ihn, sobald der erste Key mit
-Dashboard-Zugriff ausgegeben ist. Ein deaktivierter Master-Key schlägt
-dagegen geschlossen fehl (Fail-Closed): Jeder Request benötigt Zugangsdaten,
-und die Admin API bleibt hinter Zugangsdaten mit Dashboard-Zugriff. Geben Sie
-diese Zugangsdaten aus, bevor Sie den Schalter umlegen – ohne Master-Key, ohne
-verwalteten Key und ohne Authentifizierungserweiterung lehnt das Gateway jeden
-Request ab und protokolliert beim Start eine entsprechende Warnung.
+währenddessen beim Start eine Sicherheitswarnung. Deshalb sollte ein Master-Key
+gesetzt oder deaktiviert werden, sobald der erste Key mit Dashboard-Zugriff
+ausgegeben ist. Ein deaktivierter Master-Key schlägt dagegen geschlossen fehl
+(Fail-Closed): Jeder Request benötigt Zugangsdaten, und die Admin API bleibt
+hinter Zugangsdaten mit Dashboard-Zugriff. Diese Zugangsdaten müssen ausgegeben
+sein, bevor der Schalter umgelegt wird – ohne Master-Key, ohne verwalteten Key
+und ohne Authentifizierungserweiterung lehnt das Gateway jeden Request ab und
+protokolliert beim Start eine entsprechende Warnung.
 
 #### Präfix verwalteter Keys
 
-Standardmäßig beginnen verwaltete Keys mit `sk_gom_`. Setzen Sie `AUTH_KEY_PREFIX`
-(`server.auth_key_prefix` in YAML), um sie mit Ihrer eigenen Marke zu versehen
-oder an das Key-Format Ihrer Organisation bzw. an die Muster Ihres
-Secret-Scanners anzupassen:
+Standardmäßig beginnen verwaltete Keys mit `sk_gom_`. Mit `AUTH_KEY_PREFIX`
+(`server.auth_key_prefix` in YAML) lässt sich ein eigenes Präfix setzen, das zur
+eigenen Marke, zum Key-Format der Organisation oder zu den Mustern des
+Secret-Scanners passt:
 
 ```bash
 AUTH_KEY_PREFIX=sk-acme-
@@ -222,10 +222,10 @@ was mit seinem Eintrag geschieht:
 | `soft-and-hide` | bleibt              | nicht aufgeführt                        |
 | `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
 
-Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+Für eine nachvollziehbare Key-Historie bleibt der Standard `soft`.
 `soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
 `GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
-erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+erscheinen sie wieder. `hard` ist die Wahl, wenn widerrufene Keys nicht
 aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
 
 ```bash
@@ -247,16 +247,16 @@ Mit `hard`:
   Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
   Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
   solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
-  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
-  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
-  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
+  beibehalten, und ein erneutes Löschen liefert `409 auth_key_last_key`. Zum
+  Entfernen zuerst einen neuen Key erstellen oder `GOMODEL_MASTER_KEY` setzen
+  und das Gateway neu starten.
 
 #### HTTPS ausliefern
 
-Lassen Sie die `SERVER_TLS_*`-Einstellungen leer, um hinter einem Proxy, der TLS
-terminiert, einfaches HTTP auszuliefern. Setzen Sie Zertifikat und Schlüssel
-(`server.tls_cert_file` und `server.tls_key_file` in YAML), wenn Clients sich
-direkt mit dem Gateway verbinden:
+Die `SERVER_TLS_*`-Einstellungen bleiben leer, um hinter einem Proxy, der TLS
+terminiert, einfaches HTTP auszuliefern. Zertifikat und Schlüssel
+(`server.tls_cert_file` und `server.tls_key_file` in YAML) setzen, wenn Clients
+sich direkt mit dem Gateway verbinden:
 
 ```yaml
 server:
@@ -272,16 +272,16 @@ bisherige. Eine rotierte Client-CA gilt ab dem nächsten TLS-Handshake; offene
 Verbindungen behalten den Zugriff, den sie erhalten haben. Nur eine Hälfte des
 Paars zu setzen oder eine beim Start fehlende
 oder ungültige Datei ist ein Fehler. Die Einstellungen erwarten Dateipfade,
-keine PEM-Inhalte; ein Wert mit PEM wird abgelehnt. Sie akzeptieren
-`${env:...}`-Referenzen; `${file:...}` liefert den Inhalt einer Datei, nutzen Sie
-es also nur für eine Datei, die einen Pfad enthält. Diese Einstellungen betreffen
-nur eingehende Verbindungen; das [Vertrauen für ausgehendes
+keine PEM-Inhalte; ein Wert mit PEM wird abgelehnt. `${env:...}`-Referenzen
+werden akzeptiert; `${file:...}` liefert den Inhalt einer Datei und ist daher
+nur für eine Datei mit einem Pfad gedacht. Diese Einstellungen betreffen nur
+eingehende Verbindungen; das [Vertrauen für ausgehendes
 TLS](#vertrauen-für-ausgehendes-tls) wird separat konfiguriert. Ein Beispiel mit
-cert-manager finden Sie im [Produktionsleitfaden](/de/guides/production#natives-tls).
+cert-manager steht im [Produktionsleitfaden](/de/guides/production#natives-tls).
 
 #### MCP Gateway
 
-Den vollständigen Leitfaden finden Sie unter [MCP Gateway](/de/features/mcp-gateway).
+Der vollständige Leitfaden steht unter [MCP Gateway](/de/features/mcp-gateway).
 
 | Variable      | Beschreibung                                                                                                                      | Standardwert            |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
@@ -300,7 +300,7 @@ unten.
 
 | Variable     | Beschreibung                                                                                                                                                                       | Standardwert              |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `LOG_FORMAT` | `text` für farbige, menschenlesbare Ausgabe, `json` für strukturierte Logs. Ohne Wert wird automatisch erkannt: Text auf einem TTY, sonst JSON. Erzwingen Sie `json` in Produktiv-, CloudWatch-, Datadog- und GCP-Umgebungen. | _(automatische Erkennung)_      |
+| `LOG_FORMAT` | `text` für farbige, menschenlesbare Ausgabe, `json` für strukturierte Logs. Ohne Wert wird automatisch erkannt: Text auf einem TTY, sonst JSON. In Produktiv-, CloudWatch-, Datadog- und GCP-Umgebungen `json` erzwingen. | _(automatische Erkennung)_      |
 | `LOG_LEVEL`  | Minimales Log-Level: `debug`, `info`, `warn`, `error`. Die Aliasse `dbg`, `inf`, `warning`, `err` werden ebenfalls akzeptiert.                                                                    | `info`               |
 
 #### Cache
@@ -321,7 +321,7 @@ unten.
 | `RESPONSE_CACHE_PARTITION_BY_USER_PATH` | Gibt jedem effektiven `user_path` eigene Einträge im exakten und semantischen Cache | `false` |
 
 <Tip>
-  Unter [Cache](/de/features/cache) finden Sie das Verhalten des exakten Caches,
+  [Cache](/de/features/cache) beschreibt das Verhalten des exakten Caches,
   Response-Header, Analytics-Endpunkte sowie die Partitionierung nach `user_path`
   und die Grenzen ihrer Isolation.
 </Tip>
@@ -356,9 +356,9 @@ Der Speicher wird gemeinsam von Request-Logging, Nutzungserfassung und künftige
   einheitlich Unix-Sekunden, und der erste Start konvertiert die Spalte direkt
   in der Datenbank. Eine manuelle Migration ist nicht nötig, aber die Änderung
   ist nicht umkehrbar: Ein älteres Binary, das gegen eine konvertierte
-  Datenbank gestartet wird, startet nicht. Erstellen Sie vor dem Upgrade ein
-  Backup, falls Sie eventuell zurückrollen müssen, und rollen Sie zurück, indem
-  Sie dieses Backup wiederherstellen, nicht indem Sie das Binary austauschen.
+  Datenbank gestartet wird, startet nicht. Erstelle vor dem Upgrade ein
+  Backup, falls du eventuell zurückrollen musst, und rolle zurück, indem du
+  dieses Backup wiederherstellst, nicht indem du das Binary austauschst.
   Workflow-Werte für `created_at` werden auf ganze Sekunden abgerundet und in
   UTC dargestellt. SQLite- und MongoDB-Deployments sind nicht betroffen.
 </Warning>
@@ -367,7 +367,7 @@ Der Speicher wird gemeinsam von Request-Logging, Nutzungserfassung und künftige
 
 Mediendateien – die Audio- und Bilddaten, die für das Request-Log erfasst werden,
 wenn `LOGGING_LOG_AUDIO_BODIES` oder `LOGGING_LOG_IMAGE_BODIES` aktiv ist –
-werden außerhalb der Datenbank abgelegt. Ihre Metadaten liegen im oben
+werden außerhalb der Datenbank abgelegt. Die Metadaten liegen im oben
 beschriebenen Speicher-Backend; nur die Bytes landen hier. So sind sie in der
 Größe nie begrenzt, und die Datenbank bleibt klein. Siehe
 [ADR-0013](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0013-media-storage.md).
@@ -379,8 +379,8 @@ Größe nie begrenzt, und die Datenbank bleibt klein. Siehe
 
 Der Standardpfad folgt der SQLite-Regel: `./data/media`, wenn neben dem Prozess
 ein `./data`-Verzeichnis existiert, andernfalls das benutzerspezifische
-Datenverzeichnis des Betriebssystems. Binden Sie in Containern dort ein Volume
-ein; bei mehreren Replikas verwenden Sie einen gemeinsamen Mount (EFS, einen
+Datenverzeichnis des Betriebssystems. Binde in Containern dort ein Volume
+ein; bei mehreren Replikas verwende einen gemeinsamen Mount (EFS, einen
 S3-FUSE-Mount), damit jede Instanz jede Datei ausliefern kann. Dateien werden so
 lange aufbewahrt wie die Request-Log-Einträge, die auf sie verweisen
 (`LOGGING_RETENTION_DAYS`), und durch einen stündlichen Bereinigungslauf
@@ -405,8 +405,8 @@ entfernt.
 | `LOGGING_RETENTION_DAYS`          | Automatisches Löschen nach N Tagen (0 = nie)     | `30`    |
 
 Request-Log-Einträge enthalten die Client-Adresse, die das Gateway ermittelt hat.
-Hinter einem Reverse Proxy ist das der Proxy, bis Sie dessen Netzwerk in
-`SERVER_TRUSTED_PROXIES` eintragen – siehe [Client-Adressen hinter einem
+Hinter einem Reverse Proxy ist das der Proxy, bis dessen Netzwerk in
+`SERVER_TRUSTED_PROXIES` eingetragen ist – siehe [Client-Adressen hinter einem
 Proxy](/de/advanced/configuration#client-adressen-hinter-einem-proxy).
 
 Echtzeit-Vorschauen im Dashboard und persistierte Request-Logs sind getrennte
@@ -423,12 +423,12 @@ gespeicherte Logs sichtbar sind.
   Erweiterung und baut den Index beim Start auf, sofern seine Datenbankrolle das
   darf. Andernfalls funktioniert die Suche weiterhin, durchsucht aber jeden
   Eintrag im gewählten Datumsbereich. Um sie für eine eingeschränkte Rolle zu
-  aktivieren, führen Sie einmalig `CREATE EXTENSION pg_trgm;` als Superuser aus
-  und starten Sie GoModel neu.
+  aktivieren, führe einmalig `CREATE EXTENSION pg_trgm;` als Superuser aus
+  und starte GoModel neu.
 </Note>
 
 <Tip>
-  Wählen Sie bei großen Request-Log-Tabellen neben dem Suchfeld der Seite „Anfragen“ im
+  Wähle bei großen Request-Log-Tabellen neben dem Suchfeld der Seite „Anfragen“ im
   Dashboard ein Feld statt **Alle Felder**. **Nutzerpfad** und **Modell** finden
   Werte, die mit der Eingabe beginnen (Groß-/Kleinschreibung zählt, `voxina`
   findet also `/voxinate/events/…`; **Modell** prüft das angefragte und das
@@ -456,9 +456,9 @@ gespeicherte Logs sichtbar sind.
   Client-Body im Request-Log-Eintrag. So lässt sich eine Kette von Änderungen Schritt
   für Schritt nachvollziehen. `LOGGING_LOG_GUARDRAIL_STEPS` steuert diese
   Erfassung pro Schritt (die Request-Bodys werden außerhalb des Request-Pfads
-  kodiert): Schalten Sie es ab, um die Änderungen einer Kette als eine einzige
+  kodiert): Schalte es ab, um die Änderungen einer Kette als eine einzige
   Revision mit dem weitergeleiteten Request zu erfassen, ohne Snapshots pro
-  Schritt. Wenn Sie `LOGGING_LOG_REVISION_BODIES` deaktivieren, bleiben die
+  Schritt. Wird `LOGGING_LOG_REVISION_BODIES` deaktiviert, bleiben die
   Revisions-Metadaten (Name des Rewriters, Bytegrößen, eingesparte Tokens,
   Details der Änderung) erhalten, die zusätzlichen Body-Kopien entfallen aber.
   Das halbiert den Request-Log-Speicher pro umgeschriebenem Request ungefähr.
@@ -545,7 +545,7 @@ Budgetverwaltung und protokolliert eine Warnung.
 
 `SET_BUDGET_<PATH>` unterstützt die Standardzeiträume `hourly`, `daily`,
 `weekly` und `monthly`. Das Suffix `<PATH>` wird in Kleinbuchstaben
-umgewandelt; verwenden Sie doppelte Unterstriche (`__`) zwischen
+umgewandelt; verwende doppelte Unterstriche (`__`) zwischen
 Pfadsegmenten, während einfache Unterstriche innerhalb eines Segments bleiben.
 Zum Beispiel konfiguriert `SET_BUDGET_TEAM__ALPHA__SERVICE="daily=10"` den Pfad
 `/team/alpha/service` und `SET_BUDGET_TEAM_ALPHA="daily=10"` den Pfad
@@ -558,23 +558,23 @@ Provider-Konvention, sodass `SET_PROVIDER_BUDGET_OPENAI_PROD` den Provider
 `SET_BUDGET_="monthly=500"` bezeichnet eine Umgebungsvariable mit dem
 wörtlichen Namen `SET_BUDGET_`, die den Root-Pfad `/` konfiguriert. POSIX
 erlaubt diesen Namen, manche Shells und Orchestratoren, darunter einige
-Kubernetes-Validatoren, lehnen ihn jedoch möglicherweise ab. Verwenden Sie
-YAML oder das Dashboard, wenn Ihre Umgebung ihn nicht setzen kann.
+Kubernetes-Validatoren, lehnen ihn jedoch möglicherweise ab. Verwende
+YAML oder das Dashboard, wenn die Umgebung ihn nicht setzen kann.
 
 Hinweis zur Migration: Die Budgetverwaltung hängt von der Nutzungserfassung
 ab. Bei `USAGE_ENABLED=false` startet GoModel mit deaktivierten Budgets und
 protokolliert eine Warnung, selbst wenn `BUDGETS_ENABLED=true` gesetzt ist.
-Setzen Sie sowohl `USAGE_ENABLED=true` als auch `BUDGETS_ENABLED=true`, um
+Setze sowohl `USAGE_ENABLED=true` als auch `BUDGETS_ENABLED=true`, um
 Budgets durchzusetzen.
 
-Unter [Budgets](/de/features/budgets) finden Sie YAML-Beispiele, Zeiträume,
+Siehe [Budgets](/de/features/budgets) für YAML-Beispiele, Zeiträume,
 Zuordnungsregeln und die Durchsetzung in Workflows.
 
 #### Metriken
 
 <Note>
-  Die Prometheus-Unterstützung ist **experimentell**. Details finden Sie im
-  [Leitfaden zu Prometheus-Metriken](/de/guides/prometheus-metrics).
+  Die Prometheus-Unterstützung ist **experimentell**. Siehe
+  [Leitfaden zu Prometheus-Metriken](/de/guides/prometheus-metrics) für Details.
 </Note>
 
 | Variable           | Beschreibung                              | Standardwert    |
@@ -616,11 +616,26 @@ Diese Einstellungen steuern die Timeouts für Upstream-API-Requests an LLM-Provi
 | `HTTP_TIMEOUT`                 | Gesamt-Timeout eines Requests in Sekunden           | `600` (10 min) |
 | `HTTP_RESPONSE_HEADER_TIMEOUT` | Wartezeit auf Response-Header in Sekunden | `600` (10 min) |
 | `HTTP_STREAM_IDLE_TIMEOUT`     | Längste Pause in Sekunden, die ein Stream nach Eintreffen der ersten Bytes einlegen darf; `0` deaktiviert | `300` (5 min) |
+| `HTTP_MAX_IDLE_CONNS_PER_HOST` | Leerlauf-Keep-alive-Verbindungen, die jeder Provider zu seinem Upstream offen hält; `0` oder weniger verwendet den Standard | `512` |
+
+`HTTP_MAX_IDLE_CONNS_PER_HOST` ist für HTTP/1.1-Upstreams relevant, etwa
+selbst gehostetes vLLM, Ollama oder llm-d, die eine Verbindung pro
+gleichzeitigem Request verwenden. Über dem Limit werden zusätzliche
+Verbindungen nach jeder Response geschlossen und beim nächsten Request neu
+geöffnet. Erhöhe den Wert, wenn ein einzelner Provider regelmäßig mehr
+gleichzeitige Requests bedient als das Limit erlaubt. HTTP/2-Provider
+multiplexen Requests über wenige Verbindungen und sind nicht betroffen; ihre
+Verbindungen werden nach 15 Sekunden Stille gepingt, damit eine verwaiste
+Verbindung geschlossen wird, statt Requests zu blockieren.
+
+Um einem Modell oder Redirect einen anderen `HTTP_TIMEOUT` oder
+`HTTP_RESPONSE_HEADER_TIMEOUT` zu geben, siehe
+[Upstream-Timeouts setzen](/de/features/virtual-models#upstream-timeouts-setzen).
 
 Ein Stream, der länger als `HTTP_STREAM_IDLE_TIMEOUT` still bleibt, wird mit
 einem `504`-Provider-Fehler geschlossen, statt bis `HTTP_TIMEOUT` zu hängen.
 Die Wartezeit auf das erste Token zählt nicht mit, langsame Reasoning-Modelle
-sind also nicht betroffen. Erhöhen Sie den Wert nur für einen Provider, der
+sind also nicht betroffen. Erhöhe den Wert nur für einen Provider, der
 mitten im Stream berechtigterweise minutenlang pausiert.
 
 Die Standardvariablen `HTTP_PROXY`, `HTTPS_PROXY` und `NO_PROXY` gelten für
@@ -651,13 +666,13 @@ und Redis über `rediss://` vertraut dem Systemspeicher.
 Eine fehlende oder nicht lesbare Datei ist ein Startfehler, sodass ein Tippfehler
 im Pfad nicht stillschweigend dazu führt, dass nichts zusätzlich vertraut wird.
 Bei einem [Reload der Konfiguration](/de/advanced/cli#konfiguration-neu-laden)
-werden die Dateien neu gelesen, aber nicht überwacht. Führen Sie nach dem
-Rotieren also einen Reload oder Neustart aus. Ein vollständiges Beispiel
-finden Sie im [Produktionsleitfaden](/de/guides/production#private-cas-und-proxys).
+werden die Dateien neu gelesen, aber nicht überwacht. Führe nach dem
+Rotieren also einen Reload oder Neustart aus. Ein vollständiges Beispiel ist im
+[Produktionsleitfaden](/de/guides/production#private-cas-und-proxys).
 
 #### API-Keys der Provider
 
-Setzen Sie diese Variablen, um Provider automatisch zu registrieren. Keine YAML-Konfiguration erforderlich.
+Setze diese Variablen, um Provider automatisch zu registrieren. Keine YAML-Konfiguration erforderlich.
 
 | Variable             | Provider                                           |
 | -------------------- | -------------------------------------------------- |
@@ -683,7 +698,7 @@ Setzen Sie diese Variablen, um Provider automatisch zu registrieren. Keine YAML-
 | `LLAMACPP_BASE_URL`  | llama.cpp llama-server / LM Studio (kein API-Key nötig, sofern nicht mit `--api-key` gestartet) |
 | `LLMD_BASE_URL`      | llm-d Router/EPP (kein API-Key nötig, sofern dessen Gateway keinen verlangt) |
 
-Die meisten Provider können über `<PROVIDER>_BASE_URL` (zum Beispiel `OPENAI_BASE_URL`) eine eigene Base-URL verwenden. Chutes AI verwendet standardmäßig `https://llm.chutes.ai/v1`; dies lässt sich mit `CHUTES_BASE_URL` überschreiben. DeepSeek verwendet standardmäßig `https://api.deepseek.com`; setzen Sie `DEEPSEEK_BASE_URL` nur für einen kompatiblen Proxy oder einen alternativen DeepSeek-Endpunkt. OpenRouter verwendet standardmäßig `https://openrouter.ai/api/v1`; dies lässt sich mit `OPENROUTER_BASE_URL` überschreiben. Kilo AI verwendet standardmäßig `https://api.kilo.ai/api/gateway`; dies lässt sich mit `KILO_BASE_URL` überschreiben. Eden AI verwendet standardmäßig `https://api.edenai.run/v3`; dies lässt sich mit `EDENAI_BASE_URL` überschreiben. Z.ai verwendet standardmäßig `https://api.z.ai/api/paas/v4`; setzen Sie `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` für den Endpunkt des GLM Coding Plan. SGLang verwendet standardmäßig `http://localhost:30000/v1`, wenn `SGLANG_API_KEY` gesetzt ist; Deployments ohne Key sollten `SGLANG_BASE_URL` jedoch explizit setzen, um den Provider zu registrieren. vLLM folgt demselben Muster mit `http://localhost:8000/v1`. Für llama.cpp ist `LLAMACPP_BASE_URL` immer erforderlich (der Standardport von llama-server kollidiert mit GoModels eigenem Port 8080, daher gibt es keinen Standardwert); `LLAMACPP_API_KEY` ist optional. llm-d hat keinen universellen Endpunkt, daher ist `LLMD_BASE_URL` immer erforderlich; `LLMD_API_KEY` ist optional. Azure verwendet `AZURE_BASE_URL` für die Base-URL seines Deployments und akzeptiert optional `AZURE_API_VERSION` zum Überschreiben; andernfalls gilt für Deployment-URLs standardmäßig `2024-10-21`, für `/openai/v1`-URLs (Azure AI Foundry) wird keine Version gesendet. Oracle erfordert `ORACLE_BASE_URL`, weil sein OpenAI-kompatibler Endpunkt regionsspezifisch ist.
+Die meisten Provider können über `<PROVIDER>_BASE_URL` (zum Beispiel `OPENAI_BASE_URL`) eine eigene Base-URL verwenden. Chutes AI verwendet standardmäßig `https://llm.chutes.ai/v1`; dies lässt sich mit `CHUTES_BASE_URL` überschreiben. DeepSeek verwendet standardmäßig `https://api.deepseek.com`; setze `DEEPSEEK_BASE_URL` nur für einen kompatiblen Proxy oder einen alternativen DeepSeek-Endpunkt. OpenRouter verwendet standardmäßig `https://openrouter.ai/api/v1`; dies lässt sich mit `OPENROUTER_BASE_URL` überschreiben. Kilo AI verwendet standardmäßig `https://api.kilo.ai/api/gateway`; dies lässt sich mit `KILO_BASE_URL` überschreiben. Eden AI verwendet standardmäßig `https://api.edenai.run/v3`; dies lässt sich mit `EDENAI_BASE_URL` überschreiben. Z.ai verwendet standardmäßig `https://api.z.ai/api/paas/v4`; setze `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` für den Endpunkt des GLM Coding Plan. SGLang verwendet standardmäßig `http://localhost:30000/v1`, wenn `SGLANG_API_KEY` gesetzt ist; Deployments ohne Key sollten `SGLANG_BASE_URL` jedoch explizit setzen, um den Provider zu registrieren. vLLM folgt demselben Muster mit `http://localhost:8000/v1`. Für llama.cpp ist `LLAMACPP_BASE_URL` immer erforderlich (der Standardport von llama-server kollidiert mit GoModels eigenem Port 8080, daher gibt es keinen Standardwert); `LLAMACPP_API_KEY` ist optional. llm-d hat keinen universellen Endpunkt, daher ist `LLMD_BASE_URL` immer erforderlich; `LLMD_API_KEY` ist optional. Azure verwendet `AZURE_BASE_URL` für die Base-URL seines Deployments und akzeptiert optional `AZURE_API_VERSION` zum Überschreiben; andernfalls gilt für Deployment-URLs standardmäßig `2024-10-21`, für `/openai/v1`-URLs (Azure AI Foundry) wird keine Version gesendet. Oracle erfordert `ORACLE_BASE_URL`, weil sein OpenAI-kompatibler Endpunkt regionsspezifisch ist.
 
 Jeder Provider-Typ akzeptiert außerdem über `<PROVIDER>_MODELS` eine
 kommagetrennte Liste konfigurierter Modelle, zum Beispiel
@@ -701,40 +716,40 @@ etwa für Speech-to-Text. In YAML liefert
 <Warning>
 **Breaking Change:** Früher war `fallback` der Standard. Provider mit einer
 konfigurierten Liste bieten jetzt nur diese Modelle an, andere Modelle liefern
-404. Unter [Modellmodi](/de/advanced/config-yaml#modellmodi) steht, wie Sie das bisherige Verhalten
-wiederherstellen.
+404. Unter [Modellmodi](/de/advanced/config-yaml#modellmodi) steht, wie sich das bisherige Verhalten
+wiederherstellen lässt.
 </Warning>
 
 `GET /v1/models` listet standardmäßig Provider-qualifizierte IDs
-(`openai/gpt-5`). Setzen Sie `UNQUALIFIED_MODEL_IDS_AT_MODELS_ENDPOINT=true`
+(`openai/gpt-5`). Setze `UNQUALIFIED_MODEL_IDS_AT_MODELS_ENDPOINT=true`
 (YAML: `models.unqualified_model_ids_at_models_endpoint`), um stattdessen
 reine Modell-IDs (`gpt-5`) aufzulisten – für Clients, die das angeforderte
 Modell gegen die Liste prüfen und nur einfache Namen kennen. Einschränkung:
 Wenn zwei Provider dieselbe Modell-ID anbieten, wird nur der Provider
 aufgelistet, an den ein nicht qualifizierter Request geroutet wird (der zuerst
-registrierte). Binden Sie einen Namen mit einem
+registrierte). Binde einen Namen mit einem
 [virtuellen Modell](/de/features/virtual-models#reine-modell-ids-auflisten) an einen
 bestimmten Provider, zum Beispiel `source: gpt-5` mit `target: azure/gpt-5`.
 
-Jedes Provider-Modell ist standardmäßig verfügbar. Setzen Sie
+Jedes Provider-Modell ist standardmäßig verfügbar. Setze
 `MODELS_ENABLED_BY_DEFAULT=false` (YAML: `models.enabled_by_default`), um
 stattdessen einen expliziten Freigabeeintrag in
 [virtuellen Modellen](/de/features/virtual-models#standardmäßige-verfügbarkeit-von-modellen)
 zu verlangen: Requests für andere Modelle schlagen dann mit
 `400 model_access_denied` fehl, und die Modelle erscheinen nicht in
 `GET /v1/models`. Um Provider-Modelle in `GET /v1/models` auszublenden, sie aber
-routbar zu lassen, setzen Sie `KEEP_ONLY_ALIASES_AT_MODELS_ENDPOINT=true`
+routbar zu lassen, setze `KEEP_ONLY_ALIASES_AT_MODELS_ENDPOINT=true`
 (YAML: `models.keep_only_aliases_at_models_endpoint`); der Endpunkt listet dann
 nur aktivierte Redirects virtueller Modelle.
 
 Um das Modellangebot eines Providers einzugrenzen, statt es Modell für Modell
-aufzulisten, verwenden Sie `<PROVIDER>_MODEL_FILTER_INCLUDE`,
+aufzulisten, verwende `<PROVIDER>_MODEL_FILTER_INCLUDE`,
 `<PROVIDER>_MODEL_FILTER_EXCLUDE` und
 `<PROVIDER>_MODEL_FILTER_MAX_PRICE_PER_MTOK` (YAML:
 `providers.<name>.model_filter`). Siehe
 [Modelle eines Providers filtern](/de/advanced/config-yaml#modelle-eines-providers-filtern).
 
-Setzen Sie `MODELS_VLLM_DISCOVERY_COMPAT=true` (YAML:
+Setze `MODELS_VLLM_DISCOVERY_COMPAT=true` (YAML:
 `models.vllm_discovery_compat`), wenn ein Client Modelle nur von einer
 vLLM-Runtime erkennt. Der `vllm`-Provider von OpenCode ist ein Beispiel: Er
 fragt `/health` und `/v1/models` ab und verwirft jeden Eintrag, dessen
@@ -759,9 +774,9 @@ Runtime ihr Limit nicht meldet, erscheint mit `owned_by: "vllm"` und
 `max_model_len: 0`. Null bedeutet, dass das Limit unbekannt ist, nicht dass der
 Eintrag unvollständig ist: Das Feld wird nie weggelassen, weil diese Clients die
 ganze Liste gegen ein Schema prüfen, in dem es Pflicht ist. Fehlt es bei einem
-Eintrag, schlägt die Antwort fehl und alle anderen Modelle verschwinden mit. Ein
+Eintrag, schlägt die Antwort fehl und alle anderen Modelle verschwinden ebenfalls. Ein
 Client, der den Wert nur liest, wenn er positiv ist, behält seinen eigenen
-Standard. Um das echte Fenster anzugeben, deklarieren Sie es am Modell:
+Standard. Um das echte Fenster anzugeben, deklariere es am Modell:
 
 ```yaml
 providers:
@@ -775,10 +790,10 @@ providers:
           context_window: 32768
 ```
 
-Weitere Felder eines Eintrags finden Sie unter
-[Modellmetadaten](/de/advanced/model-metadata).
+Weitere Felder eines Eintrags sind unter
+[Modellmetadaten](/de/advanced/model-metadata) beschrieben.
 
-Für OpenRouter sendet GoModel außerdem standardmäßige Attribution-Header, sofern der Request sie nicht bereits setzt. Überschreiben Sie diese Standardwerte mit `OPENROUTER_SITE_URL` und `OPENROUTER_APP_NAME`.
+Für OpenRouter sendet GoModel außerdem standardmäßige Attribution-Header, sofern der Request sie nicht bereits setzt. Überschreibe diese Standardwerte mit `OPENROUTER_SITE_URL` und `OPENROUTER_APP_NAME`.
 
 ### 2. `.env`-Datei
 
@@ -792,7 +807,7 @@ OPENAI_API_KEY=sk-...
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Kopieren Sie `.env.template` nach `.env` und kommentieren Sie die benötigten Werte ein:
+Kopiere `.env.template` nach `.env` und entferne die Kommentarzeichen vor den benötigten Werten:
 
 ```bash
 cp .env.template .env
@@ -806,21 +821,21 @@ cp .env.template .env
 
 ### 3. Konfigurationsdatei (YAML)
 
-Für komplexere Setups können Sie eine optionale YAML-Konfigurationsdatei verwenden. GoModel sucht sie an zwei Orten (in dieser Reihenfolge):
+Für komplexere Setups lässt sich eine optionale YAML-Konfigurationsdatei verwenden. GoModel sucht sie an zwei Orten (in dieser Reihenfolge):
 
 1. `config/config.yaml`
 2. `config.yaml`
 
-Wenn Sie überlegen, ob Sie YAML überhaupt brauchen, lesen Sie
+Zum Abwägen, ob YAML überhaupt benötigt wird, siehe
 [config.yaml](/de/advanced/config-yaml).
 
-Kopieren Sie für den Einstieg das Beispiel:
+Kopiere für den Einstieg das Beispiel:
 
 ```bash
 cp config/config.example.yaml config/config.yaml
 ```
 
-Kommentieren Sie dann die gewünschten Einstellungen ein und passen Sie sie an:
+Entferne dann die Kommentarzeichen vor den gewünschten Einstellungen und passe sie an:
 
 ```yaml
 server:
@@ -873,16 +888,16 @@ providers:
 ```
 
 Um einen Wert aus einer eingebundenen Datei zu lesen oder den Start bei einer
-nicht gesetzten Variable fehlschlagen zu lassen, verwenden Sie eine
+nicht gesetzten Variable fehlschlagen zu lassen, verwende eine
 [Secret-Referenz](/de/advanced/secret-references):
 `${file:/run/secrets/openai}` oder `${env:OPENAI_API_KEY}`.
 
 <Tip>
-  Die YAML-Datei ist vollständig optional. Jede Einstellung, die Sie in YAML
-  setzen können, lässt sich auch über Umgebungsvariablen setzen. Verwenden Sie
-  YAML, wenn Sie Ausfallsicherheits-Einstellungen pro Provider brauchen, die
-  generierten Provider-Namen nicht ausreichen oder Sie eine strukturierte
-  Konfigurationsdatei bevorzugen.
+  Die YAML-Datei ist vollständig optional. Jede Einstellung, die in YAML
+  gesetzt werden kann, lässt sich auch über Umgebungsvariablen setzen. Verwende
+  YAML, wenn Ausfallsicherheits-Einstellungen pro Provider benötigt werden, die
+  generierten Provider-Namen nicht ausreichen oder eine strukturierte
+  Konfigurationsdatei bevorzugt wird.
 </Tip>
 
 ## Provider-Konfiguration
@@ -934,7 +949,7 @@ ignorierten Variablen werden beim Start als Warnung protokolliert. Teilen sich
 mehrere umbenannte Provider einen Typ, werden die Variablen ohne Suffix mit
 derselben Warnung ignoriert.
 
-Verwenden Sie Variablen mit Suffix, um ohne YAML mehr als eine Instanz
+Verwende Variablen mit Suffix, um ohne YAML mehr als eine Instanz
 desselben Provider-Typs zu registrieren. GoModel wandelt das Suffix in
 Kleinbuchstaben um und ersetzt im konfigurierten Provider-Namen Unterstriche
 durch Bindestriche:
@@ -968,7 +983,7 @@ export VERTEX_US_LOCATION="us-central1" # Registriert "vertex-us", Typ "vertex"
 ### Provider-Blöcke in YAML
 
 Für mehr Kontrolle (eigene Namen, Ausfallsicherheit pro Provider oder größere
-strukturierte Einstellungen) verwenden Sie die YAML-Datei:
+strukturierte Einstellungen) verwende die YAML-Datei:
 
 ```yaml
 models:
@@ -981,7 +996,7 @@ models:
   # Reine Modell-IDs (gpt-5) statt Provider-qualifizierter IDs (openai/gpt-5) aus
   # GET /v1/models auflisten. Bieten zwei Provider dieselbe ID an, wird nur der
   # Provider aufgelistet, an den ein nicht qualifizierter Request geroutet wird
-  # (der zuerst registrierte); binden Sie einen Namen mit einem virtuellen Modell
+  # (der zuerst registrierte); binde einen Namen mit einem virtuellen Modell
   # (source gpt-5 -> target azure/gpt-5).
   unqualified_model_ids_at_models_endpoint: false
 
@@ -1018,14 +1033,14 @@ providers:
   vllm:
     type: vllm
     base_url: "http://localhost:8000/v1"
-    # api_key ist optional; setzen Sie ihn nur, wenn vllm serve --api-key verwendet.
+    # api_key ist optional; setze ihn nur, wenn vllm serve --api-key verwendet.
     # api_key: "token-abc123"
 
   # Einen OpenAI-kompatiblen SGLang-Server hinzufügen
   sglang:
     type: sglang
     base_url: "http://localhost:30000/v1"
-    # api_key ist optional; setzen Sie ihn nur, wenn launch_server --api-key verwendet.
+    # api_key ist optional; setze ihn nur, wenn launch_server --api-key verwendet.
     # api_key: "token-abc123"
 
   # Eine Modellliste konfigurieren (Verwendung hängt vom Modellmodus ab)
@@ -1049,14 +1064,14 @@ providers:
 
 <Note>
   `models:` funktioniert in jedem Provider-Block; wie es mit Upstream `/models`
-  kombiniert wird, hängt vom [Modellmodus](/de/advanced/config-yaml#modellmodi) ab. Für Oracle GenAI finden Sie im
+  kombiniert wird, hängt vom [Modellmodus](/de/advanced/config-yaml#modellmodi) ab. Für Oracle GenAI enthält der
   [Oracle-GenAI-Leitfaden](/de/providers/oracle) die erforderliche OCI-Policy und
   eine getestete Konfiguration.
 </Note>
 
 ### Ollama (lokale Modelle)
 
-Ollama benötigt keinen API-Key. Setzen Sie die Base-URL, um es zu aktivieren:
+Ollama benötigt keinen API-Key. Setze die Base-URL, um es zu aktivieren:
 
 ```bash
 export OLLAMA_BASE_URL="http://localhost:11434/v1"
@@ -1073,7 +1088,7 @@ providers:
 
 ### vLLM
 
-vLLM verwendet seine OpenAI-kompatible `/v1`-API. Setzen Sie in Docker
+vLLM verwendet seine OpenAI-kompatible `/v1`-API. Setze in Docker
 `VLLM_BASE_URL`, um einen vLLM-Server ohne Key zu registrieren:
 
 ```bash
@@ -1084,7 +1099,7 @@ docker run --rm -p 8080:8080 \
 ```
 
 Wurde der Upstream-Server mit `vllm serve ... --api-key token-abc123`
-gestartet, setzen Sie zusätzlich:
+gestartet, setze zusätzlich:
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -1094,7 +1109,7 @@ docker run --rm -p 8080:8080 \
   enterpilot/gomodel
 ```
 
-Sie können auch ohne YAML mehr als eine vLLM-Instanz registrieren:
+Auch ohne YAML lässt sich mehr als eine vLLM-Instanz registrieren:
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -1104,9 +1119,9 @@ docker run --rm -p 8080:8080 \
   enterpilot/gomodel
 ```
 
-Dadurch werden die Provider `vllm` und `vllm-test` registriert. Verwenden Sie
-YAML nur, wenn die generierten Provider-Namen nicht ausreichen oder Sie einen
-größeren strukturierten Block benötigen.
+Dadurch werden die Provider `vllm` und `vllm-test` registriert. Verwende
+YAML nur, wenn die generierten Provider-Namen nicht ausreichen oder ein
+größerer strukturierter Block benötigt wird.
 
 ## Hinweise zum Provider-Verhalten
 
@@ -1121,7 +1136,7 @@ GoModel setzt für sie keinen Standardwert ein.
 | ------------------------------ | ------------------------------------------------- | ------- |
 | `ANTHROPIC_DEFAULT_MAX_TOKENS` | Wert, der eingesetzt wird, wenn der Aufrufer `max_tokens` weglässt | `4096`  |
 
-Erhöhen Sie diesen Wert für neuere Modelle, die regelmäßig längere Ausgaben
+Erhöhe diesen Wert für neuere Modelle, die regelmäßig längere Ausgaben
 erzeugen (Sonnet 4.6, Opus 4.7). Ein explizit im Request gesetztes
 `max_tokens` hat immer Vorrang vor dem über die Umgebung gesetzten
 Standardwert. Ungültige oder nicht positive Werte fallen auf `4096` zurück.

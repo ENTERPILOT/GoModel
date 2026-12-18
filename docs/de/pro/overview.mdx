@@ -31,11 +31,11 @@ nie unaufgelöst.
     wiederholten Kontext entfernt, bevor er den Provider erreicht.
   </Card>
   <Card title="Single Sign-On" icon="key-round" href="/de/pro/sso">
-    Schützen Sie das Dashboard mit Ihrem OIDC- oder SAML-2.0-Identity-Provider
-    und ordnen Sie dessen Gruppen User-Paths zu.
+    Schütze das Dashboard mit deinem OIDC- oder SAML-2.0-Identity-Provider
+    und ordne dessen Gruppen User-Paths zu.
   </Card>
   <Card title="Rollen (RBAC)" icon="shield-check" href="/de/pro/sso#rollen">
-    Geben Sie Gruppen Ihres Identity-Providers die Rolle admin, auditor
+    Gib Gruppen deines Identity-Providers die Rolle admin, auditor
     oder viewer über einen User-Path-Teilbaum.
   </Card>
   <Card title="Abrechnung" icon="receipt" href="/de/pro/billing">
@@ -43,8 +43,8 @@ nie unaufgelöst.
     Kosten sowie CSV- oder JSON-Rechnungsexporte.
   </Card>
   <Card title="Quota-Templates" icon="users" href="#quota-templates">
-    Definieren Sie eine Budget- oder Rate-Limit-Regel auf einem übergeordneten
-    User-Path und geben Sie jedem direkten Kind ein eigenes, unabhängiges Limit.
+    Definiere eine Budget- oder Rate-Limit-Regel auf einem übergeordneten
+    User-Path und gib jedem direkten Kind ein eigenes, unabhängiges Limit.
   </Card>
   <Card title="Intelligentes Routing" icon="route" href="/de/pro/intelligent-routing">
     Einheitliche fähigkeitsbasierte Stufenauswahl sowie Live-Routing nach Latenz,
@@ -59,7 +59,7 @@ nie unaufgelöst.
     statt die ganze Unterhaltung erneut abzurechnen.
   </Card>
   <Card title="Vaults" icon="vault" href="/de/pro/vaults">
-    Lesen Sie Provider-Keys und andere Secrets aus HashiCorp Vault, AWS,
+    Lies Provider-Keys und andere Secrets aus HashiCorp Vault, AWS,
     GCP oder Azure, mit Rotation ohne Neustart.
   </Card>
 </CardGroup>
@@ -69,9 +69,9 @@ nie unaufgelöst.
 Mit Quota-Templates pro untergeordnetem Pfad gilt eine einzige
 Budget- oder Rate-Limit-Definition für einen `user_path` unabhängig für jeden direkt
 untergeordneten Pfad, statt eines gemeinsamen Limits für den gesamten
-Teilbaum. Setzen Sie `per_child: true` in einem Eintrag unter
+Teilbaum. Setze `per_child: true` in einem Eintrag unter
 `budgets.user_paths` oder `rate_limits.user_paths` – YAML- und Umgebungsvariablen-Beispiele sowie die
-Abgleichsregeln finden Sie unter
+Abgleichsregeln findest du unter
 [Budgets](/de/features/budgets#dynamische-budgets-pro-kind) und
 [Rate-Limits](/de/features/rate-limits#wie-abgleich-und-zählung-funktionieren). Ohne das
 Entitlement `quota_templates` bricht `per_child: true` in der Konfiguration den
@@ -106,7 +106,7 @@ Secrets werden zwischengespeichert und alle `refresh_interval` (Standard `5m`)
 neu gelesen. Werden Vaults ohne das Entitlement `vaults` aktiviert, bricht der
 Start ab.
 
-Unter [Vaults](/de/pro/vaults) finden Sie alle Store-Typen, Rotation,
+Unter [Vaults](/de/pro/vaults) findest du alle Store-Typen, Rotation,
 KMS-Key-Wrapping und Write-back.
 
 ## Lizenzierung
@@ -117,7 +117,7 @@ Netzwerkzugriff und funktioniert auch in Air-Gapped-Umgebungen.
 
 ### Kostenlose Testversion
 
-Testen Sie alle Pro-Features 21 Tage kostenlos, ohne Kreditkarte: Fordern Sie
+Teste alle Pro-Features 21 Tage kostenlos, ohne Kreditkarte: Fordere
 unter [gomodel.enterpilot.io/pro/trial](https://gomodel.enterpilot.io/pro/trial)
 eine Testlizenz an, sie kommt per E-Mail. Testlizenzen benötigen GoModel Pro
 0.1.1 oder neuer.
@@ -135,7 +135,7 @@ Testversion hat keine Kulanzfrist: An ihrem letzten Tag beendet sich das
 Gateway einmal, deshalb verwendet das Beispiel eine Restart-Policy. Nach dem
 Neustart läuft es als Open-Source-Gateway, sofern nicht noch SSO, Egress-Pools,
 Quota-Templates pro untergeordnetem Pfad oder Vaults konfiguriert sind;
-entfernen Sie diese oder installieren Sie zuerst eine vollständige Lizenz.
+entferne diese oder installiere zuerst eine vollständige Lizenz.
 
 Eine Testversion pro Person. Um Pro nach dem Test weiter zu nutzen,
-[buchen Sie ein 30-minütiges Gespräch](https://cal.com/jakubw/30).
+[buche ein 30-minütiges Gespräch](https://cal.com/jakubw/30).

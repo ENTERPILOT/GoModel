@@ -1,7 +1,7 @@
 ---
 title: "ComfyUI mit GoModel"
 sidebarTitle: "ComfyUI"
-description: "Leiten Sie LLM- und Vision-Custom-Nodes in ComfyUI über GoModel für einheitlichen Provider-Zugriff, Logging und Kostenkontrolle."
+description: "LLM- und Vision-Custom-Nodes werden in ComfyUI über GoModel geleitet, für einheitlichen Provider-Zugriff, Logging und Kostenkontrolle."
 icon: "workflow"
 keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI-kompatibel", "LLM-Nodes", "VLM", "Bildgenerierung", "Basis-URL"]
 ---
@@ -12,7 +12,7 @@ Ablauf: `ComfyUI-Node -> GoModel /v1 -> OpenAI / Anthropic / Gemini / lokale Mod
 
 ## 1. GoModel starten
 
-Starten Sie GoModel mit einem Gateway-Key und mindestens einem Upstream-Provider:
+GoModel wird mit einem Gateway-Key und mindestens einem Upstream-Provider gestartet:
 
 ```bash
 docker run --rm -p 127.0.0.1:8080:8080 \
@@ -24,8 +24,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 
 ## 2. `comfyui-openai-api` installieren und `OPENAI_API_KEY` setzen
 
-1. Öffnen Sie in ComfyUI **Manager -> Custom Nodes Manager**, suchen Sie nach **OpenAI API** (`hekmon/comfyui-openai-api`), installieren Sie das Paket und stoppen Sie ComfyUI.
-2. Setzen Sie `OPENAI_API_KEY` auf Ihren GoModel-Key in der Umgebung des ComfyUI-Servers, bevor Sie ihn neu starten (bei Docker per `-e OPENAI_API_KEY=change-me` oder `environment:` in Compose; `comfyui-openai-api` liest den Key absichtlich aus der Umgebung statt aus Workflow-Dateien):
+1. In ComfyUI **Manager -> Custom Nodes Manager** öffnen, nach **OpenAI API** (`hekmon/comfyui-openai-api`) suchen, das Paket installieren und ComfyUI stoppen.
+2. `OPENAI_API_KEY` in der Umgebung des ComfyUI-Servers auf den GoModel-Key setzen, bevor der Server neu gestartet wird (bei Docker per `-e OPENAI_API_KEY=change-me` oder `environment:` in Compose; `comfyui-openai-api` liest den Key absichtlich aus der Umgebung statt aus Workflow-Dateien):
 
 ```bash
 export OPENAI_API_KEY="change-me"
@@ -33,16 +33,16 @@ export OPENAI_API_KEY="change-me"
 
 ## 3. Nodes konfigurieren
 
-1. Fügen Sie **OpenAI API - Client** hinzu und setzen Sie **Base URL** auf `http://localhost:8080/v1`. Läuft ComfyUI in Docker, verbinden Sie beide Container in einem gemeinsamen Docker-Netzwerk und nutzen Sie `http://gomodel:8080/v1` (ein Container erreicht unter Linux keinen an `127.0.0.1` gebundenen Host-Port).
-2. Fügen Sie **OpenAI API - Chat Completion** hinzu, verbinden Sie den Client mit **API Client**, setzen Sie **Model** auf eine Chat-fähige Modell-ID aus `GET /v1/models` (z. B. `openai/gpt-4.1-mini` oder `anthropic/claude-sonnet-4-6`) und tragen Sie einen **Prompt** ein.
-3. Verbinden Sie **Response** mit **Preview Any** und starten Sie den Workflow.
+1. **OpenAI API - Client** hinzufügen und **Base URL** auf `http://localhost:8080/v1` setzen. Läuft ComfyUI in Docker, beide Container in einem gemeinsamen Docker-Netzwerk verbinden und `http://gomodel:8080/v1` nutzen (ein Container erreicht unter Linux keinen an `127.0.0.1` gebundenen Host-Port).
+2. **OpenAI API - Chat Completion** hinzufügen, den Client mit **API Client** verbinden, **Model** auf eine Chat-fähige Modell-ID aus `GET /v1/models` setzen (z. B. `openai/gpt-4.1-mini` oder `anthropic/claude-sonnet-4-6`) und einen **Prompt** eintragen.
+3. **Response** mit **Preview Any** verbinden und den Workflow starten.
 
 <Tip>
-  Erstellen Sie für ComfyUI einen eigenen GoModel API-Key mit eigenem [User Path](/de/features/user-path), um [Budget](/de/features/budgets) und [Rate Limit](/de/features/rate-limits) anzuwenden. Batch-Workflows können in einem Durchlauf Dutzende Prompts senden.
+  Für ComfyUI kann ein eigener GoModel API-Key mit eigenem [User Path](/de/features/user-path) erstellt werden, um [Budget](/de/features/budgets) und [Rate Limit](/de/features/rate-limits) anzuwenden. Batch-Workflows können in einem Durchlauf Dutzende Prompts senden.
 </Tip>
 
 ## 4. Traffic prüfen
 
-Prüfen Sie die Anfrage im GoModel-Dashboard unter `http://localhost:8080/admin/dashboard/requests`.
+Die Anfrage lässt sich im GoModel-Dashboard unter `http://localhost:8080/admin/dashboard/requests` prüfen.
 
-Wenn Sie zusätzlich Bild- oder Sprachgenerierungs-Nodes mit benutzerdefinierter Basis-URL benötigen, nutzen Sie `ComfyUI-AI-CustomURL` (`bowtiedbluefin/ComfyUI-AI-CustomURL`) und prüfen Sie unterstützte Provider unter [Images API](/de/advanced/images-api).
+Wenn zusätzlich Bild- oder Sprachgenerierungs-Nodes mit benutzerdefinierter Basis-URL benötigt werden, wird `ComfyUI-AI-CustomURL` (`bowtiedbluefin/ComfyUI-AI-CustomURL`) genutzt. Informationen zu unterstützten Providern gibt es unter [Images API](/de/advanced/images-api).

@@ -1,6 +1,6 @@
 ---
 title: "Responses-Kompatibilität"
-description: "Erfahren Sie, welche Features der Responses API GoModel für Chat-Provider übersetzen kann, welche native Provider-Unterstützung erfordern und wie sich das auf Agent-SDKs auswirkt."
+description: "Welche Features der Responses API GoModel für Chat-Provider übersetzen kann, welche native Provider-Unterstützung erfordern und wie sich das auf Agent-SDKs auswirkt."
 icon: "route"
 keywords: ["Responses-API-Kompatibilität", "Responses API compatibility", "Feature-Unterstützung", "feature support", "Agent-SDK", "agent SDK", "Übersetzungsgrenzen", "translation limits"]
 ---
@@ -110,8 +110,8 @@ lehnt eine leere Auswahl ab.
 Die Behandlung gehosteter Tools bleibt eine kontrollierte Einschränkung, keine
 Emulation. Insbesondere bedeutet eine Response eines Chat-übersetzten Providers
 nicht, dass eine Websuche, Dateisuche oder Computer-Aktion stattgefunden hat.
-Verwenden Sie einen nativen Responses-Provider, wenn das Ergebnis davon abhängt,
-dass eines dieser Tools ausgeführt wird.
+Wenn das Ergebnis davon abhängt, dass eines dieser Tools ausgeführt wird, ist ein
+nativer Responses-Provider nötig.
 
 ## Agent-SDKs
 
@@ -156,8 +156,8 @@ run_config = RunConfig(
 )
 ```
 
-Verwenden Sie diese `run_config` beim Aufruf von `Runner.run(...)` oder
-`Runner.run_streamed(...)`.
+Diese `run_config` wird beim Aufruf von `Runner.run(...)` oder
+`Runner.run_streamed(...)` verwendet.
 
 ## Die Kompatibilitätsgrenze testen
 
