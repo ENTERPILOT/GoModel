@@ -196,6 +196,9 @@ func buildConverseParts(ctx context.Context, req *core.ChatRequest) (conversePar
 		return converseParts{}, err
 	}
 	parts.toolCfg = toolCfg
+	if toolCfg == nil {
+		toolBlocksAsText(parts.messages)
+	}
 
 	if isClaude {
 		applyClaudeRequest(ctx, &parts, claude, req)
@@ -361,6 +364,52 @@ func convertToolResultMessage(msg core.Message) (brtypes.ContentBlock, error) {
 			Content:   content,
 		},
 	}, nil
+}
+
+// toolBlocksAsText rewrites the tool calls and tool results of earlier turns
+// as plain text. Converse rejects toolUse and toolResult blocks in a request
+// with no toolConfig, a toolConfig needs at least one tool, and there is no
+// "none" tool choice, so declaring the tools would let the model call them.
+func toolBlocksAsText(messages []brtypes.Message) {
+	for i, message := range messages {
+		var out []brtypes.ContentBlock // allocated at the first tool block
+		for j, block := range message.Content {
+			var replacement []brtypes.ContentBlock
+			switch b := block.(type) {
+			case *brtypes.ContentBlockMemberToolUse:
+				args, _ := b.Value.Input.MarshalSmithyDocument()
+				replacement = append(replacement, &brtypes.ContentBlockMemberText{Value: fmt.Sprintf(
+					"Called tool %s (call id %s) with arguments: %s",
+					awssdk.ToString(b.Value.Name), awssdk.ToString(b.Value.ToolUseId), args)})
+			case *brtypes.ContentBlockMemberToolResult:
+				replacement = append(replacement, &brtypes.ContentBlockMemberText{Value: "Result of tool call " + awssdk.ToString(b.Value.ToolUseId) + ":"})
+				for _, part := range b.Value.Content {
+					switch p := part.(type) {
+					case *brtypes.ToolResultContentBlockMemberText:
+						if prev, ok := replacement[len(replacement)-1].(*brtypes.ContentBlockMemberText); ok {
+							prev.Value += "\n" + p.Value
+						} else {
+							replacement = append(replacement, &brtypes.ContentBlockMemberText{Value: p.Value})
+						}
+					case *brtypes.ToolResultContentBlockMemberImage:
+						replacement = append(replacement, &brtypes.ContentBlockMemberImage{Value: p.Value})
+					}
+				}
+			default:
+				if out != nil {
+					out = append(out, block)
+				}
+				continue
+			}
+			if out == nil {
+				out = append(make([]brtypes.ContentBlock, 0, len(message.Content)), message.Content[:j]...)
+			}
+			out = append(out, replacement...)
+		}
+		if out != nil {
+			messages[i].Content = out
+		}
+	}
 }
 
 func convertTools(tools []map[string]any, toolChoice any) (*brtypes.ToolConfiguration, error) {
