@@ -554,3 +554,68 @@ func TestCredentialsServiceUpdateCredentialTokensIgnoresMissingRow(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, service.updateCredentialTokens(t.Context(), "declarative", "access", "refresh"))
 }
+
+type failingGetCredentialStore struct {
+	*fakeCredentialStore
+	getErr error
+}
+
+func (s *failingGetCredentialStore) Get(ctx context.Context, name string) (*ManagedProviderCredential, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	return s.fakeCredentialStore.Get(ctx, name)
+}
+
+func TestCredentialsServiceUpdateCredentialTokensRejections(t *testing.T) {
+	var nilService *CredentialsService
+	require.ErrorContains(t, nilService.updateCredentialTokens(t.Context(), "chatgpt", "access", "refresh"), "requires a provider name")
+
+	service, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, service.updateCredentialTokens(t.Context(), "  ", "access", "refresh"), "requires a provider name")
+
+	store := &failingGetCredentialStore{fakeCredentialStore: newFakeCredentialStore(), getErr: errors.New("store down")}
+	service, err = NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, service.updateCredentialTokens(t.Context(), "chatgpt", "access", "refresh"), "store down")
+
+	store = &failingGetCredentialStore{fakeCredentialStore: newFakeCredentialStore()}
+	store.rows["test"] = ManagedProviderCredential{Name: "test", Type: "test", APIKeys: []string{"old"}, Enabled: true}
+	service, err = NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, service.updateCredentialTokens(t.Context(), "test", "access", "refresh"))
+	stored, err := store.Get(t.Context(), "test")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old"}, stored.APIKeys)
+}
+
+func TestCredentialsServiceUpdateCredentialTokensBuildErrorIsReturned(t *testing.T) {
+	store := newFakeCredentialStore()
+	store.rows["chatgpt"] = ManagedProviderCredential{Name: "chatgpt", Type: "chatgpt", Enabled: true}
+	service, err := NewCredentialsService(t.Context(), NewProviderFactory(), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.Error(t, service.updateCredentialTokens(t.Context(), "chatgpt", "access", "refresh"))
+}
+
+func TestCredentialsServiceUpdateCredentialTokensWithoutKeysIgnoresUnconfirmedSeal(t *testing.T) {
+	factory := NewProviderFactory()
+	factory.Add(Registration{
+		Type: "chatgpt",
+		New: func(_ ProviderConfig, opts ProviderOptions) core.Provider {
+			assert.NotNil(t, opts.TokenUpdater)
+			return &registryMockProvider{}
+		},
+		Discovery: DiscoveryConfig{AllowAPIKeyless: true},
+	})
+	store := unconfirmedCredentialStore{newFakeCredentialStore()}
+	store.rows["chatgpt"] = ManagedProviderCredential{Name: "chatgpt", Type: "chatgpt", Enabled: true}
+	service, err := NewCredentialsService(t.Context(), factory, NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, service.updateCredentialTokens(t.Context(), "chatgpt", "access", "refresh"))
+	stored, err := store.Get(t.Context(), "chatgpt")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"access"}, stored.APIKeys)
+	assert.Equal(t, "refresh", stored.RefreshToken)
+}

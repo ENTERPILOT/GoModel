@@ -1,12 +1,12 @@
 package chatgpt
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +18,7 @@ import (
 
 // defaultRefreshTokenURL is the OAuth token endpoint the Codex CLI uses for
 // ChatGPT sign-ins.
-const defaultRefreshTokenURL = "https://auth.openai.com/oauth/token"
+const defaultRefreshTokenURL = "https://auth.openai.com/oauth/token" //nolint:gosec // G101: a public endpoint URL, not a credential.
 
 // codexOAuthClientID is the public OAuth client Codex CLI presents when
 // refreshing a ChatGPT session.
@@ -107,20 +107,15 @@ func (s *tokenSource) Token(ctx context.Context, force bool) (string, error) {
 }
 
 func (s *tokenSource) request(ctx context.Context, refreshToken string) (*refreshTokenResponse, error) {
-	body, err := json.Marshal(map[string]string{
-		"client_id":     codexOAuthClientID,
-		"grant_type":    "refresh_token",
-		"refresh_token": refreshToken,
-	})
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
+	body := fmt.Sprintf(`{"client_id":%q,"grant_type":"refresh_token","refresh_token":%q}`, codexOAuthClientID, refreshToken)
+	//nolint:gosec // G704: the endpoint is provider configuration, not request-controlled.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	//nolint:gosec // G704: the request targets the configured OAuth endpoint.
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, core.NewProviderError("chatgpt", http.StatusBadGateway, "failed to refresh ChatGPT token", err)
