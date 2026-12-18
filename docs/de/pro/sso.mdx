@@ -68,7 +68,7 @@ landet eine Person unter `/users/<E-Mail in Kleinbuchstaben>`.
 | `user_path_case_insensitive` | `PRO_SSO_USER_PATH_CASE_INSENSITIVE` | `false` | Ein eigener Claim oder ein eigenes Attribut bei deinem Provider nicht zwischen Groß- und Kleinschreibung unterscheidet. Andere Werte behalten ihre Schreibweise. |
 | `user_path_prefix` | `PRO_SSO_USER_PATH_PREFIX` | `/users` | Personen, auf die kein Gruppen-Mapping zutrifft, an anderer Stelle im Baum landen sollen. |
 | `groups_claim` | `PRO_SSO_GROUPS_CLAIM` | `groups` | dein Provider die Gruppen in einem anderen Claim (OIDC) oder Attribut (SAML) sendet. |
-| `admin_groups` | `PRO_SSO_ADMIN_GROUPS` | keine | Du die Gruppen angibst, deren Mitglieder sich ohne Gruppen-Mapping anmelden dürfen. In der Umgebungsvariable durch Kommas getrennt. |
+| `admin_groups` | `PRO_SSO_ADMIN_GROUPS` | keine | du die Gruppen angibst, deren Mitglieder sich ohne Gruppen-Mapping anmelden dürfen. In der Umgebungsvariable durch Kommas getrennt. |
 | `allow_all_admins` | `PRO_SSO_ALLOW_ALL_ADMINS` | `false` | Der OIDC-Client oder die SAML-Anwendung beim Provider bereits auf die richtigen Personen beschränkt ist. |
 | `allowed_domains` | `PRO_SSO_ALLOWED_DOMAINS` | keine (jede Domain) | Sich nur verifizierte E-Mail-Adressen dieser Domains anmelden dürfen. |
 | `session_ttl` | `PRO_SSO_SESSION_TTL` | `1h` | Sessions kürzer oder länger dauern sollen. Zulässiger Bereich: `5m` bis `24h`. |
