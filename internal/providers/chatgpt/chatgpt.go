@@ -47,7 +47,13 @@ var Registration = providers.Registration{
 	Type: "chatgpt",
 	New:  New,
 	Discovery: providers.DiscoveryConfig{
-		DefaultBaseURL: defaultBaseURL,
+		DefaultBaseURL:  defaultBaseURL,
+		AllowAPIKeyless: true,
+		CredentialFields: []providers.CredentialField{
+			{Name: providers.CredentialFieldAPIKeys},
+			{Name: providers.CredentialFieldRefreshToken},
+			{Name: providers.CredentialFieldBaseURL, Advanced: true},
+		},
 	},
 }
 
@@ -57,7 +63,7 @@ var Registration = providers.Registration{
 // route traffic that can only fail.
 type Provider struct {
 	client *llmclient.Client
-	keys   *providers.Keyring
+	tokens *tokenSource
 	models []string
 }
 
@@ -66,7 +72,7 @@ var _ core.Provider = (*Provider)(nil)
 // New creates a new ChatGPT subscription provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	p := &Provider{
-		keys:   opts.Keyring(cfg.APIKey),
+		tokens: newTokenSource(cfg, opts),
 		models: resolveModels(opts.Models),
 	}
 	p.client = llmclient.NewWithOptionalHTTPClient(opts.HTTPClient, llmclient.Config{
@@ -120,7 +126,8 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 }
 
 // StreamResponses forwards the request to the Codex backend and returns its SSE
-// stream unchanged.
+// stream unchanged. A rejected access token gets one refresh-token grant, then
+// one retried request.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("responses request is required", nil)
@@ -129,7 +136,11 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	if err != nil {
 		return nil, err
 	}
-	headers, err := authHeaders(p.keys.NextForContext(ctx))
+	token, err := p.tokens.Token(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	headers, err := authHeaders(token)
 	if err != nil {
 		return nil, err
 	}
@@ -145,10 +156,36 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 		Body:      body,
 		Headers:   headers,
 	})
+	if err == nil {
+		return stream, nil
+	}
+	if !isAuthenticationError(err) || !p.tokens.Refreshable() {
+		return nil, err
+	}
+	token, err = p.tokens.Token(ctx, true)
 	if err != nil {
 		return nil, err
 	}
-	return providers.EnsureResponsesDone(stream), nil
+	headers, err = authHeaders(token)
+	if err != nil {
+		return nil, err
+	}
+	if id := cacheSessionID(ctx, body); id != "" {
+		headers.Set(sessionHeader, id)
+	}
+	stream, err = p.client.DoStream(ctx, llmclient.Request{
+		Method:    http.MethodPost,
+		Endpoint:  "/responses",
+		Operation: llmclient.OperationChat,
+		Model:     req.Model,
+		Stream:    true,
+		Body:      body,
+		Headers:   headers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
 }
 
 // cacheSessionID returns the session-id header value: the session GoModel

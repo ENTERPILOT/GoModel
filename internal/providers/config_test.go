@@ -1831,3 +1831,43 @@ func mustResolveProviders(t *testing.T, raw map[string]config.RawProviderConfig,
 	require.NoError(t, err)
 	return resolved, filtered
 }
+
+func TestChatGPTRefreshTokenResolves(t *testing.T) {
+	discovery := map[string]DiscoveryConfig{
+		"chatgpt": {
+			DefaultBaseURL:  "https://chatgpt.com/backend-api/codex",
+			AllowAPIKeyless: true,
+			CredentialFields: []CredentialField{
+				{Name: CredentialFieldAPIKeys},
+				{Name: CredentialFieldRefreshToken},
+			},
+		},
+	}
+	t.Setenv("CHATGPT_API_KEY", "expired-access")
+	t.Setenv("CHATGPT_REFRESH_TOKEN", "refresh-token")
+	raw := map[string]config.RawProviderConfig{"chatgpt": {Type: "chatgpt"}}
+	resolved, _, err := resolveProviders(t.Context(), nil, raw, config.ResilienceConfig{}, discovery)
+	require.NoError(t, err)
+	require.Contains(t, resolved, "chatgpt")
+	assert.Equal(t, "expired-access", resolved["chatgpt"].APIKey)
+	assert.Equal(t, "refresh-token", resolved["chatgpt"].RefreshToken)
+}
+
+func TestChatGPTRefreshTokenOnlyResolves(t *testing.T) {
+	discovery := map[string]DiscoveryConfig{
+		"chatgpt": {
+			DefaultBaseURL:  "https://chatgpt.com/backend-api/codex",
+			AllowAPIKeyless: true,
+			CredentialFields: []CredentialField{
+				{Name: CredentialFieldAPIKeys},
+				{Name: CredentialFieldRefreshToken},
+			},
+		},
+	}
+	t.Setenv("CHATGPT_REFRESH_TOKEN", "refresh-token")
+	raw := map[string]config.RawProviderConfig{"chatgpt": {Type: "chatgpt"}}
+	resolved, _, err := resolveProviders(t.Context(), nil, raw, config.ResilienceConfig{}, discovery)
+	require.NoError(t, err)
+	require.Contains(t, resolved, "chatgpt")
+	assert.Equal(t, "refresh-token", resolved["chatgpt"].RefreshToken)
+}

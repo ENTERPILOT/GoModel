@@ -35,10 +35,25 @@ existiert. GoModel leitet die ChatGPT-Konto-ID aus dem Token selbst ab, daher
 ist sonst nichts erforderlich.
 
 <Warning>
-  Das Token läuft etwa alle 10 Tage ab. Exportieren Sie es erneut (die Codex CLI
-  aktualisiert die Datei bei jedem Lauf) oder führen Sie `codex login` erneut
-  aus, sobald Requests 401 zurückgeben.
+  Ohne Refresh-Token läuft das Access-Token etwa alle 10 Tage ab. Exportieren
+  Sie es erneut (die Codex CLI aktualisiert die Datei bei jedem Lauf) oder
+  führen Sie `codex login` erneut aus, sobald Requests 401 zurückgeben.
 </Warning>
+
+Für automatische Aktualisierung fügen Sie zusätzlich den Refresh-Token hinzu:
+
+```bash
+CHATGPT_API_KEY=$(jq -r .tokens.access_token ~/.codex/auth.json)
+CHATGPT_REFRESH_TOKEN=$(jq -r .tokens.refresh_token ~/.codex/auth.json)
+```
+
+Läuft das Access-Token ab, tauscht GoModel den Refresh-Token bei
+`https://auth.openai.com/oauth/token` und wiederholt den Request einmal.
+Admin-verwaltete Credentials speichern das rotierte Access- und Refresh-Token
+im Provider-Credential-Store. Ein in `config.yaml` oder der Umgebung
+konfigurierter Refresh-Token rotiert nur im laufenden Gateway-Prozess. Ein
+vorhandenes Access-Token gewinnt; verwenden Sie stattdessen den Refresh-Token,
+um ohne Access-Token zu starten.
 
 ## Modelle
 

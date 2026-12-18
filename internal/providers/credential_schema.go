@@ -24,6 +24,7 @@ const (
 	CredentialFieldServiceAccountJSON       = "service_account_json"
 	CredentialFieldServiceAccountJSONBase64 = "service_account_json_base64"
 	CredentialFieldGCPScope                 = "gcp_scope"
+	CredentialFieldRefreshToken             = "refresh_token" //nolint:gosec // G101: field name, not a credential.
 	CredentialFieldProxyURL                 = "proxy_url"
 	CredentialFieldModels                   = "models"
 	CredentialFieldModelsMode               = "models_mode"
@@ -172,6 +173,8 @@ func credentialFieldValue(cred ManagedProviderCredential, name string) string {
 		return cred.ServiceAccountJSONBase64
 	case CredentialFieldGCPScope:
 		return cred.GCPScope
+	case CredentialFieldRefreshToken:
+		return cred.RefreshToken
 	case CredentialFieldProxyURL:
 		// The provider's proxy, or the first one a key has of its own.
 		for _, proxy := range append([]string{cred.ProxyURL}, cred.APIKeyProxyURLs...) {

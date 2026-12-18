@@ -1812,6 +1812,8 @@
     }
   ],
   "providers_service_account": "service account",
+  "providers_refresh_token": "Refresh Token",
+  "providers_refresh_token_hint": "Paired with the access token; saved values are masked, leave asterisks unchanged to keep the stored one.",
   "providers_keyless": "keyless",
   "providers_auto_discovered": "auto-discovered",
   "providers_models_count": [

@@ -33,6 +33,7 @@ var credentialSQLSchema = []string{
 		service_account_json TEXT NOT NULL DEFAULT '',
 		service_account_json_base64 TEXT NOT NULL DEFAULT '',
 		gcp_scope TEXT NOT NULL DEFAULT '',
+		refresh_token TEXT NOT NULL DEFAULT '',
 		proxy_url TEXT NOT NULL DEFAULT '',
 		api_key_proxy_urls TEXT NOT NULL DEFAULT '[]',
 		models TEXT NOT NULL DEFAULT '[]',
@@ -46,7 +47,7 @@ var credentialSQLSchema = []string{
 
 const selectCredentialColumns = `name, type, api_keys, base_url, api_version, backend, auth_type, api_mode, ` +
 	`vertex_project, vertex_location, service_account_file, service_account_json, ` +
-	`service_account_json_base64, gcp_scope, proxy_url, api_key_proxy_urls, models, models_mode, session_sticky_keys, billable, enabled, created_at, updated_at`
+	`service_account_json_base64, gcp_scope, refresh_token, proxy_url, api_key_proxy_urls, models, models_mode, session_sticky_keys, billable, enabled, created_at, updated_at`
 
 // NewSQLCredentialStore creates the provider_credentials table and indexes if
 // needed.
@@ -63,6 +64,7 @@ func NewSQLCredentialStore(ctx context.Context, db sqlx.DB) (*SQLCredentialStore
 		`ALTER TABLE provider_credentials ADD COLUMN billable `+sqlx.TypeBool+` NOT NULL DEFAULT TRUE`,
 		`ALTER TABLE provider_credentials ADD COLUMN models_mode TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE provider_credentials ADD COLUMN api_key_proxy_urls TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE provider_credentials ADD COLUMN refresh_token TEXT NOT NULL DEFAULT ''`,
 	); err != nil {
 		return nil, fmt.Errorf("migrate provider_credentials: %w", err)
 	}
@@ -108,9 +110,9 @@ func (s *SQLCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCre
 		INSERT INTO provider_credentials (
 			name, type, api_keys, base_url, api_version, backend, auth_type, api_mode,
 			vertex_project, vertex_location, service_account_file, service_account_json,
-			service_account_json_base64, gcp_scope, proxy_url, api_key_proxy_urls, models, models_mode, session_sticky_keys, billable, enabled, created_at, updated_at
+			service_account_json_base64, gcp_scope, refresh_token, proxy_url, api_key_proxy_urls, models, models_mode, session_sticky_keys, billable, enabled, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			type = excluded.type,
 			api_keys = excluded.api_keys,
@@ -125,6 +127,7 @@ func (s *SQLCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCre
 			service_account_json = excluded.service_account_json,
 			service_account_json_base64 = excluded.service_account_json_base64,
 			gcp_scope = excluded.gcp_scope,
+			refresh_token = excluded.refresh_token,
 			proxy_url = excluded.proxy_url,
 			api_key_proxy_urls = excluded.api_key_proxy_urls,
 			models = excluded.models,
@@ -148,6 +151,7 @@ func (s *SQLCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCre
 		cred.ServiceAccountJSON,
 		cred.ServiceAccountJSONBase64,
 		cred.GCPScope,
+		cred.RefreshToken,
 		cred.ProxyURL,
 		keyProxiesJSON,
 		modelsJSON,
@@ -186,11 +190,11 @@ func (s *SQLCredentialStore) swapSecrets(ctx context.Context, current, next Mana
 	nextKeyProxies := sqlutil.JSONStrings(next.APIKeyProxyURLs)
 	affected, err := s.db.Exec(ctx, `
 		UPDATE provider_credentials
-		SET api_keys = ?, service_account_json = ?, service_account_json_base64 = ?, proxy_url = ?, api_key_proxy_urls = ?
-		WHERE name = ? AND api_keys = ? AND service_account_json = ? AND service_account_json_base64 = ? AND proxy_url = ? AND api_key_proxy_urls = ?
+		SET api_keys = ?, service_account_json = ?, service_account_json_base64 = ?, refresh_token = ?, proxy_url = ?, api_key_proxy_urls = ?
+		WHERE name = ? AND api_keys = ? AND service_account_json = ? AND service_account_json_base64 = ? AND refresh_token = ? AND proxy_url = ? AND api_key_proxy_urls = ?
 	`,
-		nextKeys, next.ServiceAccountJSON, next.ServiceAccountJSONBase64, next.ProxyURL, nextKeyProxies,
-		normalizeCredentialName(current.Name), currentKeys, current.ServiceAccountJSON, current.ServiceAccountJSONBase64, current.ProxyURL, currentKeyProxies,
+		nextKeys, next.ServiceAccountJSON, next.ServiceAccountJSONBase64, next.RefreshToken, next.ProxyURL, nextKeyProxies,
+		normalizeCredentialName(current.Name), currentKeys, current.ServiceAccountJSON, current.ServiceAccountJSONBase64, current.RefreshToken, current.ProxyURL, currentKeyProxies,
 	)
 	if err != nil {
 		return false, fmt.Errorf("swap provider credential secrets: %w", err)
@@ -222,6 +226,7 @@ func scanSQLCredential(scanner sqlx.Row) (ManagedProviderCredential, error) {
 		&cred.ServiceAccountJSON,
 		&cred.ServiceAccountJSONBase64,
 		&cred.GCPScope,
+		&cred.RefreshToken,
 		&cred.ProxyURL,
 		&keyProxies,
 		&models,

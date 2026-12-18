@@ -30,6 +30,11 @@ type ProviderOptions struct {
 	// nil for keyless providers and for constructors invoked outside the
 	// factory; use the Keyring method rather than reading it directly.
 	Keys *Keyring
+	// TokenUpdater, when set, persists a refreshed OAuth access token and
+	// possibly rotated refresh token under the provider credential row. It is
+	// nil for providers declared in config.yaml/env, whose refreshed state is
+	// process-local.
+	TokenUpdater CredentialTokenUpdater
 	// HTTPClient overrides the transport a provider's clients use. The factory
 	// sets it only when an outbound proxy applies to the provider and leaves
 	// it nil otherwise, so production keeps the pooled default; tests point it
@@ -64,6 +69,11 @@ func (o ProviderOptions) ClientName(providerType string) string {
 
 // ProviderConstructor is the constructor signature for providers.
 type ProviderConstructor func(cfg ProviderConfig, opts ProviderOptions) core.Provider
+
+// CredentialTokenUpdater stores the current OAuth credential for one managed
+// provider credential. Secrets stay out of errors and logs; implementations
+// are responsible for redacting them at HTTP boundaries.
+type CredentialTokenUpdater func(ctx context.Context, name, accessToken, refreshToken string) error
 
 // DiscoveryConfig describes how a provider participates in config resolution,
 // and — from the same facts — which credential fields it accepts, so the admin
@@ -109,6 +119,7 @@ type ProviderFactory struct {
 	mcpServers           map[string]BuiltinMCPServersFunc
 	hooks                llmclient.Hooks
 	proxySelector        ext.ProxySelector
+	tokenUpdater         CredentialTokenUpdater
 }
 
 // NewProviderFactory creates a new provider factory instance.
@@ -142,6 +153,14 @@ func (f *ProviderFactory) emptyResponseHook() func(context.Context, llmclient.Em
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.hooks.OnEmptyResponse
+}
+
+// SetCredentialTokenUpdater installs the callback managed provider credentials
+// use to persist rotated OAuth tokens. Call it before starting providers.
+func (f *ProviderFactory) SetCredentialTokenUpdater(updater CredentialTokenUpdater) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokenUpdater = updater
 }
 
 // Add adds a provider constructor to the factory.
@@ -209,12 +228,13 @@ func (f *ProviderFactory) create(cfg ProviderConfig, keys *Keyring) (core.Provid
 		return nil, err
 	}
 	opts := ProviderOptions{
-		Name:       name,
-		Hooks:      hooksWithProviderIdentity(hooks, name, cfg.Type),
-		Models:     cfg.Models,
-		Resilience: cfg.Resilience,
-		Keys:       keys,
-		HTTPClient: httpClient,
+		Name:         name,
+		Hooks:        hooksWithProviderIdentity(hooks, name, cfg.Type),
+		Models:       cfg.Models,
+		Resilience:   cfg.Resilience,
+		Keys:         keys,
+		TokenUpdater: f.tokenUpdater,
+		HTTPClient:   httpClient,
 	}
 
 	return builder(cfg, opts), nil

@@ -48,6 +48,7 @@ func credentialReferenceFields(cred *ManagedProviderCredential) []credentialRefe
 		})
 	}
 	return append(fields,
+		credentialReferenceField{name: CredentialFieldRefreshToken, value: &cred.RefreshToken},
 		credentialReferenceField{name: CredentialFieldServiceAccountJSON, value: &cred.ServiceAccountJSON},
 		credentialReferenceField{name: CredentialFieldServiceAccountJSONBase64, value: &cred.ServiceAccountJSONBase64},
 		credentialReferenceField{name: CredentialFieldProxyURL, value: &cred.ProxyURL},
