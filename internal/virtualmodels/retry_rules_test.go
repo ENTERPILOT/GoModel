@@ -214,3 +214,21 @@ func TestResolveAttemptRetryRulesUsesFailoverTargetPolicies(t *testing.T) {
 	}, got)
 	assert.NotContains(t, got, core.UpstreamRetryRule{Status: 500, MaxRetries: 4})
 }
+func TestResolveAttemptRetryRulesSkipsUserPathRestrictedChain(t *testing.T) {
+	service := newSlowdownService(t,
+		VirtualModel{Source: "extract", Targets: []Target{{Model: "restricted"}, {Model: "allowed"}}, Enabled: true},
+		VirtualModel{Source: "restricted", Targets: []Target{{Provider: "openai", Model: "gpt-4o"}}, UserPaths: []string{"/team/alpha"},
+			RetryRules: retryRules(RetryRule{Status: 429, MaxRetries: new(9)}), Enabled: true},
+		VirtualModel{Source: "allowed", Targets: []Target{{Provider: "openai", Model: "gpt-4o"}}, UserPaths: []string{"/team/beta"},
+			RetryRules: retryRules(RetryRule{Status: 429, MaxRetries: new(2)}), Enabled: true},
+	)
+	resolution := &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("extract", ""),
+		ResolvedSelector: core.ModelSelector{Provider: "anthropic", Model: "claude"},
+		VirtualModelPath: []string{"extract"},
+	}
+	ctx := core.WithEffectiveUserPath(context.Background(), "/team/beta")
+
+	got := service.ResolveAttemptRetryRules(ctx, resolution, core.ModelSelector{Provider: "openai", Model: "gpt-4o"})
+	assert.Equal(t, core.UpstreamRetryRules{{Status: 429, MaxRetries: 2}}, got)
+}

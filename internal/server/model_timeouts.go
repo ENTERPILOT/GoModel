@@ -44,13 +44,5 @@ func withModelRetryRules(
 		return ctx
 	}
 	resolvedRules := retryResolver.ResolveRetryRules(ctx, requested, resolved, route)
-	rules := make([]httpclient.AttemptRetryRule, len(resolvedRules))
-	for i, rule := range resolvedRules {
-		rules[i] = httpclient.AttemptRetryRule{
-			Status:     rule.Status,
-			MaxRetries: rule.MaxRetries,
-			Delay:      rule.Delay,
-		}
-	}
-	return httpclient.WithAttemptRetryRules(ctx, rules)
+	return httpclient.WithAttemptRetryRules(ctx, httpclient.AttemptRetryRulesFromUpstream(resolvedRules))
 }

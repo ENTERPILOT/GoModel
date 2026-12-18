@@ -591,6 +591,28 @@ function applySlowdownSchemaConstraints() {
   }
 }
 
+// applyRetryRuleSchemaConstraints publishes the validation contract for retry
+// rules and keeps duration values as integer nanoseconds rather than an enum.
+function applyRetryRuleSchemaConstraints() {
+  const target = schema("virtualmodels.RetryRule");
+  for (const [field, bounds] of Object.entries({
+    status: { minimum: 400, maximum: 599 },
+    max_retries: { minimum: 0, maximum: 10 },
+    delay: {
+      minimum: 0,
+      maximum: 3600000000000,
+      description: "Fixed delay before each retry, in nanoseconds. Omit it or use 0 to keep the gateway backoff.",
+    },
+  })) {
+    const property = target.properties?.[field];
+    if (!property || property.type !== "integer") {
+      throw new Error(`expected integer ${field} property on schema: virtualmodels.RetryRule`);
+    }
+    delete property.enum;
+    Object.assign(property, bounds);
+  }
+}
+
 function applyUpstreamTimeoutSchemaConstraints() {
   for (const name of [
     "admin.upsertVirtualModelRequest",
@@ -743,6 +765,8 @@ ensureRequiredProperty("admin.upsertModelPricingOverrideRequest", "selector");
 ensureRequiredProperty("admin.upsertModelPricingOverrideRequest", "pricing");
 ensureRequiredProperty("admin.deleteModelPricingOverrideRequest", "selector");
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
+ensureRequiredProperty("virtualmodels.RetryRule", "max_retries");
+applyRetryRuleSchemaConstraints();
 applyBudgetKeySchemaConstraints();
 applyStringArrayPropertyBounds("admin.upsertVirtualModelRequest", "user_paths", 100, 1024);
 applySlowdownSchemaConstraints();

@@ -54,7 +54,7 @@ func (s *Service) ResolveAttemptRetryRules(
 		if len(resolution.VirtualModelPath) > 0 && attempt.QualifiedModel() == resolution.ResolvedSelector.QualifiedModel() {
 			chain = snap.routeChain(resolution.VirtualModelPath)
 		} else if redirect, ok := snap.findRedirect(resolution.Requested.Model, userPath, true); ok {
-			if path, found := snap.pathChain(redirect, attempt, nil); found {
+			if path, found := snap.pathChain(redirect, attempt, userPath, nil); found {
 				chain = path
 			} else {
 				chain = []*redirectEntry{redirect}

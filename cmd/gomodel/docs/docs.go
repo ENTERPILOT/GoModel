@@ -13914,6 +13914,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "namespace": {
+                    "type": "string"
+                },
                 "role": {
                     "type": "string"
                 },
@@ -16585,15 +16588,25 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "delay": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000000000,
+                    "description": "Fixed delay before each retry, in nanoseconds. Omit it or use 0 to keep the gateway backoff."
                 },
                 "max_retries": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10
                 },
                 "status": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 400,
+                    "maximum": 599
                 }
-            }
+            },
+            "required": [
+                "max_retries"
+            ]
         },
         "virtualmodels.Target": {
             "type": "object",

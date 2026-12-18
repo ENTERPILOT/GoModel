@@ -356,6 +356,10 @@ virtual_models:
 - Only a redirect or a concrete model accepts retry rules; provider-wide
   (`openai/`) and global (`/`) policies reject them. Callers cannot set them
   with request headers.
+- Streaming requests keep the client's existing single-attempt behavior, so
+  `retry_rules` do not apply to streaming chat or audio calls. Requests whose
+  upload body cannot be replayed, such as audio transcription uploads and file
+  uploads, also make one attempt and ignore `retry_rules`.
 
 The rest of this page covers redirects.
 

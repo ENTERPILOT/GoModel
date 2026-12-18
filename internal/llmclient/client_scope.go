@@ -432,16 +432,7 @@ func (c *Client) retryRulesForContext(ctx context.Context) []httpclient.AttemptR
 	if workflow == nil || workflow.Resolution == nil || len(workflow.Resolution.RetryRules) == 0 {
 		return nil
 	}
-	resolved := workflow.Resolution.RetryRules
-	rules := make([]httpclient.AttemptRetryRule, len(resolved))
-	for i, rule := range resolved {
-		rules[i] = httpclient.AttemptRetryRule{
-			Status:     rule.Status,
-			MaxRetries: rule.MaxRetries,
-			Delay:      rule.Delay,
-		}
-	}
-	return rules
+	return httpclient.AttemptRetryRulesFromUpstream(workflow.Resolution.RetryRules)
 }
 
 // ruleForStatus returns the retry rule for status, if one was configured.

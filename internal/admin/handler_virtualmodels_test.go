@@ -429,8 +429,8 @@ func TestUpsertVirtualModelRetryRules(t *testing.T) {
 		},
 		{name: "invalid status rejected", fields: `"retry_rules":[{"status":399,"max_retries":2}]`, wantStatus: http.StatusBadRequest},
 		{name: "negative retries rejected", fields: `"retry_rules":[{"status":429,"max_retries":-1}]`, wantStatus: http.StatusBadRequest},
-		{name: "negative delay rejected", fields: `"retry_rules":[{"status":429,"delay":-1}]`, wantStatus: http.StatusBadRequest},
-		{name: "duplicate status rejected", fields: `"retry_rules":[{"status":429},{"status":429}]`, wantStatus: http.StatusBadRequest},
+		{name: "negative delay rejected", fields: `"retry_rules":[{"status":429,"max_retries":0,"delay":-1}]`, wantStatus: http.StatusBadRequest},
+		{name: "duplicate status rejected", fields: `"retry_rules":[{"status":429,"max_retries":0},{"status":429,"max_retries":0}]`, wantStatus: http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {

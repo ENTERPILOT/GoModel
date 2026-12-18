@@ -48,8 +48,10 @@ import {
   defaultVirtualModelForm,
   formatParamsJSON,
   parseParamsJSON,
+  parseRetryRuleRows,
   parseTimeoutSeconds,
   removePrimaryTarget,
+  retryRuleFormRows,
   virtualModelTargetOptions,
   vmFormHasPrimaryTarget,
   vmFormIsRedirect,
@@ -61,6 +63,7 @@ import {
   vmFormTargetColumns,
   vmFormStrategyPending,
   vmFormSupportsSlowdown,
+  vmFormRetryRulesValid,
   vmFormTimeoutsValid,
   vmRoutingSummary,
 } from "../src/pages/models/vmForm.js";
@@ -1807,6 +1810,141 @@ test("save payload drops timeouts on provider-wide and global policies", () => {
     assert.equal(Object.hasOwn(payload, "timeout"), false, source);
     assert.equal(Object.hasOwn(payload, "response_header_timeout"), false, source);
   }
+});
+
+test("retryRuleFormRows converts API nanoseconds into editable milliseconds", () => {
+  assert.deepEqual(
+    retryRuleFormRows([
+      { status: 429, max_retries: 0, delay: 1000000000 },
+      { status: 503, max_retries: 1, delay: 250000000 },
+      { status: 500, max_retries: 2, delay: 1 },
+      { status: 502, max_retries: 3 },
+    ]),
+    [
+      { status: "429", max_retries: "0", delay_ms: "1000" },
+      { status: "503", max_retries: "1", delay_ms: "250" },
+      { status: "500", max_retries: "2", delay_ms: "0.000001" },
+      { status: "502", max_retries: "3", delay_ms: "" },
+    ],
+  );
+  assert.deepEqual(retryRuleFormRows(null), []);
+});
+
+test("parseRetryRuleRows accepts zero retries and converts milliseconds to nanoseconds", () => {
+  assert.deepEqual(
+    parseRetryRuleRows([
+      { status: "429", max_retries: "0", delay_ms: "250" },
+      { status: 503, max_retries: 1, delay_ms: "" },
+      { status: 500, max_retries: 2, delay_ms: "0.000001" },
+    ]),
+    [
+      { status: 429, max_retries: 0, delay: 250000000 },
+      { status: 503, max_retries: 1 },
+      { status: 500, max_retries: 2, delay: 1 },
+    ],
+  );
+});
+
+test("parseRetryRuleRows rejects invalid or duplicate rules", () => {
+  const cases = [
+    [{ status: 399, max_retries: 1 }],
+    [{ status: 600, max_retries: 1 }],
+    [{ status: 429, max_retries: -1 }],
+    [{ status: 429, max_retries: 11 }],
+    [{ status: 429, max_retries: 1.5 }],
+    [{ status: 429, max_retries: 1, delay_ms: "abc" }],
+    [{ status: 429, max_retries: 1, delay_ms: -1 }],
+    [{ status: 429, max_retries: 1, delay_ms: 3600001 }],
+    [
+      { status: 429, max_retries: 1 },
+      { status: "429", max_retries: 2 },
+    ],
+    [{ status: "", max_retries: 1 }],
+    [{ status: 429, max_retries: "" }],
+  ];
+  for (const rows of cases) {
+    assert.equal(parseRetryRuleRows(rows), null, JSON.stringify(rows));
+  }
+});
+
+test("save payload sends edited retry rules and can remove them all", () => {
+  const form = {
+    source: "extract",
+    target_model: "openai/gpt-4o",
+    targets: [],
+    retry_rules: [
+      { status: "429", max_retries: "0", delay_ms: "1000" },
+      { status: "503", max_retries: "1", delay_ms: "250" },
+    ],
+    enabled: true,
+  };
+  const { payload } = buildVirtualModelSavePayload(form, "", "create");
+  assert.deepEqual(payload.retry_rules, [
+    { status: 429, max_retries: 0, delay: 1000000000 },
+    { status: 503, max_retries: 1, delay: 250000000 },
+  ]);
+
+  const cleared = buildVirtualModelSavePayload({ ...form, retry_rules: [] }, "", "create");
+  assert.deepEqual(cleared.payload.retry_rules, []);
+});
+
+test("retry rule validation applies on models and redirects but not hidden scopes", () => {
+  const invalid = [{ status: 399, max_retries: 1 }];
+  assert.equal(
+    vmFormRetryRulesValid({ source: "fast", target_model: "openai/gpt-4o", retry_rules: invalid }),
+    false,
+  );
+  assert.equal(
+    vmFormRetryRulesValid({ source: "openai/gpt-4o", target_model: "", retry_rules: invalid }),
+    false,
+  );
+  assert.equal(
+    vmFormRetryRulesValid({ source: "openai/", target_model: "", retry_rules: invalid }),
+    true,
+  );
+  assert.equal(
+    vmFormRetryRulesValid({
+      source: "fast",
+      target_model: "openai/gpt-4o",
+      retry_rules: [{ status: 429, max_retries: 0 }],
+    }),
+    true,
+  );
+});
+
+test("save payload drops retry rules on provider-wide and global policies", () => {
+  for (const source of ["openai/", "/"]) {
+    const { payload } = buildVirtualModelSavePayload(
+      {
+        source,
+        target_model: "",
+        retry_rules: [{ status: 429, max_retries: 1 }],
+        enabled: true,
+      },
+      "",
+      "create",
+    );
+    assert.equal(Object.hasOwn(payload, "retry_rules"), false, source);
+  }
+});
+
+test("toggle payloads preserve configured retry rules", () => {
+  const retryRules = [{ status: 429, max_retries: 0, delay: 1000000000 }];
+  const alias = buildAliasTogglePayload({
+    name: "fast",
+    target_model: "openai/gpt-4o",
+    retry_rules: retryRules,
+    enabled: true,
+  });
+  assert.deepEqual(alias.retry_rules, retryRules);
+
+  const { method, payload } = buildModelTogglePayload(
+    "openai/gpt-4o",
+    { selector: "openai/gpt-4o", user_paths: [], enabled: false, retry_rules: retryRules },
+    { selector: "openai/gpt-4o", default_enabled: true, effective_enabled: false },
+  );
+  assert.equal(method, "PUT");
+  assert.deepEqual(payload.retry_rules, retryRules);
 });
 
 test("vmFormTimeoutsValid rejects out-of-range timeouts on models and redirects only", () => {

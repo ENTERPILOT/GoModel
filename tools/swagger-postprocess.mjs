@@ -182,6 +182,28 @@ function ensureRequiredProperty(schemaName, propertyName) {
   target.required = Array.from(required).sort();
 }
 
+// Swagger 2 mirror of the retry-rule bounds applied in openapi-postprocess.mjs,
+// so the runtime spec advertises the same contract as the published OpenAPI.
+function applyRetryRuleSchemaConstraints() {
+  const target = schema("virtualmodels.RetryRule");
+  for (const [field, bounds] of Object.entries({
+    status: { minimum: 400, maximum: 599 },
+    max_retries: { minimum: 0, maximum: 10 },
+    delay: {
+      minimum: 0,
+      maximum: 3600000000000,
+      description: "Fixed delay before each retry, in nanoseconds. Omit it or use 0 to keep the gateway backoff.",
+    },
+  })) {
+    const property = target.properties?.[field];
+    if (!property || property.type !== "integer") {
+      throw new Error(`expected integer ${field} property on schema: virtualmodels.RetryRule`);
+    }
+    delete property.enum;
+    Object.assign(property, bounds);
+  }
+}
+
 // Swagger 2 mirror of the bounds applied in openapi-postprocess.mjs so the
 // runtime spec advertises the same array limits as the published OpenAPI.
 function applyStringArrayPropertyBounds(schemaName, propertyName, maxItems, itemMaxLength) {
@@ -314,6 +336,8 @@ applySpeechVoiceOneOf();
 applyModerationInputOneOf();
 applyProxyURLOneOf();
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
+ensureRequiredProperty("virtualmodels.RetryRule", "max_retries");
+applyRetryRuleSchemaConstraints();
 
 // Virtual-models admin contract: mirror the required field and array bounds the
 // OpenAPI postprocess applies, so the embedded Swagger 2 spec matches.

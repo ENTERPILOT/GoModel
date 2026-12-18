@@ -20,13 +20,5 @@ func (o *InferenceOrchestrator) withAttemptRetryRules(ctx context.Context, attem
 		return ctx
 	}
 	resolved := resolver.ResolveAttemptRetryRules(ctx, workflow.Resolution, attempt)
-	rules := make([]httpclient.AttemptRetryRule, len(resolved))
-	for i, rule := range resolved {
-		rules[i] = httpclient.AttemptRetryRule{
-			Status:     rule.Status,
-			MaxRetries: rule.MaxRetries,
-			Delay:      rule.Delay,
-		}
-	}
-	return httpclient.WithAttemptRetryRules(ctx, rules)
+	return httpclient.WithAttemptRetryRules(ctx, httpclient.AttemptRetryRulesFromUpstream(resolved))
 }

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/enterpilot/gomodel/internal/core"
 )
 
 // AttemptTimeouts overrides the client timeouts for each upstream HTTP
@@ -120,6 +122,21 @@ type AttemptRetryRule struct {
 	Status     int
 	MaxRetries int
 	Delay      time.Duration
+}
+
+// AttemptRetryRulesFromUpstream maps resolved model rules onto the client
+// context contract. Keeping the conversion here leaves field mapping in one
+// place for workflow, audio/image, and direct client callers.
+func AttemptRetryRulesFromUpstream(resolved core.UpstreamRetryRules) []AttemptRetryRule {
+	rules := make([]AttemptRetryRule, len(resolved))
+	for i, rule := range resolved {
+		rules[i] = AttemptRetryRule{
+			Status:     rule.Status,
+			MaxRetries: rule.MaxRetries,
+			Delay:      rule.Delay,
+		}
+	}
+	return rules
 }
 
 type attemptRetryRulesKey struct{}
