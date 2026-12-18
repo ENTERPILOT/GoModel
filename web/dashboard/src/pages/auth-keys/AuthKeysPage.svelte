@@ -14,6 +14,7 @@
   import AuthKeyNameEditor from "./AuthKeyNameEditor.svelte";
   import AuthKeyLabelsEditor from "./AuthKeyLabelsEditor.svelte";
   import AuthKeyAllowedModelsEditor from "./AuthKeyAllowedModelsEditor.svelte";
+  import AuthKeyAllowedMCPEditor from "./AuthKeyAllowedMCPEditor.svelte";
   import AuthKeyAPIAccessEditor from "./AuthKeyAPIAccessEditor.svelte";
   import AuthKeyList from "./AuthKeyList.svelte";
   import { Plus, X } from "lucide";
@@ -74,6 +75,7 @@
   <AuthKeyNameEditor />
   <AuthKeyLabelsEditor />
   <AuthKeyAllowedModelsEditor />
+  <AuthKeyAllowedMCPEditor />
   <AuthKeyAPIAccessEditor />
 
   {#if store.loading && store.keys.length === 0}

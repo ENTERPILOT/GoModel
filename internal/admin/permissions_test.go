@@ -122,6 +122,7 @@ var adminRoutePermissions = map[string]routePermission{
 	"PUT /admin/auth-keys/:id/name":               {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/labels":             {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/allowed-models":     {ext.AdminKeysWrite, false, ""},
+	"PUT /admin/auth-keys/:id/allowed-mcp":        {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/api-access":         {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/dashboard-access":   {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},
 	"PUT /admin/auth-keys/:id/passthrough-access": {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},

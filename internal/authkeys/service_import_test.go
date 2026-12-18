@@ -208,6 +208,33 @@ func TestServiceImportUpdatesAKeyAnotherInstanceStored(t *testing.T) {
 	assert.Equal(t, "again", view.Name)
 }
 
+// A re-import read the key before an administrator narrowed its MCP
+// allowlist. Its cache update must not put the broader list back.
+func TestServiceImportKeepsAnMCPEditMadeWhileItRan(t *testing.T) {
+	ctx := context.Background()
+	store := &accessHookStore{testStore: newTestStore(), afterAccess: func() {}}
+	service, err := NewService(store)
+	require.NoError(t, err)
+	first := importLiteLLMKey(t, service, ImportInput{Name: "old", AllowedMCP: []string{"alpha/*"}})
+
+	store.afterImported = func() {
+		_, err := service.UpdateAllowedMCP(ctx, first.ID, []string{"alpha/read"})
+		require.NoError(t, err)
+		// Without a reload from storage the cache keeps what the writes left.
+		store.listErr = errors.New("database unavailable")
+	}
+	view, outcome, err := service.Import(ctx, ImportInput{
+		Name: "new", ImportedFrom: ImportedFromLiteLLM, SecretHash: hashSecret(liteLLMToken),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ImportUpdated, outcome)
+	assert.Equal(t, "new", view.Name)
+
+	got, err := service.Authenticate(ctx, liteLLMToken)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha/read"}, got.AllowedMCP, "the narrowed MCP allowlist is kept")
+}
+
 func TestServiceImportNeverTakesOverAKeyFromAnotherSource(t *testing.T) {
 	now := time.Now().UTC()
 	native := AuthKey{ID: "native", Name: "native", SecretHash: hashSecret(liteLLMToken), Enabled: true, CreatedAt: now, UpdatedAt: now}

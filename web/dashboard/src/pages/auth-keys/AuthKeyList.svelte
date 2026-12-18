@@ -16,7 +16,7 @@
     lastUsedCellState,
   } from "./authKeysLogic.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
-  import { Boxes, Info, Pencil, Power, ShieldCheck, TextCursorInput, Trash2, TriangleAlert } from "lucide";
+  import { Boxes, Info, Pencil, Power, ShieldCheck, TextCursorInput, Trash2, TriangleAlert, Wrench } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 </script>
 
@@ -35,6 +35,9 @@
             <Icon icon={Info} width="13" height="13" />
           </span>
         </th>
+        {#if store.mcpVisible}
+          <th>{m.api_keys_column_allowed_mcp()}</th>
+        {/if}
         <th>{m.api_keys_column_token()}</th>
         <th>
           <span class="auth-key-th-help" title={m.api_keys_api_access_column_help()}>
@@ -96,6 +99,19 @@
               </span>
             {/if}
           </td>
+          {#if store.mcpVisible}
+            <td>
+              {#if (key.allowed_mcp || []).length > 0}
+                <div class="auth-key-selector-list">
+                  {#each key.allowed_mcp || [] as selector (selector)}
+                    <code class="auth-key-selector"><HighlightText text={selector} needle={store.filter} /></code>
+                  {/each}
+                </div>
+              {:else}
+                <span class="auth-key-unrestricted">{m.api_keys_allowed_mcp_all()}</span>
+              {/if}
+            </td>
+          {/if}
           <td><code class="auth-key-redacted"><HighlightText text={key.redacted_value} needle={store.filter} /></code></td>
           <td>
             {#if (key.api_access || []).length > 0}
@@ -182,6 +198,15 @@
                 >
                   <Icon icon={Boxes} class="table-icon-svg" />
                 </TableActionButton>
+                {#if store.mcpVisible}
+                  <TableActionButton
+                    label={m.api_keys_edit_allowed_mcp_action({ name: store.displayName(key) })}
+                    class="table-icon-btn"
+                    onclick={() => store.openAllowedMCPEditor(key)}
+                  >
+                    <Icon icon={Wrench} class="table-icon-svg" />
+                  </TableActionButton>
+                {/if}
                 <!-- The dialog offers the privileged groups only to a
                      credential that may grant them. -->
                 <TableActionButton

@@ -67,6 +67,10 @@ type AuthKey struct {
 	// "provider/model", provider-wide "provider/", or model-wide "model").
 	// Empty means the key alone imposes no model restriction.
 	AllowedModels []string `json:"allowed_models,omitempty" bson:"allowed_models,omitempty"`
+	// AllowedMCP restricts the key's MCP gateway access to the listed
+	// selectors: "server/*" for a whole server, "server/tool" for one tool.
+	// Empty means the key alone imposes no MCP restriction.
+	AllowedMCP []string `json:"allowed_mcp,omitempty" bson:"allowed_mcp,omitempty"`
 	// APIAccess lists the gateway endpoints the key may call, as apiaccess
 	// entries: route groups and endpoint patterns. A record stored before the
 	// list existed has none and is read from its two flags; see effective.
@@ -111,6 +115,7 @@ type CreateInput struct {
 	UserPath      string
 	Labels        []string
 	AllowedModels []string
+	AllowedMCP    []string
 	// APIAccess is the key's API access; empty means apiaccess.Standard.
 	// DashboardAccess and PassthroughAccess add the admin and passthrough
 	// groups to it.
