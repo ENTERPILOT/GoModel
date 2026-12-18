@@ -23,13 +23,18 @@ preference.
   components, and frontmatter of its English source page.
 - When an English change makes a German translation stale, update the German
   page in the same pull request.
-- When a language ADR exists, apply it before adding or updating localized
-  documentation or dashboard strings. Add the required ADR in the same pull
-  request when introducing new localization defaults.
 - Translations must not add, remove, or change technical behavior.
 - If an English page appears to contain a semantic or technical error, fix the
   English source and affected translations in the same pull request. Do not
   silently diverge in only one locale.
+
+### Follow applicable language ADRs
+
+- Apply an existing language ADR before editing localized documentation or
+  dashboard strings. Update affected translations and dashboard catalogs in the
+  same pull request as the feature or source-text change.
+- Introduce or change localization defaults with a language ADR in the same
+  pull request.
 
 ### Prefer neutral phrasing; use `du` for direct address
 
