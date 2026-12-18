@@ -86,6 +86,30 @@ func TestResponses_MapsReasoningAndDropsClientMetadata(t *testing.T) {
 	assert.Equal(t, "keep", sent["x_trace"])
 }
 
+func TestAdaptChatRequest_DoesNotMutateCallerRequest(t *testing.T) {
+	reasoning := &core.Reasoning{Effort: "high"}
+	extra := core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+		"client_metadata": json.RawMessage(`{"trace":"secret"}`),
+		"x_trace":         json.RawMessage(`"keep"`),
+	})
+	req := &core.ChatRequest{
+		Model:       "nvidia/nemotron-3.5-lightning-30b-a3b",
+		Reasoning:   reasoning,
+		ExtraFields: extra,
+	}
+
+	adapted, err := adaptChatRequest(req)
+	require.NoError(t, err)
+	require.NotNil(t, adapted)
+	assert.Nil(t, adapted.Reasoning)
+	assert.Equal(t, `"high"`, string(adapted.ExtraFields.Lookup("reasoning_effort")))
+	assert.Nil(t, adapted.ExtraFields.Lookup("client_metadata"))
+	assert.Equal(t, `"keep"`, string(adapted.ExtraFields.Lookup("x_trace")))
+
+	require.Same(t, reasoning, req.Reasoning)
+	require.Equal(t, extra, req.ExtraFields)
+}
+
 func TestAdaptChatRequest_NilRequest(t *testing.T) {
 	adapted, err := adaptChatRequest(nil)
 	require.NoError(t, err)
