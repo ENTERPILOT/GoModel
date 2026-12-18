@@ -23,7 +23,9 @@ const defaultReasoningEffortEnvVar = "COMMANDCODE_DEFAULT_REASONING_EFFORT"
 // absent parameter must not read as "off" either: "low" is the cheapest
 // level those models accept; raise it with
 // COMMANDCODE_DEFAULT_REASONING_EFFORT. Models that ignore the parameter
-// are unaffected.
+// are unaffected. (An explicit client "none" is the caller's own choice
+// and maps to "off" — see normalizeReasoningEffort — but silence here
+// must not become "off" that half the fleet refuses.)
 const defaultReasoningEffort = "low"
 
 // adaptChatRequest returns the AdaptChatRequest hook for Command Code's
@@ -71,17 +73,26 @@ func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatR
 
 // normalizeReasoningEffort maps GoModel's effort levels onto the
 // off/low/medium/high/xhigh/max set Command Code's openai shape accepts.
-// Measured live 2026-12-18: "none" and "minimal" are refused (400 Invalid
-// option), "off" is refused per-model on glm/ember (400 unsupported_value)
-// but accepted on deepseek, and "low" is accepted everywhere. "none" and
-// "minimal" therefore become "low" — the nearest level every model
-// accepts — while "off" passes through for the upstream to judge (deepseek
-// accepts it; the others answer their own 400, which the gateway retries
-// without the field). Values outside GoModel's vocabulary pass through.
+// Measured live 2026-12-18: "none" and "minimal" are refused everywhere on
+// the openai shape (400 Invalid option: expected one of
+// "off"|"low"|"medium"|"high"|"xhigh"|"max"), and "off" is refused
+// per-model on glm/ember/kimi (400 unsupported_value, "does not support
+// reasoning_effort "off") but accepted on deepseek/hy4/mimo (no reasoning
+// tokens reported; on hy4/mimo measured 0); "low" is accepted everywhere.
+// GoModel's "none" — its own lowest level, "thinking off" — therefore
+// maps to the upstream's own "off": models that can think off switch off,
+// the others answer their own 400, which a virtual model's failover
+// sweeps to the next leg (the gateway matches the error code + message,
+// no field-stripping retry).
+// "minimal" has no upstream word for "almost off", so it stays at "low",
+// the level every model accepts. Values outside GoModel's vocabulary pass
+// through.
 func normalizeReasoningEffort(effort string) string {
 	normalized := strings.ToLower(strings.TrimSpace(effort))
 	switch normalized {
-	case "none", "minimal":
+	case "none":
+		return "off"
+	case "minimal":
 		return "low"
 	case "medium":
 		return "medium"
@@ -92,8 +103,11 @@ func normalizeReasoningEffort(effort string) string {
 	}
 }
 
-// effortLevels are the levels Command Code's openai shape accepts, in
-// ascending order (the documented enum).
+// effortLevels are the levels the ceiling clamp may send, in ascending
+// order. "off" is deliberately absent: it is accepted per-model only
+// (deepseek/hy4/mimo), so the clamp must never introduce it — a client or
+// ceiling "none" that maps to "off" is the upstream's to judge (400
+// unsupported_value on glm/ember/kimi), never the clamp's invention.
 var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // withinEffortCeiling keeps the effort this adapter sends within the
@@ -101,8 +115,8 @@ var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // effort, but the adapter then injects defaultEffort into a request that
 // set none and rounds levels it does not know. When that would exceed the
 // ceiling, the request gets the highest accepted level at or below it;
-// "low" when the ceiling is below every level, since the models that need
-// the parameter cannot think less.
+// "low" when the ceiling is below every level: the adapter's own floor,
+// since the clamp may not invent "off" (see effortLevels).
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
 	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
 	if req == nil || ceiling == "" {
@@ -110,8 +124,28 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	sent := upstreamEffort(req, defaultEffort)
 	limit := requestparams.EffortRank(ceiling)
+	// Under an effort ceiling the gateway itself lowered this request, so
+	// a GoModel "none" here is the gateway's floor, not the client's
+	// explicit choice: it must never become upstream "off" (glm/ember/kimi
+	// refuse it). Clamp it to the adapter's floor level instead — same
+	// result the injected default gives ("low"). The floor keys on the
+	// raw effort, not the normalized "off", so an explicit client "off"
+	// (raw "off") is never floored. Without a ceiling (handled above by
+	// the empty-check) a client "none" does become "off".
+	if raw := rawEffort(req); strings.EqualFold(strings.TrimSpace(raw), "none") && sent == "off" {
+		adapted := *req
+		if req.Reasoning != nil {
+			reasoning := *req.Reasoning
+			reasoning.Effort = effortLevels[0]
+			adapted.Reasoning = &reasoning
+		} else {
+			adapted.Reasoning = &core.Reasoning{Effort: effortLevels[0]}
+		}
+		adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
+		return &adapted
+	}
 	// upstreamEffort already normalizes the nested and flat shapes
-	// ("none"→"low"), so a within-ceiling normalized effort needs no
+	// ("none"→"off"), so a within-ceiling normalized effort needs no
 	// clamp; only a genuinely over-ceiling effort is rewritten below.
 	// Values the common scale does not know ("off", unknown levels) are
 	// pass-through by design — like the nested branch — and are never
@@ -156,6 +190,23 @@ func upstreamEffort(req *core.ChatRequest, defaultEffort string) string {
 		return normalizeReasoningEffort(flat)
 	}
 	return defaultEffort
+}
+
+// rawEffort is the effort exactly as the caller sent it (nested shape
+// wins, then the flat field), before normalizeReasoningEffort — the
+// ceiling floor needs it to tell a gateway-set "none" from an explicit
+// client "off". "" when the request sets no effort at all.
+func rawEffort(req *core.ChatRequest) string {
+	if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
+		return req.Reasoning.Effort
+	}
+	if raw := req.ExtraFields.Lookup("reasoning_effort"); raw != nil {
+		var flat string
+		if json.Unmarshal(raw, &flat) == nil {
+			return flat
+		}
+	}
+	return ""
 }
 
 // loadDefaultReasoningEffort resolves the effort injected for requests

@@ -44,7 +44,8 @@ func TestWithinEffortCeiling(t *testing.T) {
 		{name: "a ceiling below every level sends the lowest", defaultEffort: "high", ceiling: "none", want: "low"},
 		{name: "no injection, nothing to bound", ceiling: "low"},
 		{name: "a flat effort above the ceiling is replaced", flat: `"max"`, defaultEffort: "low", ceiling: "high", want: "high"},
-		{name: "a flat none normalizes to low, within its ceiling", flat: `"none"`, defaultEffort: "max", ceiling: "high", want: "low"},
+		{name: "a flat none under a ceiling is floored, never off", flat: `"none"`, defaultEffort: "max", ceiling: "high", want: "low"},
+		{name: "a floored none (ceiling none) keeps the floor, never off", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
 		{name: "nested effort above the ceiling is lowered, summary kept", reasoning: &core.Reasoning{Effort: "max", Summary: "detailed"}, defaultEffort: "low", ceiling: "high", want: "high"},
 		{name: "an explicit off is never rewritten upward", reasoning: &core.Reasoning{Effort: "off"}, defaultEffort: "low", ceiling: "max"},
 		{name: "an unknown level is never rewritten upward", flat: `"turbo"`, defaultEffort: "low", ceiling: "max"},
@@ -66,13 +67,13 @@ func TestWithinEffortCeiling(t *testing.T) {
 			// A clamped (over-ceiling) request is rewritten: the bounded
 			// effort lands in the nested Reasoning field (preserving any
 			// other reasoning fields) and the flat field is stripped. A
-			// within-ceiling flat "none" is NOT rewritten here — the
-			// AdaptChatRequest hook normalizes it to "low" downstream —
-			// so this case asserts the hook's mapping via upstreamEffort
-			// semantics instead: normalized "none" is "low", in ceiling.
+			// floored "none" (raw "none" under a ceiling) is NOT rewritten
+			// by the hook here — withinEffortCeiling already floored it to
+			// "low", so this case asserts the hook's mapping via
+			// upstreamEffort semantics instead when no rewrite happened.
 			if got == req {
-				assert.Equal(t, "low", upstreamEffort(req, tt.defaultEffort),
-					"flat none must normalize to low before the ceiling check")
+				assert.Equal(t, "off", upstreamEffort(req, tt.defaultEffort),
+					"flat none must normalize to off before the ceiling check")
 				return
 			}
 			if got.Reasoning != nil {
