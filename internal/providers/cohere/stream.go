@@ -205,7 +205,9 @@ func (s *cohereStreamState) consume(out io.Writer, raw string) error {
 			return writeStreamError(out, failure.Message)
 		}
 		finish := normalizeFinishReason(event.Delta.FinishReason)
-		if s.sawToolCalls {
+		// Keep "length" when the token limit cut the turn short, even if a
+		// tool call had started: the call may be incomplete.
+		if s.sawToolCalls && finish == "stop" {
 			finish = "tool_calls"
 		}
 		return s.writeFinish(out, finish, event.Delta.Usage)

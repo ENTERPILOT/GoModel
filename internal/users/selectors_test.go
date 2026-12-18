@@ -49,6 +49,55 @@ func TestNormalizeAllowedModels(t *testing.T) {
 	}
 }
 
+// virtualCatalog is testCatalog that also knows the virtual models.
+type virtualCatalog struct {
+	testCatalog
+	virtual map[string]bool
+}
+
+func (c virtualCatalog) IsVirtualModel(name string) bool { return c.virtual[name] }
+
+func TestNormalizeAllowedModelsAcceptsSlashNamedVirtualModel(t *testing.T) {
+	t.Parallel()
+	catalog := virtualCatalog{testCatalog: testCatalog{"openai"}, virtual: map[string]bool{"team/cheap": true}}
+
+	got, err := NormalizeAllowedModels(catalog, []string{"team/cheap", "openai/gpt-4o"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"team/cheap", "openai/gpt-4o"}, got)
+
+	_, err = NormalizeAllowedModels(catalog, []string{"team/missing"})
+	require.Error(t, err)
+	assert.True(t, IsValidationError(err))
+}
+
+func TestAllows(t *testing.T) {
+	t.Parallel()
+	gpt := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
+
+	tests := []struct {
+		name         string
+		allowed      []string
+		virtualModel string
+		want         bool
+	}{
+		{"empty list", nil, "", true},
+		{"selector matches", []string{"openai/"}, "", true},
+		{"selector matches, virtual model unlisted", []string{"openai/"}, "smart", true},
+		{"virtual model named", []string{"anthropic/", "smart"}, "smart", true},
+		{"slash-named virtual model", []string{"team/cheap"}, "team/cheap", true},
+		{"another virtual model named", []string{"smart"}, "other", false},
+		{"named but not requested through it", []string{"smart"}, "", false},
+		{"a provider wildcard is not a name", []string{"smart/"}, "smart", false},
+		{"blank entries never match a missing name", []string{" "}, "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, Allows(tc.allowed, gpt, tc.virtualModel))
+		})
+	}
+}
+
 func TestMatches(t *testing.T) {
 	t.Parallel()
 	gpt := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}

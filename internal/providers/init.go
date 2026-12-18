@@ -318,6 +318,11 @@ func initializeProviders(ctx context.Context, providerMap map[string]ProviderCon
 				return
 			}
 
+			// Configured models go in before the probe: a probe that finds no
+			// model listing counts as reachable only when a list is configured.
+			if len(pCfg.Models) > 0 {
+				registry.SetProviderConfiguredModels(name, pCfg.Models)
+			}
 			results[i] = initializedProvider{
 				name:            name,
 				config:          pCfg,
@@ -353,9 +358,6 @@ func initializeProviders(ctx context.Context, providerMap map[string]ProviderCon
 		}
 
 		registry.RegisterProviderWithNameAndType(p, name, pCfg.Type)
-		if len(pCfg.Models) > 0 {
-			registry.SetProviderConfiguredModels(name, pCfg.Models)
-		}
 		if len(pCfg.ModelMetadataOverrides) > 0 {
 			registry.SetProviderMetadataOverrides(name, pCfg.ModelMetadataOverrides)
 		}

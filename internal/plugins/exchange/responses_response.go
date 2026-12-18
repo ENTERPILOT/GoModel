@@ -17,8 +17,8 @@ import (
 // function_call items tool calls, reasoning items one reasoning part per
 // reasoning_text content and summary entry (one empty part when they have
 // neither), and everything else opaque parts. The finish reason is derived:
-// "tool_calls" when a function call is present, else "stop" for a completed
-// response, "length" for an incomplete one, otherwise the status.
+// "length" for an incomplete response, otherwise "tool_calls" when a function
+// call is present, "stop" for a completed response, or the status.
 func FromResponsesResponse(resp *core.ResponsesResponse) (*pluginapi.Completion, error) {
 	if resp == nil {
 		return nil, fmt.Errorf("exchange: nil responses response")
@@ -65,12 +65,12 @@ func FromResponsesResponse(resp *core.ResponsesResponse) (*pluginapi.Completion,
 
 func responsesFinishReason(status string, hasToolCall bool) string {
 	switch {
+	case status == "incomplete":
+		return "length"
 	case hasToolCall:
 		return "tool_calls"
 	case status == "completed":
 		return "stop"
-	case status == "incomplete":
-		return "length"
 	default:
 		return status
 	}

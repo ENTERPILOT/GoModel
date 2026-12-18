@@ -45,7 +45,7 @@ func defaultMapping(t *testing.T) *mapping {
 	t.Helper()
 	format, err := parsePlaceholderFormat(DefaultPlaceholderFormat)
 	require.NoError(t, err)
-	return newMapping(format)
+	return newMapping(format, nil)
 }
 
 // userGrant makes a placeholder restorable as a user value; defaultRoles is

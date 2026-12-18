@@ -174,6 +174,7 @@ type ResponsesInputElement struct {
 	// Function call fields (type="function_call")
 	CallID    string `json:"call_id,omitempty"`
 	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 
 	// Function call output fields (type="function_call_output") — CallID shared above
@@ -210,6 +211,7 @@ type ResponsesOutputItem struct {
 	Status    string                 `json:"status,omitempty"`
 	CallID    string                 `json:"call_id,omitempty"`
 	Name      string                 `json:"name,omitempty"`
+	Namespace string                 `json:"namespace,omitempty"`
 	Arguments string                 `json:"arguments,omitempty"`
 	Content   []ResponsesContentItem `json:"content,omitempty"`
 	// Preserve fields belonging to newer or variant-specific output items, such

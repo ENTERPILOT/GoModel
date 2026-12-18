@@ -27,7 +27,7 @@ func responsesCompletion(t *testing.T) (*core.ResponsesResponse, *pluginapi.Comp
 }
 
 func TestFromResponsesResponse(t *testing.T) {
-	_, c := responsesCompletion(t)
+	resp, c := responsesCompletion(t)
 	require.Len(t, c.Choices, 1)
 	require.Equal(t, "tool_calls", c.Choices[0].FinishReason)
 
@@ -45,6 +45,13 @@ func TestFromResponsesResponse(t *testing.T) {
 	plain, err := FromResponsesResponse(&core.ResponsesResponse{Status: "incomplete"})
 	require.NoError(t, err)
 	assert.Equal(t, "length", plain.Choices[0].FinishReason)
+
+	resp.Status = "incomplete"
+	incomplete, err := FromResponsesResponse(resp)
+	require.NoError(t, err)
+	require.Len(t, incomplete.Choices, 1)
+	assert.Equal(t, "length", incomplete.Choices[0].FinishReason)
+	assert.Equal(t, parts, incomplete.Choices[0].Message.Parts)
 }
 
 func TestApplyToResponsesResponse(t *testing.T) {

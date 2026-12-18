@@ -450,6 +450,17 @@ func extractUnknownJSONFields(data []byte, knownFields ...string) (UnknownJSONFi
 	})
 }
 
+// extractUnknownJSONFieldsFold is extractUnknownJSONFields for a request whose
+// known fields are checked before it is forwarded. A key that spells a known
+// field in another letter case is one the decoder already read as that field,
+// so it is dropped: forwarded beside the checked value, it could be the one a
+// provider reads.
+func extractUnknownJSONFieldsFold(data []byte, knownFields ...string) (UnknownJSONFields, error) {
+	return extractUnknownJSONFieldsWith(data, func(key string) bool {
+		return slices.ContainsFunc(knownFields, func(known string) bool { return strings.EqualFold(known, key) })
+	})
+}
+
 // extractUnknownJSONFieldsSet is extractUnknownJSONFields with a precomputed
 // known-field set, for the struct-derived lists too large to scan per key.
 func extractUnknownJSONFieldsSet(data []byte, known jsonFieldSet) (UnknownJSONFields, error) {
@@ -465,7 +476,9 @@ func extractUnknownJSONFieldsWith(data []byte, isKnown func(string) bool) (Unkno
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}
 
-	root := gjson.ParseBytes(data)
+	// Parsed in place: isKnown only compares the key, and every byte kept is
+	// copied into buf below.
+	root := parseJSONInPlace(data)
 	if !root.IsObject() {
 		return UnknownJSONFields{}, fmt.Errorf("expected JSON object")
 	}

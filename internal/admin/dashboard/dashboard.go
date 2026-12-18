@@ -52,6 +52,16 @@ func NewWithDemoMode(basePath string, demoMode bool) (*Handler, error) {
 	return newHandler(content, basePath, demoMode)
 }
 
+// NewWithAssets creates a dashboard handler serving custom static assets
+// (expected to contain static/dist/index.html). Falls back to the built-in
+// assets when assets is nil.
+func NewWithAssets(assets fs.FS, basePath string, demoMode bool) (*Handler, error) {
+	if assets == nil {
+		assets = content
+	}
+	return newHandler(assets, basePath, demoMode)
+}
+
 // newHandler builds a handler over assets, which holds static/dist.
 func newHandler(assets fs.FS, basePath string, demoMode bool) (*Handler, error) {
 	basePath = config.NormalizeBasePath(basePath)

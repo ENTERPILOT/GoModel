@@ -50,7 +50,9 @@ type Finisher func(events []Event, raw []byte) (replay []byte, err error)
 // When upstream fails mid-stream the finisher still runs on what arrived and
 // the upstream error is returned once the replay has been served.
 //
-// Closing upstream must unblock a pending Read (net/http bodies do).
+// Upstream is never closed while the drain is reading it (see drainSource),
+// so cancelling ctx must unblock a pending upstream Read; provider bodies,
+// bound to the request context, do.
 func NewBufferedSSEStream(ctx context.Context, upstream io.ReadCloser, codec Codec, finish Finisher, opts BufferOptions) io.ReadCloser {
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = defaultBufferMaxBytes
@@ -66,12 +68,13 @@ func NewBufferedSSEStream(ctx context.Context, upstream io.ReadCloser, codec Cod
 	}
 	s := &bufferedSSEStream{
 		ctx:       ctx,
-		upstream:  upstream,
+		upstream:  &drainSource{src: upstream},
 		codec:     codec,
 		finish:    finish,
 		opts:      opts,
 		keepAlive: []byte(opts.KeepAliveComment + "\n\n"),
 		done:      make(chan struct{}),
+		stop:      make(chan struct{}),
 	}
 	// The ticker and the context hook are created here rather than on the
 	// first Read, so Close, which may run on another goroutine while that
@@ -85,7 +88,7 @@ func NewBufferedSSEStream(ctx context.Context, upstream io.ReadCloser, codec Cod
 
 type bufferedSSEStream struct {
 	ctx       context.Context
-	upstream  io.ReadCloser
+	upstream  *drainSource
 	codec     Codec
 	finish    Finisher
 	opts      BufferOptions
@@ -110,9 +113,8 @@ type bufferedSSEStream struct {
 	finalized bool
 	finalErr  error
 
-	closed        atomic.Bool
-	upstreamClose sync.Once
-	upstreamErr   error
+	closed atomic.Bool
+	stop   chan struct{} // closed by Close, to wake a Read parked on the drain
 }
 
 func (s *bufferedSSEStream) Read(p []byte) (int, error) {
@@ -144,6 +146,8 @@ func (s *bufferedSSEStream) Read(p []byte) (int, error) {
 			return n, nil
 		case <-s.ctx.Done():
 			return 0, s.ctx.Err()
+		case <-s.stop:
+			return 0, ErrStreamClosed
 		}
 	}
 	if s.replayPos < len(s.replay) {
@@ -158,6 +162,7 @@ func (s *bufferedSSEStream) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
+	close(s.stop)
 	if s.ticker != nil {
 		s.ticker.Stop()
 	}
@@ -166,8 +171,7 @@ func (s *bufferedSSEStream) Close() error {
 }
 
 func (s *bufferedSSEStream) closeUpstream() error {
-	s.upstreamClose.Do(func() { s.upstreamErr = s.upstream.Close() })
-	return s.upstreamErr
+	return s.upstream.Close()
 }
 
 func (s *bufferedSSEStream) startDrain() {

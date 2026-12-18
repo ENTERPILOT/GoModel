@@ -61,6 +61,7 @@ type streamConverter struct {
 	buffer            streaming.StreamBuffer
 	closed            bool
 	failed            bool // upstream sent an error event
+	finished          bool // upstream sent a stop_reason or message_stop
 	emittedToolCalls  bool
 }
 
@@ -116,36 +117,39 @@ func (sc *streamConverter) Read(p []byte) (n int, err error) {
 	// Read the next SSE event from Anthropic
 	for {
 		line, err := sc.reader.ReadBytes('\n')
+		if len(line) > 0 && (err == nil || err == io.EOF) {
+			n, handled, convErr := consumeAnthropicSSELine(p, line, sc.body, &sc.buffer, sc.convertEvent)
+			if convErr != nil {
+				sc.closed = true
+				sc.releaseBuffer()
+				return 0, convErr
+			}
+			if handled {
+				if sc.failed {
+					// Nothing follows the error, not even [DONE]. The rest of it
+					// stays buffered for the next Read.
+					sc.closed = true
+					_ = sc.body.Close() //nolint:errcheck
+					return n, nil
+				}
+				if n > 0 {
+					return n, nil
+				}
+			}
+		}
 		if err != nil {
 			if err == io.EOF {
-				// Send final [DONE] message
+				sc.closed = true
+				_ = sc.body.Close() //nolint:errcheck
+				if !sc.finished {
+					// The upstream closed mid-turn: [DONE] would present the
+					// cut-off answer as a complete one.
+					return 0, streaming.IncompleteStreamError(err)
+				}
 				sc.buffer.AppendString("data: [DONE]\n\n")
-				n = sc.buffer.Read(p)
-				sc.closed = true
-				_ = sc.body.Close() //nolint:errcheck
-				return n, nil
+				return sc.buffer.Read(p), nil
 			}
 			return 0, err
-		}
-
-		n, handled, err := consumeAnthropicSSELine(p, line, sc.body, &sc.buffer, sc.convertEvent)
-		if err != nil {
-			sc.closed = true
-			sc.releaseBuffer()
-			return 0, err
-		}
-		if handled {
-			if sc.failed {
-				// Nothing follows the error, not even [DONE]. The rest of it
-				// stays buffered for the next Read.
-				sc.closed = true
-				_ = sc.body.Close() //nolint:errcheck
-				return n, nil
-			}
-			if n == 0 {
-				continue
-			}
-			return n, nil
 		}
 	}
 }
@@ -351,6 +355,7 @@ func (sc *streamConverter) convertEvent(event *anthropicStreamEvent) string {
 			var finishReason any
 			delta := map[string]any{}
 			if event.Delta != nil && event.Delta.StopReason != "" {
+				sc.finished = true
 				finishReason = sc.mapStreamStopReason(event.Delta.StopReason)
 				// Carry the matched stop sequence as a delta extension field:
 				// OpenAI's finish_reason "stop" cannot express it.
@@ -366,6 +371,7 @@ func (sc *streamConverter) convertEvent(event *anthropicStreamEvent) string {
 		}
 
 	case "message_stop":
+		sc.finished = true
 		return ""
 	}
 

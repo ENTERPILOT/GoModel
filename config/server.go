@@ -34,6 +34,11 @@ type ServerConfig struct {
 	BodySizeLimit     string `yaml:"body_size_limit" env:"BODY_SIZE_LIMIT"` // Max request body size (e.g., "10M", "1024K")
 	SwaggerEnabled    bool   `yaml:"swagger_enabled" env:"SWAGGER_ENABLED"` // Whether to expose the Swagger UI at /swagger/index.html
 	PprofEnabled      bool   `yaml:"pprof_enabled" env:"PPROF_ENABLED"`     // Whether to expose debug profiling routes at /debug/pprof/*
+	// AccessLogEnabled emits one stdout log line per HTTP request via Echo's
+	// RequestLogger middleware. Default: false — persistent request logs and
+	// live logs cover model traffic without per-request stdout overhead, while
+	// unhandled errors and panics still log through the server error handler.
+	AccessLogEnabled bool `yaml:"access_log_enabled" env:"ACCESS_LOG_ENABLED"`
 	// EnablePassthroughRoutes exposes provider-native passthrough endpoints under
 	// /p/{provider}/{endpoint}. Default: true.
 	EnablePassthroughRoutes bool `yaml:"enable_passthrough_routes" env:"ENABLE_PASSTHROUGH_ROUTES"`
@@ -64,6 +69,12 @@ type ServerConfig struct {
 	// to match a key format your secret scanners know. Keys issued before a
 	// change keep authenticating: only the secret after the prefix is hashed.
 	AuthKeyPrefix string `yaml:"auth_key_prefix" env:"AUTH_KEY_PREFIX"`
+	// APIKeyDeletionPolicy decides what deactivating a managed API key does to
+	// its record: "soft" keeps it and the dashboard lists it as inactive,
+	// "soft-and-hide" keeps it but the dashboard stops listing it, and "hard"
+	// removes it from storage. Default: "soft" (authkeys.DeletionPolicySoft),
+	// which keeps key history auditable; empty keeps it.
+	APIKeyDeletionPolicy string `yaml:"api_key_deletion_policy" env:"API_KEY_DELETION_POLICY"`
 	// PIDFile records the process id of the running gateway so `gomodel --reload`
 	// can find it. Default: DefaultPIDFilePath(). Set it per instance when
 	// several gateways share a host, or to "" in config.yaml to write no pid

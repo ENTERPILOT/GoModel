@@ -122,3 +122,42 @@ func assertPricePtr(t *testing.T, name string, got *float64, want float64) {
 	require.NotNil(t, got, "%s = nil, want %v", name, want)
 	assert.Equal(t, want, *got, name)
 }
+
+// A provider's own price for a model it prefixes with its name wins over the
+// shared registry's entry for the bare ID. OpenRouter's "auto" is listed there
+// at -1 per token, its marker for an unknown price, and would otherwise price
+// a request routed through "trustedrouter/auto".
+func TestResolvePricing_PrefersProviderEntryForNamePrefixedModel(t *testing.T) {
+	registry := NewModelRegistry()
+	provider := &registryMockProvider{
+		name: "provider-trustedrouter",
+		modelsResponse: &core.ModelsResponse{
+			Object: "list",
+			Data: []core.Model{{
+				ID:     "trustedrouter/auto",
+				Object: "model",
+				Metadata: &core.ModelMetadata{Pricing: &core.ModelPricing{
+					Currency:      "USD",
+					InputPerMtok:  new(0.5),
+					OutputPerMtok: new(1.5),
+				}},
+			}},
+		},
+	}
+	registry.RegisterProviderWithNameAndType(provider, "trustedrouter", "trustedrouter")
+
+	raw := []byte(`{"version":1,"updated_at":"2025-01-01T00:00:00Z","providers":{},
+		"models":{"auto":{"aliases":["openrouter/auto"],"pricing":{"currency":"USD","input_per_mtok":-1000000,"output_per_mtok":-1000000}}},
+		"provider_models":{"openrouter/auto":{"model_ref":"auto","enabled":true}}}`)
+	list, err := modeldata.Parse(raw)
+	require.NoError(t, err)
+	registry.SetModelList(list, raw)
+	require.NoError(t, registry.Initialize(context.Background()), "Initialize")
+
+	for _, selector := range []string{"trustedrouter/auto", "auto"} {
+		pricing := registry.ResolvePricing(selector, "trustedrouter")
+		require.NotNil(t, pricing, selector)
+		assertPricePtr(t, selector+" InputPerMtok", pricing.InputPerMtok, 0.5)
+		assertPricePtr(t, selector+" OutputPerMtok", pricing.OutputPerMtok, 1.5)
+	}
+}

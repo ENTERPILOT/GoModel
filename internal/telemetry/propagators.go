@@ -7,7 +7,7 @@ import (
 
 	"go.opentelemetry.io/contrib/propagators/b3"
 	"go.opentelemetry.io/contrib/propagators/jaeger"
-	"go.opentelemetry.io/contrib/propagators/ot"
+	"go.opentelemetry.io/contrib/propagators/ot" //nolint:staticcheck // Deprecated upstream, but OTEL_PROPAGATORS=ottrace is a spec value users may rely on.
 	"go.opentelemetry.io/otel/propagation"
 )
 

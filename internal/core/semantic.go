@@ -429,8 +429,11 @@ func deriveSnapshotSelectorHintsGJSON(body []byte) (model, provider string, stre
 	if !snapshotSelectorStringAllowed(modelResult) {
 		return "", "", false, false
 	}
+	// A provider object is not the gateway's routing hint: an OpenRouter body
+	// carries its routing preferences there. It names no provider, and the
+	// model beside it is still the request's model.
 	providerResult := gjson.GetBytes(body, "provider")
-	if !snapshotSelectorStringAllowed(providerResult) {
+	if !providerResult.IsObject() && !snapshotSelectorStringAllowed(providerResult) {
 		return "", "", false, false
 	}
 	streamResult := gjson.GetBytes(body, "stream")

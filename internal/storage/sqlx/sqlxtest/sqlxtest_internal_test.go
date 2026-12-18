@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,4 +29,15 @@ func TestIsTransientCatalogRace(t *testing.T) {
 			require.Equal(t, tt.want, got, "isTransientCatalogRace(%v) = %v, want %v", tt.err, got, tt.want)
 		})
 	}
+}
+
+func TestSanitizeIdentifier(t *testing.T) {
+	assert.Equal(t, "teststore_sqlite", sanitizeIdentifier("TestStore/sqlite"))
+
+	prefix := "TestUserStore/updates_the_allowed_models_of_"
+	a := sanitizeIdentifier(prefix + "a_key")
+	b := sanitizeIdentifier(prefix + "a_user")
+	assert.NotEqual(t, a, b, "long names sharing a prefix must not share a database")
+	assert.Len(t, a, maxIdentifierLen)
+	assert.Equal(t, a, sanitizeIdentifier(prefix+"a_key"), "the same test must get the same name")
 }

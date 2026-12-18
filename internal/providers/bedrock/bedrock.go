@@ -99,7 +99,12 @@ func New(providerCfg providers.ProviderConfig, opts providers.ProviderOptions) c
 	// The SigV4 chain is skipped too: with a key it is never used, and a
 	// profile it cannot resolve (an MFA assume-role) must not fail the load.
 	var token bearer.TokenProvider
-	if keys := opts.Keyring(providerCfg.APIKey); keys.Len() > 0 {
+	keys := opts.Keyring(providerCfg.APIKey)
+	if providers.HostAWSCredentialsWithheld(providerCfg, keys) {
+		p.configErr = providers.ErrHostAWSCredentialsWithheld
+		return p
+	}
+	if keys.Len() > 0 {
 		token = bearer.TokenProviderFunc(func(ctx context.Context) (bearer.Token, error) {
 			return bearer.Token{Value: keys.NextForContext(ctx)}, nil
 		})
@@ -218,13 +223,29 @@ func (p *Provider) CheckAvailability(ctx context.Context) error {
 	if err := p.ready(); err != nil {
 		return err
 	}
-	_, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
+	_, err := p.listFoundationModels(ctx)
+	return err
+}
+
+// listFoundationModels lists the on-demand foundation models. A principal
+// that is authenticated but lacks the bedrock:ListFoundationModels grant gets
+// an error marked core.ErrModelListingUnsupported: AWS answered and accepted
+// the credentials, so a provider with configured models is reachable and
+// serves that list, as for an upstream without a /models endpoint. Only an
+// IAM authorization denial qualifies: rejected or expired credentials, which
+// can share the status and even the error code, stay plain failures.
+func (p *Provider) listFoundationModels(ctx context.Context) (*bedrock.ListFoundationModelsOutput, error) {
+	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
 		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
 	})
-	if err != nil {
-		return mapAWSError(err)
+	if err == nil {
+		return out, nil
 	}
-	return nil
+	if denied, ok := errors.AsType[*bedrocktypes.AccessDeniedException](err); ok &&
+		strings.Contains(denied.ErrorMessage(), "not authorized to perform") {
+		return nil, fmt.Errorf("%w: %w", core.ErrModelListingUnsupported, mapAWSError(err))
+	}
+	return nil, mapAWSError(err)
 }
 
 // ListModels returns Bedrock foundation models that support on-demand text
@@ -235,11 +256,9 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	out, err := p.control.ListFoundationModels(ctx, &bedrock.ListFoundationModelsInput{
-		ByInferenceType: bedrocktypes.InferenceTypeOnDemand,
-	})
+	out, err := p.listFoundationModels(ctx)
 	if err != nil {
-		return nil, mapAWSError(err)
+		return nil, err
 	}
 	models := make([]core.Model, 0, len(out.ModelSummaries))
 	for _, m := range out.ModelSummaries {

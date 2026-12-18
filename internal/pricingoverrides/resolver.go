@@ -6,6 +6,19 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
+// GetProviderTypeForName forwards provider-instance-to-type lookup to the base
+// model registry when available, so cross-provider usage savings can compare
+// canonical provider types across named provider instances.
+func (s *Service) GetProviderTypeForName(providerName string) string {
+	if s == nil || s.base == nil {
+		return ""
+	}
+	if typed, ok := s.base.(core.ProviderNameTypeResolver); ok {
+		return typed.GetProviderTypeForName(providerName)
+	}
+	return ""
+}
+
 // ResolvePricing resolves base pricing and applies the most specific DB override.
 func (s *Service) ResolvePricing(model, providerName string) *core.ModelPricing {
 	if s == nil {

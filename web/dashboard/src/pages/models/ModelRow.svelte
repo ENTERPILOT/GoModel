@@ -3,6 +3,7 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { virtualModels } from "./virtualModels.svelte.js";
@@ -33,8 +34,9 @@ import {
   import ModelDetails from "./ModelDetails.svelte";
   import { modelDetailsState } from "./modelDetails.svelte.js";
   import { rowHasModelDetails } from "./modelDetails.js";
+  import { extensionManifest } from "$ext";
+  import { resolveStrategyMeta } from "$lib/extensions/merge.js";
   import {
-    Activity,
     ArrowRight,
     ChevronRight,
     CircleDollarSign,
@@ -66,10 +68,21 @@ import {
     round_robin: Repeat,
     cost: PiggyBank,
     failover: ShieldCheck,
-    adaptive: Activity,
     plugin: Puzzle,
   };
-  const aliasRoute = $derived(row.is_alias ? aliasRouting(row.alias) : null);
+  const aliasRoute = $derived(
+    row.is_alias
+      ? aliasRouting(row.alias, extensionManifest.vmStrategies)
+      : null,
+  );
+  const aliasRouteIcon = $derived(
+    aliasRoute
+      ? STRATEGY_ICONS[aliasRoute.kind] ||
+          resolveStrategyMeta(extensionManifest.vmStrategies, aliasRoute.kind)
+            ?.icon ||
+          Split
+      : Split,
+  );
 
   const pricing = $derived(pricingOverrides.modelRowPricing(row));
   // What the virtual model over this real model does with its requests: the
@@ -164,7 +177,7 @@ import {
         {#if aliasRoute}
           {#if aliasRoute.kind}
             <span class="alias-strategy">
-              <Icon icon={STRATEGY_ICONS[aliasRoute.kind] || Split} class="alias-route-icon" />
+              <Icon icon={aliasRouteIcon} class="alias-route-icon" />
               {aliasRoute.label}
             </span>
           {:else}
@@ -180,8 +193,8 @@ import {
       </div>
       {#if !row.is_alias && row.masking_alias}
         <div class="model-name-secondary">
-          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind)}</span>
-          {#if virtualModels.virtualModelsAvailable && rowRedirectCanRemove(row)}
+          {routingPrefix} <span class="mono font-size-md">{maskingRoutingLabel(row.masking_alias, routingKind, extensionManifest.vmStrategies)}</span>
+          {#if virtualModels.editable && rowRedirectCanRemove(row)}
             <button
               type="button"
               class="model-redirect-remove-btn mono"
@@ -215,7 +228,7 @@ import {
     {#if row.is_alias}
       <div class="alias-actions-cell model-list-actions">
         <AccessToggle {row} />
-        {#if virtualModels.virtualModelsAvailable && aliasRowCanRemove(row)}
+        {#if virtualModels.editable && aliasRowCanRemove(row)}
           <TableActionButton
             label={virtualModels.rowDeletingKey === row.key
               ? m.models_removing_alias({ name: row.alias.name })
@@ -227,7 +240,7 @@ import {
             <Icon icon={Trash2} class="table-icon-svg" />
           </TableActionButton>
         {/if}
-        {#if virtualModels.virtualModelsAvailable}
+        {#if virtualModels.editable}
           <TableActionButton
             label={m.models_edit_alias({ name: row.alias.name })}
             class="table-icon-btn table-action-btn-active"
@@ -240,7 +253,7 @@ import {
     {:else}
       <div class="alias-actions-cell model-list-actions">
         <AccessToggle {row} />
-        {#if pricingOverrides.modelPricingOverridesAvailable}
+        {#if pricingOverrides.editable}
           <TableActionButton
             label={pricingOverrides.modelPricingButtonLabel(m.models_model_pricing_for({ name: row.display_name }), pricingOverrides.hasModelPricingOverride(row))}
             class="table-icon-btn {pricingOverrides.modelPricingButtonClass(pricingOverrides.hasModelPricingOverride(row))}"
@@ -249,7 +262,7 @@ import {
             <Icon icon={CircleDollarSign} class="table-icon-svg" />
           </TableActionButton>
         {/if}
-        {#if rateLimits.rateLimitsEnabled() && rateLimits.rateLimitInspectorModelID(row)}
+        {#if rateLimits.rateLimitsEnabled() && access.canGlobally("rate_limits:read") && rateLimits.rateLimitInspectorModelID(row)}
           <TableActionButton
             label={rateLimits.rateLimitGaugeTitle(row.display_name, rateLimits.rateLimitGaugeClassForModel(row))}
             class="table-icon-btn {rateLimits.rateLimitGaugeClassForModel(row)}"
@@ -258,7 +271,7 @@ import {
             <Icon icon={Gauge} class="table-icon-svg" />
           </TableActionButton>
         {/if}
-        {#if virtualModels.virtualModelsAvailable && row.masking_alias && row.masking_alias.name}
+        {#if virtualModels.editable && row.masking_alias && row.masking_alias.name}
           <TableActionButton
             label={routingEditLabel}
             class="table-icon-btn table-action-btn-active"
@@ -267,7 +280,7 @@ import {
             <Icon icon={Pencil} class="table-icon-svg" />
           </TableActionButton>
         {/if}
-        {#if virtualModels.virtualModelsAvailable && !row.masking_alias}
+        {#if virtualModels.editable && !row.masking_alias}
           <TableActionButton
             label={modelOverrideEditButtonLabel(m.models_model_settings_for({ name: row.display_name }), hasAccessOverride(row.access))}
             class="table-icon-btn {modelOverrideEditButtonClass(hasAccessOverride(row.access))}"

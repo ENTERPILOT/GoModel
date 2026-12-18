@@ -10,12 +10,6 @@ import (
 	"github.com/enterpilot/gomodel/pluginapi"
 )
 
-// chatReasoningMembers are the chat message members that carry reasoning
-// text: the reasoning_content extension most providers use, then the
-// vendor "reasoning" member (vLLM, Groq, OpenRouter). Some providers send
-// both.
-var chatReasoningMembers = []string{"reasoning_content", "reasoning"}
-
 // chatReasoningText is one reasoning text of a chat message and the members
 // carrying it: both when a provider sends the same text in each.
 type chatReasoningText struct {
@@ -24,10 +18,10 @@ type chatReasoningText struct {
 }
 
 // chatReasoning lists the reasoning texts of a chat message in member
-// order, one per distinct non-empty text.
+// order, one per distinct non-empty text: some providers send both members.
 func chatReasoning(fields core.UnknownJSONFields) []chatReasoningText {
 	var out []chatReasoningText
-	for _, member := range chatReasoningMembers {
+	for _, member := range core.ChatReasoningMembers() {
 		text := lookupString(fields, member)
 		if text == "" {
 			continue

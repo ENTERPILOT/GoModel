@@ -15,10 +15,12 @@ server:
   master_key: "your-secret-key"
   master_key_disabled: false # env: MASTER_KEY_DISABLED; true forgets the master key, leaving managed gateway API keys and any configured authentication extension as the only credentials. The gateway then requires a credential on every request and keeps the admin API gated, so issue one with dashboard access first
   auth_key_prefix: "sk_gom_" # env: AUTH_KEY_PREFIX; prefix of newly issued managed API keys, up to 32 ASCII letters, digits, "_" and "-"; empty keeps the default. Keys issued under an earlier prefix keep working
+  api_key_deletion_policy: "soft" # env: API_KEY_DELETION_POLICY; what deactivating a managed API key does to its record: "soft" keeps it and the dashboard lists it as inactive, "soft-and-hide" keeps it but the dashboard stops listing it, "hard" removes it from storage (without a master key, master_key_disabled, or an authentication extension, only while another key that is not deactivated exists; otherwise the key is deactivated and kept). The key stops authenticating either way; any other value stops startup
   body_size_limit: "10M"
   stream_stall_timeout: 60 # env: STREAM_STALL_TIMEOUT; seconds one response write on a model route may wait for the client to read it. Fires only when a client stops reading, never while the provider is slow; 0 disables
   swagger_enabled: false # env: SWAGGER_ENABLED; requires a binary built with -tags=swagger
   pprof_enabled: false # expose /debug/pprof/* for local profiling only
+  access_log_enabled: false # env: ACCESS_LOG_ENABLED; emit per-request HTTP access logs to stdout (filtered by logging.only_model_interactions). Off by default to avoid stdout overhead on the hot path; unhandled errors still log
   enable_passthrough_routes: true # expose /p/{provider}/{endpoint} passthrough routes
   allow_passthrough_v1_alias: true # allow /p/{provider}/v1/... while keeping /p/{provider}/... canonical
   user_path_header: "X-GoModel-User-Path" # env: USER_PATH_HEADER; inbound header used for user_path scoping
@@ -111,7 +113,7 @@ models:
 #       min_p: 0.0
 #       repetition_penalty: 1.0
 #   - source: smart # weighted round-robin load balancer
-#     strategy: round_robin # round_robin (default) | cost | failover | adaptive (uses a routing extension when registered; otherwise falls back to round_robin) | plugin (see smart-router below)
+#     strategy: round_robin # round_robin (default) | cost | failover | plugin (see smart-router below) | or a registered extension strategy
 #     targets:
 #       - { model: openai/gpt-4o, weight: 2 }
 #       - { model: anthropic/claude-sonnet-4-6 }
@@ -166,10 +168,18 @@ models:
 # request, with or without a user path. The effort ceiling adds nothing to a
 # request that sets no effort, so it never switches reasoning on. Batches and
 # /p/ passthrough are not capped.
+# A node may limit the gateway endpoints too: api_access takes the groups
+# standard, openai, anthropic, gemini, mcp, info and passthrough, and endpoint
+# patterns such as "POST /v1/embeddings". A request must pass the list of its
+# key and of every path up to the root, so a child can narrow its group's
+# limit but not widen it. The list on / also binds requests without a user
+# path, with or without authentication. Unset by default, which sets no limit;
+# the admin API and the master key are never limited by a path.
 # users:
 #   - path: /acme
 #     allowed_models: [openai/*, anthropic/*]
 #     max_output_tokens: 8192
+#     api_access: [standard] # no provider passthrough anywhere under /acme
 #   - path: /acme/eng
 #     allowed_models: [anthropic/*] # provider wildcard, provider/model, or bare model id; virtual models resolve to their targets first, so list the targets, not the virtual model
 #     default_model: anthropic/claude-sonnet-4-6
@@ -197,7 +207,8 @@ models:
 #   tool_discovery: off # env: MCP_TOOL_DISCOVERY
 #   # Configured provider names whose own hosted MCP servers to expose, using the
 #   # provider's API key. Default: none (each call costs on that key). Supported:
-#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys).
+#   # zai -> zai-web-search, zai-web-reader, zai-zread (GLM Coding Plan keys);
+#   # aimlapi -> aimlapi-mcp (only when base_url is on the default API origin https://api.aimlapi.com).
 #   # A server in `servers` with the same slug replaces the provider-hosted one.
 #   provider_servers: [] # env: MCP_PROVIDER_SERVERS (comma-separated)
 #   servers:
@@ -325,6 +336,7 @@ usage:
   # response_cost_enabled: false # env: USAGE_RESPONSE_COST_ENABLED; true returns the cost calculated for a request to its caller, when it is known, as usage.cost (OpenRouter's shape) and in the X-GoModel-Cost and X-GoModel-Cost-Currency headers on buffered responses: billed cost with markups enabled, provider cost otherwise; requires enabled: true
   buffer_size: 1000
   flush_interval: 5
+  # stream_disconnect_grace: 0 # seconds; env: USAGE_STREAM_DISCONNECT_GRACE. A provider reports a stream's usage in its last event, so a stream whose client disconnects first records no usage and never reaches a budget. Above 0, the gateway keeps reading a translated chat or responses stream after the client is gone, and records its usage if the provider reports it before that many seconds have passed since the disconnect; the stream is cut off then. The provider keeps generating meanwhile. Requires enabled: true; passthrough routes (/p/{provider}/...) are not covered. 0 closes the provider stream with the client.
   retention_days: 90
 
 # Billed cost = provider cost + markup, recorded per usage row. Provider cost,
@@ -660,6 +672,12 @@ providers:
     # Providers without one keep the process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY.
     # Equivalent env var: OPENAI_PROXY_URL
     # proxy_url: "socks5://user:pass@10.0.0.1:1080"
+    # Or give API keys of different accounts their own proxy with a list:
+    # entry n is the proxy of api_keys entry n ("" for a key without one).
+    # Equivalent env var: OPENAI_PROXY_URL_<n> for OPENAI_API_KEY_<n>
+    # proxy_url:
+    #   - "socks5://user:pass@10.0.0.1:1080"
+    #   - "socks5://user:pass@10.0.0.2:1080"
     # Per-provider resilience overrides (optional).
     # Only specified fields override the global defaults above.
     # resilience:
@@ -752,10 +770,40 @@ providers:
     api_key: "${DEEPINFRA_API_KEY}"
     # base_url defaults to "https://api.deepinfra.com/v1/openai".
 
+  coreweave:
+    type: coreweave
+    api_key: "${COREWEAVE_API_KEY}"
+    # base_url defaults to "https://api.inference.wandb.ai/v1".
+
+  atlara:
+    type: atlara
+    api_key: "${ATLARA_API_KEY}"
+    # base_url defaults to "https://api.atlara.ai/v1".
+
+  nvidia-nim:
+    type: nvidia-nim
+    api_key: "${NVIDIA_NIM_API_KEY}"
+    # base_url defaults to "https://integrate.api.nvidia.com/v1".
+
+  assetfeed:
+    type: assetfeed
+    api_key: "${ASSETFEED_API_KEY}"
+    # base_url defaults to "https://api.assetfeed.com/api/v1/models".
+
   together:
     type: together
     api_key: "${TOGETHER_API_KEY}"
     # base_url defaults to "https://api.together.ai/v1".
+
+  aimlapi:
+    type: aimlapi
+    api_key: "${AIMLAPI_API_KEY}"
+    # base_url defaults to "https://api.aimlapi.com/v1".
+
+  trustedrouter:
+    type: trustedrouter
+    api_key: "${TRUSTEDROUTER_API_KEY}"
+    # base_url defaults to "https://api.trustedrouter.com/v1".
 
   chutes:
     type: chutes

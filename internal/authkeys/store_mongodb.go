@@ -8,6 +8,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 )
 
 type mongoAuthKeyDocument struct {
@@ -20,15 +22,17 @@ type mongoAuthKeyDocument struct {
 	DashboardAccess bool     `bson:"dashboard_access,omitempty"`
 	// Not omitempty: a missing field marks a key issued before the flag
 	// existed, which NewMongoDBStore backfills to true.
-	PassthroughAccess bool       `bson:"passthrough_access"`
-	RedactedValue     string     `bson:"redacted_value"`
-	SecretHash        string     `bson:"secret_hash"`
-	ImportedFrom      string     `bson:"imported_from,omitempty"`
-	Enabled           bool       `bson:"enabled"`
-	ExpiresAt         *time.Time `bson:"expires_at,omitempty"`
-	DeactivatedAt     *time.Time `bson:"deactivated_at,omitempty"`
-	CreatedAt         time.Time  `bson:"created_at"`
-	UpdatedAt         time.Time  `bson:"updated_at"`
+	PassthroughAccess bool `bson:"passthrough_access"`
+	// A missing field marks a key stored before the list existed.
+	APIAccess     []string   `bson:"api_access,omitempty"`
+	RedactedValue string     `bson:"redacted_value"`
+	SecretHash    string     `bson:"secret_hash"`
+	ImportedFrom  string     `bson:"imported_from,omitempty"`
+	Enabled       bool       `bson:"enabled"`
+	ExpiresAt     *time.Time `bson:"expires_at,omitempty"`
+	DeactivatedAt *time.Time `bson:"deactivated_at,omitempty"`
+	CreatedAt     time.Time  `bson:"created_at"`
+	UpdatedAt     time.Time  `bson:"updated_at"`
 }
 
 type mongoAuthKeyIDFilter struct {
@@ -99,6 +103,7 @@ func (s *MongoDBStore) Create(ctx context.Context, key AuthKey) error {
 		AllowedModels:     key.AllowedModels,
 		DashboardAccess:   key.DashboardAccess,
 		PassthroughAccess: key.PassthroughAccess,
+		APIAccess:         key.APIAccess,
 		RedactedValue:     key.RedactedValue,
 		SecretHash:        key.SecretHash,
 		ImportedFrom:      key.ImportedFrom,
@@ -141,7 +146,8 @@ func (s *MongoDBStore) UpdateImported(ctx context.Context, key AuthKey) error {
 	if len(unset) > 0 {
 		update = append(update, bson.E{Key: "$unset", Value: unset})
 	}
-	result, err := s.collection.UpdateOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(key.ID)}, update)
+	filter := append(bson.D{{Key: "_id", Value: normalizeID(key.ID)}}, storedAccessFilter(key)...)
+	result, err := s.collection.UpdateOne(ctx, filter, update)
 	if err != nil {
 		return fmt.Errorf("update imported auth key: %w", err)
 	}
@@ -202,33 +208,50 @@ func (s *MongoDBStore) updateStringList(ctx context.Context, id, field string, v
 	return nil
 }
 
-func (s *MongoDBStore) UpdateDashboardAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
-	if err := s.updateBool(ctx, id, "dashboard_access", allowed, now); err != nil {
-		return fmt.Errorf("update auth key dashboard access: %w", err)
-	}
-	return nil
-}
-
-func (s *MongoDBStore) UpdatePassthroughAccess(ctx context.Context, id string, allowed bool, now time.Time) error {
-	if err := s.updateBool(ctx, id, "passthrough_access", allowed, now); err != nil {
-		return fmt.Errorf("update auth key passthrough access: %w", err)
-	}
-	return nil
-}
-
-func (s *MongoDBStore) updateBool(ctx context.Context, id, field string, value bool, now time.Time) error {
+func (s *MongoDBStore) UpdateAPIAccess(ctx context.Context, seen AuthKey, apiAccess []string, now time.Time) error {
+	dashboard, passthrough := apiaccess.Flags(apiAccess)
 	update := bson.D{{Key: "$set", Value: bson.D{
-		{Key: field, Value: value},
+		{Key: "api_access", Value: apiAccess},
+		{Key: "dashboard_access", Value: dashboard},
+		{Key: "passthrough_access", Value: passthrough},
 		{Key: "updated_at", Value: now.UTC()},
 	}}}
-	result, err := s.collection.UpdateOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(id)}, update)
+	// A key without a user path stores none, or an empty one.
+	var path any = seen.UserPath
+	if seen.UserPath == "" {
+		path = bson.D{{Key: "$in", Value: bson.A{nil, ""}}}
+	}
+	filter := append(bson.D{{Key: "_id", Value: normalizeID(seen.ID)}, {Key: "user_path", Value: path}}, storedAccessFilter(seen)...)
+	result, err := s.collection.UpdateOne(ctx, filter, update)
 	if err != nil {
-		return err
+		return fmt.Errorf("update auth key api access: %w", err)
 	}
 	if result.MatchedCount == 0 {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// storedAccessFilter matches a document whose list and flags are still those
+// of key.
+func storedAccessFilter(key AuthKey) bson.D {
+	// A false flag may be stored as false or left out of the document.
+	flag := func(value bool) any {
+		if value {
+			return true
+		}
+		return bson.D{{Key: "$ne", Value: true}}
+	}
+	// A key without a list stores none; one with a list stores exactly it.
+	var access any = bson.D{{Key: "$in", Value: bson.A{nil, bson.A{}}}}
+	if len(key.APIAccess) > 0 {
+		access = bson.D{{Key: "$eq", Value: key.APIAccess}}
+	}
+	return bson.D{
+		{Key: "dashboard_access", Value: flag(key.DashboardAccess)},
+		{Key: "passthrough_access", Value: flag(key.PassthroughAccess)},
+		{Key: "api_access", Value: access},
+	}
 }
 
 func (s *MongoDBStore) Deactivate(ctx context.Context, id string, now time.Time) error {
@@ -252,6 +275,17 @@ func (s *MongoDBStore) Deactivate(ctx context.Context, id string, now time.Time)
 	return nil
 }
 
+func (s *MongoDBStore) Delete(ctx context.Context, id string) error {
+	result, err := s.collection.DeleteOne(ctx, mongoAuthKeyIDFilter{ID: normalizeID(id)})
+	if err != nil {
+		return fmt.Errorf("delete auth key: %w", err)
+	}
+	if result.DeletedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *MongoDBStore) Close() error {
 	return nil
 }
@@ -266,6 +300,7 @@ func authKeyFromMongo(doc mongoAuthKeyDocument) AuthKey {
 		AllowedModels:     doc.AllowedModels,
 		DashboardAccess:   doc.DashboardAccess,
 		PassthroughAccess: doc.PassthroughAccess,
+		APIAccess:         doc.APIAccess,
 		RedactedValue:     doc.RedactedValue,
 		SecretHash:        doc.SecretHash,
 		ImportedFrom:      doc.ImportedFrom,

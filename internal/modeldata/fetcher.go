@@ -43,15 +43,6 @@ type FetchResult struct {
 	NotModified bool
 }
 
-// Fetch downloads and parses the model list from the given URL.
-// Returns the parsed ModelList, the raw JSON bytes (for caching), and any error.
-// Returns nil, nil, nil if the URL is empty (feature disabled).
-// The caller controls timeout via the provided context (e.g. context.WithTimeout).
-func Fetch(ctx context.Context, url string) (*ModelList, []byte, error) {
-	result, err := FetchIfChanged(ctx, url, "")
-	return result.List, result.Raw, err
-}
-
 // FetchIfChanged downloads and parses the model list unless the server reports
 // it unchanged. When etag is non-empty it is sent as If-None-Match; a 304
 // response returns NotModified=true with the etag carried forward, skipping

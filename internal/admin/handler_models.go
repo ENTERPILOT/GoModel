@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/users"
 	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
 
@@ -63,6 +65,7 @@ func (h *Handler) ListModels(c *echo.Context) error {
 	if models == nil {
 		models = []providers.ModelWithProvider{}
 	}
+	allows, scoped := h.scopedModelAllows(c)
 	access := h.modelAccessResolver()
 	response := make([]modelInventoryResponse, 0, len(models))
 	for _, model := range models {
@@ -70,13 +73,58 @@ func (h *Handler) ListModels(c *echo.Context) error {
 			Provider: strings.TrimSpace(model.ProviderName),
 			Model:    strings.TrimSpace(model.Model.ID),
 		}
+		if scoped && !allows(selector) {
+			continue
+		}
+		var modelAccess modelAccessResponse
+		if scoped {
+			modelAccess = modelAccessResponse{
+				Selector:         selector.QualifiedModel(),
+				DefaultEnabled:   true,
+				EffectiveEnabled: true,
+			}
+		} else {
+			modelAccess = access(selector)
+		}
 		response = append(response, modelInventoryResponse{
 			ModelWithProvider: model,
-			Access:            access(selector),
+			Access:            modelAccess,
 		})
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+// scopedModelAllows returns a concrete model predicate for subtree-scoped
+// callers. Each catalog row is checked against its own concrete approval
+// (never bare virtual-model alias names), and credential-level allowed_models
+// are enforced even when neither the users nor virtual-model service is wired.
+func (h *Handler) scopedModelAllows(c *echo.Context) (func(core.ModelSelector) bool, bool) {
+	scope := requestScope(c)
+	if scope.Global() {
+		return nil, false
+	}
+	ctx := core.WithEffectiveUserPath(context.Background(), scope.UserPath)
+	credModels := core.GetCredentialAllowedModels(c.Request().Context())
+	if len(credModels) > 0 {
+		ctx = core.WithCredentialAllowedModels(ctx, credModels)
+	}
+	switch {
+	case h.virtualModels != nil:
+		return func(selector core.ModelSelector) bool {
+			return h.virtualModels.AllowsModel(ctx, core.RequestedModelSelector{}, selector)
+		}, true
+	case h.users != nil:
+		return func(selector core.ModelSelector) bool {
+			return h.users.AllowsModel(ctx, selector, "")
+		}, true
+	case len(credModels) > 0:
+		return func(selector core.ModelSelector) bool {
+			return users.Matches(credModels, selector)
+		}, true
+	default:
+		return func(core.ModelSelector) bool { return true }, true
+	}
 }
 
 // modelAccessResolver returns a function that produces the access view for a
@@ -140,8 +188,15 @@ func (h *Handler) ModelMetadataLayers(c *echo.Context) error {
 	if h.registry == nil {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
-	layers, ok := h.registry.ModelMetadataLayers(selector.Provider, selector.Model)
+	resolved, ok := h.registry.ResolveProviderSelector(selector.Provider, selector.Model)
 	if !ok {
+		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
+	}
+	if allows, scoped := h.scopedModelAllows(c); scoped && !allows(resolved) {
+		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
+	}
+	layers, ok := h.registry.ModelMetadataLayers(resolved.Provider, resolved.Model)
+	if !ok || layers.Selector != resolved.QualifiedModel() {
 		return handleError(c, core.NewModelNotFoundError(selector.QualifiedModel()))
 	}
 	return c.JSON(http.StatusOK, layers)
@@ -166,7 +221,37 @@ func (h *Handler) ListCategories(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []providers.CategoryCount{})
 	}
 
-	return c.JSON(http.StatusOK, h.registry.GetCategoryCounts())
+	counts := h.registry.GetCategoryCounts()
+	allows, scoped := h.scopedModelAllows(c)
+	if !scoped {
+		return c.JSON(http.StatusOK, counts)
+	}
+
+	byCategory := make(map[core.ModelCategory]int)
+	total := 0
+	for _, model := range h.registry.ListModelsWithProvider() {
+		selector := core.ModelSelector{
+			Provider: strings.TrimSpace(model.ProviderName),
+			Model:    strings.TrimSpace(model.Model.ID),
+		}
+		if !allows(selector) {
+			continue
+		}
+		total++
+		if model.Model.Metadata != nil {
+			for _, cat := range model.Model.Metadata.Categories {
+				byCategory[cat]++
+			}
+		}
+	}
+	for i := range counts {
+		if counts[i].Category == core.CategoryAll {
+			counts[i].Count = total
+		} else {
+			counts[i].Count = byCategory[counts[i].Category]
+		}
+	}
+	return c.JSON(http.StatusOK, counts)
 }
 
 // DashboardConfig handles GET /admin/runtime/config

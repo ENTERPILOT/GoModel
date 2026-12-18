@@ -60,10 +60,10 @@ func TestLoadResultResolveSecretsWalksEveryString(t *testing.T) {
 		},
 		RawProviders: map[string]RawProviderConfig{
 			"openai": {
-				APIKey:   "${vault:openai}",
-				APIKeys:  []string{"${vault:openai2}", "${LEGACY_UNSET}"},
-				ProxyURL: "http://gomodel:${vault:proxy}@proxy:3128",
-				BaseURL:  "${vault:tricky}",
+				APIKey:  "${vault:openai}",
+				APIKeys: []string{"${vault:openai2}", "${LEGACY_UNSET}"},
+				Proxy:   ProviderProxy{URL: "http://gomodel:${vault:proxy}@proxy:3128"},
+				BaseURL: "${vault:tricky}",
 			},
 		},
 	}
@@ -93,7 +93,7 @@ func TestLoadResultResolveSecretsWalksEveryString(t *testing.T) {
 	openai := providers["openai"]
 	assert.Equal(t, "sk-1", openai.APIKey)
 	assert.Equal(t, []string{"sk-2", "${LEGACY_UNSET}"}, openai.APIKeys)
-	assert.Equal(t, "http://gomodel:proxypass@proxy:3128", openai.ProxyURL)
+	assert.Equal(t, "http://gomodel:proxypass@proxy:3128", openai.Proxy.URL)
 	assert.Equal(t, "${vault:master}", openai.BaseURL, "a resolved value is never rescanned")
 	// The resolved map and its slices are copies: the loaded providers keep
 	// their references.

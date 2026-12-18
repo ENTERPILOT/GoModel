@@ -31,7 +31,10 @@ type ProxyRequest struct {
 
 // ProxySelector chooses the outbound proxy for upstream provider requests.
 // Core consults it on every request of a provider that has no explicit
-// `proxy_url` of its own; a provider's own setting always wins. Returning a
+// `proxy_url` of its own, and that request leaves through the proxy returned,
+// also over HTTP/2, where requests to one upstream share connections: each
+// distinct proxy URL gets connections of its own. A provider's own setting
+// and an API key's own proxy always win. Returning a
 // nil URL and nil error means "no opinion", and core then falls back to the
 // process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY environment. Returning an
 // error fails the request before it is sent.

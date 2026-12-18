@@ -137,6 +137,9 @@ Both let you use several keys of one provider type. They solve different problem
 | Prompt caching | preserved for identified sessions | preserved per provider |
 | Use it for | lifting rate limits on one account | separate accounts, regions, or base URLs |
 
+Keys of different accounts that only need their own egress address can stay in
+one provider: give each key [its own proxy](/providers/outbound-proxy#one-proxy-per-api-key).
+
 Separate providers are still useful when keys point at different accounts,
 regions, base URLs, or model catalogs. They are no longer required merely to
 preserve prompt caching across several keys.

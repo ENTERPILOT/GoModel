@@ -2,7 +2,7 @@
 title: "Images API"
 description: "OpenAI-compatible image generation and editing through GoModel, routed by model with the same access rules, budgets, rate limits, and cost tracking as chat."
 icon: "image"
-keywords: ["images API", "image generation", "image edit", "inpainting", "dall-e", "gpt-image-1", "grok-2-image"]
+keywords: ["images API", "image generation", "image edit", "inpainting", "dall-e", "gpt-image-2", "grok-2-image"]
 ---
 
 ## Overview
@@ -43,7 +43,7 @@ curl https://your-gateway/v1/images/generations \
   -H "Authorization: Bearer $GOMODEL_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-image-1",
+    "model": "gpt-image-2",
     "prompt": "A watercolor painting of a lighthouse at dawn",
     "n": 1,
     "size": "1024x1024",
@@ -63,7 +63,7 @@ client = OpenAI(
 )
 
 result = client.images.generate(
-    model="gpt-image-1",
+    model="gpt-image-2",
     prompt="A watercolor painting of a lighthouse at dawn",
     size="1024x1024",
     quality="medium",
@@ -83,7 +83,7 @@ const client = new OpenAI({
 });
 
 const result = await client.images.generate({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   prompt: "A watercolor painting of a lighthouse at dawn",
   size: "1024x1024",
   quality: "medium",
@@ -104,9 +104,9 @@ their native equivalents — see [Google Gemini](#google-gemini).
 
 The response is the OpenAI images envelope. `data[]` entries carry either a
 hosted `url` (DALL·E, `response_format: "url"`) or inline `b64_json`
-(`gpt-image-1` always returns base64). GoModel adds a `provider` field naming the
+(GPT Image models return base64). GoModel adds a `provider` field naming the
 provider type that served the request; everything else is passed through,
-including the `usage` block and echoed output parameters `gpt-image-1` reports.
+including the `usage` block and the output parameters GPT Image models echo.
 
 <Tip>
   Use a `provider/model` selector (for example `"model": "openai/dall-e-3"`) or
@@ -118,15 +118,15 @@ including the `usage` block and echoed output parameters `gpt-image-1` reports.
 
 Edits upload the source image(s) and optional mask as `multipart/form-data`,
 exactly as OpenAI's endpoint expects. `image`, `prompt`, and `model` are
-required; send several source images as `image[]` (gpt-image-1 accepts up to
-16). A `mask` is a PNG whose transparent pixels mark the area to change.
+required; send several source images as `image[]` to models that accept more
+than one. A `mask` is a PNG whose transparent pixels mark the area to change.
 
 <CodeGroup>
 
 ```bash curl
 curl https://your-gateway/v1/images/edits \
   -H "Authorization: Bearer $GOMODEL_KEY" \
-  -F model="gpt-image-1" \
+  -F model="gpt-image-2" \
   -F image="@lighthouse.png" \
   -F mask="@mask.png" \
   -F prompt="Add a sailboat on the horizon" \
@@ -135,7 +135,7 @@ curl https://your-gateway/v1/images/edits \
 
 ```python Python
 result = client.images.edit(
-    model="gpt-image-1",
+    model="gpt-image-2",
     image=open("lighthouse.png", "rb"),
     mask=open("mask.png", "rb"),
     prompt="Add a sailboat on the horizon",
@@ -150,7 +150,7 @@ with open("lighthouse-edited.png", "wb") as f:
 import fs from "node:fs";
 
 const result = await client.images.edit({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   image: fs.createReadStream("lighthouse.png"),
   mask: fs.createReadStream("mask.png"),
   prompt: "Add a sailboat on the horizon",
@@ -176,12 +176,11 @@ The prompt is always priced at `input_per_mtok` when the provider reports input
 tokens. The **generated images** are billed one of two ways, never both — the
 reported usage decides:
 
-- **Token-billed models** (`gpt-image-1`, Gemini image models) report `usage`.
+- **Token-billed models** (GPT Image, Gemini image models) report `usage`.
   GoModel stores the token counts and prices the generated tokens with the
   model's `output_image_per_mtok` rate (falling back to `output_per_mtok`).
   The image output rate is the one
-  providers charge here: `gpt-image-1` has no text output price at all, and
-  Gemini 3 Pro Image bills image output at $120/Mtok against $12/Mtok for text.
+  providers charge here: Gemini 3 Pro Image, for example, bills image output at $120/Mtok against $12/Mtok for text.
   Pricing this way is exact for every size and quality.
 - **Per-image models** (DALL·E, `grok-imagine-image`, Imagen) report no tokens.
   GoModel records the number of returned images (`images` in the raw usage

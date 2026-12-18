@@ -13,6 +13,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/httpclient"
 	"github.com/enterpilot/gomodel/internal/providers"
 )
@@ -41,6 +42,10 @@ func NewEmbedder(cfg config.EmbedderConfig, resolvedProviders map[string]config.
 	raw, ok := resolvedProviders[p]
 	if !ok {
 		return nil, fmt.Errorf("embedding: provider %q not found among credential-resolved providers (check key spelling, env vars, and that the provider passes gateway credential rules)", p)
+	}
+	if raw.HasProxy() {
+		slog.Warn("embedding: semantic-cache embeddings do not use the provider's proxy_url or API-key proxies; they leave through the gateway-wide proxy settings",
+			"provider", core.LogText(p))
 	}
 	endpointURL, err := openAIEmbeddingsEndpointURL(raw.BaseURL)
 	if err != nil {

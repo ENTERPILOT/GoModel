@@ -31,6 +31,12 @@ type RoutedModelResolver interface {
 	ResolveModelRouteForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, changed bool, err error)
 }
 
+// PlannedModelResolver is an optional RoutedModelResolver that also returns
+// the ResolvedRoutePlan produced by a registered ext.RouteEngine.
+type PlannedModelResolver interface {
+	ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, plan *core.ResolvedRoutePlan, changed bool, err error)
+}
+
 // ModelSlowdownResolver optionally resolves an extra-time factor for a
 // requested/resolved model pair. The context carries the effective user path.
 type ModelSlowdownResolver interface {
@@ -59,13 +65,25 @@ type FailoverResolver interface {
 	ResolveFailovers(resolution *core.RequestModelResolution, op core.Operation) []core.ModelSelector
 }
 
+// FailoverRecorder is an optional FailoverResolver capability: it learns
+// which failover target served a request after the resolved target failed,
+// so the session the request belongs to can stay on that target.
+type FailoverRecorder interface {
+	RecordFailover(ctx context.Context, resolution *core.RequestModelResolution, served core.ModelSelector)
+}
+
 // ModelAuthorizer validates request-scoped access to concrete models.
+// requested is the model the request names, so an allowlist that names a
+// virtual model grants the models that virtual model routes to; it is the
+// zero value when selector is not reached through a request's model name. A
+// request that names its provider explicitly bypasses virtual models, so its
+// name grants nothing.
 type ModelAuthorizer interface {
-	ValidateModelAccess(ctx context.Context, selector core.ModelSelector) error
+	ValidateModelAccess(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) error
 	// ValidateProviderAccess checks a request that names a provider but no
 	// model against the caller's allowlists.
 	ValidateProviderAccess(ctx context.Context, provider string) error
-	AllowsModel(ctx context.Context, selector core.ModelSelector) bool
+	AllowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool
 	FilterPublicModels(ctx context.Context, models []core.Model) []core.Model
 }
 

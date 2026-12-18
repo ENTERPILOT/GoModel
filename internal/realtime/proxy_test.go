@@ -376,3 +376,32 @@ func TestProxyTranslatesFrames(t *testing.T) {
 	assert.Equal(t, []string{"hello"}, clientTap)
 	assert.Equal(t, []string{"down:up1:hello"}, serverTap)
 }
+
+// openingTranslator is a prefixTranslator that also greets the client.
+type openingTranslator struct{ prefixTranslator }
+
+func (openingTranslator) Open() [][]byte {
+	return [][]byte{[]byte("opened")}
+}
+
+func TestProxySendsTranslatorOpeningFrames(t *testing.T) {
+	// An upstream that says nothing on connect leaves an OpenAI client waiting
+	// for session.created, so the translator's opening frames reach the client
+	// before it has sent anything.
+	upstream := echoServer(t)
+	defer upstream.Close()
+
+	retc := make(chan error, 1)
+	proxy := hookedProxyServer(t, wsURL(upstream.URL), realtime.Hooks{Translator: openingTranslator{}}, retc)
+	defer proxy.Close()
+
+	client, ctx, cancel := dialClient(t, proxy.URL)
+	defer cancel()
+	typ, data, err := client.Read(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, websocket.MessageText, typ)
+	assert.Equal(t, "opened", string(data))
+
+	client.Close(websocket.StatusNormalClosure, "")
+	require.NoError(t, waitProxy(t, retc))
+}

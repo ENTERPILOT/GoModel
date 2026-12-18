@@ -189,6 +189,11 @@ rejected as tagging sources.
 `do_not_pass` strips the header before forwarding on passthrough and realtime
 routes; translated routes never forward client headers anyway.
 
+One request contributes at most **64** distinct labels from tagging headers,
+in rule order; the rest are dropped. Labels longer than **256** bytes or not
+valid UTF-8 are dropped, not truncated. A request that fails authentication
+is logged without the labels its headers named.
+
 ## LiteLLM tags
 
 Clients written for LiteLLM keep their tags with no configuration. GoModel

@@ -2,6 +2,7 @@ package virtualmodels
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -27,8 +28,8 @@ func (s *Service) resolveRequested(ctx context.Context, requested core.Requested
 		if snap.recordRoute {
 			path = new([]string)
 		}
-		if resolved, ok := s.balancedResolution(ctx, snap, entry, sessionID, path); ok {
-			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source}
+		if resolved, plan, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
+			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source, RoutePlan: plan}
 			if path != nil {
 				resolution.Path = *path
 			}
@@ -68,6 +69,16 @@ func (s *Service) ResolveModelRouteForUserPath(ctx context.Context, requested co
 	return resolution.Resolved, resolution.Path, changed, nil
 }
 
+// ResolveModelPlanForUserPath resolves a requested selector and also returns
+// the ResolvedRoutePlan produced by an ext.RouteEngine, when one handled it.
+func (s *Service) ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	resolution, changed, err := s.resolveRequested(ctx, requested, core.UserPathFromContext(ctx), true, core.SessionIDFromContext(ctx))
+	if err != nil {
+		return core.ModelSelector{}, nil, nil, false, err
+	}
+	return resolution.Resolved, resolution.Path, resolution.RoutePlan, changed, nil
+}
+
 // ResolveRefreshTarget returns a redirect target without consulting the current
 // catalog so callers can refresh an unavailable target provider before normal
 // resolution is retried.
@@ -94,6 +105,80 @@ func (s *Service) ResolveRefreshTarget(requested core.RequestedModelSelector) (c
 	return representative.selector, true, nil
 }
 
+// ResolveStaticSelector resolves an unambiguous single-target redirect without
+// advancing load-balancing counters or invoking request-time route engines.
+// Multi-target redirects return an error so non-inference callers (such as
+// admin pricing recalculation) never silently sample one target out of a pool.
+func (s *Service) ResolveStaticSelector(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	selector, err := requested.Normalize()
+	if err != nil {
+		return core.ModelSelector{}, false, err
+	}
+	if s == nil || requested.ExplicitProvider {
+		return selector, false, nil
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, "", false)
+	if !ok {
+		return selector, false, nil
+	}
+	leaves := snap.declaredLeaves(entry)
+	if len(leaves) == 0 {
+		return selector, false, nil
+	}
+	var resolved core.ModelSelector
+	var resolvedQualified string
+	for _, leaf := range leaves {
+		candidate := s.routed(leaf)
+		q := candidate.QualifiedModel()
+		if candidate == (core.ModelSelector{}) || q == "" {
+			candidate = leaf.selector
+			q = leaf.qualified
+		}
+		if resolvedQualified == "" {
+			resolved = candidate
+			resolvedQualified = q
+			continue
+		}
+		if q != resolvedQualified {
+			return core.ModelSelector{}, false, fmt.Errorf("virtual model %q routes across multiple targets; specify provider/model", entry.vm.Source)
+		}
+	}
+	return resolved, true, nil
+}
+
+func (s *Service) redirectTreeUsesEngine(requested core.RequestedModelSelector, userPath string) bool {
+	if s == nil || len(s.routeEngines) == 0 || requested.ExplicitProvider {
+		return false
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, userPath, true)
+	if !ok {
+		return false
+	}
+	visited := make(map[string]struct{}, 4)
+	var walk func(cur *redirectEntry) bool
+	walk = func(cur *redirectEntry) bool {
+		if cur == nil || !cur.vm.Enabled {
+			return false
+		}
+		if _, seen := visited[cur.vm.Source]; seen {
+			return false
+		}
+		visited[cur.vm.Source] = struct{}{}
+		if _, ok := s.lookupRouteEngine(cur.strategy); ok {
+			return true
+		}
+		for _, target := range cur.targets {
+			if inner, ok := snap.chained(cur.vm.Source, target); ok && walk(inner) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(entry)
+}
+
 // TargetModels returns the concrete models the virtual model named source
 // routes to, descending chained virtual models, whether or not they are
 // available right now. ok is false when source names no redirecting virtual
@@ -110,14 +195,23 @@ func (s *Service) TargetModels(source string) (models []string, ok bool) {
 	return models, true
 }
 
+// IsVirtualModel reports whether name is the source of a redirecting virtual
+// model, enabled or not.
+func (s *Service) IsVirtualModel(name string) bool {
+	_, ok := s.snapshot().redirects[strings.TrimSpace(name)]
+	return ok
+}
+
 // ExposedModels returns enabled redirects projected as model-list entries.
 func (s *Service) ExposedModels() []core.Model {
 	return s.exposedModels("", false, nil)
 }
 
 // ExposedModelsFiltered returns enabled redirects projected as model-list
-// entries, filtered by the concrete target selector.
-func (s *Service) ExposedModelsFiltered(allow func(core.ModelSelector) bool) []core.Model {
+// entries, filtered by allow. It is asked about a redirect's source with each
+// concrete target behind it, as the provider router names the target, until
+// one is permitted.
+func (s *Service) ExposedModelsFiltered(allow func(source string, target core.ModelSelector) bool) []core.Model {
 	return s.exposedModels("", false, allow)
 }
 
@@ -125,11 +219,11 @@ func (s *Service) ExposedModelsFiltered(allow func(core.ModelSelector) bool) []c
 // scoping: a redirect carrying user_paths is hidden from callers it would not
 // apply to, so a scoped alias is not listed (its name exposed) to callers
 // outside its scope even though resolution would fall through for them.
-func (s *Service) ExposedModelsForUserPath(userPath string, allow func(core.ModelSelector) bool) []core.Model {
+func (s *Service) ExposedModelsForUserPath(userPath string, allow func(source string, target core.ModelSelector) bool) []core.Model {
 	return s.exposedModels(userPath, true, allow)
 }
 
-func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow func(core.ModelSelector) bool) []core.Model {
+func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow func(source string, target core.ModelSelector) bool) []core.Model {
 	snap := s.snapshot()
 	result := make([]core.Model, 0, len(snap.order))
 	for _, source := range snap.order {
@@ -143,7 +237,7 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 		// Expose a load-balanced redirect when at least one concrete model behind
 		// it (descending chains) is both catalog-supported and permitted, listing
 		// it with that model's metadata.
-		chosen, ok := representativeExposedTarget(snap.leafTargets(entry, s.catalog), allow)
+		chosen, ok := s.representativeExposedTarget(entry.vm.Source, snap.leafTargets(entry, s.catalog), allow)
 		if !ok {
 			continue
 		}
@@ -161,9 +255,9 @@ func (s *Service) exposedModels(userPath string, enforceUserPaths bool, allow fu
 
 // representativeExposedTarget returns the first supported target the allow filter
 // permits, used to project a redirect into a single model-list entry.
-func representativeExposedTarget(supported []resolvedTarget, allow func(core.ModelSelector) bool) (resolvedTarget, bool) {
+func (s *Service) representativeExposedTarget(source string, supported []resolvedTarget, allow func(source string, target core.ModelSelector) bool) (resolvedTarget, bool) {
 	for _, target := range supported {
-		if allow == nil || allow(target.selector) {
+		if allow == nil || allow(source, s.routed(target)) {
 			return target, true
 		}
 	}

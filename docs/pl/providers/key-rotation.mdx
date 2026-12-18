@@ -137,6 +137,10 @@ Oba podejścia pozwalają używać kilku kluczy jednego typu providera. Rozwiąz
 | Prompt caching | zachowany dla zidentyfikowanych sesji | zachowany per provider |
 | Zastosowanie | podniesienie limitów żądań na jednym koncie | osobne konta, regiony lub bazowe URL-e |
 
+Klucze różnych kont, które potrzebują tylko własnego adresu wyjściowego, mogą
+zostać w jednym providerze: nadaj każdemu kluczowi
+[własne proxy](/pl/providers/outbound-proxy).
+
 Osobni providerzy nadal są przydatni, gdy klucze wskazują różne konta,
 regiony, bazowe URL-e lub katalogi modeli. Nie są już jednak potrzebni wyłącznie po to, by
 zachować prompt caching przy kilku kluczach.

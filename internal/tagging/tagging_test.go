@@ -2,7 +2,9 @@ package tagging
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,6 +77,46 @@ func TestExtractLabels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ExtractLabels(tt.rules, tt.headers)
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestExtractLabelsBoundsCallerChosenLabels(t *testing.T) {
+	rules := []Rule{{Header: "X-Team"}, {Header: "X-Cost-Center"}}
+	many := make([]string, 100000)
+	for i := range many {
+		many[i] = fmt.Sprintf("l%06d", i)
+	}
+	atLimit := strings.Repeat("a", MaxLabelLength)
+	tests := []struct {
+		name    string
+		headers http.Header
+		want    []string
+	}{
+		{
+			name:    "labels past the count limit are left out",
+			headers: http.Header{"X-Team": {strings.Join(many, ",")}, "X-Cost-Center": {"late"}},
+			want:    many[:MaxLabels],
+		},
+		{
+			name:    "a duplicate does not use up the limit",
+			headers: http.Header{"X-Team": {strings.Repeat("dup,", 1000) + "last"}},
+			want:    []string{"dup", "last"},
+		},
+		{
+			name:    "a label at the length limit is kept and a longer one dropped whole",
+			headers: http.Header{"X-Team": {atLimit + "a,keep," + atLimit}},
+			want:    []string{"keep", atLimit},
+		},
+		{
+			name:    "a label that is not valid UTF-8 is dropped",
+			headers: http.Header{"X-Team": {"a\xffb,keep"}},
+			want:    []string{"keep"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, ExtractLabels(rules, tt.headers))
 		})
 	}
 }

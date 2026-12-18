@@ -94,9 +94,3 @@ func containsAll(text string, words []string) bool {
 	}
 	return true
 }
-
-// ShouldAttemptFailover reports whether err should trigger translated failover
-// under the default policy.
-func ShouldAttemptFailover(err error) bool {
-	return defaultFailoverPolicy.ShouldRetry(err)
-}

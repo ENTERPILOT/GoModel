@@ -99,7 +99,7 @@ func (p *Provider) realtimeHTTPTarget(ctx context.Context, req *core.RealtimeReq
 	if err != nil {
 		return nil, err
 	}
-	return &core.RealtimeHTTPTarget{URL: target, Headers: p.realtimeAuthHeaders(ctx)}, nil
+	return &core.RealtimeHTTPTarget{URL: target, Headers: p.realtimeAuthHeaders(ctx), HTTPClient: p.HTTPClient()}, nil
 }
 
 // realtimeAuthHeaders picks the next key in the rotation. A realtime session is

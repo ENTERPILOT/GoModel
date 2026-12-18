@@ -89,9 +89,24 @@ func ResolveRequestModelWithAuthorizer(
 ) (*core.RequestModelResolution, error) {
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
-	resolvedSelector, route, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	resolvedSelector, route, routePlan, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	mergeRetriedPlanCost := func(prior *core.ResolvedRoutePlan, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
+		if prior == nil || prior.ClassifierCostUSD <= 0 {
+			return next
+		}
+		if next == nil {
+			return &core.ResolvedRoutePlan{
+				BaselineModel:     prior.BaselineModel,
+				ClassifierCostUSD: prior.ClassifierCostUSD,
+			}
+		}
+		cloned := *next
+		cloned.ClassifierCostUSD += prior.ClassifierCostUSD
+		return &cloned
+	}
 	refreshed := false
 	if err != nil {
+		priorPlan := routePlan
 		var refreshErr error
 		refreshed, refreshErr = refreshProviderModelsForResolution(ctx, provider, resolver, requested, resolvedSelector)
 		if refreshErr != nil {
@@ -100,10 +115,11 @@ func ResolveRequestModelWithAuthorizer(
 		if !refreshed {
 			return nil, resolutionError(err)
 		}
-		resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+		resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 		if err != nil {
 			return nil, resolutionError(err)
 		}
+		routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 	}
 	if resolvedSelector == (core.ModelSelector{}) {
 		resolvedSelector, err = requested.Normalize()
@@ -121,10 +137,12 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
-				resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+				priorPlan := routePlan
+				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
+				routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 				resolvedModel = resolvedSelector.QualifiedModel()
 			}
 		}
@@ -140,10 +158,12 @@ func ResolveRequestModelWithAuthorizer(
 				return nil, refreshErr
 			}
 			if refreshed {
-				resolvedSelector, route, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
+				priorPlan := routePlan
+				resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
 				if err != nil {
 					return nil, resolutionError(err)
 				}
+				routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 				resolvedModel = resolvedSelector.QualifiedModel()
 			}
 		}
@@ -152,18 +172,39 @@ func ResolveRequestModelWithAuthorizer(
 		return nil, core.NewModelNotFoundError(resolvedModel)
 	}
 	if authorizer != nil {
-		if err := authorizer.ValidateModelAccess(ctx, resolvedSelector); err != nil {
+		if err := authorizer.ValidateModelAccess(ctx, requested, resolvedSelector); err != nil {
 			return nil, err
 		}
 	}
 
+	return NewRequestModelResolution(ctx, provider, resolver, requested, resolvedSelector, route, routePlan, aliasApplied), nil
+}
+
+// NewRequestModelResolution populates a RequestModelResolution from an already
+// resolved execution selector, virtual-model route, and optional RoutePlan.
+func NewRequestModelResolution(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver ModelResolver,
+	requested core.RequestedModelSelector,
+	resolvedSelector core.ModelSelector,
+	route []string,
+	routePlan *core.ResolvedRoutePlan,
+	aliasApplied bool,
+) *core.RequestModelResolution {
+	resolvedModel := resolvedSelector.QualifiedModel()
+	providerType := ""
+	if provider != nil && resolvedModel != "" {
+		providerType = strings.TrimSpace(provider.GetProviderType(resolvedModel))
+	}
 	resolution := &core.RequestModelResolution{
 		Requested:        requested,
 		ResolvedSelector: resolvedSelector,
-		ProviderType:     strings.TrimSpace(provider.GetProviderType(resolvedModel)),
+		ProviderType:     providerType,
 		ProviderName:     ResolvedProviderName(provider, resolvedSelector, ""),
 		AliasApplied:     aliasApplied,
 		VirtualModelPath: route,
+		RoutePlan:        routePlan,
 	}
 	if slowdownResolver, ok := resolver.(ModelSlowdownResolver); ok {
 		resolution.Slowdown = slowdownResolver.ResolveSlowdown(ctx, requested, resolvedSelector)
@@ -172,7 +213,7 @@ func ResolveRequestModelWithAuthorizer(
 		resolution.Timeouts = timeoutsResolver.ResolveTimeouts(ctx, requested, resolvedSelector, route)
 	}
 	resolution.CacheDerivedSelectors()
-	return resolution, nil
+	return resolution
 }
 
 // resolutionError reports a failed model resolution. A typed gateway error
@@ -233,7 +274,7 @@ func ResolveExecutionSelector(
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
 ) (core.ModelSelector, bool, error) {
-	selector, _, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	selector, _, _, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
 	return selector, aliasApplied, err
 }
 
@@ -246,31 +287,56 @@ func ResolveExecutionRoute(
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
 ) (core.ModelSelector, []string, error) {
-	selector, route, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	selector, route, _, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
 	return selector, route, err
 }
 
+// ResolveExecutionPlan is ResolveExecutionRoute that also returns the optional
+// ResolvedRoutePlan produced by a registered ext.RouteEngine.
+func ResolveExecutionPlan(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver ModelResolver,
+	requested core.RequestedModelSelector,
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, error) {
+	selector, route, routePlan, _, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	return selector, route, routePlan, err
+}
+
+// ResolveExecutionSelection is ResolveExecutionSelector that also returns the
+// virtual-model route and optional ResolvedRoutePlan produced by a registered
+// ext.RouteEngine alongside aliasApplied.
+func ResolveExecutionSelection(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver ModelResolver,
+	requested core.RequestedModelSelector,
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	return resolveExecutionRoute(ctx, provider, resolver, requested)
+}
+
 // resolveExecutionRoute is ResolveExecutionSelector that also returns the
-// virtual-model route a RoutedModelResolver reports.
+// virtual-model route and optional RoutePlan a resolver reports.
 func resolveExecutionRoute(
 	ctx context.Context,
 	provider core.RoutableProvider,
 	resolver ModelResolver,
 	requested core.RequestedModelSelector,
-) (core.ModelSelector, []string, bool, error) {
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
 	var (
 		resolvedSelector core.ModelSelector
 		route            []string
+		routePlan        *core.ResolvedRoutePlan
 		aliasApplied     bool
 		err              error
 	)
 
 	if resolver != nil {
-		resolvedSelector, route, aliasApplied, err = resolveRequestedModel(ctx, resolver, requested)
+		resolvedSelector, route, routePlan, aliasApplied, err = resolveRequestedModel(ctx, resolver, requested)
 		if err != nil {
-			return core.ModelSelector{}, nil, false, err
+			return core.ModelSelector{}, nil, nil, false, err
 		}
 		requested = core.NewRequestedModelSelector(resolvedSelector.QualifiedModel(), "")
 	}
@@ -280,33 +346,36 @@ func resolveExecutionRoute(
 		if err != nil {
 			if resolvedSelector != (core.ModelSelector{}) {
 				// Preserve alias targets so callers can refresh the concrete provider before retrying.
-				return resolvedSelector, route, aliasApplied, err
+				return resolvedSelector, route, routePlan, aliasApplied, err
 			}
-			return core.ModelSelector{}, nil, false, err
+			return core.ModelSelector{}, nil, nil, false, err
 		}
-		return providerSelector, route, aliasApplied || providerChanged, nil
+		return providerSelector, route, routePlan, aliasApplied || providerChanged, nil
 	}
 
 	if resolvedSelector != (core.ModelSelector{}) {
-		return resolvedSelector, route, aliasApplied, nil
+		return resolvedSelector, route, routePlan, aliasApplied, nil
 	}
 
 	resolvedSelector, err = requested.Normalize()
-	return resolvedSelector, route, aliasApplied, err
+	return resolvedSelector, route, routePlan, aliasApplied, err
 }
 
-// resolveRequestedModel resolves through a RoutedModelResolver or
-// UserPathModelResolver when the resolver implements one (applying
-// user_path-scoped redirects), falling back to the unscoped ModelResolver
-// otherwise. Only a RoutedModelResolver reports a route.
-func resolveRequestedModel(ctx context.Context, resolver ModelResolver, requested core.RequestedModelSelector) (core.ModelSelector, []string, bool, error) {
+// resolveRequestedModel resolves through a PlannedModelResolver,
+// RoutedModelResolver, or UserPathModelResolver when implemented, falling back
+// to the unscoped ModelResolver otherwise.
+func resolveRequestedModel(ctx context.Context, resolver ModelResolver, requested core.RequestedModelSelector) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	if planned, ok := resolver.(PlannedModelResolver); ok {
+		return planned.ResolveModelPlanForUserPath(ctx, requested)
+	}
 	if routed, ok := resolver.(RoutedModelResolver); ok {
-		return routed.ResolveModelRouteForUserPath(ctx, requested)
+		selector, route, changed, err := routed.ResolveModelRouteForUserPath(ctx, requested)
+		return selector, route, nil, changed, err
 	}
 	if scoped, ok := resolver.(UserPathModelResolver); ok {
 		selector, changed, err := scoped.ResolveModelForUserPath(ctx, requested)
-		return selector, nil, changed, err
+		return selector, nil, nil, changed, err
 	}
 	selector, changed, err := resolver.ResolveModel(requested)
-	return selector, nil, changed, err
+	return selector, nil, nil, changed, err
 }

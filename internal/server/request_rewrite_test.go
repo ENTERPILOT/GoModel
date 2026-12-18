@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -378,6 +379,31 @@ func TestRequestRewriteMiddlewareLargeBody(t *testing.T) {
 
 	content, _ := provider.capturedChatReq.Messages[0].Content.(string)
 	assert.True(t, strings.HasPrefix(content, "REPLACED"), "large body was not rewritten, content prefix: %.40q", content)
+}
+
+// A rewritten body past the request log capture limit is not kept on the
+// snapshot, so later readers must be handed the rewritten buffer itself.
+func TestApplyRewrittenBodyReplaysBodyPastCaptureLimitWithoutCopy(t *testing.T) {
+	c := largeBodyTestContext(t, &explodingReadCloser{})
+	rewritten := []byte(largeChatBody())
+
+	applyRewrittenBody(c, rewritten)
+
+	assert.Equal(t, int64(len(rewritten)), c.Request().ContentLength)
+	snapshot := core.GetRequestSnapshot(c.Request().Context())
+	require.NotNil(t, snapshot)
+	require.True(t, snapshot.BodyNotCaptured)
+
+	for range 2 {
+		body, err := requestBodyBytes(c)
+		require.NoError(t, err)
+		require.Same(t, &rewritten[0], &body[0])
+	}
+	assert.Same(t, snapshot, core.GetRequestSnapshot(c.Request().Context()))
+
+	remaining, err := io.ReadAll(c.Request().Body)
+	require.NoError(t, err)
+	assert.Equal(t, string(rewritten), string(remaining))
 }
 
 func TestExtensionRoutesMiddlewareAndAuthSkipPaths(t *testing.T) {

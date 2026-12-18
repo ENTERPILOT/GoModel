@@ -2,6 +2,7 @@ package server
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/labstack/echo/v5"
 	"github.com/tidwall/gjson"
@@ -58,9 +59,8 @@ func deriveWorkflowWithPolicy(
 	desc := core.DescribeEndpoint(c.Request().Method, c.Request().URL.Path)
 	userPath := core.UserPathFromContext(c.Request().Context())
 	workflow := &core.Workflow{
-		RequestID:    requestID,
-		Endpoint:     desc,
-		Capabilities: core.CapabilitiesForEndpoint(desc),
+		RequestID: requestID,
+		Endpoint:  desc,
 	}
 
 	switch desc.Operation {
@@ -149,14 +149,27 @@ func storeWorkflow(c *echo.Context, workflow *core.Workflow) {
 	}
 	// Resolution stores the workflow once and the inference path stores it
 	// again after preparation; skip the context wrap (and request copy) when
-	// the context already carries this exact workflow.
-	if ctx := c.Request().Context(); core.GetWorkflow(ctx) != workflow {
-		c.SetRequest(c.Request().WithContext(core.WithWorkflow(ctx, workflow)))
+	// the context already carries this exact workflow and stream counter.
+	ctx := c.Request().Context()
+	nextCtx := ctx
+	if core.GetWorkflow(nextCtx) != workflow {
+		nextCtx = core.WithWorkflow(nextCtx, workflow)
+	}
+	if core.StreamOutputTokensFromContext(nextCtx) == nil {
+		nextCtx = core.WithStreamOutputTokens(nextCtx, &atomic.Int64{})
+	}
+	if nextCtx != ctx {
+		c.SetRequest(c.Request().WithContext(nextCtx))
 	}
 	requestlog.EnrichEntryWithWorkflow(c, workflow)
 }
 
 func selectorHintsForValidation(c *echo.Context) (model, provider string, parsed bool, err error) {
+	// The Gemini API dialect names the model in the path; its body carries
+	// none the gateway may route on.
+	if model, _, ok := core.ParseGeminiModelMethodPath(c.Request().URL.Path); ok {
+		return model, "", true, nil
+	}
 	ctx := c.Request().Context()
 	if env := core.GetWhiteBoxPrompt(ctx); env != nil {
 		if model, provider, ok := cachedCanonicalSelectorHints(env); ok {

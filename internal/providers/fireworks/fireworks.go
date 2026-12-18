@@ -34,9 +34,10 @@ var _ core.Provider = (*Provider)(nil)
 // New creates a new Fireworks AI provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	return &Provider{openai.NewChatCompatible(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-		ProviderName:     "fireworks",
-		BaseURL:          providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
-		AdaptChatRequest: adaptChatRequest,
+		ProviderName:       "fireworks",
+		BaseURL:            providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		AdaptChatRequest:   adaptChatRequest,
+		ChatRequestHeaders: chatRequestHeaders,
 		// Fireworks documents the allowed_tools tool_choice on chat completions.
 		ForwardAllowedTools: true,
 	})}

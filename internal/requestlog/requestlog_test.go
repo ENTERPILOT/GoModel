@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/labstack/echo/v5"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 func TestTruncateAttemptErrorMessage(t *testing.T) {
@@ -85,6 +86,38 @@ func TestRedactHeaders(t *testing.T) {
 			},
 			expected: map[string]string{
 				"Location": "https://id.example.com/authorize?client_id=gomodel&code_challenge=REDACTED&nonce=REDACTED&state=REDACTED",
+			},
+		},
+		{
+			name: "redact query key from proxy url headers",
+			input: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=sk-gom-SECRET",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=sk-gom-SECRET",
+				"X-Forwarded-Uri":       "/v1beta/models?key=sk-gom-SECRET",
+				"Referer":               "https://gw.example.com/v1beta/models?key=sk-gom-SECRET",
+			},
+			expected: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=REDACTED",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=REDACTED",
+				"X-Forwarded-Uri":       "/v1beta/models?key=REDACTED",
+				"Referer":               "https://gw.example.com/v1beta/models?key=REDACTED",
+			},
+		},
+		{
+			name: "keep non-url values containing a question mark",
+			input: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
+			},
+			expected: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
 			},
 		},
 		{
@@ -294,12 +327,15 @@ func (p *capturingRequestLogLivePublisher) snapshot() []capturedRequestLogLiveEv
 }
 
 type capturingLogger struct {
+	mu      sync.Mutex
 	cfg     Config
 	entries []*LogEntry
 }
 
 func (l *capturingLogger) Write(entry *LogEntry) {
+	l.mu.Lock()
 	l.entries = append(l.entries, entry)
+	l.mu.Unlock()
 }
 
 func (l *capturingLogger) Config() Config {
@@ -399,6 +435,60 @@ func TestLoggerFlushBatchPublishesFailedLiveEvent(t *testing.T) {
 	require.Len(t, events, 1)
 	require.Equal(t, LiveEventRequestLogFailed, events[0].eventType)
 	require.Same(t, entry, events[0].entry)
+}
+
+func TestLoggerFlushBatchPublishesFailedOnlyForNamedEntries(t *testing.T) {
+	publisher := &capturingRequestLogLivePublisher{}
+	err := &FailedEntriesError{FailedIDs: []string{"bad"}, errs: []error{errors.New("write failed")}}
+	logger := &Logger{store: failingStore{err: err}}
+	logger.SetLivePublisher(publisher)
+
+	good := &LogEntry{ID: "good", Timestamp: time.Now()}
+	bad := &LogEntry{ID: "bad", Timestamp: time.Now()}
+	logger.flushBatch([]*LogEntry{good, bad})
+
+	events := publisher.snapshot()
+	require.Len(t, events, 2)
+	assert.Equal(t, LiveEventRequestLogFlushed, events[0].eventType)
+	assert.Same(t, good, events[0].entry)
+	assert.Equal(t, LiveEventRequestLogFailed, events[1].eventType)
+	assert.Same(t, bad, events[1].entry)
+}
+
+func TestLoggerFlushBatchEventsForMongoPartialWrite(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *PartialWriteError
+		want []string
+	}{
+		{
+			name: "named rejections",
+			err:  &PartialWriteError{FailedIDs: []string{"bad"}},
+			want: []string{LiveEventRequestLogFlushed, LiveEventRequestLogFailed},
+		},
+		{
+			name: "write concern error leaves every entry unknown",
+			err:  &PartialWriteError{Cause: mongo.BulkWriteException{WriteConcernError: &mongo.WriteConcernError{}}},
+			want: []string{LiveEventRequestLogFailed, LiveEventRequestLogFailed},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &capturingRequestLogLivePublisher{}
+			logger := &Logger{store: failingStore{err: tt.err}}
+			logger.SetLivePublisher(publisher)
+
+			batch := []*LogEntry{{ID: "good", Timestamp: time.Now()}, {ID: "bad", Timestamp: time.Now()}}
+			logger.flushBatch(batch)
+
+			events := publisher.snapshot()
+			require.Len(t, events, len(tt.want))
+			for i, want := range tt.want {
+				assert.Equal(t, want, events[i].eventType)
+				assert.Same(t, batch[i], events[i].entry)
+			}
+		})
+	}
 }
 
 func TestMiddleware_UsesIngressFrameRequestBodyWithoutReadingStream(t *testing.T) {
@@ -1591,4 +1681,88 @@ func TestDecompressBodyEmptyInput(t *testing.T) {
 	result, decompressed = decompressBody(nil, "gzip")
 	assert.False(t, decompressed)
 	assert.Nil(t, result)
+}
+
+type noopLogger struct {
+	cfg Config
+}
+
+func (n *noopLogger) Write(*LogEntry) {}
+func (n *noopLogger) Close() error    { return nil }
+func (n *noopLogger) Config() Config  { return n.cfg }
+
+func TestMiddleware_PooledResponseBodyCaptureConcurrent(t *testing.T) {
+	const (
+		goroutines = 16
+		iterations = 20
+	)
+
+	logger := &capturingLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+
+	wantCounts := make(map[string]int, goroutines)
+	for i := range goroutines {
+		want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+		wantCounts[want] = iterations
+	}
+
+	errCh := make(chan error, goroutines*iterations)
+	var wg sync.WaitGroup
+	for i := range goroutines {
+		wg.Go(func() {
+			want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+			for range iterations {
+				c, rec := echotest.Post(t, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+				handler := mw(func(c *echo.Context) error {
+					c.Response().Header().Set("Content-Type", "application/json")
+					c.Response().WriteHeader(http.StatusOK)
+					_, err := c.Response().Write([]byte(want))
+					return err
+				})
+				if err := handler(c); err != nil {
+					errCh <- err
+					continue
+				}
+				assert.Equal(t, want, rec.Body.String())
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	require.Len(t, logger.entries, goroutines*iterations)
+	gotCounts := make(map[string]int, goroutines)
+	for _, entry := range logger.entries {
+		require.NotNil(t, entry.Data)
+		raw, ok := entry.Data.ResponseBody.(json.RawMessage)
+		require.True(t, ok, "ResponseBody type = %T, want json.RawMessage", entry.Data.ResponseBody)
+		gotCounts[string(raw)]++
+	}
+	require.Equal(t, wantCounts, gotCounts)
+}
+
+func BenchmarkMiddleware_LogBodies(b *testing.B) {
+	logger := &noopLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+	respBody := []byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"` + strings.Repeat("hello world ", 1024) + `"}}]}`)
+	handler := mw(func(c *echo.Context) error {
+		c.Response().Header().Set("Content-Type", "application/json")
+		c.Response().WriteHeader(http.StatusOK)
+		_, err := c.Response().Write(respBody)
+		return err
+	})
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(respBody)))
+	for b.Loop() {
+		b.StopTimer()
+		c, _ := echotest.Post(b, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+		b.StartTimer()
+		if err := handler(c); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

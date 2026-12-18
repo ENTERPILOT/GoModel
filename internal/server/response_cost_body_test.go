@@ -67,6 +67,17 @@ func TestJSONUsageEditor(t *testing.T) {
 			want:   `{"usage":{"total_tokens":15,` + cost + `}}`,
 		},
 		{
+			name:   "trustedrouter billed: no provider cost survives, nested or repeated",
+			body:   `{"usage":{"total_tokens":15,"cost_microdollars":28,"provider_usage":{"router":"direct","cost_microdollars":28,"total_cost_microdollars":28,"output_tokens":5},"total_cost_microdollars":28}}`,
+			billed: true,
+			want:   `{"usage":{"total_tokens":15,"provider_usage":{"router":"direct","output_tokens":5},` + cost + `}}`,
+		},
+		{
+			name: "trustedrouter priced without markups: provider_usage stays",
+			body: `{"usage":{"total_tokens":15,"provider_usage":{"cost_microdollars":28},"total_cost_microdollars":28}}`,
+			want: `{"usage":{"total_tokens":15,"provider_usage":{"cost_microdollars":28},"total_cost_microdollars":28,` + cost + `}}`,
+		},
+		{
 			name:    "openrouter without pricing: no cost reaches the client",
 			body:    `{"usage":{"total_tokens":15,"cost":0.9,"cost_details":{"upstream_inference_cost":0.8}}}`,
 			unknown: true,

@@ -88,3 +88,64 @@ func TestRealtimeTranslatedSessionRecordsAudioDuration(t *testing.T) {
 	require.True(t, ok, "raw data = %v, want metered audio seconds", entry.RawData)
 	assert.LessOrEqual(t, math.Abs(seconds-2), 1e-9, "audio seconds = %v, want 2", seconds)
 }
+
+// usageReportingTranslator is a nativeProtocolTranslator whose provider reports
+// token usage in its own protocol.
+type usageReportingTranslator struct {
+	nativeProtocolTranslator
+	usage core.RealtimeUsage
+}
+
+func (t usageReportingTranslator) Usage() core.RealtimeUsage { return t.usage }
+
+func TestRealtimeTranslatedSessionRecordsTranslatorUsage(t *testing.T) {
+	// A provider that reports usage in its own protocol never shows it to the
+	// usage tap, so its translator adds it up and the session is billed from
+	// that once it ends. The audio meter is only a fallback and must not bill
+	// the same session a second time.
+	upstream := newEchoingRealtimeUpstream(t)
+	defer upstream.Close()
+
+	mock := &realtimeWebRTCMock{
+		mockProvider: &mockProvider{supportedModels: []string{"gemini-3.5-live-translate-preview"}},
+		realtimeTarget: &core.RealtimeTarget{
+			URL:             "ws" + strings.TrimPrefix(upstream.URL, "http"),
+			MeterInputAudio: true,
+			Translator: usageReportingTranslator{usage: core.RealtimeUsage{
+				InputTokens: 50, OutputTokens: 75, InputAudioTokens: 50, OutputAudioTokens: 60,
+			}},
+		},
+	}
+	usageLogger := &usageCaptureLogger{config: usage.Config{Enabled: true}}
+	handler := newRealtimeTestHandler(mock, usageLogger)
+
+	e := echo.New()
+	e.GET("/v1/realtime/translations", handler.RealtimeTranslations)
+	gateway := httptest.NewServer(e)
+	defer gateway.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(gateway.URL, "http")+"/v1/realtime/translations?model=gemini-3.5-live-translate-preview", nil)
+	require.NoError(t, err)
+	require.NoError(t, client.Write(ctx, websocket.MessageText, realtimeAudioFrame(t, 1)))
+	_, _, err = client.Read(ctx)
+	require.NoError(t, err)
+	_ = client.Close(websocket.StatusNormalClosure, "done")
+
+	entries := waitForUsageEntries(t, usageLogger, 1)
+	// Give a second, metered entry the chance to show up before ruling it out.
+	assert.Never(t, func() bool { return len(usageLogger.Entries()) > 1 }, 50*time.Millisecond, 10*time.Millisecond)
+
+	entry := entries[0]
+	assert.Equal(t, "/v1/realtime/translations", entry.Endpoint)
+	assert.Equal(t, "gemini-3.5-live-translate-preview", entry.Model)
+	assert.Equal(t, 50, entry.InputTokens)
+	assert.Equal(t, 75, entry.OutputTokens)
+	assert.Equal(t, 125, entry.TotalTokens)
+	assert.Equal(t, map[string]any{
+		"prompt_audio_tokens":     50,
+		"completion_audio_tokens": 60,
+		"completion_text_tokens":  15,
+	}, entry.RawData)
+}

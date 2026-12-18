@@ -4,6 +4,7 @@
   import AuthBanner from "$lib/components/organisms/AuthBanner.svelte";
   import { router } from "$lib/stores/router.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
@@ -35,7 +36,7 @@
       </InlineHelpSection>
     </div>
     <div class="page-header-controls">
-      {#if store.managementEnabled() && store.budgetsAvailable && !auth.authError}
+      {#if store.managementEnabled() && store.budgetsAvailable && !auth.authError && access.can("budgets:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"

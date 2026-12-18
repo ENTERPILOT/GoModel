@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,6 +141,26 @@ func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context,
 		return false, previousResponseNotFound(id)
 	}
 	return !s.providerTypeResolvesPreviousResponse(stored.Provider), nil
+}
+
+// previousResponseSession returns the session a stored response was served
+// in, for a chained request to inherit. Only the tenant that owns the response
+// inherits: session ids are scoped by user path, so a parent scope continuing
+// a child's response keeps its own session.
+func (s *translatedInferenceService) previousResponseSession(ctx context.Context, id string) string {
+	store := s.currentResponseStore()
+	if id == "" || store == nil {
+		return ""
+	}
+	s.awaitPendingSnapshot(ctx, id)
+	stored, err := store.Get(ctx, id)
+	if err != nil || stored == nil {
+		return ""
+	}
+	if cmp.Or(strings.TrimSpace(stored.UserPath), "/") != cmp.Or(strings.TrimSpace(core.UserPathFromContext(ctx)), "/") {
+		return ""
+	}
+	return stored.SessionID
 }
 
 // clientTurn is a Responses request's own turn as the client sent it, before

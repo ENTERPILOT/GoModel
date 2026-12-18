@@ -69,22 +69,42 @@ func flushStream(w io.Writer, stream io.Reader) error {
 // headers being committed.
 type primedStream struct {
 	io.ReadCloser
-	head []byte
-	err  error
+	head   []byte
+	pooled *[]byte
+	err    error
 }
 
 // primeStream reads the first chunk of stream synchronously and returns a
-// stream that replays it before the rest.
+// stream that replays it before the rest. The 32KB read buffer is borrowed
+// from streamCopyBufferPool and returned as soon as the primed bytes are
+// drained or the stream is closed.
 func primeStream(stream io.ReadCloser) io.ReadCloser {
-	buf := make([]byte, 32*1024)
+	bufPtr := streamCopyBufferPool.Get().(*[]byte)
+	buf := *bufPtr
 	n, err := stream.Read(buf)
-	return &primedStream{ReadCloser: stream, head: buf[:n], err: err}
+	if n == 0 {
+		streamCopyBufferPool.Put(bufPtr)
+		return &primedStream{ReadCloser: stream, err: err}
+	}
+	return &primedStream{ReadCloser: stream, head: buf[:n], pooled: bufPtr, err: err}
+}
+
+func (p *primedStream) releasePooled() {
+	if p.pooled != nil {
+		bufPtr := p.pooled
+		p.pooled = nil
+		p.head = nil
+		streamCopyBufferPool.Put(bufPtr)
+	}
 }
 
 func (p *primedStream) Read(b []byte) (int, error) {
 	if len(p.head) > 0 {
 		n := copy(b, p.head)
 		p.head = p.head[n:]
+		if len(p.head) == 0 {
+			p.releasePooled()
+		}
 		return n, nil
 	}
 	if p.err != nil {
@@ -93,4 +113,9 @@ func (p *primedStream) Read(b []byte) (int, error) {
 		return 0, err
 	}
 	return p.ReadCloser.Read(b)
+}
+
+func (p *primedStream) Close() error {
+	p.releasePooled()
+	return p.ReadCloser.Close()
 }

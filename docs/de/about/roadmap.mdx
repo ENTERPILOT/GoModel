@@ -47,26 +47,27 @@ keywords: ["Roadmap", "Meilensteine", "geplante Features", "Releases", "roadmap"
 - [ ] Anpassbares Dashboard (mehr Diagramme, mehr sichtbare Daten, Wasserfalldiagramme)
 - [ ] Überarbeitung der Workflows mit besserer UI/UX und flexiblerem Design
 
-## Kommerzielle Features (Pro-/Enterprise-Version)
+## Kommerzielle Features (Pro-Version)
 
-- [x] Intelligentes Routing ([GoModel Pro](/de/pro/intelligent-routing), Beta)
-- [x] Komprimierung des Kontextfensters ([GoModel Pro](/de/pro/compression))
-- [x] OIDC-Single-Sign-On ([GoModel Pro](/de/pro/sso))
-- [x] Egress-Proxy-Pools mit Health Checks und Failover ([GoModel Pro](/de/pro/egress), Beta; `proxy_url` pro Provider ist im [Core](/de/providers/outbound-proxy) enthalten)
-- [x] Integrationen von Secret-Managern (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager) ([GoModel Pro](/de/pro/overview#vaults)); [Secret-Referenzen](/de/advanced/secret-references) mit `env` und `file` sind im Core enthalten
+- [x] Intelligentes Routing ([GoModel Pro](/de/pro/intelligent-routing))
+- [x] Komprimierung des Kontextfensters ([GoModel Pro](/de/pro/compression)) und Höflichkeitsantworten ([GoModel Pro](/de/pro/courtesy-replies))
+- [x] OIDC-Single-Sign-On, SAML 2.0, Gruppen-Mapping auf User-Paths und rollenbasierte Zugriffskontrolle (RBAC) ([GoModel Pro](/de/pro/sso), [SAML 2.0](/de/pro/saml))
+- [x] Reseller-Abrechnung: kundenspezifische Aufschläge, Budgets auf abgerechnete Kosten und Rechnungsexporte ([GoModel Pro](/de/pro/billing))
+- [x] Quota-Templates pro untergeordnetem Pfad für Budgets und Rate-Limits ([GoModel Pro](/de/pro/overview#quota-templates))
+- [x] Egress-Proxy-Pools mit Health Checks und Failover ([GoModel Pro](/de/pro/egress); `proxy_url` pro Provider ist im [Core](/de/providers/outbound-proxy) enthalten)
+- [x] Integrationen von Secret-Managern (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager), KMS-Key-Wrapping und Vault-Write-back ([GoModel Pro](/de/pro/vaults)); [Secret-Referenzen](/de/advanced/secret-references) mit `env` und `file` sind im Core enthalten
 - [ ] Cluster-Modus
 - [ ] LDAP-Integration
-- [ ] Rollenbasierte Zugriffskontrolle (RBAC) für Dashboard und Admin API
+- [ ] SCIM-Verzeichnissynchronisation
 - [ ] Export/Streaming von Request-Logs in Object Storage und Data Lakes
 - [ ] IP-/CIDR-Allowlists
 - [ ] LTS-Kanal mit signierten Artefakten, SBOM und Vorabbenachrichtigung zu CVEs
-- [ ] SSO-Gruppen-Mapping auf User-Paths (implementiert, noch in keinem Release; siehe [GoModel Pro](/de/pro/sso#gruppen-mapping))
-- [ ] SAML 2.0 + SCIM-Verzeichnissynchronisation (die SAML-2.0-Anmeldung ist implementiert, aber noch in keinem Release; siehe [GoModel Pro](/de/pro/saml). SCIM ist noch nicht implementiert.)
+- [ ] Synchronisierung der verwalteten Claude-Code-Einstellungen: gruppenspezifische Claude-Code-Einstellungen über Anthropics [Managed-Settings-API](https://platform.claude.com/docs/en/api/beta/organization/claude_code/managed_settings) an eine Claude-Enterprise-Organisation übertragen
 
-## Haben Sie Vorschläge?
+## Vorschläge?
 
-Die Roadmap richtet sich danach, was Benutzer tatsächlich brauchen – sagen Sie uns, was fehlt:
+Die Roadmap richtet sich danach, was Benutzer tatsächlich brauchen – sage uns, was fehlt:
 
-- Chatten Sie mit uns auf [Discord](https://discord.gg/gaEB9BQSPH)
-- Melden Sie ein Problem oder wünschen Sie sich ein Feature auf [GitHub](https://github.com/ENTERPILOT/GoModel/issues)
-- [Vereinbaren Sie ein kurzes Gespräch](https://cal.com/jakubw/30) mit dem Team
+- Sprich mit uns auf [Discord](https://discord.gg/gaEB9BQSPH)
+- Melde ein Problem oder wünsche dir ein Feature auf [GitHub](https://github.com/ENTERPILOT/GoModel/issues)
+- [Vereinbare ein kurzes Gespräch](https://cal.com/jakubw/30) mit dem Team

@@ -16,6 +16,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/responsestore"
+	"github.com/enterpilot/gomodel/internal/session"
 )
 
 // translatedResponsesProvider routes every model to a provider type without
@@ -720,6 +721,62 @@ func TestPatchResponsesAttempt_PendingSnapshotWaitFollowsAccessScope(t *testing.
 				s.finishPendingSnapshot("resp_t", done)
 				<-finished
 			})
+		})
+	}
+}
+
+// A chained turn resends only its new input, so it carries nothing the
+// session detector can anchor on: it inherits the session of the response it
+// continues, and that session is stored again for the turn after it.
+func TestResponsesWithPreviousResponseID_InheritsSession(t *testing.T) {
+	provider := previousResponseTestProvider(t, "anthropic")
+	srv := New(provider, &Config{SessionDetector: session.NewDetector(session.BuiltinRules(), true)})
+	store := srv.handler.currentResponseStore()
+
+	rec := postResponses(t, srv, `{"model":"gpt-5-mini","input":"remember: zebra"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	waitForStoredResponse(t, store, "resp_conv_1")
+	first, err := store.Get(context.Background(), "resp_conv_1")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(first.SessionID, "auto-"), "stored session = %q, want auto- prefix", first.SessionID)
+
+	rec = postResponses(t, srv, `{"model":"gpt-5-mini","input":"what is the word?","previous_response_id":"resp_conv_1"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	// The test provider reuses one response id, so the chained turn replaces
+	// the stored snapshot.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		chained, err := store.Get(context.Background(), "resp_conv_1")
+		require.NoError(c, err)
+		require.Equal(c, "resp_conv_1", chained.Response.PreviousResponseID)
+		assert.Equal(c, first.SessionID, chained.SessionID)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestPreviousResponseSession_OnlyOwnerInherits(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	err := store.Create(context.Background(), &responsestore.StoredResponse{
+		Response:  &core.ResponsesResponse{ID: "resp_owned", Object: "response", Status: "completed"},
+		UserPath:  "/tenant-a",
+		SessionID: "scoped-a",
+	})
+	require.NoError(t, err)
+	s := &translatedInferenceService{responseStore: store}
+
+	tests := []struct {
+		name     string
+		userPath string
+		id       string
+		want     string
+	}{
+		{name: "owner inherits", userPath: "/tenant-a", id: "resp_owned", want: "scoped-a"},
+		{name: "another tenant does not", userPath: "/tenant-b", id: "resp_owned"},
+		{name: "a parent scope does not", userPath: "/", id: "resp_owned"},
+		{name: "unknown response", userPath: "/tenant-a", id: "resp_missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := core.WithEffectiveUserPath(context.Background(), tt.userPath)
+			assert.Equal(t, tt.want, s.previousResponseSession(ctx, tt.id))
 		})
 	}
 }

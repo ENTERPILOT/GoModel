@@ -35,13 +35,14 @@ func (s *SQLStore) RecalculatePricing(ctx context.Context, params RecalculatePri
 				update := recalculateEntryCosts(entry, resolver)
 				if _, err := q.Exec(ctx, `
 					UPDATE usage
-					SET input_cost = ?, output_cost = ?, total_cost = ?, rewrite_cost_saved = ?, billed_cost = CASE WHEN ? THEN billed_cost ELSE ? END, cost_source = ?, costs_calculation_caveat = ?
+					SET input_cost = ?, output_cost = ?, total_cost = ?, rewrite_cost_saved = ?, routing_cost_saved = ?, billed_cost = CASE WHEN ? THEN billed_cost ELSE ? END, cost_source = ?, costs_calculation_caveat = ?
 					WHERE id = ?
 				`,
 					nullableFloat(update.InputCost),
 					nullableFloat(update.OutputCost),
 					nullableFloat(update.TotalCost),
 					nullableFloat(update.RewriteCostSaved),
+					nullableFloat(update.RoutingCostSaved),
 					update.KeepBilledCost,
 					nullableFloat(update.BilledCost),
 					update.CostSource,
@@ -77,7 +78,7 @@ func (s *SQLStore) recalculationEntries(ctx context.Context, q sqlx.Querier, par
 	args = append(args, batchSize)
 
 	rows, err := q.Query(ctx, `
-		SELECT id, timestamp, model, provider, provider_name, endpoint, input_tokens, output_tokens, total_tokens, rewrite_tokens_saved, raw_data, COALESCE(costs_calculation_caveat, ''), COALESCE(cache_type, ''), markup_percent, billable
+		SELECT id, timestamp, model, provider, provider_name, endpoint, input_tokens, output_tokens, total_tokens, rewrite_tokens_saved, COALESCE(routing_baseline_model, ''), raw_data, COALESCE(costs_calculation_caveat, ''), COALESCE(cache_type, ''), markup_percent, billable
 		FROM usage`+sqlutil.BuildWhereClause(conditions)+`
 		ORDER BY id
 		LIMIT ?`+s.dialect.lockRows, args...)
@@ -103,6 +104,7 @@ func (s *SQLStore) recalculationEntries(ctx context.Context, q sqlx.Querier, par
 			&entry.OutputTokens,
 			&entry.TotalTokens,
 			&entry.RewriteTokensSaved,
+			&entry.RoutingBaselineModel,
 			&rawData,
 			&entry.Caveat,
 			&entry.CacheType,

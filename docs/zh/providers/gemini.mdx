@@ -162,6 +162,46 @@ Gemini 无法将某一轮限制为只进行一次函数调用，指定单个工�
 
 与 OpenAI 一样，`tools` 列表为空的 `allowed_tools` 选择会以 400 被拒绝。
 
+## 实时翻译
+
+`gemini-3.5-live-translate-preview` 通过[实时翻译 WebSocket](/zh/advanced/api-endpoints#实时翻译会话)
+将实时音频流翻译成另一种语言。Gemini Live API 使用自己的 WebSocket 协议，GoModel 会对其进行转换：
+客户端收发的是 OpenAI Realtime 翻译事件，无需编写任何 Gemini 专用代码。
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gemini-3.5-live-translate-preview"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+| OpenAI Realtime 翻译事件            | 客户端 | Gemini Live 消息                                 |
+| ----------------------------------- | ------ | ------------------------------------------------ |
+| `session.update`                    | 发送   | 决定随第一段音频发送的 `setup` 消息              |
+| `session.input_audio_buffer.append` | 发送   | `realtimeInput.audio`                            |
+| `session.close`                     | 发送   | `realtimeInput.audioStreamEnd`                   |
+| `session.created`、`session.updated`、`session.closed` | 接收 | 由 GoModel 应答                    |
+| `session.output_audio.delta`        | 接收   | `serverContent.modelTurn` 中的音频               |
+| `session.output_transcript.delta`   | 接收   | `serverContent.outputTranscription`              |
+| `session.input_transcript.delta`    | 接收   | `serverContent.inputTranscription`               |
+
+默认值，以及与 OpenAI 翻译会话的差异：
+
+- **目标语言默认为 `en`。** 请在发送音频之前通过 `session.update` 设置。目标语言在发送第一段音频时固定，
+  因此之后再修改会收到 `error` 事件；请改为打开新的会话。源语言会被自动检测。
+- **音频为 24 kHz 单声道 PCM16**，双向均如此，与 OpenAI 相同。请求其他格式的 `session.update` 会收到 `error` 事件。
+- **源语言转录需要主动开启**，与 OpenAI 相同：将 `session.audio.input.transcription` 设置为一个对象，
+  即可收到 `session.input_transcript.delta`。Gemini 使用翻译模型本身进行转录，因此其中指定的 `model` 不会被使用。
+- **`session.close` 不会等待剩余的翻译。** Gemini 不会通知翻译何时完成，因此 `session.closed` 会立即发送。
+  关闭之前请先发送一到两秒的静音，以便收到翻译的结尾部分。
+- **增量事件不包含 `elapsed_ms`**，降噪设置也不会生效。
+- **会话失败时 WebSocket 会被关闭。** Gemini 以关闭原因的形式报告错误（例如不支持的语言代码），GoModel 会原样传递。
+- **用量在会话结束时记录一次**，依据 Gemini 为每个方向上报的 token 数。其中的音频部分按模型的音频单价计费。
+
+只有 Live Translate 模型以这种方式提供服务，且仅限 AI Studio 后端。其他 Gemini Live 模型、WebRTC 通话和客户端密钥均不支持。
+
 ## 尚未集成
 
 - 在原生模式下自动获取远程 `image_url` 值。

@@ -15,7 +15,9 @@ func extraContentVendorFor(providerType string) string {
 	switch normalizedProviderType(providerType) {
 	case "gemini", "vertex":
 		return core.ExtraContentVendorGoogle
-	case "anthropic":
+	case "anthropic", "bedrock":
+		// Bedrock serves Claude, whose thinking signatures are valid on every
+		// platform that serves the model.
 		return core.ExtraContentVendorAnthropic
 	}
 	return ""

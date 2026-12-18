@@ -11,6 +11,7 @@
   import Modal from "$lib/components/atoms/Modal.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { router } from "$lib/stores/router.svelte.js";
   import { rateLimits } from "./rateLimits.svelte.js";
   import { Activity, Pencil, Plus, Timer } from "lucide";
@@ -51,6 +52,8 @@
         <section class="form-section">
           <div class="inline-help-title-row">
             <h4 class="form-field-label">{section.title}</h4>
+            <!-- Provider and model rules are gateway-wide. -->
+            {#if access.canGlobally("rate_limits:write")}
             <TableActionButton
               label={"Add " + section.title.toLowerCase()}
               class="budget-action-btn"
@@ -63,6 +66,7 @@
               <Icon icon={Plus} class="table-icon-svg" />
               <span class="budget-action-label">{m.rate_limits_add()}</span>
             </TableActionButton>
+            {/if}
           </div>
           {#if section.hint}
             <p class="form-hint">{section.hint}</p>
@@ -116,7 +120,7 @@
                           </span>
                         </div>
                         <div class="budget-row-actions">
-                          {#if !rateLimits.rateLimitIsReadOnly(item)}
+                          {#if !rateLimits.rateLimitIsReadOnly(item) && rateLimits.canWriteRateLimit(item)}
                             <TableActionButton
                               label="Edit rate limit"
                               class="budget-action-btn"
@@ -151,7 +155,7 @@
       >
         Close
       </button>
-      {#if rateLimits.rateLimitsEnabled()}
+      {#if rateLimits.rateLimitsEnabled() && access.pageVisible("rate-limits")}
         <button
           type="button"
           class="btn"

@@ -6,6 +6,7 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import { basePath } from "$lib/api/paths.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { mcpServers } from "./mcpServers.svelte.js";
   import {
     MCP_TOOL_DISCOVERY_SEARCH,
@@ -14,6 +15,8 @@
   } from "./mcp-servers.js";
   import { Pencil, Plus, X } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
+
+  const canWrite = $derived(access.canGlobally("mcp:write"));
 
   const gatewayEndpoint = mcpGatewayEndpoint(
     typeof window === "undefined" ? "" : window.location.origin,
@@ -31,6 +34,7 @@
       <h3 id="mcp-virtual-servers-title" class="mcp-virtual-title">{m.mcp_virtual_title()}</h3>
       <p class="form-hint">{m.mcp_virtual_hint()}</p>
     </div>
+    {#if canWrite}
     <button
       type="button"
       class="btn btn-with-icon"
@@ -41,6 +45,7 @@
       <Icon icon={Plus} class="form-action-icon" />
       <span>{m.mcp_virtual_add()}</span>
     </button>
+    {/if}
   </div>
   {#if mcpServers.virtualError}
     <p class="form-error" role="alert">{mcpServers.virtualError}</p>
@@ -98,7 +103,7 @@
                 : m.mcp_connect_mode_all()}
             </td>
             <td class="col-actions">
-              {#if !virtual.managed}
+              {#if !virtual.managed && canWrite}
                 <div class="alias-actions-cell model-list-actions">
                   <TableActionButton
                     label={m.mcp_virtual_edit_action({ name: virtual.name })}

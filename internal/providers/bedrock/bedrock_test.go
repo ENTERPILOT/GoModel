@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -23,36 +24,78 @@ import (
 )
 
 func TestCallObservationCoversBedrockSDKAndFirstChunk(t *testing.T) {
-	var starts []llmclient.RequestInfo
-	var ends, chunks []llmclient.ResponseInfo
+	var starts, attemptStarts []llmclient.RequestInfo
+	var ends, attemptEnds, chunks []llmclient.ResponseInfo
+	var streamCloses []llmclient.StreamCloseInfo
 	type contextKey struct{}
-	p := &Provider{hooks: llmclient.Hooks{
-		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
-			starts = append(starts, info)
-			return context.WithValue(ctx, contextKey{}, true)
+	p := &Provider{
+		instanceName: "bedrock-east",
+		hooks: llmclient.Hooks{
+			OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+				starts = append(starts, info)
+				return context.WithValue(ctx, contextKey{}, true)
+			},
+			OnAttemptStart: func(ctx context.Context, info llmclient.RequestInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "attempt-start hook must see the OnRequestStart context")
+				attemptStarts = append(attemptStarts, info)
+			},
+			OnAttemptEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "attempt-end hook must see the OnRequestStart context")
+				attemptEnds = append(attemptEnds, info)
+			},
+			OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
+				ends = append(ends, info)
+			},
+			OnStreamFirstChunk: func(ctx context.Context, info llmclient.ResponseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "first-chunk hook must see the OnRequestStart context")
+				chunks = append(chunks, info)
+			},
+			OnStreamClose: func(ctx context.Context, info llmclient.StreamCloseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "stream-close hook must see the OnRequestStart context")
+				streamCloses = append(streamCloses, info)
+			},
 		},
-		OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
-			ends = append(ends, info)
-		},
-		OnStreamFirstChunk: func(ctx context.Context, info llmclient.ResponseInfo) {
-			started, _ := ctx.Value(contextKey{}).(bool)
-			assert.True(t, started, "first-chunk hook must see the OnRequestStart context")
-			chunks = append(chunks, info)
-		},
-	}}
+	}
 
-	observation := p.beginCallObservation(t.Context(), "anthropic.claude", true)
-	observation.end(http.StatusOK, nil)
+	var counter atomic.Int64
+	ctx := core.WithStreamOutputTokens(t.Context(), &counter)
+	observation := p.beginCallObservation(ctx, "anthropic.claude", true)
+	// Simulate initial attempt failing cache-point validation, followed by a retry attempt that succeeds.
+	attempt1 := observation.beginAttempt()
+	firstErr := core.NewInvalidRequestError("cachePoint not supported", nil)
+	observation.endAttempt(attempt1, http.StatusBadRequest, firstErr)
+	attempt2 := observation.beginAttempt()
+	observation.endAttempt(attempt2, http.StatusOK, nil)
+	observation.endRequest(http.StatusOK, nil)
 	stream := observedStream(io.NopCloser(strings.NewReader("data: first\n\n")), observation)
 	require.Empty(t, chunks)
 	_, err := io.ReadAll(stream)
 	require.NoError(t, err)
+	counter.Add(37)
+	require.NoError(t, stream.Close())
+	// Closing twice must only fire OnStreamClose once.
+	require.NoError(t, stream.Close())
+
 	require.Len(t, starts, 1)
+	require.Len(t, attemptStarts, 2)
+	require.Len(t, attemptEnds, 2)
 	require.Len(t, ends, 1)
 	require.Len(t, chunks, 1)
-	require.Equal(t, llmclient.OperationChat, starts[0].Operation)
-	require.Equal(t, converseEndpoint, starts[0].Endpoint)
-	require.True(t, starts[0].Stream)
+	require.Len(t, streamCloses, 1)
+	assert.Equal(t, "bedrock-east", attemptStarts[0].Provider)
+	assert.Equal(t, llmclient.OperationChat, starts[0].Operation)
+	assert.Equal(t, converseEndpoint, starts[0].Endpoint)
+	assert.True(t, starts[0].Stream)
+	assert.Equal(t, http.StatusBadRequest, attemptEnds[0].StatusCode)
+	assert.Equal(t, http.StatusOK, attemptEnds[1].StatusCode)
+	assert.Equal(t, "bedrock-east", streamCloses[0].Provider)
+	assert.Equal(t, "anthropic.claude", streamCloses[0].Model)
+	assert.Equal(t, 37, streamCloses[0].OutputTokens)
+	assert.NoError(t, streamCloses[0].Error)
 }
 
 func TestParseBaseURL(t *testing.T) {
@@ -156,7 +199,7 @@ func TestBuildConverseParts_BasicRequest(t *testing.T) {
 		},
 	}
 
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, req.Model, awssdk.ToString(parts.modelID))
 	require.Len(t, parts.system, 1)
@@ -177,7 +220,7 @@ func TestBuildConverseParts_MaxCompletionTokensFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("256"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
@@ -194,14 +237,14 @@ func TestBuildConverseParts_MaxTokensWinsOverFallback(t *testing.T) {
 			"max_completion_tokens": json.RawMessage("999"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	got := awssdk.ToInt32(parts.infCfg.MaxTokens)
 	assert.Equal(t, int32(128), got)
 }
 
 func TestBuildConverseParts_RejectsEmptyModel(t *testing.T) {
-	_, err := buildConverseParts(&core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
+	_, err := buildConverseParts(t.Context(), &core.ChatRequest{Messages: []core.Message{{Role: "user", Content: "hi"}}})
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -229,7 +272,7 @@ func TestBuildConverseParts_MergesParallelToolResults(t *testing.T) {
 			{Role: "tool", ToolCallID: "call_2", Content: "Tokyo 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	// Expect: user(text), assistant(2 tool_use), user(2 tool_result) — three messages.
@@ -255,7 +298,7 @@ func TestBuildConverseParts_TopPFromExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.7"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -270,7 +313,7 @@ func TestBuildConverseParts_TopPFromTypedField(t *testing.T) {
 		Messages: []core.Message{{Role: "user", Content: "hi"}},
 		TopP:     &topP,
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -288,7 +331,7 @@ func TestBuildConverseParts_TypedTopPWinsOverExtraFields(t *testing.T) {
 			"top_p": json.RawMessage("0.2"),
 		}),
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, parts.infCfg)
 	require.NotNil(t, parts.infCfg.TopP)
@@ -303,7 +346,7 @@ func TestBuildConverseParts_RejectsMaxTokensOverflow(t *testing.T) {
 		MaxTokens: &overflow,
 		Messages:  []core.Message{{Role: "user", Content: "hi"}},
 	}
-	_, err := buildConverseParts(req)
+	_, err := buildConverseParts(t.Context(), req)
 	require.Error(t, err)
 
 	var ge *core.GatewayError
@@ -332,7 +375,7 @@ func TestBuildConverseParts_ToolResultBatchesDoNotAliasAcrossTurns(t *testing.T)
 			{Role: "tool", ToolCallID: "c3", Content: "C: snowy"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 
 	collectIDs := func(content []brtypes.ContentBlock) []string {
@@ -379,7 +422,7 @@ func TestBuildConverseParts_MergesUserTextAfterToolResult(t *testing.T) {
 			{Role: "user", Content: "thanks!"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -415,7 +458,7 @@ func TestBuildConverseParts_AssistantToolCallsRoundtrip(t *testing.T) {
 			{Role: "tool", ToolCallID: "tool_call_1", Content: "Sunny, 22C"},
 		},
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(t.Context(), req)
 	require.NoError(t, err)
 	require.Len(t, parts.messages, 3)
 
@@ -797,7 +840,7 @@ func TestGatewayCachePointUsesJSONBooleanAndNeverCreatesEmptyMessage(t *testing.
 	})
 	require.False(t, isGatewayCachePoint(falseFields))
 
-	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}})
+	_, messages, err := convertMessages([]core.Message{{Role: "assistant", ExtraFields: fields}}, false)
 	require.NoError(t, err)
 	require.Empty(t, messages)
 }
@@ -988,7 +1031,7 @@ func TestBuildConverseParts_StopSequences(t *testing.T) {
 					"stop": json.RawMessage(tt.stop),
 				}),
 			}
-			parts, err := buildConverseParts(req)
+			parts, err := buildConverseParts(t.Context(), req)
 			require.NoError(t, err)
 			if tt.want == nil {
 				assert.Nil(t, parts.infCfg)

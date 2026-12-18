@@ -222,6 +222,61 @@ Niezależnie od tego sesja, której ścieżka jest zmapowanym węzłem,
   należący łącznie do 151–200 grup, mogą się logować, dopóki do aplikacji
   przypisanych jest najwyżej 200 (OIDC) lub 150 (SAML) ich grup.
 
+## Role
+
+<Note>Zaimplementowane, jeszcze niewydane. Wymaga uprawnienia licencyjnego `rbac`, które zawiera licencja `pro`.</Note>
+
+`role_bindings` nadaje członkom grupy dostawcy tożsamości rolę na poddrzewie
+user path. Bez tego ustawienia każda zalogowana osoba administruje tylko własną
+ścieżką i nikt nie loguje się jako administrator gatewaya.
+
+```yaml
+extensions:
+  sso:
+    role_bindings:
+      - { group: gomodel-admins, role: admin,   scope: / }
+      - { group: compliance,     role: auditor, scope: / }
+      - { group: eng-leads,      role: admin,   scope: /eng }
+```
+
+`PRO_SSO_ROLE_BINDINGS` zawiera tę samą listę jako tablicę JSON i zastępuje
+listę z YAML w całości:
+
+```bash
+PRO_SSO_ROLE_BINDINGS='[{"group":"gomodel-admins","role":"admin","scope":"/"}]'
+```
+
+| Rola | Na `scope` powiązania |
+| --- | --- |
+| `admin` | Każde [uprawnienie administracyjne](/pl/advanced/admin-endpoints#uprawnienia-administracyjne) |
+| `auditor` | Każdy odczyt, łącznie z promptami i odpowiedziami; bez zapisu |
+| `viewer` | Każdy odczyt poza promptami i odpowiedziami |
+| `member` | Nie można jej przypisać: to, co każdy ma na własnej ścieżce |
+
+Każdy jest `member` na własnej ścieżce: czyta własne zużycie, dziennik żądań i
+limity oraz zarządza własnymi kluczami API. Przypisana rola zastępuje te
+uprawnienia, jedno po drugim, własnymi na `scope`. Audytor na `/` czyta więc
+cały gateway i nadal zarządza tylko własnymi kluczami.
+
+- **Dopasowanie** jest dokładne i rozróżnia wielkość liter, jak w mapowaniu
+  grup; wygrywa pierwsze pasujące powiązanie. Przypisuj zakres, który zawiera
+  własną ścieżkę danej osoby.
+- **Mapowania grup są niezależne.** Mapowanie decyduje, gdzie rozliczane są
+  żądania osoby; powiązanie decyduje, czym może administrować.
+- **Dopuszczenie.** `role_bindings` liczy się wszędzie tam, gdzie powyższe
+  reguły logowania wymieniają `group_mappings`: logowanie pasujące do
+  powiązania jest akceptowane i, o ile nie umieszcza go mapowanie, trafia pod
+  `user_path_prefix`; logowanie, którego grup nie da się odczytać, jest
+  odrzucane; a same powiązania spełniają regułę startu.
+- **Tylko `admin` może nadać kluczowi dostęp do dashboardu lub passthrough.**
+- **Opt-in.** Bez powiązań nic się nie zmienia. Gdy istnieje choć jedno,
+  wszyscy pozostali stają się `member`, co nie obejmuje już ustawiania
+  budżetów, limitów i polityk modeli poniżej własnej ścieżki.
+- **Zmiana powiązań kończy istniejące sesje**, więc działa od razu. Zmiana
+  członkostwa w grupie działa od następnego logowania.
+- Start kończy się błędem przy nieznanej roli, braku `group`, `role` lub
+  `scope`, zduplikowanej grupie albo powiązaniach bez uprawnienia `rbac`.
+
 ## Wylogowanie na wszystkich replikach
 
 Wylogowanie zawsze najpierw kończy sesję GoModel. Aby zakończyć także sesję u

@@ -114,19 +114,21 @@ func TestBufferedSSEStream_FinisherErrorFailsClosed(t *testing.T) {
 	assert.NotContains(t, string(out), "Hello", "fail-closed replay = %s", out)
 }
 
-// blockingReader blocks Read until Close is called.
+// blockingReader blocks Read until ctx is cancelled, as a provider body bound
+// to the request context does. Close alone does not unblock it.
 type blockingReader struct {
+	ctx    context.Context
 	once   sync.Once
 	closed chan struct{}
 }
 
-func newBlockingReader() *blockingReader {
-	return &blockingReader{closed: make(chan struct{})}
+func newBlockingReader(ctx context.Context) *blockingReader {
+	return &blockingReader{ctx: ctx, closed: make(chan struct{})}
 }
 
 func (r *blockingReader) Read([]byte) (int, error) {
-	<-r.closed
-	return 0, io.ErrClosedPipe
+	<-r.ctx.Done()
+	return 0, r.ctx.Err()
 }
 
 func (r *blockingReader) Close() error {
@@ -137,7 +139,7 @@ func (r *blockingReader) Close() error {
 func TestBufferedSSEStream_ContextCancelStopsDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		upstream := newBlockingReader()
+		upstream := newBlockingReader(ctx)
 		finisherCalled := false
 		stream := NewBufferedSSEStream(ctx, upstream, ChatCodec(), func([]Event, []byte) ([]byte, error) {
 			finisherCalled = true
@@ -159,8 +161,12 @@ func TestBufferedSSEStream_ContextCancelStopsDrain(t *testing.T) {
 	})
 }
 
+// Close during the drain leaves upstream to the drain goroutine, which closes
+// it once the request context ends the pending upstream Read.
 func TestBufferedSSEStream_CloseDuringDrain(t *testing.T) {
-	upstream := newBlockingReader()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upstream := newBlockingReader(ctx)
 	stream := NewBufferedSSEStream(context.Background(), upstream, ChatCodec(), nil, BufferOptions{KeepAliveInterval: 5 * time.Millisecond})
 	buf := make([]byte, 64)
 	_, err := stream.Read(buf)
@@ -168,6 +174,7 @@ func TestBufferedSSEStream_CloseDuringDrain(t *testing.T) {
 	err = stream.Close()
 	require.NoError(t, err)
 	require.NoError(t, stream.Close())
+	cancel()
 
 	select {
 	case <-upstream.closed:
@@ -225,7 +232,8 @@ func TestBufferedSSEStream_ResponsesReplay(t *testing.T) {
 // the rest. Meaningful under -race.
 func TestBufferedSSEStream_CloseConcurrentWithFirstRead(t *testing.T) {
 	for range 32 {
-		upstream := newBlockingReader()
+		ctx, cancel := context.WithCancel(context.Background())
+		upstream := newBlockingReader(ctx)
 		stream := NewBufferedSSEStream(context.Background(), upstream, ChatCodec(), nil, BufferOptions{KeepAliveInterval: time.Hour})
 		read := make(chan struct{})
 		go func() {
@@ -235,12 +243,15 @@ func TestBufferedSSEStream_CloseConcurrentWithFirstRead(t *testing.T) {
 		err := stream.Close()
 		require.NoError(t, err)
 		<-read
+		cancel()
 	}
 }
 
 func TestBufferedSSEStream_CloseRacesFirstRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		upstream := newBlockingReader()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		upstream := newBlockingReader(ctx)
 		stream := NewBufferedSSEStream(context.Background(), upstream, ChatCodec(), nil, BufferOptions{KeepAliveInterval: time.Hour})
 		read := make(chan struct{})
 		go func() {
@@ -253,5 +264,7 @@ func TestBufferedSSEStream_CloseRacesFirstRead(t *testing.T) {
 		require.NoError(t, err)
 
 		<-read
+		cancel()
+		<-upstream.closed
 	})
 }

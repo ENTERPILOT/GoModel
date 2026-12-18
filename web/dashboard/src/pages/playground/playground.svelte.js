@@ -98,9 +98,10 @@ class PlaygroundStore {
   }
 
   // Virtual models the picker lists next to the inventory. Their endpoint is
-  // global-only, so a scoped admin gets none and types the name instead.
+  // gateway-wide, so a credential without models:read over the whole gateway
+  // gets none and types the name instead.
   get virtualModels() {
-    return access.loaded && !access.scoped ? virtualModelsStore.aliases : [];
+    return access.loaded && access.canGlobally("models:read") ? virtualModelsStore.aliases : [];
   }
 
   // Header name the selected user path is sent under: the deployment's
@@ -248,6 +249,19 @@ class PlaygroundStore {
       };
       const res = await apiFetch(endpoint.path, options);
       meta.status = res.status;
+      const routeHeaders = {};
+      if (res.headers && typeof res.headers.forEach === "function") {
+        res.headers.forEach((value, key) => {
+          const lower = String(key || "").toLowerCase();
+          if (lower.startsWith("x-gomodel-route-")) {
+            routeHeaders[lower] = value;
+          }
+        });
+      }
+      if (Object.keys(routeHeaders).length > 0) {
+        assistant.routeHeaders = routeHeaders;
+        meta.routeHeaders = routeHeaders;
+      }
       if (!res.ok) {
         let payload = null;
         try {

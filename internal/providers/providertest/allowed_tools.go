@@ -39,7 +39,18 @@ func allowedToolsRequest() *core.ChatRequest {
 // client.
 func AssertAllowedTools(t *testing.T, forwards bool, newProvider func(baseURL string, client *http.Client) core.Provider) {
 	t.Helper()
-	for _, stream := range []bool{false, true} {
+	assertAllowedTools(t, forwards, false, newProvider)
+}
+
+// assertAllowedTools is AssertAllowedTools with the streaming case skipped
+// when noStreaming is set, for providers that reject streaming.
+func assertAllowedTools(t *testing.T, forwards, noStreaming bool, newProvider func(baseURL string, client *http.Client) core.Provider) {
+	t.Helper()
+	modes := []bool{false, true}
+	if noStreaming {
+		modes = modes[:1]
+	}
+	for _, stream := range modes {
 		name := "chat"
 		if stream {
 			name = "stream"

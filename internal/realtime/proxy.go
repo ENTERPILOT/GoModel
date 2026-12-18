@@ -90,6 +90,14 @@ type Translator interface {
 	ProviderEvent(frame []byte) [][]byte
 }
 
+// SessionOpener is an optional Translator capability for an upstream that
+// says nothing when the session opens. Open returns the events the client
+// receives before either side's frames are relayed, such as the
+// session.created an OpenAI realtime client expects first.
+type SessionOpener interface {
+	Open() [][]byte
+}
+
 // clientFrames folds the client-frame observer and mapper into the single
 // transform the client->upstream copy loop applies.
 func (h Hooks) clientFrames() func([]byte) []byte {
@@ -248,6 +256,11 @@ func copyFrames(ctx context.Context, dst, src *websocket.Conn, mapFrame func([]b
 // the client. Translated frames are JSON events, so they travel as text.
 func translateClientFrames(ctx context.Context, upstream, client *websocket.Conn, hooks Hooks) error {
 	mapFrame := hooks.clientFrames()
+	if opener, ok := hooks.Translator.(SessionOpener); ok {
+		if err := writeFrames(ctx, client, opener.Open()); err != nil {
+			return err
+		}
+	}
 	for {
 		_, data, err := client.Read(ctx)
 		if err != nil {

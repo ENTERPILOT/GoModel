@@ -69,7 +69,7 @@ type MetricsCallerDimensionsConfig struct {
 // reservedMetricsPrefixes are the authenticated route trees the metrics
 // endpoint must never overlap: the metrics path skips authentication, so a
 // metrics path inside one of them would expose that route without a credential.
-var reservedMetricsPrefixes = []string{"/v1", "/p", "/admin", "/mcp"}
+var reservedMetricsPrefixes = []string{"/v1", "/v1beta", "/p", "/admin", "/mcp"}
 
 // ResolveMetricsEndpoint returns the normalized, safe endpoint used by the
 // HTTP server. Extensions should use the same value when excluding Prometheus

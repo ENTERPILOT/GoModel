@@ -50,8 +50,8 @@ func TestProviderCredentialView_ShowsReferencesAndMasksLiterals(t *testing.T) {
 	assert.Equal(t, []string{"${vault:llm#openai}", "***********#2"}, view.APIKeys)
 	assert.Equal(t, "${file:/run/secrets/sa.json}", view.ServiceAccountJSON)
 	assert.Equal(t, redactedCredentialValue, view.ServiceAccountJSONBase64)
-	assert.Equal(t, "http://gomodel:${file:/run/secrets/proxy}@proxy:3128", view.ProxyURL)
-	assert.NotContains(t, byName["literal-proxy"].ProxyURL, "hunter2")
+	assert.Equal(t, "http://gomodel:${file:/run/secrets/proxy}@proxy:3128", view.ProxyURL.URL)
+	assert.NotContains(t, byName["literal-proxy"].ProxyURL.URL, "hunter2")
 }
 
 func TestUpsertProviderCredential_RoundTripsReferencesAndMasks(t *testing.T) {

@@ -50,8 +50,10 @@ type SanitizedProviderConfig struct {
 	// Billable is false for a provider whose cost the caller does not owe the
 	// operator; see config.RawProviderConfig.Billable.
 	Billable bool `json:"billable"`
-	// ProxyURL is the provider's outbound proxy with any password masked.
-	ProxyURL   string                    `json:"proxy_url,omitempty"`
+	// ProxyURL is the provider's outbound proxy, or an array with the proxy
+	// each API key leaves through, entry i for the provider's key i+1.
+	// Passwords are masked.
+	ProxyURL   config.ProviderProxy      `json:"proxy_url,omitzero" swaggertype:"string"`
 	Resilience SanitizedResilienceConfig `json:"resilience"`
 }
 
@@ -136,7 +138,7 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 			ModelsMode:        string(cfg.ModelsMode),
 			SessionStickyKeys: cfg.SessionStickyKeys,
 			Billable:          cfg.Billable,
-			ProxyURL:          httpclient.RedactProxyURL(cfg.ProxyURL),
+			ProxyURL:          sanitizedProxy(cfg),
 			Resilience: SanitizedResilienceConfig{
 				Retry: SanitizedRetryConfig{
 					RetryOnStatuses: cfg.Resilience.Retry.RetryOnStatuses,
@@ -168,4 +170,17 @@ func timePtrUTC(t time.Time) *time.Time {
 	}
 	value := t.UTC()
 	return &value
+}
+
+// sanitizedProxy returns the proxies of cfg with passwords masked: the
+// provider's, or one per API key when any key has its own.
+func sanitizedProxy(cfg ProviderConfig) config.ProviderProxy {
+	if len(cfg.APIKeyProxyURLs) == 0 {
+		return config.ProviderProxy{URL: httpclient.RedactProxyURL(cfg.ProxyURL)}
+	}
+	proxies := keyProxyList(cfg.ProxyURL, cfg.APIKeyProxyURLs, len(cfg.APIKeys))
+	for i, proxy := range proxies {
+		proxies[i] = httpclient.RedactProxyURL(proxy)
+	}
+	return config.ProviderProxy{KeyURLs: proxies}
 }

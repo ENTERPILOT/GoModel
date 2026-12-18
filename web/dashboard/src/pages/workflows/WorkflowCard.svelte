@@ -8,6 +8,7 @@
   import HighlightText from "$lib/components/atoms/HighlightText.svelte";
   import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import { timezone } from "$lib/stores/timezone.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { workflowsStore as wf } from "./workflows.svelte.js";
   import WorkflowChart from "./WorkflowChart.svelte";
   import {
@@ -53,6 +54,7 @@
   {#if !preview}
     <div class="workflow-card-footer">
       <div class="alias-actions-cell">
+        {#if access.canGlobally("workflows:write")}
         <button
           type="button"
           class="table-action-btn table-action-btn-danger"
@@ -72,6 +74,7 @@
         >
           <Icon icon={Pencil} class="table-icon-svg" />
         </TableActionButton>
+        {/if}
       </div>
       <div class="workflow-card-meta workflow-card-meta-footer">
         <span class="provider-badge mono">{m.workflows_version({ version: workflow.version })}</span>

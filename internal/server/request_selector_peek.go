@@ -208,7 +208,7 @@ func decodeRequestBodySelectorHintsWithMode(r io.Reader, requireComplete bool) r
 				providerAmbiguous = true
 			}
 			providerSeen = true
-			provider, ok, err := readOptionalJSONString(dec)
+			provider, ok, err := readProviderHint(dec)
 			if err != nil || !ok {
 				return requestBodySelectorHints{}
 			}
@@ -274,6 +274,28 @@ func readOptionalJSONString(dec *json.Decoder) (string, bool, error) {
 	}
 }
 
+// readProviderHint reads the provider member, which is the gateway's routing
+// hint as a string. An OpenRouter body carries its routing preferences there
+// as an object: it names no provider, so it is skipped and the model beside it
+// is still read.
+func readProviderHint(dec *json.Decoder) (string, bool, error) {
+	token, err := dec.Token()
+	if err != nil {
+		return "", false, err
+	}
+	switch value := token.(type) {
+	case string:
+		return value, true, nil
+	case nil:
+		return "", true, nil
+	case json.Delim:
+		if value == '{' {
+			return "", true, skipJSONContainer(dec, value)
+		}
+	}
+	return "", false, nil
+}
+
 func readOptionalJSONBool(dec *json.Decoder) (bool, bool, error) {
 	token, err := dec.Token()
 	if err != nil {
@@ -298,25 +320,25 @@ func skipJSONValue(dec *json.Decoder) error {
 	if !ok {
 		return nil
 	}
+	return skipJSONContainer(dec, delim)
+}
 
-	switch delim {
-	case '{', '[':
-		depth := 1
-		for depth > 0 {
-			token, err = dec.Token()
-			if err != nil {
-				return err
-			}
-			nested, ok := token.(json.Delim)
-			if !ok {
-				continue
-			}
-			switch nested {
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-			}
+// skipJSONContainer skips the rest of an object or array whose opening
+// delimiter was already read.
+func skipJSONContainer(dec *json.Decoder, opening json.Delim) error {
+	if opening != '{' && opening != '[' {
+		return nil
+	}
+	for depth := 1; depth > 0; {
+		token, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
 		}
 	}
 	return nil

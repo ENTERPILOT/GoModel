@@ -12,7 +12,11 @@ import (
 )
 
 // Native Gemini embeddings (models/{model}:batchEmbedContents). One batch call
-// covers single- and multi-input OpenAI requests alike.
+// covers single- and multi-input OpenAI requests alike; larger inputs are split
+// across calls because the endpoint rejects more than
+// maxNativeEmbedBatchSize requests per batch.
+const maxNativeEmbedBatchSize = 100
+
 type geminiEmbedContentRequest struct {
 	Model   string        `json:"model"`
 	Content geminiContent `json:"content"`
@@ -64,31 +68,40 @@ func (p *Provider) nativeEmbeddings(ctx context.Context, req *core.EmbeddingRequ
 		body.Requests = append(body.Requests, request)
 	}
 
-	var resp geminiBatchEmbedContentsResponse
-	err = p.nativeClient.Do(ctx, llmclient.Request{
-		Method:    http.MethodPost,
-		Endpoint:  nativeBatchEmbedEndpoint(req.Model),
-		Operation: llmclient.OperationEmbeddings,
-		Model:     req.Model,
-		Body:      &body,
-	}, &resp)
-	if err != nil {
-		return nil, err
-	}
-	// A mismatched count would silently misalign indexes with inputs.
-	if len(resp.Embeddings) != len(inputs) {
-		return nil, core.NewProviderError(p.responseProviderName(), http.StatusBadGateway,
-			fmt.Sprintf("Gemini returned %d embeddings for %d inputs", len(resp.Embeddings), len(inputs)), nil)
+	var embeddings []geminiEmbeddingValues
+	var usage geminiUsageMetadata
+	for start := 0; start < len(body.Requests); start += maxNativeEmbedBatchSize {
+		end := min(start+maxNativeEmbedBatchSize, len(body.Requests))
+		batch := geminiBatchEmbedContentsRequest{Requests: body.Requests[start:end]}
+		var resp geminiBatchEmbedContentsResponse
+		err = p.nativeClient.Do(ctx, llmclient.Request{
+			Method:    http.MethodPost,
+			Endpoint:  nativeBatchEmbedEndpoint(req.Model),
+			Operation: llmclient.OperationEmbeddings,
+			Model:     req.Model,
+			Body:      &batch,
+		}, &resp)
+		if err != nil {
+			return nil, err
+		}
+		// A mismatched count would silently misalign indexes with inputs.
+		if len(resp.Embeddings) != len(batch.Requests) {
+			return nil, core.NewProviderError(p.responseProviderName(), http.StatusBadGateway,
+				fmt.Sprintf("Gemini returned %d embeddings for %d inputs", len(resp.Embeddings), len(batch.Requests)), nil)
+		}
+		embeddings = append(embeddings, resp.Embeddings...)
+		usage.PromptTokenCount += resp.UsageMetadata.PromptTokenCount
+		usage.TotalTokenCount += resp.UsageMetadata.TotalTokenCount
 	}
 
 	out := &core.EmbeddingResponse{
 		Object:   "list",
-		Data:     make([]core.EmbeddingData, 0, len(resp.Embeddings)),
+		Data:     make([]core.EmbeddingData, 0, len(embeddings)),
 		Model:    req.Model,
 		Provider: p.responseProviderName(),
-		Usage:    embeddingUsage(resp.UsageMetadata),
+		Usage:    embeddingUsage(usage),
 	}
-	for i, embedding := range resp.Embeddings {
+	for i, embedding := range embeddings {
 		encoded, err := providers.EncodeEmbeddingValues(embedding.Values, req.EncodingFormat)
 		if err != nil {
 			return nil, core.NewProviderError(p.responseProviderName(), http.StatusBadGateway, "failed to encode Gemini embedding response", err)

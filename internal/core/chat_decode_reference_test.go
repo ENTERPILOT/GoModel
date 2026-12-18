@@ -154,13 +154,20 @@ type refChatRequestFields struct {
 type refChatRequest struct{ v ChatRequest }
 
 func (r *refChatRequest) UnmarshalJSON(data []byte) error {
-	type alias refChatRequestFields
+	type fields refChatRequestFields
+	type alias struct {
+		fields
+		Provider providerMember `json:"provider"`
+	}
 	var raw alias
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return wrapJSONDecodeError(err)
 	}
 	extraFields, err := extractUnknownJSONFieldsSet(data, chatRequestFields)
 	if err != nil {
+		return err
+	}
+	if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
 		return err
 	}
 	var messages []Message
@@ -175,7 +182,7 @@ func (r *refChatRequest) UnmarshalJSON(data []byte) error {
 		TopP:              raw.TopP,
 		MaxTokens:         raw.MaxTokens,
 		Model:             raw.Model,
-		Provider:          raw.Provider,
+		Provider:          raw.Provider.name,
 		Messages:          messages,
 		Tools:             raw.Tools,
 		ToolChoice:        raw.ToolChoice,

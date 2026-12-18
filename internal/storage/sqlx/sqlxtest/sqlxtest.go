@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -155,9 +156,14 @@ func NewPostgresPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// sanitizeIdentifier reduces a test name to characters safe in a schema name
-// or SQLite DSN, and bounds its length so the result stays inside
+// maxIdentifierLen bounds sanitizeIdentifier so a schema name stays inside
 // PostgreSQL's 63-byte identifier limit once prefixed and numbered.
+const maxIdentifierLen = 40
+
+// sanitizeIdentifier reduces a test name to characters safe in a schema name
+// or SQLite DSN. A name longer than maxIdentifierLen keeps a readable prefix
+// and ends in a hash of the whole name: cutting it short alone would give
+// sibling subtests that share a long prefix one SQLite database.
 func sanitizeIdentifier(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(name) {
@@ -169,10 +175,13 @@ func sanitizeIdentifier(name string) string {
 		}
 	}
 	out := b.String()
-	if len(out) > 40 {
-		out = out[:40]
+	if len(out) <= maxIdentifierLen {
+		return out
 	}
-	return out
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(name))
+	suffix := fmt.Sprintf("_%08x", h.Sum32())
+	return out[:maxIdentifierLen-len(suffix)] + suffix
 }
 
 // quoteIdentifier wraps an identifier in double quotes, escaping any it holds.

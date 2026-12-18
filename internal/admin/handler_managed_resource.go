@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -25,7 +26,7 @@ func deleteManagedResource(
 	notFound error,
 	writeErr func(error) error,
 ) error {
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
@@ -40,4 +41,18 @@ func deleteManagedResource(
 		return handleError(c, writeErr(err))
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+// pathName reads the :name path parameter. Echo matches on the escaped path
+// whenever the client escaped more than Go would (the dashboard sends "a:b"
+// as a%3Ab) and then hands the parameter back still escaped, so it is decoded
+// here. A parameter taken from the already-decoded path is left alone.
+func pathName(c *echo.Context) string {
+	name := c.Param("name")
+	if c.Request().URL.RawPath != "" {
+		if decoded, err := url.PathUnescape(name); err == nil {
+			name = decoded
+		}
+	}
+	return strings.TrimSpace(name)
 }

@@ -11,6 +11,10 @@ import (
 // chunk on a scaled timeline. factor is extra time: 0.5 makes a chunk that
 // arrived 2s after inference start visible at 3s. Draining independently lets
 // the upstream continue producing while delayed chunks accumulate in memory.
+//
+// source is never closed while the drain is reading it (see drainSource), so
+// cancelling ctx must unblock a pending source Read; provider bodies, bound
+// to the request context, do.
 func NewSlowdownStream(ctx context.Context, source io.ReadCloser, factor float64, inferenceStarted time.Time) io.ReadCloser {
 	return NewSlowdownStreamWithState(ctx, source, factor, inferenceStarted, nil)
 }
@@ -41,7 +45,7 @@ func NewSlowdownStreamWithState(ctx context.Context, source io.ReadCloser, facto
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	s := &slowdownStream{
-		source:    source,
+		source:    &drainSource{src: source},
 		state:     state,
 		factor:    factor,
 		started:   inferenceStarted,
@@ -63,7 +67,7 @@ type slowdownChunk struct {
 }
 
 type slowdownStream struct {
-	source    io.ReadCloser
+	source    *drainSource
 	state     DeliveryState
 	factor    float64
 	started   time.Time
@@ -72,13 +76,12 @@ type slowdownStream struct {
 	notify    chan struct{}
 	drainDone chan struct{}
 
-	mu              sync.Mutex
-	queue           []slowdownChunk
-	closed          bool
-	terminalErr     error
-	closeOnce       sync.Once
-	sourceCloseOnce sync.Once
-	sourceCloseErr  error
+	mu          sync.Mutex
+	queue       []slowdownChunk
+	closed      bool
+	terminalErr error
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func (s *slowdownStream) drain() {
@@ -114,10 +117,7 @@ func (s *slowdownStream) closeSourceOnCancellation() {
 }
 
 func (s *slowdownStream) closeSource() error {
-	s.sourceCloseOnce.Do(func() {
-		s.sourceCloseErr = s.source.Close()
-	})
-	return s.sourceCloseErr
+	return s.source.Close()
 }
 
 func (s *slowdownStream) scaledDue(elapsed time.Duration) time.Time {
@@ -231,11 +231,11 @@ func (s *slowdownStream) Close() error {
 		s.closed = true
 		s.queue = nil
 		s.mu.Unlock()
-		_ = s.closeSource()
+		s.closeErr = s.closeSource()
 		select {
 		case s.notify <- struct{}{}:
 		default:
 		}
 	})
-	return s.sourceCloseErr
+	return s.closeErr
 }

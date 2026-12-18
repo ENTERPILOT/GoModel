@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 )
@@ -59,6 +60,12 @@ type Option func(*Service)
 // invalid strategy_config fails startup loudly.
 func WithRouteResolver(resolver RouteResolver) Option {
 	return func(s *Service) { s.SetRouteResolver(resolver) }
+}
+
+// WithRouteEngines installs extension routing engines before declarative
+// virtual models are validated at startup.
+func WithRouteEngines(engines []ext.RouteEngine) Option {
+	return func(s *Service) { s.SetRouteEngines(engines) }
 }
 
 // New creates a virtual models subsystem using an existing storage connection.

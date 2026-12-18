@@ -1031,6 +1031,21 @@ test("follow-up headers preserve application context without replaying credentia
   assert.equal(interactionParentID({ data: { request_headers: headers } }), "log-1");
 });
 
+test("follow-up headers leave out what the request log truncated", () => {
+  const entry = {
+    id: "log-1",
+    data: { request_headers: {
+      "[truncated]": "3 headers omitted",
+      "X-Cut": "aaaa... [truncated]",
+      "X-Cut-Legacy": "aaaa\u2026 [truncated]",
+      "X-Custom": "keep",
+    } },
+  };
+  const headers = buildFollowUpHeaders(entry, "log-1");
+  assert.deepEqual(headers, { "X-Custom": "keep", "X-GoModel-Interaction-Parent": "log-1" });
+  assert.doesNotThrow(() => new Headers(headers));
+});
+
 test("follow-up correlation selects only the submitted child request", () => {
   const entries = [
     { id: "sibling", request_id: "request-other" },

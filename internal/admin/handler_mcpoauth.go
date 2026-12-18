@@ -91,7 +91,7 @@ func (h *Handler) StartMCPServerOAuth(c *echo.Context) error {
 	if !ok {
 		return handleError(c, featureUnavailableError("mcp oauth sign-in is unavailable"))
 	}
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
@@ -146,7 +146,7 @@ func (h *Handler) SignOutMCPServerOAuth(c *echo.Context) error {
 	if !ok {
 		return handleError(c, featureUnavailableError("mcp oauth sign-in is unavailable"))
 	}
-	name := strings.TrimSpace(c.Param("name"))
+	name := pathName(c)
 	if name == "" {
 		return handleError(c, core.NewInvalidRequestError("name is required", nil))
 	}
