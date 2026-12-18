@@ -3,7 +3,10 @@ package virtualmodels
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
+
+	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -55,22 +58,22 @@ type modelProviderTypeChecker interface {
 // redirect table honoring the caller's user path, so a user_paths-scoped redirect
 // is not applied for callers outside its scope (it falls through to the literal
 // name).
-func resolveRedirectRequestSelector(ctx context.Context, service *Service, requested core.RequestedModelSelector) (core.ModelSelector, error) {
+func resolveRedirectRequestSelectorNoSession(ctx context.Context, service *Service, requested core.RequestedModelSelector) (core.ModelSelector, error) {
 	if service == nil {
 		return requested.Normalize()
 	}
-	selector, changed, err := service.ResolveModelForUserPath(ctx, requested)
+	resolution, changed, err := service.resolveRequested(ctx, requested, core.UserPathFromContext(ctx), true, "")
 	if err != nil {
 		return core.ModelSelector{}, err
 	}
 	if changed {
-		return selector, nil
+		return resolution.Resolved, nil
 	}
 	return requested.Normalize()
 }
 
-func resolveRedirectRoutableSelector(ctx context.Context, service *Service, checker modelSupportChecker, requested core.RequestedModelSelector, expectedProviderType string) (core.ModelSelector, error) {
-	selector, err := resolveRedirectRequestSelector(ctx, service, requested)
+func resolveRedirectRoutableSelectorNoSession(ctx context.Context, service *Service, checker modelSupportChecker, requested core.RequestedModelSelector, expectedProviderType string) (core.ModelSelector, error) {
+	selector, err := resolveRedirectRequestSelectorNoSession(ctx, service, requested)
 	if err != nil {
 		return core.ModelSelector{}, err
 	}
@@ -120,7 +123,27 @@ func rewriteChatRequest(ctx context.Context, service *Service, checker modelSupp
 	if req == nil {
 		return nil, nil
 	}
-	selector, err := resolveRedirectRoutableSelector(ctx, service, checker, core.NewRequestedModelSelector(req.Model, req.Provider), "")
+	requested := core.NewRequestedModelSelector(req.Model, req.Provider)
+	resolveCtx := ctx
+	userPath := core.UserPathFromContext(ctx)
+	if service != nil && service.redirectTreeUsesEngine(requested, userPath) {
+		body, _ := json.Marshal(req)
+		snapshot := core.NewRequestSnapshotWithOwnedMaps(
+			http.MethodPost,
+			"/v1/chat/completions",
+			nil,
+			nil,
+			nil,
+			"application/json",
+			body,
+			false,
+			core.GetRequestID(ctx),
+			nil,
+			userPath,
+		)
+		resolveCtx = core.WithRequestSnapshot(core.WithWorkflow(ctx, nil), snapshot)
+	}
+	selector, err := resolveRedirectRoutableSelectorNoSession(resolveCtx, service, checker, requested, "")
 	if err != nil {
 		return nil, err
 	}

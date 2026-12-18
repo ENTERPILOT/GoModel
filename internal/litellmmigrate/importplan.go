@@ -300,17 +300,19 @@ func (p *planner) blockAll(path, subject, field string) {
 
 // allowedModels resolves a LiteLLM model list to GoModel selectors. An empty
 // list, all-proxy-models, and on a key all-team-models leave access
-// unrestricted at that level. Names of virtual models resolve to the models
-// they route to, because GoModel checks the model a request resolves to.
-// Other names, including no-default-models, are kept: they match nothing, so
-// access stays closed as it was in LiteLLM.
+// unrestricted at that level. On a path, names of virtual models resolve to
+// the models they route to. A key sends them as they are: the key import
+// keeps a virtual model's name, so the key may call it but not the models
+// behind it, unless the name is also a concrete model's. Unknown names,
+// including no-default-models, are kept: they match nothing, so access stays
+// closed as it was in LiteLLM.
 func (p *planner) allowedModels(models []string, onKey bool) ([]string, bool) {
 	if len(models) == 0 || slices.Contains(models, allProxyModels) || (onKey && slices.Contains(models, allTeamModels)) {
 		return nil, false
 	}
 	var out []string
 	for _, name := range models {
-		if targets := p.resolve(name, 0); len(targets) > 0 {
+		if targets := p.resolve(name, 0); !onKey && len(targets) > 0 {
 			out = append(out, targets...)
 			continue
 		}

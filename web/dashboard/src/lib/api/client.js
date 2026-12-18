@@ -49,6 +49,7 @@ async function request(path, options, { label = path, parse = true } = {}) {
     } catch {
       data = null;
     }
+    const staleAfterBody = generation < auth.generation;
     // A valid key without dashboard access is as unusable as a wrong key:
     // reopen the auth dialog with a message explaining why.
     if (res.status === 403 && data?.error?.code === "dashboard_access_denied") {
@@ -56,12 +57,12 @@ async function request(path, options, { label = path, parse = true } = {}) {
         generation,
         "This API key does not have dashboard access. Use the master key or a key with dashboard access.",
       );
-      return { ok: false, stale, status: res.status, data, res };
+      return { ok: false, stale: staleAfterBody, status: res.status, data, res };
     }
-    if (!stale) {
+    if (!staleAfterBody) {
       console.error(`Failed to fetch ${label}: ${res.status} ${res.statusText}`);
     }
-    return { ok: false, stale, status: res.status, data, res };
+    return { ok: false, stale: staleAfterBody, status: res.status, data, res };
   }
   let data = null;
   if (parse) {
@@ -71,7 +72,7 @@ async function request(path, options, { label = path, parse = true } = {}) {
       data = null;
     }
   }
-  return { ok: true, stale, status: res.status, data, res };
+  return { ok: true, stale: generation < auth.generation, status: res.status, data, res };
 }
 
 // getJSON fetches JSON from an admin endpoint.

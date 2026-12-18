@@ -189,6 +189,7 @@ data: {"id":"07008f4a82fecea87b8c3822c4ed23c0","choices":[],"created":1790008394
 func TestStreamChatCompletion_StripsReasoningDetailsForGatedModel(t *testing.T) {
 	upstream := "data: " + capturedReasoningDelta1 + "\n\ndata: " + capturedReasoningDelta2 + "\n\n" + capturedStreamTail
 
+	stripped := "data: " + strippedReasoningDelta1 + "\n\ndata: " + strippedReasoningDelta2 + "\n\n" + capturedStreamTail
 	tests := []struct {
 		name       string
 		model      string
@@ -198,7 +199,13 @@ func TestStreamChatCompletion_StripsReasoningDetailsForGatedModel(t *testing.T) 
 		{
 			name:       "gated model loses reasoning_details and keeps the rest",
 			model:      "MiniMax-M2.7",
-			wantStream: "data: " + strippedReasoningDelta1 + "\n\ndata: " + strippedReasoningDelta2 + "\n\n" + capturedStreamTail,
+			wantStream: stripped,
+			wantSplit:  true,
+		},
+		{
+			name:       "M4 strips duplicate reasoning details",
+			model:      "MiniMax-M4",
+			wantStream: stripped,
 			wantSplit:  true,
 		},
 		{

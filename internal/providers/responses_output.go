@@ -131,8 +131,10 @@ func buildResponsesContentItemsFromParts(parts []core.ContentPart) []core.Respon
 }
 
 // BuildResponsesOutputItems converts a response message into Responses API output items.
-func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputItem {
-	reasoningContent := responseMessageReasoningContent(msg)
+// An optional per-request tool-name map restores namespaced function calls.
+func BuildResponsesOutputItems(msg core.ResponseMessage, toolNames ...*ResponsesToolNameMap) []core.ResponsesOutputItem {
+	names := firstToolNames(toolNames)
+	reasoningContent := core.ChatReasoningText(msg.ExtraFields)
 	// Replay state on the assistant message belongs to its reasoning, not to
 	// its text: Anthropic thinking signatures ride here. It is emitted even
 	// when there is no readable reasoning text, because a redacted thinking
@@ -183,12 +185,14 @@ func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputI
 	output = append(output, images...)
 	for _, toolCall := range msg.ToolCalls {
 		callID := ResponsesFunctionCallCallID(toolCall.ID)
+		name, namespace := responsesToolCallName(toolCall.Function.Name, names)
 		output = append(output, core.ResponsesOutputItem{
 			ID:          ResponsesFunctionCallItemID(callID),
 			Type:        "function_call",
 			Status:      "completed",
 			CallID:      callID,
-			Name:        toolCall.Function.Name,
+			Name:        name,
+			Namespace:   namespace,
 			Arguments:   toolCall.Function.Arguments,
 			ExtraFields: toolCallExtraContent(toolCall.ExtraFields),
 		})
@@ -291,24 +295,6 @@ func toolCallExtraContent(fields core.UnknownJSONFields) core.UnknownJSONFields 
 	return core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{core.ExtraContentField: raw})
 }
 
-// responseMessageReasoningContent returns the reasoning text a provider
-// surfaced on the message: "reasoning_content" (DeepSeek, Fireworks, the
-// anthropic provider) or the vendor "reasoning" member (Groq, OpenRouter),
-// the same precedence the streaming codec applies.
-func responseMessageReasoningContent(msg core.ResponseMessage) string {
-	for _, member := range []string{"reasoning_content", "reasoning"} {
-		raw := msg.ExtraFields.Lookup(member)
-		if len(raw) == 0 {
-			continue
-		}
-		var content string
-		if err := json.Unmarshal(raw, &content); err == nil && content != "" {
-			return content
-		}
-	}
-	return ""
-}
-
 // ResponsesIncompleteReason maps a Chat Completions finish reason onto the
 // OpenAI Responses incomplete_details reason, or returns "" when the turn
 // finished normally. OpenAI reports a truncated or filtered turn as status
@@ -346,10 +332,11 @@ func ApplyResponsesFinishReason(resp *core.ResponsesResponse, finishReason strin
 }
 
 // ConvertChatResponseToResponses converts a ChatResponse to a ResponsesResponse.
-func ConvertChatResponseToResponses(resp *core.ChatResponse) *core.ResponsesResponse {
+// An optional per-request tool-name map restores namespaced function calls.
+func ConvertChatResponseToResponses(resp *core.ChatResponse, toolNames ...*ResponsesToolNameMap) *core.ResponsesResponse {
 	var output []core.ResponsesOutputItem
 	if len(resp.Choices) > 0 {
-		output = BuildResponsesOutputItems(resp.Choices[0].Message)
+		output = BuildResponsesOutputItems(resp.Choices[0].Message, toolNames...)
 	} else {
 		output = []core.ResponsesOutputItem{
 			{

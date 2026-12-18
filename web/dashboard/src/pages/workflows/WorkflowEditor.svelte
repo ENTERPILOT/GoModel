@@ -12,12 +12,20 @@
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { workflowsStore as wf } from "./workflows.svelte.js";
   import { guardrailsStore } from "../guardrails/guardrails.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import GuardrailEditor from "../guardrails/GuardrailEditor.svelte";
   import WorkflowCard from "./WorkflowCard.svelte";
   import { WORKFLOW_PHASES, phaseLabel } from "$lib/utils/pluginPhases.js";
   import { workflowGuardrailStepIssues } from "./workflowsLogic.js";
   import { Pencil, Plus, Save } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
+
+  // Creating or editing a guardrail from here is a guardrail write, which
+  // workflows:write does not include; its editor also reads the guardrail
+  // types and definitions.
+  const canWriteGuardrails = $derived(
+    access.canGlobally("guardrails:read") && access.canGlobally("guardrails:write"),
+  );
 </script>
 
 <EditorDialog
@@ -213,10 +221,12 @@
       {#if wf.guardrailRefs.length === 0}
         <div class="alert alert-warning alert-inline-actions">
           <span>{m.workflows_no_registered_guardrails()}</span>
+          {#if canWriteGuardrails}
           <button type="button" class="table-action-btn workflow-add-btn" onclick={() => wf.openGuardrailCreate()}>
             <Icon icon={Plus} class="table-icon-svg" aria-hidden="true" />
             <span>{m.workflows_new_guardrail()}</span>
           </button>
+          {/if}
         </div>
       {/if}
 
@@ -260,7 +270,8 @@
                             <option value={option.value}>{option.label}</option>
                           {/each}
                         </select>
-                        <TableActionButton
+{#if canWriteGuardrails}
+                                                <TableActionButton
                           label={m.workflows_new_guardrail()}
                           class="table-icon-btn"
                           onclick={() => wf.openGuardrailCreate(index)}
@@ -275,6 +286,7 @@
                         >
                           <Icon icon={Pencil} class="table-icon-svg" />
                         </TableActionButton>
+                        {/if}
                       </div>
                       {#if issues && issues.ref}
                         <small class="form-field-error">{m.workflows_guardrail_ref_required()}</small>

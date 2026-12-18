@@ -55,12 +55,13 @@ type recalculationEntry struct {
 	Provider           string
 	ProviderName       string
 	Endpoint           string
-	InputTokens        int
-	OutputTokens       int
-	TotalTokens        int
-	RewriteTokensSaved int
-	RawData            map[string]any
-	Caveat             string
+	InputTokens          int
+	OutputTokens         int
+	TotalTokens          int
+	RewriteTokensSaved   int
+	RoutingBaselineModel string
+	RawData              map[string]any
+	Caveat               string
 
 	// CacheType and MarkupPercent are the stored row values; the billed cost
 	// is recomputed from the new total cost with the markup the row was
@@ -78,6 +79,7 @@ type recalculationUpdate struct {
 	OutputCost       *float64
 	TotalCost        *float64
 	RewriteCostSaved *float64
+	RoutingCostSaved *float64
 	BilledCost       *float64
 	// KeepBilledCost leaves the stored billed cost unchanged (billing is
 	// off), so BilledCost is not written.
@@ -98,8 +100,12 @@ func normalizedRecalculatePricingParams(params RecalculatePricingParams) Recalcu
 func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) recalculationUpdate {
 	pricingProvider := effectiveRecalculationPricingProvider(entry.Provider, entry.ProviderName)
 	var pricing *core.ModelPricing
+	var baselinePricing *core.ModelPricing
 	if resolver != nil {
 		pricing = resolver.ResolvePricing(entry.Model, pricingProvider)
+		if entry.RoutingBaselineModel != "" {
+			baselinePricing = ResolveRoutingBaselinePricing(resolver, entry.RoutingBaselineModel, pricingProvider)
+		}
 	}
 	effectivePricing := pricingForEndpoint(pricing.AtTime(entry.Timestamp), entry.Endpoint)
 	outputTokens := completeOutputTokens(entry.Provider, entry.InputTokens, entry.OutputTokens, entry.TotalTokens, entry.RawData)
@@ -111,6 +117,26 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 		} else {
 			caveat = retained + "; " + caveat
 		}
+	}
+	actualType := entry.Provider
+	if entry.ProviderName != "" && strings.EqualFold(entry.Provider, entry.ProviderName) {
+		actualType = ResolveCanonicalProviderType(resolver, entry.ProviderName)
+	}
+	var recalculatedRoutingSaved *float64
+	if !routingInheritedCostFromRaw(entry.RawData) || !isProviderReportedCostSource(result.Source) {
+		recalculatedRoutingSaved = routingCostSaved(
+			entry.Timestamp,
+			entry.Endpoint,
+			actualType,
+			entry.InputTokens,
+			outputTokens,
+			entry.RawData,
+			result.TotalCost,
+			entry.RoutingBaselineModel,
+			ResolveRoutingBaselineProviderType(resolver, entry.RoutingBaselineModel, actualType),
+			baselinePricing,
+			routingClassifierCostFromRaw(entry.RawData),
+		)
 	}
 	return recalculationUpdate{
 		ID:         entry.ID,
@@ -126,6 +152,7 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			effectivePricing,
 			entry.RewriteTokensSaved,
 		),
+		RoutingCostSaved: recalculatedRoutingSaved,
 		BilledCost:     entryBilledCost(entry, result.TotalCost),
 		KeepBilledCost: !entry.Billing.Enabled,
 		CostSource:     result.Source,
@@ -139,6 +166,21 @@ func effectiveRecalculationPricingProvider(provider, providerName string) string
 		return name
 	}
 	return strings.TrimSpace(provider)
+}
+
+func routingClassifierCostFromRaw(rawData map[string]any) float64 {
+	if cost, ok := extractFloat(rawData, rawKeyRoutingClassifierCost); ok && cost > 0 && isFiniteCost(cost) {
+		return cost
+	}
+	return 0
+}
+
+func routingInheritedCostFromRaw(rawData map[string]any) bool {
+	if len(rawData) == 0 {
+		return false
+	}
+	flagged, _ := rawData[rawKeyRoutingInheritedCost].(bool)
+	return flagged
 }
 
 func updateRecalculatePricingResult(result *RecalculatePricingResult, update recalculationUpdate) {

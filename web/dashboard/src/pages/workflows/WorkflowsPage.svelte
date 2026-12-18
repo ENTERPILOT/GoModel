@@ -3,6 +3,7 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { workflowsStore as wf } from "./workflows.svelte.js";
   import WorkflowEditor from "./WorkflowEditor.svelte";
   import WorkflowList from "./WorkflowList.svelte";
@@ -23,7 +24,7 @@
       <p class="workflow-page-note">{m.workflows_note()}</p>
     </div>
     <div class="page-header-controls">
-      {#if wf.available}
+      {#if wf.available && access.canGlobally("workflows:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon workflow-create-btn"

@@ -28,8 +28,8 @@ func responseFormatRequest(responseFormat string) *core.ChatRequest {
 
 func TestBuildConverseParts_ResponseFormatJSONSchema(t *testing.T) {
 	const schema = `{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}},"additionalProperties":false}`
-	parts, err := buildConverseParts(responseFormatRequest(
-		`{"type":"json_schema","json_schema":{"name":"answer","description":"the answer","strict":true,"schema":` + schema + `}}`))
+	parts, err := buildConverseParts(t.Context(), responseFormatRequest(
+		`{"type":"json_schema","json_schema":{"name":"answer","description":"the answer","strict":true,"schema":`+schema+`}}`))
 	require.NoError(t, err)
 
 	for name, config := range map[string]*brtypes.OutputConfig{
@@ -54,7 +54,7 @@ func TestBuildConverseParts_ResponseFormatWithoutSchema(t *testing.T) {
 		`{"type":"json_schema","json_schema":{"name":"answer"}}`,
 		`{"type":"json_schema","json_schema":{"name":"answer","schema":{}}}`,
 	} {
-		parts, err := buildConverseParts(responseFormatRequest(responseFormat))
+		parts, err := buildConverseParts(t.Context(), responseFormatRequest(responseFormat))
 		require.NoError(t, err, responseFormat)
 		assert.Nil(t, converseInput(parts).OutputConfig, responseFormat)
 		require.Len(t, parts.system, 2, responseFormat)
@@ -66,7 +66,7 @@ func TestBuildConverseParts_ResponseFormatWithoutSchema(t *testing.T) {
 
 func TestBuildConverseParts_ResponseFormatText(t *testing.T) {
 	for _, responseFormat := range []string{`null`, `{"type":"text"}`} {
-		parts, err := buildConverseParts(responseFormatRequest(responseFormat))
+		parts, err := buildConverseParts(t.Context(), responseFormatRequest(responseFormat))
 		require.NoError(t, err, responseFormat)
 		assert.Nil(t, converseInput(parts).OutputConfig, responseFormat)
 		assert.Len(t, parts.system, 1, responseFormat)
@@ -84,7 +84,7 @@ func TestBuildConverseParts_RejectsUnsupportedResponseFormat(t *testing.T) {
 		`{"type":"json_schema","json_schema":{"schema":[1]}}`:  "response_format.json_schema.schema must be an object",
 		`{"type":"json_schema","json_schema":{"schema":null}}`: "response_format.json_schema.schema must be an object",
 	} {
-		_, err := buildConverseParts(responseFormatRequest(responseFormat))
+		_, err := buildConverseParts(t.Context(), responseFormatRequest(responseFormat))
 		assert.ErrorContains(t, err, want, responseFormat)
 	}
 }

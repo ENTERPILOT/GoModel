@@ -3,7 +3,6 @@ package providers
 
 import (
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 
@@ -117,6 +116,11 @@ type ModelRegistry struct {
 	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
 	qualifiedByName map[string]core.ModelSelector
 	qualifiedByType map[string]core.ModelSelector
+
+	// slashModelIndex resolves raw model IDs that themselves contain a slash.
+	// nil means the index needs rebuilding; it is built lazily and cleared by
+	// invalidateSortedCaches whenever the catalog changes. Protected by mu.
+	slashModelIndex *slashModelIndex
 }
 
 type metadataEnrichmentStats struct {
@@ -164,6 +168,7 @@ func (r *ModelRegistry) invalidateSortedCaches() {
 	r.categoryCache = nil
 	r.qualifiedByName = nil
 	r.qualifiedByType = nil
+	r.slashModelIndex = nil
 }
 
 // RegisterProvider adds a provider to the registry
@@ -285,18 +290,6 @@ func (r *ModelRegistry) SetProviderModelFilter(providerName string, filter confi
 		r.publishFilteredInventoryLocked()
 		r.invalidateSortedCaches()
 	}
-}
-
-// snapshotProviderModelFilters copies the configured filters under a read lock.
-func (r *ModelRegistry) snapshotProviderModelFilters() map[string]modelFilter {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.providerModelFilters) == 0 {
-		return nil
-	}
-	out := make(map[string]modelFilter, len(r.providerModelFilters))
-	maps.Copy(out, r.providerModelFilters)
-	return out
 }
 
 // RegisterProviderWithNameAndType adds a provider with a configured provider instance name and type.

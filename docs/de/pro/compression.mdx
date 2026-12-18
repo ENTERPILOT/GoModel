@@ -80,6 +80,35 @@ Präfix es nicht beobachtet hat.
 | `PRO_COMPRESSION_COMPRESS_JSON_STRUCTURE` | Voreinstellung `high` | Aktiviert die umkehrbare JSON-Tabellenkodierung. |
 | `PRO_COMPRESSION_COMPRESS_LOG_STRUCTURE` | Voreinstellung `high` | Aktiviert die umkehrbare Kodierung strukturierter Logs. |
 
+### Steuerung von Normalisierung und Tool-Schemas
+
+Wenn `PRO_COMPRESSION_NORMALIZE=true` gesetzt ist, können Sie einzelne Normalisierungsschritte gezielt überschreiben:
+
+| Umgebungsvariable | Standardwert | Zweck |
+| --- | --- | --- |
+| `PRO_COMPRESSION_STRIP_LINE_NUMBERS` | `true` | Ersetzt Zeilennummern-Spalten aus Dateilesevorgängen durch einen kompakten Bereichs-Header. |
+| `PRO_COMPRESSION_DROP_REASONING` | `true` | Entfernt wiederholten `reasoning_content` aus dem Chat-Completions-Verlauf, sofern sicher (wird niemals zusammen mit Tool-Aufrufen, auf Anthropic `/v1/messages` oder auf `/v1/responses` entfernt). |
+| `PRO_COMPRESSION_COMPACT_TOOL_ENVELOPE` | `true` | Fasst `<path>/<type>/<content>`-Hüllen von Dateilesevorgängen zu einem einzigen `# path`-Header zusammen. |
+| `PRO_COMPRESSION_TRIM_TOOL_WHITESPACE` | `false` | Entfernt nachgestellte Leerzeichen und Leerzeilenfolgen in Tool-Ergebnissen (standardmäßig aus, um exakte Vergleichsstrings für Edit-Tools zu erhalten). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | Behält Zeilennummern-Spalten bei den letzten `N` Dateilesevorgängen bei (`0` entfernt alle; beachten Sie, dass Werte ungleich 0 das Präfix verschieben und die Prompt-Cache-Wiederverwendung verringern). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_CHUNK` | `32` | Quantisiert die Grenze von `KEEP_NUMBERED_READS` in Schritten von `N` Lesevorgängen, um Wechsel des Cache-Präfixes zu begrenzen. |
+| `PRO_COMPRESSION_NORMALIZE_TOOL_OUTPUT` | `true` | Normalisiert Tool-Ausgaben ohne Dateibezug, etwa Suchergebnisse und Unified Diffs. |
+| `PRO_COMPRESSION_NORMALIZE_COMMAND_OUTPUT` | `true` | Normalisiert überflüssiges Gerüst in Shell- und Befehlsausgaben. |
+| `PRO_COMPRESSION_SORT_TOOL_SCHEMA_KEYS` | `true` | Sortiert JSON-Schema-Schlüssel von Tools deterministisch für einen stabilen Prompt-Cache. |
+| `PRO_COMPRESSION_SORT_TOOLS` | `true` | Sortiert Tool-Definitionen deterministisch für einen stabilen Prompt-Cache. |
+
+### Optionale verlustbehaftete Kürzung von Tool-Ergebnissen
+
+Für lange agentische Sessions können Sie optional ältere textuelle Tool-Ergebnisse durch kompakte Platzhalter ersetzen lassen, sobald Prompts groß werden (bevorzugt in Turns, in denen die vorherige Prompt-Cache-Epoche nicht verfügbar ist):
+
+| Umgebungsvariable | Standardwert | Zweck |
+| --- | --- | --- |
+| `PRO_COMPRESSION_PRUNE_TOOL_RESULTS` | `false` | Aktiviert das optionale verlustbehaftete Kürzen alter textueller Tool-Ergebnisse. |
+| `PRO_COMPRESSION_TOOL_PRUNE_TRIGGER_TOKENS` | `100000` | Geschätzte Input-Token-Schwelle, ab der gekürzt werden darf. |
+| `PRO_COMPRESSION_TOOL_PRUNE_KEEP_RESULTS` | `8` | Anzahl der neuesten Tool-Ergebnisse, die wortgetreu erhalten bleiben. |
+| `PRO_COMPRESSION_TOOL_PRUNE_MIN_SAVINGS_TOKENS` | `10000` | Geschätzte Mindest-Nettoeinsparung in Tokens, um eine neue gekürzte Epoche zu beginnen. |
+| `PRO_COMPRESSION_TOOL_PRUNE_EXCLUDE_TOOLS` | — | Kommagetrennte Tool-Namen-Globs, die niemals gekürzt werden, etwa `memory*,web_search`. |
+
 Setzen Sie `PRO_COMPRESSION_LEVEL=none`, um die Komprimierung für das gesamte
 Gateway zu deaktivieren. Für einen einzelnen Request senden Sie:
 

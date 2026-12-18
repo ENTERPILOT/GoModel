@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modelselectors"
 )
@@ -34,12 +33,21 @@ type Service struct {
 	// redirects stay valid. Set once during startup, before serving.
 	targetCapacity func(qualifiedModel string) bool
 
-	// routeSelector optionally delegates target choice for redirects using
-	// the adaptive strategy. Set once during startup, before serving.
-	// routeSelectorName is captured panic-safe at install time so failure
-	// paths never call back into extension code.
-	routeSelector     ext.RouteSelector
-	routeSelectorName string
+	// targetRouter optionally resolves a model name the way the provider
+	// router does, so a target is compared with the selector a request runs
+	// on: a bare or slash-shaped target gains its provider there, and a
+	// provider type becomes the configured provider's name. Set once during
+	// startup, before serving.
+	targetRouter func(core.RequestedModelSelector) (core.ModelSelector, bool, error)
+
+	// routeEngines holds extension routing engines keyed by normalized strategy name.
+	// Set once during startup, before serving.
+	routeEngines map[string]registeredRouteEngine
+	// routeEngineTimeout overrides defaultRouteEngineTimeout when positive (used in tests).
+	routeEngineTimeout time.Duration
+	// routeEngineSem bounds concurrent in-flight Route() goroutines so stalled
+	// engine calls fail open without unbounded goroutine growth.
+	routeEngineSem chan struct{}
 
 	// routeResolver optionally serves the routing-strategy plugins consulted
 	// by redirects using the plugin strategy, and validates their
@@ -77,7 +85,11 @@ func (s *Service) SetChangeNotifier(fn func(context.Context)) {
 
 // AccessPolicy narrows model access per request from the subject side.
 type AccessPolicy interface {
-	AllowsModel(ctx context.Context, selector core.ModelSelector) bool
+	// AllowsModel reports whether the request may use selector. virtualModel
+	// is the virtual model the request names and reaches selector through,
+	// or "": an allowlist may grant the request by that name instead of by
+	// the model it resolves to.
+	AllowsModel(ctx context.Context, selector core.ModelSelector, virtualModel string) bool
 }
 
 // SetAccessPolicy installs the subject-side access policy consulted by
@@ -101,29 +113,28 @@ func (s *Service) SetTargetCapacity(capacity func(qualifiedModel string) bool) {
 	s.targetCapacity = capacity
 }
 
-// SetRouteSelector installs the extension route selector consulted by
-// redirects using the adaptive strategy. Must be called before the service
-// starts resolving requests.
-func (s *Service) SetRouteSelector(selector ext.RouteSelector) {
+// SetTargetRouter installs the provider router's model resolution, used to
+// tell which selector a virtual model's target runs on. Must be called before
+// the service starts resolving requests.
+func (s *Service) SetTargetRouter(resolve func(core.RequestedModelSelector) (core.ModelSelector, bool, error)) {
 	if s == nil {
 		return
 	}
-	s.routeSelector = selector
-	s.routeSelectorName = selectorLabel(selector)
+	s.targetRouter = resolve
 }
 
-// selectorLabel returns the selector's name for logs, tolerating a panicking
-// Name implementation, so recovery paths never re-enter extension code.
-func selectorLabel(selector ext.RouteSelector) (name string) {
-	if selector == nil {
-		return ""
+// routed returns the selector a concrete target runs on: the provider
+// router's resolution of its name, or the declared selector without a router
+// or when the router cannot resolve it.
+func (s *Service) routed(target resolvedTarget) core.ModelSelector {
+	if s.targetRouter == nil {
+		return target.selector
 	}
-	defer func() {
-		if recover() != nil {
-			name = "unknown"
-		}
-	}()
-	return selector.Name()
+	selector, _, err := s.targetRouter(core.NewRequestedModelSelector(target.qualified, ""))
+	if err != nil || selector == (core.ModelSelector{}) {
+		return target.selector
+	}
+	return selector
 }
 
 // NewService creates a virtual models service backed by the store and catalog.
@@ -166,7 +177,7 @@ func (s *Service) refreshLocked(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list virtual models: %w", err)
 	}
-	next, err := buildSnapshot(s.mergeConfigModels(rows), s.defaultEnabled)
+	next, err := buildSnapshot(s.mergeConfigModels(rows), s.defaultEnabled, s.snapshotStrategyAllowed)
 	if err != nil {
 		return err
 	}
@@ -256,6 +267,15 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 		}
 		if err := s.validateRouteStrategy(vm); err != nil {
 			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
+		}
+		if err := s.validateEngineStrategy(vm, true); err != nil {
+			return fmt.Errorf("load virtual model %q: %w", vm.Source, err)
+		}
+		if !isBuiltinStrategy(vm.Strategy) {
+			if _, registered := s.lookupRouteEngine(vm.Strategy); !registered {
+				slog.Warn("virtual model declares an unregistered routing strategy; falling back to round_robin",
+					"source", sanitizeLogValue(vm.Source), "strategy", sanitizeLogValue(vm.Strategy))
+			}
 		}
 	}
 	return nil
@@ -438,7 +458,7 @@ func (s *Service) Upsert(ctx context.Context, vm VirtualModel) error {
 	if err := s.validateRedirectTarget(current, normalized, priorRow(previous, existed)); err != nil {
 		return err
 	}
-	if _, err := buildSnapshot(upsertRow(baseRows, normalized), s.defaultEnabled); err != nil {
+	if _, err := buildSnapshot(upsertRow(baseRows, normalized), s.defaultEnabled, s.snapshotStrategyAllowed); err != nil {
 		return fmt.Errorf("validate virtual models: %w", err)
 	}
 
@@ -509,7 +529,7 @@ func (s *Service) Rename(ctx context.Context, oldSource string, vm VirtualModel)
 		return err
 	}
 	rows := upsertRow(baseRows, normalized)
-	if _, err := buildSnapshot(rows, s.defaultEnabled); err != nil {
+	if _, err := buildSnapshot(rows, s.defaultEnabled, s.snapshotStrategyAllowed); err != nil {
 		return fmt.Errorf("validate virtual models: %w", err)
 	}
 
@@ -574,7 +594,7 @@ func (s *Service) policyIsRedundant(policy VirtualModel, fallbackRows []VirtualM
 	if policy.IsRedirect() {
 		return false, nil
 	}
-	fallback, err := buildSnapshot(fallbackRows, s.defaultEnabled)
+	fallback, err := buildSnapshot(fallbackRows, s.defaultEnabled, s.snapshotStrategyAllowed)
 	if err != nil {
 		return false, fmt.Errorf("validate inherited virtual models: %w", err)
 	}
@@ -615,9 +635,17 @@ func policyIsNoop(policy VirtualModel, fallback snapshot) bool {
 	}
 }
 
+func (s *Service) snapshotStrategyAllowed(_ VirtualModel) bool {
+	// Both persisted and declarative rows referencing an extension strategy that
+	// is currently absent (e.g. OSS build or unlicensed downgrade) load cleanly
+	// and fail open to round-robin at request time. When an engine is registered,
+	// ValidateManagedConfig and validateRedirectTarget enforce its schema.
+	return true
+}
+
 func (s *Service) normalizeForUpsert(vm VirtualModel) (VirtualModel, error) {
 	if vm.IsRedirect() {
-		normalized, _, err := normalizeRedirect(vm)
+		normalized, _, err := normalizeRedirect(vm, func(string) bool { return true })
 		return normalized, err
 	}
 	normalized, err := normalizePolicyInput(s.catalog, vm)
@@ -645,6 +673,10 @@ func (s *Service) validateRedirectTarget(current *snapshot, vm VirtualModel, pre
 		return err
 	}
 	if err := s.validateRouteStrategy(vm); err != nil {
+		return err
+	}
+	keepExistingUnregistered := previous != nil && normalizeStrategy(previous.Strategy) == normalizeStrategy(vm.Strategy)
+	if err := s.validateEngineStrategy(vm, keepExistingUnregistered); err != nil {
 		return err
 	}
 	introduced := vm
@@ -898,9 +930,9 @@ var _ interface {
 	ResolveModelForUserPath(context.Context, core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ResolveRefreshTarget(core.RequestedModelSelector) (core.ModelSelector, bool, error)
 	ExposedModels() []core.Model
-	ExposedModelsFiltered(func(core.ModelSelector) bool) []core.Model
-	ExposedModelsForUserPath(string, func(core.ModelSelector) bool) []core.Model
-	ValidateModelAccess(context.Context, core.ModelSelector) error
-	AllowsModel(context.Context, core.ModelSelector) bool
+	ExposedModelsFiltered(func(string, core.ModelSelector) bool) []core.Model
+	ExposedModelsForUserPath(string, func(string, core.ModelSelector) bool) []core.Model
+	ValidateModelAccess(context.Context, core.RequestedModelSelector, core.ModelSelector) error
+	AllowsModel(context.Context, core.RequestedModelSelector, core.ModelSelector) bool
 	FilterPublicModels(context.Context, []core.Model) []core.Model
 } = (*Service)(nil)

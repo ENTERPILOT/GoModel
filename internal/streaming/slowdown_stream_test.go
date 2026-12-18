@@ -101,13 +101,16 @@ func TestSlowdownStreamCancellationClosesBlockedUpstream(t *testing.T) {
 		shutdown func(context.CancelFunc, io.Closer)
 	}{
 		{name: "parent context cancellation", shutdown: func(cancel context.CancelFunc, _ io.Closer) { cancel() }},
-		{name: "explicit stream close", shutdown: func(_ context.CancelFunc, stream io.Closer) { _ = stream.Close() }},
+		{name: "stream close, then the request ends", shutdown: func(cancel context.CancelFunc, stream io.Closer) {
+			_ = stream.Close()
+			cancel()
+		}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
-			source := newBlockingCloseSource()
+			source := newBlockingCloseSource(ctx)
 			stream := NewSlowdownStream(ctx, source, 1, time.Now())
 			t.Cleanup(func() {
 				cancel()
@@ -150,15 +153,19 @@ func (s *timedChunkSource) Read(p []byte) (int, error) {
 
 func (*timedChunkSource) Close() error { return nil }
 
+// blockingCloseSource blocks Read until ctx is cancelled, as a provider body
+// bound to the request context does. Close alone does not unblock it.
 type blockingCloseSource struct {
+	ctx         context.Context
 	readStarted chan struct{}
 	closed      chan struct{}
 	readOnce    sync.Once
 	closeOnce   sync.Once
 }
 
-func newBlockingCloseSource() *blockingCloseSource {
+func newBlockingCloseSource(ctx context.Context) *blockingCloseSource {
 	return &blockingCloseSource{
+		ctx:         ctx,
 		readStarted: make(chan struct{}),
 		closed:      make(chan struct{}),
 	}
@@ -166,8 +173,8 @@ func newBlockingCloseSource() *blockingCloseSource {
 
 func (s *blockingCloseSource) Read([]byte) (int, error) {
 	s.readOnce.Do(func() { close(s.readStarted) })
-	<-s.closed
-	return 0, io.ErrClosedPipe
+	<-s.ctx.Done()
+	return 0, s.ctx.Err()
 }
 
 func (s *blockingCloseSource) Close() error {

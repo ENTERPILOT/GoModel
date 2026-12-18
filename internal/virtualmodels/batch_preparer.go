@@ -2,6 +2,8 @@ package virtualmodels
 
 import (
 	"context"
+	"net/http"
+	"strings"
 
 	"github.com/goccy/go-json"
 
@@ -28,12 +30,13 @@ func (p *BatchPreparer) PrepareBatchRequest(ctx context.Context, providerType st
 	return rewriteBatchSource(ctx, providerType, req, p.service, p.provider, p.batchFileTransport(), p.validateAccess)
 }
 
-// validateAccess enforces the access policy for one resolved batch selector.
-func (p *BatchPreparer) validateAccess(ctx context.Context, resolved core.ModelSelector) error {
+// validateAccess enforces the access policy for one batch item's requested
+// and resolved selectors.
+func (p *BatchPreparer) validateAccess(ctx context.Context, requested core.RequestedModelSelector, resolved core.ModelSelector) error {
 	if p.service == nil {
 		return nil
 	}
-	return p.service.ValidateModelAccess(ctx, resolved)
+	return p.service.ValidateModelAccess(ctx, requested, resolved)
 }
 
 // batchFileTransport returns the provider's native file transport when it can
@@ -59,7 +62,7 @@ func rewriteBatchSource(
 	service *Service,
 	checker modelSupportChecker,
 	fileTransport core.BatchFileTransport,
-	validate func(context.Context, core.ModelSelector) error,
+	validate func(context.Context, core.RequestedModelSelector, core.ModelSelector) error,
 ) (*core.BatchRewriteResult, error) {
 	return core.RewriteBatchSource(
 		ctx,
@@ -67,10 +70,54 @@ func rewriteBatchSource(
 		req,
 		fileTransport,
 		[]core.Operation{core.OperationChatCompletions, core.OperationResponses, core.OperationEmbeddings},
-		func(ctx context.Context, _ core.BatchRequestItem, decoded *core.DecodedBatchItemRequest) (json.RawMessage, error) {
-			return rewriteBatchItem(ctx, service, checker, providerType, decoded, validate)
+		func(ctx context.Context, item core.BatchRequestItem, decoded *core.DecodedBatchItemRequest) (json.RawMessage, error) {
+			return rewriteBatchItem(batchItemResolutionContext(ctx, service, item, decoded), service, checker, providerType, decoded, validate)
 		},
 	)
+}
+
+func batchItemResolutionContext(
+	ctx context.Context,
+	service *Service,
+	item core.BatchRequestItem,
+	decoded *core.DecodedBatchItemRequest,
+) context.Context {
+	if service == nil || decoded == nil {
+		return ctx
+	}
+	requested, err := decoded.RequestedModelSelector()
+	if err != nil {
+		return ctx
+	}
+	userPath := core.UserPathFromContext(ctx)
+	if !service.redirectTreeUsesEngine(requested, userPath) {
+		return ctx
+	}
+	method := strings.TrimSpace(decoded.Method)
+	if method == "" {
+		method = strings.TrimSpace(item.Method)
+	}
+	if method == "" {
+		method = http.MethodPost
+	}
+	endpoint := strings.TrimSpace(decoded.Endpoint)
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(item.URL)
+	}
+	snapshot := core.NewRequestSnapshotWithOwnedMaps(
+		method,
+		endpoint,
+		nil,
+		nil,
+		nil,
+		"application/json",
+		item.Body,
+		false,
+		core.GetRequestID(ctx),
+		nil,
+		userPath,
+	)
+	return core.WithRequestSnapshot(core.WithWorkflow(ctx, nil), snapshot)
 }
 
 // rewriteBatchItem resolves one decoded batch item's redirect (verifying catalog
@@ -83,20 +130,20 @@ func rewriteBatchItem(
 	checker modelSupportChecker,
 	providerType string,
 	decoded *core.DecodedBatchItemRequest,
-	validate func(context.Context, core.ModelSelector) error,
+	validate func(context.Context, core.RequestedModelSelector, core.ModelSelector) error,
 ) (json.RawMessage, error) {
 	requested, err := decoded.RequestedModelSelector()
 	if err != nil {
 		return nil, core.NewInvalidRequestError(err.Error(), err)
 	}
-	// resolveRedirectRoutableSelector is user-path aware (scoped redirects), so a
-	// caller outside a scoped alias's user_paths gets the literal name here too.
-	resolved, err := resolveRedirectRoutableSelector(ctx, service, checker, requested, providerType)
+	// resolveRedirectRoutableSelectorNoSession is user-path aware (scoped
+	// redirects) without inheriting any outer HTTP session pin across batch lines.
+	resolved, err := resolveRedirectRoutableSelectorNoSession(ctx, service, checker, requested, providerType)
 	if err != nil {
 		return nil, err
 	}
 	if validate != nil {
-		if err := validate(ctx, resolved); err != nil {
+		if err := validate(ctx, requested, resolved); err != nil {
 			return nil, err
 		}
 	}

@@ -63,7 +63,7 @@ func (p *Provider) realtimeHTTPTarget(ctx context.Context, req *core.RealtimeReq
 		return nil, err
 	}
 	u.Path += "/openai/v1/realtime/" + endpoint
-	return &core.RealtimeHTTPTarget{URL: u.String(), Headers: p.realtimeAuthHeaders(ctx)}, nil
+	return &core.RealtimeHTTPTarget{URL: u.String(), Headers: p.realtimeAuthHeaders(ctx), HTTPClient: p.HTTPClient()}, nil
 }
 
 // realtimeAttachURL builds the GA sideband attach websocket URL:

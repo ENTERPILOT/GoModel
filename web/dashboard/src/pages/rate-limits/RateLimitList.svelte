@@ -58,6 +58,7 @@
                   </span>
                 </div>
                 <div class="budget-row-actions">
+                  {#if rateLimits.canWriteRateLimit(item)}
                   {#if !rateLimits.rateLimitIsReadOnly(item)}
                     <TableActionButton
                       label={m.rate_limits_edit_action()}
@@ -101,6 +102,7 @@
                           : m.rate_limits_delete()}
                       </span>
                     </TableActionButton>
+                  {/if}
                   {/if}
                 </div>
               </div>

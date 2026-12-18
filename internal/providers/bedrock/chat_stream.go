@@ -25,24 +25,31 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	if req == nil {
 		return nil, core.NewInvalidRequestError("bedrock chat request is required", nil)
 	}
-	parts, err := buildConverseParts(req)
+	parts, err := buildConverseParts(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	observation := p.beginCallObservation(ctx, req.Model, true)
 	ctx = observation.ctx
 
+	attemptStart := observation.beginAttempt()
 	out, err := p.runtime.ConverseStream(ctx, converseStreamInput(parts))
 	if err != nil && partsHaveCachePoints(parts) && isCachePointValidationError(err) {
+		mappedFirstErr := mapAWSError(err)
+		observation.endAttempt(attemptStart, statusCodeFromError(mappedFirstErr), mappedFirstErr)
 		parts = withoutCachePoints(parts)
+		attemptStart = observation.beginAttempt()
 		out, err = p.runtime.ConverseStream(ctx, converseStreamInput(parts))
 	}
 	if err != nil {
 		mappedErr := mapAWSError(err)
-		observation.end(statusCodeFromError(mappedErr), mappedErr)
+		code := statusCodeFromError(mappedErr)
+		observation.endAttempt(attemptStart, code, mappedErr)
+		observation.endRequest(code, mappedErr)
 		return nil, mappedErr
 	}
-	observation.end(http.StatusOK, nil)
+	observation.endAttempt(attemptStart, http.StatusOK, nil)
+	observation.endRequest(http.StatusOK, nil)
 
 	return observedStream(newOpenAIStream(out, req.Model, p.responseProviderName()), observation), nil
 }
@@ -51,7 +58,8 @@ func converseStreamInput(parts converseParts) *bedrockruntime.ConverseStreamInpu
 	return &bedrockruntime.ConverseStreamInput{
 		ModelId: parts.modelID, Messages: parts.messages, System: parts.system,
 		InferenceConfig: parts.infCfg, ToolConfig: parts.toolCfg,
-		OutputConfig: parts.outputCfg,
+		OutputConfig:                 parts.outputCfg,
+		AdditionalModelRequestFields: parts.additional,
 	}
 }
 
@@ -77,6 +85,10 @@ type streamConverter struct {
 
 	// per-block tool-use accumulators keyed by content_block index.
 	toolByIndex map[int32]*toolStreamState
+
+	// reasoning accumulates the turn's reasoning blocks so the stream hands
+	// the client the same replay state a buffered response carries.
+	reasoning reasoningState
 
 	usage *brtypes.TokenUsage
 
@@ -202,6 +214,11 @@ func (s *streamConverter) handleEvent(ev brtypes.ConverseStreamOutput) {
 			if d.Value != "" {
 				s.append(s.formatChunk(map[string]any{"content": d.Value}, nil, nil))
 			}
+		case *brtypes.ContentBlockDeltaMemberReasoningContent:
+			idx := int(awssdk.ToInt32(e.Value.ContentBlockIndex))
+			if text := s.reasoning.addDelta(idx, d.Value); text != "" {
+				s.append(s.formatChunk(map[string]any{"reasoning_content": text}, nil, nil))
+			}
 		case *brtypes.ContentBlockDeltaMemberToolUse:
 			idx := awssdk.ToInt32(e.Value.ContentBlockIndex)
 			state := s.toolByIndex[idx]
@@ -223,7 +240,15 @@ func (s *streamConverter) handleEvent(ev brtypes.ConverseStreamOutput) {
 		}
 
 	case *brtypes.ConverseStreamOutputMemberContentBlockStop:
-		// nothing to emit; the closing chunk is sent at message_stop.
+		// A completed reasoning block is published before any text follows,
+		// so a client that closes it on the first text delta still sees the
+		// signature. Nothing else is emitted here; the closing chunk is sent
+		// at message_stop.
+		if s.reasoning.tracked(int(awssdk.ToInt32(e.Value.ContentBlockIndex))) {
+			if extra := s.reasoning.extraContent(); extra != nil {
+				s.append(s.formatChunk(map[string]any{core.ExtraContentField: extra}, nil, nil))
+			}
+		}
 
 	case *brtypes.ConverseStreamOutputMemberMessageStop:
 		// Defer the terminal chunk; we want to include usage from metadata.

@@ -6,12 +6,15 @@
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import InactiveToggle from "$lib/components/molecules/InactiveToggle.svelte";
   import { router } from "$lib/stores/router.svelte.js";
+  import { access } from "$lib/stores/access.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
+  import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
   import AuthKeyEditor from "./AuthKeyEditor.svelte";
   import AuthKeyNameEditor from "./AuthKeyNameEditor.svelte";
   import AuthKeyLabelsEditor from "./AuthKeyLabelsEditor.svelte";
   import AuthKeyAllowedModelsEditor from "./AuthKeyAllowedModelsEditor.svelte";
+  import AuthKeyAPIAccessEditor from "./AuthKeyAPIAccessEditor.svelte";
   import AuthKeyList from "./AuthKeyList.svelte";
   import { Plus, X } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
@@ -23,13 +26,22 @@
     void auth.refreshTick;
     if (router.page === PAGE) store.fetchKeys();
   });
+
+  // The allowed-models picker offers the virtual models. Their endpoint is
+  // global-only, so wait for the access scope and skip the request for a
+  // credential that cannot read them.
+  $effect(() => {
+    void auth.refreshTick;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("models:read")) return;
+    virtualModels.fetchVirtualModels();
+  });
 </script>
 
 <div>
   <div class="page-header">
     <h2>{m.api_keys_title()}</h2>
     <div class="page-header-controls">
-      {#if store.available && !auth.authError}
+      {#if store.available && !auth.authError && access.can("keys:write")}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"
@@ -62,12 +74,13 @@
   <AuthKeyNameEditor />
   <AuthKeyLabelsEditor />
   <AuthKeyAllowedModelsEditor />
+  <AuthKeyAPIAccessEditor />
 
   {#if store.loading && store.keys.length === 0}
     <LoadingState label={m.api_keys_loading()} />
   {/if}
 
-  {#if store.keys.length > 0 && store.available}
+  {#if store.listedKeys.length > 0 && store.available}
     <div class="table-toolbar">
       <div class="table-toolbar-main">
         <FilterInput
@@ -104,7 +117,7 @@
     <AuthKeyList />
   {/if}
 
-  {#if store.keys.length > 0 && store.visibleKeys.length === 0 && store.available}
+  {#if store.listedKeys.length > 0 && store.visibleKeys.length === 0 && store.available}
     <p class="empty-state">
       {m.api_keys_no_match()}{store.inactiveCount > 0 && !store.showInactive
         ? " " + m.api_keys_hidden({ count: store.inactiveCount })
@@ -112,7 +125,7 @@
     </p>
   {/if}
 
-  {#if store.keys.length === 0 && !store.loading && !auth.authError && !store.error && store.available}
+  {#if store.listedKeys.length === 0 && !store.loading && !auth.authError && !store.error && store.available}
     <p class="empty-state">{m.api_keys_empty()}</p>
   {/if}
 </div>

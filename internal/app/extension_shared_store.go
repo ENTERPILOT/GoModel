@@ -19,7 +19,8 @@ func sharedStoreAwareComponents(registry *ext.Registry) []ext.SharedStoreAware {
 	components = appendComponents(components, registry.Settings())
 	components = appendComponents(components, registry.HealthCheckers())
 	components = appendComponents(components, registry.AlertSinks())
-	components = append(components, registry.RouteSelector(), registry.ProxySelector())
+	components = appendComponents(components, registry.RouteEngines())
+	components = append(components, registry.ProxySelector())
 
 	var aware []ext.SharedStoreAware
 	seen := make(map[uintptr]bool)

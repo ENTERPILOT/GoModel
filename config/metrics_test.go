@@ -20,6 +20,8 @@ func TestResolveMetricsEndpoint(t *testing.T) {
 		"/admin/auth-keys":       "/metrics",
 		"admin/../admin/usage":   "/metrics",
 		"/mcp":                   "/metrics",
+		"/v1beta":                "/metrics",
+		"/v1beta/models":         "/metrics",
 		"/mcp/github":            "/metrics",
 		"/administration":        "/administration",
 		"/mcp-metrics":           "/mcp-metrics",

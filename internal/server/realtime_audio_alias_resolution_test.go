@@ -119,6 +119,8 @@ func TestRealtimeCalls_ResolvesAliasThroughVirtualModels(t *testing.T) {
 	route, ok := handler.realtimeCalls.Lookup("rtc_alias1")
 	require.True(t, ok)
 	assert.Equal(t, "gpt-realtime-2", route.Model)
+	// The name the call was created by is kept for the attach's access check.
+	assert.Equal(t, "voice-alias", route.RequestedModel)
 }
 
 func TestRealtimeWebsocket_ResolvesAliasThroughVirtualModels(t *testing.T) {

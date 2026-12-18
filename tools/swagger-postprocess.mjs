@@ -105,6 +105,73 @@ function applySpeechVoiceOneOf() {
   properties.voice = voice;
 }
 
+// OpenAI takes moderation input as a string, an array of strings, or an array
+// of text / image_url parts.
+function applyModerationInputOneOf() {
+  const properties = schema("core.ModerationRequest").properties;
+  if (!properties?.input) {
+    throw new Error("missing input property on definition: core.ModerationRequest");
+  }
+
+  const input = {};
+  if (properties.input.description) {
+    input.description = properties.input.description;
+  }
+  input.oneOf = [
+    { type: "string" },
+    { type: "array", minItems: 1, items: { type: "string" } },
+    {
+      type: "array",
+      minItems: 1,
+      items: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["type", "text"],
+            properties: {
+              type: { type: "string", enum: ["text"] },
+              text: { type: "string" },
+            },
+          },
+          {
+            type: "object",
+            required: ["type", "image_url"],
+            properties: {
+              type: { type: "string", enum: ["image_url"] },
+              image_url: {
+                type: "object",
+                required: ["url"],
+                properties: { url: { type: "string" } },
+              },
+            },
+          },
+        ],
+      },
+    },
+  ];
+  properties.input = input;
+}
+
+// proxy_url is one proxy URL or an array with one per API key. It is written
+// by a custom marshaler (config.ProviderProxy), which swag cannot see.
+function applyProxyURLOneOf() {
+  for (const name of [
+    "admin.upsertProviderCredentialRequest",
+    "admin.providerCredentialViewResponse",
+  ]) {
+    const properties = schema(name).properties;
+    if (!properties?.proxy_url) {
+      throw new Error(`missing proxy_url property on definition: ${name}`);
+    }
+    const proxy = {};
+    if (properties.proxy_url.description) {
+      proxy.description = properties.proxy_url.description;
+    }
+    proxy.oneOf = [{ type: "string" }, { type: "array", items: { type: "string" } }];
+    properties.proxy_url = proxy;
+  }
+}
+
 function ensureRequiredProperty(schemaName, propertyName) {
   const target = schema(schemaName);
   if (!target.properties?.[propertyName]) {
@@ -244,6 +311,8 @@ applyResponsesReplayStateSchema();
 applyRetrieveModelDialects();
 applyDeprecatedAuditFeatureAlias();
 applySpeechVoiceOneOf();
+applyModerationInputOneOf();
+applyProxyURLOneOf();
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
 
 // Virtual-models admin contract: mirror the required field and array bounds the

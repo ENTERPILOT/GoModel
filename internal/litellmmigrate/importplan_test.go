@@ -109,7 +109,8 @@ func TestPlanImport_ModelAccess(t *testing.T) {
 	assert.Equal(t, []string{noDefaultModels}, policyAt(plan, "/users/bob"), "no-default-models keeps personal keys closed")
 
 	assert.Nil(t, keyByName(t, plan, "team-default").AllowedModels, "all-team-models defers to the team policy")
-	assert.Equal(t, smart, keyByName(t, plan, "smart-only").AllowedModels)
+	assert.Equal(t, []string{"smart"}, keyByName(t, plan, "smart-only").AllowedModels,
+		"a key keeps the group name, so it may call the group but not the models behind it")
 	assert.Nil(t, keyByName(t, plan, "alice").AllowedModels)
 	assert.Equal(t, []string{"made-in-the-ui"}, keyByName(t, plan, "ui-model").AllowedModels, "an unknown name stays and matches nothing")
 	assert.Contains(t, findings(result, SeverityWarning), "models made-in-the-ui: named by LiteLLM keys, teams, or users but not a model_name in the LiteLLM config; access to it stays closed until it exists in GoModel")

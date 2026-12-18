@@ -2,7 +2,7 @@
 title: "Images API"
 description: "通过 GoModel 使用兼容 OpenAI 的图片生成和编辑接口，按模型路由，并与聊天共享相同的访问规则、预算、速率限制和成本追踪。"
 icon: "image"
-keywords: ["Images API", "图片生成", "图片编辑", "局部重绘", "images API", "image generation", "image edit", "inpainting", "dall-e", "gpt-image-1", "grok-2-image"]
+keywords: ["Images API", "图片生成", "图片编辑", "局部重绘", "images API", "image generation", "image edit", "inpainting", "dall-e", "gpt-image-2", "grok-2-image"]
 ---
 
 ## 概览
@@ -27,7 +27,7 @@ curl https://your-gateway/v1/images/generations \
   -H "Authorization: Bearer $GOMODEL_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-image-1",
+    "model": "gpt-image-2",
     "prompt": "A watercolor painting of a lighthouse at dawn",
     "n": 1,
     "size": "1024x1024",
@@ -47,7 +47,7 @@ client = OpenAI(
 )
 
 result = client.images.generate(
-    model="gpt-image-1",
+    model="gpt-image-2",
     prompt="A watercolor painting of a lighthouse at dawn",
     size="1024x1024",
     quality="medium",
@@ -67,7 +67,7 @@ const client = new OpenAI({
 });
 
 const result = await client.images.generate({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   prompt: "A watercolor painting of a lighthouse at dawn",
   size: "1024x1024",
   quality: "medium",
@@ -80,7 +80,7 @@ await writeFile("lighthouse.png", Buffer.from(result.data[0].b64_json, "base64")
 
 `model` 和 `prompt` 为必填项。其他所有字段（`n`、`size`、`quality`、`style`、`response_format`、`background`、`output_format`、`output_compression`、`moderation`、`user`，以及未来的任何参数）都会**原样转发给提供商**，因此无需更新网关即可使用模型特有的选项。由提供商决定接受哪些值，否则返回其自身的错误。例外是 Gemini 的原生适配器，它会将 `n` 和 `size` 转换为对应的原生参数，请参阅 [Google Gemini](#google-gemini)。
 
-响应采用 OpenAI 图片响应封装。`data[]` 条目包含托管的 `url`（DALL·E，`response_format: "url"`）或内联的 `b64_json`（`gpt-image-1` 始终返回 base64）。GoModel 会添加一个 `provider` 字段，标明处理该请求的提供商类型；其余内容都会原样透传，包括 `usage` 块以及 `gpt-image-1` 回显的输出参数。
+响应采用 OpenAI 图片响应封装。`data[]` 条目包含托管的 `url`（DALL·E，`response_format: "url"`）或内联的 `b64_json`（GPT Image 模型返回 base64）。GoModel 会添加一个 `provider` 字段，标明处理该请求的提供商类型；其余内容都会原样透传，包括 `usage` 块以及 GPT Image 模型回显的输出参数。
 
 <Tip>
   当同一模型 ID 配置在多个提供商上时，请使用 `provider/model` 选择器（例如 `"model": "openai/dall-e-3"`）或 `"provider"` 提示，与聊天完全一致。
@@ -88,14 +88,14 @@ await writeFile("lighthouse.png", Buffer.from(result.data[0].b64_json, "base64")
 
 ## 编辑图片
 
-编辑请求以 `multipart/form-data` 上传源图片和可选的蒙版，与 OpenAI 端点的要求完全一致。`image`、`prompt` 和 `model` 为必填项；多张源图片以 `image[]` 发送（gpt-image-1 最多接受 16 张）。`mask` 是一张 PNG 图片，其透明像素标记需要修改的区域。
+编辑请求以 `multipart/form-data` 上传源图片和可选的蒙版，与 OpenAI 端点的要求完全一致。`image`、`prompt` 和 `model` 为必填项；可接受多张图片的模型可通过 `image[]` 发送多张源图片。`mask` 是一张 PNG 图片，其透明像素标记需要修改的区域。
 
 <CodeGroup>
 
 ```bash curl
 curl https://your-gateway/v1/images/edits \
   -H "Authorization: Bearer $GOMODEL_KEY" \
-  -F model="gpt-image-1" \
+  -F model="gpt-image-2" \
   -F image="@lighthouse.png" \
   -F mask="@mask.png" \
   -F prompt="Add a sailboat on the horizon" \
@@ -104,7 +104,7 @@ curl https://your-gateway/v1/images/edits \
 
 ```python Python
 result = client.images.edit(
-    model="gpt-image-1",
+    model="gpt-image-2",
     image=open("lighthouse.png", "rb"),
     mask=open("mask.png", "rb"),
     prompt="Add a sailboat on the horizon",
@@ -119,7 +119,7 @@ with open("lighthouse-edited.png", "wb") as f:
 import fs from "node:fs";
 
 const result = await client.images.edit({
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   image: fs.createReadStream("lighthouse.png"),
   mask: fs.createReadStream("mask.png"),
   prompt: "Add a sailboat on the horizon",
@@ -139,7 +139,7 @@ await writeFile("lighthouse-edited.png", Buffer.from(result.data[0].b64_json, "b
 
 当提供商报告输入 Token 时，提示词始终按 `input_per_mtok` 计价。**生成的图片**按以下两种方式之一计费，绝不会同时使用两种方式，具体由报告的用量决定：
 
-- **按 Token 计费的模型**（`gpt-image-1`、Gemini 图片模型）会报告 `usage`。GoModel 存储 Token 数量，并按模型的 `output_image_per_mtok` 费率（回退到 `output_per_mtok`）为生成的 Token 计价。图片输出费率正是提供商在此收取的费率：`gpt-image-1` 根本没有文本输出价格，而 Gemini 3 Pro Image 的图片输出按 $120/Mtok 计费，文本则为 $12/Mtok。这种计价方式对任何尺寸和质量都是精确的。
+- **按 Token 计费的模型**（GPT Image、Gemini 图片模型）会报告 `usage`。GoModel 存储 Token 数量，并按模型的 `output_image_per_mtok` 费率（回退到 `output_per_mtok`）为生成的 Token 计价。图片输出费率正是提供商在此收取的费率：例如 Gemini 3 Pro Image 的图片输出按 $120/Mtok 计费，文本则为 $12/Mtok。这种计价方式对任何尺寸和质量都是精确的。
 - **按图片计费的模型**（DALL·E、`grok-imagine-image`、Imagen）不报告 Token。GoModel 记录返回的图片数量（原始用量数据中的 `images`），并按模型的 `per_image` 费率计价。
 
 模型目录中的条目通常同时包含同一模型的这两种费率，因为 `per_image` 相当于一张典型图片 Token 费用的固定等价值（对于 1290 Token 的 `gemini-2.5-flash-image`，为 $0.039）。如果响应报告了生成的 Token，则仅按这些 Token 计价，因此两者永远不会叠加。

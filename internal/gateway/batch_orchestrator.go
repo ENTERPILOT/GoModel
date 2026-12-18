@@ -122,6 +122,8 @@ func (o *BatchOrchestrator) Create(ctx context.Context, req *core.BatchRequest, 
 	if req == nil {
 		return nil, core.NewInvalidRequestError("batch request is required", nil)
 	}
+	// The ID whose ownership is checked is the ID the provider is given.
+	req.InputFileID = strings.TrimSpace(req.InputFileID)
 	ctx = contextWithRequestID(ctx, meta.RequestID)
 	batchPreparation := &core.BatchPreparationMetadata{}
 	ctx = core.WithBatchPreparationMetadata(ctx, batchPreparation)
@@ -261,9 +263,8 @@ func (o *BatchOrchestrator) workflowForBatch(ctx context.Context, meta BatchMeta
 	workflow := cloneWorkflow(meta.Workflow)
 	if workflow == nil {
 		workflow = &core.Workflow{
-			RequestID:    strings.TrimSpace(meta.RequestID),
-			Endpoint:     meta.Endpoint,
-			Capabilities: core.CapabilitiesForEndpoint(meta.Endpoint),
+			RequestID: strings.TrimSpace(meta.RequestID),
+			Endpoint:  meta.Endpoint,
 		}
 	}
 	workflow.Mode = core.ExecutionModeNativeBatch

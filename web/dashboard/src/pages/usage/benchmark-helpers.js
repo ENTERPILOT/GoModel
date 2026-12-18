@@ -53,11 +53,11 @@ export function effectiveBenchmarkCostBasis(costBasis, config) {
 }
 
 // benchmarkParentInScope returns the group to ask for: the picked one while
-// the credential's scope admits it, otherwise "" (the API default, the scope
-// root). A group picked under another API key may lie outside this one's
-// scope, where the API answers 403.
+// the credential's usage:read scope admits it, otherwise "" (the API default,
+// the scope root). A group picked under another API key may lie outside this
+// one's scope, where the API answers 403.
 export function benchmarkParentInScope(parent, access) {
-  return parent && access && access.allows(parent) ? parent : "";
+  return parent && access && access.allows(parent, "usage:read") ? parent : "";
 }
 
 // benchmarkFetchNeeded reports whether query has to be requested: always when

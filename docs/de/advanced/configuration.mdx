@@ -46,6 +46,7 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `GOMODEL_MASTER_KEY` | Authentifizierungsschlüssel zur Absicherung des Gateways           | _(leer, unsicherer Modus)_ |
 | `MASTER_KEY_DISABLED` | Schaltet die Authentifizierung per Master-Key ab, sodass nur noch [verwaltete Keys](/de/features/users) und Authentifizierungserweiterungen als Zugangsdaten gelten | `false`                |
 | `AUTH_KEY_PREFIX`    | Präfix neu ausgestellter [verwalteter Keys](/de/features/users); bestehende Keys bleiben gültig | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | Was das Deaktivieren eines [verwalteten Keys](/de/features/users) mit seinem Eintrag macht: `soft`, `soft-and-hide` oder `hard`; siehe [Löschrichtlinie für API-Keys](#löschrichtlinie-für-api-keys) | `soft` |
 | `GOMODEL_DEMO_MODE`  | Aktiviert Warnungen für öffentliche Demos in den Logs und im Dashboard  | `false`                |
 | `BODY_SIZE_LIMIT`    | Maximale Größe des Request-Bodys (z. B. `10M`, `1024K`, `500KB`), komprimiert und dekomprimiert | `10M`                  |
 | `STREAM_STALL_TIMEOUT` | Sekunden, die ein einzelner Response-Schreibvorgang auf einer Modellroute darauf warten darf, dass der Client ihn liest; `0` deaktiviert | `60`                   |
@@ -57,6 +58,7 @@ Der gängigste Weg, GoModel zu konfigurieren. Setzen Sie eine der folgenden Vari
 | `SERVER_TLS_KEY_FILE` | Privater Schlüssel zu `SERVER_TLS_CERT_FILE` | _(leer)_ |
 | `SERVER_TLS_CLIENT_CA_FILE` | PEM-CA-Bundle; wenn gesetzt, braucht jeder Request außer `/health` und `/health/ready` ein davon signiertes Client-Zertifikat (mTLS) | _(leer)_ |
 | `SWAGGER_ENABLED`    | Stellt die [Swagger UI](/de/advanced/swagger-ui) bereit; erfordert einen Build mit `-tags=swagger` | `false`                |
+| `ACCESS_LOG_ENABLED` | Gibt pro Request ein HTTP-Access-Log auf stdout aus (beachtet `LOGGING_ONLY_MODEL_INTERACTIONS`); aktivieren, wenn Container-stdout-Access-Logs benötigt werden | `false`                |
 | `AUTH_VERIFY_ENABLED` | Stellt [`GET /v1/auth/verify`](/de/advanced/api-endpoints#key-verifizierung) bereit, das meldet, ob der API-Key eines Requests gültig ist | `false`                |
 | `PID_FILE`           | Ort, an dem das laufende Gateway seine Prozess-ID für `gomodel --reload` ablegt. Eine Änderung erfordert einen Neustart | `data/gomodel.pid` neben einem `./data`-Verzeichnis, andernfalls das benutzerspezifische Datenverzeichnis |
 
@@ -207,6 +209,47 @@ andere verhindert den Start, ein leerer Wert behält den Standard. Nur danach
 ausgestellte Keys erhalten das neue Präfix. Bestehende Keys, auch solche unter
 einem früheren eigenen Präfix, funktionieren weiter und behalten ihren
 gekürzten Anzeigewert.
+
+#### Löschrichtlinie für API-Keys
+
+Ein deaktivierter verwalteter Key authentifiziert dauerhaft nicht mehr.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) legt fest,
+was mit seinem Eintrag geschieht:
+
+| Wert            | Eintrag im Speicher | Seite API Keys                          |
+| --------------- | ------------------- | --------------------------------------- |
+| `soft`          | bleibt              | unter **Inaktive anzeigen** aufgeführt  |
+| `soft-and-hide` | bleibt              | nicht aufgeführt                        |
+| `hard`          | wird entfernt       | verschwindet; die Aktion heißt **Löschen** |
+
+Behalten Sie den Standard `soft` für eine nachvollziehbare Key-Historie.
+`soft-and-hide` räumt das Dashboard auf, ohne diese Historie zu verlieren:
+`GET /admin/auth-keys` liefert ausgeblendete Keys weiterhin, und mit `soft`
+erscheinen sie wieder. Verwenden Sie `hard`, wenn widerrufene Keys nicht
+aufbewahrt werden dürfen. Jeder andere Wert verhindert den Start.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+Mit `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` entfernt den Key, und das Dashboard
+  bietet **Löschen** für jeden Key an, auch für früher deaktivierte oder
+  abgelaufene. Beim Einschalten der Richtlinie wird nichts von selbst entfernt.
+- Einträge in Nutzung und Request-Logs behalten die Key-ID, verlieren aber den
+  Namen.
+- Ein endgültig gelöschter [importierter LiteLLM-Key](/de/advanced/admin-endpoints)
+  hinterlässt keine Spur, sodass ein erneuter Import desselben Tokens ihn
+  wieder gültig macht. Ein Key, den der Import selbst deaktiviert
+  (`"enabled": false`), bleibt deshalb gespeichert.
+- Ohne Master-Key, `MASTER_KEY_DISABLED=true` oder eine
+  Authentifizierungserweiterung sorgen die gespeicherten Keys dafür, dass das
+  Gateway Zugangsdaten verlangt. In diesem Fall wird ein Key nur entfernt,
+  solange ein anderer, nicht deaktivierter Key existiert. Andernfalls wird er deaktiviert und
+  behalten, und ihn erneut zu löschen liefert `409 auth_key_last_key`. Um ihn
+  zu entfernen, erstellen Sie zuerst einen neuen Key oder setzen Sie
+  `GOMODEL_MASTER_KEY` und starten Sie das Gateway neu.
 
 #### HTTPS ausliefern
 
@@ -478,6 +521,7 @@ gespeicherte Logs sichtbar sind.
 | `USAGE_RESPONSE_COST_ENABLED`  | Gibt die Kosten, die GoModel für einen Request berechnet hat, an den Aufrufer zurück, sofern sie bekannt sind: `usage.cost` (Form von OpenRouter), dazu die Header `X-GoModel-Cost` und `X-GoModel-Cost-Currency` bei gepufferten Antworten. Erfordert `USAGE_ENABLED=true`. Siehe [Kosten in der Antwort](/de/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | Puffer im Arbeitsspeicher vor dem Schreiben                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Schreibintervall in Sekunden                      | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Sekunden, die das Gateway einen übersetzten Chat- oder Responses-Stream nach dem Trennen des Clients weiterliest, damit die vom Provider im letzten Event gemeldete Nutzung noch erfasst wird. Der Provider generiert währenddessen weiter, und der Stream wird nach Ablauf dieser Zeit seit dem Verbindungsabbruch beendet. Erfordert `USAGE_ENABLED=true`; Passthrough-Routen (`/p/{provider}/...`) werden nicht abgedeckt. `0` schließt den Provider-Stream zusammen mit dem Client, sodass solche Requests keine Nutzung erfassen | `0` |
 | `USAGE_RETENTION_DAYS`         | Automatisches Löschen nach N Tagen (0 = nie)         | `90`    |
 
 #### Budgets

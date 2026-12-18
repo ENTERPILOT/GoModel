@@ -61,6 +61,10 @@ BEDROCK_MANTLE_BASE_URL=us-west-2
 # Equivalent host: https://bedrock-mantle.us-west-2.api.aws
 ```
 
+A provider added in the dashboard without its own API key must use a region or
+an AWS Bedrock endpoint URL: the host's AWS credentials are not sent to any
+other endpoint.
+
 For an API-key or YAML configuration where the base URL is omitted, GoModel
 uses `BEDROCK_MANTLE_REGION`, then `AWS_REGION`, then `AWS_DEFAULT_REGION`, and
 finally `us-east-1`. With only IAM credentials, set

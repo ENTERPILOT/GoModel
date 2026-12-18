@@ -162,8 +162,9 @@ Ein Upstream kann eigene `usage.cost` melden: OpenRouter tut das, ein anderes Go
   | ---- | --- | ------------ |
   | `cost_details` | Usage-Objekt | OpenRouter (zum Beispiel `upstream_inference_cost`) |
   | `cost_in_usd_ticks` | Usage-Objekt | xAI |
+  | `cost_microdollars` | Usage-Objekt | TrustedRouter |
   | `cost` | Wurzel der Antwort oder des Events, neben `usage` | Eden AI |
-  | `cost`, `cost_details`, `cost_in_usd_ticks` | `usage.raw_usage`, worin eine Embeddings-Antwort und manche Streams Usage-Felder des Providers tragen | die oben genannten Provider |
+  | `cost`, `cost_details`, `cost_in_usd_ticks`, `cost_microdollars` | `usage.raw_usage`, worin eine Embeddings-Antwort und manche Streams Usage-Felder des Providers tragen | die oben genannten Provider |
 
   Das sind genau die Felder, aus denen GoModel die Kosten eines Providers für das Nutzungsprotokoll liest: Beides verwendet dieselbe Liste, ein Feld, das GoModel zu lesen lernt, wird also auch entfernt. Bei deaktivierten Aufschlägen werden sie unverändert durchgereicht. GoModel fügt nie eines davon hinzu.
 - **Ein Kostenfeld, das GoModel nicht kennt, kann nicht entfernt werden.** Ein Provider, der die Kosten eines Requests unter einem anderen Namen oder an anderer Stelle meldet, wird samt diesem Feld weitergeleitet, mit oder ohne Aufschläge. Prüfen Sie die Antworten eines Providers, der nicht in der Tabelle steht, bevor Sie ihn weiterverkaufen.

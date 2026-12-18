@@ -1,0 +1,115 @@
+---
+title: "Google Antigravity z GoModel"
+sidebarTitle: "Antigravity"
+description: "Kieruj ruch modeli z Google Antigravity CLI i Python SDK przez GoModel oraz połącz Antigravity App, IDE i CLI z GoModel MCP Proxy."
+icon: "sparkles"
+keywords: ["Antigravity", "Google Antigravity", "agy", "GOOGLE_GEMINI_BASE_URL", "MCP", "Python SDK", "GeminiAPIEndpoint", "agent kodujący"]
+---
+
+Google Antigravity integruje się z GoModel w trzech miejscach:
+
+- **Antigravity CLI (`agy`)** kieruje ruch modeli przez [Gemini API](/pl/advanced/gemini-api) (`/v1beta`) GoModel za pomocą zmiennych `GOOGLE_GEMINI_BASE_URL` i `GEMINI_API_KEY`.
+- **Antigravity App, IDE i CLI** łączą się z [MCP Proxy](/pl/features/mcp-gateway) GoModel przez Streamable HTTP, udostępniając serwery MCP przez jeden klucz bramy.
+- **Antigravity Python SDK (`google-antigravity`)** kieruje ruch modeli przez `/v1beta` Gemini API GoModel za pomocą `GeminiAPIEndpoint` (lub bez autoryzacji przez `LocalOpenAIAgentConfig` na `/v1`).
+
+<Note>
+  Desktopowa aplikacja **Antigravity App** nie obsługuje własnego bazowego adresu URL dla modeli (wbudowane ustawienie klucza Gemini kieruje zapytania bezpośrednio do Google). W aplikacji używaj MCP Proxy, a do routowania modeli przez GoModel użyj **Antigravity CLI** lub **Python SDK**.
+</Note>
+
+## 1. Kieruj Antigravity CLI (`agy`) przez GoModel
+
+Przepływ: `agy -> GoModel /v1beta -> Gemini / OpenAI / Anthropic / ...`
+
+1. Włącz tryb klucza Gemini API w `~/.gemini/antigravity-cli/settings.json`:
+
+```json ~/.gemini/antigravity-cli/settings.json
+{
+  "modelProvider": "gemini"
+}
+```
+
+2. Wyeksportuj klucz GoModel oraz adres bramy i uruchom `agy`:
+
+```bash
+export GEMINI_API_KEY="change-me"
+export GOOGLE_GEMINI_BASE_URL="http://localhost:8080"
+agy
+```
+
+`agy` pomija logowanie OAuth i wysyła zapytania na `/v1beta/models/{model}:streamGenerateContent?alt=sse`. Ponieważ GoModel tłumaczy zapytania Gemini API do swojego wspólnego pipeline'u, możesz kierować ruch do Gemini lub dowolnego innego dostawcy przez [modele wirtualne](/pl/features/virtual-models).
+
+## 2. Połącz Antigravity App, IDE lub CLI z GoModel MCP Proxy
+
+Przepływ: `Antigravity App / IDE / CLI -> GoModel /mcp -> serwery MCP`
+
+Mając zainstalowane CLI, dodaj GoModel jednym poleceniem (zapisuje `~/.gemini/config/mcp_config.json`, współdzielony przez App, IDE i CLI):
+
+```bash
+agy mcp add --header "Authorization: Bearer change-me" gomodel http://localhost:8080/mcp
+```
+
+Lub dodaj ręcznie do `~/.gemini/config/mcp_config.json` (globalnie) albo `.agents/mcp_config.json` (dla projektu):
+
+```json mcp_config.json
+{
+  "mcpServers": {
+    "gomodel": {
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer change-me"
+      }
+    }
+  }
+}
+```
+
+Dla zdalnego wdrożenia użyj `https://gomodel.example.com/mcp`. Aby udostępnić tylko jeden serwer zamiast całego katalogu, wskaż adres na `/mcp/<server-name>` (np. `http://localhost:8080/mcp/github`).
+
+## 3. Kieruj Antigravity Python SDK przez GoModel
+
+Przepływ: `Antigravity Python SDK -> GoModel /v1beta -> Gemini / OpenAI / Anthropic / ...`
+
+Użyj `LocalAgentConfig` z `GeminiAPIEndpoint` oraz opcjonalnie `McpStreamableHttpServer` dla MCP Proxy:
+
+```python agent.py
+import asyncio
+import os
+from google.antigravity import (
+    Agent,
+    GeminiAPIEndpoint,
+    LocalAgentConfig,
+    ModelTarget,
+    ModelType,
+    types,
+)
+
+api_key = os.environ["GOMODEL_API_KEY"]
+
+endpoint = GeminiAPIEndpoint(
+    base_url="http://localhost:8080",
+    api_key=api_key,
+)
+
+gomodel_mcp = types.McpStreamableHttpServer(
+    name="gomodel",
+    url="http://localhost:8080/mcp",
+    headers={"Authorization": f"Bearer {api_key}"},
+)
+
+config = LocalAgentConfig(
+    api_key=api_key,
+    models=[ModelTarget(name="gemini-2.5-flash", types=[ModelType.TEXT], endpoint=endpoint)],
+    mcp_servers=[gomodel_mcp],
+)
+
+async def main():
+    async with Agent(config=config) as agent:
+        response = await agent.chat("Reply with ok")
+        print(await response.text())
+
+asyncio.run(main())
+```
+
+<Tip>
+  Utwórz dedykowany klucz API w panelu GoModel (`API Keys -> Create API Key`) przypisany do własnego [user path](/pl/features/user-path), aby zastosować budżet lub limit zapytań zamiast używać `GOMODEL_MASTER_KEY`.
+</Tip>

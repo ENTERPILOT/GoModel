@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
@@ -40,8 +41,8 @@ func TestBalancer_SkipsDisabledTargets(t *testing.T) {
 		{name: "weighted round robin", vm: VirtualModel{Strategy: StrategyRoundRobin}},
 		// groq/llama is the cheapest target, so cost would pick it.
 		{name: "cost", vm: VirtualModel{Strategy: StrategyCost}},
-		{name: "adaptive", vm: VirtualModel{Strategy: StrategyAdaptive}, setup: func(svc *Service) {
-			svc.SetRouteSelector(&scriptedSelector{answer: "groq/llama"})
+		{name: "engine", vm: VirtualModel{Strategy: "intelligent"}, setup: func(svc *Service) {
+			svc.SetRouteEngines([]ext.RouteEngine{&scriptedEngine{strategy: "intelligent", primary: "groq/llama"}})
 		}},
 		{name: "plugin", vm: VirtualModel{Strategy: StrategyPlugin, StrategyPlugin: "lat"}, setup: func(svc *Service) {
 			svc.SetRouteResolver(&fakeResolver{strategy: &scriptedStrategy{answer: "groq/llama"}})
@@ -71,7 +72,7 @@ func TestBalancer_SkipsDisabledTargets(t *testing.T) {
 				assert.NotEqual(t, "groq/llama", got, "resolution[%d] chose the disabled target", i)
 				selector, err := core.ParseModelSelector(got, "")
 				require.NoError(t, err)
-				assert.NoError(t, svc.ValidateModelAccess(ctx, selector))
+				assert.NoError(t, svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector))
 			}
 		})
 	}
@@ -95,7 +96,7 @@ func TestBalancer_DisabledTargetFailsOverToNext(t *testing.T) {
 	}
 	chain := svc.ResolveFailovers(resolution, core.OperationChatCompletions)
 	require.Len(t, chain, 1)
-	assert.False(t, svc.AllowsModel(ctx, chain[0]))
+	assert.False(t, svc.AllowsModel(ctx, core.RequestedModelSelector{}, chain[0]))
 
 	// Re-enabling the model restores it as the primary.
 	err := svc.Upsert(ctx, VirtualModel{Source: "groq/llama", Enabled: true})
@@ -156,7 +157,7 @@ func TestBalancer_AllTargetsDisabledKeepsAccessError(t *testing.T) {
 		got := resolveForRequest(t, ctx, svc, "smart")
 		require.Equal(t, "groq/llama", got)
 
-		err := svc.ValidateModelAccess(ctx, core.ModelSelector{Provider: "groq", Model: "llama"})
+		err := svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, core.ModelSelector{Provider: "groq", Model: "llama"})
 		require.Error(t, err)
 		gatewayErr, ok := err.(*core.GatewayError)
 		require.True(t, ok)
@@ -170,7 +171,7 @@ func TestBalancer_AllTargetsDisabledKeepsAccessError(t *testing.T) {
 // in for an API key's model allowlist.
 type allowOnly map[string]bool
 
-func (a allowOnly) AllowsModel(_ context.Context, selector core.ModelSelector) bool {
+func (a allowOnly) AllowsModel(_ context.Context, selector core.ModelSelector, _ string) bool {
 	return a[selector.QualifiedModel()]
 }
 
@@ -206,7 +207,7 @@ func TestBalancer_SkipsDeniedTargets(t *testing.T) {
 
 		ctx := context.Background()
 		require.Equal(t, "groq/llama", resolveForRequest(t, ctx, svc, "smart"))
-		err := svc.ValidateModelAccess(ctx, core.ModelSelector{Provider: "groq", Model: "llama"})
+		err := svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, core.ModelSelector{Provider: "groq", Model: "llama"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not available for this API key")
 	})
@@ -222,7 +223,7 @@ func TestService_DirectRequestForDisabledModelStillFails(t *testing.T) {
 	sel, changed, err := svc.ResolveModelForUserPath(ctx, core.NewRequestedModelSelector("groq/llama", ""))
 	require.NoError(t, err)
 	require.False(t, changed)
-	assert.Error(t, svc.ValidateModelAccess(ctx, sel))
+	assert.Error(t, svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, sel))
 }
 
 func TestChain_DisabledLeafIgnoredForRouting(t *testing.T) {

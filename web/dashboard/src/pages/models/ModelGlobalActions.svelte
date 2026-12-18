@@ -15,10 +15,10 @@
 </script>
 
 <div class="alias-actions-cell model-list-actions">
-  {#if virtualModels.virtualModelsAvailable}
+  {#if virtualModels.editable}
     <AccessToggle row={virtualModels.globalScopeRow} />
   {/if}
-  {#if pricingOverrides.modelPricingOverridesAvailable}
+  {#if pricingOverrides.editable}
     <TableActionButton
       label={pricingOverrides.modelPricingButtonLabel(m.models_global_pricing(), pricingOverrides.hasGlobalPricingOverride())}
       class="table-icon-btn {pricingOverrides.modelPricingButtonClass(pricingOverrides.hasGlobalPricingOverride())}"
@@ -27,7 +27,7 @@
       <Icon icon={CircleDollarSign} class="table-icon-svg" />
     </TableActionButton>
   {/if}
-  {#if virtualModels.virtualModelsAvailable}
+  {#if virtualModels.editable}
     <TableActionButton
       label={modelOverrideEditButtonLabel(m.models_global_access(), virtualModels.hasGlobalModelOverride())}
       class="table-icon-btn {modelOverrideEditButtonClass(virtualModels.hasGlobalModelOverride())}"

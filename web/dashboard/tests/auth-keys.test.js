@@ -2,24 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  apiAccessEntryPrivileged,
+  apiAccessGroupState,
   authKeyActive,
   authKeyDeactivated,
   authKeyExpired,
   authKeyUnderPath,
   authKeyUserPathValidationError,
+  apiAccessLimitsTitle,
+  buildAPIAccess,
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
   defaultAuthKeyForm,
   duplicateNameWarning,
   filterAuthKeys,
+  grantableAPIAccessGroups,
   labelChipStyle,
   lastUsedCellState,
   labelColor,
+  listedAuthKeys,
   normalizeAuthKeyUserPath,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
   retentionDaysFromConfig,
   sortAuthKeys,
+  splitAPIAccess,
 } from "../src/pages/auth-keys/authKeysLogic.js";
 
 const NOW = Date.parse("2026-07-25T12:00:00Z");
@@ -56,34 +63,114 @@ test("buildCreateAuthKeyPayload omits expires_at when no date is selected", () =
   assert.equal("expires_at" in payload, false);
 });
 
-test("buildCreateAuthKeyPayload sends dashboard_access only when granted", () => {
-  const granted = buildCreateAuthKeyPayload({
-    ...defaultAuthKeyForm(),
-    name: "ops",
-    dashboard_access: true,
-  });
-  assert.equal(granted.payload.dashboard_access, true);
+test("buildCreateAuthKeyPayload sends the API access the form selects", () => {
+  const standard = buildCreateAuthKeyPayload({ ...defaultAuthKeyForm(), name: "ci-deploy" });
+  assert.deepEqual(standard.payload.api_access, ["standard"]);
+  assert.equal("dashboard_access" in standard.payload, false);
+  assert.equal("passthrough_access" in standard.payload, false);
 
-  const denied = buildCreateAuthKeyPayload({
+  const seat = buildCreateAuthKeyPayload({
     ...defaultAuthKeyForm(),
-    name: "ci-deploy",
+    name: "seat",
+    api_access_groups: [],
+    api_access_patterns: "post  /p/openrouter/v1/chat/completions\n",
   });
-  assert.equal(denied.payload.dashboard_access, undefined);
+  assert.deepEqual(seat.payload.api_access, ["post /p/openrouter/v1/chat/completions"]);
+
+  const empty = buildCreateAuthKeyPayload({ ...defaultAuthKeyForm(), name: "none", api_access_groups: [] });
+  assert.equal(empty.payload, undefined);
+  assert.match(empty.error, /at least one group/);
 });
 
-test("buildCreateAuthKeyPayload sends passthrough_access only when granted", () => {
-  const granted = buildCreateAuthKeyPayload({
-    ...defaultAuthKeyForm(),
-    name: "proxy",
-    passthrough_access: true,
-  });
-  assert.equal(granted.payload.passthrough_access, true);
+test("buildAPIAccess orders groups, drops what standard covers, and keeps patterns as written", () => {
+  assert.deepEqual(buildAPIAccess(["admin", "openai", "standard", "passthrough"], "").access, [
+    "standard",
+    "passthrough",
+    "admin",
+  ]);
+  assert.deepEqual(buildAPIAccess(["info", "openai"], " /v1/files/* \n\nGET /v1/batches/*\n/v1/files/*").access, [
+    "openai",
+    "/v1/files/*",
+    "GET /v1/batches/*",
+  ]);
+  assert.deepEqual(buildAPIAccess(["info"], "/v1/files/*").access, ["info", "/v1/files/*"]);
+  assert.deepEqual(buildAPIAccess(undefined, "/v1/embeddings").access, ["/v1/embeddings"]);
+});
 
-  const denied = buildCreateAuthKeyPayload({
-    ...defaultAuthKeyForm(),
-    name: "ci-deploy",
-  });
-  assert.equal(denied.payload.passthrough_access, undefined);
+test("buildAPIAccess rejects a line that is not a pattern, so a group cannot be typed in", () => {
+  for (const line of ["admin", "passthrough", "v1/models", "GET", "POST /v1/a b", "GET POST /v1/models"]) {
+    const built = buildAPIAccess(["standard"], line);
+    assert.equal(built.access, undefined, line);
+    assert.match(built.error, /is not an endpoint pattern/, line);
+  }
+});
+
+test("buildAPIAccess takes an empty list only where one is optional", () => {
+  assert.match(buildAPIAccess([], "").error, /Select at least one group/);
+  assert.deepEqual(buildAPIAccess([], " \n", { optional: true }), { access: [] });
+  assert.match(buildAPIAccess([], "embeddings", { optional: true }).error, /is not an endpoint pattern/);
+});
+
+test("apiAccessLimitsTitle lists each limiting path with its entries", () => {
+  assert.equal(apiAccessLimitsTitle(undefined), "");
+  assert.equal(
+    apiAccessLimitsTitle([
+      { user_path: "/", api_access: ["standard"] },
+      { user_path: "/team", api_access: ["openai", "POST /v1beta/models/*"] },
+    ]),
+    "/: standard\n/team: openai, POST /v1beta/models/*",
+  );
+});
+
+test("splitAPIAccess is the inverse of buildAPIAccess for a canonical list", () => {
+  const access = ["standard", "admin", "POST /p/openrouter/v1/chat/completions", "/v1/files/*"];
+  const { groups, patterns } = splitAPIAccess(access);
+  assert.deepEqual(groups, ["standard", "admin"]);
+  assert.equal(patterns, "POST /p/openrouter/v1/chat/completions\n/v1/files/*");
+  assert.deepEqual(buildAPIAccess(groups, patterns).access, access);
+  assert.deepEqual(splitAPIAccess(undefined), { groups: [], patterns: "" });
+});
+
+test("apiAccessEntryPrivileged marks the admin and passthrough groups and patterns below /p", () => {
+  for (const entry of ["admin", "passthrough", "/p/*", "POST /p/openrouter/v1/chat/completions", "/p"]) {
+    assert.equal(apiAccessEntryPrivileged(entry), true, entry);
+  }
+  for (const entry of ["standard", "openai", "info", "/v1/files/*", "GET /proxy/x", "/v1/p/x"]) {
+    assert.equal(apiAccessEntryPrivileged(entry), false, entry);
+  }
+});
+
+test("apiAccessGroupState offers the privileged groups only to a credential that may grant them", () => {
+  const none = {};
+  const onPath = { onPath: true };
+  const global = { onPath: true, global: true };
+
+  // Ordinary groups are always offered; standard ticks the ones it covers.
+  assert.equal(apiAccessGroupState("openai", [], [], none), "open");
+  assert.equal(apiAccessGroupState("standard", ["standard"], [], none), "open");
+  assert.equal(apiAccessGroupState("openai", ["standard"], [], none), "covered");
+  assert.equal(apiAccessGroupState("passthrough", ["standard"], [], none), "hidden");
+
+  // Admin takes keys:grant_access over the key's path, to add or to remove.
+  assert.equal(apiAccessGroupState("admin", [], [], none), "hidden");
+  assert.equal(apiAccessGroupState("admin", [], [], onPath), "open");
+  assert.equal(apiAccessGroupState("admin", ["admin"], ["admin"], none), "locked");
+  assert.equal(apiAccessGroupState("admin", ["admin"], ["admin"], onPath), "open");
+
+  // Passthrough takes the whole gateway to add, the key's path to remove.
+  assert.equal(apiAccessGroupState("passthrough", [], [], onPath), "hidden");
+  assert.equal(apiAccessGroupState("passthrough", [], [], global), "open");
+  assert.equal(apiAccessGroupState("passthrough", ["passthrough"], ["passthrough"], none), "locked");
+  assert.equal(apiAccessGroupState("passthrough", ["passthrough"], ["passthrough"], onPath), "open");
+});
+
+test("grantableAPIAccessGroups drops privileged groups the credential may not hand out", () => {
+  const ticked = ["standard", "passthrough", "admin"];
+  assert.deepEqual(grantableAPIAccessGroups(ticked, [], {}), ["standard"]);
+  assert.deepEqual(grantableAPIAccessGroups(ticked, [], { onPath: true }), ["standard", "admin"]);
+  assert.deepEqual(grantableAPIAccessGroups(ticked, [], { onPath: true, global: true }), ticked);
+  // What the key already holds is kept, so saving does not take it away.
+  assert.deepEqual(grantableAPIAccessGroups(ticked, ["passthrough", "admin"], {}), ticked);
 });
 
 test("buildCreateAuthKeyPayload normalizes user paths before sending them", () => {
@@ -385,4 +472,21 @@ test("retentionDaysFromConfig yields null for unknown or invalid values", () => 
   assert.equal(retentionDaysFromConfig(""), null);
   assert.equal(retentionDaysFromConfig("abc"), null);
   assert.equal(retentionDaysFromConfig("-5"), null);
+});
+
+test("listedAuthKeys hides deactivated keys only under the soft-and-hide policy", () => {
+  const keys = [
+    authKey({ id: "live" }),
+    authKey({ id: "expired", active: false, expires_at: "2026-07-01T00:00:00Z" }),
+    authKey({ id: "revoked", active: false, enabled: false, deactivated_at: "2026-07-01T00:00:00Z" }),
+  ];
+  const ids = (policy) => listedAuthKeys(keys, policy).map((k) => k.id);
+
+  assert.deepEqual(ids(""), ["live", "expired", "revoked"]);
+  assert.deepEqual(ids("soft"), ["live", "expired", "revoked"]);
+  assert.deepEqual(ids("hard"), ["live", "expired", "revoked"]);
+  // An expired key was never deleted, so it stays behind "Show inactive".
+  assert.deepEqual(ids("soft-and-hide"), ["live", "expired"]);
+  assert.equal(countInactiveAuthKeys(listedAuthKeys(keys, "soft-and-hide"), NOW), 1);
+  assert.deepEqual(listedAuthKeys(null, "soft-and-hide"), []);
 });

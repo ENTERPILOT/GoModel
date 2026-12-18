@@ -58,7 +58,7 @@ func (p *Provider) realtimeHTTPTarget(ctx context.Context, req *core.RealtimeReq
 	if err != nil {
 		return nil, err
 	}
-	return &core.RealtimeHTTPTarget{URL: target, Headers: p.realtimeAuthHeaders(ctx)}, nil
+	return &core.RealtimeHTTPTarget{URL: target, Headers: p.realtimeAuthHeaders(ctx), HTTPClient: p.compat.HTTPClient()}, nil
 }
 
 func (p *Provider) realtimeAuthHeaders(ctx context.Context) http.Header {

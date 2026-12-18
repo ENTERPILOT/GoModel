@@ -34,6 +34,9 @@ type Authentication struct {
 	// Core normalizes safe identifiers and records "extension" when it is empty
 	// or invalid.
 	Method string
+	// AdminAccess narrows the identity to named admin permissions. Nil keeps
+	// every permission over UserPath, which DashboardAccess still gates.
+	AdminAccess *AdminAccess
 }
 
 // RequestAuthenticator authenticates requests using a mechanism other than
@@ -82,6 +85,7 @@ type AuthenticationEventRecorderAware interface {
 // context. Core calls this after accepting an authenticator result.
 func WithAuthentication(ctx context.Context, authentication Authentication) context.Context {
 	authentication.Labels = slices.Clone(authentication.Labels)
+	authentication.AdminAccess = authentication.AdminAccess.Clone()
 	return context.WithValue(ctx, authenticationContextKey{}, authentication)
 }
 
@@ -100,5 +104,6 @@ func AuthenticationFromContext(ctx context.Context) (Authentication, bool) {
 	}
 	authentication, ok := ctx.Value(authenticationContextKey{}).(Authentication)
 	authentication.Labels = slices.Clone(authentication.Labels)
+	authentication.AdminAccess = authentication.AdminAccess.Clone()
 	return authentication, ok
 }

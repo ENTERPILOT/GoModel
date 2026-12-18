@@ -48,6 +48,14 @@ kredytowym klienta. Wpisy użycia, które nigdy nie zostają zapisane, bo bufor
 liczone w `gomodel_usage_entries_dropped_total`, i nigdy nie trafiają do
 budżetu.
 
+Stream, z którym klient rozłączy się przed ostatnim zdarzeniem providera,
+również nie zapisuje użycia, bo to zdarzenie je przekazuje, więc jego koszt
+nigdy nie trafia do budżetu. Ustaw `USAGE_STREAM_DISCONNECT_GRACE` (domyślnie
+`0`, wyłączone), aby kontynuować odczyt tłumaczonych streamów czatu i Responses
+przez maksymalnie tyle sekund po rozłączeniu klienta: provider generuje dalej,
+a użycie zostaje zapisane, jeśli provider prześle je przed upływem tego czasu.
+Trasy passthrough (`/p/{provider}/...`) nie są objęte.
+
 ## Włącz budżety
 
 Budżety są domyślnie włączone:

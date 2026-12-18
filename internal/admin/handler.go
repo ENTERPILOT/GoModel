@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
@@ -42,6 +44,8 @@ type Handler struct {
 	pricingResolver     usage.PricingResolver
 	billing             usage.Billing
 	authKeys            *authkeys.Service
+	keyPolicy           ext.KeyPolicy
+	keyPolicyMu         sync.Mutex
 	users               *users.Service
 	virtualModels       *virtualmodels.Service
 	mcpServers          MCPServerAdmin
@@ -78,6 +82,7 @@ const (
 	DashboardConfigLoggingEnabled       = "LOGGING_ENABLED"
 	DashboardConfigLoggingRetentionDays = "LOGGING_RETENTION_DAYS"
 	DashboardConfigUsageEnabled         = "USAGE_ENABLED"
+	DashboardConfigUsageRetentionDays   = "USAGE_RETENTION_DAYS"
 	DashboardConfigBudgetsEnabled       = "BUDGETS_ENABLED"
 	DashboardConfigRateLimitsEnabled    = "RATE_LIMITS_ENABLED"
 	DashboardConfigQuotaTemplates       = "PER_CHILD_QUOTAS_ENABLED"
@@ -94,6 +99,7 @@ const (
 	DashboardConfigMCPEnabled           = "MCP_ENABLED"
 	DashboardConfigMCPToolDiscovery     = "MCP_TOOL_DISCOVERY"
 	DashboardConfigVMStrategies         = "VIRTUAL_MODEL_STRATEGIES"
+	DashboardConfigExtensionCaps        = "EXTENSION_CAPABILITIES"
 	DashboardConfigUserPathHeader       = "USER_PATH_HEADER"
 	DashboardConfigLicenseBadge         = "LICENSE_BADGE"
 	DashboardConfigLicenseTrial         = "LICENSE_TRIAL"
@@ -113,6 +119,7 @@ type DashboardConfigResponse struct {
 	LoggingEnabled        string `json:"LOGGING_ENABLED,omitempty"`
 	LoggingRetentionDays  string `json:"LOGGING_RETENTION_DAYS,omitempty"`
 	UsageEnabled          string `json:"USAGE_ENABLED,omitempty"`
+	UsageRetentionDays    string `json:"USAGE_RETENTION_DAYS,omitempty"`
 	BudgetsEnabled        string `json:"BUDGETS_ENABLED,omitempty"`
 	RateLimitsEnabled     string `json:"RATE_LIMITS_ENABLED,omitempty"`
 	QuotaTemplatesEnabled string `json:"PER_CHILD_QUOTAS_ENABLED,omitempty"`
@@ -135,14 +142,19 @@ type DashboardConfigResponse struct {
 	// ("off" or "search"), so the dashboard can show how clients see tools.
 	MCPToolDiscovery string `json:"MCP_TOOL_DISCOVERY,omitempty"`
 	// VirtualModelStrategies is the comma-separated list of load-balancing
-	// strategies this deployment supports. "adaptive" appears only when a
-	// route-selector extension is registered, so the dashboard never offers
-	// a strategy that would silently fall back to round robin.
+	// strategies this deployment supports, including any registered
+	// ext.RouteEngine strategies and routing-strategy plugins.
 	VirtualModelStrategies string `json:"VIRTUAL_MODEL_STRATEGIES,omitempty"`
+	// ExtensionCapabilities is the comma-separated list of enabled ext.Capability
+	// names reported by registered extensions.
+	ExtensionCapabilities string `json:"EXTENSION_CAPABILITIES,omitempty"`
 	// UserPathHeader is the canonical name of the inbound header the gateway
 	// reads user paths from (server.user_path_header), so the Playground sends
 	// the header this deployment actually honors.
 	UserPathHeader string `json:"USER_PATH_HEADER,omitempty"`
+	// APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API
+	// Keys page hides deactivated keys or offers a permanent delete to match.
+	APIKeyDeletionPolicy string `json:"API_KEY_DELETION_POLICY,omitempty"`
 	// The license a distribution registered (ext.License), so the sidebar
 	// shows its badge and the days left. Times are RFC 3339 in UTC, windows
 	// whole days; all are empty for open-source builds.
@@ -327,6 +339,29 @@ func WithAuthKeys(service *authkeys.Service) Option {
 	}
 }
 
+// WithKeyPolicy installs an extension key policy consulted on auth key creation.
+func WithKeyPolicy(policy ext.KeyPolicy) Option {
+	return func(h *Handler) {
+		if isNilInterface(policy) {
+			policy = nil
+		}
+		h.keyPolicy = policy
+	}
+}
+
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // WithUsers enables user (user-path) access policy administration endpoints.
 func WithUsers(service *users.Service) Option {
 	return func(h *Handler) {
@@ -490,6 +525,7 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		LoggingEnabled:         strings.TrimSpace(values.LoggingEnabled),
 		LoggingRetentionDays:   strings.TrimSpace(values.LoggingRetentionDays),
 		UsageEnabled:           strings.TrimSpace(values.UsageEnabled),
+		UsageRetentionDays:     strings.TrimSpace(values.UsageRetentionDays),
 		BudgetsEnabled:         strings.TrimSpace(values.BudgetsEnabled),
 		RateLimitsEnabled:      strings.TrimSpace(values.RateLimitsEnabled),
 		QuotaTemplatesEnabled:  strings.TrimSpace(values.QuotaTemplatesEnabled),
@@ -506,7 +542,9 @@ func normalizeDashboardRuntimeConfig(values DashboardConfigResponse) DashboardCo
 		MCPEnabled:             strings.TrimSpace(values.MCPEnabled),
 		MCPToolDiscovery:       strings.TrimSpace(values.MCPToolDiscovery),
 		VirtualModelStrategies: strings.TrimSpace(values.VirtualModelStrategies),
+		ExtensionCapabilities:  strings.TrimSpace(values.ExtensionCapabilities),
 		UserPathHeader:         strings.TrimSpace(values.UserPathHeader),
+		APIKeyDeletionPolicy:   strings.TrimSpace(values.APIKeyDeletionPolicy),
 		LicenseBadge:           strings.TrimSpace(values.LicenseBadge),
 		LicenseTrial:           strings.TrimSpace(values.LicenseTrial),
 		LicenseExpiresAt:       strings.TrimSpace(values.LicenseExpiresAt),

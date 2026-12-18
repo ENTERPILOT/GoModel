@@ -731,6 +731,17 @@
       },
       "object": "model",
       "owned_by": "google"
+    },
+    {
+      "created": 0,
+      "id": "gemini-3.5-live-translate-preview",
+      "metadata": {
+        "context_window": 16384,
+        "description": "Gemini 3.5 Live Translate Preview",
+        "display_name": "Gemini 3.5 Live Translate Preview"
+      },
+      "object": "model",
+      "owned_by": "google"
     }
   ],
   "object": "list"

@@ -7,9 +7,11 @@ import (
 
 var responsesDoneMarker = []byte("data: [DONE]\n\n")
 
-var responsesDoneLine = []byte("data: [DONE]")
+// responsesDoneLines are the spellings of the terminal marker line. SSE allows
+// the field name with or without a space before the value.
+var responsesDoneLines = [][]byte{[]byte("data: [DONE]"), []byte("data:[DONE]")}
 
-var responsesDataPrefix = []byte("data: ")
+var responsesDataPrefix = []byte("data:")
 
 var responsesCompletionPatterns = [][]byte{
 	[]byte(`"type":"response.completed"`),
@@ -127,11 +129,12 @@ func (w *responsesDoneWrapper) processLine(line []byte) {
 		return
 	}
 
-	if w.completedEventReadyForDone && (!w.currentLineAtEventBoundary || !bytes.Equal(line, responsesDoneLine)) {
+	isDone := w.currentLineAtEventBoundary && isDoneLine(line)
+	if w.completedEventReadyForDone && !isDone {
 		w.completedEventReadyForDone = false
 	}
 
-	if w.currentLineAtEventBoundary && bytes.Equal(line, responsesDoneLine) {
+	if isDone {
 		w.sawDone = true
 	}
 
@@ -168,21 +171,39 @@ func (w *responsesDoneWrapper) synthesizeDoneSuffix() []byte {
 		return nil
 	}
 
-	if !w.currentLineAtEventBoundary || !isDoneLinePrefix(w.lineBuf) {
+	if !w.currentLineAtEventBoundary {
 		return nil
 	}
 
-	suffix := append([]byte(nil), responsesDoneLine[len(w.lineBuf):]...)
+	rest, ok := doneLineRemainder(w.lineBuf)
+	if !ok {
+		return nil
+	}
+
+	suffix := append([]byte(nil), rest...)
 	suffix = append(suffix, '\n', '\n')
 	return suffix
 }
 
-func isDoneLinePrefix(line []byte) bool {
-	if len(line) > len(responsesDoneLine) {
-		return false
+func isDoneLine(line []byte) bool {
+	for _, done := range responsesDoneLines {
+		if bytes.Equal(line, done) {
+			return true
+		}
 	}
 
-	return bytes.Equal(line, responsesDoneLine[:len(line)])
+	return false
+}
+
+// doneLineRemainder returns what a truncated terminal marker line still lacks.
+func doneLineRemainder(line []byte) ([]byte, bool) {
+	for _, done := range responsesDoneLines {
+		if bytes.HasPrefix(done, line) {
+			return done[len(line):], true
+		}
+	}
+
+	return nil, false
 }
 
 func isCompletedDataLine(line []byte) bool {

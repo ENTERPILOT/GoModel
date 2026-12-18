@@ -47,11 +47,11 @@ func TestService_PolicyGatesAccess(t *testing.T) {
 	selector := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
 
 	// No user path on the request -> access denied.
-	require.Error(t, svc.ValidateModelAccess(ctx, selector))
+	require.Error(t, svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector))
 
 	// Matching ancestor user path -> allowed.
 	allowedCtx := core.WithEffectiveUserPath(ctx, "/team/alice")
-	err = svc.ValidateModelAccess(allowedCtx, selector)
+	err = svc.ValidateModelAccess(allowedCtx, core.RequestedModelSelector{}, selector)
 	require.NoError(t, err)
 }
 
@@ -66,8 +66,8 @@ func TestService_DisabledPolicyTurnsModelOff(t *testing.T) {
 	selector := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
 	state := svc.EffectiveState(selector)
 	require.False(t, state.Enabled)
-	require.False(t, svc.AllowsModel(ctx, selector))
-	require.Error(t, svc.ValidateModelAccess(ctx, selector))
+	require.False(t, svc.AllowsModel(ctx, core.RequestedModelSelector{}, selector))
+	require.Error(t, svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector))
 }
 
 func TestService_EnabledPolicyEmptyUserPathsAllowsAll(t *testing.T) {
@@ -79,8 +79,8 @@ func TestService_EnabledPolicyEmptyUserPathsAllowsAll(t *testing.T) {
 	require.NoError(t, err)
 
 	selector := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
-	require.True(t, svc.AllowsModel(ctx, selector))
-	err = svc.ValidateModelAccess(ctx, selector)
+	require.True(t, svc.AllowsModel(ctx, core.RequestedModelSelector{}, selector))
+	err = svc.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector)
 	require.NoError(t, err)
 }
 

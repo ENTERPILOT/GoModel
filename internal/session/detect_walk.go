@@ -23,9 +23,10 @@ const (
 	fieldTools
 	fieldMessages
 	fieldInput
+	fieldPreviousResponse
 )
 
-var contentFields = []string{"model", "system", "instructions", "tools", "messages", "input"}
+var contentFields = []string{"model", "system", "instructions", "tools", "messages", "input", "previous_response_id"}
 
 // maxBodyFields bounds the members collected in one walk so they fit a stack
 // array; rules beyond it fall back to a full gjson query.

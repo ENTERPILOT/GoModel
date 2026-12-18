@@ -27,6 +27,7 @@ type mongoCredentialDocument struct {
 	ServiceAccountJSONBase64 string    `bson:"service_account_json_base64,omitempty"`
 	GCPScope                 string    `bson:"gcp_scope,omitempty"`
 	ProxyURL                 string    `bson:"proxy_url,omitempty"`
+	APIKeyProxyURLs          []string  `bson:"api_key_proxy_urls,omitempty"`
 	Models                   []string  `bson:"models,omitempty"`
 	ModelsMode               string    `bson:"models_mode,omitempty"`
 	SessionStickyKeys        *bool     `bson:"session_sticky_keys,omitempty"`
@@ -117,6 +118,7 @@ func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProvide
 			"service_account_json_base64": cred.ServiceAccountJSONBase64,
 			"gcp_scope":                   cred.GCPScope,
 			"proxy_url":                   cred.ProxyURL,
+			"api_key_proxy_urls":          cred.APIKeyProxyURLs,
 			"models":                      cred.Models,
 			"models_mode":                 cred.ModelsMode,
 			"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
@@ -156,12 +158,14 @@ func (s *MongoDBCredentialStore) swapSecrets(ctx context.Context, current, next 
 		"service_account_json":        mongoStringMatch(current.ServiceAccountJSON),
 		"service_account_json_base64": mongoStringMatch(current.ServiceAccountJSONBase64),
 		"proxy_url":                   mongoStringMatch(current.ProxyURL),
+		"api_key_proxy_urls":          mongoListMatch(current.APIKeyProxyURLs),
 	}
 	update := bson.M{"$set": bson.M{
 		"api_keys":                    next.APIKeys,
 		"service_account_json":        next.ServiceAccountJSON,
 		"service_account_json_base64": next.ServiceAccountJSONBase64,
 		"proxy_url":                   next.ProxyURL,
+		"api_key_proxy_urls":          next.APIKeyProxyURLs,
 	}}
 	result, err := s.collection.UpdateOne(ctx, filter, update)
 	if err != nil {
@@ -217,6 +221,9 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 	}
 	if len(doc.APIKeys) > 0 {
 		cred.APIKeys = append([]string(nil), doc.APIKeys...)
+	}
+	if len(doc.APIKeyProxyURLs) > 0 {
+		cred.APIKeyProxyURLs = append([]string(nil), doc.APIKeyProxyURLs...)
 	}
 	if len(doc.Models) > 0 {
 		cred.Models = append([]string(nil), doc.Models...)

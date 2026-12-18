@@ -262,6 +262,15 @@ func (e *exporter) walk(path string, v, def reflect.Value, node *yaml.Node, clas
 		e.walkUntyped(path, node, class == exportSecret)
 		return
 	}
+	// A value that writes itself as another, as a proxy written as a URL or
+	// as a list does, is walked as what it wrote.
+	if marshaler, ok := v.Interface().(yaml.Marshaler); ok {
+		written, err := marshaler.MarshalYAML()
+		if err != nil {
+			return
+		}
+		v, def = reflect.ValueOf(written), reflect.Value{}
+	}
 	switch node.Kind {
 	case yaml.ScalarNode:
 		if v.Kind() == reflect.String {

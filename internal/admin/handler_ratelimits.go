@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/ratelimit"
 )
@@ -86,7 +87,7 @@ func (h *Handler) UpsertRateLimit(c *echo.Context) error {
 	if err := h.rateLimits.UpsertRules(c.Request().Context(), []ratelimit.Rule{item}); err != nil {
 		return handleError(c, rateLimitServiceError("failed to save rate limit rule", err))
 	}
-	return h.ListRateLimits(c)
+	return respondAsReader(c, ext.AdminRateLimitsRead, h.ListRateLimits)
 }
 
 // DeleteRateLimit handles DELETE /admin/rate-limits.
@@ -122,7 +123,7 @@ func (h *Handler) DeleteRateLimit(c *echo.Context) error {
 	if err := h.rateLimits.DeleteRule(c.Request().Context(), scope, subject, periodSeconds); err != nil {
 		return handleError(c, rateLimitServiceError("failed to delete rate limit rule", err))
 	}
-	return h.ListRateLimits(c)
+	return respondAsReader(c, ext.AdminRateLimitsRead, h.ListRateLimits)
 }
 
 // ResetRateLimit handles POST /admin/rate-limits/reset-one.
@@ -156,7 +157,7 @@ func (h *Handler) ResetRateLimit(c *echo.Context) error {
 	if err := h.rateLimits.ResetRule(c.Request().Context(), scope, subject, periodSeconds); err != nil {
 		return handleError(c, rateLimitServiceError("failed to reset rate limit rule", err))
 	}
-	return h.ListRateLimits(c)
+	return respondAsReader(c, ext.AdminRateLimitsRead, h.ListRateLimits)
 }
 
 // ResetRateLimits handles POST /admin/rate-limits/reset.

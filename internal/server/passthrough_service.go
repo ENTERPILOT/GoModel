@@ -30,7 +30,7 @@ func (s *passthroughService) validatePassthroughAccess(ctx context.Context, info
 		return nil
 	}
 	if selector, ok := passthroughAccessSelector(s.provider, info); ok {
-		return s.modelAuthorizer.ValidateModelAccess(ctx, selector)
+		return s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector)
 	}
 	return s.modelAuthorizer.ValidateProviderAccess(ctx, info.ProviderName)
 }
@@ -72,6 +72,7 @@ func (s *passthroughService) ProviderPassthrough(c *echo.Context) error {
 		Stream:          info.Stream,
 		StreamUncertain: info.StreamUncertain,
 		Body:            c.Request().Body,
+		ContentLength:   c.Request().ContentLength,
 		Headers:         buildPassthroughHeaders(ctx, c.Request().Header),
 		ProviderName:    providerName,
 	})

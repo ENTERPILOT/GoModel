@@ -412,6 +412,53 @@ func TestSQLStoreWriteBatchCommitsEntriesWithTheirAttempts(t *testing.T) {
 	})
 }
 
+// PostgreSQL rejects NUL bytes and invalid UTF-8 in text and the \u0000
+// escape in JSON; an authenticated request can carry any of them, and none
+// may cost the entry or the rest of its batch.
+func TestSQLStoreWriteBatchStoresUnstorableText(t *testing.T) {
+	runSQLStoreTest(t, 0, func(t *testing.T, store *SQLStore, db sqlx.DB) {
+		ctx := context.Background()
+		now := time.Unix(1700000000, 0).UTC()
+		odd := testLogEntry("odd", now)
+		odd.ResolvedModel = "gpt\x00-4o\xff"
+		odd.Data.RequestBody = map[string]any{"prompt": "a\x00b"}
+		odd.Data.Attempts = []AttemptSnapshot{{Seq: 1, Kind: AttemptKindFailover, ErrorMessage: "bad\x00byte"}}
+
+		require.NoError(t, store.WriteBatch(ctx, []*LogEntry{testLogEntry("plain", now), odd}))
+
+		var count int
+		require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_logs`).Scan(&count))
+		assert.Equal(t, 2, count)
+		require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_log_attempts`).Scan(&count))
+		assert.Equal(t, 1, count)
+	})
+}
+
+// One entry the database still refuses fails alone; the rest of its chunk is
+// stored and the error names only that entry.
+func TestSQLStoreWriteBatchIsolatesFailingEntry(t *testing.T) {
+	runSQLStoreTest(t, 0, func(t *testing.T, store *SQLStore, db sqlx.DB) {
+		ctx := context.Background()
+		now := time.Unix(1700000000, 0).UTC()
+		// Without the attempts table only an entry that has attempts fails.
+		store.indexBuild.Wait()
+		_, err := db.Exec(ctx, `DROP TABLE request_log_attempts`)
+		require.NoError(t, err)
+
+		withAttempt := testLogEntry("with-attempt", now)
+		withAttempt.Data.Attempts = []AttemptSnapshot{{Seq: 1, Kind: AttemptKindFailover}}
+		err = store.WriteBatch(ctx, []*LogEntry{testLogEntry("before", now), withAttempt, testLogEntry("after", now)})
+
+		var failed *FailedEntriesError
+		require.ErrorAs(t, err, &failed)
+		assert.Equal(t, []string{"with-attempt"}, failed.FailedIDs)
+		require.ErrorIs(t, err, ErrPartialWrite)
+		var count int
+		require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_logs`).Scan(&count))
+		assert.Equal(t, 2, count)
+	})
+}
+
 // An interrupted CREATE INDEX CONCURRENTLY leaves an invalid index; the next
 // start must replace it rather than keep the unusable one.
 func TestBuildIndexConcurrentlyRebuildsInvalidIndex(t *testing.T) {
@@ -515,4 +562,23 @@ func TestRebuildingInterruptedIndexKeepsRequestLogsWritable(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSQLStoreWriteBatchNamesEveryEntryWhenCanceled(t *testing.T) {
+	runSQLStoreTest(t, 0, func(t *testing.T, store *SQLStore, _ sqlx.DB) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		now := time.Unix(1700000000, 0).UTC()
+
+		err := store.WriteBatch(ctx, []*LogEntry{testLogEntry("a", now), testLogEntry("b", now)})
+
+		var failed *FailedEntriesError
+		require.ErrorAs(t, err, &failed)
+		assert.Equal(t, []string{"a", "b"}, failed.FailedIDs)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestFailedEntriesErrorWithoutCauses(t *testing.T) {
+	assert.Equal(t, ErrPartialWrite.Error(), (&FailedEntriesError{}).Error())
 }

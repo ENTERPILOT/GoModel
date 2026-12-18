@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -854,6 +855,108 @@ func TestAdminDashboard_SkipsAuth(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
+// A browser opening the root or /admin lands on the dashboard, without a key
+// and behind a temporary redirect that BASE_PATH prefixes.
+func TestDashboardRedirects(t *testing.T) {
+	serve := func(t *testing.T, cfg *Config, method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		srv := New(&mockProvider{}, cfg)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
+	}
+	enabled := func(t *testing.T, basePath string) *Config {
+		return &Config{
+			MasterKey:             "test-secret-key",
+			BasePath:              basePath,
+			AdminEndpointsEnabled: true,
+			AdminUIEnabled:        true,
+			AdminHandler:          admin.NewHandler(nil, nil),
+			DashboardHandler:      newDashboardHandler(t),
+		}
+	}
+
+	tests := []struct {
+		name, basePath, method, target, location string
+	}{
+		{name: "root", method: http.MethodGet, target: "/", location: "/admin/dashboard"},
+		{name: "admin", method: http.MethodGet, target: "/admin", location: "/admin/dashboard"},
+		{name: "admin with slash", method: http.MethodGet, target: "/admin/", location: "/admin/dashboard"},
+		{name: "head", method: http.MethodHead, target: "/", location: "/admin/dashboard"},
+		{name: "base path root", basePath: "/g", method: http.MethodGet, target: "/g/", location: "/g/admin/dashboard"},
+		{name: "base path without slash", basePath: "/g", method: http.MethodGet, target: "/g", location: "/g/admin/dashboard"},
+		{name: "base path admin", basePath: "/g", method: http.MethodGet, target: "/g/admin", location: "/g/admin/dashboard"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serve(t, enabled(t, tt.basePath), tt.method, tt.target)
+			assert.Equal(t, http.StatusFound, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.location, rec.Header().Get("Location"))
+		})
+	}
+
+	t.Run("API calls to the root are not redirected", func(t *testing.T) {
+		rec := serve(t, enabled(t, ""), http.MethodPost, "/")
+		assert.NotEqual(t, http.StatusFound, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+	})
+
+	t.Run("the admin API stays behind auth", func(t *testing.T) {
+		rec := serve(t, enabled(t, ""), http.MethodGet, "/admin/models")
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("no redirect without the dashboard", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.AdminUIEnabled = false
+		rec := serve(t, cfg, http.MethodGet, "/")
+		assert.NotEqual(t, http.StatusFound, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+	})
+
+	// The redirects skip auth by route: a handler an extension registers at the
+	// same path, for the redirect's method or another, keeps requiring a key.
+	t.Run("an extension route at the root stays behind auth", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.ExtraRoutes = []func(*echo.Echo){func(e *echo.Echo) {
+			e.GET("/", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
+			e.POST("/admin", func(c *echo.Context) error { return c.String(http.StatusOK, "extension") })
+		}}
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			target := "/"
+			if method == http.MethodPost {
+				target = "/admin"
+			}
+			rec := serve(t, cfg, method, target)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s %s: %s", method, target, rec.Body.String())
+
+			srv := New(&mockProvider{}, cfg)
+			req := httptest.NewRequest(method, target, nil)
+			req.Header.Set("Authorization", "Bearer test-secret-key")
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusOK, rec.Code, "%s %s with a key", method, target)
+			assert.Equal(t, "extension", rec.Body.String())
+		}
+	})
+
+	t.Run("a metrics endpoint at the root keeps it", func(t *testing.T) {
+		cfg := enabled(t, "")
+		cfg.MetricsEnabled = true
+		cfg.MetricsEndpoint = "/"
+		rec := serve(t, cfg, http.MethodGet, "/")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Body.String(), "go_goroutines")
+		// The metrics route registers GET only, so HEAD answers 405 as it does
+		// on any metrics path; it is not redirected away from what GET serves.
+		rec = serve(t, cfg, http.MethodHead, "/")
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+		assert.Empty(t, rec.Header().Get("Location"))
+		rec = serve(t, cfg, http.MethodGet, "/admin")
+		assert.Equal(t, http.StatusFound, rec.Code, "the other paths still redirect")
+	})
+}
+
 func TestAdminAPI_RequiresAuth(t *testing.T) {
 	mock := &mockProvider{}
 	adminHandler := admin.NewHandler(nil, nil)
@@ -1261,6 +1364,7 @@ func TestProviderPassthroughRoute_ReadsOversizedBodyCompletely(t *testing.T) {
 	require.Equal(t, "gpt-5-mini", mock.lastPassthroughReq.Model)
 	require.True(t, mock.lastPassthroughReq.Stream)
 	require.False(t, mock.lastPassthroughReq.StreamUncertain)
+	require.Equal(t, int64(len(body)), mock.lastPassthroughReq.ContentLength)
 	forwarded, err := io.ReadAll(mock.lastPassthroughReq.Body)
 	require.NoError(t, err)
 	require.Equal(t, body, string(forwarded))
@@ -1408,4 +1512,81 @@ func TestServerListModelsScopesByConfiguredUserPathHeader(t *testing.T) {
 	code, body = list("X-Tenant-Path", "/acme/../eng")
 	require.Equal(t, http.StatusBadRequest, code)
 	require.Contains(t, body, "invalid X-Tenant-Path header")
+}
+
+func TestAccessLogMiddleware(t *testing.T) {
+	t.Run("disabled by default emits no REQUEST log but still logs panics", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{}, &Config{})
+		srv.echo.GET("/test/panic", func(*echo.Context) error {
+			panic("boom")
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+
+		panicReq := httptest.NewRequest(http.MethodGet, "/test/panic", nil)
+		panicRec := httptest.NewRecorder()
+		srv.ServeHTTP(panicRec, panicReq)
+		require.Equal(t, http.StatusInternalServerError, panicRec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"msg":"request failed"`)
+	})
+
+	t.Run("enabled logs all requests when LogOnlyModelInteractions is false", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{}, &Config{AccessLogEnabled: true})
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"/health"`)
+	})
+
+	t.Run("enabled respects LogOnlyModelInteractions", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(original) })
+
+		srv := New(&mockProvider{
+			supportedModels: []string{"gpt-4o"},
+			response: &core.ChatResponse{
+				ID:      "chatcmpl-1",
+				Object:  "chat.completion",
+				Model:   "gpt-4o",
+				Choices: []core.Choice{{Index: 0, Message: core.ResponseMessage{Role: "assistant", Content: "hi"}}},
+			},
+		}, &Config{
+			AccessLogEnabled:         true,
+			LogOnlyModelInteractions: true,
+		})
+
+		healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
+		healthRec := httptest.NewRecorder()
+		srv.ServeHTTP(healthRec, healthReq)
+		require.Equal(t, http.StatusOK, healthRec.Code)
+		assert.NotContains(t, logs.String(), `"msg":"REQUEST"`)
+
+		chatReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+		chatReq.Header.Set("Content-Type", "application/json")
+		chatRec := httptest.NewRecorder()
+		srv.ServeHTTP(chatRec, chatReq)
+		require.Equal(t, http.StatusOK, chatRec.Code)
+		assert.Contains(t, logs.String(), `"msg":"REQUEST"`)
+		assert.Contains(t, logs.String(), `"/v1/chat/completions"`)
+	})
 }

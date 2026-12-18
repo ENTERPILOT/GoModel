@@ -1,10 +1,10 @@
 ---
 title: "GoModel Pro"
 sidebarTitle: "Przegląd"
-description: "GoModel Pro dodaje do gatewaya GoModel licencjonowaną kompresję promptów, odpowiedzi grzecznościowe, inteligentny routing, SSO przez OIDC i SAML, pule proxy wychodzącego i sejfy menedżerów sekretów. Wypróbuj za darmo przez 21 dni."
+description: "GoModel Pro dodaje do gatewaya GoModel licencjonowaną kompresję promptów, odpowiedzi grzecznościowe, inteligentny routing, SSO przez OIDC i SAML, RBAC, rozliczenia dla resellerów, szablony limitów dla ścieżek podrzędnych, pule proxy wychodzącego i sejfy menedżerów sekretów. Wypróbuj za darmo przez 21 dni."
 icon: "gem"
 tag: "Pro"
-keywords: ["GoModel Pro", "kompresja promptów", "prompt compression", "inteligentny routing", "intelligent routing", "OIDC", "SAML", "SSO", "szablony limitów", "quota templates", "pule proxy wychodzącego", "egress proxy pools", "sejfy", "vaults", "licencja", "license", "darmowy okres próbny", "free trial"]
+keywords: ["GoModel Pro", "kompresja promptów", "prompt compression", "odpowiedzi grzecznościowe", "courtesy replies", "inteligentny routing", "intelligent routing", "OIDC", "SAML", "SSO", "RBAC", "rozliczenia", "billing", "szablony limitów", "quota templates", "pule proxy wychodzącego", "egress proxy pools", "sejfy", "vaults", "licencja", "license", "darmowy okres próbny", "free trial"]
 ---
 
 ## Czym jest Pro
@@ -12,7 +12,7 @@ keywords: ["GoModel Pro", "kompresja promptów", "prompt compression", "intelige
 GoModel Pro to komercyjna dystrybucja GoModel. Korzysta z tego samego
 gatewaya, konfiguracji, providerów, dashboardu i API co open source'owy
 GoModel, z licencjonowanymi rozszerzeniami do kompresji promptów, odpowiedzi grzecznościowych, inteligentnego routingu,
-jednokrotnego logowania (SSO) przez OIDC i SAML, pul proxy wychodzącego, szablonów limitów dla ścieżek podrzędnych
+jednokrotnego logowania (SSO) przez OIDC i SAML, RBAC, rozliczeń dla resellerów, pul proxy wychodzącego, szablonów limitów dla ścieżek podrzędnych
 i sejfów menedżerów sekretów (vaults).
 
 Bez ważnej licencji binarka Pro uruchamia się jako open source'owy gateway i
@@ -31,9 +31,21 @@ po cichu wspólne, a sekrety nigdy nie zostają nierozwiązane.
     Chroń Dashboard za pomocą swojego dostawcy tożsamości OIDC lub SAML 2.0 i mapuj jego grupy
     na ścieżki użytkowników.
   </Card>
+  <Card title="Role (RBAC)" icon="shield-check" href="/pl/pro/sso#role">
+    Nadaj grupom dostawcy tożsamości rolę admin, auditor lub viewer
+    nad poddrzewem ścieżek użytkowników.
+  </Card>
+  <Card title="Rozliczenia (Billing)" icon="receipt" href="/pl/pro/billing">
+    Narzuty dla poszczególnych klientów według ścieżki użytkownika, budżety egzekwowane na koszcie rozliczeniowym
+    oraz eksporty faktur CSV lub JSON.
+  </Card>
+  <Card title="Szablony limitów" icon="users" href="#szablony-limitów">
+    Zdefiniuj jedną regułę budżetu lub limitu żądań na nadrzędnej ścieżce użytkownika i nadaj
+    każdej bezpośredniej ścieżce podrzędnej własny, niezależny limit.
+  </Card>
   <Card title="Inteligentny routing" icon="route" href="/pl/pro/intelligent-routing">
-    Klasyfikacja każdego requestu do poziomu łatwy/trudny oraz adaptacyjny, uwzględniający stan zdrowia
-    wybór providera w ramach modelu wirtualnego. Beta.
+    Ujednolicone poziomowanie z uwzględnieniem możliwości modeli oraz routing na żywo według opóźnień, stanu zdrowia i kosztów
+    w ramach jednej strategii modelu wirtualnego.
   </Card>
   <Card title="Pule proxy wychodzącego" icon="route" href="/pl/pro/egress">
     Pule proxy HTTP lub SOCKS5 z health checkami, failoverem i regułami
@@ -43,15 +55,20 @@ po cichu wspólne, a sekrety nigdy nie zostają nierozwiązane.
     Odpowiadaj na podziękowania i pożegnania w gatewayu, gdy prompt cache
     jest zimny, zamiast ponownie płacić za całą rozmowę.
   </Card>
+  <Card title="Sejfy" icon="vault" href="/pl/pro/vaults">
+    Czytaj klucze providerów i inne sekrety z HashiCorp Vault, AWS, GCP
+    lub Azure, z rotacją bez restartu.
+  </Card>
 </CardGroup>
 
 ## Szablony limitów
 
-Szablony limitów dla ścieżek podrzędnych pozwalają, by jedna definicja budżetu `user_path`
-obowiązywała niezależnie dla każdej bezpośredniej ścieżki podrzędnej zamiast jednego wspólnego budżetu
-dla całego poddrzewa. Ustaw `per_child: true` we wpisie `budgets.user_paths` — przykłady
-w YAML i ze zmiennymi środowiskowymi oraz reguły dopasowania znajdziesz w
-[Budżetach](/pl/features/budgets#dynamiczne-budżety-dla-każdego-potomka). Bez uprawnienia licencyjnego
+Szablony limitów dla ścieżek podrzędnych pozwalają, by jedna definicja budżetu lub limitu żądań `user_path`
+obowiązywała niezależnie dla każdej bezpośredniej ścieżki podrzędnej zamiast jednego wspólnego limitu
+dla całego poddrzewa. Ustaw `per_child: true` we wpisie `budgets.user_paths` lub
+`rate_limits.user_paths` — przykłady w YAML i ze zmiennymi środowiskowymi oraz reguły dopasowania znajdziesz w
+[Budżetach](/pl/features/budgets#dynamiczne-budżety-dla-każdego-potomka) oraz
+[Limitach żądań](/pl/features/rate-limits#jak-działa-dopasowywanie-i-zliczanie). Bez uprawnienia licencyjnego
 `quota_templates` ustawienie `per_child: true` w konfiguracji przerywa
 start, a zapisy przez Admin API są odrzucane z kodem 403
 `quota_templates_not_entitled`.
@@ -81,6 +98,9 @@ providers:
 
 Sekrety są buforowane i odczytywane ponownie co `refresh_interval` (domyślnie `5m`).
 Włączenie sejfów bez uprawnienia licencyjnego `vaults` przerywa start.
+
+Wszystkie typy magazynów, rotację, opakowywanie kluczy przez KMS i zapis
+zwrotny opisuje strona [Sejfy](/pl/pro/vaults).
 
 ## Licencjonowanie
 

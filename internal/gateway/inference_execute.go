@@ -118,7 +118,11 @@ func (o *InferenceOrchestrator) ExecuteEmbeddings(ctx context.Context, workflow 
 	}
 	meta.Model = resp.Model
 	pricingModel := usagePricingModel(workflow, req.Model, meta.FailoverModel, meta.Model)
-	o.logUsage(ctx, workflow, pricingModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
+	executedModel := strings.TrimSpace(meta.ExecutedModel)
+	if executedModel == "" {
+		executedModel = ResolvedModelFromWorkflow(workflow, req.Model)
+	}
+	o.logUsageWithExecutedModel(ctx, workflow, pricingModel, executedModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
 		return usage.ExtractFromEmbeddingResponse(resp, requestID, meta.ProviderType, endpoint, pricing)
 	})
 	if err := waitForInferenceSlowdown(ctx, workflow, time.Since(started)); err != nil {
@@ -323,7 +327,11 @@ func executeWithUsage[Resp any](
 	}
 	meta.Model = modelFromResponse(resp)
 	pricingModel := usagePricingModel(workflow, requestedModel, meta.FailoverModel, meta.Model)
-	o.logUsage(ctx, workflow, pricingModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
+	executedModel := strings.TrimSpace(meta.ExecutedModel)
+	if executedModel == "" {
+		executedModel = ResolvedModelFromWorkflow(workflow, requestedModel)
+	}
+	o.logUsageWithExecutedModel(ctx, workflow, pricingModel, executedModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
 		return entry(resp, meta.ProviderType, pricing)
 	})
 	return resp, meta, nil

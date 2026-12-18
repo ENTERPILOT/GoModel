@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -105,6 +106,7 @@ func TestRealtimeCalls_SDPHappyPath(t *testing.T) {
 	handler := newRealtimeTestHandler(mock, nil)
 
 	c, rec := echotest.Post(t, "/v1/realtime/calls?model=gpt-realtime", "v=0 offer", echotest.WithContentType("application/sdp"))
+	c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team/alpha")))
 	err := handler.RealtimeCalls(c)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -119,6 +121,7 @@ func TestRealtimeCalls_SDPHappyPath(t *testing.T) {
 	route, ok := handler.realtimeCalls.Lookup("rtc_abc123")
 	require.True(t, ok, "created call must be registered")
 	assert.Equal(t, "gpt-realtime", route.Model)
+	assert.Equal(t, "/team/alpha", route.UserPath, "the call remembers who created it")
 }
 
 func TestRealtimeCalls_MultipartRewritesSessionModel(t *testing.T) {
@@ -456,6 +459,33 @@ func TestRealtimeAttach_UsesRegistry(t *testing.T) {
 	assert.Equal(t, "rtc_55", mock.capturedRealtime.CallID)
 }
 
+// An attach is authorized as the request that created the call: the check
+// names the virtual model the call was created through, so a key whose
+// allowlist names only that virtual model can attach, while the call still
+// runs on the registered route.
+func TestRealtimeAttach_AuthorizesByTheNameTheCallWasCreatedWith(t *testing.T) {
+	mock := &realtimeWebRTCMock{
+		mockProvider: &mockProvider{supportedModels: []string{"gpt-realtime"}},
+	}
+	authorizer := &recordingModelAuthorizer{}
+	handler := newRealtimeTestHandler(mock, nil)
+	handler.modelAuthorizer = authorizer
+	handler.realtimeCalls.Register("rtc_88", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock", RequestedModel: "voice-alias"})
+
+	c, _ := echotest.Get(t, "/v1/realtime?call_id=rtc_88&model=other-model")
+	require.NoError(t, handler.Realtime(c))
+	require.NotNil(t, mock.capturedRealtime)
+	assert.Equal(t, "gpt-realtime", mock.capturedRealtime.Model)
+	assert.Equal(t, core.NewRequestedModelSelector("voice-alias", ""), authorizer.lastRequested)
+	assert.Equal(t, "gpt-realtime", authorizer.lastSelector.Model)
+
+	// A call registered without a name is checked by its route.
+	handler.realtimeCalls.Register("rtc_89", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock"})
+	c, _ = echotest.Get(t, "/v1/realtime?call_id=rtc_89")
+	require.NoError(t, handler.Realtime(c))
+	assert.Equal(t, core.NewRequestedModelSelector("gpt-realtime", "mock"), authorizer.lastRequested)
+}
+
 func TestRealtimeAttach_RegistryOverridesConflictingModel(t *testing.T) {
 	// The attach dials by call_id alone, so a client naming a different model
 	// must not steer model-access or rate-limit checks away from the model the
@@ -539,6 +569,57 @@ func TestRealtimeSessionModel(t *testing.T) {
 				node = node.(map[string]any)[key]
 			}
 			assert.Equal(t, "rewritten", node, "rewrite must land at %v", tt.wantPath)
+		})
+	}
+}
+
+// A sideband attach follows the object ownership rule: a credential with a
+// user path reaches only a call recorded inside its scope, and every other
+// call ID looks the same to it, whatever model it names.
+func TestRealtimeAttach_FollowsAccessScope(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope string
+		// path is the realtime route; /v1/realtime when empty.
+		path  string
+		query string
+		want  int
+	}{
+		{name: "own call", scope: "/team/alpha", query: "call_id=rtc_alpha", want: http.StatusBadGateway},
+		{name: "descendant's call", scope: "/team", query: "call_id=rtc_child", want: http.StatusBadGateway},
+		{name: "ancestor's call hidden", scope: "/team/alpha/service", query: "call_id=rtc_alpha", want: http.StatusNotFound},
+		{name: "sibling tenant hidden on the translation route", scope: "/team/beta", path: "/v1/realtime/translations", query: "call_id=rtc_alpha", want: http.StatusNotFound},
+		{name: "no scope, as with auth disabled", scope: "", query: "call_id=rtc_global", want: http.StatusBadGateway},
+		{name: "ancestor scope", scope: "/team", query: "call_id=rtc_alpha", want: http.StatusBadGateway},
+		{name: "sibling tenant hidden", scope: "/team/beta", query: "call_id=rtc_alpha", want: http.StatusNotFound},
+		{name: "sibling tenant hidden when naming the model", scope: "/team/beta", query: "call_id=rtc_alpha&model=gpt-realtime", want: http.StatusNotFound},
+		{name: "call without an owner hidden from scoped", scope: "/team/beta", query: "call_id=rtc_global", want: http.StatusNotFound},
+		{name: "call created elsewhere hidden from scoped", scope: "/team/beta", query: "call_id=rtc_elsewhere&model=gpt-realtime", want: http.StatusNotFound},
+		{name: "global credential attaches to a tenant call", query: "call_id=rtc_alpha", want: http.StatusBadGateway},
+		{name: "global credential attaches to a call created elsewhere", query: "call_id=rtc_elsewhere&model=gpt-realtime", want: http.StatusBadGateway},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A target with no URL ends an admitted attach with a 502.
+			mock := &realtimeWebRTCMock{mockProvider: &mockProvider{supportedModels: []string{"gpt-realtime"}}}
+			handler := newRealtimeTestHandler(mock, nil)
+			handler.realtimeCalls.Register("rtc_alpha", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock", UserPath: "/team/alpha"})
+			handler.realtimeCalls.Register("rtc_child", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock", UserPath: "/team/alpha/service"})
+			handler.realtimeCalls.Register("rtc_global", realtime.CallRoute{Model: "gpt-realtime", Provider: "mock"})
+
+			c, rec := echotest.Get(t, cmp.Or(tt.path, "/v1/realtime")+"?"+tt.query)
+			c.SetRequest(c.Request().WithContext(core.WithAccessScope(c.Request().Context(), core.AccessScope{UserPath: tt.scope})))
+			serve := handler.Realtime
+			if tt.path != "" {
+				serve = handler.RealtimeTranslations
+			}
+			require.NoError(t, serve(c))
+
+			require.Equal(t, tt.want, rec.Code, rec.Body.String())
+			if tt.want == http.StatusNotFound {
+				assert.Nil(t, mock.capturedRealtime, "a denied attach must not reach the provider")
+				assert.Contains(t, rec.Body.String(), "call not found: "+c.QueryParam("call_id"), "every hidden call reads as a missing one")
+			}
 		})
 	}
 }

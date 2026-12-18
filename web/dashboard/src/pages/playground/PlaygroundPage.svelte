@@ -34,7 +34,7 @@
   // skip the request under a scoped key.
   $effect(() => {
     void auth.refreshTick;
-    if (router.page !== PAGE || !access.loaded || access.scoped) return;
+    if (router.page !== PAGE || !access.loaded || !access.canGlobally("models:read")) return;
     virtualModels.fetchVirtualModels();
   });
 

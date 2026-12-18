@@ -11,17 +11,17 @@
     "test": "npm run i18n:compile && node --test \"tests/*.test.js\""
   },
   "dependencies": {
-    "chart.js": "^4.6.1",
-    "lucide": "^1.74.0",
-    "svelte": "^5.57.3"
+    "chart.js": "^4.6.3",
+    "lucide": "^1.88.0",
+    "svelte": "^5.60.2"
   },
   "devDependencies": {
-    "@inlang/paraglide-js": "^3.2.2",
-    "@inlang/plugin-m-function-matcher": "^2.4.3",
-    "@inlang/plugin-message-format": "^4.6.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "svelte-check": "^4.7.8",
+    "@inlang/paraglide-js": "^3.5.0",
+    "@inlang/plugin-m-function-matcher": "^2.4.5",
+    "@inlang/plugin-message-format": "^4.6.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte-check": "^4.7.9",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8"
+    "vite": "^8.4.1"
   }
 }

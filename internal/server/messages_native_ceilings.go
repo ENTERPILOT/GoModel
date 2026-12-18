@@ -2,12 +2,11 @@ package server
 
 import (
 	"bytes"
-	// encoding/json rather than goccy (ADR-0015): see messages_native.go.
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 
+	"github.com/goccy/go-json"
 	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/internal/anthropicapi"
@@ -190,9 +189,9 @@ func writeMessagesLimits(body []byte, req, lowered *anthropicapi.MessagesRequest
 // to value, keeping the object's other members. The object is added when
 // body has none.
 func setObjectMember(body []byte, key, member string, value []byte) ([]byte, error) {
-	return editTopLevelMember(body, key, true, func(object json.RawMessage) ([]byte, error) {
+	return editTopLevelMember(body, key, true, func(object []byte) ([]byte, error) {
 		if trimmed := bytes.TrimSpace(object); len(trimmed) == 0 || trimmed[0] != '{' {
-			object = json.RawMessage(`{}`)
+			object = []byte(`{}`)
 		}
 		return spliceTopLevelMember(object, member, value, true)
 	})

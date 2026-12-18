@@ -261,6 +261,7 @@ func TestDeriveSnapshotSelectorHintsGJSON_MatchesStdlibSemantics(t *testing.T) {
 		{name: "array root", body: `[]`, wantParsed: false},
 		{name: "numeric model", body: `{"model":123}`, wantParsed: false},
 		{name: "numeric provider", body: `{"provider":123}`, wantParsed: false},
+		{name: "provider routing object is not a provider hint", body: `{"provider":{"order":["anthropic"]},"model":"gpt-5-mini","stream":true}`, wantModel: "gpt-5-mini", wantStream: true, wantParsed: true},
 		{name: "string stream", body: `{"stream":"true"}`, wantParsed: false},
 		{name: "mixed valid and invalid", body: `{"model":"gpt-5-mini","provider":"openai","stream":"true"}`, wantParsed: false},
 	}

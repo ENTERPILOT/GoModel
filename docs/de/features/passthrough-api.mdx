@@ -78,7 +78,9 @@ Wenn die Nutzungserfassung aktiviert ist, werden erfolgreiche
 Passthrough-Inferenz-Responses erfasst: Token-Anzahlen werden bei
 Streaming-Responses aus SSE-Usage-Events und bei JSON-Responses aus dem Feld
 `usage` gelesen, sodass Kosten und Budgets den Passthrough-Traffic wie jede
-andere Route berücksichtigen.
+andere Route berücksichtigen. Eine `200`-Response auf einen Request mit
+`"stream": true`, die keinen `Content-Type` nennt, wird als Event-Stream gelesen
+und mit `Content-Type: text/event-stream` weitergegeben.
 
 ## Zugriffskontrolle
 
@@ -87,10 +89,11 @@ Provider-Konto zu, einschließlich Routen, die das Gateway keinem Aufrufer
 zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
 
 - **`GOMODEL_MASTER_KEY`** – hat immer Passthrough-Zugriff.
-- **Verwaltete API-Keys** – werden standardmäßig *ohne* Passthrough-Zugriff
-  erstellt. Keys, die bereits vor Einführung des Passthrough-Zugriffs existierten,
-  behalten ihn. Ein Key ohne Zugriff erhält `403` mit dem Fehlercode
-  `passthrough_access_denied`.
+- **Verwaltete API-Keys** – brauchen `passthrough` oder ein Muster, das die
+  Route abdeckt, in ihrem [API-Zugriff](/de/advanced/admin-endpoints#api-zugriff).
+  Keys werden standardmäßig *ohne* ihn erstellt; Keys, die bereits vor Einführung
+  des Passthrough-Zugriffs existierten, behalten ihn. Ein Key ohne Zugriff erhält
+  `403` mit dem Fehlercode `passthrough_access_denied`.
 - **Modell-Allowlists** – ein Body, der ein `model` nennt, wird gegen die
   Allowlist des Aufrufers geprüft. Ein Request, der kein Modell nennt, wirkt auf
   den gesamten Provider, daher muss die Allowlist den gesamten Provider
@@ -100,8 +103,12 @@ zuordnen kann, etwa `GET /files`. Der Zugriff ist daher eingeschränkt:
   `GET /p/anthropic/v1/models`.
 
 Gewähren Sie Passthrough-Zugriff beim Erstellen eines Keys
-(`"passthrough_access": true` bei `POST /admin/auth-keys`), auf der Seite API Keys
-im Dashboard oder später. Nur ein globales Admin-Credential (der Master-Key oder
+(`"api_access": ["standard", "passthrough"]` bei `POST /admin/auth-keys`), auf
+der Seite API Keys im Dashboard oder später mit
+`PUT /admin/auth-keys/{id}/passthrough-access`, das `passthrough` zur Liste
+des Keys hinzufügt und die übrigen Einträge behält (`PUT .../api-access`
+ersetzt die ganze Liste). `"passthrough_access": true` beim Erstellen
+funktioniert weiterhin. Nur ein globales Admin-Credential (der Master-Key oder
 ein Dashboard-Key ohne User Path) kann ihn gewähren, da ein Passthrough-Key über
 jeden User Path hinausreicht; ein auf einen User Path beschränkter Admin erhält
 `403 admin_scope_denied`, kann den Zugriff aber entziehen.
@@ -112,6 +119,16 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access"
   -H "Content-Type: application/json" \
   -d '{"passthrough_access": true}'
 ```
+
+Um einzelne Routen statt der gesamten Passthrough-API zu öffnen, listen Sie
+Muster auf. Ein Key mit
+`"api_access": ["POST /p/openrouter/v1/chat/completions"]` und
+`"allowed_models": ["openrouter/openai/gpt-4o"]` kann Chat Completions für
+dieses eine Modell senden und sonst nichts aufrufen, weder über Passthrough
+noch über einen anderen Endpunkt. Ein Muster passt auf den Pfad, wie der Client
+ihn sendet; `/p/openrouter/chat/completions` ist also eine andere Route. Ein
+Muster unter `/p/` ist Passthrough-Zugriff, daher kann nur ein globaler
+Admin-Zugang eines hinzufügen.
 
 ## Beispiel mit dem Anthropic SDK
 
@@ -195,7 +212,7 @@ befindet.
   [Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle)).
 - Das Upstream-Konto wird gemeinsam genutzt. Ein Key mit Passthrough-Zugriff
   kann dort Objekte erreichen, etwa Dateien oder Batches, die andere Keys erstellt
-  haben. Gewähren Sie `passthrough_access` nur Keys, denen Sie das gesamte
+  haben. Gewähren Sie die Gruppe `passthrough` nur Keys, denen Sie das gesamte
   Provider-Konto anvertrauen.
 - Provider-native Fehler-Bodys und Statuscodes werden weitergereicht, statt in
   OpenAI-kompatible Responses umgewandelt zu werden, sodass Provider-SDKs ihre

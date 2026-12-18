@@ -234,6 +234,12 @@ Stateful note:
 - `S219` asserts the effective resilience configuration on
   `/admin/providers/status`, including the circuit-breaker enable switch;
   read-only and rerunnable in any order
+- `S280`-`S283` cover the post-v0.2.13 changes (`#1794` scoped models view on
+  the auth gateway, `#1786` Responses namespaced tools in chat translation on
+  Anthropic and DeepSeek, `#1746` NVIDIA NIM provider via a scratch gateway and
+  local mock, and `#1781` upstream `Retry-After` forwarding on translated 429
+  and 503 error responses); each cleans up its own artifacts, keys, and scratch
+  processes on exit and is rerunnable in any order
 - For stateful partial reruns, prefer a contiguous range that includes the
   prerequisite setup scenarios, or rerun with the same `--qa-suffix` and
   `--keep-artifacts`
@@ -1195,7 +1201,7 @@ assert_chat_response_contains "$RESP_FILE" "anthropic" "QA_ALIAS_SONNET_OK"
 
 ### S26 Latest GPT reasoning on chat
 
-Checks that `reasoning` on `gpt-5-nano` via chat completions is accepted and
+Checks that `reasoning` on `gpt-5.4-nano` via chat completions is accepted and
 mapped to OpenAI's `reasoning_effort`. The generous `max_tokens` leaves room for
 reasoning before the final content.
 
@@ -1203,7 +1209,7 @@ reasoning before the final content.
 RESP_FILE="$QA_RUN_DIR/s26.chat.json"
 curl -fsS "$BASE_URL/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5-nano","messages":[{"role":"user","content":"Reply with exactly QA_GPT5_REASONING_OK"}],"reasoning":{"effort":"low"},"max_tokens":2000}' \
+  -d '{"model":"gpt-5.4-nano","messages":[{"role":"user","content":"Reply with exactly QA_GPT5_REASONING_OK"}],"reasoning":{"effort":"low"},"max_tokens":2000}' \
   > "$RESP_FILE"
 jq '{model,provider,usage,answer:.choices[0].message.content}' "$RESP_FILE"
 assert_chat_response_contains "$RESP_FILE" "openai" "QA_GPT5_REASONING_OK"
@@ -1247,7 +1253,7 @@ Checks the preferred latest-GPT reasoning path.
 RESP_FILE="$QA_RUN_DIR/s29.responses.json"
 curl -fsS "$BASE_URL/v1/responses" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-5-nano","input":"Reply with exactly QA_GPT5_RESP_REASONING_OK","reasoning":{"effort":"low"},"max_output_tokens":120}' \
+  -d '{"model":"gpt-5.4-nano","input":"Reply with exactly QA_GPT5_RESP_REASONING_OK","reasoning":{"effort":"low"},"max_output_tokens":120}' \
   > "$RESP_FILE"
 jq '{status,model,usage,output}' "$RESP_FILE"
 assert_responses_response_contains "$RESP_FILE" "openai" "QA_GPT5_RESP_REASONING_OK"
@@ -1475,12 +1481,20 @@ jq -e '.error.type == "invalid_request_error" and (.error.message | test("not re
 
 ### S46 Cancel OpenAI batch
 
-Cancels the newest OpenAI batch.
+Cancels the newest OpenAI batch. OpenAI answers a cancel that races the
+batch's own validating -> in_progress transition with `409` "Batch state changed
+while cancelling; please retry", so the cancel is retried a few times.
 
 ```bash
 BATCH_ID=$(curl -fsS "$BASE_URL/v1/batches?limit=10" | jq -er '.data[] | select(.provider=="openai") | .id' | head -n1)
-curl -fsS -X POST "$BASE_URL/v1/batches/$BATCH_ID/cancel" \
-  | jq -e --arg batch_id "$BATCH_ID" '.object == "batch" and .id == $batch_id and .provider == "openai" and (.status | type == "string" and length > 0)' >/dev/null
+F="$QA_RUN_DIR/s46.cancel.json"
+for _ in 1 2 3 4 5; do
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$BASE_URL/v1/batches/$BATCH_ID/cancel")
+  [ "$CODE" != 409 ] && break
+  sleep 1
+done
+assert_http_status 200 "$CODE" "$F"
+jq -e --arg batch_id "$BATCH_ID" '.object == "batch" and .id == $batch_id and .provider == "openai" and (.status | type == "string" and length > 0)' "$F" >/dev/null
 ```
 
 ### S47 Create inline Anthropic batch
@@ -5764,13 +5778,13 @@ another's output.
 
 Checks `POST /v1/images/generations`: a JSON request returns the OpenAI images
 envelope with inline base64 pixels, the `provider` field GoModel adds, and the
-token usage `gpt-image-1`-family models report.
+token usage `gpt-image`-family models report.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s208.images.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
+  -d '{"model":"gpt-image-2","prompt":"a small red circle centered on a white background","n":1,"size":"1024x1024","quality":"low"}')
 jq '{created,provider,size,quality,usage,data_count:(.data|length)}' "$RESP_FILE"
 [ "$HTTP" = "200" ]
 jq -e '
@@ -5824,7 +5838,7 @@ providers serve.
 SRC="qa-img-alias-$QA_SUFFIX"
 curl -fsS -X PUT "$BASE_URL/admin/virtual-models" \
   -H 'Content-Type: application/json' \
-  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-1-mini\",\"description\":\"qa images alias\"}" \
+  -d "{\"source\":\"$SRC\",\"target_model\":\"openai/gpt-image-2\",\"description\":\"qa images alias\"}" \
   | jq -e --arg s "$SRC" '.source == $s and .kind == "redirect"' >/dev/null
 
 RESP_FILE="$QA_RUN_DIR/s210.alias.json"
@@ -5846,12 +5860,12 @@ jq -e '.provider == "gemini" and (.data[0].b64_json | type == "string" and lengt
 ### S211 Edit an uploaded image on OpenAI
 
 Checks `POST /v1/images/edits`: a multipart upload returns the same envelope,
-and `gpt-image-1`-family usage counts the uploaded pixels as input image tokens.
+and `gpt-image`-family usage counts the uploaded pixels as input image tokens.
 
 ```bash
 RESP_FILE="$QA_RUN_DIR/s211.edits.json"
 HTTP=$(curl -sS -o "$RESP_FILE" -w '%{http_code}' "$BASE_URL/v1/images/edits" \
-  -F model=gpt-image-1-mini \
+  -F model=gpt-image-2 \
   -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=Paint the whole canvas solid blue' \
   -F size=1024x1024 \
@@ -5915,13 +5929,13 @@ img_gen_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_gen_error stream '{"model":"gpt-image-1-mini","prompt":"a circle","stream":true}' 400
+img_gen_error stream '{"model":"gpt-image-2","prompt":"a circle","stream":true}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unknown '{"model":"this-model-does-not-exist","prompt":"a circle"}' 404
 jq -e '.error.type == "not_found_error"' "$IMG_BODY" >/dev/null
 
-img_gen_error noprompt '{"model":"gpt-image-1-mini"}' 400
+img_gen_error noprompt '{"model":"gpt-image-2"}' 400
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("prompt"))' "$IMG_BODY" >/dev/null
 
 img_gen_error unsupported '{"model":"anthropic/claude-sonnet-5","prompt":"a circle"}' 400
@@ -5946,11 +5960,11 @@ img_edit_error() {
   grep -Eiq "^HTTP/.* $want_status " "$headers_file"
 }
 
-img_edit_error noimage 400 -F model=gpt-image-1-mini -F 'prompt=a circle'
+img_edit_error noimage 400 -F model=gpt-image-2 -F 'prompt=a circle'
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("image"))' "$IMG_BODY" >/dev/null
 
 img_edit_error stream 400 \
-  -F model=gpt-image-1-mini -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
+  -F model=gpt-image-2 -F "image=@$IMAGE_SOURCE_FILE;type=image/png" \
   -F 'prompt=a circle' -F stream=true
 jq -e '.error.type == "invalid_request_error" and (.error.message | test("stream"))' "$IMG_BODY" >/dev/null
 
@@ -5986,7 +6000,7 @@ curl -fsS -o "$RESP_FILE" "$BASE_URL/v1/images/generations" \
   -H 'Content-Type: application/json' \
   -H "X-Request-ID: $REQUEST_ID" \
   -H "X-GoModel-User-Path: $USER_PATH" \
-  -d '{"model":"gpt-image-1-mini","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
+  -d '{"model":"gpt-image-2","prompt":"a small yellow star","n":1,"size":"1024x1024","quality":"low"}'
 jq -e '(.data[0].b64_json | length) > 0' "$RESP_FILE" >/dev/null
 
 USAGE_FILE="$QA_RUN_DIR/s215.usage.json"
@@ -5996,7 +6010,7 @@ jq -e --arg request_id "$REQUEST_ID" '
     .request_id == $request_id
     and .endpoint == "/v1/images/generations"
     and .provider == "openai"
-    and (.model | test("gpt-image-1-mini")))
+    and (.model | test("gpt-image-2")))
 ' "$USAGE_FILE" >/dev/null
 
 REQUEST_LOG_FILE="$QA_RUN_DIR/s215.request-log.json"
@@ -7566,7 +7580,9 @@ done
 ### S250 LiteLLM virtual keys import by hash and keep working
 
 Runs on the auth gateway. The key is imported by the SHA-256 of its `sk-...`
-token, so the gateway never sees the token until a client sends it.
+token, so the gateway never sees the token until a client sends it. Its
+allowlist keeps the LiteLLM model group's name, so the key reaches the models
+behind the group only through the group.
 
 ```bash
 TOKEN="sk-qa$(openssl rand -hex 16)"
@@ -7596,15 +7612,15 @@ chat_as() {
     -d "{\"model\":\"$2\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($(openssl rand -hex 6))\"}],\"max_tokens\":64}"
 }
 
-# A LiteLLM model group is a virtual model; the allowlist stores what it routes to.
+# A LiteLLM model group is a virtual model; the allowlist keeps its name.
 curl -fsS -X PUT "$AUTH_BASE_URL/admin/virtual-models" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
   -d "{\"source\":\"$GROUP\",\"strategy\":\"round_robin\",\"targets\":[{\"model\":\"openai/gpt-6-luna\"},{\"model\":\"gemini/gemini-3.5-flash-lite\"}]}" >/dev/null
 CODE=$(import_key "{\"name\":\"qa-litellm-$QA_SUFFIX\",\"imported_from\":\"litellm\",\"secret_hash\":\"$HASH\",\"redacted_value\":\"sk-...${TOKEN: -4}\",\"user_path\":\"$IMPORT_PATH\",\"allowed_models\":[\"$GROUP\"]}" -H "$ADMIN_AUTH_HEADER")
 assert_http_status 201 "$CODE" "$F"
 cp "$F" "$QA_RUN_DIR/s250.created.json"
-jq -e --arg p "$IMPORT_PATH" --arg r "sk-...${TOKEN: -4}" '
+jq -e --arg p "$IMPORT_PATH" --arg r "sk-...${TOKEN: -4}" --arg g "$GROUP" '
   .imported_from == "litellm" and .active == true and .user_path == $p and .redacted_value == $r
-  and (.allowed_models | sort) == ["gemini/gemini-3.5-flash-lite", "openai/gpt-6-luna"]
+  and .allowed_models == [$g]
   and (has("value") | not)
 ' "$F" >/dev/null
 KEY_ID=$(jq -r '.id' "$F")
@@ -7616,11 +7632,14 @@ wait_log_entry "$AUTH_BASE_URL" usage "$RID" "$QA_RUN_DIR/s250.usage.json" -H "$
 jq -e --arg rid "$RID" --arg p "$IMPORT_PATH" 'any(.entries[]; .request_id == $rid and .user_path == $p)' "$QA_RUN_DIR/s250.usage.json" >/dev/null
 # Anthropic SDKs send the same token as x-api-key.
 curl -fsS "$AUTH_BASE_URL/v1/messages" -H "x-api-key: $TOKEN" -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
-  -d '{"model":"gpt-6-luna","max_tokens":64,"messages":[{"role":"user","content":"Reply with exactly OK"}]}' \
+  -d "{\"model\":\"$GROUP\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK\"}]}" \
   | jq -e '.type == "message"' >/dev/null
-CODE=$(chat_as "$TOKEN" "claude-haiku-4-5-20251001")
-assert_http_status 400 "$CODE" "$QA_RUN_DIR/s250.chat.json"
-jq -e '.error.code == "model_access_denied"' "$QA_RUN_DIR/s250.chat.json" >/dev/null
+# Neither a model behind the group nor any other model is reachable directly.
+for MODEL in openai/gpt-6-luna claude-haiku-4-5-20251001; do
+  CODE=$(chat_as "$TOKEN" "$MODEL")
+  assert_http_status 400 "$CODE" "$QA_RUN_DIR/s250.chat.json"
+  jq -e '.error.code == "model_access_denied"' "$QA_RUN_DIR/s250.chat.json" >/dev/null
+done
 CODE=$(chat_as "sk-qa-never-imported-$QA_SUFFIX" "gpt-6-luna")
 assert_http_status 401 "$CODE" "$QA_RUN_DIR/s250.chat.json"
 
@@ -8844,4 +8863,853 @@ jq -e '([.voices[:9][].id] | sort) == (["alloy","ash","coral","echo","fable","no
 curl -sS -D "$HEADERS_FILE" -o "$BODY_FILE" "$BASE_URL/v1/audio/voices"
 grep -Eiq '^HTTP/.* 400 ' "$HEADERS_FILE"
 jq -e '.error.type == "invalid_request_error" and .error.param == "model"' "$BODY_FILE" >/dev/null
+```
+
+## 46. API access limits and cross-tenant objects
+
+These scenarios cover endpoint limits on managed keys and user paths, the
+ownership checks on file references, and a concurrency slot released by a
+client that disconnects mid-stream.
+
+### S271 Managed key `api_access` limits endpoint groups and patterns
+
+Runs on the auth gateway. A key limited to `info` lists models but is refused
+chat and Messages with `403`. A key limited to one endpoint pattern calls only
+that endpoint, and not `/v1/models` either, since patterns do not include
+`info`. Unknown groups and `/admin` patterns are rejected, and an edit that
+sends a stale `expected_api_access` returns `409`.
+
+```bash
+KEYS_DIR="$QA_RUN_DIR/s271.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+cleanup_s271() {
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s271 EXIT
+F="$QA_RUN_DIR/s271.body.json"
+create_key() {
+  curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" \
+    -H 'Content-Type: application/json' -d "$1"
+}
+call() {
+  local key="$1" path="$2"
+  shift 2
+  curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+CHAT_BODY='{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"Reply with exactly OK"}],"max_tokens":5}'
+EMBED_BODY='{"model":"text-embedding-3-small","input":"qa api access"}'
+
+CODE=$(create_key "{\"name\":\"qa-api-info-$QA_SUFFIX\",\"user_path\":\"/qa/api-access/$QA_SUFFIX\",\"api_access\":[\"info\"]}")
+assert_http_status 201 "$CODE" "$F"
+cp "$F" "$KEYS_DIR/info.json"
+jq -e '.api_access == ["info"] and .passthrough_access == false and .dashboard_access == false' "$F" >/dev/null
+INFO_ID=$(jq -er '.id' "$KEYS_DIR/info.json")
+INFO_KEY=$(jq -er '.value' "$KEYS_DIR/info.json")
+
+CODE=$(call "$INFO_KEY" /v1/models)
+assert_http_status 200 "$CODE" "$F"
+CODE=$(call "$INFO_KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 403 "$CODE" "$F"
+jq -e '.error.code == "api_access_denied"' "$F" >/dev/null
+CODE=$(call "$INFO_KEY" /v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+  -d '{"model":"gpt-4.1-mini","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 403 "$CODE" "$F"
+jq -e '.type == "error"' "$F" >/dev/null
+# Path spellings that are not the route reach no handler.
+# --path-as-is keeps curl from folding the dot segment before it is sent.
+for P in /v1//chat/completions /v1/./chat/completions /V1/chat/completions; do
+  CODE=$(call "$INFO_KEY" "$P" --path-as-is -H 'Content-Type: application/json' -d "$CHAT_BODY")
+  assert_http_status 404 "$CODE" "$F"
+done
+
+CODE=$(create_key "{\"name\":\"qa-api-embed-$QA_SUFFIX\",\"user_path\":\"/qa/api-access/$QA_SUFFIX\",\"api_access\":[\"POST /v1/embeddings\"]}")
+assert_http_status 201 "$CODE" "$F"
+cp "$F" "$KEYS_DIR/embed.json"
+EMBED_KEY=$(jq -er '.value' "$KEYS_DIR/embed.json")
+CODE=$(call "$EMBED_KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.data[0].embedding | length > 0' "$F" >/dev/null
+CODE=$(call "$EMBED_KEY" /v1/models)
+assert_http_status 403 "$CODE" "$F"
+CODE=$(call "$EMBED_KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 403 "$CODE" "$F"
+jq -e '.error.code == "api_access_denied"' "$F" >/dev/null
+
+for ACCESS in '["nope"]' '["/admin/auth-keys"]' '["GET /v1/../admin"]'; do
+  CODE=$(create_key "{\"name\":\"qa-api-bad-$QA_SUFFIX\",\"api_access\":$ACCESS}")
+  assert_http_status 400 "$CODE" "$F"
+done
+
+# A stale expected list is refused; the current one replaces the list.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/auth-keys/$INFO_ID/api-access" -H "$ADMIN_AUTH_HEADER" \
+  -H 'Content-Type: application/json' -d '{"api_access":["openai"],"expected_api_access":["standard"]}')
+assert_http_status 409 "$CODE" "$F"
+jq -e '.error.code == "api_access_changed"' "$F" >/dev/null
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/auth-keys/$INFO_ID/api-access" -H "$ADMIN_AUTH_HEADER" \
+  -H 'Content-Type: application/json' -d '{"api_access":["openai"],"expected_api_access":["info"]}')
+assert_http_status 200 "$CODE" "$F"
+jq -e '.api_access == ["openai"]' "$F" >/dev/null
+CODE=$(call "$INFO_KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S272 A user path's `api_access` limits every key under it
+
+Runs on the auth gateway. A user path limited to `info` and embeddings refuses
+chat to a `standard` key under it, and to a key in a child path, with
+`403 user_path_api_access_denied`. The key listing reports the path's list in
+`api_access_limits`. Clearing the path's list lifts the limit.
+
+```bash
+LIMIT_PATH="/qa/api-access-path/$QA_SUFFIX"
+KEYS_DIR="$QA_RUN_DIR/s272.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+cleanup_s272() {
+  curl -sS -o /dev/null -X DELETE "$AUTH_BASE_URL/admin/users?user_path=$LIMIT_PATH" -H "$ADMIN_AUTH_HEADER" || true
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s272 EXIT
+F="$QA_RUN_DIR/s272.body.json"
+call() {
+  local key="$1" path="$2"
+  shift 2
+  curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+CHAT_BODY="{\"model\":\"gpt-4.1-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($QA_SUFFIX)\"}],\"max_tokens\":5}"
+EMBED_BODY='{"model":"text-embedding-3-small","input":"qa path api access"}'
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH\",\"api_access\":[\"info\",\"POST /v1/embeddings\"]}")
+assert_http_status 200 "$CODE" "$F"
+# A path's list cannot name admin.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH/admin\",\"api_access\":[\"admin\"]}")
+assert_http_status 400 "$CODE" "$F"
+
+for NAME in parent child; do
+  KEY_PATH="$LIMIT_PATH"
+  [ "$NAME" = child ] && KEY_PATH="$LIMIT_PATH/child"
+  curl -fsS -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-path-$NAME-$QA_SUFFIX\",\"user_path\":\"$KEY_PATH\",\"api_access\":[\"standard\"]}" > "$KEYS_DIR/$NAME.json"
+  KEY=$(jq -er '.value' "$KEYS_DIR/$NAME.json")
+  CODE=$(call "$KEY" /v1/models)
+  assert_http_status 200 "$CODE" "$F"
+  CODE=$(call "$KEY" /v1/embeddings -H 'Content-Type: application/json' -d "$EMBED_BODY")
+  assert_http_status 200 "$CODE" "$F"
+  CODE=$(call "$KEY" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+  assert_http_status 403 "$CODE" "$F"
+  jq -e --arg p "$LIMIT_PATH" '.error.code == "user_path_api_access_denied" and (.error.message | contains($p))' "$F" >/dev/null
+done
+
+PARENT_ID=$(jq -er '.id' "$KEYS_DIR/parent.json")
+curl -fsS "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" > "$F"
+jq -e --arg id "$PARENT_ID" --arg p "$LIMIT_PATH" '
+  [(if type == "array" then . else (.auth_keys // .keys // .data // []) end)[] | select(.id == $id)][0]
+  | any(.api_access_limits[]?; .user_path == $p and ((.api_access | sort) == (["info", "POST /v1/embeddings"] | sort)))
+' "$F" >/dev/null
+
+# [] clears the path's list.
+curl -fsS -X PUT "$AUTH_BASE_URL/admin/users" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$LIMIT_PATH\",\"api_access\":[]}" >/dev/null
+CODE=$(call "$(jq -er '.value' "$KEYS_DIR/child.json")" /v1/chat/completions -H 'Content-Type: application/json' -d "$CHAT_BODY")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S273 Files and file references stay inside their user path
+
+Runs on the auth gateway with two keys bound to sibling user paths. The owner
+uploads a batch input file; the other key cannot read it, start a batch from
+it, or hand its id to a model through chat, Responses, or Messages. Each
+attempt answers `404`, exactly as for an unknown id, before any provider runs.
+
+```bash
+OWNER_PATH="/qa/files/$QA_SUFFIX/owner"
+OTHER_PATH="/qa/files/$QA_SUFFIX/other"
+KEYS_DIR="$QA_RUN_DIR/s273.keys"
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+FILE_ID=""
+cleanup_s273() {
+  [ -z "$FILE_ID" ] || curl -sS -o /dev/null -X DELETE "$AUTH_BASE_URL/v1/files/$FILE_ID" -H "$ADMIN_AUTH_HEADER" || true
+  for f in "$KEYS_DIR"/*.json; do
+    [ -s "$f" ] || continue
+    curl -sS -o /dev/null -X POST "$AUTH_BASE_URL/admin/auth-keys/$(jq -r '.id' "$f")/deactivate" -H "$ADMIN_AUTH_HEADER" || true
+  done
+}
+trap cleanup_s273 EXIT
+F="$QA_RUN_DIR/s273.body.json"
+for NAME in owner other; do
+  KEY_PATH="$OWNER_PATH"
+  [ "$NAME" = other ] && KEY_PATH="$OTHER_PATH"
+  curl -fsS -X POST "$AUTH_BASE_URL/admin/auth-keys" -H "$ADMIN_AUTH_HEADER" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-files-$NAME-$QA_SUFFIX\",\"user_path\":\"$KEY_PATH\"}" > "$KEYS_DIR/$NAME.json"
+done
+OWNER_KEY=$(jq -er '.value' "$KEYS_DIR/owner.json")
+OTHER_KEY=$(jq -er '.value' "$KEYS_DIR/other.json")
+as() {
+  local key="$1" method="$2" path="$3"
+  shift 3
+  curl -sS -o "$F" -w '%{http_code}' -X "$method" "$AUTH_BASE_URL$path" -H "Authorization: Bearer $key" "$@"
+}
+
+CODE=$(as "$OWNER_KEY" POST '/v1/files?provider=openai' -F purpose=batch -F "file=@$QA_RUN_DIR/qa-openai-batch.jsonl")
+assert_http_status 200 "$CODE" "$F"
+FILE_ID=$(jq -er '.id' "$F")
+
+CODE=$(as "$OWNER_KEY" GET "/v1/files/$FILE_ID")
+assert_http_status 200 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" GET "/v1/files/$FILE_ID")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" GET /v1/files)
+assert_http_status 200 "$CODE" "$F"
+jq -e --arg id "$FILE_ID" 'all(.data[]?; .id != $id)' "$F" >/dev/null
+
+JSON=(-H 'Content-Type: application/json')
+CODE=$(as "$OTHER_KEY" POST /v1/batches "${JSON[@]}" \
+  -d "{\"input_file_id\":\"$FILE_ID\",\"endpoint\":\"/v1/chat/completions\",\"completion_window\":\"24h\"}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/chat/completions "${JSON[@]}" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Summarize\"},{\"type\":\"file\",\"file\":{\"file_id\":\"$FILE_ID\"}}]}]}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/responses "${JSON[@]}" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_output_tokens\":16,\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize\"},{\"type\":\"input_file\",\"file_id\":\"$FILE_ID\"}]}]}")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OTHER_KEY" POST /v1/messages "${JSON[@]}" -H 'anthropic-version: 2023-06-01' \
+  -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"document\",\"source\":{\"type\":\"file\",\"file_id\":\"$FILE_ID\"}},{\"type\":\"text\",\"text\":\"Summarize\"}]}]}")
+assert_http_status 404 "$CODE" "$F"
+
+# The other key cannot delete it either; the owner can.
+CODE=$(as "$OTHER_KEY" DELETE "/v1/files/$FILE_ID")
+assert_http_status 404 "$CODE" "$F"
+CODE=$(as "$OWNER_KEY" DELETE "/v1/files/$FILE_ID")
+assert_http_status 200 "$CODE" "$F"
+FILE_ID=""
+```
+
+### S274 A client that disconnects mid-stream frees its concurrency slot
+
+Runs on the main gateway with a one-request concurrency limit on a QA path.
+While a stream is open, a second request is refused with `429`; once the
+client drops the stream, the slot is released and the next request passes.
+The stream asks for far more output than the scenario needs, and the scenario
+fails if it ended before the client dropped it, so a stream that completed on
+its own cannot pass for a released slot.
+
+```bash
+RL_PATH="/qa/ratelimit/concurrent/$QA_SUFFIX"
+SSE_FILE="$QA_RUN_DIR/s274.stream.sse"
+F="$QA_RUN_DIR/s274.body.json"
+STREAM_PID=""
+cleanup_s274() {
+  [ -z "$STREAM_PID" ] || kill "$STREAM_PID" 2>/dev/null || true
+  curl -sS -o /dev/null -X DELETE "$BASE_URL/admin/rate-limits" -H 'Content-Type: application/json' \
+    -d "{\"user_path\":\"$RL_PATH\",\"limit_key\":{\"period\":\"concurrent\"}}" || true
+}
+trap cleanup_s274 EXIT
+curl -fsS -X PUT "$BASE_URL/admin/rate-limits" -H 'Content-Type: application/json' \
+  -d "{\"user_path\":\"$RL_PATH\",\"limit_key\":{\"period\":\"concurrent\"},\"max_requests\":1}" >/dev/null
+chat() {
+  curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -H "X-GoModel-User-Path: $RL_PATH" \
+    -d "{\"model\":\"gpt-4.1-mini\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK ($1)\"}]}"
+}
+
+curl -sS --no-buffer "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+  -H "X-GoModel-User-Path: $RL_PATH" \
+  -d "{\"model\":\"gpt-4.1-mini\",\"stream\":true,\"max_tokens\":8000,\"messages\":[{\"role\":\"user\",\"content\":\"Count from 1 to 3000, one number per line. ($QA_SUFFIX)\"}]}" \
+  > "$SSE_FILE" 2>/dev/null &
+STREAM_PID=$!
+for _ in $(seq 1 100); do
+  grep -q '^data: ' "$SSE_FILE" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q '^data: ' "$SSE_FILE"
+
+stream_open() {
+  kill -0 "$STREAM_PID" 2>/dev/null && ! grep -q '^data: \[DONE\]' "$SSE_FILE"
+}
+stream_open || { echo "error: the stream ended before the saturation check" >&2; exit 1; }
+
+CODE=$(chat "$QA_SUFFIX-blocked")
+assert_http_status 429 "$CODE" "$F"
+jq -e '.error.type == "rate_limit_error"' "$F" >/dev/null
+
+stream_open || { echo "error: the stream ended before the client dropped it" >&2; exit 1; }
+kill "$STREAM_PID" 2>/dev/null || true
+wait "$STREAM_PID" 2>/dev/null || true
+STREAM_PID=""
+if grep -q '^data: \[DONE\]' "$SSE_FILE"; then
+  echo "error: the stream completed before the client dropped it" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  CODE=$(chat "$QA_SUFFIX-after")
+  [ "$CODE" != 429 ] && break
+  sleep 0.1
+done
+assert_http_status 200 "$CODE" "$F"
+```
+
+## 47. Anthropic thinking with forced tools and sampling
+
+Post-v0.2.12 regressions for #1690. Claude rejects manual extended thinking
+(`thinking.type: "enabled"`) together with a forced `tool_choice`, and rejects a
+`temperature` other than 1 or a `top_p` below 0.95 while thinking. GoModel
+leaves manual thinking out when the tool use is forced, keeps adaptive thinking
+(it accepts forced tools), and drops the sampling values thinking rejects. These
+scenarios are read-only and rerunnable in any order.
+
+### S275 Reasoning plus a forced tool on a manual-thinking Claude model calls the tool
+
+Claude Haiku 4.5 uses manual thinking. Before #1690 Anthropic answered `400`
+"Thinking may not be enabled when tool_choice forces tool use".
+
+```bash
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+F="$QA_RUN_DIR/s275.json"
+for choice in '"required"' '{"type":"function","function":{"name":"get_weather"}}'; do
+  BODY=$(jq -nc --argjson tools "$TOOLS" --argjson choice "$choice" --arg q "Weather in Paris? $QA_SUFFIX" \
+    '{model:"anthropic/claude-haiku-4-5-20251001",max_tokens:3000,reasoning_effort:"high",tools:$tools,tool_choice:$choice,messages:[{role:"user",content:$q}]}')
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY")
+  assert_http_status 200 "$CODE" "$F"
+  jq -c '{finish: .choices[0].finish_reason, tool: .choices[0].message.tool_calls[0].function.name}' "$F"
+  jq -e '.choices[0].finish_reason == "tool_calls" and .choices[0].message.tool_calls[0].function.name == "get_weather"' "$F" >/dev/null
+done
+```
+
+### S276 Thinking drops a low temperature and top_p instead of failing
+
+```bash
+F="$QA_RUN_DIR/s276.json"
+for model in anthropic/claude-haiku-4-5-20251001 anthropic/claude-sonnet-4-6; do
+  CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$model\",\"max_tokens\":3000,\"reasoning_effort\":\"low\",\"temperature\":0.2,\"top_p\":0.5,\"messages\":[{\"role\":\"user\",\"content\":\"What is 17*23? Answer with the number only. $QA_SUFFIX\"}]}")
+  assert_http_status 200 "$CODE" "$F"
+  jq -c --arg m "$model" '{model: $m, answer: .choices[0].message.content}' "$F"
+  jq -e '.choices[0].message.content | test("391")' "$F" >/dev/null
+done
+# top_p alone, without thinking, still reaches the model.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"anthropic/claude-haiku-4-5-20251001\",\"max_tokens\":50,\"top_p\":0.5,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK $QA_SUFFIX\"}]}")
+assert_http_status 200 "$CODE" "$F"
+```
+
+### S277 Adaptive thinking keeps working with a forced tool, on chat and Responses
+
+Claude Opus 4.8 uses adaptive thinking, which Anthropic accepts with forced
+tool use; the Responses path goes through the same translation.
+
+```bash
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+F="$QA_RUN_DIR/s277.json"
+BODY=$(jq -nc --argjson tools "$TOOLS" --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-opus-4-8",max_tokens:3000,reasoning_effort:"medium",tools:$tools,tool_choice:"required",messages:[{role:"user",content:$q}]}')
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.choices[0].message.tool_calls[0].function.name == "get_weather"' "$F" >/dev/null
+
+BODY=$(jq -nc --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-haiku-4-5-20251001",max_output_tokens:3000,reasoning:{effort:"high"},tool_choice:"required",tools:[{type:"function",name:"get_weather",parameters:{type:"object",properties:{city:{type:"string"}},required:["city"]}}],input:$q}')
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F"
+jq -c '[.output[].type]' "$F"
+jq -e 'any(.output[]; .type == "function_call" and .name == "get_weather")' "$F" >/dev/null
+```
+
+### S278 Streaming reasoning plus a forced tool streams the tool call
+
+```bash
+F="$QA_RUN_DIR/s278.sse"
+TOOLS='[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+BODY=$(jq -nc --argjson tools "$TOOLS" --arg q "Weather in Paris? $QA_SUFFIX" \
+  '{model:"anthropic/claude-haiku-4-5-20251001",stream:true,max_tokens:3000,reasoning_effort:"high",tools:$tools,tool_choice:"required",messages:[{role:"user",content:$q}]}')
+curl -fsS -N "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' -d "$BODY" > "$F"
+grep -q '^data: \[DONE\]' "$F"
+grep '^data: {' "$F" | sed 's/^data: //' | jq -se '
+  any(.[]; .choices[0].delta.tool_calls[0].function.name? == "get_weather")
+  and any(.[]; .choices[0].finish_reason? == "tool_calls")
+  and all(.[]; .error == null)' >/dev/null
+```
+
+## 48. New providers
+
+### S279 AI/ML API and Atlara list their models when configured
+
+Post-v0.2.12 providers (#1744, #1772). Each prints `SKIPPED:` when its key is
+not configured on the main gateway, and fails when it is configured but cannot
+answer a chat call.
+
+```bash
+F="$QA_RUN_DIR/s279.json"
+curl -fsS "$BASE_URL/v1/models" > "$F"
+for provider in aimlapi atlara; do
+  MODEL=$(jq -r --arg p "$provider/" '[.data[] | select((.id | startswith($p)) and ((.metadata.modes // ["chat"]) | index("chat")))][0].id // empty' "$F")
+  if [ -z "$MODEL" ]; then
+    echo "SKIPPED: $provider has no models listed (not configured)"
+    continue
+  fi
+  CODE=$(curl -sS -o "$QA_RUN_DIR/s279.$provider.json" -w '%{http_code}' "$BASE_URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$MODEL\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly OK $QA_SUFFIX\"}]}")
+  assert_http_status 200 "$CODE" "$QA_RUN_DIR/s279.$provider.json"
+  jq -e '.choices[0].message.content | length > 0' "$QA_RUN_DIR/s279.$provider.json" >/dev/null
+done
+```
+
+## 49. Scoped models, namespaced Responses tools, NVIDIA NIM, and Retry-After forwarding
+
+Post-v0.2.13 scenarios covering `#1794`, `#1786`, `#1746`, and `#1781`. Each
+scenario cleans up its own keys, mock servers, and scratch gateways on exit and
+is rerunnable in any order.
+
+### S280 Scoped managed key sees only allowed models in `/admin/models`, categories, and metadata
+
+Checks `#1794`: a managed key scoped to a user path and `allowed_models` sees
+only its allowed concrete models in `/admin/models`, matching category counts in
+`/admin/models/categories`, `200` on `/admin/models/metadata` for an allowed
+model, and `404` for a disallowed model so model existence is not leaked.
+
+```bash
+F="$QA_RUN_DIR/s280.json"
+MODELS_F="$QA_RUN_DIR/s280.models.json"
+KEY_F="$QA_RUN_DIR/s280.key.json"
+SCOPED_KEY_ID=""
+cleanup_s280() {
+  rm -f "$KEY_F"
+  if [ -n "$SCOPED_KEY_ID" ]; then
+    local code
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
+      -H "$ADMIN_AUTH_HEADER" || true)
+    if [ "$code" != "204" ] && [ "$code" != "200" ]; then
+      echo "error: failed to deactivate S280 scoped key $SCOPED_KEY_ID (HTTP ${code:-000}); deactivate it manually on $AUTH_BASE_URL" >&2
+    fi
+  fi
+}
+trap cleanup_s280 EXIT
+
+CODE=$(
+  umask 077
+  curl -sS -o "$KEY_F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys" \
+    -H "$ADMIN_AUTH_HEADER" \
+    -H 'Content-Type: application/json' \
+    -d "{\"name\":\"qa-s280-scoped-$QA_SUFFIX\",\"user_path\":\"/qa/scoped-models/$QA_SUFFIX\",\"allowed_models\":[\"openai/gpt-4.1-mini\"],\"api_access\":[\"admin\",\"standard\"]}"
+)
+assert_http_status 201 "$CODE" "$KEY_F"
+SCOPED_KEY=$(jq -er '.value' "$KEY_F")
+SCOPED_KEY_ID=$(jq -er '.key.id // .id' "$KEY_F")
+rm -f "$KEY_F"
+
+CODE=$(curl -sS -o "$MODELS_F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$MODELS_F"
+jq -e 'length == 1 and .[0].provider_name == "openai" and .[0].model.id == "gpt-4.1-mini" and .[0].access.default_enabled == true and .[0].access.effective_enabled == true' "$MODELS_F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/categories" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$F"
+jq -e --slurpfile models "$MODELS_F" '
+  ($models[0][0].model.metadata.categories // []) as $cats
+  | any(.[]; .category == "all" and .count == 1)
+  and all(.[];
+    .category as $cat
+    | if $cat == "all" then .count == 1
+    elif ($cats | index($cat)) != null then .count == 1
+    else .count == 0
+    end
+  )
+' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=openai&model=gpt-4.1-mini" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.selector == "openai/gpt-4.1-mini"' "$F" >/dev/null
+
+# Confirm the disallowed model exists for the admin before asserting 404 for the scoped key.
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=anthropic&model=claude-sonnet-4-6" \
+  -H "$ADMIN_AUTH_HEADER")
+assert_http_status 200 "$CODE" "$F"
+jq -e '.selector == "anthropic/claude-sonnet-4-6"' "$F" >/dev/null
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' "$AUTH_BASE_URL/admin/models/metadata?provider=anthropic&model=claude-sonnet-4-6" \
+  -H "Authorization: Bearer $SCOPED_KEY")
+assert_http_status 404 "$CODE" "$F"
+
+CODE=$(curl -sS -o "$F" -w '%{http_code}' -X POST "$AUTH_BASE_URL/admin/auth-keys/$SCOPED_KEY_ID/deactivate" \
+  -H "$ADMIN_AUTH_HEADER")
+assert_http_status 204 "$CODE" "$F"
+SCOPED_KEY_ID=""
+```
+
+### S281 Responses chat translation preserves namespaced tools across non-streaming, streaming, and multi-turn
+
+Checks `#1786`: `/v1/responses` requests carrying `type: "namespace"` tools keep
+their `namespace` and unmangled `name` when translated through chat completions
+(Anthropic and OpenAI-compatible DeepSeek), including colliding inner names,
+streaming SSE, and multi-turn `function_call` + `function_call_output` replay.
+
+```bash
+F1="$QA_RUN_DIR/s281.anth1.json"
+F2="$QA_RUN_DIR/s281.anth2.json"
+FSSE="$QA_RUN_DIR/s281.anth.sse"
+FD1="$QA_RUN_DIR/s281.ds1.json"
+FD2="$QA_RUN_DIR/s281.ds2.json"
+
+# 1. Anthropic non-streaming with colliding inner tool names (math.compute vs finance.compute)
+BODY=$(jq -nc --arg q "Use the math namespace compute tool with x=7 and y=6. Do not answer directly, call the tool. ($QA_SUFFIX)" '{
+  model: "anthropic/claude-sonnet-4-6",
+  input: $q,
+  tools: [
+    {type: "namespace", name: "math", description: "Math operations", tools: [
+      {type: "function", name: "compute", description: "Multiply x and y", parameters: {type: "object", properties: {x: {type: "integer"}, y: {type: "integer"}}, required: ["x", "y"]}}
+    ]},
+    {type: "namespace", name: "finance", description: "Finance operations", tools: [
+      {type: "function", name: "compute", description: "Compute interest", parameters: {type: "object", properties: {principal: {type: "number"}}, required: ["principal"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+CODE=$(curl -sS -o "$F1" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F1"
+jq -e 'any(.output[]?; .type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute" and (.call_id | length > 0))' "$F1" >/dev/null
+
+CALL_NS=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].namespace' "$F1")
+CALL_ID=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].call_id' "$F1")
+CALL_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and (.namespace == "math" or .namespace == "finance") and .name == "compute")][0].arguments' "$F1")
+
+# 2. Anthropic multi-turn continuation replaying the namespaced function_call
+BODY=$(jq -nc --arg ns "$CALL_NS" --arg cid "$CALL_ID" --arg args "$CALL_ARGS" '{
+  model: "anthropic/claude-sonnet-4-6",
+  input: [
+    {type: "message", role: "user", content: "Use the math namespace compute tool with x=7 and y=6."},
+    {type: "function_call", call_id: $cid, namespace: $ns, name: "compute", arguments: $args},
+    {type: "function_call_output", call_id: $cid, output: "42"}
+  ],
+  tools: [
+    {type: "namespace", name: "math", description: "Math operations", tools: [
+      {type: "function", name: "compute", description: "Multiply x and y", parameters: {type: "object", properties: {x: {type: "integer"}, y: {type: "integer"}}, required: ["x", "y"]}}
+    ]},
+    {type: "namespace", name: "finance", description: "Finance operations", tools: [
+      {type: "function", name: "compute", description: "Compute interest", parameters: {type: "object", properties: {principal: {type: "number"}}, required: ["principal"]}}
+    ]}
+  ],
+  max_output_tokens: 128
+}')
+CODE=$(curl -sS -o "$F2" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$F2"
+jq -e 'any(.output[]?.content[]?; .type == "output_text" and (.text | contains("42")))' "$F2" >/dev/null
+
+# 3. Anthropic streaming preserves namespace and name in output_item.done and completed
+BODY=$(jq -nc --arg q "Call weather.get_temp for Warsaw. ($QA_SUFFIX)" '{
+  model: "anthropic/claude-sonnet-4-6",
+  stream: true,
+  input: $q,
+  tools: [
+    {type: "namespace", name: "weather", description: "Weather tools", tools: [
+      {type: "function", name: "get_temp", description: "Get temperature", parameters: {type: "object", properties: {city: {type: "string"}}, required: ["city"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+curl -fsS -N "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY" > "$FSSE"
+grep '^data: {' "$FSSE" | sed 's/^data: //' | jq -se '
+  any(.[]; .type == "response.output_item.done" and .item.type == "function_call" and .item.namespace == "weather" and .item.name == "get_temp")
+  and any(.[]; .type == "response.completed" and any(.response.output[]?; .type == "function_call" and .namespace == "weather" and .name == "get_temp"))
+' >/dev/null
+
+# 4. DeepSeek (OpenAI ChatCompatible translation) non-streaming + multi-turn
+BODY=$(jq -nc --arg q "Call crm.lookup_customer with id=99. ($QA_SUFFIX)" '{
+  model: "deepseek/deepseek-flash",
+  input: $q,
+  tools: [
+    {type: "namespace", name: "crm", description: "CRM tools", tools: [
+      {type: "function", name: "lookup_customer", description: "Look up customer by id", parameters: {type: "object", properties: {id: {type: "integer"}}, required: ["id"]}}
+    ]}
+  ],
+  tool_choice: "required",
+  max_output_tokens: 256
+}')
+CODE=$(curl -sS -o "$FD1" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$FD1"
+jq -e 'any(.output[]?; .type == "function_call" and .namespace == "crm" and .name == "lookup_customer" and (.call_id | length > 0))' "$FD1" >/dev/null
+
+DS_CID=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "crm" and .name == "lookup_customer")][0].call_id' "$FD1")
+DS_ARGS=$(jq -er '[.output[] | select(.type == "function_call" and .namespace == "crm" and .name == "lookup_customer")][0].arguments' "$FD1")
+BODY=$(jq -nc --arg cid "$DS_CID" --arg args "$DS_ARGS" '{
+  model: "deepseek/deepseek-flash",
+  input: [
+    {type: "message", role: "user", content: "Call crm.lookup_customer with id=99 and tell me their name."},
+    {type: "function_call", call_id: $cid, namespace: "crm", name: "lookup_customer", arguments: $args},
+    {type: "function_call_output", call_id: $cid, output: "{\"name\":\"Ada Lovelace\"}"}
+  ],
+  tools: [
+    {type: "namespace", name: "crm", description: "CRM tools", tools: [
+      {type: "function", name: "lookup_customer", description: "Look up customer by id", parameters: {type: "object", properties: {id: {type: "integer"}}, required: ["id"]}}
+    ]}
+  ],
+  max_output_tokens: 128
+}')
+CODE=$(curl -sS -o "$FD2" -w '%{http_code}' "$BASE_URL/v1/responses" -H 'Content-Type: application/json' -d "$BODY")
+assert_http_status 200 "$CODE" "$FD2"
+jq -e 'any(.output[]?.content[]?; .type == "output_text" and (.text | contains("Ada")))' "$FD2" >/dev/null
+```
+
+### S282 NVIDIA NIM provider registers, translates chat/responses/embeddings, and passes through
+
+Checks `#1746`: `nvidia-nim` is advertised as a provider type on the main
+gateway and, on a scratch gateway pointed at a local OpenAI-compatible mock,
+lists models, serves `/v1/chat/completions`, translates `/v1/responses` through
+chat completions, forwards `input_type` on `/v1/embeddings`, and relays
+`/p/nvidia-nim/...` passthrough.
+
+```bash
+curl -fsS "$BASE_URL/admin/provider-credentials/types" \
+  | jq -e 'any(.[]; .type == "nvidia-nim")' >/dev/null
+
+DIR="$QA_RUN_DIR/s282"
+MOCK_PORT=18095
+GW_PORT=18089
+MOCK_PID=""
+mkdir -p "$DIR"
+
+cleanup_s282() {
+  scratch_gateway_stop "$DIR/gw"
+  [ -z "$MOCK_PID" ] || kill "$MOCK_PID" 2>/dev/null || true
+}
+trap cleanup_s282 EXIT
+
+cat > "$DIR/mock.py" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT, LOG_FILE = int(sys.argv[1]), sys.argv[2]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args): pass
+    def _send(self, code, body):
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            self._send(200, {"object": "list", "data": [
+                {"id": "nvidia/llama-3.1-nemotron-70b-instruct", "object": "model", "owned_by": "nvidia"},
+                {"id": "nvidia/nv-embedqa-e5-v5", "object": "model", "owned_by": "nvidia"},
+            ]})
+            return
+        self._send(404, {"error": {"message": "not found"}})
+    def _read_body(self):
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            return b"".join(chunks)
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
+    def do_POST(self):
+        payload = json.loads(self._read_body() or b"{}")
+        model = payload.get("model", "")
+        if self.path.endswith("/embeddings"):
+            with open(LOG_FILE, "a") as f:
+                f.write(json.dumps({"input_type": payload.get("input_type")}) + "\n")
+            self._send(200, {
+                "object": "list", "model": model,
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+                "usage": {"prompt_tokens": 3, "total_tokens": 3},
+            })
+            return
+        if not self.path.endswith("/chat/completions"):
+            self._send(404, {"error": {"message": "unexpected path: " + self.path}})
+            return
+        messages = payload.get("messages")
+        if model != "nvidia/llama-3.1-nemotron-70b-instruct" or not isinstance(messages, list) or len(messages) == 0:
+            self._send(400, {"error": {"message": "invalid chat request"}})
+            return
+        self._send(200, {
+            "id": "chatcmpl-nim-1", "object": "chat.completion", "created": int(time.time()), "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "NIM_CHAT_OK"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        })
+
+HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY
+
+: > "$DIR/embed.jsonl"
+python3 "$DIR/mock.py" "$MOCK_PORT" "$DIR/embed.jsonl" &
+MOCK_PID=$!
+for _ in $(seq 1 20); do
+  curl -fsS "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+scratch_gateway_start "$DIR/gw" "$GW_PORT" \
+  NVIDIA_NIM_API_KEY="qa-nim-key" \
+  NVIDIA_NIM_BASE_URL="http://127.0.0.1:$MOCK_PORT/v1" \
+  ENABLED_PASSTHROUGH_PROVIDERS="nvidia-nim"
+
+curl -fsS "http://localhost:$GW_PORT/v1/models" \
+  | jq -e 'any(.data[]?; .id == "nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct")' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct","messages":[{"role":"user","content":"hi"}]}' \
+  | jq -e '.choices[0].message.content == "NIM_CHAT_OK"' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/responses" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct","input":"hi"}' \
+  | jq -e 'any(.output[]?.content[]?; .type == "output_text" and .text == "NIM_CHAT_OK")' >/dev/null
+
+curl -fsS -X POST "http://localhost:$GW_PORT/v1/embeddings" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia-nim/nvidia/nv-embedqa-e5-v5","input":"hello","input_type":"query"}' \
+  | jq -e '.data[0].embedding | length == 3' >/dev/null
+grep -q '"input_type": "query"' "$DIR/embed.jsonl"
+
+curl -fsS -X POST "http://localhost:$GW_PORT/p/nvidia-nim/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"nvidia/llama-3.1-nemotron-70b-instruct","messages":[{"role":"user","content":"hi"}]}' \
+  | jq -e '.choices[0].message.content == "NIM_CHAT_OK"' >/dev/null
+```
+
+### S283 Upstream `Retry-After` header is forwarded on translated 429 and 503 error responses
+
+Checks `#1781`: translated error responses forward upstream `Retry-After`
+headers on `429` and `503` across OpenAI (`/v1/chat/completions`,
+`/v1/responses`) and Anthropic (`/v1/messages`) wire dialects, preserve RFC 7231
+HTTP-date values, and do not forward `Retry-After` on non-retryable `400`
+errors.
+
+```bash
+DIR="$QA_RUN_DIR/s283"
+MOCK_PORT=18096
+GW_PORT=18088
+MOCK_PID=""
+mkdir -p "$DIR"
+
+cleanup_s283() {
+  scratch_gateway_stop "$DIR/gw"
+  [ -z "$MOCK_PID" ] || kill "$MOCK_PID" 2>/dev/null || true
+}
+trap cleanup_s283 EXIT
+
+cat > "$DIR/mock.py" <<'PY'
+import json, sys, time
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT, DATE_FILE = int(sys.argv[1]), sys.argv[2]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args): pass
+    def _send(self, code, body, headers=None):
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            self._send(200, {"object": "list", "data": [
+                {"id": "retry-429-sec", "object": "model", "owned_by": "mock"},
+                {"id": "retry-503-sec", "object": "model", "owned_by": "mock"},
+                {"id": "retry-429-date", "object": "model", "owned_by": "mock"},
+                {"id": "retry-400", "object": "model", "owned_by": "mock"},
+            ]})
+            return
+        self._send(404, {"error": {"message": "not found"}})
+    def _read_body(self):
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            return b"".join(chunks)
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
+    def do_POST(self):
+        payload = json.loads(self._read_body() or b"{}")
+        model = payload.get("model", "")
+        if model == "retry-429-sec":
+            self._send(429, {"error": {"message": "rate limited", "type": "rate_limit_error"}}, {"Retry-After": "42"})
+        elif model == "retry-503-sec":
+            self._send(503, {"error": {"message": "overloaded", "type": "server_error"}}, {"Retry-After": "17"})
+        elif model == "retry-429-date":
+            date_val = formatdate(time.time() + 35, usegmt=True)
+            with open(DATE_FILE, "w") as f:
+                f.write(date_val)
+            self._send(429, {"error": {"message": "rate limited date", "type": "rate_limit_error"}}, {"Retry-After": date_val})
+        elif model == "retry-400":
+            self._send(400, {"error": {"message": "bad request", "type": "invalid_request_error"}}, {"Retry-After": "99"})
+        else:
+            self._send(404, {"error": {"message": "unknown model"}})
+
+HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY
+
+rm -f "$DIR/expected-date.txt"
+python3 "$DIR/mock.py" "$MOCK_PORT" "$DIR/expected-date.txt" &
+MOCK_PID=$!
+for _ in $(seq 1 20); do
+  curl -fsS "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+
+scratch_gateway_start "$DIR/gw" "$GW_PORT" \
+  NVIDIA_NIM_API_KEY="qa-retry-key" \
+  NVIDIA_NIM_BASE_URL="http://127.0.0.1:$MOCK_PORT/v1" \
+  RETRY_MAX_RETRIES="0"
+
+header_value() {
+  tr -d '\r' < "$1" | sed -n -E 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]:[[:space:]]*(.*)$/\1/p' | head -n 1
+}
+
+CODE=$(curl -sS -D "$DIR/h429.hdr" -o "$DIR/h429.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-sec","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/h429.body"
+[ "$(header_value "$DIR/h429.hdr")" = "42" ]
+
+CODE=$(curl -sS -D "$DIR/h503.hdr" -o "$DIR/h503.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/responses" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-503-sec","input":"hi"}')
+assert_http_status 503 "$CODE" "$DIR/h503.body"
+[ "$(header_value "$DIR/h503.hdr")" = "17" ]
+
+CODE=$(curl -sS -D "$DIR/hanth.hdr" -o "$DIR/hanth.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/messages" \
+  -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+  -d '{"model":"nvidia-nim/retry-429-sec","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/hanth.body"
+[ "$(header_value "$DIR/hanth.hdr")" = "42" ]
+
+CODE=$(curl -sS -D "$DIR/hdate.hdr" -o "$DIR/hdate.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-429-date","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 429 "$CODE" "$DIR/hdate.body"
+EXPECTED_DATE=$(cat "$DIR/expected-date.txt")
+[ -n "$EXPECTED_DATE" ]
+[ "$(header_value "$DIR/hdate.hdr")" = "$EXPECTED_DATE" ]
+
+CODE=$(curl -sS -D "$DIR/h400.hdr" -o "$DIR/h400.body" -w '%{http_code}' -X POST "http://localhost:$GW_PORT/v1/chat/completions" \
+  -H 'Content-Type: application/json' -d '{"model":"nvidia-nim/retry-400","messages":[{"role":"user","content":"hi"}]}')
+assert_http_status 400 "$CODE" "$DIR/h400.body"
+[ -z "$(header_value "$DIR/h400.hdr")" ]
 ```

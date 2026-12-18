@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
@@ -14,7 +15,16 @@ import (
 	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
-const requestSnapshotInlineBodyLimit int64 = 64 * 1024
+const (
+	requestSnapshotInlineBodyLimit int64 = 64 * 1024
+	maxPooledRequestBodyCap              = int(requestSnapshotInlineBodyLimit)*2 + 2
+)
+
+var requestBodyBufferPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 4096))
+	},
+}
 
 // RequestSnapshotCapture captures immutable transport-level request data for
 // model-facing endpoints. It does not read the body: that waits for
@@ -64,13 +74,20 @@ func RequestSnapshotCapture(userPathHeader ...string) echo.MiddlewareFunc {
 				req.Header.Set(canonicalUserPathHeader, userPath)
 			}
 
+			// The Gemini routes take a credential in the query, which the auth
+			// middleware reads from the URL; the snapshot must not keep it.
+			query := req.URL.Query()
+			if core.IsGeminiAPIPath(req.URL.Path) {
+				query.Del(geminiQueryKeyParam)
+			}
+
 			// Query/route/trace maps are freshly built here, so the snapshot can
 			// own them directly; only req.Header is live and gets cloned.
 			snapshot := core.NewRequestSnapshotWithOwnedMaps(
 				req.Method,
 				req.URL.Path,
 				snapshotRouteParams(req.URL.Path, routeParamsMap(c.PathValues())),
-				req.URL.Query(),
+				query,
 				req.Header,
 				req.Header.Get("Content-Type"),
 				nil,
@@ -220,12 +237,21 @@ func captureSmallRequestBodyForSnapshot(req *http.Request, bodyMode core.BodyMod
 		return nil, snapshotBodyNotCaptured(req, bodyMode), false, nil
 	}
 
+	buf := requestBodyBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledRequestBodyCap {
+			buf.Reset()
+			requestBodyBufferPool.Put(buf)
+		}
+	}()
+
 	originalBody := req.Body
 	limitedReader := io.LimitReader(originalBody, requestSnapshotInlineBodyLimit+1)
-	bodyBytes, err := io.ReadAll(limitedReader)
-	if err != nil {
+	if _, err := buf.ReadFrom(limitedReader); err != nil {
 		return nil, false, false, err
 	}
+	bodyBytes := bytes.Clone(buf.Bytes())
 	if int64(len(bodyBytes)) > requestSnapshotInlineBodyLimit {
 		req.Body = &combinedReadCloser{
 			Reader: io.MultiReader(bytes.NewReader(bodyBytes), originalBody),
@@ -310,8 +336,9 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 		return []byte{}, nil
 	}
 
-	// A body the session middleware materialized past the request log capture limit
-	// is replayed from memory; hand that buffer out instead of copying it.
+	// A body already materialized past the request log capture limit (by the
+	// session middleware, a rewrite, or an earlier call here) is replayed from
+	// memory; hand that buffer out instead of copying it.
 	if replay, ok := req.Body.(*bytesReadCloser); ok {
 		if body, ok := replay.unread(); ok {
 			return body, nil
@@ -325,7 +352,7 @@ func requestBodyBytes(c *echo.Context) ([]byte, error) {
 	if bodyBytes == nil {
 		bodyBytes = []byte{}
 	}
-	req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	req.Body = newBytesReadCloser(bodyBytes)
 	storeRequestBodySnapshot(c, bodyBytes)
 	return bodyBytes, nil
 }

@@ -16,14 +16,12 @@
   import { licenseIndicator } from "$lib/utils/licenseIndicator.js";
   import { classOnOverflow } from "$lib/utils/attachments.js";
   import * as m from "$lib/paraglide/messages.js";
-  import { NAV_ITEMS } from "./navigation.js";
-  import { LockKeyhole, LogOut, Route, UserRound } from "lucide";
+  import { NAV_ITEMS, navItemVisible } from "./navigation.js";
+  import { LockKeyhole, LogOut, Route, ShieldUser, UserRound } from "lucide";
 
-  // Visibility gates read the runtimeConfig store, so this re-filters when
-  // the flags load.
-  const navItems = $derived(
-    NAV_ITEMS.filter((item) => !item.visible || item.visible()),
-  );
+  // Visibility gates read the runtimeConfig and access stores, so this
+  // re-filters when the flags or the access scope load.
+  const navItems = $derived(NAV_ITEMS.filter(navItemVisible));
 
   // The countdown is in whole days, so an hourly tick keeps a dashboard left
   // open overnight from showing yesterday's number.
@@ -180,6 +178,12 @@
       >
         <Icon icon={Route} class="api-key-open-icon" />
         <span>{m.sidebar_scoped_to({ path: access.userPath })}</span>
+      </div>
+    {/if}
+    {#if access.role}
+      <div class="access-scope" role="status" title={m.sidebar_role_help({ role: access.role })}>
+        <Icon icon={ShieldUser} class="api-key-open-icon" />
+        <span>{m.sidebar_role({ role: access.role })}</span>
       </div>
     {/if}
     {#if auth.externalLogoutURL}

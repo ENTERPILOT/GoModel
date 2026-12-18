@@ -37,7 +37,8 @@ bezpiecznie wykonywać narzędzi hostowanych przez OpenAI.
 | Elementy wyjściowe wywołań funkcji | Przekazywane | Konwertowane na wiadomości czatu z wynikami narzędzi |
 | Metadane odtwarzanych elementów wyjściowych (`id`, `status`, `annotations`, `logprobs`) | Przekazywane | Usuwane przed wysłaniem: providerzy czatowi nie mają na nie miejsca, a Groq i Fireworks wprost je odrzucają |
 | Structured output `text.format` | Przekazywany | Konwertowany na `response_format`, gdy provider go obsługuje |
-| Narzędzia dostępne tylko w Responses (`web_search`, `file_search`, `computer_use_preview` i `namespace`) | Decyduje provider | Akceptowane i pomijane |
+| Narzędzia namespace (`type: "namespace"`) | Przekazywane | Rozwijane do płaskich narzędzi funkcyjnych i dekodowane z powrotem do `namespace` + `name` przy wywołaniach |
+| Hostowane narzędzia dostępne tylko w Responses (`web_search`, `file_search`, `computer_use_preview`) | Decyduje provider | Akceptowane i pomijane |
 | `previous_response_id` | Przekazywane, chyba że GoModel wygenerował ID dla providera z tłumaczeniem na czat albo działa guardrail promptu edytujący treść: wtedy rozwiązywane jak w kolumnie obok | Rozwiązywane przez GoModel: elementy wejściowe i wynik zapisanej poprzedniej odpowiedzi są dołączane na początku wejścia. Poprzednia odpowiedź musi być zapisana (`store` pozostawione włączone), w przeciwnym razie request zwraca 404 (zobacz [Zapisane odpowiedzi](/pl/advanced/responses-api#zapisane-odpowiedzi)) |
 | `conversation` | Rozwiązywane przez GoModel z rozmowy zarządzanej przez gateway | Rozwiązywane przez GoModel z rozmowy zarządzanej przez gateway |
 | Adnotacje `include` | Przekazywane | Akceptowane i ignorowane, z wyjątkiem `message.output_text.logprobs` |
@@ -82,17 +83,30 @@ GoModel nie tłumaczy ich na wywołania narzędzi Anthropic, Gemini ani innych
 providerów czatowych. Udawane tłumaczenie zmieniłoby to, gdzie narzędzie się
 wykonuje, jak przechowywany jest stan i które mechanizmy bezpieczeństwa mają
 zastosowanie. Providerzy z tłumaczeniem na czat przyjmują więc request, ale
-przed wysłaniem do providera pomijają każde narzędzie niebędące funkcją.
+przed wysłaniem do providera pomijają narzędzia hostowane.
 Obsługiwane function tools w tym samym requeście działają normalnie.
 
-Narzędzia `namespace` są pomijane w całości, a nie spłaszczane. Spłaszczenie
-zmieniłoby nazwy narzędzi i złamało kontrakt routingu klienta. `tool_choice`,
-które wybiera pominięte narzędzie, również jest pomijane. Jeśli pominięte
-zostaną wszystkie narzędzia, z przetłumaczonego requestu usuwane jest także
-`parallel_tool_calls`.
+## Narzędzia namespace
 
-To łagodna degradacja możliwości, a nie emulacja narzędzi hostowanych. W
-szczególności odpowiedź od providera z tłumaczeniem na czat nie oznacza, że
+Narzędzia `namespace` nie są narzędziami hostowanymi: grupują funkcje wykonywane
+po stronie klienta pod wspólną nazwą, np. `multi_agent_v1` (`spawn_agent`,
+`wait_agent`) lub `mcp__t3_code`. Providerzy z tłumaczeniem na czat spłaszczają
+każdy element do zwykłego narzędzia funkcyjnego o deterministycznej, odpornej na
+kolizje nazwie (`namespace__name`, limit 64 znaków, z sufiksem hasha tylko przy
+skracaniu lub kolizji), spłaszczają odtwarzaną historię `function_call` według
+tego samego schematu i dekodują zwrócone wywołania z powrotem do `namespace` +
+`name`. Wpisy `tool_choice` / `allowed_tools` z przestrzenią nazw są mapowane;
+niezmapowane wpisy są usuwane, a podzbiór `allowed_tools` bez zmapowanych
+narzędzi funkcyjnych jest odrzucany.
+
+Natywne batche Anthropic nie mogą przenieść mapy nazw narzędzi dla poszczególnych
+elementów do wyników, dlatego tłumaczenie batchy pomija narzędzia `namespace`
+zamiast zwracać nazwy, których nie da się zdekodować. Jawne `tool_choice`
+wybierające zadeklarowaną funkcję z `namespace` jest odrzucane przed wysłaniem
+batcha; `allowed_tools` filtruje niedostępne wpisy i odrzuca pusty podzbiór.
+
+Obsługa narzędzi hostowanych pozostaje łagodną degradacją możliwości, a nie
+emulacją. W szczególności odpowiedź od providera z tłumaczeniem na czat nie oznacza, że
 doszło do wyszukiwania w sieci, wyszukiwania w plikach czy akcji na komputerze.
 Używaj providera z natywnym Responses, gdy wynik zależy od uruchomienia
 któregoś z tych narzędzi.

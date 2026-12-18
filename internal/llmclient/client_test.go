@@ -663,6 +663,33 @@ func TestClient_DoPassthrough_FirstChunkHookUsesSuccessfulSSEContentType(t *test
 	require.Equal(t, OperationChat, firstChunks[0].Operation)
 }
 
+func TestClient_DoPassthrough_ForwardsKnownBodyLength(t *testing.T) {
+	const body = "multipart request bytes"
+	for _, length := range []int64{int64(len(body)), -1} {
+		t.Run(strconv.FormatInt(length, 10), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, length, r.ContentLength)
+				raw, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, body, string(raw))
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+
+			client := New(DefaultConfig("test", server.URL), nil)
+			resp, err := client.DoPassthrough(t.Context(), Request{
+				Method:        http.MethodPost,
+				Endpoint:      "/upload",
+				RawBodyReader: io.NopCloser(strings.NewReader(body)),
+				RawBodyLength: length,
+			})
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+		})
+	}
+}
+
 func TestClient_DoPassthrough_ErrorResponseDoesNotFireFirstChunkHook(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -1777,23 +1804,19 @@ func TestBackoffCalculation_WithJitter(t *testing.T) {
 // waitForRetry has started blocking, so a precheck-then-time.After
 // implementation would not pass it.
 func TestWaitForRetry_ContextCancelled(t *testing.T) {
-	config := DefaultConfig("test", "http://test.com")
-	config.Retry.InitialBackoff = time.Hour
-	config.Retry.MaxBackoff = time.Hour
-	config.Retry.JitterFactor = 0
-	client := New(config, nil)
+	client := New(DefaultConfig("test", "http://test.com"), nil)
 
 	tests := []struct {
-		name    string
-		attempt int
+		name string
+		wait time.Duration
 		// cancelAfter is the delay before the context is cancelled from a
 		// separate goroutine; a negative value cancels before the call.
 		cancelAfter time.Duration
 		want        error
 	}{
-		{name: "first attempt does not wait", attempt: 0, cancelAfter: time.Hour, want: nil},
-		{name: "cancelled while the timer is pending", attempt: 1, cancelAfter: 20 * time.Millisecond, want: context.Canceled},
-		{name: "already cancelled", attempt: 3, cancelAfter: -1, want: context.Canceled},
+		{name: "no wait does not block", wait: 0, cancelAfter: time.Hour, want: nil},
+		{name: "cancelled while the timer is pending", wait: time.Hour, cancelAfter: 20 * time.Millisecond, want: context.Canceled},
+		{name: "already cancelled", wait: time.Hour, cancelAfter: -1, want: context.Canceled},
 	}
 
 	for _, tt := range tests {
@@ -1808,7 +1831,7 @@ func TestWaitForRetry_ContextCancelled(t *testing.T) {
 			}
 
 			start := time.Now()
-			err := client.waitForRetryWithDelay(ctx, tt.attempt, 0)
+			err := client.waitForRetry(ctx, tt.wait)
 			elapsed := time.Since(start)
 			require.ErrorIs(t, err, tt.want)
 			require.LessOrEqual(t, elapsed, time.Second)

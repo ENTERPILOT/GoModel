@@ -4,10 +4,112 @@ import (
 	"context"
 	"strings"
 
+	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
+
+// MaxRoutingTraceBytes bounds the serialized JSON size of an extension's
+// RoutingTrace before it is attached to a request log entry.
+const MaxRoutingTraceBytes = 16 * 1024
+
+const maxRoutingTraceStringLen = 512
+
+var forbiddenRoutingTraceKeys = map[string]struct{}{
+	"raw_body":      {},
+	"request_body":  {},
+	"response_body": {},
+	"prompt":        {},
+	"messages":      {},
+	"system_prompt": {},
+	"authorization": {},
+	"api_key":       {},
+	"apikey":        {},
+	"secret":        {},
+	"token":         {},
+	"password":      {},
+}
+
+func sanitizeRoutingTrace(trace any) any {
+	if trace == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(trace)
+	if err != nil {
+		return nil
+	}
+	if len(encoded) > MaxRoutingTraceBytes {
+		return map[string]any{
+			"truncated":  true,
+			"size_bytes": len(encoded),
+		}
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return nil
+	}
+	scrubbed := scrubRoutingTraceValue(decoded, 0)
+	scrubbedBytes, err := json.Marshal(scrubbed)
+	if err != nil {
+		return nil
+	}
+	if len(scrubbedBytes) > MaxRoutingTraceBytes {
+		return map[string]any{
+			"truncated":  true,
+			"size_bytes": len(scrubbedBytes),
+		}
+	}
+	return scrubbed
+}
+
+func scrubRoutingTraceValue(v any, depth int) any {
+	if depth > 8 {
+		return "[TRUNCATED]"
+	}
+	switch typed := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, val := range typed {
+			lower := strings.ToLower(strings.TrimSpace(k))
+			if _, forbidden := forbiddenRoutingTraceKeys[lower]; forbidden {
+				continue
+			}
+			out[k] = scrubRoutingTraceValue(val, depth+1)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = scrubRoutingTraceValue(item, depth+1)
+		}
+		return out
+	case string:
+		runes := []rune(typed)
+		if len(runes) > maxRoutingTraceStringLen {
+			return string(runes[:maxRoutingTraceStringLen]) + "..."
+		}
+		return typed
+	default:
+		return v
+	}
+}
+
+// EnrichEntryWithRoutePlan attaches a sanitized extension routing trace to the
+// live request log entry (used by non-workflow endpoints such as audio/images/realtime).
+func EnrichEntryWithRoutePlan(c *echo.Context, plan *core.ResolvedRoutePlan) {
+	if c == nil || plan == nil || plan.Trace == nil {
+		return
+	}
+	entry := entryFromContext(c)
+	if entry == nil {
+		return
+	}
+	if clean := sanitizeRoutingTrace(plan.Trace); clean != nil {
+		ensureLogData(entry).RoutingTrace = clean
+		publishLiveRequestLogUpdate(c, entry)
+	}
+}
 
 // This file is the enrichment API handlers use to attach data to the live
 // request log entry stored on the request context. Every context-based Enrich*
@@ -388,7 +490,19 @@ func EnrichEntryWithUserPath(c *echo.Context, userPath string) {
 	if userPath == "" {
 		return
 	}
-	entry.UserPath = userPath
+	entry.UserPath = boundedIndexedText(userPath)
+	publishLiveRequestLogUpdate(c, entry)
+}
+
+// ClearEntryLabels removes the labels from the live request log entry. A
+// request that fails authentication keeps none: until its caller is
+// identified they are only what its headers claimed.
+func ClearEntryLabels(c *echo.Context) {
+	entry := entryFromContext(c)
+	if entry == nil || entry.Data == nil || len(entry.Data.Labels) == 0 {
+		return
+	}
+	entry.Data.Labels = nil
 	publishLiveRequestLogUpdate(c, entry)
 }
 
@@ -406,10 +520,10 @@ func EnrichEntryWithError(c *echo.Context, errorType, errorMessage string, error
 	}
 	entry.ErrorType = errorType
 	data := ensureLogData(entry)
-	data.ErrorMessage = errorMessage
+	data.ErrorMessage = boundedHeaderValue(errorMessage)
 	if len(errorCode) > 0 {
 		if code := strings.TrimSpace(errorCode[0]); code != "" {
-			data.ErrorCode = code
+			data.ErrorCode = boundedHeaderValue(code)
 		}
 	}
 	publishLiveRequestLogUpdate(c, entry)
@@ -440,9 +554,9 @@ func EnrichEntryWithGatewayError(c *echo.Context, gatewayErr *core.GatewayError)
 	}
 	entry.ErrorType = string(gatewayErr.Type)
 	data := ensureLogData(entry)
-	data.ErrorMessage = gatewayErr.Message
+	data.ErrorMessage = boundedHeaderValue(gatewayErr.Message)
 	if code = strings.TrimSpace(code); code != "" {
-		data.ErrorCode = code
+		data.ErrorCode = boundedHeaderValue(code)
 	}
 	data.ErrorProvider = strings.TrimSpace(gatewayErr.Provider)
 	publishLiveRequestLogUpdate(c, entry)
@@ -518,6 +632,12 @@ func enrichEntryWithWorkflow(entry *LogEntry, workflow *core.Workflow) {
 	if workflow.Resolution != nil {
 		if providerName := strings.TrimSpace(workflow.Resolution.ProviderName); providerName != "" && !executedProviderName {
 			entry.ProviderName = providerName
+		}
+		if workflow.Resolution.RoutePlan != nil && workflow.Resolution.RoutePlan.Trace != nil {
+			if clean := sanitizeRoutingTrace(workflow.Resolution.RoutePlan.Trace); clean != nil {
+				data := ensureLogData(entry)
+				data.RoutingTrace = clean
+			}
 		}
 		entry.AliasUsed = workflow.Resolution.AliasApplied
 	}
