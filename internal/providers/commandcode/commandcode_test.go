@@ -87,6 +87,20 @@ func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	}
 }
 
+// TestMessagesModels_EmptyOverrideKeepsPrefixRule proves a malformed
+// override (only empty entries) cannot silently disable Claude routing:
+// the parsed set is empty, so the prefix rule stays in force.
+func TestMessagesModels_EmptyOverrideKeepsPrefixRule(t *testing.T) {
+	for _, value := range []string{",", " , , "} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(messagesModelsEnvVar, value)
+			p := newTestProvider("", nil)
+			assert.True(t, p.usesMessages("claude-sonnet-5-5"), "empty override must not disable the prefix rule")
+			assert.False(t, p.usesMessages("z-ai/glm-5.3-flash"))
+		})
+	}
+}
+
 func TestMessagesModels_EnvOverride(t *testing.T) {
 	t.Setenv(messagesModelsEnvVar, "foo-model, bar-model ")
 	p := newTestProvider("", nil)

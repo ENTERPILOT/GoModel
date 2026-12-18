@@ -35,8 +35,8 @@ const messagesModelsEnvVar = "COMMANDCODE_MESSAGES_MODELS"
 // and pay-as-you-go credits alike; plan access is enforced upstream per
 // model, never by endpoint. The three open models that also answer on
 // /messages (GLM-5.3 Flash, Kimi K3, DeepSeek V4.1 Flash) stay on
-// /chat/completions here — both shapes serve them, and the chat shape
-// carries the richer tool surface. Override the whole rule with
+// /chat/completions here: both shapes serve them, so this adapter keeps
+// the shape its clients already speak. Override the whole rule with
 // COMMANDCODE_MESSAGES_MODELS (an explicit comma-separated model list).
 var defaultMessagesPrefixes = []string{"claude-"}
 
@@ -64,11 +64,12 @@ type messagesProvider interface {
 // Command Code exposes two upstream dialects behind one base URL:
 // OpenAI-style /chat/completions (most models) and Anthropic-style
 // /messages (Claude models). The embedded ChatCompatible handles the
-// former; chat requests for models in messagesModels are delegated to an
-// Anthropic provider pinned to the same base URL, mirroring how GoModel
-// already serves /v1/messages for native Anthropic. Both paths normalize
-// to the canonical OpenAI-shaped response, so callers see one consistent
-// surface.
+// former; chat requests for models usesMessages matches (the claude-
+// prefix rule, or the COMMANDCODE_MESSAGES_MODELS override) are delegated
+// to an Anthropic provider pinned to the same base URL, mirroring how
+// GoModel already serves /v1/messages for native Anthropic. Both paths
+// normalize to the canonical OpenAI-shaped response, so callers see one
+// consistent surface.
 type Provider struct {
 	*openai.ChatCompatible
 	messages       messagesProvider
@@ -100,7 +101,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ChatCompatible: chat,
 		messages:       messages,
 		messagesModels: loadMessagesModels(),
-		messagesPrefix: messagesPrefixes(),
+		messagesPrefix: messagesPrefixes(loadMessagesModels()),
 		headers:        headers,
 		defaultEffort:  defaultEffort,
 	}
@@ -139,14 +140,17 @@ func loadMessagesModels() map[string]struct{} {
 }
 
 // messagesPrefixes returns the bare-model-id prefixes routed to /messages
-// by default. When COMMANDCODE_MESSAGES_MODELS is set, the explicit list
-// replaces the prefix rule entirely (an operator who lists models wants
-// exactly those, nothing more).
-func messagesPrefixes() []string {
-	if strings.TrimSpace(os.Getenv(messagesModelsEnvVar)) != "" {
+// by default. A non-empty explicit override list replaces the prefix rule
+// entirely (an operator who lists models wants exactly those, nothing
+// more); an empty override — unset, blank, or entries that are all empty
+// such as "," — leaves the prefix rule in place, so a malformed env value
+// can never silently disable Claude routing. The default slice is copied
+// so no caller can mutate the package-level rule.
+func messagesPrefixes(override map[string]struct{}) []string {
+	if len(override) > 0 {
 		return nil
 	}
-	return defaultMessagesPrefixes
+	return append([]string(nil), defaultMessagesPrefixes...)
 }
 
 // usesMessages reports whether a model must be served through the
