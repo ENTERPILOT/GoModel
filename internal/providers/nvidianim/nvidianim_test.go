@@ -86,6 +86,12 @@ func TestResponses_MapsReasoningAndDropsClientMetadata(t *testing.T) {
 	assert.Equal(t, "keep", sent["x_trace"])
 }
 
+func TestAdaptChatRequest_NilRequest(t *testing.T) {
+	adapted, err := adaptChatRequest(nil)
+	require.NoError(t, err)
+	assert.Nil(t, adapted)
+}
+
 // NVIDIA's retrieval models reject an embeddings request without input_type,
 // which is not an OpenAI field, so it must reach the upstream as sent.
 func TestEmbeddingsForwardsInputType(t *testing.T) {
