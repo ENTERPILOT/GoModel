@@ -793,12 +793,13 @@ volumes:
 ### Linux-systemd-Dienst
 
 Das Binary `gomodel` unter `/usr/local/bin/gomodel` installieren (zum Beispiel
-mit `curl -fsSL https://gomodel.enterpilot.io/install.sh | sh`), den
-Systembenutzer und die Verzeichnisse anlegen und dann die Unit-Datei installieren:
+mit `curl -fsSL https://gomodel.enterpilot.io/install.sh | sudo env GOMODEL_INSTALL_DIR=/usr/local/bin sh`),
+den Systembenutzer und die Verzeichnisse anlegen und dann die Unit-Datei
+installieren:
 
 ```bash
-sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gomodel
-sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /etc/gomodel
+sudo useradd --system --user-group --home-dir /var/lib/gomodel --no-create-home --shell /usr/sbin/nologin gomodel
+sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /var/cache/gomodel /etc/gomodel
 ```
 
 ```ini /etc/systemd/system/gomodel.service
@@ -822,8 +823,11 @@ WantedBy=multi-user.target
 ```
 
 `/etc/gomodel/gomodel.env` erstellen (`chmod 600`, Besitzer `gomodel`) mit
-`GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db` und den
-Provider-Keys. Danach den Dienst aktivieren und starten:
+`GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`,
+`PID_FILE=/var/lib/gomodel/gomodel.pid`,
+`MEDIA_STORAGE_PATH=/var/lib/gomodel/media`,
+`GOMODEL_CACHE_DIR=/var/cache/gomodel` und den Provider-Keys. Danach den
+Dienst aktivieren und starten:
 
 ```bash
 sudo systemctl daemon-reload

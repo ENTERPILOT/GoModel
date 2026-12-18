@@ -1028,7 +1028,7 @@
   "mcp_connect_summary_search": "Endpunkt, Client-Konfiguration und Tool-Suche. Clients suchen standardmäßig nach Tools.",
   "mcp_connect_endpoint": "Endpunkt",
   "mcp_connect_copy": "Kopieren",
-  "mcp_connect_insecure_warning": "Dieser Endpunkt verwendet unverschlüsseltes HTTP, daher senden Clients ihren API-Schlüssel im Klartext. Außerhalb der lokalen Entwicklung sollte HTTPS verwendet werden.",
+  "mcp_connect_insecure_warning": "Dieser Endpunkt verwendet unverschlüsseltes HTTP, daher senden Clients ihren API-Schlüssel im Klartext. Verwende außerhalb der lokalen Entwicklung HTTPS.",
   "mcp_connect_mode_label": "Tool-Liste",
   "mcp_connect_mode_all": "Alle Tools auflisten",
   "mcp_connect_mode_search": "Tools suchen",

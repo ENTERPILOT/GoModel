@@ -26,7 +26,7 @@ angegeben ist:
   einen neuen Namen hinzuzufügen. Zur Zugriffskontrolle siehe
   [User Path](/de/features/user-path#modellzugriff).
 
-Beides lässt sich im Admin-Dashboard unter `Models -> New virtual model`
+Beides lässt sich im Admin-Dashboard unter `Modelle -> Neues virtuelles Modell`
 erstellen und verwalten. Ein ausgefülltes **Zielmodell** erzeugt einen
 Redirect; ein leeres Feld erzeugt eine Zugriffsrichtlinie für den Selektor
 unter **Quelle**.
@@ -44,7 +44,7 @@ deaktivierten Standard oder eine geerbte User-Path-Beschränkung überschreibt.
 Die Seite [Slowdown](/de/features/slowdown) ist die vollständige Referenz,
 einschließlich der verzögerten Endpunkte.
 
-Setze **Slowdown** für ein konkretes Modell oder einen Redirect, um einen
+Setze **Verlangsamung (zusätzliche Inferenzzeit)** für ein konkretes Modell oder einen Redirect, um einen
 Anteil der gemessenen Inferenzzeit hinzuzufügen. Aktive Werte reichen von `0.1`
 bis `10`; zum Beispiel fügt `0.5` 50 % hinzu, sodass eine Response, die upstream
 2 Sekunden dauert, nach etwa 3 Sekunden zurückgegeben wird. `0` deaktiviert
@@ -76,7 +76,7 @@ Zugriffsregel schaltet das Slowdown eines Modells also nie ab.
 
 ## Reasoning-Effort erzwingen
 
-**Reasoning effort override** auf einem konkreten Modell oder einem
+**Reasoning-Effort überschreiben** auf einem konkreten Modell oder einem
 Redirect sendet diesen Reasoning-Effort upstream, unabhängig davon, was
 der Client angefragt hat. Sinnvoll ist das, wenn ein Modell nur bestimmte Stufen
 akzeptiert (zum Beispiel ein selbst gehostetes Modell, das `high` ablehnt), oder
@@ -365,7 +365,7 @@ Die Anwendung kann dann Folgendes senden:
 ## Load Balancing über mehrere Modelle
 
 Ein Redirect kann auf **mehrere** Zielmodelle zeigen und Requests auf diese
-verteilen. Im Editor lassen sich mehr als ein Ziel hinzufügen (**Add target**)
+verteilen. Im Editor lassen sich mehr als ein Ziel hinzufügen (**Ziel hinzufügen (Lastverteilung)**)
 und eine **Strategie** wählen:
 
 - **Round-robin** (Standard) verteilt Requests gleichmäßig reihum auf die Ziele.
@@ -421,7 +421,7 @@ Fehler einen Retry auslösen und wie sich einem echten Modell durch Überlagern
 eine Failover-Kette hinzufügen lässt.
 
 Requests, die zu einer erkannten Client-Session gehören, bleiben bei dem Ziel,
-das die Session zuerst bedient hat (**Session keeping**, standardmäßig
+das die Session zuerst bedient hat (**Sitzungsbindung**, standardmäßig
 aktiviert), sodass Konversationen den Prompt-Cache ihres Providers über mehrere
 Runden hinweg warm halten. Das Deaktivieren der Checkbox **Session keeping** im
 Editor (oder `session_affinity: false`) stellt zustandsloses Balancing
@@ -548,7 +548,7 @@ den Namen eines konkreten Modells überlagert dieses Modell (siehe
 [Ein Modell überlagern](/de/features/virtual-models#ein-modell-überlagern)).
 
 Redirects, die ein Modell überlagern, lassen sich auf dieselbe Weise bearbeiten –
-die Aktion **Edit redirect** in der Zeile des Modells erledigt das. Als Code
+die Aktion **Weiterleitung für {name} bearbeiten** in der Zeile des Modells erledigt das. Als Code
 deklarierte virtuelle Modelle behalten ihre `source` fest in der Konfiguration;
 umbenannt werden sie, indem die Deklaration bearbeitet wird.
 

@@ -433,7 +433,7 @@ Refresh-Token. Antwortet der Server auf ein noch nicht abgelaufenes Token (zum
 Beispiel ein vorzeitig widerrufenes) mit `401 Unauthorized`, erneuert GoModel es
 einmal und wiederholt den Request, sofern der Autorisierungsserver ein
 Refresh-Token ausgestellt hat; andernfalls zeigt die Zeile **Anmeldung prüfen**,
-und muss dann erneut angemeldet werden. Die Zeile zeigt **Angemeldet**, **Anmeldung abgelaufen** (kein
+und eine erneute Anmeldung ist erforderlich. Die Zeile zeigt **Angemeldet**, **Anmeldung abgelaufen** (kein
 Refresh-Token mehr; erneut anmelden) oder **Anmeldung prüfen** mit dem
 Fehler. Eine fehlgeschlagene Erneuerung wird bei der nächsten Anfrage
 wiederholt; eine erneute Anmeldung ist nur nötig, wenn der Fehler bleibt. Das Abmeldesymbol löscht die gespeicherten

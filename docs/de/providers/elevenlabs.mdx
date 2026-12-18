@@ -46,7 +46,7 @@ diese ID im OpenAI-kompatiblen Feld `voice`:
 Verfügbare Stimm-IDs lassen sich im ElevenLabs-Dashboard oder über
 [Passthrough](/de/features/passthrough-api) (sobald `elevenlabs` zu
 `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wurde) unter
-`/p/elevenlabs/v2/voices` auflisten – dem neueren Such-Endpunkt `GET /v2/voices`.
+`/p/elevenlabs/v2/voices` auflisten. Der neuere Such-Endpunkt ist `GET /v2/voices`.
 `/p/elevenlabs/v1/voices` funktioniert derzeit nicht: Der
 Provider-Passthrough-Router von GoModel behandelt ein führendes `v1/`-Segment im
 Pfad als Alias für Provider, deren Base-URL bereits `/v1` enthält (z. B.
@@ -72,7 +72,7 @@ bilden eine eigene Modellfamilie neben dem Text-to-Speech-Katalog und werden von
 der `/v1/models`-Liste von ElevenLabs nicht zurückgegeben – GoModel fügt sie
 selbst zur Ausgabe von `/v1/models` hinzu. `response_format` akzeptiert `json`
 (Standard), `text` und `verbose_json`; `srt`/`vtt` werden nicht unterstützt.
-Wird `verbose_json` oder `word` in `timestamp_granularities` angefordert,
+Wird `verbose_json` angefordert oder `word` in `timestamp_granularities` angegeben,
 fragt GoModel bei ElevenLabs Zeitangaben auf Wortebene an und bildet sie auf das
 OpenAI-Array `words` ab. `prompt` wird nicht unterstützt.
 

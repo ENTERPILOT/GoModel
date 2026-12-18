@@ -399,6 +399,7 @@ exporters:
     endpoint: https://cloud.langfuse.com/api/public/otel
     headers:
       Authorization: Basic ${env:BETA_LANGFUSE_AUTH}
+      x-langfuse-ingestion-version: "4"
 
 service:
   pipelines:

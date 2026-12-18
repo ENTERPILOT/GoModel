@@ -618,6 +618,16 @@ Diese Einstellungen steuern die Timeouts für Upstream-API-Requests an LLM-Provi
 | `HTTP_STREAM_IDLE_TIMEOUT`     | Längste Pause in Sekunden, die ein Stream nach Eintreffen der ersten Bytes einlegen darf; `0` deaktiviert | `300` (5 min) |
 | `HTTP_MAX_IDLE_CONNS_PER_HOST` | Leerlauf-Keep-alive-Verbindungen, die jeder Provider zu seinem Upstream offen hält; `0` oder weniger verwendet den Standard | `512` |
 
+`HTTP_MAX_IDLE_CONNS_PER_HOST` ist für HTTP/1.1-Upstreams relevant, etwa
+selbst gehostetes vLLM, Ollama oder llm-d, die eine Verbindung pro
+gleichzeitigem Request verwenden. Über dem Limit werden zusätzliche
+Verbindungen nach jeder Response geschlossen und beim nächsten Request neu
+geöffnet. Erhöhe den Wert, wenn ein einzelner Provider regelmäßig mehr
+gleichzeitige Requests bedient als das Limit erlaubt. HTTP/2-Provider
+multiplexen Requests über wenige Verbindungen und sind nicht betroffen; ihre
+Verbindungen werden nach 15 Sekunden Stille gepingt, damit eine verwaiste
+Verbindung geschlossen wird, statt Requests zu blockieren.
+
 Um einem Modell oder Redirect einen anderen `HTTP_TIMEOUT` oder
 `HTTP_RESPONSE_HEADER_TIMEOUT` zu geben, siehe
 [Upstream-Timeouts setzen](/de/features/virtual-models#upstream-timeouts-setzen).

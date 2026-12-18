@@ -58,7 +58,7 @@ flowchart LR
    haben (typisch für llama.cpp und LM Studio): IDs, die `embed` enthalten oder bekannten
    Embedding-Familien entsprechen (`bge`, `e5`, `gte`, `minilm`), werden zu Embedding-Modellen; IDs,
    die `rerank` enthalten, werden zu Reranking-Modellen. IDs mit einem `tts`-Token werden zu
-   Sprachmodellen, während `whisper`, `transcribe`, `asr` oder `stt` Transkriptionsmodelle
+   Sprachsynthesemodellen, während `whisper`, `transcribe`, `asr` oder `stt` Transkriptionsmodelle
    markieren (`mimo-v2.5-tts-voiceclone`, `whisper-large-v3`); ein Embedding- oder
    Reranking-Treffer hat Vorrang vor einem Audio-Token. IDs mit Namensraum werden anhand ihres
    letzten Pfadsegments abgeglichen. Im Zweifel ordnet die Heuristik nichts zu.
