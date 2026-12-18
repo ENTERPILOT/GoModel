@@ -67,6 +67,8 @@ func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	}{
 		{"openai-style", "z-ai/glm-5.3-flash", "/chat/completions"},
 		{"anthropic-style", "claude-sonnet-5-5", "/messages"},
+		{"anthropic-style other generation", "claude-opus-4-8", "/messages"},
+		{"anthropic-style fable", "claude-fable-5", "/messages"},
 		{"prefixed anthropic-style", "commandcode/claude-sonnet-5-5", "/messages"},
 	}
 	for _, tt := range tests {
@@ -91,6 +93,29 @@ func TestMessagesModels_EnvOverride(t *testing.T) {
 
 	assert.True(t, p.usesMessages("foo-model"))
 	assert.True(t, p.usesMessages("bar-model"))
+	// The explicit list replaces the prefix rule entirely.
 	assert.False(t, p.usesMessages("claude-sonnet-5-5"))
 	assert.True(t, p.usesMessages("commandcode/foo-model"))
+}
+
+// TestUsesMessages_DefaultPrefixRule proves the general rule: every
+// claude-* model routes to /messages (the docs' split), regardless of
+// generation, while open models stay on /chat/completions — including the
+// three open models Command Code also serves on /messages.
+func TestUsesMessages_DefaultPrefixRule(t *testing.T) {
+	p := newTestProvider("", nil)
+
+	for _, model := range []string{
+		"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-4-8",
+		"claude-fable-5", "claude-haiku-4-5-20251001",
+		"commandcode/claude-sonnet-4-6",
+	} {
+		assert.True(t, p.usesMessages(model), model)
+	}
+	for _, model := range []string{
+		"z-ai/glm-5.3-flash", "deepseek/deepseek-v4.1-flash",
+		"moonshotai/Kimi-K3", "meta/muse-ember-1.1", "gpt-5.5",
+	} {
+		assert.False(t, p.usesMessages(model), model)
+	}
 }

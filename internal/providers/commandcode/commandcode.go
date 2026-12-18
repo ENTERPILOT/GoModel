@@ -26,16 +26,19 @@ const defaultBaseURL = "https://api.commandcode.ai/provider/v1"
 // that must be routed to the Anthropic-native /messages endpoint.
 const messagesModelsEnvVar = "COMMANDCODE_MESSAGES_MODELS"
 
-// defaultMessagesModels lists the model IDs Command Code serves ONLY on its
-// Anthropic-native /messages endpoint — /chat/completions rejects Claude
-// models with 400 unsupported_model ("must be called via
-// /provider/v1/messages"). Upstream does not yet expose per-model endpoint
-// metadata, so the split is maintained here and can be overridden with
-// COMMANDCODE_MESSAGES_MODELS until metadata-driven routing replaces it.
-// Verified against the live Provider API 2026-12-18: claude-haiku-5-5 and
-// claude-sonnet-5-5 answer on /messages with every reasoning effort; all
-// other probed models answer on /chat/completions.
-var defaultMessagesModels = []string{"claude-haiku-5-5", "claude-sonnet-5-5"}
+// defaultMessagesPrefixes lists the bare-model-id prefixes Command Code
+// serves ONLY on its Anthropic-native /messages endpoint. Per the Provider
+// API docs, Claude models answer on /messages only: /chat/completions and
+// /responses reject them with 400 unsupported_model ("must be called via
+// /provider/v1/messages"). The prefix rule covers every Claude generation
+// (haiku, sonnet, opus, fable, …) and every plan — GOAT, Pro, Max, Team,
+// and pay-as-you-go credits alike; plan access is enforced upstream per
+// model, never by endpoint. The three open models that also answer on
+// /messages (GLM-5.3 Flash, Kimi K3, DeepSeek V4.1 Flash) stay on
+// /chat/completions here — both shapes serve them, and the chat shape
+// carries the richer tool surface. Override the whole rule with
+// COMMANDCODE_MESSAGES_MODELS (an explicit comma-separated model list).
+var defaultMessagesPrefixes = []string{"claude-"}
 
 // Registration provides factory registration for the Command Code provider.
 // The "commandcode" type derives COMMANDCODE_API_KEY,
@@ -63,13 +66,14 @@ type messagesProvider interface {
 // /messages (Claude models). The embedded ChatCompatible handles the
 // former; chat requests for models in messagesModels are delegated to an
 // Anthropic provider pinned to the same base URL, mirroring how GoModel
-// already serves /v1/messages for native Anthropic. Both paths normalize to
-// the canonical OpenAI-shaped response, so callers see one consistent
+// already serves /v1/messages for native Anthropic. Both paths normalize
+// to the canonical OpenAI-shaped response, so callers see one consistent
 // surface.
 type Provider struct {
 	*openai.ChatCompatible
 	messages       messagesProvider
 	messagesModels map[string]struct{}
+	messagesPrefix []string
 	// headers yields the session/ZDR headers (session.go). Typed requests
 	// receive them through the ChatCompatible and Anthropic hooks;
 	// Passthrough merges them under the caller's opaque headers.
@@ -96,6 +100,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ChatCompatible: chat,
 		messages:       messages,
 		messagesModels: loadMessagesModels(),
+		messagesPrefix: messagesPrefixes(),
 		headers:        headers,
 		defaultEffort:  defaultEffort,
 	}
@@ -116,15 +121,16 @@ func compatibleConfig(baseURL string, headers func(context.Context) http.Header,
 	}
 }
 
-// loadMessagesModels returns the set of model IDs routed to /messages,
-// using the COMMANDCODE_MESSAGES_MODELS override when present.
+// loadMessagesModels returns the explicit model-ID set routed to
+// /messages, from the COMMANDCODE_MESSAGES_MODELS override when present
+// (empty otherwise: the prefix rule in usesMessages then decides alone).
 func loadMessagesModels() map[string]struct{} {
-	ids := defaultMessagesModels
-	if override := strings.TrimSpace(os.Getenv(messagesModelsEnvVar)); override != "" {
-		ids = strings.Split(override, ",")
+	set := make(map[string]struct{})
+	override := strings.TrimSpace(os.Getenv(messagesModelsEnvVar))
+	if override == "" {
+		return set
 	}
-	set := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
+	for _, id := range strings.Split(override, ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			set[id] = struct{}{}
 		}
@@ -132,15 +138,34 @@ func loadMessagesModels() map[string]struct{} {
 	return set
 }
 
+// messagesPrefixes returns the bare-model-id prefixes routed to /messages
+// by default. When COMMANDCODE_MESSAGES_MODELS is set, the explicit list
+// replaces the prefix rule entirely (an operator who lists models wants
+// exactly those, nothing more).
+func messagesPrefixes() []string {
+	if strings.TrimSpace(os.Getenv(messagesModelsEnvVar)) != "" {
+		return nil
+	}
+	return defaultMessagesPrefixes
+}
+
 // usesMessages reports whether a model must be served through the
 // Anthropic /messages endpoint. It matches on the bare model ID,
-// tolerating a "commandcode/" provider prefix.
+// tolerating a "commandcode/" provider prefix: an explicit override entry
+// wins first, then the default prefix rule (every "claude-*" model).
 func (p *Provider) usesMessages(model string) bool {
 	if i := strings.LastIndex(model, "/"); i >= 0 {
 		model = model[i+1:]
 	}
-	_, ok := p.messagesModels[model]
-	return ok
+	if _, ok := p.messagesModels[model]; ok {
+		return true
+	}
+	for _, prefix := range p.messagesPrefix {
+		if strings.HasPrefix(model, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ChatCompletion routes Anthropic-only models to /messages and everything
