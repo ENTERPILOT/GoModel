@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	brdoc "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	smithydoc "github.com/aws/smithy-go/document"
 
 	"github.com/enterpilot/gomodel/internal/core"
 )
@@ -517,11 +519,39 @@ func decodeToolArgs(raw string) (any, error) {
 	if trimmed == "" {
 		return map[string]any{}, nil
 	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
 	var out any
-	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+	if err := dec.Decode(&out); err != nil {
 		return nil, core.NewInvalidRequestError("tool_call.function.arguments must be valid JSON: "+err.Error(), err)
 	}
-	return out, nil
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			err = errors.New("unexpected trailing JSON token")
+		}
+		return nil, core.NewInvalidRequestError("tool_call.function.arguments must be valid JSON: "+err.Error(), err)
+	}
+	return normalizeSmithyNumbers(out), nil
+}
+
+func normalizeSmithyNumbers(v any) any {
+	switch val := v.(type) {
+	case json.Number:
+		return smithydoc.Number(val)
+	case map[string]any:
+		for k, elem := range val {
+			val[k] = normalizeSmithyNumbers(elem)
+		}
+		return val
+	case []any:
+		for i, elem := range val {
+			val[i] = normalizeSmithyNumbers(elem)
+		}
+		return val
+	default:
+		return v
+	}
 }
 
 func convertConverseOutput(model string, out *bedrockruntime.ConverseOutput) *core.ChatResponse {
