@@ -970,8 +970,11 @@ fallback inventory; it does not imply a successful upstream discovery.
 If no inventory can be refreshed, the endpoint returns `503` and retains
 previously known model IDs. When another provider is healthy, the registry
 can temporarily hide the failed provider's retained models from catalog
-listings until it recovers. An unregistered name returns `404`. A refresh
-that times out waiting for the registry returns `504`.
+listings until it recovers. An unregistered name returns `404`. If the
+provider is replaced under the same name during discovery, the endpoint
+discards the old result and returns `409 provider_changed`; retry the refresh
+to use the current configuration. A refresh that times out waiting for the
+registry returns `504`.
 
 ### Budget endpoints
 

@@ -32,7 +32,7 @@ func (h *Handler) RefreshProviderModels(c *echo.Context) error {
 	if err != nil {
 		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok {
 			switch gatewayErr.HTTPStatusCode() {
-			case http.StatusNotFound, http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			case http.StatusNotFound, http.StatusConflict, http.StatusRequestTimeout, http.StatusGatewayTimeout:
 				return handleError(c, gatewayErr)
 			}
 		}

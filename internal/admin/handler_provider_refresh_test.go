@@ -79,3 +79,82 @@ func TestRefreshProviderModelsHTTP(t *testing.T) {
 		})
 	}
 }
+
+type pendingProviderRefresh struct {
+	handlerMockProvider
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *pendingProviderRefresh) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
+	close(p.started)
+	select {
+	case <-p.release:
+		return p.handlerMockProvider.ListModels(ctx)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRefreshProviderModelsHTTPProviderChangedDuringFetch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace bool
+		fail    bool
+		status  int
+	}{
+		{name: "deleted", status: http.StatusNotFound},
+		{name: "replaced", replace: true, status: http.StatusConflict},
+		{name: "deleted while listing fails", fail: true, status: http.StatusNotFound},
+		{name: "replaced while listing fails", replace: true, fail: true, status: http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := providers.NewModelRegistry()
+			old := &pendingProviderRefresh{
+				handlerMockProvider: handlerMockProvider{models: &core.ModelsResponse{Data: []core.Model{{ID: "old-result"}}}},
+				started:             make(chan struct{}),
+				release:             make(chan struct{}),
+			}
+			if tc.fail {
+				old.err = errors.New("old listing failed")
+			}
+			registry.RegisterProviderWithNameAndType(old, "alpha", "openai")
+			handler := NewHandler(nil, registry)
+			c, rec := echotest.Request(t, http.MethodPost, "/admin/providers/alpha/refresh", nil, echotest.WithPathValue("name", "alpha"))
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			c.SetRequest(c.Request().WithContext(ctx))
+			done := make(chan error, 1)
+			go func() { done <- handler.RefreshProviderModels(c) }()
+			select {
+			case <-old.started:
+			case <-ctx.Done():
+				require.NoError(t, ctx.Err(), "waiting for the upstream listing")
+			}
+			registry.UnregisterProvider("alpha")
+			if tc.replace {
+				current := &handlerMockProvider{models: &core.ModelsResponse{Data: []core.Model{{ID: "new-result"}}}}
+				registry.RegisterProviderWithNameAndType(current, "alpha", "openai")
+			}
+			close(old.release)
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				require.NoError(t, ctx.Err(), "waiting for the refresh to complete")
+			}
+			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			assert.False(t, registry.Supports("alpha/old-result"))
+			assert.NotContains(t, registry.FailedProviderNames(), "alpha")
+			if tc.replace {
+				assert.Equal(t, "provider_changed", decodeErrorObject(t, rec)["code"])
+				next, nextRec := echotest.Request(t, http.MethodPost, "/admin/providers/alpha/refresh", nil, echotest.WithPathValue("name", "alpha"))
+				require.NoError(t, handler.RefreshProviderModels(next))
+				require.Equal(t, http.StatusOK, nextRec.Code, nextRec.Body.String())
+				assert.True(t, registry.Supports("alpha/new-result"))
+			} else {
+				assert.Zero(t, registry.ProviderCount())
+			}
+		})
+	}
+}

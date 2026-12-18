@@ -109,18 +109,27 @@ func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelec
 	dropEmptyFetchedInventories(&fetched)
 
 	if fetched.totalModels == 0 {
+		if delta != nil {
+			if err := r.applyFailedNamedProviderRefresh(providerSelector, &fetched); err != nil {
+				return 0, err
+			}
+		}
 		if fetched.failedProviders == len(providers) {
-			r.applyFetchedProviderRuntimeUpdates(&fetched)
-			r.markFailedRefreshProvidersStale(fetched)
+			if delta == nil {
+				r.applyFetchedProviderRuntimeUpdates(&fetched)
+				r.markFailedRefreshProvidersStale(fetched)
+			}
 			return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "failed to refresh provider models", fetchedProviderRefreshError(fetched))
 		}
-		r.applyFetchedProviderInventory(providerTypes, fetched, "", nil)
-		r.markFailedRefreshProvidersStale(fetched)
+		if delta == nil {
+			r.applyFetchedProviderInventory(providerTypes, fetched, "", nil)
+			r.markFailedRefreshProvidersStale(fetched)
+		}
 		return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "provider returned no models", nil)
 	}
 
-	if !r.applyFetchedProviderInventory(providerTypes, fetched, providerSelector, delta) {
-		return 0, core.NewNotFoundError("provider not found: " + providerSelector)
+	if err := r.applyFetchedProviderInventory(providerTypes, fetched, providerSelector, delta); err != nil {
+		return 0, err
 	}
 	r.markFailedRefreshProvidersStale(fetched)
 	return fetched.totalModels, nil
@@ -241,19 +250,46 @@ func fetchedProviderRefreshError(fetched fetchedInventory) error {
 	return errors.Join(errs...)
 }
 
-func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Provider]string, fetched fetchedInventory, providerName string, delta *ProviderModelRefreshDelta) bool {
+// namedProviderRefreshErrorLocked checks that discovery still belongs to the
+// current configuration. Check and publish under the same registry lock.
+func (r *ModelRegistry) namedProviderRefreshErrorLocked(providerName string, fetched *fetchedInventory) error {
+	if !r.providerRuntime[providerName].registered {
+		return core.NewNotFoundError("provider not found: " + providerName)
+	}
+	if !r.fetchedProviderStillRegisteredLocked(fetched, providerName) {
+		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, "provider changed during model refresh; retry the refresh", nil).
+			WithCode("provider_changed")
+	}
+	return nil
+}
+
+func (r *ModelRegistry) applyFailedNamedProviderRefresh(providerName string, fetched *fetchedInventory) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if err := r.namedProviderRefreshErrorLocked(providerName, fetched); err != nil {
+		return err
+	}
+	r.applyProviderRuntimeUpdatesLocked(fetched.runtimeUpdates)
+	if strings.TrimSpace(fetched.runtimeUpdates[providerName].lastModelFetchError) != "" {
+		r.markProviderInventoryStaleLocked(providerName)
+	}
+	return nil
+}
+
+func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Provider]string, fetched fetchedInventory, providerName string, delta *ProviderModelRefreshDelta) error {
 	metadataStats := r.enrichFetchedProviderModelMaps(providerTypes, fetched.modelsByProvider)
 
 	r.mu.Lock()
-	r.dropUnregisteredFetchedProvidersLocked(&fetched)
 	var before map[string]*ModelInfo
 	if delta != nil {
-		if _, ok := fetched.modelsByProvider[providerName]; !ok {
+		if err := r.namedProviderRefreshErrorLocked(providerName, &fetched); err != nil {
 			r.mu.Unlock()
-			return false
+			return err
 		}
 		before = r.modelsByProvider[providerName]
 	}
+	r.dropUnregisteredFetchedProvidersLocked(&fetched)
 	for providerName, providerModels := range fetched.modelsByProvider {
 		r.discoveredByProvider[providerName] = providerModels
 		// A refresh that produced inventory is authoritative again.
@@ -293,7 +329,7 @@ func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Pro
 	}
 	attrs = append(attrs, metadataStats.slogAttrs()...)
 	slog.Info("provider models refreshed", attrs...)
-	return true
+	return nil
 }
 
 func (r *ModelRegistry) providerOrderNamesLocked() []string {
