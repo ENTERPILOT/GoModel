@@ -152,6 +152,7 @@ func (b *bootstrap) initServerConfig() error {
 		BodySizeLimit:                   appCfg.Server.BodySizeLimit,
 		StreamStallTimeout:              time.Duration(appCfg.Server.StreamStallTimeout) * time.Second,
 		PprofEnabled:                    appCfg.Server.PprofEnabled,
+		AccessLogEnabled:                appCfg.Server.AccessLogEnabled,
 		RequestLogger:                   app.requestLog.Logger,
 		UsageLogger:                     b.serverUsageLogger,
 		BudgetChecker:                   app.budgets.Service,

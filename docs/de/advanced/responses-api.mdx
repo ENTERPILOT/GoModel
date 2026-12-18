@@ -1,6 +1,6 @@
 ---
 title: "Responses API"
-description: "Nutzen Sie über GoModel OpenAI-kompatible Endpunkte zum Erstellen von Responses, für ihren Lebenszyklus, Input-Items und Hilfsfunktionen."
+description: "OpenAI-kompatible Endpunkte zum Erstellen von Responses sowie für Lebenszyklus, Input-Items und Hilfsfunktionen über GoModel nutzen."
 icon: "messages-square"
 keywords: ["Responses API", "/v1/responses", "OpenAI Responses", "Agents", "agents"]
 ---
@@ -31,6 +31,23 @@ Chat-übersetzter Provider, beschreibt
 | `DELETE /v1/responses/{id}` | Löscht die gespeicherte Gateway-Response. Unterstützt der Provider natives Löschen, leitet GoModel den Lösch-Request zusätzlich an den Upstream weiter. |
 | `POST /v1/responses/input_tokens` | Zählt Input-Tokens über den nativen Hilfsendpunkt des Providers, sofern unterstützt. |
 | `POST /v1/responses/compact` | Kompaktiert den Input einer Response über den nativen Hilfsendpunkt des Providers, sofern unterstützt. |
+
+## Provider-Zuordnung
+
+Responses und Chat Completions enthalten ein Feld `provider`. Für
+Gateway-generierte Felder nennt es die konfigurierte Provider-Instanz, die den
+Request bedient hat – also ihren Schlüssel unter `providers` in `config.yaml`,
+nicht ihren `type`. Zwei
+Instanzen desselben Typs bleiben in Gateway-generierten Response-Feldern so
+unterscheidbar: Eine Instanz namens `deepseek-eu` vom Typ `deepseek` meldet
+`"provider": "deepseek-eu"`. Fehler, Circuit-Breaker-Meldungen und das
+Workflow-Diagramm im Dashboard nennen dieselbe Instanz. Ein ohne Namen
+registrierter Provider meldet seinen Typ. Bei direkt vom Upstream
+weitergereichten Streams – native Responses und OpenAI-kompatible Chat
+Completions – behält GoModel den `provider`-Wert des Upstreams unverändert bei
+und fügt kein fehlendes Feld ein; dieses Feld unterscheidet konfigurierte
+Instanzen dort also nicht zuverlässig. Native Stream-Konverter können es
+dagegen auf den konfigurierten Instanznamen setzen.
 
 ## Gespeicherte Responses
 
@@ -75,7 +92,7 @@ Das ermöglicht:
 
 Der wiedergegebene Verlauf wird – wie die Items einer vom Gateway verwalteten
 `conversation` – in den Input übernommen, bevor die
-[Guardrails](/de/advanced/guardrails) der Prompt-Phase laufen. Sie prüfen und
+[Guardrails](/de/advanced/guardrails) der Prompt-Phase laufen; diese prüfen und
 überarbeiten ihn also wie jeden anderen Input: Eine gespeicherte Response
 enthält das, was ihr Client gesehen hat, und eine
 [presidio](/de/advanced/guardrails#presidio)-Guardrail anonymisiert die dort
@@ -109,7 +126,7 @@ Wurde eine Response nicht über den aktuellen GoModel-Prozess oder den
 Response-Speicher erstellt, können Lebenszyklus-Endpunkte dennoch eine native
 Provider-Abfrage nutzen.
 
-Geben Sie den Provider an, wenn die Response-ID nicht lokal gespeichert ist:
+Ist die Response-ID nicht lokal gespeichert, den Provider angeben:
 
 ```http
 GET /v1/responses/resp_abc123?provider=openai

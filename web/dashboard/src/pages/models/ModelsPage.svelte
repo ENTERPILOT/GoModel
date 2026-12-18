@@ -29,9 +29,26 @@
 
   const PAGE = "models";
 
-  // Page data: virtual models and pricing overrides load on boot/refresh.
+  let lastAuthGeneration = auth.generation;
+
+  // Page data: virtual models and pricing overrides are gateway-wide and load
+  // only when the credential holds models:read over the whole gateway. Clear
+  // cached global data and close editors on credential switches or whenever a
+  // loaded scope lacks global read access; preserve open drafts across
+  // same-credential background reloads while access is momentarily in flight.
   $effect(() => {
     void auth.refreshTick;
+    const generationChanged = auth.generation !== lastAuthGeneration;
+    lastAuthGeneration = auth.generation;
+    if (generationChanged || (access.loaded && !access.canGlobally("models:read"))) {
+      virtualModels.clear();
+      virtualModelEditor.closeVirtualModelForm();
+      pricingOverrides.clear();
+      pricingOverrides.closeModelPricingOverrideForm();
+    }
+    if (!access.loaded || !access.canGlobally("models:read")) {
+      return;
+    }
     if (router.page !== PAGE) return;
     virtualModels.fetchVirtualModels();
     pricingOverrides.fetchModelPricingOverrides();

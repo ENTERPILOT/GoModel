@@ -257,6 +257,7 @@ type Request struct {
 	// RawBodyReader streams the request body without buffering it in memory.
 	// It is intended for one-shot passthrough requests and is not replayable for retries.
 	RawBodyReader io.Reader
+	RawBodyLength int64 // Positive known length of RawBodyReader in bytes.
 	Headers       http.Header
 }
 

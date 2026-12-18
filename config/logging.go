@@ -5,7 +5,7 @@ import "strings"
 // LogConfig holds request logging configuration
 type LogConfig struct {
 	// Enabled controls whether request logging is active
-	// Default: false
+	// Default: true
 	Enabled bool `yaml:"enabled" env:"LOGGING_ENABLED"`
 
 	// LogBodies enables logging of full request/response bodies
