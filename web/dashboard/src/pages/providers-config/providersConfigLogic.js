@@ -19,15 +19,18 @@ export const FIELD_API_KEYS = "api_keys";
 export const FIELD_PROXY_URL = "proxy_url";
 export const FIELD_SESSION_STICKY_KEYS = "session_sticky_keys";
 export const FIELD_BILLABLE = "billable";
+export const FIELD_CIRCUIT_BREAKER_ENABLED = "circuit_breaker_enabled";
 export const FIELD_BASE_URL = "base_url";
 export const FIELD_SERVICE_ACCOUNT_JSON = "service_account_json";
 export const FIELD_MODELS = "models";
 export const FIELD_MODELS_MODE = "models_mode";
+export const FIELD_MODEL_FILTER = "model_filter";
 
 // The models_mode values, mirroring internal/providers/credential_schema.go.
 // The schema serves them; the schema-less fallback form needs them too, or its
 // select would offer only the default.
 const MODELS_MODE_OPTIONS = ["fallback", "allowlist", "merge"];
+const CIRCUIT_BREAKER_OPTIONS = ["true", "false"];
 
 // The docs table comparing the models modes, linked from the field's "?".
 export const MODELS_MODE_DOCS_URL =
@@ -56,14 +59,22 @@ const PROVIDER_CREDENTIAL_FIELD_NAMES = [
   FIELD_PROXY_URL,
   FIELD_MODELS,
   FIELD_MODELS_MODE,
+  FIELD_MODEL_FILTER,
   FIELD_BILLABLE,
+  FIELD_CIRCUIT_BREAKER_ENABLED,
 ];
 
 // Capability toggles that only exist when the gateway's credential schema
 // advertises them. The schema-less fallback form neither shows nor sends them:
 // an older gateway would drop the value, and a save that looks successful
-// must not lose a setting.
-const SCHEMA_ONLY_TOGGLES = new Set([FIELD_SESSION_STICKY_KEYS, FIELD_BILLABLE]);
+// must not lose a setting. The gateway keeps a stored model_filter when the
+// field is omitted, so a schema-less save preserves a filter it cannot render.
+const SCHEMA_ONLY_TOGGLES = new Set([
+  FIELD_SESSION_STICKY_KEYS,
+  FIELD_MODEL_FILTER,
+  FIELD_BILLABLE,
+  FIELD_CIRCUIT_BREAKER_ENABLED,
+]);
 
 function providerCredentialFields() {
   return {
@@ -152,10 +163,26 @@ function providerCredentialFields() {
       docsUrl: MODELS_MODE_DOCS_URL,
       docsLabel: m.providers_models_mode_docs(),
     },
+    [FIELD_MODEL_FILTER]: {
+      label: m.providers_model_filter(),
+      control: "model-filter",
+      hint: m.providers_model_filter_hint(),
+    },
     [FIELD_BILLABLE]: {
       label: m.providers_billable(),
       control: "checkbox",
       hint: m.providers_billable_hint(),
+    },
+    [FIELD_CIRCUIT_BREAKER_ENABLED]: {
+      label: m.providers_circuit_breaker(),
+      control: "select",
+      hint: m.providers_circuit_breaker_hint(),
+      options: CIRCUIT_BREAKER_OPTIONS,
+      optionLabels: {
+        true: m.providers_circuit_breaker_enabled(),
+        false: m.providers_circuit_breaker_disabled(),
+      },
+      defaultOptionLabel: m.providers_circuit_breaker_default(),
     },
   };
 }
@@ -203,7 +230,9 @@ export function defaultProviderCredentialForm() {
     proxy_per_key: false,
     models: [],
     models_mode: "",
+    model_filter: { include: "", exclude: "", max_price_per_mtok: "" },
     billable: true,
+    circuit_breaker_enabled: "",
     enabled: true,
   };
 }
@@ -301,11 +330,17 @@ export function providerCredentialFormFields(schema, defaultBaseURL) {
     // Presentation first, then the schema's facts on top: what a field is
     // called and how it looks is this module's call, but whether it is
     // required and what it accepts is only ever the gateway's.
+    const meta = providerCredentialFieldMeta(name);
     const field = {
-      ...providerCredentialFieldMeta(name),
+      ...meta,
       name,
       required: Boolean(entry && entry.required),
-      options: Array.isArray(entry && entry.options) ? entry.options : [],
+      options:
+        Array.isArray(entry && entry.options) && entry.options.length > 0
+          ? entry.options
+          : Array.isArray(meta.options)
+            ? meta.options
+            : [],
     };
     if (name === FIELD_BASE_URL && fallbackBaseURL) {
       field.placeholder = fallbackBaseURL;
@@ -502,7 +537,23 @@ export function providerCredentialRowToForm(row) {
     proxy_per_key: perKey,
     models: modelsToRows(row && row.models),
     models_mode: String((row && row.models_mode) || ""),
+    model_filter: {
+      include: Array.isArray(row && row.model_filter && row.model_filter.include)
+        ? row.model_filter.include.join("\n")
+        : "",
+      exclude: Array.isArray(row && row.model_filter && row.model_filter.exclude)
+        ? row.model_filter.exclude.join("\n")
+        : "",
+      max_price_per_mtok:
+        row && row.model_filter && row.model_filter.max_price_per_mtok != null
+          ? String(row.model_filter.max_price_per_mtok)
+          : "",
+    },
     billable: !row || row.billable !== false,
+    circuit_breaker_enabled:
+      row && typeof row.circuit_breaker_enabled === "boolean"
+        ? String(row.circuit_breaker_enabled)
+        : "",
     enabled: !row || row.enabled !== false,
   };
 }
@@ -553,6 +604,13 @@ export function validateProviderCredentialForm(form, mode, existingRows, schema)
 // validateProviderCredentialField checks one field of the form against its
 // schema entry.
 function validateProviderCredentialField(form, field) {
+  if (field.name === FIELD_MODEL_FILTER) {
+    const cap = String((form && form.model_filter && form.model_filter.max_price_per_mtok) ?? "").trim();
+    if (cap && (!Number.isFinite(Number(cap)) || Number(cap) < 0)) {
+      return m.providers_model_filter_price_invalid();
+    }
+    return "";
+  }
   if (field.name === FIELD_API_KEYS) {
     const keys = providerCredentialKeyRowsToArray(form && form.api_keys);
     // "no key at all" first: a required field left as one blank row is a
@@ -644,7 +702,16 @@ export function buildProviderCredentialPayload(form, schema) {
       continue;
     }
     const value = providerCredentialPayloadValue(form, name);
-    if (Array.isArray(value) ? value.length > 0 : String(value).trim() !== "") {
+    const hasValue = Array.isArray(value)
+      ? value.length > 0
+      : value && typeof value === "object"
+        ? Boolean(
+            value.include?.length ||
+              value.exclude?.length ||
+              value.max_price_per_mtok != null,
+          )
+        : String(value).trim() !== "";
+    if (hasValue) {
       payload[name] = value;
     }
   }
@@ -660,10 +727,24 @@ function providerCredentialPayloadValue(form, name) {
       return providerCredentialProxyValue(form);
     case FIELD_MODELS:
       return modelRowsToList(form && form.models);
+    case FIELD_MODEL_FILTER: {
+      const filter = (form && form.model_filter) || {};
+      const patterns = (value) => String(value || "").split("\n").map((part) => part.trim()).filter(Boolean);
+      const modelFilter = { include: patterns(filter.include), exclude: patterns(filter.exclude) };
+      const cap = String(filter.max_price_per_mtok ?? "").trim();
+      if (cap !== "") modelFilter.max_price_per_mtok = Number(cap);
+      return modelFilter;
+    }
     case FIELD_SESSION_STICKY_KEYS:
       return Boolean(form && form.session_sticky_keys);
     case FIELD_BILLABLE:
       return Boolean(form && form.billable);
+    case FIELD_CIRCUIT_BREAKER_ENABLED: {
+      const value = String((form && form[FIELD_CIRCUIT_BREAKER_ENABLED]) || "").trim();
+      if (value === "true") return true;
+      if (value === "false") return false;
+      return null;
+    }
     // Raw JSON must survive verbatim: trimming would still parse, but the
     // stored value should be exactly what the operator pasted.
     case FIELD_SERVICE_ACCOUNT_JSON:

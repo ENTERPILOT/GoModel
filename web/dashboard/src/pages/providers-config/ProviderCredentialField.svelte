@@ -52,11 +52,15 @@
   function onInput() {
     providersConfig.clearFieldError(field.name);
   }
+
+  function optionLabel(option) {
+    return (field.optionLabels && field.optionLabels[option]) || option;
+  }
 </script>
 
 <div class="form-field">
   <div class="form-field-label-row">
-    <label class="form-field-label" for={id}>
+    <label class="form-field-label" for={field.control === "model-filter" ? id + "-include" : id}>
       {field.label}
       {#if field.required}<span class="form-field-required" aria-hidden="true">*</span>{/if}
     </label>
@@ -163,6 +167,40 @@
     {/if}
   {:else if field.control === "models"}
     <ProviderModelsControl {id} invalid={Boolean(error)} {describedBy} />
+  {:else if field.control === "model-filter"}
+    <div class="provider-model-filter-fields">
+      <label class="form-field-label" for={id + "-include"}>{m.providers_model_filter_include()}</label>
+      <textarea
+        id={id + "-include"}
+        aria-describedby={id + "-patterns-hint"}
+        rows="3"
+        class="mono"
+        placeholder="*:free"
+        bind:value={providersConfig.form.model_filter.include}
+        oninput={onInput}
+      ></textarea>
+      <small class="form-hint" id={id + "-patterns-hint"}>{m.providers_model_filter_patterns_hint()}</small>
+      <label class="form-field-label" for={id + "-exclude"}>{m.providers_model_filter_exclude()}</label>
+      <textarea
+        id={id + "-exclude"}
+        aria-describedby={id + "-patterns-hint"}
+        rows="3"
+        class="mono"
+        placeholder="*-preview:free"
+        bind:value={providersConfig.form.model_filter.exclude}
+        oninput={onInput}
+      ></textarea>
+      <label class="form-field-label" for={id}>{m.providers_model_filter_max_price()}</label>
+      <input
+        {id}
+        type="text"
+        inputmode="decimal"
+        bind:value={providersConfig.form.model_filter.max_price_per_mtok}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={describedBy}
+        oninput={onInput}
+      />
+    </div>
   {:else if field.control === "select"}
     <select
       {id}
@@ -172,9 +210,9 @@
       bind:value={providersConfig.form[field.name]}
       onchange={onInput}
     >
-      <option value="">{m.providers_default()}</option>
+      <option value="">{field.defaultOptionLabel || m.providers_default()}</option>
       {#each options as option (option)}
-        <option value={option}>{option}</option>
+        <option value={option}>{optionLabel(option)}</option>
       {/each}
     </select>
   {:else if field.control === "checkbox"}
@@ -255,5 +293,10 @@
     font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .provider-model-filter-fields {
+    display: grid;
+    gap: 8px;
   }
 </style>

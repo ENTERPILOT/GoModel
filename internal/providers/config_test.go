@@ -1468,6 +1468,7 @@ func TestBuildProviderConfig_CircuitBreaker_InheritsGlobal(t *testing.T) {
 	got := buildProviderConfig(raw, global)
 
 	assert.Equal(t, global.CircuitBreaker, got.Resilience.CircuitBreaker)
+	assert.Nil(t, got.CircuitBreakerEnabled)
 }
 
 func TestBuildProviderConfig_CircuitBreaker_NilOverride(t *testing.T) {
@@ -1512,6 +1513,7 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 	successThreshold := 1
 	timeout := 10 * time.Second
 	slowCallThreshold := 45 * time.Second
+	enabled := false
 
 	raw := config.RawProviderConfig{
 		Type:   "openai",
@@ -1522,6 +1524,7 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 				SuccessThreshold:  &successThreshold,
 				Timeout:           &timeout,
 				SlowCallThreshold: &slowCallThreshold,
+				Enabled:           &enabled,
 			},
 		},
 	}
@@ -1532,6 +1535,8 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 	assert.Equal(t, 1, cb.SuccessThreshold)
 	assert.Equal(t, 10*time.Second, cb.Timeout)
 	assert.Equal(t, 45*time.Second, cb.SlowCallThreshold)
+	require.NotNil(t, got.CircuitBreakerEnabled)
+	assert.False(t, *got.CircuitBreakerEnabled)
 }
 
 func TestBuildProviderConfig_CircuitBreaker_ZeroValueOverride(t *testing.T) {
@@ -1781,6 +1786,33 @@ func TestResolveProviders_RejectsMalformedModelFilterPrice(t *testing.T) {
 	err := validateProviderModelFilters(resolved)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "providers.openrouter.model_filter.max_price_per_mtok")
+}
+
+func TestResolveProviders_RejectsUnresolvedSelector(t *testing.T) {
+	t.Setenv("GOMODEL_TEST_EMPTY_PROVIDER_SELECTOR", "")
+	_, _, err := resolveProviders(t.Context(), nil, map[string]config.RawProviderConfig{
+		"broken": {Type: "${env:GOMODEL_TEST_EMPTY_PROVIDER_SELECTOR}"},
+	}, globalResilience, testDiscoveryConfigs)
+	require.Error(t, err)
+}
+
+func TestResolveProviders_RejectsUnresolvedProviderField(t *testing.T) {
+	t.Setenv("GOMODEL_TEST_EMPTY_PROVIDER_BASE_URL", "")
+	_, _, err := resolveProviders(t.Context(), nil, map[string]config.RawProviderConfig{
+		"openai": {
+			Type:    "openai",
+			APIKey:  "sk-test",
+			BaseURL: "${env:GOMODEL_TEST_EMPTY_PROVIDER_BASE_URL}",
+		},
+	}, globalResilience, testDiscoveryConfigs)
+	require.Error(t, err)
+}
+
+func TestRawProviderModelsFromIDsSkipsEmptyIDs(t *testing.T) {
+	got := rawProviderModelsFromIDs([]string{"gpt-4o", "", "gpt-4o-mini"})
+	require.Len(t, got, 2)
+	assert.Equal(t, "gpt-4o", got[0].ID)
+	assert.Equal(t, "gpt-4o-mini", got[1].ID)
 }
 
 func TestBuildProviderConfig_NormalizesModelFilter(t *testing.T) {

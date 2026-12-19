@@ -318,6 +318,66 @@ test("providerCredentialFormFields splits a schema into primary and advanced", (
   assert.equal(advanced[1].control, "checkbox");
 });
 
+test("model_filter editor round-trips pattern lists and price cap", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  const form = providerCredentialRowToForm({
+    model_filter: {
+      include: ["*:free", "qwen/*"],
+      exclude: ["*-preview:free"],
+      max_price_per_mtok: 0,
+    },
+  });
+  assert.deepEqual(form.model_filter, {
+    include: "*:free\nqwen/*",
+    exclude: "*-preview:free",
+    max_price_per_mtok: "0",
+  });
+  const body = buildProviderCredentialPayload({
+    ...defaultProviderCredentialForm(),
+    name: "router",
+    type: "openai",
+    api_keys: [{ value: "sk-live" }],
+    model_filter: { include: "*:free\nqwen/*,comma", exclude: "*-preview:free", max_price_per_mtok: 0 },
+  }, schema);
+  assert.deepEqual(body.model_filter, {
+    include: ["*:free", "qwen/*,comma"],
+    exclude: ["*-preview:free"],
+    max_price_per_mtok: 0,
+  });
+});
+
+test("a schema-less payload omits a stored model_filter so the gateway keeps it", () => {
+  const form = providerCredentialRowToForm({
+    name: "router",
+    type: "openai",
+    model_filter: { include: ["*:free"], max_price_per_mtok: 0 },
+  });
+  const body = buildProviderCredentialPayload({ ...form, api_keys: [{ value: "sk-live" }] }, null);
+  // The gateway preserves an omitted filter; sending it to an older gateway
+  // that cannot read it would look saved without applying it.
+  assert.equal("model_filter" in body, false);
+});
+
+test("model_filter rejects invalid price caps", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  for (const value of ["-1", "NaN", "Infinity", "1e"]) {
+    const form = {
+      ...defaultProviderCredentialForm(),
+      name: "router",
+      type: "openai",
+      api_keys: [{ value: "sk-live" }],
+      model_filter: { include: "", exclude: "", max_price_per_mtok: value },
+    };
+    assert.ok(validateProviderCredentialForm(form, "create", [], schema).model_filter);
+  }
+});
+
 test("billable defaults on, maps from the row, and is always sent when advertised", () => {
   assert.equal(defaultProviderCredentialForm().billable, true);
   assert.equal(providerCredentialRowToForm({ billable: false }).billable, false);
@@ -348,6 +408,48 @@ test("billable defaults on, maps from the row, and is always sent when advertise
   assert.equal(providerRowNonBillable({ billable: false }), true);
   assert.equal(providerRowNonBillable({ billable: true }), false);
   assert.equal(providerRowNonBillable({}), false);
+});
+
+test("circuit breaker defaults to inheritance and round-trips as a tri-state", () => {
+  assert.equal(defaultProviderCredentialForm().circuit_breaker_enabled, "");
+  assert.equal(providerCredentialRowToForm({}).circuit_breaker_enabled, "");
+  assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: null }).circuit_breaker_enabled, "");
+  assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: true }).circuit_breaker_enabled, "true");
+  assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: false }).circuit_breaker_enabled, "false");
+
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [
+      ...OPENAI_SCHEMA.fields,
+      { name: "circuit_breaker_enabled", required: false, advanced: true },
+    ],
+  };
+  const { advanced } = providerCredentialFormFields(schema);
+  const field = advanced.find((entry) => entry.name === "circuit_breaker_enabled");
+  assert.ok(field);
+  assert.equal(field.control, "select");
+  assert.deepEqual(field.options, ["true", "false"]);
+  assert.equal(field.label, "Circuit breaker");
+  assert.equal(field.optionLabels.true, "Enabled");
+  assert.equal(field.optionLabels.false, "Disabled");
+  assert.equal(field.defaultOptionLabel, "Inherit global default");
+
+  const form = {
+    ...defaultProviderCredentialForm(),
+    name: "flaky",
+    type: "openai",
+    api_keys: [{ value: "sk-live" }],
+  };
+  assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, null);
+  form.circuit_breaker_enabled = "false";
+  assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, false);
+  form.circuit_breaker_enabled = "true";
+  assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, true);
+
+  // A gateway that does not advertise the field never receives it.
+  assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, OPENAI_SCHEMA), false);
+  assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, null), false);
+  assert.equal("model_filter" in buildProviderCredentialPayload(form, null), false);
 });
 
 test("session stickiness defaults on and can be disabled", () => {
@@ -392,6 +494,8 @@ test("a missing schema falls back to every known field", () => {
   // Toggles the payload would not send without a schema are not offered either.
   assert.equal(names.includes("session_sticky_keys"), false);
   assert.equal(names.includes("billable"), false);
+  assert.equal(names.includes("circuit_breaker_enabled"), false);
+  assert.equal(names.includes("model_filter"), false);
 });
 
 test("providerCredentialFieldMeta humanizes a field the dashboard has no copy for", () => {
