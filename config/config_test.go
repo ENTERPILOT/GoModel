@@ -63,7 +63,7 @@ func clearAllConfigEnvVars(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"CONFIG_STRICT",
-		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "AUTH_KEY_PREFIX", "API_KEY_DELETION_POLICY", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
+		"PORT", "BASE_PATH", "GOMODEL_MASTER_KEY", "MASTER_KEY_DISABLED", "AUTH_KEY_PREFIX", "API_KEY_DELETION_POLICY", "BODY_SIZE_LIMIT", "STREAM_STALL_TIMEOUT", "SWAGGER_ENABLED", "PPROF_ENABLED", "ACCESS_LOG_ENABLED", "ENABLE_PASSTHROUGH_ROUTES", "ALLOW_PASSTHROUGH_V1_ALIAS", "USER_PATH_HEADER", "ENABLED_PASSTHROUGH_PROVIDERS",
 		"SERVER_TRUSTED_PROXIES", "SERVER_CLIENT_IP_HEADER", "SERVER_TRUSTED_HOPS", "SERVER_TLS_CERT_FILE", "SERVER_TLS_KEY_FILE", "SERVER_TLS_CLIENT_CA_FILE",
 		"GOMODEL_CACHE_DIR", "CACHE_REFRESH_INTERVAL", "MODEL_LIST_URL", "GOMODEL_OFFLINE", "GOMODEL_VERSION_CHECK_ENABLED", "ALLOWLIST_UPSTREAM_METADATA",
 		"REDIS_URL", "REDIS_KEY_MODELS", "REDIS_KEY_RESPONSES", "REDIS_TTL_MODELS", "REDIS_TTL_RESPONSES",
@@ -136,6 +136,7 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.Equal(t, "X-GoModel-User-Path", cfg.Server.UserPathHeader)
 	assert.False(t, cfg.Server.PprofEnabled)
 	assert.False(t, cfg.Server.SwaggerEnabled)
+	assert.False(t, cfg.Server.AccessLogEnabled)
 	assert.Equal(t, DefaultStreamStallTimeoutSeconds, cfg.Server.StreamStallTimeout)
 	assert.True(t, cfg.Server.EnablePassthroughRoutes)
 	assert.True(t, cfg.Server.AllowPassthroughV1Alias)
@@ -1089,6 +1090,46 @@ server:
 		require.NoError(t, err)
 
 		require.Equal(t, []string{"groq", "gemini"}, result.Config.Server.EnabledPassthroughProviders)
+	})
+}
+
+func TestLoad_AccessLogEnabled(t *testing.T) {
+	t.Run("defaults to false", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(_ string) {
+			result, err := Load()
+			require.NoError(t, err)
+			assert.False(t, result.Config.Server.AccessLogEnabled)
+		})
+	})
+
+	t.Run("YAML enables access logging", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(dir string) {
+			result := loadConfigYAML(t, dir, "server:\n  access_log_enabled: true\n")
+			assert.True(t, result.Config.Server.AccessLogEnabled)
+		})
+	})
+
+	t.Run("env enables access logging", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(_ string) {
+			t.Setenv("ACCESS_LOG_ENABLED", "true")
+			result, err := Load()
+			require.NoError(t, err)
+			assert.True(t, result.Config.Server.AccessLogEnabled)
+		})
+	})
+
+	t.Run("env overrides YAML", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(dir string) {
+			writeConfigYAML(t, dir, "server:\n  access_log_enabled: true\n")
+			t.Setenv("ACCESS_LOG_ENABLED", "false")
+			result, err := Load()
+			require.NoError(t, err)
+			assert.False(t, result.Config.Server.AccessLogEnabled)
+		})
 	})
 }
 

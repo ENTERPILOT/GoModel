@@ -72,6 +72,7 @@ func (s *passthroughService) ProviderPassthrough(c *echo.Context) error {
 		Stream:          info.Stream,
 		StreamUncertain: info.StreamUncertain,
 		Body:            c.Request().Body,
+		ContentLength:   c.Request().ContentLength,
 		Headers:         buildPassthroughHeaders(ctx, c.Request().Header),
 		ProviderName:    providerName,
 	})

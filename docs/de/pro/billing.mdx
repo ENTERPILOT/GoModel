@@ -12,9 +12,9 @@ Die Abrechnung in GoModel Pro baut auf der Open-Source-[Kostenerfassung und den 
 
 Sie ergänzt unter dem Entitlement `billing` (im Lizenzpaket `pro` enthalten) drei Funktionen:
 
-- **Kundenspezifische Aufschläge** (`pricing.user_path_markups`): Überschreiben Sie den globalen Aufschlag pro [User-Path](/de/features/user-path)-Teilbaum, sodass jeder Kunde oder jede Abteilung einen eigenen Satz erhält.
-- **Budgets auf abgerechnete Kosten** (`cost_basis: billed`): Setzen Sie Ausgabenlimits auf den Betrag durch, den Sie dem Kunden in Rechnung stellen (Provider-Kosten plus Aufschlag, einschließlich abgerechneter Response-Cache-Treffer), statt auf rohe Provider-Kosten.
-- **Rechnungsexporte** (`GET /admin/usage/invoice`): Exportieren Sie die abgerechnete Nutzung pro Kunde für bis zu 365 Tage pro Anfrage als CSV oder JSON (teilen Sie längere Zeiträume in mehrere Anfragen auf), ausgerichtet an Ihrer Abrechnungszeitzone.
+- **Kundenspezifische Aufschläge** (`pricing.user_path_markups`): überschreibe den globalen Aufschlag pro [User-Path](/de/features/user-path)-Teilbaum, sodass jeder Kunde oder jede Abteilung einen eigenen Satz erhält.
+- **Budgets auf abgerechnete Kosten** (`cost_basis: billed`): Setze Ausgabenlimits auf den Betrag durch, den du dem Kunden in Rechnung stellst (Provider-Kosten plus Aufschlag, einschließlich abgerechneter Response-Cache-Treffer), statt auf rohe Provider-Kosten.
+- **Rechnungsexporte** (`GET /admin/usage/invoice`): exportiere die abgerechnete Nutzung pro Kunde für bis zu 365 Tage pro Anfrage als CSV oder JSON (teile längere Zeiträume in mehrere Anfragen auf), ausgerichtet an deiner Abrechnungszeitzone.
 
 <Warning>
   Bei aktiviertem `pricing.markups_enabled: true` brechen in der Konfiguration hinterlegte kundenspezifische Aufschläge (`pricing.user_path_markups`) und Budgets auf abgerechnete Kosten den Start ab, wenn das Entitlement `billing` fehlt – so werden Kunden niemals zum falschen Satz abgerechnet. Ohne das Entitlement liefert `GET /admin/usage/invoice` den Status `403 invoice_export_not_entitled`.
@@ -22,7 +22,7 @@ Sie ergänzt unter dem Entitlement `billing` (im Lizenzpaket `pro` enthalten) dr
 
 ## Kundenspezifische Aufschläge
 
-Aktivieren Sie Aufschläge global und definieren Sie Überschreibungen unter `pricing.user_path_markups` in `config.yaml`:
+Aktiviere Aufschläge global und definiere Überschreibungen unter `pricing.user_path_markups` in `config.yaml`:
 
 ```yaml
 pricing:
@@ -39,11 +39,11 @@ pricing:
 
 Pfade werden normalisiert (`acme/` und `/acme` treffen denselben Knoten), und es gilt der spezifischste passende User-Path. Request-Logs erfassen die greifende Regel in `markup_selector` als `<user path>:<selector>` (zum Beispiel `/customers/acme:openai/gpt-5`).
 
-Unter [Aufschläge und abgerechnete Kosten](/de/features/cost-tracking#aufschläge-und-abgerechnete-kosten) finden Sie die Selektor-Priorität, Abrechnungsregeln für den Response-Cache sowie den Umgang mit nicht abrechenbarer Nutzung.
+Unter [Aufschläge und abgerechnete Kosten](/de/features/cost-tracking#aufschläge-und-abgerechnete-kosten) findest du die Selektor-Priorität, Abrechnungsregeln für den Response-Cache sowie den Umgang mit nicht abrechenbarer Nutzung.
 
 ## Budgets auf abgerechnete Kosten
 
-Setzen Sie `cost_basis: billed` für ein Budget (erfordert `pricing.markups_enabled: true` und das Entitlement `billing`; `per_child: true` erfordert zusätzlich `quota_templates` – beides ist im `pro`-Paket enthalten), damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
+Setze `cost_basis: billed` für ein Budget (erfordert `pricing.markups_enabled: true` und das Entitlement `billing`; `per_child: true` erfordert zusätzlich `quota_templates` – beides ist im `pro`-Paket enthalten), damit Ausgabenlimits `billed_cost` statt der Provider-Kosten verfolgen:
 
 ```yaml
 budgets:
@@ -59,11 +59,11 @@ budgets:
 
 Abgerechnete Budgets prüfen sowohl abgerechnete Response-Cache-Treffer als auch Upstream-Aufrufe. Wird das Entitlement `billing` später entfernt, bleiben bestehende im Dashboard gespeicherte Budgets auf abgerechnete Kosten weiterhin auf Basis der Provider-Kosten aktiv (mit einer Warnung), statt das Limit fallen zu lassen, während neue Schreibzugriffe für Budgets auf abgerechnete Kosten abgelehnt werden.
 
-Unter [Budgets auf abgerechnete Kosten](/de/features/budgets#budgets-auf-abgerechnete-kosten-gomodel-pro) finden Sie die vollständige Durchsetzungssemantik und die Dashboard-Badges.
+Unter [Budgets auf abgerechnete Kosten](/de/features/budgets#budgets-auf-abgerechnete-kosten-gomodel-pro) findest du die vollständige Durchsetzungssemantik und die Dashboard-Badges.
 
 ## Rechnungsexport
 
-Exportieren Sie die nach Kunden gruppierte abgerechnete Nutzung über `GET /admin/usage/invoice`:
+Exportiere die nach Kunden gruppierte abgerechnete Nutzung über `GET /admin/usage/invoice`:
 
 ```bash
 curl -OJ "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=2026-10-01&end_date=2026-10-31&format=csv" \
@@ -71,8 +71,8 @@ curl -OJ "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date
   -H "X-GoModel-Timezone: America/New_York"
 ```
 
-- Übergeben Sie `parent=/customers`, um jeden direkt untergeordneten Teilbaum (zum Beispiel `/customers/acme/app1` und `/customers/acme/app2`) zu einem einzigen Kundenblock unter `/customers/acme` zusammenzufassen.
-- Wählen Sie `format=csv` (Standard) oder `format=json`, oder klicken Sie im Dashboard auf der Seite „Usage“ auf **Export invoice**.
-- Setzen Sie `X-GoModel-Timezone` über alle Abrechnungszeiträume hinweg konsistent, damit Monatsgrenzen an einer einheitlichen Zeitzone ausgerichtet sind (Standard ist UTC).
+- Übergib `parent=/customers`, um jeden direkt untergeordneten Teilbaum (zum Beispiel `/customers/acme/app1` und `/customers/acme/app2`) zu einem einzigen Kundenblock unter `/customers/acme` zusammenzufassen.
+- Wähle `format=csv` (Standard) oder `format=json`, oder klicke im Dashboard auf der Seite „Usage“ auf **Export invoice**.
+- Setze `X-GoModel-Timezone` über alle Abrechnungszeiträume hinweg konsistent, damit Monatsgrenzen an einer einheitlichen Zeitzone ausgerichtet sind (Standard ist UTC).
 
-Unter [Rechnungsexport](/de/features/cost-tracking#rechnungsexport-gomodel-pro) finden Sie alle Abfrageparameter und Ausgabefelder.
+Unter [Rechnungsexport](/de/features/cost-tracking#rechnungsexport-gomodel-pro) findest du alle Abfrageparameter und Ausgabefelder.

@@ -7201,3 +7201,26 @@ func TestConvertToAnthropicRequest_ThinkingWithForcedToolChoice(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractToolCallArgumentsPreserveInt64Precision(t *testing.T) {
+	input := json.RawMessage(`{"id": 1234567890123456789, "nested": {"ids": [9007199254740993, -9223372036854775808]}}`)
+	want := `{"id":1234567890123456789,"nested":{"ids":[9007199254740993,-9223372036854775808]}}`
+
+	t.Run("extractToolCalls", func(t *testing.T) {
+		calls := extractToolCalls([]anthropicContent{
+			{
+				Type:  "tool_use",
+				ID:    "toolu_1",
+				Name:  "lookup",
+				Input: input,
+			},
+		})
+		require.Len(t, calls, 1)
+		assert.Equal(t, want, calls[0].Function.Arguments)
+	})
+
+	t.Run("extractInitialToolArguments", func(t *testing.T) {
+		got := extractInitialToolArguments(input)
+		assert.Equal(t, want, got)
+	})
+}

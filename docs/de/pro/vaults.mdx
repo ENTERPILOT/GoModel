@@ -1,7 +1,7 @@
 ---
 title: "Vaults"
 sidebarTitle: "Vaults"
-description: "Lesen Sie Provider-Keys und andere Secrets mit ${vault:...}-Referenzen aus HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager oder Azure Key Vault, mit Rotation ohne Neustart, KMS-Key-Wrapping und Write-back."
+description: "Lies Provider-Keys und andere Secrets mit ${vault:...}-Referenzen aus HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager oder Azure Key Vault, mit Rotation ohne Neustart, KMS-Key-Wrapping und Write-back."
 icon: "vault"
 tag: "Pro"
 keywords: ["GoModel Pro", "vaults", "Vaults", "secret manager", "Secret-Manager", "HashiCorp Vault", "AWS Secrets Manager", "GCP Secret Manager", "Azure Key Vault", "secret references", "Secret-Referenzen", "secret rotation", "Secret-Rotation", "dynamic secrets", "dynamische Secrets", "KMS", "write-back", "Write-back"]
@@ -111,7 +111,7 @@ der Umgebungsidentität der Maschine. Ein `${vault:...}` innerhalb von
     Der Auth-Mount ist standardmäßig der Name der Methode (`aws` für
     `aws_iam`). Tokens werden nach zwei Dritteln ihrer TTL erneuert. Das
     Gateway meldet sich erneut an, wenn Vault das Token ablehnt oder nicht
-    mehr verlängert. Gewähren Sie `update` auf `auth/token/renew-self`,
+    mehr verlängert. Gewähre `update` auf `auth/token/renew-self`,
     damit Tokens erneuerbar bleiben.
 
     Ist `aws_region` gesetzt, wird der Login für den STS-Endpunkt dieser
@@ -170,7 +170,7 @@ Loopback werden die Zugangsdaten und jedes Secret dann aber unverschlüsselt
 
 Ein Lesevorgang in Vault, der einen Lease zurückgibt, etwa
 Datenbank-Zugangsdaten, richtet sich nach dem Lease statt nach
-`refresh_interval`. Lesen Sie ein solches Secret über einen Store mit
+`refresh_interval`. Lies ein solches Secret über einen Store mit
 `kv_version: 1`, dessen `mount` der Mount der Engine ist:
 
 ```yaml
@@ -191,7 +191,7 @@ stores:
   wurde. Nach jedem neuen Login liest das Gateway Secrets mit Lease daher
   sofort erneut. Ist `token_max_ttl` kürzer als die `max_ttl` des Secrets,
   werden die Zugangsdaten einmal pro `token_max_ttl` neu ausgestellt.
-  Setzen Sie eine längere `token_max_ttl` oder verwenden Sie ein
+  Setze eine längere `token_max_ttl` oder verwende ein
   periodisches Token, um das zu vermeiden.
 - Ersetzte Leases und Leases, die beim Herunterfahren noch offen sind,
   laufen von selbst ab und werden nicht widerrufen. Zugangsdaten, die noch
@@ -228,7 +228,7 @@ das den Request erhält.
 - **Store-Definitionen.** Ein Reload behält die laufenden Stores bei und
   warnt, dass eine Änderung unter `extensions.vaults` einen Neustart
   erfordert.
-- **Store-Zugangsdaten, die Sie selbst angeben** (`auth.token`,
+- **Store-Zugangsdaten, die du selbst angibst** (`auth.token`,
   `auth.secret_id`, `client_secret`). Ein Reload, der eine davon zu einem
   neuen Wert auflöst, etwa eine rotierte `${file:...}`-Referenz, warnt und
   behält den beim Start gelesenen Wert bei.
@@ -300,31 +300,31 @@ extensions:
 Ein vorheriger Key braucht nur die Berechtigung zum Entschlüsseln.
 
 - **Erster Start.** Der Key wird beim Start mit einem Wrap und Unwrap
-  geprüft, und ein unbrauchbarer Key bricht den Start ab. Lassen Sie
+  geprüft, und ein unbrauchbarer Key bricht den Start ab. Lasse
   `GOMODEL_ENCRYPTION_KEY` beim ersten Start mit einem KMS-Key gesetzt,
   damit der vorhandene Data Key auf ihn umgezogen werden kann.
 - **Rotation innerhalb des Dienstes** (eine neue Version des KMS- oder
   Transit-Keys) erfordert keine Änderung.
-- **Wechsel zu einem anderen Key.** Konfigurieren Sie den neuen Key und
-  führen Sie den alten unter `previous` auf, bis jede Instanz einmal
+- **Wechsel zu einem anderen Key.** Konfiguriere den neuen Key und
+  führe den alten unter `previous` auf, bis jede Instanz einmal
   gestartet ist.
 
 <Warning>
   Ein Data Key bleibt von der Key-Version umschlossen, die ihn zuerst
-  umschlossen hat. Lassen Sie jede alte Version aktiviert. Eine
+  umschlossen hat. Lasse jede alte Version aktiviert. Eine
   GCP-Key-Version zu zerstören, eine alte Azure-Key-Version zu deaktivieren
   oder `min_decryption_version` von Transit zu erhöhen, bricht den Start ab.
   Sobald eine GCP-Zerstörung abgeschlossen ist, ist jedes Dashboard-Secret
-  endgültig verloren. Um eine alte Version außer Betrieb zu nehmen, wechseln
-  Sie wie oben beschrieben zu einem neuen Key.
+  endgültig verloren. Um eine alte Version außer Betrieb zu nehmen, wechsele
+  wie oben beschrieben zu einem neuen Key.
 </Warning>
 
 ### KMS verlassen
 
-Führen Sie die alten Keys unter `kms.previous` auf, jeweils mit `type` und
-`key`. Lassen Sie `kms.type` und `kms.key` selbst ungesetzt und setzen Sie
+Führe die alten Keys unter `kms.previous` auf, jeweils mit `type` und
+`key`. Lasse `kms.type` und `kms.key` selbst ungesetzt und setze
 `GOMODEL_ENCRYPTION_KEY`. Jeder Data Key wird beim Start mit dem lokalen
-Key neu umschlossen. Entfernen Sie `kms`, sobald jede Instanz gestartet ist.
+Key neu umschlossen. Entferne `kms`, sobald jede Instanz gestartet ist.
 
 ```yaml
 extensions:
@@ -365,7 +365,7 @@ extensions:
 - Sobald ein Speichern committet ist, wird das ersetzte Secret gelöscht.
   Das Löschen der Entität löscht ihre Secrets.
 - Write-back löscht nur Secrets, die es selbst geschrieben hat. Sie tragen
-  die Markierung `managed-by=gomodel`. Halten Sie von Hand angelegte Secrets
+  die Markierung `managed-by=gomodel`. Halte von Hand angelegte Secrets
   trotzdem aus `<prefix>/` heraus.
 - `writeback: true` auf einem `hashicorp`-Store erfordert `kv_version: 2`.
 
@@ -377,10 +377,10 @@ extensions:
 | `azure_key_vault` | roher String | Soft Delete, Aufbewahrung des Vaults | Secrets `get`, `set`, `delete` |
 
 <Warning>
-  Halten Sie das Präfix und den Store stabil. Wer `writeback_prefix` ändert,
+  Halte das Präfix und den Store stabil. Wer `writeback_prefix` ändert,
   `writeback: true` auf einen anderen Store verschiebt oder Write-back
   abschaltet, lässt jedes bisher geschriebene Secret ohne Besitzer zurück:
-  GoModel löscht diese Secrets nie, und Sie müssen sie von Hand aufräumen.
+  GoModel löscht diese Secrets nie, und du musst sie von Hand aufräumen.
 </Warning>
 
 Bei aktiviertem Write-back ist jedes über das Dashboard gespeicherte Secret

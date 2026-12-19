@@ -602,3 +602,19 @@ func BenchmarkRequestBodyBytes_PastCaptureLimit(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkCaptureSmallRequestBodyForSnapshot(b *testing.B) {
+	payload := `{"model":"gpt-4o","messages":[{"role":"user","content":"` + strings.Repeat("hello world ", 2048) + `"}]}`
+	b.ReportAllocs()
+	b.SetBytes(int64(len(payload)))
+	for b.Loop() {
+		b.StopTimer()
+		c, _ := echotest.Post(b, "/v1/chat/completions", payload)
+		b.StartTimer()
+
+		got, _, captured, err := captureSmallRequestBodyForSnapshot(c.Request(), core.BodyModeJSON)
+		if err != nil || !captured || len(got) != len(payload) {
+			b.Fatalf("captureSmallRequestBodyForSnapshot() = %d, captured=%v, err=%v", len(got), captured, err)
+		}
+	}
+}

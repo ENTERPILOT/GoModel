@@ -1,6 +1,6 @@
 ---
 title: "Intelligentes Routing"
-description: "Leiten Sie jeden Request mit einer einheitlichen Strategie für virtuelle Modelle an die passende Fähigkeitsstufe und den gesündesten, kosteneffizientesten Provider weiter."
+description: "Leite jeden Request mit einer einheitlichen Strategie für virtuelle Modelle an die passende Fähigkeitsstufe und den gesündesten, kosteneffizientesten Provider weiter."
 icon: "route"
 tag: "Pro"
 keywords: ["GoModel Pro", "intelligentes Routing", "intelligent routing", "Modellstufen", "model tiers", "Load Balancing", "Kostenoptimierung", "Entscheidungsmodell", "decision model"]
@@ -10,7 +10,7 @@ keywords: ["GoModel Pro", "intelligentes Routing", "intelligent routing", "Model
 
 Intelligentes Routing vereint inhaltsbewusste Fähigkeitsstufen (Capability Tiering) und Live-Ausgleich nach Provider-Zustand, Latenz und Kosten unter einer einzigen Strategie für [virtuelle Modelle](/de/features/virtual-models): `strategy: intelligent`.
 
-Konfigurieren Sie ein virtuelles Modell mit Ihrem Ziel-Pool. Bei jedem Request durchläuft GoModel Pro eine vierstufige Pipeline:
+Konfiguriere ein virtuelles Modell mit deinem Ziel-Pool. Bei jedem Request durchläuft GoModel Pro eine vierstufige Pipeline:
 
 1. **Stufe 0 – Profil-Extraktion (`< 0.1 ms`)**: Prüft Chat Completions-, Responses-, Anthropic-Messages- und Gemini-Requests auf Token-Größe, benötigte Modalitäten (`image`, `audio`, `video`, `pdf`), Tool-/JSON-Schema-Anforderungen, explizite Reasoning-Wünsche, angeforderte Ausgabe-Tokens, Prompt-Cache-TTL-Hinweise und aufeinanderfolgende Tool-Fehler.
 2. **Stufe 1 – Harter Fähigkeits- und Zustandsfilter**: Filtert Ziele heraus, denen benötigte Modalitäten oder Fähigkeiten fehlen, die das geschätzte Kontextfenster oder die angeforderten Ausgabe-Tokens nicht aufnehmen können oder die sich im aktiven Backoff-Cooldown befinden.
@@ -19,7 +19,7 @@ Konfigurieren Sie ein virtuelles Modell mit Ihrem Ziel-Pool. Bei jedem Request d
 
 ## Schnellstart
 
-Fügen Sie ein virtuelles Modell mit `strategy: intelligent` in `config.yaml` hinzu oder erstellen Sie eines im Dashboard unter **Models -> New virtual model**:
+Füge ein virtuelles Modell mit `strategy: intelligent` in `config.yaml` hinzu oder erstelle eines im Dashboard unter **Models -> New virtual model**:
 
 ```yaml
 virtual_models:
@@ -37,7 +37,7 @@ virtual_models:
       - model: anthropic/claude-opus-4-6
 ```
 
-Ziele werden anhand von Katalog-Benchmarks und Ausgabe-Preisen automatisch in Fähigkeitsstufen gruppiert. Sie können jedes Ziel explizit über `meta.tier` (`auto`, `trivial`, `standard`, `complex` oder `expert`) festlegen:
+Ziele werden anhand von Katalog-Benchmarks und Ausgabe-Preisen automatisch in Fähigkeitsstufen gruppiert. Du kannst jedes Ziel explizit über `meta.tier` (`auto`, `trivial`, `standard`, `complex` oder `expert`) festlegen:
 
 ```yaml
 virtual_models:
@@ -100,7 +100,7 @@ Wenn [Session Keeping](/de/features/session-keeping) eine Session erkennt:
 
 ## Globale Konfiguration
 
-Legen Sie Deployment-weite Engine-Parameter in `config.yaml` unter `extensions.routing`, über `PRO_ROUTING_*`-Umgebungsvariablen (die diese Felder im Dashboard sperren) oder live über die Seite **Routing** im Pro-Dashboard fest.
+Lege Deployment-weite Engine-Parameter in `config.yaml` unter `extensions.routing`, über `PRO_ROUTING_*`-Umgebungsvariablen (die diese Felder im Dashboard sperren) oder live über die Seite **Routing** im Pro-Dashboard fest.
 
 | Umgebungsvariable | YAML-Schlüssel (`extensions.routing.*`) | Standardwert | Beschreibung |
 | --- | --- | --- | --- |
@@ -143,7 +143,7 @@ GoModel Pro zeichnet den strukturierten Routing-Trace in Request-Logs auf (direk
 
 GoModel Pro ergänzt das eingebettete Dashboard direkt um eigene Routing-Steuerelemente:
 
-- **Routing-Seite**: Zeigen Sie KPI-Karten an (gesamte geroutete Requests, Median-/p95-Entscheidungslatenz, Urteil-Cache-Trefferquote, aktive Pins und Cooldowns), bearbeiten Sie entsperrte globale Engine-Einstellungen, prüfen Sie die Live-Tabelle **Target Health & Cooldowns** und setzen Sie Cooldowns mit einem Klick zurück.
-- **Route Simulator**: Testen Sie Beispiel-Prompts gegen beliebige intelligente virtuelle Modelle, um die gewählte Stufe, Zielbewertungen und Filterentscheidungen zu prüfen, ohne aktive Session-Pins zu beeinflussen.
-- **Editor für virtuelle Modelle & Stufen-Badges**: Konfigurieren Sie `strategy: intelligent`-Richtlinien und sehen Sie die automatische Gruppierung in Fähigkeitsstufen direkt an jedem Ziel in der Vorschau.
-- **Requests & Playground**: Prüfen Sie den strukturierten **Request Routing Trace** bei jedem gerouteten Log-Eintrag und sehen Sie das Live-**Routing Badge** direkt im Playground.
+- **Routing-Seite**: zeige KPI-Karten an (gesamte geroutete Requests, Median-/p95-Entscheidungslatenz, Urteil-Cache-Trefferquote, aktive Pins und Cooldowns), bearbeite entsperrte globale Engine-Einstellungen, prüfe die Live-Tabelle **Target Health & Cooldowns** und setze Cooldowns mit einem Klick zurück.
+- **Route Simulator**: Teste Beispiel-Prompts gegen beliebige intelligente virtuelle Modelle, um die gewählte Stufe, Zielbewertungen und Filterentscheidungen zu prüfen, ohne aktive Session-Pins zu beeinflussen.
+- **Editor für virtuelle Modelle & Stufen-Badges**: Konfiguriere `strategy: intelligent`-Richtlinien und sieh die automatische Gruppierung in Fähigkeitsstufen direkt an jedem Ziel in der Vorschau.
+- **Requests & Playground**: Prüfe den strukturierten **Request Routing Trace** bei jedem gerouteten Log-Eintrag und sieh das Live-**Routing Badge** direkt im Playground.
