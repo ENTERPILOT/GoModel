@@ -86,6 +86,62 @@ func TestProxyPassthroughNonStreamingLogsUsage(t *testing.T) {
 	assert.Equal(t, "msg_p", entry.ProviderID)
 }
 
+func TestProxyPassthroughEdenAIUniversalCost(t *testing.T) {
+	const success = `{"status":"success","cost":"0.015","output":{"text":"example"}}`
+	for _, tt := range []struct {
+		name, provider, method, endpoint, body string
+		wantCost                               bool
+	}{
+		{"without usage", "edenai", "POST", "universal-ai", success, true},
+		{"null usage", "edenai", "POST", "/universal-ai/", `{"status":"success","usage":null,"cost":0.015}`, true},
+		{"null tokens", "edenai", "POST", "universal-ai", `{"status":"success","usage":{"input_tokens":null,"output_tokens":null},"cost":0.015}`, true},
+		{"malformed usage", "edenai", "POST", "universal-ai", `{"status":"success","usage":[],"cost":0.015}`, false},
+		{"missing status", "edenai", "POST", "universal-ai", `{"cost":0.015}`, false},
+		{"null cost", "edenai", "POST", "universal-ai", `{"status":"success","cost":null}`, false},
+		{"infinite cost", "edenai", "POST", "universal-ai", `{"status":"success","cost":"Inf"}`, false},
+		{"empty usage", "edenai", "POST", "universal-ai?test=1", `{"status":"success","usage":{},"cost":0.015}`, true},
+		{"zero tokens", "edenai", "POST", "universal-ai", `{"status":"success","usage":{"total_tokens":0},"cost":0.015}`, true},
+		{"missing cost", "edenai", "POST", "universal-ai", `{"status":"success"}`, false},
+		{"negative", "edenai", "POST", "universal-ai", `{"status":"success","cost":-1}`, false},
+		{"invalid", "edenai", "POST", "universal-ai", `{"status":"success","cost":"NaN"}`, false},
+		{"failed", "edenai", "POST", "universal-ai", `{"status":"fail","cost":0.015}`, false},
+		{"async submission", "edenai", "POST", "universal-ai/async", success, false},
+		{"poll", "edenai", "GET", "universal-ai/async/job", success, false},
+		{"wrong method", "edenai", "GET", "universal-ai", success, false},
+		{"another provider", "openai", "POST", "universal-ai", success, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, rec := echotest.Request(t, tt.method, "/p/expert/"+tt.endpoint, nil)
+			ctx := core.WithAuthKeyID(c.Request().Context(), "key-1")
+			c.SetRequest(c.Request().WithContext(core.WithRequestLabels(ctx, []string{"ocr"})))
+			logger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
+			info := &core.PassthroughRouteInfo{Model: "ocr/ocr/amazon"}
+			resp := &core.PassthroughResponse{
+				StatusCode: http.StatusOK,
+				Headers:    map[string][]string{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(tt.body)),
+			}
+			require.NoError(t, proxyPassthroughResponse(c, nil, logger, nil, tt.provider, "expert", tt.endpoint, info, resp))
+			assert.Equal(t, tt.body, rec.Body.String())
+			if !tt.wantCost {
+				assert.Empty(t, logger.entries)
+				return
+			}
+			require.Len(t, logger.entries, 1)
+			entry := logger.entries[0]
+			assert.Equal(t, "expert", entry.ProviderName)
+			assert.Equal(t, info.Model, entry.Model)
+			assert.Equal(t, "key-1", entry.AuthKeyID)
+			assert.Equal(t, []string{"ocr"}, entry.Labels)
+			assert.Zero(t, entry.TotalTokens)
+			assert.Equal(t, usage.CostSourceEdenAICost, entry.CostSource)
+			require.NotNil(t, entry.TotalCost)
+			assert.InDelta(t, 0.015, *entry.TotalCost, 1e-10)
+			assert.NotContains(t, entry.RawData, "output")
+		})
+	}
+}
+
 // A stream the client abandons is recorded once, as a client disconnect. The
 // error must not escape to the central error handler, which would log the
 // same request again as a gateway 500.

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 type streamRoutingInfo struct {
@@ -201,6 +202,26 @@ func HasUsageObject(raw []byte) bool {
 	}
 }
 
+// WithCostOnlyFilter lets a provider opt a JSON response into accounting
+// without token counts. Only these responses bypass the usage object filter.
+func (o *StreamUsageObserver) WithCostOnlyFilter(filter func(map[string]any) bool) streaming.Observer {
+	if filter == nil {
+		return o
+	}
+	return costOnlyObserver{o, filter}
+}
+
+type costOnlyObserver struct {
+	observer *StreamUsageObserver
+	filter   func(map[string]any) bool
+}
+
+func (o costOnlyObserver) OnJSONEvent(body map[string]any) {
+	o.observer.observe(body, o.filter(body))
+}
+
+func (o costOnlyObserver) OnStreamClose() { o.observer.OnStreamClose() }
+
 // WantsJSONEvent reports whether the raw SSE payload can carry usage data.
 // This lets the observed stream skip JSON decoding for content-delta chunks.
 func (o *StreamUsageObserver) WantsJSONEvent(raw []byte) bool {
@@ -208,7 +229,11 @@ func (o *StreamUsageObserver) WantsJSONEvent(raw []byte) bool {
 }
 
 func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
-	entry := o.extractUsageFromEvent(chunk)
+	o.observe(chunk, false)
+}
+
+func (o *StreamUsageObserver) observe(chunk map[string]any, allowCostOnly bool) {
+	entry := o.extractUsageFromEvent(chunk, allowCostOnly)
 	if entry == nil {
 		return
 	}
@@ -307,7 +332,7 @@ func (o *StreamUsageObserver) OnStreamClose() {
 	}
 }
 
-func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *UsageEntry {
+func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any, allowCostOnly bool) *UsageEntry {
 	providerID, _ := chunk["id"].(string)
 
 	model := o.model
@@ -344,12 +369,12 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 			}
 		}
 	}
-	if !ok {
+	if !ok && !allowCostOnly {
 		return nil
 	}
 
 	usageMap, ok := usageRaw.(map[string]any)
-	if !ok {
+	if !ok && usageRaw != nil {
 		return nil
 	}
 
@@ -380,7 +405,8 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
-	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData) {
+	costOnly := inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData)
+	if costOnly && !allowCostOnly {
 		return nil
 	}
 	if len(rawData) == 0 {
@@ -400,6 +426,9 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 		pricingArgs...,
 	)
 	if entry != nil {
+		if costOnly && !isProviderReportedCostSource(entry.CostSource) {
+			return nil
+		}
 		entry.ProviderName = o.providerName
 		entry.RoutedModel = strings.TrimSpace(o.model)
 		if o.routing != nil && (o.routing.source != "" || o.routing.strategy != "") {
