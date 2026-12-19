@@ -155,6 +155,11 @@ environment variables before startup.
 Each layer is applied on top of the previous one, so a provider declared in
 `config.yaml` and overlaid by env vars still counts as coming from the file.
 
+Exception: for a differently named YAML provider such as `alpha` of type
+`openai`, explicit `providers.alpha.resilience.circuit_breaker.enabled` wins
+over `OPENAI_CIRCUIT_BREAKER_ENABLED`; a matching provider name still takes the
+env override.
+
 ## Startup Validation
 
 Declarative config is parsed strictly: an unknown key is a startup error, not a
@@ -399,8 +404,12 @@ global default for all providers but cannot target a single provider.
 Per-provider tuning requires a `providers.<name>.resilience:` block in
 `config.yaml`, except for `resilience.circuit_breaker.enabled`, which also
 accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A suffixed variable
-targets the provider named `<type>-<suffix>`; if that provider does not exist,
-the setting is ignored.
+targets the provider named `<type>-<suffix>`. If that provider is absent, the
+variable can create it when its type does not require a base URL. The provider
+is retained when its type permits keyless configuration or its API key is
+configured. For other key-requiring types, a breaker-only variable has no
+effect. If the name belongs to a provider of a different type, the variable is
+ignored.
 
 ### Partial YAML leaves the rest at defaults
 

@@ -158,6 +158,10 @@ INFO  providers resolved total=1 from_config_file=0 from_env=1
 已加载文件但 `from_config_file: 0`，表示该文件未提供任何提供商。GoModel 还会输出包含解析后路径的 `config file loaded`，或包含已搜索路径的
 `no config file found`。
 
+例外：对于类型为 `openai` 且名称为 `alpha` 的 YAML 提供商，显式的
+`providers.alpha.resilience.circuit_breaker.enabled` 优先于
+`OPENAI_CIRCUIT_BREAKER_ENABLED`；名称匹配的提供商仍使用环境变量覆盖。
+
 ## 当前 Schema
 
 当前的权威来源位于主代码库中：
@@ -243,7 +247,9 @@ failed to parse config.yaml: line 2: field uranium-geryon-9b not found; line 5: 
 按提供商调整需要在 `config.yaml` 中使用 `providers.<name>.resilience:` 块；
 例外是 `resilience.circuit_breaker.enabled`，它也可以通过
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` 设置。带后缀的变量作用于名为
-`<type>-<suffix>` 的提供商；如果该提供商不存在，该设置会被忽略。
+`<type>-<suffix>` 的提供商；如果该提供商不存在，当其类型不要求 base URL 时，该变量可以创建它。
+只有当其类型允许无密钥配置或已设置其 API 密钥时，该提供商才会保留。对于其他需要 API 密钥的类型，
+仅设置 breaker 的变量不会生效。如果该名称属于其他类型的提供商，则忽略该变量。
 
 ### 部分 YAML 会让其余字段保持默认值
 

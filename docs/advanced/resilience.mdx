@@ -228,8 +228,12 @@ The provider-specific value overrides YAML for the matching provider. For a
 differently named YAML provider, a bare variable only fills fields not set in
 YAML. If multiple same-type YAML providers exist and none is named after its
 type, the bare variable applies to none and GoModel logs a warning; a suffixed
-variable targets the provider named `<type>-<suffix>`. If that YAML provider
-does not exist, the setting is ignored; use YAML or rename the provider.
+variable targets the provider named `<type>-<suffix>`. If that provider is
+absent, the variable can create it when its type does not require a base URL.
+The provider is retained when its type permits keyless configuration or its API
+key is configured. For other key-requiring types, a breaker-only variable has
+no effect. If the name belongs to a provider of a different type, the variable
+is ignored.
 Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid values
 fail startup.
 
