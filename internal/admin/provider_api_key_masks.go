@@ -84,6 +84,34 @@ func mergeRedactedAPIKeys(incoming, stored []string) (merged, kept []string, err
 	return merged, kept, nil
 }
 
+// mergeAPIKeyDescriptions returns the description of each API key of a save,
+// entry i for incomingKeys entry i, without trailing empty entries. A request
+// without the list keeps every stored description on its key, which a masked
+// key names by its number and a key sent in full by its value: a client that
+// does not send descriptions neither drops them nor leaves one on another key
+// when it removes or reorders keys.
+func mergeAPIKeyDescriptions(incoming, incomingKeys []string, current *providers.ManagedProviderCredential) []string {
+	descriptions := make([]string, len(incoming))
+	for i, description := range incoming {
+		descriptions[i] = strings.TrimSpace(description)
+	}
+	if incoming == nil && current != nil {
+		descriptions = make([]string, len(incomingKeys))
+		for i := range incomingKeys {
+			if slot := storedAPIKeySlot(incomingKeys, i, current.APIKeys); slot >= 0 && slot < len(current.APIKeyDescriptions) {
+				descriptions[i] = current.APIKeyDescriptions[slot]
+			}
+		}
+	}
+	for len(descriptions) > 0 && descriptions[len(descriptions)-1] == "" {
+		descriptions = descriptions[:len(descriptions)-1]
+	}
+	if len(descriptions) == 0 {
+		return nil
+	}
+	return descriptions
+}
+
 // maskedAPIKeySlot reports whether value is a mask and, if so, the 0-based
 // stored index it stands for. A bare all-asterisk mask, as older clients
 // send, stands for its own index. Any other value holding the view's fixed

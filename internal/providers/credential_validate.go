@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/httpclient"
@@ -42,6 +43,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 		return err
 	}
 	if err := validateCredentialAPIKeyProxyURLs(cred); err != nil {
+		return err
+	}
+	if err := validateCredentialAPIKeyDescriptions(cred); err != nil {
 		return err
 	}
 	if err := validateModelsMode(CredentialFieldModelsMode, config.ConfiguredProviderModelsMode(cred.ModelsMode)); err != nil {
@@ -228,6 +232,24 @@ func validateCredentialProxyURL(cred ManagedProviderCredential) error {
 	}
 	if _, err := httpclient.ParseProxyURL(cred.ProxyURL); err != nil {
 		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
+	}
+	return nil
+}
+
+// maxAPIKeyDescriptionLength bounds a description to a short label, in
+// characters.
+const maxAPIKeyDescriptionLength = 200
+
+// validateCredentialAPIKeyDescriptions checks the descriptions of single API
+// keys: none without a key to pair with, and each one a short label.
+func validateCredentialAPIKeyDescriptions(cred ManagedProviderCredential) error {
+	if len(cred.APIKeyDescriptions) > len(cred.APIKeys) {
+		return credentialFieldError(CredentialFieldAPIKeyDescriptions, "%d descriptions for %d API keys; each description belongs to the API key at the same position", len(cred.APIKeyDescriptions), len(cred.APIKeys))
+	}
+	for i, description := range cred.APIKeyDescriptions {
+		if utf8.RuneCountInString(description) > maxAPIKeyDescriptionLength {
+			return credentialFieldError(CredentialFieldAPIKeyDescriptions, "description of API key %d is longer than %d characters", i+1, maxAPIKeyDescriptionLength)
+		}
 	}
 	return nil
 }
