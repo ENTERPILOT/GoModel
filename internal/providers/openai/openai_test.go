@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1308,4 +1309,63 @@ func TestCompatibleProviders_ReportInstanceName(t *testing.T) {
 			assert.Equal(t, tt.want, NewChatCompatible("k", tt.opts, cfg).ProviderName(), "ChatCompatible.ProviderName()")
 		})
 	}
+}
+
+func TestEmbeddingsSplitsInputsIntoOpenAIBatches(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Input) > 2048 {
+			http.Error(w, `{"error":{"message":"array must be 2048 dimensions or less"}}`, http.StatusBadRequest)
+			return
+		}
+		data := make([]map[string]any, len(body.Input))
+		for i := range body.Input {
+			data[i] = map[string]any{"object": "embedding", "index": i, "embedding": []float64{float64(len(body.Input[i]))}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list", "model": "text-embedding-3-small", "data": data,
+			"usage": map[string]any{"prompt_tokens": len(body.Input), "total_tokens": len(body.Input)},
+		})
+	})
+	provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+	inputs := make([]string, 2100)
+	for i := range inputs {
+		inputs[i] = strings.Repeat("x", i%7+1)
+	}
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "text-embedding-3-small",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var sizes []int
+	for _, sent := range capture.All() {
+		in, ok := sent.JSON(t)["input"].([]any)
+		require.True(t, ok)
+		sizes = append(sizes, len(in))
+	}
+	assert.Equal(t, []int{2048, 52}, sizes)
+	require.Len(t, resp.Data, 2100)
+	for i, d := range resp.Data {
+		assert.Equal(t, i, d.Index)
+		assert.Equal(t, "["+strconv.Itoa(i%7+1)+"]", string(d.Embedding))
+	}
+	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 2100, TotalTokens: 2100}, resp.Usage)
+}
+
+func TestSplitEmbeddingInput(t *testing.T) {
+	assert.Nil(t, splitEmbeddingInput("one", 2))
+	assert.Nil(t, splitEmbeddingInput([]string{"a", "b"}, 2))
+	assert.Nil(t, splitEmbeddingInput([]string{"a", "b", "c"}, 0))
+	assert.Nil(t, splitEmbeddingInput([]any{1.0, 2.0, 3.0}, 2), "flat token array is one input")
+	assert.Len(t, splitEmbeddingInput([]any{"a", "b", "c"}, 2), 2)
+	assert.Len(t, splitEmbeddingInput([][]int{{1}, {2}, {3}}, 2), 2)
 }
