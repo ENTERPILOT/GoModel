@@ -2,11 +2,12 @@
 // One API, which asks the same three kinds of question under other names: a
 // predicate is a noul, and choice and score keep their names. It serves every
 // provider whose upstream speaks System One: jev (hosted Jev and self-hosted
-// Kev servers) and OpenRouter, which serves Jev and Kev natively.
+// Kev servers) OpenRouter and Eden AI.
 package systemone
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"net/http"
@@ -29,13 +30,17 @@ type Sender func(ctx context.Context, req *core.PassthroughRequest) (*core.Passt
 type Options struct {
 	// ProviderType names the provider in errors.
 	ProviderType string
+	// Endpoint overrides the default System One path.
+	Endpoint string
+	// DecodeRootCost reads a provider charge when usage.cost is absent.
+	DecodeRootCost func(json.RawMessage) (float64, bool)
 	// ImagesRefusal, when set, refuses a request with images with this
 	// message: the upstream reads text only.
 	ImagesRefusal string
 }
 
 // AnswerDecisions answers an OpenAI Decisions request with System One. The
-// request is translated to a System One request, sent to /v1/systemone
+// request is translated to a System One request, sent upstream
 // through send, and the answer translated back, so the caller sees OpenAI's
 // shapes. Members System One has no place for (prompt caching,
 // safety_identifier) are dropped. Images become System One image assets,
@@ -69,7 +74,7 @@ func AnswerDecisions(ctx context.Context, req *core.PassthroughRequest, send Sen
 
 	resp, err := send(ctx, &core.PassthroughRequest{
 		Method:       http.MethodPost,
-		Endpoint:     "systemone",
+		Endpoint:     cmp.Or(opts.Endpoint, "systemone"),
 		Operation:    req.Operation,
 		Model:        req.Model,
 		Body:         io.NopCloser(bytes.NewReader(body)),
@@ -89,7 +94,7 @@ func AnswerDecisions(ctx context.Context, req *core.PassthroughRequest, send Sen
 	if len(answer) > maxSystemOneAnswerBytes {
 		return nil, core.NewProviderError(opts.ProviderType, http.StatusBadGateway, "System One answer is too large to translate", nil)
 	}
-	translated, err := plan.decision(answer)
+	translated, err := plan.decision(answer, opts)
 	if err != nil {
 		return nil, core.NewProviderError(opts.ProviderType, http.StatusBadGateway, "failed to translate System One answer: "+err.Error(), err)
 	}

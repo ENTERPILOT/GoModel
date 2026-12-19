@@ -265,6 +265,10 @@ func (s *translatedInferenceService) systemOneUnsupportedReason(route systemOneR
 	if route.kevOnly && providerType != jevProviderType {
 		return fmt.Sprintf("is served by provider type %s, which answers only %s; this route is served by Kev servers", providerType, systemOneEvaluate.path)
 	}
+	return s.systemOneModelUnsupportedReason(selector)
+}
+
+func (s *translatedInferenceService) systemOneModelUnsupportedReason(selector core.ModelSelector) string {
 	catalog, ok := s.provider.(modelCatalog)
 	if !ok {
 		return ""

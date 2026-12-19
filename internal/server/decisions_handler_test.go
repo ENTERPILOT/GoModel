@@ -15,6 +15,9 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/plugins"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
@@ -133,7 +136,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, edenai, or azure provider")
 	assert.Empty(t, provider.calls)
 }
 
@@ -675,4 +678,46 @@ func TestDecisions_RecordsOpenRoutersReportedCost(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, usageLogger.entries, 1)
 	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
+}
+
+func TestDecisions_EdenAIAlias(t *testing.T) {
+	const model = "azure/microsoft-decision-1@eu"
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/v3/models": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"id":"chat-model","capabilities":{"output_modalities":["text"]}}]}`)
+		},
+		"/v3/alpha/decisions": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"answers":{"refund":{"type":"noul","noul":0.9}},"usage":{"input_tokens":20,"output_tokens":2},"cost":0.00003}`)
+		},
+	})
+	p := edenai.New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL + "/v3"}, providers.ProviderOptions{HTTPClient: server.Client()})
+	registry := providers.NewModelRegistry()
+	registry.RegisterProviderWithNameAndType(p, "edenai", "edenai")
+	registry.SetProviderConfiguredModels("edenai", []string{model, "chat-model"})
+	require.NoError(t, registry.Initialize(t.Context()))
+	provider, err := providers.NewRouter(registry)
+	require.NoError(t, err)
+	usageLogger := &collectingUsageLogger{config: usage.Config{Enabled: true}}
+	aliases := systemOneAliasResolver{"classifier": {Provider: "edenai", Model: model}}
+	handler := newHandlerWithAuthorizer(provider, nil, usageLogger, nil, aliases, nil, nil, nil, nil)
+	c, rec := echotest.Post(t, "/v1/decisions", decisionBody("classifier"))
+	require.NoError(t, handler.Decisions(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, usageLogger.entries, 1)
+	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
+
+	before := capture.Count()
+	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("edenai/chat-model"))
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Equal(t, before, capture.Count())
+	sent := capture.Last(t)
+	assert.Equal(t, "/v3/alpha/decisions", sent.Path)
+	assert.Contains(t, string(sent.Body), model)
+	entry := usageLogger.entries[0]
+	assert.Equal(t, usage.CostSourceEdenAICost, entry.CostSource)
+	require.NotNil(t, entry.TotalCost)
+	assert.InDelta(t, 0.00003, *entry.TotalCost, 1e-12)
 }

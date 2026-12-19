@@ -99,7 +99,7 @@ the router, filters, and cost strategies use:
 
 Output modalities also decide what GoModel advertises: a model whose only
 output is audio or images is left out of `/v1/models`, because Eden here
-serves chat, embeddings, and passthrough only. In practice Eden's catalog
+serves chat, embeddings, text decisions, and passthrough. In practice Eden's catalog
 publishes text output for every model, including the handful that also return
 images, so nothing is currently filtered.
 
@@ -190,6 +190,22 @@ unknown top-level JSON fields on chat requests, so these reach Eden unchanged:
   "fallbacks": ["anthropic/claude-sonnet-latest"]
 }
 ```
+
+## Decisions
+
+For text classification, add a model from [Eden AI's decision catalog](https://www.edenai.co/docs/v3/llms/decisions)
+to `EDENAI_MODELS`. This setting selects the full list of models to serve,
+so include any chat or embedding models you want to keep.
+
+```bash
+EDENAI_MODELS=openai/gpt-4,jev-latest,azure/microsoft-decision-1@eu
+```
+
+Send a [Decisions request](/advanced/decisions-api) to `POST /v1/decisions`
+with `model` set to `edenai/jev-latest` or a virtual model pointing to it.
+GoModel translates predicate, choice, and score questions for
+`/v3/alpha/decisions` and returns the reported charge in `usage.cost`.
+Image inputs are rejected before forwarding.
 
 ## Embeddings
 
