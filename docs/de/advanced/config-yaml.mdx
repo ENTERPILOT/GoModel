@@ -434,7 +434,9 @@ Beim Überschreiben durch Umgebungsvariablen werden `map`-Felder übersprungen.
 aber keinen einzelnen Provider gezielt ansprechen. Die Feinabstimmung pro
 Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`;
 nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
-`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`.
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Eine Variable mit Suffix zielt auf
+den Provider mit dem Namen `<type>-<suffix>`; existiert dieser nicht, wird die
+Einstellung ignoriert.
 Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Werte
 verhindern den Start.
 

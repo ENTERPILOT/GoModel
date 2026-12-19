@@ -242,7 +242,8 @@ failed to parse config.yaml: line 2: field uranium-geryon-9b not found; line 5: 
 环境变量覆盖遍历会跳过 `map` 字段。`RETRY_MAX_RETRIES` 会更改所有提供商的全局默认值，但无法针对单个提供商。
 按提供商调整需要在 `config.yaml` 中使用 `providers.<name>.resilience:` 块；
 例外是 `resilience.circuit_breaker.enabled`，它也可以通过
-`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` 设置。
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` 设置。带后缀的变量作用于名为
+`<type>-<suffix>` 的提供商；如果该提供商不存在，该设置会被忽略。
 
 ### 部分 YAML 会让其余字段保持默认值
 
