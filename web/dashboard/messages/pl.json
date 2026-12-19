@@ -2239,7 +2239,7 @@
   "providers_billable": "Rozliczany",
   "providers_billable_hint": "Wyłącz dla dostawcy, za którego koszt klient nie płaci Tobie, np. gdy używa własnego klucza API. Zużycie jest nadal śledzone i wyceniane, ale rozliczane na 0 $, a budżety ścieżek użytkownika i etykiet ani go nie blokują, ani nie zliczają. Budżety dostawców nadal obowiązują.",
   "providers_circuit_breaker": "Circuit Breaker",
-  "providers_circuit_breaker_hint": "Nadpisuje globalne ustawienie Circuit Breakera dla tego providera. Włączony używa Circuit Breakera. Wyłączony go wyłącza i próbuje każdego requestu. Wartość domyślna dziedziczy globalne ustawienie CIRCUIT_BREAKER_ENABLED.",
+  "providers_circuit_breaker_hint": "Nadpisuje globalne ustawienie Circuit Breakera dla tego providera. Włączony używa Circuit Breakera tylko przy dodatnim progu błędów. Wyłączony go wyłącza i próbuje każdego requestu. Wartość domyślna dziedziczy globalne ustawienie CIRCUIT_BREAKER_ENABLED.",
   "providers_circuit_breaker_default": "Dziedzicz globalną wartość",
   "providers_circuit_breaker_enabled": "Włączony",
   "providers_circuit_breaker_disabled": "Wyłączony",

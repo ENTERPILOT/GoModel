@@ -1975,7 +1975,7 @@
   "providers_billable": "计费",
   "providers_billable_hint": "若调用方无需向您支付该供应商的费用（例如客户使用自己的 API 密钥），请关闭。用量仍会被跟踪和计价，但按 $0 计费，用户路径和标签预算既不会拦截也不会计入；供应商预算仍然生效。",
   "providers_circuit_breaker": "熔断器",
-  "providers_circuit_breaker_hint": "覆盖此供应商的全局熔断器设置。选择“启用”以使用熔断器，或选择“禁用”以尝试每个请求。默认继承网关范围的 CIRCUIT_BREAKER_ENABLED 设置。",
+  "providers_circuit_breaker_hint": "覆盖此供应商的全局熔断器设置。选择“启用”后，仅当失败阈值大于 0 时才使用熔断器；选择“禁用”则以尝试每个请求。默认继承网关范围的 CIRCUIT_BREAKER_ENABLED 设置。",
   "providers_circuit_breaker_default": "继承全局默认值",
   "providers_circuit_breaker_enabled": "启用",
   "providers_circuit_breaker_disabled": "禁用",
