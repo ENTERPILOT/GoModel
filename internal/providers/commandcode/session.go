@@ -38,6 +38,16 @@ var fallbackSessionHeaders = []string{
 	"x-session-id",
 }
 
+// detectorSessionHeaders are the header rules the shared session
+// detector can derive an id from that Command Code does not list as
+// fallbacks. A do-not-pass mark on one of these must also stop the
+// derived value reaching upstream via the context fallback.
+var detectorSessionHeaders = []string{
+	"X-Opencode-Session",
+	"X-Litellm-Session-Id",
+	"Helicone-Session-Id",
+}
+
 // sessionHeaderEnvVar toggles forwarding of CommandCode-Session-Id. It
 // defaults to enabled; set it to false to leave the header out.
 const sessionHeaderEnvVar = "COMMANDCODE_SESSION_HEADER"
@@ -133,7 +143,55 @@ func sessionID(ctx context.Context) string {
 			return id
 		}
 	}
-	return usableSessionID(core.SessionIDFromContext(ctx))
+	// The detector stores header-derived ids even when an operator
+	// marked that header do-not-pass, and it scopes them under the
+	// user path, so the context id can never be matched back to the
+	// raw value. Provenance is therefore decided by rule order:
+	// every header the provider accepts directly is already handled
+	// above (unstripped), so if any of those — or any detector-only
+	// header — is stripped while carrying a usable value, the
+	// detected id may have come from it and must not be forwarded.
+	detected := usableSessionID(core.SessionIDFromContext(ctx))
+	if detected == "" {
+		return ""
+	}
+	for _, name := range append(append([]string{sessionHeader}, fallbackSessionHeaders...), detectorSessionHeaders...) {
+		if blockedUpstreamHeader(ctx, name) && rawInboundHeader(ctx, name) != "" {
+			return ""
+		}
+	}
+	return detected
+}
+
+// rawInboundHeader returns the first usable value of name in the
+// captured snapshot without the do-not-pass filter: the guard above
+// needs the value the detector saw, including stripped ones, to
+// decide whether the detected id came from that header.
+func rawInboundHeader(ctx context.Context, name string) string {
+	snapshot := core.GetRequestSnapshot(ctx)
+	if snapshot == nil {
+		return ""
+	}
+	for key, values := range snapshot.HeadersView() {
+		if !strings.EqualFold(key, name) {
+			continue
+		}
+		for _, value := range values {
+			value = strings.TrimSpace(value)
+			if value != "" && !strings.ContainsAny(value, "\r\n") && usableSessionID(value) != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+// blockedUpstreamHeader reports whether the captured inbound request
+// marks name do-not-pass, so the context fallback must not resurrect
+// a value the operator already ordered stripped.
+func blockedUpstreamHeader(ctx context.Context, name string) bool {
+	_, blocked := core.TaggingStripHeadersFromContext(ctx)[http.CanonicalHeaderKey(name)]
+	return blocked
 }
 
 // maxSessionIDLen is the longest session id Command Code accepts

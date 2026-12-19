@@ -80,6 +80,10 @@ type Provider struct {
 	// receive them through the ChatCompatible and Anthropic hooks;
 	// Passthrough merges them under the caller's opaque headers.
 	headers func(context.Context) http.Header
+	// zdrEnabled is the instance COMMANDCODE_ZDR toggle. Passthrough
+	// normalises x-cmd-zdr from the toggle itself, because the
+	// per-request default set omits the header exactly on an opt-out.
+	zdrEnabled bool
 	// defaultEffort is the effort injected into requests that set none.
 	defaultEffort string
 }
@@ -89,7 +93,8 @@ var _ core.Provider = (*Provider)(nil)
 // New creates a new Command Code provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	baseURL := providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL)
-	headers := requestHeaders(loadSessionHeaderEnabled(), loadZDREnabled())
+	zdrEnabled := loadZDREnabled()
+	headers := requestHeaders(loadSessionHeaderEnabled(), zdrEnabled)
 	defaultEffort := loadDefaultReasoningEffort()
 	messagesModels := loadMessagesModels()
 	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers, defaultEffort))
@@ -105,6 +110,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		messagesModels: messagesModels,
 		messagesPrefix: messagesPrefixes(messagesModels),
 		headers:        headers,
+		zdrEnabled:     zdrEnabled,
 		defaultEffort:  defaultEffort,
 	}
 }
@@ -225,56 +231,80 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 // semantic, not presence-based: only an explicit falsey value counts
 // as the caller's opt-out; any other caller value (empty, "1", junk)
 // is replaced by the configured default, mirroring the typed path in
-// session.go (see zdrIsFalsey).
+// session.go (see zdrIsFalsey). The normalisation runs whenever the
+// instance ZDR toggle is on — driven by the toggle, not by whether
+// the per-request default set happens to carry the header (with an
+// inbound opt-out that set omits it by design).
 func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
 	if req == nil || p.headers == nil {
 		return p.ChatCompatible.Passthrough(ctx, req)
 	}
 	merged := *req
-	merged.Headers = withDefaultHeaders(req.Headers, p.headers(ctx))
+	merged.Headers = withDefaultHeaders(sanitizedPassthroughHeaders(ctx, req.Headers), p.headers(ctx), p.zdrEnabled)
 	return p.ChatCompatible.Passthrough(ctx, &merged)
+}
+
+// sanitizedPassthroughHeaders re-checks the opaque caller headers at
+// the provider boundary: headers an operator marked do-not-pass are
+// dropped even if an upstream caller forgot to filter them, and the
+// session header is validated like the typed path (a value with line
+// breaks or outside the accepted shape falls back to the gateway
+// default instead of reaching the wire raw).
+func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.Header {
+	out := headers.Clone()
+	if out == nil {
+		return nil
+	}
+	strip := core.TaggingStripHeadersFromContext(ctx)
+	for key := range out {
+		if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
+			delete(out, key)
+			continue
+		}
+		if strings.EqualFold(key, sessionHeader) {
+			// Keep only usable values, mirroring the typed path: a
+			// later unsafe value must not ride along behind a good
+			// first one. No usable value left -> drop the header so
+			// the gateway default stands in.
+			var usable []string
+			for _, value := range out[key] {
+				value = strings.TrimSpace(value)
+				if value != "" && !strings.ContainsAny(value, "\r\n") && usableSessionID(value) != "" {
+					usable = append(usable, value)
+				}
+			}
+			if len(usable) == 0 {
+				delete(out, key)
+			} else {
+				out[key] = usable
+			}
+		}
+	}
+	return out
 }
 
 // withDefaultHeaders returns a copy of headers with every entry of
 // defaults added that headers does not already carry. Names are compared
 // case-insensitively so a non-canonical caller key still counts as present.
-func withDefaultHeaders(headers, defaults http.Header) http.Header {
+// x-cmd-zdr is the exception: when zdrEnabled is set, its normalisation
+// runs off the toggle alone — the per-request default set omits the
+// header exactly when the caller opted out, so gating on its presence
+// there would skip normalisation on precisely that path.
+func withDefaultHeaders(headers, defaults http.Header, zdrEnabled bool) http.Header {
 	merged := headers.Clone()
 	if merged == nil {
 		merged = make(http.Header, len(defaults))
 	}
+	if zdrEnabled {
+		normalizeZDRHeader(merged)
+	}
 	for name, values := range defaults {
 		if strings.EqualFold(name, zdrHeader) {
-			// ZDR is semantic: only an explicit falsey value is a
-			// caller opt-out. Normalise first: collect every
-			// falsey value, drop all case-variants, then write
-			// back either only the falsey values (opt-out) or
-			// the configured default alone, so the wire carries
-			// exactly one deterministic x-cmd-zdr. Collected values
-			// are sorted, so the wire order never depends on map
-			// iteration over the caller's case-variant keys.
-			var falsey []string
-			for key, vals := range merged {
-				if !strings.EqualFold(key, name) {
-					continue
-				}
-				for _, v := range vals {
-					if zdrIsFalsey(v) {
-						falsey = append(falsey, v)
-					}
-				}
-			}
-			sort.Strings(falsey)
-			for key := range merged {
-				if strings.EqualFold(key, name) {
-					delete(merged, key)
-				}
-			}
-			if len(falsey) > 0 {
-				merged[http.CanonicalHeaderKey(name)] = falsey
-			} else {
-				merged[http.CanonicalHeaderKey(name)] = values
-			}
+			// With the toggle on this was normalised above. With
+			// it off, a ZDR default in this set is dropped rather
+			// than applied — requestHeaders only puts one here
+			// when the toggle is on, so this is unreachable in
+			// production and keeps the helper's contract simple.
 			continue
 		}
 		if hasHeader(merged, name) {
@@ -290,6 +320,35 @@ func withDefaultHeaders(headers, defaults http.Header) http.Header {
 		merged[http.CanonicalHeaderKey(name)] = values
 	}
 	return merged
+}
+
+// normalizeZDRHeader collapses every caller x-cmd-zdr entry (any casing)
+// into the single canonical header: only explicit falsey values survive
+// (sorted, so the wire order never depends on map iteration), otherwise
+// the enforced "1" replaces whatever the caller sent.
+func normalizeZDRHeader(merged http.Header) {
+	var falsey []string
+	for key, vals := range merged {
+		if !strings.EqualFold(key, zdrHeader) {
+			continue
+		}
+		for _, v := range vals {
+			if zdrIsFalsey(v) {
+				falsey = append(falsey, v)
+			}
+		}
+	}
+	sort.Strings(falsey)
+	for key := range merged {
+		if strings.EqualFold(key, zdrHeader) {
+			delete(merged, key)
+		}
+	}
+	if len(falsey) > 0 {
+		merged[http.CanonicalHeaderKey(zdrHeader)] = falsey
+	} else {
+		merged[http.CanonicalHeaderKey(zdrHeader)] = []string{"1"}
+	}
 }
 
 // zdrIsFalsey reports whether a single x-cmd-zdr value reads as off:

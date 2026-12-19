@@ -197,6 +197,26 @@ func TestNew_FactoryConstructorWiresHeadersOnBothPaths(t *testing.T) {
 	}
 }
 
+// TestPassthrough_UnsafeSessionValueFallsBack proves a caller session
+// value with line breaks never reaches the wire raw; the gateway
+// default stands in instead.
+func TestPassthrough_UnsafeSessionValueFallsBack(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "gw-safe-session")
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"z-ai/glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}, sessionHeader: {"bad\r\nvalue"}},
+	})
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+	assert.Equal(t, "gw-safe-session", capture.Last(t).Header.Get(sessionHeader),
+		"an unsafe caller session value must fall back to the gateway default")
+}
+
 func TestPassthrough_FillsMissingHeaders(t *testing.T) {
 	server, capture := headerServer(t)
 	ctx := core.WithSessionID(context.Background(), "session-pass")
@@ -238,6 +258,53 @@ func TestPassthrough_UnderscoreSpellingDoesNotSuppressCanonical(t *testing.T) {
 	// Go canonicalizes X-Cmd_Zdr to X-Cmd_zdr on parse; read via Values.
 	assert.Equal(t, []string{"0"}, got.Values("X-Cmd_Zdr"), "caller underscore spelling is forwarded as sent")
 	assert.Equal(t, []string{"1"}, got.Values(zdrHeader), "canonical ZDR default must not be suppressed by the underscore spelling")
+}
+
+// TestPassthrough_DoNotPassRechecked proves the provider drops a
+// do-not-pass header itself, even when the caller forgot to filter it.
+func TestPassthrough_DoNotPassRechecked(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "session-pass-strip")
+	strip := map[string]struct{}{http.CanonicalHeaderKey(sessionHeader): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"z-ai/glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}, sessionHeader: {"should-not-pass"}},
+	})
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+	got := capture.Last(t).Header
+	assert.NotEqual(t, "should-not-pass", got.Get(sessionHeader),
+		"a do-not-pass session header must be dropped at the provider boundary")
+}
+
+// TestPassthrough_ZDRMultiValueOptOutNormalised proves the production
+// path: with COMMANDCODE_ZDR on, an inbound ["1","off"] passthrough is
+// forwarded as the falsey value alone, not verbatim. The snapshot
+// carries the same inbound values, so requestHeaders omits the ZDR
+// default — without the snapshot the default would be present and
+// the pre-fix in-loop branch would already normalise.
+func TestPassthrough_ZDRMultiValueOptOutNormalised(t *testing.T) {
+	t.Setenv(zdrEnvVar, "1")
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "session-zdr-multi")
+	ctx = snapshotContext(ctx, map[string][]string{zdrHeader: {"1", "off"}})
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"z-ai/glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}, zdrHeader: {"1", "off"}},
+	})
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+	assert.Equal(t, []string{"off"}, capture.Last(t).Header.Values(zdrHeader),
+		"the opt-out must normalise on the passthrough production path")
 }
 
 // TestPassthrough_ZDROptOutIsSemantic proves the ZDR merge is value-based,
@@ -287,7 +354,7 @@ func TestWithDefaultHeaders_ZDRCaseVariantsRemoved(t *testing.T) {
 	caller := http.Header{}
 	caller["x-cmd-zdr"] = []string{"banana"}
 	defaults := http.Header{zdrHeader: {"1"}}
-	merged := withDefaultHeaders(caller, defaults)
+	merged := withDefaultHeaders(caller, defaults, true)
 
 	var zdrKeys int
 	for key := range merged {
@@ -307,7 +374,7 @@ func TestWithDefaultHeaders_ZDROptOutNormalised(t *testing.T) {
 	caller["x-cmd-zdr"] = []string{"off"}
 	caller["X-CMD-ZDR"] = []string{"1", "0"}
 	defaults := http.Header{zdrHeader: {"1"}}
-	merged := withDefaultHeaders(caller, defaults)
+	merged := withDefaultHeaders(caller, defaults, true)
 
 	var zdrKeys int
 	for key := range merged {
@@ -326,21 +393,74 @@ func TestWithDefaultHeaders_BlankCallerHeaderCountsAsAbsent(t *testing.T) {
 	caller := http.Header{}
 	caller[sessionHeader] = []string{""}
 	defaults := http.Header{sessionHeader: {"gw-session"}}
-	merged := withDefaultHeaders(caller, defaults)
+	merged := withDefaultHeaders(caller, defaults, false)
 	assert.Equal(t, []string{"gw-session"}, merged.Values(sessionHeader),
 		"a blank caller session header must not suppress the gateway default")
 }
 
+// TestWithDefaultHeaders_ZDRNormalisesWithoutDefault proves the
+// production shape the direct-default tests missed: with the instance
+// toggle on, an inbound opt-out must normalise even when the
+// per-request default set carries no x-cmd-zdr (requestHeaders omits
+// it exactly then). Junk still collapses to the enforced "1", and
+// with the toggle off the caller's values pass through untouched.
+func TestWithDefaultHeaders_ZDRNormalisesWithoutDefault(t *testing.T) {
+	caller := http.Header{zdrHeader: {"1", "off"}}
+	merged := withDefaultHeaders(caller, http.Header{}, true)
+	assert.Equal(t, []string{"off"}, merged.Values(zdrHeader),
+		"only the falsey value survives, even with no ZDR default present")
+
+	caller = http.Header{zdrHeader: {"banana"}}
+	merged = withDefaultHeaders(caller, http.Header{}, true)
+	assert.Equal(t, []string{"1"}, merged.Values(zdrHeader),
+		"a non-falsey value is replaced by the enforced default")
+
+	caller = http.Header{zdrHeader: {"1", "off"}}
+	merged = withDefaultHeaders(caller, http.Header{}, false)
+	// The toggle-off path clones the caller's non-canonical key
+	// verbatim, so read it back case-insensitively rather than via
+	// Values (which canonicalises the lookup key).
+	var got []string
+	for key, vals := range merged {
+		if strings.EqualFold(key, zdrHeader) {
+			got = append(got, vals...)
+		}
+	}
+	assert.Equal(t, []string{"1", "off"}, got,
+		"with the toggle off the caller's values stand untouched")
+}
+
+// TestWithDefaultHeaders_CaseVariantCallerValueNotDuplicated proves a
+// winning caller value under a non-canonical key is not duplicated by
+// the canonical default.
+func TestWithDefaultHeaders_CaseVariantCallerValueNotDuplicated(t *testing.T) {
+	caller := http.Header{}
+	caller[strings.ToLower(sessionHeader)] = []string{"mine"}
+	defaults := http.Header{sessionHeader: {"gw-session"}}
+	merged := withDefaultHeaders(caller, defaults, false)
+
+	var keys int
+	var values []string
+	for key, vals := range merged {
+		if strings.EqualFold(key, sessionHeader) {
+			keys++
+			values = append(values, vals...)
+		}
+	}
+	assert.Equal(t, 1, keys, "exactly one session header entry must remain")
+	assert.Equal(t, []string{"mine"}, values, "the caller's value wins alone")
+}
+
 func TestWithDefaultHeaders(t *testing.T) {
 	defaults := http.Header{"CommandCode-Session-Id": {"gw"}, "User-Agent": {"gomodel/dev"}}
-	merged := withDefaultHeaders(nil, defaults)
+	merged := withDefaultHeaders(nil, defaults, false)
 	assert.Equal(t, "gw", merged.Get("CommandCode-Session-Id"))
 	assert.Equal(t, "gomodel/dev", merged.Get("User-Agent"), "nil headers should take every default")
 
 	// A non-canonical caller key still counts as present and is not duplicated.
 	caller := http.Header{}
 	caller[strings.ToLower("CommandCode-Session-Id")] = []string{"mine"}
-	merged = withDefaultHeaders(caller, defaults)
+	merged = withDefaultHeaders(caller, defaults, false)
 	var sessionValues []string
 	for key, values := range merged {
 		if strings.EqualFold(key, "CommandCode-Session-Id") {
@@ -359,6 +479,72 @@ func TestUsableSessionID(t *testing.T) {
 	assert.Equal(t, "", usableSessionID("bad	value"), "control characters are not printable ASCII")
 	assert.Equal(t, "", usableSessionID("bad\x7fvalue"), "DEL is not printable ASCII")
 	assert.Equal(t, "", usableSessionID("séssion"), "non-ASCII is not printable ASCII")
+}
+
+// TestRequestHeaders_StrippedSessionNotResurrected proves a session
+// header an operator marked do-not-pass cannot reappear upstream via
+// the detector's context fallback.
+func TestRequestHeaders_StrippedSessionNotResurrected(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "raw-stripped-value")
+	ctx = snapshotContext(ctx, map[string][]string{"X-Session-Id": {"raw-stripped-value"}})
+	strip := map[string]struct{}{http.CanonicalHeaderKey("X-Session-Id"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("z-ai/glm-5.3-flash"))
+	require.NoError(t, err)
+	assert.NotContains(t, capture.Last(t).Header, http.CanonicalHeaderKey(sessionHeader),
+		"a stripped session header must not be resurrected from context")
+}
+
+// TestRequestHeaders_StrippedDetectorHeaderNotResurrected proves a
+// do-not-pass mark on a detector-only source header (outside Command
+// Code's fallback list) also stops the derived id upstream.
+func TestRequestHeaders_StrippedDetectorHeaderNotResurrected(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "oc-raw-value")
+	ctx = snapshotContext(ctx, map[string][]string{"X-Opencode-Session": {"oc-raw-value"}})
+	strip := map[string]struct{}{http.CanonicalHeaderKey("X-Opencode-Session"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("z-ai/glm-5.3-flash"))
+	require.NoError(t, err)
+	assert.NotContains(t, capture.Last(t).Header, http.CanonicalHeaderKey(sessionHeader),
+		"a stripped detector header must not resurrect via context")
+}
+
+// TestRequestHeaders_UnrelatedStripKeepsDetectedSession proves a
+// do-not-pass mark on a header that carries no usable value does not
+// suppress a body/auto-derived session id.
+func TestRequestHeaders_UnrelatedStripKeepsDetectedSession(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "auto-derived-id")
+	strip := map[string]struct{}{http.CanonicalHeaderKey("x-session-affinity"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("z-ai/glm-5.3-flash"))
+	require.NoError(t, err)
+	assert.Equal(t, "auto-derived-id", capture.Last(t).Header.Get(sessionHeader),
+		"an unrelated strip must not suppress the detected session")
+}
+
+// TestPassthrough_MultiValueSessionFiltersUnsafe proves a later
+// unsafe value cannot ride along behind a good first one.
+func TestPassthrough_MultiValueSessionFiltersUnsafe(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "gw-safe-session")
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"z-ai/glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}, sessionHeader: {"good-value", "bad\r\nvalue"}},
+	})
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+	assert.Equal(t, []string{"good-value"}, capture.Last(t).Header.Values(sessionHeader),
+		"only usable session values may reach the wire")
 }
 
 // TestRequestHeaders_OversizedInboundSessionFallsThrough proves an
