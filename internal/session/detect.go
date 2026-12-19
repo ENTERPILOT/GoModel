@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"crypto/sha256"
+	"net/http"
 	"encoding/hex"
 	"strings"
 	"unsafe"
@@ -70,7 +71,7 @@ func (d *Detector) DetectChained(ctx context.Context, snapshot *core.RequestSnap
 	if d == nil || snapshot == nil {
 		return ""
 	}
-	if id := d.detectFromHeaders(snapshot); id != "" {
+	if id := d.detectFromHeaders(ctx, snapshot); id != "" {
 		return scopeSessionID(id, userPath)
 	}
 	body := snapshot.CapturedBodyView()
@@ -102,14 +103,22 @@ func (d *Detector) DetectChained(ctx context.Context, snapshot *core.RequestSnap
 	return ""
 }
 
-func (d *Detector) detectFromHeaders(snapshot *core.RequestSnapshot) string {
+// detectFromHeaders returns the first usable header-rule id, skipping
+// headers an operator marked do-not-pass (the tagging strip set in ctx):
+// a value that must never leave the gateway must not re-enter through
+// session detection and be forwarded upstream under another name.
+func (d *Detector) detectFromHeaders(ctx context.Context, snapshot *core.RequestSnapshot) string {
 	headers := snapshot.HeadersView()
 	if len(headers) == 0 {
 		return ""
 	}
+	strip := core.TaggingStripHeadersFromContext(ctx)
 	for _, rule := range d.headerRules {
 		for key, values := range headers {
 			if !strings.EqualFold(key, rule.Header) {
+				continue
+			}
+			if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
 				continue
 			}
 			for _, value := range values {

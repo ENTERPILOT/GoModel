@@ -289,6 +289,30 @@ func TestResponses_InjectsDefaultReasoningEffort(t *testing.T) {
 	assert.Equal(t, "low", capture.Last(t).JSON(t)["reasoning_effort"])
 }
 
+// TestChatCompletion_StripsAnthropicReplayOnChatRoute proves the chat
+// adapter drops anthropic replay the router preserved for this provider
+// type: on the OpenAI-shaped route that vendor is foreign, so it must
+// not reach upstream; the caller's request stays untouched.
+func TestChatCompletion_StripsAnthropicReplayOnChatRoute(t *testing.T) {
+	server, capture := effortServer(t)
+
+	extra, err := core.MergeUnknownJSONFields(core.UnknownJSONFields{}, map[string]json.RawMessage{
+		core.ExtraContentField: json.RawMessage(`{"anthropic":{"thinking_blocks":[{"type":"thinking","thinking":"sig","signature":"x"}]}}`),
+	})
+	require.NoError(t, err)
+	req := &core.ChatRequest{
+		Model:    effortModel,
+		Messages: []core.Message{{Role: "user", Content: "hi", ExtraFields: extra}},
+	}
+
+	_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), req)
+	require.NoError(t, err)
+
+	body := string(capture.Last(t).Body)
+	assert.NotContains(t, body, "thinking_blocks", "anthropic replay must not reach the chat route")
+	assert.NotEmpty(t, req.Messages[0].ExtraFields.Lookup(core.ExtraContentField), "caller's request must not be mutated")
+}
+
 // TestChatCompletion_MessagesModelUnaffected pins that the injection lives
 // on the /chat/completions path only: the Anthropic-native dialect has no
 // reasoning_effort field.

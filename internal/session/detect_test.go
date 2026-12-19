@@ -444,3 +444,22 @@ func TestDetectLeavesBodyUnchanged(t *testing.T) {
 		assert.Equal(t, body, string(snapshot.CapturedBodyView()))
 	}
 }
+
+// TestDetectSkipsDoNotPassHeaders proves a header an operator marked
+// do-not-pass never contributes a session id: detection must not
+// re-enter a stripped value that forwarding will refuse to send.
+func TestDetectSkipsDoNotPassHeaders(t *testing.T) {
+	detector := newBuiltinDetector(true)
+	snapshot := chatSnapshot(map[string][]string{
+		"X-Session-Id": {"stripped-id"},
+	}, `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+
+	strip := map[string]struct{}{"X-Session-Id": {}}
+	ctx := core.WithTaggingStripHeaders(context.Background(), strip)
+	got := detector.DetectChained(ctx, snapshot, "", nil)
+	assert.NotEqual(t, "stripped-id", got, "do-not-pass session header must not be detected")
+	assert.NotEmpty(t, got, "detection falls through to content auto-detect, not the stripped value")
+
+	// Without the strip mark the same header still wins (precedence kept).
+	assert.Equal(t, "stripped-id", detector.DetectChained(context.Background(), snapshot, "", nil))
+}

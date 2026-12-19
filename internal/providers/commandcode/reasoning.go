@@ -38,6 +38,12 @@ func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatR
 		if req == nil {
 			return req, nil
 		}
+		// The router preserves anthropic replay for this whole provider
+		// type (see extra_content.go) so Claude /messages turns keep
+		// their signed thinking blocks; on this OpenAI-shaped route that
+		// replay is foreign and must go. Strip it here, on a copy, before
+		// any branch below can return the caller's request untouched.
+		req = withoutAnthropicReplay(req)
 		// GoModel's nested reasoning.effort is the canonical field: as
 		// with every other provider using AdaptReasoningEffortRequest, it
 		// wins over a flat reasoning_effort the client sent alongside it.
@@ -69,6 +75,48 @@ func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatR
 		}
 		return providers.AdaptReasoningEffortRequest(req, defaultEffort)
 	}
+}
+
+// withoutAnthropicReplay returns req without any anthropic extra_content
+// replay state, on a copy; req itself when it carries none. It mirrors the
+// router's per-message stripping for the vendor this provider otherwise
+// owns, scoped to the chat route where that vendor is foreign.
+func withoutAnthropicReplay(req *core.ChatRequest) *core.ChatRequest {
+	const vendor = core.ExtraContentVendorAnthropic
+	hasReplay := false
+	for _, message := range req.Messages {
+		if message.ExtraFields.HasForeignExtraContent(vendor) {
+			hasReplay = true
+			break
+		}
+		for _, call := range message.ToolCalls {
+			if call.ExtraFields.HasForeignExtraContent(vendor) || call.Function.ExtraFields.HasForeignExtraContent(vendor) {
+				hasReplay = true
+				break
+			}
+		}
+		if hasReplay {
+			break
+		}
+	}
+	if !hasReplay {
+		return req
+	}
+	adapted := *req
+	adapted.Messages = make([]core.Message, len(req.Messages))
+	for i, message := range req.Messages {
+		message.ExtraFields = message.ExtraFields.WithoutForeignExtraContent(vendor)
+		if message.ToolCalls != nil {
+			message.ToolCalls = append([]core.ToolCall(nil), message.ToolCalls...)
+			for j := range message.ToolCalls {
+				call := &message.ToolCalls[j]
+				call.ExtraFields = call.ExtraFields.WithoutForeignExtraContent(vendor)
+				call.Function.ExtraFields = call.Function.ExtraFields.WithoutForeignExtraContent(vendor)
+			}
+		}
+		adapted.Messages[i] = message
+	}
+	return &adapted
 }
 
 // normalizeReasoningEffort maps GoModel's effort levels onto the

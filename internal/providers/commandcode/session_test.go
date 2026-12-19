@@ -219,7 +219,9 @@ func TestPassthrough_UnderscoreSpellingCountsAsPresent(t *testing.T) {
 	_ = resp.Body.Close()
 	got := capture.Last(t).Header
 	assert.Equal(t, "session-under", got.Get(sessionHeader))
-	assert.Equal(t, []string{"0"}, got["X-Cmd_Zdr"], "caller underscore spelling must win without duplication")
+	// Go canonicalizes X-Cmd_Zdr to X-Cmd_zdr on parse; read via Values.
+	assert.Equal(t, []string{"0"}, got.Values("X-Cmd_Zdr"), "caller underscore spelling must win without duplication")
+	assert.Empty(t, got.Values(zdrHeader), "hyphenated gateway default must not duplicate the underscore spelling")
 }
 
 func TestWithDefaultHeaders(t *testing.T) {
