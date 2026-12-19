@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/enterpilot/gomodel/internal/plugins/jsonargs"
 	"github.com/enterpilot/gomodel/pluginapi"
 )
 
@@ -143,9 +145,11 @@ func (p *Plugin) OnPrompt(ctx context.Context, x *pluginapi.Exchange) (pluginapi
 			continue
 		}
 		msgID, callID := ref.MessageID, ref.Call.ID
-		if j, ok := argsJob(unit{message: msgID}, ref.Call.Arguments, p.grant(pluginapi.RoleAssistant), func(args json.RawMessage) error {
+		if j, ok, err := argsJob(unit{message: msgID}, ref.Call.Arguments, p.grant(pluginapi.RoleAssistant), func(args json.RawMessage) error {
 			return x.Prompt.SetToolArguments(msgID, callID, args)
-		}); ok {
+		}); err != nil {
+			return pluginapi.Decision{}, err
+		} else if ok {
 			jobs = append(jobs, j)
 		}
 	}
@@ -189,9 +193,11 @@ func (p *Plugin) OnResponse(ctx context.Context, x *pluginapi.Exchange) (plugina
 			}
 			callID := part.ToolCall.ID
 			reserveArgs(m, part.ToolCall.Arguments)
-			if j, ok := argsJob(unit{choice: i}, part.ToolCall.Arguments, grant{}, func(args json.RawMessage) error {
+			if j, ok, err := argsJob(unit{choice: i}, part.ToolCall.Arguments, grant{}, func(args json.RawMessage) error {
 				return x.Response.SetToolArguments(i, callID, args)
-			}); ok {
+			}); err != nil {
+				return pluginapi.Decision{}, err
+			} else if ok {
 				j.keep = !p.restoresTool(part.ToolCall.Name)
 				jobs = append(jobs, j)
 			}
@@ -247,10 +253,20 @@ func textJob(t pluginapi.TextTarget, g grant, set func(pluginapi.TextTarget, str
 	}
 }
 
-func argsJob(u unit, args json.RawMessage, g grant, set func(json.RawMessage) error) (job, bool) {
+// argsJob is the job for a tool call's string values, none when the
+// arguments are not a JSON object or array, and an error when an object
+// repeats a key: its values cannot be handled one by one without losing
+// one, and passing them unanalyzed is fail_mode's call, not this plugin's.
+func argsJob(u unit, args json.RawMessage, g grant, set func(json.RawMessage) error) (job, bool, error) {
 	tree, inputs, ok := argStrings(args)
-	if !ok || len(inputs) == 0 {
-		return job{}, false
+	if !ok {
+		if jsonargs.RepeatsKey(args) {
+			return job{}, false, fmt.Errorf("%s: tool-call arguments repeat an object key, so their string values cannot be analyzed one by one", Name)
+		}
+		return job{}, false, nil
+	}
+	if len(inputs) == 0 {
+		return job{}, false, nil
 	}
 	return job{
 		unit:   u,
@@ -263,7 +279,7 @@ func argsJob(u unit, args json.RawMessage, g grant, set func(json.RawMessage) er
 			}
 			return set(encoded)
 		},
-	}, true
+	}, true, nil
 }
 
 // run analyzes every input (at most 8 analyzer calls in flight), then
