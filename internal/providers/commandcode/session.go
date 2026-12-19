@@ -93,11 +93,12 @@ func requestHeaders(sessionEnabled, zdrEnabled bool) func(context.Context) http.
 		}
 		if zdrEnabled {
 			// The instance toggle always sets x-cmd-zdr: 1. An explicit
-			// inbound x-cmd-zdr: 0 (opt-out) is respected; any other
-			// inbound value is replaced by the enforced "1", matching
-			// Command Code's own plugin behaviour of collapsing every
-			// spelling into a single enforced header.
-			if v := inboundHeader(ctx, zdrHeader); v != "0" {
+			// falsey inbound value is the documented opt-out ("0",
+			// "false", "no", "off" — see zdrIsFalsey) and is respected;
+			// any other inbound value is replaced by the enforced "1",
+			// matching Command Code's own plugin behaviour of
+			// collapsing every spelling into a single enforced header.
+			if v := inboundHeader(ctx, zdrHeader); !zdrIsFalsey(v) {
 				headers.Set(zdrHeader, "1")
 			}
 		}

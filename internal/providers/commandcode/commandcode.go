@@ -219,8 +219,12 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 
 // Passthrough forwards an opaque request with the session/ZDR headers
 // filled in wherever the caller did not send its own. Passthrough is
-// opaque by contract, so a caller-provided CommandCode-Session-Id or
-// x-cmd-zdr always wins over the gateway's value.
+// opaque by contract, so a caller-provided CommandCode-Session-Id
+// always wins over the gateway's value. For x-cmd-zdr the merge is
+// semantic, not presence-based: only an explicit falsey value counts
+// as the caller's opt-out; any other caller value (empty, "1", junk)
+// is replaced by the configured default, mirroring the typed path in
+// session.go (see zdrIsFalsey).
 func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
 	if req == nil || p.headers == nil {
 		return p.ChatCompatible.Passthrough(ctx, req)
@@ -239,12 +243,58 @@ func withDefaultHeaders(headers, defaults http.Header) http.Header {
 		merged = make(http.Header, len(defaults))
 	}
 	for name, values := range defaults {
+		if strings.EqualFold(name, zdrHeader) {
+			// ZDR is semantic: only an explicit falsey value is a
+			// caller opt-out. Any other caller value (empty, junk)
+			// does not suppress the configured default; every
+			// case-variant of the header is removed first, so the
+			// canonical header ends up carrying the default alone.
+			if zdrOptOut(merged) {
+				continue
+			}
+			for key := range merged {
+				if strings.EqualFold(key, name) {
+					delete(merged, key)
+				}
+			}
+			merged[http.CanonicalHeaderKey(name)] = values
+			continue
+		}
 		if hasHeader(merged, name) {
 			continue
 		}
 		merged[http.CanonicalHeaderKey(name)] = values
 	}
 	return merged
+}
+
+// zdrOptOut reports whether headers carries an explicit canonical
+// x-cmd-zdr opt-out: a falsey value ("0", "false", "no", "off" —
+// trimmed, case-insensitive) under any casing of the key. Empty, "1",
+// and junk values are not opt-outs. Shared by the typed path
+// (session.go) and the passthrough merge, so both enforce one rule.
+func zdrOptOut(headers http.Header) bool {
+	for key, values := range headers {
+		if !strings.EqualFold(key, zdrHeader) {
+			continue
+		}
+		for _, value := range values {
+			if zdrIsFalsey(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// zdrIsFalsey reports whether a single x-cmd-zdr value reads as off:
+// "0", "false", "no", or "off", ignoring spacing and case.
+func zdrIsFalsey(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "no", "off":
+		return true
+	}
+	return false
 }
 
 // hasHeader reports whether headers carries a non-empty entry for name under
