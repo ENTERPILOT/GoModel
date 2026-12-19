@@ -16,6 +16,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/chatgpt"
 	"github.com/enterpilot/gomodel/internal/providers/chutes"
 	"github.com/enterpilot/gomodel/internal/providers/cohere"
+	"github.com/enterpilot/gomodel/internal/providers/commandcode"
 	"github.com/enterpilot/gomodel/internal/providers/coreweave"
 	"github.com/enterpilot/gomodel/internal/providers/deepinfra"
 	"github.com/enterpilot/gomodel/internal/providers/deepseek"
@@ -74,6 +75,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(chatgpt.Registration)
 	factory.Add(chutes.Registration)
 	factory.Add(cohere.Registration)
+	factory.Add(commandcode.Registration)
 	factory.Add(coreweave.Registration)
 	factory.Add(deepinfra.Registration)
 	factory.Add(deepseek.Registration)
