@@ -474,9 +474,11 @@ export function parseRetryRuleRows(rows) {
 }
 
 // retryRulesFormPayloadFields converts the editor's rows for the admin API.
+// Empty rows omit the field; on this full-row upsert that still clears any
+// stored rules, while creating a rule-free model keeps the payload unchanged.
 export function retryRulesFormPayloadFields(form) {
   const parsed = parseRetryRuleRows(form && form.retry_rules);
-  return parsed === null ? {} : { retry_rules: parsed };
+  return parsed === null || parsed.length === 0 ? {} : { retry_rules: parsed };
 }
 
 // vmFormRetryRulesValid reports whether every visible retry-rule row is in

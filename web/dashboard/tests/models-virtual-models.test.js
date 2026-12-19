@@ -1885,7 +1885,7 @@ test("save payload sends edited retry rules and can remove them all", () => {
   ]);
 
   const cleared = buildVirtualModelSavePayload({ ...form, retry_rules: [] }, "", "create");
-  assert.deepEqual(cleared.payload.retry_rules, []);
+  assert.equal(Object.hasOwn(cleared.payload, "retry_rules"), false, "omitting the full-row field clears stored rules");
 });
 
 test("retry rule validation applies on models and redirects but not hidden scopes", () => {
