@@ -40,6 +40,32 @@ func TestUsageTapFeedsTokenWindowsAndDelegates(t *testing.T) {
 	require.True(t, inner.closed)
 }
 
+// refusingLogger records the entries written with WriteWait and refuses them.
+type refusingLogger struct {
+	recordingLogger
+	waited []*usage.UsageEntry
+}
+
+func (l *refusingLogger) WriteWait(entry *usage.UsageEntry) bool {
+	l.waited = append(l.waited, entry)
+	return false
+}
+
+func TestUsageTapForwardsWriteWait(t *testing.T) {
+	service := newTestService(t, Rule{
+		Subject:       "/team",
+		PeriodSeconds: PeriodMinuteSeconds,
+		MaxTokens:     new(int64(1000)),
+	})
+	inner := &refusingLogger{}
+	tap := NewUsageTap(inner, service)
+
+	require.False(t, usage.WriteWait(tap, &usage.UsageEntry{UserPath: "/team/alice", TotalTokens: 40}), "the wrapped logger's answer is returned")
+	require.Equal(t, int64(40), service.Statuses(time.Now().UTC())[0].TokensUsed)
+	require.Len(t, inner.waited, 1)
+	require.Empty(t, inner.entries)
+}
+
 func TestUsageTapChargesExecutedProviderAndModel(t *testing.T) {
 	service := newTestService(t,
 		Rule{Scope: ScopeProvider, Subject: "openai-eu", PeriodSeconds: PeriodMinuteSeconds, MaxTokens: new(int64(1000))},

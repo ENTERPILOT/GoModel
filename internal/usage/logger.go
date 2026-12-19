@@ -95,14 +95,19 @@ func dropEntry(reason, message string, entry *UsageEntry) {
 // This method is non-blocking. If the buffer is full or the logger is closed,
 // the entry is dropped and a warning is logged.
 func (l *Logger) Write(entry *UsageEntry) {
+	l.write(entry)
+}
+
+// write is Write, reporting whether the entry was queued or was nil.
+func (l *Logger) write(entry *UsageEntry) bool {
 	if entry == nil {
-		return
+		return true
 	}
 
 	// Check if logger is shut down to avoid sending on closed channel
 	if l.closed.Load() {
 		dropEntry(dropLoggerClosed, "usage logger closed, dropping entry", entry)
-		return
+		return false
 	}
 
 	// Track this write to prevent Close from closing buffer while we're sending
@@ -112,16 +117,63 @@ func (l *Logger) Write(entry *UsageEntry) {
 	// Double-check after registering - Close() may have set closed between first check and Add(1)
 	if l.closed.Load() {
 		dropEntry(dropLoggerClosed, "usage logger closed, dropping entry", entry)
-		return
+		return false
 	}
 
 	l.publishLiveEvent(LiveEventUsageCompleted, entry)
 	select {
 	case l.buffer <- entry:
+		return true
 	default:
 		l.publishLiveEvent(LiveEventUsageFailed, entry)
 		dropEntry(dropBufferFull, "usage log buffer full, dropping entry", entry)
+		return false
 	}
+}
+
+// writeWaitTimeout is how long WriteWait waits for buffer space, which is as
+// long as one batch write may take. writeWaitPoll is how often it looks.
+const (
+	writeWaitTimeout = 30 * time.Second
+	writeWaitPoll    = time.Millisecond
+)
+
+// WriteWait queues a usage entry like Write, but waits for buffer space
+// instead of dropping the entry. It is for a caller that hands over more
+// entries at once than the buffer holds, and that can wait. It takes space
+// only while half the buffer is free, so Write keeps finding room.
+//
+// It reports whether the entry was queued. It was not when the logger is
+// closed, or when no space came up in time; the caller should then stop
+// handing over entries, as the next one would wait as long.
+func (l *Logger) WriteWait(entry *UsageEntry) bool {
+	if entry == nil {
+		return true
+	}
+	room := max(cap(l.buffer)/2, 1)
+	deadline := time.Now().Add(writeWaitTimeout)
+	// Close does not wait for a writer that sleeps here: it is not in
+	// l.writes, and finds the logger closed when it wakes.
+	for len(l.buffer) >= room && !l.closed.Load() {
+		if !time.Now().Before(deadline) {
+			dropEntry(dropBufferFull, "usage log buffer full, dropping entry", entry)
+			return false
+		}
+		time.Sleep(writeWaitPoll)
+	}
+	return l.write(entry)
+}
+
+// WriteWait writes entry with logger.WriteWait and reports its result. A
+// logger without one writes it with Write, which reports nothing, so the
+// result is true. A logger that wraps another must forward WriteWait, or a
+// large batch's usage is dropped once the buffer is full.
+func WriteWait(logger LoggerInterface, entry *UsageEntry) bool {
+	if waiter, ok := logger.(interface{ WriteWait(*UsageEntry) bool }); ok {
+		return waiter.WriteWait(entry)
+	}
+	logger.Write(entry)
+	return true
 }
 
 // SetLivePublisher attaches the optional realtime dashboard publisher.
