@@ -126,8 +126,9 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	limit := requestparams.EffortRank(ceiling)
 	// Only a "none" ceiling floors a client "none": the gateway rewrites
 	// a request that exceeds a "none" ceiling to "none" itself (see
-	// gateway efforts), so that "none" is the gateway's floor, not the
-	// client's choice, and it must never become upstream "off"
+	// gateway efforts), and at this point a gateway-set "none" is
+	// indistinguishable from a client's own within-ceiling "none", so
+	// both keep the floor rather than becoming upstream "off"
 	// (glm/ember/kimi refuse it) — clamp it to the adapter's floor level
 	// instead, the same result the injected default gives ("low"). The
 	// floor keys on the raw effort, not the normalized "off", so an

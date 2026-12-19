@@ -94,7 +94,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers, defaultEffort))
 	// opts carries the shared keyring, so the /messages client rotates in
 	// step with the chat client above rather than pinning the primary key.
-	messages := anthropic.New(providers.ProviderConfig{APIKey: cfg.APIKey, APIKeys: cfg.APIKeys, BaseURL: baseURL}, opts)
+	messages := anthropic.New(providers.ProviderConfig{APIKey: cfg.APIKey, APIKeys: cfg.APIKeys, BaseURL: baseURL}, nativeOpts(opts))
 	if native, ok := messages.(*anthropic.Provider); ok {
 		native.SetRequestHeaders(headers)
 	}
@@ -106,6 +106,16 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		headers:        headers,
 		defaultEffort:  defaultEffort,
 	}
+}
+
+// nativeOpts returns opts for the embedded Anthropic client, defaulting an
+// unnamed instance to this provider's type so /messages responses report
+// "commandcode" instead of the Anthropic default.
+func nativeOpts(opts providers.ProviderOptions) providers.ProviderOptions {
+	if strings.TrimSpace(opts.Name) == "" {
+		opts.Name = "commandcode"
+	}
+	return opts
 }
 
 // compatibleConfig describes the OpenAI-compatible /chat/completions half
@@ -155,18 +165,23 @@ func messagesPrefixes(override map[string]struct{}) []string {
 }
 
 // usesMessages reports whether a model must be served through the
-// Anthropic /messages endpoint. It matches on the bare model ID,
-// tolerating a "commandcode/" provider prefix: an explicit override entry
-// wins first, then the default prefix rule (every "claude-*" model).
+// Anthropic /messages endpoint. An explicit override entry wins first —
+// matched on the full model ID, then on the bare ID, so an operator can
+// list either spelling — then the default prefix rule (every "claude-*"
+// model) decides on the bare ID.
 func (p *Provider) usesMessages(model string) bool {
-	if i := strings.LastIndex(model, "/"); i >= 0 {
-		model = model[i+1:]
-	}
 	if _, ok := p.messagesModels[model]; ok {
 		return true
 	}
+	bare := model
+	if i := strings.LastIndex(bare, "/"); i >= 0 {
+		bare = bare[i+1:]
+	}
+	if _, ok := p.messagesModels[bare]; ok {
+		return true
+	}
 	for _, prefix := range p.messagesPrefix {
-		if strings.HasPrefix(model, prefix) {
+		if strings.HasPrefix(bare, prefix) {
 			return true
 		}
 	}
@@ -233,14 +248,20 @@ func withDefaultHeaders(headers, defaults http.Header) http.Header {
 }
 
 // hasHeader reports whether headers carries a non-empty entry for name
-// under any casing of the key.
+// under any casing of the key, with underscores folded to hyphens (within
+// HTTP, "X-Cmd_Zdr" and "x-cmd-zdr" are the same header).
 func hasHeader(headers http.Header, name string) bool {
 	for key, values := range headers {
-		if strings.EqualFold(key, name) && len(values) > 0 {
+		if strings.EqualFold(foldUnderscores(key), foldUnderscores(name)) && len(values) > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// foldUnderscores returns s with every underscore replaced by a hyphen.
+func foldUnderscores(s string) string {
+	return strings.ReplaceAll(s, "_", "-")
 }
 
 // Embeddings returns an error because Command Code does not expose an

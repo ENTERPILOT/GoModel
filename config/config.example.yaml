@@ -160,10 +160,13 @@ models:
 #   max_reasoning_effort  lowers a higher reasoning effort to this level (none,
 #                         minimal, low, medium, high, xhigh, max); a model that
 #                         cannot reason below a minimum level keeps that minimum
-#                         (at CommandCode, a "none" ceiling lands on that
-#                         adapter's floor — "low" — never on upstream "off";
-#                         an explicit client "none" under a higher ceiling
-#                         keeps its meaning and becomes "off")
+#                         (on CommandCode's OpenAI-compatible chat route, a
+#                         "none" ceiling lands on that adapter's floor — "low"
+#                         — never on upstream "off", and an explicit client
+#                         "none" under a higher ceiling keeps its meaning and
+#                         becomes "off"; Claude models on its native
+#                         /messages route are unaffected, where "none"
+#                         stays disabled thinking)
 #   max_output_tokens     lowers a higher output token limit (max_tokens,
 #                         max_completion_tokens, max_output_tokens) to this
 #                         number and sets it on a request that sends none

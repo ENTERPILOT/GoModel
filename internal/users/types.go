@@ -32,10 +32,12 @@ type User struct {
 	// MaxReasoningEffort is the highest reasoning effort requests under this
 	// path may send upstream, one of requestparams.ReasoningEffortLevels.
 	// The lowest ceiling between the path and the root applies. A model that
-	// cannot reason below a minimum level keeps that minimum (at CommandCode
-	// a "none" ceiling lands on the adapter's floor, never on upstream
-	// "off"; an explicit client "none" under a higher ceiling keeps its
-	// meaning), and batches and /p/ passthrough are not capped.
+	// cannot reason below a minimum level keeps that minimum (on
+	// CommandCode's OpenAI-compatible chat route a "none" ceiling lands
+	// on the adapter's floor, never on upstream "off", and an explicit
+	// client "none" under a higher ceiling keeps its meaning; Claude
+	// models on its native /messages route are unaffected), and batches
+	// and /p/ passthrough are not capped.
 	MaxReasoningEffort string `json:"max_reasoning_effort,omitempty" bson:"max_reasoning_effort,omitempty"`
 	// MaxOutputTokens is the highest output token limit requests under this
 	// path may send upstream, and the limit of a request that sends none;

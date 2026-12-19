@@ -102,7 +102,7 @@ func TestMessagesModels_EmptyOverrideKeepsPrefixRule(t *testing.T) {
 }
 
 func TestMessagesModels_EnvOverride(t *testing.T) {
-	t.Setenv(messagesModelsEnvVar, "foo-model, bar-model ")
+	t.Setenv(messagesModelsEnvVar, "foo-model, bar-model, z-ai/glm-5.3-flash")
 	p := newTestProvider("", nil)
 
 	assert.True(t, p.usesMessages("foo-model"))
@@ -110,6 +110,8 @@ func TestMessagesModels_EnvOverride(t *testing.T) {
 	// The explicit list replaces the prefix rule entirely.
 	assert.False(t, p.usesMessages("claude-sonnet-5-5"))
 	assert.True(t, p.usesMessages("commandcode/foo-model"))
+	// A namespaced override entry matches the full requested ID.
+	assert.True(t, p.usesMessages("z-ai/glm-5.3-flash"))
 }
 
 // TestUsesMessages_DefaultPrefixRule proves the general rule: every

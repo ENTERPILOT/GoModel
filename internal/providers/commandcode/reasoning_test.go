@@ -29,6 +29,7 @@ func effortServer(t *testing.T) (*httptest.Server, *providertest.Capture) {
 const effortModel = "z-ai/glm-5.3-flash"
 
 func TestChatCompletion_InjectsDefaultReasoningEffortWhenAbsent(t *testing.T) {
+	t.Setenv(defaultReasoningEffortEnvVar, "")
 	server, capture := effortServer(t)
 
 	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), &core.ChatRequest{
@@ -44,8 +45,8 @@ func TestChatCompletion_InjectsDefaultReasoningEffortWhenAbsent(t *testing.T) {
 // An explicit client "none" becomes upstream "off" (see
 // TestNormalizeReasoningEffort) — and stays "off" under any ceiling
 // above "none": the gateway leaves a within-ceiling "none" untouched,
-// so it keeps the client's meaning. Only a "none" ceiling floors it:
-// there the gateway itself rewrote the request to "none", so it must
+// so it keeps the client's meaning. Under a "none" ceiling the adapter
+// cannot tell a gateway-rewritten "none" from a client's own, so both
 // keep the documented floor (the cheapest level every model accepts,
 // "low"), never "off", which glm/ember/kimi refuse. Without a ceiling
 // the client's "none" goes through as "off". An explicit client "off"

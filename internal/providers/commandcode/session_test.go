@@ -201,6 +201,27 @@ func TestPassthrough_FillsMissingHeaders(t *testing.T) {
 	assert.Equal(t, "gomodel/"+version.Version, got.Get("User-Agent"))
 }
 
+func TestPassthrough_UnderscoreSpellingCountsAsPresent(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "session-under")
+
+	// ZDR on so the gateway default exists; the caller's underscore
+	// spelling counts as present and is never duplicated.
+	t.Setenv(zdrEnvVar, "1")
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"z-ai/glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}, "X-Cmd_Zdr": {"0"}},
+	})
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+	got := capture.Last(t).Header
+	assert.Equal(t, "session-under", got.Get(sessionHeader))
+	assert.Equal(t, []string{"0"}, got["X-Cmd_Zdr"], "caller underscore spelling must win without duplication")
+}
+
 func TestWithDefaultHeaders(t *testing.T) {
 	defaults := http.Header{"CommandCode-Session-Id": {"gw"}, "User-Agent": {"gomodel/dev"}}
 	merged := withDefaultHeaders(nil, defaults)
@@ -251,6 +272,19 @@ func TestInboundHeader_RejectsLineBreaks(t *testing.T) {
 	})
 	assert.Equal(t, "good", inboundHeader(ctx, sessionHeader))
 	assert.Empty(t, inboundHeader(context.Background(), sessionHeader))
+}
+
+func TestInboundHeader_SkipsUnusableAndDoNotPass(t *testing.T) {
+	// An overlong first value must not shadow a later usable duplicate.
+	ctx := snapshotContext(context.Background(), map[string][]string{
+		"CommandCode-Session-Id": {strings.Repeat("x", maxSessionIDLen+1), "usable"},
+	})
+	assert.Equal(t, "usable", inboundHeader(ctx, sessionHeader))
+
+	// A header an operator marked do-not-pass is never read back upstream.
+	strip := map[string]struct{}{http.CanonicalHeaderKey(sessionHeader): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+	assert.Empty(t, inboundHeader(ctx, sessionHeader))
 }
 
 func TestLoadEnvToggles(t *testing.T) {

@@ -153,20 +153,27 @@ func usableSessionID(id string) string {
 }
 
 // inboundHeader returns the first usable value of name on the captured
-// inbound request, or "" when absent. Values carrying line breaks are
-// ignored so a client cannot inject headers upstream.
+// inbound request, or "" when absent. Headers an operator marked
+// do-not-pass (tagging strip set) are never read back upstream, values
+// carrying line breaks are ignored so a client cannot inject headers,
+// and a value sessionID would reject (overlong or non-printable) does
+// not shadow a later usable duplicate.
 func inboundHeader(ctx context.Context, name string) string {
 	snapshot := core.GetRequestSnapshot(ctx)
 	if snapshot == nil {
 		return ""
 	}
+	strip := core.TaggingStripHeadersFromContext(ctx)
 	for key, values := range snapshot.HeadersView() {
 		if !strings.EqualFold(key, name) {
 			continue
 		}
+		if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
+			continue
+		}
 		for _, value := range values {
 			value = strings.TrimSpace(value)
-			if value != "" && !strings.ContainsAny(value, "\r\n") {
+			if value != "" && !strings.ContainsAny(value, "\r\n") && usableSessionID(value) != "" {
 				return value
 			}
 		}
