@@ -308,12 +308,14 @@ Wcinaj wpisy providerów o dwie spacje pod `providers:`. Przed wprowadzeniem
 błędu. Z `CONFIG_STRICT=false` uruchamia się z zerem providerów z YAML i
 jednym ostrzeżeniem na każdy klucz bez wcięcia.
 
-### Odporność na awarie per provider można ustawić tylko w YAML
+### Odporność na awarie per provider zwykle pochodzi z YAML
 
 Mechanizm nadpisywania przez zmienne środowiskowe pomija pola typu `map`.
 `RETRY_MAX_RETRIES` zmienia globalną wartość domyślną dla wszystkich
 providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
 provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`.
+Providerzy zarządzani przez dashboard to wyjątek: dashboard i API
+administracyjne mogą też ustawiać ich nadpisanie wyłącznika.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 
