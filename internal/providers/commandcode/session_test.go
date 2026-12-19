@@ -201,12 +201,14 @@ func TestPassthrough_FillsMissingHeaders(t *testing.T) {
 	assert.Equal(t, "gomodel/"+version.Version, got.Get("User-Agent"))
 }
 
-func TestPassthrough_UnderscoreSpellingCountsAsPresent(t *testing.T) {
+func TestPassthrough_UnderscoreSpellingDoesNotSuppressCanonical(t *testing.T) {
 	server, capture := headerServer(t)
 	ctx := core.WithSessionID(context.Background(), "session-under")
 
-	// ZDR on so the gateway default exists; the caller's underscore
-	// spelling counts as present and is never duplicated.
+	// ZDR on so the gateway default exists; header-name comparison is
+	// casing-only (like opencodego), so the underscore spelling does
+	// not count as the canonical header and the canonical default is
+	// still sent alongside it.
 	t.Setenv(zdrEnvVar, "1")
 	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
 		Method:   http.MethodPost,
@@ -220,8 +222,8 @@ func TestPassthrough_UnderscoreSpellingCountsAsPresent(t *testing.T) {
 	got := capture.Last(t).Header
 	assert.Equal(t, "session-under", got.Get(sessionHeader))
 	// Go canonicalizes X-Cmd_Zdr to X-Cmd_zdr on parse; read via Values.
-	assert.Equal(t, []string{"0"}, got.Values("X-Cmd_Zdr"), "caller underscore spelling must win without duplication")
-	assert.Empty(t, got.Values(zdrHeader), "hyphenated gateway default must not duplicate the underscore spelling")
+	assert.Equal(t, []string{"0"}, got.Values("X-Cmd_Zdr"), "caller underscore spelling is forwarded as sent")
+	assert.Equal(t, []string{"1"}, got.Values(zdrHeader), "canonical ZDR default must not be suppressed by the underscore spelling")
 }
 
 func TestWithDefaultHeaders(t *testing.T) {

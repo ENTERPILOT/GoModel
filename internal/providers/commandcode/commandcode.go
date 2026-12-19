@@ -247,21 +247,15 @@ func withDefaultHeaders(headers, defaults http.Header) http.Header {
 	return merged
 }
 
-// hasHeader reports whether headers carries a non-empty entry for name
-// under any casing of the key, with underscores folded to hyphens (within
-// HTTP, "X-Cmd_Zdr" and "x-cmd-zdr" are the same header).
+// hasHeader reports whether headers carries a non-empty entry for name under
+// any casing of the key.
 func hasHeader(headers http.Header, name string) bool {
 	for key, values := range headers {
-		if strings.EqualFold(foldUnderscores(key), foldUnderscores(name)) && len(values) > 0 {
+		if strings.EqualFold(key, name) && len(values) > 0 {
 			return true
 		}
 	}
 	return false
-}
-
-// foldUnderscores returns s with every underscore replaced by a hyphen.
-func foldUnderscores(s string) string {
-	return strings.ReplaceAll(s, "_", "-")
 }
 
 // Embeddings returns an error because Command Code does not expose an
