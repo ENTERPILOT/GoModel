@@ -2227,7 +2227,7 @@
   "providers_billable": "Billable",
   "providers_billable_hint": "Turn off for a provider whose cost the caller does not owe you, such as a customer's own API key. Usage is still tracked and priced, but it is billed at $0 and user-path and label budgets neither gate nor count it. Provider budgets still apply.",
   "providers_circuit_breaker": "Circuit breaker",
-  "providers_circuit_breaker_hint": "Override the global circuit breaker setting for this provider. Enabled uses the circuit breaker. Disabled turns it off and attempts every request. The default inherits the gateway-wide CIRCUIT_BREAKER_ENABLED setting.",
+  "providers_circuit_breaker_hint": "Override the global circuit breaker setting for this provider. Enabled uses the circuit breaker only when its failure threshold is positive. Disabled turns it off and attempts every request. The default inherits the gateway-wide CIRCUIT_BREAKER_ENABLED setting.",
   "providers_circuit_breaker_default": "Inherit global default",
   "providers_circuit_breaker_enabled": "Enabled",
   "providers_circuit_breaker_disabled": "Disabled",
