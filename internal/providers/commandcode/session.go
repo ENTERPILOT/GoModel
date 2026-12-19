@@ -48,6 +48,19 @@ var detectorSessionHeaders = []string{
 	"Helicone-Session-Id",
 }
 
+// overlapSessionHeaders are the Command Code fallback names the
+// detector also reads as header rules. Only these can feed the
+// context fallback; the remaining fallbacks (x-session-affinity,
+// x-deepseek-harness-session-id) are provider-direct only, so a
+// strip on them must not suppress a detected id.
+var overlapSessionHeaders = []string{
+	"X-Claude-Code-Session-Id",
+	"session-id",
+	"session_id",
+	"agent-session-id",
+	"x-session-id",
+}
+
 // sessionHeaderEnvVar toggles forwarding of CommandCode-Session-Id. It
 // defaults to enabled; set it to false to leave the header out.
 const sessionHeaderEnvVar = "COMMANDCODE_SESSION_HEADER"
@@ -155,7 +168,7 @@ func sessionID(ctx context.Context) string {
 	if detected == "" {
 		return ""
 	}
-	for _, name := range append(append([]string{sessionHeader}, fallbackSessionHeaders...), detectorSessionHeaders...) {
+	for _, name := range append(append([]string{"X-Session-Id"}, overlapSessionHeaders...), detectorSessionHeaders...) {
 		if blockedUpstreamHeader(ctx, name) && rawInboundHeader(ctx, name) != "" {
 			return ""
 		}
