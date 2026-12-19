@@ -766,6 +766,7 @@ ensureRequiredProperty("admin.upsertModelPricingOverrideRequest", "pricing");
 ensureRequiredProperty("admin.deleteModelPricingOverrideRequest", "selector");
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
 ensureRequiredProperty("virtualmodels.RetryRule", "max_retries");
+ensureRequiredProperty("virtualmodels.RetryRule", "status");
 applyRetryRuleSchemaConstraints();
 applyBudgetKeySchemaConstraints();
 applyStringArrayPropertyBounds("admin.upsertVirtualModelRequest", "user_paths", 100, 1024);

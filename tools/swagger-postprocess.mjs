@@ -337,6 +337,7 @@ applyModerationInputOneOf();
 applyProxyURLOneOf();
 ensureRequiredProperty("core.ResponsesConversationRef", "id");
 ensureRequiredProperty("virtualmodels.RetryRule", "max_retries");
+ensureRequiredProperty("virtualmodels.RetryRule", "status");
 applyRetryRuleSchemaConstraints();
 
 // Virtual-models admin contract: mirror the required field and array bounds the

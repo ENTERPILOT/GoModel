@@ -384,7 +384,7 @@ virtual_models:
   macht diesen Status wiederholbar; eine Regel mit `max_retries: 0` lässt einen
   normalerweise wiederholbaren Status sofort fehlschlagen.
 - Ein festes `delay` ersetzt den exponentiellen Backoff für diesen Status und ist
-  auf eine Stunde begrenzt. Ohne Angabe (oder mit `0`) bleibt der Backoff des
+  auf eine Stunde begrenzt. Ohne Angabe (oder mit `0s` in YAML, `0` in JSON) bleibt der Backoff des
   Gateways erhalten. YAML akzeptiert Go-Dauerangaben wie `1s`; JSON und die
   Admin-API kodieren den Wert als ganze Nanosekunden.
 - Nur ein Redirect oder ein konkretes Modell akzeptiert Retry-Regeln;
@@ -395,6 +395,8 @@ virtual_models:
   Audio-Aufrufe. Requests, deren Upload-Body nicht erneut gesendet werden kann,
   etwa Uploads zur Audio-Transkription und Datei-Uploads, führen ebenfalls nur
   einen Versuch aus und ignorieren `retry_rules`.
+- Native AWS-SDK-Aufrufe (Bedrock) nutzen die eigenen Retries des AWS SDK und
+  ignorieren `retry_rules`.
 
 Der Rest dieser Seite behandelt Redirects.
 

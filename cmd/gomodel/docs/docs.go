@@ -16605,7 +16605,8 @@ const docTemplate = `{
                 }
             },
             "required": [
-                "max_retries"
+                "max_retries",
+                "status"
             ]
         },
         "virtualmodels.Target": {

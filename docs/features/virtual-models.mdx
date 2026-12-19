@@ -350,9 +350,9 @@ virtual_models:
   status retryable; a rule with `max_retries: 0` makes a normally retryable
   status fail immediately.
 - A fixed `delay` replaces exponential backoff for that status and is capped at
-  one hour. Omit it (or set `0`) to keep the gateway backoff. YAML accepts Go
-  duration strings such as `1s`; JSON and the admin API encode it as integer
-  nanoseconds.
+  one hour. Omit it (or set `0s` in YAML, `0` in JSON) to keep the gateway
+  backoff. YAML accepts Go duration strings such as `1s`; JSON and the admin
+  API encode it as integer nanoseconds.
 - Only a redirect or a concrete model accepts retry rules; provider-wide
   (`openai/`) and global (`/`) policies reject them. Callers cannot set them
   with request headers.
@@ -360,6 +360,8 @@ virtual_models:
   `retry_rules` do not apply to streaming chat or audio calls. Requests whose
   upload body cannot be replayed, such as audio transcription uploads and file
   uploads, also make one attempt and ignore `retry_rules`.
+- Native AWS SDK calls (Bedrock) use the AWS SDK's own retries and ignore
+  `retry_rules`.
 
 The rest of this page covers redirects.
 

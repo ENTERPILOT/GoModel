@@ -302,7 +302,7 @@ virtual_models:
   ponawiany; reguła z `max_retries: 0` sprawia, że status normalnie ponawiany od
   razu kończy się błędem.
 - Stałe `delay` zastępuje wykładniczy backoff dla danego statusu i może wynosić
-  najwyżej godzinę. Pomiń je (lub ustaw `0`), aby zachować backoff bramy. YAML
+  najwyżej godzinę. Pomiń je (lub ustaw `0s` w YAML, `0` w JSON), aby zachować backoff bramy. YAML
   przyjmuje zapis czasu trwania z Go, np. `1s`; JSON i Admin API zapisują go jako
   całkowitą liczbę nanosekund.
 - Reguły ponawiania przyjmuje tylko przekierowanie lub konkretny model; polityki
@@ -313,6 +313,8 @@ virtual_models:
   Requesty, których przesyłanej treści nie da się wysłać ponownie, takie jak
   przesyłanie audio do transkrypcji i przesyłanie plików, również mają jedną
   próbę i ignorują `retry_rules`.
+- Natywne wywołania AWS SDK (Bedrock) korzystają z własnych ponowień AWS SDK i
+  ignorują `retry_rules`.
 
 Reszta tej strony dotyczy przekierowań.
 
