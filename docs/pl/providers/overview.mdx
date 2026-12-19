@@ -74,7 +74,7 @@ przez providera upstream.
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` opcjonalnie) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
+| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` opcjonalnie) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` opcjonalnie) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/pl/providers/edenai) |
 | Z.ai | `ZAI_API_KEY` (`ZAI_BASE_URL` opcjonalnie) | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -188,9 +188,7 @@ przez providera upstream.
   Completions i Responses korzystają z odpowiednich endpointów providera upstream i
   obsługują strumieniowanie. GoModel odrzuca żądania Responses z ustawieniem
   `"background": true` przed ich wysłaniem, ponieważ ten adapter nie pozwala
-  sprawdzać stanu zadań ani ich anulować. Aby przekazywać żądania Claude Messages przez
-  `/p/kunavo/messages`, dodaj `kunavo` do `ENABLED_PASSTHROUGH_PROVIDERS` i sprawdź
-  [zasady dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu).
+  sprawdzać stanu zadań ani ich anulować. Ten provider nie obsługuje passthrough.
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw
   `META_API_KEY` i kieruj requesty do `muse-spark-1.1`. Modeli Muse Spark nie ma
   jeszcze w katalogu modeli upstream, więc jeśli chcesz śledzić koszty i

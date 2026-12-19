@@ -73,7 +73,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
-| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Chat-Parameter von Kunavo](https://kunavo.com/docs/chat#parameters) |
+| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Chat-Parameter von Kunavo](https://kunavo.com/docs/chat#parameters) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/de/providers/edenai) |
@@ -220,10 +220,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   welche Operationen er unterstützt. Chat Completions und Responses nutzen die jeweiligen
   Upstream-Endpunkte und unterstützen Streaming. GoModel lehnt Responses-Requests mit
   `"background": true` vor dem Versand ab, da dieser Adapter Hintergrundaufträge
-  weder abrufen noch abbrechen kann. Um Claude Messages über
-  `/p/kunavo/messages` weiterzuleiten, füge `kunavo` zu `ENABLED_PASSTHROUGH_PROVIDERS`
-  hinzu und prüfe die
-  [Zugriffskontrolle für Passthrough](/de/features/passthrough-api#zugriffskontrolle).
+  weder abrufen noch abbrechen kann. Dieser Provider unterstützt kein Passthrough.
 - **TrustedRouter** – verwendet standardmäßig `https://api.trustedrouter.com/v1` und ermittelt
   Modell-IDs, Modi, Kontextlimits, Capabilities und Preise pro Token aus dem Live-Katalog
   `/v1/models`, einschließlich Routing-Presets wie `trustedrouter/auto`, `trustedrouter/zdr`,

@@ -1,9 +1,7 @@
 package kunavo
 
 import (
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -44,6 +42,8 @@ func TestResponsesBackground(t *testing.T) {
 		{"first", `"background":true,"background":false`, true},
 		{"last", `"background":false,"background":true`, true},
 		{"foreground", `"background":false`, false},
+		{"mixed case", `"Background":true`, true},
+		{"uppercase", `"BACKGROUND":true`, true},
 		{"nonboolean", `"background":"true"`, true},
 		{"absent", `"custom_field":true`, false},
 		{"null", `"background":null`, false},
@@ -126,23 +126,15 @@ func TestListModelsUsesKunavoEndpoint(t *testing.T) {
 	assert.Empty(t, list.Data[3].Metadata.Modes)
 }
 
-func TestMessagesPassthrough(t *testing.T) {
-	server, capture := providertest.JSONServer(t, http.StatusOK, `{"type":"message","role":"assistant","content":[]}`)
-	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL + "/v1"}, providers.ProviderOptions{})
+func TestPassthroughIsRefused(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
 	passthrough, ok := provider.(core.PassthroughProvider)
 	require.True(t, ok)
-	const body = `{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"Hi"}]}`
-	resp, err := passthrough.Passthrough(t.Context(), &core.PassthroughRequest{
-		Method:   http.MethodPost,
-		Endpoint: "/messages",
-		Headers:  http.Header{"Anthropic-Version": {"2023-06-01"}, "Content-Type": {"application/json"}},
-		Body:     io.NopCloser(strings.NewReader(body)),
-	})
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	sent := capture.Last(t)
-	assert.Equal(t, "/v1/messages", sent.Path)
-	assert.Equal(t, "Bearer test-key", sent.Header.Get("Authorization"))
-	assert.Equal(t, "2023-06-01", sent.Header.Get("Anthropic-Version"))
-	assert.Equal(t, body, string(sent.Body))
+	resp, err := passthrough.Passthrough(t.Context(), &core.PassthroughRequest{Method: http.MethodGet, Endpoint: "/models"})
+	assert.Nil(t, resp)
+	var invalid *core.GatewayError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, http.StatusBadRequest, invalid.StatusCode)
+	assert.Zero(t, capture.Count())
 }
