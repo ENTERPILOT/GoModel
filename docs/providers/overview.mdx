@@ -231,7 +231,9 @@ support, not every individual model capability exposed by an upstream provider.
   GoModel retains their IDs without assigning modes. Check the custom
   endpoint's documentation for supported operations before using those IDs.
   Chat completions and Responses use their respective upstream endpoints
-  and support streaming. To forward Claude Messages through
+  and support streaming. GoModel rejects `"background": true` before sending a
+  Responses request because this adapter cannot retrieve or cancel jobs.
+  To forward Claude Messages through
   `/p/kunavo/messages`, add `kunavo` to `ENABLED_PASSTHROUGH_PROVIDERS`
   and review [passthrough access](/features/passthrough-api#access-control).
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and

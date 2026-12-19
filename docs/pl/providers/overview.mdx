@@ -186,7 +186,9 @@ przez providera upstream.
   GoModel zachowuje ich identyfikatory bez przypisywania trybów. Przed użyciem tych
   identyfikatorów sprawdź w dokumentacji endpointu, które operacje obsługuje. Chat
   Completions i Responses korzystają z odpowiednich endpointów providera upstream i
-  obsługują strumieniowanie. Aby przekazywać żądania Claude Messages przez
+  obsługują strumieniowanie. GoModel odrzuca żądania Responses z ustawieniem
+  `"background": true` przed ich wysłaniem, ponieważ ten adapter nie pozwala
+  sprawdzać stanu zadań ani ich anulować. Aby przekazywać żądania Claude Messages przez
   `/p/kunavo/messages`, dodaj `kunavo` do `ENABLED_PASSTHROUGH_PROVIDERS` i sprawdź
   [zasady dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu).
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw

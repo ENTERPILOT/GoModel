@@ -40,12 +40,32 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
-// Responses forwards the original Responses request to /responses.
+// The adapter cannot retrieve or cancel upstream jobs. Check every occurrence
+// because upstream decoders can disagree on which duplicate field wins.
+func validateForeground(req *core.ResponsesRequest) error {
+	if req == nil {
+		return nil // The shared transport handles nil requests.
+	}
+	for _, raw := range req.ExtraFields.LookupAll("background") {
+		if value := string(raw); value != "false" && value != "null" {
+			return core.NewInvalidRequestError("Kunavo does not support background responses", nil)
+		}
+	}
+	return nil
+}
+
+// Responses forwards foreground requests to /responses.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+	if err := validateForeground(req); err != nil {
+		return nil, err
+	}
 	return p.Compatible().Responses(ctx, req)
 }
 
 // StreamResponses preserves the upstream Responses event stream.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
+	if err := validateForeground(req); err != nil {
+		return nil, err
+	}
 	return p.Compatible().StreamResponses(ctx, req)
 }

@@ -218,7 +218,9 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   OpenAI-Format ohne diese beiden Felder zurückgeben. GoModel übernimmt ihre IDs, ohne ihnen
   Modi zuzuweisen. Prüfe vor der Verwendung dieser IDs in der Dokumentation des Endpunkts,
   welche Operationen er unterstützt. Chat Completions und Responses nutzen die jeweiligen
-  Upstream-Endpunkte und unterstützen Streaming. Um Claude Messages über
+  Upstream-Endpunkte und unterstützen Streaming. GoModel lehnt Responses-Requests mit
+  `"background": true` vor dem Versand ab, da dieser Adapter Hintergrundaufträge
+  weder abrufen noch abbrechen kann. Um Claude Messages über
   `/p/kunavo/messages` weiterzuleiten, füge `kunavo` zu `ENABLED_PASSTHROUGH_PROVIDERS`
   hinzu und prüfe die
   [Zugriffskontrolle für Passthrough](/de/features/passthrough-api#zugriffskontrolle).
