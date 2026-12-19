@@ -50,6 +50,9 @@ type PassthroughRouteInfo struct {
 	// one wins, and the gateway cannot know. Such a request is rejected rather
 	// than forwarded unchecked.
 	ModelAmbiguous bool
+	// FallbackModels lists the models the opaque body's "models" member names.
+	// OpenRouter may answer from any of them, so each is authorized like Model.
+	FallbackModels []string
 	RequestLogPath string
 	Model          string
 }
@@ -364,6 +367,19 @@ func MarkPassthroughModelAmbiguous(env *WhiteBoxPrompt) {
 		cloned := *passthrough
 		cloned.ModelAmbiguous = true
 		cloned.Model = ""
+		CachePassthroughRouteInfo(env, &cloned)
+	}
+}
+
+// SetPassthroughFallbackModels records the models the opaque body names in its
+// "models" member, so the passthrough route can authorize each one.
+func SetPassthroughFallbackModels(env *WhiteBoxPrompt, models []string) {
+	if env == nil || len(models) == 0 {
+		return
+	}
+	if passthrough := env.CachedPassthroughRouteInfo(); passthrough != nil {
+		cloned := *passthrough
+		cloned.FallbackModels = models
 		CachePassthroughRouteInfo(env, &cloned)
 	}
 }
