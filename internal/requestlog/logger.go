@@ -28,6 +28,8 @@ type Logger struct {
 	// writerID is stamped on every entry the logger flushes; see
 	// LogEntry.Stamp.
 	writerID string
+	// next takes the entries written after Close; see HandOver.
+	next atomic.Pointer[LoggerInterface]
 }
 
 // NewLogger creates a new async buffered Logger.
@@ -56,8 +58,9 @@ func NewLogger(store LogStore, cfg Config) *Logger {
 }
 
 // Write queues a log entry for async writing.
-// This method is non-blocking. If the buffer is full or the logger is closed,
-// the entry is dropped and a warning is logged.
+// This method is non-blocking. If the buffer is full the entry is dropped and
+// a warning is logged; if the logger is closed and has not handed over to
+// another one, the entry is dropped silently.
 func (l *Logger) Write(entry *LogEntry) {
 	if entry == nil {
 		return
@@ -65,6 +68,7 @@ func (l *Logger) Write(entry *LogEntry) {
 
 	// Check if logger is shut down to avoid sending on closed channel
 	if l.closed.Load() {
+		l.writeClosed(entry)
 		return
 	}
 
@@ -74,6 +78,7 @@ func (l *Logger) Write(entry *LogEntry) {
 
 	// Double-check after registering - Close() may have set closed between first check and Add(1)
 	if l.closed.Load() {
+		l.writeClosed(entry)
 		return
 	}
 
@@ -91,6 +96,22 @@ func (l *Logger) Write(entry *LogEntry) {
 			"request_id", requestID,
 			"requested_model", entry.RequestedModel,
 		)
+	}
+}
+
+// HandOver sends the entries written after Close to next instead of dropping
+// them. A configuration reload closes this logger while requests it served
+// are still running; the logger of the generation that replaced it stores
+// what they record.
+func (l *Logger) HandOver(next LoggerInterface) {
+	l.next.Store(&next)
+}
+
+// writeClosed passes an entry written after Close to the logger this one
+// handed over to, or drops it when there is none.
+func (l *Logger) writeClosed(entry *LogEntry) {
+	if next := l.next.Load(); next != nil {
+		(*next).Write(entry)
 	}
 }
 
