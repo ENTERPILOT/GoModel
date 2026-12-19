@@ -290,9 +290,9 @@ func TestResponses_InjectsDefaultReasoningEffort(t *testing.T) {
 }
 
 // TestChatCompletion_StripsAnthropicReplayOnChatRoute proves the chat
-// adapter drops anthropic replay the router preserved for this provider
-// type: on the OpenAI-shaped route that vendor is foreign, so it must
-// not reach upstream; the caller's request stays untouched.
+// adapter drops anthropic replay on this OpenAI-shaped route: that
+// vendor is foreign here, so it must not reach upstream; the caller's
+// request stays untouched.
 func TestChatCompletion_StripsAnthropicReplayOnChatRoute(t *testing.T) {
 	server, capture := effortServer(t)
 

@@ -38,11 +38,11 @@ func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatR
 		if req == nil {
 			return req, nil
 		}
-		// The router preserves anthropic replay for this whole provider
-		// type (see extra_content.go) so Claude /messages turns keep
-		// their signed thinking blocks; on this OpenAI-shaped route that
-		// replay is foreign and must go. Strip it here, on a copy, before
-		// any branch below can return the caller's request untouched.
+		// Anthropic replay is foreign on this OpenAI-shaped route and
+		// must not reach upstream, whatever the router preserved.
+		// Strip it here, on a copy, before any branch below can return
+		// the caller's request untouched. (Defense in depth: the
+		// router already drops non-owned vendors for this type.)
 		req = withoutAnthropicReplay(req)
 		// GoModel's nested reasoning.effort is the canonical field: as
 		// with every other provider using AdaptReasoningEffortRequest, it

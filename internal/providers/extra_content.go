@@ -15,12 +15,9 @@ func extraContentVendorFor(providerType string) string {
 	switch normalizedProviderType(providerType) {
 	case "gemini", "vertex":
 		return core.ExtraContentVendorGoogle
-	case "anthropic", "bedrock", "commandcode":
-		// Bedrock and CommandCode serve Claude on their Anthropic dialects,
-		// whose thinking signatures are valid on every platform that serves
-		// the model. CommandCode keeps anthropic replay only for /messages
-		// traffic; the adapter itself drops foreign vendors on the chat
-		// route, so the router must not strip them before dispatch.
+	case "anthropic", "bedrock":
+		// Bedrock serves Claude, whose thinking signatures are valid on every
+		// platform that serves the model.
 		return core.ExtraContentVendorAnthropic
 	}
 	return ""

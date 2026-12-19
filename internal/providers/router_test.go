@@ -942,7 +942,6 @@ func TestAdaptExtraContent_KeepsOwnVendorOnly(t *testing.T) {
 		{providerType: "vertex", want: `{"google":{"thought_signature":"sig"}}`},
 		{providerType: "Anthropic", want: `{"anthropic":{"is_error":true}}`},
 		{providerType: "bedrock", want: `{"anthropic":{"is_error":true}}`},
-		{providerType: "commandcode", want: `{"anthropic":{"is_error":true}}`},
 		{providerType: "openai", want: ""},
 		{providerType: "openrouter", want: ""},
 	}
