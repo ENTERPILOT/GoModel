@@ -297,7 +297,16 @@ features that have no canonical equivalent are not preserved end to end:
   `grok-2` and `grok-3` except `grok-3-mini`) get the request without it
   instead of an error.
   Reasoning comes back as `thinking` blocks whichever member the provider uses
-  for it (`reasoning_content` or `reasoning`).
+  for it (`reasoning_content` or `reasoning`). A provider that streams
+  reasoning in the middle of a tool call's arguments holds the reasoning back
+  until the tool call is complete (or the stream ends, including an upstream
+  error; the held reasoning is flushed before the error event), so the
+  `tool_use` block never closes prematurely. Non-streaming responses always render
+  `thinking` before `text` and `tool_use`; streamed responses keep the
+  upstream order, except that content that cannot join the currently open
+  `tool_use` block—reasoning, text, or a later parallel tool call—is held.
+  Each held tool call's argument fragments are then emitted contiguously, so
+  no delta targets a closed block.
 - **`count_tokens`** is exact when the model's provider can count tokens itself:
   Anthropic models are counted by Anthropic's own `count_tokens` endpoint. The
   forwarded request carries the resolved model (an alias is resolved first)
