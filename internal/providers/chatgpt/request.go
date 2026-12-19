@@ -1,7 +1,10 @@
 package chatgpt
 
 import (
+	"bytes"
 	"context"
+	"maps"
+	"sort"
 
 	"github.com/goccy/go-json"
 
@@ -79,7 +82,7 @@ func passthroughExtras(ctx context.Context, fields core.UnknownJSONFields) core.
 }
 
 // normalizeInput wraps a bare string prompt in the message list the backend
-// requires; array inputs pass through untouched.
+// requires, and adapts replayed reasoning items to the backend dialect.
 //
 // The content part is a literal rather than a core.ContentPart: that type
 // marshals to the Chat Completions shape, rewriting "input_text" to "text",
@@ -94,7 +97,181 @@ func normalizeInput(input any) (any, error) {
 			Role:    "user",
 			Content: []map[string]string{{"type": "input_text", "text": v}},
 		}}, nil
+	case []core.ResponsesInputElement:
+		return sanitizeReasoningElements(v)
+	case []any:
+		return sanitizeReasoningAnyItems(v)
+	case []map[string]any:
+		return sanitizeReasoningMapItems(v)
 	default:
 		return v, nil
 	}
+}
+
+// sanitizeReasoningElements adapts reasoning input items for the Codex
+// backend. Reasoning items are preserved verbatim in Raw, so the decoding
+// that produced them — a chat-backed provider's reasoning_text content on a
+// previous turn, replayed through a failover — reaches the backend as-is
+// unless it is adapted here.
+func sanitizeReasoningElements(elements []core.ResponsesInputElement) ([]core.ResponsesInputElement, error) {
+	out := make([]core.ResponsesInputElement, 0, len(elements))
+	for _, element := range elements {
+		if element.Type != "reasoning" {
+			out = append(out, element)
+			continue
+		}
+		keep, err := sanitizeReasoningElement(&element)
+		if err != nil {
+			return nil, err
+		}
+		if !keep {
+			continue
+		}
+		out = append(out, element)
+	}
+	return out, nil
+}
+
+// sanitizeReasoningElement adapts one decoded reasoning input item in place.
+// Reasoning items keep their full payload in Raw, so the decoding that
+// produced them — a chat-backed provider's reasoning_text content on a
+// previous turn, replayed through a failover — reaches the backend as-is
+// unless it is adapted here. An item without replay state in Raw carries
+// nothing the backend can use, so it is dropped.
+func sanitizeReasoningElement(element *core.ResponsesInputElement) (bool, error) {
+	raw := bytes.TrimSpace(element.Raw)
+	if len(raw) == 0 {
+		return false, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return false, err
+	}
+	if !reasoningItemUsable(fields) {
+		return false, nil
+	}
+	_, hasContent := fields["content"]
+	_, hasExtraContent := fields[core.ExtraContentField]
+	if !hasContent && !hasExtraContent {
+		return true, nil
+	}
+	delete(fields, "content")
+	delete(fields, core.ExtraContentField)
+	element.Raw = marshalReasoningFields(fields)
+	element.ExtraFields = core.UnknownJSONFields{}
+	return true, nil
+}
+
+func sanitizeReasoningAnyItems(items []any) ([]any, error) {
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		switch typed := item.(type) {
+		case core.ResponsesInputElement:
+			if typed.Type != "reasoning" {
+				out = append(out, item)
+				continue
+			}
+			keep, err := sanitizeReasoningElement(&typed)
+			if err != nil {
+				return nil, err
+			}
+			if keep {
+				out = append(out, typed)
+			}
+		case map[string]any:
+			sanitized, keep := sanitizeReasoningMap(typed)
+			if keep {
+				out = append(out, sanitized)
+			}
+		default:
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+func sanitizeReasoningMapItems(items []map[string]any) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		sanitized, keep := sanitizeReasoningMap(item)
+		if keep {
+			out = append(out, sanitized)
+		}
+	}
+	return out, nil
+}
+
+// sanitizeReasoningMap returns the item unchanged unless it is a reasoning
+// item the backend would reject or cannot use.
+func sanitizeReasoningMap(item map[string]any) (map[string]any, bool) {
+	if itemType, _ := item["type"].(string); itemType != "reasoning" {
+		return item, true
+	}
+	if !reasoningMapUsable(item) {
+		return nil, false
+	}
+	_, hasContent := item["content"]
+	_, hasExtraContent := item[core.ExtraContentField]
+	if !hasContent && !hasExtraContent {
+		return item, true
+	}
+	adapted := maps.Clone(item)
+	delete(adapted, "content")
+	delete(adapted, core.ExtraContentField)
+	return adapted, true
+}
+
+// reasoningItemUsable reports whether a serialized reasoning item carries
+// replay state the backend can use: a non-empty encrypted_content string or a
+// non-empty summary array.
+// An item with neither would be sent as an empty reasoning echo, so callers
+// drop it entirely rather than risk an invalid request.
+func reasoningItemUsable(fields map[string]json.RawMessage) bool {
+	var encrypted string
+	if raw, ok := fields["encrypted_content"]; ok && json.Unmarshal(raw, &encrypted) == nil && encrypted != "" {
+		return true
+	}
+	var parts []json.RawMessage
+	if summary, ok := fields["summary"]; ok && json.Unmarshal(summary, &parts) == nil {
+		return len(parts) > 0
+	}
+	return false
+}
+
+func reasoningMapUsable(item map[string]any) bool {
+	if encrypted, ok := item["encrypted_content"].(string); ok && encrypted != "" {
+		return true
+	}
+	switch summary := item["summary"].(type) {
+	case []any:
+		return len(summary) > 0
+	case []map[string]any:
+		return len(summary) > 0
+	default:
+		return false
+	}
+}
+
+// marshalReasoningFields re-encodes the sanitized reasoning item without the
+// error path of a generic Marshal call: every value came from a decoded JSON
+// object, so it is already valid JSON.
+func marshalReasoningFields(fields map[string]json.RawMessage) json.RawMessage {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, key := range keys {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		keyJSON, _ := json.Marshal(key)
+		out.Write(keyJSON)
+		out.WriteByte(':')
+		out.Write(fields[key])
+	}
+	out.WriteByte('}')
+	return out.Bytes()
 }
