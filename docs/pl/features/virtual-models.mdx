@@ -262,6 +262,58 @@ limit tokenów wyjściowych w dowolnej pisowni (`max_tokens`,
 ścieżki zostaje obniżony niezależnie od tego, czy ustawił go klient,
 `default_params` czy `params`, a request bez limitu dostaje limit ścieżki.
 
+## Ustawianie reguł ponawiania dla statusów
+
+Domyślnie każda próba wywołania upstreamu podlega
+[polityce ponawiania](/pl/advanced/resilience) całej bramy: skonfigurowane
+statusy są ponawiane do `RETRY_MAX_RETRIES` razy z wykładniczym backoffem. Ustaw
+`retry_rules` na przekierowaniu lub konkretnym modelu, aby zmienić to zachowanie
+dla wybranych statusów HTTP upstreamu. Każda reguła podaje `status` (400-599),
+liczbę ponowień `max_retries` i opcjonalnie stałe opóźnienie `delay` przed każdym
+ponowieniem. Pole `max_retries` jest wymagane, a jego maksymalna wartość to 10.
+Reguła z `max_retries: 0` wyłącza ponawianie dla danego statusu. To, czy błąd
+przejdzie potem do następnego celu [failover](/pl/features/failover), nadal
+zależy od tego, czy skonfigurowana polityka failover obejmuje ten błąd. Status
+bez reguły zachowuje politykę bramy. Timeout pojedynczej próby obowiązuje osobno
+dla każdego ponowienia.
+
+```yaml
+virtual_models:
+  - source: extract
+    target: anthropic/claude-sonnet-4-6
+    retry_rules:
+      - status: 429
+        max_retries: 2
+        delay: 1s
+      - status: 503
+        max_retries: 1
+        delay: 250ms
+      - status: 500
+        max_retries: 0
+```
+
+- Reguły są łączone osobno dla każdego statusu: pierwszeństwo mają
+  przekierowania, przez które przeszedł request (od najbardziej zewnętrznego),
+  potem dokładna polityka rozwiązanego modelu uzupełnia statusy nieustawione
+  przez przekierowania, a na końcu polityka dla całego modelu uzupełnia resztę.
+  Polityka, której `user_paths` wykluczają wywołującego, jest pomijana. Cele
+  failover używają reguł własnego konkretnego modelu, nigdy reguł celu głównego.
+- Reguła dla statusu spoza `retry_on_statuses` bramy sprawia, że ten status jest
+  ponawiany; reguła z `max_retries: 0` sprawia, że status normalnie ponawiany od
+  razu kończy się błędem.
+- Stałe `delay` zastępuje wykładniczy backoff dla danego statusu i może wynosić
+  najwyżej godzinę. Pomiń je (lub ustaw `0`), aby zachować backoff bramy. YAML
+  przyjmuje zapis czasu trwania z Go, np. `1s`; JSON i Admin API zapisują go jako
+  całkowitą liczbę nanosekund.
+- Reguły ponawiania przyjmuje tylko przekierowanie lub konkretny model; polityki
+  całego providera (`openai/`) i globalne (`/`) je odrzucają. Wywołujący nie mogą
+  ustawić ich nagłówkami requestu.
+- Streamingowe requesty zachowują dotychczasowe działanie klienta z jedną próbą,
+  więc `retry_rules` nie dotyczą streamingowych wywołań czatu ani audio.
+  Requesty, których przesyłanej treści nie da się wysłać ponownie, takie jak
+  przesyłanie audio do transkrypcji i przesyłanie plików, również mają jedną
+  próbę i ignorują `retry_rules`.
+
 Reszta tej strony dotyczy przekierowań.
 
 ## Używanie stabilnych nazw
@@ -495,7 +547,8 @@ Każdy wpis przyjmuje `source`, pojedynczy `target` (skrót) lub listę `targets
 [Utrzymywanie sesji](/pl/features/session-keeping)), `failover` (domyślnie `true`; zobacz
 [Failover](/pl/features/failover)), `user_paths`, `description`,
 `slowdown` (`0` wyłącza odziedziczone spowolnienie; aktywne współczynniki mieszczą się w zakresie od `0.1` do
-`10`), `reasoning_effort` (zobacz
+`10`), `retry_rules` (zobacz
+[Ustawianie reguł ponawiania dla statusów](#ustawianie-reguł-ponawiania-dla-statusów)), `reasoning_effort` (zobacz
 [Wymuszanie reasoning effort](#wymuszanie-reasoning-effort)), `params` i
 `default_params` (zobacz
 [Ustawianie parametrów żądania](#ustawianie-parametrów-żądania)) oraz `enabled`.

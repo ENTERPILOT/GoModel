@@ -109,6 +109,31 @@ virtual_models:
 
 调用方的[用户路径上限](/zh/features/users#请求策略)最后生效，位于 `params` 和推理强度覆盖之后：任何写法的输出 token 上限（`max_tokens`、`max_completion_tokens`、`max_output_tokens`）只要高于路径的 `max_output_tokens` 就会被降低，无论它是由客户端、`default_params` 还是 `params` 设置的；未设置输出上限的请求则使用路径的上限。
 
+## 按状态码设置重试规则
+
+默认情况下，每次上游尝试都遵循网关级的[重试策略](/zh/advanced/resilience)：已配置的状态码最多重试 `RETRY_MAX_RETRIES` 次，并采用指数退避。在重定向或具体模型上设置 `retry_rules`，即可针对特定的上游 HTTP 状态码改变这一行为。每条规则指定一个 `status`（400-599）、一个 `max_retries` 次数，以及可选的每次重试前的固定 `delay`。`max_retries` 为必填项，最大为 10。`max_retries: 0` 的规则会禁用该状态码的重试。失败之后是否转到下一个[故障转移](/zh/features/failover)目标，仍取决于已配置的故障转移策略是否匹配该错误。没有规则的状态码保留网关策略。每次重试都单独适用单次尝试的超时时间。
+
+```yaml
+virtual_models:
+  - source: extract
+    target: anthropic/claude-sonnet-4-6
+    retry_rules:
+      - status: 429
+        max_retries: 2
+        delay: 1s
+      - status: 503
+        max_retries: 1
+        delay: 250ms
+      - status: 500
+        max_retries: 0
+```
+
+- 规则按状态码逐一合并：请求经过的重定向优先（从最外层开始），随后由解析出的模型的精确策略填补重定向未设置的状态码，最后由其模型级策略填补其余部分。`user_paths` 不包含调用方的策略会被跳过。故障转移目标使用其自身具体模型的规则，绝不使用主目标的规则。
+- 为网关 `retry_on_statuses` 之外的状态码设置规则，会使该状态码可以重试；`max_retries: 0` 的规则会使通常可重试的状态码立即失败。
+- 固定 `delay` 会替换该状态码的指数退避，上限为一小时。省略它（或设为 `0`）则保留网关退避。YAML 接受 `1s` 这样的 Go 时长字符串；JSON 和 Admin API 将其编码为整数纳秒。
+- 只有重定向或具体模型接受重试规则；提供商范围（`openai/`）和全局（`/`）策略会拒绝它们。调用方无法通过请求头设置它们。
+- 流式请求保留客户端现有的单次尝试行为，因此 `retry_rules` 不适用于流式聊天或音频调用。上传请求体无法重放的请求（例如音频转录上传和文件上传）同样只尝试一次，并忽略 `retry_rules`。
+
 本页其余部分介绍重定向。
 
 ## 使用稳定的名称
@@ -283,7 +308,7 @@ VIRTUAL_MODELS=[{"source":"smart","strategy":"cost","targets":[{"model":"openai/
 每个条目接受 `source`、单个 `target`（简写）或 `targets` 列表、`strategy`（`round_robin`、`cost` 或
 `failover`）、`session_affinity`（默认 `true`；参见[会话保持](/zh/features/session-keeping)）、
 `failover`（默认 `true`；参见[故障转移](/zh/features/failover)）、`user_paths`、`description`、
-`slowdown`（`0` 表示禁用继承的减速；有效系数范围为 `0.1` 到 `10`）、`reasoning_effort`（参见[强制推理强度](#强制推理强度)）、`params` 和 `default_params`（参见[设置请求参数](#设置请求参数)）以及 `enabled`。
+`slowdown`（`0` 表示禁用继承的减速；有效系数范围为 `0.1` 到 `10`）、`retry_rules`（参见[按状态码设置重试规则](#按状态码设置重试规则)）、`reasoning_effort`（参见[强制推理强度](#强制推理强度)）、`params` 和 `default_params`（参见[设置请求参数](#设置请求参数)）以及 `enabled`。
 目标的 `model` 可以指定另一个已声明的虚拟模型（参见[链式虚拟模型](#链式虚拟模型)）。
 将目标留空即可在 `source` 选择器上声明访问策略。无效的声明（未知策略、缺失或自引用的目标、链中存在循环或链深度
 超过 8 个虚拟模型，或目标的 `provider` 与任何已配置的提供商都不匹配，即拼写错误）会导致启动失败，

@@ -343,6 +343,59 @@ virtual_models:
 - Native AWS-SDK-Aufrufe (Bedrock) und Realtime-WebSocket-Handshakes behalten
   die Gateway-Timeouts.
 
+## Retry-Regeln pro Status setzen
+
+Standardmäßig folgt jeder Upstream-Versuch der gatewayweiten
+[Retry-Richtlinie](/de/advanced/resilience): Die konfigurierten Status werden
+bis zu `RETRY_MAX_RETRIES`-mal mit exponentiellem Backoff wiederholt.
+`retry_rules` auf einem Redirect oder einem konkreten Modell ändert dieses
+Verhalten für bestimmte Upstream-HTTP-Status. Jede Regel nennt einen `status`
+(400-599), eine Anzahl `max_retries` und optional ein festes `delay` vor jedem
+Retry. `max_retries` ist erforderlich und auf 10 begrenzt. Eine Regel mit
+`max_retries: 0` deaktiviert Retries für diesen Status. Ob der Fehler danach zum
+nächsten [Failover](/de/features/failover)-Ziel übergeht, hängt weiterhin davon
+ab, ob die konfigurierte Failover-Richtlinie auf diesen Fehler zutrifft. Ein
+Status ohne Regel behält die Gateway-Richtlinie. Für jeden Retry gilt das oben
+beschriebene Timeout pro Versuch.
+
+```yaml
+virtual_models:
+  - source: extract
+    target: anthropic/claude-sonnet-4-6
+    retry_rules:
+      - status: 429
+        max_retries: 2
+        delay: 1s
+      - status: 503
+        max_retries: 1
+        delay: 250ms
+      - status: 500
+        max_retries: 0
+```
+
+- Regeln werden pro Status zusammengeführt: Die Redirects, über die der Request
+  geroutet wurde, haben Vorrang (äußerste zuerst). Danach ergänzt die exakte
+  Richtlinie des aufgelösten Modells die Status, die die Redirects nicht gesetzt
+  haben, und zuletzt seine modellweite Richtlinie den Rest. Eine Richtlinie,
+  deren `user_paths` den Aufrufer ausschließen, wird übersprungen.
+  Failover-Ziele verwenden die Regeln ihres eigenen konkreten Modells, nie die
+  des primären Ziels.
+- Eine Regel für einen Status außerhalb der `retry_on_statuses` des Gateways
+  macht diesen Status wiederholbar; eine Regel mit `max_retries: 0` lässt einen
+  normalerweise wiederholbaren Status sofort fehlschlagen.
+- Ein festes `delay` ersetzt den exponentiellen Backoff für diesen Status und ist
+  auf eine Stunde begrenzt. Ohne Angabe (oder mit `0`) bleibt der Backoff des
+  Gateways erhalten. YAML akzeptiert Go-Dauerangaben wie `1s`; JSON und die
+  Admin-API kodieren den Wert als ganze Nanosekunden.
+- Nur ein Redirect oder ein konkretes Modell akzeptiert Retry-Regeln;
+  providerweite (`openai/`) und globale (`/`) Richtlinien lehnen sie ab. Aufrufer
+  können sie nicht über Request-Header setzen.
+- Streaming-Requests behalten das bestehende Verhalten des Clients mit nur einem
+  Versuch, daher gelten `retry_rules` nicht für Streaming-Chat- oder
+  Audio-Aufrufe. Requests, deren Upload-Body nicht erneut gesendet werden kann,
+  etwa Uploads zur Audio-Transkription und Datei-Uploads, führen ebenfalls nur
+  einen Versuch aus und ignorieren `retry_rules`.
+
 Der Rest dieser Seite behandelt Redirects.
 
 ## Stabile Namen verwenden
@@ -600,7 +653,8 @@ Jeder Eintrag akzeptiert `source`, ein einzelnes `target` (Kurzform) oder eine
 `true`; siehe [Failover](/de/features/failover)), `user_paths`, `description`,
 `slowdown` (`0` deaktiviert geerbtes Slowdown; aktive Faktoren reichen von `0.1`
 bis `10`), `timeout` und `response_header_timeout` (siehe
-[Upstream-Timeouts setzen](#upstream-timeouts-setzen)), `reasoning_effort` (siehe
+[Upstream-Timeouts setzen](#upstream-timeouts-setzen)), `retry_rules` (siehe
+[Retry-Regeln pro Status setzen](#retry-regeln-pro-status-setzen)), `reasoning_effort` (siehe
 [Reasoning-Effort erzwingen](#reasoning-effort-erzwingen)), `params` und
 `default_params` (siehe
 [Request-Parameter setzen](#request-parameter-setzen)) und `enabled`.
