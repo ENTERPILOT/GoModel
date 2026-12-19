@@ -353,6 +353,7 @@ test("billable defaults on, maps from the row, and is always sent when advertise
 test("circuit breaker defaults to inheritance and round-trips as a tri-state", () => {
   assert.equal(defaultProviderCredentialForm().circuit_breaker_enabled, "");
   assert.equal(providerCredentialRowToForm({}).circuit_breaker_enabled, "");
+  assert.equal(providerCredentialRowToForm({}).circuit_breaker_enabled_changed, false);
   assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: null }).circuit_breaker_enabled, "");
   assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: true }).circuit_breaker_enabled, "true");
   assert.equal(providerCredentialRowToForm({ circuit_breaker_enabled: false }).circuit_breaker_enabled, "false");
@@ -380,6 +381,11 @@ test("circuit breaker defaults to inheritance and round-trips as a tri-state", (
     type: "openai",
     api_keys: [{ value: "sk-live" }],
   };
+  assert.equal(
+    "circuit_breaker_enabled" in buildProviderCredentialPayload(form, schema),
+    false,
+  );
+  form.circuit_breaker_enabled_changed = true;
   assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, null);
   form.circuit_breaker_enabled = "false";
   assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, false);
@@ -387,6 +393,7 @@ test("circuit breaker defaults to inheritance and round-trips as a tri-state", (
   assert.equal(buildProviderCredentialPayload(form, schema).circuit_breaker_enabled, true);
 
   // A gateway that does not advertise the field never receives it.
+  form.circuit_breaker_enabled_changed = false;
   assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, OPENAI_SCHEMA), false);
   assert.equal("circuit_breaker_enabled" in buildProviderCredentialPayload(form, null), false);
 });

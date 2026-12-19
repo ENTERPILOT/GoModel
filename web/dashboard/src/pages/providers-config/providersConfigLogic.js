@@ -528,6 +528,7 @@ export function providerCredentialRowToForm(row) {
     models: modelsToRows(row && row.models),
     models_mode: String((row && row.models_mode) || ""),
     billable: !row || row.billable !== false,
+    circuit_breaker_enabled_changed: false,
     circuit_breaker_enabled:
       row && typeof row.circuit_breaker_enabled === "boolean"
         ? String(row.circuit_breaker_enabled)
@@ -657,6 +658,12 @@ export function buildProviderCredentialPayload(form, schema) {
     // this capability. Do not send a toggle unless the gateway explicitly
     // advertised it.
     if (!hasAdvertisedFields && SCHEMA_ONLY_TOGGLES.has(field.name)) {
+      continue;
+    }
+    if (
+      field.name === FIELD_CIRCUIT_BREAKER_ENABLED &&
+      !(form && form.circuit_breaker_enabled_changed)
+    ) {
       continue;
     }
     rendered.add(field.name);
