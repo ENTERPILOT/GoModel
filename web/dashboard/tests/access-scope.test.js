@@ -38,7 +38,7 @@ const ALL_PAGES = [
 ];
 
 // The pages hidden from a scoped key before permissions existed.
-const LEGACY_GLOBAL_ONLY_PAGES = ["providers-config", "models", "workflows", "guardrails", "mcp-servers"];
+const LEGACY_GLOBAL_ONLY_PAGES = ["providers-config", "workflows", "guardrails", "mcp-servers"];
 
 const globalKey = parseAccessScope({ scope: "global" });
 const scopedKey = parseAccessScope({ scope: "user_path", user_path: "/team/alpha" });
@@ -269,7 +269,7 @@ test("with a permission map a page needs its read permission", () => {
       "users:read": "/team/alpha",
     },
   });
-  assert.deepEqual(visible(subtree), [...always, "budgets", "rate-limits", "users"].sort());
+  assert.deepEqual(visible(subtree), [...always, "budgets", "models", "rate-limits", "users"].sort());
 
   const everything = Object.fromEntries(
     Object.values(PAGE_REQUIREMENTS).map((requirement) => [requirement.permission, "/"]),

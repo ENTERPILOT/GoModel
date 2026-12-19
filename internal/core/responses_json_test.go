@@ -938,3 +938,15 @@ func TestResponsesBlocksFromContentPartsKeepsLargeIntegersExact(t *testing.T) {
 		require.Contains(t, string(encoded), want)
 	}
 }
+
+func TestResponsesInputElementJSON_FunctionCallNamespaceRoundTrip(t *testing.T) {
+	const original = `{"type":"function_call","call_id":"call_1","name":"spawn_agent","namespace":"multi_agent_v1","arguments":"{}"}`
+	var elem ResponsesInputElement
+	require.NoError(t, json.Unmarshal([]byte(original), &elem))
+	require.Equal(t, "multi_agent_v1", elem.Namespace)
+	require.Nil(t, elem.ExtraFields.Lookup("namespace"))
+
+	body, err := json.Marshal(elem)
+	require.NoError(t, err)
+	require.JSONEq(t, original, string(body))
+}

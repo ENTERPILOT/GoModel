@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,36 @@ import (
 
 // Note: contextKey type and constants (LogEntryKey, LogEntryStreamingKey,
 // MaxBodyCapture, APIKeyHashPrefixLength) are defined in constants.go
+
+const maxPooledResponseBodyCap = 64 * 1024
+
+var (
+	// emptyResponseBuffer is a read-only zero-length buffer swapped into
+	// responseBodyCapture once its pooled buffer is returned, so post-handler
+	// inspection (e.g., capture.body.Len()) sees 0 without allocating.
+	emptyResponseBuffer    = &bytes.Buffer{}
+	responseBodyBufferPool = sync.Pool{
+		New: func() any {
+			return bytes.NewBuffer(make([]byte, 0, 4096))
+		},
+	}
+)
+
+func getResponseBodyBuffer() *bytes.Buffer {
+	buf := responseBodyBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	return buf
+}
+
+func putResponseBodyBuffer(buf *bytes.Buffer) {
+	if buf == nil || buf == emptyResponseBuffer {
+		return
+	}
+	if buf.Cap() <= maxPooledResponseBodyCap {
+		buf.Reset()
+		responseBodyBufferPool.Put(buf)
+	}
+}
 
 // Middleware creates an Echo middleware for request logging.
 // It captures request metadata at the start and response metadata at the end,
@@ -105,13 +136,18 @@ func Middleware(logger LoggerInterface) echo.MiddlewareFunc {
 			// Create response body capture if logging bodies
 			var responseCapture *responseBodyCapture
 			if cfg.LogBodies {
+				buf := getResponseBodyBuffer()
 				responseCapture = &responseBodyCapture{
 					ResponseWriter: c.Response(),
-					body:           &bytes.Buffer{},
+					body:           buf,
 					shouldCapture: func() bool {
 						return requestLogEnabledForContext(c.Request().Context()) && shouldCaptureResponseBody(c)
 					},
 				}
+				defer func() {
+					responseCapture.body = emptyResponseBuffer
+					putResponseBodyBuffer(buf)
+				}()
 				c.SetResponse(responseCapture)
 			}
 
@@ -250,7 +286,7 @@ type responseBodyCapture struct {
 func (r *responseBodyCapture) Write(b []byte) (int, error) {
 	// Write to the capture buffer (limit to MaxBodyCapture to avoid memory issues).
 	// Streaming responses bypass this path once marked or identified as SSE.
-	if r.captureEnabled() && !r.truncated {
+	if r.body != nil && r.body != emptyResponseBuffer && r.captureEnabled() && !r.truncated {
 		remaining := int(MaxBodyCapture) - r.body.Len()
 		if remaining > 0 {
 			if len(b) <= remaining {

@@ -47,21 +47,21 @@ keywords: ["roadmap", "milestones", "upcoming features", "releases"]
 - [ ] Dashboard customization (more charts, more data to surface, waterfall charts)
 - [ ] Workflows rework with better UI/UX and a more flexible design
 
-## Commercial features (Pro/Enterprise version)
+## Commercial features (Pro version)
 
-- [x] Intelligent routing ([GoModel Pro](/pro/intelligent-routing), beta)
-- [x] Context window compression ([GoModel Pro](/pro/compression))
-- [x] OIDC single sign-on ([GoModel Pro](/pro/sso))
-- [x] Egress proxy pools with health checks and failover ([GoModel Pro](/pro/egress), beta; per-provider `proxy_url` is in [core](/providers/outbound-proxy))
-- [x] Secret manager integrations (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager) ([GoModel Pro](/pro/overview#vaults)); [secret references](/advanced/secret-references) with `env` and `file` are in core
+- [x] Intelligent routing ([GoModel Pro](/pro/intelligent-routing))
+- [x] Context window compression ([GoModel Pro](/pro/compression)) and courtesy replies ([GoModel Pro](/pro/courtesy-replies))
+- [x] OIDC single sign-on, SAML 2.0, group mapping to user paths, and role-based access control (RBAC) ([GoModel Pro](/pro/sso), [SAML 2.0](/pro/saml))
+- [x] Reseller billing: per-customer markups, billed-cost budgets, and invoice exports ([GoModel Pro](/pro/billing))
+- [x] Per-child quota templates for budgets and rate limits ([GoModel Pro](/pro/overview#quota-templates))
+- [x] Egress proxy pools with health checks and failover ([GoModel Pro](/pro/egress); per-provider `proxy_url` is in [core](/providers/outbound-proxy))
+- [x] Secret manager integrations (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager), KMS key wrapping, and vault write-back ([GoModel Pro](/pro/vaults)); [secret references](/advanced/secret-references) with `env` and `file` are in core
 - [ ] Cluster mode
 - [ ] LDAP integration
-- [ ] Role-based access control (RBAC) for the dashboard and admin API (roles for SSO identities are implemented, not yet in a release; see [GoModel Pro](/pro/sso#roles))
+- [ ] SCIM directory sync
 - [ ] Request-log export/streaming to object storage and data lakes
 - [ ] IP / CIDR allowlists
 - [ ] LTS channel with signed artifacts, SBOM, and CVE pre-notification
-- [ ] SSO group mapping to user paths (implemented, not yet in a release; see [GoModel Pro](/pro/sso#group-mapping))
-- [ ] SAML 2.0 + SCIM directory sync (SAML 2.0 sign-in is implemented, not yet in a release; see [GoModel Pro](/pro/saml). SCIM is not implemented.)
 - [ ] Claude Code managed settings sync: push per-group Claude Code settings to a Claude Enterprise organization through Anthropic's [managed settings API](https://platform.claude.com/docs/en/api/beta/organization/claude_code/managed_settings)
 
 ## Any suggestions?

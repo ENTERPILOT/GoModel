@@ -62,11 +62,15 @@ func (b *bootstrap) initAdmin() error {
 		adminRuntimeConfig.InvoiceExportEnabled = dashboardEnabledValue(b.invoiceExportEnabled)
 		adminRuntimeConfig.BilledBudgetsEnabled = dashboardEnabledValue(b.billedBudgetsEnabled)
 		var dashboardAssets fs.FS
+		var keyPolicy ext.KeyPolicy
 		if b.cfg.Extensions != nil {
 			if license, ok := b.cfg.Extensions.License(); ok {
 				setDashboardLicense(&adminRuntimeConfig, license)
 			}
 			dashboardAssets = b.cfg.Extensions.DashboardAssets()
+			if policy := b.cfg.Extensions.KeyPolicy(); !nilInterface(policy) {
+				keyPolicy = policy
+			}
 			adminRuntimeConfig.ExtensionCapabilities = dashboardExtensionCapabilities(b.cfg.Extensions.Capabilities())
 		}
 		adminHandler, dashHandler, requestLogReader, adminErr := newAdminHandlers(
@@ -75,6 +79,7 @@ func (b *bootstrap) initAdmin() error {
 			app.providers.Registry,
 			app.providers.ConfiguredProviders,
 			app.authKeys.Service,
+			keyPolicy,
 			app.users.Service,
 			app.virtualModels.Service,
 			app.pricingOverrides.Service,
@@ -146,6 +151,7 @@ func newAdminHandlers(
 	registry *providers.ModelRegistry,
 	configuredProviders []providers.SanitizedProviderConfig,
 	authKeyService *authkeys.Service,
+	keyPolicy ext.KeyPolicy,
 	userService *users.Service,
 	virtualModelService *virtualmodels.Service,
 	pricingOverrideService *pricingoverrides.Service,
@@ -219,6 +225,7 @@ func newAdminHandlers(
 		admin.WithBilling(billing),
 		admin.WithRequestLogReader(requestLogReader),
 		admin.WithAuthKeys(authKeyService),
+		admin.WithKeyPolicy(keyPolicy),
 		admin.WithUsers(userService),
 		admin.WithVirtualModels(virtualModelService),
 		admin.WithPricingOverrides(pricingOverrideService),
@@ -264,6 +271,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode bool, eng
 		LoggingEnabled:         dashboardEnabledValue(cfg != nil && cfg.Logging.Enabled),
 		LoggingRetentionDays:   dashboardLoggingRetentionDays(cfg),
 		UsageEnabled:           dashboardEnabledValue(cfg != nil && cfg.Usage.Enabled),
+		UsageRetentionDays:     dashboardUsageRetentionDays(cfg),
 		BudgetsEnabled:         dashboardEnabledValue(cfg != nil && cfg.Budgets.Enabled),
 		RateLimitsEnabled:      dashboardEnabledValue(cfg != nil && cfg.RateLimits.Enabled),
 		GuardrailsEnabled:      dashboardEnabledValue(cfg != nil && cfg.Guardrails.Enabled),
@@ -410,6 +418,13 @@ func dashboardLoggingRetentionDays(cfg *config.Config) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", cfg.Logging.RetentionDays)
+}
+
+func dashboardUsageRetentionDays(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", cfg.Usage.RetentionDays)
 }
 
 func usagePricingRecalculationConfigured(cfg *config.Config) bool {

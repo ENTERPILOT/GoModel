@@ -131,7 +131,9 @@ func buildResponsesContentItemsFromParts(parts []core.ContentPart) []core.Respon
 }
 
 // BuildResponsesOutputItems converts a response message into Responses API output items.
-func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputItem {
+// An optional per-request tool-name map restores namespaced function calls.
+func BuildResponsesOutputItems(msg core.ResponseMessage, toolNames ...*ResponsesToolNameMap) []core.ResponsesOutputItem {
+	names := firstToolNames(toolNames)
 	reasoningContent := core.ChatReasoningText(msg.ExtraFields)
 	// Replay state on the assistant message belongs to its reasoning, not to
 	// its text: Anthropic thinking signatures ride here. It is emitted even
@@ -183,12 +185,14 @@ func BuildResponsesOutputItems(msg core.ResponseMessage) []core.ResponsesOutputI
 	output = append(output, images...)
 	for _, toolCall := range msg.ToolCalls {
 		callID := ResponsesFunctionCallCallID(toolCall.ID)
+		name, namespace := responsesToolCallName(toolCall.Function.Name, names)
 		output = append(output, core.ResponsesOutputItem{
 			ID:          ResponsesFunctionCallItemID(callID),
 			Type:        "function_call",
 			Status:      "completed",
 			CallID:      callID,
-			Name:        toolCall.Function.Name,
+			Name:        name,
+			Namespace:   namespace,
 			Arguments:   toolCall.Function.Arguments,
 			ExtraFields: toolCallExtraContent(toolCall.ExtraFields),
 		})
@@ -328,10 +332,11 @@ func ApplyResponsesFinishReason(resp *core.ResponsesResponse, finishReason strin
 }
 
 // ConvertChatResponseToResponses converts a ChatResponse to a ResponsesResponse.
-func ConvertChatResponseToResponses(resp *core.ChatResponse) *core.ResponsesResponse {
+// An optional per-request tool-name map restores namespaced function calls.
+func ConvertChatResponseToResponses(resp *core.ChatResponse, toolNames ...*ResponsesToolNameMap) *core.ResponsesResponse {
 	var output []core.ResponsesOutputItem
 	if len(resp.Choices) > 0 {
-		output = BuildResponsesOutputItems(resp.Choices[0].Message)
+		output = BuildResponsesOutputItems(resp.Choices[0].Message, toolNames...)
 	} else {
 		output = []core.ResponsesOutputItem{
 			{

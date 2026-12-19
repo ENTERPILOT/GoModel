@@ -9,9 +9,9 @@ Provider fallen auf eine Art aus, die kein Ausfall ist. Ein Feld ändert nach ei
 stillen Deployment seinen Typ, ein `200 OK` kommt ohne Inhalt an, ein Stream bricht mitten
 in einem Tool-Aufruf ab. Diese Seite beschreibt die verbindliche Behandlung dieser Fälle: was der
 Aufrufer erhält, ob GoModel einen Retry oder ein Failover durchführt und wo das Ereignis
-in Ihrem Monitoring auftaucht.
+im Monitoring auftaucht.
 
-Die Einstellungen für Retries und den Circuit Breaker finden Sie unter
+Die Einstellungen für Retries und den Circuit Breaker stehen unter
 [Ausfallsicherheit](/de/advanced/resilience). Zur Wahl eines Backup-Modells siehe
 [Failover](/de/features/failover).
 
@@ -32,7 +32,7 @@ eine Response, die sich überhaupt nicht lesen lässt, wird zum Fehler.
 | **Fehler hinter `200` versteckt** | Der tatsächliche Fehler: Ein Status in `error.code` bleibt erhalten, alles andere wird zu `502` | Ja | Dasselbe |
 
 <Warning>
-  Für die Zeile mit dem verschwindenden Feld sollten Sie einen Alert einrichten. Sie ist kein Incident –
+  Für die Zeile mit dem verschwindenden Feld ist ein Alert einzurichten. Sie ist kein Incident –
   es ist eine Zahl, die still und leise kleiner wird, und danach sucht niemand.
   Siehe [Stille Fehler erkennen](/de/advanced/provider-failure-modes#stille-fehler-erkennen) weiter unten.
 </Warning>
@@ -64,6 +64,30 @@ nicht fehlschlagenden Zeilen auftauchen.
   Ein Hintergrund- oder noch laufender `/v1/responses`-Aufruf enthält legitimerweise
   weder Output noch Usage und wird nie als leer gemeldet.
 </Note>
+
+### Gemini-Turns ohne nutzbare Ausgabe
+
+Die native API von Gemini (der Standard für Gemini und Vertex AI) kann einen Turn mit
+`MALFORMED_FUNCTION_CALL` oder `MALFORMED_RESPONSE` beenden, mit einer Ausgabe, die
+Gemini nicht kodieren konnte (meist ein fehlerhafter Tool-Aufruf), oder mit `STOP`,
+wenn weder eine Ausgabe noch `candidatesTokenCount`-Tokens vorliegen.
+Unverändert weitergeleitet lesen sich diese als
+abgeschlossener Turn, und ein Agent wie Claude Code bleibt mitten in der Aufgabe
+hängen. GoModel lässt sie stattdessen fehlschlagen, mit
+`502 Gemini returned no usable output: <reason>` und höchstens 240 Bytes von
+Geminis Finish-Meldung, sodass der Client es erneut versucht:
+
+- **Ohne Streaming:** Das `502` ersetzt die Response und löst Failover unter der
+  Standard-`5xx`-Regel aus. Die Nutzung wird nicht erfasst.
+- **Mit Streaming:** Der Turn wird beurteilt, wenn der Stream endet, daher schlägt
+  er fehl, selbst nachdem Text gestreamt wurde. Der Stream endet mit einem
+  Usage-Chunk, wenn Usage angefordert wurde und Gemini welche gemeldet hat, dann
+  mit einem In-Band-Provider-Fehlerereignis (`"type": "provider_error"`, mit
+  derselben Meldung) statt eines Finish-Reason, und ohne `[DONE]`. Die Response ist
+  bereits auf `200` festgelegt, daher trägt der Fehler keinen Status und löst kein
+  Failover aus.
+
+Ein Turn mit mehreren Kandidaten schlägt nur fehl, wenn keiner davon nutzbar ist.
 
 ## Streaming-Fehler
 
@@ -158,7 +182,7 @@ erfolgreich ist. Gibt es nichts, womit Requests bedient werden können, liefern 
 `/health/ready` meldet `degraded` mit `"models": "down"`, während die Instanz
 in der Rotation bleibt.
 
-Um nie von der Modellerkennung abhängig zu sein, listen Sie die Modelle selbst auf. Der
+Um nie von der Modellerkennung abhängig zu sein, sind die Modelle selbst aufzulisten. Der
 Standardwert `CONFIGURED_PROVIDER_MODELS_MODE=allowlist` stellt dann nur diese Liste bereit und
 nutzt `/models` nur für Metadaten:
 
@@ -171,7 +195,7 @@ export OPENAI_MODELS=gpt-6-sol,gpt-6-luna
 Ein Gateway im Request-Pfad tauscht das Provider-Risiko gegen ein Gateway-Risiko. Ehrliche
 Zahlen sind daher wichtiger als Beschwichtigung.
 
-GoModel fällt laut aus, nicht still: Eine ausgefallene Instanz liefert Ihnen „Connection refused“
+GoModel fällt laut aus, nicht still: Eine ausgefallene Instanz liefert „Connection refused“
 oder ein `502` von der vorgeschalteten Komponente, nie eine plausibel aussehende falsche Antwort.
 Es ist ein einzelnes statisches Binary mit zustandslosem Request-Pfad, den Probes `/health` und
 `/health/ready` und einem 10-sekündigen Graceful Drain bei `SIGTERM`. Rollierende
@@ -180,16 +204,16 @@ Neustarts und mehrere Replikas hinter einem Load Balancer funktionieren also ber
 Dieser Drain ist eine Grenze, keine Abschlussgarantie: Er ist für die
 Requests bemessen, die tatsächlich in zehn Sekunden abgeschlossen werden können, und bei allem, was danach
 noch offen ist – vor allem bei einem laufenden Stream –, wird die Verbindung getrennt. Bei
-langlebigem Traffic leeren Sie die Verbindungen am Load Balancer, lassen die Replikas
-lange genug überlappen, um eine Generierung abzudecken, und lassen Clients Retries durchführen.
+langlebigem Traffic sind die Verbindungen am Load Balancer zu leeren, die Replikas
+lange genug überlappen lassen, um eine Generierung abzudecken, und Clients Retries durchführen lassen.
 
 Was pro Instanz gilt und daher nicht zwischen Replikas geteilt wird: der Zustand des Circuit
 Breakers, Request-Health-Fenster und Sticky Sessions. Rate-Limit-Zähler werden
 näherungsweise über die Datenbank geteilt: Beim Standardwert `RATE_LIMITS_FLUSH_INTERVAL=1` sieht jedes Replikat die Zählerstände der anderen
-innerhalb von etwa zwei Sekunden; bei `0` sehen Replikate nach dem Start keine neuen Zählerstände der anderen mehr. Was das für Ihre Topologie bedeutet, beschreibt der [Produktionsleitfaden](/de/guides/production).
+innerhalb von etwa zwei Sekunden; bei `0` sehen Replikate nach dem Start keine neuen Zählerstände der anderen mehr. Was das für die Topologie bedeutet, beschreibt der [Produktionsleitfaden](/de/guides/production).
 
-Wenn GoModel ausgefallen ist und Traffic sofort fließen muss, richten Sie
-`base_url` wieder direkt auf den Provider – die API ist in
-beide Richtungen OpenAI-kompatibel. Bis GoModel wieder läuft, verlieren Sie Routing, Failover und Logging –
+Wenn GoModel ausgefallen ist und Traffic sofort fließen muss, lässt sich
+`base_url` wieder direkt auf den Provider richten – die API ist in
+beide Richtungen OpenAI-kompatibel. Bis GoModel wieder läuft, gehen Routing, Failover und Logging verloren –
 und weil Rate-Limits und Budgetprüfungen im Request-Pfad von GoModel laufen und nicht in dem
 des Providers, regeln sie dann überhaupt nichts mehr.

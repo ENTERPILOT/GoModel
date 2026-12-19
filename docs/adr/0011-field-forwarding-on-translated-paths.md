@@ -100,8 +100,9 @@ a provider starts accepting a field.
 | any unknown member | any | 1 | forwarded untouched |
 | `max_tokens` | OpenAI reasoning models | 3 | sent as `max_completion_tokens` |
 | `temperature` | OpenAI reasoning models | 4 | dropped |
-| `reasoning.effort` | Gemini, DeepSeek | 3 | sent as flat `reasoning_effort` |
-| `reasoning.budget_tokens` | Gemini, DeepSeek | 4 | dropped |
+| `reasoning.effort` | Gemini, DeepSeek, NVIDIA NIM | 3 | sent as flat `reasoning_effort` |
+| `reasoning.budget_tokens` | Gemini, DeepSeek, NVIDIA NIM | 4 | dropped |
+| `client_metadata` | NVIDIA NIM (Chat Completions) | 4 | dropped; it is request metadata, not model input |
 | `cache_control` | providers without Anthropic request shapes | 4 | dropped |
 | `response_format` of type `text` | Anthropic | 4 | dropped |
 | `response_format` of type `json_schema` | Anthropic | 3 | sent as `output_config.format` |

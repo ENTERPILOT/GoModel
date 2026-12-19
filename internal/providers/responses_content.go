@@ -65,7 +65,7 @@ var responsesOnlyTextKeys = []string{"annotations", "logprobs"}
 // emits one on every output item), and strict chat providers reject it:
 // Groq answers "property 'id' is unsupported", Fireworks "Extra inputs are not
 // permitted, field: 'messages[1].id'".
-var responsesOnlyItemKeys = []string{"id"}
+var responsesOnlyItemKeys = []string{"id", "namespace"}
 
 // chatExtraFieldsFromResponsesItem copies the unknown members of a Responses
 // input item onto a chat message, dropping the Responses-only ones.

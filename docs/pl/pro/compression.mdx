@@ -80,6 +80,35 @@ prefiksu nie obserwował.
 | `PRO_COMPRESSION_COMPRESS_JSON_STRUCTURE` | preset high | Włącza odwracalne kodowanie JSON jako tabeli. |
 | `PRO_COMPRESSION_COMPRESS_LOG_STRUCTURE` | preset high | Włącza odwracalne kodowanie logów strukturalnych. |
 
+### Kontrola normalizacji i schematów narzędzi
+
+Gdy `PRO_COMPRESSION_NORMALIZE=true`, możesz nadpisać poszczególne przebiegi normalizacji:
+
+| Zmienna środowiskowa | Wartość domyślna | Przeznaczenie |
+| --- | --- | --- |
+| `PRO_COMPRESSION_STRIP_LINE_NUMBERS` | `true` | Zastępuje marginesy z numerami linii z odczytu plików zwięzłym nagłówkiem zakresu. |
+| `PRO_COMPRESSION_DROP_REASONING` | `true` | Usuwa odtwarzane pole `reasoning_content` z historii chat completions, gdy jest to bezpieczne (nigdy nie usuwa go obok wywołań narzędzi, na `/v1/messages` Anthropic ani na `/v1/responses`). |
+| `PRO_COMPRESSION_COMPACT_TOOL_ENVELOPE` | `true` | Zwija opakowania odczytu plików `<path>/<type>/<content>` do pojedynczego nagłówka `# path`. |
+| `PRO_COMPRESSION_TRIM_TOOL_WHITESPACE` | `false` | Usuwa końcowe białe znaki i ciągi pustych linii w wynikach narzędzi (domyślnie wyłączone, aby zachować dokładne ciągi dopasowania dla narzędzi edycji). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | Zachowuje marginesy z numerami linii dla ostatnich `N` odczytów plików (`0` usuwa wszystkie; wartości niezerowe przesuwają prefiks i zmniejszają ponowne użycie prompt cache). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_CHUNK` | `32` | Kwantyzuje granicę `KEEP_NUMBERED_READS` w krokach po `N` odczytów, aby ograniczyć rotację prefiksu cache. |
+| `PRO_COMPRESSION_NORMALIZE_TOOL_OUTPUT` | `true` | Normalizuje wyniki narzędzi niebędących plikami, takie jak wyniki wyszukiwania i ujednolicone diffy. |
+| `PRO_COMPRESSION_NORMALIZE_COMMAND_OUTPUT` | `true` | Normalizuje zaszumione otoczenie wyjścia powłoki i poleceń. |
+| `PRO_COMPRESSION_SORT_TOOL_SCHEMA_KEYS` | `true` | Deterministycznie sortuje klucze schematów JSON narzędzi dla stabilności prompt cache. |
+| `PRO_COMPRESSION_SORT_TOOLS` | `true` | Deterministycznie sortuje definicje narzędzi dla stabilności prompt cache. |
+
+### Opcjonalne stratne przycinanie wyników narzędzi
+
+W długich sesjach agentowych możesz włączyć zastępowanie starszych tekstowych wyników narzędzi zwięzłymi placeholderami, gdy prompty staną się duże (preferując tury, w których poprzednia epoka prompt cache jest niedostępna):
+
+| Zmienna środowiskowa | Wartość domyślna | Przeznaczenie |
+| --- | --- | --- |
+| `PRO_COMPRESSION_PRUNE_TOOL_RESULTS` | `false` | Włącza opcjonalne stratne przycinanie starych tekstowych wyników narzędzi. |
+| `PRO_COMPRESSION_TOOL_PRUNE_TRIGGER_TOKENS` | `100000` | Szacowany próg tokenów wejściowych, po przekroczeniu którego przycinanie może się uruchomić. |
+| `PRO_COMPRESSION_TOOL_PRUNE_KEEP_RESULTS` | `8` | Liczba najnowszych wyników narzędzi zachowywanych dosłownie. |
+| `PRO_COMPRESSION_TOOL_PRUNE_MIN_SAVINGS_TOKENS` | `10000` | Minimalna szacowana oszczędność netto w tokenach wymagana do rozpoczęcia nowej przyciętej epoki. |
+| `PRO_COMPRESSION_TOOL_PRUNE_EXCLUDE_TOOLS` | — | Rozdzielone przecinkami wzorce glob nazw narzędzi, które nigdy nie są przycinane, np. `memory*,web_search`. |
+
 Ustaw `PRO_COMPRESSION_LEVEL=none`, aby wyłączyć kompresję dla całego
 gatewaya. Dla pojedynczego requestu wyślij:
 

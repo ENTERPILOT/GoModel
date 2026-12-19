@@ -663,6 +663,33 @@ func TestClient_DoPassthrough_FirstChunkHookUsesSuccessfulSSEContentType(t *test
 	require.Equal(t, OperationChat, firstChunks[0].Operation)
 }
 
+func TestClient_DoPassthrough_ForwardsKnownBodyLength(t *testing.T) {
+	const body = "multipart request bytes"
+	for _, length := range []int64{int64(len(body)), -1} {
+		t.Run(strconv.FormatInt(length, 10), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, length, r.ContentLength)
+				raw, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, body, string(raw))
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+
+			client := New(DefaultConfig("test", server.URL), nil)
+			resp, err := client.DoPassthrough(t.Context(), Request{
+				Method:        http.MethodPost,
+				Endpoint:      "/upload",
+				RawBodyReader: io.NopCloser(strings.NewReader(body)),
+				RawBodyLength: length,
+			})
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+		})
+	}
+}
+
 func TestClient_DoPassthrough_ErrorResponseDoesNotFireFirstChunkHook(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

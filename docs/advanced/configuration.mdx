@@ -58,6 +58,7 @@ The most common way to configure GoModel. Set any of the variables below to over
 | `SERVER_TLS_KEY_FILE` | Private key for `SERVER_TLS_CERT_FILE` | _(empty)_ |
 | `SERVER_TLS_CLIENT_CA_FILE` | PEM CA bundle; when set, every request except `/health` and `/health/ready` needs a client certificate it signed (mTLS) | _(empty)_ |
 | `SWAGGER_ENABLED`    | Expose [Swagger UI](/advanced/swagger-ui); needs a `-tags=swagger` build | `false`                |
+| `ACCESS_LOG_ENABLED` | Emit per-request HTTP access logs to stdout (respects `LOGGING_ONLY_MODEL_INTERACTIONS`); enable when container stdout access logs are needed | `false`                |
 | `AUTH_VERIFY_ENABLED` | Expose [`GET /v1/auth/verify`](/advanced/api-endpoints#key-verification), which reports whether the API key a request carries is valid | `false`                |
 | `PID_FILE`           | Where the running gateway records its process id for `gomodel --reload`. Changing it needs a restart | `data/gomodel.pid` next to a `./data` directory, otherwise the per-user data directory |
 

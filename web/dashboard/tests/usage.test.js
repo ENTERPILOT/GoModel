@@ -9,7 +9,11 @@ import {
   emptySessionUsage,
   emptyUsagePageSummary,
   shortSessionID,
+  usageRetentionHighlight,
+  usageRetentionPrefix,
+  usageRetentionText,
 } from "../src/pages/usage/usage-helpers.js";
+import { parseUsageRetentionDays } from "../src/lib/utils/usageRetention.js";
 import {
   authKeyDisplayName,
   authKeyInactiveIDs,
@@ -805,4 +809,46 @@ test("horizontalUsageChartConfig uses cost labels and no local series in costs m
   assert.deepEqual(labels, ["Input Cost", "Output Cost", "Prompt Cached Cost"]);
   // Axis ticks format as dollars in costs mode.
   assert.equal(config.options.scales.x.ticks.callback(-1.5), "$1.50");
+});
+
+test("usageRetentionText describes finite and indefinite retention", () => {
+  assert.equal(usageRetentionText("90"), "Usage logs are retained for 90 days.");
+  assert.equal(usageRetentionText("1"), "Usage logs are retained for 1 day.");
+  assert.equal(usageRetentionText("0"), "Usage logs are retained indefinitely.");
+});
+
+test("usageRetentionText hides missing or invalid retention values", () => {
+  assert.equal(usageRetentionText(undefined), "");
+  assert.equal(usageRetentionText("-1"), "");
+  assert.equal(usageRetentionText("unknown"), "");
+});
+
+test("parseUsageRetentionDays separates indefinite retention from missing values", () => {
+  assert.equal(parseUsageRetentionDays("90"), 90);
+  assert.equal(parseUsageRetentionDays(" 30 "), 30);
+  assert.equal(parseUsageRetentionDays("0"), 0);
+  assert.equal(parseUsageRetentionDays(undefined), null);
+  assert.equal(parseUsageRetentionDays(null), null);
+  assert.equal(parseUsageRetentionDays(""), null);
+  assert.equal(parseUsageRetentionDays("-1"), null);
+  assert.equal(parseUsageRetentionDays("1.5"), null);
+  assert.equal(parseUsageRetentionDays("unknown"), null);
+});
+
+test("usageRetentionPrefix and usageRetentionHighlight split finite and indefinite retention", () => {
+  assert.equal(usageRetentionPrefix("90"), "Usage logs are retained for ");
+  assert.equal(usageRetentionHighlight("90"), "90 days");
+
+  assert.equal(usageRetentionPrefix("1"), "Usage logs are retained for ");
+  assert.equal(usageRetentionHighlight("1"), "1 day");
+
+  assert.equal(usageRetentionPrefix("0"), "Usage logs are retained ");
+  assert.equal(usageRetentionHighlight("0"), "indefinitely");
+});
+
+test("usageRetentionPrefix and usageRetentionHighlight hide missing or invalid retention values", () => {
+  assert.equal(usageRetentionPrefix(undefined), "");
+  assert.equal(usageRetentionHighlight(undefined), "");
+  assert.equal(usageRetentionPrefix("-1"), "");
+  assert.equal(usageRetentionHighlight("-1"), "");
 });
