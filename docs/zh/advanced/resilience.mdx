@@ -201,9 +201,9 @@ providers:
 而全局部分又继承自内置默认值。
 
 <Note>
-  按提供商的调优**必须**通过 YAML 设置。环境变量只设置全局默认值，
-  `RETRY_MAX_RETRIES` 无法针对单个提供商。请参阅
-  [config.yaml 注意事项](/zh/advanced/config-yaml#注意事项)。
+  大多数按提供商的调优**必须**通过 YAML 设置。环境变量只设置全局默认值，
+  `RETRY_MAX_RETRIES` 无法针对单个提供商。控制台和管理 API 也可以设置提供商的熔断器覆盖。
+  请参阅 [config.yaml 注意事项](/zh/advanced/config-yaml#注意事项)。
 </Note>
 
 ### 完整示例
