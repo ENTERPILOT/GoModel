@@ -209,7 +209,7 @@ durations to a fixed window. Not imported, and listed in the report:
 | `fallbacks`, `default_fallbacks` | A `failover` virtual model that tries the group, then its fallbacks |
 | `context_window_fallbacks`, `content_policy_fallbacks` | Not converted; add error phrases to [`failover.retry_on_errors`](/features/failover) |
 | `model_group_alias` | A virtual model pointing at the group |
-| `openai/*` wildcards | The provider serves its whole catalog; partial wildcards become a [`model_filter`](/advanced/config-yaml#filtering-a-providers-models) |
+| `openai/*` wildcards | The provider serves its whole catalog; partial wildcards become a [`model_filter`](/advanced/config-yaml#filtering-a-provider’s-models) |
 | `input_cost_per_token`, `output_cost_per_token`, `max_input_tokens` | Model `metadata.pricing` (per million tokens) and `context_window` |
 | Deployment `rpm` / `tpm` under usage-based routing | [Model rate limits](/features/rate-limits) |
 | `num_retries`, `timeout` | `resilience.retry.max_retries`, `http.timeout` |
