@@ -17,7 +17,7 @@ import (
 // The usage row also has a deterministic ID, independent of this short window.
 const jobLifetime = 24 * time.Hour
 
-var errJobTrackingDisabled = errors.New("job tracking disabled for Eden AI")
+var errJobTrackingDisabled = errors.New("usage job tracking disabled")
 
 const jobSchema = `CREATE TABLE IF NOT EXISTS usage_jobs (
  id TEXT PRIMARY KEY,

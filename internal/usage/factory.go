@@ -16,8 +16,8 @@ import (
 // Result holds the initialized usage logger and its dependencies.
 // The caller is responsible for calling Close() to release resources.
 type Result struct {
-	Logger   LoggerInterface
-	EdenJobs *EdenAIJobs
+	Logger    LoggerInterface
+	UsageJobs *JobTracker
 
 	// stopMaintenance stops SQL cleanup and index builds when tracking is disabled.
 	stopMaintenance func()
@@ -68,7 +68,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	// Create logger configuration
 	logCfg := buildLoggerConfig(cfg.Usage)
 
-	return &Result{Logger: NewLogger(usageStore, logCfg), EdenJobs: &EdenAIJobs{store: usageStore}}, nil
+	return &Result{Logger: NewLogger(usageStore, logCfg), UsageJobs: &JobTracker{store: usageStore}}, nil
 }
 
 // NewReader creates a UsageReader from a storage backend.

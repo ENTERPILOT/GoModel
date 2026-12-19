@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/streaming"
 	"github.com/enterpilot/gomodel/internal/usage"
@@ -341,9 +342,11 @@ func passthroughRequestLogPath(c *echo.Context, providerType, endpoint string, i
 }
 
 func (s *passthroughService) proxyPassthroughResponse(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse) error {
-	if providerType == "edenai" && s.edenJobs != nil && info != nil && resp != nil && !isSSEContentType(resp.Headers) {
-		ctx := c.Request().Context()
-		if observer := s.edenJobs.Observer(ctx, s.usageLogger, c.Request().Method, endpoint, providerName, info.Model, requestIDFromContextOrHeader(c.Request()), c.Request().URL.Path); observer != nil {
+	req := c.Request()
+	route := edenai.MatchJobRoute(providerType, req.Method, endpoint)
+	if route != nil && info != nil && resp != nil && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers) {
+		observer := s.usageJobs.Observer(req.Context(), s.usageLogger, route, providerType, providerName, info.Model, requestIDFromContextOrHeader(req), req.URL.Path)
+		if observer != nil {
 			// A status read may itself contain token counts. Only the job
 			// observer should account for it, even on repeated reads.
 			return proxyPassthroughResponse(c, s.logger, nil, nil, providerType, providerName, endpoint, info, resp, observer)
@@ -385,9 +388,15 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 	// one that cannot be read is answered with a gateway error. That error
 	// carries none of the provider's headers: they are relayed with the
 	// answer, once it was read.
-	// A client can poll immediately after receiving the job ID. The Eden AI
-	// submission observer must persist attribution before the first byte leaves.
-	submitsJob := providerType == "edenai" && c.Request().Method == http.MethodPost && len(extraObservers) > 0
+	// A client can poll immediately after receiving the job ID. Persist the
+	// submission before the first byte leaves.
+	submitsJob := false
+	for _, observer := range extraObservers {
+		if job, ok := observer.(*usage.JobObserver); ok && job.IsSubmission() {
+			submitsJob = true
+			break
+		}
+	}
 	readsFirst := (returnsCost || submitsJob) && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers)
 	relayHeaders := func() {
 		copyPassthroughResponseHeaders(c.Response().Header(), http.Header(resp.Headers))

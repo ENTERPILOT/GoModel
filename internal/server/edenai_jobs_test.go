@@ -37,7 +37,7 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 	tracker, err := usage.New(t.Context(), &config.Config{Usage: config.UsageConfig{Enabled: true}}, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tracker.Close() })
-	h := &Handler{usageLogger: logger, edenJobs: tracker.EdenJobs}
+	h := &Handler{usageLogger: logger, usageJobs: tracker.UsageJobs}
 	const route = "universal-ai/async"
 	const submit = `{"public_id":"job","status":"processing","cost":0}`
 	const result = `{"public_id":"job","status":"success","cost":"0.015","usage":{"input_tokens":10},"output":"private"}`
@@ -55,7 +55,7 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 		}
 		c, rec := echotest.Request(t, method, path, nil, opts...)
 		var report *usage.CostReport
-		if method == http.MethodGet && instance == "v2" {
+		if method == http.MethodGet && (instance == "v2" || strings.Contains(endpoint, "?")) {
 			ctx, r := usage.WithCostReport(c.Request().Context(), false)
 			report = r
 			c.SetRequest(c.Request().WithContext(ctx))
@@ -65,6 +65,7 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 			info.Model = "ocr/ocr_async/amazon"
 			ctx := core.WithAuthKeyID(c.Request().Context(), "submitter")
 			ctx = core.WithEffectiveUserPath(ctx, "/org/ocr")
+			ctx = core.WithSessionID(ctx, "submit-session")
 			c.SetRequest(c.Request().WithContext(core.WithRequestLabels(ctx, []string{"ocr"})))
 		}
 		resp := &core.PassthroughResponse{StatusCode: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
@@ -72,6 +73,10 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 		assert.Equal(t, body, rec.Body.String())
 		if report != nil {
 			cost, ok := report.Cost()
+			if instance != "v2" {
+				assert.False(t, ok, "a different caller must not receive the submitter's charge")
+				return
+			}
 			require.True(t, ok)
 			assert.InDelta(t, 0.0015, cost, 1e-10)
 		}
@@ -83,6 +88,8 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 	call("GET", route+"/job", "alpha", `{"public_id":"wrong","status":"success","cost":2}`)
 	call("GET", route+"/job", "alpha", `{"status":"fail","cost":2}`)
 	call("GET", route+"/job", "alpha", `{"status":"success","cost":"NaN"}`)
+	call("GET", route+"/job", "alpha", `{"status":"success","cost":-1}`)
+	call("GET", route+"/job", "alpha", `{"status":"success","cost":null}`)
 	assert.Empty(t, logger.entries)
 	call("GET", route+"/job?output_format=compact", "alpha", result)
 	call("GET", route+"/job", "alpha", result)
@@ -91,6 +98,7 @@ func TestEdenAIJobChargesSubmitterOnce(t *testing.T) {
 	require.Len(t, logger.entries, 1)
 	e := logger.entries[0]
 	assert.Equal(t, "submitter", e.AuthKeyID)
+	assert.Equal(t, "submit-session", e.SessionID)
 	assert.Equal(t, "/org/ocr", e.UserPath)
 	assert.Equal(t, []string{"ocr"}, e.Labels)
 	assert.Equal(t, "/p/alpha/"+route, e.Endpoint)

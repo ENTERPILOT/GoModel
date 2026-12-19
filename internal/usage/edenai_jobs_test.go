@@ -13,6 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/enterpilot/gomodel/internal/storage/mongotest"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
@@ -46,19 +47,19 @@ func testEdenAIJobClaims(t *testing.T, a, b jobStore) {
 	const route = "universal-ai/async"
 	complete := func(instance string) *UsageEntry {
 		logger := &trackingLogger{enabled: true}
-		jobs := EdenAIJobs{store: checkedJobStore{a, t}}
-		submit := jobs.Observer(t.Context(), logger, "POST", route, instance, "ocr/ocr_async/amazon", "req", route)
+		jobs := JobTracker{store: checkedJobStore{a, t}}
+		submit := jobs.Observer(t.Context(), logger, edenai.MatchJobRoute("edenai", "POST", route), "edenai", instance, "ocr/ocr_async/amazon", "req", route)
 		require.NotNil(t, submit)
 		submit.OnJSONEvent(map[string]any{"public_id": "job.1"})
 		var wg sync.WaitGroup
-		replica := EdenAIJobs{store: checkedJobStore{b, t}}
+		replica := JobTracker{store: checkedJobStore{b, t}}
 		for i := range 24 {
 			wg.Go(func() {
 				target := &jobs
 				if i%2 == 0 {
 					target = &replica
 				}
-				poll := target.Observer(t.Context(), logger, "GET", route+"/job.1", instance, "", "poll", route+"/job")
+				poll := target.Observer(t.Context(), logger, edenai.MatchJobRoute("edenai", "GET", route+"/job.1"), "edenai", instance, "", "poll", route+"/job")
 				poll.OnJSONEvent(map[string]any{"status": "success", "cost": 0.002})
 			})
 		}
@@ -108,12 +109,12 @@ func (s *retryJobStore) rememberJob(ctx context.Context, id string, e *UsageEntr
 
 func TestEdenAIJobRetriesAttribution(t *testing.T) {
 	store := &retryJobStore{jobStore: newTestSQLStore(t, sqlxtest.NewSQLite(t))}
-	jobs := EdenAIJobs{store: store}
+	jobs := JobTracker{store: store}
 	logger := &trackingLogger{enabled: true}
 	const route = "universal-ai/async"
-	jobs.Observer(t.Context(), logger, "POST", route, "primary", "ocr/ocr_async/amazon", "req", route).OnJSONEvent(map[string]any{"public_id": "job"})
+	jobs.Observer(t.Context(), logger, edenai.MatchJobRoute("edenai", "POST", route), "edenai", "primary", "ocr/ocr_async/amazon", "req", route).OnJSONEvent(map[string]any{"public_id": "job"})
 	require.Equal(t, 2, store.attempts)
-	jobs.Observer(t.Context(), logger, "GET", route+"/job", "primary", "", "poll", route).OnJSONEvent(map[string]any{"status": "success", "cost": 0.002})
+	jobs.Observer(t.Context(), logger, edenai.MatchJobRoute("edenai", "GET", route+"/job"), "edenai", "primary", "", "poll", route).OnJSONEvent(map[string]any{"status": "success", "cost": 0.002})
 	require.Len(t, logger.getEntries(), 1)
 }
 

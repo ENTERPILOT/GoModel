@@ -121,7 +121,7 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 		stopCleanup:            make(chan struct{}),
 	}
 	if err := db.Schema(ctx, jobSchema, "CREATE INDEX IF NOT EXISTS idx_usage_jobs_expiry ON usage_jobs(expires_at)"); err != nil {
-		slog.Warn("Eden AI job tracking disabled: could not initialize storage", "error", err)
+		slog.Warn("usage job tracking disabled: could not initialize storage", "error", err)
 		store.jobsDisabled = true
 	}
 	if retentionDays > 0 {
