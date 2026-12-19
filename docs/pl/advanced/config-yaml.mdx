@@ -266,7 +266,8 @@ services:
 
 <Tip>
   Jeśli zarówno zmienne środowiskowe, jak i YAML definiują to samo ustawienie,
-  wygrywa zmienna środowiskowa.
+  wygrywa zmienna środowiskowa. Wyjątek: dla providera o innej nazwie zmienna
+  bez sufiksu nie nadpisuje jawnej wartości breakera w YAML.
 </Tip>
 
 Jeśli zamontowana ścieżka istnieje, ale nie da się jej odczytać – najczęściej

@@ -352,7 +352,8 @@ services:
 
 <Tip>
   If env vars and YAML both define the same setting, the environment variable
-  wins.
+  wins. Exception: for a differently named provider, a bare circuit-breaker
+  variable does not override an explicit YAML circuit-breaker value.
 </Tip>
 
 If the mounted path exists but cannot be read — most often a directory
