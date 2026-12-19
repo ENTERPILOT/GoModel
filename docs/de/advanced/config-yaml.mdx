@@ -427,12 +427,14 @@ Einführung des strikten Parsens startete diese Konfiguration ohne YAML-Provider
 und ohne Fehler. Mit `CONFIG_STRICT=false` startet sie ohne YAML-Provider und
 mit einer Warnung pro nicht eingerücktem Schlüssel.
 
-### Ausfallsicherheit pro Provider lässt sich nur per YAML festlegen
+### Ausfallsicherheit pro Provider kommt meist aus YAML
 
 Beim Überschreiben durch Umgebungsvariablen werden `map`-Felder übersprungen.
 `RETRY_MAX_RETRIES` ändert den globalen Standardwert für alle Provider, kann
 aber keinen einzelnen Provider gezielt ansprechen. Die Feinabstimmung pro
 Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`.
+Dashboard-verwaltete Provider sind eine Ausnahme: Dashboard und Admin-API können
+auch deren Circuit-Breaker-Override festlegen.
 
 ### Unvollständiges YAML belässt den Rest bei den Standardwerten
 
