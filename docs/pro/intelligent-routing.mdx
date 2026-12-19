@@ -138,3 +138,12 @@ GoModel Pro records the structured routing trace on request logs (rendered direc
 - `POST /admin/routing/simulate` — Dry-run Stages 0–3 on a sample prompt without mutating session pins.
 - `POST /admin/routing/preview-tiers` — Preview how a virtual model's target pool clusters into capability tiers.
 - `GET /admin/routing/analytics` — Routed request totals, median/p95 decision latency, and stage/tier breakdowns.
+
+### Pro Dashboard UI
+
+GoModel Pro adds dedicated routing controls directly inside the embedded Dashboard:
+
+- **Routing page**: View KPI cards (total routed, median/p95 decision latency, verdict cache hit rate, active pins and cooldowns), edit unlocked global engine settings, inspect the live **Target Health & Cooldowns** table, and reset cooldowns with one click.
+- **Route Simulator**: Test sample prompts against any intelligent virtual model to inspect the selected tier, target scores, and filter decisions without affecting live session pins.
+- **Virtual model editor & tier badges**: Configure `strategy: intelligent` policies and preview automatic capability-tier clustering directly on each target.
+- **Requests & Playground**: Inspect the structured **Request Routing Trace** on every routed log entry and view the live **Routing Badge** directly in the Playground.

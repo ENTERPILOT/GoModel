@@ -1,0 +1,66 @@
+---
+title: "oMLX: podłącz lokalne modele Apple Silicon MLX do GoModel"
+sidebarTitle: "oMLX"
+description: "Kieruj zapytania GoModel do lokalnego serwera oMLX na Apple Silicon za pomocą kompatybilnego z OpenAI typu dostawcy llamacpp."
+icon: "server"
+keywords: ["omlx", "oMLX", "MLX", "Apple Silicon", "macOS", "modele lokalne", "serwer kompatybilny z OpenAI"]
+---
+
+[oMLX](https://github.com/jundot/omlx) to natywny serwer inferencji dla macOS oparty na frameworku Apple MLX. Domyślnie udostępnia API kompatybilne z OpenAI na porcie `8000` (`/v1`), więc możesz zarejestrować go w GoModel jako dostawcę typu `llamacpp` (gdzie klucz API jest opcjonalny).
+
+## 1. Uruchom oMLX
+
+Uruchom oMLX lokalnie:
+
+```bash
+omlx serve
+# domyślny endpoint: http://localhost:8000/v1
+# w razie potrzeby dodaj --port 11435 lub --api-key token-abc123
+```
+
+## 2. Skonfiguruj GoModel
+
+Zarejestruj oMLX jako nazwany dostawca `llamacpp`, aby jego modele pojawiały się z prefiksem `llamacpp-omlx` (lub `omlx` w `config.yaml`):
+
+<CodeGroup>
+
+```bash Zmienne środowiskowe
+LLAMACPP_OMLX_BASE_URL=http://host.docker.internal:8000/v1
+# LLAMACPP_OMLX_API_KEY=token-abc123  # tylko jeśli oMLX uruchomiono z --api-key
+GOMODEL_MASTER_KEY=change-me
+```
+
+```yaml config.yaml
+providers:
+  omlx:
+    type: llamacpp
+    base_url: http://host.docker.internal:8000/v1
+    # api_key: ${OMLX_API_KEY}  # opcjonalne
+```
+
+</CodeGroup>
+
+<Note>
+  Użyj `http://host.docker.internal:8000/v1`, gdy GoModel działa w Dockerze, a oMLX na hoście macOS. Jeśli GoModel działa bezpośrednio na hoście, użyj `http://localhost:8000/v1`.
+</Note>
+
+## 3. Weryfikacja
+
+Sprawdź wykryte modele i wyślij testowe zapytanie:
+
+```bash
+curl -s http://localhost:8080/v1/models \
+  -H "Authorization: Bearer change-me"
+```
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "llamacpp-omlx/your-loaded-model",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+Zamień `llamacpp-omlx/your-loaded-model` na ID modelu zwrócone przez `GET /v1/models` (lub `omlx/<model>` przy konfiguracji w `config.yaml`).

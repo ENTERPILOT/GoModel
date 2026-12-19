@@ -53,6 +53,35 @@ keywords: ["GoModel Pro", "提示词压缩", "节省 Token", "去重", "提示�
 | `PRO_COMPRESSION_COMPRESS_JSON_STRUCTURE` | high 预设 | 启用可逆的 JSON 表格编码。 |
 | `PRO_COMPRESSION_COMPRESS_LOG_STRUCTURE` | high 预设 | 启用可逆的结构化日志编码。 |
 
+### 规范化与工具 Schema 控制
+
+当 `PRO_COMPRESSION_NORMALIZE=true` 时，可以单独覆盖各个规范化步骤：
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `PRO_COMPRESSION_STRIP_LINE_NUMBERS` | `true` | 将文件读取结果中的行号栏替换为紧凑的范围标头。 |
+| `PRO_COMPRESSION_DROP_REASONING` | `true` | 在安全的情况下移除 Chat Completions 历史中重放的 `reasoning_content`（绝不会在工具调用旁、Anthropic `/v1/messages` 或 `/v1/responses` 上移除）。 |
+| `PRO_COMPRESSION_COMPACT_TOOL_ENVELOPE` | `true` | 将 `<path>/<type>/<content>` 文件读取封装折叠为单行 `# path` 标头。 |
+| `PRO_COMPRESSION_TRIM_TOOL_WHITESPACE` | `false` | 去除工具结果中的行尾空白和连续空行（默认关闭以保持编辑工具的精确匹配字符串）。 |
+| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | 保留最近 `N` 次文件读取的行号栏（`0` 表示全部去除；注意非零值会使前缀发生偏移并降低提示词缓存复用率）。 |
+| `PRO_COMPRESSION_KEEP_NUMBERED_CHUNK` | `32` | 以 `N` 次读取为步长对 `KEEP_NUMBERED_READS` 边界进行量化，以减少缓存前缀抖动。 |
+| `PRO_COMPRESSION_NORMALIZE_TOOL_OUTPUT` | `true` | 规范化非文件类工具输出，如搜索结果和统一 diff。 |
+| `PRO_COMPRESSION_NORMALIZE_COMMAND_OUTPUT` | `true` | 规范化冗余的 Shell/命令输出脚手架内容。 |
+| `PRO_COMPRESSION_SORT_TOOL_SCHEMA_KEYS` | `true` | 确定性地对工具 JSON Schema 键排序，以保持提示词缓存稳定。 |
+| `PRO_COMPRESSION_SORT_TOOLS` | `true` | 确定性地对工具定义排序，以保持提示词缓存稳定。 |
+
+### 可选的有损工具结果裁剪
+
+对于长智能体会话，您可以选择在提示词变得庞大时，将较早的文本工具结果替换为紧凑占位符（优先在上一提示词缓存周期不可用的轮次触发）：
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `PRO_COMPRESSION_PRUNE_TOOL_RESULTS` | `false` | 启用可选的旧文本工具结果有损裁剪。 |
+| `PRO_COMPRESSION_TOOL_PRUNE_TRIGGER_TOKENS` | `100000` | 触发裁剪所需的估算输入 Token 阈值。 |
+| `PRO_COMPRESSION_TOOL_PRUNE_KEEP_RESULTS` | `8` | 原样保留的最近工具结果数量。 |
+| `PRO_COMPRESSION_TOOL_PRUNE_MIN_SAVINGS_TOKENS` | `10000` | 开启新一轮裁剪周期所需的最小估算净节省 Token 数。 |
+| `PRO_COMPRESSION_TOOL_PRUNE_EXCLUDE_TOOLS` | — | 以逗号分隔的永不裁剪的工具名称 glob，例如 `memory*,web_search`。 |
+
 设置 `PRO_COMPRESSION_LEVEL=none` 可为整个网关禁用压缩。如果只针对单个请求，请发送：
 
 ```http

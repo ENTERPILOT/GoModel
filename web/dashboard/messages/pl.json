@@ -149,6 +149,23 @@
   "usage_interval_yearly": "Rocznie",
   "usage_loading": "Wczytywanie danych o zużyciu",
   "usage_title": "Analityka zużycia",
+  "usage_retention_help_label": "Pomoc dotycząca retencji",
+  "usage_retention_help": "Aby zmienić okres retencji, ustaw USAGE_RETENTION_DAYS (zmienna środowiskowa) lub usage.retention_days (config.yaml), a następnie uruchom gateway ponownie. Domyślna wartość to 90 dni; 0 przechowuje logi zużycia bezterminowo. W przypadku MongoDB po zmianie tego ustawienia zaktualizuj lub usuń istniejący indeks TTL na polu timestamp.",
+  "usage_retention_prefix_indefinite": "Logi zużycia są przechowywane przez ",
+  "usage_retention_prefix_days": "Logi zużycia są przechowywane przez ",
+  "usage_retention_indefinitely": "czas nieokreślony",
+  "usage_retention_days": [
+    {
+      "declarations": ["input count", "local count_plural = count: plural"],
+      "selectors": ["count_plural"],
+      "match": {
+        "count_plural=one": "{count} dzień",
+        "count_plural=few": "{count} dni",
+        "count_plural=many": "{count} dni",
+        "count_plural=*": "{count} dnia"
+      }
+    }
+  ],
   "usage_mode_label": "Tryb zużycia",
   "usage_filters_label": "Filtry danych o zużyciu",
   "usage_filter_model": "Filtruj według modelu",

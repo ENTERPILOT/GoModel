@@ -25,9 +25,14 @@ class PricingOverridesStore {
   modelPricingOverridesAvailable = $state(true);
 
   // editable gates the pricing override controls: the feature is on and the
-  // credential holds models:write.
+  // credential holds both models:read and models:write over the whole gateway
+  // (existing overrides must be loaded before a PUT can safely edit them).
   get editable() {
-    return this.modelPricingOverridesAvailable && access.canGlobally("models:write");
+    return (
+      this.modelPricingOverridesAvailable &&
+      access.canGlobally("models:read") &&
+      access.canGlobally("models:write")
+    );
   }
   modelPricingOverrideViews = $state([]);
   // Load and in-form errors only; mutation feedback goes through the
@@ -46,6 +51,11 @@ class PricingOverridesStore {
   modelPricingOverrideRows = $state([]);
   modelPricingOverrideForm = $state({ selector: "" });
   _modelPricingOverrideRowID = 0;
+  #fetchGeneration = 0;
+
+  get #visibleOverrideViews() {
+    return access.canGlobally("models:read") ? this.modelPricingOverrideViews : [];
+  }
 
   pricingFieldOptions() {
     return PRICE_FIELDS;
@@ -55,18 +65,25 @@ class PricingOverridesStore {
     return pricingFieldLabel(field);
   }
 
+  clear() {
+    this.#fetchGeneration++;
+    this.modelPricingOverrideViews = [];
+    this.modelPricingOverrideError = "";
+  }
+
   async fetchModelPricingOverrides() {
+    const fetchGeneration = ++this.#fetchGeneration;
     this.modelPricingOverrideError = "";
     try {
       const result = await getJSON("/admin/model-pricing-overrides", {
         label: "model pricing overrides",
       });
+      if (result.stale || fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       if (result.status === 503) {
         this.modelPricingOverridesAvailable = false;
         this.modelPricingOverrideViews = [];
-        return;
-      }
-      if (result.stale) {
         return;
       }
       this.modelPricingOverridesAvailable = true;
@@ -76,6 +93,9 @@ class PricingOverridesStore {
       }
       this.modelPricingOverrideViews = Array.isArray(result.data) ? result.data : [];
     } catch (e) {
+      if (fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       console.error("Failed to fetch model pricing overrides:", e);
       this.modelPricingOverrideViews = [];
       this.modelPricingOverrideError = m.models_pricing_load_failed();
@@ -83,7 +103,7 @@ class PricingOverridesStore {
   }
 
   findModelPricingOverrideView(selector) {
-    return findModelPricingOverrideView(this.modelPricingOverrideViews, selector);
+    return findModelPricingOverrideView(this.#visibleOverrideViews, selector);
   }
 
   hasGlobalPricingOverride() {
@@ -112,13 +132,13 @@ class PricingOverridesStore {
   }
 
   modelRowPricing(row) {
-    return modelRowPricingState(row, this.modelPricingOverrideViews).pricing;
+    return modelRowPricingState(row, this.#visibleOverrideViews).pricing;
   }
 
   // Per-field source labels (model registry, config.yaml, or the override
   // scope) matching modelRowPricing's fields.
   modelRowPricingSources(row) {
-    return modelRowPricingState(row, this.modelPricingOverrideViews).sources;
+    return modelRowPricingState(row, this.#visibleOverrideViews).sources;
   }
 
   // ---- Editor ----

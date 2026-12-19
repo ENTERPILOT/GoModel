@@ -80,6 +80,35 @@ prefix it did not observe.
 | `PRO_COMPRESSION_COMPRESS_JSON_STRUCTURE` | high preset | Enable reversible JSON-table encoding. |
 | `PRO_COMPRESSION_COMPRESS_LOG_STRUCTURE` | high preset | Enable reversible structured-log encoding. |
 
+### Normalization and tool-schema controls
+
+When `PRO_COMPRESSION_NORMALIZE=true`, you can override individual normalization passes:
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `PRO_COMPRESSION_STRIP_LINE_NUMBERS` | `true` | Replace file-read line-number gutters with a compact range header. |
+| `PRO_COMPRESSION_DROP_REASONING` | `true` | Strip replayed `reasoning_content` from chat-completions history when safe (never dropped alongside tool calls, on Anthropic `/v1/messages`, or on `/v1/responses`). |
+| `PRO_COMPRESSION_COMPACT_TOOL_ENVELOPE` | `true` | Collapse `<path>/<type>/<content>` file-read wrappers into a single `# path` header. |
+| `PRO_COMPRESSION_TRIM_TOOL_WHITESPACE` | `false` | Strip trailing whitespace and blank-line runs in tool results (off by default to keep exact edit-tool match strings). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | Preserve line-number gutters on the last `N` file reads (`0` strips all; note that non-zero values shift the prefix and reduce prompt-cache reuse). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_CHUNK` | `32` | Quantize the `KEEP_NUMBERED_READS` boundary in steps of `N` reads to limit cache-prefix churn. |
+| `PRO_COMPRESSION_NORMALIZE_TOOL_OUTPUT` | `true` | Normalize non-file tool outputs such as search results and unified diffs. |
+| `PRO_COMPRESSION_NORMALIZE_COMMAND_OUTPUT` | `true` | Normalize noisy shell/command output scaffolding. |
+| `PRO_COMPRESSION_SORT_TOOL_SCHEMA_KEYS` | `true` | Deterministically sort tool JSON schema keys for prompt-cache stability. |
+| `PRO_COMPRESSION_SORT_TOOLS` | `true` | Deterministically sort tool definitions for prompt-cache stability. |
+
+### Opt-in lossy tool-result pruning
+
+For long agentic sessions, you can opt in to replacing older textual tool results with compact placeholders once prompts grow large (preferring turns where the prior prompt-cache epoch is unavailable):
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `PRO_COMPRESSION_PRUNE_TOOL_RESULTS` | `false` | Enable opt-in lossy pruning of old textual tool results. |
+| `PRO_COMPRESSION_TOOL_PRUNE_TRIGGER_TOKENS` | `100000` | Estimated input token threshold before pruning may run. |
+| `PRO_COMPRESSION_TOOL_PRUNE_KEEP_RESULTS` | `8` | Number of most-recent tool results to keep verbatim. |
+| `PRO_COMPRESSION_TOOL_PRUNE_MIN_SAVINGS_TOKENS` | `10000` | Minimum estimated net token saving required to start a new pruned epoch. |
+| `PRO_COMPRESSION_TOOL_PRUNE_EXCLUDE_TOOLS` | — | Comma-separated tool-name globs never pruned, such as `memory*,web_search`. |
+
 Set `PRO_COMPRESSION_LEVEL=none` to disable compression for the whole
 gateway. For one request, send:
 

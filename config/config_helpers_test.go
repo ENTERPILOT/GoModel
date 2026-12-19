@@ -234,6 +234,13 @@ func TestApplyEnvOverrides(t *testing.T) {
 			},
 		},
 		{
+			name:    "ACCESS_LOG_ENABLED override",
+			envVars: map[string]string{"ACCESS_LOG_ENABLED": "true"},
+			check: func(t *testing.T, cfg *Config) {
+				assert.True(t, cfg.Server.AccessLogEnabled)
+			},
+		},
+		{
 			name:    "passthrough v1 normalization override",
 			envVars: map[string]string{"ALLOW_PASSTHROUGH_V1_ALIAS": "false"},
 			check: func(t *testing.T, cfg *Config) {

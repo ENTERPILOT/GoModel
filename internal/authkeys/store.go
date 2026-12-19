@@ -122,7 +122,10 @@ func normalizeCreateInput(input CreateInput) (CreateInput, error) {
 	input.APIAccess = access
 	input.DashboardAccess, input.PassthroughAccess = apiaccess.Flags(access)
 	if input.ExpiresAt != nil {
-		expiresAt := input.ExpiresAt.UTC()
+		// SQL stores expires_at in whole Unix seconds, so truncate before
+		// checking that the deadline lies in the future and keep the normalized
+		// whole-second value for both storage and the creation response.
+		expiresAt := input.ExpiresAt.UTC().Truncate(time.Second)
 		now := time.Now().UTC()
 		if !expiresAt.After(now) {
 			return CreateInput{}, newValidationError("expires_at must be in the future", nil)

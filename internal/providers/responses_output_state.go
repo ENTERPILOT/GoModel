@@ -64,6 +64,8 @@ type ResponsesOutputEventState struct {
 	// state no longer tracks (image_generation_call items, and message items
 	// set aside for a new one), for the terminal output.
 	closedItems []indexedOutputItem
+	// toolNames restores namespaced function-call names flattened for chat.
+	toolNames *ResponsesToolNameMap
 }
 
 // indexedOutputItem is a rendered output item and its output_index.
@@ -82,8 +84,8 @@ func finalStatusOrCompleted(status string) string {
 }
 
 // NewResponsesOutputEventState creates a new Responses output-item state manager.
-func NewResponsesOutputEventState(responseID string) *ResponsesOutputEventState {
-	return &ResponsesOutputEventState{responseID: responseID}
+func NewResponsesOutputEventState(responseID string, toolNames ...*ResponsesToolNameMap) *ResponsesOutputEventState {
+	return &ResponsesOutputEventState{responseID: responseID, toolNames: firstToolNames(toolNames)}
 }
 
 // WriteEvent renders one SSE event in Responses API format, stamping it with
@@ -601,13 +603,17 @@ func (s *ResponsesOutputEventState) RenderToolCallItem(state *ResponsesOutputToo
 	if includePlaceholder {
 		arguments = s.ToolCallArguments(state)
 	}
+	name, namespace := responsesToolCallName(state.Name, s.toolNames)
 	item := map[string]any{
 		"id":        state.ItemID,
 		"type":      "function_call",
 		"status":    status,
 		"call_id":   state.CallID,
-		"name":      state.Name,
+		"name":      name,
 		"arguments": arguments,
+	}
+	if namespace != "" {
+		item["namespace"] = namespace
 	}
 	if len(state.ExtraContent) > 0 {
 		item["extra_content"] = state.ExtraContent

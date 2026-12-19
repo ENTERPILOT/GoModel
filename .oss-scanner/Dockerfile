@@ -4,7 +4,7 @@
 #
 # Dependabot bumps both images with the root Dockerfile. Keep Go at the go.mod version (the golang image sets
 # GOTOOLCHAIN=local, so an older image fails the build) and Node at the version CI uses.
-FROM node:22.23.5-bookworm AS node
+FROM node:22.24.0-bookworm AS node
 
 FROM golang:1.27.5-bookworm
 

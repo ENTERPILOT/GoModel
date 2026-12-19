@@ -17,6 +17,7 @@ type PassthroughRequest struct {
 	// before it could prove whether this opaque request streams.
 	StreamUncertain bool
 	Body            io.ReadCloser
+	ContentLength   int64 // Positive only when the parsed request body length is known.
 	Headers         http.Header
 	ProviderName    string // optional: concrete configured provider instance name for name-based routing
 }

@@ -15060,6 +15060,9 @@
           "USAGE_PRICING_RECALCULATION_ENABLED": {
             "type": "string"
           },
+          "USAGE_RETENTION_DAYS": {
+            "type": "string"
+          },
           "USER_PATH_HEADER": {
             "description": "UserPathHeader is the canonical name of the inbound header the gateway\nreads user paths from (server.user_path_header), so the Playground sends\nthe header this deployment actually honors.",
             "type": "string"

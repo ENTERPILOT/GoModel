@@ -2,7 +2,7 @@
     "$schema": "https://mintlify.com/docs.json",
     "theme": "maple",
     "name": "GoModel",
-    "description": "GoModel is an open-source, OpenAI-compatible AI gateway that routes requests to any LLM provider, with failover, budgets, rate limits, caching, and usage tracking.",
+    "description": "GoModel is an open-source AI gateway for agents and apps. Route coding agents like Claude Code and Codex, your own agents, and OpenAI- or Anthropic-compatible SDKs to any LLM provider, with failover, budgets, rate limits, caching, and usage tracking.",
     "logo": {
         "light": "/wordmark-light.svg",
         "dark": "/wordmark-dark.svg"
@@ -250,7 +250,8 @@
                                 "group": "Getting Started",
                                 "icon": "rocket",
                                 "pages": [
-                                    "getting-started/quickstart"
+                                    "getting-started/quickstart",
+                                    "getting-started/authentication"
                                 ]
                             },
                             {
@@ -284,6 +285,7 @@
                                     "pro/saml",
                                     "pro/google-workspace-sso",
                                     "pro/intelligent-routing",
+                                    "pro/billing",
                                     "pro/egress",
                                     "pro/vaults"
                                 ]
@@ -321,7 +323,9 @@
                                     "advanced/systemone-api",
                                     "advanced/extra-content",
                                     "advanced/audio-api",
+                                    "advanced/realtime-api",
                                     "advanced/images-api",
+                                    "advanced/batches-and-files",
                                     "advanced/moderations-api",
                                     "advanced/usage-api",
                                     "advanced/guardrails",
@@ -351,6 +355,7 @@
                         "icon": "compass",
                         "pages": [
                             "guides/production",
+                            "guides/helm",
                             "guides/updating",
                             "guides/exporting-config",
                             "guides/migrate-from-litellm",
@@ -360,6 +365,7 @@
                             "guides/n8n",
                             "guides/openwebui",
                             "guides/librechat",
+                            "guides/comfyui",
                             {
                                 "group": "AI coding harnesses",
                                 "icon": "terminal",
@@ -367,6 +373,7 @@
                                     "guides/claude-code",
                                     "guides/codex",
                                     "guides/cursor",
+                                    "guides/antigravity",
                                     "guides/kimi-code-cli",
                                     "guides/oh-my-pi",
                                     "guides/opencode",
@@ -405,12 +412,14 @@
                             "providers/sglang",
                             "providers/vllm",
                             "providers/llamacpp",
+                            "providers/omlx",
                             "providers/llmd",
                             "providers/multiple-ollama",
                             "providers/kimicode",
                             "providers/hetzner",
                             "providers/edenai",
                             "providers/mistral",
+                            "providers/nvidia-nim",
                             {
                                 "group": "Cloud Platforms",
                                 "icon": "cloud",
@@ -445,7 +454,8 @@
                                 "group": "Erste Schritte",
                                 "icon": "rocket",
                                 "pages": [
-                                    "de/getting-started/quickstart"
+                                    "de/getting-started/quickstart",
+                                    "de/getting-started/authentication"
                                 ]
                             },
                             {
@@ -479,6 +489,7 @@
                                     "de/pro/saml",
                                     "de/pro/google-workspace-sso",
                                     "de/pro/intelligent-routing",
+                                    "de/pro/billing",
                                     "de/pro/egress",
                                     "de/pro/vaults"
                                 ]
@@ -516,7 +527,9 @@
                                     "de/advanced/systemone-api",
                                     "de/advanced/extra-content",
                                     "de/advanced/audio-api",
+                                    "de/advanced/realtime-api",
                                     "de/advanced/images-api",
+                                    "de/advanced/batches-and-files",
                                     "de/advanced/moderations-api",
                                     "de/advanced/usage-api",
                                     "de/advanced/guardrails",
@@ -546,6 +559,7 @@
                         "icon": "compass",
                         "pages": [
                             "de/guides/production",
+                            "de/guides/helm",
                             "de/guides/updating",
                             "de/guides/exporting-config",
                             "de/guides/migrate-from-litellm",
@@ -555,6 +569,7 @@
                             "de/guides/n8n",
                             "de/guides/openwebui",
                             "de/guides/librechat",
+                            "de/guides/comfyui",
                             {
                                 "group": "KI-Coding-Tools",
                                 "icon": "terminal",
@@ -562,6 +577,7 @@
                                     "de/guides/claude-code",
                                     "de/guides/codex",
                                     "de/guides/cursor",
+                                    "de/guides/antigravity",
                                     "de/guides/kimi-code-cli",
                                     "de/guides/oh-my-pi",
                                     "de/guides/opencode",
@@ -600,12 +616,14 @@
                             "de/providers/sglang",
                             "de/providers/vllm",
                             "de/providers/llamacpp",
+                            "de/providers/omlx",
                             "de/providers/llmd",
                             "de/providers/multiple-ollama",
                             "de/providers/kimicode",
                             "de/providers/hetzner",
                             "de/providers/edenai",
                             "de/providers/mistral",
+                            "de/providers/nvidia-nim",
                             {
                                 "group": "Cloud-Plattformen",
                                 "icon": "cloud",
@@ -632,7 +650,8 @@
                                 "group": "入门",
                                 "icon": "rocket",
                                 "pages": [
-                                    "zh/getting-started/quickstart"
+                                    "zh/getting-started/quickstart",
+                                    "zh/getting-started/authentication"
                                 ]
                             },
                             {
@@ -666,6 +685,7 @@
                                     "zh/pro/saml",
                                     "zh/pro/google-workspace-sso",
                                     "zh/pro/intelligent-routing",
+                                    "zh/pro/billing",
                                     "zh/pro/egress",
                                     "zh/pro/vaults"
                                 ]
@@ -703,7 +723,9 @@
                                     "zh/advanced/systemone-api",
                                     "zh/advanced/extra-content",
                                     "zh/advanced/audio-api",
+                                    "zh/advanced/realtime-api",
                                     "zh/advanced/images-api",
+                                    "zh/advanced/batches-and-files",
                                     "zh/advanced/moderations-api",
                                     "zh/advanced/usage-api",
                                     "zh/advanced/guardrails",
@@ -733,6 +755,7 @@
                         "icon": "compass",
                         "pages": [
                             "zh/guides/production",
+                            "zh/guides/helm",
                             "zh/guides/updating",
                             "zh/guides/exporting-config",
                             "zh/guides/migrate-from-litellm",
@@ -742,6 +765,7 @@
                             "zh/guides/n8n",
                             "zh/guides/openwebui",
                             "zh/guides/librechat",
+                            "zh/guides/comfyui",
                             {
                                 "group": "AI 编程工具",
                                 "icon": "terminal",
@@ -749,6 +773,7 @@
                                     "zh/guides/claude-code",
                                     "zh/guides/codex",
                                     "zh/guides/cursor",
+                                    "zh/guides/antigravity",
                                     "zh/guides/kimi-code-cli",
                                     "zh/guides/oh-my-pi",
                                     "zh/guides/opencode",
@@ -787,12 +812,14 @@
                             "zh/providers/sglang",
                             "zh/providers/vllm",
                             "zh/providers/llamacpp",
+                            "zh/providers/omlx",
                             "zh/providers/llmd",
                             "zh/providers/multiple-ollama",
                             "zh/providers/kimicode",
                             "zh/providers/hetzner",
                             "zh/providers/edenai",
                             "zh/providers/mistral",
+                            "zh/providers/nvidia-nim",
                             {
                                 "group": "云平台",
                                 "icon": "cloud",
@@ -819,7 +846,8 @@
                                 "group": "Pierwsze kroki",
                                 "icon": "rocket",
                                 "pages": [
-                                    "pl/getting-started/quickstart"
+                                    "pl/getting-started/quickstart",
+                                    "pl/getting-started/authentication"
                                 ]
                             },
                             {
@@ -853,6 +881,7 @@
                                     "pl/pro/saml",
                                     "pl/pro/google-workspace-sso",
                                     "pl/pro/intelligent-routing",
+                                    "pl/pro/billing",
                                     "pl/pro/egress",
                                     "pl/pro/vaults"
                                 ]
@@ -890,7 +919,9 @@
                                     "pl/advanced/systemone-api",
                                     "pl/advanced/extra-content",
                                     "pl/advanced/audio-api",
+                                    "pl/advanced/realtime-api",
                                     "pl/advanced/images-api",
+                                    "pl/advanced/batches-and-files",
                                     "pl/advanced/moderations-api",
                                     "pl/advanced/usage-api",
                                     "pl/advanced/guardrails",
@@ -920,6 +951,7 @@
                         "icon": "compass",
                         "pages": [
                             "pl/guides/production",
+                            "pl/guides/helm",
                             "pl/guides/updating",
                             "pl/guides/exporting-config",
                             "pl/guides/migrate-from-litellm",
@@ -929,6 +961,7 @@
                             "pl/guides/n8n",
                             "pl/guides/openwebui",
                             "pl/guides/librechat",
+                            "pl/guides/comfyui",
                             {
                                 "group": "Narzędzia AI do programowania",
                                 "icon": "terminal",
@@ -936,6 +969,7 @@
                                     "pl/guides/claude-code",
                                     "pl/guides/codex",
                                     "pl/guides/cursor",
+                                    "pl/guides/antigravity",
                                     "pl/guides/kimi-code-cli",
                                     "pl/guides/oh-my-pi",
                                     "pl/guides/opencode",
@@ -974,12 +1008,14 @@
                             "pl/providers/sglang",
                             "pl/providers/vllm",
                             "pl/providers/llamacpp",
+                            "pl/providers/omlx",
                             "pl/providers/llmd",
                             "pl/providers/multiple-ollama",
                             "pl/providers/kimicode",
                             "pl/providers/hetzner",
                             "pl/providers/edenai",
                             "pl/providers/mistral",
+                            "pl/providers/nvidia-nim",
                             {
                                 "group": "Platformy chmurowe",
                                 "icon": "cloud",

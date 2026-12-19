@@ -45,6 +45,7 @@ type Registry struct {
 	publicPaths     []string
 	routeEngines    []RouteEngine
 	proxySelector   ProxySelector
+	keyPolicy       KeyPolicy
 	dashboardAssets fs.FS
 	settings        []RuntimeSetting
 	authenticators  []RequestAuthenticator
@@ -283,6 +284,25 @@ func (r *Registry) ProxySelector() ProxySelector {
 	return r.proxySelector
 }
 
+// RegisterKeyPolicy installs the key policy consulted when an
+// extension-authenticated caller creates a managed auth key. Only one policy
+// can be active; a later registration replaces an earlier one.
+func (r *Registry) RegisterKeyPolicy(policy KeyPolicy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if isNilValue(policy) {
+		policy = nil
+	}
+	r.keyPolicy = policy
+}
+
+// KeyPolicy returns the registered key policy, or nil.
+func (r *Registry) KeyPolicy() KeyPolicy {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.keyPolicy
+}
+
 // Rewriters returns a defensive copy of the registered rewriters.
 func (r *Registry) Rewriters() []RequestRewriter {
 	r.mu.Lock()
@@ -376,6 +396,9 @@ func RegisterRouteEngine(engine RouteEngine) { Default.RegisterRouteEngine(engin
 
 // RegisterProxySelector installs a proxy selector on the Default registry.
 func RegisterProxySelector(sel ProxySelector) { Default.RegisterProxySelector(sel) }
+
+// RegisterKeyPolicy installs a key policy on the Default registry.
+func RegisterKeyPolicy(policy KeyPolicy) { Default.RegisterKeyPolicy(policy) }
 
 // RegisterSetting registers a runtime setting on the Default registry.
 func RegisterSetting(setting RuntimeSetting) { Default.RegisterSetting(setting) }

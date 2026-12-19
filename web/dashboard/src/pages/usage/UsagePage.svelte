@@ -3,6 +3,7 @@
   // (deep link /admin/dashboard/usage/costs).
   import { untrack } from "svelte";
   import DatePicker from "$lib/components/molecules/DatePicker.svelte";
+  import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import SegmentedControl from "$lib/components/atoms/SegmentedControl.svelte";
   import { auth } from "$lib/stores/auth.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
@@ -19,10 +20,19 @@
   import UsageLog from "./UsageLog.svelte";
   import ExportInvoiceButton from "./ExportInvoiceButton.svelte";
   import { invoiceExportVisible } from "./usage-invoice.js";
+  import {
+    usageRetentionHighlight,
+    usageRetentionPrefix,
+    usageRetentionText,
+  } from "./usage-helpers.js";
   import * as m from "$lib/paraglide/messages.js";
 
   const PAGE = "usage";
   let seenHistoryTick = 0;
+
+  const retentionRaw = $derived(
+    runtimeConfig.config && runtimeConfig.config.USAGE_RETENTION_DAYS,
+  );
 
   // Re-fetch when the page becomes active, the API key changes or the user
   // goes back/forward (the URL then holds another view). Live
@@ -55,7 +65,25 @@
 
 <div class="page-with-sticky-date">
   <div class="page-header date-range-page-header">
-    <h2>{m.usage_title()}</h2>
+    <div class="inline-help-section">
+      <h2>{m.usage_title()}</h2>
+      {#if usageRetentionText(retentionRaw)}
+        <InlineHelpSection
+          copyId="usage-retention-help-copy"
+          label={m.usage_retention_help_label()}
+          text={m.usage_retention_help()}
+        >
+          {#snippet title()}
+            <p class="usage-retention-note">
+              {usageRetentionPrefix(retentionRaw)}<span
+                class="usage-retention-highlight"
+                >{usageRetentionHighlight(retentionRaw)}</span
+              >.
+            </p>
+          {/snippet}
+        </InlineHelpSection>
+      {/if}
+    </div>
   </div>
   <!-- The mode toggle lives in the sticky bar so it stays reachable while
        scrolling, like the date range it changes the meaning of. -->
@@ -104,6 +132,16 @@
 </div>
 
 <style>
+  .usage-retention-note {
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .usage-retention-highlight {
+    color: var(--text);
+    font-weight: 600;
+  }
+
   /* Usage page: the Tokens/Costs toggle shares the sticky bar with the date
      picker so both stay reachable while scrolling. */
   .usage-sticky-controls {
