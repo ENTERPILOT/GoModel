@@ -226,6 +226,9 @@ func TestUsableSessionID(t *testing.T) {
 	assert.Equal(t, "short", usableSessionID("short"))
 	assert.Equal(t, "", usableSessionID(strings.Repeat("a", maxSessionIDLen+1)))
 	assert.Equal(t, strings.Repeat("a", maxSessionIDLen), usableSessionID(strings.Repeat("a", maxSessionIDLen)))
+	assert.Equal(t, "", usableSessionID("bad	value"), "control characters are not printable ASCII")
+	assert.Equal(t, "", usableSessionID("bad\x7fvalue"), "DEL is not printable ASCII")
+	assert.Equal(t, "", usableSessionID("séssion"), "non-ASCII is not printable ASCII")
 }
 
 // TestRequestHeaders_OversizedInboundSessionFallsThrough proves an

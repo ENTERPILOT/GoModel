@@ -137,10 +137,17 @@ func sessionID(ctx context.Context) string {
 // ("Any printable ASCII text up to 256 characters").
 const maxSessionIDLen = 256
 
-// usableSessionID reports whether id fits Command Code's length limit.
+// usableSessionID reports whether id fits Command Code's requirement:
+// printable ASCII of at most 256 characters. A value outside that set
+// is dropped, falling through to the next source.
 func usableSessionID(id string) string {
 	if len(id) > maxSessionIDLen {
 		return ""
+	}
+	for _, r := range id {
+		if r < 0x20 || r > 0x7e {
+			return ""
+		}
 	}
 	return id
 }

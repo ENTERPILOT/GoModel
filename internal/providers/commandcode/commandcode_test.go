@@ -117,6 +117,7 @@ func TestMessagesModels_EnvOverride(t *testing.T) {
 // generation, while open models stay on /chat/completions — including the
 // three open models Command Code also serves on /messages.
 func TestUsesMessages_DefaultPrefixRule(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "")
 	p := newTestProvider("", nil)
 
 	for _, model := range []string{

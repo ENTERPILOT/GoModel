@@ -33,8 +33,9 @@ type User struct {
 	// path may send upstream, one of requestparams.ReasoningEffortLevels.
 	// The lowest ceiling between the path and the root applies. A model that
 	// cannot reason below a minimum level keeps that minimum (at CommandCode
-	// under any such ceiling a lowered "none" lands on the adapter's floor,
-	// never on upstream "off"), and batches and /p/ passthrough are not capped.
+	// a "none" ceiling lands on the adapter's floor, never on upstream
+	// "off"; an explicit client "none" under a higher ceiling keeps its
+	// meaning), and batches and /p/ passthrough are not capped.
 	MaxReasoningEffort string `json:"max_reasoning_effort,omitempty" bson:"max_reasoning_effort,omitempty"`
 	// MaxOutputTokens is the highest output token limit requests under this
 	// path may send upstream, and the limit of a request that sends none;

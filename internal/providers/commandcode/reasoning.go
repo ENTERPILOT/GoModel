@@ -124,25 +124,31 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	sent := upstreamEffort(req, defaultEffort)
 	limit := requestparams.EffortRank(ceiling)
-	// Under an effort ceiling the gateway itself lowered this request, so
-	// a GoModel "none" here is the gateway's floor, not the client's
-	// explicit choice: it must never become upstream "off" (glm/ember/kimi
-	// refuse it). Clamp it to the adapter's floor level instead — same
-	// result the injected default gives ("low"). The floor keys on the
-	// raw effort, not the normalized "off", so an explicit client "off"
-	// (raw "off") is never floored. Without a ceiling (handled above by
-	// the empty-check) a client "none" does become "off".
-	if raw := rawEffort(req); strings.EqualFold(strings.TrimSpace(raw), "none") && sent == "off" {
-		adapted := *req
-		if req.Reasoning != nil {
-			reasoning := *req.Reasoning
-			reasoning.Effort = effortLevels[0]
-			adapted.Reasoning = &reasoning
-		} else {
-			adapted.Reasoning = &core.Reasoning{Effort: effortLevels[0]}
+	// Only a "none" ceiling floors a client "none": the gateway rewrites
+	// a request that exceeds a "none" ceiling to "none" itself (see
+	// gateway efforts), so that "none" is the gateway's floor, not the
+	// client's choice, and it must never become upstream "off"
+	// (glm/ember/kimi refuse it) — clamp it to the adapter's floor level
+	// instead, the same result the injected default gives ("low"). The
+	// floor keys on the raw effort, not the normalized "off", so an
+	// explicit client "off" (raw "off") is never floored. Under any
+	// other ceiling the gateway leaves an explicit client "none"
+	// ("thinking off") untouched, so it keeps its meaning and maps to
+	// "off" for the upstream to judge; without a ceiling (handled above
+	// by the empty-check) the same applies.
+	if strings.EqualFold(ceiling, "none") {
+		if raw := rawEffort(req); strings.EqualFold(strings.TrimSpace(raw), "none") && sent == "off" {
+			adapted := *req
+			if req.Reasoning != nil {
+				reasoning := *req.Reasoning
+				reasoning.Effort = effortLevels[0]
+				adapted.Reasoning = &reasoning
+			} else {
+				adapted.Reasoning = &core.Reasoning{Effort: effortLevels[0]}
+			}
+			adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
+			return &adapted
 		}
-		adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
-		return &adapted
 	}
 	// upstreamEffort already normalizes the nested and flat shapes
 	// ("none"→"off"), so a within-ceiling normalized effort needs no

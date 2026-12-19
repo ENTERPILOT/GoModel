@@ -90,6 +90,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	baseURL := providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL)
 	headers := requestHeaders(loadSessionHeaderEnabled(), loadZDREnabled())
 	defaultEffort := loadDefaultReasoningEffort()
+	messagesModels := loadMessagesModels()
 	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers, defaultEffort))
 	// opts carries the shared keyring, so the /messages client rotates in
 	// step with the chat client above rather than pinning the primary key.
@@ -100,8 +101,8 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	return &Provider{
 		ChatCompatible: chat,
 		messages:       messages,
-		messagesModels: loadMessagesModels(),
-		messagesPrefix: messagesPrefixes(loadMessagesModels()),
+		messagesModels: messagesModels,
+		messagesPrefix: messagesPrefixes(messagesModels),
 		headers:        headers,
 		defaultEffort:  defaultEffort,
 	}
