@@ -226,8 +226,10 @@ in YAML.
 `OPENAI_CIRCUIT_BREAKER_ENABLED=false` or `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`.
 The provider-specific value overrides YAML for the matching provider. For a
 differently named YAML provider, a bare variable only fills fields not set in
-YAML. Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid
-values fail startup.
+YAML. If multiple same-type YAML providers exist and none is named after its
+type, the bare variable applies to none and GoModel logs a warning; a suffixed
+variable targets one provider. Values use Go boolean syntax (`true`/`false`,
+`1`/`0`, `t`/`f`); invalid values fail startup.
 
 ## YAML
 
