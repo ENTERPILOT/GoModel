@@ -53,6 +53,7 @@ type lookupCaps struct {
 	slashModels             slashModelIndexer
 	modelInfo               modelInfoLookup
 	selectorModelInfo       selectorModelInfoLookup
+	unlistedResolver        unlistedModelResolver
 	refresher               providerModelRefresher
 }
 
@@ -71,6 +72,7 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.slashModels, _ = lookup.(slashModelIndexer)
 	caps.modelInfo, _ = lookup.(modelInfoLookup)
 	caps.selectorModelInfo, _ = lookup.(selectorModelInfoLookup)
+	caps.unlistedResolver, _ = lookup.(unlistedModelResolver)
 	caps.refresher, _ = lookup.(providerModelRefresher)
 	return caps
 }
@@ -150,6 +152,10 @@ func (r *Router) selectorModel(selector core.ModelSelector) (info *ModelInfo, ok
 		return nil, false
 	}
 	return r.caps.selectorModelInfo.GetModelForSelector(selector), true
+}
+
+type unlistedModelResolver interface {
+	ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool)
 }
 
 type providerModelRefresher interface {

@@ -219,6 +219,17 @@ func (r *Router) LookupModel(model string) (*core.Model, bool) {
 	return &cloned, true
 }
 
+// ResolveUnlistedModel maps an unlisted model selector to the concrete
+// provider instance and provider type that accepts it under its configured
+// inventory policy, or returns ok=false when the lookup does not support
+// unlisted models or rejects the selector.
+func (r *Router) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	if r.caps.unlistedResolver == nil {
+		return core.ModelSelector{}, "", false
+	}
+	return r.caps.unlistedResolver.ResolveUnlistedModel(selector)
+}
+
 // ProviderNamesForType lists the configured provider instance names of one
 // type, sorted, or nil when the lookup cannot enumerate its providers.
 func (r *Router) ProviderNamesForType(providerType string) []string {

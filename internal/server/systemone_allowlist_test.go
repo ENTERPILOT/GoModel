@@ -1,0 +1,151 @@
+package server
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"sync"
+	"testing"
+
+	"github.com/goccy/go-json"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/jev"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
+	"github.com/enterpilot/gomodel/internal/virtualmodels"
+)
+
+type jevAllowlistFixture struct {
+	registry   *providers.ModelRegistry
+	handler    *Handler
+	internal   *InternalDecisionsExecutor
+	mu         sync.Mutex
+	seenModels []string
+}
+
+func newJevAllowlistFixture(t *testing.T, models []string, mode config.ConfiguredProviderModelsMode, filter config.ModelFilter) *jevAllowlistFixture {
+	t.Helper()
+	f := &jevAllowlistFixture{}
+	srv, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/v1/models": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"models":[{"id":"clef-2:35b-a3b"},{"id":"clef:27b"}]}`)
+		},
+		"/v1/systemone": func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			var payload struct{ Model string }
+			_ = json.Unmarshal(raw, &payload)
+			f.mu.Lock()
+			f.seenModels = append(f.seenModels, payload.Model)
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"`+payload.Model+`","answers":{"refund":{"type":"noul","noul":0.95}},"usage":{"input_tokens":20,"output_tokens":5}}`)
+		},
+	})
+
+	registry := providers.NewModelRegistry()
+	registry.RegisterProviderWithNameAndType(jev.New(providers.ProviderConfig{BaseURL: srv.URL}, providers.ProviderOptions{}), "jev", "jev")
+	registry.SetProviderConfiguredModels("jev", models)
+	registry.SetProviderModelsMode("jev", mode)
+	registry.SetProviderModelFilter("jev", filter)
+	require.NoError(t, registry.Initialize(context.Background()))
+
+	router, err := providers.NewRouter(registry)
+	require.NoError(t, err)
+	f.registry = registry
+	f.handler = NewHandler(router, nil, nil, nil)
+	f.internal = NewInternalDecisionsExecutor(router, InternalChatCompletionExecutorConfig{})
+	return f
+}
+
+func (f *jevAllowlistFixture) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.seenModels...)
+}
+
+// Regression test for #1829: a jev provider with models_mode: allowlist (or
+// default inherited allowlist) must reject unlisted models with 404
+// model_not_found across /v1/systemone, /v1/decisions, internal decisions, and
+// virtual models without forwarding upstream.
+func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
+	t.Run("allowlist blocks unlisted across all decision surfaces", func(t *testing.T) {
+		for _, mode := range []config.ConfiguredProviderModelsMode{config.ConfiguredProviderModelsModeAllowlist, ""} {
+			f := newJevAllowlistFixture(t, []string{"clef-2:35b-a3b"}, mode, config.ModelFilter{})
+
+			for _, model := range []string{"clef-2:35b-a3b", "jev/clef-2:35b-a3b"} {
+				c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest(model))
+				require.NoError(t, f.handler.SystemOne(c))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+				c, rec = echotest.Post(t, "/v1/decisions", decisionBody(model))
+				require.NoError(t, f.handler.Decisions(c))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			}
+			require.Len(t, f.calls(), 4)
+
+			for _, model := range []string{"clef:27b", "jev/clef:27b", "jev-1.13.0"} {
+				c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest(model))
+				require.NoError(t, f.handler.SystemOne(c))
+				assert.Equal(t, http.StatusNotFound, rec.Code)
+				assert.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
+
+				c, rec = echotest.Post(t, "/v1/decisions", decisionBody(model))
+				require.NoError(t, f.handler.Decisions(c))
+				assert.Equal(t, http.StatusNotFound, rec.Code)
+				assert.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
+
+				_, err := f.internal.Decide(pluginContext(), []byte(decisionBody(model)))
+				var gwErr *core.GatewayError
+				require.ErrorAs(t, err, &gwErr)
+				assert.Equal(t, http.StatusNotFound, gwErr.StatusCode)
+				require.NotNil(t, gwErr.Code)
+				assert.Equal(t, "model_not_found", *gwErr.Code)
+			}
+			assert.Len(t, f.calls(), 4, "disallowed unlisted models must never reach upstream")
+
+			vmSvc, err := virtualmodels.NewService(newAliasesTestStore(), f.registry, true)
+			require.NoError(t, err)
+			err = vmSvc.Upsert(context.Background(), virtualmodels.VirtualModel{
+				Source:  "disallowed-pinned",
+				Targets: []virtualmodels.Target{{Model: "jev/clef:27b"}},
+				Enabled: true,
+			})
+			require.ErrorContains(t, err, "clef:27b")
+		}
+	})
+
+	t.Run("unrestricted modes preserve unlisted routing and model_filter blocks excluded", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			models []string
+			mode   config.ConfiguredProviderModelsMode
+			filter config.ModelFilter
+			model  string
+			want   int
+		}{
+			{"empty models keeps pinned versions", nil, "", config.ModelFilter{}, "jev-1.13.0", http.StatusOK},
+			{"merge keeps pinned versions", []string{"clef-2:35b-a3b"}, config.ConfiguredProviderModelsModeMerge, config.ModelFilter{}, "jev-1.13.0", http.StatusOK},
+			{"fallback keeps pinned versions", []string{"clef-2:35b-a3b"}, config.ConfiguredProviderModelsModeFallback, config.ModelFilter{}, "jev-1.13.0", http.StatusOK},
+			{"model_filter excludes model", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}, "clef:27b", http.StatusNotFound},
+			{"model_filter allows non-excluded", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}, "clef-2:35b-a3b", http.StatusOK},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newJevAllowlistFixture(t, tc.models, tc.mode, tc.filter)
+				c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest(tc.model))
+				require.NoError(t, f.handler.SystemOne(c))
+				assert.Equal(t, tc.want, rec.Code, rec.Body.String())
+				if tc.want == http.StatusNotFound {
+					assert.Empty(t, f.calls())
+				} else {
+					assert.Equal(t, []string{tc.model}, f.calls())
+				}
+			})
+		}
+	})
+}

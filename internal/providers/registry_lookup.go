@@ -3,6 +3,7 @@ package providers
 import (
 	"strings"
 
+	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
@@ -208,26 +209,102 @@ func (r *ModelRegistry) ModelAvailable(model string) bool {
 	return !r.providerRuntime[info.ProviderName].inventoryStale
 }
 
+func acceptsUnlisted(provider core.Provider) bool {
+	acceptor, ok := provider.(core.UnlistedModelAcceptor)
+	return ok && acceptor.AcceptsUnlistedModels()
+}
+
+// providerAcceptsUnlistedModelLocked reports whether provider may serve
+// modelID when the routable catalog does not list it, honoring
+// core.UnlistedModelAcceptor, models_mode allowlist, and model_filter.
+// Caller must hold r.mu.
+func (r *ModelRegistry) providerAcceptsUnlistedModelLocked(provider core.Provider, providerName, modelID string) bool {
+	if !acceptsUnlisted(provider) || providerName == "" || modelID == "" {
+		return false
+	}
+	if len(r.configuredProviderModels[providerName]) > 0 &&
+		r.providerModelsModeLocked(providerName) == config.ConfiguredProviderModelsModeAllowlist {
+		return false
+	}
+	if filter, filtered := r.providerModelFilters[providerName]; filtered {
+		if _, discovered := r.discoveredByProvider[providerName][modelID]; discovered {
+			_, published := r.modelsByProvider[providerName][modelID]
+			return published
+		}
+		return filter.keep(core.Model{ID: modelID})
+	}
+	return true
+}
+
+// unlistedTargetLocked finds the unique candidate provider for providerSegment:
+// an exact instance name, else the first provider of that type, else (when
+// empty) the sole registered core.UnlistedModelAcceptor. Multiple acceptors
+// stay ambiguous for bare names so a model dropped from one allowlist never
+// silently routes to another. Caller must hold r.mu.
+func (r *ModelRegistry) unlistedTargetLocked(providerSegment string) core.Provider {
+	if providerSegment == "" {
+		var sole core.Provider
+		for _, provider := range r.providers {
+			if !acceptsUnlisted(provider) {
+				continue
+			}
+			if sole != nil {
+				return nil
+			}
+			sole = provider
+		}
+		return sole
+	}
+	var byType core.Provider
+	for _, provider := range r.providers {
+		if r.providerNames[provider] == providerSegment {
+			return provider
+		}
+		if byType == nil && r.providerTypes[provider] == providerSegment {
+			byType = provider
+		}
+	}
+	return byType
+}
+
 // AcceptsUnlistedModel reports whether a provider-qualified model the catalog
-// does not list can still be served, because its provider accepts IDs it does
-// not list (see core.UnlistedModelAcceptor) and its inventory is fresh. A bare
-// name never qualifies: it does not say which provider to use.
+// does not list can still be served under the provider's inventory policy and
+// fresh inventory. A bare name never qualifies.
 func (r *ModelRegistry) AcceptsUnlistedModel(model string) bool {
-	providerName, _ := splitModelSelector(strings.TrimSpace(model))
-	if providerName == "" {
+	providerName, modelID := splitModelSelector(strings.TrimSpace(model))
+	if providerName == "" || modelID == "" {
 		return false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	for _, provider := range r.providers {
-		if r.providerNames[provider] != providerName {
-			continue
+		if r.providerNames[provider] == providerName {
+			return !r.providerRuntime[providerName].inventoryStale &&
+				r.providerAcceptsUnlistedModelLocked(provider, providerName, modelID)
 		}
-		acceptor, ok := provider.(core.UnlistedModelAcceptor)
-		return ok && acceptor.AcceptsUnlistedModels() && !r.providerRuntime[providerName].inventoryStale
 	}
 	return false
+}
+
+// ResolveUnlistedModel maps an unlisted model selector to the concrete
+// provider instance and provider type that accepts it under its configured
+// inventory policy (models_mode allowlist and model_filter).
+func (r *ModelRegistry) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	providerSegment := strings.TrimSpace(selector.Provider)
+	modelID := strings.TrimSpace(selector.Model)
+	if modelID == "" {
+		return core.ModelSelector{}, "", false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	provider := r.unlistedTargetLocked(providerSegment)
+	providerName := r.providerNames[provider]
+	if !r.providerAcceptsUnlistedModelLocked(provider, providerName, modelID) {
+		return core.ModelSelector{}, "", false
+	}
+	return core.ModelSelector{Provider: providerName, Model: modelID}, r.providerTypes[provider], true
 }
 
 // GetProviderType returns the provider type string for the given model.

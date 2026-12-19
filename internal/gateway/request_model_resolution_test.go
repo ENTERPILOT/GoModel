@@ -434,3 +434,122 @@ func TestResolveExecutionRouteReturnsVirtualModelPath(t *testing.T) {
 	assert.Equal(t, "openai/gpt-4o", selector.QualifiedModel())
 	assert.Equal(t, []string{"team", "smart"}, route)
 }
+
+type unlistedRequestRefreshProvider struct {
+	*requestRefreshProvider
+	unlisted      map[string]core.ModelSelector
+	unlistedCalls int
+}
+
+func (p *unlistedRequestRefreshProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	p.unlistedCalls++
+	sel, ok := p.unlisted[selector.QualifiedModel()]
+	return sel, "jev", ok
+}
+
+type testUnlistedResolver struct {
+	base    *requestRefreshProvider
+	calls   int
+	recover map[string]core.ModelSelector
+}
+
+func (r *testUnlistedResolver) ResolveModel(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	r.calls++
+	if target, ok := r.recover[requested.Model]; ok && r.base.refreshCalls > 0 {
+		return target, true, nil
+	}
+	sel, err := requested.Normalize()
+	return sel, false, err
+}
+
+func (r *testUnlistedResolver) ResolveRefreshTarget(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	target, ok := r.recover[requested.Model]
+	return target, ok, nil
+}
+
+type rejectingModelAuthorizer struct{ err error }
+
+func (a rejectingModelAuthorizer) ValidateModelAccess(context.Context, core.RequestedModelSelector, core.ModelSelector) error {
+	return a.err
+}
+func (a rejectingModelAuthorizer) ValidateProviderAccess(context.Context, string) error { return a.err }
+func (a rejectingModelAuthorizer) AllowsModel(context.Context, core.RequestedModelSelector, core.ModelSelector) bool {
+	return false
+}
+func (a rejectingModelAuthorizer) FilterPublicModels(_ context.Context, m []core.Model) []core.Model {
+	return m
+}
+
+func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
+	t.Run("accepts unlisted without refresh and enforces authorizer", func(t *testing.T) {
+		base := newRequestRefreshProvider(1)
+		provider := &unlistedRequestRefreshProvider{
+			requestRefreshProvider: base,
+			unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+		}
+		resolver := &testUnlistedResolver{base: base}
+
+		res, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+			core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.NoError(t, err)
+		assert.Equal(t, 1, resolver.calls)
+		assert.Zero(t, base.refreshCalls)
+		assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+		assert.Equal(t, "jev", res.ProviderType)
+
+		_, err = ResolveRequestModelWithOptions(context.Background(), provider, resolver,
+			rejectingModelAuthorizer{core.NewInvalidRequestError("denied", nil)},
+			core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.ErrorContains(t, err, "denied")
+	})
+
+	t.Run("default options ignore unlisted and rejected selectors return model_not_found", func(t *testing.T) {
+		for _, tt := range []struct {
+			name       string
+			model      string
+			allow      bool
+			wantCalls  int
+			wantLookup int
+		}{
+			{"default options ignore unlisted", "jev-1.13.0", false, 1, 0},
+			{"rejected bare model runs single pass", "clef:27b", true, 1, 1},
+			{"rejected qualified model", "jev/clef:27b", true, 2, 2},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				base := newRequestRefreshProvider(1)
+				provider := &unlistedRequestRefreshProvider{
+					requestRefreshProvider: base,
+					unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+				}
+				resolver := &testUnlistedResolver{base: base}
+
+				_, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+					core.NewRequestedModelSelector(tt.model, ""), ResolveRequestModelOptions{AllowUnlisted: tt.allow})
+				var gwErr *core.GatewayError
+				require.ErrorAs(t, err, &gwErr)
+				assert.Equal(t, http.StatusNotFound, gwErr.HTTPStatusCode())
+				require.NotNil(t, gwErr.Code)
+				assert.Equal(t, "model_not_found", *gwErr.Code)
+				assert.Equal(t, tt.wantCalls, resolver.calls)
+				assert.Equal(t, tt.wantLookup, provider.unlistedCalls)
+			})
+		}
+	})
+
+	t.Run("re-checks unlisted after on-demand refresh recovers virtual model target", func(t *testing.T) {
+		base := newRequestRefreshProvider(1)
+		target := core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"}
+		provider := &unlistedRequestRefreshProvider{
+			requestRefreshProvider: base,
+			unlisted:               map[string]core.ModelSelector{"jev/jev-1.13.0": target},
+		}
+		resolver := &testUnlistedResolver{base: base, recover: map[string]core.ModelSelector{"pinned": target}}
+
+		res, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+			core.NewRequestedModelSelector("pinned", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.NoError(t, err)
+		assert.Equal(t, 1, base.refreshCalls)
+		assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+		assert.True(t, res.AliasApplied)
+	})
+}
