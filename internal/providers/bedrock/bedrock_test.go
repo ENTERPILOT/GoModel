@@ -1042,3 +1042,36 @@ func TestBuildConverseParts_StopSequences(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertAssistantMessage_PreservesInt64ToolArgs(t *testing.T) {
+	msg := core.Message{
+		Role: "assistant",
+		ToolCalls: []core.ToolCall{
+			{
+				ID:   "call_1",
+				Type: "function",
+				Function: core.FunctionCall{
+					Name:      "lookup",
+					Arguments: `{"id": 1234567890123456789, "nested": {"ids": [9007199254740993, -9223372036854775808]}}`,
+				},
+			},
+		},
+	}
+
+	blocks, err := convertAssistantMessage(msg)
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+
+	toolUse, ok := blocks[0].(*brtypes.ContentBlockMemberToolUse)
+	require.True(t, ok)
+	require.NotNil(t, toolUse.Value.Input)
+
+	got, err := toolUse.Value.Input.MarshalSmithyDocument()
+	require.NoError(t, err)
+	assert.Equal(t, `{"id":1234567890123456789,"nested":{"ids":[9007199254740993,-9223372036854775808]}}`, string(got))
+
+	t.Run("rejects trailing JSON tokens", func(t *testing.T) {
+		_, err := decodeToolArgs(`{"id":1} {"extra":2}`)
+		require.Error(t, err)
+	})
+}
