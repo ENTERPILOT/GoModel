@@ -44,8 +44,10 @@ tylko to, czego potrzebujesz.
 
 Aby wyłączyć retry, ustaw `max_retries: 0` – każdy request dostaje dokładnie jedną
 próbę. Aby wyłączyć circuit breaker, ustaw `circuit_breaker.enabled: false`
-(lub `CIRCUIT_BREAKER_ENABLED=false`); progi są zachowywane, ale nigdy nie są
-sprawdzane, więc ponowne włączenie przywraca Twoje dostrojenie. Ustawienie
+(lub `CIRCUIT_BREAKER_ENABLED=false` globalnie albo
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` dla pojedynczego providera);
+progi są zachowywane, ale nigdy nie są sprawdzane, więc ponowne włączenie
+przywraca Twoje dostrojenie. Ustawienie
 `failure_threshold: 0` również wyłącza breaker. Oba przełączniki działają globalnie
 lub per provider, a ustawione per provider `enabled: true` ponownie włącza breaker dla
 tego providera, gdy jest on wyłączony globalnie.
@@ -201,6 +203,22 @@ zostaną nadpisane w YAML.
 | `CIRCUIT_BREAKER_TIMEOUT`           | duration | `30s`   | Jak długo obwód pozostaje otwarty przed próbą |
 | `CIRCUIT_BREAKER_SLOW_CALL_THRESHOLD` | duration | `0`   | Odpowiedzi wolniejsze niż ta wartość liczą się jako błędy; `0` wyłącza |
 
+`CIRCUIT_BREAKER_ENABLED` może też dotyczyć jednego providera przez
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` – na przykład
+`OPENAI_CIRCUIT_BREAKER_ENABLED=false` lub `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`.
+Dla pasującej nazwy providera wartość środowiskowa nadpisuje YAML. Dla providera
+o innej nazwie zmienna bez sufiksu wypełnia tylko pole, które nie jest ustawione
+w YAML. Jeśli istnieje wielu providerów tego samego typu i żaden nie nosi nazwy
+swojego typu, zmienna bez sufiksu nie dotyczy żadnego z nich, a GoModel zapisuje
+ostrzeżenie. Zmienna z sufiksem dotyczy providera o nazwie `<type>-<suffix>`;
+gdy taki provider nie istnieje, zmienna może go utworzyć, jeśli jego typ nie
+wymaga base URL. Provider pozostaje w konfiguracji, jeśli jego typ pozwala na
+pracę bez klucza albo jego klucz API jest ustawiony. Dla innych typów
+wymagających klucza sama zmienna breakera nic nie zmienia. Jeśli nazwa należy
+do providera innego typu, zmienna jest ignorowana. Dozwolone
+są wartości logiczne Go (`true`/`false`, `1`/`0`, `t`/`f`); wartość nieprawidłowa
+powoduje błąd startu.
+
 ## YAML
 
 Te same pola są dostępne w globalnym bloku `resilience:` i można je
@@ -249,8 +267,11 @@ Wszystko inne jest dziedziczone z sekcji globalnej, która z kolei
 dziedziczy z wbudowanych wartości domyślnych.
 
 <Note>
-  Dostrajanie per provider **musi** pochodzić z YAML. Zmienne środowiskowe ustawiają
-  tylko globalne wartości domyślne – `RETRY_MAX_RETRIES` nie może dotyczyć pojedynczego providera.
+  Większość dostrajania per provider **musi** pochodzić z YAML. Zmienne
+  środowiskowe ustawiają globalne wartości domyślne; tylko
+  `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` może włączyć lub wyłączyć breaker
+  pojedynczego providera. `RETRY_MAX_RETRIES` nie może na przykład dotyczyć
+  pojedynczego providera.
   Zobacz [pułapki config.yaml](/pl/advanced/config-yaml#pułapki).
 </Note>
 

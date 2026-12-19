@@ -165,6 +165,11 @@ Każda warstwa jest nakładana na poprzednią, więc provider zadeklarowany w
 `config.yaml` i nadpisany zmiennymi środowiskowymi nadal liczy się jako
 pochodzący z pliku.
 
+Wyjątek: dla providera YAML o innej nazwie, na przykład `alpha` typu `openai`,
+jawne ustawienie `providers.alpha.resilience.circuit_breaker.enabled` ma
+pierwszeństwo przed `OPENAI_CIRCUIT_BREAKER_ENABLED`; provider o pasującej
+nazwie nadal używa wartości ze zmiennej środowiskowej.
+
 ## Walidacja przy uruchamianiu
 
 Konfiguracja deklaratywna jest parsowana ściśle: nieznany klucz to błąd
@@ -261,7 +266,8 @@ services:
 
 <Tip>
   Jeśli zarówno zmienne środowiskowe, jak i YAML definiują to samo ustawienie,
-  wygrywa zmienna środowiskowa.
+  wygrywa zmienna środowiskowa. Wyjątek: dla providera o innej nazwie zmienna
+  bez sufiksu nie nadpisuje jawnej wartości breakera w YAML.
 </Tip>
 
 Jeśli zamontowana ścieżka istnieje, ale nie da się jej odczytać – najczęściej
@@ -308,12 +314,20 @@ Wcinaj wpisy providerów o dwie spacje pod `providers:`. Przed wprowadzeniem
 błędu. Z `CONFIG_STRICT=false` uruchamia się z zerem providerów z YAML i
 jednym ostrzeżeniem na każdy klucz bez wcięcia.
 
-### Odporność na awarie per provider można ustawić tylko w YAML
+### Odporność na awarie per provider można ustawić głównie tylko w YAML
 
 Mechanizm nadpisywania przez zmienne środowiskowe pomija pola typu `map`.
 `RETRY_MAX_RETRIES` zmienia globalną wartość domyślną dla wszystkich
 providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
-provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`.
+provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
+wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna z sufiksem dotyczy
+providera o nazwie `<type>-<suffix>`; gdy taki provider nie istnieje, zmienna
+może go utworzyć, jeśli jego typ nie wymaga base URL. Provider pozostaje
+w konfiguracji, jeśli jego typ pozwala na pracę bez klucza albo jego klucz API
+jest ustawiony. Dla innych typów wymagających klucza sama zmienna breakera
+nic nie zmienia. Jeśli nazwa należy do providera innego typu, zmienna jest
+ignorowana.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 

@@ -155,6 +155,11 @@ environment variables before startup.
 Each layer is applied on top of the previous one, so a provider declared in
 `config.yaml` and overlaid by env vars still counts as coming from the file.
 
+Exception: for a differently named YAML provider such as `alpha` of type
+`openai`, explicit `providers.alpha.resilience.circuit_breaker.enabled` wins
+over `OPENAI_CIRCUIT_BREAKER_ENABLED`; a matching provider name still takes the
+env override.
+
 ## Startup Validation
 
 Declarative config is parsed strictly: an unknown key is a startup error, not a
@@ -347,7 +352,8 @@ services:
 
 <Tip>
   If env vars and YAML both define the same setting, the environment variable
-  wins.
+  wins. Exception: for a differently named provider, a bare circuit-breaker
+  variable does not override an explicit YAML circuit-breaker value.
 </Tip>
 
 If the mounted path exists but cannot be read — most often a directory
@@ -392,12 +398,19 @@ Indent provider entries two spaces under `providers:`. Before strict parsing,
 this booted with zero YAML providers and no error. With `CONFIG_STRICT=false` it
 boots with zero YAML providers and one warning per unindented key.
 
-### Per-provider resilience can only come from YAML
+### Most per-provider resilience can only come from YAML
 
 The env-var override walk skips `map` fields. `RETRY_MAX_RETRIES` changes the
 global default for all providers but cannot target a single provider.
 Per-provider tuning requires a `providers.<name>.resilience:` block in
-`config.yaml`.
+`config.yaml`, except for `resilience.circuit_breaker.enabled`, which also
+accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A suffixed variable
+targets the provider named `<type>-<suffix>`. If that provider is absent, the
+variable can create it when its type does not require a base URL. The provider
+is retained when its type permits keyless configuration or its API key is
+configured. For other key-requiring types, a breaker-only variable has no
+effect. If the name belongs to a provider of a different type, the variable is
+ignored.
 
 ### Partial YAML leaves the rest at defaults
 

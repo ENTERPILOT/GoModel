@@ -169,6 +169,12 @@ Jede Ebene wird über die vorherige gelegt. Ein Provider, der in `config.yaml`
 deklariert und durch Umgebungsvariablen überlagert wird, gilt daher weiterhin
 als aus der Datei stammend.
 
+Ausnahme: Bei einem anders benannten YAML-Provider wie `alpha` vom Typ `openai`
+gewinnt ein expliziter Wert für
+`providers.alpha.resilience.circuit_breaker.enabled` gegenüber
+`OPENAI_CIRCUIT_BREAKER_ENABLED`; ein passender Providername erhält weiterhin
+den Umgebungswert.
+
 ## Validierung beim Start
 
 Deklarative Konfiguration wird strikt geparst: Ein unbekannter Schlüssel ist ein
@@ -380,7 +386,8 @@ services:
 
 <Tip>
   Definieren Umgebungsvariablen und YAML dieselbe Einstellung, gewinnt die
-  Umgebungsvariable.
+  Umgebungsvariable. Ausnahme: Bei einem anders benannten Provider überschreibt
+  eine reine Breaker-Variable keinen expliziten YAML-Wert.
 </Tip>
 
 Existiert der eingehängte Pfad, kann aber nicht gelesen werden – meist, weil ein
@@ -427,12 +434,22 @@ Einführung des strikten Parsens startete diese Konfiguration ohne YAML-Provider
 und ohne Fehler. Mit `CONFIG_STRICT=false` startet sie ohne YAML-Provider und
 mit einer Warnung pro nicht eingerücktem Schlüssel.
 
-### Ausfallsicherheit pro Provider lässt sich nur per YAML festlegen
+### Ausfallsicherheit pro Provider lässt sich überwiegend nur per YAML festlegen
 
 Beim Überschreiben durch Umgebungsvariablen werden `map`-Felder übersprungen.
 `RETRY_MAX_RETRIES` ändert den globalen Standardwert für alle Provider, kann
 aber keinen einzelnen Provider gezielt ansprechen. Die Feinabstimmung pro
-Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`.
+Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`;
+nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Eine Variable mit Suffix zielt auf
+den Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
+Variable ihn erstellen, wenn sein Typ keine Basis-URL verlangt. Der Provider
+bleibt erhalten, wenn sein Typ keyless erlaubt oder sein API-Schlüssel gesetzt
+ist. Bei anderen Typen mit Schlüsselpflicht wirkt eine reine Breaker-Variable
+nicht. Gehört der Name zu einem Provider eines anderen Typs, wird die Variable
+ignoriert.
+Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Werte
+verhindern den Start.
 
 ### Unvollständiges YAML belässt den Rest bei den Standardwerten
 
