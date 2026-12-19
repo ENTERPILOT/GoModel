@@ -60,7 +60,7 @@ type MongoDBStore struct {
 	collection                  *mongo.Collection
 	retentionDays               int
 	startPricingSession         func() (mongoPricingSession, error)
-	recalculatePricingDocuments func(context.Context, bson.D, PricingResolver, Billing) (RecalculatePricingResult, error)
+	recalculatePricingDocuments func(context.Context, bson.D, PricingResolver, Billing) (RecalculatePricingResult, string, error)
 }
 
 // NewMongoDBStore creates a new MongoDB usage store.
