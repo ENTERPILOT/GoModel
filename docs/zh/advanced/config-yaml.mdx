@@ -127,6 +127,10 @@ OPENROUTER_MODEL_FILTER_MAX_PRICE_PER_MTOK=0
 
 每一层都叠加在前一层之上，因此在 `config.yaml` 中声明、再由环境变量覆盖的提供商，仍被视为来自配置文件。
 
+例外：对于类型为 `openai` 且名称为 `alpha` 的 YAML 提供商，显式的
+`providers.alpha.resilience.circuit_breaker.enabled` 优先于
+`OPENAI_CIRCUIT_BREAKER_ENABLED`；名称匹配的提供商仍使用环境变量覆盖。
+
 ## 启动校验
 
 声明式配置采用严格解析：未知键会导致启动错误，而不是被静默忽略。这可以捕获拼写错误（如把 `port:` 写成 `prot:`），更重要的是能捕获缩进错误的配置段——参见下文的注意事项。
@@ -157,10 +161,6 @@ INFO  providers resolved total=1 from_config_file=0 from_env=1
 
 已加载文件但 `from_config_file: 0`，表示该文件未提供任何提供商。GoModel 还会输出包含解析后路径的 `config file loaded`，或包含已搜索路径的
 `no config file found`。
-
-例外：对于类型为 `openai` 且名称为 `alpha` 的 YAML 提供商，显式的
-`providers.alpha.resilience.circuit_breaker.enabled` 优先于
-`OPENAI_CIRCUIT_BREAKER_ENABLED`；名称匹配的提供商仍使用环境变量覆盖。
 
 ## 当前 Schema
 
