@@ -35,9 +35,11 @@ func (s *Service) ResolveRetryRules(
 }
 
 // ResolveAttemptRetryRules returns the rules for one concrete provider
-// attempt. The primary attempt follows the route recorded on resolution; a
-// failover leg follows the first declared redirect path to its own target, so
-// one target's policy never leaks into another.
+// attempt. The primary attempt follows the route recorded on resolution, so a
+// redirect that fell back to the literal model adds nothing. A failover leg
+// follows the first declared redirect path to its own target, and its model
+// policies are those of the provider it runs on, so one target's policy never
+// leaks into another.
 func (s *Service) ResolveAttemptRetryRules(
 	ctx context.Context,
 	resolution *core.RequestModelResolution,
@@ -46,14 +48,15 @@ func (s *Service) ResolveAttemptRetryRules(
 	if s == nil || resolution == nil {
 		return nil
 	}
+	if attempt.QualifiedModel() == resolution.ResolvedSelector.QualifiedModel() {
+		return s.ResolveRetryRules(ctx, resolution.Requested, attempt, resolution.VirtualModelPath)
+	}
+
 	snap := s.snapshot()
 	userPath := core.UserPathFromContext(ctx)
-
 	var chain []*redirectEntry
 	if !resolution.Requested.ExplicitProvider {
-		if len(resolution.VirtualModelPath) > 0 && attempt.QualifiedModel() == resolution.ResolvedSelector.QualifiedModel() {
-			chain = snap.routeChain(resolution.VirtualModelPath)
-		} else if redirect, ok := snap.findRedirect(resolution.Requested.Model, userPath, true); ok {
+		if redirect, ok := snap.findRedirect(resolution.Requested.Model, userPath, true); ok {
 			if path, found := snap.pathChain(redirect, attempt, userPath, nil); found {
 				chain = path
 			} else {
@@ -61,7 +64,10 @@ func (s *Service) ResolveAttemptRetryRules(
 			}
 		}
 	}
-	return snap.retryRulesFor(chain, attempt, userPath)
+	// Failover targets keep their declared selector, which may name no
+	// provider; policies are keyed by the provider the router picks.
+	concrete := s.routed(resolvedTarget{selector: attempt, qualified: attempt.QualifiedModel()})
+	return snap.retryRulesFor(chain, concrete, userPath)
 }
 
 // retryRulesFor merges rules per status. The first row in precedence order

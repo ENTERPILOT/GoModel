@@ -344,7 +344,7 @@ func (o *InferenceOrchestrator) ExecutePassthroughWithFailover(ctx context.Conte
 				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, qualified, started, saturated))
 				return answer{}, "", "", saturated
 			}
-			resp, err := call(o.withAttemptRetryRules(ctx, primary), primary, providerType, providerName)
+			resp, err := call(o.withWorkflowRetryRules(ctx, workflow, primary), primary, providerType, providerName)
 			recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, qualified, started, err))
 			if err != nil {
 				return answer{}, "", "", err
@@ -356,7 +356,7 @@ func (o *InferenceOrchestrator) ExecutePassthroughWithFailover(ctx context.Conte
 			// A failover target gets a different body, so it must not reuse
 			// the client's idempotency key.
 			attemptCtx := core.WithIdempotencyKey(ctx, "")
-			resp, err := call(o.withAttemptRetryRules(attemptCtx, selector), selector, providerType, providerName)
+			resp, err := call(o.withWorkflowRetryRules(attemptCtx, workflow, selector), selector, providerType, providerName)
 			if err != nil {
 				return answer{}, "", err
 			}

@@ -214,6 +214,7 @@ func TestResolveAttemptRetryRulesUsesFailoverTargetPolicies(t *testing.T) {
 	}, got)
 	assert.NotContains(t, got, core.UpstreamRetryRule{Status: 500, MaxRetries: 4})
 }
+
 func TestResolveAttemptRetryRulesSkipsUserPathRestrictedChain(t *testing.T) {
 	service := newSlowdownService(t,
 		VirtualModel{Source: "extract", Targets: []Target{{Model: "restricted"}, {Model: "allowed"}}, Enabled: true},
@@ -231,4 +232,46 @@ func TestResolveAttemptRetryRulesSkipsUserPathRestrictedChain(t *testing.T) {
 
 	got := service.ResolveAttemptRetryRules(ctx, resolution, core.ModelSelector{Provider: "openai", Model: "gpt-4o"})
 	assert.Equal(t, core.UpstreamRetryRules{{Status: 429, MaxRetries: 2}}, got)
+}
+
+func TestResolveAttemptRetryRulesIgnoresRedirectThatDidNotRoute(t *testing.T) {
+	service := newSlowdownService(t,
+		VirtualModel{Source: "gpt-4o", Targets: []Target{{Provider: "anthropic", Model: "claude"}},
+			RetryRules: retryRules(RetryRule{Status: 429, MaxRetries: new(5)}), Enabled: true},
+		VirtualModel{Source: "openai/gpt-4o", ProviderName: "openai", Model: "gpt-4o",
+			RetryRules: retryRules(RetryRule{Status: 503, MaxRetries: new(1)}), Enabled: true},
+	)
+	// No target could serve, so the request kept the literal model and
+	// resolution recorded no route.
+	literal := core.ModelSelector{Provider: "openai", Model: "gpt-4o"}
+	resolution := &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("gpt-4o", ""),
+		ResolvedSelector: literal,
+	}
+
+	got := service.ResolveAttemptRetryRules(context.Background(), resolution, literal)
+	assert.Equal(t, core.UpstreamRetryRules{{Status: 503, MaxRetries: 1}}, got)
+}
+
+func TestResolveAttemptRetryRulesUsesPolicyOfRoutedFailoverProvider(t *testing.T) {
+	service := newSlowdownService(t,
+		VirtualModel{Source: "extract", Targets: []Target{{Provider: "anthropic", Model: "claude"}, {Model: "gpt-4o"}},
+			RetryRules: retryRules(RetryRule{Status: 429, MaxRetries: new(3)}), Enabled: true},
+		VirtualModel{Source: "openai/gpt-4o", ProviderName: "openai", Model: "gpt-4o",
+			RetryRules: retryRules(RetryRule{Status: 503, MaxRetries: new(1)}), Enabled: true},
+	)
+	service.SetTargetRouter(func(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+		return core.ModelSelector{Provider: "openai", Model: requested.Model}, true, nil
+	})
+	resolution := &core.RequestModelResolution{
+		Requested:        core.NewRequestedModelSelector("extract", ""),
+		ResolvedSelector: core.ModelSelector{Provider: "anthropic", Model: "claude"},
+		VirtualModelPath: []string{"extract"},
+	}
+
+	got := service.ResolveAttemptRetryRules(context.Background(), resolution, core.ModelSelector{Model: "gpt-4o"})
+	assert.Equal(t, core.UpstreamRetryRules{
+		{Status: 429, MaxRetries: 3},
+		{Status: 503, MaxRetries: 1},
+	}, got)
 }
