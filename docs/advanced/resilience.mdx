@@ -270,8 +270,9 @@ inherits from the built-in defaults.
 <Note>
   Most per-provider tuning **must** come from YAML. Environment variables set
   global defaults only — `RETRY_MAX_RETRIES` cannot target a single provider.
-  The dashboard and admin API can also set a provider's circuit-breaker
-  override. See [config.yaml gotchas](/advanced/config-yaml#gotchas).
+  The dashboard and admin API can set a provider's circuit-breaker override
+  only for dashboard-managed providers. See
+  [config.yaml gotchas](/advanced/config-yaml#gotchas).
 </Note>
 
 ### Worked example
