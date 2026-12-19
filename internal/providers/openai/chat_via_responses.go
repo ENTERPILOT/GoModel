@@ -134,14 +134,15 @@ func isOpenAIModelName(model string) bool {
 // Other providers' replay state (extra_content) is removed by the router
 // before the request reaches this provider.
 func carriesChatOnlyFields(fields core.UnknownJSONFields, assistantMessage bool) bool {
-	// reasoning_content is exempt only for assistant messages: it is this
-	// converter's own output, so a client echoing it back must not become
-	// untranslatable. User and content-part fields remain unsupported.
+	// reasoning_content, and its nested form reasoning, are this converter's
+	// own output: a client replaying an assistant turn echoes them back, so
+	// they must not become untranslatable. The exemption is assistant-only —
+	// on any other role the same members are unexpected and still rejected.
+	// They are dropped, not replayed: the Responses translation maps fields
+	// explicitly, and Codex pins store: false.
 	if assistantMessage {
-		fields = fields.Without("reasoning_content")
+		fields = fields.Without("reasoning_content", "reasoning")
 	}
-	// Replay state belongs in extra_content; Codex pins store: false, so
-	// reasoning itself is dropped rather than replayed upstream.
 	return !fields.Without(core.ExtraContentField).IsEmpty()
 }
 
@@ -198,6 +199,12 @@ func hasContentChatCannotCarry(messages []core.Message) bool {
 // The request is not stored on OpenAI's side (store: false), matching Chat
 // Completions, unless the caller set store.
 func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, error) {
+	return chatToResponsesRequestWithOptions(req, ChatViaResponsesOptions{})
+}
+
+// chatToResponsesRequestWithOptions is chatToResponsesRequest with options for
+// a caller that owns its own reasoning policy.
+func chatToResponsesRequestWithOptions(req *core.ChatRequest, opts ChatViaResponsesOptions) (*core.ResponsesRequest, error) {
 	if !req.ExtraFields.Without(append(chatPassthroughFields, chatMappedFields...)...).IsEmpty() {
 		return nil, errNotTranslatable
 	}
@@ -219,15 +226,15 @@ func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, erro
 		Tools:             tools,
 		ToolChoice:        toolChoice,
 		ParallelToolCalls: req.ParallelToolCalls,
-		Temperature:       samplingForResponses(req, req.Temperature),
-		TopP:              samplingForResponses(req, req.TopP),
+		Temperature:       samplingForResponses(req, req.Temperature, opts.DisableModelPolicy),
+		TopP:              samplingForResponses(req, req.TopP, opts.DisableModelPolicy),
 		MaxOutputTokens:   req.MaxTokens,
 		Stream:            req.Stream,
 		User:              req.User,
 		ServiceTier:       req.ServiceTier,
 		Store:             new(false),
 	}
-	if err := applyMappedChatFields(out, req); err != nil {
+	if err := applyMappedChatFields(out, req, opts.DisableModelPolicy); err != nil {
 		return nil, err
 	}
 	passthrough := map[string]json.RawMessage{}
@@ -252,9 +259,10 @@ func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, erro
 
 // samplingForResponses keeps a temperature or top_p value only where the
 // model accepts it, as the chat path does: always for non-reasoning models,
-// and for reasoning models only with reasoning turned off.
-func samplingForResponses(req *core.ChatRequest, value *float64) *float64 {
-	if isReasoningChatModel(req.Model) && !reasoningOff(supportedEffort(req.Model, requestedEffort(req))) {
+// and for reasoning models only with reasoning turned off. A caller that owns
+// the provider policy (disableModelPolicy) keeps its sampling fields as sent.
+func samplingForResponses(req *core.ChatRequest, value *float64, disableModelPolicy bool) *float64 {
+	if !disableModelPolicy && isReasoningChatModel(req.Model) && !reasoningOff(supportedEffort(req.Model, requestedEffort(req))) {
 		return nil
 	}
 	return value
@@ -262,7 +270,7 @@ func samplingForResponses(req *core.ChatRequest, value *float64) *float64 {
 
 // applyMappedChatFields sets the Responses fields that chat members map onto:
 // the token limit, reasoning effort, and text verbosity and format.
-func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) error {
+func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest, disableModelPolicy bool) error {
 	if raw := req.ExtraFields.Lookup("max_completion_tokens"); len(raw) > 0 {
 		var limit int
 		if err := json.Unmarshal(raw, &limit); err != nil {
@@ -275,7 +283,11 @@ func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) er
 		summary = strings.TrimSpace(req.Reasoning.Summary)
 	}
 	if effort := requestedEffort(req); effort != "" {
-		reasoning := &core.Reasoning{Effort: supportedEffort(req.Model, effort)}
+		sentEffort := effort
+		if !disableModelPolicy {
+			sentEffort = supportedEffort(req.Model, effort)
+		}
+		reasoning := &core.Reasoning{Effort: sentEffort}
 		// The Responses API emits reasoning summaries only on request; without
 		// one the chat rendering has no reasoning text to surface. A summary
 		// the client asked for is kept.
@@ -286,7 +298,7 @@ func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) er
 			}
 		}
 		out.Reasoning = reasoning
-	} else if summary != "" && isReasoningChatModel(req.Model) {
+	} else if summary != "" && (disableModelPolicy || isReasoningChatModel(req.Model)) {
 		// A summary alone runs at the model's default effort.
 		out.Reasoning = &core.Reasoning{Summary: summary}
 	}
