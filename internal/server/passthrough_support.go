@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/streaming"
 	"github.com/enterpilot/gomodel/internal/usage"
@@ -755,8 +756,8 @@ func passthroughJSONResponseObservers(c *echo.Context, usageLogger usage.LoggerI
 
 	observers := make([]streaming.Observer, 0, 1+len(extraObservers))
 	if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
-		observer.SetJSONPassthroughRoute(c.Request().Method, endpoint)
-		observers = append(observers, observer)
+		filter := edenai.CostOnlyFilter(providerType, c.Request().Method, endpoint)
+		observers = append(observers, observer.WithCostOnlyFilter(filter))
 	}
 	return append(observers, extraObservers...)
 }

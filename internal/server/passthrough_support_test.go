@@ -93,6 +93,12 @@ func TestProxyPassthroughEdenAIUniversalCost(t *testing.T) {
 		wantCost                               bool
 	}{
 		{"without usage", "edenai", "POST", "universal-ai", success, true},
+		{"null usage", "edenai", "POST", "/universal-ai/", `{"status":"success","usage":null,"cost":0.015}`, true},
+		{"null tokens", "edenai", "POST", "universal-ai", `{"status":"success","usage":{"input_tokens":null,"output_tokens":null},"cost":0.015}`, true},
+		{"malformed usage", "edenai", "POST", "universal-ai", `{"status":"success","usage":[],"cost":0.015}`, false},
+		{"missing status", "edenai", "POST", "universal-ai", `{"cost":0.015}`, false},
+		{"null cost", "edenai", "POST", "universal-ai", `{"status":"success","cost":null}`, false},
+		{"infinite cost", "edenai", "POST", "universal-ai", `{"status":"success","cost":"Inf"}`, false},
 		{"empty usage", "edenai", "POST", "universal-ai?test=1", `{"status":"success","usage":{},"cost":0.015}`, true},
 		{"zero tokens", "edenai", "POST", "universal-ai", `{"status":"success","usage":{"total_tokens":0},"cost":0.015}`, true},
 		{"missing cost", "edenai", "POST", "universal-ai", `{"status":"success"}`, false},

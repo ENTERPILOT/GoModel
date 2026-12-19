@@ -3,11 +3,11 @@ package usage
 import (
 	"bytes"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync/atomic"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 type streamRoutingInfo struct {
@@ -36,7 +36,6 @@ type StreamUsageObserver struct {
 	routing            *streamRoutingInfo
 	outputTokenCounter *atomic.Int64
 	costReport         *CostReport
-	edenUniversal      bool
 	// inheritedCost is set while cachedEntry is priced with a cost the
 	// provider reported for the token counts of an earlier event.
 	inheritedCost bool
@@ -203,21 +202,38 @@ func HasUsageObject(raw []byte) bool {
 	}
 }
 
-// SetJSONPassthroughRoute identifies synchronous Eden AI expert model calls.
-// Never infer a new charge from a job submission or a repeatable status read.
-func (o *StreamUsageObserver) SetJSONPassthroughRoute(method, endpoint string) {
-	path, _, _ := strings.Cut(endpoint, "?")
-	o.edenUniversal = isEdenAIProvider(o.provider) && method == http.MethodPost && strings.Trim(path, "/") == "universal-ai"
+// WithCostOnlyFilter lets a provider opt a JSON response into accounting
+// without token counts. Only these responses bypass the usage object filter.
+func (o *StreamUsageObserver) WithCostOnlyFilter(filter func(map[string]any) bool) streaming.Observer {
+	if filter == nil {
+		return o
+	}
+	return costOnlyObserver{o, filter}
 }
+
+type costOnlyObserver struct {
+	observer *StreamUsageObserver
+	filter   func(map[string]any) bool
+}
+
+func (o costOnlyObserver) OnJSONEvent(body map[string]any) {
+	o.observer.observe(body, o.filter(body))
+}
+
+func (o costOnlyObserver) OnStreamClose() { o.observer.OnStreamClose() }
 
 // WantsJSONEvent reports whether the raw SSE payload can carry usage data.
 // This lets the observed stream skip JSON decoding for content-delta chunks.
 func (o *StreamUsageObserver) WantsJSONEvent(raw []byte) bool {
-	return o.edenUniversal || HasUsageObject(raw)
+	return HasUsageObject(raw)
 }
 
 func (o *StreamUsageObserver) OnJSONEvent(chunk map[string]any) {
-	entry := o.extractUsageFromEvent(chunk)
+	o.observe(chunk, false)
+}
+
+func (o *StreamUsageObserver) observe(chunk map[string]any, allowCostOnly bool) {
+	entry := o.extractUsageFromEvent(chunk, allowCostOnly)
 	if entry == nil {
 		return
 	}
@@ -316,7 +332,7 @@ func (o *StreamUsageObserver) OnStreamClose() {
 	}
 }
 
-func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *UsageEntry {
+func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any, allowCostOnly bool) *UsageEntry {
 	providerID, _ := chunk["id"].(string)
 
 	model := o.model
@@ -353,7 +369,7 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 			}
 		}
 	}
-	if !ok && !o.edenUniversal {
+	if !ok && !allowCostOnly {
 		return nil
 	}
 
@@ -389,14 +405,9 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 	copyUsageDetailsFields(rawData, usageMap["output_tokens_details"], "completion_")
 	copyUsageDetailsFields(rawData, usageMap["cache_creation"], "cache_creation_")
 
-	if inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData) {
-		// Universal AI can bill by page or image with no token counts.
-		if !o.edenUniversal || chunk["status"] != "success" {
-			return nil
-		}
-		if _, valid := edenAICost(rawData, o.provider); !valid {
-			return nil
-		}
+	costOnly := inputTokens == 0 && outputTokens == 0 && totalTokens == 0 && !hasAdditiveCacheUsageTokens(rawData)
+	if costOnly && !allowCostOnly {
+		return nil
 	}
 	if len(rawData) == 0 {
 		rawData = nil
@@ -415,6 +426,9 @@ func (o *StreamUsageObserver) extractUsageFromEvent(chunk map[string]any) *Usage
 		pricingArgs...,
 	)
 	if entry != nil {
+		if costOnly && !isProviderReportedCostSource(entry.CostSource) {
+			return nil
+		}
 		entry.ProviderName = o.providerName
 		entry.RoutedModel = strings.TrimSpace(o.model)
 		if o.routing != nil && (o.routing.source != "" || o.routing.strategy != "") {
