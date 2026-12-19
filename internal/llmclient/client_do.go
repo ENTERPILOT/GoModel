@@ -89,7 +89,6 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			closeRawBodyReader(req)
 			return nil, err
 		}
-		nextWait = 0
 
 		var attemptStarted time.Time
 		resp, err := c.doRequest(ctx, req, func() {
@@ -356,7 +355,6 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 			closeRawBodyReader(req)
 			return nil, err
 		}
-		nextWait = 0
 
 		var attemptStarted time.Time
 		resp, err := c.doHTTPRequest(ctx, req, func() {
