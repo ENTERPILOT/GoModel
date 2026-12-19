@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 
@@ -149,7 +147,7 @@ func rewriteEndpoint(req *http.Request) (ext.Endpoint, bool) {
 // downstream middleware and handlers consume.
 func applyRewrittenBody(c *echo.Context, body []byte) {
 	req := c.Request()
-	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.Body = newBytesReadCloser(body)
 	req.ContentLength = int64(len(body))
 	storeRequestBodySnapshot(c, body)
 }

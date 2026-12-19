@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -448,4 +449,62 @@ func TestPassthrough_NoMaxTokens(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.NotContains(t, capture.Last(t).JSON(t), "max_completion_tokens")
+}
+
+func TestEmbeddings_SplitsInputsIntoBatchesOf10(t *testing.T) {
+	server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.Input) > 10 {
+			http.Error(w, `{"error":{"message":"batch size is invalid, it should not be larger than 10","type":"invalid_request_error"}}`, http.StatusBadRequest)
+			return
+		}
+		data := make([]map[string]any, 0, len(body.Input))
+		for i, text := range body.Input {
+			var n float64
+			_, _ = fmt.Sscanf(text, "input-%v", &n)
+			data = append(data, map[string]any{"object": "embedding", "index": i, "embedding": []float64{n}})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"model":  "text-embedding-v4",
+			"data":   data,
+			"usage":  map[string]int{"prompt_tokens": len(body.Input), "total_tokens": len(body.Input)},
+		})
+	})
+
+	inputs := make([]any, 11)
+	for i := range inputs {
+		inputs[i] = fmt.Sprintf("input-%d", i)
+	}
+
+	provider := newTestProvider(server.URL)
+	resp, err := provider.Embeddings(context.Background(), &core.EmbeddingRequest{
+		Model: "text-embedding-v4",
+		Input: inputs,
+	})
+	require.NoError(t, err)
+
+	var batchSizes []int
+	for _, sent := range capture.All() {
+		input, ok := sent.JSON(t)["input"].([]any)
+		require.True(t, ok, "input must be an array")
+		batchSizes = append(batchSizes, len(input))
+	}
+	assert.Equal(t, []int{10, 1}, batchSizes)
+	require.Len(t, resp.Data, 11)
+	for i, data := range resp.Data {
+		var got []float64
+		require.NoError(t, json.Unmarshal(data.Embedding, &got))
+		assert.Equal(t, i, data.Index)
+		assert.Equal(t, []float64{float64(i)}, got)
+	}
+	assert.Equal(t, 11, resp.Usage.PromptTokens)
+	assert.Equal(t, 11, resp.Usage.TotalTokens)
 }

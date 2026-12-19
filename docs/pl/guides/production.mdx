@@ -656,8 +656,9 @@ wykonuj na nim VACUUM osobno.
 - **Pozostaw `pprof` wyłączone.** Jest domyślnie wyłączone, a po włączeniu nie wymaga uwierzytelnienia.
 - **Ograniczaj zakres zarządzanych kluczy API.** Daj każdemu konsumentowi własny klucz z własną
   [ścieżką użytkownika](/pl/features/user-path), co jednocześnie umożliwia limity żądań
-  i budżety per konsument. Nadawaj `dashboard_access` i
-  [`passthrough_access`](/pl/features/passthrough-api#kontrola-dostępu) tylko tam, gdzie
+  i budżety per konsument. Grupy `admin` i
+  [`passthrough`](/pl/features/passthrough-api#kontrola-dostępu) w
+  [dostępie do API](/pl/advanced/admin-endpoints#dostęp-do-api) nadawaj tylko tam, gdzie
   to potrzebne.
 
 ## Lista kontrolna wdrożenia produkcyjnego

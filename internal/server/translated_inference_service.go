@@ -120,71 +120,21 @@ func (s *translatedInferenceService) handleChatCompletion(c *echo.Context) error
 }
 
 func (s *translatedInferenceService) dispatchChatCompletion(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow) error {
-	s.observeLiveProviderAttempts(c, workflow)
-	ctx := c.Request().Context()
-	requestID := requestIDFromContextOrHeader(c.Request())
-
-	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
-	if err != nil {
-		return handleError(c, err)
-	}
-	defer adm.release()
-	ctx = adm.dispatchContext(ctx)
-
-	feedbackEnabled := hasResponseFeedbackObservers(c)
-
-	if req.Stream {
-		if feedbackEnabled {
-			req = gateway.CloneChatRequestForStreamUsage(req)
-			if req.StreamOptions == nil {
-				req.StreamOptions = &core.StreamOptions{}
-			}
-			req.StreamOptions.IncludeUsage = true
+	// Response feedback reports the stream's usage, so the provider is asked
+	// for it even when the client did not ask.
+	if req.Stream && hasResponseFeedbackObservers(c) {
+		req = gateway.CloneChatRequestForStreamUsage(req)
+		if req.StreamOptions == nil {
+			req.StreamOptions = &core.StreamOptions{}
 		}
-		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
-		if err != nil {
-			return handleStreamingDispatchError(c, err)
-		}
-		if result.Meta.UsedFailover {
-			markRequestFailoverUsed(c)
-		}
-		stream := s.wrapPluginStream(ctx, workflow, chatStreamDialect(includeStreamUsage(req)), chatPromptOf(req), result.Stream)
-		return s.handleStreamingReadCloser(c, workflow, result.Meta, stream, result.GenerationObserver(), func(stream io.ReadCloser) io.ReadCloser {
-			return result.WrapDeliveryStream(ctx, stream)
-		})
+		req.StreamOptions.IncludeUsage = true
 	}
-
-	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, "/v1/chat/completions")
-	if err != nil {
-		return handleError(c, err)
-	}
-	enrichRequestLogEntryWithProviderAttempts(c)
-	result.Response, err = chatResponsePhase.run(s, c, workflow, req, result.Response)
-	if err != nil {
-		return handleError(c, err)
-	}
-	if result.Meta.UsedFailover {
-		markRequestFailoverUsed(c)
-		requestlog.EnrichEntryWithFailover(c, result.Meta.FailoverModel)
-	}
-	requestlog.EnrichEntryWithResolvedRoute(
-		c,
-		qualifyExecutedModel(workflow, result.Response.Model, result.Meta.ProviderName),
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-	notifyChatResponseFeedback(
-		c,
-		ext.Endpoint(c.Request().URL.Path),
-		result.Response,
-		result.Meta.Model,
-		result.Meta.ProviderType,
-		result.Meta.ProviderName,
-	)
-
-	applyPluginResponseHeaders(c)
-	return c.JSON(http.StatusOK, result.Response)
+	return s.dispatchTranslatedChat(c, req, workflow, translatedChatDialect{
+		endpoint:      "/v1/chat/completions",
+		pluginStream:  func(gateway.ExecutionMeta) streamDialect { return chatStreamDialect(includeStreamUsage(req)) },
+		convertStream: func(stream io.ReadCloser, _ string) io.ReadCloser { return stream },
+		render:        chatJSON,
+	})
 }
 
 func (s *translatedInferenceService) Responses(c *echo.Context) error {
@@ -208,23 +158,13 @@ func handleTranslatedJSON[Req any](
 	}
 
 	ctx, preparedReq, workflow, err := prepare(s, promptEditCaptureContext(c, s.logger), req, translatedRequestMeta(c))
+	s.recordPrepareOutcome(c, ctx, workflow, req, preparedReq, err)
 	if err != nil {
 		if short := shortCircuitOf(err); short != nil {
-			attachPreparedWorkflow(c, prepareContext(c, ctx), workflow)
-			s.recordGuardrailOutcomes(c)
-			recordPromptPluginRevisions(c, s.logger, req, nil)
 			return shortCircuit(s, c, workflow, req, short)
 		}
-		// A block or fail-closed outcome still belongs to the resolved
-		// workflow: the request log entry must carry it like every other outcome.
-		attachPreparedWorkflow(c, prepareContext(c, ctx), workflow)
-		s.recordGuardrailOutcomes(c)
-		recordPromptPluginRevisions(c, s.logger, req, nil)
 		return handleError(c, err)
 	}
-	attachPreparedWorkflow(c, ctx, workflow)
-	s.recordGuardrailOutcomes(c)
-	recordPromptPluginRevisions(c, s.logger, req, preparedReq)
 	applyPluginRequestHeaders(c)
 
 	return handleWithCache(s, c, preparedReq, workflow, dispatch)
@@ -359,12 +299,13 @@ func handleWithCache[R any](
 }
 
 func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *core.ResponsesRequest, workflow *core.Workflow) error {
-	s.observeLiveProviderAttempts(c, workflow)
+	failovers := len(s.inference().FailoverSelectors(workflow))
+	s.observeLiveProviderAttempts(c, failovers)
 	ctx := c.Request().Context()
 	requestID := requestIDFromContextOrHeader(c.Request())
 
 	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
+		rateLimitRouteFromWorkflow(workflow).withFailovers(failovers))
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -375,6 +316,8 @@ func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *cor
 		if hasResponseFeedbackObservers(c) {
 			ctx = core.WithEnforceReturningUsageData(ctx, true)
 		}
+		ctx, release := s.outliveClient(ctx, workflow)
+		defer release()
 		result, err := s.inference().StreamResponses(ctx, workflow, req)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
@@ -595,9 +538,10 @@ func (s *translatedInferenceService) Embeddings(c *echo.Context) error {
 }
 
 func (s *translatedInferenceService) dispatchEmbeddings(c *echo.Context, req *core.EmbeddingRequest, workflow *core.Workflow) error {
-	s.observeLiveProviderAttempts(c, workflow)
+	failovers := len(s.inference().FailoverSelectors(workflow))
+	s.observeLiveProviderAttempts(c, failovers)
 	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker,
-		rateLimitRouteFromWorkflow(workflow).withFailovers(len(s.inference().FailoverSelectors(workflow))))
+		rateLimitRouteFromWorkflow(workflow).withFailovers(failovers))
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -640,13 +584,29 @@ func attachPreparedWorkflow(c *echo.Context, ctx context.Context, workflow *core
 	storeWorkflow(c, workflow)
 }
 
+// recordPrepareOutcome puts the prompt phase's outcome on the request: the
+// resolved workflow, the guardrail trail and the prompt plugin revisions. A
+// block, a fail-closed outcome and a short-circuit still belong to the
+// resolved workflow, so the request log entry carries it like every other
+// outcome; nothing was forwarded then, so the revisions have no request after.
+func (s *translatedInferenceService) recordPrepareOutcome(c *echo.Context, ctx context.Context, workflow *core.Workflow, req, prepared any, err error) {
+	if err != nil {
+		ctx, prepared = prepareContext(c, ctx), nil
+	}
+	attachPreparedWorkflow(c, ctx, workflow)
+	s.recordGuardrailOutcomes(c)
+	recordPromptPluginRevisions(c, s.logger, req, prepared)
+}
+
 // observeLiveProviderAttempts surfaces provider attempts in the live request log
 // preview as they are recorded (e.g. a failed primary while failover is still
 // in flight), instead of only once the request finishes. It installs the
 // observer only when failover targets exist, so non-failover requests — the hot
-// path — take on no extra per-request work.
-func (s *translatedInferenceService) observeLiveProviderAttempts(c *echo.Context, workflow *core.Workflow) {
-	if len(s.inference().FailoverSelectors(workflow)) == 0 {
+// path — take on no extra per-request work. failovers is the number of failover
+// targets the workflow resolves to, which admission needs too: callers resolve
+// them once for both.
+func (s *translatedInferenceService) observeLiveProviderAttempts(c *echo.Context, failovers int) {
+	if failovers == 0 {
 		return
 	}
 	req := c.Request()
@@ -717,9 +677,17 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 			usageObserver.SetLabels(core.RequestLabelsFromContext(c.Request().Context()))
 			usageObserver.SetGenAIOperation(core.GenAIOperationFromContext(c.Request().Context()))
 			usageObserver.SetRewriteTokensSaved(core.RewriteTokensSavedFromContext(c.Request().Context()))
+			if !meta.Synthetic && workflow != nil && workflow.Resolution != nil && workflow.Resolution.RoutePlan != nil {
+				plan := workflow.Resolution.RoutePlan
+				usageObserver.SetRouteOrigin(plan.OwnerSource, plan.Strategy)
+				usageObserver.SetRoutingSavings(plan.BaselineModel, plan.ClassifierCostUSD)
+			}
+			usageObserver.SetOutputTokenCounter(core.StreamOutputTokensFromContext(c.Request().Context()))
 			usageObserver.SetCostReport(usage.CostReportFromContext(c.Request().Context()))
 			observers = append(observers, usageObserver)
 		}
+	} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context()), provider); tokenObserver != nil {
+		observers = append(observers, tokenObserver)
 	}
 	if hasResponseFeedbackObservers(c) {
 		observers = append(observers, &responseFeedbackStreamObserver{
@@ -761,8 +729,24 @@ func (s *translatedInferenceService) handleStreamingReadCloser(
 	c.Response().WriteHeader(http.StatusOK)
 	if err := flushStream(c.Response(), wrappedStream); err != nil {
 		recordStreamFailure(c, streamEntry, "stream terminated abnormally", err, "model", model, "provider", provider)
+		if s.streamDisconnectGrace(workflow) > 0 && clientGone(c.Request().Context(), err) {
+			// The provider reports the stream's usage in its last event, so
+			// the rest is read for the observers without being relayed. The
+			// stream runs under a context that outlives the client by the
+			// grace (see outliveClient), which ends the read once it passed.
+			_, _ = io.Copy(io.Discard, wrappedStream)
+		}
 	}
 	return nil
+}
+
+// clientGone reports whether relaying a stream stopped because its client
+// went away, rather than because the client stalled or the provider failed.
+func clientGone(ctx context.Context, err error) bool {
+	if errors.Is(err, ErrClientStall) || isNetworkReadError(err) || errors.Is(err, streaming.ErrStreamIncomplete) {
+		return false
+	}
+	return ctx.Err() != nil || isClientDisconnect(ctx, err)
 }
 
 // handleStreamingDispatchError records request log context for a streaming request

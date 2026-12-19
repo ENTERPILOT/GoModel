@@ -25,7 +25,7 @@ func TestDetachSharesNoMemoryWithSource(t *testing.T) {
 	src := testStoredResponse("resp-detached")
 	snapshot, err := Detach(src)
 	require.NoError(t, err)
-	require.Equal(t, "resp-detached", snapshot.ID())
+	require.Equal(t, "resp-detached", snapshot.id)
 
 	// Mutate the source after detaching; the persisted snapshot must keep the
 	// pre-mutation state.

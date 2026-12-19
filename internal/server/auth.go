@@ -15,6 +15,7 @@ import (
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/requestlog"
@@ -112,6 +113,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 			// for another method, is not exempt.
 			if name := c.RouteInfo().Name; name != "" && slices.Contains(skipRouteNames, name) {
 				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+				setUnlimitedAPIAccess(c)
 				return next(c)
 			}
 
@@ -129,10 +131,12 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 					prefix := strings.TrimSuffix(skipPath, "*")
 					if strings.HasPrefix(requestPath, prefix) {
 						requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+						setUnlimitedAPIAccess(c)
 						return next(c)
 					}
 				} else if requestPath == skipPath {
 					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
+					setUnlimitedAPIAccess(c)
 					return next(c)
 				}
 			}
@@ -163,6 +167,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				if masterKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterKey)) == 1 {
 					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodMasterKey)
 					setInteractionContinuationAllowed(c, true)
+					setUnlimitedAPIAccess(c)
 					return next(c)
 				}
 
@@ -282,7 +287,11 @@ func applyExtensionAuthResult(c *echo.Context, result *ext.Authentication, userP
 	if normalized.Method == "" {
 		normalized.Method = requestlog.AuthMethodExtension
 	}
-	ctx := context.WithValue(c.Request().Context(), managedDashboardAccessKey{}, normalized.DashboardAccess)
+	access := extensionAPIAccess
+	if normalized.DashboardAccess {
+		access = extensionDashboardAPIAccess
+	}
+	ctx := withCredentialAPIAccess(c.Request().Context(), access)
 	ctx = context.WithValue(ctx, interactionContinuationAllowedKey{}, normalized.DashboardAccess)
 	ctx = ext.WithAuthentication(ctx, normalized)
 	// The identity's bound user path is the subtree it may administer and
@@ -335,27 +344,6 @@ func normalizeAdminAccess(access *ext.AdminAccess) (*ext.AdminAccess, error) {
 		normalized.Grants[permission] = userPath
 	}
 	return normalized, nil
-}
-
-// AdminAccessMiddleware denies admin API requests authenticated with a
-// managed key or extension identity that lacks dashboard access. Master-key
-// requests and requests that skipped authentication pass through unchanged.
-func AdminAccessMiddleware() echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c *echo.Context) error {
-			if allowed, isManagedKey := managedDashboardAccess(c.Request().Context()); isManagedKey && !allowed {
-				const message = "identity does not have dashboard access"
-				requestlog.EnrichEntryWithError(c, string(core.ErrorTypeAuthentication), message)
-				gatewayErr := (&core.GatewayError{
-					Type:       core.ErrorTypeAuthentication,
-					Message:    message,
-					StatusCode: http.StatusForbidden,
-				}).WithCode("dashboard_access_denied")
-				return writeGatewayError(c, gatewayErr)
-			}
-			return next(c)
-		}
-	}
 }
 
 // restrictSecretReferences keeps a credential other than the master key from
@@ -444,34 +432,7 @@ func stripGeminiQueryKey(r *http.Request) {
 	r.URL.RawQuery = query.Encode()
 }
 
-// managedDashboardAccessKey marks requests authenticated with a managed key.
-// Its bool value is the key's dashboard access. Requests authenticated with
-// the master key (or with auth skipped) never carry it, so they are not
-// subject to the admin gate.
-type managedDashboardAccessKey struct{}
 type interactionContinuationAllowedKey struct{}
-
-// managedDashboardAccess reports whether the request was authenticated with a
-// managed key and, if so, whether that key grants admin API and dashboard
-// access.
-func managedDashboardAccess(ctx context.Context) (allowed, isManagedKey bool) {
-	allowed, isManagedKey = ctx.Value(managedDashboardAccessKey{}).(bool)
-	return allowed, isManagedKey
-}
-
-// managedPassthroughAccessKey marks requests authenticated with a managed key.
-// Its bool value is the key's passthrough access. Like
-// managedDashboardAccessKey, the master key, extension identities, and
-// unauthenticated requests never carry it.
-type managedPassthroughAccessKey struct{}
-
-// managedPassthroughAccess reports whether the request was authenticated with
-// a managed key and, if so, whether that key may call the provider
-// passthrough routes.
-func managedPassthroughAccess(ctx context.Context) (allowed, isManagedKey bool) {
-	allowed, isManagedKey = ctx.Value(managedPassthroughAccessKey{}).(bool)
-	return allowed, isManagedKey
-}
 
 func setInteractionContinuationAllowed(c *echo.Context, allowed bool) {
 	if c == nil {
@@ -493,9 +454,9 @@ func applyAuthKeyResult(c *echo.Context, authResult authkeys.AuthenticationResul
 	// The key's bound user path is the subtree it may administer and the
 	// objects it may address; a key without one stays global.
 	ctx = core.WithAccessScope(ctx, core.AccessScope{UserPath: strings.TrimSpace(authResult.UserPath)})
-	ctx = context.WithValue(ctx, managedDashboardAccessKey{}, authResult.DashboardAccess)
-	ctx = context.WithValue(ctx, managedPassthroughAccessKey{}, authResult.PassthroughAccess)
-	ctx = context.WithValue(ctx, interactionContinuationAllowedKey{}, authResult.DashboardAccess)
+	ctx = withCredentialAPIAccess(ctx, authResult.APIAccess)
+	dashboardAccess, _ := apiaccess.Flags(authResult.APIAccess)
+	ctx = context.WithValue(ctx, interactionContinuationAllowedKey{}, dashboardAccess)
 	if len(authResult.AllowedModels) > 0 {
 		ctx = core.WithCredentialAllowedModels(ctx, authResult.AllowedModels)
 	}

@@ -503,6 +503,12 @@ func TestStreamConverterRelaysUpstreamError(t *testing.T) {
 			wantType: "api_error", wantMsg: "The server had an error processing your request."},
 		{name: "rate limit then [DONE]", tail: []string{`data: {"error":{"message":"Rate limit reached","type":"rate_limit_exceeded"}}`, `data: [DONE]`},
 			wantType: "rate_limit_error", wantMsg: "Rate limit reached"},
+		{name: "anthropic rate limit in the code", tail: []string{`data: {"error":{"message":"Rate limit reached","type":"provider_error","code":"rate_limit_error"}}`},
+			wantType: "rate_limit_error", wantMsg: "Rate limit reached"},
+		{name: "responses bridge rate limit in the code", tail: []string{`data: {"error":{"message":"Rate limit reached","type":"server_error","code":"rate_limit_exceeded"}}`},
+			wantType: "rate_limit_error", wantMsg: "Rate limit reached"},
+		{name: "numeric code is ignored", tail: []string{`data: {"error":{"message":"Bad input","type":"invalid_request_error","code":400}}`},
+			wantType: "invalid_request_error", wantMsg: "Bad input"},
 		{name: "no upstream detail", tail: nil,
 			wantType: "api_error", wantMsg: streaming.ErrStreamIncomplete.Error()},
 	}

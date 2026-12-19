@@ -120,7 +120,9 @@ type ExecutionMeta struct {
 	ProviderName  string
 	Model         string
 	FailoverModel string
+	ExecutedModel string
 	UsedFailover  bool
+	Synthetic     bool
 }
 
 // ChatCompletionResult is the non-streaming chat completion result.

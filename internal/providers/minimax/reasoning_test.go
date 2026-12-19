@@ -33,7 +33,8 @@ func TestIsReasoningModel(t *testing.T) {
 		{name: "m2.5 highspeed", model: "MiniMax-M2.5-HighSpeed", want: true},
 		{name: "m2.7 highspeed", model: "minimax-m2.7-highspeed", want: true},
 		{name: "m3.1 is not on the list", model: "minimax-m3.1"},
-		{name: "m4 is not on the list", model: "minimax-m4"},
+		{name: "m4", model: "MiniMax-M4", want: true},
+		{name: "custom m4 suffix", model: "minimax-m4-custom"},
 		{name: "m2 highspeed is not on the list", model: "minimax-m2-highspeed"},
 		{name: "plain m2.1 is not on the list", model: "minimax-m2.1"},
 		{name: "m2.1 highspeed is not on the list", model: "minimax-m2.1-highspeed"},
@@ -120,6 +121,7 @@ func TestChatCompletion_SendsReasoningSplitPerModel(t *testing.T) {
 		want   any    // nil means the field must be absent
 	}{
 		{name: "gated model splits reasoning", model: "MiniMax-M2.7", want: true},
+		{name: "m4 splits reasoning", model: "MiniMax-M4", want: true},
 		{name: "non-gated model is left alone", model: "minimax-text"},
 		{name: "caller choice wins", model: "minimax-m3", caller: "false", want: false},
 	}

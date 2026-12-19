@@ -200,6 +200,11 @@ type LogData struct {
 	// outcome did not run (an earlier block, a cache hit).
 	Guardrails []GuardrailOutcomeSnapshot `json:"guardrails,omitempty" bson:"guardrails,omitempty"`
 
+	// RoutingTrace holds an optional, JSON-serializable decision summary
+	// produced by a registered ext.RouteEngine. It must never carry secrets
+	// or raw prompt text.
+	RoutingTrace any `json:"routing_trace,omitempty" bson:"routing_trace,omitempty"`
+
 	// Request parameters
 	Temperature *float64 `json:"temperature,omitempty" bson:"temperature,omitempty"`
 	MaxTokens   *int     `json:"max_tokens,omitempty" bson:"max_tokens,omitempty"`
@@ -567,10 +572,9 @@ func redactHeaderValue(key, value string) string {
 	if isSensitiveHeader(key) {
 		return "[REDACTED]"
 	}
-	if strings.EqualFold(key, "Location") {
-		return core.RedactSensitiveURLQuery(value)
-	}
-	return value
+	// Any header can carry a URL: proxies copy the original path and query into
+	// X-Original-URL, X-Forwarded-Uri and similar. Values without "?" return as is.
+	return core.RedactSensitiveURLQuery(value)
 }
 
 // Config holds request logging configuration

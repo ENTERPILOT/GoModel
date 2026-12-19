@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
@@ -40,8 +41,8 @@ func TestBalancer_SkipsDisabledTargets(t *testing.T) {
 		{name: "weighted round robin", vm: VirtualModel{Strategy: StrategyRoundRobin}},
 		// groq/llama is the cheapest target, so cost would pick it.
 		{name: "cost", vm: VirtualModel{Strategy: StrategyCost}},
-		{name: "adaptive", vm: VirtualModel{Strategy: StrategyAdaptive}, setup: func(svc *Service) {
-			svc.SetRouteSelector(&scriptedSelector{answer: "groq/llama"})
+		{name: "engine", vm: VirtualModel{Strategy: "intelligent"}, setup: func(svc *Service) {
+			svc.SetRouteEngines([]ext.RouteEngine{&scriptedEngine{strategy: "intelligent", primary: "groq/llama"}})
 		}},
 		{name: "plugin", vm: VirtualModel{Strategy: StrategyPlugin, StrategyPlugin: "lat"}, setup: func(svc *Service) {
 			svc.SetRouteResolver(&fakeResolver{strategy: &scriptedStrategy{answer: "groq/llama"}})

@@ -1,142 +1,149 @@
 ---
 title: "智能路由"
-description: "根据请求内容将其路由到简单或困难模型档位，再在该档位内选择最健康、最便宜的提供商。"
+description: "通过单一统一的虚拟模型策略，将每个请求路由到合适的能力档位以及最健康、最具成本效益的提供商。"
 icon: "route"
-tag: "Pro · Beta"
-keywords: ["GoModel Pro", "智能路由", "模型档位", "自适应路由", "负载均衡", "成本优化", "intelligent routing", "smart routing", "model tiers", "adaptive routing", "load balancing", "cost optimization"]
+tag: "Pro"
+keywords: ["GoModel Pro", "智能路由", "模型档位", "负载均衡", "成本优化", "决策模型", "intelligent routing", "model tiers", "load balancing", "cost optimization", "decision model"]
 ---
-
-<Warning>
-  智能路由目前处于 Beta 阶段。评分信号、默认值和配置项可能会在不同版本之间发生变化；您可以通过响应头和指标验证它做出的每一个决策。
-</Warning>
 
 ## 概览
 
-智能路由包含两个需要许可证的扩展，可与核心版的[虚拟模型](/zh/features/virtual-models)组合使用：
+智能路由将内容感知的能力分级与实时提供商健康状况、延迟和成本均衡统一在单一[虚拟模型](/zh/features/virtual-models)策略下：`strategy: intelligent`。
 
-- **智能档位路由**回答的问题是：*这个请求应该使用哪个质量档位？* 它会在选择提供商之前，将已配置的模型别名划分到 `easy` 或 `hard`
-  档位，从而让简短的聊天发往便宜的模型，而推理密集、代码密集或工具密集的任务发往能力强的模型。
-- **自适应路由**回答的问题是：*在该档位内使用哪个提供商？* 它根据观测到的延迟、错误、冷却状态以及配置的成本或延迟目标，从虚拟模型的目标池中选择一个上游目标。
+只需配置一个包含目标池的虚拟模型。对于每个请求，GoModel Pro 都会运行一个四阶段流水线：
 
-两者可以叠加：对 `model: "normal"` 的请求会被改写为 `normal-easy` 或
-`normal-hard`；如果其中任一个是使用 `adaptive`
-策略的虚拟模型，选择器随后会为其挑选最佳提供商。
+1. **阶段 0 —— 特征提取（`< 0.1 ms`）**：检查 Chat Completions、Responses、Anthropic Messages 和 Gemini 请求的 Token 大小、所需模态（`image`、`audio`、`video`、`pdf`）、工具/JSON Schema 需求、显式推理请求、请求的输出 Token 数、提示词缓存 TTL 提示以及连续工具错误。
+2. **阶段 1 —— 硬性能力与健康门控**：过滤掉缺少所需模态或能力、无法容纳估算上下文窗口或请求输出 Token 数，或正处于退避冷却中的目标。
+3. **阶段 2 —— 难度分类**：默认使用 0 ms 快速启发式（Fast Heuristic）或可选的按虚拟模型配置的 `decision_model`，为请求分配所需的能力档位（`trivial`、`standard`、`complex` 或 `expert`）。当所有目标属于同一能力档位时（例如跨 Anthropic、Bedrock 和 Vertex 的同一模型），阶段 2 会在 `0 ms` 内跳过。
+4. **阶段 3 —— 多目标评分与故障转移**：在选定档位内，使用实时峰值 EWMA TTFT、流式 TPOT、衰减错误率、请求感知的缓存 Token 成本、软 SLO 上限以及热提示词缓存亲和性为可行节点评分。通过“二选一”（Power-of-Two-Choices）选出主目标，并按同档位优先、随后更高档位升序、最后更低档位降序的顺序排列故障转移目标。
 
-## 智能档位路由
+## 快速开始
 
-使用普通的 GoModel 模型名称配置分档别名。档位目标可以是具体模型，也可以是虚拟模型：
-
-```bash
-PRO_SMART_ROUTING_ROUTES='{"normal":{"easy":"normal-easy","hard":"normal-hard"}}'
-```
-
-只有 `PRO_SMART_ROUTING_ROUTES` 中列出的别名才会被改写；其他所有模型名称都原样通过。如果未配置任何路由，该功能处于空闲状态，启动日志会给出提示。
-
-### 请求如何评分
-
-分类是确定性的，在进程内运行，不调用任何模型。显式要求推理的请求（`reasoning_effort` 为 medium 或更高，或带有 Anthropic `thinking` 块）会直接进入困难档位。
-否则，请求会累计分数，分数达到或超过
-`PRO_SMART_ROUTING_THRESHOLD`（默认 `4`）时选择困难档位：
-
-| 信号 | 分数 |
-| --- | --- |
-| 最新用户消息中的投入程度关键词（`think hard`、`step by step`、`root cause` 等） | +4 |
-| 代码或诊断信息（代码块、`diff --git`、调用栈、`panic:`） | +3 |
-| 声明了工具 | +2，工具数达到 5 个或以上时再 +2 |
-| 结构化输出（JSON schema / response format） | +2 |
-| 附件（图像、文件） | +2 |
-| 上下文大小 | 达到 2k 字符时 +1，达到 8k 时再 +2，达到 32k 时再 +3 |
-| 对话深度达到 7 条或以上消息 | +1 |
-
-在默认设置下，仅有一小段代码（3 分）会留在简单档位，而代码加上 2k 字符的上下文（4 分）则会升级。降低阈值可将更多流量发往困难档位，提高阈值则可保护便宜档位。
-
-### 会话固定
-
-所选档位会按路由别名和检测到的会话进行固定（参见
-[会话保持](/zh/features/session-keeping)）。该固定**只升不降**：
-在固定有效期间，对话可以从简单档位升到困难档位，但永远不会被静默降级，因此像“谢谢！”这样的后续消息不会把困难对话打回便宜档位，也不会使其提供商提示词缓存失效。固定在
-`PRO_SMART_ROUTING_SESSION_TTL` 时长内无活动后过期。
-
-### 配置智能档位路由
-
-| 环境变量 | 默认值 | 用途 |
-| --- | --- | --- |
-| `PRO_SMART_ROUTING_ENABLED` | `true` | 启用智能档位路由。 |
-| `PRO_SMART_ROUTING_ROUTES` | — | 从请求别名到 `easy` 和 `hard` 模型的 JSON 映射。没有路由时该功能处于空闲状态。 |
-| `PRO_SMART_ROUTING_THRESHOLD` | `4` | 分数达到或超过此值时选择困难档位。 |
-| `PRO_SMART_ROUTING_SESSION_TTL` | `30m` | 只升不降的会话固定的滑动有效期。 |
-
-### 覆盖和检查决策
-
-发送 `X-GoModel-Smart-Routing: off` 可为单个请求跳过分类，
-发送 `X-GoModel-Tier: easy` 或 `X-GoModel-Tier: hard` 可强制指定其档位，且不改变会话固定。
-
-每个经过路由的响应都会报告该决策：
-
-```http
-X-GoModel-Pro-Tier: hard
-X-GoModel-Pro-Tier-Target: normal-hard
-X-GoModel-Pro-Tier-Score: 5
-```
-
-同样的判定及其原因会记录在请求日志的修订详情中。
-Prometheus 以 `gomodel_pro_smartroute_` 前缀公开请求、升级和评分指标；评分直方图是根据真实流量调整阈值的工具。
-
-## 自适应路由
-
-自适应路由用一个感知健康状况的选择器取代了核心版的 `round_robin` 和 `cost` 策略。它在启动时为整个网关注册一次，但**只有配置了 `strategy: adaptive` 的虚拟模型才会使用它**——其他所有虚拟模型保持原有策略。
+在 `config.yaml` 中添加 `strategy: intelligent` 的虚拟模型，或在控制台中通过 **Models -> New virtual model** 创建：
 
 ```yaml
 virtual_models:
-  - source: normal-hard
-    strategy: adaptive
+  - source: auto
+    strategy: intelligent
+    strategy_config:
+      objective: balanced             # balanced | cost | latency | quality
+      quality_target: 0.85            # 0.50–0.99
+      session_tier_policy: cache_aware # cache_aware | strict | stateless
+      # 可选：留空使用 0 ms 快速启发式，或指定任意决策/聊天模型
+      decision_model: gemini/gemini-2.5-flash-lite
     targets:
-      - { model: anthropic/claude-opus-4-6 }
-      - { model: bedrock/anthropic.claude-opus-4-6 }
-      - { model: vertex/claude-opus-4-6 }
+      - model: groq/llama-4-scout
+      - model: openai/gpt-5-mini
+      - model: anthropic/claude-opus-4-6
 ```
 
-在控制台中，只有当运行的是带有 `routing` 授权的 Pro 构建时，`adaptive` 才会出现在虚拟模型策略下拉菜单中。在开源构建上，`strategy: adaptive` 的虚拟模型会回退为轮询。
+目标会根据目录基准评测和输出定价自动聚类到能力档位。您也可以通过 `meta.tier`（`auto`、`trivial`、`standard`、`complex` 或 `expert`）显式固定任意目标的档位：
 
-### 如何选择目标
+```yaml
+virtual_models:
+  - source: auto-explicit
+    strategy: intelligent
+    targets:
+      - model: vllm-a/small-model
+        meta:
+          tier: trivial
+      - model: vllm-b/frontier-model
+        meta:
+          tier: expert
+```
 
-选择采用“二选一”（power-of-two-choices）算法：按权重比例抽取两个候选，瞬时负载（延迟估算 × 进行中的请求数）较低的一方胜出。权重根据进程内状态按请求重新计算——请求路径上没有外部存储。
+### 适用于 1 档、2 模型和 3 模型池
 
-- **延迟**——每个目标都维护一个峰值 EWMA 延迟估算（对于流式请求为首字节时间），由每一次上游尝试（包括重试和故障转移）更新。
-- **冷却**——`429` 会触发时长为 `PRO_ROUTING_COOLDOWN_BASE` 的冷却，每次连续触发时翻倍，最多到 `PRO_ROUTING_COOLDOWN_MAX`；
-  `401`、`403` 和 `404` 会立即以最大时长冷却；重复的 5xx
-  或网络故障在连续三次后进入冷却。只要有其他目标可用，处于冷却中的目标就会被跳过。
-- **权重下限**——每个未处于冷却中的目标至少保留最重候选权重的
-  `PRO_ROUTING_MIN_WEIGHT_FRACTION`，因此较慢或正在恢复的目标仍能获得少量流量，并通过真实请求证明其已恢复。
-- **提示词缓存热度**——上一次为某个检测到的会话提供服务的提供商，会在 `PRO_ROUTING_WARM_CACHE_TTL` 内获得 `PRO_ROUTING_WARM_CACHE_WEIGHT` 的权重加成，
-  从而在其提示词缓存很可能仍然有效时，让对话保持在同一凭据、端点和区域上。处于冷却中的目标会失去该加成。
+- **1 档对等池**（例如跨 Anthropic 和 Bedrock 的 Claude Sonnet）：聚类为一个档位，以 `0 ms` 跳过分类，仅依据实时 TTFT、TPOT、错误、冷却和提示词缓存热度进行负载均衡。
+- **2 模型池**（例如 `gpt-5-mini` + `claude-opus-4-6`）：自动将 Tier 0 映射到同时覆盖 `trivial` 和 `standard` 请求，将 Tier 1 映射到同时覆盖 `complex` 和 `expert` 请求。
+- **3 模型池**（例如 `llama-4-scout` + `gpt-5-mini` + `claude-opus-4-6`）：自动映射覆盖范围，使强中档模型承接 `standard` 和 `complex` 任务，同时将前沿档位留给 `expert` 提示词。
 
-目标设置决定价格如何影响权重：
+探索流量（`min_weight_fraction`，默认 `0.05`）仅隔离在所选档位内部，因此常规提示词绝不会随机溢出到更高档位。
 
-| `PRO_ROUTING_OBJECTIVE` | 行为 |
+## 难度分类
+
+每个智能虚拟模型通过 `strategy_config.decision_model` 选择自己的分类器：
+
+| 配置 | 行为 |
 | --- | --- |
-| `latency` | 仅根据观测到的延迟和健康状况为目标加权。 |
-| `cost` | 额外按价格的平方反比加权：价格为最便宜目标两倍的目标，只能获得其四分之一的份额。与核心版的 `cost` 策略不同，不健康的便宜目标仍会分流出去。 |
-| `balanced` | 综合延迟和价格加权。默认值。 |
+| 未设置（默认） | **快速启发式（`0 ms`）**：确定性多信号分类器，不调用外部模型。 |
+| 专用决策模型（例如 `jev/jev-latest`、OpenRouter System One、OpenAI `gpt-6-luna`） | 调用 `POST /v1/decisions` 获取校准后的 4 级概率分布，并选择累积覆盖度达到 `quality_target` 的最便宜档位。超时或出错时回退至快速启发式。 |
+| 任意聊天 LLM 或非智能虚拟模型（例如 `gemini/gemini-2.5-flash-lite`、`openai/gpt-4o-mini`） | 自动分发至 `POST /v1/chat/completions` 并使用严格的 JSON 评分细则判定，超时或出错时回退至快速启发式。 |
 
-### 配置自适应路由
+分类器调用会在内存中缓存（`PRO_ROUTING_VERDICT_CACHE_SIZE`、`PRO_ROUTING_VERDICT_CACHE_TTL`），并受 3 次失败触发、持续 60 秒的熔断器保护。虚拟模型的 `decision_model` 不能指向其自身或另一个智能虚拟模型。
 
-| 环境变量 | 默认值 | 用途 |
+### 会话档位保持与轨迹升级
+
+当[会话保持](/zh/features/session-keeping)识别到一个会话时：
+
+- **缓存感知固定（`cache_aware`，默认）**：在固定目标的提供商提示词缓存仍处于热状态期间保持已升级的档位（遵循 Anthropic `1h` 和 OpenAI `24h` 等按请求设置的 TTL、提供商默认 TTL 以及上游缓存命中反馈），并在提示词缓存过期后，于更简单的后续轮次自动降回更便宜的档位。
+- **严格固定（`strict`）**：在完整的 `PRO_ROUTING_SESSION_PIN_TTL` 期间只升不降——绝不会在会话中途降档。
+- **无状态（`stateless`）**：独立分类每一轮人类输入，即使更高档位的提示词缓存仍热，也允许立即降档。
+- **零延迟工具循环重放**：非人类发起的工具结果后续请求在 `0 ms` 内直接复用当前会话固定。
+- **轨迹升级**：启用 `trajectory_escalation`（默认 `true`）时，连续两次工具错误会自动将会话升级一个档位。
+
+## 按虚拟模型的策略（`strategy_config`）
+
+| 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PRO_ROUTING_ENABLED` | `true` | 注册自适应选择器。 |
-| `PRO_ROUTING_OBJECTIVE` | `balanced` | `latency`、`cost` 或 `balanced`。 |
-| `PRO_ROUTING_MIN_WEIGHT_FRACTION` | `0.05` | 未处于冷却中的目标的权重下限，以最重候选的比例表示（`0`–`0.5`）。 |
-| `PRO_ROUTING_COOLDOWN_BASE` | `30s` | 收到 `429` 或上游重复失败后的首次冷却时长；连续触发时翻倍。 |
-| `PRO_ROUTING_COOLDOWN_MAX` | `5m` | 冷却时长上限；也是 `401`、`403` 和 `404` 的立即冷却时长。 |
-| `PRO_ROUTING_WARM_CACHE_WEIGHT` | `8` | 上一次为会话提供服务的提供商的权重乘数。 |
-| `PRO_ROUTING_WARM_CACHE_TTL` | `10m` | 假定会话的提示词缓存保持有效的时长。 |
+| `decision_model` | `""`（快速启发式） | 可选的按虚拟模型分类器：专用 `/v1/decisions` 模型、任意聊天 LLM 或非智能虚拟模型。 |
+| `objective` | `balanced` | 评分目标：`balanced`、`cost`、`latency` 或 `quality`。 |
+| `quality_target` | `0.85` | 接受某档位所需的最小累积概率（`0.50`–`0.99`）。 |
+| `session_tier_policy` | `cache_aware` | 会话档位保持策略：`cache_aware`、`strict` 或 `stateless`。 |
+| `baseline_model` | 最高档位目标 | 用于在用量记录上计算 `routing_cost_saved` 的反事实基准模型。 |
+| `max_ttft_ms` | `0`（未设置） | 软 TTFT 上限（毫秒）；超过该值的目标会被降低权重。 |
+| `max_cost_usd` | `0`（未设置） | 软单次请求估算成本上限（美元）。 |
+| `strict_capabilities` | `false` | 拒绝目录元数据中未声明所需能力或模态的目标。 |
+| `trajectory_escalation` | `true` | 智能体会话中连续出现 2 次工具结果错误后自动升级 1 个档位。 |
+| `strict_tier_failover` | `false` | 设为 `true` 时，如果最高档位失败，故障转移绝不会降级到更低档位。 |
+| `allow_client_override` | `false` | 设为 `true` 时，遵循 `X-GoModel-Route-Tier` 请求头且不修改会话固定。 |
 
-### 会话保持与健康状况
+## 全局配置
 
-启用[会话保持](/zh/features/session-keeping)（默认启用）时，只要有多个可用目标，网关就会将当前为每个会话提供服务的目标交给选择器，由它逐个请求决定该会话是否继续使用该目标。（只有一个可用目标时没有选择余地，因此会跳过选择器。）只要该目标保持健康，固定就会一直有效——迁移会话会丢弃固定所要保护的提供商提示词缓存，因此即使存在便宜得多或快得多的替代目标，也不会抢走该会话。只有当目标进入冷却时，固定才会被释放，随后会话会重新固定到选择器选出的目标上。
+可在 `config.yaml` 的 `extensions.routing` 下、通过 `PRO_ROUTING_*` 环境变量（会在控制台中锁定对应字段），或直接在 Pro 控制台的 **Routing** 页面中实时设置部署级引擎参数。
 
-这是网关自身无法做出的唯一判断：一个正在返回 `429` 或超时的目标，仍然是已配置且受目录支持的目标，因此能通过核心版固定机制的所有检查。如果请求路径中没有选择器，智能体会话（一个会话 ID、成千上万个请求）会在第一个请求时被固定，并在固定的整个有效期内一直使用这个故障目标，而这只会表现为延迟和浪费的上游支出，因为故障转移仍会向客户端返回 `200`。
+| 环境变量 | YAML 键（`extensions.routing.*`） | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `PRO_ROUTING_ENABLED` | `enabled` | `true` | 启用智能路由引擎。 |
+| `PRO_ROUTING_DECISION_TIMEOUT` | `decision_timeout` | `2000ms` | 按虚拟模型分类器调用在回退到快速启发式前的超时时间。 |
+| `PRO_ROUTING_VERDICT_CACHE_SIZE` | `verdict_cache_size` | `10000` | 最大缓存分类判定数（`0` 表示禁用缓存）。 |
+| `PRO_ROUTING_VERDICT_CACHE_TTL` | `verdict_cache_ttl` | `10m` | 判定缓存有效期。 |
+| `PRO_ROUTING_SESSION_PIN_TTL` | `session_pin_ttl` | `30m` | 会话档位固定的滑动有效期。 |
+| `PRO_ROUTING_COOLDOWN_BASE` | `cooldown_base` | `15s` | 触发限流或重复失败目标的初始退避冷却时长。 |
+| `PRO_ROUTING_COOLDOWN_MAX` | `cooldown_max` | `5m` | 冷却时长上限（在 30 秒内出现两次 `401`/`403` 响应时也会直接应用）。 |
+| `PRO_ROUTING_MIN_WEIGHT_FRACTION` | `min_weight_fraction` | `0.05` | 同档位探索权重下限（`0`–`0.5`）。 |
+| `PRO_ROUTING_WARM_CACHE_WEIGHT` | `warm_cache_weight` | `4` | 持有当前会话热提示词缓存的目标的评分乘数（`1`–`100`）。 |
+| `PRO_ROUTING_WARM_CACHE_TTL` | `warm_cache_ttl` | `5m` | 无提供商或请求 TTL 适用时，默认假定的提供商提示词缓存热度有效期。 |
+| `PRO_ROUTING_LEVELS` | `levels` | 4 个内置级别 | 包含恰好 4 个 `{name, description}` 难度评分细则（`trivial`、`standard`、`complex`、`expert`）的 JSON 数组。 |
 
-`gomodel_pro_routing_session_affinity_total{outcome}` 统计 `honored`（被遵守）的固定和因冷却而 `released`（被释放）的固定，因此您可以在 Prometheus 中看到这一行为，而不必等到提供商账单上才发现。
+## 可观测性与管理端点
 
-Prometheus 指标使用 `gomodel_pro_routing_` 前缀（选择、拒绝、结果、冷却、会话亲和性以及延迟估算仪表）。评分状态按节点保存；各副本独立学习，互不共享。
+每个经过路由的响应都会返回追踪响应头：
+
+```http
+X-GoModel-Route-Target: openai/gpt-5-mini
+X-GoModel-Route-Tier: standard
+X-GoModel-Route-Stage: decision_model
+X-GoModel-Route-Score: 1.42
+X-GoModel-Route-Est-Savings: 74.2%
+X-GoModel-Route-Latency-Ms: 42.3
+```
+
+GoModel Pro 会在请求日志中记录结构化路由追踪信息（直接在 **Requests** 页面中渲染），将反事实的 `routing_cost_saved` 汇总到 Usage 的 **Pro Saved** 卡片中，在 `gomodel_pro_routing_*` 下暴露 Prometheus 指标，并在 `/admin/routing/` 下提供管理端点：
+
+- `GET /admin/routing/status` —— 引擎状态、生效设置、环境变量锁定状态、判定缓存命中率及固定计数。
+- `PUT /admin/routing/settings` —— 更新未锁定的全局设置（部分更新）并跨副本持久化。
+- `GET /admin/routing/targets` —— 各目标实时 TTFT、TPOT、错误率、进行中请求数及冷却状态。
+- `POST /admin/routing/targets/reset` —— 清除单个目标（`{"qualified": "provider/model"}`）或全部目标（`{"qualified": "*"}`）的冷却状态。
+- `POST /admin/routing/simulate` —— 对示例提示词空跑阶段 0–3，不修改会话固定。
+- `POST /admin/routing/preview-tiers` —— 预览虚拟模型的目标池将如何聚类到各个能力档位。
+- `GET /admin/routing/analytics` —— 路由请求总数、决策延迟中位数/p95 以及按阶段/档位的细分统计。
+
+### Pro 控制台 UI
+
+GoModel Pro 直接在内置控制台中提供了专属路由管理界面：
+
+- **Routing 页面**：查看 KPI 卡片（路由总数、决策延迟中位数/p95、判定缓存命中率、活跃固定与冷却数），编辑未锁定的全局引擎设置，查看实时 **Target Health & Cooldowns** 表格，并一键重置冷却状态。
+- **Route Simulator**：针对任意智能虚拟模型测试示例提示词，查看选中的档位、目标评分和过滤决策，且不影响线上会话固定。
+- **虚拟模型编辑器与档位标识**：配置 `strategy: intelligent` 策略，并直接在每个目标上预览自动能力档位聚类结果。
+- **Requests 与 Playground**：在每条经过路由的日志中检查结构化的 **Request Routing Trace**，并在 Playground 中实时查看 **Routing Badge**。

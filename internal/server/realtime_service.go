@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/labstack/echo/v5"
@@ -50,17 +51,66 @@ type realtimeService struct {
 // when set, overrides the usage entry endpoint so WebRTC calls are
 // distinguishable from websocket sessions. selector is the fully resolved model,
 // used to route upstream on the concrete model rather than the requested alias.
+// realtimeClassifierBudget tracks unamortized ClassifierCostUSD across the
+// billable turns of a single realtime session so a small first turn whose
+// savings clamp at zero carries its remaining classifier charge into later turns.
+type realtimeClassifierBudget struct {
+	mu        sync.Mutex
+	remaining float64
+}
+
+func newRealtimeClassifierBudget(cost float64) *realtimeClassifierBudget {
+	if cost <= 0 {
+		return nil
+	}
+	return &realtimeClassifierBudget{remaining: cost}
+}
+
+func (b *realtimeClassifierBudget) claimAll() float64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining <= 0 {
+		return 0
+	}
+	claimed := b.remaining
+	b.remaining = 0
+	return claimed
+}
+
+func (b *realtimeClassifierBudget) claimUpTo(maxAmount float64) float64 {
+	if b == nil || maxAmount <= 0 {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining <= 0 {
+		return 0
+	}
+	if b.remaining <= maxAmount {
+		claimed := b.remaining
+		b.remaining = 0
+		return claimed
+	}
+	b.remaining -= maxAmount
+	return maxAmount
+}
+
 type realtimeRoute struct {
-	selector     core.ModelSelector
-	model        string
-	providerType string
-	providerName string
-	requestID    string
-	userPath     string
-	sessionID    string
-	authKeyID    string
-	labels       []string
-	endpoint     string
+	selector         core.ModelSelector
+	model            string
+	providerType     string
+	providerName     string
+	requestID        string
+	userPath         string
+	sessionID        string
+	authKeyID        string
+	labels           []string
+	endpoint         string
+	routePlan        *core.ResolvedRoutePlan
+	classifierBudget *realtimeClassifierBudget
 }
 
 // Realtime handles GET /v1/realtime, routing by the model query parameter. The
@@ -91,8 +141,9 @@ func (s *realtimeService) PassthroughRealtime(c *echo.Context, providerType, int
 
 // handle is the single realtime entry point: gate, resolve+authorize, dial, relay.
 // A call_id query parameter attaches to an existing WebRTC/SIP call as a sideband
-// channel; the route is recalled from the call registry, or taken from explicit
-// model/provider parameters when the call was created elsewhere.
+// channel; the route is recalled from the call registry, or, for a global
+// credential, taken from explicit model/provider parameters when the call was
+// created elsewhere.
 func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent string) error {
 	if !s.enabled {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusNotImplemented, "realtime sessions are disabled", nil))
@@ -111,6 +162,12 @@ func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent st
 	requested := core.NewRequestedModelSelector(model, providerHint)
 	if callID != "" {
 		callRoute, ok := s.calls.Lookup(callID)
+		// The attach reaches the call with the gateway's provider credential,
+		// so a scoped caller may only attach to a call the gateway recorded
+		// inside its scope. A call created elsewhere has no known owner.
+		if scope := core.AccessScopeFromContext(c.Request().Context()); !scope.Global() && (!ok || !scope.Allows(callRoute.UserPath)) {
+			return handleError(c, core.NewNotFoundError("call not found: "+callID))
+		}
 		switch {
 		case ok:
 			registered = true
@@ -242,7 +299,7 @@ func (s *realtimeService) recordMeteredUsage(route realtimeRoute, meter *usage.R
 // from model only on an attach to a registered call, which runs on the
 // registered route.
 func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModelSelector, model, providerHint string) (context.Context, realtimeRoute, error) {
-	selector, err := resolveServiceModel(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
+	selector, _, plan, err := resolveServiceModelPlan(c.Request().Context(), s.provider, s.modelResolver, model, providerHint)
 	if err != nil {
 		return nil, realtimeRoute{}, err
 	}
@@ -256,21 +313,28 @@ func (s *realtimeService) prepare(c *echo.Context, requested core.RequestedModel
 		return nil, realtimeRoute{}, err
 	}
 	requestlog.EnrichEntry(c, selector.Model, "")
+	applyRoutePlanResponse(c, plan)
 
 	ctx, requestID := requestContextWithRequestID(c.Request())
 	c.SetRequest(c.Request().WithContext(ctx))
 
 	qualified := selector.QualifiedModel()
+	var classifierBudget *realtimeClassifierBudget
+	if plan != nil && plan.ClassifierCostUSD > 0 {
+		classifierBudget = newRealtimeClassifierBudget(plan.ClassifierCostUSD)
+	}
 	route := realtimeRoute{
-		selector:     selector,
-		model:        selector.Model,
-		providerType: s.provider.GetProviderType(qualified),
-		providerName: providerName,
-		requestID:    requestID,
-		userPath:     core.UserPathFromContext(ctx),
-		sessionID:    core.SessionIDFromContext(ctx),
-		authKeyID:    core.GetAuthKeyID(ctx),
-		labels:       core.RequestLabelsFromContext(ctx),
+		selector:         selector,
+		model:            selector.Model,
+		providerType:     s.provider.GetProviderType(qualified),
+		providerName:     providerName,
+		requestID:        requestID,
+		userPath:         core.UserPathFromContext(ctx),
+		sessionID:        core.SessionIDFromContext(ctx),
+		authKeyID:        core.GetAuthKeyID(ctx),
+		labels:           core.RequestLabelsFromContext(ctx),
+		routePlan:        plan,
+		classifierBudget: classifierBudget,
 	}
 	return ctx, route, nil
 }
@@ -369,10 +433,48 @@ func (s *realtimeService) writeUsage(entry *usage.UsageEntry, route realtimeRout
 		entry.Endpoint = route.endpoint
 	}
 	entry.ProviderName = strings.TrimSpace(route.providerName)
+	entry.RoutedModel = strings.TrimSpace(route.model)
 	entry.UserPath = route.userPath
 	entry.SessionID = route.sessionID
 	entry.AuthKeyID = route.authKeyID
 	entry.Labels = route.labels
+	if route.routePlan != nil && (entry.InputTokens > 0 || entry.OutputTokens > 0 || entry.TotalTokens > 0) {
+		if src, strat := strings.TrimSpace(route.routePlan.OwnerSource), strings.TrimSpace(route.routePlan.Strategy); src != "" || strat != "" {
+			entry.RouteOrigin = &usage.RouteOrigin{Source: src, Strategy: strat}
+		}
+	}
+	if route.routePlan != nil && route.routePlan.BaselineModel != "" {
+		pricingProvider := route.providerName
+		if pricingProvider == "" {
+			pricingProvider = route.providerType
+		}
+		actualType := usage.ResolveCanonicalProviderType(s.pricingResolver, route.providerType)
+		if actualType == "" {
+			actualType = usage.ResolveCanonicalProviderType(s.pricingResolver, entry.Provider)
+		}
+		baselinePricing := usage.ResolveRoutingBaselinePricing(s.pricingResolver, route.routePlan.BaselineModel, pricingProvider)
+		baselineType := usage.ResolveRoutingBaselineProviderType(s.pricingResolver, route.routePlan.BaselineModel, actualType)
+		usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, 0, baselineType, actualType)
+		if usage.HasBillableUsage(entry) {
+			claimed := 0.0
+			if entry.RoutingCostSaved == nil {
+				if route.classifierBudget != nil {
+					claimed = route.classifierBudget.claimAll()
+				} else if route.routePlan.ClassifierCostUSD > 0 {
+					claimed = route.routePlan.ClassifierCostUSD
+				}
+			} else if *entry.RoutingCostSaved > 0 {
+				if route.classifierBudget != nil {
+					claimed = route.classifierBudget.claimUpTo(*entry.RoutingCostSaved)
+				} else if route.routePlan.ClassifierCostUSD > 0 {
+					claimed = route.routePlan.ClassifierCostUSD
+				}
+			}
+			if claimed > 0 {
+				usage.ApplyRoutingSavings(entry, route.routePlan.BaselineModel, baselinePricing, claimed, baselineType, actualType)
+			}
+		}
+	}
 	s.usageLogger.Write(entry)
 }
 

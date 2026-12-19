@@ -89,11 +89,6 @@ func Detach(src *StoredResponse) (*DetachedSnapshot, error) {
 	}, nil
 }
 
-// ID returns the response id the snapshot persists under.
-func (d *DetachedSnapshot) ID() string {
-	return d.id
-}
-
 // Persist upserts the snapshot: Create first, falling back to Update when the
 // id already holds a live row. Stores that support serialized writes receive
 // the detached bytes directly; other stores decode the snapshot once and take

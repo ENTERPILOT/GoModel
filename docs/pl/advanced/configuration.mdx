@@ -58,6 +58,7 @@ Najczęstszy sposób konfigurowania GoModel. Ustaw dowolną z poniższych zmienn
 | `SERVER_TLS_KEY_FILE` | Klucz prywatny do `SERVER_TLS_CERT_FILE` | _(pusty)_ |
 | `SERVER_TLS_CLIENT_CA_FILE` | Pakiet CA w PEM; gdy ustawiony, każde żądanie poza `/health` i `/health/ready` wymaga podpisanego nim certyfikatu klienta (mTLS) | _(pusty)_ |
 | `SWAGGER_ENABLED`    | Udostępnia [Swagger UI](/pl/advanced/swagger-ui); wymaga buildu z `-tags=swagger` | `false`                |
+| `ACCESS_LOG_ENABLED` | Wypisuje log dostępu HTTP na stdout dla każdego żądania (uwzględnia `LOGGING_ONLY_MODEL_INTERACTIONS`); włącz, gdy potrzebujesz logów dostępu na stdout kontenera | `false`                |
 | `AUTH_VERIFY_ENABLED` | Udostępnia [`GET /v1/auth/verify`](/pl/advanced/api-endpoints#weryfikacja-klucza), który informuje, czy klucz API przesłany w requeście jest ważny | `false`                |
 | `PID_FILE`           | Miejsce, w którym działający gateway zapisuje identyfikator procesu na potrzeby `gomodel --reload`. Zmiana wymaga restartu | `data/gomodel.pid` obok katalogu `./data`, w przeciwnym razie katalog danych użytkownika |
 
@@ -483,6 +484,7 @@ strony. Gdy logowanie requestów jest włączone, zapisy są asynchroniczne i mo
 | `USAGE_RESPONSE_COST_ENABLED`  | Zwraca wywołującemu koszt wyliczony przez GoModel dla requestu, o ile jest znany: `usage.cost` (kształt OpenRouter), a w odpowiedziach buforowanych także nagłówki `X-GoModel-Cost` i `X-GoModel-Cost-Currency`. Wymaga `USAGE_ENABLED=true`. Zobacz [Koszt w odpowiedzi](/pl/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | Bufor w pamięci przed zapisem                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Interwał zapisu w sekundach                    | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Liczba sekund, przez które gateway kontynuuje odczyt tłumaczonego streamu czatu lub Responses po rozłączeniu klienta, aby zapisać użycie raportowane przez providera w ostatnim zdarzeniu. Provider generuje w tym czasie odpowiedź, a stream jest przerywany po upływie tego czasu od rozłączenia. Wymaga `USAGE_ENABLED=true`; trasy passthrough (`/p/{provider}/...`) nie są objęte. `0` zamyka stream providera razem z klientem i taki request nie zapisuje użycia | `0` |
 | `USAGE_RETENTION_DAYS`         | Automatyczne usuwanie po N dniach (0 = nigdy)  | `90`    |
 
 #### Budżety

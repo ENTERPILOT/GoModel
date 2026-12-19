@@ -1,6 +1,6 @@
 ---
 title: "Google Vertex AI"
-description: "Konfigurieren Sie Gemini und Claude auf Google Vertex AI in GoModel, einschließlich ADC- und Service-Account-Authentifizierung, Regionen sowie nativem, OpenAI-kompatiblem oder Anthropic-Routing."
+description: "Konfiguriere Gemini und Claude auf Google Vertex AI in GoModel, einschließlich ADC- und Service-Account-Authentifizierung, Regionen sowie nativem, OpenAI-kompatiblem oder Anthropic-Routing."
 icon: "/brand/vertex.svg"
 keywords: ["Google Vertex AI", "Gemini", "ADC", "Service-Account", "service account", "Provider-Einrichtung"]
 ---
@@ -10,8 +10,8 @@ Google AI Studio siehe den [Google-Gemini-Leitfaden](/de/providers/gemini).
 
 Vertex benötigt ein GCP-Projekt, eine Region, in der das Modell verfügbar ist, und entweder
 Application Default Credentials oder einen JSON-Key eines Service-Accounts. GoModel routet
-standardmäßig zum nativen Gemini-Publisher-Endpunkt von Vertex; wechseln Sie zum
-OpenAI-kompatiblen Endpunkt, wenn Sie dessen Kompatibilitätsverhalten benötigen.
+standardmäßig zum nativen Gemini-Publisher-Endpunkt von Vertex; wechsle zum
+OpenAI-kompatiblen Endpunkt, wenn du dessen Kompatibilitätsverhalten benötigst.
 
 <Note>
   Die Vertex-Authentifizierung ist auf Unternehmen ausgerichtet und kann in einem zukünftigen
@@ -49,7 +49,7 @@ VERTEX_SERVICE_ACCOUNT_FILE=/secrets/service-account.json
 
 ### Mehrere Regionen oder Konten
 
-Verwenden Sie Umgebungsvariablen mit Suffix, um zusätzliche Vertex-Provider zu registrieren:
+Verwende Umgebungsvariablen mit Suffix, um zusätzliche Vertex-Provider zu registrieren:
 
 ```bash
 VERTEX_US_PROJECT=prod-ai
@@ -74,7 +74,7 @@ Die Standard-Basen werden aus Projekt und Standort abgeleitet:
 Ein im Dashboard gespeicherter Provider nutzt die Application Default Credentials
 des Hosts oder eine Service-Account-Datei auf dem Host nur für Googles
 Vertex-AI-Endpunkte: `aiplatform.googleapis.com`, `{location}-aiplatform.googleapis.com`
-und `aiplatform.{location}.rep.googleapis.com`, jeweils über HTTPS. Speichern Sie
+und `aiplatform.{location}.rep.googleapis.com`, jeweils über HTTPS. Speichere
 für jede andere Base URL, etwa einen Proxy oder einen Private-Service-Connect-Endpunkt,
 den Auth-Typ `gcp_service_account` und Service-Account-JSON mit dem Provider. Für Provider, die in `config.yaml` oder über
 Umgebungsvariablen deklariert sind, gilt diese Einschränkung nicht.
@@ -92,16 +92,49 @@ Thought-Signaturen gelten in beiden Modi für Vertex-Gemini-Modelle (`google/gem
 und der native Modus verwirft zusätzlich die Sampling-Parameter bei Gemini 3 und 4. Gemini 4 wird
 aus den Locations `global`, `us` und `eu` bedient.
 
+## Abrechnungs-Labels
+
+Setze `vertex_labels`, um die Ausgaben eines Providers in Cloud Billing zuzuordnen. GoModel sendet sie bei jedem Gemini-`generateContent`- und `streamGenerateContent`-Aufruf als [Request-Labels](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls): Chat, Responses und Gemini-Bildmodelle. Sie erscheinen dann neben den übrigen Vertex-AI-Kosten des Projekts in Abrechnungsberichten und im Abrechnungsexport.
+
+```yaml
+providers:
+  vertex:
+    type: vertex
+    vertex_project: my-gcp-project
+    vertex_location: global
+    vertex_labels:
+      team: search
+      environment: "${ENVIRONMENT}"
+```
+
+Oder setze sie aus der Umgebung als durch Kommas getrennte `key=value`-Paare. `VERTEX_LABELS` ersetzt `vertex_labels` des Providers; eine Instanz mit Suffix verwendet ihren eigenen Wert, etwa `VERTEX_US_LABELS`:
+
+```bash
+VERTEX_LABELS=team=search,environment=prod
+```
+
+- Standardmäßig werden keine Labels gesendet.
+- Labels erfordern `api_mode: native`. In anderen Modi werden die betroffenen
+  Requests abgelehnt, statt ohne Labels gesendet zu werden. Mit gesetzten
+  Labels schlägt ein Provider im Modus `anthropic` jeden Request mit einem
+  Konfigurationsfehler fehl. Im Modus `openai_compatible` schlagen Chat-,
+  Responses-, Bild- und Modelllisten-Requests fehl; Embeddings funktionieren
+  weiterhin. Die zugehörigen Modell-IDs müssen über `VERTEX_MODELS` oder die
+  YAML-Einstellung `models` konfiguriert sein; ohne eine konfigurierte Liste kann eine fehlgeschlagene
+  Entdeckung keine routbaren Embedding-Modelle übrig lassen.
+- Embeddings und Imagen-Aufrufe tragen in keinem Modus Labels.
+- Vertex AI prüft jedes Label gegen die [Label-Anforderungen](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) und lehnt Requests mit ungültigen Labels ab. Labels werden nur für Pay-as-you-go-Requests an Cloud Billing weitergegeben, nicht für Provisioned Throughput.
+
 ## Claude-Modelle
 
-Setzen Sie `api_mode: anthropic`, um Claude (Partnermodelle von Anthropic) über Vertex zu bedienen.
+Setze `api_mode: anthropic`, um Claude (Partnermodelle von Anthropic) über Vertex zu bedienen.
 Chat- und Responses-Requests werden als Anthropic Messages an
 `.../publishers/anthropic/models/{model}:rawPredict` gesendet (`:streamRawPredict` beim Streaming),
 authentifiziert mit denselben ADC- oder Service-Account-Credentials.
 
-Die Base-URL kann die `/endpoints/openapi`- oder `/publishers/google`-URL sein, die Sie bereits
-verwenden; GoModel leitet daraus die `/publishers/anthropic`-URL ab. Vertex listet Claude-Modelle
-nicht pro Projekt auf, führen Sie sie daher unter `models` auf. Verwenden Sie die Modell-ID von der
+Die Base-URL kann die `/endpoints/openapi`- oder `/publishers/google`-URL sein, die du bereits
+verwendest; GoModel leitet daraus die `/publishers/anthropic`-URL ab. Vertex listet Claude-Modelle
+nicht pro Projekt auf, führe sie daher unter `models` auf. Verwende die Modell-ID von der
 Model-Garden-Karte.
 
 ```yaml
@@ -117,7 +150,7 @@ providers:
 ```
 
 Eine Instanz in diesem Modus bedient Claude-Chat und -Responses und weiterhin Embeddings über
-die native Vertex-API für jedes unter `models` aufgeführte Embedding-Modell; behalten Sie eine
+die native Vertex-API für jedes unter `models` aufgeführte Embedding-Modell; behalte eine
 zweite `vertex`-Instanz für Gemini-Chat. Token-Zählung
 und Anthropic-Batches werden nicht unterstützt.
 

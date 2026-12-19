@@ -113,8 +113,8 @@ alles andere wird durchgereicht, einschließlich des `usage`-Blocks und der
 Ausgabeparameter, die GPT-Image-Modelle zurückgeben.
 
 <Tip>
-  Verwenden Sie einen `provider/model`-Selektor (zum Beispiel
-  `"model": "openai/dall-e-3"`) oder den Hinweis `"provider"`, wenn dieselbe
+  Einen `provider/model`-Selektor (zum Beispiel
+  `"model": "openai/dall-e-3"`) oder den Hinweis `"provider"` verwenden, wenn dieselbe
   Modell-ID bei mehreren Providern konfiguriert ist – genau wie bei Chat.
 </Tip>
 
@@ -122,8 +122,8 @@ Ausgabeparameter, die GPT-Image-Modelle zurückgeben.
 
 Bei Bearbeitungen werden das oder die Quellbilder und eine optionale Maske als
 `multipart/form-data` hochgeladen, genau wie es der Endpunkt von OpenAI
-erwartet. `image`, `prompt` und `model` sind erforderlich; senden Sie mehrere
-Quellbilder als `image[]` an Modelle, die mehr als eines annehmen. Eine `mask` ist
+erwartet. `image`, `prompt` und `model` sind erforderlich; mehrere
+Quellbilder werden als `image[]` an Modelle gesendet, die mehr als eines annehmen. Eine `mask` ist
 ein PNG, dessen transparente Pixel den zu ändernden Bereich markieren.
 
 <CodeGroup>
@@ -194,6 +194,15 @@ Arten abgerechnet, niemals auf beide – die gemeldete Nutzung entscheidet:
   (`images` in den Roh-Nutzungsdaten) und bepreist sie mit dem Satz
   `per_image` des Modells.
 
+Provider, die genaue Kosten pro Request melden, haben Vorrang vor den
+Katalogsätzen, wie auch bei Chat: OpenRouters `usage.cost` wird mit
+`cost_source: "openrouter_credits"` erfasst. OpenRouter antwortet mit der
+Chat-Benennung (`prompt_tokens`, `completion_tokens`); GoModel akzeptiert beide
+Benennungen. Ohne die Zurückgabe von Kosten in der Antwort werden die
+zusätzlichen Felder des `usage`-Objekts (`cost`, `cost_details`) an den Client
+weitergegeben. Mit dieser Zurückgabe gehört `cost` GoModel, und `cost_details`
+wird nur weitergegeben, wenn Aufschläge deaktiviert sind.
+
 Katalogeinträge enthalten für dasselbe Modell oft beide Sätze, weil
 `per_image` das pauschale Äquivalent der Tokens eines typischen Bildes ist
 ($0.039 für ein `gemini-2.5-flash-image` mit 1290 Tokens). Eine Response, die
@@ -206,9 +215,9 @@ kein Satz `per_image`/`per_request` –, wird die Nutzungszeile mit einem
 Vorbehalt zur Kostenberechnung markiert, sodass sie als „nicht gemeldete
 Nutzung“ erscheint und nicht als kostenloser Aufruf.
 
-Setzen Sie `per_image` über eine
+`per_image` lässt sich über eine
 [Preisüberschreibung](/de/features/cost-tracking#preise-überschreiben) oder in
-`config.yaml`, wenn der Modellkatalog keinen Preis für ein Bildmodell enthält:
+`config.yaml` setzen, wenn der Modellkatalog keinen Preis für ein Bildmodell enthält:
 
 ```yaml
 providers:
@@ -235,26 +244,26 @@ Inferenz-Orchestrator**. Im Vergleich zu `/v1/chat/completions`:
   [Request-Log](/de/advanced/admin-endpoints) geschrieben.
 - **Kein Streaming** – `stream: true` wird mit `400` abgelehnt, weil
   gestreamte Bildgenerierung als Server-Sent Events geliefert wird, die diese
-  Endpunkte nicht weiterreichen. Lassen Sie `stream` weg (oder setzen Sie es
-  auf `false`), um die vollständige JSON-Response zu erhalten.
+  Endpunkte nicht weiterreichen. `stream` weglassen (oder auf `false` setzen),
+  um die vollständige JSON-Response zu erhalten.
 - **Variationen** (`/v1/images/variations`) werden nicht bereitgestellt.
-  Verwenden Sie die [Passthrough-API](/de/features/passthrough-api)
-  (`/p/{provider}/v1/images/...`), um sie bei einem bestimmten Provider zu
+  Mit der [Passthrough-API](/de/features/passthrough-api)
+  (`/p/{provider}/v1/images/...`) lassen sie sich bei einem bestimmten Provider
   erreichen.
 - **Request-Format von OpenAI als Eingabe** – Die nativen Bild-APIs von Google
   Gemini (Imagen `predict`, `generateContent` für Gemini-Bildmodelle) werden
   hinter diesen Endpunkten übersetzt; siehe die
   [Hinweise zu Providern](/de/advanced/images-api#google-gemini) unten. Andere Provider, deren native
-  Bild-API von der OpenAI-API abweicht, werden nicht übersetzt; verwenden Sie
-  für diese Passthrough.
+  Bild-API von der OpenAI-API abweicht, werden nicht übersetzt; für diese
+  Passthrough verwenden.
 
 ## Google Gemini
 
 Mit dem Gemini-Provider im nativen API-Modus (Standard) generieren
 Gemini-Bildmodelle (`gemini-2.5-flash-image`, ...) über `generateContent` und
 `imagen-*`-Modelle über die `predict`-API von Imagen. Google hat Imagen am
-17. August 2026 aus der Gemini API (AI Studio) entfernt – verwenden Sie dort
-ein Gemini-Bildmodell; Imagen bleibt auf [Vertex AI](/de/providers/vertex)
+17. August 2026 aus der Gemini API (AI Studio) entfernt – dort lässt sich ein
+Gemini-Bildmodell nutzen; Imagen bleibt auf [Vertex AI](/de/providers/vertex)
 verfügbar.
 
 - Gemini-Bildmodelle unterstützen keine Ausgabe mehrerer Kandidaten, daher
@@ -270,10 +279,10 @@ verfügbar.
   Gemini-Bildmodell zusätzlich zum Bild erzeugt, wird als `revised_prompt`
   ausgegeben.
 - Gemini-Bildmodelle melden Token-`usage` (tokenbasiert abgerechnet); Imagen
-  meldet keine (bepreisen Sie es mit `per_image`).
+  meldet keine (dafür `per_image` bepreisen).
 - Bearbeitungen funktionieren nur mit Gemini-Bildmodellen: Uploads werden zu
   eingebetteten Bildteilen vor dem Prompt. `mask` wird nicht unterstützt –
-  beschreiben Sie den zu ändernden Bereich im Prompt. Imagen-Modelle können
+  den zu ändernden Bereich im Prompt beschreiben. Imagen-Modelle können
   nur generieren.
 
 Im OpenAI-kompatiblen Modus wird die Generierung an Geminis Endpunkt

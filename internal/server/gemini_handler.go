@@ -179,13 +179,8 @@ func (s *translatedInferenceService) GenerateContent(c *echo.Context, stream boo
 
 	ctx := core.WithRequestDialect(promptEditCaptureContext(c, s.logger), core.RequestDialectGeminiGenerateContent)
 	ctx, prepared, workflow, err := prepareChatCompletionRequest(s, ctx, req, translatedRequestMeta(c))
+	s.recordPrepareOutcome(c, ctx, workflow, req, prepared, err)
 	if err != nil {
-		// A block, a fail-closed outcome and a short-circuit all belong to the
-		// resolved workflow: the request log entry carries it like every other
-		// outcome.
-		attachPreparedWorkflow(c, prepareContext(c, ctx), workflow)
-		s.recordGuardrailOutcomes(c)
-		recordPromptPluginRevisions(c, s.logger, req, nil)
 		if short := shortCircuitOf(err); short != nil {
 			return s.writeChatShortCircuit(c, workflow, req, short,
 				func(resp *core.ChatResponse) any { return geminiapi.FromChatResponse(resp, opts) },
@@ -195,9 +190,6 @@ func (s *translatedInferenceService) GenerateContent(c *echo.Context, stream boo
 		}
 		return handleError(c, err)
 	}
-	attachPreparedWorkflow(c, ctx, workflow)
-	s.recordGuardrailOutcomes(c)
-	recordPromptPluginRevisions(c, s.logger, req, prepared)
 	applyPluginRequestHeaders(c)
 
 	return s.dispatchGenerateContent(c, prepared, workflow, opts)

@@ -1,8 +1,8 @@
 ---
 title: "Użytkownicy"
-description: "Ogranicz, z których modeli może korzystać grupa, użytkownik lub klucz API, za pomocą list dozwolonych modeli, domyślnego modelu i limitów Request'ów dziedziczonych w dół drzewa ścieżek użytkownika."
+description: "Ogranicz, z których modeli i endpointów może korzystać grupa, użytkownik lub klucz API, za pomocą list dozwolonych modeli, domyślnego modelu i limitów Request'ów dziedziczonych w dół drzewa ścieżek użytkownika."
 icon: "users"
-keywords: ["użytkownicy", "grupy", "dostęp do modeli", "dozwolone modele", "users", "groups", "model access", "allowed models", "user_path", "API key", "klucz API", "access policy", "domyślny model", "default model", "reasoning effort", "max output tokens"]
+keywords: ["użytkownicy", "grupy", "dostęp do modeli", "dozwolone modele", "users", "groups", "model access", "allowed models", "user_path", "API key", "klucz API", "access policy", "domyślny model", "default model", "reasoning effort", "max output tokens", "api_access", "dostęp do endpointów"]
 ---
 
 ## Przegląd
@@ -338,6 +338,40 @@ używać, zostaje odrzucony. Request bez ścieżki użytkownika używa domyślne
 modelu z `/`, jeśli jest ustawiony; ścieżki bez domyślnego modelu nadal dostają
 `400 model is required`.
 
+## Limit dostępu do API
+
+Węzeł może też ograniczyć, które endpointy gatewaya mogą być wywoływane przez
+requesty pod nim. `api_access` przyjmuje te same wpisy co
+[lista dostępu do API](/pl/advanced/admin-endpoints#dostęp-do-api)
+zarządzanego klucza: grupy `standard`, `openai`, `anthropic`, `gemini`, `mcp`,
+`info` i `passthrough` oraz wzorce endpointów, takie jak `POST /v1/embeddings`.
+Domyślnie nic nie jest ustawione, czyli limitu nie ma.
+
+```yaml
+users:
+  - path: /acme
+    api_access: [standard] # bez passthrough do providerów pod /acme
+  - path: /acme/batch
+    api_access: ["POST /v1/embeddings", "/v1/batches/*"]
+```
+
+Request musi spełnić listę swojego klucza API, swojej ścieżki użytkownika i
+każdego przodka aż do `/`. Dziecko może zawęzić to, na co pozwala jego grupa,
+ale nigdy tego nie poszerzy: klucz pod `/acme`, który ma `passthrough`, i tak
+nie wywoła `/p/...`. Request odrzucony przez ścieżkę dostaje `403` z kodem
+`user_path_api_access_denied`, a komunikat podaje tę ścieżkę.
+
+- Lista na `/` obowiązuje każdy request, także ten bez ścieżki użytkownika i
+  ten wysłany do gatewaya, który nie wymaga poświadczeń.
+- Ścieżka nie ogranicza admin API, a lista ścieżki nie może zawierać `admin`.
+  Dostęp do dashboardu i admin API pozostaje kwestią własnej listy każdego
+  klucza i jego uprawnień administracyjnych.
+- Master key nigdy nie jest ograniczony, podobnie jak trasy publiczne, na
+  przykład `/health` i strony dashboardu.
+- Klucz bez przypisanego `user_path` wybiera ścieżkę przez nagłówek, więc na
+  pewno obowiązuje go tylko lista na `/`. Przypisz klucz do ścieżki, żeby
+  trzymał się jej limitu.
+
 ## Zarządzanie politykami
 
 ### Dashboard
@@ -352,9 +386,11 @@ Lista wyboru modeli pokazuje modele wirtualne po providerach z gwiazdką, z ozna
 Własne `allowed_models` zarządzanego klucza API może zawęzić request bardziej, niż
 pokazuje ścieżka. Edytor ostrzega już w trakcie pisania, gdy
 lista nie pozostawiłaby żadnego dostępnego modelu. Dodaj lub edytuj węzeł, żeby
-ustawić jego modele, domyślny model i limity; usuń politykę, żeby wrócić do
+ustawić jego modele, domyślny model, limity i limit dostępu do API; usuń politykę, żeby wrócić do
 limitów rodziców. Kolumna **Polityka Request'ów** pokazuje obowiązujące
-wartości i ścieżkę, z której pochodzi każda z nich.
+wartości i ścieżkę, z której pochodzi każda z nich. Kolumna **Dostęp do API**
+pokazuje listy obowiązujące na węźle, a przy każdej odziedziczonej ścieżkę, z
+której pochodzi.
 
 Liczba kluczy prowadzi do strony **API Keys** przefiltrowanej do poddrzewa tej ścieżki,
 a każdy wiersz ma akcję *Add API key*, która otwiera formularz tworzenia klucza z
@@ -363,7 +399,9 @@ wstępnie wypełnioną ścieżką.
 Listy dozwolonych modeli per klucz znajdują się na stronie **API Keys**: ustaw `Allowed models` przy
 tworzeniu klucza lub edytuj je później z poziomu wiersza klucza. Jej kolumna **Effective models**
 to ostateczna odpowiedź dla tych danych uwierzytelniających – połączenie polityk ścieżek, własnej
-listy klucza i polityk po stronie modeli.
+listy klucza i polityk po stronie modeli. Klucz pod ścieżką z limitem dostępu
+do API pokazuje obok własnego dostępu do API napis **Ograniczone przez** i tę
+ścieżkę.
 
 ### Konfiguracja
 
@@ -371,12 +409,13 @@ Zadeklaruj polityki w `config.yaml` pod `users:` (zobacz przykład powyżej) lub
 w zmiennej środowiskowej `USERS` jako tablicę JSON z tymi samymi polami:
 
 ```bash
-USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096}]'
+USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096,"api_access":["standard"]}]'
 ```
 
 Zadeklarowane polityki przesłaniają wiersze z dashboardu dla tej samej ścieżki i są w dashboardzie
 tylko do odczytu. Literówka w nazwie providera w zadeklarowanej polityce powoduje błąd przy starcie, podobnie jak
-nieznany effort, ujemny limit tokenów lub domyślny model z wildcardem.
+nieznany effort, ujemny limit tokenów, domyślny model z wildcardem lub
+nieprawidłowy wpis `api_access`.
 
 ### Admin API
 
@@ -388,15 +427,17 @@ nieznany effort, ujemny limit tokenów lub domyślny model z wildcardem.
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | Zastępuje listę dozwolonych modeli jednego klucza API |
 
 `PUT /admin/users` przyjmuje `user_path`, `allowed_models`, `default_model`,
-`max_reasoning_effort`, `max_output_tokens` i `description`. Wywołanie
+`max_reasoning_effort`, `max_output_tokens`, `api_access` i `description`. Wywołanie
 zastępuje allowlistę i opis, a pole polityki requestów (`default_model`,
-`max_reasoning_effort`, `max_output_tokens`), które body pomija albo ustawia
+`max_reasoning_effort`, `max_output_tokens`) albo lista `api_access`, które body pomija albo ustawia
 na `null`, zachowuje
 wartość; klient, który nie wysyła tych pól, nie zniesie więc limitu. Wyślij
-`""` albo `0`, aby wyczyścić pole. `GET /admin/users` zwraca własne
-pola każdego węzła oraz obiekt `request_policy` z obowiązującymi wartościami i
+`""`, `0` albo `[]`, aby wyczyścić pole. `GET /admin/users` zwraca własne
+pola każdego węzła, obiekt `request_policy` z obowiązującymi wartościami i
 ścieżką, z której pochodzi każda z nich (`default_model_from`,
-`max_reasoning_effort_from`, `max_output_tokens_from`). Poświadczenie
+`max_reasoning_effort_from`, `max_output_tokens_from`), oraz
+`api_access_limits`, czyli obowiązujące listy dostępu do API ze ścieżką każdej
+z nich. Poświadczenie
 ograniczone do poddrzewa nie może zmienić polityki własnego korzenia zakresu,
 tylko ścieżek pod nim.
 

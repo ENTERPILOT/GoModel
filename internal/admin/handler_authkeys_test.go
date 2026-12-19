@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/authkeys"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -85,25 +87,16 @@ func (s *authKeyTestStore) UpdateAllowedModels(_ context.Context, id string, all
 	return nil
 }
 
-func (s *authKeyTestStore) UpdateDashboardAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok || key.UserPath != userPath {
+func (s *authKeyTestStore) UpdateAPIAccess(_ context.Context, seen authkeys.AuthKey, apiAccess []string, now time.Time) error {
+	key, ok := s.keys[seen.ID]
+	if !ok || key.UserPath != seen.UserPath || !slices.Equal(key.APIAccess, seen.APIAccess) ||
+		key.DashboardAccess != seen.DashboardAccess || key.PassthroughAccess != seen.PassthroughAccess {
 		return authkeys.ErrNotFound
 	}
-	key.DashboardAccess = allowed
+	key.APIAccess = apiAccess
+	key.DashboardAccess, key.PassthroughAccess = apiaccess.Flags(apiAccess)
 	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
-	return nil
-}
-
-func (s *authKeyTestStore) UpdatePassthroughAccess(_ context.Context, id, userPath string, allowed bool, now time.Time) error {
-	key, ok := s.keys[id]
-	if !ok || key.UserPath != userPath {
-		return authkeys.ErrNotFound
-	}
-	key.PassthroughAccess = allowed
-	key.UpdatedAt = now.UTC()
-	s.keys[id] = key
+	s.keys[seen.ID] = key
 	return nil
 }
 
@@ -412,6 +405,7 @@ func TestAuthKeyCannotUpdateItself(t *testing.T) {
 		{name: "name", path: "name", body: `{"name":"renamed"}`, handler: h.UpdateAuthKeyName},
 		{name: "labels", path: "labels", body: `{"labels":[]}`, handler: h.UpdateAuthKeyLabels},
 		{name: "allowed models", path: "allowed-models", body: `{"allowed_models":["openai/gpt-4o-mini"]}`, handler: h.UpdateAuthKeyAllowedModels},
+		{name: "api access", path: "api-access", body: `{"api_access":["standard","admin"]}`, handler: h.UpdateAuthKeyAPIAccess},
 		{name: "dashboard access", path: "dashboard-access", body: `{"dashboard_access":true}`, handler: h.UpdateAuthKeyDashboardAccess},
 		{name: "passthrough access", path: "passthrough-access", body: `{"passthrough_access":false}`, handler: h.UpdateAuthKeyPassthroughAccess},
 	}

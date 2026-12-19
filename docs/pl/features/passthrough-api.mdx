@@ -83,9 +83,11 @@ serwera, w tym do ścieżek, których gateway nie potrafi ograniczyć do wywołu
 `GET /files`. Dlatego dostęp jest ograniczony:
 
 - **`GOMODEL_MASTER_KEY`** – zawsze ma dostęp do passthrough.
-- **Zarządzane klucze API** – domyślnie tworzone *bez* dostępu do passthrough. Klucze,
-  które istniały przed wprowadzeniem dostępu do passthrough, go zachowują. Klucz bez
-  dostępu dostaje `403` z kodem błędu `passthrough_access_denied`.
+- **Zarządzane klucze API** – potrzebują `passthrough` albo wzorca obejmującego
+  daną trasę w swoim [dostępie do API](/pl/advanced/admin-endpoints#dostęp-do-api).
+  Klucze są domyślnie tworzone *bez* niego; klucze, które istniały przed
+  wprowadzeniem dostępu do passthrough, go zachowują. Klucz bez dostępu dostaje
+  `403` z kodem błędu `passthrough_access_denied`.
 - **Allowlisty modeli** – body, które wskazuje `model`, jest sprawdzane z allowlistą
   wywołującego. Request, który nie wskazuje modelu, działa na całym providerze,
   więc allowlista musi obejmować całego providera (`anthropic/`) lub wszystko
@@ -93,8 +95,12 @@ serwera, w tym do ścieżek, których gateway nie potrafi ograniczyć do wywołu
   `POST /p/anthropic/v1/messages` dla tego modelu, ale nie
   `GET /p/anthropic/v1/models`.
 
-Przyznaj dostęp do passthrough przy tworzeniu klucza (`"passthrough_access": true`
-w `POST /admin/auth-keys`), na stronie API Keys w dashboardzie lub później.
+Przyznaj dostęp do passthrough przy tworzeniu klucza
+(`"api_access": ["standard", "passthrough"]` w `POST /admin/auth-keys`), na
+stronie API Keys w dashboardzie lub później przez
+`PUT /admin/auth-keys/{id}/passthrough-access`, który dodaje `passthrough` do
+listy klucza i zachowuje pozostałe wpisy (`PUT .../api-access` zastępuje całą
+listę). `"passthrough_access": true` przy tworzeniu działa nadal.
 Może go przyznać tylko globalny admin (master key lub klucz dashboardu bez
 ścieżki użytkownika), ponieważ klucz passthrough sięga poza każdą ścieżkę
 użytkownika; admin ograniczony do ścieżki użytkownika dostaje `403 admin_scope_denied`, ale może ten dostęp odebrać.
@@ -105,6 +111,15 @@ curl -X PUT "http://localhost:8080/admin/auth-keys/${KEY_ID}/passthrough-access"
   -H "Content-Type: application/json" \
   -d '{"passthrough_access": true}'
 ```
+
+Aby otworzyć pojedyncze trasy zamiast całego API passthrough, podaj wzorce.
+Klucz z `"api_access": ["POST /p/openrouter/v1/chat/completions"]` i
+`"allowed_models": ["openrouter/openai/gpt-4o"]` może wysyłać chat completions
+dla tego jednego modelu i nie wywoła niczego innego, ani przez passthrough, ani
+przez inny endpoint. Wzorzec pasuje do ścieżki w postaci wysłanej przez
+klienta, więc `/p/openrouter/chat/completions` to inna trasa. Wzorzec pod `/p/`
+jest dostępem do passthrough, więc dodać go może tylko globalne poświadczenie
+administratora.
 
 ## Przykład z Anthropic SDK
 
@@ -183,7 +198,7 @@ Passthrough jest celowo wąski, dopóki API jest w wersji beta.
   (zobacz [Kontrola dostępu](#kontrola-dostępu)).
 - Konto upstreamu jest współdzielone. Klucz z dostępem do passthrough może sięgać
   do obiektów na nim, takich jak pliki czy batche, utworzonych przez inne klucze. Przyznawaj
-  `passthrough_access` tylko kluczom, którym ufasz w zakresie całego konta providera.
+  grupę `passthrough` tylko kluczom, którym ufasz w zakresie całego konta providera.
 - Natywne body błędów i kody statusu providera są przekazywane dalej, zamiast być konwertowane
   na odpowiedzi kompatybilne z OpenAI, więc SDK providerów zgłaszają własne typowane
   błędy. Błędy zgłaszane przez sam GoModel (uwierzytelnianie, limity requestów, budżety,

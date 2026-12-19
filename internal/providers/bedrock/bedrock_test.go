@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -23,36 +24,78 @@ import (
 )
 
 func TestCallObservationCoversBedrockSDKAndFirstChunk(t *testing.T) {
-	var starts []llmclient.RequestInfo
-	var ends, chunks []llmclient.ResponseInfo
+	var starts, attemptStarts []llmclient.RequestInfo
+	var ends, attemptEnds, chunks []llmclient.ResponseInfo
+	var streamCloses []llmclient.StreamCloseInfo
 	type contextKey struct{}
-	p := &Provider{hooks: llmclient.Hooks{
-		OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
-			starts = append(starts, info)
-			return context.WithValue(ctx, contextKey{}, true)
+	p := &Provider{
+		instanceName: "bedrock-east",
+		hooks: llmclient.Hooks{
+			OnRequestStart: func(ctx context.Context, info llmclient.RequestInfo) context.Context {
+				starts = append(starts, info)
+				return context.WithValue(ctx, contextKey{}, true)
+			},
+			OnAttemptStart: func(ctx context.Context, info llmclient.RequestInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "attempt-start hook must see the OnRequestStart context")
+				attemptStarts = append(attemptStarts, info)
+			},
+			OnAttemptEnd: func(ctx context.Context, info llmclient.ResponseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "attempt-end hook must see the OnRequestStart context")
+				attemptEnds = append(attemptEnds, info)
+			},
+			OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
+				ends = append(ends, info)
+			},
+			OnStreamFirstChunk: func(ctx context.Context, info llmclient.ResponseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "first-chunk hook must see the OnRequestStart context")
+				chunks = append(chunks, info)
+			},
+			OnStreamClose: func(ctx context.Context, info llmclient.StreamCloseInfo) {
+				started, _ := ctx.Value(contextKey{}).(bool)
+				assert.True(t, started, "stream-close hook must see the OnRequestStart context")
+				streamCloses = append(streamCloses, info)
+			},
 		},
-		OnRequestEnd: func(_ context.Context, info llmclient.ResponseInfo) {
-			ends = append(ends, info)
-		},
-		OnStreamFirstChunk: func(ctx context.Context, info llmclient.ResponseInfo) {
-			started, _ := ctx.Value(contextKey{}).(bool)
-			assert.True(t, started, "first-chunk hook must see the OnRequestStart context")
-			chunks = append(chunks, info)
-		},
-	}}
+	}
 
-	observation := p.beginCallObservation(t.Context(), "anthropic.claude", true)
-	observation.end(http.StatusOK, nil)
+	var counter atomic.Int64
+	ctx := core.WithStreamOutputTokens(t.Context(), &counter)
+	observation := p.beginCallObservation(ctx, "anthropic.claude", true)
+	// Simulate initial attempt failing cache-point validation, followed by a retry attempt that succeeds.
+	attempt1 := observation.beginAttempt()
+	firstErr := core.NewInvalidRequestError("cachePoint not supported", nil)
+	observation.endAttempt(attempt1, http.StatusBadRequest, firstErr)
+	attempt2 := observation.beginAttempt()
+	observation.endAttempt(attempt2, http.StatusOK, nil)
+	observation.endRequest(http.StatusOK, nil)
 	stream := observedStream(io.NopCloser(strings.NewReader("data: first\n\n")), observation)
 	require.Empty(t, chunks)
 	_, err := io.ReadAll(stream)
 	require.NoError(t, err)
+	counter.Add(37)
+	require.NoError(t, stream.Close())
+	// Closing twice must only fire OnStreamClose once.
+	require.NoError(t, stream.Close())
+
 	require.Len(t, starts, 1)
+	require.Len(t, attemptStarts, 2)
+	require.Len(t, attemptEnds, 2)
 	require.Len(t, ends, 1)
 	require.Len(t, chunks, 1)
-	require.Equal(t, llmclient.OperationChat, starts[0].Operation)
-	require.Equal(t, converseEndpoint, starts[0].Endpoint)
-	require.True(t, starts[0].Stream)
+	require.Len(t, streamCloses, 1)
+	assert.Equal(t, "bedrock-east", attemptStarts[0].Provider)
+	assert.Equal(t, llmclient.OperationChat, starts[0].Operation)
+	assert.Equal(t, converseEndpoint, starts[0].Endpoint)
+	assert.True(t, starts[0].Stream)
+	assert.Equal(t, http.StatusBadRequest, attemptEnds[0].StatusCode)
+	assert.Equal(t, http.StatusOK, attemptEnds[1].StatusCode)
+	assert.Equal(t, "bedrock-east", streamCloses[0].Provider)
+	assert.Equal(t, "anthropic.claude", streamCloses[0].Model)
+	assert.Equal(t, 37, streamCloses[0].OutputTokens)
+	assert.NoError(t, streamCloses[0].Error)
 }
 
 func TestParseBaseURL(t *testing.T) {
@@ -1088,4 +1131,37 @@ func TestMapAWSError_StreamExceptionsWithoutHTTPStatus(t *testing.T) {
 			assert.Equal(t, tt.status, gwErr.HTTPStatusCode())
 		})
 	}
+}
+
+func TestConvertAssistantMessage_PreservesInt64ToolArgs(t *testing.T) {
+	msg := core.Message{
+		Role: "assistant",
+		ToolCalls: []core.ToolCall{
+			{
+				ID:   "call_1",
+				Type: "function",
+				Function: core.FunctionCall{
+					Name:      "lookup",
+					Arguments: `{"id": 1234567890123456789, "nested": {"ids": [9007199254740993, -9223372036854775808]}}`,
+				},
+			},
+		},
+	}
+
+	blocks, err := convertAssistantMessage(msg)
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+
+	toolUse, ok := blocks[0].(*brtypes.ContentBlockMemberToolUse)
+	require.True(t, ok)
+	require.NotNil(t, toolUse.Value.Input)
+
+	got, err := toolUse.Value.Input.MarshalSmithyDocument()
+	require.NoError(t, err)
+	assert.Equal(t, `{"id":1234567890123456789,"nested":{"ids":[9007199254740993,-9223372036854775808]}}`, string(got))
+
+	t.Run("rejects trailing JSON tokens", func(t *testing.T) {
+		_, err := decodeToolArgs(`{"id":1} {"extra":2}`)
+		require.Error(t, err)
+	})
 }

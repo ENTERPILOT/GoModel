@@ -404,8 +404,10 @@ func failoverFeatureEnabledGlobally(cfg *config.Config) bool {
 }
 
 // failoverResolver returns the virtual models service as the translated-route
-// failover resolver: a redirect's remaining targets are its failover chain.
-// FAILOVER_ENABLED=false switches the sweep off globally.
+// failover resolver: a redirect's remaining targets are its failover chain,
+// and a session a failover target served is re-pinned to it (see
+// virtualmodels.Service.RecordFailover). FAILOVER_ENABLED=false switches the
+// sweep off globally.
 func failoverResolver(cfg *config.Config, vm *virtualmodels.Service) server.RequestFailoverResolver {
 	if !failoverFeatureEnabledGlobally(cfg) || vm == nil {
 		return nil

@@ -159,22 +159,5 @@ func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest
 	if req == nil {
 		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
 	}
-	resp, err := p.client.DoPassthrough(ctx, llmclient.Request{
-		Method:          req.Method,
-		Endpoint:        providers.PassthroughEndpoint(req.Endpoint),
-		Operation:       req.Operation,
-		Model:           req.Model,
-		Stream:          req.Stream,
-		StreamUncertain: req.StreamUncertain,
-		RawBodyReader:   req.Body,
-		Headers:         req.Headers,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &core.PassthroughResponse{
-		StatusCode: resp.StatusCode,
-		Headers:    providers.CloneHTTPHeaders(resp.Header),
-		Body:       resp.Body,
-	}, nil
+	return providers.ForwardPassthrough(ctx, p.client, providers.PassthroughEndpoint(req.Endpoint), req)
 }

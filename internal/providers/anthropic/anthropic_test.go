@@ -21,7 +21,7 @@ import (
 )
 
 func TestStreamConverter_DrainsBufferedDoneMessage(t *testing.T) {
-	stream := newStreamConverter(io.NopCloser(strings.NewReader("")), "claude-sonnet-4-5-20250929", "anthropic")
+	stream := newStreamConverter(io.NopCloser(strings.NewReader("data: {\"type\":\"message_stop\"}\n\n")), "claude-sonnet-4-5-20250929", "anthropic")
 	defer func() { _ = stream.Close() }()
 
 	buf := make([]byte, 4)
@@ -2117,6 +2117,47 @@ func TestConvertToAnthropicRequest_ToolChoiceRequiresTools(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, gatewayErr.HTTPStatusCode())
 }
 
+func TestConvertToAnthropicRequest_ToolChoiceNoneKeepsToolsForToolHistory(t *testing.T) {
+	tools := []map[string]any{{
+		"type": "function",
+		"function": map[string]any{
+			"name":       "lookup_weather",
+			"parameters": map[string]any{"type": "object"},
+		},
+	}}
+	history := []core.Message{
+		{Role: "user", Content: "Weather in Paris?"},
+		{Role: "assistant", ToolCalls: []core.ToolCall{{
+			ID:       "call_1",
+			Type:     "function",
+			Function: core.FunctionCall{Name: "lookup_weather", Arguments: `{}`},
+		}}},
+		{Role: "tool", ToolCallID: "call_1", Content: "sunny"},
+	}
+
+	req, err := convertToAnthropicRequest(&core.ChatRequest{
+		Model:      "claude-sonnet-4-5-20250929",
+		Messages:   history,
+		Tools:      tools,
+		ToolChoice: "none",
+	})
+	require.NoError(t, err)
+	require.Len(t, req.Tools, 1, "tools must stay declared while the history has tool_use/tool_result blocks")
+	require.NotNil(t, req.ToolChoice)
+	require.Equal(t, "none", req.ToolChoice.Type)
+
+	// Without tool history, "none" still just drops the tools.
+	req, err = convertToAnthropicRequest(&core.ChatRequest{
+		Model:      "claude-sonnet-4-5-20250929",
+		Messages:   []core.Message{{Role: "user", Content: "Hi"}},
+		Tools:      tools,
+		ToolChoice: "none",
+	})
+	require.NoError(t, err)
+	require.Empty(t, req.Tools)
+	require.Nil(t, req.ToolChoice)
+}
+
 func TestConvertToAnthropicRequest_ToolArgumentsMustBeJSONObject(t *testing.T) {
 	_, err := convertToAnthropicRequest(&core.ChatRequest{
 		Model: "claude-sonnet-4-5-20250929",
@@ -3740,6 +3781,65 @@ func TestConvertDecodedBatchItemToAnthropic_ResponsesUsesSharedSemanticTranslato
 	require.Len(t, result.Messages, 1)
 	require.Equal(t, "user", result.Messages[0].Role)
 	require.Equal(t, "Hello", result.Messages[0].Content)
+}
+
+func TestConvertDecodedBatchItemToAnthropic_ResponsesOmitsNamespaceTools(t *testing.T) {
+	req := &core.ResponsesRequest{
+		Model: "claude-sonnet-4-5-20250929",
+		Input: "Hello",
+		Tools: []map[string]any{
+			{
+				"type":        "namespace",
+				"name":        "multi_agent_v1",
+				"description": "Manage sub-agents.",
+				"tools": []any{map[string]any{
+					"type": "function", "name": "spawn_agent", "parameters": map[string]any{"type": "object"},
+				}},
+			},
+			{"type": "function", "name": "exec_command", "parameters": map[string]any{"type": "object"}},
+			{"type": "web_search"},
+		},
+	}
+
+	batch, err := convertDecodedBatchItemToAnthropic(&core.DecodedBatchItemRequest{
+		Endpoint:  "/v1/responses",
+		Operation: core.OperationResponses,
+		Request:   req,
+	})
+	require.NoError(t, err)
+	require.Len(t, batch.Tools, 1)
+	assert.Equal(t, "exec_command", batch.Tools[0].Name)
+
+	direct, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	require.NoError(t, err)
+	require.Len(t, direct.Tools, 2)
+	assert.Equal(t, "multi_agent_v1__spawn_agent", direct.Tools[0].Name)
+	decoded, ok := toolNames.Decode("multi_agent_v1__spawn_agent")
+	require.True(t, ok)
+	assert.Equal(t, providers.ResponsesToolName{Namespace: "multi_agent_v1", Name: "spawn_agent"}, decoded)
+}
+
+func TestConvertDecodedBatchItemToAnthropic_RejectsNamespaceToolChoice(t *testing.T) {
+	req := &core.ResponsesRequest{
+		Model: "claude-sonnet-4-5-20250929",
+		Input: "Hello",
+		Tools: []map[string]any{{
+			"type": "namespace",
+			"name": "multi_agent_v1",
+			"tools": []any{map[string]any{
+				"type": "function", "name": "spawn_agent", "parameters": map[string]any{"type": "object"},
+			}},
+		}},
+		ToolChoice: map[string]any{"type": "function", "name": "spawn_agent", "namespace": "multi_agent_v1"},
+	}
+
+	_, err := convertDecodedBatchItemToAnthropic(&core.DecodedBatchItemRequest{
+		Endpoint:  "/v1/responses",
+		Operation: core.OperationResponses,
+		Request:   req,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "namespace tool")
 }
 
 func TestConvertDecodedBatchItemToAnthropic_RejectsStreaming(t *testing.T) {
@@ -6905,5 +7005,222 @@ func TestRefusalSurfacesAsContentFilter(t *testing.T) {
 		require.Equal(t, "response.incomplete", final["type"])
 		response := final["response"].(map[string]any)
 		assert.Equal(t, map[string]any{"reason": "content_filter"}, response["incomplete_details"])
+	})
+}
+
+func TestConvertToAnthropicRequest_ThinkingSamplingConstraints(t *testing.T) {
+	tests := []struct {
+		name            string
+		model           string
+		reasoning       *core.Reasoning
+		temperature     *float64
+		topP            *float64
+		wantTemperature *float64
+		wantTopP        *float64
+	}{
+		{
+			name:      "adaptive thinking drops top_p below 0.95",
+			model:     "claude-sonnet-4-6",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.9),
+		},
+		{
+			name:      "manual thinking drops top_p below 0.95",
+			model:     "claude-haiku-4-5",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.8),
+		},
+		{
+			name:      "adaptive thinking keeps top_p at 0.95",
+			model:     "claude-sonnet-4-6",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.95),
+			wantTopP:  new(0.95),
+		},
+		{
+			name:      "manual thinking keeps top_p above 0.95",
+			model:     "claude-haiku-4-5",
+			reasoning: &core.Reasoning{Effort: "low"},
+			topP:      new(0.99),
+			wantTopP:  new(0.99),
+		},
+		{
+			name:        "adaptive thinking drops temperature other than 1",
+			model:       "claude-sonnet-4-6",
+			reasoning:   &core.Reasoning{Effort: "low"},
+			temperature: new(0.2),
+		},
+		{
+			name:            "adaptive thinking keeps temperature equal to 1",
+			model:           "claude-sonnet-4-6",
+			reasoning:       &core.Reasoning{Effort: "low"},
+			temperature:     new(1.0),
+			wantTemperature: new(1.0),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := convertToAnthropicRequest(&core.ChatRequest{
+				Model:       tt.model,
+				Reasoning:   tt.reasoning,
+				Temperature: tt.temperature,
+				TopP:        tt.topP,
+				Messages:    []core.Message{{Role: "user", Content: "Hello"}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, out.Thinking)
+			assert.Equal(t, tt.wantTemperature, out.Temperature)
+			assert.Equal(t, tt.wantTopP, out.TopP)
+		})
+	}
+}
+
+func TestConvertToAnthropicRequest_ThinkingWithForcedToolChoice(t *testing.T) {
+	tools := []map[string]any{{
+		"type": "function",
+		"function": map[string]any{
+			"name":       "get_weather",
+			"parameters": map[string]any{"type": "object"},
+		},
+	}}
+	namedTool := map[string]any{"type": "function", "function": map[string]any{"name": "get_weather"}}
+
+	tests := []struct {
+		name            string
+		model           string
+		reasoning       *core.Reasoning
+		toolChoice      any
+		maxTokens       *int
+		temperature     *float64
+		topP            *float64
+		wantToolType    string
+		wantToolName    string
+		wantThinking    *anthropicThinking
+		wantEffort      string
+		wantMaxTokens   int
+		wantTemperature *float64
+		wantTopP        *float64
+	}{
+		{
+			name:         "adaptive thinking and low effort kept when tool_choice is required",
+			model:        "claude-sonnet-4-6",
+			reasoning:    &core.Reasoning{Effort: "low"},
+			toolChoice:   "required",
+			temperature:  new(0.2),
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "low",
+		},
+		{
+			name:         "adaptive thinking and effort kept when tool_choice forces a named tool",
+			model:        "claude-opus-4-6",
+			reasoning:    &core.Reasoning{Effort: "medium"},
+			toolChoice:   namedTool,
+			topP:         new(0.9),
+			wantToolType: "tool",
+			wantToolName: "get_weather",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "medium",
+		},
+		{
+			name:            "manual thinking omitted without inflating max_tokens or dropping sampling",
+			model:           "claude-haiku-4-5",
+			reasoning:       &core.Reasoning{Effort: "high"},
+			toolChoice:      "required",
+			maxTokens:       new(1000),
+			temperature:     new(0.2),
+			wantToolType:    "any",
+			wantMaxTokens:   1000,
+			wantTemperature: new(0.2),
+		},
+		{
+			name:         "summary-only adaptive thinking kept when tool_choice forces a tool",
+			model:        "claude-opus-5",
+			reasoning:    &core.Reasoning{Summary: "auto"},
+			toolChoice:   "required",
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "adaptive", Display: "summarized"},
+		},
+		{
+			name:         "disabled thinking is kept when tool_choice forces a tool",
+			model:        "claude-opus-5",
+			reasoning:    &core.Reasoning{Effort: "none"},
+			toolChoice:   "required",
+			wantToolType: "any",
+			wantThinking: &anthropicThinking{Type: "disabled"},
+		},
+		{
+			name:         "thinking is kept when forced tool_choice is relaxed to auto",
+			model:        "claude-fable-5-1",
+			reasoning:    &core.Reasoning{Effort: "high"},
+			toolChoice:   "required",
+			wantToolType: "auto",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "high",
+		},
+		{
+			name:         "thinking is kept when tool_choice is auto",
+			model:        "claude-sonnet-4-6",
+			reasoning:    &core.Reasoning{Effort: "high"},
+			toolChoice:   "auto",
+			wantToolType: "auto",
+			wantThinking: &anthropicThinking{Type: "adaptive"},
+			wantEffort:   "high",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := convertToAnthropicRequest(&core.ChatRequest{
+				Model:       tt.model,
+				Reasoning:   tt.reasoning,
+				Tools:       tools,
+				ToolChoice:  tt.toolChoice,
+				MaxTokens:   tt.maxTokens,
+				Temperature: tt.temperature,
+				TopP:        tt.topP,
+				Messages:    []core.Message{{Role: "user", Content: "Weather in Warsaw?"}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, out.ToolChoice)
+			assert.Equal(t, tt.wantToolType, out.ToolChoice.Type)
+			assert.Equal(t, tt.wantToolName, out.ToolChoice.Name)
+			assert.Equal(t, tt.wantThinking, out.Thinking)
+			if tt.wantEffort == "" {
+				assert.Nil(t, out.OutputConfig)
+			} else {
+				require.NotNil(t, out.OutputConfig)
+				assert.Equal(t, tt.wantEffort, out.OutputConfig.Effort)
+			}
+			if tt.wantMaxTokens > 0 {
+				assert.Equal(t, tt.wantMaxTokens, out.MaxTokens)
+			}
+			assert.Equal(t, tt.wantTemperature, out.Temperature)
+			assert.Equal(t, tt.wantTopP, out.TopP)
+		})
+	}
+}
+
+func TestExtractToolCallArgumentsPreserveInt64Precision(t *testing.T) {
+	input := json.RawMessage(`{"id": 1234567890123456789, "nested": {"ids": [9007199254740993, -9223372036854775808]}}`)
+	want := `{"id":1234567890123456789,"nested":{"ids":[9007199254740993,-9223372036854775808]}}`
+
+	t.Run("extractToolCalls", func(t *testing.T) {
+		calls := extractToolCalls([]anthropicContent{
+			{
+				Type:  "tool_use",
+				ID:    "toolu_1",
+				Name:  "lookup",
+				Input: input,
+			},
+		})
+		require.Len(t, calls, 1)
+		assert.Equal(t, want, calls[0].Function.Arguments)
+	})
+
+	t.Run("extractInitialToolArguments", func(t *testing.T) {
+		got := extractInitialToolArguments(input)
+		assert.Equal(t, want, got)
 	})
 }

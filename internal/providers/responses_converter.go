@@ -46,7 +46,7 @@ type OpenAIResponsesStreamConverter struct {
 
 // NewOpenAIResponsesStreamConverter creates a new converter that transforms
 // OpenAI-format SSE streams to Responses API format.
-func NewOpenAIResponsesStreamConverter(reader io.ReadCloser, model, provider string) *OpenAIResponsesStreamConverter {
+func NewOpenAIResponsesStreamConverter(reader io.ReadCloser, model, provider string, toolNames ...*ResponsesToolNameMap) *OpenAIResponsesStreamConverter {
 	responseID := "resp_" + uuid.New().String()
 	return &OpenAIResponsesStreamConverter{
 		reader:     reader,
@@ -54,7 +54,7 @@ func NewOpenAIResponsesStreamConverter(reader io.ReadCloser, model, provider str
 		provider:   provider,
 		responseID: responseID,
 		createdAt:  time.Now().Unix(),
-		output:     NewResponsesOutputEventState(responseID),
+		output:     NewResponsesOutputEventState(responseID, toolNames...),
 		toolCalls:  make(map[int]*ResponsesOutputToolCallState),
 		buffer:     streaming.NewStreamBuffer(4096),
 		lineBuffer: streaming.NewStreamBuffer(1024),
@@ -766,7 +766,10 @@ func (sc *OpenAIResponsesStreamConverter) Read(p []byte) (n int, err error) {
 					continue
 				}
 
-				if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+				// SSE allows the field name with or without a space before
+				// the value; both spellings carry a chunk.
+				if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+					data = bytes.TrimLeft(data, " ")
 					if bytes.Equal(data, []byte("[DONE]")) {
 						sc.sawFinish = true
 						sc.appendTerminalEvents()

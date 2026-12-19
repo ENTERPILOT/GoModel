@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/goccy/go-json"
 )
@@ -198,9 +199,14 @@ func errorDetail(raw []byte, identityToken string) string {
 	return truncate(detail, maxErrorDetail)
 }
 
+// truncate cuts s to at most n bytes, backing up to a rune boundary so a
+// multi-byte character is never split into invalid UTF-8.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "..."
 }

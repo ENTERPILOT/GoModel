@@ -86,21 +86,37 @@ func (s *snapshot) viable(owner *redirectEntry, target resolvedTarget, catalog C
 // reachable through it, in declared order, descending chained virtual models.
 // It backs the stateless projections (validity, model listing, admin view).
 func (s *snapshot) leafTargets(entry *redirectEntry, catalog Catalog) []resolvedTarget {
-	if catalog == nil {
+	return s.leafTargetsExcluding(entry, catalog, "")
+}
+
+// leafTargetsExcluding flattens entry like leafTargets while skipping any branch
+// rooted at excludedSource (when non-empty), so an outer redirect chaining into
+// an engine-backed redirect never restores targets the engine excluded from its
+// own subtree's RoutePlan.Failovers.
+func (s *snapshot) leafTargetsExcluding(entry *redirectEntry, catalog Catalog, excludedSource string) []resolvedTarget {
+	if catalog == nil || entry == nil {
+		return nil
+	}
+	if excludedSource != "" && entry.vm.Source == excludedSource {
 		return nil
 	}
 	out := make([]resolvedTarget, 0, len(entry.targets))
 	for _, target := range entry.targets {
-		out = append(out, s.leaves(entry, target, catalog)...)
+		out = append(out, s.leavesExcluding(entry, target, catalog, excludedSource)...)
 	}
 	return out
 }
 
 // leaves returns the available concrete models behind one target of owner:
 // the target itself when concrete, or the leaf targets of the enabled redirect
-// it names. Chains are acyclic by construction (see validateChains), so this
-// terminates.
+// it names.
 func (s *snapshot) leaves(owner *redirectEntry, target resolvedTarget, catalog Catalog) []resolvedTarget {
+	return s.leavesExcluding(owner, target, catalog, "")
+}
+
+// leavesExcluding returns the available concrete models behind one target of
+// owner, skipping any chained redirect matching excludedSource.
+func (s *snapshot) leavesExcluding(owner *redirectEntry, target resolvedTarget, catalog Catalog, excludedSource string) []resolvedTarget {
 	inner, ok := s.chained(owner.vm.Source, target)
 	if !ok {
 		if modelServable(catalog, target.qualified) {
@@ -108,10 +124,10 @@ func (s *snapshot) leaves(owner *redirectEntry, target resolvedTarget, catalog C
 		}
 		return nil
 	}
-	if !inner.vm.Enabled {
+	if !inner.vm.Enabled || (excludedSource != "" && inner.vm.Source == excludedSource) {
 		return nil
 	}
-	return s.leafTargets(inner, catalog)
+	return s.leafTargetsExcluding(inner, catalog, excludedSource)
 }
 
 // declaredLeaves returns every concrete model declared behind entry,
@@ -152,6 +168,36 @@ func (s *snapshot) reaches(entry *redirectEntry, selector core.ModelSelector, ro
 		}
 	}
 	return false
+}
+
+// routeHop is one level of the route to a concrete model: the redirect and
+// the leg of it the route takes, named as the redirect's session pins name it.
+type routeHop struct {
+	entry *redirectEntry
+	leg   string
+}
+
+// routeTo returns the route from entry to the first declared concrete model
+// matches accepts, outermost hop first, descending enabled chained virtual
+// models independent of catalog availability; nil when none matches. Chains
+// are acyclic by construction (see validateChains), so this terminates.
+func (s *snapshot) routeTo(entry *redirectEntry, matches func(resolvedTarget) bool) []routeHop {
+	for _, target := range entry.targets {
+		inner, ok := s.chained(entry.vm.Source, target)
+		if !ok {
+			if matches(target) {
+				return []routeHop{{entry: entry, leg: target.qualified}}
+			}
+			continue
+		}
+		if !inner.vm.Enabled {
+			continue
+		}
+		if rest := s.routeTo(inner, matches); rest != nil {
+			return append([]routeHop{{entry: entry, leg: target.qualified}}, rest...)
+		}
+	}
+	return nil
 }
 
 // representativeLeaf returns the first declared concrete model behind entry,

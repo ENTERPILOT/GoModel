@@ -2,7 +2,7 @@
 title: "Production Deployment"
 description: "A production-grade deployment checklist for GoModel: storage backends, credential handling, air-gapped installs, multi-replica behavior, retention, and hardening."
 icon: "server-cog"
-keywords: ["production", "deployment", "self-hosted", "air-gapped", "offline", "Kubernetes", "hardening", "security"]
+keywords: ["production", "deployment", "self-hosted", "air-gapped", "offline", "Kubernetes", "helm", "helm chart", "helmchart", "Portainer", "systemd", "install service", "system requirements", "requirements", "hardening", "security"]
 ---
 
 This page collects the best practices for running GoModel in production. The
@@ -14,9 +14,11 @@ change it. A condensed [checklist](#production-checklist) is at the end.
 
 ## Small enough to run anywhere
 
-GoModel is a single static Go binary with no runtime dependencies. It is built
-with `CGO_ENABLED=0` and ships on `distroless/static`, so the container has no shell,
-no package manager, and no libc to patch.
+GoModel is a single static Go binary with no runtime dependencies. Minimum
+system requirements are minimal: any Linux, macOS, or Windows host (x86_64 or
+arm64) or container with 128 MB of RAM is enough for typical gateway traffic. It
+is built with `CGO_ENABLED=0` and ships on `distroless/static`, so the container
+has no shell, no package manager, and no libc to patch.
 
 | | GoModel |
 | --- | --- |
@@ -72,10 +74,9 @@ SQLite also runs with a single open connection by design, to keep one writer and
 avoid lock contention. Every request log flush, usage flush, and budget check
 serializes through it, which is a throughput ceiling under sustained load.
 
-The connection uses a 64 MiB page cache and memory-maps up to 256 MiB of the
-database file, and GoModel refreshes the query planner statistics at startup and
-hourly. Mapped pages are reclaimable file cache, but container memory metrics may
-count them.
+GoModel sets a suggested SQLite page-cache size of 8 MiB per connection and
+disables memory mapping for the database file. GoModel refreshes the query
+planner statistics at startup and hourly.
 
 For Postgres, `POSTGRES_MAX_CONNS` defaults to `10`. Raise it first if you run
 high concurrency with budgets or rate limits enabled.
@@ -602,9 +603,9 @@ Two further points at volume:
   over SQLite, whose single connection makes this the dominant cost.
 
 Retention deletes rows but does not shrink a SQLite file. Vacuum it separately
-if the file size matters. SQLite truncates the WAL file to 64 MiB when it
-resets the WAL; a long-lived reader can delay that reset and leave the file
-larger.
+if the file size matters. When SQLite resets the WAL, it truncates the file
+to 16 MiB if it is larger. This is not a hard limit on an active WAL:
+a long-lived reader can delay the reset and leave the file larger.
 
 ## Observability
 
@@ -657,9 +658,72 @@ larger.
 - **Leave `pprof` disabled.** It is off by default and unauthenticated when on.
 - **Scope managed API keys.** Give each consumer its own key with its own
   [user path](/features/user-path), which is also what makes per-consumer rate
-  limits and budgets possible. Grant `dashboard_access` and
-  [`passthrough_access`](/features/passthrough-api#access-control) only where
-  needed.
+  limits and budgets possible. Grant the `admin` and
+  [`passthrough`](/features/passthrough-api#access-control)
+  [API access](/advanced/admin-endpoints#api-access) groups only where needed.
+
+## Deployment options
+
+### Kubernetes and Helm chart
+
+Deploy GoModel on Kubernetes with the official Helm chart in [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm). See the [Helm Chart guide](/guides/helm) for install commands, secret handling, multi-replica storage, Ingress/HTTPRoute, and [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) options.
+
+### Portainer
+
+In Portainer, open **Stacks -> Add stack**, paste this Compose file, and set `GOMODEL_MASTER_KEY` and `OPENAI_API_KEY` under the stack's **Environment variables**. The `127.0.0.1` binding keeps GoModel local to the Portainer host; for remote access, put a reverse proxy in front, or publish `8080:8080` with [native TLS](#native-tls).
+
+```yaml docker-compose.yml
+services:
+  gomodel:
+    image: enterpilot/gomodel
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      GOMODEL_MASTER_KEY: ${GOMODEL_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    volumes:
+      - gomodel_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  gomodel_data:
+```
+
+### Linux systemd service
+
+Install the `gomodel` binary to `/usr/local/bin/gomodel` (for example with `curl -fsSL https://gomodel.enterpilot.io/install.sh | sh`), create the system user and directories, then install the unit file:
+
+```bash
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gomodel
+sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /etc/gomodel
+```
+
+```ini /etc/systemd/system/gomodel.service
+[Unit]
+Description=GoModel AI Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gomodel
+Group=gomodel
+WorkingDirectory=/var/lib/gomodel
+EnvironmentFile=/etc/gomodel/gomodel.env
+ExecStart=/usr/local/bin/gomodel
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Create `/etc/gomodel/gomodel.env` (`chmod 600`, owned by `gomodel`) with `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, and your provider keys, then enable and start the service:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now gomodel
+```
 
 ## Production checklist
 

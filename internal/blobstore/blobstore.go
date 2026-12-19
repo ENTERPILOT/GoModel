@@ -41,23 +41,6 @@ type Writer interface {
 	Close() error
 }
 
-// Put stores everything r yields under key and reports the byte count.
-func Put(ctx context.Context, store Store, key string, r io.Reader) (int64, error) {
-	w, err := store.Create(ctx, key)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = w.Close() }()
-	n, err := io.Copy(w, r)
-	if err != nil {
-		return n, err
-	}
-	if err := w.Commit(); err != nil {
-		return n, err
-	}
-	return n, nil
-}
-
 // ValidateKey accepts keys made of slash-separated segments of
 // [A-Za-z0-9._-], none empty and none "." or "..", so every key is safe to
 // join under a root directory and stays portable across filesystems and

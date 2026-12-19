@@ -11,6 +11,14 @@ import (
 
 // ConvertResponsesInputToMessages converts a Responses API input payload into Chat API messages.
 func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
+	return convertResponsesInputToMessagesWithToolNames(input, nil)
+}
+
+func convertResponsesInputToMessagesWithToolNames(input any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
+	if toolNames == nil {
+		toolNames = newResponsesToolNameMap()
+		reserveResponsesFlatFunctionNames(input, toolNames)
+	}
 	switch in := input.(type) {
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil
@@ -19,15 +27,15 @@ func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
 		for _, item := range in {
 			items = append(items, item)
 		}
-		return convertResponsesInputItems(items)
+		return convertResponsesInputItems(items, toolNames)
 	case []any:
-		return convertResponsesInputItems(in)
+		return convertResponsesInputItems(in, toolNames)
 	case []core.ResponsesInputElement:
 		items := make([]any, 0, len(in))
 		for _, item := range in {
 			items = append(items, item)
 		}
-		return convertResponsesInputItems(items)
+		return convertResponsesInputItems(items, toolNames)
 	case nil:
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
 	default:
@@ -35,7 +43,48 @@ func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
 	}
 }
 
-func convertResponsesInputItems(items []any) ([]core.Message, error) {
+// reserveResponsesFlatFunctionNames reserves replayed flat function names
+// before any namespace alias is allocated, so flattened namespace members
+// receive a collision suffix instead of shadowing genuine flat functions.
+func reserveResponsesFlatFunctionNames(input any, toolNames *ResponsesToolNameMap) {
+	switch in := input.(type) {
+	case []map[string]any:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	case []any:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	case []core.ResponsesInputElement:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
+	}
+}
+
+func reserveResponsesFlatFunctionName(item any, toolNames *ResponsesToolNameMap) {
+	if name, namespace, ok := responsesInputFunctionCall(item); ok && namespace == "" {
+		toolNames.reserveFlat(name)
+	}
+}
+
+func responsesInputFunctionCall(item any) (name, namespace string, ok bool) {
+	switch typed := item.(type) {
+	case map[string]any:
+		if itemType, _ := typed["type"].(string); itemType == "function_call" {
+			name, _ = typed["name"].(string)
+			return name, trimmedString(typed, "namespace"), true
+		}
+	case core.ResponsesInputElement:
+		if typed.Type == "function_call" {
+			return typed.Name, strings.TrimSpace(typed.Namespace), true
+		}
+	}
+	return "", "", false
+}
+
+func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
 	messages := make([]core.Message, 0, len(items))
 	var pendingAssistant *core.Message
 	var pendingReasoning string
@@ -112,7 +161,7 @@ func convertResponsesInputItems(items []any) ([]core.Message, error) {
 			continue
 		}
 
-		msg, itemType, err := convertResponsesInputItem(item, i)
+		msg, itemType, err := convertResponsesInputItem(item, i, toolNames)
 		if err != nil {
 			return nil, err
 		}
@@ -317,24 +366,24 @@ func normalizeChatTranslationRole(role string) string {
 	return role
 }
 
-func convertResponsesInputItem(item any, index int) (core.Message, string, error) {
+func convertResponsesInputItem(item any, index int, toolNames *ResponsesToolNameMap) (core.Message, string, error) {
 	switch typed := item.(type) {
 	case core.ResponsesInputElement:
-		return convertResponsesInputElement(typed, index)
+		return convertResponsesInputElement(typed, index, toolNames)
 	case map[string]any:
-		return convertResponsesInputMap(typed, index)
+		return convertResponsesInputMap(typed, index, toolNames)
 	default:
 		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: expected object", index), nil)
 	}
 }
 
-func convertResponsesInputElement(item core.ResponsesInputElement, index int) (core.Message, string, error) {
+func convertResponsesInputElement(item core.ResponsesInputElement, index int, toolNames *ResponsesToolNameMap) (core.Message, string, error) {
 	switch item.Type {
 	case "function_call":
-		name := strings.TrimSpace(item.Name)
-		if name == "" {
+		if strings.TrimSpace(item.Name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
+		name := toolNames.encode(item.Namespace, item.Name)
 		callID := ResponsesFunctionCallCallID(item.CallID)
 		return core.Message{
 			Role:        "assistant",
@@ -393,7 +442,7 @@ func convertResponsesInputElement(item core.ResponsesInputElement, index int) (c
 	}
 }
 
-func convertResponsesInputMap(item map[string]any, index int) (core.Message, string, error) {
+func convertResponsesInputMap(item map[string]any, index int, toolNames *ResponsesToolNameMap) (core.Message, string, error) {
 	itemType, _ := item["type"].(string)
 	switch itemType {
 	case "function_call":
@@ -402,6 +451,7 @@ func convertResponsesInputMap(item map[string]any, index int) (core.Message, str
 		if strings.TrimSpace(name) == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
 		}
+		name = toolNames.encode(trimmedString(item, "namespace"), name)
 		callID = ResponsesFunctionCallCallID(callID)
 		return core.Message{
 			Role:        "assistant",
@@ -411,7 +461,7 @@ func convertResponsesInputMap(item map[string]any, index int) (core.Message, str
 				{
 					ID:          callID,
 					Type:        "function",
-					ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "name", "arguments", "status")),
+					ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "name", "namespace", "arguments", "status")),
 					Function: core.FunctionCall{
 						Name:      name,
 						Arguments: stringifyResponsesInputValue(item["arguments"]),
@@ -435,7 +485,7 @@ func convertResponsesInputMap(item map[string]any, index int) (core.Message, str
 			Role:        "tool",
 			ToolCallID:  callID,
 			Content:     content,
-			ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "status", "output")),
+			ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "namespace", "status", "output")),
 		}, "function_call_output", nil
 	case "", "message":
 	case "reasoning":

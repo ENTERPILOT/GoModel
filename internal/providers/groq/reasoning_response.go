@@ -54,8 +54,9 @@ func normalizeChatResponse(resp *core.ChatResponse) {
 	}
 }
 
-// sseDataPrefix introduces the JSON payload of an SSE event.
-var sseDataPrefix = []byte("data: ")
+// sseDataPrefix introduces the JSON payload of an SSE event. SSE allows the
+// field name with or without a space before the value.
+var sseDataPrefix = []byte("data:")
 
 // reasoningMarker gates the per-chunk decode. Chunks without it — every
 // content delta, the role chunk and the terminal [DONE] — are relayed with
@@ -99,10 +100,11 @@ func (s *reasoningStream) Close() error { return s.closer.Close() }
 // renameReasoningLine rewrites one SSE line, returning the input unchanged
 // whenever the rename does not apply or the payload does not parse.
 func renameReasoningLine(line []byte) []byte {
-	if !bytes.HasPrefix(line, sseDataPrefix) || !bytes.Contains(line, reasoningMarker) {
+	payload, ok := bytes.CutPrefix(line, sseDataPrefix)
+	if !ok || !bytes.Contains(line, reasoningMarker) {
 		return line
 	}
-	payload := bytes.TrimRight(line[len(sseDataPrefix):], "\r\n")
+	payload = bytes.TrimRight(bytes.TrimLeft(payload, " "), "\r\n")
 	// Members are decoded as raw JSON and re-emitted byte for byte: a
 	// map[string]any round trip would reformat every number it touches,
 	// silently truncating integers beyond 2^53 in unrelated vendor data.
@@ -118,8 +120,8 @@ func renameReasoningLine(line []byte) []byte {
 	if err != nil {
 		return line
 	}
-	out := make([]byte, 0, len(sseDataPrefix)+len(encoded)+1)
-	out = append(out, sseDataPrefix...)
+	out := make([]byte, 0, len("data: ")+len(encoded)+1)
+	out = append(out, "data: "...)
 	out = append(out, encoded...)
 	return append(out, '\n')
 }
