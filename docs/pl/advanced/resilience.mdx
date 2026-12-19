@@ -251,8 +251,9 @@ dziedziczy z wbudowanych wartości domyślnych.
 <Note>
   Większość dostrajania per provider **musi** pochodzić z YAML. Zmienne środowiskowe
   ustawiają tylko globalne wartości domyślne – `RETRY_MAX_RETRIES` nie może dotyczyć
-  pojedynczego providera. Dashboard i Admin API mogą też ustawić nadpisanie
-  Circuit Breakera dla providera. Zobacz [pułapki config.yaml](/pl/advanced/config-yaml#pułapki).
+  pojedynczego providera. Dashboard i Admin API mogą ustawić nadpisanie
+  Circuit Breakera tylko dla providerów zarządzanych w dashboardzie. Zobacz
+  [pułapki config.yaml](/pl/advanced/config-yaml#pułapki).
 </Note>
 
 ### Przykład krok po kroku
