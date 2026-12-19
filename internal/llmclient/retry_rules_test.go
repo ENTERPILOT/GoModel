@@ -24,6 +24,7 @@ func retryRulesTestClient(t *testing.T, statusQueue []int) (*llmclient.Client, *
 
 func retryRulesTestClientWithMaxRetries(t *testing.T, statusQueue []int, maxRetries int) (*llmclient.Client, *providertest.Capture) {
 	t.Helper()
+	var capture *providertest.Capture
 	server, capture := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
 		i := capture.Count() - 1
 		if i < len(statusQueue) {
@@ -226,6 +227,7 @@ func TestClient_NonReplayablePassthroughReturnsUpstreamResponse(t *testing.T) {
 }
 
 func TestClient_RetryRuleDelayStillHonorsRetryAfter(t *testing.T) {
+	var capture *providertest.Capture
 	server, capture := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
 		if capture.Count() == 1 {
 			w.Header().Set("Retry-After", "0.06")
