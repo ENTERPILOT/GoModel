@@ -12,6 +12,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 		ctx := context.Background()
 		sessionStickyKeys := false
 		billable := false
+		circuitBreakerEnabled := false
 
 		cred := ManagedProviderCredential{
 			Name:                     "my-vertex",
@@ -19,6 +20,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 			APIKeys:                  []string{"sk-one", "sk-two"},
 			SessionStickyKeys:        &sessionStickyKeys,
 			Billable:                 &billable,
+			CircuitBreakerEnabled:    &circuitBreakerEnabled,
 			BaseURL:                  "https://api.example.com/v1",
 			APIVersion:               "2024-01-01",
 			Backend:                  "vertex",
@@ -48,6 +50,8 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 		require.False(t, *got.SessionStickyKeys)
 		require.NotNil(t, got.Billable)
 		require.False(t, *got.Billable)
+		require.NotNil(t, got.CircuitBreakerEnabled)
+		require.False(t, *got.CircuitBreakerEnabled)
 		require.False(t, got.CreatedAt.IsZero())
 		require.False(t, got.UpdatedAt.IsZero(), "Get() timestamps = (%v, %v), want both stamped", got.CreatedAt, got.UpdatedAt)
 
@@ -58,12 +62,15 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 		// Upsert again with a changed field; CreatedAt must be preserved by the
 		// caller passing it back (the store itself always stamps UpdatedAt).
 		cred.BaseURL = "https://api.example.com/v2"
+		cred.CircuitBreakerEnabled = new(true)
 		cred.CreatedAt = got.CreatedAt
 		require.NoError(t, store.Upsert(ctx, cred))
 
 		updated, err := store.Get(ctx, "my-vertex")
 		require.NoError(t, err)
 		require.Equal(t, "https://api.example.com/v2", updated.BaseURL)
+		require.NotNil(t, updated.CircuitBreakerEnabled)
+		require.True(t, *updated.CircuitBreakerEnabled)
 		require.True(t, updated.CreatedAt.Equal(got.CreatedAt), "updated.CreatedAt = %v, want unchanged %v", updated.CreatedAt, got.CreatedAt)
 		require.False(t, updated.UpdatedAt.Before(got.UpdatedAt), "updated.UpdatedAt = %v, want >= %v", updated.UpdatedAt, got.UpdatedAt)
 
@@ -97,6 +104,7 @@ func TestCredentialStore_Defaults(t *testing.T) {
 		require.Nil(t, got.Models)
 		require.NotNil(t, got.SessionStickyKeys, "nil SessionStickyKeys means enabled and is stored as such")
 		require.True(t, *got.SessionStickyKeys)
+		require.Nil(t, got.CircuitBreakerEnabled, "nil CircuitBreakerEnabled means the provider inherits the global setting")
 		require.False(t, got.Enabled)
 		require.Empty(t, got.BaseURL)
 

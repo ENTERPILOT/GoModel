@@ -32,6 +32,7 @@ type mongoCredentialDocument struct {
 	ModelsMode               string    `bson:"models_mode,omitempty"`
 	SessionStickyKeys        *bool     `bson:"session_sticky_keys,omitempty"`
 	Billable                 *bool     `bson:"billable,omitempty"`
+	CircuitBreakerEnabled    *bool     `bson:"circuit_breaker_enabled,omitempty"`
 	Enabled                  bool      `bson:"enabled"`
 	CreatedAt                time.Time `bson:"created_at"`
 	UpdatedAt                time.Time `bson:"updated_at"`
@@ -123,6 +124,7 @@ func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProvide
 			"models_mode":                 cred.ModelsMode,
 			"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
 			"billable":                    enabledByDefault(cred.Billable),
+			"circuit_breaker_enabled":     cred.CircuitBreakerEnabled,
 			"enabled":                     cred.Enabled,
 			"updated_at":                  cred.UpdatedAt,
 		},
@@ -215,6 +217,7 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		ModelsMode:               doc.ModelsMode,
 		SessionStickyKeys:        doc.SessionStickyKeys,
 		Billable:                 doc.Billable,
+		CircuitBreakerEnabled:    doc.CircuitBreakerEnabled,
 		Enabled:                  doc.Enabled,
 		CreatedAt:                doc.CreatedAt.UTC(),
 		UpdatedAt:                doc.UpdatedAt.UTC(),
