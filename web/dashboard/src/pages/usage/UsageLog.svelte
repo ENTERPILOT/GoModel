@@ -2,11 +2,13 @@
   // Usage log: paginated per-request usage entries following the page's
   // window and facet filters.
   import Icon from "$lib/components/atoms/Icon.svelte";
+  import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
   import NoDataIllustration from "$lib/components/atoms/NoDataIllustration.svelte";
   import LoadingState from "$lib/components/molecules/LoadingState.svelte";
   import FilterInput from "$lib/components/molecules/FilterInput.svelte";
   import { debounced } from "$lib/utils/debounce.js";
   import Pagination from "$lib/components/molecules/Pagination.svelte";
+  import { access } from "$lib/stores/access.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { timezone } from "$lib/stores/timezone.svelte.js";
   import {
@@ -32,7 +34,9 @@ import {
   usageEntryCacheLabel,
   usesResponseCostPricing,
 } from "./usage-cost-format.js";
-  import { CircleDollarSign, DatabaseZap } from "lucide";
+  import { playgroundOpener } from "$pages/playground/openInPlayground.svelte.js";
+  import { canOpenUsageEntryInPlayground } from "$pages/playground/playgroundSnapshot.js";
+  import { CircleDollarSign, DatabaseZap, FlaskConical } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
   const costsMode = $derived(usagePage.usageMode === "costs");
@@ -50,6 +54,21 @@ import {
   const hasAuthKeys = $derived(
     usageLogHasAuthKeys(usagePage.filters.authKeys, usagePage.usageLog.entries),
   );
+
+  // "Open in Playground" replays the request body kept in the request log, so
+  // a row gets the button only while request logging is on, it belongs to an
+  // endpoint the Playground speaks, and the credential may look the logged
+  // request up and read its body.
+  function canOpenInPlayground(entry) {
+    return (
+      runtimeConfig.requestLogsVisible() &&
+      access.can("request_logs:read") &&
+      access.allowsListed(entry.user_path, "request_bodies:read") &&
+      canOpenUsageEntryInPlayground(entry)
+    );
+  }
+
+  const hasPlaygroundActions = $derived(usagePage.usageLog.entries.some(canOpenInPlayground));
 
   const onSearchInput = debounced(() => usagePage.fetchUsageLog(true));
   $effect(() => onSearchInput.cancel);
@@ -140,6 +159,9 @@ import {
             {/if}
             {#if !costsMode}
               <th class="col-price">{m.usage_column_cost()}</th>
+            {/if}
+            {#if hasPlaygroundActions}
+              <th class="col-actions">{m.usage_column_actions()}</th>
             {/if}
           </tr>
         </thead>
@@ -241,6 +263,20 @@ import {
                   {/if}
                   {#if entry.costs_calculation_caveat}
                     <span class="caveat-icon" title={entry.costs_calculation_caveat}>&#9888;</span>
+                  {/if}
+                </td>
+              {/if}
+              {#if hasPlaygroundActions}
+                <td class="col-actions">
+                  {#if canOpenInPlayground(entry)}
+                    <TableActionButton
+                      label={m.playground_open_request()}
+                      class="table-icon-btn"
+                      disabled={playgroundOpener.pending === playgroundOpener.usageKey(entry)}
+                      onclick={() => playgroundOpener.openUsageEntry(entry)}
+                    >
+                      <Icon icon={FlaskConical} class="table-icon-svg" />
+                    </TableActionButton>
                   {/if}
                 </td>
               {/if}
