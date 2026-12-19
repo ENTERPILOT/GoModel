@@ -198,7 +198,8 @@ bedeuten, dass du die Last reduzierst und es erneut versuchst.
 TypeSafe listet seine Aliase auf (`jev-latest`, `jev-preview`); ein Kev-Server
 listet seinen Checkpoint (`kev-latest`) und die Aliase, auf die er antwortet.
 Versionierte IDs wie `jev-1.13.0` werden vom Feld `model` akzeptiert,
-unabhängig davon, ob sie gelistet sind. Die Modelle sind als Utility-Modelle
+unabhängig davon, ob sie gelistet sind, sofern der Provider Modelle nicht per
+`models_mode: allowlist` oder `model_filter` einschränkt. Die Modelle sind als Utility-Modelle
 ohne Generierungsmodus kategorisiert: Sie beantworten `/v1/decisions` und
 `/v1/systemone`, aber keinen Chat. Ein Provider, dessen Basis-URL die gehostete
 API von TypeSafe ist, meldet für seine Modelle die Fähigkeit `vision`; jede
@@ -211,15 +212,17 @@ als auch die Passthrough-Schnittstelle die
 Request an.
 
 Eine festgelegte Version wie `jev-1.13.0` funktioniert, ohne deklariert zu
-werden; wie nicht gelistete Namen geroutet werden, erfährst du unter
-[Modelle](/de/advanced/systemone-api#modelle).
+werden, sofern der Provider seine Modelle nicht per `models_mode: allowlist`
+oder `model_filter` einschränkt; wie nicht gelistete Namen geroutet werden,
+erfährst du unter [Modelle](/de/advanced/systemone-api#modelle).
 
 `usage.input_tokens` und `usage.output_tokens` der Response werden erfasst,
 sodass System-One-Aufrufe in der Usage API und im Dashboard unter dem Modell
 erscheinen, das geantwortet hat (`jev-1.13.0` oder der Kev-Checkpoint). Jev
 wird pro Input-Token abgerechnet und ist nicht im Upstream-Modellkatalog
-enthalten; deklariere seine Preise beim Provider, damit diese Zeilen mit
-Kosten versehen werden, oder lege sie im
+enthalten; deklariere seine Preise beim Provider mit `models_mode: merge`
+(damit Upstream-Aliase und festgelegte Versionen daneben routbar bleiben), damit
+diese Zeilen mit Kosten versehen werden, oder lege sie im
 [Editor für Preis-Overrides](/de/features/cost-tracking) fest:
 
 ```yaml
@@ -227,6 +230,7 @@ providers:
   jev:
     type: jev
     api_key: "${JEV_API_KEY}"
+    models_mode: merge
     models:
       - id: "jev-1.13.0"
         metadata:

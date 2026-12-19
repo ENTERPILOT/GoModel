@@ -81,15 +81,38 @@ func (p *scriptedSystemOneProvider) LookupModel(model string) (*core.Model, bool
 	return &found, ok
 }
 
-func (p *scriptedSystemOneProvider) ProviderNamesForType(providerType string) []string {
-	var names []string
-	for qualified, candidate := range p.providerTypes {
-		if name := p.providerNames[qualified]; candidate == providerType && !slices.Contains(names, name) {
-			names = append(names, name)
+func (p *scriptedSystemOneProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	return resolveMockUnlistedJevModel(p.mockProvider, selector)
+}
+
+func resolveMockUnlistedJevModel(mock *mockProvider, selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	if mock == nil || selector.Model == "" {
+		return core.ModelSelector{}, "", false
+	}
+	var jevNames []string
+	for qualified, providerType := range mock.providerTypes {
+		if providerType != jevProviderType {
+			continue
+		}
+		if name := mock.providerNames[qualified]; name != "" && !slices.Contains(jevNames, name) {
+			jevNames = append(jevNames, name)
 		}
 	}
-	slices.Sort(names)
-	return names
+	slices.Sort(jevNames)
+
+	switch {
+	case selector.Provider == "":
+		if len(jevNames) == 1 {
+			return core.ModelSelector{Provider: jevNames[0], Model: selector.Model}, jevProviderType, true
+		}
+	case mock.GetProviderTypeForName(selector.Provider) != "":
+		if mock.GetProviderTypeForName(selector.Provider) == jevProviderType {
+			return core.ModelSelector{Provider: selector.Provider, Model: selector.Model}, jevProviderType, true
+		}
+	case selector.Provider == jevProviderType && len(jevNames) > 0:
+		return core.ModelSelector{Provider: jevNames[0], Model: selector.Model}, jevProviderType, true
+	}
+	return core.ModelSelector{}, "", false
 }
 
 func systemOneRequest(model string) string {

@@ -193,7 +193,8 @@ wskazujące błędne pole, a `429` lub `529` oznaczają, że należy się wycofa
 TypeSafe wypisuje swoje aliasy (`jev-latest`, `jev-preview`); serwer Kev
 wypisuje swój checkpoint (`kev-latest`) i aliasy, na które odpowiada. Wersjonowane
 identyfikatory, takie jak `jev-1.13.0`, są akceptowane przez pole `model` niezależnie od tego,
-czy są wypisane. Modele są kategoryzowane jako modele narzędziowe bez trybu
+czy są wypisane, o ile provider nie ogranicza modeli przez `models_mode: allowlist`
+lub `model_filter`. Modele są kategoryzowane jako modele narzędziowe bez trybu
 generowania: odpowiadają na `/v1/decisions` i `/v1/systemone`, a nie na czat. Provider,
 którego bazowy URL to hostowane API TypeSafe, raportuje możliwość `vision` dla
 swoich modeli; każdy inny bazowy URL jest traktowany jako serwer Kev, którego modele
@@ -203,14 +204,17 @@ Każdy request System One wskazuje swój model, więc zarówno `/v1/systemone`, 
 i powierzchnia passthrough stosują do niego [allowlistę modeli](/pl/features/users) wywołującego,
 tak jak do każdego innego requestu.
 
-Przypięta wersja, taka jak `jev-1.13.0`, działa bez deklarowania; jak routowane są
-niewypisane nazwy, opisuje sekcja [Modele](/pl/advanced/systemone-api#modele).
+Przypięta wersja, taka jak `jev-1.13.0`, działa bez deklarowania, o ile
+provider nie ogranicza swoich modeli przez `models_mode: allowlist` lub
+`model_filter`; jak routowane są niewypisane nazwy, opisuje sekcja
+[Modele](/pl/advanced/systemone-api#modele).
 
 `usage.input_tokens` i `usage.output_tokens` z odpowiedzi są zapisywane, więc
 wywołania System One pojawiają się w Usage API i w dashboardzie pod modelem, który
 odpowiedział (`jev-1.13.0` lub checkpoint Kev). Jev jest wyceniany za token wejściowy
-i nie ma go w katalogu modeli upstreamu; zadeklaruj jego cennik w providerze,
-aby te wiersze miały wyliczony koszt, albo ustaw go w
+i nie ma go w katalogu modeli upstreamu; zadeklaruj jego cennik w providerze z
+`models_mode: merge` (aby aliasy z upstreamu i przypięte wersje pozostały
+dostępne obok niego), aby te wiersze miały wyliczony koszt, albo ustaw go w
 [edytorze nadpisań cennika](/pl/features/cost-tracking):
 
 ```yaml
@@ -218,6 +222,7 @@ providers:
   jev:
     type: jev
     api_key: "${JEV_API_KEY}"
+    models_mode: merge
     models:
       - id: "jev-1.13.0"
         metadata:
