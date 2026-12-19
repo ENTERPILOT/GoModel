@@ -98,7 +98,9 @@ func requestHeaders(sessionEnabled, zdrEnabled bool) func(context.Context) http.
 			// any other inbound value is replaced by the enforced "1",
 			// matching Command Code's own plugin behaviour of
 			// collapsing every spelling into a single enforced header.
-			if v := inboundHeader(ctx, zdrHeader); !zdrIsFalsey(v) {
+			// Multi-value rule: any falsey inbound value opts out,
+			// matching the passthrough merge (see zdrValuesOptOut).
+			if !zdrValuesOptOut(ctx) {
 				headers.Set(zdrHeader, "1")
 			}
 		}
@@ -151,6 +153,46 @@ func usableSessionID(id string) string {
 		}
 	}
 	return id
+}
+
+// zdrValuesOptOut reports whether the captured inbound request carries
+// any falsey x-cmd-zdr value the operator did not mark do-not-pass.
+// It reads every permitted value (not just the first usable one), so
+// ["1","off"] opts out here exactly as in the passthrough merge.
+func zdrValuesOptOut(ctx context.Context) bool {
+	for _, value := range inboundHeaderValues(ctx, zdrHeader) {
+		if zdrIsFalsey(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// inboundHeaderValues returns every permitted value of name on the
+// captured inbound request, with inboundHeader's filtering: do-not-pass
+// headers skipped, line-break values ignored, blanks dropped.
+func inboundHeaderValues(ctx context.Context, name string) []string {
+	snapshot := core.GetRequestSnapshot(ctx)
+	if snapshot == nil {
+		return nil
+	}
+	strip := core.TaggingStripHeadersFromContext(ctx)
+	var out []string
+	for key, values := range snapshot.HeadersView() {
+		if !strings.EqualFold(key, name) {
+			continue
+		}
+		if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
+			continue
+		}
+		for _, value := range values {
+			value = strings.TrimSpace(value)
+			if value != "" && !strings.ContainsAny(value, "\r\n") {
+				out = append(out, value)
+			}
+		}
+	}
+	return out
 }
 
 // inboundHeader returns the first usable value of name on the captured

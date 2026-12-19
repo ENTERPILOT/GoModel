@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -245,46 +246,50 @@ func withDefaultHeaders(headers, defaults http.Header) http.Header {
 	for name, values := range defaults {
 		if strings.EqualFold(name, zdrHeader) {
 			// ZDR is semantic: only an explicit falsey value is a
-			// caller opt-out. Any other caller value (empty, junk)
-			// does not suppress the configured default; every
-			// case-variant of the header is removed first, so the
-			// canonical header ends up carrying the default alone.
-			if zdrOptOut(merged) {
-				continue
+			// caller opt-out. Normalise first: collect every
+			// falsey value, drop all case-variants, then write
+			// back either only the falsey values (opt-out) or
+			// the configured default alone, so the wire carries
+			// exactly one deterministic x-cmd-zdr. Collected values
+			// are sorted, so the wire order never depends on map
+			// iteration over the caller's case-variant keys.
+			var falsey []string
+			for key, vals := range merged {
+				if !strings.EqualFold(key, name) {
+					continue
+				}
+				for _, v := range vals {
+					if zdrIsFalsey(v) {
+						falsey = append(falsey, v)
+					}
+				}
 			}
+			sort.Strings(falsey)
 			for key := range merged {
 				if strings.EqualFold(key, name) {
 					delete(merged, key)
 				}
 			}
-			merged[http.CanonicalHeaderKey(name)] = values
+			if len(falsey) > 0 {
+				merged[http.CanonicalHeaderKey(name)] = falsey
+			} else {
+				merged[http.CanonicalHeaderKey(name)] = values
+			}
 			continue
 		}
 		if hasHeader(merged, name) {
 			continue
 		}
+		// No nonblank caller value: drop any blank case-variant
+		// keys first, so the wire carries the default exactly once.
+		for key := range merged {
+			if strings.EqualFold(key, name) {
+				delete(merged, key)
+			}
+		}
 		merged[http.CanonicalHeaderKey(name)] = values
 	}
 	return merged
-}
-
-// zdrOptOut reports whether headers carries an explicit canonical
-// x-cmd-zdr opt-out: a falsey value ("0", "false", "no", "off" —
-// trimmed, case-insensitive) under any casing of the key. Empty, "1",
-// and junk values are not opt-outs. Shared by the typed path
-// (session.go) and the passthrough merge, so both enforce one rule.
-func zdrOptOut(headers http.Header) bool {
-	for key, values := range headers {
-		if !strings.EqualFold(key, zdrHeader) {
-			continue
-		}
-		for _, value := range values {
-			if zdrIsFalsey(value) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // zdrIsFalsey reports whether a single x-cmd-zdr value reads as off:
@@ -297,12 +302,18 @@ func zdrIsFalsey(value string) bool {
 	return false
 }
 
-// hasHeader reports whether headers carries a non-empty entry for name under
-// any casing of the key.
+// hasHeader reports whether headers carries a nonblank entry for name
+// under any casing of the key. A blank value ("" or whitespace only)
+// counts as absent, so a default is never suppressed by an empty slot.
 func hasHeader(headers http.Header, name string) bool {
 	for key, values := range headers {
-		if strings.EqualFold(key, name) && len(values) > 0 {
-			return true
+		if !strings.EqualFold(key, name) {
+			continue
+		}
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				return true
+			}
 		}
 	}
 	return false

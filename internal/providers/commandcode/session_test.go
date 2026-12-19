@@ -155,6 +155,20 @@ func TestRequestHeaders_ClientZDROptOutWins(t *testing.T) {
 	assert.Empty(t, capture.Last(t).Header.Get(zdrHeader), "explicit opt-out must not be overridden by the toggle")
 }
 
+// TestRequestHeaders_ZDRMultiValueOptOutWins proves the typed path
+// honours a falsey value anywhere in the inbound list, matching the
+// passthrough merge: ["1","off"] opts out instead of forcing "1".
+func TestRequestHeaders_ZDRMultiValueOptOutWins(t *testing.T) {
+	t.Setenv(zdrEnvVar, "1")
+	server, capture := headerServer(t)
+	ctx := snapshotContext(context.Background(), map[string][]string{"X-Cmd-Zdr": {"1", "off"}})
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("z-ai/glm-5.3-flash"))
+	require.NoError(t, err)
+	assert.Empty(t, capture.Last(t).Header.Get(zdrHeader),
+		"a falsey value anywhere in the inbound list opts out on the typed path too")
+}
+
 func TestNew_FactoryConstructorWiresHeadersOnBothPaths(t *testing.T) {
 	// Pin the env-driven defaults so an inherited override cannot disable
 	// the header or reroute the /messages model through /chat/completions.
@@ -283,6 +297,38 @@ func TestWithDefaultHeaders_ZDRCaseVariantsRemoved(t *testing.T) {
 	}
 	assert.Equal(t, 1, zdrKeys, "exactly one canonical ZDR key must remain")
 	assert.Equal(t, []string{"1"}, merged.Values(zdrHeader))
+}
+
+// TestWithDefaultHeaders_ZDROptOutNormalised proves the opt-out branch
+// normalises case-variant keys: only the falsey values survive, under
+// the single canonical key, whatever casing the caller used.
+func TestWithDefaultHeaders_ZDROptOutNormalised(t *testing.T) {
+	caller := http.Header{}
+	caller["x-cmd-zdr"] = []string{"off"}
+	caller["X-CMD-ZDR"] = []string{"1", "0"}
+	defaults := http.Header{zdrHeader: {"1"}}
+	merged := withDefaultHeaders(caller, defaults)
+
+	var zdrKeys int
+	for key := range merged {
+		if strings.EqualFold(key, zdrHeader) {
+			zdrKeys++
+		}
+	}
+	assert.Equal(t, 1, zdrKeys, "exactly one canonical ZDR key must remain")
+	assert.Equal(t, []string{"0", "off"}, merged.Values(zdrHeader),
+		"only the falsey caller values survive an opt-out, sorted")
+}
+
+// TestWithDefaultHeaders_BlankCallerHeaderCountsAsAbsent proves an empty
+// caller slot does not suppress the gateway default.
+func TestWithDefaultHeaders_BlankCallerHeaderCountsAsAbsent(t *testing.T) {
+	caller := http.Header{}
+	caller[sessionHeader] = []string{""}
+	defaults := http.Header{sessionHeader: {"gw-session"}}
+	merged := withDefaultHeaders(caller, defaults)
+	assert.Equal(t, []string{"gw-session"}, merged.Values(sessionHeader),
+		"a blank caller session header must not suppress the gateway default")
 }
 
 func TestWithDefaultHeaders(t *testing.T) {
