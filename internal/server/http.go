@@ -422,6 +422,31 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	handler.userPathHeaderName = userPathHeaderName
 	e.Use(RequestSnapshotCapture(userPathHeaderName))
 
+// markLiteLLMTagsDoNotPass marks the LiteLLM tags header do-not-pass in
+// the request context when the client sent it. Header-only (no body
+// read), so it is safe before authentication; session detection further
+// down the chain then never adopts the raw tags value as a session id.
+func markLiteLLMTagsDoNotPass() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			req := c.Request()
+			if len(req.Header.Values(liteLLMTagsHeader)) > 0 {
+				ctx := core.WithTaggingStripHeaders(req.Context(), withStripHeader(core.TaggingStripHeadersFromContext(req.Context()), liteLLMTagsHeader))
+				c.SetRequest(req.WithContext(ctx))
+			}
+			return next(c)
+		}
+	}
+}
+
+	// Mark the LiteLLM tags header do-not-pass before session detection
+	// (which runs post-auth, ahead of LiteLLMTags): detection must never
+	// adopt that header as a session id. Header-only, no body read, so
+	// it is safe pre-auth; LiteLLMTags re-marks it idempotently later.
+	if cfg == nil || !cfg.DisableLiteLLMTags {
+		e.Use(markLiteLLMTagsDoNotPass())
+	}
+
 	// Request labelling from configured tagging headers (after snapshot capture so
 	// request logging still sees the original headers, before request logging so
 	// entries can record the labels)

@@ -526,3 +526,24 @@ func TestSessionCaptureRejectsBodyReadFailure(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "failed to read request body")
 }
+
+// TestSessionCaptureSkipsDoNotPassLiteLLMTagsHeader proves the pre-auth
+// do-not-pass marking keeps the LiteLLM tags header out of session
+// detection: with the mark present, the raw tags value never becomes
+// the detected session id.
+func TestSessionCaptureSkipsDoNotPassLiteLLMTagsHeader(t *testing.T) {
+	detector := session.NewDetector([]session.Rule{
+		{Source: session.SourceHeader, Header: liteLLMTagsHeader},
+	}, true)
+	rawTags := "team-alpha,team-beta"
+	c := sessionTestContext(t, "/v1/chat/completions", map[string]string{liteLLMTagsHeader: rawTags})
+	req := c.Request()
+	ctx := core.WithTaggingStripHeaders(req.Context(), withStripHeader(core.TaggingStripHeadersFromContext(req.Context()), liteLLMTagsHeader))
+	c.SetRequest(req.WithContext(ctx))
+
+	handler := sessionCapture(detector, nil, nil, true)
+	err := handler(c)(c)
+	require.NoError(t, err)
+	assert.NotEqual(t, rawTags, core.SessionIDFromContext(c.Request().Context()),
+		"do-not-pass LiteLLM tags header must not become the detected session id")
+}

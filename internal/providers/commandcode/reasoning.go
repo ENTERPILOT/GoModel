@@ -82,7 +82,9 @@ func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatR
 // router's per-message stripping for the vendor this provider otherwise
 // owns, scoped to the chat route where that vendor is foreign.
 func withoutAnthropicReplay(req *core.ChatRequest) *core.ChatRequest {
-	const vendor = core.ExtraContentVendorAnthropic
+	// HasForeignExtraContent/WithoutForeignExtraContent take the vendor
+	// to KEEP, so "" removes every vendor, anthropic included.
+	const vendor = ""
 	hasReplay := false
 	for _, message := range req.Messages {
 		if message.ExtraFields.HasForeignExtraContent(vendor) {

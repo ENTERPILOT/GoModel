@@ -310,7 +310,7 @@ func TestChatCompletion_StripsAnthropicReplayOnChatRoute(t *testing.T) {
 
 	body := string(capture.Last(t).Body)
 	assert.NotContains(t, body, "thinking_blocks", "anthropic replay must not reach the chat route")
-	assert.NotEmpty(t, req.Messages[0].ExtraFields.Lookup(core.ExtraContentField), "caller's request must not be mutated")
+	assert.Equal(t, string(extra.Lookup(core.ExtraContentField)), string(req.Messages[0].ExtraFields.Lookup(core.ExtraContentField)), "caller's request must not be mutated")
 }
 
 // TestChatCompletion_MessagesModelUnaffected pins that the injection lives
