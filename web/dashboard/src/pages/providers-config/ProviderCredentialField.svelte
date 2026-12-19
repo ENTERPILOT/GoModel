@@ -12,7 +12,10 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import ProviderModelsControl from "./ProviderModelsControl.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
-  import { providerCredentialProxyPerKey } from "./providersConfigLogic.js";
+  import {
+    FIELD_CIRCUIT_BREAKER_ENABLED,
+    providerCredentialProxyPerKey,
+  } from "./providersConfigLogic.js";
   import { Plus, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -174,7 +177,12 @@
       aria-invalid={error ? "true" : undefined}
       aria-describedby={describedBy}
       bind:value={providersConfig.form[field.name]}
-      onchange={onInput}
+      onchange={(event) => {
+        if (field.name === FIELD_CIRCUIT_BREAKER_ENABLED) {
+          providersConfig.form.circuit_breaker_enabled_changed = true;
+        }
+        onInput(event);
+      }}
     >
       <option value="">{field.defaultOptionLabel || m.providers_default()}</option>
       {#each options as option (option)}
