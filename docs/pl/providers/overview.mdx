@@ -186,9 +186,10 @@ przez providera upstream.
   GoModel zachowuje ich identyfikatory bez przypisywania trybów. Przed użyciem tych
   identyfikatorów sprawdź w dokumentacji endpointu, które operacje obsługuje. Chat
   Completions i Responses korzystają z odpowiednich endpointów providera upstream i
-  obsługują strumieniowanie. GoModel odrzuca żądania Responses z ustawieniem
-  `"background": true` przed ich wysłaniem, ponieważ ten adapter nie pozwala
-  sprawdzać stanu zadań ani ich anulować. Ten provider nie obsługuje passthrough.
+  obsługują strumieniowanie. W żądaniach Responses pomiń pole `background` albo ustaw je na
+  `false` lub `null`. GoModel odrzuca żądania z inną wartością lub inną wielkością liter
+  w nazwie pola przed ich wysłaniem. Ten adapter nie pozwala sprawdzać stanu zadań
+  w tle ani ich anulować. Ten provider nie obsługuje passthrough.
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw
   `META_API_KEY` i kieruj requesty do `muse-spark-1.1`. Modeli Muse Spark nie ma
   jeszcze w katalogu modeli upstream, więc jeśli chcesz śledzić koszty i

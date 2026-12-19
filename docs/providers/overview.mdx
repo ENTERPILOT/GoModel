@@ -231,8 +231,9 @@ support, not every individual model capability exposed by an upstream provider.
   GoModel retains their IDs without assigning modes. Check the custom
   endpoint's documentation for supported operations before using those IDs.
   Chat completions and Responses use their respective upstream endpoints
-  and support streaming. GoModel rejects `"background": true` before sending a
-  Responses request because this adapter cannot retrieve or cancel jobs.
+  and support streaming. For Responses, omit `background` or set it to `false` or `null`.
+  GoModel rejects other values and different capitalization of the field name
+  before dispatch. This adapter cannot retrieve or cancel background jobs.
   This provider does not support passthrough.
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token

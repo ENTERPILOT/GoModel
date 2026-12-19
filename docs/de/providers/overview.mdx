@@ -218,9 +218,11 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   OpenAI-Format ohne diese beiden Felder zurückgeben. GoModel übernimmt ihre IDs, ohne ihnen
   Modi zuzuweisen. Prüfe vor der Verwendung dieser IDs in der Dokumentation des Endpunkts,
   welche Operationen er unterstützt. Chat Completions und Responses nutzen die jeweiligen
-  Upstream-Endpunkte und unterstützen Streaming. GoModel lehnt Responses-Requests mit
-  `"background": true` vor dem Versand ab, da dieser Adapter Hintergrundaufträge
-  weder abrufen noch abbrechen kann. Dieser Provider unterstützt kein Passthrough.
+  Upstream-Endpunkte und unterstützen Streaming. Bei Responses-Requests darf `background`
+  fehlen oder den Wert `false` oder `null` haben. GoModel lehnt andere Werte und
+  abweichende Groß- und Kleinschreibung des Feldnamens vor dem Versand ab.
+  Dieser Adapter kann Hintergrundaufträge weder abrufen noch abbrechen.
+  Dieser Provider unterstützt kein Passthrough.
 - **TrustedRouter** – verwendet standardmäßig `https://api.trustedrouter.com/v1` und ermittelt
   Modell-IDs, Modi, Kontextlimits, Capabilities und Preise pro Token aus dem Live-Katalog
   `/v1/models`, einschließlich Routing-Presets wie `trustedrouter/auto`, `trustedrouter/zdr`,
