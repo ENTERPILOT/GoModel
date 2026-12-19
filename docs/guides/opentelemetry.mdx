@@ -331,8 +331,12 @@ without leaking what flows through the gateway:
 
 Every gateway span of a request carries the caller's
 [user path](/features/user-path) as `gomodel.user_path`. It is the effective
-path that usage, budgets, and request logs use: the API key's bound path when it
-has one, otherwise the `X-GoModel-User-Path` header.
+path that usage, budgets, and request logs use. A bound user path on the
+authenticated identity takes precedence over the request header. This applies
+to managed API keys and SSO or other extension identities with a bound path.
+When no path is bound and the gateway allows header-based attribution, GoModel
+uses the configured user path header (`X-GoModel-User-Path` by default). Set the
+header name with `USER_PATH_HEADER` or `server.user_path_header`.
 
 It is always the full path, independent of the
 [caller attributes](#caller-attributes) setting, which cuts the metric value
