@@ -315,7 +315,9 @@ Mechanizm nadpisywania przez zmienne środowiskowe pomija pola typu `map`.
 providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
 provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
 wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
-`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`.
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna z sufiksem dotyczy
+providera o nazwie `<type>-<suffix>`; jeśli taki nie istnieje, ustawienie jest
+ignorowane.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 
