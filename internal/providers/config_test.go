@@ -791,6 +791,21 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledResolves(t *testing.T) {
 	assert.False(t, resolved.Resilience.CircuitBreaker.Enabled)
 }
 
+func TestApplyProviderEnvVars_CircuitBreakerEnabledTypeCollision(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "false")
+
+	got, _ := applyEnv(t, map[string]config.RawProviderConfig{
+		"openai": {Type: "anthropic", APIKey: "sk-yaml"},
+	})
+
+	existing, exists := got["openai"]
+	require.True(t, exists, "the existing provider must survive the type collision")
+	assert.Equal(t, "anthropic", existing.Type)
+	assert.Equal(t, "sk-yaml", existing.APIKey)
+	assert.Nil(t, existing.Resilience)
+}
+
 func TestApplyProviderEnvVars_CircuitBreakerEnabledSecretReference(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-env")
 	t.Setenv("OPENAI_EU_API_KEY", "sk-eu")

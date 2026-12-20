@@ -679,6 +679,10 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 	candidates := envOverlayCandidates(result, providerType, source)
 	switch len(candidates) {
 	case 0:
+		if existing, exists := result[source.DefaultName]; exists &&
+			!rawProviderMatchesType(existing, providerType) {
+			return nil
+		}
 		if spec.RequireBaseURL && values.BaseURL == "" {
 			return nil
 		}
