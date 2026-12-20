@@ -4,6 +4,7 @@ package anthropic
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -523,7 +524,7 @@ func extractToolCalls(blocks []anthropicContent) []core.ToolCall {
 		arguments := "{}"
 		if len(b.Input) > 0 {
 			var parsed any
-			if err := json.Unmarshal(b.Input, &parsed); err == nil {
+			if err := decodeJSONUseNumber(b.Input, &parsed); err == nil {
 				if canonical, err := json.Marshal(parsed); err == nil {
 					arguments = string(canonical)
 				}
@@ -675,6 +676,22 @@ func mergeAnthropicUsage(dst *anthropicUsage, src *anthropicUsage) bool {
 	return merged
 }
 
+func decodeJSONUseNumber(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("unexpected trailing JSON token")
+		}
+		return err
+	}
+	return nil
+}
+
 func extractInitialToolArguments(input json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
@@ -686,7 +703,7 @@ func extractInitialToolArguments(input json.RawMessage) string {
 	}
 
 	var parsed any
-	if err := json.Unmarshal(input, &parsed); err != nil {
+	if err := decodeJSONUseNumber(input, &parsed); err != nil {
 		return trimmed
 	}
 

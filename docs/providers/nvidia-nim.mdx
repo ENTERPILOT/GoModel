@@ -56,6 +56,10 @@ curl -s http://localhost:8080/v1/chat/completions \
   }'
 ```
 
+## Responses compatibility
+
+GoModel translates `/v1/responses` requests to `/chat/completions` for NIM. It sends `reasoning.effort` as NIM's flat `reasoning_effort` field, drops the other `reasoning` fields such as `reasoning.summary`, and drops `client_metadata`, which is not a NIM chat parameter.
+
 ## Embeddings
 
 NVIDIA retrieval embedding models expect an `input_type` field (`query` or `passage`). GoModel forwards extra fields unchanged:

@@ -1,6 +1,6 @@
 ---
 title: "Prompt-Komprimierung"
-description: "Reduzieren Sie wiederholten und strukturellen Kontext in Inferenz-Requests, bevor sie den Provider erreichen, ohne die Struktur des Requests zu verändern."
+description: "Reduziere wiederholten und strukturellen Kontext in Inferenz-Requests, bevor sie den Provider erreichen, ohne die Struktur des Requests zu verändern."
 icon: "package-minus"
 tag: "Pro"
 keywords: ["GoModel Pro", "Prompt-Komprimierung", "prompt compression", "Token-Einsparungen", "token savings", "Deduplizierung", "deduplication", "Prompt-Cache", "prompt cache"]
@@ -30,9 +30,9 @@ agentischen Coding-, Chat- und Tool-lastigen Workloads erprobt.
   Anwendungsfall. Agenten, die Dateien erneut lesen, Tool-Ausgaben wiederholen oder lange
   Verläufe mitführen, liegen am oberen Ende dieser Spanne; kurzer, nicht repetitiver Chat liegt
   am unteren Ende, wo der Kompressor Requests einfach unverändert weiterleitet.
-- **Volle Kontrolle.** Wählen Sie die Stufe pro Gateway oder pro Request, schließen Sie
-  Modelle per Glob aus, schützen Sie bestehende Verläufe mit `new_messages_only`, behalten Sie
-  Quellcode wortgetreu bei und prüfen Sie jede Umschreibung über Response-Header,
+- **Volle Kontrolle.** Wähle die Stufe pro Gateway oder pro Request, schließe
+  Modelle per Glob aus, schütze bestehende Verläufe mit `new_messages_only`, behalte
+  Quellcode wortgetreu bei und prüfe jede Umschreibung über Response-Header,
   Request-Revisionen und Metriken.
 
 ## Übersicht
@@ -57,21 +57,21 @@ Die Standardrichtlinie `high` kombiniert die Deduplizierung von Zeilenfolgen mit
 
 Der Kompressor ist deterministisch und schlägt offen fehl („fail open“). Er leitet einen Request
 unverändert weiter, wenn eine Umschreibung unter der Einsparungsschwelle liegt oder ihr Arbeitsbudget
-überschreiten würde. Quellcode bleibt standardmäßig erhalten; aktivieren Sie die Code-Deduplizierung nur,
+überschreiten würde. Quellcode bleibt standardmäßig erhalten; aktiviere die Code-Deduplizierung nur,
 wenn die zusätzliche Einsparung es wert ist, exakt wiederholten Quellcode durch Verweise zu ersetzen.
 
 Für eine erkannte Session behält das Gateway den exakten Body, den es zuvor
 upstream gesendet hat, und wiederholt dieses Präfix in späteren Turns Byte für Byte. Das schützt ein
 Prompt-Cache-Präfix beim Provider und erlaubt neuen Nachrichten zugleich, auf wiederholte
-Verläufe zu verweisen. Verwenden Sie `new_messages_only`, wenn das Gateway einer Unterhaltung beitreten kann, deren
+Verläufe zu verweisen. Verwende `new_messages_only`, wenn das Gateway einer Unterhaltung beitreten kann, deren
 Präfix es nicht beobachtet hat.
 
 ## Komprimierung konfigurieren
 
 | Umgebungsvariable | Standardwert | Zweck |
 | --- | --- | --- |
-| `PRO_COMPRESSION_LEVEL` | `high` | Wählen Sie `none`, `low`, `medium` oder `high`. Ein expliziter Wert macht die Einstellung im Dashboard schreibgeschützt. |
-| `PRO_COMPRESSION_SCOPE` | `full_history` | Verwenden Sie `new_messages_only`, um bestehende Gesprächsverläufe zu schützen. |
+| `PRO_COMPRESSION_LEVEL` | `high` | Wähle `none`, `low`, `medium` oder `high`. Ein expliziter Wert macht die Einstellung im Dashboard schreibgeschützt. |
+| `PRO_COMPRESSION_SCOPE` | `full_history` | Verwende `new_messages_only`, um bestehende Gesprächsverläufe zu schützen. |
 | `PRO_COMPRESSION_EXCLUDE_MODELS` | — | Kommagetrennte Globs für angefragte Modelle, die übersprungen werden, etwa `ollama/*`. |
 | `PRO_COMPRESSION_MIN_BLOCK_CHARS` | `128` | Mindestgröße einer wiederholten Zeilenfolge in der Voreinstellung `high`. |
 | `PRO_COMPRESSION_MIN_SAVINGS_TOKENS` | `32` | Geschätzte Mindest-Nettoeinsparung in der Voreinstellung `high`. |
@@ -82,7 +82,7 @@ Präfix es nicht beobachtet hat.
 
 ### Steuerung von Normalisierung und Tool-Schemas
 
-Wenn `PRO_COMPRESSION_NORMALIZE=true` gesetzt ist, können Sie einzelne Normalisierungsschritte gezielt überschreiben:
+Wenn `PRO_COMPRESSION_NORMALIZE=true` gesetzt ist, kannst du einzelne Normalisierungsschritte gezielt überschreiben:
 
 | Umgebungsvariable | Standardwert | Zweck |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ Wenn `PRO_COMPRESSION_NORMALIZE=true` gesetzt ist, können Sie einzelne Normalis
 | `PRO_COMPRESSION_DROP_REASONING` | `true` | Entfernt wiederholten `reasoning_content` aus dem Chat-Completions-Verlauf, sofern sicher (wird niemals zusammen mit Tool-Aufrufen, auf Anthropic `/v1/messages` oder auf `/v1/responses` entfernt). |
 | `PRO_COMPRESSION_COMPACT_TOOL_ENVELOPE` | `true` | Fasst `<path>/<type>/<content>`-Hüllen von Dateilesevorgängen zu einem einzigen `# path`-Header zusammen. |
 | `PRO_COMPRESSION_TRIM_TOOL_WHITESPACE` | `false` | Entfernt nachgestellte Leerzeichen und Leerzeilenfolgen in Tool-Ergebnissen (standardmäßig aus, um exakte Vergleichsstrings für Edit-Tools zu erhalten). |
-| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | Behält Zeilennummern-Spalten bei den letzten `N` Dateilesevorgängen bei (`0` entfernt alle; beachten Sie, dass Werte ungleich 0 das Präfix verschieben und die Prompt-Cache-Wiederverwendung verringern). |
+| `PRO_COMPRESSION_KEEP_NUMBERED_READS` | `0` | Behält Zeilennummern-Spalten bei den letzten `N` Dateilesevorgängen bei (`0` entfernt alle; beachte, dass Werte ungleich 0 das Präfix verschieben und die Prompt-Cache-Wiederverwendung verringern). |
 | `PRO_COMPRESSION_KEEP_NUMBERED_CHUNK` | `32` | Quantisiert die Grenze von `KEEP_NUMBERED_READS` in Schritten von `N` Lesevorgängen, um Wechsel des Cache-Präfixes zu begrenzen. |
 | `PRO_COMPRESSION_NORMALIZE_TOOL_OUTPUT` | `true` | Normalisiert Tool-Ausgaben ohne Dateibezug, etwa Suchergebnisse und Unified Diffs. |
 | `PRO_COMPRESSION_NORMALIZE_COMMAND_OUTPUT` | `true` | Normalisiert überflüssiges Gerüst in Shell- und Befehlsausgaben. |
@@ -99,7 +99,7 @@ Wenn `PRO_COMPRESSION_NORMALIZE=true` gesetzt ist, können Sie einzelne Normalis
 
 ### Optionale verlustbehaftete Kürzung von Tool-Ergebnissen
 
-Für lange agentische Sessions können Sie optional ältere textuelle Tool-Ergebnisse durch kompakte Platzhalter ersetzen lassen, sobald Prompts groß werden (bevorzugt in Turns, in denen die vorherige Prompt-Cache-Epoche nicht verfügbar ist):
+Für lange agentische Sessions kannst du optional ältere textuelle Tool-Ergebnisse durch kompakte Platzhalter ersetzen lassen, sobald Prompts groß werden (bevorzugt in Turns, in denen die vorherige Prompt-Cache-Epoche nicht verfügbar ist):
 
 | Umgebungsvariable | Standardwert | Zweck |
 | --- | --- | --- |
@@ -109,8 +109,8 @@ Für lange agentische Sessions können Sie optional ältere textuelle Tool-Ergeb
 | `PRO_COMPRESSION_TOOL_PRUNE_MIN_SAVINGS_TOKENS` | `10000` | Geschätzte Mindest-Nettoeinsparung in Tokens, um eine neue gekürzte Epoche zu beginnen. |
 | `PRO_COMPRESSION_TOOL_PRUNE_EXCLUDE_TOOLS` | — | Kommagetrennte Tool-Namen-Globs, die niemals gekürzt werden, etwa `memory*,web_search`. |
 
-Setzen Sie `PRO_COMPRESSION_LEVEL=none`, um die Komprimierung für das gesamte
-Gateway zu deaktivieren. Für einen einzelnen Request senden Sie:
+Setze `PRO_COMPRESSION_LEVEL=none`, um die Komprimierung für das gesamte
+Gateway zu deaktivieren. Für einen einzelnen Request sende:
 
 ```http
 X-GoModel-Compression: off

@@ -1,7 +1,7 @@
 ---
 title: "oMLX: Apple-Silicon-MLX-Modelle mit GoModel verbinden"
 sidebarTitle: "oMLX"
-description: "Leiten Sie GoModel-Anfragen über den OpenAI-kompatiblen llamacpp-Provider-Typ an einen lokalen oMLX-Server auf Apple Silicon weiter."
+description: "GoModel-Anfragen werden über den OpenAI-kompatiblen llamacpp-Provider-Typ an einen lokalen oMLX-Server auf Apple Silicon weitergeleitet."
 icon: "server"
 keywords: ["omlx", "oMLX", "MLX", "Apple Silicon", "macOS", "lokale Modelle", "OpenAI-kompatibler Server"]
 ---
@@ -10,7 +10,7 @@ keywords: ["omlx", "oMLX", "MLX", "Apple Silicon", "macOS", "lokale Modelle", "O
 
 ## 1. oMLX starten
 
-Starten Sie oMLX lokal:
+Starte oMLX lokal:
 
 ```bash
 omlx serve
@@ -20,7 +20,7 @@ omlx serve
 
 ## 2. GoModel konfigurieren
 
-Registrieren Sie oMLX als benannten `llamacpp`-Provider, sodass die Modelle unter dem Präfix `llamacpp-omlx` (oder unter `omlx` in `config.yaml`) erscheinen:
+Registriere oMLX als benannten `llamacpp`-Provider, sodass die Modelle unter dem Präfix `llamacpp-omlx` (oder unter `omlx` in `config.yaml`) erscheinen:
 
 <CodeGroup>
 
@@ -41,12 +41,12 @@ providers:
 </CodeGroup>
 
 <Note>
-  Verwenden Sie `http://host.docker.internal:8000/v1`, wenn GoModel in Docker und oMLX auf dem macOS-Host läuft. Läuft GoModel direkt auf dem Host, nutzen Sie `http://localhost:8000/v1`.
+  Verwende `http://host.docker.internal:8000/v1`, wenn GoModel in Docker und oMLX auf dem macOS-Host läuft. Läuft GoModel direkt auf dem Host, verwende `http://localhost:8000/v1`.
 </Note>
 
 ## 3. Prüfen
 
-Prüfen Sie die erkannten Modelle und senden Sie eine Testanfrage:
+Prüfe die erkannten Modelle und sende eine Testanfrage:
 
 ```bash
 curl -s http://localhost:8080/v1/models \
@@ -63,4 +63,4 @@ curl -s http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-Ersetzen Sie `llamacpp-omlx/your-loaded-model` durch eine Modell-ID aus `GET /v1/models` (oder `omlx/<model>` bei Konfiguration über `config.yaml`).
+Ersetze `llamacpp-omlx/your-loaded-model` durch eine Modell-ID aus `GET /v1/models` (oder `omlx/<model>` bei Konfiguration über `config.yaml`).

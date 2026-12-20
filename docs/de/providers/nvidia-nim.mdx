@@ -1,7 +1,7 @@
 ---
 title: "NVIDIA NIM: Zugangsdaten und Modell-Routing"
 sidebarTitle: "NVIDIA NIM"
-description: "Konfigurieren Sie NVIDIA NIM (build.nvidia.com) oder selbst gehostete NIM-Microservices in GoModel für Chat Completions, Streaming und Embeddings."
+description: "Konfiguriere NVIDIA NIM (build.nvidia.com) oder selbst gehostete NIM-Microservices in GoModel für Chat Completions, Streaming und Embeddings."
 icon: "cpu"
 keywords: ["nvidia", "NVIDIA NIM", "nvidia-nim", "NIM", "build.nvidia.com", "nemotron", "Embeddings", "Provider-Setup"]
 ---
@@ -10,7 +10,7 @@ GoModel bietet einen integrierten `nvidia-nim`-Provider für gehostete NVIDIA NI
 
 ## Konfigurieren
 
-Holen Sie sich einen API-Key auf [build.nvidia.com](https://build.nvidia.com/) und setzen Sie `NVIDIA_NIM_API_KEY`:
+Hole dir einen API-Key auf [build.nvidia.com](https://build.nvidia.com/) und setze `NVIDIA_NIM_API_KEY`:
 
 ```bash
 NVIDIA_NIM_API_KEY=nvapi-...
@@ -42,7 +42,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   enterpilot/gomodel
 ```
 
-Für selbst gehostetes NIM übergeben Sie zusätzlich `-e NVIDIA_NIM_BASE_URL="http://nim.internal:8000/v1"`.
+Für selbst gehostetes NIM übergib zusätzlich `-e NVIDIA_NIM_BASE_URL="http://nim.internal:8000/v1"`.
 
 ## Prüfen
 

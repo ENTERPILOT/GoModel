@@ -1,6 +1,6 @@
 ---
 title: "Swagger UI"
-description: "Stellen Sie eine interaktive Swagger UI für die API von GoModel aus einem Binary bereit, das mit dem Build-Tag swagger gebaut wurde."
+description: "Eine interaktive Swagger UI für die API von GoModel aus einem Binary bereitstellen, das mit dem Build-Tag swagger gebaut wurde."
 icon: "file-code"
 keywords: ["Swagger", "Swagger UI", "OpenAPI", "Build-Tag", "build tag", "API-Explorer", "API explorer"]
 ---
@@ -19,10 +19,10 @@ auf 88 MB) und damit auch das Image, und der Endpunkt wird im Produktivbetrieb
 selten benötigt. Ohne sie bleiben die Artefakte klein und die exponierte
 Angriffsfläche minimal.
 
-Wenn Sie nur die API-Spezifikation benötigen, verwenden Sie stattdessen die
+Wird nur die API-Spezifikation benötigt, lässt sich stattdessen die
 eingecheckte
 [`docs/openapi.json`](https://github.com/ENTERPILOT/GoModel/blob/main/docs/openapi.json)
-in einem beliebigen OpenAPI-Viewer.
+in einem beliebigen OpenAPI-Viewer öffnen.
 
 ## Mit Swagger bauen
 
@@ -52,10 +52,10 @@ server:
 
 <Warning>
 `/swagger/*` umgeht `GOMODEL_MASTER_KEY` und die Authentifizierung per
-Gateway-API-Key. Wenn Sie den Endpunkt aktivieren, veröffentlichen Sie also
-eine interaktive API-Dokumentation für jeden, der den Server erreichen kann.
-Aktivieren Sie ihn nur in Entwicklungs- oder vertrauenswürdigen Umgebungen,
-oder schränken Sie den Pfad auf Netzwerkebene ein.
+Gateway-API-Key. Wird der Endpunkt aktiviert, wird damit eine interaktive
+API-Dokumentation für jeden veröffentlicht, der den Server erreichen kann. Daher
+nur in Entwicklungs- oder vertrauenswürdigen Umgebungen aktivieren oder den
+Pfad auf Netzwerkebene einschränken.
 </Warning>
 
 Die UI berücksichtigt `BASE_PATH`. Ist `SWAGGER_ENABLED=true` bei einem Binary
@@ -64,7 +64,7 @@ Warnung und liefert unter `/swagger/*` nichts aus.
 
 ## Spezifikation neu generieren
 
-Führen Sie nach Änderungen an API-Annotationen `make swagger` aus, um das
+Nach Änderungen an API-Annotationen `make swagger` ausführen, um das
 eingebettete docs-Paket und `docs/openapi.json` neu zu generieren. Details
-finden Sie in
+stehen in
 [DEVELOPMENT.md](https://github.com/ENTERPILOT/GoModel/blob/main/docs/DEVELOPMENT.md).
