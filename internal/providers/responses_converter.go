@@ -211,7 +211,7 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 		// aside for the terminal output, out of reach of upstream indexes.
 		if !state.Completed && toolCall.Function.Name != "" &&
 			strings.TrimSpace(toolCall.ID) != "" && strings.TrimSpace(state.CallID) != "" &&
-			toolCall.ID != state.CallID {
+			strings.TrimSpace(toolCall.ID) != strings.TrimSpace(state.CallID) {
 			out.WriteString(sc.forceStartToolCall(state))
 			out.WriteString(sc.output.CompleteToolCall(state, false))
 			sc.output.SetAsideToolCall(state)

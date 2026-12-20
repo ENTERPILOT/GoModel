@@ -1802,6 +1802,11 @@ func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEdgeCases(t *testing.
 			want:   map[string]string{"call_1": "{}"},
 		},
 		{
+			name:   "padding around an id is not a separate call",
+			chunks: []string{named("0", " call_1 ", "{"), named("0", "call_1", "}"), finish},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
 			name:   "displaced call survives a negative upstream index",
 			chunks: []string{named("-2", "call_1", "{}"), named("-2", "call_2", "{}"), finish},
 			want:   map[string]string{"call_1": "{}", "call_2": "{}"},
@@ -1825,6 +1830,8 @@ func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEdgeCases(t *testing.
 				for _, entry := range output {
 					item, _ := entry.(map[string]any)
 					callID, _ := item["call_id"].(string)
+					require.NotContains(t, got, callID, "call listed twice")
+					require.Equal(t, ResponsesFunctionCallItemID(callID), item["id"])
 					got[callID], _ = item["arguments"].(string)
 				}
 			}
