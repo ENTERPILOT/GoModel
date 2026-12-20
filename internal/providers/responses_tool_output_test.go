@@ -32,6 +32,11 @@ func TestConvertResponsesRequestToChat_ToolOutputContentParts(t *testing.T) {
 			output: `[{"type":"input_file","file_data":"` + pdf + `","filename":"a.pdf"}]`,
 			want:   []core.ContentPart{{Type: "file", File: &core.FileContent{FileData: pdf, Filename: "a.pdf"}}},
 		},
+		{
+			name:   "image detail",
+			output: `[{"type":"input_image","image_url":"` + image + `","detail":"low"}]`,
+			want:   []core.ContentPart{{Type: "image_url", ImageURL: &core.ImageURLContent{URL: image, Detail: "low"}}},
+		},
 		{name: "text only", output: `[{"type":"input_text","text":"sunny"}]`, want: "sunny"},
 		{name: "plain string", output: `"sunny"`, want: "sunny"},
 		{name: "string holding parts", output: `"[{\"type\":\"input_text\",\"text\":\"a\"}]"`, want: `[{"type":"input_text","text":"a"}]`},
