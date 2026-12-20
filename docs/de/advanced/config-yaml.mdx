@@ -444,10 +444,10 @@ nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Eine Variable mit Suffix zielt auf
 den Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
 Variable ihn erstellen, wenn sein Typ keine Basis-URL verlangt. Der Provider
-bleibt erhalten, wenn sein Typ keyless erlaubt oder sein API-Schlüssel gesetzt
-ist. Bei anderen Typen mit Schlüsselpflicht wirkt eine reine Breaker-Variable
-nicht. Gehört der Name zu einem Provider eines anderen Typs, wird die Variable
-ignoriert.
+bleibt erhalten, wenn sein Typ keyless erlaubt, sein API-Schlüssel gesetzt ist
+oder er Workload Identity verwendet. Bei anderen Typen mit Schlüsselpflicht
+wirkt eine reine Breaker-Variable nicht. Gehört der Name zu einem Provider
+eines anderen Typs, wird die Variable ignoriert.
 Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Werte
 verhindern den Start.
 

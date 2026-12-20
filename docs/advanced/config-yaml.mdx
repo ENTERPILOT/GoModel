@@ -407,10 +407,10 @@ Per-provider tuning requires a `providers.<name>.resilience:` block in
 accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A suffixed variable
 targets the provider named `<type>-<suffix>`. If that provider is absent, the
 variable can create it when its type does not require a base URL. The provider
-is retained when its type permits keyless configuration or its API key is
-configured. For other key-requiring types, a breaker-only variable has no
-effect. If the name belongs to a provider of a different type, the variable is
-ignored.
+is retained when its type permits keyless configuration, its API key is
+configured, or it uses workload identity. For other key-requiring types, a
+breaker-only variable has no effect. If the name belongs to a provider of a
+different type, the variable is ignored.
 
 ### Partial YAML leaves the rest at defaults
 

@@ -324,10 +324,10 @@ wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna z sufiksem dotyczy
 providera o nazwie `<type>-<suffix>`; gdy taki provider nie istnieje, zmienna
 może go utworzyć, jeśli jego typ nie wymaga base URL. Provider pozostaje
-w konfiguracji, jeśli jego typ pozwala na pracę bez klucza albo jego klucz API
-jest ustawiony. Dla innych typów wymagających klucza sama zmienna breakera
-nic nie zmienia. Jeśli nazwa należy do providera innego typu, zmienna jest
-ignorowana.
+w konfiguracji, jeśli jego typ pozwala na pracę bez klucza, jego klucz API jest
+ustawiony albo używa workload identity. Dla innych typów wymagających klucza
+sama zmienna breakera nic nie zmienia. Jeśli nazwa należy do providera innego
+typu, zmienna jest ignorowana.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 

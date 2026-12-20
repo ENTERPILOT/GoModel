@@ -791,6 +791,53 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledResolves(t *testing.T) {
 	assert.False(t, resolved.Resilience.CircuitBreaker.Enabled)
 }
 
+func TestApplyProviderEnvVars_CircuitBreakerEnabledSecretReference(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env")
+	t.Setenv("OPENAI_EU_API_KEY", "sk-eu")
+
+	t.Run("applied unsuffixed reference resolves", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "false")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		got, _ := applyEnv(t, nil)
+		resilience := got["openai"].Resilience
+		require.NotNil(t, resilience)
+		require.NotNil(t, resilience.CircuitBreaker)
+		require.NotNil(t, resilience.CircuitBreaker.Enabled)
+		assert.False(t, *resilience.CircuitBreaker.Enabled)
+	})
+
+	t.Run("applied suffixed reference resolves", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "true")
+		t.Setenv("OPENAI_EU_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		got, _ := applyEnv(t, nil)
+		resilience := got["openai-eu"].Resilience
+		require.NotNil(t, resilience)
+		require.NotNil(t, resilience.CircuitBreaker)
+		require.NotNil(t, resilience.CircuitBreaker.Enabled)
+		assert.True(t, *resilience.CircuitBreaker.Enabled)
+	})
+
+	t.Run("applied malformed reference is rejected", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "maybe")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		_, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, os.Environ())
+		require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean")
+		require.NotContains(t, err.Error(), "maybe", "resolved values must not appear in errors")
+	})
+
+	t.Run("applied unset reference fails to resolve", func(t *testing.T) {
+		t.Setenv("BREAKER_MISSING_FLAG", "")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_MISSING_FLAG}")
+
+		_, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, os.Environ())
+		require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: secret reference")
+		require.ErrorContains(t, err, "environment variable BREAKER_MISSING_FLAG is empty")
+	})
+}
+
 func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedValue(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-env")
 	t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "maybe")
@@ -1957,7 +2004,7 @@ func mustResolveProviders(t *testing.T, raw map[string]config.RawProviderConfig,
 	return resolved, filtered
 }
 
-func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedIgnoredValue(t *testing.T) {
+func TestApplyProviderEnvVars_CircuitBreakerEnabledIgnoredGroups(t *testing.T) {
 	disabled := false
 	tests := []struct {
 		name string
@@ -1986,7 +2033,7 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedIgnoredValue(
 			want: "OPENAI_EU_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
 		},
 		{
-			name: "referenced invalid value with several providers",
+			name: "referenced invalid value with several providers is not resolved",
 			env: map[string]string{
 				"OPENAI_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
 				"BREAKER_FLAG":                   "maybe",
@@ -1995,27 +2042,24 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedIgnoredValue(
 				"alpha": {Type: "openai"},
 				"beta":  {Type: "openai"},
 			},
-			want: "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
 		},
 		{
-			name: "referenced invalid value with missing required base URL",
+			name: "referenced missing variable with missing required base URL is not resolved",
 			env: map[string]string{
-				"LLMD_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
-				"BREAKER_FLAG":                 "maybe",
+				"LLMD_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_MISSING_FLAG}",
+				"BREAKER_MISSING_FLAG":         "",
 			},
-			want: "LLMD_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
 		},
 		{
-			name: "referenced invalid value for suffixed provider of another type",
+			name: "referenced missing variable for suffixed provider of another type is not resolved",
 			env: map[string]string{
-				"OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
-				"BREAKER_FLAG":                      "maybe",
+				"OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_MISSING_FLAG}",
+				"BREAKER_MISSING_FLAG":              "",
 			},
-			raw:  map[string]config.RawProviderConfig{"openai-eu": {Type: "anthropic"}},
-			want: "OPENAI_EU_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+			raw: map[string]config.RawProviderConfig{"openai-eu": {Type: "anthropic"}},
 		},
 		{
-			name: "referenced invalid value cannot bypass explicit yaml override",
+			name: "referenced invalid value is not resolved for explicit yaml override",
 			env: map[string]string{
 				"OPENAI_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
 				"BREAKER_FLAG":                   "maybe",
@@ -2026,7 +2070,6 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedIgnoredValue(
 					CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &disabled},
 				},
 			}},
-			want: "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
 		},
 		{
 			name: "valid referenced value remains ignored for several providers",
