@@ -552,3 +552,54 @@ func TestStreamConverterUpstreamErrorAfterFinish(t *testing.T) {
 	assert.NotContains(t, string(out), "message_stop")
 	assert.Contains(t, string(out), "The server had an error processing your request.")
 }
+
+func TestStreamConverterRefusal(t *testing.T) {
+	t.Run("refusal deltas emit text and refusal stop_reason", func(t *testing.T) {
+		chatStream := strings.Join([]string{
+			`data: {"id":"chatcmpl-ref","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":null,"refusal":""},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{"refusal":"I cannot "},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{"refusal":"assist with that."},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+			"",
+		}, "\n\n")
+
+		events := drainConverter(t, chatStream)
+		want := []string{
+			"message_start", "content_block_start",
+			"content_block_delta", "content_block_delta",
+			"content_block_stop", "message_delta", "message_stop",
+		}
+		require.Equal(t, want, eventTypes(events))
+
+		d0 := events[2]["delta"].(map[string]any)
+		d1 := events[3]["delta"].(map[string]any)
+		assert.Equal(t, "text_delta", d0["type"])
+		assert.Equal(t, "I cannot ", d0["text"])
+		assert.Equal(t, "text_delta", d1["type"])
+		assert.Equal(t, "assist with that.", d1["text"])
+
+		delta := events[5]["delta"].(map[string]any)
+		assert.Equal(t, "refusal", delta["stop_reason"])
+	})
+
+	t.Run("truncated refusal keeps max_tokens", func(t *testing.T) {
+		chatStream := strings.Join([]string{
+			`data: {"id":"chatcmpl-ref-len","model":"gpt-4o","choices":[{"index":0,"delta":{"refusal":"I cannot"},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
+			`data: [DONE]`,
+			"",
+		}, "\n\n")
+
+		events := drainConverter(t, chatStream)
+		want := []string{
+			"message_start", "content_block_start",
+			"content_block_delta", "content_block_stop",
+			"message_delta", "message_stop",
+		}
+		require.Equal(t, want, eventTypes(events))
+
+		delta := events[4]["delta"].(map[string]any)
+		assert.Equal(t, "max_tokens", delta["stop_reason"])
+	})
+}

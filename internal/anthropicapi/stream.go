@@ -25,6 +25,7 @@ type chatChunk struct {
 	Choices []struct {
 		Delta struct {
 			Content          string              `json:"content"`
+			Refusal          string              `json:"refusal"`
 			ReasoningContent string              `json:"reasoning_content"`
 			Reasoning        string              `json:"reasoning"`
 			StopSequence     string              `json:"stop_sequence"`
@@ -130,6 +131,7 @@ type streamConverter struct {
 	toolBlock    map[int]int
 	stopReason   string
 	stopSequence string
+	refused      bool
 	// thinkingSeen counts the thinking blocks already rendered from the
 	// cumulative replay state, so a later chunk repeating them adds nothing.
 	thinkingSeen  int
@@ -279,6 +281,11 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 		if choice.Delta.Content != "" {
 			sc.ensureBlock("text")
 			sc.emitDelta(sc.curIndex, blockDelta{Type: "text_delta", Text: choice.Delta.Content})
+		}
+		if choice.Delta.Refusal != "" {
+			sc.refused = true
+			sc.ensureBlock("text")
+			sc.emitDelta(sc.curIndex, blockDelta{Type: "text_delta", Text: choice.Delta.Refusal})
 		}
 		for _, call := range choice.Delta.ToolCalls {
 			sc.handleToolCall(call)
@@ -435,6 +442,9 @@ func (sc *streamConverter) finalize() {
 	stopReason := sc.stopReason
 	if stopReason == "" {
 		stopReason = "end_turn"
+	}
+	if sc.refused && stopReason == "end_turn" {
+		stopReason = "refusal"
 	}
 	var stopSequence any
 	if sc.stopSequence != "" && stopReason == "end_turn" {

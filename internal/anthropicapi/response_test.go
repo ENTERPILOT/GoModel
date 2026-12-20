@@ -328,3 +328,90 @@ func TestFromModelsPage_UnknownCursor(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, gwErr.HTTPStatusCode())
 	}
 }
+
+func TestFromChatResponseRefusal(t *testing.T) {
+	refusalRaw, err := json.Marshal("I cannot assist with that request.")
+	require.NoError(t, err)
+
+	t.Run("refusal only", func(t *testing.T) {
+		resp := FromChatResponse(&core.ChatResponse{
+			ID:    "chatcmpl-refusal",
+			Model: "gpt-4o",
+			Choices: []core.Choice{{
+				Message: core.ResponseMessage{
+					Role: "assistant",
+					ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+						"refusal": refusalRaw,
+					}),
+				},
+				FinishReason: "stop",
+			}},
+		})
+		require.Len(t, resp.Content, 1)
+		assert.Equal(t, "text", resp.Content[0].Type)
+		assert.Equal(t, "I cannot assist with that request.", resp.Content[0].Text)
+		assert.Equal(t, "refusal", resp.StopReason)
+	})
+
+	t.Run("content and refusal", func(t *testing.T) {
+		resp := FromChatResponse(&core.ChatResponse{
+			ID:    "chatcmpl-both",
+			Model: "gpt-4o",
+			Choices: []core.Choice{{
+				Message: core.ResponseMessage{
+					Role:    "assistant",
+					Content: "Partial answer.",
+					ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+						"refusal": refusalRaw,
+					}),
+				},
+				FinishReason: "stop",
+			}},
+		})
+		require.Len(t, resp.Content, 2)
+		assert.Equal(t, "Partial answer.", resp.Content[0].Text)
+		assert.Equal(t, "I cannot assist with that request.", resp.Content[1].Text)
+		assert.Equal(t, "refusal", resp.StopReason)
+	})
+
+	t.Run("truncated refusal keeps max_tokens", func(t *testing.T) {
+		resp := FromChatResponse(&core.ChatResponse{
+			ID:    "chatcmpl-len",
+			Model: "gpt-4o",
+			Choices: []core.Choice{{
+				Message: core.ResponseMessage{
+					Role: "assistant",
+					ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+						"refusal": refusalRaw,
+					}),
+				},
+				FinishReason: "length",
+			}},
+		})
+		require.Len(t, resp.Content, 1)
+		assert.Equal(t, "I cannot assist with that request.", resp.Content[0].Text)
+		assert.Equal(t, "max_tokens", resp.StopReason)
+	})
+
+	t.Run("null or empty refusal ignored", func(t *testing.T) {
+		for _, raw := range []json.RawMessage{json.RawMessage(`null`), json.RawMessage(`""`)} {
+			resp := FromChatResponse(&core.ChatResponse{
+				ID:    "chatcmpl-ok",
+				Model: "gpt-4o",
+				Choices: []core.Choice{{
+					Message: core.ResponseMessage{
+						Role:    "assistant",
+						Content: "hello",
+						ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+							"refusal": raw,
+						}),
+					},
+					FinishReason: "stop",
+				}},
+			})
+			require.Len(t, resp.Content, 1)
+			assert.Equal(t, "hello", resp.Content[0].Text)
+			assert.Equal(t, "end_turn", resp.StopReason)
+		}
+	})
+}

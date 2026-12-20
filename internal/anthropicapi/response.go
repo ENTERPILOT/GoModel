@@ -36,6 +36,10 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 		if text := core.ExtractTextContent(choice.Message.Content); text != "" {
 			out.Content = append(out.Content, ResponseContentBlock{Type: "text", Text: text})
 		}
+		refusal := refusalText(choice.Message.ExtraFields)
+		if refusal != "" {
+			out.Content = append(out.Content, ResponseContentBlock{Type: "text", Text: refusal})
+		}
 		for _, call := range choice.Message.ToolCalls {
 			out.Content = append(out.Content, ResponseContentBlock{
 				Type:         "tool_use",
@@ -46,6 +50,9 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 			})
 		}
 		out.StopReason = stopReasonFromFinish(choice.FinishReason, len(choice.Message.ToolCalls) > 0)
+		if refusal != "" && (out.StopReason == "" || out.StopReason == "end_turn") {
+			out.StopReason = "refusal"
+		}
 		// Providers that report the matched stop sequence natively carry it as
 		// a choice extension; surface it per the Anthropic contract. OpenAI's
 		// finish_reason "stop" conflates natural and stop-parameter stops, so
@@ -150,6 +157,20 @@ func unsignedThinkingBlock(thinking string) ResponseContentBlock {
 func emptySignature() *string {
 	empty := ""
 	return &empty
+}
+
+// refusalText returns the refusal string from a chat message's extra fields,
+// or "" if absent, null, or empty.
+func refusalText(fields core.UnknownJSONFields) string {
+	raw := fields.Lookup("refusal")
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return ""
+	}
+	return text
 }
 
 // argumentsToRaw renders a tool-call arguments string as a JSON object value.
