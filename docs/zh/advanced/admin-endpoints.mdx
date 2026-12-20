@@ -707,7 +707,7 @@ curl "http://localhost:8080/admin/usage/summary?user_path=/team/alpha&cache_mode
 | `PUT`    | `/admin/provider-credentials`        | 创建或更新一个提供商实例                     |
 | `DELETE` | `/admin/provider-credentials/{name}` | 删除一个提供商实例                           |
 
-`PUT` 接受 `name` 和 `type`（必填；`type` 必须是 `/types` 列出的类型之一），以及该类型所接受的字段：`api_keys`（有序轮换集合）、`base_url`、`api_version`、`backend`、`auth_type`、`api_mode`、`vertex_project`、`vertex_location`、`service_account_file`、`service_account_json`、`service_account_json_base64`、`gcp_scope`、`proxy_url`、`models`、`models_mode`、`session_sticky_keys`、`billable` 和 `enabled`。对于新建的提供商，`session_sticky_keys`、`billable` 和 `enabled` 默认为 `true`；更新时若省略，则保留已存储的值。已禁用的提供商仍保留其配置记录，但会从路由中注销。
+`PUT` 接受 `name` 和 `type`（必填；`type` 必须是 `/types` 列出的类型之一），以及该类型所接受的字段：`api_keys`（有序轮换集合）、`base_url`、`api_version`、`backend`、`auth_type`、`api_mode`、`vertex_project`、`vertex_location`、`service_account_file`、`service_account_json`、`service_account_json_base64`、`gcp_scope`、`proxy_url`、`models`、`models_mode`、`circuit_breaker_enabled`、`session_sticky_keys`、`billable` 和 `enabled`。对于新建的提供商，`session_sticky_keys`、`billable` 和 `enabled` 默认为 `true`；更新时若省略，则保留已存储的值。已禁用的提供商仍保留其配置记录，但会从路由中注销。
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

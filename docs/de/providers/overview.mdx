@@ -47,15 +47,19 @@ Tippfehler einen Provider nie versehentlich abrechenbar lässt; ein leerer Wert 
 
 Jeder Provider hat außerdem eine Circuit-Breaker-Überschreibung. **Globalen
 Standard übernehmen** verwendet die gatewayweite Einstellung, **Aktiviert**
-verwendet den Circuit Breaker für diesen Provider, und **Deaktiviert** schaltet
-den Circuit Breaker aus, sodass jede Anfrage versucht wird. Das Steuerelement
-**Circuit Breaker** unter den erweiterten Feldern des Dashboard-Formulars und
-`circuit_breaker_enabled` bei `PUT /admin/provider-credentials` (`true`, `false`
-oder `null`, um die Überschreibung zu löschen) gelten nur für im Dashboard
-verwaltete Provider. In `config.yaml` oder über Umgebungsvariablen deklarierte
-Provider sind im Dashboard und in der Admin-API schreibgeschützt; konfiguriere
-ihre Überschreibung stattdessen deklarativ mit
-`providers.<name>.resilience.circuit_breaker.enabled` in `config.yaml`. Siehe
+verwendet den Circuit Breaker für diesen Provider, wenn der globale
+`failure_threshold` (`CIRCUIT_BREAKER_FAILURE_THRESHOLD` oder YAML
+`circuit_breaker.failure_threshold`) positiv ist (`0` erstellt keinen Breaker),
+und **Deaktiviert** schaltet den Circuit Breaker aus, sodass jede Anfrage
+versucht wird. Das Steuerelement **Circuit Breaker** unter den erweiterten
+Feldern des Dashboard-Formulars und `circuit_breaker_enabled` bei
+`PUT /admin/provider-credentials` (`true`, `false` oder `null`, um die
+Überschreibung zu löschen) gelten nur für im Dashboard verwaltete Provider. In
+`config.yaml` oder über Umgebungsvariablen deklarierte Provider sind im
+Dashboard und in der Admin-API schreibgeschützt; konfiguriere ihre
+Überschreibung stattdessen deklarativ mit
+`providers.<name>.resilience.circuit_breaker.enabled` in `config.yaml` und gib
+im YAML-Eintrag den passenden `type` an. Siehe
 [Ausfallsicherheit](/de/advanced/resilience).
 
 ## Unterstützte Provider
