@@ -230,6 +230,7 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 		}
 		if v, ok := raw["output"]; ok {
 			e.Output = stringifyRawValue(v)
+			e.OutputIsArray = bytes.HasPrefix(bytes.TrimSpace(v), []byte("["))
 		}
 	case "", "message":
 		if v, ok := raw["role"]; ok {

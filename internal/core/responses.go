@@ -178,9 +178,12 @@ type ResponsesInputElement struct {
 	Arguments string `json:"arguments,omitempty"`
 
 	// Function call output fields (type="function_call_output") — CallID shared above
-	Output      string            `json:"output,omitempty"`
-	Raw         json.RawMessage   `json:"-" swaggerignore:"true"`
-	ExtraFields UnknownJSONFields `json:"-" swaggerignore:"true"`
+	Output string `json:"output,omitempty"`
+	// OutputIsArray records that output arrived as a JSON array, which Output
+	// holds in its serialized form.
+	OutputIsArray bool              `json:"-" swaggerignore:"true"`
+	Raw           json.RawMessage   `json:"-" swaggerignore:"true"`
+	ExtraFields   UnknownJSONFields `json:"-" swaggerignore:"true"`
 }
 
 // ResponsesResponse represents the response from the Responses API.
