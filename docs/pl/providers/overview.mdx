@@ -53,11 +53,14 @@ providera przypadkiem rozliczanego; pusta wartość jest ignorowana. Zobacz [Bud
 Każdy provider ma też nadpisanie Circuit Breakera. **Dziedzicz globalną
 wartość** używa ustawienia globalnego, **Włączony** używa Circuit Breakera dla
 tego providera, a **Wyłączony** wyłącza Circuit Breaker, więc każdy request jest
-próbowany. Ustaw je przez `providers.<name>.resilience.circuit_breaker.enabled`
-w `config.yaml`, kontrolkę **Circuit Breaker** wśród pól zaawansowanych
-formularza dashboardu lub `circuit_breaker_enabled` w
-`PUT /admin/provider-credentials` (`true`, `false` lub `null`, aby usunąć
-nadpisanie). Zobacz [Odporność na awarie](/pl/advanced/resilience).
+próbowany. Kontrolka **Circuit Breaker** wśród pól zaawansowanych formularza
+dashboardu oraz `circuit_breaker_enabled` w `PUT /admin/provider-credentials`
+(`true`, `false` lub `null`, aby usunąć nadpisanie) dotyczą tylko providerów
+zarządzanych w dashboardzie. Providerzy zadeklarowani w `config.yaml` lub
+zmiennych środowiskowych są tylko do odczytu w dashboardzie i Admin API;
+skonfiguruj ich nadpisanie deklaratywnie przez
+`providers.<name>.resilience.circuit_breaker.enabled` w `config.yaml`. Zobacz
+[Odporność na awarie](/pl/advanced/resilience).
 
 ## Obsługiwani providerzy
 
