@@ -454,3 +454,23 @@ func TestAssembleChatResponse_OnlyMalformedImagesLeavesNoMember(t *testing.T) {
 	assert.Equal(t, "hi", resp.Choices[0].Message.Content)
 	assert.Nil(t, resp.Choices[0].Message.ExtraFields.Lookup(core.ChatImagesField))
 }
+
+func TestAssembleChatResponse_ReusedToolCallIndex(t *testing.T) {
+	var events []Event
+	for _, call := range []string{
+		`"id":"call_1","function":{"name":"get_weather","arguments":"{}"}`,
+		`"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":"}`,
+		`"function":{"arguments":"\"CET\"}"}`,
+	} {
+		events = append(events, Event{Data: []byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,` + call + `}]}}]}`)})
+	}
+
+	resp, err := AssembleChatResponse(events)
+	require.NoError(t, err)
+
+	var calls []string
+	for _, call := range resp.Choices[0].Message.ToolCalls {
+		calls = append(calls, call.ID+" "+call.Function.Name+" "+call.Function.Arguments)
+	}
+	assert.Equal(t, []string{`call_1 get_weather {}`, `call_2 get_time {"tz":"CET"}`}, calls)
+}

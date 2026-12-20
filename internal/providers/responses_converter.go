@@ -206,6 +206,17 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 		}
 
 		state := sc.ensureToolCallState(*toolCall.Index)
+		// Some upstreams number every parallel call with the same index. A
+		// name with a different id is a new call: close the old one and move
+		// it to an unused negative key so response.completed still lists it.
+		if toolCall.ID != "" && toolCall.Function.Name != "" && state.CallID != "" &&
+			ResponsesFunctionCallCallID(toolCall.ID) != ResponsesFunctionCallCallID(state.CallID) {
+			out.WriteString(sc.forceStartToolCall(state))
+			out.WriteString(sc.output.CompleteToolCall(state, false))
+			sc.toolCalls[-1-len(sc.toolCalls)] = state
+			delete(sc.toolCalls, *toolCall.Index)
+			state = sc.ensureToolCallState(*toolCall.Index)
+		}
 		// A delta for an already-closed call (stray chunk after its
 		// output_item.done) must not mutate the arguments that event declared.
 		if state.Completed {

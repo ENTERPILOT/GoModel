@@ -187,3 +187,19 @@ func TestStreamConverter_CloseIsIdempotent(t *testing.T) {
 	assert.Zero(t, n)
 	assert.Equal(t, io.EOF, err)
 }
+
+func TestStreamConverter_ReusedToolCallIndex(t *testing.T) {
+	events, err := convert(t, chatSSE(
+		`{"id":"chatcmpl-9","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"\"paris\"}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":\"CET\"}"}}]}}]}`,
+		`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+		`[DONE]`,
+	), ResponseOptions{})
+	require.NoError(t, err)
+
+	out := strings.Join(events, "\n")
+	assert.Contains(t, out, `"args":{"city":"paris"}`)
+	assert.Contains(t, out, `"args":{"tz":"CET"}`)
+	assert.Less(t, strings.Index(out, "get_weather"), strings.Index(out, "get_time"))
+}

@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -1732,4 +1733,37 @@ data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choice
 			assert.Equal(t, tt.want, terminal, "terminal output")
 		})
 	}
+}
+
+// Some OpenAI-compatible upstreams number every parallel call with the same
+// index; a new id and name there is a new call, not a continuation.
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndex(t *testing.T) {
+	mockStream := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"\"paris\"}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":\"CET\"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
+
+	converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "groq")
+	raw, err := io.ReadAll(converter)
+	require.NoError(t, err)
+
+	var calls []string
+	for _, event := range parseTestSSEEvents(t, string(raw)) {
+		if event.Name != "response.completed" {
+			continue
+		}
+		response, _ := event.Payload["response"].(map[string]any)
+		output, _ := response["output"].([]any)
+		for _, entry := range output {
+			item, _ := entry.(map[string]any)
+			calls = append(calls, fmt.Sprintf("%v %v %v", item["call_id"], item["name"], item["arguments"]))
+		}
+	}
+	require.Equal(t, []string{`call_1 get_weather {"city":"paris"}`, `call_2 get_time {"tz":"CET"}`}, calls)
 }
