@@ -195,6 +195,19 @@ func (sc *OpenAIResponsesStreamConverter) finishPendingToolCalls(status string) 
 	return out.String()
 }
 
+// argumentsDelta renders an argument delta event for a started call.
+func (sc *OpenAIResponsesStreamConverter) argumentsDelta(state *ResponsesOutputToolCallState, delta string) string {
+	if delta == "" {
+		return ""
+	}
+	return sc.output.WriteEvent("response.function_call_arguments.delta", map[string]any{
+		"type":         "response.function_call_arguments.delta",
+		"item_id":      state.ItemID,
+		"output_index": state.OutputIndex,
+		"delta":        delta,
+	})
+}
+
 func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openAIChunkToolCall) string {
 	var out bytes.Buffer
 
@@ -212,7 +225,12 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 		if !state.Completed && toolCall.Function.Name != "" &&
 			strings.TrimSpace(toolCall.ID) != "" && strings.TrimSpace(state.CallID) != "" &&
 			strings.TrimSpace(toolCall.ID) != strings.TrimSpace(state.CallID) {
-			out.WriteString(sc.forceStartToolCall(state))
+			// A call that only starts now still owes the delta for its
+			// buffered arguments, which stream transforms work on.
+			if added := sc.forceStartToolCall(state); added != "" {
+				out.WriteString(added)
+				out.WriteString(sc.argumentsDelta(state, state.Arguments.String()))
+			}
 			out.WriteString(sc.output.CompleteToolCall(state, false))
 			sc.output.SetAsideToolCall(state)
 			delete(sc.toolCalls, *toolCall.Index)
@@ -223,8 +241,8 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 		if state.Completed {
 			continue
 		}
-		if strings.TrimSpace(toolCall.ID) != "" {
-			state.CallID = toolCall.ID
+		if id := strings.TrimSpace(toolCall.ID); id != "" {
+			state.CallID = id
 		}
 		if toolCall.Function.Name != "" {
 			state.Name = toolCall.Function.Name
@@ -248,14 +266,7 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 			} else if arguments != "" {
 				delta = arguments
 			}
-			if delta != "" {
-				out.WriteString(sc.output.WriteEvent("response.function_call_arguments.delta", map[string]any{
-					"type":         "response.function_call_arguments.delta",
-					"item_id":      state.ItemID,
-					"output_index": state.OutputIndex,
-					"delta":        delta,
-				}))
-			}
+			out.WriteString(sc.argumentsDelta(state, delta))
 		}
 	}
 

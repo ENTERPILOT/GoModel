@@ -1839,3 +1839,43 @@ func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEdgeCases(t *testing.
 		})
 	}
 }
+
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEvents(t *testing.T) {
+	mockStream := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"{\"a\":1}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":" call_2 ","function":{"name":"lookup","arguments":"{"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
+
+	converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "mock")
+	raw, err := io.ReadAll(converter)
+	require.NoError(t, err)
+
+	deltas := map[string]string{}
+	callIDs := map[string][]string{}
+	for _, event := range parseTestSSEEvents(t, string(raw)) {
+		switch event.Name {
+		case "response.function_call_arguments.delta":
+			itemID, _ := event.Payload["item_id"].(string)
+			delta, _ := event.Payload["delta"].(string)
+			deltas[itemID] += delta
+		case "response.output_item.added", "response.output_item.done":
+			item, _ := event.Payload["item"].(map[string]any)
+			itemID, _ := item["id"].(string)
+			callID, _ := item["call_id"].(string)
+			callIDs[itemID] = append(callIDs[itemID], callID)
+		}
+	}
+	// A displaced call's buffered arguments must go out as a delta too, so
+	// that stream transforms can see and replace them.
+	require.Equal(t, map[string]string{"fc_call_1": `{"a":1}`, "fc_call_2": "{}"}, deltas)
+	require.Equal(t, map[string][]string{
+		"fc_call_1": {"call_1", "call_1"},
+		"fc_call_2": {"call_2", "call_2"},
+	}, callIDs)
+}
