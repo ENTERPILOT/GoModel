@@ -107,8 +107,8 @@ func ResolveRequestModelWithAuthorizer(
 }
 
 // ResolveRequestModelWithOptions resolves and validates a requested selector
-// in a single pass, optionally allowing unlisted model resolution according to
-// opts.
+// with at most one on-demand catalog refresh and retry, optionally allowing
+// unlisted model resolution according to opts.
 func ResolveRequestModelWithOptions(
 	ctx context.Context,
 	provider core.RoutableProvider,

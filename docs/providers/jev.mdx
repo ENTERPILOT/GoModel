@@ -189,24 +189,28 @@ naming the offending field, and `429` or `529` mean back off and retry.
 
 ## Models, access control, and cost
 
-`GET /v1/models` lists what the upstream reports, as `jev/jev-latest` and so
-on. TypeSafe lists its aliases (`jev-latest`, `jev-preview`); a Kev server
-lists its checkpoint (`kev-latest`) and the aliases it answers to. Versioned
-IDs such as `jev-1.13.0` are accepted by the `model` field whether or not they
-are listed, unless the provider restricts models with `models_mode: allowlist`
-or `model_filter`. The models are categorized as utility models with no generation
-mode: they answer `/v1/decisions` and `/v1/systemone`, not chat. A provider
-whose base URL is TypeSafe's hosted API reports the `vision` capability for
-its models; any other base URL is taken to be a Kev server, whose models
-report `vision: false`, and GoModel refuses image requests to them.
+`GET /v1/models` lists what the upstream reports (subject to the provider's
+[models mode](/advanced/config-yaml#models-modes) and `model_filter`), as
+`jev/jev-latest` and so on. TypeSafe lists its aliases (`jev-latest`,
+`jev-preview`); a Kev server lists its checkpoint (`kev-latest`) and the
+aliases it answers to. Versioned IDs such as `jev-1.13.0` are accepted by the
+upstream `model` field whether or not they are listed. The models are
+categorized as utility models with no generation mode: they answer
+`/v1/decisions` and `/v1/systemone`, not chat. A provider whose base URL is
+TypeSafe's hosted API reports the `vision` capability for its models; any other
+base URL is taken to be a Kev server, whose models report `vision: false`, and
+GoModel refuses image requests to them.
 
 Every System One request names its model, so both `/v1/systemone` and the
 passthrough surface apply the caller's [model allowlist](/features/users) to
 it like any other request.
 
-A pinned version such as `jev-1.13.0` works without being declared unless the
-provider restricts its models with `models_mode: allowlist` or `model_filter`;
-see [Models](/advanced/systemone-api#models) for how unlisted names are routed.
+On `/v1/systemone` and `/v1/decisions`, a pinned version such as `jev-1.13.0`
+works without being declared unless a configured `models` list (default
+`models_mode: allowlist`) or `model_filter` restricts the provider — passthrough
+(`/p/jev/...`) skips these inventory rules; see
+[Models](/advanced/systemone-api#models) and
+[Models modes](/advanced/config-yaml#models-modes).
 
 The response's `usage.input_tokens` and `usage.output_tokens` are recorded, so
 System One calls appear in the usage API and dashboard under the model that
