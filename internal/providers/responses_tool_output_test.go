@@ -70,3 +70,37 @@ func TestConvertResponsesInputToMessages_MapToolOutputContentParts(t *testing.T)
 		{Type: "image_url", ImageURL: &core.ImageURLContent{URL: "https://example.com/a.png"}},
 	}, messages[0].Content)
 }
+
+func TestConvertResponsesInputToMessages_TypedMapSliceToolOutput(t *testing.T) {
+	messages, err := ConvertResponsesInputToMessages([]any{map[string]any{
+		"type":    "function_call_output",
+		"call_id": "call_1",
+		"output":  []map[string]any{{"type": "input_image", "image_url": "https://example.com/a.png"}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, []core.ContentPart{
+		{Type: "image_url", ImageURL: &core.ImageURLContent{URL: "https://example.com/a.png"}},
+	}, messages[0].Content)
+}
+
+// A chained request replays input items from their saved JSON.
+func TestConvertResponsesRequestToChat_ReplayedToolOutputContentParts(t *testing.T) {
+	const image = "data:image/png;base64,iVBORw0KGgo="
+
+	var item core.ResponsesInputElement
+	require.NoError(t, json.Unmarshal([]byte(
+		`{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"`+image+`"}]}`), &item))
+
+	saved, err := json.Marshal(item)
+	require.NoError(t, err)
+	var replayed map[string]any
+	require.NoError(t, json.Unmarshal(saved, &replayed))
+
+	messages, err := ConvertResponsesInputToMessages([]any{replayed})
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, []core.ContentPart{
+		{Type: "image_url", ImageURL: &core.ImageURLContent{URL: image}},
+	}, messages[0].Content)
+}

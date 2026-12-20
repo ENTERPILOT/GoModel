@@ -484,6 +484,13 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
 		}
 		output := item["output"]
+		if typed, ok := output.([]map[string]any); ok {
+			parts := make([]any, len(typed))
+			for i, part := range typed {
+				parts[i] = part
+			}
+			output = parts
+		}
 		if parts, ok := output.([]any); ok {
 			if content, ok := responsesToolOutputParts(parts); ok {
 				output = content
