@@ -681,6 +681,11 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 	case 0:
 		if existing, exists := result[source.DefaultName]; exists &&
 			!rawProviderMatchesType(existing, providerType) {
+			slog.Warn("provider env vars ignored: a provider with the type name already uses another type",
+				"env_prefix", source.Prefix,
+				"provider", source.DefaultName,
+				"configured_type", existing.Type,
+				"expected_type", providerType)
 			return nil
 		}
 		if spec.RequireBaseURL && values.BaseURL == "" {
