@@ -701,5 +701,8 @@ func providerCredentialWriteError(err error) error {
 		}
 		return invalid.WithParam(fieldErr.Field)
 	}
+	if errors.Is(err, providers.ErrCredentialConflict) {
+		return core.NewInvalidRequestError(err.Error(), err)
+	}
 	return core.NewProviderError("provider_credentials", http.StatusBadGateway, err.Error(), err)
 }

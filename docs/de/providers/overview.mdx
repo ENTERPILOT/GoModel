@@ -64,6 +64,11 @@ Dashboard und in der Admin-API schreibgeschützt; konfiguriere ihre
 im YAML-Eintrag den passenden `type` an. Siehe
 [Ausfallsicherheit](/de/advanced/resilience).
 
+Aktiviere diese Überschreibung erst, wenn jede laufende Gateway-Replik sie
+unterstützt. Während eines Rolling Upgrades oder Rollbacks ignorieren ältere
+Repliken das gespeicherte Feld und behalten ihr bisheriges Circuit-Breaker-
+Verhalten, bis sie nicht mehr im Dienst sind.
+
 ## Unterstützte Provider
 
 Die Beispiel-Modellbezeichner dienen der Veranschaulichung und können sich ändern; aktuelle Modelle

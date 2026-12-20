@@ -67,6 +67,11 @@ w dashboardzie i Admin API; skonfiguruj ich nadpisanie deklaratywnie przez
 odpowiedni `type` w tym wpisie YAML. Zobacz
 [Odporność na awarie](/pl/advanced/resilience).
 
+Włącz to nadpisanie dopiero, gdy każdy działający replika bramy go obsługuje.
+Podczas uaktualnienia kroczącego lub wycofania starsze repliki ignorują
+zapisane pole i zachowują poprzednie działanie Circuit Breakera, dopóki nie
+opuszczą serwisu.
+
 ## Obsługiwani providerzy
 
 Przykładowe identyfikatory modeli są poglądowe i mogą się zmienić; aktualne

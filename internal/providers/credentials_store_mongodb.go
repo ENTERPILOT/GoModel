@@ -36,6 +36,7 @@ type mongoCredentialDocument struct {
 	Enabled                  bool      `bson:"enabled"`
 	CreatedAt                time.Time `bson:"created_at"`
 	UpdatedAt                time.Time `bson:"updated_at"`
+	RowVersion               int64     `bson:"row_version,omitempty"`
 }
 
 type mongoCredentialIDFilter struct {
@@ -103,38 +104,42 @@ func (s *MongoDBCredentialStore) Get(ctx context.Context, name string) (*Managed
 
 func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
 	stampCredentialUpsert(&cred)
-	update := bson.M{
-		"$set": bson.M{
-			"type":                        cred.Type,
-			"api_keys":                    cred.APIKeys,
-			"base_url":                    cred.BaseURL,
-			"api_version":                 cred.APIVersion,
-			"backend":                     cred.Backend,
-			"auth_type":                   cred.AuthType,
-			"api_mode":                    cred.APIMode,
-			"vertex_project":              cred.VertexProject,
-			"vertex_location":             cred.VertexLocation,
-			"service_account_file":        cred.ServiceAccountFile,
-			"service_account_json":        cred.ServiceAccountJSON,
-			"service_account_json_base64": cred.ServiceAccountJSONBase64,
-			"gcp_scope":                   cred.GCPScope,
-			"proxy_url":                   cred.ProxyURL,
-			"api_key_proxy_urls":          cred.APIKeyProxyURLs,
-			"models":                      cred.Models,
-			"models_mode":                 cred.ModelsMode,
-			"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
-			"billable":                    enabledByDefault(cred.Billable),
-			"circuit_breaker_enabled":     cred.CircuitBreakerEnabled,
-			"enabled":                     cred.Enabled,
-			"updated_at":                  cred.UpdatedAt,
-		},
-		"$setOnInsert": bson.M{
-			"created_at": cred.CreatedAt,
-		},
-	}
+	update := mongoCredentialUpdate(cred)
+	update["$inc"] = bson.M{"row_version": 1}
 	_, err := s.collection.UpdateOne(ctx, mongoCredentialIDFilter{ID: normalizeCredentialName(cred.Name)}, update, options.UpdateOne().SetUpsert(true))
 	if err != nil {
 		return fmt.Errorf("upsert provider credential: %w", err)
+	}
+	return nil
+}
+
+func (s *MongoDBCredentialStore) UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	stampCredentialUpsert(&cred)
+	if expected == nil {
+		doc := mongoCredentialDocumentFrom(cred)
+		doc.ID = normalizeCredentialName(cred.Name)
+		doc.RowVersion = 1
+		if _, err := s.collection.InsertOne(ctx, doc); err != nil {
+			if mongo.IsDuplicateKeyError(err) {
+				return ErrCredentialConflict
+			}
+			return fmt.Errorf("insert provider credential: %w", err)
+		}
+		return nil
+	}
+
+	filter := bson.M{
+		"_id":         normalizeCredentialName(cred.Name),
+		"row_version": expected.rowVersion,
+	}
+	update := mongoCredentialUpdate(cred)
+	update["$inc"] = bson.M{"row_version": 1}
+	result, err := s.collection.UpdateOne(ctx, filter, update)
+	if err != nil {
+		return fmt.Errorf("update provider credential: %w", err)
+	}
+	if result.MatchedCount == 0 {
+		return ErrCredentialConflict
 	}
 	return nil
 }
@@ -221,6 +226,7 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		Enabled:                  doc.Enabled,
 		CreatedAt:                doc.CreatedAt.UTC(),
 		UpdatedAt:                doc.UpdatedAt.UTC(),
+		rowVersion:               doc.RowVersion,
 	}
 	if len(doc.APIKeys) > 0 {
 		cred.APIKeys = append([]string(nil), doc.APIKeys...)
@@ -232,4 +238,62 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		cred.Models = append([]string(nil), doc.Models...)
 	}
 	return cred
+}
+
+func mongoCredentialUpdate(cred ManagedProviderCredential) bson.M {
+	return bson.M{"$set": bson.M{
+		"type":                        cred.Type,
+		"api_keys":                    cred.APIKeys,
+		"base_url":                    cred.BaseURL,
+		"api_version":                 cred.APIVersion,
+		"backend":                     cred.Backend,
+		"auth_type":                   cred.AuthType,
+		"api_mode":                    cred.APIMode,
+		"vertex_project":              cred.VertexProject,
+		"vertex_location":             cred.VertexLocation,
+		"service_account_file":        cred.ServiceAccountFile,
+		"service_account_json":        cred.ServiceAccountJSON,
+		"service_account_json_base64": cred.ServiceAccountJSONBase64,
+		"gcp_scope":                   cred.GCPScope,
+		"proxy_url":                   cred.ProxyURL,
+		"api_key_proxy_urls":          cred.APIKeyProxyURLs,
+		"models":                      cred.Models,
+		"models_mode":                 cred.ModelsMode,
+		"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
+		"billable":                    enabledByDefault(cred.Billable),
+		"circuit_breaker_enabled":     cred.CircuitBreakerEnabled,
+		"enabled":                     cred.Enabled,
+		"updated_at":                  cred.UpdatedAt,
+	}, "$setOnInsert": bson.M{
+		"created_at": cred.CreatedAt,
+	}}
+}
+
+func mongoCredentialDocumentFrom(cred ManagedProviderCredential) mongoCredentialDocument {
+	return mongoCredentialDocument{
+		ID:                       normalizeCredentialName(cred.Name),
+		Type:                     cred.Type,
+		APIKeys:                  cred.APIKeys,
+		BaseURL:                  cred.BaseURL,
+		APIVersion:               cred.APIVersion,
+		Backend:                  cred.Backend,
+		AuthType:                 cred.AuthType,
+		APIMode:                  cred.APIMode,
+		VertexProject:            cred.VertexProject,
+		VertexLocation:           cred.VertexLocation,
+		ServiceAccountFile:       cred.ServiceAccountFile,
+		ServiceAccountJSON:       cred.ServiceAccountJSON,
+		ServiceAccountJSONBase64: cred.ServiceAccountJSONBase64,
+		GCPScope:                 cred.GCPScope,
+		ProxyURL:                 cred.ProxyURL,
+		APIKeyProxyURLs:          cred.APIKeyProxyURLs,
+		Models:                   cred.Models,
+		ModelsMode:               cred.ModelsMode,
+		SessionStickyKeys:        cred.SessionStickyKeys,
+		Billable:                 cred.Billable,
+		CircuitBreakerEnabled:    cred.CircuitBreakerEnabled,
+		Enabled:                  cred.Enabled,
+		CreatedAt:                cred.CreatedAt,
+		UpdatedAt:                cred.UpdatedAt,
+	}
 }

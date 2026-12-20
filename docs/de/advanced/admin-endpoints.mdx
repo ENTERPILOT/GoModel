@@ -930,7 +930,9 @@ wird aber aus dem Routing entfernt.
 aktiviert ihn, wenn der effektive `failure_threshold` des Providers positiv
 ist, `false` deaktiviert ihn, sodass jede Anfrage versucht wird, und `null`
 löscht die Überschreibung, um die globale Einstellung zu übernehmen.
-Wird das Feld weggelassen, bleibt der gespeicherte Wert erhalten. Das Dashboard
+Wird das Feld weggelassen, bleibt der gespeicherte Wert erhalten. Gleichzeitige
+Änderungen werden versioniert geprüft: die verlierende Anfrage liefert HTTP
+`400` und muss neu laden und erneut speichern. Das Dashboard
 stellt dieselbe Auswahl als **Globalen Standard übernehmen**, **Aktiviert** und
 **Deaktiviert** unter den erweiterten Feldern des Formulars bereit.
 

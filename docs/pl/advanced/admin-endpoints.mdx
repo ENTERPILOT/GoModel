@@ -890,8 +890,10 @@ pozostaje zapisany, ale jest wyrejestrowany z routingu.
 `circuit_breaker_enabled` nadpisuje globalny circuit breaker: `true` go włącza,
 gdy efektywny `failure_threshold` providera jest dodatni; `false` go wyłącza,
 więc każde żądanie jest próbowane, a `null` usuwa nadpisanie, aby przejąć
-ustawienie globalne. Pominięcie pola zachowuje zapisaną wartość.
-Dashboard udostępnia ten sam wybór jako **Dziedzicz globalną wartość**,
+ustawienie globalne. Pominięcie pola zachowuje zapisaną wartość. Jednoczesne
+edycje są weryfikowane przez wersję: przegrana zwraca HTTP `400` i wymaga
+ponownego odczytania oraz zapisania. Dashboard udostępnia ten sam wybór jako
+**Dziedzicz globalną wartość**,
 **Włączony** i **Wyłączony** w zaawansowanych polach formularza.
 
 ```bash

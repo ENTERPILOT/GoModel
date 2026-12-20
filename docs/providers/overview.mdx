@@ -65,6 +65,11 @@ override declaratively with `providers.<name>.resilience.circuit_breaker.enabled
 in `config.yaml` instead, and include the provider's `type` in that YAML entry.
 See [Resilience](/advanced/resilience).
 
+Enable this override only after every serving gateway replica supports it.
+During a rolling upgrade or rollback, older replicas ignore the stored field
+and keep their previous circuit-breaker behavior until they are out of
+service.
+
 ## Supported providers
 
 Example model identifiers are illustrative and subject to change; consult

@@ -57,6 +57,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 
 		want := cred
 		want.CreatedAt, want.UpdatedAt = got.CreatedAt, got.UpdatedAt
+		want.rowVersion = got.rowVersion
 		require.Equal(t, want, *got)
 
 		// Upsert again with a changed field; CreatedAt must be preserved by the
@@ -114,6 +115,38 @@ func TestCredentialStore_Defaults(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, got.APIKeys)
 		require.Nil(t, got.Models)
+	})
+}
+
+func TestCredentialStore_UpsertCAS(t *testing.T) {
+	runCredentialStoreSuite(t, func(t *testing.T, store CredentialStore) {
+		ctx := context.Background()
+		cas, ok := store.(credentialCASStore)
+		require.True(t, ok)
+
+		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "openai", APIKeys: []string{"sk-one"}, Enabled: true}))
+		current, err := store.Get(ctx, "flaky")
+		require.NoError(t, err)
+		require.Positive(t, current.rowVersion)
+
+		update := *current
+		update.BaseURL = "https://api.example.com/v2"
+		require.NoError(t, cas.UpsertCAS(ctx, update, current))
+		updated, err := store.Get(ctx, "flaky")
+		require.NoError(t, err)
+		require.Equal(t, "https://api.example.com/v2", updated.BaseURL)
+		require.Equal(t, current.rowVersion+1, updated.rowVersion)
+
+		// The first version no longer matches after the accepted update.
+		stale := *current
+		stale.BaseURL = "https://stale.example.com"
+		require.ErrorIs(t, cas.UpsertCAS(ctx, stale, current), ErrCredentialConflict)
+		unchanged, err := store.Get(ctx, "flaky")
+		require.NoError(t, err)
+		require.Equal(t, updated, unchanged)
+
+		require.NoError(t, cas.UpsertCAS(ctx, ManagedProviderCredential{Name: "new", Type: "openai"}, nil))
+		require.ErrorIs(t, cas.UpsertCAS(ctx, ManagedProviderCredential{Name: "new", Type: "openai"}, nil), ErrCredentialConflict)
 	})
 }
 
