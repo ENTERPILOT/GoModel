@@ -540,8 +540,8 @@ func (s *ResponsesOutputEventState) FinalOutputItems(reasoningIndex, assistantIn
 	return output
 }
 
-// HasClosedItems reports whether an image_generation_call item, or a message
-// item set aside for a new one, has been emitted.
+// HasClosedItems reports whether an image_generation_call item, or a message or
+// function_call item set aside for a new one, has been emitted.
 func (s *ResponsesOutputEventState) HasClosedItems() bool {
 	return len(s.closedItems) > 0
 }
@@ -584,6 +584,12 @@ func (s *ResponsesOutputEventState) AppendImageGenerationCall(outputIndex int, f
 		"item":         item,
 		"output_index": outputIndex,
 	})
+}
+
+// SetAsideToolCall keeps a finished function_call item for the terminal output
+// after its state is released, so another call can take over its slot.
+func (s *ResponsesOutputEventState) SetAsideToolCall(state *ResponsesOutputToolCallState) {
+	s.closedItems = append(s.closedItems, indexedOutputItem{state.OutputIndex, s.RenderToolCallItem(state, finalStatusOrCompleted(state.FinalStatus), false)})
 }
 
 // ToolCallArguments returns the serialized argument payload for a function_call item.

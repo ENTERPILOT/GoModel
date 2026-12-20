@@ -1767,3 +1767,68 @@ data: [DONE]
 	}
 	require.Equal(t, []string{`call_1 get_weather {"city":"paris"}`, `call_2 get_time {"tz":"CET"}`}, calls)
 }
+
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEdgeCases(t *testing.T) {
+	chunk := func(call string) string {
+		return `data: {"choices":[{"delta":{"tool_calls":[` + call + `]}}]}`
+	}
+	finish := `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`
+	named := func(index, id, args string) string {
+		return chunk(`{"index":` + index + `,"id":"` + id + `","function":{"name":"lookup","arguments":"` + args + `"}}`)
+	}
+
+	tests := []struct {
+		name   string
+		chunks []string
+		want   map[string]string
+	}{
+		{
+			name:   "new call after the calls closed is ignored",
+			chunks: []string{named("0", "call_1", "{}"), finish, named("0", "call_2", "{}")},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
+			name: "blank stored id is not a separate call",
+			chunks: []string{
+				chunk(`{"index":0,"id":" ","function":{"arguments":"{\"a\":"}}`),
+				named("0", "call_1", "1}"),
+				finish,
+			},
+			want: map[string]string{"call_1": `{"a":1}`},
+		},
+		{
+			name:   "blank incoming id is not a separate call",
+			chunks: []string{named("0", "call_1", "{"), named("0", " ", "}"), finish},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
+			name:   "displaced call survives a negative upstream index",
+			chunks: []string{named("-2", "call_1", "{}"), named("-2", "call_2", "{}"), finish},
+			want:   map[string]string{"call_1": "{}", "call_2": "{}"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockStream := strings.Join(append(tt.chunks, "data: [DONE]", ""), "\n\n")
+			converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "mock")
+			raw, err := io.ReadAll(converter)
+			require.NoError(t, err)
+
+			got := map[string]string{}
+			for _, event := range parseTestSSEEvents(t, string(raw)) {
+				if event.Done || event.Name != "response.completed" {
+					continue
+				}
+				response, _ := event.Payload["response"].(map[string]any)
+				output, _ := response["output"].([]any)
+				for _, entry := range output {
+					item, _ := entry.(map[string]any)
+					callID, _ := item["call_id"].(string)
+					got[callID], _ = item["arguments"].(string)
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

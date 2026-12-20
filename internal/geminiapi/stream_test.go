@@ -198,8 +198,17 @@ func TestStreamConverter_ReusedToolCallIndex(t *testing.T) {
 	), ResponseOptions{})
 	require.NoError(t, err)
 
-	out := strings.Join(events, "\n")
-	assert.Contains(t, out, `"args":{"city":"paris"}`)
-	assert.Contains(t, out, `"args":{"tz":"CET"}`)
-	assert.Less(t, strings.Index(out, "get_weather"), strings.Index(out, "get_time"))
+	var calls []string
+	for _, event := range events {
+		var response GenerateContentResponse
+		require.NoError(t, json.Unmarshal([]byte(event), &response))
+		for _, candidate := range response.Candidates {
+			for _, part := range candidate.Content.Parts {
+				if call := part.FunctionCall; call != nil {
+					calls = append(calls, call.ID+" "+call.Name+" "+string(call.Args))
+				}
+			}
+		}
+	}
+	assert.Equal(t, []string{`call_1 get_weather {"city":"paris"}`, `call_2 get_time {"tz":"CET"}`}, calls)
 }

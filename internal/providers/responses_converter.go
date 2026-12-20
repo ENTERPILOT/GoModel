@@ -207,13 +207,14 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 
 		state := sc.ensureToolCallState(*toolCall.Index)
 		// Some upstreams number every parallel call with the same index. A
-		// name with a different id is a new call: close the old one and move
-		// it to an unused negative key so response.completed still lists it.
-		if toolCall.ID != "" && toolCall.Function.Name != "" && state.CallID != "" &&
-			ResponsesFunctionCallCallID(toolCall.ID) != ResponsesFunctionCallCallID(state.CallID) {
+		// name with a different id is a new call: close the old one and set it
+		// aside for the terminal output, out of reach of upstream indexes.
+		if !state.Completed && toolCall.Function.Name != "" &&
+			strings.TrimSpace(toolCall.ID) != "" && strings.TrimSpace(state.CallID) != "" &&
+			toolCall.ID != state.CallID {
 			out.WriteString(sc.forceStartToolCall(state))
 			out.WriteString(sc.output.CompleteToolCall(state, false))
-			sc.toolCalls[-1-len(sc.toolCalls)] = state
+			sc.output.SetAsideToolCall(state)
 			delete(sc.toolCalls, *toolCall.Index)
 			state = sc.ensureToolCallState(*toolCall.Index)
 		}
@@ -222,7 +223,7 @@ func (sc *OpenAIResponsesStreamConverter) handleToolCallDeltas(toolCalls []openA
 		if state.Completed {
 			continue
 		}
-		if toolCall.ID != "" {
+		if strings.TrimSpace(toolCall.ID) != "" {
 			state.CallID = toolCall.ID
 		}
 		if toolCall.Function.Name != "" {
