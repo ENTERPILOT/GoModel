@@ -249,8 +249,7 @@ failed to parse config.yaml: line 2: field uranium-geryon-9b not found; line 5: 
 例外是 `resilience.circuit_breaker.enabled`，它也可以通过
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` 设置。带后缀的变量作用于名为
 `<type>-<suffix>` 的提供商；如果该提供商不存在，当其类型不要求 base URL 时，该变量可以创建它。
-只有当其类型允许无密钥配置、已设置其 API 密钥或使用工作负载身份时，该提供商才会保留。对于其他需要 API 密钥的类型，
-仅设置 breaker 的变量不会生效。如果该名称属于其他类型的提供商，则忽略该变量。
+只有当其类型允许无密钥配置、已设置其 API 密钥或使用工作负载身份时，该提供商才会保留。使用 ADC 或服务账号认证的 Vertex 提供商在设置了 base URL 或项目/位置对时也会保留。对于其他需要 API 密钥的类型，仅设置 breaker 的变量不会生效。如果该名称属于其他类型的提供商，则忽略该变量。
 
 ### 部分 YAML 会让其余字段保持默认值
 

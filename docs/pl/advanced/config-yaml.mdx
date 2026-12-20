@@ -325,9 +325,11 @@ wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
 providera o nazwie `<type>-<suffix>`; gdy taki provider nie istnieje, zmienna
 może go utworzyć, jeśli jego typ nie wymaga base URL. Provider pozostaje
 w konfiguracji, jeśli jego typ pozwala na pracę bez klucza, jego klucz API jest
-ustawiony albo używa workload identity. Dla innych typów wymagających klucza
-sama zmienna breakera nic nie zmienia. Jeśli nazwa należy do providera innego
-typu, zmienna jest ignorowana.
+ustawiony albo provider używa workload identity. Providerzy Vertex są również
+zachowywani z base URL lub parą projekt/lokalizacja przy użyciu uwierzytelniania
+ADC lub konta usługi. Dla innych typów wymagających klucza sama zmienna breakera
+nic nie zmienia. Jeśli nazwa należy do providera innego typu, zmienna jest
+ignorowana.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 

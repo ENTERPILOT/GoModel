@@ -231,11 +231,14 @@ type, the bare variable applies to none and GoModel logs a warning; a suffixed
 variable targets the provider named `<type>-<suffix>`. If that provider is
 absent, the variable can create it when its type does not require a base URL.
 The provider is retained when its type permits keyless configuration, its API
-key is configured, or it uses workload identity. For other key-requiring types,
-a breaker-only variable has no effect. If the name belongs to a provider of a
-different type, the variable is ignored.
-Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid values
-fail startup.
+key is configured, or it uses workload identity. Vertex providers are also
+retained with a base URL or project/location pair when using ADC or
+service-account authentication. For other key-requiring types, a breaker-only
+variable has no effect. If the name belongs to a provider of a different type,
+the variable is ignored.
+Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid literal
+values fail startup. Secret references (`${...}`) are resolved only when the
+override applies, so an ignored variable's reference is not resolved.
 
 ## YAML
 

@@ -445,11 +445,15 @@ nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
 den Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
 Variable ihn erstellen, wenn sein Typ keine Basis-URL verlangt. Der Provider
 bleibt erhalten, wenn sein Typ keyless erlaubt, sein API-Schlüssel gesetzt ist
-oder er Workload Identity verwendet. Bei anderen Typen mit Schlüsselpflicht
-wirkt eine reine Breaker-Variable nicht. Gehört der Name zu einem Provider
-eines anderen Typs, wird die Variable ignoriert.
-Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Werte
-verhindern den Start.
+oder er Workload Identity verwendet. Vertex-Provider bleiben außerdem mit
+Basis-URL oder Projekt-/Standortpaar erhalten, wenn sie ADC- oder
+Service-Account-Authentifizierung verwenden. Bei anderen Typen mit
+Schlüsselpflicht wirkt eine reine Breaker-Variable nicht. Gehört der Name zu
+einem Provider eines anderen Typs, wird die Variable ignoriert.
+Zulässige Werte sind `true`/`false`, `1`/`0` und `t`/`f`; ungültige Literalwerte
+verhindern den Start. Secret-Referenzen (`${...}`) werden nur aufgelöst, wenn
+die Überschreibung greift; die Referenz einer ignorierten Variablen wird nicht
+aufgelöst.
 
 ### Unvollständiges YAML belässt den Rest bei den Standardwerten
 
