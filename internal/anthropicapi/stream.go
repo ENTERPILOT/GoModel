@@ -443,13 +443,13 @@ func (sc *streamConverter) finalize() {
 	if stopReason == "" {
 		stopReason = "end_turn"
 	}
-	if sc.refused && stopReason == "end_turn" {
-		stopReason = "refusal"
-	}
 	var stopSequence any
 	if sc.stopSequence != "" && stopReason == "end_turn" {
 		stopReason = "stop_sequence"
 		stopSequence = sc.stopSequence
+	}
+	if sc.refused && stopReason == "end_turn" {
+		stopReason = "refusal"
 	}
 	sc.emit("message_delta", map[string]any{
 		"type":  "message_delta",

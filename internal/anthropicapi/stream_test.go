@@ -602,4 +602,55 @@ func TestStreamConverterRefusal(t *testing.T) {
 		delta := events[4]["delta"].(map[string]any)
 		assert.Equal(t, "max_tokens", delta["stop_reason"])
 	})
+
+	t.Run("refusal with matched stop_sequence preserves stop_sequence", func(t *testing.T) {
+		chatStream := strings.Join([]string{
+			`data: {"id":"chatcmpl-ref-stop","model":"gpt-4o","choices":[{"index":0,"delta":{"refusal":"I cannot"},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{"stop_sequence":"END"},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+			"",
+		}, "\n\n")
+
+		events := drainConverter(t, chatStream)
+		final := events[len(events)-2]
+		require.Equal(t, "message_delta", final["type"])
+		delta := final["delta"].(map[string]any)
+		assert.Equal(t, "stop_sequence", delta["stop_reason"])
+		assert.Equal(t, "END", delta["stop_sequence"])
+	})
+
+	t.Run("null refusal ignored", func(t *testing.T) {
+		chatStream := strings.Join([]string{
+			`data: {"id":"chatcmpl-ref-null","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"hello","refusal":null},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+			"",
+		}, "\n\n")
+
+		events := drainConverter(t, chatStream)
+		final := events[len(events)-2]
+		require.Equal(t, "message_delta", final["type"])
+		delta := final["delta"].(map[string]any)
+		assert.Equal(t, "end_turn", delta["stop_reason"])
+	})
+
+	t.Run("content and refusal in same chunk", func(t *testing.T) {
+		chatStream := strings.Join([]string{
+			`data: {"id":"chatcmpl-ref-both","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Partial. ","refusal":"I cannot."},"finish_reason":null}]}`,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+			"",
+		}, "\n\n")
+
+		events := drainConverter(t, chatStream)
+		want := []string{
+			"message_start", "content_block_start",
+			"content_block_delta", "content_block_delta",
+			"content_block_stop", "message_delta", "message_stop",
+		}
+		require.Equal(t, want, eventTypes(events))
+		assert.Equal(t, "Partial. ", events[2]["delta"].(map[string]any)["text"])
+		assert.Equal(t, "I cannot.", events[3]["delta"].(map[string]any)["text"])
+		assert.Equal(t, "refusal", events[5]["delta"].(map[string]any)["stop_reason"])
+	})
 }

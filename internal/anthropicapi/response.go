@@ -50,9 +50,6 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 			})
 		}
 		out.StopReason = stopReasonFromFinish(choice.FinishReason, len(choice.Message.ToolCalls) > 0)
-		if refusal != "" && (out.StopReason == "" || out.StopReason == "end_turn") {
-			out.StopReason = "refusal"
-		}
 		// Providers that report the matched stop sequence natively carry it as
 		// a choice extension; surface it per the Anthropic contract. OpenAI's
 		// finish_reason "stop" conflates natural and stop-parameter stops, so
@@ -61,6 +58,9 @@ func FromChatResponse(resp *core.ChatResponse) *MessagesResponse {
 			out.StopReason = "stop_sequence"
 			sequence := choice.StopSequence
 			out.StopSequence = &sequence
+		}
+		if refusal != "" && (out.StopReason == "" || out.StopReason == "end_turn") {
+			out.StopReason = "refusal"
 		}
 	}
 	if out.StopReason == "" {

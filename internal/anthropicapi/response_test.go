@@ -393,6 +393,28 @@ func TestFromChatResponseRefusal(t *testing.T) {
 		assert.Equal(t, "max_tokens", resp.StopReason)
 	})
 
+	t.Run("refusal with matched stop_sequence preserves stop_sequence", func(t *testing.T) {
+		resp := FromChatResponse(&core.ChatResponse{
+			ID:    "chatcmpl-ref-stop",
+			Model: "gpt-4o",
+			Choices: []core.Choice{{
+				Message: core.ResponseMessage{
+					Role: "assistant",
+					ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+						"refusal": refusalRaw,
+					}),
+				},
+				FinishReason: "stop",
+				StopSequence: "END",
+			}},
+		})
+		require.Len(t, resp.Content, 1)
+		assert.Equal(t, "I cannot assist with that request.", resp.Content[0].Text)
+		assert.Equal(t, "stop_sequence", resp.StopReason)
+		require.NotNil(t, resp.StopSequence)
+		assert.Equal(t, "END", *resp.StopSequence)
+	})
+
 	t.Run("null or empty refusal ignored", func(t *testing.T) {
 		for _, raw := range []json.RawMessage{json.RawMessage(`null`), json.RawMessage(`""`)} {
 			resp := FromChatResponse(&core.ChatResponse{
