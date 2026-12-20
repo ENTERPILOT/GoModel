@@ -3,6 +3,9 @@ package gemini
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
@@ -23,24 +26,17 @@ func TestConvertChatRequestToGemini_ToolResultImages(t *testing.T) {
 			{Role: "tool", ToolCallID: "call_2", Content: []core.ContentPart{image("BBBB")}},
 		},
 	})
-	if err != nil {
-		t.Fatalf("convertChatRequestToGemini() error = %v", err)
-	}
-	if len(out.Contents) != 3 {
-		t.Fatalf("contents = %d, want 3 (parallel tool results share one turn)", len(out.Contents))
-	}
+	require.NoError(t, err)
+	require.Len(t, out.Contents, 3, "parallel tool results share one turn")
 
 	parts := out.Contents[2].Parts
-	if len(parts) != 4 {
-		t.Fatalf("tool turn parts = %d, want 4", len(parts))
-	}
+	require.Len(t, parts, 4)
 	for i, want := range []struct{ id, data string }{{"call_1", "AAAA"}, {"call_2", "BBBB"}} {
 		response, blob := parts[2*i].FunctionResponse, parts[2*i+1].inlineData()
-		if response == nil || response.ID != want.id {
-			t.Fatalf("part %d = %+v, want function response %s", 2*i, parts[2*i], want.id)
-		}
-		if blob == nil || blob.MimeType != "image/png" || blob.Data != want.data {
-			t.Fatalf("part %d inline data = %+v, want image/png %s", 2*i+1, blob, want.data)
-		}
+		require.NotNil(t, response, "part %d", 2*i)
+		assert.Equal(t, want.id, response.ID)
+		require.NotNil(t, blob, "part %d", 2*i+1)
+		assert.Equal(t, "image/png", blob.MimeType)
+		assert.Equal(t, want.data, blob.Data)
 	}
 }
