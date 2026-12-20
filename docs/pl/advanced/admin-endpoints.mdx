@@ -887,6 +887,13 @@ zwracanych przez `/types`) oraz pola, które dany typ akceptuje: `api_keys`
 pominięte przy aktualizacji zachowują zapisaną wartość. Wyłączony provider
 pozostaje zapisany, ale jest wyrejestrowany z routingu.
 
+`circuit_breaker_enabled` nadpisuje globalny circuit breaker: `true` go włącza,
+gdy efektywny `failure_threshold` providera jest dodatni; `false` go wyłącza,
+więc każde żądanie jest próbowane, a `null` usuwa nadpisanie, aby przejąć
+ustawienie globalne. Pominięcie pola zachowuje zapisaną wartość.
+Dashboard udostępnia ten sam wybór jako **Dziedzicz globalną wartość**,
+**Włączony** i **Wyłączony** w zaawansowanych polach formularza.
+
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \

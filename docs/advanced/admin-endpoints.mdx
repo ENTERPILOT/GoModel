@@ -916,10 +916,11 @@ provider; when omitted on an update they keep their stored value. A disabled
 provider stays on file but is unregistered from routing.
 
 `circuit_breaker_enabled` overrides the global circuit breaker: `true` enables
-it, `false` disables it so every request is attempted, and `null` clears the
-override to inherit the global setting. Omitting it keeps the stored value. The
-dashboard exposes the same choice as **Inherit global default**, **Enabled**,
-and **Disabled** under the form's advanced fields.
+it when the provider's effective `failure_threshold` is positive, `false`
+disables it so every request is attempted, and `null` clears the override to
+inherit the global setting. Omitting it keeps the stored value. The dashboard
+exposes the same choice as **Inherit global default**, **Enabled**, and
+**Disabled** under the form's advanced fields.
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

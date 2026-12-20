@@ -926,6 +926,14 @@ standardmäßig `true`; werden sie bei einer Aktualisierung weggelassen, behalte
 sie ihren gespeicherten Wert. Ein deaktivierter Provider bleibt gespeichert,
 wird aber aus dem Routing entfernt.
 
+`circuit_breaker_enabled` überschreibt den globalen Circuit Breaker: `true`
+aktiviert ihn, wenn der effektive `failure_threshold` des Providers positiv
+ist, `false` deaktiviert ihn, sodass jede Anfrage versucht wird, und `null`
+löscht die Überschreibung, um die globale Einstellung zu übernehmen.
+Wird das Feld weggelassen, bleibt der gespeicherte Wert erhalten. Das Dashboard
+stellt dieselbe Auswahl als **Globalen Standard übernehmen**, **Aktiviert** und
+**Deaktiviert** unter den erweiterten Feldern des Formulars bereit.
+
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \
   -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
