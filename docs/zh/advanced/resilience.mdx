@@ -165,7 +165,7 @@ multipart 音频上传使用其显式指定的模型名称。
 如果存在多个同类型 YAML 提供商且没有一个使用其类型名称，不带后缀的变量不会作用于其中任何一个，
 GoModel 会记录警告。带后缀的变量作用于名为 `<type>-<suffix>` 的提供商；如果该提供商不存在，
 当其类型不要求 base URL 时，该变量可以创建它。只有当其类型允许无密钥配置、已设置其
-API 密钥或使用工作负载身份时，该提供商才会保留。使用 ADC 或服务账号认证的 Vertex 提供商在设置了 base URL 或项目/位置对时也会保留。对于其他需要 API 密钥的类型，仅设置 breaker 的变量不会生效。
+API 密钥或使用工作负载身份时，该提供商才会保留。使用 ADC 的 Vertex 提供商在设置了 base URL 或项目/位置对时也会保留；使用服务账号认证的 Vertex 提供商还需设置 `SERVICE_ACCOUNT_FILE`、`SERVICE_ACCOUNT_JSON` 或 `SERVICE_ACCOUNT_JSON_BASE64`。对于其他需要 API 密钥的类型，仅设置 breaker 的变量不会生效。
 如果该名称属于其他类型的提供商，则忽略该变量。
 
 ## YAML

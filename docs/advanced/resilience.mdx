@@ -232,8 +232,10 @@ variable targets the provider named `<type>-<suffix>`. If that provider is
 absent, the variable can create it when its type does not require a base URL.
 The provider is retained when its type permits keyless configuration, its API
 key is configured, or it uses workload identity. Vertex providers are also
-retained with a base URL or project/location pair when using ADC or
-service-account authentication. For other key-requiring types, a breaker-only
+retained with a base URL or project/location pair when using ADC, or when
+service-account authentication also sets `SERVICE_ACCOUNT_FILE`,
+`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`. For other key-requiring
+types, a breaker-only
 variable has no effect. If the name belongs to a provider of a different type,
 the variable is ignored.
 Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid literal

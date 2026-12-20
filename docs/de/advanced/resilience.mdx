@@ -44,21 +44,12 @@ sind. Nur überschreiben, was tatsächlich gebraucht wird.
 | `timeout`           | `30s`   | Wie lange der Circuit offen bleibt, bevor geprobt wird |
 | `slow_call_threshold` | `0` (aus) | Antworten, die langsamer sind, zählen als Breaker-Fehler |
 
-<<<<<<< HEAD
 Um Retries zu deaktivieren, setze `max_retries: 0` – jeder Request erhält
 dann genau einen Versuch. Um den Circuit Breaker zu deaktivieren, setze
 `circuit_breaker.enabled: false` (oder `CIRCUIT_BREAKER_ENABLED=false` global
 oder `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` für einen Provider);
 die Schwellenwerte bleiben erhalten, werden aber nie ausgewertet. Beim
 Wiedereinschalten gilt die bisherige Abstimmung wieder. Auch
-=======
-Um Retries zu deaktivieren, setzen Sie `max_retries: 0` – jeder Request erhält
-dann genau einen Versuch. Um den Circuit Breaker zu deaktivieren, setzen Sie
-`circuit_breaker.enabled: false` (oder `CIRCUIT_BREAKER_ENABLED=false` global
-oder `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` für einen Provider);
-die Schwellenwerte bleiben erhalten, werden aber nie ausgewertet. Wenn Sie ihn
-wieder einschalten, gilt Ihre bisherige Abstimmung wieder. Auch
->>>>>>> 7a7a5356 (feat(providers): override circuit breaker per provider from env)
 `failure_threshold: 0` deaktiviert den Breaker. Beide Schalter funktionieren
 global oder pro Provider, und ein `enabled: true` pro Provider aktiviert den
 Breaker für diesen Provider wieder, wenn er global ausgeschaltet ist.
@@ -258,8 +249,9 @@ den Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
 Variable ihn erstellen, wenn sein Typ keine Basis-URL verlangt. Der Provider
 bleibt erhalten, wenn sein Typ keyless erlaubt, sein API-Schlüssel gesetzt ist
 oder er Workload Identity verwendet. Vertex-Provider bleiben außerdem mit
-Basis-URL oder Projekt-/Standortpaar erhalten, wenn sie ADC- oder
-Service-Account-Authentifizierung verwenden. Bei anderen Typen mit
+Basis-URL oder Projekt-/Standortpaar erhalten, wenn sie ADC verwenden, oder bei
+Service-Account-Authentifizierung, wenn zusätzlich `SERVICE_ACCOUNT_FILE`,
+`SERVICE_ACCOUNT_JSON` oder `SERVICE_ACCOUNT_JSON_BASE64` gesetzt ist. Bei anderen Typen mit
 Schlüsselpflicht wirkt eine reine Breaker-Variable nicht. Gehört der Name zu
 einem Provider eines anderen Typs, wird die Variable ignoriert. Gültig sind
 Go-Boolesche Werte (`true`/`false`, `1`/`0`, `t`/`f`); ungültige Literalwerte
