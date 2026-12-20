@@ -180,7 +180,7 @@ console.log(result.answers.billing.noul);
 每个 System One 请求都会指定其模型，因此 `/v1/systemone` 和透传接口都会像其他请求一样，
 对其应用调用方的[模型允许列表](/zh/features/users)。
 
-在 `/v1/systemone` 和 `/v1/decisions` 路由上，`jev-1.13.0` 这样的固定版本无需声明即可使用，除非配置了 `models` 列表（默认处于 `models_mode: allowlist` 模式）或 `model_filter` 限制了该提供商——透传路由（`/p/jev/...`）不应用这些清单规则；请参阅[模型](/zh/advanced/systemone-api#模型)和[模型模式](/zh/advanced/config-yaml#模型模式)。
+在 `/v1/systemone` 和 `/v1/decisions` 路由上，`jev-1.13.0` 这样的固定版本无需声明即可使用，除非在 `allowlist` 模式（默认）下配置了 `models` 列表或通过 `model_filter` 限制了该提供商——在 `merge` 或 `fallback` 模式下，只要未被 `model_filter` 拦截，未列出的固定版本仍可路由。透传路由（`/p/jev/...`）不应用这些清单规则；请参阅[模型](/zh/advanced/systemone-api#模型)和[模型模式](/zh/advanced/config-yaml#模型模式)。
 
 响应中的 `usage.input_tokens` 和 `usage.output_tokens` 会被记录，因此 System One 调用会以实际响应的模型
 （`jev-1.13.0` 或 Kev 检查点）出现在 Usage API 和控制台中。Jev 按输入 Token 计价，且不在上游模型目录中；

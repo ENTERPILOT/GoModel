@@ -25,6 +25,10 @@ type unlistedModelResolver interface {
 	ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool)
 }
 
+type modelPolicyDenier interface {
+	ModelExcludedByPolicy(selector core.ModelSelector) bool
+}
+
 // ResolveRequestModelOptions configures optional behavior of request model
 // resolution. The zero value enforces strict catalog-only resolution, as used
 // by chat, responses, and embeddings.
@@ -195,11 +199,13 @@ func ResolveRequestModelWithOptions(
 	}
 	tryResolveUnlisted()
 	if !unlistedResolved && !provider.Supports(resolvedModel) {
-		if ok, retryErr := refreshAndRetry(); retryErr != nil {
-			return nil, retryErr
-		} else if ok {
-			resolvedModel = resolvedSelector.QualifiedModel()
-			tryResolveUnlisted()
+		if denier, ok := provider.(modelPolicyDenier); !ok || !denier.ModelExcludedByPolicy(resolvedSelector) {
+			if ok, retryErr := refreshAndRetry(); retryErr != nil {
+				return nil, retryErr
+			} else if ok {
+				resolvedModel = resolvedSelector.QualifiedModel()
+				tryResolveUnlisted()
+			}
 		}
 	}
 	if !unlistedResolved && !provider.Supports(resolvedModel) {

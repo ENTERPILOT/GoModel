@@ -25,6 +25,8 @@ type jevAllowlistFixture struct {
 	handler    *Handler
 	internal   *InternalDecisionsExecutor
 	mu         sync.Mutex
+	failModels bool
+	modelCalls int
 	seenModels []string
 }
 
@@ -33,6 +35,14 @@ func newJevAllowlistFixture(t *testing.T, models []string, mode config.Configure
 	f := &jevAllowlistFixture{}
 	srv, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/v1/models": func(w http.ResponseWriter, _ *http.Request) {
+			f.mu.Lock()
+			f.modelCalls++
+			fail := f.failModels
+			f.mu.Unlock()
+			if fail {
+				http.Error(w, "upstream down", http.StatusServiceUnavailable)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"models":[{"id":"clef-2:35b-a3b"},{"id":"clef:27b"}]}`)
 		},
@@ -145,6 +155,35 @@ func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
 				} else {
 					assert.Equal(t, []string{tc.model}, f.calls())
 				}
+			})
+		}
+	})
+
+	t.Run("qualified policy-excluded model returns 404 without calling upstream /models even when down", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			models []string
+			mode   config.ConfiguredProviderModelsMode
+			filter config.ModelFilter
+		}{
+			{"allowlist", []string{"clef-2:35b-a3b"}, config.ConfiguredProviderModelsModeAllowlist, config.ModelFilter{}},
+			{"model_filter exclude", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newJevAllowlistFixture(t, tc.models, tc.mode, tc.filter)
+				f.mu.Lock()
+				f.failModels = true
+				before := f.modelCalls
+				f.mu.Unlock()
+
+				c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest("jev/clef:27b"))
+				require.NoError(t, f.handler.SystemOne(c))
+				assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
+				f.mu.Lock()
+				after := f.modelCalls
+				f.mu.Unlock()
+				assert.Equal(t, before, after, "policy rejection must not trigger an upstream /models refresh")
 			})
 		}
 	})

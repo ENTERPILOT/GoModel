@@ -230,6 +230,16 @@ func (r *Router) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSe
 	return r.caps.unlistedResolver.ResolveUnlistedModel(selector)
 }
 
+// ModelExcludedByPolicy reports whether selector is deterministically excluded
+// by the target provider's static inventory policy (allowlist or include/exclude
+// model_filter), so an on-demand catalog refresh cannot admit it.
+func (r *Router) ModelExcludedByPolicy(selector core.ModelSelector) bool {
+	if r.caps.policyDenier == nil {
+		return false
+	}
+	return r.caps.policyDenier.ModelExcludedByPolicy(selector)
+}
+
 // ProviderNamesForType lists the configured provider instance names of one
 // type, sorted, or nil when the lookup cannot enumerate its providers.
 func (r *Router) ProviderNamesForType(providerType string) []string {

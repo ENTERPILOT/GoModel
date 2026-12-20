@@ -54,6 +54,7 @@ type lookupCaps struct {
 	modelInfo               modelInfoLookup
 	selectorModelInfo       selectorModelInfoLookup
 	unlistedResolver        unlistedModelResolver
+	policyDenier            modelPolicyDenier
 	refresher               providerModelRefresher
 }
 
@@ -73,6 +74,7 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.modelInfo, _ = lookup.(modelInfoLookup)
 	caps.selectorModelInfo, _ = lookup.(selectorModelInfoLookup)
 	caps.unlistedResolver, _ = lookup.(unlistedModelResolver)
+	caps.policyDenier, _ = lookup.(modelPolicyDenier)
 	caps.refresher, _ = lookup.(providerModelRefresher)
 	return caps
 }
@@ -156,6 +158,10 @@ func (r *Router) selectorModel(selector core.ModelSelector) (info *ModelInfo, ok
 
 type unlistedModelResolver interface {
 	ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool)
+}
+
+type modelPolicyDenier interface {
+	ModelExcludedByPolicy(selector core.ModelSelector) bool
 }
 
 type providerModelRefresher interface {

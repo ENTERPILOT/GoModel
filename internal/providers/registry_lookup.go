@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/enterpilot/gomodel/config"
@@ -305,6 +306,58 @@ func (r *ModelRegistry) ResolveUnlistedModel(selector core.ModelSelector) (core.
 		return core.ModelSelector{}, "", false
 	}
 	return core.ModelSelector{Provider: providerName, Model: modelID}, r.providerTypes[provider], true
+}
+
+// ModelExcludedByPolicy reports whether a provider-qualified selector is
+// deterministically excluded by the target provider's static inventory policy
+// (an active allowlist or include/exclude model_filter patterns), so no
+// upstream /models refresh can admit it.
+func (r *ModelRegistry) ModelExcludedByPolicy(selector core.ModelSelector) bool {
+	providerSegment := strings.TrimSpace(selector.Provider)
+	modelID := strings.TrimSpace(selector.Model)
+	if providerSegment == "" || modelID == "" {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, provider := range r.providers {
+		if r.providerNames[provider] == providerSegment {
+			return r.providerForbidsModelByStaticPolicyLocked(providerSegment, modelID)
+		}
+	}
+	matchedType := false
+	for _, provider := range r.providers {
+		if r.providerTypes[provider] != providerSegment {
+			continue
+		}
+		matchedType = true
+		if !r.providerForbidsModelByStaticPolicyLocked(r.providerNames[provider], modelID) {
+			return false
+		}
+	}
+	return matchedType
+}
+
+// providerForbidsModelByStaticPolicyLocked reports whether providerName's
+// allowlist or include/exclude glob patterns unconditionally reject modelID.
+// Price-cap filters are intentionally excluded because a refresh may update
+// pricing metadata. Caller must hold r.mu.
+func (r *ModelRegistry) providerForbidsModelByStaticPolicyLocked(providerName, modelID string) bool {
+	if configured := r.configuredProviderModels[providerName]; len(configured) > 0 &&
+		r.providerModelsModeLocked(providerName) == config.ConfiguredProviderModelsModeAllowlist &&
+		!slices.Contains(configured, modelID) {
+		return true
+	}
+	if filter, filtered := r.providerModelFilters[providerName]; filtered {
+		if len(filter.include) > 0 && !matchesAnyGlob(filter.include, modelID) {
+			return true
+		}
+		if matchesAnyGlob(filter.exclude, modelID) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetProviderType returns the provider type string for the given model.

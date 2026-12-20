@@ -207,10 +207,11 @@ i powierzchnia passthrough stosują do niego [allowlistę modeli](/pl/features/u
 tak jak do każdego innego requestu.
 
 Na `/v1/systemone` i `/v1/decisions` przypięta wersja, taka jak `jev-1.13.0`,
-działa bez deklarowania, o ile skonfigurowana lista `models` (domyślnie
-`models_mode: allowlist`) lub `model_filter` nie ogranicza providera —
-passthrough (`/p/jev/...`) pomija te reguły katalogu; zobacz
-[Modele](/pl/advanced/systemone-api#modele) oraz
+działa bez deklarowania, o ile skonfigurowana lista `models` w trybie
+`allowlist` (domyślnym) lub `model_filter` nie ogranicza providera — w trybach
+`merge` i `fallback` niewymienione przypięte wersje pozostają dostępne, chyba że
+zablokuje je `model_filter`. Passthrough (`/p/jev/...`) pomija te reguły
+katalogu; zobacz [Modele](/pl/advanced/systemone-api#modele) oraz
 [Tryby modeli](/pl/advanced/config-yaml#tryby-modeli).
 
 `usage.input_tokens` i `usage.output_tokens` z odpowiedzi są zapisywane, więc

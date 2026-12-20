@@ -206,9 +206,10 @@ passthrough surface apply the caller's [model allowlist](/features/users) to
 it like any other request.
 
 On `/v1/systemone` and `/v1/decisions`, a pinned version such as `jev-1.13.0`
-works without being declared unless a configured `models` list (default
-`models_mode: allowlist`) or `model_filter` restricts the provider — passthrough
-(`/p/jev/...`) skips these inventory rules; see
+works without being declared unless a configured `models` list in `allowlist`
+mode (the default) or `model_filter` restricts the provider — in `merge` or
+`fallback` mode, unlisted pinned versions stay routable unless `model_filter`
+blocks them. Passthrough (`/p/jev/...`) skips these inventory rules; see
 [Models](/advanced/systemone-api#models) and
 [Models modes](/advanced/config-yaml#models-modes).
 

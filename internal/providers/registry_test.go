@@ -2591,6 +2591,10 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 			_, _, ok := router.ResolveUnlistedModel(sel)
 			assert.False(t, ok, sel)
 		}
+		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef:27b"}))
+		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef-2:35b-a3b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Model: "clef:27b"}))
 	})
 
 	t.Run("multiple providers stay ambiguous for bare names and instance name does not fall through", func(t *testing.T) {
@@ -2606,6 +2610,8 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 		// Naming the allowlisted instance "jev" must not fall through to type "jev" ("kev").
 		_, _, ok = registry.ResolveUnlistedModel(core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"})
 		assert.False(t, ok)
+		assert.True(t, registry.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"}))
+		assert.False(t, registry.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "jev-1.13.0"}))
 		// Naming the unrestricted instance directly succeeds.
 		got, ptype, ok := registry.ResolveUnlistedModel(core.ModelSelector{Provider: "kev", Model: "kev-4b"})
 		require.True(t, ok)
