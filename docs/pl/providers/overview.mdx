@@ -52,10 +52,12 @@ providera przypadkiem rozliczanego; pusta wartość jest ignorowana. Zobacz [Bud
 
 Każdy provider ma też nadpisanie Circuit Breakera. **Dziedzicz globalną
 wartość** używa ustawienia globalnego, **Włączony** używa Circuit Breakera dla
-tego providera, gdy globalny `failure_threshold`
-(`CIRCUIT_BREAKER_FAILURE_THRESHOLD` lub YAML `circuit_breaker.failure_threshold`)
-jest dodatni (`0` nie tworzy breakera), a **Wyłączony** wyłącza Circuit Breaker,
-więc każdy request jest próbowany. Kontrolka **Circuit Breaker** wśród pól
+tego providera, gdy jego efektywny `failure_threshold` jest dodatni (`0` nie
+tworzy breakera), a **Wyłączony** wyłącza Circuit Breaker, więc każdy request
+jest próbowany. Efektywny próg dziedziczy `CIRCUIT_BREAKER_FAILURE_THRESHOLD`
+lub YAML `resilience.circuit_breaker.failure_threshold`; providerzy YAML mogą
+go nadpisać przez `providers.<name>.resilience.circuit_breaker.failure_threshold`.
+Kontrolka **Circuit Breaker** wśród pól
 zaawansowanych formularza dashboardu oraz `circuit_breaker_enabled` w
 `PUT /admin/provider-credentials` (`true`, `false` lub `null`, aby usunąć
 nadpisanie) dotyczą tylko providerów zarządzanych w dashboardzie. Providerzy

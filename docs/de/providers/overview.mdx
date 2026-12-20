@@ -47,11 +47,13 @@ Tippfehler einen Provider nie versehentlich abrechenbar lässt; ein leerer Wert 
 
 Jeder Provider hat außerdem eine Circuit-Breaker-Überschreibung. **Globalen
 Standard übernehmen** verwendet die gatewayweite Einstellung, **Aktiviert**
-verwendet den Circuit Breaker für diesen Provider, wenn der globale
-`failure_threshold` (`CIRCUIT_BREAKER_FAILURE_THRESHOLD` oder YAML
-`circuit_breaker.failure_threshold`) positiv ist (`0` erstellt keinen Breaker),
-und **Deaktiviert** schaltet den Circuit Breaker aus, sodass jede Anfrage
-versucht wird. Das Steuerelement **Circuit Breaker** unter den erweiterten
+verwendet den Circuit Breaker für diesen Provider, wenn sein effektiver
+`failure_threshold` positiv ist (`0` erstellt keinen Breaker), und
+**Deaktiviert** schaltet den Circuit Breaker aus, sodass jede Anfrage versucht
+wird. Der effektive Schwellenwert erbt `CIRCUIT_BREAKER_FAILURE_THRESHOLD` oder
+YAML `resilience.circuit_breaker.failure_threshold`; YAML-Provider können ihn
+mit `providers.<name>.resilience.circuit_breaker.failure_threshold` überschreiben.
+Das Steuerelement **Circuit Breaker** unter den erweiterten
 Feldern des Dashboard-Formulars und `circuit_breaker_enabled` bei
 `PUT /admin/provider-credentials` (`true`, `false` oder `null`, um die
 Überschreibung zu löschen) gelten nur für im Dashboard verwaltete Provider. In

@@ -51,10 +51,12 @@ provider billable by accident; an empty value is ignored. See
 
 Each provider also has a circuit breaker override. **Inherit global default**
 uses the gateway-wide setting, **Enabled** uses the circuit breaker for this
-provider when the global `failure_threshold` (`CIRCUIT_BREAKER_FAILURE_THRESHOLD`
-or YAML `circuit_breaker.failure_threshold`) is positive (`0` creates no
+provider when its effective `failure_threshold` is positive (`0` creates no
 breaker), and **Disabled** turns the circuit breaker off so every request is
-attempted. The **Circuit breaker** control under the dashboard form's advanced
+attempted. The effective threshold inherits `CIRCUIT_BREAKER_FAILURE_THRESHOLD`
+or YAML `resilience.circuit_breaker.failure_threshold`; YAML providers can
+override it with `providers.<name>.resilience.circuit_breaker.failure_threshold`.
+The **Circuit breaker** control under the dashboard form's advanced
 fields and `circuit_breaker_enabled` on `PUT /admin/provider-credentials`
 (`true`, `false`, or `null` to clear the override) apply only to
 dashboard-managed providers. Providers declared in `config.yaml` or environment
