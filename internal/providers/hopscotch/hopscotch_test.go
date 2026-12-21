@@ -50,6 +50,62 @@ func TestListModelsKeepsChatModels(t *testing.T) {
 	assert.Equal(t, []string{"z-ai/glm-5.3", "openai-main/gpt-5.5", "org/unlabeled"}, ids)
 }
 
+func TestListModelsKeepsListingMetadata(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[
+		{"id":"z-ai/glm-5.3","object":"model","owned_by":"Zhipu AI","uniblock":{
+			"display_name":"GLM-5.3","endpoint_families":["chat_completions"],
+			"context_window_tokens":1000000,"max_output_tokens":128000,"currency_code":"USD",
+			"input_rate_thousandths":1400,"output_rate_thousandths":4400,"cache_read_rate_thousandths":260,
+			"capabilities":{"streaming":"unknown","tools":"yes","json_mode":"unknown","vision":"no","audio":"unknown"}}},
+		{"id":"org/unpriced","object":"model","uniblock":{"endpoint_families":["chat_completions"],
+			"input_rate_thousandths":null,"output_rate_thousandths":null,"capabilities":{"tools":"unknown"}}}
+	]}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+	models, err := provider.ListModels(t.Context())
+	require.NoError(t, err)
+	require.Len(t, models.Data, 2)
+
+	glm := models.Data[0].Metadata
+	require.NotNil(t, glm)
+	assert.Equal(t, "GLM-5.3", glm.DisplayName)
+	require.NotNil(t, glm.ContextWindow)
+	assert.Equal(t, 1000000, *glm.ContextWindow)
+	require.NotNil(t, glm.MaxOutputTokens)
+	assert.Equal(t, 128000, *glm.MaxOutputTokens)
+	require.NotNil(t, glm.Pricing)
+	assert.Equal(t, "USD", glm.Pricing.Currency)
+	require.NotNil(t, glm.Pricing.InputPerMtok)
+	assert.InDelta(t, 1.4, *glm.Pricing.InputPerMtok, 1e-9)
+	require.NotNil(t, glm.Pricing.OutputPerMtok)
+	assert.InDelta(t, 4.4, *glm.Pricing.OutputPerMtok, 1e-9)
+	require.NotNil(t, glm.Pricing.CachedInputPerMtok)
+	assert.InDelta(t, 0.26, *glm.Pricing.CachedInputPerMtok, 1e-9)
+	assert.Nil(t, glm.Pricing.CacheWritePerMtok)
+	assert.Equal(t, map[string]bool{"function_calling": true, "vision": false}, glm.Capabilities)
+
+	unpriced := models.Data[1].Metadata
+	require.NotNil(t, unpriced)
+	assert.Nil(t, unpriced.Pricing)
+	assert.Nil(t, unpriced.ContextWindow)
+	assert.Nil(t, unpriced.Capabilities)
+}
+
+func TestListModelsMarksMissingEndpointUnsupported(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		server, _ := providertest.JSONServer(t, status, `{"error":{"message":"not found"}}`)
+		provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+		_, err := provider.ListModels(t.Context())
+		require.Error(t, err)
+		assert.ErrorIs(t, err, core.ErrModelListingUnsupported, "status %d", status)
+	}
+
+	server, _ := providertest.JSONServer(t, http.StatusUnauthorized, `{"error":{"message":"bad key"}}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+	_, err := provider.ListModels(t.Context())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, core.ErrModelListingUnsupported)
+}
+
 func TestPassthroughKeepsPinnedModelID(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
 	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
