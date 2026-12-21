@@ -442,11 +442,12 @@ aber keinen einzelnen Provider gezielt ansprechen. Die Feinabstimmung pro
 Provider erfordert einen Block `providers.<name>.resilience:` in `config.yaml`;
 nur `resilience.circuit_breaker.enabled` akzeptiert zusätzlich
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Eine Variable ohne Suffix zielt
-auf den Provider mit dem Typnamen; eine Variable mit Suffix zielt auf den
-Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
-Variable ihn erstellen, nur wenn sie den Provider auch konfiguriert und sein
-Typ keine Basis-URL verlangt. Eine reine Breaker-Variable erstellt keinen
-Provider. Der Provider
+zuerst auf den Provider mit dem Typnamen; eine Variable mit Suffix zielt auf den
+Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider und existiert
+genau ein anderer Provider dieses Typs, wird dieser Provider anvisiert; sonst
+keiner. Eine Variable kann einen fehlenden Provider nur erstellen, wenn sie ihn
+auch konfiguriert und eine benötigte Basis-URL angibt. Eine reine
+Breaker-Variable erstellt keinen Provider. Der Provider
 bleibt erhalten, wenn sein Typ keyless erlaubt, sein API-Schlüssel gesetzt ist
 oder er Workload Identity verwendet. Vertex-Provider bleiben außerdem mit
 Basis-URL oder Projekt-/Standortpaar erhalten, wenn sie ADC verwenden, oder bei

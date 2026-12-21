@@ -229,9 +229,10 @@ differently named YAML provider, a bare variable only fills fields not set in
 YAML. If multiple same-type YAML providers exist and none is named after its
 type, the bare variable applies to none and GoModel logs a warning; a suffixed
 variable targets the provider named `<type>-<suffix>`. A bare variable targets
-the provider named after the type. If that provider is absent, the variable can
-create it only when it also configures the provider and its type does not
-require a base URL. A breaker-only variable never creates a provider.
+the provider named after the type; if that provider is absent and exactly one
+other provider of the type exists, it targets that provider instead. A variable
+can create an absent provider only when it also configures it and supplies a
+base URL when required. A breaker-only variable never creates a provider.
 The provider is retained when its type permits keyless configuration, its API
 key is configured, or it uses workload identity. Vertex providers are also
 retained with a base URL or project/location pair when using ADC, or when

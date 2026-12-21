@@ -322,10 +322,12 @@ providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
 provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
 wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna bez sufiksu dotyczy
-providera o nazwie typu; zmienna z sufiksem dotyczy providera o nazwie
-`<type>-<suffix>`; gdy taki provider nie istnieje, zmienna może go utworzyć
-tylko wtedy, gdy dodatkowo konfiguruje providera i jego typ nie wymaga base
-URL. Sama zmienna breakera nie tworzy providera. Provider pozostaje
+najpierw providera o nazwie typu; zmienna z sufiksem dotyczy providera o nazwie
+`<type>-<suffix>`. Gdy taki provider nie istnieje i dokładnie jeden inny
+provider tego typu istnieje, zmienna dotyczy tego providera; w przeciwnym razie
+żadnego. Zmienna może utworzyć nieistniejącego providera tylko wtedy, gdy
+dodatkowo go konfiguruje i podaje base URL, jeśli jest wymagany. Sama zmienna
+breakera nie tworzy providera. Provider pozostaje
 w konfiguracji, jeśli jego typ pozwala na pracę bez klucza, jego klucz API jest
 ustawiony albo provider używa workload identity. Providerzy Vertex są również
 zachowywani z base URL lub parą projekt/lokalizacja przy użyciu ADC albo z
