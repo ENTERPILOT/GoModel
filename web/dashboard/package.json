@@ -12,16 +12,16 @@
   },
   "dependencies": {
     "chart.js": "^4.6.3",
-    "lucide": "^1.88.0",
-    "svelte": "^5.60.2"
+    "lucide": "^1.91.0",
+    "svelte": "^5.61.0"
   },
   "devDependencies": {
-    "@inlang/paraglide-js": "^3.5.0",
-    "@inlang/plugin-m-function-matcher": "^2.4.5",
-    "@inlang/plugin-message-format": "^4.6.3",
+    "@inlang/paraglide-js": "^3.5.1",
+    "@inlang/plugin-m-function-matcher": "^2.4.6",
+    "@inlang/plugin-message-format": "^4.6.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "svelte-check": "^4.7.9",
+    "svelte-check": "^4.8.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.3"
   }
 }
