@@ -181,13 +181,15 @@ support, not every individual model capability exposed by an upstream provider.
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
 - **Cortecs** — set `CORTECS_API_KEY` to a [Cortecs](https://cortecs.ai) API key.
   GoModel discovers chat, embedding, image, speech, and transcription models
-  from the Models API at `https://api.cortecs.ai/v1/models` (the API lists
-  instruction models by default, so GoModel also queries the Embedding,
-  Image-Gen, Image-Edit, Speech, and Transcription tags and requests USD
-  prices). Chat and embeddings use the OpenAI-compatible routes, `/v1/responses`
-  is forwarded to Cortecs' native `/responses` endpoint, images and audio use
-  the OpenAI-compatible `/v1/images/*` and `/v1/audio/*` routes, and opaque
-  requests can be forwarded through passthrough. Files and batches are not
+  from the Models API at `https://api.cortecs.ai/v1/models` by default; setting
+  `CORTECS_BASE_URL` changes the base URL and GoModel queries its corresponding
+  `/models` endpoint. The API lists instruction models by default, so GoModel
+  also queries the Embedding, Image-Gen, Image-Edit, Speech, and Transcription
+  tags and requests USD prices. Chat and embeddings use the OpenAI-compatible
+  routes, `/v1/responses` is forwarded to Cortecs' native `/responses`
+  endpoint, and images and audio use the OpenAI-compatible `/v1/images/*` and
+  `/v1/audio/*` routes. Passthrough support requires explicitly opting in by
+  adding `cortecs` to `ENABLED_PASSTHROUGH_PROVIDERS`. Files and batches are not
   supported.
 - **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
   (created at https://cloud.atlara.ai). Atlara is a local-first,

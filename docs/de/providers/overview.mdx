@@ -172,13 +172,15 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   `OpenAI-Project: team/project` an `/p/coreweave/chat/completions`. Siehe
   [Passthrough-Zugriff](/de/features/passthrough-api#zugriffskontrolle).
 - **Cortecs** – Setze `CORTECS_API_KEY` auf einen [Cortecs](https://cortecs.ai)-API-Key.
-  GoModel ermittelt Chat-, Embedding-, Bild-, Sprach- und Transkriptionsmodelle über die Models-API unter
-  `https://api.cortecs.ai/v1/models` (die API listet standardmäßig Instruction-Modelle, daher fragt GoModel
-  zusätzlich die Tags Embedding, Image-Gen, Image-Edit, Speech und Transcription ab und fordert Preise in
-  USD an). Chat und Embeddings verwenden die OpenAI-kompatiblen Routen, `/v1/responses` wird an Cortecs'
-  natives `/responses` weitergeleitet, Bilder und Audio verwenden die OpenAI-kompatiblen Routen
-  `/v1/images/*` und `/v1/audio/*`, und undurchsichtige Requests können über Passthrough weitergeleitet
-  werden. Files und Batches werden nicht unterstützt.
+  GoModel ermittelt Chat-, Embedding-, Bild-, Sprach- und Transkriptionsmodelle über die Models-API
+  standardmäßig unter `https://api.cortecs.ai/v1/models`; mit `CORTECS_BASE_URL` ändert sich die
+  Base-URL und GoModel verwendet den entsprechenden `/models`-Endpunkt. Die API listet standardmäßig
+  Instruction-Modelle, daher fragt GoModel zusätzlich die Tags Embedding, Image-Gen, Image-Edit,
+  Speech und Transcription ab und fordert Preise in USD an. Chat und Embeddings verwenden die
+  OpenAI-kompatiblen Routen, `/v1/responses` wird an Cortecs' natives `/responses` weitergeleitet,
+  und Bilder und Audio verwenden die OpenAI-kompatiblen Routen `/v1/images/*` und `/v1/audio/*`.
+  Passthrough-Unterstützung erfordert ein ausdrückliches Opt-in, indem `cortecs` zu
+  `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Files und Batches werden nicht unterstützt.
 - **Atlara** – Setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
   (erstellt unter https://cloud.atlara.ai). Atlara ist eine lokale-first, OpenAI-kompatible API: Die
   Atlara-Desktop-App läuft mit offenen Modellen auf dem eigenen Computer, und dieselbe API bedient

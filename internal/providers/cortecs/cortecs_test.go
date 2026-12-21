@@ -178,7 +178,7 @@ func TestPassthrough_ForwardsOpaqueRequest(t *testing.T) {
 		Method:   http.MethodPost,
 		Endpoint: "chat/completions?trace=true",
 		Body:     io.NopCloser(strings.NewReader(`{"model":"gpt-oss-120b"}`)),
-		Headers:  http.Header{"Content-Type": {"application/json"}},
+		Headers:  http.Header{"Content-Type": {"application/json"}, "X-Cortecs-Test": {"kept"}},
 	})
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -190,4 +190,7 @@ func TestPassthrough_ForwardsOpaqueRequest(t *testing.T) {
 	assert.Equal(t, "/chat/completions", req.Path)
 	assert.Equal(t, "true", req.Query.Get("trace"))
 	assert.Equal(t, "Bearer cortecs-key", req.Header.Get("Authorization"))
+	assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
+	assert.Equal(t, "kept", req.Header.Get("X-Cortecs-Test"))
+	assert.Equal(t, `{"model":"gpt-oss-120b"}`, string(req.Body))
 }

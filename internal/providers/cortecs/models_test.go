@@ -78,11 +78,12 @@ func TestListModels_CollectsTagsAndPreservesMetadata(t *testing.T) {
 		}
 	}
 
+	require.Len(t, resp.Data, 5, "the image model listed under two tags must be merged once")
 	byID := map[string]core.Model{}
 	for _, model := range resp.Data {
 		byID[model.ID] = model
 	}
-	require.Len(t, byID, 5, "the image model listed under two tags must be merged once")
+	require.Len(t, byID, 5)
 
 	chat := byID["gpt-oss-120b"]
 	require.NotNil(t, chat.Metadata)
@@ -99,15 +100,20 @@ func TestListModels_CollectsTagsAndPreservesMetadata(t *testing.T) {
 	assert.True(t, chat.Metadata.Capabilities["vision"])
 	require.NotNil(t, chat.Metadata.Pricing)
 	assert.Equal(t, "USD", chat.Metadata.Pricing.Currency)
+	require.NotNil(t, chat.Metadata.Pricing.InputPerMtok)
 	assert.Equal(t, 0.2, *chat.Metadata.Pricing.InputPerMtok)
+	require.NotNil(t, chat.Metadata.Pricing.OutputPerMtok)
 	assert.Equal(t, 0.8, *chat.Metadata.Pricing.OutputPerMtok)
+	require.NotNil(t, chat.Metadata.Pricing.CachedInputPerMtok)
 	assert.Equal(t, 0.04, *chat.Metadata.Pricing.CachedInputPerMtok)
+	require.NotNil(t, chat.Metadata.Pricing.CacheWritePerMtok)
 	assert.Equal(t, 0.25, *chat.Metadata.Pricing.CacheWritePerMtok)
 
 	embedding := byID["bge-m3"]
 	require.NotNil(t, embedding.Metadata)
 	assert.Equal(t, []string{"embedding"}, embedding.Metadata.Modes)
 	require.NotNil(t, embedding.Metadata.Pricing)
+	require.NotNil(t, embedding.Metadata.Pricing.InputPerMtok)
 	assert.Equal(t, 0.03, *embedding.Metadata.Pricing.InputPerMtok)
 	require.NotNil(t, embedding.Metadata.Pricing.OutputPerMtok)
 	assert.Equal(t, 0.0, *embedding.Metadata.Pricing.OutputPerMtok)

@@ -170,13 +170,15 @@ przez providera upstream.
   Obsługiwane formaty audio i modele speech-to-text opisuje
   [przewodnik ElevenLabs](/pl/providers/elevenlabs).
 - **Cortecs** – ustaw `CORTECS_API_KEY` na klucz API [Cortecs](https://cortecs.ai). GoModel
-  wykrywa modele czatu, embeddingów, obrazów, mowy i transkrypcji z Models API pod
-  `https://api.cortecs.ai/v1/models` (API domyślnie zwraca modele instrukcji, więc GoModel
+  wykrywa modele czatu, embeddingów, obrazów, mowy i transkrypcji z Models API domyślnie pod
+  `https://api.cortecs.ai/v1/models`; ustawienie `CORTECS_BASE_URL` zmienia bazowy URL, a GoModel
+  odpytuje odpowiadający mu endpoint `/models`. API domyślnie zwraca modele instrukcji, więc GoModel
   dodatkowo odpytuje tagi Embedding, Image-Gen, Image-Edit, Speech i Transcription i prosi
-  o ceny w USD). Czat i embeddingi korzystają z tras kompatybilnych z OpenAI, `/v1/responses`
-  jest przekazywane do natywnego endpointu `/responses` Cortecs, obrazy i audio korzystają
-  z tras `/v1/images/*` i `/v1/audio/*` kompatybilnych z OpenAI, a nieprzezroczyste requesty
-  mogą być przekazywane przez passthrough. Pliki i batche nie są obsługiwane.
+  o ceny w USD. Czat i embeddingi korzystają z tras kompatybilnych z OpenAI, `/v1/responses`
+  jest przekazywane do natywnego endpointu `/responses` Cortecs, a obrazy i audio korzystają
+  z tras `/v1/images/*` i `/v1/audio/*` kompatybilnych z OpenAI. Obsługa passthrough wymaga
+  jawnego włączenia przez dodanie `cortecs` do `ENABLED_PASSTHROUGH_PROVIDERS`. Pliki i batche
+  nie są obsługiwane.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint
