@@ -138,8 +138,7 @@ func TestAdaptChatRequest_DoesNotMutateCallerRequest(t *testing.T) {
 	extra := core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
 		"x_trace": json.RawMessage(`"keep"`),
 	})
-	extraSnapshot, err := json.Marshal(extra)
-	require.NoError(t, err)
+	extraSnapshot := core.CloneUnknownJSONFields(extra)
 	req := &core.ChatRequest{
 		Model:       "zai-org/GLM-5.3-Flash",
 		Reasoning:   reasoning,
@@ -155,9 +154,8 @@ func TestAdaptChatRequest_DoesNotMutateCallerRequest(t *testing.T) {
 
 	require.Same(t, reasoning, req.Reasoning)
 	assert.Equal(t, reasoningSnapshot, *req.Reasoning)
-	receivedExtra, err := json.Marshal(req.ExtraFields)
-	require.NoError(t, err)
-	assert.JSONEq(t, string(extraSnapshot), string(receivedExtra))
+	assert.Equal(t, extraSnapshot, req.ExtraFields)
+	assert.Equal(t, `"keep"`, string(req.ExtraFields.Lookup("x_trace")))
 }
 
 func TestAdaptChatRequest_NilRequest(t *testing.T) {

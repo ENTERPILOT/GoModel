@@ -177,9 +177,9 @@ przez providera upstream.
   Czat, streaming i embeddingi korzystają z tras kompatybilnych z OpenAI, a requesty
   `/v1/responses` są tłumaczone przez chat completions. Obsługa passthrough wymaga jawnego
   włączenia przez dodanie `entrim` do `ENABLED_PASSTHROUGH_PROVIDERS`. Effort reasoning jest
-  wysyłany jako najwyższego poziomu `reasoning_effort` Entrim: `none` i `minimal` są mapowane na
-  `low`, `medium` pozostaje bez zmian, `xhigh` i `max` są mapowane na `high`, a pozostałe wartości
-  są przekazywane po obcięciu białych znaków i zamianie na małe litery.
+  wysyłany jako `reasoning_effort` na najwyższym poziomie requestu Entrim: `none` i `minimal` są
+  mapowane na `low`, `medium` pozostaje bez zmian, `xhigh` i `max` są mapowane na `high`, a
+  pozostałe wartości są przekazywane po obcięciu białych znaków i zamianie na małe litery.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint
