@@ -141,7 +141,11 @@ jobs:
         run: make test-dashboard
 
       - name: Check dashboard sources
-        run: cd web/dashboard && npx svelte-check --tsconfig ./jsconfig.json
+        run: cd web/dashboard && npm run check
+
+      - name: Experimental tsc-rs check
+        run: cd web/dashboard && npm run check:tsc-rs
+        continue-on-error: true
 
       - name: Build dashboard
         run: cd web/dashboard && npm run build
