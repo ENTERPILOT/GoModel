@@ -56,6 +56,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"deepinfra": {
 		DefaultBaseURL: "https://api.deepinfra.com/v1/openai",
 	},
+	"cortecs": {
+		DefaultBaseURL: "https://api.cortecs.ai/v1",
+	},
 	"nvidia-nim": {
 		DefaultBaseURL: "https://integrate.api.nvidia.com/v1",
 	},
@@ -787,6 +790,7 @@ func TestApplyProviderEnvVars_DiscoversTypeFromAPIKeyWithDefaultBaseURL(t *testi
 		{providerType: "deepseek", envVar: "DEEPSEEK_API_KEY", apiKey: "deepseek-key"},
 		{providerType: "chutes", envVar: "CHUTES_API_KEY", apiKey: "cpk_test"},
 		{providerType: "deepinfra", envVar: "DEEPINFRA_API_KEY", apiKey: "deepinfra-key"},
+		{providerType: "cortecs", envVar: "CORTECS_API_KEY", apiKey: "cortecs-key"},
 		{providerType: "nvidia-nim", envVar: "NVIDIA_NIM_API_KEY", apiKey: "nvapi-test"},
 		{providerType: "together", envVar: "TOGETHER_API_KEY", apiKey: "together-key"},
 		{providerType: "aimlapi", envVar: "AIMLAPI_API_KEY", apiKey: "aiml-test-key"},

@@ -17,6 +17,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/chutes"
 	"github.com/enterpilot/gomodel/internal/providers/cohere"
 	"github.com/enterpilot/gomodel/internal/providers/coreweave"
+	"github.com/enterpilot/gomodel/internal/providers/cortecs"
 	"github.com/enterpilot/gomodel/internal/providers/deepinfra"
 	"github.com/enterpilot/gomodel/internal/providers/deepseek"
 	"github.com/enterpilot/gomodel/internal/providers/edenai"
@@ -75,6 +76,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(chutes.Registration)
 	factory.Add(cohere.Registration)
 	factory.Add(coreweave.Registration)
+	factory.Add(cortecs.Registration)
 	factory.Add(deepinfra.Registration)
 	factory.Add(deepseek.Registration)
 	factory.Add(edenai.Registration)
