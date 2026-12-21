@@ -322,10 +322,10 @@ providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
 provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
 wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna bez sufiksu dotyczy
-najpierw providera o nazwie typu; zmienna z sufiksem dotyczy providera o nazwie
-`<type>-<suffix>`. Gdy taki provider nie istnieje i dokładnie jeden inny
-provider tego typu istnieje, zmienna dotyczy tego providera; w przeciwnym razie
-żadnego. Zmienna może utworzyć nieistniejącego providera tylko wtedy, gdy
+najpierw providera o nazwie typu; jeśli ten nie istnieje i istnieje dokładnie
+jeden inny provider tego typu, dotyczy tego providera; w przeciwnym razie
+żadnego. Zmienna z sufiksem dotyczy providera o nazwie `<type>-<suffix>` i nie
+ma fallbacku. Zmienna może utworzyć nieistniejącego providera tylko wtedy, gdy
 dodatkowo go konfiguruje i podaje base URL, jeśli jest wymagany. Sama zmienna
 breakera nie tworzy providera. Provider pozostaje
 w konfiguracji, jeśli jego typ pozwala na pracę bez klucza, jego klucz API jest
