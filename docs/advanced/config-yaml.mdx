@@ -405,20 +405,18 @@ global default for all providers but cannot target a single provider.
 Per-provider tuning requires a `providers.<name>.resilience:` block in
 `config.yaml`, except for `resilience.circuit_breaker.enabled`, which also
 accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A bare variable targets
-the provider named after the type; if that provider is absent and exactly one
-other provider of the type exists, it targets that provider instead. A suffixed
-variable targets the provider named `<type>-<suffix>` and has no fallback. A
-variable can create an absent provider only when it also configures it and
-supplies a base URL when required. A breaker-only variable never creates a
-provider. The provider is
+the provider named after the type when it has the expected type. If that name is
+absent or belongs to a provider of another type and exactly one other provider
+of the type exists, it targets that provider instead. A suffixed variable
+targets the provider named `<type>-<suffix>` and has no fallback. A variable can
+create an absent provider only when it also configures it and supplies a base
+URL when required. A breaker-only variable can update an existing provider even
+when its type requires an API key, but it cannot create one. The provider is
 retained when its type permits keyless configuration, its API key is
 configured, or it uses workload identity. Vertex providers are also retained
 with a base URL or project/location pair when using ADC, or when
 service-account authentication also sets `SERVICE_ACCOUNT_FILE`,
-`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`. For other key-requiring
-types, a breaker-only variable has no
-effect. If the name belongs to a provider of a different type, the variable is
-ignored.
+`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`.
 
 ### Partial YAML leaves the rest at defaults
 

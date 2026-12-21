@@ -229,19 +229,18 @@ differently named YAML provider, a bare variable only fills fields not set in
 YAML. If multiple same-type YAML providers exist and none is named after its
 type, the bare variable applies to none and GoModel logs a warning; a suffixed
 variable targets the provider named `<type>-<suffix>` and has no fallback. A
-bare variable targets the provider named after the type; if that provider is
-absent and exactly one other provider of the type exists, it targets that
-provider instead. A variable can create an absent provider only when it also
-configures it and supplies a base URL when required. A breaker-only variable
-never creates a provider.
+bare variable targets the provider named after the type when it has the expected
+type. If that name is absent or belongs to a provider of another type and
+exactly one other provider of the type exists, it targets that provider instead.
+A variable can create an absent provider only when it also configures it and
+supplies a base URL when required. A breaker-only variable can update an
+existing provider even when its type requires an API key, but it cannot create
+one.
 The provider is retained when its type permits keyless configuration, its API
 key is configured, or it uses workload identity. Vertex providers are also
 retained with a base URL or project/location pair when using ADC, or when
 service-account authentication also sets `SERVICE_ACCOUNT_FILE`,
-`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`. For other key-requiring
-types, a breaker-only
-variable has no effect. If the name belongs to a provider of a different type,
-the variable is ignored.
+`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`.
 Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid literal
 values fail startup. Secret references (`${...}`) are resolved only when the
 override applies, so an ignored variable's reference is not resolved.

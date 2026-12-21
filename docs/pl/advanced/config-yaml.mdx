@@ -322,19 +322,19 @@ providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
 provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
 wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
 `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna bez sufiksu dotyczy
-najpierw providera o nazwie typu; jeśli ten nie istnieje i istnieje dokładnie
-jeden inny provider tego typu, dotyczy tego providera; w przeciwnym razie
-żadnego. Zmienna z sufiksem dotyczy providera o nazwie `<type>-<suffix>` i nie
+providera o nazwie typu, jeśli ma on oczekiwany typ. Jeśli ta nazwa nie istnieje
+albo należy do providera innego typu i istnieje dokładnie jeden inny provider
+tego typu, dotyczy tego providera. Zmienna z sufiksem dotyczy providera o nazwie
+`<type>-<suffix>` i nie
 ma fallbacku. Zmienna może utworzyć nieistniejącego providera tylko wtedy, gdy
 dodatkowo go konfiguruje i podaje base URL, jeśli jest wymagany. Sama zmienna
-breakera nie tworzy providera. Provider pozostaje
-w konfiguracji, jeśli jego typ pozwala na pracę bez klucza, jego klucz API jest
-ustawiony albo provider używa workload identity. Providerzy Vertex są również
+breakera może aktualizować istniejącego providera, nawet jeśli jego typ wymaga
+klucza API, ale nie tworzy go. Provider pozostaje w konfiguracji, jeśli jego typ
+pozwala na pracę bez klucza, jego klucz API jest ustawiony albo provider używa
+workload identity. Providerzy Vertex są również
 zachowywani z base URL lub parą projekt/lokalizacja przy użyciu ADC albo z
 uwierzytelnianiem konta usługi, gdy ustawione są także `SERVICE_ACCOUNT_FILE`,
-`SERVICE_ACCOUNT_JSON` lub `SERVICE_ACCOUNT_JSON_BASE64`. Dla innych typów wymagających klucza sama zmienna breakera
-nic nie zmienia. Jeśli nazwa należy do providera innego typu, zmienna jest
-ignorowana.
+`SERVICE_ACCOUNT_JSON` lub `SERVICE_ACCOUNT_JSON_BASE64`.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 
