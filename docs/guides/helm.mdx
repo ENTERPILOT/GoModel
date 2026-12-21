@@ -1,0 +1,92 @@
+---
+title: "Kubernetes & Helm Chart"
+sidebarTitle: "Helm Chart"
+description: "Deploy GoModel on Kubernetes using the official Helm chart: quick install, secrets, multi-replica storage, Ingress, Gateway API, and Prometheus metrics."
+icon: "ship"
+keywords: ["helm", "helm chart", "helmchart", "kubernetes", "k8s", "values.yaml", "Ingress", "HTTPRoute", "ServiceMonitor"]
+---
+
+Deploy GoModel on Kubernetes with the official Helm chart in the repository's [`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) directory ([`Chart.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/Chart.yaml), [`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml), [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md)).
+
+## Quick start
+
+Clone the repository and install the chart from `./helm`:
+
+```bash
+git clone https://github.com/ENTERPILOT/GoModel.git
+cd GoModel
+
+helm install gomodel ./helm -n gomodel --create-namespace \
+  --set secretEnv.GOMODEL_MASTER_KEY=change-me \
+  --set secretEnv.OPENAI_API_KEY=sk-...
+```
+
+Verify the release (`kubectl port-forward` blocks the shell, so run `curl` in a second terminal):
+
+```bash
+helm test gomodel -n gomodel
+kubectl -n gomodel port-forward svc/gomodel 8080:8080
+```
+
+```bash
+curl -H "Authorization: Bearer change-me" http://127.0.0.1:8080/v1/models
+```
+
+By default, the chart runs one non-root pod (UID `65532`) with a read-only root filesystem, SQLite on a `1Gi` PVC at `/app/data`, liveness/readiness probes on `/health` and `/health/ready`, and Prometheus metrics on `/metrics`.
+
+## Configuration and secrets
+
+Map [GoModel environment variables](/advanced/configuration) into `env` (ConfigMap) or `secretEnv` (Secret), or load an existing Kubernetes Secret with `extraEnvFrom`. `PORT` is set to `8080` by the chart, while `STORAGE_TYPE` and `METRICS_ENABLED` are managed by `storage.type` and `metrics.enabled` — all three are rejected in `env`/`secretEnv` and should not be set via `extraEnvFrom` or `extraEnv`.
+
+```yaml values.yaml
+env:
+  LOG_LEVEL: info
+  REDIS_URL: redis://redis:6379
+
+extraEnvFrom:
+  - secretRef:
+      name: gomodel-keys # keys: GOMODEL_MASTER_KEY, OPENAI_API_KEY, ...
+```
+
+To mount a [`config.yaml`](/advanced/config-yaml) file, set inline `config` or point `existingConfigMap` at a ConfigMap containing a `config.yaml` key.
+
+## Multi-replica storage
+
+SQLite is per pod, so the chart refuses `replicaCount > 1` or `autoscaling.enabled: true` until you switch `storage.type` to `postgresql` or `mongodb`:
+
+```yaml values.yaml
+replicaCount: 3
+storage:
+  type: postgresql
+  url: postgres://gomodel:secret@postgresql:5432/gomodel
+```
+
+<Note>
+  `storage.url` is stored in the chart Secret. If your database URL already lives in a Secret, load `POSTGRES_URL` or `MONGODB_URL` via `extraEnvFrom` and leave `storage.url` empty.
+</Note>
+
+## Exposing the gateway
+
+Enable either standard **Ingress** (`ingress.enabled: true`) or Gateway API **HTTPRoute** (`httpRoute.enabled: true` with `httpRoute.parentRefs`). If you serve under a path prefix, set `env.BASE_PATH` — probes, metrics, and HTTPRoute paths follow automatically.
+
+<Warning>
+  An Ingress or HTTPRoute on `/` also exposes `/metrics` without authentication by default. Set `env.METRICS_REQUIRE_AUTH: "true"` or exclude `/metrics` at the ingress.
+</Warning>
+
+For pod-to-pod HTTPS, see [Native TLS](/guides/production#native-tls).
+
+## Key values
+
+| Value | Default | Description |
+| --- | --- | --- |
+| `replicaCount` | `1` | Pod count (`> 1` requires `postgresql` or `mongodb`). |
+| `env` / `secretEnv` | `{}` | Plain (ConfigMap) and secret (Secret) env vars. |
+| `extraEnvFrom` | `[]` | Existing Secrets or ConfigMaps loaded as env vars. |
+| `config` / `existingConfigMap` | `""` | Inline `config.yaml` or existing ConfigMap name. |
+| `storage.type` | `sqlite` | `sqlite`, `postgresql`, or `mongodb`. |
+| `persistence.size` | `1Gi` | PVC size for SQLite (`/app/data`). |
+| `metrics.serviceMonitor.enabled` | `false` | Create a Prometheus Operator `ServiceMonitor`. |
+| `serviceAccount.annotations` | `{}` | Cloud IAM annotations (IRSA / Workload Identity). |
+| `terminationGracePeriodSeconds` | `45` | Covers GoModel's 30s graceful teardown. |
+
+See [`helm/values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml) and [`helm/README.md`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/README.md) for the full list of values and upgrade notes.

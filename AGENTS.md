@@ -73,6 +73,14 @@ Documentation in `docs/` directory is Mintlify based. It should be concise, prac
 
 Show defaults, explain when to change them, and include minimal examples when useful.
 
+## Localization
+
+Search applicable ADRs before changing docs, dashboard strings, or translated
+content. Follow the relevant language ADR; otherwise use best effort while
+preserving technical content. Update every affected locale in the same PR as
+the feature or source-text change, including its dashboard catalog, so available
+translations remain synchronized.
+
 ## Commit and PR Format
 
 Use Conventional Commits for commit subjects and PR titles:

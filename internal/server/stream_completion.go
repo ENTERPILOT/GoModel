@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/goccy/go-json"
 	"github.com/tidwall/gjson"
@@ -17,11 +18,20 @@ const (
 	// maxGuardLineBytes caps how much of one SSE line the completion guard
 	// parses as JSON.
 	maxGuardLineBytes = 64 * 1024
+	// defaultGuardLineCap is the initial pooled line buffer capacity.
+	defaultGuardLineCap = 4 * 1024
 	// guardEdgeBytes is how much of each end of a longer line is kept to
 	// classify it: a large final chat chunk or a response.completed event
 	// that carries the whole response.
 	guardEdgeBytes = 4 * 1024
 )
+
+var completionGuardLinePool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 0, defaultGuardLineCap)
+		return &buf
+	},
+}
 
 // Terminal markers of a payload too long to parse. Quotes escaped inside
 // string content never match them.
@@ -70,12 +80,42 @@ type completionGuard struct {
 	kind streamKind
 	// line holds the current line, or only its first guardEdgeBytes once
 	// longLine is set; tail then holds its last guardEdgeBytes.
-	line      []byte
-	tail      []byte
-	longLine  bool
-	completed bool
-	errEvent  []byte
-	endErr    error
+	line       []byte
+	linePooled *[]byte
+	tail       []byte
+	longLine   bool
+	completed  bool
+	errEvent   []byte
+	endErr     error
+}
+
+func (g *completionGuard) ensureLineBuffer() {
+	if g.linePooled != nil || g.line != nil {
+		return
+	}
+	pooled := completionGuardLinePool.Get().(*[]byte)
+	g.linePooled = pooled
+	g.line = (*pooled)[:0]
+}
+
+func (g *completionGuard) releaseBuffers() {
+	if g.linePooled != nil {
+		pooled := g.linePooled
+		g.linePooled = nil
+		if cap(g.line) > 0 && cap(g.line) <= maxGuardLineBytes {
+			*pooled = g.line[:0]
+		} else {
+			*pooled = (*pooled)[:0]
+		}
+		completionGuardLinePool.Put(pooled)
+	}
+	g.line = nil
+	g.tail = nil
+}
+
+func (g *completionGuard) Close() error {
+	g.releaseBuffers()
+	return g.ReadCloser.Close()
 }
 
 func (g *completionGuard) Read(p []byte) (int, error) {
@@ -97,6 +137,7 @@ func (g *completionGuard) Read(p []byte) (int, error) {
 	}
 	// A final line without its newline still counts.
 	g.classifyLine()
+	g.releaseBuffers()
 	if g.completed {
 		return n, err
 	}
@@ -123,6 +164,7 @@ func (g *completionGuard) appendLine(part []byte) {
 		g.keepTail(part)
 		return
 	}
+	g.ensureLineBuffer()
 	if len(g.line)+len(part) <= maxGuardLineBytes {
 		g.line = append(g.line, part...)
 		return
@@ -154,9 +196,12 @@ func (g *completionGuard) classifyLine() {
 	payload = bytes.TrimSpace(payload)
 	if long {
 		g.completed = isTerminalLongPayload(g.kind, payload, tail)
-		return
+	} else {
+		g.completed = isTerminalPayload(g.kind, payload)
 	}
-	g.completed = isTerminalPayload(g.kind, payload)
+	if g.completed {
+		g.releaseBuffers()
+	}
 }
 
 // isTerminalPayload reports whether one SSE data payload ends the stream: the

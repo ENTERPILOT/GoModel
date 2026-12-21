@@ -89,6 +89,7 @@ type Config struct {
 	BodySizeLimit                   string                                 // Max request body size (e.g., "10M", "1024K")
 	StreamStallTimeout              time.Duration                          // Max time one response write on a model route waits for the client to read; 0 disables
 	PprofEnabled                    bool                                   // Whether to expose debug profiling routes at /debug/pprof/*
+	AccessLogEnabled                bool                                   // Emit per-request HTTP access logs to stdout (default: false)
 	RequestLogger                   requestlog.LoggerInterface             // Optional: Request logger for request/response logging
 	RequestLogReader                requestlog.Reader                      // Optional: request log lookup used for dashboard interaction continuations
 	UsageLogger                     usage.LoggerInterface                  // Optional: Usage logger for token tracking
@@ -359,44 +360,47 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 			e.Use(m)
 		}
 	}
-	// Access logger (Echo's RequestLogger) with optional filtering for model-only interactions
-	if cfg != nil && cfg.LogOnlyModelInteractions {
-		e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
-			Skipper: func(c *echo.Context) bool {
-				return !core.IsModelInteractionPath(c.Request().URL.Path)
-			},
-			LogStatus:        true,
-			LogURI:           true,
-			LogMethod:        true,
-			LogLatency:       true,
-			LogProtocol:      true,
-			LogRemoteIP:      true,
-			LogHost:          true,
-			LogURIPath:       true,
-			LogUserAgent:     true,
-			LogRequestID:     true,
-			LogContentLength: true,
-			LogResponseSize:  true,
-			// LogAttrs with typed attrs: slog.Info's variadic ...any would box
-			// every value (an allocation each) on every model request.
-			LogValuesFunc: func(c *echo.Context, v middleware.RequestLoggerValues) error {
-				slog.LogAttrs(context.Background(), slog.LevelInfo, "REQUEST",
-					slog.String("method", v.Method),
-					slog.String("uri", v.URI),
-					slog.Int("status", v.Status),
-					slog.String("latency", v.Latency.String()),
-					slog.String("host", v.Host),
-					slog.String("bytes_in", v.ContentLength),
-					slog.Int64("bytes_out", v.ResponseSize),
-					slog.String("user_agent", v.UserAgent),
-					slog.String("remote_ip", v.RemoteIP),
-					slog.String("request_id", v.RequestID),
-				)
-				return nil
-			},
-		}))
-	} else {
-		e.Use(middleware.RequestLogger())
+	// Access logger (Echo's RequestLogger) is opt-in (ACCESS_LOG_ENABLED=true)
+	// to avoid per-request stdout formatting and I/O overhead on the hot path.
+	if cfg != nil && cfg.AccessLogEnabled {
+		if cfg.LogOnlyModelInteractions {
+			e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
+				Skipper: func(c *echo.Context) bool {
+					return !core.IsModelInteractionPath(c.Request().URL.Path)
+				},
+				LogStatus:        true,
+				LogURI:           true,
+				LogMethod:        true,
+				LogLatency:       true,
+				LogProtocol:      true,
+				LogRemoteIP:      true,
+				LogHost:          true,
+				LogURIPath:       true,
+				LogUserAgent:     true,
+				LogRequestID:     true,
+				LogContentLength: true,
+				LogResponseSize:  true,
+				// LogAttrs with typed attrs: slog.Info's variadic ...any would box
+				// every value (an allocation each) on every model request.
+				LogValuesFunc: func(c *echo.Context, v middleware.RequestLoggerValues) error {
+					slog.LogAttrs(context.Background(), slog.LevelInfo, "REQUEST",
+						slog.String("method", v.Method),
+						slog.String("uri", v.URI),
+						slog.Int("status", v.Status),
+						slog.String("latency", v.Latency.String()),
+						slog.String("host", v.Host),
+						slog.String("bytes_in", v.ContentLength),
+						slog.Int64("bytes_out", v.ResponseSize),
+						slog.String("user_agent", v.UserAgent),
+						slog.String("remote_ip", v.RemoteIP),
+						slog.String("request_id", v.RequestID),
+					)
+					return nil
+				},
+			}))
+		} else {
+			e.Use(middleware.RequestLogger())
+		}
 	}
 	// Body size limit (default: 10MB)
 	bodySizeLimit := "10M"

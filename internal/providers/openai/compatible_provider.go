@@ -583,6 +583,7 @@ func (p *CompatibleProvider) Passthrough(ctx context.Context, req *core.Passthro
 		Stream:          req.Stream,
 		StreamUncertain: req.StreamUncertain,
 		RawBodyReader:   req.Body,
+		RawBodyLength:   req.ContentLength,
 		Headers:         req.Headers,
 	}))
 	if err != nil {

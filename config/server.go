@@ -34,6 +34,11 @@ type ServerConfig struct {
 	BodySizeLimit     string `yaml:"body_size_limit" env:"BODY_SIZE_LIMIT"` // Max request body size (e.g., "10M", "1024K")
 	SwaggerEnabled    bool   `yaml:"swagger_enabled" env:"SWAGGER_ENABLED"` // Whether to expose the Swagger UI at /swagger/index.html
 	PprofEnabled      bool   `yaml:"pprof_enabled" env:"PPROF_ENABLED"`     // Whether to expose debug profiling routes at /debug/pprof/*
+	// AccessLogEnabled emits one stdout log line per HTTP request via Echo's
+	// RequestLogger middleware. Default: false — persistent request logs and
+	// live logs cover model traffic without per-request stdout overhead, while
+	// unhandled errors and panics still log through the server error handler.
+	AccessLogEnabled bool `yaml:"access_log_enabled" env:"ACCESS_LOG_ENABLED"`
 	// EnablePassthroughRoutes exposes provider-native passthrough endpoints under
 	// /p/{provider}/{endpoint}. Default: true.
 	EnablePassthroughRoutes bool `yaml:"enable_passthrough_routes" env:"ENABLE_PASSTHROUGH_ROUTES"`
