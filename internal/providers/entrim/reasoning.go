@@ -12,12 +12,15 @@ import (
 // levels Entrim documents. Responses requests reach Entrim through chat
 // translation, so this hook covers both surfaces.
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
-	if req == nil || req.Reasoning == nil {
+	if req == nil {
 		return req, nil
 	}
-	effort := strings.TrimSpace(req.Reasoning.Effort)
+	effort := providers.SentEffort(req)
 	if effort == "" {
-		return providers.DropReasoning(req), nil
+		if req.Reasoning != nil {
+			return providers.DropReasoning(req), nil
+		}
+		return req, nil
 	}
 	return providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(effort))
 }

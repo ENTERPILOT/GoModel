@@ -174,11 +174,13 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 - **Entrim** – Setze `ENTRIM_API_KEY` auf einen [Entrim](https://entrim.ai)-API-Key.
   GoModel ermittelt Modelle unter `https://api.entrim.ai/v1/models` und behält deren Kontextlimits,
   Ausgabelimits und Preise pro Token in USD; Modell-IDs beachten Groß- und Kleinschreibung und
-  verwenden die Form `org/model` (zum Beispiel `zai-org/GLM-5.3-Flash`). Chat, Streaming, Embeddings
-  und Passthrough verwenden die OpenAI-kompatiblen Routen, und `/v1/responses`-Requests werden durch
-  Chat Completions übersetzt. Verschachteltes `reasoning.effort` wird als Entrims
-  `reasoning_effort` auf oberster Ebene gesendet und auf die dokumentierten Stufen `low`, `medium`
-  und `high` begrenzt.
+  verwenden die Form `org/model` (zum Beispiel `zai-org/GLM-5.3-Flash`). Chat, Streaming und
+  Embeddings verwenden die OpenAI-kompatiblen Routen, und `/v1/responses`-Requests werden durch
+  Chat Completions übersetzt. Passthrough-Unterstützung erfordert ein ausdrückliches Opt-in, indem
+  `entrim` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Der Reasoning-Effort wird als
+  Entrims `reasoning_effort` auf oberster Ebene gesendet: `none` und `minimal` werden auf `low`
+  abgebildet, `medium` bleibt erhalten, `xhigh` und `max` werden auf `high` abgebildet, und andere
+  Werte werden unverändert weitergeleitet.
 - **Atlara** – Setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
   (erstellt unter https://cloud.atlara.ai). Atlara ist eine lokale-first, OpenAI-kompatible API: Die
   Atlara-Desktop-App läuft mit offenen Modellen auf dem eigenen Computer, und dieselbe API bedient

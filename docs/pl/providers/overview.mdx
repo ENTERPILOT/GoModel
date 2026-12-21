@@ -172,10 +172,12 @@ przez providera upstream.
 - **Entrim** – ustaw `ENTRIM_API_KEY` na klucz API [Entrim](https://entrim.ai). GoModel wykrywa
   modele pod `https://api.entrim.ai/v1/models` i zachowuje ich limity kontekstu, limity wyjścia
   oraz ceny za token w USD; identyfikatory modeli rozróżniają wielkość liter i mają postać
-  `org/model` (na przykład `zai-org/GLM-5.3-Flash`). Czat, streaming, embeddingi i passthrough
-  korzystają z tras kompatybilnych z OpenAI, a requesty `/v1/responses` są tłumaczone przez chat
-  completions. Zagnieżdżone `reasoning.effort` jest wysyłane jako najwyższego poziomu
-  `reasoning_effort` Entrim i ograniczane do udokumentowanych poziomów `low`, `medium` i `high`.
+  `org/model` (na przykład `zai-org/GLM-5.3-Flash`). Czat, streaming i embeddingi korzystają
+  z tras kompatybilnych z OpenAI, a requesty `/v1/responses` są tłumaczone przez chat completions.
+  Obsługa passthrough wymaga jawnego włączenia przez dodanie `entrim` do
+  `ENABLED_PASSTHROUGH_PROVIDERS`. Effort reasoning jest wysyłany jako najwyższego poziomu
+  `reasoning_effort` Entrim: `none` i `minimal` są mapowane na `low`, `medium` pozostaje bez zmian,
+  `xhigh` i `max` są mapowane na `high`, a pozostałe wartości są przekazywane bez zmian.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint

@@ -183,11 +183,13 @@ support, not every individual model capability exposed by an upstream provider.
   GoModel discovers models at `https://api.entrim.ai/v1/models` and keeps their
   context limits, output limits, and per-token USD pricing; model IDs are
   case-sensitive and use the `org/model` form (such as
-  `zai-org/GLM-5.3-Flash`). Chat, streaming, embeddings, and passthrough use the
+  `zai-org/GLM-5.3-Flash`). Chat, streaming, and embeddings use the
   OpenAI-compatible routes, and `/v1/responses` requests are translated through
-  chat completions. Nested `reasoning.effort` is sent as Entrim's top-level
-  `reasoning_effort`, clamped to the documented `low`, `medium`, and `high`
-  levels.
+  chat completions. Passthrough support requires explicitly opting in by adding
+  `entrim` to `ENABLED_PASSTHROUGH_PROVIDERS`. Reasoning effort is sent as
+  Entrim's top-level `reasoning_effort`: `none` and `minimal` map to `low`,
+  `medium` stays, `xhigh` and `max` map to `high`, and other values are
+  forwarded unchanged.
 - **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
   (created at https://cloud.atlara.ai). Atlara is a local-first,
   OpenAI-compatible API: the Atlara desktop app runs open models on your own

@@ -73,8 +73,11 @@ func TestListModels_PreservesLimitsAndPricing(t *testing.T) {
 	assert.Equal(t, 131072, *chat.Metadata.MaxOutputTokens)
 	require.NotNil(t, chat.Metadata.Pricing)
 	assert.Equal(t, "USD", chat.Metadata.Pricing.Currency)
+	require.NotNil(t, chat.Metadata.Pricing.InputPerMtok)
 	assert.InDelta(t, 0.1, *chat.Metadata.Pricing.InputPerMtok, 1e-12)
+	require.NotNil(t, chat.Metadata.Pricing.OutputPerMtok)
 	assert.InDelta(t, 0.35, *chat.Metadata.Pricing.OutputPerMtok, 1e-12)
+	require.NotNil(t, chat.Metadata.Pricing.CachedInputPerMtok)
 	assert.InDelta(t, 0.0175, *chat.Metadata.Pricing.CachedInputPerMtok, 1e-12)
 
 	embedding := byID["Qwen/Qwen3-Embedding-8B"]
@@ -84,6 +87,7 @@ func TestListModels_PreservesLimitsAndPricing(t *testing.T) {
 	require.NotNil(t, embedding.Metadata.ContextWindow)
 	assert.Equal(t, 32768, *embedding.Metadata.ContextWindow)
 	require.NotNil(t, embedding.Metadata.Pricing)
+	require.NotNil(t, embedding.Metadata.Pricing.InputPerMtok)
 	assert.InDelta(t, 0.01, *embedding.Metadata.Pricing.InputPerMtok, 1e-12)
 	require.NotNil(t, embedding.Metadata.Pricing.OutputPerMtok)
 	assert.Equal(t, 0.0, *embedding.Metadata.Pricing.OutputPerMtok)

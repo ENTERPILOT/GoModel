@@ -94,6 +94,25 @@ func TestResponses_MapsReasoningThroughChatTranslation(t *testing.T) {
 	assert.Equal(t, "low", sent["reasoning_effort"])
 }
 
+func TestChatCompletion_NormalizesFlatReasoningEffort(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+	provider := newTestProvider("entrim-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	_, err := provider.ChatCompletion(t.Context(), &core.ChatRequest{
+		Model:    "zai-org/GLM-5.3-Flash",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			"reasoning_effort": json.RawMessage(`"xhigh"`),
+			"x_trace":          json.RawMessage(`"keep"`),
+		}),
+	})
+	require.NoError(t, err)
+
+	sent := capture.Last(t).JSON(t)
+	assert.Equal(t, "high", sent["reasoning_effort"])
+	assert.Equal(t, "keep", sent["x_trace"])
+}
+
 func TestNormalizeReasoningEffort(t *testing.T) {
 	tests := []struct {
 		effort string
