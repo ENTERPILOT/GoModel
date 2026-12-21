@@ -181,13 +181,18 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 - **Hopscotch**: Setze `HOPSCOTCH_API_KEY` auf einen [Hopscotch](https://hopscotchlabs.ai)-API-Key
   (erstellt unter https://platform.hopscotchlabs.ai/keys). Hopscotch ist ein OpenAI-kompatibler
   LLM-Router. GoModel ermittelt Modelle unter `https://api.hopscotchlabs.ai/v1/models`, listet die
-  Modelle, die Hopscotch über Chat Completions bereitstellt, und leitet Chat und Streaming weiter.
-  Modell-IDs sind fest als `provider/model` angegeben (`z-ai/glm-5.3`,
-  `anthropic/claude-sonnet-5-5`); eine bloße ID wie `glm-5.3` wird abgelehnt. Hopscotch stellt auch
+  Modelle, die Hopscotch über Chat Completions bereitstellt, mit ihren angegebenen Kontextlimits und
+  Preisen, und leitet Chat und Streaming weiter. Modell-IDs sind fest als `provider/model` angegeben
+  (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`). Hopscotch lehnt eine bloße ID wie `glm-5.3` mit
+  `400 model_id_not_pinned` ab, daher brauchen auch IDs in `HOPSCOTCH_MODELS` oder
+  `providers.hopscotch.models` die vollständige Form. Hopscotch stellt auch
   Embeddings unter `/v1/embeddings` bereit (zum Beispiel `cohere/embed-english-v3.0`), aber GoModel
   leitet Embeddings noch nicht an Hopscotch weiter. GoModel übersetzt
   Responses-Requests durch Chat. Passthrough ist opt-in: Füge `hopscotch` zu
-  `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/hopscotch/...` zu verwenden.
+  `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/hopscotch/...` zu verwenden. Der Aufrufer braucht
+  außerdem Passthrough-Zugriff, den nur ein globaler Admin-Zugang erteilen kann. Passthrough leitet
+  jeden Hopscotch-Pfad weiter, auch `/embeddings`. Siehe
+  [Passthrough-Zugriffskontrolle](/de/features/passthrough-api#zugriffskontrolle).
 - **NVIDIA NIM** – Setze `NVIDIA_NIM_API_KEY` auf einen API-Key von
   [build.nvidia.com](https://build.nvidia.com/). Standardmäßig ermittelt GoModel Modelle unter
   `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL` ändert die Base-URL. GoModel

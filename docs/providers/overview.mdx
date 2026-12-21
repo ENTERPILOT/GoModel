@@ -191,14 +191,19 @@ support, not every individual model capability exposed by an upstream provider.
   API key (created at https://platform.hopscotchlabs.ai/keys). Hopscotch is an
   OpenAI-compatible LLM router. GoModel discovers models at
   `https://api.hopscotchlabs.ai/v1/models`, lists the ones Hopscotch serves
-  through chat completions, and forwards chat and streaming.
-  Model IDs are pinned `provider/model` (`z-ai/glm-5.3`,
-  `anthropic/claude-sonnet-5-5`); a bare ID such as `glm-5.3` is rejected.
+  through chat completions with their listed context limits and prices, and
+  forwards chat and streaming. Model IDs are pinned `provider/model`
+  (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`). Hopscotch rejects a bare ID
+  such as `glm-5.3` with `400 model_id_not_pinned`, so IDs you configure in
+  `HOPSCOTCH_MODELS` or `providers.hopscotch.models` need the full form too.
   Hopscotch also serves embeddings at `/v1/embeddings` (for example
   `cohere/embed-english-v3.0`), but GoModel does not route embeddings to it
   yet. GoModel translates Responses requests through chat. Passthrough is
   opt-in: add `hopscotch` to `ENABLED_PASSTHROUGH_PROVIDERS` to use
-  `/p/hopscotch/...`.
+  `/p/hopscotch/...`. The caller also needs passthrough access, which only a
+  global admin credential can grant. Passthrough forwards any Hopscotch path,
+  including `/embeddings`. See
+  [passthrough access](/features/passthrough-api#access-control).
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
