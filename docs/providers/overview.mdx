@@ -188,10 +188,11 @@ support, not every individual model capability exposed by an upstream provider.
   (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
   through chat.
 - **Nodecode**: set `NODECODE_API_KEY` to a [Nodecode API key](https://nodecode.ai/account/keys).
-  GoModel discovers chat models at `https://api.nodecode.ai/v1/models`, excluding
-  the classifier and image models. For `nodecode-cyber-v1`, both chat completions
-  and Responses stream natively. `max_tokens` includes reasoning tokens, so a
-  small chat budget can leave no room for the answer.
+  By default GoModel discovers chat models at `https://api.nodecode.ai/v1/models`
+  (`NODECODE_BASE_URL` changes the base URL), excluding the classifier and image
+  models. For `nodecode-cyber-v1`, both chat completions and Responses stream
+  natively. `max_tokens` includes reasoning tokens, so a small chat budget can
+  leave no room for the answer.
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`

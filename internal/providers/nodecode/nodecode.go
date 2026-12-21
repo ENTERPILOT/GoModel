@@ -40,6 +40,27 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
+// ChatCompletion sends a chat completion request to Nodecode, renaming
+// Nodecode's "reasoning" member to GoModel's canonical "reasoning_content".
+func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
+	resp, err := p.ChatCompatible.ChatCompletion(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	normalizeChatResponse(resp)
+	return resp, nil
+}
+
+// StreamChatCompletion returns a chat completion SSE stream with reasoning
+// deltas renamed from "reasoning" to "reasoning_content".
+func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
+	stream, err := p.ChatCompatible.StreamChatCompletion(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeChatStream(stream), nil
+}
+
 // Responses forwards the request to /responses without translating it to chat.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	return p.Compatible().Responses(ctx, req)

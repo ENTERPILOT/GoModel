@@ -179,7 +179,8 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Groß- und Kleinschreibung (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel übersetzt Responses-Requests
   durch Chat.
 - **Nodecode**: Setze `NODECODE_API_KEY` auf einen [Nodecode-API-Key](https://nodecode.ai/account/keys).
-  GoModel ermittelt die Chatmodelle unter `https://api.nodecode.ai/v1/models`
+  Standardmäßig ermittelt GoModel die Chatmodelle unter
+  `https://api.nodecode.ai/v1/models` (`NODECODE_BASE_URL` ändert die Base-URL)
   und lässt den Klassifikator und die Bildmodelle aus. `nodecode-cyber-v1`
   unterstützt natives Streaming für Chat Completions und Responses. Da
   `max_tokens` auch Reasoning-Tokens umfasst, kann bei einem kleinen Tokenlimit
