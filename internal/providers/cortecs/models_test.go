@@ -140,6 +140,24 @@ func TestListModels_CollectsTagsAndPreservesMetadata(t *testing.T) {
 	assert.Equal(t, 0.00005, *transcription.Metadata.Pricing.PerSecondInput)
 }
 
+func TestListModels_DefaultQueryRestoresInstructTag(t *testing.T) {
+	server, _ := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("tag") == "" {
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"untagged-model","object":"model"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+	})
+	provider := newTestProvider("cortecs-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	resp, err := provider.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 1)
+	require.NotNil(t, resp.Data[0].Metadata)
+	assert.Equal(t, []string{"chat", "responses"}, resp.Data[0].Metadata.Modes)
+}
+
 func TestListModels_ReturnsUpstreamError(t *testing.T) {
 	server, _ := providertest.JSONServer(t, http.StatusServiceUnavailable, `{"error":{"message":"catalog unavailable"}}`)
 	provider := newTestProvider("cortecs-key", server.URL, server.Client(), llmclient.Hooks{})

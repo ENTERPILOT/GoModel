@@ -91,15 +91,13 @@ func rejectBackgroundResponse(req *core.ResponsesRequest) error {
 	if req == nil {
 		return nil
 	}
-	raw := req.ExtraFields.Lookup("background")
-	if raw == nil {
-		return nil
+	for _, raw := range req.ExtraFields.LookupAll("background") {
+		var background bool
+		if err := json.Unmarshal(raw, &background); err == nil && background {
+			return core.NewInvalidRequestError("cortecs does not support background responses", nil)
+		}
 	}
-	var background bool
-	if err := json.Unmarshal(raw, &background); err != nil || !background {
-		return nil
-	}
-	return core.NewInvalidRequestError("cortecs does not support background responses", nil)
+	return nil
 }
 
 // CreateImage generates images through Cortecs' /images/generations endpoint.

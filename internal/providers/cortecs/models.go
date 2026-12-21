@@ -83,8 +83,12 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 				continue
 			}
 			model.ID = id
-			if tag != "" && !hasTag(model.Tags, tag) {
-				model.Tags = append(model.Tags, tag)
+			requestedTag := tag
+			if requestedTag == "" {
+				requestedTag = "Instruct"
+			}
+			if !hasTag(model.Tags, requestedTag) {
+				model.Tags = append(model.Tags, requestedTag)
 			}
 			existing, ok := merged[id]
 			if !ok {
