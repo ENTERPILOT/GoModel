@@ -183,8 +183,9 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   LLM-Router. GoModel ermittelt Modelle unter `https://api.hopscotchlabs.ai/v1/models`, listet die
   Modelle, die Hopscotch über Chat Completions bereitstellt, und leitet Chat und Streaming weiter.
   Modell-IDs sind fest als `provider/model` angegeben (`z-ai/glm-5.3`,
-  `anthropic/claude-sonnet-5-5`); eine bloße ID wie `glm-5.3` wird abgelehnt. GoModel leitet keine
-  Embeddings an Hopscotch weiter, daher brauchen Embeddings einen anderen Provider. GoModel übersetzt
+  `anthropic/claude-sonnet-5-5`); eine bloße ID wie `glm-5.3` wird abgelehnt. Hopscotch stellt auch
+  Embeddings unter `/v1/embeddings` bereit (zum Beispiel `cohere/embed-english-v3.0`), aber GoModel
+  leitet Embeddings noch nicht an Hopscotch weiter. GoModel übersetzt
   Responses-Requests durch Chat. Passthrough ist opt-in: Füge `hopscotch` zu
   `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/hopscotch/...` zu verwenden.
 - **NVIDIA NIM** – Setze `NVIDIA_NIM_API_KEY` auf einen API-Key von

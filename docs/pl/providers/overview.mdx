@@ -174,8 +174,9 @@ przez providera upstream.
   GoModel wykrywa modele pod `https://api.hopscotchlabs.ai/v1/models`, wyświetla te, które
   Hopscotch obsługuje przez Chat Completions, i przekazuje chat oraz streaming. ID modeli mają
   stałą postać `provider/model` (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`); samo ID, takie
-  jak `glm-5.3`, jest odrzucane. GoModel nie kieruje embeddingów do Hopscotch, więc embeddingi
-  wymagają innego providera. GoModel tłumaczy requesty Responses przez chat. Passthrough wymaga
+  jak `glm-5.3`, jest odrzucane. Hopscotch udostępnia też embeddingi pod
+  `/v1/embeddings` (na przykład `cohere/embed-english-v3.0`), ale GoModel nie kieruje jeszcze
+  do niego embeddingów. GoModel tłumaczy requesty Responses przez chat. Passthrough wymaga
   włączenia: dodaj `hopscotch` do `ENABLED_PASSTHROUGH_PROVIDERS`, aby korzystać z
   `/p/hopscotch/...`.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne

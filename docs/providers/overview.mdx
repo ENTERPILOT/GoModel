@@ -194,8 +194,9 @@ support, not every individual model capability exposed by an upstream provider.
   through chat completions, and forwards chat and streaming.
   Model IDs are pinned `provider/model` (`z-ai/glm-5.3`,
   `anthropic/claude-sonnet-5-5`); a bare ID such as `glm-5.3` is rejected.
-  GoModel does not route embeddings to Hopscotch, so embeddings need another
-  provider. GoModel translates Responses requests through chat. Passthrough is
+  Hopscotch also serves embeddings at `/v1/embeddings` (for example
+  `cohere/embed-english-v3.0`), but GoModel does not route embeddings to it
+  yet. GoModel translates Responses requests through chat. Passthrough is
   opt-in: add `hopscotch` to `ENABLED_PASSTHROUGH_PROVIDERS` to use
   `/p/hopscotch/...`.
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
