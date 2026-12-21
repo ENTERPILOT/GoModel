@@ -68,6 +68,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Entrim | `ENTRIM_API_KEY` (`ENTRIM_BASE_URL` optional) | `zai-org/GLM-5.3-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Entrim API docs](https://docs.entrim.ai) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
@@ -178,6 +179,15 @@ support, not every individual model capability exposed by an upstream provider.
   chat. For per-request project attribution, add `coreweave` to
   `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **Entrim** — set `ENTRIM_API_KEY` to an [Entrim](https://entrim.ai) API key.
+  GoModel discovers models at `https://api.entrim.ai/v1/models` and keeps their
+  context limits, output limits, and per-token USD pricing; model IDs are
+  case-sensitive and use the `org/model` form (such as
+  `zai-org/GLM-5.3-Flash`). Chat, streaming, embeddings, and passthrough use the
+  OpenAI-compatible routes, and `/v1/responses` requests are translated through
+  chat completions. Nested `reasoning.effort` is sent as Entrim's top-level
+  `reasoning_effort`, clamped to the documented `low`, `medium`, and `high`
+  levels.
 - **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
   (created at https://cloud.atlara.ai). Atlara is a local-first,
   OpenAI-compatible API: the Atlara desktop app runs open models on your own
