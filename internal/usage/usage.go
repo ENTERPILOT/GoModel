@@ -38,6 +38,14 @@ type LiveEventPublisher interface {
 	PublishUsageEvent(eventType string, entry *UsageEntry)
 }
 
+// RouteOrigin identifies the virtual model, ext.RouteEngine strategy, and
+// executed catalog model ID for a request's ResolvedRoutePlan.
+type RouteOrigin struct {
+	Source   string
+	Strategy string
+	Model    string
+}
+
 // UsageEntry represents a single token usage record.
 type UsageEntry struct {
 	// ID is a unique identifier for this usage entry (UUID)
@@ -96,6 +104,13 @@ type UsageEntry struct {
 	// Markup selection prefers it, as pricing does. Not persisted.
 	RoutedModel string `json:"-" bson:"-"`
 
+	// RouteOrigin records the owning virtual model, ext.RouteEngine strategy,
+	// and executed catalog model ID for the request's ResolvedRoutePlan so
+	// optional ext.RouteUsageObserver hooks receive post-execution cache usage.
+	// Kept as a nil pointer on unrouted traffic to avoid allocating route
+	// metadata strings on unrouted requests. Not persisted.
+	RouteOrigin *RouteOrigin `json:"-" bson:"-"`
+
 	// Operation is the GenAI operation of the provider call that served the
 	// entry (core.GenAIOperation), so token metrics name the same operation
 	// as the duration metric. Empty when unknown. Not persisted.
@@ -140,6 +155,12 @@ type UsageEntry struct {
 	// (nil = cost unavailable).
 	RewriteCostSaved *float64 `json:"rewrite_cost_saved,omitempty" bson:"rewrite_cost_saved,omitempty"`
 
+	// RoutingBaselineModel is the counterfactual baseline model a routing engine
+	// recorded for savings attribution, and RoutingCostSaved is the estimated
+	// net USD saved versus that baseline (after subtracting classifier cost).
+	RoutingBaselineModel string   `json:"routing_baseline_model,omitempty" bson:"routing_baseline_model,omitempty"`
+	RoutingCostSaved     *float64 `json:"routing_cost_saved,omitempty" bson:"routing_cost_saved,omitempty"`
+
 	// Stamp marks the batch write that persisted the entry; other replicas
 	// read it to show the entry in their live log view. The logger sets it
 	// when it flushes, so it is nil until then.
@@ -165,6 +186,11 @@ type Config struct {
 
 	// FlushInterval is how often to flush buffered entries
 	FlushInterval time.Duration
+
+	// StreamDisconnectGrace is how long a provider stream may keep running
+	// after its client disconnected, so the usage reported at its end is still
+	// recorded. Zero closes the provider stream together with the client.
+	StreamDisconnectGrace time.Duration
 
 	// RetentionDays is how long to keep usage data (0 = forever)
 	RetentionDays int

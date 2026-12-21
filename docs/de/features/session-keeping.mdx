@@ -85,6 +85,28 @@ die Session wird neu gepinnt – eine Session klebt nie an einem toten Ziel, und
 das ehrliche 429-Verhalten bei vollständiger Auslastung aller Ziele bleibt
 unverändert.
 
+Der Pin folgt dem Ziel, das tatsächlich geantwortet hat. Wenn das gepinnte
+Ziel fehlschlägt und ein
+[Failover](/de/features/failover#sessions-bleiben-auf-dem-fallback)-Ziel den
+Request bedient, wird die Session auf dieses Ziel neu gepinnt und bleibt dort,
+auch wenn das ursprüngliche Ziel wieder verfügbar wird; so behält sie den
+Prompt-Cache, den sie erwärmt hat, statt zu einem kalten zurückzukehren. Wenn
+zwei gleichzeitige Requests einer Session auf verschiedene Ziele ausweichen,
+legt sich die Session auf eines der beiden fest.
+
+Bei der Strategie `failover` beginnt eine Session ohne Pin beim ersten
+verfügbaren Ziel, und das erste Ziel wird nie gepinnt. Eine Session wird auf
+ein tieferes Ziel gepinnt, wenn dieses antwortet, nachdem die Ziele darüber
+fehlerhaft waren, oder wenn es gewählt wird, weil die Ziele darüber nicht
+verfügbar oder ausgelastet sind; danach bleibt sie nach den obigen Regeln dort.
+
+In einer Kette virtueller Modelle werden `round_robin`- und `cost`-Ebenen auf
+der Route zum Ziel, das geantwortet hat, neu gepinnt; eine `failover`-Ebene
+wird dabei nur auf einen tatsächlich genutzten Fallback gepinnt, nicht auf ihr
+erstes Ziel; dadurch bleibt die Session beim selben konkreten Modell.
+`adaptive`- und
+Plugin-Ebenen bleiben bei ihrem Route-Selector.
+
 Bei der Strategie `adaptive` wird der Pin an den Route-Selector übergeben, der
 bei jedem Request entscheidet, ob die Session ihn behält – sofern mehr als ein
 Ziel infrage kommt. (Bei nur einem infrage kommenden Ziel gibt es nichts zu
@@ -97,8 +119,11 @@ dort neu gepinnt. Ein Ziel, das lediglich *langsam* ist, behält seine Session
 dennoch: Ein Wechsel würde den Prompt-Cache des Providers verwerfen, den der Pin
 schützen soll. Siehe [Intelligentes Routing](/de/pro/intelligent-routing).
 
-Die Affinität ist standardmäßig aktiviert und kann pro Weiterleitung deaktiviert
-werden:
+Die Affinität ist standardmäßig bei jeder Strategie aktiviert und kann pro
+Weiterleitung deaktiviert werden. Das schaltet Pinning aus und stellt die
+zustandslose Wahl der Strategie wieder her – bei `strategy: failover` also das
+erste verfügbare Ziel bei jedem Request, bei `round_robin` rotiert die Auswahl
+weiterhin und bei `cost` wird weiterhin das günstigste Ziel gewählt:
 
 ```yaml
 virtual_models:
@@ -120,7 +145,7 @@ einer Session einfach neu gepinnt. Inaktive Sessions laufen nach 6 Stunden ab.
 
 Die API-Key-Affinität ist deterministisch statt gespeichert, daher wählt
 dieselbe geordnete Key-Menge über Replicas und Neustarts hinweg denselben Key.
-Deaktivieren Sie sie pro Provider mit `session_sticky_keys: false`,
+Deaktiviere sie pro Provider mit `session_sticky_keys: false`,
 `<PROVIDER>[_SUFFIX]_SESSION_STICKY_KEYS=false` oder über das Kontrollkästchen
 **Session-sticky API keys** im Dashboard. Requests ohne erkannte Session werden
 weiterhin per Round Robin verteilt.
@@ -217,9 +242,9 @@ Header mit Zugangsdaten (`Authorization`, API-Key-Header, …) werden als
 Session-Quellen abgelehnt, da die Session-ID in Request-Log- und Nutzungsdatensätzen
 gespeichert wird.
 
-**Wann Sie die Standardwerte ändern sollten:** Setzen Sie
+**Wann sich die Standardwerte ändern sollten:** Setze
 `SESSION_AUTO_DETECT=false`, wenn nur explizit gekennzeichnete Sessions
-gruppiert werden sollen; setzen Sie `session_affinity: false` bei einer
-Weiterleitung, wenn Ihnen eine strikte Lastverteilung wichtiger ist als
+gruppiert werden sollen; setze `session_affinity: false` bei einer
+Weiterleitung, wenn strikte Lastverteilung wichtiger ist als
 Cache-Affinität (zum Beispiel reines Round-Robin-Kapazitäts-Balancing über
 identische Deployments).

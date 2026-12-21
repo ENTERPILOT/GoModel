@@ -36,7 +36,8 @@ function tool loops. They cannot safely execute OpenAI-hosted tools.
 | Function call output items | Forwarded | Converted to chat tool-result messages |
 | Replayed output item metadata (`id`, `status`, `annotations`, `logprobs`) | Forwarded | Dropped before dispatch: chat providers have no place for them, and Groq and Fireworks reject them outright |
 | `text.format` structured output | Forwarded | Converted to `response_format` when the provider supports it |
-| Responses-only tools (`web_search`, `file_search`, `computer_use_preview`, and `namespace`) | Provider decides | Accepted and omitted |
+| Namespace tools (`type: "namespace"`) | Forwarded | Expanded into flat function tools and decoded back to `namespace` + `name` on calls |
+| Hosted Responses-only tools (`web_search`, `file_search`, `computer_use_preview`) | Provider decides | Accepted and omitted |
 | `previous_response_id` | Forwarded, unless GoModel minted the id for a chat-translated provider or a content-editing prompt guardrail runs: then resolved as on the right | Resolved by GoModel: the stored previous response's input items and output are prepended to the input. The previous response must be stored (`store` left on), or the request returns 404 (see [Stored responses](/advanced/responses-api#stored-responses)) |
 | `conversation` | Resolved by GoModel from the gateway-managed conversation | Resolved by GoModel from the gateway-managed conversation |
 | `include` annotations | Forwarded | Accepted and ignored, except `message.output_text.logprobs` |
@@ -78,15 +79,28 @@ runtime state:
 GoModel does not translate these into Anthropic, Gemini, or other chat-provider
 tool calls. A fake translation would change where the tool runs, how state is
 stored, and which security controls apply. Chat-translated providers therefore
-accept the request but omit every non-function tool before provider dispatch.
+accept the request but omit hosted tools before provider dispatch.
 Supported function tools in the same request continue to work normally.
 
-`namespace` tools are omitted as a unit rather than flattened. Flattening would
-change the tool names and break the client's routing contract. A `tool_choice`
-that selects an omitted tool is omitted too. If every tool is omitted,
-`parallel_tool_calls` is also removed from the translated request.
+## Namespace tools
 
-This is graceful capability degradation, not hosted-tool emulation. In
+`namespace` tools are not hosted tools: they group client-executed functions
+under a name, such as `multi_agent_v1` (`spawn_agent`, `wait_agent`) or
+`mcp__t3_code`. Chat-translated providers flatten each member into a regular
+function tool with a deterministic, collision-safe name (`namespace__name`,
+64-character limit, with a hash suffix only for truncation or collisions),
+flatten replayed `function_call` history by the same scheme, and decode
+returned calls back to `namespace` + `name`. Namespaced `tool_choice` /
+`allowed_tools` entries are mapped; unmapped entries are removed, and an
+`allowed_tools` subset with no mapped function tools is rejected.
+
+Native Anthropic batches cannot carry per-item tool-name maps to their results,
+so batch translation omits namespace tools rather than returning undecodable
+names. An explicit `tool_choice` selecting a declared namespace function is
+rejected before batch submission; `allowed_tools` instead filters unavailable
+entries and rejects an empty subset.
+
+Hosted-tool handling remains graceful capability degradation, not emulation. In
 particular, a response from a chat-translated provider does not imply that a web
 search, file search, or computer action occurred. Use a native Responses
 provider when the result depends on one of those tools running.

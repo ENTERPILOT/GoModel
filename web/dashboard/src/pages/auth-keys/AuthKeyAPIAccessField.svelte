@@ -1,6 +1,6 @@
 <script>
-  // API access control shared by the create form and the edit dialog: one
-  // checkbox per endpoint group, and a last one that opens a textarea of
+  // API access control shared by the key forms and the user-path editor:
+  // one checkbox per endpoint group, and a last one that opens a textarea of
   // endpoint patterns.
   import { untrack } from "svelte";
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
@@ -15,6 +15,11 @@
     held = [],
     // What the credential may grant; see apiAccessGroupState.
     grants = {},
+    // Groups the list cannot hold: a user path's never names "admin".
+    omit = [],
+    label = m.api_keys_api_access(),
+    helpLabel = m.api_keys_api_access_help_label(),
+    helpText = m.api_keys_api_access_help(),
   } = $props();
 
   const groupLabels = {
@@ -29,9 +34,9 @@
   };
 
   const offered = $derived(
-    API_ACCESS_GROUPS.map((group) => ({ group, state: apiAccessGroupState(group, groups, held, grants) })).filter(
-      (one) => one.state !== "hidden",
-    ),
+    API_ACCESS_GROUPS.filter((group) => !omit.includes(group))
+      .map((group) => ({ group, state: apiAccessGroupState(group, groups, held, grants) }))
+      .filter((one) => one.state !== "hidden"),
   );
 
   // Ticked for a key that holds patterns. Unticking it drops them, and keeps
@@ -55,12 +60,12 @@
 </script>
 
 <div class="form-field">
-  <InlineHelpSection copyId="{id}-help-copy" label={m.api_keys_api_access_help_label()}>
+  <InlineHelpSection copyId="{id}-help-copy" label={helpLabel}>
     {#snippet title()}
-      <span class="form-field-label" id="{id}-label">{m.api_keys_api_access()}</span>
+      <span class="form-field-label" id="{id}-label">{label}</span>
     {/snippet}
     {#snippet help()}
-      {m.api_keys_api_access_help()}
+      {helpText}
     {/snippet}
   </InlineHelpSection>
   <div class="auth-key-api-access-groups" role="group" aria-labelledby="{id}-label">

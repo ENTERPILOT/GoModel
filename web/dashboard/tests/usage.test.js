@@ -9,7 +9,11 @@ import {
   emptySessionUsage,
   emptyUsagePageSummary,
   shortSessionID,
+  usageRetentionHighlight,
+  usageRetentionPrefix,
+  usageRetentionText,
 } from "../src/pages/usage/usage-helpers.js";
+import { parseUsageRetentionDays } from "../src/lib/utils/usageRetention.js";
 import {
   authKeyDisplayName,
   authKeyInactiveIDs,
@@ -611,6 +615,31 @@ test("emptyUsagePageSummary carries the cache split and rewrite fields", () => {
   assert.equal(summary.total_billed_cost, null);
   assert.equal(summary.rewrite_tokens_saved, 0);
   assert.equal(summary.rewrite_cost_saved, null);
+  assert.equal(summary.routing_cost_saved, null);
+});
+
+test("Pro Saved card folds routing_cost_saved into visibility, totals, and tooltips", () => {
+  const routingOnly = {
+    total_cost: 0.30,
+    total_input_tokens: 1000,
+    routing_cost_saved: 0.10,
+  };
+  assert.equal(rewriteSavingsVisible(routingOnly), true);
+  assert.equal(proSavedValueText(routingOnly, "costs"), "$0.10");
+  assert.equal(proSavedValueText(routingOnly, "tokens"), "$0.10");
+  assert.equal(proSavedPercentText(routingOnly, "costs"), "25.0% less");
+  assert.match(proSavedTitle(routingOnly, "costs"), /\$0\.10 estimated cost avoided via model routing/);
+
+  const combined = {
+    total_cost: 0.60,
+    total_input_tokens: 8000,
+    rewrite_tokens_saved: 2000,
+    rewrite_cost_saved: 0.10,
+    routing_cost_saved: 0.30,
+  };
+  assert.equal(proSavedValueText(combined, "costs"), "$0.40");
+  assert.equal(proSavedPercentText(combined, "costs"), "40.0% less");
+  assert.equal(proSavedValueText(combined, "tokens"), "2K");
 });
 
 // --- Labels ---
@@ -780,4 +809,46 @@ test("horizontalUsageChartConfig uses cost labels and no local series in costs m
   assert.deepEqual(labels, ["Input Cost", "Output Cost", "Prompt Cached Cost"]);
   // Axis ticks format as dollars in costs mode.
   assert.equal(config.options.scales.x.ticks.callback(-1.5), "$1.50");
+});
+
+test("usageRetentionText describes finite and indefinite retention", () => {
+  assert.equal(usageRetentionText("90"), "Usage logs are retained for 90 days.");
+  assert.equal(usageRetentionText("1"), "Usage logs are retained for 1 day.");
+  assert.equal(usageRetentionText("0"), "Usage logs are retained indefinitely.");
+});
+
+test("usageRetentionText hides missing or invalid retention values", () => {
+  assert.equal(usageRetentionText(undefined), "");
+  assert.equal(usageRetentionText("-1"), "");
+  assert.equal(usageRetentionText("unknown"), "");
+});
+
+test("parseUsageRetentionDays separates indefinite retention from missing values", () => {
+  assert.equal(parseUsageRetentionDays("90"), 90);
+  assert.equal(parseUsageRetentionDays(" 30 "), 30);
+  assert.equal(parseUsageRetentionDays("0"), 0);
+  assert.equal(parseUsageRetentionDays(undefined), null);
+  assert.equal(parseUsageRetentionDays(null), null);
+  assert.equal(parseUsageRetentionDays(""), null);
+  assert.equal(parseUsageRetentionDays("-1"), null);
+  assert.equal(parseUsageRetentionDays("1.5"), null);
+  assert.equal(parseUsageRetentionDays("unknown"), null);
+});
+
+test("usageRetentionPrefix and usageRetentionHighlight split finite and indefinite retention", () => {
+  assert.equal(usageRetentionPrefix("90"), "Usage logs are retained for ");
+  assert.equal(usageRetentionHighlight("90"), "90 days");
+
+  assert.equal(usageRetentionPrefix("1"), "Usage logs are retained for ");
+  assert.equal(usageRetentionHighlight("1"), "1 day");
+
+  assert.equal(usageRetentionPrefix("0"), "Usage logs are retained ");
+  assert.equal(usageRetentionHighlight("0"), "indefinitely");
+});
+
+test("usageRetentionPrefix and usageRetentionHighlight hide missing or invalid retention values", () => {
+  assert.equal(usageRetentionPrefix(undefined), "");
+  assert.equal(usageRetentionHighlight(undefined), "");
+  assert.equal(usageRetentionPrefix("-1"), "");
+  assert.equal(usageRetentionHighlight("-1"), "");
 });

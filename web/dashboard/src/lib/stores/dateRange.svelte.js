@@ -37,6 +37,7 @@ class DateRangeStore {
   // watches it and fires its onchange, so the page reloads its data instead
   // of showing yesterday's numbers under today's dates.
   syncTick = $state(0);
+  #lastTodayKey = "";
 
   // init restores the saved window and keeps a today-anchored one current.
   // Call after timezone.init(), since "today" is timezone dependent.
@@ -123,27 +124,37 @@ class DateRangeStore {
     this.afterCustomChange();
   }
 
-  // syncToToday slides a today-anchored window forward when the day rolled
-  // over. Presets are computed from today already, so they need no shift.
-  // Returns true when the window moved.
+  // syncToToday keeps today's key and a today-anchored window current when the
+  // day rolls over. A preset's relative window shifts with the day even though
+  // its stored dates do not, so either rollover bumps syncTick for the host
+  // refetch. Returns true when the visible window needs a refetch.
   syncToToday() {
-    if (!this.followsToday || !this.customStartDate || !this.customEndDate) {
-      return false;
-    }
-    const todayKey = timezone.currentDateKey();
-    const endKey = timezone.dateToDateKey(this.customEndDate);
-    if (!todayKey || endKey === todayKey) return false;
-
-    const next = windowEndingToday(
-      timezone.dateToDateKey(this.customStartDate),
-      endKey,
-      todayKey,
+    const todayKey = timezone.syncToday();
+    const previousTodayKey = this.#lastTodayKey;
+    this.#lastTodayKey = todayKey;
+    const dayRolledOver = Boolean(
+      previousTodayKey && todayKey && previousTodayKey !== todayKey,
     );
-    this.customStartDate = timezone.dateKeyToDate(next.start);
-    this.customEndDate = timezone.dateKeyToDate(next.end);
-    this.persist();
-    this.syncTick++;
-    return true;
+    let windowMoved = false;
+    if (this.followsToday && this.customStartDate && this.customEndDate) {
+      const endKey = timezone.dateToDateKey(this.customEndDate);
+      if (todayKey && endKey !== todayKey) {
+        const next = windowEndingToday(
+          timezone.dateToDateKey(this.customStartDate),
+          endKey,
+          todayKey,
+        );
+        this.customStartDate = timezone.dateKeyToDate(next.start);
+        this.customEndDate = timezone.dateKeyToDate(next.end);
+        this.persist();
+        windowMoved = true;
+      }
+    }
+    if (windowMoved || (dayRolledOver && this.selectedPreset)) {
+      this.syncTick++;
+      return true;
+    }
+    return false;
   }
 
   dateRangeLabel() {

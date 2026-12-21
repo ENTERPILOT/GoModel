@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
@@ -14,7 +15,16 @@ import (
 	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
-const requestSnapshotInlineBodyLimit int64 = 64 * 1024
+const (
+	requestSnapshotInlineBodyLimit int64 = 64 * 1024
+	maxPooledRequestBodyCap              = int(requestSnapshotInlineBodyLimit)*2 + 2
+)
+
+var requestBodyBufferPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 4096))
+	},
+}
 
 // RequestSnapshotCapture captures immutable transport-level request data for
 // model-facing endpoints. It does not read the body: that waits for
@@ -227,12 +237,21 @@ func captureSmallRequestBodyForSnapshot(req *http.Request, bodyMode core.BodyMod
 		return nil, snapshotBodyNotCaptured(req, bodyMode), false, nil
 	}
 
+	buf := requestBodyBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledRequestBodyCap {
+			buf.Reset()
+			requestBodyBufferPool.Put(buf)
+		}
+	}()
+
 	originalBody := req.Body
 	limitedReader := io.LimitReader(originalBody, requestSnapshotInlineBodyLimit+1)
-	bodyBytes, err := io.ReadAll(limitedReader)
-	if err != nil {
+	if _, err := buf.ReadFrom(limitedReader); err != nil {
 		return nil, false, false, err
 	}
+	bodyBytes := bytes.Clone(buf.Bytes())
 	if int64(len(bodyBytes)) > requestSnapshotInlineBodyLimit {
 		req.Body = &combinedReadCloser{
 			Reader: io.MultiReader(bytes.NewReader(bodyBytes), originalBody),

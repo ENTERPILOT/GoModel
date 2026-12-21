@@ -112,6 +112,35 @@ func TestStreamResponses_SendsCodexDialect(t *testing.T) {
 	assert.Equal(t, "Reply with exactly ok", part["text"])
 }
 
+func TestStreamResponses_PreservesEmptyToolOutput(t *testing.T) {
+	srv, capture := providertest.SSEServer(t, codexSSE)
+	provider := newTestProvider(tokenWithAccount(t, "acct-123"), srv.URL, srv.Client(), llmclient.Hooks{})
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5.6-terra",
+		"stream": true,
+		"input": [
+			{"type":"function_call","call_id":"call_test","name":"example_tool","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_test","output":""}
+		]
+	}`), &req))
+
+	stream, err := provider.StreamResponses(t.Context(), &req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+	body, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "event: response.completed")
+
+	input, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 2)
+	assert.Equal(t, map[string]any{
+		"type": "function_call_output", "call_id": "call_test", "output": "",
+	}, input[1])
+}
+
 // TestStreamResponses_ForwardsPromptCacheAffinity covers the cache signals the
 // Codex CLI sends: prompt_cache_key in the body and the session-id header.
 // The backend routes its cache on the header, so a client key without a

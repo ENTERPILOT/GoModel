@@ -28,21 +28,21 @@ func TestChatCompatibleContract(t *testing.T) {
 	providertest.AssertNoNativeSurfaces(t, New(providers.ProviderConfig{APIKey: "test-key"}, providers.ProviderOptions{}))
 }
 
-func TestListModelsMarksChatModels(t *testing.T) {
+func TestListModelsPreservesReportedModes(t *testing.T) {
 	server, _ := providertest.JSONServer(t, http.StatusOK, `{"data":[
 		{"id":"claude-sonnet-4-6:value-lite","object":"model","owned_by":"anthropic"},
-		{"id":"deepseek-v4-flash","object":"model","owned_by":"deepseek","metadata":{"description":"Accepts image inputs"}}
+		{"id":"gpt-image-2","object":"model","owned_by":"openai","metadata":{"modes":["image_generation"],"description":"Generates images"}}
 	]}`)
 	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
 	models, err := provider.ListModels(t.Context())
 	require.NoError(t, err)
 	require.Len(t, models.Data, 2)
-	for _, model := range models.Data {
-		require.NotNil(t, model.Metadata)
-		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
-		assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, model.Metadata.Categories)
+	if models.Data[0].Metadata != nil {
+		assert.Empty(t, models.Data[0].Metadata.Modes)
 	}
-	assert.Equal(t, "Accepts image inputs", models.Data[1].Metadata.Description)
+	require.NotNil(t, models.Data[1].Metadata)
+	assert.Equal(t, []string{"image_generation"}, models.Data[1].Metadata.Modes)
+	assert.Equal(t, "Generates images", models.Data[1].Metadata.Description)
 }
 
 func TestPassthroughProjectAttribution(t *testing.T) {

@@ -7,13 +7,18 @@
   import InlineHelpSection from "$lib/components/molecules/InlineHelpSection.svelte";
   import Icon from "$lib/components/atoms/Icon.svelte";
   import SchemaFields from "$lib/components/molecules/SchemaFields.svelte";
+  import { extensionManifest } from "$ext";
+  import { resolveLabelText, resolveStrategyMeta } from "$lib/extensions/merge.js";
   import { pluginsStore } from "$lib/stores/plugins.svelte.js";
   import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
   import { virtualModelEditor } from "./virtualModelEditor.svelte.js";
   import {
+    vmFormEngineStrategyPending,
     vmFormHasPrimaryTarget,
-    vmFormShowBalancingOptions,
+    vmFormShowFailoverOption,
+    vmFormStrategyOptionPending,
     vmFormStrategyPending,
+    vmFormStrategySelectPending,
     vmFormTargetColumns,
     vmFormSupportsSlowdown,
     parseParamsJSON,
@@ -34,7 +39,17 @@
   // Row indices must match the flattened target list the move logic operates
   // on: an empty primary row is not in that list, so extras start at 0 then.
   const hasPrimary = $derived(vmFormHasPrimaryTarget(vm.vmForm));
-  const columns = $derived(vmFormTargetColumns(vm.vmForm));
+  const columns = $derived(
+    vmFormTargetColumns(vm.vmForm, extensionManifest.vmStrategies),
+  );
+  const extStrategy = $derived(
+    resolveStrategyMeta(extensionManifest.vmStrategies, vm.vmForm.strategy),
+  );
+  const extTargetColumnLabel = $derived(
+    extStrategy?.TargetBadgeComponent
+      ? resolveLabelText(extStrategy.targetColumnLabel)
+      : "",
+  );
   // Parameter maps are edited as JSON text; a malformed map shows its error
   // inline and the store refuses to save until it parses.
   const paramsInvalid = $derived(parseParamsJSON(vm.vmForm.params) === null);
@@ -116,7 +131,10 @@
       {#if columns.weight}
         <span class="form-field-label vm-target-weight">{m.models_weight()}</span>
       {/if}
-      {#if columns.effort || columns.weight}
+      {#if extTargetColumnLabel}
+        <span class="form-field-label vm-target-ext">{extTargetColumnLabel}</span>
+      {/if}
+      {#if columns.effort || columns.weight || Boolean(extStrategy?.TargetBadgeComponent)}
         <span class="vm-target-remove-space" aria-hidden="true"></span>
       {/if}
     </div>
@@ -128,6 +146,7 @@
       bind:model={vm.vmForm.target_model}
       bind:weight={vm.vmForm.target_weight}
       bind:reasoningEffort={vm.vmForm.target_reasoning_effort}
+      bind:meta={vm.vmForm.target_meta}
       showRemove={vmFormHasPrimaryTarget(vm.vmForm)}
       onremove={() => vm.removePrimaryTarget()}
     />
@@ -140,6 +159,7 @@
         bind:model={target.model}
         bind:weight={target.weight}
         bind:reasoningEffort={target.reasoning_effort}
+        bind:meta={target.meta}
         onremove={() => vm.removeVmTarget(index)}
       />
     {/each}
@@ -180,11 +200,15 @@
       id="virtual-model-strategy"
       class="form-select"
       value={vm.vmStrategySelection()}
-      disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+      disabled={vm.vmFormManaged ||
+        vmFormStrategySelectPending(vm.vmForm, vm.vmStrategyOptions())}
       onchange={(event) => vm.setVmStrategy(event.currentTarget.value)}
     >
       {#each vm.vmStrategyOptions() as option (option.value)}
-        <option value={option.value}>{option.label}</option>
+        <option
+          value={option.value}
+          disabled={vmFormStrategyOptionPending(vm.vmForm, option.value)}
+        >{option.label}</option>
       {/each}
     </select>
   </div>
@@ -201,18 +225,28 @@
         onchange={(config) => vm.setVmStrategyConfig(config)}
       />
     </div>
-  {/if}
-  {#if vmFormShowBalancingOptions(vm.vmForm)}
-    <div class="form-field">
-      <label class="vm-option-checkbox">
-        <input
-          type="checkbox"
-          bind:checked={vm.vmForm.session_affinity}
-          disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
-        />
-        <span>{m.models_session_keeping()}</span>
-      </label>
+  {:else if extStrategy?.EditorComponent}
+    {@const StrategyEditor = extStrategy.EditorComponent}
+    <div class="vm-strategy-fields">
+      <StrategyEditor
+        config={vm.vmForm.strategy_config}
+        form={vm.vmForm}
+        disabled={vm.vmFormManaged || vmFormEngineStrategyPending(vm.vmForm)}
+        onchange={(config) => vm.setVmStrategyConfig(config)}
+      />
     </div>
+  {/if}
+  <div class="form-field">
+    <label class="vm-option-checkbox">
+      <input
+        type="checkbox"
+        bind:checked={vm.vmForm.session_affinity}
+        disabled={vm.vmFormManaged || vmFormStrategyPending(vm.vmForm)}
+      />
+      <span>{m.models_session_keeping()}</span>
+    </label>
+  </div>
+  {#if vmFormShowFailoverOption(vm.vmForm)}
     <div class="form-field">
       <label class="vm-option-checkbox">
         <input

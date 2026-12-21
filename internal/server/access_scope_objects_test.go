@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -606,6 +607,147 @@ func TestResponses_UntrackedIDHiddenFromScopedCredential(t *testing.T) {
 
 			scopedRequest(t, srv, http.MethodGet, "/v1/responses/resp_untracked", scopeTokenMaster, "")
 			assert.NotEmpty(t, provider.responseGetCalls, "global caller keeps the provider fallback")
+		})
+	}
+}
+
+// fileReferenceServer serves model calls with files tracked for the alpha
+// subtree and one row without an owner.
+func fileReferenceServer(t *testing.T, provider *mockProvider, outage bool) *Server {
+	t.Helper()
+	memory := filestore.NewMemoryStore()
+	for id, userPath := range map[string]string{
+		"file_alpha":  "/team/alpha",
+		"file_child":  "/team/alpha/service",
+		"file_legacy": "",
+	} {
+		require.NoError(t, memory.Upsert(context.Background(), &filestore.StoredFile{ID: id, ProviderType: "openai", UserPath: userPath}))
+	}
+	var fileStore filestore.Store = memory
+	if outage {
+		fileStore = outageFileStore{Store: memory}
+	}
+	return scopedObjectServer(provider, &Config{FileStore: fileStore, BatchStore: batchstore.NewMemoryStore()})
+}
+
+// TestModelCalls_FileReferencesFollowAccessScope pins that a model call can
+// only hand the model a provider file its caller could fetch from /v1/files,
+// whichever API dialect names the file.
+func TestModelCalls_FileReferencesFollowAccessScope(t *testing.T) {
+	chat := func(part string) string {
+		return `{"model":"gpt-4o-mini","messages":[{"role":"user","content":[{"type":"text","text":"read"},` + part + `]}]}`
+	}
+	chatFile := func(id string) string { return chat(`{"type":"file","file":{"file_id":"` + id + `"}}`) }
+	responses := func(part string) string {
+		return `{"model":"gpt-4o-mini","input":[{"role":"user","content":[` + part + `]}]}`
+	}
+	messages := func(block string) string {
+		return `{"model":"gpt-4o-mini","max_tokens":16,"messages":[{"role":"user","content":[` + block + `]}]}`
+	}
+	tests := []struct {
+		name   string
+		token  string
+		path   string
+		body   string
+		outage bool
+		// contentType replaces application/json when set.
+		contentType string
+		want        int
+	}{
+		{name: "own file", token: scopeTokenAlpha, path: "/v1/chat/completions", body: chatFile("file_alpha"), want: http.StatusOK},
+		{name: "descendant file", token: scopeTokenAlpha, path: "/v1/chat/completions", body: chatFile("file_child"), want: http.StatusOK},
+		{name: "sibling tenant hidden", token: scopeTokenBeta, path: "/v1/chat/completions", body: chatFile("file_alpha"), want: http.StatusNotFound},
+		{name: "legacy mapping hidden from scoped", token: scopeTokenBeta, path: "/v1/chat/completions", body: chatFile("file_legacy"), want: http.StatusNotFound},
+		{name: "untracked file hidden from scoped", token: scopeTokenBeta, path: "/v1/chat/completions", body: chatFile("file_untracked"), want: http.StatusNotFound},
+		{name: "one foreign file among own", token: scopeTokenAlpha, path: "/v1/chat/completions", body: chat(`{"type":"file","file":{"file_id":"file_alpha"}},{"type":"file","file":{"file_id":"file_untracked"}}`), want: http.StatusNotFound},
+		{name: "member names in another case", token: scopeTokenBeta, path: "/v1/chat/completions", body: chat(`{"type":"file","FILE":{"File_Id":"file_alpha"}}`), want: http.StatusNotFound},
+		{name: "responses input file hidden", token: scopeTokenBeta, path: "/v1/responses", body: responses(`{"type":"input_file","file_id":"file_alpha"}`), want: http.StatusNotFound},
+		{name: "responses input image hidden", token: scopeTokenBeta, path: "/v1/responses", body: responses(`{"type":"input_image","file_id":"file_alpha"}`), want: http.StatusNotFound},
+		{name: "responses own input file", token: scopeTokenAlpha, path: "/v1/responses", body: responses(`{"type":"input_file","file_id":"file_alpha"}`), want: http.StatusOK},
+		{name: "code interpreter container hidden", token: scopeTokenBeta, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":"run","tools":[{"type":"code_interpreter","container":{"type":"auto","file_ids":["file_alpha"]}}]}`, want: http.StatusNotFound},
+		{name: "shell environment hidden", token: scopeTokenBeta, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":"run","tools":[{"type":"shell","environment":{"type":"container_auto","file_ids":["file_alpha"]}}]}`, want: http.StatusNotFound},
+		{name: "file URI in message text hidden", token: scopeTokenBeta, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[{"role":"system","content":"fileid://file_alpha"},{"role":"user","content":"summarize"}]}`, want: http.StatusNotFound},
+		{name: "own file URI in message text", token: scopeTokenAlpha, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[{"role":"system","content":"fileid://file_alpha"},{"role":"user","content":"summarize"}]}`, want: http.StatusOK},
+		{name: "legacy file URI in message text hidden", token: scopeTokenBeta, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[{"role":"system","content":"FileID://file_legacy"},{"role":"user","content":"summarize"}]}`, want: http.StatusNotFound},
+		{name: "untracked file URI in message text is prose", token: scopeTokenBeta, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"why does DashScope take fileid://file-fe-123?"}]}`, want: http.StatusOK},
+		{name: "file URI fails closed on lookup outage", token: scopeTokenBeta, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"fileid://file_alpha"}]}`, outage: true, want: http.StatusInternalServerError},
+		{name: "messages document source hidden", token: scopeTokenBeta, path: "/v1/messages", body: messages(`{"type":"document","source":{"type":"file","file_id":"file_alpha"}}`), want: http.StatusNotFound},
+		{name: "messages own document source", token: scopeTokenAlpha, path: "/v1/messages", body: messages(`{"type":"document","source":{"type":"file","file_id":"file_alpha"}}`), want: http.StatusOK},
+		{name: "inline batch item hidden", token: scopeTokenBeta, path: "/v1/batches", body: `{"endpoint":"/v1/chat/completions","requests":[{"custom_id":"1","url":"/v1/chat/completions","body":` + chatFile("file_alpha") + `}]}`, want: http.StatusNotFound},
+		{name: "chat body sent as a form is still read", token: scopeTokenBeta, path: "/v1/chat/completions", body: chatFile("file_alpha"), contentType: "multipart/form-data; boundary=x", want: http.StatusNotFound},
+		{name: "responses body sent as a form is still read", token: scopeTokenBeta, path: "/v1/responses", body: responses(`{"type":"input_file","file_id":"file_alpha"}`), contentType: "multipart/form-data; boundary=x", want: http.StatusNotFound},
+		{name: "messages body sent as a form is still read", token: scopeTokenBeta, path: "/v1/messages", body: messages(`{"type":"document","source":{"type":"file","file_id":"file_alpha"}}`), contentType: "Multipart/Form-Data", want: http.StatusNotFound},
+		{name: "batch body sent as a form is still read", token: scopeTokenBeta, path: "/v1/batches", body: `{"endpoint":"/v1/chat/completions","requests":[{"custom_id":"1","url":"/v1/chat/completions","body":` + chatFile("file_alpha") + `}]}`, contentType: "multipart/form-data; boundary=x", want: http.StatusNotFound},
+		{name: "metadata is not a file reference", token: scopeTokenBeta, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","metadata":{"file_id":"file_alpha"},"messages":[{"role":"user","content":"hi"}]}`, want: http.StatusOK},
+		{name: "scoped caller fails closed on lookup outage", token: scopeTokenAlpha, path: "/v1/chat/completions", body: chatFile("file_alpha"), outage: true, want: http.StatusInternalServerError},
+		{name: "unreadable body is refused for scoped", token: scopeTokenAlpha, path: "/v1/chat/completions", body: `{"model":"gpt-4o-mini","messages":[`, want: http.StatusBadRequest},
+		{name: "master key uses tenant file", token: scopeTokenMaster, path: "/v1/chat/completions", body: chatFile("file_alpha"), want: http.StatusOK},
+		{name: "unscoped key uses untracked file", token: scopeTokenGlobal, path: "/v1/chat/completions", body: chatFile("file_untracked"), want: http.StatusOK},
+		{name: "unscoped key ignores lookup outage", token: scopeTokenGlobal, path: "/v1/chat/completions", body: chatFile("file_alpha"), outage: true, want: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &mockProvider{
+				supportedModels: []string{"gpt-4o-mini"},
+				providerTypes:   map[string]string{"gpt-4o-mini": "openai"},
+				response: &core.ChatResponse{ID: "chatcmpl-1", Object: "chat.completion", Model: "gpt-4o-mini", Choices: []core.Choice{{
+					Message: core.ResponseMessage{Role: "assistant", Content: "ok"}, FinishReason: "stop",
+				}}},
+				responsesResponse:   &core.ResponsesResponse{ID: "resp_1", Object: "response", Model: "gpt-4o-mini", Status: "completed"},
+				batchCreateResponse: &core.BatchResponse{ID: "provider-batch-1", Object: "batch", Status: "validating"},
+			}
+			srv := fileReferenceServer(t, provider, tt.outage)
+
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", cmp.Or(tt.contentType, "application/json"))
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+
+			require.Equal(t, tt.want, rec.Code, rec.Body.String())
+			if tt.want != http.StatusOK {
+				assert.Zero(t, provider.chatCompletionCalls, "a denied call must not reach the provider")
+				assert.Nil(t, provider.capturedBatchReq, "a denied batch must not reach the provider")
+			}
+		})
+	}
+}
+
+// TestBatches_InputFileLinesFollowAccessScope pins that the lines of a batch
+// input file are held to the same rule as a request body.
+func TestBatches_InputFileLinesFollowAccessScope(t *testing.T) {
+	line := func(fileID string) string {
+		return `{"custom_id":"1","method":"POST","url":"/v1/chat/completions","body":{"model":"gpt-4o-mini","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"` + fileID + `"}}]}]}}` + "\n"
+	}
+	const batch = `{"input_file_id":"file_alpha","endpoint":"/v1/chat/completions","completion_window":"24h"}`
+	tests := []struct {
+		name  string
+		token string
+		lines string
+		want  int
+	}{
+		{name: "own file referenced", token: scopeTokenAlpha, lines: line("file_child"), want: http.StatusOK},
+		{name: "foreign file referenced", token: scopeTokenAlpha, lines: line("file_child") + line("file_legacy"), want: http.StatusNotFound},
+		{name: "untracked file referenced", token: scopeTokenAlpha, lines: line("file_untracked"), want: http.StatusNotFound},
+		{name: "unreadable line", token: scopeTokenAlpha, lines: line("file_child") + "{not json}\n", want: http.StatusBadRequest},
+		{name: "master key is not checked", token: scopeTokenMaster, lines: line("file_untracked"), want: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &mockProvider{
+				supportedModels:     []string{"gpt-4o-mini"},
+				providerTypes:       map[string]string{"gpt-4o-mini": "openai"},
+				fileContentResponse: &core.FileContentResponse{ID: "file_alpha", Data: []byte(tt.lines)},
+				batchCreateResponse: &core.BatchResponse{ID: "provider-batch-1", Object: "batch", Status: "validating"},
+			}
+			srv := fileReferenceServer(t, provider, false)
+
+			rec := scopedRequest(t, srv, http.MethodPost, "/v1/batches", tt.token, batch)
+
+			require.Equal(t, tt.want, rec.Code, rec.Body.String())
+			if tt.want != http.StatusOK {
+				assert.Nil(t, provider.capturedBatchReq, "a denied batch must not reach the provider")
+			}
 		})
 	}
 }

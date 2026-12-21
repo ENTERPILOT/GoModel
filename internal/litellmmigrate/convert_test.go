@@ -103,6 +103,7 @@ func TestConvert_BaseURLs(t *testing.T) {
 		{name: "azure binds the deployment", params: "{model: azure/gpt4o-prod, api_base: 'https://res.openai.azure.com/'}", provider: "azure-gpt4o-prod", want: "https://res.openai.azure.com/openai/deployments/gpt4o-prod"},
 		{name: "azure env base", params: "{model: azure/gpt4o-prod}", provider: "azure-gpt4o-prod", want: "${AZURE_API_BASE}/openai/deployments/gpt4o-prod"},
 		{name: "compatible provider default", params: "{model: together_ai/meta-llama/Llama-3-70b}", provider: "together-ai", want: "https://api.together.xyz/v1"},
+		{name: "native provider keeps its own default", params: "{model: nvidia_nim/meta/llama3-70b-instruct}", provider: "nvidia-nim", want: ""},
 		{name: "bedrock region", params: "{model: bedrock/converse/anthropic.claude-3-haiku, aws_region_name: eu-west-1}", provider: "bedrock", want: "eu-west-1"},
 	}
 	for _, tt := range tests {

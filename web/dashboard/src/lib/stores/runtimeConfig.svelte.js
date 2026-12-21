@@ -5,6 +5,7 @@
 // of trusting an empty config.
 
 import { getJSON } from "$lib/api/client.js";
+import { parseUsageRetentionDays } from "$lib/utils/usageRetention.js";
 
 const CONFIG_KEYS = [
   "DEMO_MODE",
@@ -12,6 +13,7 @@ const CONFIG_KEYS = [
   "LOGGING_ENABLED",
   "LOGGING_RETENTION_DAYS",
   "USAGE_ENABLED",
+  "USAGE_RETENTION_DAYS",
   "BUDGETS_ENABLED",
   "RATE_LIMITS_ENABLED",
   "PER_CHILD_QUOTAS_ENABLED",
@@ -28,6 +30,7 @@ const CONFIG_KEYS = [
   "MCP_ENABLED",
   "MCP_TOOL_DISCOVERY",
   "VIRTUAL_MODEL_STRATEGIES",
+  "EXTENSION_CAPABILITIES",
   "USER_PATH_HEADER",
   "API_KEY_DELETION_POLICY",
   "LICENSE_BADGE",
@@ -64,14 +67,37 @@ class RuntimeConfigStore {
 
   // virtualModelStrategies lists the load-balancing strategies this
   // deployment supports (comma-separated server-side). The backend is the
-  // source of truth so extension-provided strategies (e.g. "adaptive") only
-  // show up where they actually do something.
+  // source of truth so extension-provided strategies only show up where
+  // they actually do something.
   virtualModelStrategies() {
     const list = this.flag("VIRTUAL_MODEL_STRATEGIES")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     return list.length > 0 ? list : DEFAULT_VM_STRATEGIES;
+  }
+
+  // extensionCapabilities lists active runtime capabilities reported by
+  // registered extensions (comma-separated server-side), preserving case.
+  extensionCapabilities() {
+    const raw =
+      this.config && this.config.EXTENSION_CAPABILITIES != null
+        ? String(this.config.EXTENSION_CAPABILITIES)
+        : "";
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  hasExtensionCapability(name) {
+    const needle = String(name || "")
+      .trim()
+      .toLowerCase();
+    return (
+      needle !== "" &&
+      this.extensionCapabilities().some((cap) => cap.toLowerCase() === needle)
+    );
   }
 
   // userPathHeader is the canonical header name the gateway reads user paths
@@ -105,6 +131,16 @@ class RuntimeConfigStore {
 
   usageVisible() {
     return this.booleanFlag("USAGE_ENABLED", true);
+  }
+
+  // usageRetentionDays is how far back the gateway keeps usage rows: 0 when it
+  // keeps them forever, or null when the backend predates the key. Callers
+  // clamp queries to this so they never ask for a range the database cannot
+  // hold.
+  usageRetentionDays() {
+    return parseUsageRetentionDays(
+      this.config && this.config.USAGE_RETENTION_DAYS,
+    );
   }
 
   budgetsVisible() {

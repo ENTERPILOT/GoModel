@@ -109,7 +109,7 @@ verwendet, der sich aus `response_format` ergibt (zum Beispiel `wav` → `audio/
 [eigene Stimmen](https://developers.openai.com/api/docs/guides/custom-voices)
 verwendet: `"voice": {"id": "voice_1234"}`. OpenAI-kompatible Provider erhalten
 das Objekt unverändert; ElevenLabs, MiniMax, Xiaomi und audio.cpp verwenden
-seine `id` als Stimme. Ein Objekt ohne `id` als String mit sichtbaren Zeichen liefert `400`.
+seine `id` als Stimme. Ein Objekt ohne String-`id` mit mindestens einem Nicht-Leerzeichen liefert `400`.
 Ein kompatibler Provider ohne Unterstützung für eigene Stimmen kann das Objekt
 ablehnen.
 
@@ -186,14 +186,14 @@ einen `text/plain`-Body zurück.
   auch `timestamp_granularities` ohne Klammern.
 </Tip>
 
-Fügen Sie `stream=true` hinzu, um das Transkript bereits während der Erzeugung zu
-erhalten – siehe [Streaming](/de/advanced/audio-api#streaming).
+Mit `stream=true` lässt sich das Transkript bereits während der Erzeugung
+abrufen – siehe [Streaming](/de/advanced/audio-api#streaming).
 
 ### Self-hosted Speech-to-Text-Server
 
 Viele self-hosted STT-Server stellen `/v1/audio/transcriptions` bereit, aber kein
-`/v1/models`. Registrieren Sie einen solchen Server als `openai`-Provider und
-geben Sie das Modell an, das er bereitstellt:
+`/v1/models`. Einen solchen Server als `openai`-Provider registrieren und das
+Modell angeben, das er bereitstellt:
 
 ```yaml
 providers:
@@ -202,7 +202,7 @@ providers:
     base_url: "http://localhost:8000/v1"
     api_key: "unused"
     models:
-      - id: "whisper-1" # der Modellname, den Ihr Server erwartet
+      - id: "whisper-1" # der Modellname, den der Server erwartet
         metadata:
           modes: [audio_transcription] # führt es als Audiomodell
 ```
@@ -337,9 +337,9 @@ Im Vergleich zu `/v1/chat/completions` gilt:
 - **Realtime Voice-to-Voice** läuft über den Realtime-Websocket, nicht über diese
   Endpunkte; siehe [API-Endpunkte](/de/advanced/api-endpoints).
 
-Für einen Provider, dessen native Audio-API von der OpenAI-API abweicht, nutzen
-Sie die [Passthrough-API](/de/features/passthrough-api)
-(`/p/{provider}/v1/audio/...`), um Bytes unverändert an diesen Upstream
+Für einen Provider, dessen native Audio-API von der OpenAI-API abweicht, lässt
+sich die [Passthrough-API](/de/features/passthrough-api)
+(`/p/{provider}/v1/audio/...`) nutzen, um Bytes unverändert an diesen Upstream
 weiterzuleiten.
 
 ## Request-Logging

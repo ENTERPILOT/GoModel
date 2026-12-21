@@ -104,7 +104,11 @@ wywoływać. Każdy wpis to grupa albo wzorzec endpointu; klucz może wywołać 
 co obejmuje którykolwiek wpis. Wszystko inne zwraca `403`, zanim body requestu
 zostanie odczytane, z kodem `api_access_denied` (`passthrough_access_denied`
 dla `/p/...`, `dashboard_access_denied` dla `/admin/...`). Master key nigdy nie
-jest ograniczony.
+jest ograniczony. Listę może mieć też ścieżka użytkownika; ogranicza ona każdy
+klucz pod nią, zobacz
+[Limit dostępu do API](/pl/features/users#limit-dostępu-do-api).
+`GET /admin/auth-keys` zwraca listy ścieżek, pod którymi leży klucz, jako
+`api_access_limits`.
 
 | Grupa | Endpointy |
 | --- | --- |
@@ -1014,6 +1018,9 @@ zachowuje wartość; klient, który ich nie wysyła, nie zniesie więc limitu, z
 aby wyczyścić pole. Węzeł w
 `GET /admin/users` ma w tych polach własne wartości, a w `request_policy` wartości obowiązujące po
 połączeniu z przodkami, każdą ze ścieżką, z której pochodzi (np. `max_output_tokens_from`).
+`api_access` to [limit dostępu do API](/pl/features/users#limit-dostępu-do-api) węzła: wpisy, które przyjmuje
+lista klucza, bez `admin`. Pominięte zachowuje wartość w ten sam sposób, a `[]` je czyści; `api_access_limits`
+na węźle wymienia obowiązujące na nim listy, od korzenia, każdą z jej `user_path`.
 Selektory są walidowane względem skonfigurowanych
 providerów. Reguły dopasowania opisuje strona [Użytkownicy](/pl/features/users).
 

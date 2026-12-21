@@ -573,3 +573,167 @@ func TestGatewayErrorHandler_KeepsTheOriginalLoggedError(t *testing.T) {
 	assert.Equal(t, string(core.ErrorTypeNotFound), entry.ErrorType)
 	assert.Equal(t, "no such model", entry.Data.ErrorMessage)
 }
+
+func TestHandleError_ForwardsUpstreamRetryAfterOnly(t *testing.T) {
+	httpDate := "Wed, 21 Oct 2026 07:28:00 GMT"
+	tests := []struct {
+		name            string
+		path            string
+		statusCode      int
+		upstreamHeaders http.Header
+		wantRetryAfter  string
+	}{
+		{
+			name:       "429 integer seconds on OpenAI dialect",
+			path:       "/v1/chat/completions",
+			statusCode: http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{
+				"Retry-After":      {"60"},
+				"Set-Cookie":       {"session=secret"},
+				"X-Upstream-Debug": {"internal"},
+			},
+			wantRetryAfter: "60",
+		},
+		{
+			name:            "429 zero seconds",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"0"}},
+			wantRetryAfter:  "0",
+		},
+		{
+			name:            "429 HTTP-date on Anthropic dialect",
+			path:            "/v1/messages",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {httpDate}},
+			wantRetryAfter:  httpDate,
+		},
+		{
+			name:            "429 fractional seconds rounded up to RFC integer seconds",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"1.5"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 tiny fractional tail preserves precision",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"1.0000000000000001"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 retry-after-ms zero forwarded as 0",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"0"}},
+			wantRetryAfter:  "0",
+		},
+		{
+			name:            "429 retry-after-ms converted to ceiling seconds",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"1500"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 retry-after-ms tiny fractional tail preserves precision",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"1000.00000000000001"}},
+			wantRetryAfter:  "2",
+		},
+		{
+			name:            "429 sub-second retry-after-ms rounds up to 1",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After-Ms": {"250"}},
+			wantRetryAfter:  "1",
+		},
+		{
+			name:            "Retry-After takes precedence over Retry-After-Ms",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"45"}, "Retry-After-Ms": {"1500"}},
+			wantRetryAfter:  "45",
+		},
+		{
+			name:            "503 forwards Retry-After",
+			path:            "/v1beta/models/gemini-2.5-flash:generateContent",
+			statusCode:      http.StatusServiceUnavailable,
+			upstreamHeaders: http.Header{"Retry-After": {"15"}},
+			wantRetryAfter:  "15",
+		},
+		{
+			name:            "600 does not forward Retry-After",
+			path:            "/v1/chat/completions",
+			statusCode:      600,
+			upstreamHeaders: http.Header{"Retry-After": {"60"}},
+			wantRetryAfter:  "",
+		},
+		{
+			name:            "400 does not forward Retry-After",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusBadRequest,
+			upstreamHeaders: http.Header{"Retry-After": {"60"}},
+			wantRetryAfter:  "",
+		},
+		{
+			name:            "invalid Retry-After is ignored",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"soon"}},
+			wantRetryAfter:  "",
+		},
+		{
+			name:            "negative Retry-After is ignored",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"-5"}},
+			wantRetryAfter:  "",
+		},
+		{
+			name:            "underscore Retry-After is ignored",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"1_000"}},
+			wantRetryAfter:  "",
+		},
+		{
+			name:            "NaN Retry-After is ignored",
+			path:            "/v1/chat/completions",
+			statusCode:      http.StatusTooManyRequests,
+			upstreamHeaders: http.Header{"Retry-After": {"NaN"}},
+			wantRetryAfter:  "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := echotest.Post(t, tc.path, nil)
+			err := core.NewProviderError("openai", tc.statusCode, "upstream error", nil)
+			err.ResponseHeaders = tc.upstreamHeaders
+
+			require.NoError(t, handleError(c, err))
+			assert.Equal(t, tc.statusCode, rec.Code)
+			assert.Equal(t, tc.wantRetryAfter, rec.Header().Get("Retry-After"))
+			assert.Empty(t, rec.Header().Get("Set-Cookie"))
+			assert.Empty(t, rec.Header().Get("X-Upstream-Debug"))
+		})
+	}
+}
+
+func TestHandleError_ExplicitResponseHeaderRetryAfterTakesPrecedence(t *testing.T) {
+	c, rec := echotest.Post(t, "/v1/chat/completions", nil)
+	gatewayErr := core.NewRateLimitError("openai", "rate limited")
+	gatewayErr.ResponseHeaders = http.Header{"Retry-After": {"90"}}
+
+	wrapped := &gatewayErrorWithResponseHeaders{
+		GatewayError: gatewayErr,
+		headers:      http.Header{"Retry-After": {"12"}},
+	}
+
+	require.NoError(t, handleError(c, wrapped))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, "12", rec.Header().Get("Retry-After"))
+}

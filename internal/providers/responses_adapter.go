@@ -24,33 +24,34 @@ type ChatProvider interface {
 // It also validates the supported Responses input shapes and returns an error
 // when the request cannot be converted safely.
 func ConvertResponsesRequestToChat(req *core.ResponsesRequest) (*core.ChatRequest, error) {
+	chatReq, _, err := ConvertResponsesRequestToChatWithToolNames(req)
+	return chatReq, err
+}
+
+// ConvertResponsesRequestToChatWithToolNames also returns the namespace map.
+func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*core.ChatRequest, *ResponsesToolNameMap, error) {
 	if req == nil {
-		return nil, core.NewInvalidRequestError("responses request is required", nil)
+		return nil, nil, core.NewInvalidRequestError("responses request is required", nil)
 	}
 	if err := validateResponsesRequestForChatTranslation(req); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	tools := normalizeResponsesToolsForChat(req.Tools)
-	toolChoice := normalizeResponsesToolChoiceForChat(req.ToolChoice)
+	toolNames := newResponsesToolNameMap()
+	reserveResponsesFlatFunctionNames(req.Input, toolNames)
+	tools, toolNames := normalizeResponsesToolsForChat(req.Tools, toolNames)
+	toolChoice := normalizeResponsesToolChoiceForChat(req.ToolChoice, toolNames)
 	// Checked before the cleanup below, which clears the choice when no
 	// function tool is declared: a required subset must fail, not vanish.
 	if names, _, ok := core.AllowedToolsChoice(toolChoice); ok && len(names) == 0 {
-		return nil, core.NewInvalidRequestError("tool_choice.allowed_tools.tools must list at least one function tool", nil)
+		return nil, nil, core.NewInvalidRequestError("tool_choice.allowed_tools.tools must list at least one function tool", nil)
 	}
 	parallelToolCalls := req.ParallelToolCalls
 	// Chat Completions providers reject tool_choice and parallel_tool_calls
 	// without tools, so drop them whenever no translatable tool remains,
 	// including when the caller sent none at all.
 	if len(tools) == 0 {
-		// An allowed_tools subset is rejected instead of dropped: no function
-		// it names can be sent, and dropping it would widen the choice.
-		if _, _, ok := core.AllowedToolsChoice(toolChoice); ok {
-			return nil, core.NewInvalidRequestError("tool_choice.allowed_tools.tools must list at least one declared function", nil)
-		}
 		toolChoice = nil
 		parallelToolCalls = nil
-	} else {
-		toolChoice = dropUnavailableResponsesToolChoice(toolChoice, tools)
 	}
 
 	chatReq := &core.ChatRequest{
@@ -76,10 +77,10 @@ func ConvertResponsesRequestToChat(req *core.ResponsesRequest) (*core.ChatReques
 
 	textFields, err := responsesTextToChatExtraFields(req.Text)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if chatReq.ExtraFields, err = core.MergeUnknownJSONFields(chatReq.ExtraFields, textFields); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if req.Instructions != "" {
@@ -89,13 +90,13 @@ func ConvertResponsesRequestToChat(req *core.ResponsesRequest) (*core.ChatReques
 		})
 	}
 
-	messages, err := ConvertResponsesInputToMessages(req.Input)
+	messages, err := convertResponsesInputToMessagesWithToolNames(req.Input, toolNames)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	chatReq.Messages = append(chatReq.Messages, messages...)
 
-	return chatReq, nil
+	return chatReq, toolNames, nil
 }
 
 func validateResponsesRequestForChatTranslation(req *core.ResponsesRequest) error {
@@ -247,30 +248,6 @@ func cloneStreamOptions(src *core.StreamOptions) *core.StreamOptions {
 	return &cloned
 }
 
-func normalizeResponsesToolsForChat(tools []map[string]any) []map[string]any {
-	if len(tools) == 0 {
-		return nil
-	}
-
-	normalized := make([]map[string]any, 0, len(tools))
-	for _, tool := range tools {
-		toolType, _ := tool["type"].(string)
-		if strings.TrimSpace(toolType) != "function" {
-			// Responses-only tools such as web_search and namespace have no
-			// Chat Completions equivalent. Ignore them for chat-backed providers
-			// instead of rejecting an otherwise usable request. In particular,
-			// namespace tools must not be flattened because changing their names
-			// would break the caller's tool routing contract.
-			continue
-		}
-		normalized = append(normalized, normalizeResponsesToolForChat(tool))
-	}
-	if len(normalized) == 0 {
-		return nil
-	}
-	return normalized
-}
-
 func normalizeResponsesToolForChat(tool map[string]any) map[string]any {
 	if len(tool) == 0 {
 		return tool
@@ -280,11 +257,19 @@ func normalizeResponsesToolForChat(tool map[string]any) map[string]any {
 	if strings.TrimSpace(toolType) != "function" {
 		return maps.Clone(tool)
 	}
-	if _, ok := tool["function"].(map[string]any); ok {
-		return maps.Clone(tool)
+	if function, ok := tool["function"].(map[string]any); ok {
+		normalized := maps.Clone(tool)
+		delete(normalized, "defer_loading")
+		if _, hasDefer := function["defer_loading"]; hasDefer {
+			fn := maps.Clone(function)
+			delete(fn, "defer_loading")
+			normalized["function"] = fn
+		}
+		return normalized
 	}
 
 	normalized := maps.Clone(tool)
+	delete(normalized, "defer_loading")
 	function := map[string]any{}
 	for _, key := range []string{"name", "description", "parameters", "strict"} {
 		if value, ok := normalized[key]; ok {
@@ -300,7 +285,7 @@ func normalizeResponsesToolForChat(tool map[string]any) map[string]any {
 	return normalized
 }
 
-func normalizeResponsesToolChoiceForChat(choice any) any {
+func normalizeResponsesToolChoiceForChat(choice any, toolNames *ResponsesToolNameMap) any {
 	if choiceString, ok := choice.(string); ok {
 		switch choiceString := strings.TrimSpace(choiceString); choiceString {
 		case "auto", "required", "none":
@@ -320,28 +305,63 @@ func normalizeResponsesToolChoiceForChat(choice any) any {
 	case "auto", "required", "none":
 		return choiceType
 	case "function":
-		// Function choices stay object-shaped, with legacy name-form normalized below.
+		return normalizeResponsesFunctionToolChoiceForChat(choiceMap, toolNames)
 	case "allowed_tools":
-		return normalizeResponsesAllowedToolsForChat(choiceMap)
+		return normalizeResponsesAllowedToolsForChat(choiceMap, toolNames)
 	default:
 		// A hosted-tool choice cannot be honored by Chat Completions. Dropping
 		// the choice lets the downstream model use any translatable function
 		// tools without forwarding an invalid provider-specific object.
 		return nil
 	}
-	if _, ok := choiceMap["function"].(map[string]any); ok {
-		return maps.Clone(choiceMap)
-	}
+}
 
-	name, hasName := choiceMap["name"]
-	if !hasName {
-		return maps.Clone(choiceMap)
-	}
-
+func normalizeResponsesFunctionToolChoiceForChat(choiceMap map[string]any, toolNames *ResponsesToolNameMap) any {
 	normalized := maps.Clone(choiceMap)
-	delete(normalized, "name")
-	normalized["function"] = map[string]any{"name": name}
+	namespace, _ := normalized["namespace"].(string)
+	delete(normalized, "namespace")
+	function, ok := normalized["function"].(map[string]any)
+	if !ok {
+		name, hasName := normalized["name"]
+		if !hasName {
+			return normalized
+		}
+		delete(normalized, "name")
+		function = map[string]any{"name": name}
+		normalized["function"] = function
+	} else {
+		function = maps.Clone(function)
+		normalized["function"] = function
+		if inner, _ := function["namespace"].(string); strings.TrimSpace(inner) != "" {
+			namespace = inner
+		}
+		delete(function, "namespace")
+	}
+	name, _ := function["name"].(string)
+	if strings.TrimSpace(name) == "" && strings.TrimSpace(namespace) == "" {
+		return normalized
+	}
+	resolved, ok := toolNames.resolveChoice(namespace, name)
+	if !ok {
+		return nil
+	}
+	function["name"] = resolved
 	return normalized
+}
+
+// ResponsesToolChoiceSelectsNamespaceTool reports whether choice resolves to a
+// declared namespace member. Callers that omit namespace tools must reject such
+// a choice instead of silently dropping the constraint.
+func ResponsesToolChoiceSelectsNamespaceTool(choice any, tools []map[string]any) bool {
+	_, toolNames := normalizeResponsesToolsForChat(tools, nil)
+	normalized, _ := normalizeResponsesToolChoiceForChat(choice, toolNames).(map[string]any)
+	if normalized == nil || trimmedString(normalized, "type") != "function" {
+		return false
+	}
+	function, _ := normalized["function"].(map[string]any)
+	name, _ := function["name"].(string)
+	_, ok := toolNames.Decode(name)
+	return ok
 }
 
 // normalizeResponsesAllowedToolsForChat converts a Responses allowed_tools
@@ -352,63 +372,46 @@ func normalizeResponsesToolChoiceForChat(choice any) any {
 // left out; ConvertResponsesRequestToChat rejects a choice with no function
 // left, and each adapter honors or rejects the rest, so the choice is never
 // dropped and the model never gets every declared tool.
-func normalizeResponsesAllowedToolsForChat(choice map[string]any) map[string]any {
-	if _, ok := choice["allowed_tools"].(map[string]any); ok {
-		return maps.Clone(choice)
+func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *ResponsesToolNameMap) map[string]any {
+	source := choice
+	if nested, ok := choice["allowed_tools"].(map[string]any); ok {
+		source = nested
 	}
-
-	entries, _ := choice["tools"].([]any)
+	entries, _ := source["tools"].([]any)
 	tools := make([]any, 0, len(entries))
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
-		if entryType, _ := entry["type"].(string); strings.TrimSpace(entryType) != "function" {
+		if trimmedString(entry, "type") != "function" {
 			continue
 		}
 		name, _ := entry["name"].(string)
-		if fn, ok := entry["function"].(map[string]any); ok && name == "" {
-			name, _ = fn["name"].(string)
+		namespace, _ := entry["namespace"].(string)
+		if function, ok := entry["function"].(map[string]any); ok {
+			if name == "" {
+				name, _ = function["name"].(string)
+			}
+			if inner, _ := function["namespace"].(string); strings.TrimSpace(inner) != "" {
+				namespace = inner
+			}
 		}
-		if strings.TrimSpace(name) == "" {
+		resolved, ok := toolNames.resolveChoice(namespace, name)
+		if !ok {
 			continue
 		}
-		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": name}})
+		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": resolved}})
 	}
-
 	spec := map[string]any{"tools": tools}
-	if mode, ok := choice["mode"]; ok {
+	if mode, ok := source["mode"]; ok {
 		spec["mode"] = mode
 	}
 	return map[string]any{"type": "allowed_tools", "allowed_tools": spec}
-}
-
-func dropUnavailableResponsesToolChoice(choice any, tools []map[string]any) any {
-	choiceMap, ok := choice.(map[string]any)
-	if !ok || choiceMap["type"] != "function" {
-		return choice
-	}
-	function, ok := choiceMap["function"].(map[string]any)
-	if !ok {
-		return choice
-	}
-	name, ok := function["name"].(string)
-	if !ok || strings.TrimSpace(name) == "" {
-		return choice
-	}
-
-	for _, tool := range tools {
-		toolFunction, ok := tool["function"].(map[string]any)
-		if ok && toolFunction["name"] == name {
-			return choice
-		}
-	}
-	return nil
 }
 
 // ResponsesViaChat implements the Responses API by converting to/from Chat format.
 // providerName attributes errors raised here, before the router stamps the
 // response with its provider.
 func ResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string) (*core.ResponsesResponse, error) {
-	chatReq, err := ConvertResponsesRequestToChat(req)
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -424,12 +427,12 @@ func ResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRe
 		return nil, core.NewNoChoicesProviderError(providerName)
 	}
 
-	return ConvertChatResponseToResponses(chatResp), nil
+	return ConvertChatResponseToResponses(chatResp, toolNames), nil
 }
 
 // StreamResponsesViaChat implements streaming Responses API by converting to/from Chat format.
 func StreamResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string) (io.ReadCloser, error) {
-	chatReq, err := ConvertResponsesRequestToChat(req)
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req)
 	if err != nil {
 		return nil, err
 	}
@@ -445,5 +448,5 @@ func StreamResponsesViaChat(ctx context.Context, p ChatProvider, req *core.Respo
 		return nil, err
 	}
 
-	return NewOpenAIResponsesStreamConverter(stream, req.Model, providerName), nil
+	return NewOpenAIResponsesStreamConverter(stream, req.Model, providerName, toolNames), nil
 }

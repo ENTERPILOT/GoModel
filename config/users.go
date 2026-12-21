@@ -38,6 +38,13 @@ type UserConfig struct {
 	// the lowest cap up to the root applies. Zero (the default) sets no cap.
 	MaxOutputTokens int `yaml:"max_output_tokens,omitempty" json:"max_output_tokens,omitempty"`
 
+	// APIAccess limits the gateway endpoints requests under Path may call:
+	// API access groups ("standard", "openai", "anthropic", "gemini", "mcp",
+	// "info", "passthrough") and endpoint patterns such as
+	// "POST /v1/embeddings". A request must pass the list of every path up
+	// to the root as well as its key's. Empty (the default) sets no limit.
+	APIAccess []string `yaml:"api_access,omitempty" json:"api_access,omitempty"`
+
 	// Description is an optional human-readable note.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }

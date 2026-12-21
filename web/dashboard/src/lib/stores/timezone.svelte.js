@@ -66,10 +66,22 @@ class TimezoneStore {
   override = $state("");
   options = $state([]);
   optionsLoaded = $state(false);
+  // Current calendar day in the effective timezone. It is reactive so views
+  // that key data by day notice a rollover without waiting for another input.
+  todayKey = $state("");
 
   init() {
     this.detectedTimezone = detectBrowserTimeZone();
     this.override = loadTimezonePreference();
+    this.syncToday();
+  }
+
+  syncToday() {
+    const key = this.currentDateKey();
+    if (key !== this.todayKey) {
+      this.todayKey = key;
+    }
+    return this.todayKey;
   }
 
   effectiveTimezone() {
@@ -247,6 +259,7 @@ class TimezoneStore {
     }
     this.optionsLoaded = false;
     this.ensureOptions();
+    this.syncToday();
   }
 
   clearOverride() {
@@ -259,6 +272,7 @@ class TimezoneStore {
       }
     }
     this.override = "";
+    this.syncToday();
   }
 
   calendarTimeZoneText() {

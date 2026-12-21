@@ -7,7 +7,13 @@
   import { access } from "$lib/stores/access.svelte.js";
   import { authKeysStore } from "$pages/auth-keys/authKeys.svelte.js";
   import { usersStore as store } from "./users.svelte.js";
-  import { userNodeKind, userPathDepth, userPathLeaf, userRequestPolicyItems } from "./usersLogic.js";
+  import {
+    userAPIAccessLimits,
+    userNodeKind,
+    userPathDepth,
+    userPathLeaf,
+    userRequestPolicyItems,
+  } from "./usersLogic.js";
   import { CircleCheck, Copy, Folder, KeyRound, Pencil, Trash2, TriangleAlert, User } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 </script>
@@ -20,6 +26,7 @@
         <th>{m.users_column_allowed_models()}</th>
         <th>{m.users_column_effective()}</th>
         <th>{m.users_column_request_policy()}</th>
+        <th>{m.users_column_api_access()}</th>
         <th>{m.users_column_keys()}</th>
         <th>{m.users_column_description()}</th>
         <th class="col-actions" aria-label={m.users_actions()}></th>
@@ -97,6 +104,20 @@
               </span>
             {:else}
               <span class="user-muted">{m.users_policy_none()}</span>
+            {/each}
+          </td>
+          <td>
+            {#each userAPIAccessLimits(node) as limit (limit.path)}
+              <div class="user-selector-list">
+                {#each limit.entries as entry (entry)}
+                  <code class="user-selector">{entry}</code>
+                {/each}
+              </div>
+              {#if limit.from}
+                <span class="user-effective-via">{m.users_effective_via({ path: limit.from })}</span>
+              {/if}
+            {:else}
+              <span class="user-muted">{m.users_api_access_no_limit()}</span>
             {/each}
           </td>
           <td>

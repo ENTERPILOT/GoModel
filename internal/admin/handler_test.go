@@ -1894,6 +1894,7 @@ func TestDashboardConfig_ReturnsAllowlistedRuntimeFlags(t *testing.T) {
 		LoggingEnabled:         "on",
 		LoggingRetentionDays:   "14",
 		UsageEnabled:           "off",
+		UsageRetentionDays:     "90",
 		BudgetsEnabled:         "on",
 		RateLimitsEnabled:      "off",
 		QuotaTemplatesEnabled:  "on",

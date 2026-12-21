@@ -31,6 +31,12 @@ type RoutedModelResolver interface {
 	ResolveModelRouteForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, changed bool, err error)
 }
 
+// PlannedModelResolver is an optional RoutedModelResolver that also returns
+// the ResolvedRoutePlan produced by a registered ext.RouteEngine.
+type PlannedModelResolver interface {
+	ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (selector core.ModelSelector, route []string, plan *core.ResolvedRoutePlan, changed bool, err error)
+}
+
 // ModelSlowdownResolver optionally resolves an extra-time factor for a
 // requested/resolved model pair. The context carries the effective user path.
 type ModelSlowdownResolver interface {
@@ -57,6 +63,13 @@ type ModelRequestOverridesResolver interface {
 // request after the primary selector has already been resolved.
 type FailoverResolver interface {
 	ResolveFailovers(resolution *core.RequestModelResolution, op core.Operation) []core.ModelSelector
+}
+
+// FailoverRecorder is an optional FailoverResolver capability: it learns
+// which failover target served a request after the resolved target failed,
+// so the session the request belongs to can stay on that target.
+type FailoverRecorder interface {
+	RecordFailover(ctx context.Context, resolution *core.RequestModelResolution, served core.ModelSelector)
 }
 
 // ModelAuthorizer validates request-scoped access to concrete models.

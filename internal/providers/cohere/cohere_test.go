@@ -801,3 +801,80 @@ func TestChatCompletionToolResultContent(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletion_StopSequences(t *testing.T) {
+	tests := []struct {
+		name     string
+		extra    string
+		want     any
+		wantOmit bool
+	}{
+		{
+			name:  "stop within limit is kept",
+			extra: `,"stop":["a","b","c","d","e"]`,
+			want:  []any{"a", "b", "c", "d", "e"},
+		},
+		{
+			name:  "stop over limit is truncated",
+			extra: `,"stop":["a","b","c","d","e","f","g"]`,
+			want:  []any{"a", "b", "c", "d", "e"},
+		},
+		{
+			name:  "stop bare string is wrapped",
+			extra: `,"stop":"END"`,
+			want:  []any{"END"},
+		},
+		{
+			name:     "stop null is omitted",
+			extra:    `,"stop":null`,
+			wantOmit: true,
+		},
+		{
+			name:  "stop_sequences over limit is truncated",
+			extra: `,"stop_sequences":["1","2","3","4","5","6"]`,
+			want:  []any{"1", "2", "3", "4", "5"},
+		},
+		{
+			name:     "stop_sequences null is omitted",
+			extra:    `,"stop_sequences":null`,
+			wantOmit: true,
+		},
+		{
+			name:  "stop null falls back to stop_sequences",
+			extra: `,"stop":null,"stop_sequences":["x","y"]`,
+			want:  []any{"x", "y"},
+		},
+		{
+			name:     "empty stop string is omitted",
+			extra:    `,"stop":""`,
+			wantOmit: true,
+		},
+		{
+			name:  "empty stop list falls back to stop_sequences",
+			extra: `,"stop":[],"stop_sequences":["x"]`,
+			want:  []any{"x"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"finish_reason":"COMPLETE"}`)
+			provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+
+			var req core.ChatRequest
+			body := `{"model":"command-a-03-2025","messages":[{"role":"user","content":"hi"}]` + tt.extra + `}`
+			require.NoError(t, json.Unmarshal([]byte(body), &req))
+
+			_, err := provider.ChatCompletion(context.Background(), &req)
+			require.NoError(t, err)
+
+			sent := capture.Last(t).JSON(t)
+			if tt.wantOmit {
+				_, exists := sent["stop_sequences"]
+				assert.False(t, exists, "stop_sequences should be omitted when null")
+				return
+			}
+			assert.Equal(t, tt.want, sent["stop_sequences"])
+		})
+	}
+}

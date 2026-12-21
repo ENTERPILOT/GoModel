@@ -140,6 +140,12 @@ func (e *InternalChatCompletionExecutor) ChatCompletion(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
+	if meta.UsedFailover && meta.ExecutedModel != "" {
+		workflow = executedNativeWorkflow(workflow, core.ModelSelector{
+			Provider: meta.ProviderName,
+			Model:    meta.ExecutedModel,
+		}, meta)
+	}
 
 	if cacheType == "" {
 		e.orchestrator.LogUsage(ctx, workflow, resp.Model, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {

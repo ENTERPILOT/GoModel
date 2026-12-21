@@ -3,6 +3,7 @@
 // The editor form lives in virtualModelEditor.svelte.js.
 
 import { errorMessage, getJSON, sendJSON } from "$lib/api/client.js";
+import { extensionManifest } from "$ext";
 import { flash } from "$lib/stores/flash.svelte.js";
 import { access } from "$lib/stores/access.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
@@ -36,9 +37,14 @@ class VirtualModelsStore {
   virtualModelsAvailable = $state(true);
 
   // editable gates every control that changes a virtual model or an access
-  // override: the feature is on and the credential holds models:write.
+  // override: the feature is on and the credential holds both models:read and
+  // models:write over the whole gateway.
   get editable() {
-    return this.virtualModelsAvailable && access.canGlobally("models:write");
+    return (
+      this.virtualModelsAvailable &&
+      access.canGlobally("models:read") &&
+      access.canGlobally("models:write")
+    );
   }
   aliases = $state([]);
   modelOverrideViews = $state([]);
@@ -46,6 +52,7 @@ class VirtualModelsStore {
   modelRenderBatchSize = 75;
   modelsRendering = $state(false);
   #renderGeneration = 0;
+  #fetchGeneration = 0;
   aliasLoading = $state(false);
   // Load failures only; mutation feedback goes through the flash store.
   aliasError = $state("");
@@ -59,9 +66,10 @@ class VirtualModelsStore {
   displayModels = $derived(
     buildDisplayModels({
       models: modelsStore.models,
-      aliases: this.aliases,
-      virtualModelsAvailable: this.virtualModelsAvailable,
+      aliases: access.canGlobally("models:read") ? this.aliases : [],
+      virtualModelsAvailable: this.virtualModelsAvailable && access.canGlobally("models:read"),
       activeCategory: modelsStore.activeCategory,
+      extStrategies: extensionManifest.vmStrategies,
     }),
   );
 
@@ -69,9 +77,17 @@ class VirtualModelsStore {
     groupDisplayModels(
       this.displayModels,
       modelsStore.models,
-      this.modelOverrideViews,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
     ),
   );
+
+  clear() {
+    this.#fetchGeneration++;
+    this.aliases = [];
+    this.modelOverrideViews = [];
+    this.aliasError = "";
+    this.aliasLoading = false;
+  }
 
   // Status first, text second: the text filter decides which bucket answers
   // for the whole list, so running it before the status filter would let a
@@ -96,7 +112,7 @@ class VirtualModelsStore {
     return groupDisplayModels(
       filtered.slice(0, limit),
       modelsStore.models,
-      this.modelOverrideViews,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
     );
   });
 
@@ -104,7 +120,10 @@ class VirtualModelsStore {
   // level reuses the same enable/restrict/disable switch as models, aliases,
   // and provider groups.
   globalScopeRow = $derived(
-    buildGlobalScopeRow(modelsStore.models, this.modelOverrideViews),
+    buildGlobalScopeRow(
+      modelsStore.models,
+      access.canGlobally("models:read") ? this.modelOverrideViews : [],
+    ),
   );
 
   filtersActive() {
@@ -175,19 +194,20 @@ class VirtualModelsStore {
   // ---- Fetch ----
 
   async fetchVirtualModels() {
+    const fetchGeneration = ++this.#fetchGeneration;
     this.aliasLoading = true;
     this.aliasError = "";
     try {
       const result = await getJSON("/admin/virtual-models", {
         label: "virtual models",
       });
+      if (result.stale || fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       if (result.status === 503) {
         this.virtualModelsAvailable = false;
         this.aliases = [];
         this.modelOverrideViews = [];
-        return;
-      }
-      if (result.stale) {
         return;
       }
       this.virtualModelsAvailable = true;
@@ -200,12 +220,17 @@ class VirtualModelsStore {
       this.aliases = aliases;
       this.modelOverrideViews = policies;
     } catch (e) {
+      if (fetchGeneration !== this.#fetchGeneration) {
+        return;
+      }
       console.error("Failed to fetch virtual models:", e);
       this.aliases = [];
       this.modelOverrideViews = [];
       this.aliasError = m.models_load_failed();
     } finally {
-      this.aliasLoading = false;
+      if (fetchGeneration === this.#fetchGeneration) {
+        this.aliasLoading = false;
+      }
     }
   }
 
@@ -326,7 +351,10 @@ class VirtualModelsStore {
 
     this.rowTogglingKey = row.key;
 
-    const payload = buildAliasTogglePayload(alias);
+    const payload = buildAliasTogglePayload(
+      alias,
+      extensionManifest.vmStrategies,
+    );
     try {
       const result = await sendJSON("/admin/virtual-models", "PUT", payload, {
         label: "alias state",

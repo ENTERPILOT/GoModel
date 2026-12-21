@@ -2,6 +2,7 @@ package virtualmodels
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -27,8 +28,8 @@ func (s *Service) resolveRequested(ctx context.Context, requested core.Requested
 		if snap.recordRoute {
 			path = new([]string)
 		}
-		if resolved, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
-			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source}
+		if resolved, plan, ok := s.balancedResolution(ctx, snap, entry.vm.Source, entry, sessionID, path); ok {
+			resolution := Resolution{Requested: selector, Resolved: resolved, Source: entry.vm.Source, RoutePlan: plan}
 			if path != nil {
 				resolution.Path = *path
 			}
@@ -68,6 +69,16 @@ func (s *Service) ResolveModelRouteForUserPath(ctx context.Context, requested co
 	return resolution.Resolved, resolution.Path, changed, nil
 }
 
+// ResolveModelPlanForUserPath resolves a requested selector and also returns
+// the ResolvedRoutePlan produced by an ext.RouteEngine, when one handled it.
+func (s *Service) ResolveModelPlanForUserPath(ctx context.Context, requested core.RequestedModelSelector) (core.ModelSelector, []string, *core.ResolvedRoutePlan, bool, error) {
+	resolution, changed, err := s.resolveRequested(ctx, requested, core.UserPathFromContext(ctx), true, core.SessionIDFromContext(ctx))
+	if err != nil {
+		return core.ModelSelector{}, nil, nil, false, err
+	}
+	return resolution.Resolved, resolution.Path, resolution.RoutePlan, changed, nil
+}
+
 // ResolveRefreshTarget returns a redirect target without consulting the current
 // catalog so callers can refresh an unavailable target provider before normal
 // resolution is retried.
@@ -92,6 +103,80 @@ func (s *Service) ResolveRefreshTarget(requested core.RequestedModelSelector) (c
 		return core.ModelSelector{}, false, nil
 	}
 	return representative.selector, true, nil
+}
+
+// ResolveStaticSelector resolves an unambiguous single-target redirect without
+// advancing load-balancing counters or invoking request-time route engines.
+// Multi-target redirects return an error so non-inference callers (such as
+// admin pricing recalculation) never silently sample one target out of a pool.
+func (s *Service) ResolveStaticSelector(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	selector, err := requested.Normalize()
+	if err != nil {
+		return core.ModelSelector{}, false, err
+	}
+	if s == nil || requested.ExplicitProvider {
+		return selector, false, nil
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, "", false)
+	if !ok {
+		return selector, false, nil
+	}
+	leaves := snap.declaredLeaves(entry)
+	if len(leaves) == 0 {
+		return selector, false, nil
+	}
+	var resolved core.ModelSelector
+	var resolvedQualified string
+	for _, leaf := range leaves {
+		candidate := s.routed(leaf)
+		q := candidate.QualifiedModel()
+		if candidate == (core.ModelSelector{}) || q == "" {
+			candidate = leaf.selector
+			q = leaf.qualified
+		}
+		if resolvedQualified == "" {
+			resolved = candidate
+			resolvedQualified = q
+			continue
+		}
+		if q != resolvedQualified {
+			return core.ModelSelector{}, false, fmt.Errorf("virtual model %q routes across multiple targets; specify provider/model", entry.vm.Source)
+		}
+	}
+	return resolved, true, nil
+}
+
+func (s *Service) redirectTreeUsesEngine(requested core.RequestedModelSelector, userPath string) bool {
+	if s == nil || len(s.routeEngines) == 0 || requested.ExplicitProvider {
+		return false
+	}
+	snap := s.snapshot()
+	entry, ok := snap.findRedirect(requested.Model, userPath, true)
+	if !ok {
+		return false
+	}
+	visited := make(map[string]struct{}, 4)
+	var walk func(cur *redirectEntry) bool
+	walk = func(cur *redirectEntry) bool {
+		if cur == nil || !cur.vm.Enabled {
+			return false
+		}
+		if _, seen := visited[cur.vm.Source]; seen {
+			return false
+		}
+		visited[cur.vm.Source] = struct{}{}
+		if _, ok := s.lookupRouteEngine(cur.strategy); ok {
+			return true
+		}
+		for _, target := range cur.targets {
+			if inner, ok := snap.chained(cur.vm.Source, target); ok && walk(inner) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(entry)
 }
 
 // TargetModels returns the concrete models the virtual model named source

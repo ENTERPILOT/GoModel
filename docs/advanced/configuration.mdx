@@ -58,6 +58,7 @@ The most common way to configure GoModel. Set any of the variables below to over
 | `SERVER_TLS_KEY_FILE` | Private key for `SERVER_TLS_CERT_FILE` | _(empty)_ |
 | `SERVER_TLS_CLIENT_CA_FILE` | PEM CA bundle; when set, every request except `/health` and `/health/ready` needs a client certificate it signed (mTLS) | _(empty)_ |
 | `SWAGGER_ENABLED`    | Expose [Swagger UI](/advanced/swagger-ui); needs a `-tags=swagger` build | `false`                |
+| `ACCESS_LOG_ENABLED` | Emit per-request HTTP access logs to stdout (respects `LOGGING_ONLY_MODEL_INTERACTIONS`); enable when container stdout access logs are needed | `false`                |
 | `AUTH_VERIFY_ENABLED` | Expose [`GET /v1/auth/verify`](/advanced/api-endpoints#key-verification), which reports whether the API key a request carries is valid | `false`                |
 | `PID_FILE`           | Where the running gateway records its process id for `gomodel --reload`. Changing it needs a restart | `data/gomodel.pid` next to a `./data` directory, otherwise the per-user data directory |
 
@@ -475,6 +476,7 @@ to `LOGGING_FLUSH_INTERVAL` seconds to appear through the stored-log API.
 | `USAGE_RESPONSE_COST_ENABLED`  | Return the cost GoModel calculated for a request to its caller, when it is known, as `usage.cost` (OpenRouter's shape), plus the `X-GoModel-Cost` and `X-GoModel-Cost-Currency` headers on buffered responses. Requires `USAGE_ENABLED=true`. See [Response cost](/features/response-cost) | `false` |
 | `USAGE_BUFFER_SIZE`            | In-memory buffer before flush                  | `1000`  |
 | `USAGE_FLUSH_INTERVAL`         | Flush interval in seconds                      | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Seconds the gateway keeps reading a translated chat or Responses stream after its client disconnected, so the usage the provider reports in its last event is still recorded. The provider keeps generating meanwhile, and the stream is cut off once that long has passed since the disconnect. Requires `USAGE_ENABLED=true`; passthrough routes (`/p/{provider}/...`) are not covered. `0` closes the provider stream with the client, and such a request records no usage | `0` |
 | `USAGE_RETENTION_DAYS`         | Auto-delete after N days (0 = forever)         | `90`    |
 
 #### Budgets
@@ -629,6 +631,7 @@ Set these to automatically register providers. No YAML configuration required.
 | `ASSETFEED_API_KEY`  | AssetFeed (`ASSETFEED_BASE_URL` optional)          |
 | `TOGETHER_API_KEY`   | Together AI (`TOGETHER_BASE_URL` optional)         |
 | `OPENROUTER_API_KEY` | OpenRouter                                         |
+| `AIMLAPI_API_KEY`    | AI/ML API (`AIMLAPI_BASE_URL` optional)            |
 | `TRUSTEDROUTER_API_KEY` | TrustedRouter (`TRUSTEDROUTER_BASE_URL` optional) |
 | `WORLDROUTER_API_KEY` | WorldRouter (`WORLDROUTER_BASE_URL` optional) |
 | `KILO_API_KEY`       | Kilo AI Gateway                                    |
@@ -638,6 +641,8 @@ Set these to automatically register providers. No YAML configuration required.
 | `GROQ_API_KEY`       | Groq                                               |
 | `CHUTES_API_KEY`     | Chutes AI (`CHUTES_BASE_URL` optional)             |
 | `COREWEAVE_API_KEY`  | CoreWeave Forge (`COREWEAVE_BASE_URL` optional)    |
+| `ATLARA_API_KEY`     | Atlara (`ATLARA_BASE_URL` optional)                |
+| `NVIDIA_NIM_API_KEY` | NVIDIA NIM (`NVIDIA_NIM_BASE_URL` optional)        |
 | `AZURE_API_KEY`      | Azure OpenAI (`AZURE_BASE_URL` also required)     |
 | `ORACLE_API_KEY`     | Oracle GenAI (`ORACLE_BASE_URL` also required)    |
 | `OLLAMA_BASE_URL`    | Ollama (no API key needed)                        |
@@ -646,7 +651,7 @@ Set these to automatically register providers. No YAML configuration required.
 | `LLAMACPP_BASE_URL`  | llama.cpp llama-server / LM Studio (no API key needed unless started with `--api-key`) |
 | `LLMD_BASE_URL`      | llm-d Router/EPP (no API key needed unless its Gateway requires one) |
 
-Most providers can use a custom base URL via `<PROVIDER>_BASE_URL` (for example `OPENAI_BASE_URL`). Chutes AI defaults to `https://llm.chutes.ai/v1` and can be overridden with `CHUTES_BASE_URL`. DeepSeek defaults to `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only for a compatible proxy or alternate DeepSeek endpoint. OpenRouter defaults to `https://openrouter.ai/api/v1` and can be overridden with `OPENROUTER_BASE_URL`. TrustedRouter defaults to `https://api.trustedrouter.com/v1` and can be overridden with `TRUSTEDROUTER_BASE_URL`. Kilo AI defaults to `https://api.kilo.ai/api/gateway` and can be overridden with `KILO_BASE_URL`. Eden AI defaults to `https://api.edenai.run/v3` and can be overridden with `EDENAI_BASE_URL`. Z.ai defaults to `https://api.z.ai/api/paas/v4`; set `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` for the GLM Coding Plan endpoint. SGLang defaults to `http://localhost:30000/v1` when `SGLANG_API_KEY` is set, but keyless deployments should set `SGLANG_BASE_URL` explicitly to register the provider. vLLM follows the same pattern at `http://localhost:8000/v1`. llama.cpp's `LLAMACPP_BASE_URL` is always required (llama-server's default port collides with GoModel's own 8080, so there is no default); `LLAMACPP_API_KEY` is optional. llm-d has no universal endpoint, so `LLMD_BASE_URL` is always required; `LLMD_API_KEY` is optional. Azure uses `AZURE_BASE_URL` for its deployment base URL and accepts an optional `AZURE_API_VERSION` override; otherwise it defaults to `2024-10-21` on deployment URLs and sends none on `/openai/v1` (Azure AI Foundry) URLs. Oracle requires `ORACLE_BASE_URL` because its OpenAI-compatible endpoint is region-specific.
+Most providers can use a custom base URL via `<PROVIDER>_BASE_URL` (for example `OPENAI_BASE_URL`). Chutes AI defaults to `https://llm.chutes.ai/v1` and can be overridden with `CHUTES_BASE_URL`. DeepSeek defaults to `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only for a compatible proxy or alternate DeepSeek endpoint. OpenRouter defaults to `https://openrouter.ai/api/v1` and can be overridden with `OPENROUTER_BASE_URL`. AI/ML API defaults to `https://api.aimlapi.com/v1`; keep it for direct access and set `AIMLAPI_BASE_URL` only for a compatible proxy or alternate endpoint; a base URL on another origin gets no hosted MCP server. TrustedRouter defaults to `https://api.trustedrouter.com/v1` and can be overridden with `TRUSTEDROUTER_BASE_URL`. Kilo AI defaults to `https://api.kilo.ai/api/gateway` and can be overridden with `KILO_BASE_URL`. Eden AI defaults to `https://api.edenai.run/v3` and can be overridden with `EDENAI_BASE_URL`. Z.ai defaults to `https://api.z.ai/api/paas/v4`; set `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` for the GLM Coding Plan endpoint. SGLang defaults to `http://localhost:30000/v1` when `SGLANG_API_KEY` is set, but keyless deployments should set `SGLANG_BASE_URL` explicitly to register the provider. vLLM follows the same pattern at `http://localhost:8000/v1`. llama.cpp's `LLAMACPP_BASE_URL` is always required (llama-server's default port collides with GoModel's own 8080, so there is no default); `LLAMACPP_API_KEY` is optional. llm-d has no universal endpoint, so `LLMD_BASE_URL` is always required; `LLMD_API_KEY` is optional. Azure uses `AZURE_BASE_URL` for its deployment base URL and accepts an optional `AZURE_API_VERSION` override; otherwise it defaults to `2024-10-21` on deployment URLs and sends none on `/openai/v1` (Azure AI Foundry) URLs. Oracle requires `ORACLE_BASE_URL` because its OpenAI-compatible endpoint is region-specific.
 
 Every provider type also accepts a comma-separated configured model list via
 `<PROVIDER>_MODELS`, for example `OPENROUTER_MODELS`, `ORACLE_MODELS`,
