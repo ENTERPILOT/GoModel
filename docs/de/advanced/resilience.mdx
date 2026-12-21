@@ -244,9 +244,12 @@ Für den passenden Providernamen überschreibt der Umgebungswert den YAML-Wert.
 Bei einem anders benannten YAML-Provider füllt eine Variable ohne Suffix nur
 Felder, die nicht in YAML gesetzt sind. Gibt es mehrere YAML-Provider dieses
 Typs und keiner trägt dessen Namen, wird die Variable für keinen von ihnen
-angewendet; ein Warnhinweis erscheint im Log. Eine Variable mit Suffix zielt auf
-den Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
-Variable ihn erstellen, wenn sein Typ keine Basis-URL verlangt. Der Provider
+angewendet; ein Warnhinweis erscheint im Log. Eine Variable ohne Suffix zielt
+auf den Provider mit dem Typnamen; eine Variable mit Suffix zielt auf den
+Provider mit dem Namen `<type>-<suffix>`. Fehlt dieser Provider, kann die
+Variable ihn erstellen, nur wenn sie den Provider auch konfiguriert und sein
+Typ keine Basis-URL verlangt. Eine reine Breaker-Variable erstellt keinen
+Provider. Der Provider
 bleibt erhalten, wenn sein Typ keyless erlaubt, sein API-Schlüssel gesetzt ist
 oder er Workload Identity verwendet. Vertex-Provider bleiben außerdem mit
 Basis-URL oder Projekt-/Standortpaar erhalten, wenn sie ADC verwenden, oder bei

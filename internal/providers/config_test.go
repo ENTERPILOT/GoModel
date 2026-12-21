@@ -870,6 +870,49 @@ func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedValue(t *test
 	require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean")
 }
 
+func TestApplyProviderEnvVars_CircuitBreakerOnlyDoesNotCreateProviders(t *testing.T) {
+	environ := []string{
+		"VLLM_CIRCUIT_BREAKER_ENABLED=false",
+		"VLLM_EU_CIRCUIT_BREAKER_ENABLED=true",
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), nil, nil, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.NotContains(t, got, "vllm")
+	require.NotContains(t, got, "vllm-eu")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerOnlyIgnoresUnresolvedReference(t *testing.T) {
+	environ := []string{
+		"VLLM_CIRCUIT_BREAKER_ENABLED=${env:BREAKER_FLAG}",
+		"BREAKER_FLAG=maybe",
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.NotContains(t, got, "vllm")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerOnlyDoesNotCreateOverlappingPrefix(t *testing.T) {
+	environ := []string{
+		"BEDROCK_CIRCUIT_BREAKER_ENABLED=false",
+		"BEDROCK_MANTLE_CIRCUIT_BREAKER_ENABLED=true",
+	}
+	raw := map[string]config.RawProviderConfig{
+		"mantle": {Type: "bedrock-mantle", APIKey: "sk-mantle"},
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), nil, raw, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.Contains(t, got, "mantle")
+	assert.Equal(t, "bedrock-mantle", got["mantle"].Type)
+	require.NotNil(t, got["mantle"].Resilience)
+	require.NotNil(t, got["mantle"].Resilience.CircuitBreaker)
+	require.NotNil(t, got["mantle"].Resilience.CircuitBreaker.Enabled)
+	require.True(t, *got["mantle"].Resilience.CircuitBreaker.Enabled)
+	require.NotContains(t, got, "bedrock")
+}
+
 func TestApplyProviderEnvVars_VertexLabels(t *testing.T) {
 	yamlLabels := map[string]string{"team": "yaml"}
 	tests := []struct {

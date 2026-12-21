@@ -331,6 +331,21 @@ func (v providerEnvValues) empty() bool {
 		v.invalid == nil
 }
 
+// breakerOnly reports whether the group carries no provider-defining settings
+// other than the circuit-breaker override. It recognizes an unresolved
+// breaker reference so a vacant provider target does not resolve or create it.
+func (v providerEnvValues) breakerOnly() bool {
+	for field := range v.pending {
+		if field != providerEnvFieldCircuitBreakerEnabled {
+			return false
+		}
+	}
+	withoutBreaker := v
+	withoutBreaker.CircuitBreakerEnabled = nil
+	withoutBreaker.pending = nil
+	return withoutBreaker.empty()
+}
+
 func providerEnvSources(providerType string, spec DiscoveryConfig) []providerEnvSource {
 	separator := spec.NameSeparator
 	if separator == "" {
@@ -691,6 +706,9 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 		if spec.RequireBaseURL && values.BaseURL == "" {
 			return nil
 		}
+		if values.breakerOnly() {
+			return nil
+		}
 		return overlay.apply(source.DefaultName, values, func(v providerEnvValues) config.RawProviderConfig {
 			return v.rawConfig(providerType, spec)
 		})
@@ -749,6 +767,9 @@ func applySuffixedProviderEnvVars(overlay *providerOverlay, providerType string,
 	}
 
 	if spec.RequireBaseURL && values.BaseURL == "" {
+		return nil
+	}
+	if values.breakerOnly() {
 		return nil
 	}
 

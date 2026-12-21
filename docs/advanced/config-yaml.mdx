@@ -404,10 +404,12 @@ The env-var override walk skips `map` fields. `RETRY_MAX_RETRIES` changes the
 global default for all providers but cannot target a single provider.
 Per-provider tuning requires a `providers.<name>.resilience:` block in
 `config.yaml`, except for `resilience.circuit_breaker.enabled`, which also
-accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A suffixed variable
-targets the provider named `<type>-<suffix>`. If that provider is absent, the
-variable can create it when its type does not require a base URL. The provider
-is retained when its type permits keyless configuration, its API key is
+accepts `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. A bare variable targets
+the provider named after the type; a suffixed variable targets the provider
+named `<type>-<suffix>`. If that provider is absent, the variable can create it
+only when it also configures the provider and its type does not require a base
+URL. A breaker-only variable never creates a provider. The provider is
+retained when its type permits keyless configuration, its API key is
 configured, or it uses workload identity. Vertex providers are also retained
 with a base URL or project/location pair when using ADC, or when
 service-account authentication also sets `SERVICE_ACCOUNT_FILE`,
