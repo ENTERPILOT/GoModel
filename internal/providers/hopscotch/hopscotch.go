@@ -42,7 +42,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
-// Embeddings fails locally because Hopscotch has no embeddings endpoint.
+// Embeddings fails locally because this adapter serves chat models only.
 func (p *Provider) Embeddings(_ context.Context, _ *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
 	return nil, core.NewInvalidRequestError("hopscotch does not support embeddings", nil)
 }

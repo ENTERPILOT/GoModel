@@ -28,6 +28,28 @@ func TestChatCompatibleContract(t *testing.T) {
 	providertest.AssertNoNativeSurfaces(t, New(providers.ProviderConfig{APIKey: "test-key"}, providers.ProviderOptions{}))
 }
 
+func TestListModelsKeepsChatModels(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[
+		{"id":"z-ai/glm-5.3","object":"model","uniblock":{"endpoint_families":["chat_completions"]}},
+		{"id":"openai-main/gpt-5.5","object":"model","uniblock":{"endpoint_families":["chat_completions","responses"]}},
+		{"id":"cohere/embed-english-v3.0","object":"model","uniblock":{"endpoint_families":["embeddings"]}},
+		{"id":"openai-main/gpt-image-2","object":"model","uniblock":{"endpoint_families":["image_generations"]}},
+		{"id":"org/unlabeled","object":"model"}
+	]}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+	models, err := provider.ListModels(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "/models", capture.Last(t).Path)
+	ids := make([]string, 0, len(models.Data))
+	for _, model := range models.Data {
+		ids = append(ids, model.ID)
+		require.NotNil(t, model.Metadata)
+		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
+		assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, model.Metadata.Categories)
+	}
+	assert.Equal(t, []string{"z-ai/glm-5.3", "openai-main/gpt-5.5", "org/unlabeled"}, ids)
+}
+
 func TestPassthroughKeepsPinnedModelID(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
 	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
