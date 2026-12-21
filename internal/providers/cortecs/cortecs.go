@@ -14,6 +14,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/goccy/go-json"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
@@ -68,12 +70,36 @@ func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
 
 // Responses forwards a Responses API request to Cortecs' native endpoint.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+	if err := rejectBackgroundResponse(req); err != nil {
+		return nil, err
+	}
 	return p.Compatible().Responses(ctx, req)
 }
 
 // StreamResponses streams a Responses API request from Cortecs' native endpoint.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
+	if err := rejectBackgroundResponse(req); err != nil {
+		return nil, err
+	}
 	return p.Compatible().StreamResponses(ctx, req)
+}
+
+// rejectBackgroundResponse fails a background create locally. Cortecs does
+// not document native response lifecycle lookup, so GoModel could not poll a
+// queued response afterwards and would keep serving the non-final snapshot.
+func rejectBackgroundResponse(req *core.ResponsesRequest) error {
+	if req == nil {
+		return nil
+	}
+	raw := req.ExtraFields.Lookup("background")
+	if raw == nil {
+		return nil
+	}
+	var background bool
+	if err := json.Unmarshal(raw, &background); err != nil || !background {
+		return nil
+	}
+	return core.NewInvalidRequestError("cortecs does not support background responses", nil)
 }
 
 // CreateImage generates images through Cortecs' /images/generations endpoint.

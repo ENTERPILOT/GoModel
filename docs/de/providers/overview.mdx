@@ -179,8 +179,12 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Speech und Transcription ab und fordert Preise in USD an. Chat und Embeddings verwenden die
   OpenAI-kompatiblen Routen, `/v1/responses` wird an Cortecs' natives `/responses` weitergeleitet,
   und Bilder und Audio verwenden die OpenAI-kompatiblen Routen `/v1/images/*` und `/v1/audio/*`.
-  Passthrough-Unterstützung erfordert ein ausdrückliches Opt-in, indem `cortecs` zu
-  `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Files und Batches werden nicht unterstützt.
+  Cortecs bietet keine nativen Response-Lifecycle-Endpunkte, daher verwendet die Fortsetzung einer
+  Response mit `previous_response_id` den in GoModel gespeicherten Snapshot (Responses mit
+  `store: false` und außerhalb von GoModel erstellte Responses können nicht fortgesetzt werden),
+  und Responses mit `background: true` werden abgelehnt. Passthrough-Unterstützung erfordert ein
+  ausdrückliches Opt-in, indem `cortecs` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Files
+  und Batches werden nicht unterstützt.
 - **Atlara** – Setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
   (erstellt unter https://cloud.atlara.ai). Atlara ist eine lokale-first, OpenAI-kompatible API: Die
   Atlara-Desktop-App läuft mit offenen Modellen auf dem eigenen Computer, und dieselbe API bedient

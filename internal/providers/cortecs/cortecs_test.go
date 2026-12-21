@@ -83,9 +83,12 @@ func TestChatCompletion_DropsEmptyReasoning(t *testing.T) {
 
 func TestAdaptChatRequest_DoesNotMutateCallerRequest(t *testing.T) {
 	reasoning := &core.Reasoning{Effort: "medium"}
+	reasoningSnapshot := *reasoning
 	extra := core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
 		"x_trace": json.RawMessage(`"keep"`),
 	})
+	extraSnapshot, err := json.Marshal(extra)
+	require.NoError(t, err)
 	req := &core.ChatRequest{
 		Model:       "gpt-oss-120b",
 		Reasoning:   reasoning,
@@ -100,13 +103,34 @@ func TestAdaptChatRequest_DoesNotMutateCallerRequest(t *testing.T) {
 	assert.Equal(t, `"keep"`, string(adapted.ExtraFields.Lookup("x_trace")))
 
 	require.Same(t, reasoning, req.Reasoning)
-	require.Equal(t, extra, req.ExtraFields)
+	assert.Equal(t, reasoningSnapshot, *req.Reasoning)
+	receivedExtra, err := json.Marshal(req.ExtraFields)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(extraSnapshot), string(receivedExtra))
 }
 
 func TestAdaptChatRequest_NilRequest(t *testing.T) {
 	adapted, err := adaptChatRequest(nil)
 	require.NoError(t, err)
 	assert.Nil(t, adapted)
+}
+
+func TestResponses_RejectsBackgroundCreate(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ResponsesJSON)
+	provider := newTestProvider("cortecs-key", server.URL, server.Client(), llmclient.Hooks{})
+	req := &core.ResponsesRequest{
+		Model: providertest.Model,
+		Input: providertest.Prompt,
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			"background": json.RawMessage(`true`),
+		}),
+	}
+
+	_, err := provider.Responses(t.Context(), req)
+	providertest.AssertUnsupported(t, err)
+	_, err = provider.StreamResponses(t.Context(), req)
+	providertest.AssertUnsupported(t, err)
+	assert.Zero(t, capture.Count(), "background responses must not reach Cortecs")
 }
 
 func TestMediaRoutes(t *testing.T) {

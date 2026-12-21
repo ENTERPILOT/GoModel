@@ -188,9 +188,12 @@ support, not every individual model capability exposed by an upstream provider.
   tags and requests USD prices. Chat and embeddings use the OpenAI-compatible
   routes, `/v1/responses` is forwarded to Cortecs' native `/responses`
   endpoint, and images and audio use the OpenAI-compatible `/v1/images/*` and
-  `/v1/audio/*` routes. Passthrough support requires explicitly opting in by
-  adding `cortecs` to `ENABLED_PASSTHROUGH_PROVIDERS`. Files and batches are not
-  supported.
+  `/v1/audio/*` routes. Cortecs exposes no native response lifecycle endpoints,
+  so continuing a response with `previous_response_id` reuses GoModel's stored
+  snapshot (`store: false` responses and responses created outside GoModel
+  cannot be continued), and `background: true` responses are rejected.
+  Passthrough support requires explicitly opting in by adding `cortecs` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`. Files and batches are not supported.
 - **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
   (created at https://cloud.atlara.ai). Atlara is a local-first,
   OpenAI-compatible API: the Atlara desktop app runs open models on your own

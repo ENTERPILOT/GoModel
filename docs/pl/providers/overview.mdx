@@ -176,9 +176,12 @@ przez providera upstream.
   dodatkowo odpytuje tagi Embedding, Image-Gen, Image-Edit, Speech i Transcription i prosi
   o ceny w USD. Czat i embeddingi korzystają z tras kompatybilnych z OpenAI, `/v1/responses`
   jest przekazywane do natywnego endpointu `/responses` Cortecs, a obrazy i audio korzystają
-  z tras `/v1/images/*` i `/v1/audio/*` kompatybilnych z OpenAI. Obsługa passthrough wymaga
-  jawnego włączenia przez dodanie `cortecs` do `ENABLED_PASSTHROUGH_PROVIDERS`. Pliki i batche
-  nie są obsługiwane.
+  z tras `/v1/images/*` i `/v1/audio/*` kompatybilnych z OpenAI. Cortecs nie udostępnia natywnych
+  endpointów cyklu życia odpowiedzi, więc kontynuacja odpowiedzi przez `previous_response_id`
+  korzysta z migawki zapisanej w GoModel (odpowiedzi z `store: false` i utworzone poza GoModel
+  nie mogą być kontynuowane), a odpowiedzi z `background: true` są odrzucane. Obsługa passthrough
+  wymaga jawnego włączenia przez dodanie `cortecs` do `ENABLED_PASSTHROUGH_PROVIDERS`. Pliki
+  i batche nie są obsługiwane.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint
