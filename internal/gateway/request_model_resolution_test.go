@@ -624,7 +624,7 @@ func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
 		assert.InDelta(t, 0.02, next.ClassifierCostUSD, 1e-9, "must not mutate next")
 
 		base := newRequestRefreshProvider(1)
-		require.NoError(t, policyExcludedError(base, core.NewRequestedModelSelector("openai/", ""), core.ModelSelector{}))
+		require.NoError(t, policyExcludedError(base, core.NewRequestedModelSelector("", ""), core.ModelSelector{}))
 		sel, ptype, ok := resolveUnlistedSelector(base, core.ModelSelector{Model: "jev-1.13.0"}, ResolveRequestModelOptions{AllowUnlisted: true})
 		assert.False(t, ok)
 		assert.Empty(t, ptype)
