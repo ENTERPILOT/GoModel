@@ -549,33 +549,63 @@ func TestCountMessageTokens_DeniedModel(t *testing.T) {
 	assert.Zero(t, provider.chatCalls)
 }
 
+type failingModelResolver struct {
+	err error
+}
+
+func (r failingModelResolver) ResolveModel(core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	return core.ModelSelector{}, false, r.err
+}
+
 func TestCountMessageTokens_EnforcesRateLimit(t *testing.T) {
-	provider := &tokenCountingMockProvider{
-		mockProvider: &mockProvider{supportedModels: []string{"claude-test"}},
-		count:        42,
-	}
-	handler := NewHandler(provider, nil, nil, nil)
-	handler.rateLimiter = newTestRateLimitService(t, rateLimitRuleWithRequests("/team", 1))
+	t.Run("resolved model", func(t *testing.T) {
+		provider := &tokenCountingMockProvider{
+			mockProvider: &mockProvider{supportedModels: []string{"claude-test"}},
+			count:        42,
+		}
+		handler := NewHandler(provider, nil, nil, nil)
+		handler.rateLimiter = newTestRateLimitService(t, rateLimitRuleWithRequests("/team", 1))
 
-	post := func() *httptest.ResponseRecorder {
-		c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"claude-test","messages":[{"role":"user","content":"hi"}]}`)
-		c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
-		require.NoError(t, handler.CountMessageTokens(c))
-		return rec
-	}
+		post := func() *httptest.ResponseRecorder {
+			c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"claude-test","messages":[{"role":"user","content":"hi"}]}`)
+			c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
+			require.NoError(t, handler.CountMessageTokens(c))
+			return rec
+		}
 
-	first := post()
-	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
-	assert.Equal(t, 1, provider.calls)
+		first := post()
+		require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+		assert.Equal(t, 1, provider.calls)
 
-	second := post()
-	require.Equal(t, http.StatusTooManyRequests, second.Code, second.Body.String())
-	assert.Equal(t, 1, provider.calls, "rate-limited request must not reach upstream counter")
+		second := post()
+		require.Equal(t, http.StatusTooManyRequests, second.Code, second.Body.String())
+		assert.Equal(t, 1, provider.calls, "rate-limited request must not reach upstream counter")
+	})
 
-	// Unknown model that would normally fall back to local estimation is still
-	// gated by the caller's user-path request rate limit.
-	c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"unknown-model","messages":[{"role":"user","content":"hi"}]}`)
-	c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
-	require.NoError(t, handler.CountMessageTokens(c))
-	assert.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+	t.Run("resolution failure fallback", func(t *testing.T) {
+		provider := &tokenCountingMockProvider{
+			mockProvider: &mockProvider{supportedModels: []string{"claude-test"}},
+			count:        42,
+		}
+		handler := NewHandler(provider, nil, nil, nil)
+		handler.modelResolver = failingModelResolver{err: errors.New("unknown alias")}
+		handler.rateLimiter = newTestRateLimitService(t, rateLimitRuleWithRequests("/team", 1))
+
+		post := func() *httptest.ResponseRecorder {
+			c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"broken-alias","messages":[{"role":"user","content":"hi"}]}`)
+			c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
+			require.NoError(t, handler.CountMessageTokens(c))
+			return rec
+		}
+
+		first := post()
+		require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+		resp := echotest.Decode[map[string]any](t, first)
+		assert.Greater(t, resp["input_tokens"].(float64), float64(0))
+		assert.Zero(t, provider.calls, "resolution failure must answer with local estimate")
+
+		second := post()
+		require.Equal(t, http.StatusTooManyRequests, second.Code, second.Body.String())
+		assert.Zero(t, provider.calls)
+	})
 }
