@@ -297,18 +297,19 @@ func (r *ModelRegistry) ModelExcludedByPolicy(selector core.ModelSelector) bool 
 	if providerSegment == "" || modelID == "" {
 		return false
 	}
+	rawModel := providerSegment + "/" + modelID
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	if _, ok := r.providersByName[providerSegment]; ok {
-		return r.providerForbidsModelByStaticPolicyLocked(providerSegment, modelID)
+		return r.providerForbidsModelByStaticPolicyLocked(providerSegment, modelID, rawModel)
 	}
 	if _, ok := r.providersByType[providerSegment]; !ok {
 		return false
 	}
 	for _, provider := range r.providers {
 		if r.providerTypes[provider] == providerSegment &&
-			!r.providerForbidsModelByStaticPolicyLocked(r.providerNames[provider], modelID) {
+			!r.providerForbidsModelByStaticPolicyLocked(r.providerNames[provider], modelID, rawModel) {
 			return false
 		}
 	}
@@ -316,17 +317,28 @@ func (r *ModelRegistry) ModelExcludedByPolicy(selector core.ModelSelector) bool 
 }
 
 // providerForbidsModelByStaticPolicyLocked reports whether providerName's
-// allowlist or include/exclude glob patterns unconditionally reject modelID.
+// allowlist or include/exclude glob patterns unconditionally reject a selector
+// whose parsed model ID is modelID and whose qualified form is rawModel
+// ("<provider>/<model>"). Providers such as OpenRouter publish upstream model
+// IDs that contain their own prefix (e.g. "openrouter/auto"), so exact
+// allowlist entries and slash-bearing include patterns are checked against
+// both forms before treating the rejection as final.
 // Price-cap filters are intentionally excluded because a refresh may update
 // pricing metadata. Caller must hold r.mu.
-func (r *ModelRegistry) providerForbidsModelByStaticPolicyLocked(providerName, modelID string) bool {
+func (r *ModelRegistry) providerForbidsModelByStaticPolicyLocked(providerName, modelID, rawModel string) bool {
+	allowlistedRaw := false
 	if configured := r.configuredProviderModels[providerName]; len(configured) > 0 &&
-		r.providerModelsModeLocked(providerName) == config.ConfiguredProviderModelsModeAllowlist &&
-		!slices.Contains(configured, modelID) {
-		return true
+		r.providerModelsModeLocked(providerName) == config.ConfiguredProviderModelsModeAllowlist {
+		allowlistedRaw = slices.Contains(configured, rawModel)
+		if !slices.Contains(configured, modelID) && !allowlistedRaw {
+			return true
+		}
 	}
-	if filter, filtered := r.providerModelFilters[providerName]; filtered && !filter.keepID(modelID) {
-		return true
+	if filter, filtered := r.providerModelFilters[providerName]; filtered {
+		if allowlistedRaw && filter.keepID(rawModel) {
+			return false
+		}
+		return !filter.keepSelectorID(modelID, rawModel)
 	}
 	return false
 }

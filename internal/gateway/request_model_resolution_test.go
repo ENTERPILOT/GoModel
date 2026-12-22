@@ -609,4 +609,25 @@ func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
 			assert.Zero(t, base.refreshCalls)
 		}
 	})
+
+	t.Run("helper edge cases for retried plan cost, invalid selector, and non-unlisted provider", func(t *testing.T) {
+		prior := &core.ResolvedRoutePlan{BaselineModel: "openai/gpt-4o", ClassifierCostUSD: 0.01}
+		mergedNil := mergeRetriedPlanCost(prior, nil)
+		require.NotNil(t, mergedNil)
+		assert.Equal(t, "openai/gpt-4o", mergedNil.BaselineModel)
+		assert.InDelta(t, 0.01, mergedNil.ClassifierCostUSD, 1e-9)
+
+		next := &core.ResolvedRoutePlan{BaselineModel: "openai/gpt-5", ClassifierCostUSD: 0.02}
+		mergedBoth := mergeRetriedPlanCost(prior, next)
+		require.NotNil(t, mergedBoth)
+		assert.InDelta(t, 0.03, mergedBoth.ClassifierCostUSD, 1e-9)
+		assert.InDelta(t, 0.02, next.ClassifierCostUSD, 1e-9, "must not mutate next")
+
+		base := newRequestRefreshProvider(1)
+		require.NoError(t, policyExcludedError(base, core.NewRequestedModelSelector("openai/", ""), core.ModelSelector{}))
+		sel, ptype, ok := resolveUnlistedSelector(base, core.ModelSelector{Model: "jev-1.13.0"}, ResolveRequestModelOptions{AllowUnlisted: true})
+		assert.False(t, ok)
+		assert.Empty(t, ptype)
+		assert.Equal(t, "jev-1.13.0", sel.Model)
+	})
 }

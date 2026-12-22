@@ -2671,6 +2671,74 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, emptyRestored.HasLoadedInventory())
 	})
+
+	t.Run("slash-shaped upstream IDs matching provider prefix are not excluded before startup refresh", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			provName string
+			provType string
+			models   []string
+			filter   config.ModelFilter
+			sel      core.ModelSelector
+			want     bool
+		}{
+			{
+				name: "openrouter allowlist permits openrouter/auto",
+				provName: "openrouter", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter named instance allowlist permits type-qualified openrouter/auto",
+				provName: "openrouter-main", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter allowlist rejects other models",
+				provName: "openrouter", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "free"},
+				want:   true,
+			},
+			{
+				name: "openrouter slash include permits openrouter/auto",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Include: []string{"openrouter/*"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter slash include with slash exclude still rejects",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Include: []string{"openrouter/*"}, Exclude: []string{"openrouter/auto"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   true,
+			},
+			{
+				name: "bare include glob does not match provider prefix",
+				provName: "openai", provType: "openai",
+				filter: config.ModelFilter{Include: []string{"o*"}},
+				sel:    core.ModelSelector{Provider: "openai", Model: "gpt-4o"},
+				want:   true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				registry := NewModelRegistry()
+				registry.RegisterProviderWithNameAndType(&registryMockProvider{name: tc.provName}, tc.provName, tc.provType)
+				if len(tc.models) > 0 {
+					registry.SetProviderConfiguredModels(tc.provName, tc.models)
+					registry.SetProviderModelsMode(tc.provName, config.ConfiguredProviderModelsModeAllowlist)
+				}
+				if !tc.filter.Empty() {
+					registry.SetProviderModelFilter(tc.provName, tc.filter)
+				}
+				assert.Equal(t, tc.want, registry.ModelExcludedByPolicy(tc.sel))
+			})
+		}
+	})
 }
 
 // moderationRegistryMockProvider extends the mock with moderation support.

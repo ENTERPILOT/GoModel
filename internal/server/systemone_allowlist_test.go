@@ -16,8 +16,10 @@ import (
 	"github.com/enterpilot/gomodel/internal/cache/modelcache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/gateway"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/jev"
+	"github.com/enterpilot/gomodel/internal/providers/openrouter"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/virtualmodels"
 )
@@ -236,5 +238,31 @@ func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
 		}
+	})
+
+	t.Run("openrouter allowlist with slash-prefixed model recovers empty startup catalog", func(t *testing.T) {
+		srv, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+			"/models": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"data":[{"id":"openrouter/auto"}]}`)
+			},
+		})
+
+		registry := providers.NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(openrouter.New(providers.ProviderConfig{APIKey: "k", BaseURL: srv.URL}, providers.ProviderOptions{}), "openrouter", "openrouter")
+		registry.SetProviderConfiguredModels("openrouter", []string{"openrouter/auto"})
+		registry.SetProviderModelsMode("openrouter", config.ConfiguredProviderModelsModeAllowlist)
+
+		router, err := providers.NewRouter(registry)
+		require.NoError(t, err)
+		require.Zero(t, router.ModelCount(), "precondition: catalog empty before startup discovery")
+
+		res, err := gateway.ResolveRequestModelWithAuthorizer(
+			context.Background(), router, nil, nil,
+			core.NewRequestedModelSelector("openrouter/auto", ""),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "openrouter/openrouter/auto", res.ResolvedQualifiedModel())
+		assert.Equal(t, "openrouter", res.ProviderName)
 	})
 }
