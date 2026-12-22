@@ -630,7 +630,7 @@ func (o *InferenceOrchestrator) executeResponseInputTokens(
 	workflow *core.Workflow,
 	req *core.ResponsesRequest,
 ) (*core.ResponseInputTokensResponse, ExecutionMeta, error) {
-	return executeResponsesUtility(o, ctx, workflow, req, "response input token counting",
+	return executeResponsesUtility(o, ctx, workflow, req, "response input token counting", false,
 		core.NativeResponseUtilityRoutableProvider.CountResponseInputTokens,
 		func(resp *core.ResponseInputTokensResponse) {
 			if resp.Object == "" {
@@ -645,7 +645,7 @@ func (o *InferenceOrchestrator) executeCompactResponse(
 	workflow *core.Workflow,
 	req *core.ResponsesRequest,
 ) (*core.ResponseCompactResponse, ExecutionMeta, error) {
-	return executeResponsesUtility(o, ctx, workflow, req, "response compaction",
+	return executeResponsesUtility(o, ctx, workflow, req, "response compaction", true,
 		core.NativeResponseUtilityRoutableProvider.CompactResponse,
 		func(resp *core.ResponseCompactResponse) {
 			if resp.Object == "" {
@@ -661,6 +661,7 @@ func executeResponsesUtility[Resp any](
 	workflow *core.Workflow,
 	req *core.ResponsesRequest,
 	opName string,
+	checkBudget bool,
 	invoke func(core.NativeResponseUtilityRoutableProvider, context.Context, string, *core.ResponsesRequest) (*Resp, error),
 	normalize func(*Resp),
 ) (*Resp, ExecutionMeta, error) {
@@ -701,7 +702,7 @@ func executeResponsesUtility[Resp any](
 
 	primaryName := ProviderNameFromWorkflow(workflow)
 	eligible := o.nativeResponseUtilityEligible()
-	reply, meta, err := executeWithFailoverResponse(ctx, o, workflow, req.Model, req.Provider,
+	reply, meta, err := executeWithFailover(ctx, o, workflow, req.Model, req.Provider, checkBudget,
 		func() (utilityReply, string, string, error) {
 			started := time.Now()
 			qualified := currentSelectorForWorkflow(workflow, req.Model, req.Provider)

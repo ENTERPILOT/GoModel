@@ -436,6 +436,60 @@ func TestResponsesUtility_FailoverAndForeignExtraContentSanitization(t *testing.
 			})
 		}
 	})
+
+	t.Run("exhausted backup spend budget skips compaction failover but allows free input_tokens failover", func(t *testing.T) {
+		for _, tt := range []struct {
+			path       string
+			wantStatus int
+		}{
+			{path: "/v1/responses/input_tokens", wantStatus: http.StatusOK},
+			{path: "/v1/responses/compact", wantStatus: http.StatusTooManyRequests},
+		} {
+			t.Run(tt.path, func(t *testing.T) {
+				f := newUpstreamFixture(t, cappedRows, vms)
+				// Saturate primary provider "anthropic" so failover sweeps to "openai".
+				one := int64(1)
+				limiter := newTestRateLimitService(t, ratelimit.Rule{
+					Scope:         ratelimit.ScopeProvider,
+					Subject:       "anthropic",
+					PeriodSeconds: ratelimit.PeriodMinuteSeconds,
+					MaxRequests:   &one,
+				})
+				_, err := limiter.Acquire(ratelimit.Subjects{UserPath: "/capped", Provider: "anthropic", Model: "anthropic/claude-sonnet-4-5"}, ratelimitTestTime())
+				require.NoError(t, err)
+				f.handler.rateLimiter = limiter
+				// Exhaust the backup provider's spend budget (primary "anthropic" stays within budget).
+				f.handler.budgetChecker = providerExhaustedBudgetChecker{exhaustedProvider: "openai"}
+
+				rec := f.post(t, "/capped", tt.path, `{"model":"resilient-gpt","input":"hi"}`)
+				require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			})
+		}
+	})
+}
+
+type providerExhaustedBudgetChecker struct {
+	exhaustedProvider string
+}
+
+func (c providerExhaustedBudgetChecker) Check(_ context.Context, subjects budget.Subjects, _ time.Time) error {
+	if subjects.Provider == c.exhaustedProvider {
+		return &budget.ExceededError{Result: budget.CheckResult{
+			Budget:    budget.Budget{Scope: budget.ScopeProvider, Subject: subjects.Provider, PeriodSeconds: budget.PeriodDailySeconds, Amount: 1},
+			PeriodEnd: time.Now().UTC().Add(time.Hour),
+			Spent:     2,
+			HasUsage:  true,
+		}}
+	}
+	return nil
+}
+
+func (c providerExhaustedBudgetChecker) ProviderWithinBudget(_ context.Context, providerName string) bool {
+	return providerName != c.exhaustedProvider
+}
+
+func (c providerExhaustedBudgetChecker) FailoverWithinBudget(_ context.Context, _, target string) bool {
+	return target != c.exhaustedProvider
 }
 
 func ratelimitTestTime() (now time.Time) {

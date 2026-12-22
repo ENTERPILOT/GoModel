@@ -123,6 +123,10 @@ func (r *upstreamRouter) GetProviderType(model string) string {
 	return upstreamModels[selector.QualifiedModel()]
 }
 
+func (r *upstreamRouter) GetProviderName(model string) string {
+	return r.GetProviderType(model)
+}
+
 // Passthrough forwards a native Messages body to the Anthropic adapter.
 func (r *upstreamRouter) Passthrough(ctx context.Context, providerType string, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
 	native, ok := r.adapters[providerType].(interface {
