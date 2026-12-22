@@ -325,13 +325,8 @@ func (r *ModelRegistry) providerForbidsModelByStaticPolicyLocked(providerName, m
 		!slices.Contains(configured, modelID) {
 		return true
 	}
-	if filter, filtered := r.providerModelFilters[providerName]; filtered {
-		if len(filter.include) > 0 && !matchesAnyGlob(filter.include, modelID) {
-			return true
-		}
-		if matchesAnyGlob(filter.exclude, modelID) {
-			return true
-		}
+	if filter, filtered := r.providerModelFilters[providerName]; filtered && !filter.keepID(modelID) {
+		return true
 	}
 	return false
 }

@@ -128,44 +128,9 @@ func ResolveRequestModelWithOptions(
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
 	resolvedSelector, route, routePlan, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
-	policyExcludedError := func(sel core.ModelSelector) error {
-		if sel == (core.ModelSelector{}) {
-			norm, normErr := requested.Normalize()
-			if normErr != nil {
-				return nil
-			}
-			sel = norm
-		}
-		if denier, ok := provider.(modelPolicyDenier); ok && denier.ModelExcludedByPolicy(sel) {
-			return core.NewModelNotFoundError(sel.QualifiedModel())
-		}
-		return nil
-	}
-	unlistedOnLoadedEmpty := func() bool {
-		loaded, ok := provider.(inventoryLoadedProvider)
-		return opts.AllowUnlisted && ok && loaded.HasLoadedInventory()
-	}
-	isLoadedEmptyNotReady := func(err error) bool {
-		gwErr, ok := errors.AsType[*core.GatewayError](err)
-		return ok && gwErr.HTTPStatusCode() == http.StatusServiceUnavailable && unlistedOnLoadedEmpty()
-	}
-	mergeRetriedPlanCost := func(prior *core.ResolvedRoutePlan, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
-		if prior == nil || prior.ClassifierCostUSD <= 0 {
-			return next
-		}
-		if next == nil {
-			return &core.ResolvedRoutePlan{
-				BaselineModel:     prior.BaselineModel,
-				ClassifierCostUSD: prior.ClassifierCostUSD,
-			}
-		}
-		cloned := *next
-		cloned.ClassifierCostUSD += prior.ClassifierCostUSD
-		return &cloned
-	}
 	refreshed := false
 	refreshAndRetry := func() (bool, error) {
-		if policyErr := policyExcludedError(resolvedSelector); policyErr != nil {
+		if policyErr := policyExcludedError(provider, requested, resolvedSelector); policyErr != nil {
 			return false, policyErr
 		}
 		if refreshed {
@@ -178,13 +143,14 @@ func ResolveRequestModelWithOptions(
 		}
 		priorPlan := routePlan
 		resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
-		if err != nil && !isLoadedEmptyNotReady(err) {
+		if err != nil && !isLoadedEmptyCatalogErr(err, provider, opts) {
 			return false, resolutionError(err)
 		}
 		routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 		return true, nil
 	}
-	if err != nil && !isLoadedEmptyNotReady(err) {
+
+	if err != nil && !isLoadedEmptyCatalogErr(err, provider, opts) {
 		if ok, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		} else if !ok {
@@ -198,44 +164,25 @@ func ResolveRequestModelWithOptions(
 		}
 	}
 
-	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 && !unlistedOnLoadedEmpty() {
+	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 && !canResolveUnlistedOnEmpty(provider, opts) {
 		if _, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		}
-		if counted.ModelCount() == 0 && !unlistedOnLoadedEmpty() {
+		if counted.ModelCount() == 0 && !canResolveUnlistedOnEmpty(provider, opts) {
 			return nil, core.NewProviderError("", http.StatusServiceUnavailable, "model registry not initialized: no models have been loaded yet, retry shortly", nil)
 		}
 	}
 
-	resolvedModel := resolvedSelector.QualifiedModel()
-	unlistedResolved := false
-	unlistedProviderType := ""
-	tryResolveUnlisted := func() {
-		if !opts.AllowUnlisted || provider.Supports(resolvedModel) {
-			return
-		}
-		unlisted, ok := provider.(unlistedModelResolver)
-		if !ok {
-			return
-		}
-		if candidate, providerType, ok := unlisted.ResolveUnlistedModel(resolvedSelector); ok {
-			resolvedSelector = candidate
-			resolvedModel = resolvedSelector.QualifiedModel()
-			unlistedProviderType = providerType
-			unlistedResolved = true
-		}
-	}
-	tryResolveUnlisted()
-	if !unlistedResolved && !provider.Supports(resolvedModel) {
+	resolvedSelector, unlistedProviderType, unlistedResolved := resolveUnlistedSelector(provider, resolvedSelector, opts)
+	if !unlistedResolved && !provider.Supports(resolvedSelector.QualifiedModel()) {
 		if ok, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		} else if ok {
-			resolvedModel = resolvedSelector.QualifiedModel()
-			tryResolveUnlisted()
+			resolvedSelector, unlistedProviderType, unlistedResolved = resolveUnlistedSelector(provider, resolvedSelector, opts)
 		}
 	}
-	if !unlistedResolved && !provider.Supports(resolvedModel) {
-		return nil, core.NewModelNotFoundError(resolvedModel)
+	if !unlistedResolved && !provider.Supports(resolvedSelector.QualifiedModel()) {
+		return nil, core.NewModelNotFoundError(resolvedSelector.QualifiedModel())
 	}
 	if authorizer != nil {
 		if err := authorizer.ValidateModelAccess(ctx, requested, resolvedSelector); err != nil {
@@ -250,6 +197,59 @@ func ResolveRequestModelWithOptions(
 		resolution.CacheDerivedSelectors()
 	}
 	return resolution, nil
+}
+
+func policyExcludedError(provider core.RoutableProvider, requested core.RequestedModelSelector, sel core.ModelSelector) error {
+	if sel == (core.ModelSelector{}) {
+		norm, err := requested.Normalize()
+		if err != nil {
+			return nil
+		}
+		sel = norm
+	}
+	if denier, ok := provider.(modelPolicyDenier); ok && denier.ModelExcludedByPolicy(sel) {
+		return core.NewModelNotFoundError(sel.QualifiedModel())
+	}
+	return nil
+}
+
+func canResolveUnlistedOnEmpty(provider core.RoutableProvider, opts ResolveRequestModelOptions) bool {
+	loaded, ok := provider.(inventoryLoadedProvider)
+	return opts.AllowUnlisted && ok && loaded.HasLoadedInventory()
+}
+
+func isLoadedEmptyCatalogErr(err error, provider core.RoutableProvider, opts ResolveRequestModelOptions) bool {
+	gwErr, ok := errors.AsType[*core.GatewayError](err)
+	return ok && gwErr.HTTPStatusCode() == http.StatusServiceUnavailable && canResolveUnlistedOnEmpty(provider, opts)
+}
+
+func resolveUnlistedSelector(provider core.RoutableProvider, sel core.ModelSelector, opts ResolveRequestModelOptions) (core.ModelSelector, string, bool) {
+	if !opts.AllowUnlisted || provider.Supports(sel.QualifiedModel()) {
+		return sel, "", false
+	}
+	unlisted, ok := provider.(unlistedModelResolver)
+	if !ok {
+		return sel, "", false
+	}
+	if candidate, providerType, ok := unlisted.ResolveUnlistedModel(sel); ok {
+		return candidate, providerType, true
+	}
+	return sel, "", false
+}
+
+func mergeRetriedPlanCost(prior, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
+	if prior == nil || prior.ClassifierCostUSD <= 0 {
+		return next
+	}
+	if next == nil {
+		return &core.ResolvedRoutePlan{
+			BaselineModel:     prior.BaselineModel,
+			ClassifierCostUSD: prior.ClassifierCostUSD,
+		}
+	}
+	cloned := *next
+	cloned.ClassifierCostUSD += prior.ClassifierCostUSD
+	return &cloned
 }
 
 // NewRequestModelResolution populates a RequestModelResolution from an already

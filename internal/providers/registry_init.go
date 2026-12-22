@@ -698,7 +698,7 @@ func (r *ModelRegistry) HasLoadedInventory() bool {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.cacheLoaded || len(r.discoveredByProvider) > 0 || len(r.models) > 0
+	return len(r.discoveredByProvider) > 0 || len(r.models) > 0
 }
 
 // StartBackgroundRefresh starts a goroutine that periodically refreshes the model registry.

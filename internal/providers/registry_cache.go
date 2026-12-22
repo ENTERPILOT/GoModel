@@ -126,7 +126,6 @@ func (r *ModelRegistry) LoadFromCache(ctx context.Context) (int, error) {
 	// Publishing applies model filters after enrichment, so price rules see the
 	// cached pricing while the restored inventory itself stays unfiltered.
 	r.discoveredByProvider = newModelsByProvider
-	r.cacheLoaded = len(newModelsByProvider) > 0 || (len(modelCache.Providers) == 0 && len(r.providers) > 0)
 	r.publishFilteredInventoryLocked()
 	loadedModels := len(r.models)
 	r.invalidateSortedCaches()

@@ -70,7 +70,6 @@ type ModelRegistry struct {
 	soleUnlistedAcceptor core.Provider            // set only when exactly one registered provider accepts unlisted models
 	providerRuntime      map[string]providerRuntimeState
 	cache                modelcache.Cache     // cache backend (local or redis)
-	cacheLoaded          bool                 // true when LoadFromCache restored inventory for configured providers
 	initialized          bool                 // true when at least one successful network fetch completed
 	initMu               sync.Mutex           // protects initialized flag
 	refreshCh            chan struct{}        // serializes provider/model-list refresh cycles
@@ -399,9 +398,6 @@ func (r *ModelRegistry) UnregisterProvider(providerName string) {
 	// instance in between must still be marked. SetProviderBillable clears
 	// it when a provider is removed for good.
 	delete(r.discoveredByProvider, providerName)
-	if len(r.discoveredByProvider) == 0 {
-		r.cacheLoaded = false
-	}
 	r.publishFilteredInventoryLocked()
 	r.invalidateSortedCaches()
 }

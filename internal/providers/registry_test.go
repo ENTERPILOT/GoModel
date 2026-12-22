@@ -2655,8 +2655,21 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 		assert.False(t, restored.IsInitialized())
 		assert.True(t, restored.HasLoadedInventory())
 
+		// Unregistering a non-matching provider preserves HasLoadedInventory, while an
+		// empty-providers cache snapshot (e.g. stand-in skipped by SaveToCache) stays not-ready.
+		restored.UnregisterProvider("unrelated")
+		assert.True(t, restored.HasLoadedInventory())
 		restored.UnregisterProvider("jev")
 		assert.False(t, restored.HasLoadedInventory())
+
+		emptyCache := modelcache.NewLocalCache(filepath.Join(t.TempDir(), "empty.json"))
+		require.NoError(t, emptyCache.Set(context.Background(), &modelcache.ModelCache{UpdatedAt: time.Now().UTC()}))
+		emptyRestored := NewModelRegistry()
+		emptyRestored.SetCache(emptyCache)
+		emptyRestored.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		_, err = emptyRestored.LoadFromCache(context.Background())
+		require.NoError(t, err)
+		assert.False(t, emptyRestored.HasLoadedInventory())
 	})
 }
 

@@ -379,6 +379,9 @@ func (r *Router) hasConfiguredProviderName(providerName string) bool {
 	if providerName == "" {
 		return false
 	}
+	if r.caps.nameRegistry != nil {
+		return r.caps.nameRegistry.ProviderByName(providerName) != nil
+	}
 	if r.caps.nameLister != nil {
 		return slices.Contains(r.caps.nameLister.ProviderNames(), providerName)
 	}

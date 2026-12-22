@@ -31,13 +31,15 @@ func newModelFilter(cfg config.ModelFilter) (modelFilter, bool) {
 	}, true
 }
 
+// keepID reports whether modelID passes the static include and exclude globs.
+func (f modelFilter) keepID(modelID string) bool {
+	return (len(f.include) == 0 || matchesAnyGlob(f.include, modelID)) &&
+		!matchesAnyGlob(f.exclude, modelID)
+}
+
 // keep reports whether model survives the filter.
 func (f modelFilter) keep(model core.Model) bool {
-	modelID := strings.TrimSpace(model.ID)
-	if len(f.include) > 0 && !matchesAnyGlob(f.include, modelID) {
-		return false
-	}
-	if matchesAnyGlob(f.exclude, modelID) {
+	if !f.keepID(strings.TrimSpace(model.ID)) {
 		return false
 	}
 	if f.maxPricePerMtok == nil {
