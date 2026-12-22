@@ -31,11 +31,16 @@ import (
 //     stays well under a second however large a table grows. A lower limit
 //     caps the estimated rows per key too far: at 1000, a day-range usage
 //     query still chose the model index over the timestamp index.
+//   - auto_vacuum: INCREMENTAL on new databases so PRAGMA incremental_vacuum
+//     can return freed pages to the OS after retention deletes without a full
+//     blocking VACUUM. Existing databases created with auto_vacuum = NONE are
+//     unchanged until compacted once via `gomodel storage vacuum`.
 const sqliteTuningPragmas = "&_pragma=busy_timeout(5000)" +
 	"&_pragma=cache_size(-8192)" +
 	"&_pragma=mmap_size(0)" +
 	"&_pragma=journal_size_limit(16777216)" +
-	"&_pragma=analysis_limit(100000)"
+	"&_pragma=analysis_limit(100000)" +
+	"&_pragma=auto_vacuum(INCREMENTAL)"
 
 const (
 	// sqliteConnMaxIdleTime closes an idle file-backed SQLite connection so
@@ -180,6 +185,7 @@ func (s *sqliteStorage) startMaintenance() {
 				select {
 				case <-ticker.C:
 					s.optimize(&warned)
+					s.reclaim()
 				case <-s.maintenanceCtx.Done():
 					return
 				}

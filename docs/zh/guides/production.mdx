@@ -379,7 +379,32 @@ GoModel 分别提供存活和就绪检查，二进制文件还可以自我探测
 - **预算检查会在每个请求上查询用量表。** 启用预算时请将 `USAGE_RETENTION_DAYS` 设置得尽量小，并优先使用 Postgres 而非 SQLite，
   因为 SQLite 的单连接会使这部分成为主要开销。
 
-数据保留会删除行，但不会缩小 SQLite 文件。如果文件大小很重要，请单独执行 VACUUM。
+### 回收磁盘空间
+
+- **SQLite：** 新建的 SQLite 数据库默认启用 `auto_vacuum = INCREMENTAL`。在数据保留清理删除过期行后（以及每小时的维护任务中），GoModel 会分批执行受限的 `PRAGMA incremental_vacuum` 并配合被动 WAL checkpoint，在不阻塞单连接的前提下将空闲页归还给操作系统。SQLite 重置 WAL 时会将其截断至 16 MiB（`journal_size_limit(16777216)`）；长生命周期的读取操作可能会延迟重置。
+
+  在启用增量 auto-vacuum 之前创建的现有 SQLite 数据库仍处于 `auto_vacuum = NONE` 模式，需要执行一次重写迁移。停止网关后运行：
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  在 Docker 中，可以使用挂载同一数据卷的一次性容器运行：
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data ghcr.io/enterpilot/gomodel storage vacuum
+  ```
+
+  该命令会检查可用磁盘空间，将数据库切换为 `auto_vacuum = INCREMENTAL`，压缩数据库文件并截断 WAL，此后的数据保留清理将自动回收磁盘空间。
+- **PostgreSQL：** 数据保留清理会分批删除过期行（通过 advisory lock 在多副本间协调），为相关表及其 TOAST 表配置更积极的 `autovacuum_vacuum_scale_factor`（`0.05`），并在删除后执行非阻塞的 `VACUUM (SKIP_LOCKED, ANALYZE)`，及时将死元组、TOAST 和索引空间归还给 PostgreSQL 的 Free Space Map 供后续写入复用，使表体积趋于稳定。
+
+  标准的 PostgreSQL `VACUUM` 仅会将表末尾完全空闲的页归还给操作系统。如果缩短了保留期或清理了大量历史积压，要在物理文件层面缩小磁盘占用，需要在维护窗口中重写表（期间会对每张表持有 `ACCESS EXCLUSIVE` 锁）：
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  如需在不锁表的情况下在线压缩，请改用 `pg_repack`。
 
 ## 可观测性
 

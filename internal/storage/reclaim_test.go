@@ -1,0 +1,312 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/internal/storage/sqlx"
+	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
+)
+
+func TestSQLiteIncrementalReclaimShrinksFile(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "incremental.db")
+
+	store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	db, err := sqlx.NewSQLite(store.DB())
+	require.NoError(t, err)
+
+	_, err = db.Exec(ctx, `CREATE TABLE logs (id INTEGER PRIMARY KEY, payload TEXT)`)
+	require.NoError(t, err)
+
+	payload := strings.Repeat("x", 8192)
+	require.NoError(t, db.InTx(ctx, func(q sqlx.Querier) error {
+		for i := range 300 {
+			if _, err := q.Exec(ctx, `INSERT INTO logs (id, payload) VALUES (?, ?)`, i, payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	_, err = db.Exec(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+
+	peakInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	require.Greater(t, peakInfo.Size(), int64(1024*1024))
+
+	// Delete almost all rows; freelist grows but the file has not shrunk yet.
+	_, err = db.Exec(ctx, `DELETE FROM logs WHERE id >= 10`)
+	require.NoError(t, err)
+
+	var freelistBefore int64
+	require.NoError(t, db.QueryRow(ctx, "PRAGMA freelist_count").Scan(&freelistBefore))
+	require.Positive(t, freelistBefore)
+
+	ReclaimAfterDelete(ctx, db, "request_logs")
+
+	var freelistAfter int64
+	require.NoError(t, db.QueryRow(ctx, "PRAGMA freelist_count").Scan(&freelistAfter))
+	assert.Zero(t, freelistAfter)
+
+	afterInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.Less(t, afterInfo.Size(), peakInfo.Size()/2, "expected incremental_vacuum + checkpoint to shrink DB file")
+}
+
+func TestSQLiteLegacyNoneReclaimAndVacuumUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Create a legacy database with auto_vacuum = NONE (as previous releases did).
+	raw, err := sql.Open("sqlite", dbPath+"?_journal=WAL&_pragma=auto_vacuum(NONE)")
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `CREATE TABLE logs (id INTEGER PRIMARY KEY, payload TEXT)`)
+	require.NoError(t, err)
+
+	payload := strings.Repeat("y", 8192)
+	tx, err := raw.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	for i := range 300 {
+		_, err = tx.ExecContext(ctx, `INSERT INTO logs (id, payload) VALUES (?, ?)`, i, payload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tx.Commit())
+	_, err = raw.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `DELETE FROM logs WHERE id >= 10`)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	modeBefore, err := readSQLiteHeaderAutoVacuum(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, 0, modeBefore)
+
+	// Reopening via NewSQLite sets _pragma=auto_vacuum(INCREMENTAL) in the DSN,
+	// which does not rewrite an existing NONE database. reclaimSQLite must
+	// detect that no pages can be reclaimed incrementally and stop immediately.
+	store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	db, err := sqlx.NewSQLite(store.DB())
+	require.NoError(t, err)
+
+	stats := reclaimSQLite(ctx, db, 2*time.Second, sqliteIncrementalVacuumMaxPages)
+	assert.True(t, stats.LegacyNone)
+	assert.Zero(t, stats.PagesReclaimed)
+	assert.Positive(t, stats.FreelistRemaining)
+	require.NoError(t, store.Close())
+
+	// Running Vacuum converts the legacy database to INCREMENTAL and shrinks it.
+	report, err := Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: dbPath},
+	}, VacuumOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, TypeSQLite, report.Backend)
+	assert.Equal(t, "vacuum", report.Mode)
+	assert.Equal(t, "NONE", report.AutoVacuumBefore)
+	assert.Equal(t, "INCREMENTAL", report.AutoVacuumAfter)
+	assert.Less(t, report.BytesAfter, report.BytesBefore/2)
+
+	modeAfter, err := readSQLiteHeaderAutoVacuum(dbPath)
+	require.NoError(t, err)
+	assert.Equal(t, sqliteAutoVacuumIncremental, modeAfter)
+
+	// Subsequent deletes now reclaim space automatically without a full VACUUM.
+	store2, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	defer func() { _ = store2.Close() }()
+	db2, err := sqlx.NewSQLite(store2.DB())
+	require.NoError(t, err)
+
+	require.NoError(t, db2.InTx(ctx, func(q sqlx.Querier) error {
+		for i := 1000; i < 1200; i++ {
+			if _, err := q.Exec(ctx, `INSERT INTO logs (id, payload) VALUES (?, ?)`, i, payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	_, err = db2.Exec(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	peakAfterUpgrade := sqliteFileFootprint(dbPath)
+
+	_, err = db2.Exec(ctx, `DELETE FROM logs WHERE id >= 1000`)
+	require.NoError(t, err)
+
+	stats2 := reclaimSQLite(ctx, db2, 2*time.Second, sqliteIncrementalVacuumMaxPages)
+	assert.False(t, stats2.LegacyNone)
+	assert.Positive(t, stats2.PagesReclaimed)
+	assert.Zero(t, stats2.FreelistRemaining)
+	assert.Less(t, sqliteFileFootprint(dbPath), peakAfterUpgrade/2)
+}
+
+func TestSQLiteVacuumAlreadyIncremental(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "already-inc.db")
+
+	store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	db := store.DB()
+	_, err = db.ExecContext(ctx, `CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)`)
+	require.NoError(t, err)
+	body := strings.Repeat("z", 8192)
+	for i := range 200 {
+		_, err = db.ExecContext(ctx, `INSERT INTO items (id, body) VALUES (?, ?)`, i, body)
+		require.NoError(t, err)
+	}
+	_, err = db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM items WHERE id >= 5`)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	report, err := Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: dbPath},
+	}, VacuumOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "incremental_vacuum", report.Mode)
+	assert.Equal(t, "INCREMENTAL", report.AutoVacuumBefore)
+	assert.Equal(t, "INCREMENTAL", report.AutoVacuumAfter)
+	assert.Less(t, report.BytesAfter, report.BytesBefore/2)
+
+	// --full forces a full VACUUM even when already INCREMENTAL.
+	fullReport, err := Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: dbPath},
+	}, VacuumOptions{Full: true})
+	require.NoError(t, err)
+	assert.Equal(t, "vacuum", fullReport.Mode)
+	assert.Equal(t, "INCREMENTAL", fullReport.AutoVacuumAfter)
+}
+
+func TestVacuumMongoDBAndSQLiteErrors(t *testing.T) {
+	ctx := context.Background()
+
+	mongoReport, err := Vacuum(ctx, Config{Type: TypeMongoDB}, VacuumOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, TypeMongoDB, mongoReport.Backend)
+	assert.Equal(t, "noop", mongoReport.Mode)
+	assert.NotEmpty(t, mongoReport.Note)
+
+	_, err = Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: ":memory:"},
+	}, VacuumOptions{})
+	require.ErrorContains(t, err, "in-memory")
+
+	_, err = Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: filepath.Join(t.TempDir(), "does-not-exist.db")},
+	}, VacuumOptions{})
+	require.Error(t, err)
+}
+
+func TestHasRelOption(t *testing.T) {
+	tests := []struct {
+		name    string
+		options string
+		key     string
+		want    bool
+	}{
+		{name: "empty", options: "", key: "autovacuum_vacuum_scale_factor", want: false},
+		{name: "single match", options: "autovacuum_vacuum_scale_factor=0.05", key: "autovacuum_vacuum_scale_factor", want: true},
+		{name: "multiple with spaces", options: "fillfactor=90, autovacuum_vacuum_scale_factor=0.01", key: "autovacuum_vacuum_scale_factor", want: true},
+		{name: "case insensitive", options: "AutoVacuum_Vacuum_Scale_Factor=0.05", key: "autovacuum_vacuum_scale_factor", want: true},
+		{name: "prefix mismatch", options: "autovacuum_vacuum_scale_factor_extra=1", key: "autovacuum_vacuum_scale_factor", want: false},
+		{name: "other option only", options: "fillfactor=80", key: "autovacuum_vacuum_scale_factor", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, hasRelOption(tt.options, tt.key))
+		})
+	}
+}
+
+func TestPostgresAutovacuumLockAndReclaim(t *testing.T) {
+	pool := sqlxtest.NewPostgresPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	db, err := sqlx.NewPostgreSQL(pool)
+	require.NoError(t, err)
+
+	// Create a retention-managed table with a JSONB column (guarantees a TOAST table).
+	require.NoError(t, db.Schema(ctx, `
+		CREATE TABLE IF NOT EXISTS usage (
+			id TEXT PRIMARY KEY,
+			raw_data JSONB
+		)
+	`))
+
+	ConfigurePostgresAutovacuum(ctx, db, "usage")
+
+	needsTable, needsToast, err := postgresNeedsAutovacuumTuning(ctx, db, "usage")
+	require.NoError(t, err)
+	assert.False(t, needsTable, "table autovacuum_vacuum_scale_factor should be configured")
+	assert.False(t, needsToast, "toast autovacuum_vacuum_scale_factor should be configured")
+
+	// Operator-customized scale factor must not be overwritten on subsequent starts.
+	_, err = db.Exec(ctx, `ALTER TABLE usage SET (autovacuum_vacuum_scale_factor = 0.01)`)
+	require.NoError(t, err)
+	ConfigurePostgresAutovacuum(ctx, db, "usage")
+
+	var tableOpts string
+	require.NoError(t, db.QueryRow(ctx, `SELECT COALESCE(array_to_string(reloptions, ','), '') FROM pg_class WHERE oid = to_regclass('usage')`).Scan(&tableOpts))
+	assert.Contains(t, tableOpts, "autovacuum_vacuum_scale_factor=0.01")
+
+	// WithPostgresCleanupLock allows only one holder at a time.
+	const testLockKey int64 = 0x676d2d7465737431
+	started := make(chan struct{})
+	release := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- WithPostgresCleanupLock(ctx, db, testLockKey, func(ctx context.Context, session sqlx.DB) error {
+			close(started)
+			<-release
+			// ReclaimAfterDelete runs VACUUM (SKIP_LOCKED, ANALYZE) on the locked session.
+			ReclaimAfterDelete(ctx, session, "usage")
+			return nil
+		})
+	}()
+
+	<-started
+	ranSecond := false
+	err = WithPostgresCleanupLock(ctx, db, testLockKey, func(context.Context, sqlx.DB) error {
+		ranSecond = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.False(t, ranSecond, "second caller should skip while first holds cleanup advisory lock")
+
+	close(release)
+	require.NoError(t, <-errCh)
+
+	// Vacuum online and full both work on existing retention tables.
+	onlineReport, err := vacuumPostgreSQLPool(ctx, pool, VacuumOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "vacuum_analyze", onlineReport.Mode)
+	require.Len(t, onlineReport.Tables, 1)
+	assert.Equal(t, "usage", onlineReport.Tables[0].Table)
+
+	fullReport, err := vacuumPostgreSQLPool(ctx, pool, VacuumOptions{Full: true})
+	require.NoError(t, err)
+	assert.Equal(t, "vacuum_full", fullReport.Mode)
+	require.Len(t, fullReport.Tables, 1)
+	assert.Equal(t, "usage", fullReport.Tables[0].Table)
+}

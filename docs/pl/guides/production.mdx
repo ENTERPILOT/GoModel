@@ -603,8 +603,53 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   `USAGE_RETENTION_DAYS` na niskim poziomie, gdy budżety są włączone, i wybieraj Postgresa
   zamiast SQLite, którego pojedyncze połączenie sprawia, że to dominujący koszt.
 
-Retencja usuwa wiersze, ale nie zmniejsza pliku SQLite. Jeśli rozmiar pliku ma znaczenie,
-wykonuj na nim VACUUM osobno.
+### Odzyskiwanie miejsca na dysku
+
+- **SQLite:** Nowe bazy SQLite są tworzone z `auto_vacuum = INCREMENTAL`. Po tym,
+  jak retencja usunie wygasłe wiersze (oraz podczas cogodzinnej konserwacji),
+  GoModel wykonuje ograniczone kroki `PRAGMA incremental_vacuum` oraz pasywny
+  checkpoint WAL, dzięki czemu zwolnione strony wracają do systemu operacyjnego
+  bez blokowania pojedynczego połączenia. Podczas resetu WAL SQLite przycina
+  plik WAL do 16 MiB (`journal_size_limit(16777216)`); długo działający czytelnik
+  może opóźnić ten reset.
+
+  Istniejące bazy SQLite utworzone przed włączeniem przyrostowego auto-vacuum
+  pozostają w trybie `auto_vacuum = NONE` do czasu jednorazowego przepisania.
+  Zatrzymaj gateway i uruchom:
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  W Dockerze uruchom jednorazowy kontener z zamontowanym tym samym wolumenem
+  danych:
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data ghcr.io/enterpilot/gomodel storage vacuum
+  ```
+
+  Polecenie sprawdza ilość wolnego miejsca na dysku, przełącza bazę na
+  `auto_vacuum = INCREMENTAL`, zmniejsza plik i przycina WAL, dzięki czemu
+  kolejne przebiegi retencji będą zwalniać miejsce automatycznie.
+- **PostgreSQL:** Retencja usuwa wygasłe wiersze w ograniczonych partiach
+  (koordynowanych między replikami za pomocą advisory locka), ustawia niższy
+  `autovacuum_vacuum_scale_factor` (`0.05`) na tabelach objętych retencją oraz
+  ich tabelach TOAST i po usunięciu uruchamia nieblokujące
+  `VACUUM (SKIP_LOCKED, ANALYZE)`. Dzięki temu martwe krotki w heapie, TOAST
+  i indeksach wracają do Free Space Map PostgreSQL do ponownego użycia,
+  a rozmiar tabel przestaje rosnąć bez końca.
+
+  Standardowe `VACUUM` w PostgreSQL zwraca do systemu operacyjnego jedynie
+  całkowicie puste strony na końcu tabeli. Po skróceniu okresu retencji lub
+  usunięciu dużej zaległości fizyczne zmniejszenie plików na dysku wymaga
+  przepisania tabel w oknie serwisowym (zakłada blokadę `ACCESS EXCLUSIVE` na
+  każdej tabeli):
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  Jeśli potrzebujesz kompaktowania online bez blokowania tabel, użyj `pg_repack`.
 
 ## Obserwowalność
 
