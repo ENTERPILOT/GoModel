@@ -226,9 +226,11 @@ support, not every individual model capability exposed by an upstream provider.
   `trustedrouter/auto`, `trustedrouter/zdr`, `trustedrouter/e2e`,
   `trustedrouter/fast`, `trustedrouter/cheap`, and `trustedrouter/free`. Chat
   completions, native stateless `/v1/responses`, and `/v1/embeddings` are
-  supported. When a response reports `usage.cost_microdollars`, GoModel records
-  that charge instead of the catalog price, which for a routing preset is only
-  the lowest price it can route to. Passthrough is not supported.
+  supported. For chat completions and Responses, GoModel records the charge
+  reported in `usage.cost_microdollars` instead of the catalog price, which for
+  a routing preset is only the lowest price it can route to. The embeddings
+  decoder does not retain that usage field, so embeddings are priced from the
+  model rates when available. Passthrough is not supported.
 - **Meta (Muse Spark)** — the Meta Model API is OpenAI-compatible; set
   `META_API_KEY` and route to `muse-spark-1.1`. Muse Spark models are not in
   the upstream model catalog yet, so declare `context_window` and `pricing`
