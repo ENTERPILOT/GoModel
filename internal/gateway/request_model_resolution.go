@@ -13,6 +13,10 @@ type modelCountProvider interface {
 	ModelCount() int
 }
 
+type initializedProvider interface {
+	IsInitialized() bool
+}
+
 type providerModelRefresher interface {
 	RefreshProviderModels(ctx context.Context, providerSelector string) (int, error)
 }
@@ -124,6 +128,27 @@ func ResolveRequestModelWithOptions(
 	requested = core.NewRequestedModelSelector(requested.Model, requested.ProviderHint)
 
 	resolvedSelector, route, routePlan, aliasApplied, err := resolveExecutionRoute(ctx, provider, resolver, requested)
+	policyExcludedError := func(sel core.ModelSelector) error {
+		if sel == (core.ModelSelector{}) {
+			norm, normErr := requested.Normalize()
+			if normErr != nil {
+				return nil
+			}
+			sel = norm
+		}
+		if denier, ok := provider.(modelPolicyDenier); ok && denier.ModelExcludedByPolicy(sel) {
+			return core.NewModelNotFoundError(sel.QualifiedModel())
+		}
+		return nil
+	}
+	unlistedOnInitializedEmpty := func() bool {
+		init, ok := provider.(initializedProvider)
+		return opts.AllowUnlisted && ok && init.IsInitialized()
+	}
+	isInitializedEmptyNotReady := func(err error) bool {
+		gwErr, ok := errors.AsType[*core.GatewayError](err)
+		return ok && gwErr.HTTPStatusCode() == http.StatusServiceUnavailable && unlistedOnInitializedEmpty()
+	}
 	mergeRetriedPlanCost := func(prior *core.ResolvedRoutePlan, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
 		if prior == nil || prior.ClassifierCostUSD <= 0 {
 			return next
@@ -140,6 +165,9 @@ func ResolveRequestModelWithOptions(
 	}
 	refreshed := false
 	refreshAndRetry := func() (bool, error) {
+		if policyErr := policyExcludedError(resolvedSelector); policyErr != nil {
+			return false, policyErr
+		}
 		if refreshed {
 			return false, nil
 		}
@@ -150,13 +178,13 @@ func ResolveRequestModelWithOptions(
 		}
 		priorPlan := routePlan
 		resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
-		if err != nil {
+		if err != nil && !isInitializedEmptyNotReady(err) {
 			return false, resolutionError(err)
 		}
 		routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 		return true, nil
 	}
-	if err != nil {
+	if err != nil && !isInitializedEmptyNotReady(err) {
 		if ok, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		} else if !ok {
@@ -170,11 +198,11 @@ func ResolveRequestModelWithOptions(
 		}
 	}
 
-	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 {
+	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 && !unlistedOnInitializedEmpty() {
 		if _, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		}
-		if counted.ModelCount() == 0 {
+		if counted.ModelCount() == 0 && !unlistedOnInitializedEmpty() {
 			return nil, core.NewProviderError("", http.StatusServiceUnavailable, "model registry not initialized: no models have been loaded yet, retry shortly", nil)
 		}
 	}
@@ -199,13 +227,11 @@ func ResolveRequestModelWithOptions(
 	}
 	tryResolveUnlisted()
 	if !unlistedResolved && !provider.Supports(resolvedModel) {
-		if denier, ok := provider.(modelPolicyDenier); !ok || !denier.ModelExcludedByPolicy(resolvedSelector) {
-			if ok, retryErr := refreshAndRetry(); retryErr != nil {
-				return nil, retryErr
-			} else if ok {
-				resolvedModel = resolvedSelector.QualifiedModel()
-				tryResolveUnlisted()
-			}
+		if ok, retryErr := refreshAndRetry(); retryErr != nil {
+			return nil, retryErr
+		} else if ok {
+			resolvedModel = resolvedSelector.QualifiedModel()
+			tryResolveUnlisted()
 		}
 	}
 	if !unlistedResolved && !provider.Supports(resolvedModel) {

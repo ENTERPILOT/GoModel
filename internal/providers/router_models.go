@@ -219,6 +219,15 @@ func (r *Router) LookupModel(model string) (*core.Model, bool) {
 	return &cloned, true
 }
 
+// IsInitialized reports whether the underlying lookup has completed at least
+// one inventory initialization, even when filtering left zero listed models.
+func (r *Router) IsInitialized() bool {
+	if r.caps.initialized != nil {
+		return r.caps.initialized.IsInitialized()
+	}
+	return r.ModelCount() > 0
+}
+
 // ResolveUnlistedModel maps an unlisted model selector to the concrete
 // provider instance and provider type that accepts it under its configured
 // inventory policy, or returns ok=false when the lookup does not support

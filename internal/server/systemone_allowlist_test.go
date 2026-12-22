@@ -144,6 +144,8 @@ func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
 			{"fallback keeps pinned versions", []string{"clef-2:35b-a3b"}, config.ConfiguredProviderModelsModeFallback, config.ModelFilter{}, "jev-1.13.0", http.StatusOK},
 			{"model_filter excludes model", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}, "clef:27b", http.StatusNotFound},
 			{"model_filter allows non-excluded", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}, "clef-2:35b-a3b", http.StatusOK},
+			{"include filter emptying catalog still routes permitted pin", nil, "", config.ModelFilter{Include: []string{"jev-1.13.*"}}, "jev-1.13.0", http.StatusOK},
+			{"include filter emptying catalog rejects bare non-matching", nil, "", config.ModelFilter{Include: []string{"jev-1.13.*"}}, "clef:27b", http.StatusNotFound},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				f := newJevAllowlistFixture(t, tc.models, tc.mode, tc.filter)
@@ -168,6 +170,7 @@ func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
 		}{
 			{"allowlist", []string{"clef-2:35b-a3b"}, config.ConfiguredProviderModelsModeAllowlist, config.ModelFilter{}},
 			{"model_filter exclude", nil, "", config.ModelFilter{Exclude: []string{"clef:27b"}}},
+			{"model_filter emptying catalog", nil, "", config.ModelFilter{Include: []string{"jev-1.13.*"}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				f := newJevAllowlistFixture(t, tc.models, tc.mode, tc.filter)

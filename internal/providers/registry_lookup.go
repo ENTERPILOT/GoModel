@@ -244,28 +244,12 @@ func (r *ModelRegistry) providerAcceptsUnlistedModelLocked(provider core.Provide
 // silently routes to another. Caller must hold r.mu.
 func (r *ModelRegistry) unlistedTargetLocked(providerSegment string) core.Provider {
 	if providerSegment == "" {
-		var sole core.Provider
-		for _, provider := range r.providers {
-			if !acceptsUnlisted(provider) {
-				continue
-			}
-			if sole != nil {
-				return nil
-			}
-			sole = provider
-		}
-		return sole
+		return r.soleUnlistedAcceptor
 	}
-	var byType core.Provider
-	for _, provider := range r.providers {
-		if r.providerNames[provider] == providerSegment {
-			return provider
-		}
-		if byType == nil && r.providerTypes[provider] == providerSegment {
-			byType = provider
-		}
+	if p, ok := r.providersByName[providerSegment]; ok {
+		return p
 	}
-	return byType
+	return r.providersByType[providerSegment]
 }
 
 // AcceptsUnlistedModel reports whether a provider-qualified model the catalog
@@ -279,13 +263,8 @@ func (r *ModelRegistry) AcceptsUnlistedModel(model string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	for _, provider := range r.providers {
-		if r.providerNames[provider] == providerName {
-			return !r.providerRuntime[providerName].inventoryStale &&
-				r.providerAcceptsUnlistedModelLocked(provider, providerName, modelID)
-		}
-	}
-	return false
+	return !r.providerRuntime[providerName].inventoryStale &&
+		r.providerAcceptsUnlistedModelLocked(r.providersByName[providerName], providerName, modelID)
 }
 
 // ResolveUnlistedModel maps an unlisted model selector to the concrete
@@ -321,22 +300,19 @@ func (r *ModelRegistry) ModelExcludedByPolicy(selector core.ModelSelector) bool 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	for _, provider := range r.providers {
-		if r.providerNames[provider] == providerSegment {
-			return r.providerForbidsModelByStaticPolicyLocked(providerSegment, modelID)
-		}
+	if _, ok := r.providersByName[providerSegment]; ok {
+		return r.providerForbidsModelByStaticPolicyLocked(providerSegment, modelID)
 	}
-	matchedType := false
+	if _, ok := r.providersByType[providerSegment]; !ok {
+		return false
+	}
 	for _, provider := range r.providers {
-		if r.providerTypes[provider] != providerSegment {
-			continue
-		}
-		matchedType = true
-		if !r.providerForbidsModelByStaticPolicyLocked(r.providerNames[provider], modelID) {
+		if r.providerTypes[provider] == providerSegment &&
+			!r.providerForbidsModelByStaticPolicyLocked(r.providerNames[provider], modelID) {
 			return false
 		}
 	}
-	return matchedType
+	return true
 }
 
 // providerForbidsModelByStaticPolicyLocked reports whether providerName's
@@ -391,17 +367,7 @@ func (r *ModelRegistry) GetProviderNameForType(providerType string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	providerType = strings.TrimSpace(providerType)
-	if providerType == "" {
-		return ""
-	}
-	for _, provider := range r.providers {
-		if r.providerTypes[provider] != providerType {
-			continue
-		}
-		return r.providerNames[provider]
-	}
-	return ""
+	return r.providerNames[r.providersByType[strings.TrimSpace(providerType)]]
 }
 
 // ProviderInstanceName returns the configured name of a registered provider
@@ -421,17 +387,7 @@ func (r *ModelRegistry) GetProviderTypeForName(providerName string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	providerName = strings.TrimSpace(providerName)
-	if providerName == "" {
-		return ""
-	}
-	for _, provider := range r.providers {
-		if r.providerNames[provider] != providerName {
-			continue
-		}
-		return r.providerTypes[provider]
-	}
-	return ""
+	return r.providerTypes[r.providersByName[strings.TrimSpace(providerName)]]
 }
 
 // ProviderByType returns the first registered provider for the given provider type.
@@ -441,16 +397,7 @@ func (r *ModelRegistry) ProviderByType(providerType string) core.Provider {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	providerType = strings.TrimSpace(providerType)
-	if providerType == "" {
-		return nil
-	}
-	for _, provider := range r.providers {
-		if r.providerTypes[provider] == providerType {
-			return provider
-		}
-	}
-	return nil
+	return r.providersByType[strings.TrimSpace(providerType)]
 }
 
 // ProviderByName returns the registered provider for a configured provider
@@ -459,16 +406,7 @@ func (r *ModelRegistry) ProviderByName(providerName string) core.Provider {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	providerName = strings.TrimSpace(providerName)
-	if providerName == "" {
-		return nil
-	}
-	for _, provider := range r.providers {
-		if r.providerNames[provider] == providerName {
-			return provider
-		}
-	}
-	return nil
+	return r.providersByName[strings.TrimSpace(providerName)]
 }
 
 // splitModelSelector splits an already-trimmed selector into its provider and
@@ -502,13 +440,6 @@ func providerModelInfo(providerModels map[string]*ModelInfo, modelID, rawModel s
 }
 
 func (r *ModelRegistry) hasConfiguredProviderNameLocked(providerName string) bool {
-	if providerName == "" {
-		return false
-	}
-	for _, configuredName := range r.providerNames {
-		if configuredName == providerName {
-			return true
-		}
-	}
-	return false
+	_, ok := r.providersByName[providerName]
+	return ok
 }

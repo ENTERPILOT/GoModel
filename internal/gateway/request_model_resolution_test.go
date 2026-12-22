@@ -541,24 +541,27 @@ func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
 		}
 	})
 
-	t.Run("policy-excluded qualified model returns 404 without refreshing even if refresh would fail", func(t *testing.T) {
-		base := newRequestRefreshProvider(1)
-		base.refreshErr = core.NewProviderError("jev", http.StatusServiceUnavailable, "upstream down", nil)
-		provider := &unlistedRequestRefreshProvider{
-			requestRefreshProvider: base,
-			excluded:               map[string]bool{"jev/clef:27b": true},
-		}
-		resolver := &testUnlistedResolver{base: base}
+	t.Run("policy-excluded qualified model returns 404 without refreshing even on empty catalog or down upstream", func(t *testing.T) {
+		for _, count := range []int{1, 0} {
+			base := newRequestRefreshProvider(count)
+			base.resolveErrWhenEmpty = true
+			base.refreshErr = core.NewProviderError("jev", http.StatusServiceUnavailable, "upstream down", nil)
+			provider := &unlistedRequestRefreshProvider{
+				requestRefreshProvider: base,
+				excluded:               map[string]bool{"jev/clef:27b": true},
+			}
+			resolver := &testUnlistedResolver{base: base}
 
-		_, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
-			core.NewRequestedModelSelector("jev/clef:27b", ""), ResolveRequestModelOptions{AllowUnlisted: true})
-		var gwErr *core.GatewayError
-		require.ErrorAs(t, err, &gwErr)
-		assert.Equal(t, http.StatusNotFound, gwErr.HTTPStatusCode())
-		require.NotNil(t, gwErr.Code)
-		assert.Equal(t, "model_not_found", *gwErr.Code)
-		assert.Zero(t, base.refreshCalls)
-		assert.Equal(t, 1, resolver.calls)
+			_, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+				core.NewRequestedModelSelector("jev/clef:27b", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+			var gwErr *core.GatewayError
+			require.ErrorAs(t, err, &gwErr)
+			assert.Equal(t, http.StatusNotFound, gwErr.HTTPStatusCode(), "count=%d", count)
+			require.NotNil(t, gwErr.Code)
+			assert.Equal(t, "model_not_found", *gwErr.Code)
+			assert.Zero(t, base.refreshCalls)
+			assert.Equal(t, 1, resolver.calls)
+		}
 	})
 
 	t.Run("re-checks unlisted after on-demand refresh recovers virtual model target", func(t *testing.T) {
