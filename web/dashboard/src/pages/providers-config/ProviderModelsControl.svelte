@@ -31,8 +31,10 @@
 
   // Removing a row takes the focused button with it, so focus moves to the
   // row that took its place, the new last row, or Add model when none remain.
-  async function removeRow(index) {
+  async function removeRow(index, event) {
     providersConfig.removeModelRow(index);
+    // Mark the editor dirty before tick removes the clicked button.
+    event.currentTarget.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
     const remaining = providersConfig.form.models.length;
     const next = remaining > 0 ? rowId(Math.min(index, remaining - 1)) : id;
@@ -78,7 +80,7 @@
         <TableActionButton
           label={m.providers_remove_model({ number: index + 1 })}
           class="table-action-btn-danger table-icon-btn vm-target-remove"
-          onclick={() => removeRow(index)}
+          onclick={(event) => removeRow(index, event)}
         >
           <Icon icon={Trash2} class="table-icon-svg" />
         </TableActionButton>
