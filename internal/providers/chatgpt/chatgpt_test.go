@@ -231,7 +231,7 @@ func TestNormalizeInput_AdaptsReasoningItemsInGenericSlices(t *testing.T) {
 	assert.NotContains(t, mapItems[0], "content")
 }
 
-func TestSanitizeReasoningElement_RejectsUnusableItems(t *testing.T) {
+func TestAdaptReasoningElement_RejectsUnusableItems(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
@@ -242,6 +242,7 @@ func TestSanitizeReasoningElement_RejectsUnusableItems(t *testing.T) {
 		{name: "non-string encrypted content", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":{"data":"gAAA"},"summary":[]}`},
 		{name: "missing summary", raw: `{"type":"reasoning","id":"rs_1","encrypted_content":null}`},
 		{name: "empty summary", raw: `{"type":"reasoning","id":"rs_1","summary":[]}`},
+		{name: "whitespace empty summary", raw: `{"type":"reasoning","id":"rs_1","summary":[   ]}`},
 		{name: "null summary", raw: `{"type":"reasoning","id":"rs_1","summary":null}`},
 		{name: "scalar summary", raw: `{"type":"reasoning","id":"rs_1","summary":true}`},
 		{name: "object summary", raw: `{"type":"reasoning","id":"rs_1","summary":{"text":"thinking"}}`},
@@ -249,14 +250,14 @@ func TestSanitizeReasoningElement_RejectsUnusableItems(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			keep, err := sanitizeReasoningElement(&core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)})
+			_, _, keep, err := adaptReasoningElement(core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)})
 			require.NoError(t, err)
 			require.False(t, keep)
 		})
 	}
 }
 
-func TestSanitizeReasoningElement_KeepsSummaryReplayState(t *testing.T) {
+func TestAdaptReasoningElement_KeepsSummaryReplayStateAndStripsExtras(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
@@ -266,13 +267,28 @@ func TestSanitizeReasoningElement_KeepsSummaryReplayState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			element := core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)}
-			keep, err := sanitizeReasoningElement(&element)
+			adapted, changed, keep, err := adaptReasoningElement(core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(tc.raw)})
 			require.NoError(t, err)
 			require.True(t, keep)
-			require.JSONEq(t, tc.raw, string(element.Raw))
+			assert.False(t, changed)
+			require.JSONEq(t, tc.raw, string(adapted.Raw))
 		})
 	}
+
+	// Post-decode ExtraFields carrying extra_content must be stripped even when
+	// Raw itself has neither content nor extra_content.
+	withExtra := core.ResponsesInputElement{
+		Type: "reasoning",
+		Raw:  json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"gAAA"}`),
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			core.ExtraContentField: json.RawMessage(`{"google":{"thought_signature":"sig"}}`),
+		}),
+	}
+	adapted, changed, keep, err := adaptReasoningElement(withExtra)
+	require.NoError(t, err)
+	require.True(t, keep)
+	assert.True(t, changed)
+	assert.True(t, adapted.ExtraFields.IsEmpty())
 }
 
 func TestNormalizeInput_AdaptsReplayReasoningShapes(t *testing.T) {
@@ -369,6 +385,15 @@ func TestNormalizeInput_AdaptsReasoningMapReplayState(t *testing.T) {
 			item:    map[string]any{"type": "reasoning", "id": "rs_1", "summary": []any{}},
 			wantLen: 0,
 		},
+		{
+			name: "raw message summary slice",
+			item: map[string]any{
+				"type":    "reasoning",
+				"id":      "rs_1",
+				"summary": []json.RawMessage{json.RawMessage(`{"type":"summary_text","text":"thinking"}`)},
+			},
+			wantLen: 1,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,9 +409,25 @@ func TestNormalizeInput_AdaptsReasoningMapReplayState(t *testing.T) {
 	}
 
 	emptyRaw := core.ResponsesInputElement{Type: "reasoning", Raw: json.RawMessage(`   `)}
-	keep, err := sanitizeReasoningElement(&emptyRaw)
+	_, _, keep, err := adaptReasoningElement(emptyRaw)
 	require.NoError(t, err)
 	require.False(t, keep)
+}
+
+func TestNormalizeInput_ZeroAllocOnCleanNativeHistory(t *testing.T) {
+	var history any = []core.ResponsesInputElement{
+		{Type: "message", Role: "user", Content: "first"},
+		{Type: "reasoning", Raw: json.RawMessage(`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAAAABm1234567890"}`)},
+		{Type: "message", Role: "assistant", Content: "reply"},
+		{Type: "message", Role: "user", Content: "second"},
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		out, err := normalizeInput(history)
+		if err != nil || out == nil {
+			panic("unexpected error")
+		}
+	})
+	assert.Zero(t, allocs)
 }
 
 func TestNormalizeInput_AdaptsUsableReasoningWithoutChanges(t *testing.T) {
