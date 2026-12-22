@@ -299,7 +299,7 @@ func TestResponsesWithPreviousResponseID_NativeProviderEnforcesOwnership(t *test
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newService(t)
-			replay, err := s.nativePreviousResponse(tt.ctx, tt.id)
+			replay, err := s.nativePreviousResponse(tt.ctx, tt.id, "openai", "")
 			if tt.wantErr {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "not found")
@@ -779,4 +779,62 @@ func TestPreviousResponseSession_OnlyOwnerInherits(t *testing.T) {
 			assert.Equal(t, tt.want, s.previousResponseSession(ctx, tt.id))
 		})
 	}
+}
+
+func TestPatchResponsesAttempt_ExpandsNativePreviousResponseAcrossProviders(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	t.Cleanup(func() { _ = store.Close() })
+	storeChainedResponse(t, store, "resp_openai_1", "openai", "")
+
+	prov := previousResponseTestProvider(t, "openai")
+	prov.native = []string{"openai", "azure"}
+	s := &translatedInferenceService{provider: prov, responseStore: store}
+	req := &core.ResponsesRequest{Model: "gpt-5-mini", Input: "what is the word?", PreviousResponseID: "resp_openai_1"}
+
+	// Same native provider without failover keeps previous_response_id.
+	same, err := s.PatchResponsesAttempt(context.Background(), req, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, "resp_openai_1", same.PreviousResponseID)
+
+	// Different native provider type (openai -> azure) expands from store.
+	differentType, err := s.PatchResponsesAttempt(context.Background(), req, "azure")
+	require.NoError(t, err)
+	assert.Empty(t, differentType.PreviousResponseID)
+	items, ok := differentType.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, items, 3)
+
+	// Cross-provider failover between two instances of the same native type
+	// (openai-a -> openai-b) also expands from store because the backup
+	// instance does not hold the primary account's response state.
+	crossCtx := core.WithCrossProviderFailover(context.Background(), true)
+	crossInstance, err := s.PatchResponsesAttempt(crossCtx, req, "openai")
+	require.NoError(t, err)
+	assert.Empty(t, crossInstance.PreviousResponseID)
+	crossItems, ok := crossInstance.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, crossItems, 3)
+
+	// Next-turn primary continuation on openai-a after openai-b served the
+	// predecessor (no failover flag on ctx, same provider type "openai",
+	// different stored ProviderName) also expands from store.
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_openai_b", Object: "response", Status: "completed",
+			Output: []core.ResponsesOutputItem{{ID: "msg_b", Type: "message", Role: "assistant", Content: []core.ResponsesContentItem{{Type: "output_text", Text: "from b"}}}},
+		},
+		InputItems:   []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"turn 1"}]}`)},
+		Provider:     "openai",
+		ProviderName: "openai-b",
+	}))
+	nextTurnPrimary, err := s.PatchResponsesAttempt(
+		context.Background(),
+		&core.ResponsesRequest{Model: "gpt-5-mini", Provider: "openai-a", Input: "turn 2", PreviousResponseID: "resp_openai_b"},
+		"openai",
+	)
+	require.NoError(t, err)
+	assert.Empty(t, nextTurnPrimary.PreviousResponseID)
+	nextItems, ok := nextTurnPrimary.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, nextItems, 3)
 }

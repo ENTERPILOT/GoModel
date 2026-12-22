@@ -36,8 +36,10 @@ func (s *translatedInferenceService) PatchResponsesAttempt(ctx context.Context, 
 		return req, nil
 	}
 	if s.providerTypeResolvesPreviousResponse(providerType) {
-		_, err := s.nativePreviousResponse(ctx, req.PreviousResponseID)
-		return req, err
+		replay, err := s.nativePreviousResponse(ctx, req.PreviousResponseID, providerType, s.targetProviderName(ctx, req))
+		if err != nil || !replay {
+			return req, err
+		}
 	}
 	return s.withPreviousResponseHistory(ctx, req)
 }
@@ -68,13 +70,18 @@ func (s *translatedInferenceService) ResolveResponsesHistory(ctx context.Context
 		return ctx, req, err
 	}
 	translated := func(providerType string) bool { return !s.providerTypeResolvesPreviousResponse(providerType) }
-	primaryTranslated := len(providerTypes) > 0 && translated(providerTypes[0])
+	primaryProviderType := ""
+	if len(providerTypes) > 0 {
+		primaryProviderType = providerTypes[0]
+	}
+	primaryProviderName := s.targetProviderName(ctx, req)
+	primaryTranslated := primaryProviderType != "" && translated(primaryProviderType)
 	guarded := s.promptPhaseRuns(ctx) &&
-		(slices.ContainsFunc(providerTypes, translated) || s.promptPhaseEditsContent(ctx))
+		(s.failoverMayExpandHistory(ctx, primaryProviderType, primaryProviderName, providerTypes) || s.promptPhaseEditsContent(ctx))
 	if !primaryTranslated {
 		// A chat-translated primary loads the stored response below, which
 		// enforces the same ownership rule; a native one has to be told.
-		replay, err := s.nativePreviousResponse(ctx, req.PreviousResponseID)
+		replay, err := s.nativePreviousResponse(ctx, req.PreviousResponseID, primaryProviderType, primaryProviderName)
 		if err != nil {
 			return ctx, req, err
 		}
@@ -107,18 +114,72 @@ func (s *translatedInferenceService) promptPhaseEditsContent(ctx context.Context
 	return !ok || editor.EditsPromptContent(ctx)
 }
 
+// failoverMayExpandHistory reports whether any configured failover target for
+// the request would force PatchResponsesAttempt to expand previous_response_id
+// (either because the target is chat-translated or because it belongs to a
+// different provider type or instance). When prompt guardrails run — even
+// inspect-only blocking ones — history that a failover attempt might expand
+// must be expanded upfront so prompt policy inspects every turn before
+// dispatch.
+func (s *translatedInferenceService) failoverMayExpandHistory(
+	ctx context.Context,
+	primaryProviderType, primaryProviderName string,
+	providerTypes []string,
+) bool {
+	primaryProviderType = strings.TrimSpace(primaryProviderType)
+	primaryProviderName = strings.TrimSpace(primaryProviderName)
+	for i, pt := range providerTypes {
+		if !s.providerTypeResolvesPreviousResponse(pt) {
+			return true
+		}
+		if i > 0 && primaryProviderType != "" && strings.TrimSpace(pt) != "" && !strings.EqualFold(primaryProviderType, strings.TrimSpace(pt)) {
+			return true
+		}
+	}
+	o := s.inference()
+	if o == nil {
+		return false
+	}
+	for _, sel := range o.FailoverSelectors(core.GetWorkflow(ctx)) {
+		targetName := strings.TrimSpace(gateway.ResolvedProviderName(s.provider, sel, strings.TrimSpace(sel.Provider)))
+		if (primaryProviderName != "" || targetName != "") && primaryProviderName != targetName {
+			return true
+		}
+		targetType := strings.TrimSpace(o.ProviderTypeForSelector(sel, ""))
+		if primaryProviderType != "" && targetType != "" && !strings.EqualFold(primaryProviderType, targetType) {
+			return true
+		}
+	}
+	return false
+}
+
 // nativePreviousResponse inspects the stored response behind an id that would
 // otherwise be forwarded to a native Responses provider, which resolves it
 // upstream under the gateway's shared provider credential. It reports whether
 // the gateway has to replay the history itself: a response the gateway minted
-// while serving a chat-translated provider exists only in its store, so a
-// native provider rejects the id. A stored response outside the caller's
-// access scope is reported missing, exactly as GET /v1/responses/{id} reports
-// it, so one tenant cannot continue (and read back) another tenant's
-// conversation. An id the gateway does not hold — a response created directly
-// against the provider, or one that was not stored — is still forwarded
-// untouched.
-func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context, id string) (bool, error) {
+// while serving a chat-translated provider — or served on a different upstream
+// provider than the current attempt — cannot be resolved by the target
+// provider upstream. A stored response outside the caller's access scope is
+// reported missing, exactly as GET /v1/responses/{id} reports it, so one
+// tenant cannot continue (and read back) another tenant's conversation. An id
+// the gateway does not hold — a response created directly against the
+// provider, or one that was not stored — is still forwarded untouched.
+// targetProviderName resolves the configured provider instance name that an
+// attempt for req will reach, falling back to the resolved workflow's
+// primary provider name when req carries no explicit provider prefix.
+func (s *translatedInferenceService) targetProviderName(ctx context.Context, req *core.ResponsesRequest) string {
+	if req == nil {
+		return gateway.ProviderNameFromWorkflow(core.GetWorkflow(ctx))
+	}
+	selector, err := core.ParseModelSelector(req.Model, req.Provider)
+	if err != nil {
+		selector = core.ModelSelector{Model: req.Model, Provider: req.Provider}
+	}
+	fallback := cmp.Or(strings.TrimSpace(selector.Provider), gateway.ProviderNameFromWorkflow(core.GetWorkflow(ctx)))
+	return gateway.ResolvedProviderName(s.provider, selector, fallback)
+}
+
+func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context, id, targetProviderType, targetProviderName string) (bool, error) {
 	id = strings.TrimSpace(id)
 	store := s.currentResponseStore()
 	if id == "" || store == nil {
@@ -140,7 +201,23 @@ func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context,
 	if !core.AccessScopeFromContext(ctx).Allows(stored.UserPath) {
 		return false, previousResponseNotFound(id)
 	}
-	return !s.providerTypeResolvesPreviousResponse(stored.Provider), nil
+	if !s.providerTypeResolvesPreviousResponse(stored.Provider) {
+		return true, nil
+	}
+	if core.IsCrossProviderFailover(ctx) {
+		return true, nil
+	}
+	storedName := strings.TrimSpace(stored.ProviderName)
+	targetProviderName = strings.TrimSpace(targetProviderName)
+	if storedName != "" && targetProviderName != "" && storedName != targetProviderName {
+		return true, nil
+	}
+	storedProvider := strings.TrimSpace(stored.Provider)
+	targetProviderType = strings.TrimSpace(targetProviderType)
+	if storedProvider != "" && targetProviderType != "" && !strings.EqualFold(storedProvider, targetProviderType) {
+		return true, nil
+	}
+	return false, nil
 }
 
 // previousResponseSession returns the session a stored response was served

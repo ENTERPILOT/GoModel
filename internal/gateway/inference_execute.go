@@ -440,16 +440,18 @@ func streamTranslatedProviderRequest[Req any](
 	recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, currentSelectorForWorkflow(workflow, model, provider), started, err))
 
 	return tryFailoverStream(ctx, o, workflow, model, provider, err,
-		func(selector core.ModelSelector, providerType, providerName string) (io.ReadCloser, string, string, error) {
+		func(selector core.ModelSelector, targetProviderType, targetProviderName string) (io.ReadCloser, string, string, error) {
 			// See executeTranslatedWithFailover: no idempotency key on failover.
-			stream, err := call(core.WithIdempotencyKey(ctx, ""), cloneForSelector(req, selector), providerName)
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(providerName, providerType, targetProviderName, targetProviderType))
+			stream, err := call(failoverCtx, cloneForSelector(req, selector), targetProviderName)
 			if err != nil {
 				return nil, "", "", err
 			}
 			if stream == nil {
-				return nil, "", "", emptyProviderStreamError(providerName)
+				return nil, "", "", emptyProviderStreamError(targetProviderName)
 			}
-			return stream, providerType, selector.Model, nil
+			return stream, targetProviderType, selector.Model, nil
 		},
 	)
 }

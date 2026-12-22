@@ -216,7 +216,9 @@ func executeTranslatedWithFailover[Req any, Resp any](
 		func(selector core.ModelSelector, providerType, providerName string) (Resp, string, error) {
 			// A failover target gets a different request body, so it must not
 			// reuse the client's idempotency key.
-			resp, responseProvider, err := call(core.WithIdempotencyKey(ctx, ""), cloneForSelector(req, selector), providerName)
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(ProviderNameFromWorkflow(workflow), ProviderTypeFromWorkflow(workflow), providerName, providerType))
+			resp, responseProvider, err := call(failoverCtx, cloneForSelector(req, selector), providerName)
 			if err != nil {
 				var zero Resp
 				return zero, "", err
@@ -224,6 +226,15 @@ func executeTranslatedWithFailover[Req any, Resp any](
 			return resp, ResponseProviderType(providerType, responseProvider), nil
 		},
 	)
+}
+
+func isCrossProviderFailover(primaryName, primaryType, targetName, targetType string) bool {
+	primaryName = strings.TrimSpace(primaryName)
+	targetName = strings.TrimSpace(targetName)
+	if primaryName != "" || targetName != "" {
+		return primaryName != targetName
+	}
+	return !strings.EqualFold(strings.TrimSpace(primaryType), strings.TrimSpace(targetType))
 }
 
 func tryFailoverStream(
