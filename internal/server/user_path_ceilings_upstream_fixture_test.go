@@ -133,6 +133,26 @@ func (r *upstreamRouter) Passthrough(ctx context.Context, providerType string, r
 	return native.Passthrough(ctx, req)
 }
 
+func (r *upstreamRouter) CountResponseInputTokens(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
+	utility, ok := r.adapters[providerType].(core.NativeResponseUtilityProvider)
+	if !ok {
+		return nil, unsupportedResponseOperation("response input token counting is not supported by this provider")
+	}
+	routed := *req
+	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
+	return utility.CountResponseInputTokens(ctx, &routed)
+}
+
+func (r *upstreamRouter) CompactResponse(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
+	utility, ok := r.adapters[providerType].(core.NativeResponseUtilityProvider)
+	if !ok {
+		return nil, unsupportedResponseOperation("response compaction is not supported by this provider")
+	}
+	routed := *req
+	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
+	return utility.CompactResponse(ctx, &routed)
+}
+
 // upstreamFixture serves the real request path, from workflow resolution
 // through the handler, the gateway and the provider adapters, to one fake
 // upstream per provider.
@@ -177,6 +197,10 @@ func newUpstreamFixture(t *testing.T, rows []users.User, models []virtualmodels.
 			case down:
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = io.WriteString(w, `{"error":{"message":"down","type":"server_error"}}`)
+			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses/compact"):
+				_, _ = io.WriteString(w, `{"id":"cmp_1","object":"response.compaction","output":[],"usage":{"input_tokens":120,"output_tokens":30,"total_tokens":150}}`)
+			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses/input_tokens"):
+				_, _ = io.WriteString(w, `{"object":"response.input_tokens","input_tokens":120}`)
 			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses"):
 				_, _ = io.WriteString(w, providertest.ResponsesJSON)
 			default:
@@ -212,9 +236,11 @@ func (f *upstreamFixture) post(t *testing.T, userPath, path, body string) *httpt
 		c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), userPath)))
 	}
 	endpoint := map[string]echo.HandlerFunc{
-		"/v1/chat/completions": f.handler.ChatCompletion,
-		"/v1/responses":        f.handler.Responses,
-		"/v1/messages":         f.handler.Messages,
+		"/v1/chat/completions":       f.handler.ChatCompletion,
+		"/v1/responses":              f.handler.Responses,
+		"/v1/responses/compact":      f.handler.CompactResponse,
+		"/v1/responses/input_tokens": f.handler.ResponseInputTokens,
+		"/v1/messages":               f.handler.Messages,
 	}[path]
 	require.NotNil(t, endpoint, path)
 	require.NoError(t, f.resolve(endpoint)(c))

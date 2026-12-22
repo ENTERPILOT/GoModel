@@ -542,15 +542,15 @@ func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider
 	if providerSelector == "" {
 		return nil, "", core.NewInvalidRequestError("provider is required", nil)
 	}
-	if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
-		return provider, providerSelector, nil
-	}
 	if provider := r.providerByNameRegistry(providerSelector); provider != nil {
 		providerType := r.GetProviderTypeForName(providerSelector)
 		if providerType == "" {
 			providerType = providerSelector
 		}
 		return provider, providerType, nil
+	}
+	if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
+		return provider, providerSelector, nil
 	}
 	return nil, "", core.NewInvalidRequestError(fmt.Sprintf("no provider found for provider: %s", providerSelector), nil)
 }

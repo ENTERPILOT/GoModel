@@ -154,13 +154,13 @@ func routeNativeResponseLifecycleCall[T any](r *Router, ctx context.Context, pro
 	return resp, resolvedProviderType, err
 }
 
-func routeNativeResponseUtilityCall[T any](r *Router, ctx context.Context, providerType string, call func(context.Context, core.NativeResponseUtilityProvider) (T, error)) (T, string, error) {
+func routeNativeResponseUtilityCall[T any](r *Router, ctx context.Context, providerType string, call func(context.Context, core.NativeResponseUtilityProvider, string) (T, error)) (T, string, error) {
 	rp, resolvedProviderType, err := r.resolveNativeResponseUtilityProvider(providerType)
 	if err != nil {
 		var zero T
 		return zero, "", err
 	}
-	resp, err := call(ctx, rp)
+	resp, err := call(ctx, rp, resolvedProviderType)
 	return resp, resolvedProviderType, err
 }
 

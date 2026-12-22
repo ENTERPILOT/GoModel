@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
@@ -314,4 +315,90 @@ func TestPaginateStoredResponseInputItemsSelectsOrderedWindow(t *testing.T) {
 	items[2][len(`{"id":"item_`)] = 'x'
 	require.Len(t, resp.Data, 2)
 	require.Equal(t, "item_3", responseInputItemID(resp.Data[0]))
+}
+
+func TestGetStoredResponseWaitsForPendingSnapshotInScope(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := responsestore.NewMemoryStore(responsestore.WithUnboundedRetention())
+		provider := &mockProvider{}
+		srv := New(provider, &Config{ResponseStore: store})
+
+		done := srv.handler.translatedInference().trackPendingSnapshot("resp_pending", "/tenant-b")
+
+		// Foreign tenant must not block on /tenant-b's pending snapshot write.
+		foreignReq := httptest.NewRequest(http.MethodGet, "/v1/responses/resp_pending", nil)
+		foreignReq = foreignReq.WithContext(core.WithAccessScope(foreignReq.Context(), core.AccessScope{UserPath: "/tenant-a"}))
+		foreignRec := httptest.NewRecorder()
+		srv.ServeHTTP(foreignRec, foreignReq)
+		assert.Equal(t, http.StatusNotFound, foreignRec.Code)
+
+		// Owning tenant waits for the background snapshot write to finish.
+		ownerReq := httptest.NewRequest(http.MethodGet, "/v1/responses/resp_pending", nil)
+		ownerReq = ownerReq.WithContext(core.WithAccessScope(ownerReq.Context(), core.AccessScope{UserPath: "/tenant-b"}))
+		ownerRec := httptest.NewRecorder()
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			srv.ServeHTTP(ownerRec, ownerReq)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-finished:
+			require.FailNow(t, "owning tenant returned before pending snapshot landed")
+		default:
+		}
+
+		require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+			Response:     &core.ResponsesResponse{ID: "resp_pending", Object: "response", Provider: "openai-eu", Status: "completed"},
+			Provider:     "openai",
+			ProviderName: "openai-eu",
+			UserPath:     "/tenant-b",
+		}))
+		srv.handler.translatedInference().finishPendingSnapshot("resp_pending", done)
+
+		<-finished
+		require.Equal(t, http.StatusOK, ownerRec.Code, ownerRec.Body.String())
+		got := echotest.Decode[core.ResponsesResponse](t, ownerRec)
+		assert.Equal(t, "resp_pending", got.ID)
+		assert.Equal(t, "openai-eu", got.Provider)
+	})
+}
+
+func TestLifecyclePreservesConfiguredProviderInstanceName(t *testing.T) {
+	store := responsestore.NewMemoryStore(responsestore.WithUnboundedRetention())
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response:           &core.ResponsesResponse{ID: "resp_bg", Object: "response", Provider: "openai-eu", Status: "queued"},
+		Provider:           "openai",
+		ProviderName:       "openai-eu",
+		ProviderResponseID: "provider_resp",
+	}))
+
+	provider := &mockProvider{
+		responseGetResponse: &core.ResponsesResponse{
+			ID:       "provider_resp",
+			Object:   "response",
+			Provider: "openai",
+			Status:   "completed",
+		},
+		responseCancelResponse: &core.ResponsesResponse{
+			ID:       "provider_resp",
+			Object:   "response",
+			Provider: "openai",
+			Status:   "cancelled",
+		},
+	}
+	srv := New(provider, &Config{ResponseStore: store})
+
+	getRec := httptest.NewRecorder()
+	srv.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/v1/responses/resp_bg", nil))
+	require.Equal(t, http.StatusOK, getRec.Code, getRec.Body.String())
+	refreshed := echotest.Decode[core.ResponsesResponse](t, getRec)
+	assert.Equal(t, "openai-eu", refreshed.Provider)
+
+	cancelRec := httptest.NewRecorder()
+	srv.ServeHTTP(cancelRec, httptest.NewRequest(http.MethodPost, "/v1/responses/resp_bg/cancel", nil))
+	require.Equal(t, http.StatusOK, cancelRec.Code, cancelRec.Body.String())
+	cancelled := echotest.Decode[core.ResponsesResponse](t, cancelRec)
+	assert.Equal(t, "openai-eu", cancelled.Provider)
 }

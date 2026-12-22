@@ -1463,6 +1463,38 @@ func TestRouterResponseLifecycleRoutesByProviderName(t *testing.T) {
 	require.Equal(t, "openai", resp.Provider)
 }
 
+func TestRouterResponseUtilitiesRouteByConfiguredInstanceName(t *testing.T) {
+	primary := &mockResponseProvider{}
+	namedOpenAI := &mockResponseProvider{}
+	lookup := newTestRegistryWithModels(
+		registryModelEntry{
+			provider:     primary,
+			providerName: "openai_primary",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+		registryModelEntry{
+			provider:     namedOpenAI,
+			providerName: "openai",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+	)
+	router, err := NewRouter(lookup)
+	require.NoError(t, err)
+
+	req := &core.ResponsesRequest{Model: "gpt-4o", Provider: "openai", Input: "hello"}
+	_, err = router.CountResponseInputTokens(context.Background(), "openai", req)
+	require.NoError(t, err)
+	assert.Nil(t, primary.lastInputTokensReq, "configured provider name must win over first provider of same type")
+	require.NotNil(t, namedOpenAI.lastInputTokensReq)
+
+	compactResp, err := router.CompactResponse(context.Background(), "openai_primary", req)
+	require.NoError(t, err)
+	require.NotNil(t, primary.lastCompactReq)
+	assert.Equal(t, "openai", compactResp.Provider)
+}
+
 func TestRouterListModels(t *testing.T) {
 	lookup := newMockLookup()
 	lookup.addModel("gpt-4o", &mockProvider{}, "openai")

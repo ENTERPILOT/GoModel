@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -546,4 +547,28 @@ func TestCountMessageTokens_DeniedModel(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 	assert.Zero(t, provider.messagesCalls)
 	assert.Zero(t, provider.chatCalls)
+}
+
+func TestCountMessageTokens_EnforcesRateLimit(t *testing.T) {
+	provider := &tokenCountingMockProvider{
+		mockProvider: &mockProvider{supportedModels: []string{"claude-test"}},
+		count:        42,
+	}
+	handler := NewHandler(provider, nil, nil, nil)
+	handler.rateLimiter = newTestRateLimitService(t, rateLimitRuleWithRequests("/team", 1))
+
+	post := func() *httptest.ResponseRecorder {
+		c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"claude-test","messages":[{"role":"user","content":"hi"}]}`)
+		c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
+		require.NoError(t, handler.CountMessageTokens(c))
+		return rec
+	}
+
+	first := post()
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	assert.Equal(t, 1, provider.calls)
+
+	second := post()
+	require.Equal(t, http.StatusTooManyRequests, second.Code, second.Body.String())
+	assert.Equal(t, 1, provider.calls, "rate-limited request must not reach upstream counter")
 }

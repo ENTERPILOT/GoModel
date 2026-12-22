@@ -156,21 +156,50 @@ func ExtractFromResponsesResponse(resp *core.ResponsesResponse, requestID, provi
 		Endpoint:   endpoint,
 	}
 
-	// Extract usage if available
-	if resp.Usage != nil {
-		entry.InputTokens = resp.Usage.InputTokens
-		entry.OutputTokens = resp.Usage.OutputTokens
-		entry.TotalTokens = resp.Usage.TotalTokens
-
-		entry.RawData = mergeRawUsageMaps(
-			resp.Usage.RawUsage,
-			buildRawUsageFromDetails(resp.Usage.PromptTokensDetails, resp.Usage.CompletionTokensDetails),
-		)
-	}
-
+	populateResponsesUsage(entry, resp.Usage)
 	applyUsageCosts(entry, provider, endpoint, pricing...)
 
 	return entry
+}
+
+// ExtractFromResponseCompactResponse extracts usage data from a
+// ResponseCompactResponse. Compaction responses omit a top-level model field,
+// so callers supply the executed model explicitly.
+func ExtractFromResponseCompactResponse(resp *core.ResponseCompactResponse, model, requestID, provider, endpoint string, pricing ...*core.ModelPricing) *UsageEntry {
+	if resp == nil {
+		return nil
+	}
+
+	entry := &UsageEntry{
+		ID:         uuid.New().String(),
+		RequestID:  requestID,
+		ProviderID: resp.ID,
+		Timestamp:  time.Now().UTC(),
+		Model:      strings.TrimSpace(model),
+		Provider:   provider,
+		Endpoint:   endpoint,
+	}
+
+	populateResponsesUsage(entry, resp.Usage)
+	if entry.TotalTokens == 0 {
+		entry.TotalTokens = entry.InputTokens + entry.OutputTokens
+	}
+	applyUsageCosts(entry, provider, endpoint, pricing...)
+
+	return entry
+}
+
+func populateResponsesUsage(entry *UsageEntry, u *core.ResponsesUsage) {
+	if entry == nil || u == nil {
+		return
+	}
+	entry.InputTokens = u.InputTokens
+	entry.OutputTokens = u.OutputTokens
+	entry.TotalTokens = u.TotalTokens
+	entry.RawData = mergeRawUsageMaps(
+		u.RawUsage,
+		buildRawUsageFromDetails(u.PromptTokensDetails, u.CompletionTokensDetails),
+	)
 }
 
 // ExtractFromEmbeddingResponse extracts usage data from an EmbeddingResponse.

@@ -173,6 +173,79 @@ func TestExtractFromResponsesResponse(t *testing.T) {
 	}
 }
 
+func TestExtractFromResponseCompactResponse(t *testing.T) {
+	inputRate := 2.0
+	outputRate := 8.0
+	cachedRate := 0.5
+	pricing := &core.ModelPricing{
+		InputPerMtok:       &inputRate,
+		OutputPerMtok:      &outputRate,
+		CachedInputPerMtok: &cachedRate,
+	}
+
+	tests := []struct {
+		name       string
+		resp       *core.ResponseCompactResponse
+		model      string
+		pricing    *core.ModelPricing
+		wantNil    bool
+		wantInput  int
+		wantOutput int
+		wantTotal  int
+		wantCost   float64
+	}{
+		{
+			name:    "nil response",
+			resp:    nil,
+			wantNil: true,
+		},
+		{
+			name:  "nil usage",
+			resp:  &core.ResponseCompactResponse{ID: "cmp_empty", Object: "response.compaction"},
+			model: "gpt-5-mini",
+		},
+		{
+			name: "derives total tokens and calculates cost",
+			resp: &core.ResponseCompactResponse{
+				ID:     "cmp_priced",
+				Object: "response.compaction",
+				Usage: &core.ResponsesUsage{
+					InputTokens:         1_000_000,
+					OutputTokens:        250_000,
+					PromptTokensDetails: &core.PromptTokensDetails{CachedTokens: 500_000},
+				},
+			},
+			model:      "gpt-5-mini",
+			pricing:    pricing,
+			wantInput:  1_000_000,
+			wantOutput: 250_000,
+			wantTotal:  1_250_000,
+			// 500k uncached * $2/M ($1.00) + 500k cached * $0.5/M ($0.25) + 250k output * $8/M ($2.00) = $3.25
+			wantCost: 3.25,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := ExtractFromResponseCompactResponse(tt.resp, tt.model, "req-cmp", "openai", "/v1/responses/compact", tt.pricing)
+			if tt.wantNil {
+				assert.Nil(t, entry)
+				return
+			}
+			require.NotNil(t, entry)
+			assert.Equal(t, tt.model, entry.Model)
+			assert.Equal(t, "/v1/responses/compact", entry.Endpoint)
+			assert.Equal(t, tt.wantInput, entry.InputTokens)
+			assert.Equal(t, tt.wantOutput, entry.OutputTokens)
+			assert.Equal(t, tt.wantTotal, entry.TotalTokens)
+			if tt.pricing != nil {
+				require.NotNil(t, entry.TotalCost)
+				assert.InDelta(t, tt.wantCost, *entry.TotalCost, 1e-12)
+			}
+		})
+	}
+}
+
 func TestExtractFromChatResponse_WithPromptTokensDetails(t *testing.T) {
 	resp := &core.ChatResponse{
 		ID:    "chatcmpl-details",
