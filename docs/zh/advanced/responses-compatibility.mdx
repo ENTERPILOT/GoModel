@@ -27,7 +27,7 @@ GoModel 接受兼容 OpenAI 的 `/v1/responses` 请求，并将其路由到选�
 | 函数工具 | 转发 | 转换为提供商的函数/工具声明 |
 | 函数调用输出条目 | 转发 | 转换为聊天工具结果消息 |
 | 回放的输出条目元数据（`id`、`status`、`annotations`、`logprobs`） | 转发 | 在分发前丢弃：聊天类提供商没有承载它们的位置，Groq 和 Fireworks 会直接拒绝它们 |
-| 回放的 `reasoning` 条目（`content`、`summary`、`encrypted_content`、`extra_content`） | 移除仅用于输出的 `content`（`reasoning_text`）和外部 `extra_content`；在跨提供商故障转移或 `invalid_encrypted_content` 重试时移除 `encrypted_content`，既无 `summary` 也无 `encrypted_content` 的条目会被省略 | 在工具调用轮次中将 `reasoning_text`（缺失时回退为 `summary_text`）附加为助手的 `reasoning_content`；仅含 `encrypted_content` 的条目会被省略；移除外部 `extra_content` |
+| 回放的 `reasoning` 条目（`content`、`summary`、`encrypted_content`、`extra_content`） | 移除仅用于输出的 `content`（`reasoning_text`）和外部 `extra_content`；在跨提供商故障转移、`invalid_encrypted_content` 重试时，以及对由其他提供商或实例处理的已存储轮次，移除 `encrypted_content`，既无 `summary` 也无 `encrypted_content` 的条目会被省略 | 在工具调用轮次中将 `reasoning_text`（缺失时回退为 `summary_text`）附加为助手的 `reasoning_content`；仅含 `encrypted_content` 的条目会被省略；移除外部 `extra_content` |
 | `text.format` 结构化输出 | 转发 | 在提供商支持时转换为 `response_format` |
 | 命名空间工具（`type: "namespace"`） | 转发 | 展开为扁平函数工具，并在调用返回时解码回 `namespace` + `name` |
 | 托管的仅 Responses 工具（`web_search`、`file_search`、`computer_use_preview`） | 由提供商决定 | 接受并省略 |

@@ -117,7 +117,17 @@ instance B (or returns to instance A on Turn 3 after instance B served Turn 2),
 or a chat-translated provider, GoModel expands the stored chain from
 `responsestore` into `input` and clears `previous_response_id`, after which the
 outbound replay projection above sanitizes the expanded items for the target
-provider.
+provider. Stored turns served by a different provider or instance than the
+target lose their `reasoning.encrypted_content` during expansion, because
+GoModel knows their issuer and only that account can decrypt the blob; turns
+the target served itself keep it.
+
+When prompt guardrails run, `ResolveResponsesHistory` expands the history for
+every route it can see (primary and failover targets) before the prompt phase.
+An attempt that still needs expansion at dispatch reached a route added after
+inspection (for example by a virtual-model update), so `PatchResponsesAttempt`
+refuses it with `409 previous_response_not_inspected` instead of exporting
+stored turns no guardrail screened.
 
 ## Consequences
 

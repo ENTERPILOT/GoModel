@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/gateway"
@@ -35,13 +36,28 @@ func (s *translatedInferenceService) PatchResponsesAttempt(ctx context.Context, 
 	if req == nil || strings.TrimSpace(req.PreviousResponseID) == "" {
 		return req, nil
 	}
+	target := replayTarget{
+		providerType:  providerType,
+		providerName:  s.targetProviderName(ctx, req),
+		crossFailover: core.IsCrossProviderFailover(ctx),
+	}
 	if s.providerTypeResolvesPreviousResponse(providerType) {
-		replay, err := s.nativePreviousResponse(ctx, req.PreviousResponseID, providerType, s.targetProviderName(ctx, req))
+		replay, err := s.nativePreviousResponse(ctx, req.PreviousResponseID, target.providerType, target.providerName)
 		if err != nil || !replay {
 			return req, err
 		}
 	}
-	return s.withPreviousResponseHistory(ctx, req)
+	// ResolveResponsesHistory expands the history before the prompt phase
+	// whenever any route it saw could need it. Reaching a late expansion with
+	// prompt guardrails on means the route set changed after inspection (for
+	// example a virtual-model update added a backup), so the stored turns were
+	// never screened: refuse this attempt rather than export them.
+	if s.promptPhaseRuns(ctx) {
+		return req, core.NewInvalidRequestErrorWithStatus(http.StatusConflict,
+			"previous_response_id history was not inspected by prompt guardrails for this provider; retry the request", nil).
+			WithCode("previous_response_not_inspected")
+	}
+	return s.withPreviousResponseHistory(ctx, req, target)
 }
 
 // ResolveResponsesHistory expands the history a Responses request refers to
@@ -89,7 +105,7 @@ func (s *translatedInferenceService) ResolveResponsesHistory(ctx context.Context
 			return ctx, req, nil
 		}
 	}
-	patched, err := s.withPreviousResponseHistory(ctx, req)
+	patched, err := s.withPreviousResponseHistory(ctx, req, replayTarget{providerType: primaryProviderType, providerName: primaryProviderName})
 	if err != nil && !primaryTranslated {
 		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok && gatewayErr.Type == core.ErrorTypeNotFound {
 			return ctx, req, nil
@@ -153,17 +169,6 @@ func (s *translatedInferenceService) failoverMayExpandHistory(
 	return false
 }
 
-// nativePreviousResponse inspects the stored response behind an id that would
-// otherwise be forwarded to a native Responses provider, which resolves it
-// upstream under the gateway's shared provider credential. It reports whether
-// the gateway has to replay the history itself: a response the gateway minted
-// while serving a chat-translated provider — or served on a different upstream
-// provider than the current attempt — cannot be resolved by the target
-// provider upstream. A stored response outside the caller's access scope is
-// reported missing, exactly as GET /v1/responses/{id} reports it, so one
-// tenant cannot continue (and read back) another tenant's conversation. An id
-// the gateway does not hold — a response created directly against the
-// provider, or one that was not stored — is still forwarded untouched.
 // targetProviderName resolves the configured provider instance name that an
 // attempt for req will reach, falling back to the resolved workflow's
 // primary provider name when req carries no explicit provider prefix.
@@ -179,6 +184,17 @@ func (s *translatedInferenceService) targetProviderName(ctx context.Context, req
 	return gateway.ResolvedProviderName(s.provider, selector, fallback)
 }
 
+// nativePreviousResponse inspects the stored response behind an id that would
+// otherwise be forwarded to a native Responses provider, which resolves it
+// upstream under the gateway's shared provider credential. It reports whether
+// the gateway has to replay the history itself: a response the gateway minted
+// while serving a chat-translated provider — or served on a different upstream
+// provider or instance than the current attempt — cannot be resolved by the
+// target provider upstream. A stored response outside the caller's access
+// scope is reported missing, exactly as GET /v1/responses/{id} reports it, so
+// one tenant cannot continue (and read back) another tenant's conversation.
+// An id the gateway does not hold — a response created directly against the
+// provider, or one that was not stored — is still forwarded untouched.
 func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context, id, targetProviderType, targetProviderName string) (bool, error) {
 	id = strings.TrimSpace(id)
 	store := s.currentResponseStore()
@@ -204,20 +220,31 @@ func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context,
 	if !s.providerTypeResolvesPreviousResponse(stored.Provider) {
 		return true, nil
 	}
-	if core.IsCrossProviderFailover(ctx) {
-		return true, nil
+	target := replayTarget{providerType: targetProviderType, providerName: targetProviderName, crossFailover: core.IsCrossProviderFailover(ctx)}
+	return !target.issued(stored), nil
+}
+
+// replayTarget is the provider an expanded history is about to reach.
+type replayTarget struct {
+	providerType  string
+	providerName  string
+	crossFailover bool
+}
+
+// issued reports whether stored was served by the target itself, so its
+// provider-bound state (previous_response_id, reasoning.encrypted_content) is
+// valid there. Instance names decide when both are known; provider types
+// otherwise. Unknown provenance counts as the same issuer.
+func (t replayTarget) issued(stored *responsestore.StoredResponse) bool {
+	if t.crossFailover {
+		return false
 	}
-	storedName := strings.TrimSpace(stored.ProviderName)
-	targetProviderName = strings.TrimSpace(targetProviderName)
-	if storedName != "" && targetProviderName != "" && storedName != targetProviderName {
-		return true, nil
+	storedName, targetName := strings.TrimSpace(stored.ProviderName), strings.TrimSpace(t.providerName)
+	if storedName != "" && targetName != "" && storedName != targetName {
+		return false
 	}
-	storedProvider := strings.TrimSpace(stored.Provider)
-	targetProviderType = strings.TrimSpace(targetProviderType)
-	if storedProvider != "" && targetProviderType != "" && !strings.EqualFold(storedProvider, targetProviderType) {
-		return true, nil
-	}
-	return false, nil
+	storedType, targetType := strings.TrimSpace(stored.Provider), strings.TrimSpace(t.providerType)
+	return storedType == "" || targetType == "" || strings.EqualFold(storedType, targetType)
 }
 
 // previousResponseSession returns the session a stored response was served
@@ -272,8 +299,10 @@ func chainedFrom(ctx context.Context, req *core.ResponsesRequest) string {
 }
 
 // withPreviousResponseHistory prepends the stored history behind
-// req.PreviousResponseID to its input and clears the field.
-func (s *translatedInferenceService) withPreviousResponseHistory(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesRequest, error) {
+// req.PreviousResponseID to its input and clears the field. Reasoning
+// encrypted_content from turns another provider or instance served is removed,
+// since only the issuing account can decrypt it.
+func (s *translatedInferenceService) withPreviousResponseHistory(ctx context.Context, req *core.ResponsesRequest, target replayTarget) (*core.ResponsesRequest, error) {
 	id := strings.TrimSpace(req.PreviousResponseID)
 	store := s.currentResponseStore()
 	if store == nil {
@@ -282,7 +311,7 @@ func (s *translatedInferenceService) withPreviousResponseHistory(ctx context.Con
 		return req, nil
 	}
 
-	history, err := s.previousResponseHistory(ctx, store, id)
+	history, err := s.previousResponseHistory(ctx, store, id, target)
 	if err != nil {
 		return req, err
 	}
@@ -307,7 +336,7 @@ const maxPreviousResponseChain = 256
 // is walked back to its root and replayed oldest first. The head must exist
 // for the caller; an ancestor that has expired or is out of scope ends the
 // walk, leaving the history that is still available.
-func (s *translatedInferenceService) previousResponseHistory(ctx context.Context, store responsestore.Store, id string) ([]json.RawMessage, error) {
+func (s *translatedInferenceService) previousResponseHistory(ctx context.Context, store responsestore.Store, id string, target replayTarget) ([]json.RawMessage, error) {
 	var segments [][]json.RawMessage
 	seen := make(map[string]struct{})
 	for hop := 0; id != ""; hop++ {
@@ -348,6 +377,11 @@ func (s *translatedInferenceService) previousResponseHistory(ctx context.Context
 			}
 			segment = append(segment, raw)
 		}
+		if !target.issued(stored) {
+			for i, item := range segment {
+				segment[i] = withoutEncryptedReasoning(item)
+			}
+		}
 		segments = append(segments, segment)
 		id = strings.TrimSpace(stored.Response.PreviousResponseID)
 	}
@@ -357,6 +391,21 @@ func (s *translatedInferenceService) previousResponseHistory(ctx context.Context
 		history = append(history, segment...)
 	}
 	return history, nil
+}
+
+// withoutEncryptedReasoning removes encrypted_content from a stored reasoning
+// item; every other item is returned as is.
+func withoutEncryptedReasoning(item json.RawMessage) json.RawMessage {
+	if gjson.GetBytes(item, "type").Str != "reasoning" || !gjson.GetBytes(item, "encrypted_content").Exists() {
+		return item
+	}
+	rewritten, _ := core.RewriteJSONObject(item, func(name string, value json.RawMessage) json.RawMessage {
+		if name == "encrypted_content" {
+			return nil
+		}
+		return value
+	})
+	return rewritten
 }
 
 // replayableOutputItem drops the output_text parts of a message that carry no
