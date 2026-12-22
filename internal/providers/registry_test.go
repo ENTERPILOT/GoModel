@@ -2718,11 +2718,11 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 				want:   true,
 			},
 			{
-				name: "openrouter slash exclude alone rejects openrouter/auto",
-				provName: "openrouter", provType: "openrouter",
-				filter: config.ModelFilter{Exclude: []string{"openrouter/auto"}},
-				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
-				want:   true,
+				name: "slash exclude matching only provider-prefixed form does not block permitted parsed ID before discovery",
+				provName: "openai", provType: "openai",
+				filter: config.ModelFilter{Exclude: []string{"openai/*"}},
+				sel:    core.ModelSelector{Provider: "openai", Model: "gpt-4o"},
+				want:   false,
 			},
 			{
 				name: "openrouter slash exclude does not reject qualified vendor/model",

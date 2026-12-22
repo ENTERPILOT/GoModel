@@ -39,19 +39,21 @@ func (f modelFilter) keepID(modelID string) bool {
 
 // keepSelectorID reports whether a provider-qualified selector could pass the
 // static include and exclude globs either as modelID or as a raw slash-shaped
-// upstream ID (e.g. "openrouter/auto"). Only patterns containing "/" are
+// upstream ID (e.g. "openrouter/auto"). If either candidate form survives the
+// filter, the selector is not treated as deterministically excluded so startup
+// discovery can still refresh the provider (and actual filtering still enforces
+// exclusions on discovered IDs). Only include patterns containing "/" are
 // matched against rawModel when modelID has no slash, so a bare glob like "o*"
 // does not match the provider prefix of "openai/gpt-4o" and "openrouter/*"
 // does not match an already-qualified "openrouter/anthropic/claude" selector.
 func (f modelFilter) keepSelectorID(modelID, rawModel string) bool {
-	slashCandidate := !strings.Contains(modelID, "/")
-	if slashCandidate && matchesAnySlashGlob(f.exclude, rawModel) {
-		return false
-	}
 	if f.keepID(modelID) {
 		return true
 	}
-	return slashCandidate && len(f.include) > 0 && matchesAnySlashGlob(f.include, rawModel) && !matchesAnyGlob(f.exclude, rawModel)
+	return !strings.Contains(modelID, "/") &&
+		len(f.include) > 0 &&
+		matchesAnySlashGlob(f.include, rawModel) &&
+		!matchesAnyGlob(f.exclude, rawModel)
 }
 
 // keep reports whether model survives the filter.
