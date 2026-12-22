@@ -92,6 +92,9 @@ func (r *ModelRegistry) replaceProvider(provider core.Provider, providerName, pr
 		r.providerRuntime[providerName] = state
 	} else {
 		delete(r.discoveredByProvider, providerName)
+		if len(r.discoveredByProvider) == 0 {
+			r.cacheLoaded = false
+		}
 		r.providerRuntime[providerName] = providerRuntimeState{registered: true}
 	}
 	r.publishFilteredInventoryLocked()

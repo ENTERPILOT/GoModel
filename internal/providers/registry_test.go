@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/cache/modelcache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modeldata"
 	"github.com/stretchr/testify/assert"
@@ -2594,7 +2596,10 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef:27b"}))
 		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
 		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef-2:35b-a3b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "unknown", Model: "clef:27b"}))
 		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Model: "clef:27b"}))
+		_, _, ok := router.ResolveUnlistedModel(core.ModelSelector{})
+		assert.False(t, ok)
 	})
 
 	t.Run("multiple providers stay ambiguous for bare names and instance name does not fall through", func(t *testing.T) {
@@ -2617,6 +2622,41 @@ func TestModelRegistryResolveUnlistedModel(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, core.ModelSelector{Provider: "kev", Model: "kev-4b"}, got)
 		assert.Equal(t, "jev", ptype)
+
+		// Type-qualified exclusion requires every instance of that type to forbid the model.
+		registry2 := NewModelRegistry()
+		registry2.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev-eu", "jev")
+		registry2.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev-us", "jev")
+		registry2.SetProviderModelFilter("jev-eu", config.ModelFilter{Exclude: []string{"clef:27b"}})
+		assert.False(t, registry2.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+		registry2.SetProviderModelFilter("jev-us", config.ModelFilter{Include: []string{"jev-1.*"}})
+		assert.True(t, registry2.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+	})
+
+	t.Run("filtered-empty LoadFromCache marks HasLoadedInventory without IsInitialized", func(t *testing.T) {
+		cache := modelcache.NewLocalCache(filepath.Join(t.TempDir(), "models.json"))
+		seed := NewModelRegistry()
+		seed.SetCache(cache)
+		seed.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{registryMockProvider{
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "clef:27b", Object: "model"}}},
+		}}, "jev", "jev")
+		require.NoError(t, seed.Initialize(context.Background()))
+		require.NoError(t, seed.SaveToCache(context.Background()))
+
+		restored := NewModelRegistry()
+		restored.SetCache(cache)
+		restored.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		restored.SetProviderModelFilter("jev", config.ModelFilter{Include: []string{"jev-1.13.*"}})
+		assert.False(t, restored.HasLoadedInventory())
+
+		loaded, err := restored.LoadFromCache(context.Background())
+		require.NoError(t, err)
+		assert.Zero(t, loaded)
+		assert.False(t, restored.IsInitialized())
+		assert.True(t, restored.HasLoadedInventory())
+
+		restored.UnregisterProvider("jev")
+		assert.False(t, restored.HasLoadedInventory())
 	})
 }
 

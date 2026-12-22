@@ -219,11 +219,15 @@ func (r *Router) LookupModel(model string) (*core.Model, bool) {
 	return &cloned, true
 }
 
-// IsInitialized reports whether the underlying lookup has completed at least
-// one inventory initialization, even when filtering left zero listed models.
-func (r *Router) IsInitialized() bool {
-	if r.caps.initialized != nil {
-		return r.caps.initialized.IsInitialized()
+// HasLoadedInventory reports whether the underlying lookup has populated
+// provider inventory from a network fetch or cache restore, even when
+// filtering left zero listed models.
+func (r *Router) HasLoadedInventory() bool {
+	if r.caps.inventoryLoaded != nil {
+		return r.caps.inventoryLoaded.HasLoadedInventory()
+	}
+	if r.caps.initialized != nil && r.caps.initialized.IsInitialized() {
+		return true
 	}
 	return r.ModelCount() > 0
 }

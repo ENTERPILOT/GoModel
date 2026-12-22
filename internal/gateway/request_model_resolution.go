@@ -13,8 +13,8 @@ type modelCountProvider interface {
 	ModelCount() int
 }
 
-type initializedProvider interface {
-	IsInitialized() bool
+type inventoryLoadedProvider interface {
+	HasLoadedInventory() bool
 }
 
 type providerModelRefresher interface {
@@ -141,13 +141,13 @@ func ResolveRequestModelWithOptions(
 		}
 		return nil
 	}
-	unlistedOnInitializedEmpty := func() bool {
-		init, ok := provider.(initializedProvider)
-		return opts.AllowUnlisted && ok && init.IsInitialized()
+	unlistedOnLoadedEmpty := func() bool {
+		loaded, ok := provider.(inventoryLoadedProvider)
+		return opts.AllowUnlisted && ok && loaded.HasLoadedInventory()
 	}
-	isInitializedEmptyNotReady := func(err error) bool {
+	isLoadedEmptyNotReady := func(err error) bool {
 		gwErr, ok := errors.AsType[*core.GatewayError](err)
-		return ok && gwErr.HTTPStatusCode() == http.StatusServiceUnavailable && unlistedOnInitializedEmpty()
+		return ok && gwErr.HTTPStatusCode() == http.StatusServiceUnavailable && unlistedOnLoadedEmpty()
 	}
 	mergeRetriedPlanCost := func(prior *core.ResolvedRoutePlan, next *core.ResolvedRoutePlan) *core.ResolvedRoutePlan {
 		if prior == nil || prior.ClassifierCostUSD <= 0 {
@@ -178,13 +178,13 @@ func ResolveRequestModelWithOptions(
 		}
 		priorPlan := routePlan
 		resolvedSelector, route, routePlan, aliasApplied, err = resolveExecutionRoute(ctx, provider, resolver, requested)
-		if err != nil && !isInitializedEmptyNotReady(err) {
+		if err != nil && !isLoadedEmptyNotReady(err) {
 			return false, resolutionError(err)
 		}
 		routePlan = mergeRetriedPlanCost(priorPlan, routePlan)
 		return true, nil
 	}
-	if err != nil && !isInitializedEmptyNotReady(err) {
+	if err != nil && !isLoadedEmptyNotReady(err) {
 		if ok, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		} else if !ok {
@@ -198,11 +198,11 @@ func ResolveRequestModelWithOptions(
 		}
 	}
 
-	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 && !unlistedOnInitializedEmpty() {
+	if counted, ok := provider.(modelCountProvider); ok && counted.ModelCount() == 0 && !unlistedOnLoadedEmpty() {
 		if _, retryErr := refreshAndRetry(); retryErr != nil {
 			return nil, retryErr
 		}
-		if counted.ModelCount() == 0 && !unlistedOnInitializedEmpty() {
+		if counted.ModelCount() == 0 && !unlistedOnLoadedEmpty() {
 			return nil, core.NewProviderError("", http.StatusServiceUnavailable, "model registry not initialized: no models have been loaded yet, retry shortly", nil)
 		}
 	}

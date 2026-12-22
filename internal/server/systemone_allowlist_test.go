@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/cache/modelcache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -188,6 +190,51 @@ func TestJevProvider_RespectsModelsAllowlistAndModelFilter(t *testing.T) {
 				f.mu.Unlock()
 				assert.Equal(t, before, after, "policy rejection must not trigger an upstream /models refresh")
 			})
+		}
+	})
+
+	t.Run("filtered-empty cache restore routes permitted pins and 404s excluded models before network init", func(t *testing.T) {
+		f := newJevAllowlistFixture(t, nil, "", config.ModelFilter{})
+		cache := modelcache.NewLocalCache(filepath.Join(t.TempDir(), "models.json"))
+		f.registry.SetCache(cache)
+		require.NoError(t, f.registry.SaveToCache(context.Background()))
+
+		srv, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+			"/v1/models": func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "upstream down", http.StatusServiceUnavailable)
+			},
+			"/v1/systemone": func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				var payload struct{ Model string }
+				_ = json.Unmarshal(raw, &payload)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"model":"`+payload.Model+`","answers":{"refund":{"type":"noul","noul":0.95}},"usage":{"input_tokens":20,"output_tokens":5}}`)
+			},
+		})
+
+		restored := providers.NewModelRegistry()
+		restored.SetCache(cache)
+		restored.RegisterProviderWithNameAndType(jev.New(providers.ProviderConfig{BaseURL: srv.URL}, providers.ProviderOptions{}), "jev", "jev")
+		restored.SetProviderModelFilter("jev", config.ModelFilter{Include: []string{"jev-1.13.*"}})
+		loaded, err := restored.LoadFromCache(context.Background())
+		require.NoError(t, err)
+		require.Zero(t, loaded)
+		require.False(t, restored.IsInitialized())
+
+		router, err := providers.NewRouter(restored)
+		require.NoError(t, err)
+		h := NewHandler(router, nil, nil, nil)
+
+		for _, model := range []string{"jev-1.13.0", "jev/jev-1.13.0"} {
+			c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest(model))
+			require.NoError(t, h.SystemOne(c))
+			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		}
+		for _, model := range []string{"clef:27b", "jev/clef:27b"} {
+			c, rec := echotest.Post(t, "/v1/systemone", systemOneRequest(model))
+			require.NoError(t, h.SystemOne(c))
+			assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `"code":"model_not_found"`)
 		}
 	})
 }

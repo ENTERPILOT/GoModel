@@ -44,6 +44,7 @@ type lookupCaps struct {
 	nameRegistry            providerNameRegistry
 	instanceNamer           providerInstanceNamer
 	initialized             initializedLookup
+	inventoryLoaded         inventoryLoadedLookup
 	typeLister              providerTypeLister
 	nameLister              providerNameLister
 	publicModels            publicModelLister
@@ -64,6 +65,7 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.nameRegistry, _ = lookup.(providerNameRegistry)
 	caps.instanceNamer, _ = lookup.(providerInstanceNamer)
 	caps.initialized, _ = lookup.(initializedLookup)
+	caps.inventoryLoaded, _ = lookup.(inventoryLoadedLookup)
 	caps.typeLister, _ = lookup.(providerTypeLister)
 	caps.nameLister, _ = lookup.(providerNameLister)
 	caps.publicModels, _ = lookup.(publicModelLister)
@@ -95,6 +97,10 @@ type providerNameRegistry interface {
 
 type initializedLookup interface {
 	IsInitialized() bool
+}
+
+type inventoryLoadedLookup interface {
+	HasLoadedInventory() bool
 }
 
 type providerTypeLister interface {
@@ -547,16 +553,10 @@ func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider
 }
 
 func (r *Router) ensureProviderInventoryReady() error {
-	if r.caps.initialized != nil {
-		if !r.caps.initialized.IsInitialized() {
-			if err := r.checkReady(); err != nil {
-				if errors.Is(err, ErrRegistryNotInitialized) {
-					return registryUnavailableError(err)
-				}
-				return err
-			}
-		}
-	} else if err := r.checkReady(); err != nil {
+	if r.HasLoadedInventory() {
+		return nil
+	}
+	if err := r.checkReady(); err != nil {
 		if errors.Is(err, ErrRegistryNotInitialized) {
 			return registryUnavailableError(err)
 		}

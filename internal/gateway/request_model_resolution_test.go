@@ -437,9 +437,14 @@ func TestResolveExecutionRouteReturnsVirtualModelPath(t *testing.T) {
 
 type unlistedRequestRefreshProvider struct {
 	*requestRefreshProvider
-	unlisted      map[string]core.ModelSelector
-	excluded      map[string]bool
-	unlistedCalls int
+	unlisted        map[string]core.ModelSelector
+	excluded        map[string]bool
+	loadedInventory bool
+	unlistedCalls   int
+}
+
+func (p *unlistedRequestRefreshProvider) HasLoadedInventory() bool {
+	return p.loadedInventory || p.ModelCount() > 0
 }
 
 func (p *unlistedRequestRefreshProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
@@ -579,5 +584,29 @@ func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
 		assert.Equal(t, 1, base.refreshCalls)
 		assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
 		assert.True(t, res.AliasApplied)
+	})
+
+	t.Run("filtered-empty loaded inventory routes permitted unlisted pin while cold empty registry returns 503", func(t *testing.T) {
+		for _, loaded := range []bool{false, true} {
+			base := newRequestRefreshProvider(0)
+			base.resolveErrWhenEmpty = true
+			provider := &unlistedRequestRefreshProvider{
+				requestRefreshProvider: base,
+				loadedInventory:        loaded,
+				unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+			}
+
+			res, err := ResolveRequestModelWithOptions(context.Background(), provider, nil, nil,
+				core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+			if !loaded {
+				var gwErr *core.GatewayError
+				require.ErrorAs(t, err, &gwErr)
+				assert.Equal(t, http.StatusServiceUnavailable, gwErr.HTTPStatusCode())
+				continue
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+			assert.Zero(t, base.refreshCalls)
+		}
 	})
 }
