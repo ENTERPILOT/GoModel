@@ -214,8 +214,9 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Completions, native zustandslose `/v1/responses` und `/v1/embeddings` werden unterstützt.
   Bei Chat Completions und Responses erfasst GoModel die in `usage.cost_microdollars` gemeldete
   Gebühr statt des Katalogpreises, der bei einem Routing-Preset nur dem niedrigsten möglichen
-  Preis entspricht. Der Embeddings-Decoder übernimmt dieses Usage-Feld nicht. Die Kosten für
-  Embeddings werden deshalb anhand der Modellpreise berechnet, sofern diese verfügbar sind.
+  Preis entspricht. Beim Streaming ignoriert GoModel Usage-Events, die zwar Kosten, aber keine
+  Token-Nutzung melden. Der Embeddings-Decoder übernimmt dieses Kostenfeld nicht. Die Kosten
+  für Embeddings werden deshalb anhand der Modellpreise berechnet, sofern diese verfügbar sind.
   Passthrough wird nicht unterstützt.
 - **Meta (Muse Spark)** – die Meta Model API ist OpenAI-kompatibel; setze `META_API_KEY` und
   route zu `muse-spark-1.1`. Muse-Spark-Modelle sind noch nicht im Upstream-Modellkatalog
