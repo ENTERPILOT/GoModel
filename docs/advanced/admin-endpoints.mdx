@@ -1273,10 +1273,11 @@ a stream that still gets the old names) and `usage.flushed` events once those
 replicas have persisted them, typically within 7 seconds.
 Their payload carries `_remote_written_at`, the writing replica's stamp in Unix
 microseconds. `GET /admin/request-logs`, `/admin/request-logs/sessions` and
-`/admin/usage/log` return `as_of`, the reading replica's timestamp on the same
-scale, captured before the database query. A remote entry stamped at or before
-`as_of` is not necessarily included in the returned page or its totals: the
-write may have been stamped before the read but committed after it.
+`/admin/usage/log` return `as_of` when the corresponding reader is available.
+It is the reading replica's timestamp on the same scale, captured before the
+database query. A remote entry stamped at or before `as_of` is not necessarily
+included in the returned page or its totals: the write may have been stamped
+before the read but committed after it.
 See [live logs across replicas](/guides/production#live-logs-across-replicas).
 
 ## Disabling Admin Features
