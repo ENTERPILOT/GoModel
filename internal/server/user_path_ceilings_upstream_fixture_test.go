@@ -92,9 +92,10 @@ func (r *upstreamRouter) StreamChatCompletion(ctx context.Context, req *core.Cha
 
 func (r *upstreamRouter) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	adapter := r.adapter(req.Model, req.Provider)
+	providerType := r.GetProviderType(core.ModelSelector{Provider: req.Provider, Model: req.Model}.QualifiedModel())
 	routed := *req
 	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
-	return adapter.Responses(ctx, &routed)
+	return adapter.Responses(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
 }
 
 func (r *upstreamRouter) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
@@ -140,7 +141,7 @@ func (r *upstreamRouter) CountResponseInputTokens(ctx context.Context, providerT
 	}
 	routed := *req
 	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
-	return utility.CountResponseInputTokens(ctx, &routed)
+	return utility.CountResponseInputTokens(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
 }
 
 func (r *upstreamRouter) CompactResponse(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
@@ -150,7 +151,11 @@ func (r *upstreamRouter) CompactResponse(ctx context.Context, providerType strin
 	}
 	routed := *req
 	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
-	return utility.CompactResponse(ctx, &routed)
+	return utility.CompactResponse(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
+}
+
+func (r *upstreamRouter) NativeResponseUtilityProviderTypes() []string {
+	return []string{"openai"}
 }
 
 // upstreamFixture serves the real request path, from workflow resolution

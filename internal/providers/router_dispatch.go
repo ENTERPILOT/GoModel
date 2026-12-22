@@ -53,16 +53,16 @@ func (r *Router) resolveNativeFileProvider(providerType string) (core.NativeFile
 	})
 }
 
-func (r *Router) resolveNativeResponseLifecycleProvider(providerType string) (core.NativeResponseLifecycleProvider, string, error) {
-	provider, resolvedProviderType, err := r.resolveProviderSelector(providerType)
+func (r *Router) resolveNativeResponseLifecycleProvider(ctx context.Context, providerType string) (core.NativeResponseLifecycleProvider, string, error) {
+	provider, resolvedProviderType, err := r.resolveProviderSelector(ctx, providerType)
 	rp, err := assertProviderCapability[core.NativeResponseLifecycleProvider](provider, err, func() error {
 		return unsupportedNativeResponseOperation(fmt.Sprintf("%s does not support native response lifecycle operations", providerType))
 	})
 	return rp, resolvedProviderType, err
 }
 
-func (r *Router) resolveNativeResponseUtilityProvider(providerType string) (core.NativeResponseUtilityProvider, string, error) {
-	provider, resolvedProviderType, err := r.resolveProviderSelector(providerType)
+func (r *Router) resolveNativeResponseUtilityProvider(ctx context.Context, providerType string) (core.NativeResponseUtilityProvider, string, error) {
+	provider, resolvedProviderType, err := r.resolveProviderSelector(ctx, providerType)
 	rp, err := assertProviderCapability[core.NativeResponseUtilityProvider](provider, err, func() error {
 		return unsupportedNativeResponseOperation(fmt.Sprintf("%s does not support native response utility operations", providerType))
 	})
@@ -145,7 +145,7 @@ func routeNativeFileCall[T any](r *Router, ctx context.Context, providerType str
 }
 
 func routeNativeResponseLifecycleCall[T any](r *Router, ctx context.Context, providerType string, call func(context.Context, core.NativeResponseLifecycleProvider) (T, error)) (T, string, error) {
-	rp, resolvedProviderType, err := r.resolveNativeResponseLifecycleProvider(providerType)
+	rp, resolvedProviderType, err := r.resolveNativeResponseLifecycleProvider(ctx, providerType)
 	if err != nil {
 		var zero T
 		return zero, "", err
@@ -155,7 +155,7 @@ func routeNativeResponseLifecycleCall[T any](r *Router, ctx context.Context, pro
 }
 
 func routeNativeResponseUtilityCall[T any](r *Router, ctx context.Context, providerType string, call func(context.Context, core.NativeResponseUtilityProvider, string) (T, error)) (T, string, error) {
-	rp, resolvedProviderType, err := r.resolveNativeResponseUtilityProvider(providerType)
+	rp, resolvedProviderType, err := r.resolveNativeResponseUtilityProvider(ctx, providerType)
 	if err != nil {
 		var zero T
 		return zero, "", err

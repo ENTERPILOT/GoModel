@@ -193,6 +193,7 @@ func TestExtractFromResponseCompactResponse(t *testing.T) {
 		wantOutput int
 		wantTotal  int
 		wantCost   float64
+		wantCaveat string
 	}{
 		{
 			name:    "nil response",
@@ -200,9 +201,16 @@ func TestExtractFromResponseCompactResponse(t *testing.T) {
 			wantNil: true,
 		},
 		{
-			name:  "nil usage",
+			name:  "nil usage without pricing stays caveat-free",
 			resp:  &core.ResponseCompactResponse{ID: "cmp_empty", Object: "response.compaction"},
 			model: "gpt-5-mini",
+		},
+		{
+			name:       "nil usage with token pricing flags missing-usage caveat",
+			resp:       &core.ResponseCompactResponse{ID: "cmp_missing", Object: "response.compaction"},
+			model:      "gpt-5-mini",
+			pricing:    pricing,
+			wantCaveat: caveatEmbeddingMissingUsage,
 		},
 		{
 			name: "derives total tokens and calculates cost",
@@ -238,6 +246,7 @@ func TestExtractFromResponseCompactResponse(t *testing.T) {
 			assert.Equal(t, tt.wantInput, entry.InputTokens)
 			assert.Equal(t, tt.wantOutput, entry.OutputTokens)
 			assert.Equal(t, tt.wantTotal, entry.TotalTokens)
+			assert.Equal(t, tt.wantCaveat, entry.CostsCalculationCaveat)
 			if tt.pricing != nil {
 				require.NotNil(t, entry.TotalCost)
 				assert.InDelta(t, tt.wantCost, *entry.TotalCost, 1e-12)

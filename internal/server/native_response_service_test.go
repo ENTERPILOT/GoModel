@@ -12,6 +12,10 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/openai"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/responsestore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -274,7 +278,7 @@ func TestNativeResponseByProviderWrapsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, _, err := nativeResponseByProvider[*core.ResponsesResponse](ctx, provider, "", func(core.NativeResponseLifecycleRoutableProvider, string) (*core.ResponsesResponse, error) {
+	_, _, err := nativeResponseByProvider[*core.ResponsesResponse](ctx, provider, "", func(context.Context, core.NativeResponseLifecycleRoutableProvider, string) (*core.ResponsesResponse, error) {
 		t.Fatal("provider call should not run after context cancellation")
 		return nil, nil
 	})
@@ -395,10 +399,110 @@ func TestLifecyclePreservesConfiguredProviderInstanceName(t *testing.T) {
 	require.Equal(t, http.StatusOK, getRec.Code, getRec.Body.String())
 	refreshed := echotest.Decode[core.ResponsesResponse](t, getRec)
 	assert.Equal(t, "openai-eu", refreshed.Provider)
+	require.Len(t, provider.responseGetCalls, 1)
+	assert.Equal(t, "openai-eu", provider.responseGetCalls[0].provider)
 
 	cancelRec := httptest.NewRecorder()
 	srv.ServeHTTP(cancelRec, httptest.NewRequest(http.MethodPost, "/v1/responses/resp_bg/cancel", nil))
 	require.Equal(t, http.StatusOK, cancelRec.Code, cancelRec.Body.String())
 	cancelled := echotest.Decode[core.ResponsesResponse](t, cancelRec)
 	assert.Equal(t, "openai-eu", cancelled.Provider)
+	require.Len(t, provider.responseCancelCalls, 1)
+	assert.Equal(t, "openai-eu", provider.responseCancelCalls[0].provider)
+}
+
+func TestLifecycleLegacyTypeOnlyRecordRoutesToTypeAccountWhenShadowedByInstanceName(t *testing.T) {
+	newAccount := func(t *testing.T) (string, *providertest.Capture) {
+		t.Helper()
+		srv, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+			"/models": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-5-mini","object":"model"}]}`))
+			},
+			"/responses/up_legacy": func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodDelete {
+					_, _ = w.Write([]byte(`{"id":"up_legacy","object":"response","deleted":true}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"up_legacy","object":"response","status":"completed","output":[]}`))
+			},
+			"/responses/up_legacy/cancel": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"up_legacy","object":"response","status":"cancelled","output":[]}`))
+			},
+			"/responses/up_named": func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodDelete {
+					_, _ = w.Write([]byte(`{"id":"up_named","object":"response","deleted":true}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"up_named","object":"response","status":"completed","output":[]}`))
+			},
+		})
+		return srv.URL, capture
+	}
+
+	typeAccountURL, typeAccountCapture := newAccount(t)
+	shadowAccountURL, shadowAccountCapture := newAccount(t)
+	opts := providertest.Options(llmclient.Hooks{})
+
+	reg := providers.NewModelRegistry()
+	// Account 1 owns provider type "openai" under instance name "openai_primary".
+	reg.RegisterProviderWithNameAndType(
+		openai.New(providers.ProviderConfig{APIKey: "k-type", BaseURL: typeAccountURL}, opts),
+		"openai_primary",
+		"openai",
+	)
+	// Account 2 has instance name "openai" (shadowing the "openai" provider type)
+	// under a distinct provider type "custom_openai".
+	reg.RegisterProviderWithNameAndType(
+		openai.New(providers.ProviderConfig{APIKey: "k-shadow", BaseURL: shadowAccountURL}, opts),
+		"openai",
+		"custom_openai",
+	)
+	require.NoError(t, reg.Initialize(context.Background()))
+	router, err := providers.NewRouter(reg)
+	require.NoError(t, err)
+
+	store := responsestore.NewMemoryStore(responsestore.WithUnboundedRetention())
+	// Legacy stored record: ProviderName is empty, Provider carries type "openai".
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response:           &core.ResponsesResponse{ID: "resp_legacy", Object: "response", Provider: "openai", Status: "queued"},
+		Provider:           "openai",
+		ProviderResponseID: "up_legacy",
+	}))
+	// Modern stored record: ProviderName explicitly names the "openai" instance.
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response:           &core.ResponsesResponse{ID: "resp_named", Object: "response", Provider: "openai", Status: "queued"},
+		Provider:           "custom_openai",
+		ProviderName:       "openai",
+		ProviderResponseID: "up_named",
+	}))
+
+	srv := New(router, &Config{ResponseStore: store})
+
+	// Refresh, cancel, and delete on the legacy record must all hit Account 1 (type "openai"),
+	// never Account 2 (instance named "openai").
+	for _, call := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/responses/resp_legacy"},
+		{http.MethodPost, "/v1/responses/resp_legacy/cancel"},
+		{http.MethodDelete, "/v1/responses/resp_legacy"},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(call.method, call.path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, "%s %s: %s", call.method, call.path, rec.Body.String())
+	}
+	// 1 /models init + 3 lifecycle calls on Account 1; only 1 /models init on Account 2.
+	assert.Len(t, typeAccountCapture.All(), 4)
+	assert.Len(t, shadowAccountCapture.All(), 1, "legacy type-only record must never dispatch to shadowing instance account")
+
+	// Tracked record with ProviderName="openai" must dispatch to Account 2.
+	namedRec := httptest.NewRecorder()
+	srv.ServeHTTP(namedRec, httptest.NewRequest(http.MethodGet, "/v1/responses/resp_named", nil))
+	require.Equal(t, http.StatusOK, namedRec.Code, namedRec.Body.String())
+	assert.Len(t, shadowAccountCapture.All(), 2)
 }

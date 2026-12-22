@@ -58,12 +58,16 @@ func adaptExtraContent(req *core.ChatRequest, providerType string) *core.ChatReq
 	return &adapted
 }
 
-// adaptResponsesExtraContent is adaptExtraContent for a Responses request:
+// AdaptResponsesExtraContent is adaptExtraContent for a Responses request:
 // the foreign vendors are removed from every input item's extra_content
 // before the provider (native or chat-backed) sees the items, covering both
 // typed message/tool items (ExtraFields) and raw-backed items such as
 // reasoning and image_generation_call (Raw). The caller's request and its
 // items remain unchanged, with zero allocations when nothing is removed.
+func AdaptResponsesExtraContent(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
+	return adaptResponsesExtraContent(req, providerType)
+}
+
 func adaptResponsesExtraContent(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
 	if req == nil {
 		return req

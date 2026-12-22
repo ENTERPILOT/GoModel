@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -380,6 +381,108 @@ func TestResponsesUtility_EnforcesPreviousResponseAndConversationScope(t *testin
 			stored, err := convStore.Get(context.Background(), "conv_b")
 			require.NoError(t, err)
 			assert.Len(t, stored.Items, 1, "utility routes must not append a turn to the conversation store")
+		})
+	}
+}
+
+// Failover on /v1/responses/compact and /v1/responses/input_tokens skips
+// non-native targets (e.g. anthropic), sweeps to eligible native failover
+// targets when the primary fails or is rate-saturated, strips foreign
+// extra_content before sending upstream, and enforces ceilings on the failover
+// target.
+func TestResponsesUtility_FailoverAndForeignExtraContentSanitization(t *testing.T) {
+	vms := []virtualmodels.VirtualModel{
+		{
+			Source:   "resilient-gpt",
+			Strategy: virtualmodels.StrategyFailover,
+			Enabled:  true,
+			Targets: []virtualmodels.Target{
+				{Provider: "anthropic", Model: "claude-sonnet-4-5"},
+				{Provider: "openai", Model: "gpt-5"},
+			},
+		},
+	}
+
+	t.Run("saturated primary defers to eligible native failover and strips foreign extra_content", func(t *testing.T) {
+		for _, path := range responsesUtilityPaths {
+			t.Run(path, func(t *testing.T) {
+				f := newUpstreamFixture(t, cappedRows, vms)
+				// Saturate primary provider "anthropic" with a 1-request provider rule.
+				one := int64(1)
+				limiter := newTestRateLimitService(t, ratelimit.Rule{
+					Scope:         ratelimit.ScopeProvider,
+					Subject:       "anthropic",
+					PeriodSeconds: ratelimit.PeriodMinuteSeconds,
+					MaxRequests:   &one,
+				})
+				_, err := limiter.Acquire(ratelimit.Subjects{UserPath: "/capped", Provider: "anthropic", Model: "anthropic/claude-sonnet-4-5"}, ratelimitTestTime())
+				require.NoError(t, err)
+				f.handler.rateLimiter = limiter
+
+				body := `{"model":"resilient-gpt","input":[{"type":"message","role":"user","content":"hi","extra_content":{"google":{"thought_signature":"sig"}}}],"max_output_tokens":32000,"reasoning":{"effort":"high"}}`
+				rec := f.post(t, "/capped", path, body)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+				sent := f.sent(t, "openai")
+				assert.Equal(t, "gpt-5", sent["model"])
+				assert.Equal(t, 1000, number(t, sent, "max_output_tokens"))
+				assert.Equal(t, "low", object(t, sent, "reasoning")["effort"])
+				items, ok := sent["input"].([]any)
+				require.True(t, ok)
+				require.Len(t, items, 1)
+				firstItem, ok := items[0].(map[string]any)
+				require.True(t, ok)
+				assert.NotContains(t, firstItem, "extra_content")
+			})
+		}
+	})
+}
+
+func ratelimitTestTime() (now time.Time) {
+	return time.Now().UTC()
+}
+
+type nonUtilityProvider struct {
+	core.RoutableProvider
+}
+
+type nilUtilityResponseProvider struct {
+	*mockProvider
+}
+
+func (nilUtilityResponseProvider) CountResponseInputTokens(context.Context, string, *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
+	return nil, nil
+}
+
+func (nilUtilityResponseProvider) CompactResponse(context.Context, string, *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
+	return nil, nil
+}
+
+func TestResponsesUtility_ErrorHandlingBranches(t *testing.T) {
+	for _, path := range responsesUtilityPaths {
+		t.Run(path, func(t *testing.T) {
+			// Invalid JSON body -> 400.
+			srv := New(utilityTestProvider(), nil)
+			badJSON := postUtility(t, srv, path, `{"model":`)
+			assert.Equal(t, http.StatusBadRequest, badJSON.Code)
+
+			// Router without NativeResponseUtilityRoutableProvider -> 501.
+			noRouterSrv := New(&nonUtilityProvider{RoutableProvider: utilityTestProvider()}, nil)
+			noRouterRec := postUtility(t, noRouterSrv, path, `{"model":"gpt-5-mini","input":"hi"}`)
+			assert.Equal(t, http.StatusNotImplemented, noRouterRec.Code)
+			assert.Contains(t, noRouterRec.Body.String(), "unsupported_response_operation")
+
+			// Provider returning unsupported_response_operation -> 501.
+			unsupportedProvider := utilityTestProvider()
+			unsupportedProvider.responseUtilityErr = unsupportedResponseOperation("not supported")
+			unsupportedSrv := New(unsupportedProvider, nil)
+			unsupportedRec := postUtility(t, unsupportedSrv, path, `{"model":"gpt-5-mini","input":"hi"}`)
+			assert.Equal(t, http.StatusNotImplemented, unsupportedRec.Code)
+
+			// Provider returning nil response without error -> 502.
+			nilSrv := New(&nilUtilityResponseProvider{mockProvider: utilityTestProvider()}, nil)
+			nilRec := postUtility(t, nilSrv, path, `{"model":"gpt-5-mini","input":"hi"}`)
+			assert.Equal(t, http.StatusBadGateway, nilRec.Code)
 		})
 	}
 }

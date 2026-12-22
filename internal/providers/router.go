@@ -534,13 +534,19 @@ func (r *Router) resolveProviderType(providerType string) (core.Provider, error)
 	return provider, nil
 }
 
-func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider, string, error) {
+func (r *Router) resolveProviderSelector(ctx context.Context, providerSelector string) (core.Provider, string, error) {
 	if err := r.ensureProviderInventoryReady(); err != nil {
 		return nil, "", err
 	}
 	providerSelector = strings.TrimSpace(providerSelector)
 	if providerSelector == "" {
 		return nil, "", core.NewInvalidRequestError("provider is required", nil)
+	}
+	if core.IsProviderTypeSelector(ctx) {
+		if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
+			return provider, providerSelector, nil
+		}
+		return nil, "", core.NewInvalidRequestError(fmt.Sprintf("no provider found for provider: %s", providerSelector), nil)
 	}
 	if provider := r.providerByNameRegistry(providerSelector); provider != nil {
 		providerType := r.GetProviderTypeForName(providerSelector)

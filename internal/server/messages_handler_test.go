@@ -571,4 +571,11 @@ func TestCountMessageTokens_EnforcesRateLimit(t *testing.T) {
 	second := post()
 	require.Equal(t, http.StatusTooManyRequests, second.Code, second.Body.String())
 	assert.Equal(t, 1, provider.calls, "rate-limited request must not reach upstream counter")
+
+	// Unknown model that would normally fall back to local estimation is still
+	// gated by the caller's user-path request rate limit.
+	c, rec := echotest.Post(t, "/v1/messages/count_tokens", `{"model":"unknown-model","messages":[{"role":"user","content":"hi"}]}`)
+	c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), "/team")))
+	require.NoError(t, handler.CountMessageTokens(c))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
 }

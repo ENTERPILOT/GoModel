@@ -1493,6 +1493,31 @@ func TestRouterResponseUtilitiesRouteByConfiguredInstanceName(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, primary.lastCompactReq)
 	assert.Equal(t, "openai", compactResp.Provider)
+
+	// When marked as a type-only selector (legacy stored snapshots and provider-type
+	// fan-out), "openai" resolves by provider type rather than a shadowing instance name.
+	shadowInstance := &mockResponseProvider{}
+	typeLookup := newTestRegistryWithModels(
+		registryModelEntry{
+			provider:     primary,
+			providerName: "openai_primary",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+		registryModelEntry{
+			provider:     shadowInstance,
+			providerName: "openai",
+			providerType: "custom_openai",
+			modelID:      "gpt-4o",
+		},
+	)
+	typeRouter, err := NewRouter(typeLookup)
+	require.NoError(t, err)
+
+	_, err = typeRouter.CancelResponse(core.WithProviderTypeSelector(context.Background()), "openai", "resp_legacy")
+	require.NoError(t, err)
+	assert.Equal(t, "resp_legacy", primary.cancelledResponse)
+	assert.Empty(t, shadowInstance.cancelledResponse)
 }
 
 func TestRouterListModels(t *testing.T) {

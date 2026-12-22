@@ -185,6 +185,12 @@ func ExtractFromResponseCompactResponse(resp *core.ResponseCompactResponse, mode
 		entry.TotalTokens = entry.InputTokens + entry.OutputTokens
 	}
 	applyUsageCosts(entry, provider, endpoint, pricing...)
+	if entry.TotalTokens == 0 &&
+		!isProviderReportedCostSource(entry.CostSource) &&
+		tokenRatesAffectCost(effectiveEndpointPricing(endpoint, entry.Timestamp, pricing...)) &&
+		entry.CostsCalculationCaveat == "" {
+		entry.CostsCalculationCaveat = caveatEmbeddingMissingUsage
+	}
 
 	return entry
 }
