@@ -1,6 +1,7 @@
 package hopscotch
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -24,11 +25,12 @@ func TestChatCompatibleContract(t *testing.T) {
 			opts.HTTPClient = client
 			return New(providers.ProviderConfig{APIKey: apiKey, BaseURL: baseURL}, opts)
 		},
+		Embeddings: true,
 	})
 	providertest.AssertNoNativeSurfaces(t, New(providers.ProviderConfig{APIKey: "test-key"}, providers.ProviderOptions{}))
 }
 
-func TestListModelsKeepsChatModels(t *testing.T) {
+func TestListModelsKeepsChatAndEmbeddingModels(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[
 		{"id":"z-ai/glm-5.3","object":"model","uniblock":{"endpoint_families":["chat_completions"]}},
 		{"id":"openai-main/gpt-5.5","object":"model","uniblock":{"endpoint_families":["chat_completions","responses"]}},
@@ -40,14 +42,37 @@ func TestListModelsKeepsChatModels(t *testing.T) {
 	models, err := provider.ListModels(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "/models", capture.Last(t).Path)
+	modes := make(map[string][]string, len(models.Data))
+	categories := make(map[string][]core.ModelCategory, len(models.Data))
 	ids := make([]string, 0, len(models.Data))
 	for _, model := range models.Data {
 		ids = append(ids, model.ID)
 		require.NotNil(t, model.Metadata)
-		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
-		assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, model.Metadata.Categories)
+		modes[model.ID] = model.Metadata.Modes
+		categories[model.ID] = model.Metadata.Categories
 	}
-	assert.Equal(t, []string{"z-ai/glm-5.3", "openai-main/gpt-5.5", "org/unlabeled"}, ids)
+	assert.Equal(t, []string{"z-ai/glm-5.3", "openai-main/gpt-5.5", "cohere/embed-english-v3.0", "org/unlabeled"}, ids)
+	for _, id := range []string{"z-ai/glm-5.3", "openai-main/gpt-5.5", "org/unlabeled"} {
+		assert.Equal(t, []string{"chat"}, modes[id], id)
+		assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, categories[id], id)
+	}
+	assert.Equal(t, []string{"embedding"}, modes["cohere/embed-english-v3.0"])
+	assert.Equal(t, []core.ModelCategory{core.CategoryEmbedding}, categories["cohere/embed-english-v3.0"])
+}
+
+func TestEmbeddingsForwardsPinnedModelAndDimensions(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, providertest.EmbeddingsJSON)
+	var in core.EmbeddingRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"model":"deepinfra/Qwen3-Embedding-8B","input":["a","b"],"dimensions":256}`), &in))
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providers.ProviderOptions{})
+	_, err := provider.Embeddings(t.Context(), &in)
+	require.NoError(t, err)
+	request := capture.Last(t)
+	assert.Equal(t, "/embeddings", request.Path)
+	assert.Equal(t, "Bearer test-key", request.Header.Get("Authorization"))
+	sent := request.JSON(t)
+	assert.Equal(t, "deepinfra/Qwen3-Embedding-8B", sent["model"])
+	assert.EqualValues(t, 256, sent["dimensions"])
 }
 
 func TestListModelsKeepsListingMetadata(t *testing.T) {

@@ -41,13 +41,14 @@ type modelDetail struct {
 	Capabilities              map[string]string `json:"capabilities"`
 }
 
-// ListModels returns the models Hopscotch serves through chat completions,
-// the only surface this adapter forwards, and marks them as chat models.
-// Models whose endpoint families exclude chat completions (embeddings, image,
-// audio and video models) are skipped so the catalog never advertises a model
-// that can only fail. An entry without endpoint families gives no signal and
-// is kept as a chat model. The listing's display name, context and output
-// limits, rates and known capabilities are kept as model metadata.
+// ListModels returns the models Hopscotch serves through chat completions or
+// embeddings, the two surfaces this adapter forwards. Chat models are marked
+// as chat and embedding models as embedding, so each lands in the right
+// category. Models whose endpoint families include neither (image, audio and
+// video models) are skipped so the catalog never advertises a model that can
+// only fail. An entry without endpoint families gives no signal and is kept as
+// a chat model. The listing's display name, context and output limits, rates
+// and known capabilities are kept as model metadata.
 func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
 	var upstream modelsResponse
 	if err := p.Do(ctx, llmclient.Request{
@@ -60,11 +61,10 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 }
 
 func (m modelInfo) toCore() core.Model {
-	if m.Details != nil && len(m.Details.EndpointFamilies) > 0 &&
-		!slices.Contains(m.Details.EndpointFamilies, "chat_completions") {
+	modes := m.modes()
+	if modes == nil {
 		return core.Model{}
 	}
-	modes := []string{"chat"}
 	metadata := &core.ModelMetadata{
 		Modes:      modes,
 		Categories: core.CategoriesForModes(modes),
@@ -86,6 +86,23 @@ func (m modelInfo) toCore() core.Model {
 		OwnedBy:  strings.TrimSpace(m.OwnedBy),
 		Created:  m.Created,
 		Metadata: metadata,
+	}
+}
+
+// modes maps the listed endpoint families to GoModel modes. Chat wins when a
+// model is listed for both chat completions and embeddings; nil means the
+// model is served only on surfaces this adapter does not forward.
+func (m modelInfo) modes() []string {
+	if m.Details == nil || len(m.Details.EndpointFamilies) == 0 {
+		return []string{"chat"}
+	}
+	switch families := m.Details.EndpointFamilies; {
+	case slices.Contains(families, "chat_completions"):
+		return []string{"chat"}
+	case slices.Contains(families, "embeddings"):
+		return []string{"embedding"}
+	default:
+		return nil
 	}
 }
 

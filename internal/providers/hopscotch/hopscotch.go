@@ -5,8 +5,6 @@
 package hopscotch
 
 import (
-	"context"
-
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
@@ -23,8 +21,9 @@ var Registration = providers.Registration{
 	},
 }
 
-// Provider uses Hopscotch's OpenAI-compatible chat completions and model
-// listing endpoints. Responses API requests are translated to chat completions.
+// Provider uses Hopscotch's OpenAI-compatible chat completions, embeddings and
+// model listing endpoints. Responses API requests are translated to chat
+// completions.
 type Provider struct {
 	*openai.ChatCompatible
 }
@@ -40,9 +39,4 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ProviderName: "hopscotch",
 		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
 	})}
-}
-
-// Embeddings fails locally because this adapter serves chat models only.
-func (p *Provider) Embeddings(_ context.Context, _ *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
-	return nil, core.NewInvalidRequestError("the hopscotch adapter does not route embeddings", nil)
 }

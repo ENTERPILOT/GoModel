@@ -64,7 +64,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/de/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
-| Hopscotch | `HOPSCOTCH_API_KEY` (`HOPSCOTCH_BASE_URL` optional) | `z-ai/glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview) |
+| Hopscotch | `HOPSCOTCH_API_KEY` (`HOPSCOTCH_BASE_URL` optional) | `z-ai/glm-5.3` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/de/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/de/providers/together) |
@@ -181,14 +181,14 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 - **Hopscotch**: Setze `HOPSCOTCH_API_KEY` auf einen [Hopscotch](https://hopscotchlabs.ai)-API-Key
   (erstellt unter https://platform.hopscotchlabs.ai/keys). Hopscotch ist ein OpenAI-kompatibler
   LLM-Router. GoModel ermittelt Modelle unter `https://api.hopscotchlabs.ai/v1/models`, listet die
-  Modelle, die Hopscotch über Chat Completions bereitstellt, mit ihren angegebenen Kontextlimits und
-  Preisen, und leitet Chat und Streaming weiter. Modell-IDs sind fest als `provider/model` angegeben
-  (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`). Hopscotch lehnt eine bloße ID wie `glm-5.3` mit
-  `400 model_id_not_pinned` ab, daher brauchen auch IDs in `HOPSCOTCH_MODELS` oder
-  `providers.hopscotch.models` die vollständige Form. Hopscotch stellt auch
-  Embeddings unter `/v1/embeddings` bereit (zum Beispiel `cohere/embed-english-v3.0`), aber GoModel
-  leitet Embeddings noch nicht an Hopscotch weiter. GoModel übersetzt
-  Responses-Requests durch Chat. Passthrough ist opt-in: Füge `hopscotch` zu
+  Modelle, die Hopscotch über Chat Completions oder Embeddings bereitstellt, mit ihren angegebenen
+  Kontextlimits und Preisen, und leitet Chat, Streaming und Embeddings weiter. Modell-IDs sind fest
+  als `provider/model` angegeben (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`). Hopscotch lehnt
+  eine bloße ID wie `glm-5.3` mit `400 model_id_not_pinned` ab, daher brauchen auch IDs in
+  `HOPSCOTCH_MODELS` oder `providers.hopscotch.models` die vollständige Form. Embedding-Modelle wie
+  `cohere/embed-english-v3.0` (1024 Dimensionen) erscheinen in der Kategorie Embedding; `dimensions`
+  wird weitergegeben, und Modelle wie `deepinfra/Qwen3-Embedding-8B` berücksichtigen es. GoModel
+  übersetzt Responses-Requests durch Chat. Passthrough ist opt-in: Füge `hopscotch` zu
   `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/hopscotch/...` zu verwenden. Der Aufrufer braucht
   außerdem Passthrough-Zugriff, den nur ein globaler Admin-Zugang erteilen kann. Passthrough leitet
   jeden Hopscotch-Pfad weiter, auch `/embeddings`. Siehe
