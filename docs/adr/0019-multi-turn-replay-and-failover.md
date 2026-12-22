@@ -9,7 +9,7 @@ Accepted
 GoModel routes multi-turn conversations across heterogeneous providers — either
 explicitly when a caller switches models between turns, or automatically when a
 rate limit, exhausted quota, budget gate, or upstream outage triggers
-`ProviderAttempt` failover (ADR-0004) or virtual-model routing (ADR-0008).
+`ProviderAttempt` failover or virtual-model routing (ADR-0008).
 
 In stateless `/v1/responses` workflows (such as Codex CLI, OpenAI Agents SDK,
 and `store: false` callers) as well as gateway-expanded `conversation` and

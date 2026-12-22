@@ -84,9 +84,9 @@ invariant then has to be re-implemented on the shortcut.
 
 Each provider adapter owns its own field decisions, table-driven and tested
 per field, as the OpenAI adapter does today. There is no central
-field-capability registry; ADR-0004's capability model describes routes and
-features, not fields. Revisit if three adapters end up with the same table
-shape.
+field-capability registry; provider capabilities are discovered by
+type-asserting optional interfaces in `internal/core`. Revisit if three
+adapters end up with the same table shape.
 
 Replayed `/v1/responses` history items crossed that three-adapter threshold
 (OpenAI Platform, ChatGPT Codex, Azure, GitHub Copilot, xAI, OpenRouter, and
