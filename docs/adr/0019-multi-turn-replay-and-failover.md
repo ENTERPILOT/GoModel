@@ -120,14 +120,19 @@ outbound replay projection above sanitizes the expanded items for the target
 provider. Stored turns served by a different provider or instance than the
 target lose their `reasoning.encrypted_content` during expansion, because
 GoModel knows their issuer and only that account can decrypt the blob; turns
-the target served itself keep it.
+the target served itself keep it on non-failover continuations (cross-provider
+failover attempts always strip `encrypted_content` across every expanded turn).
 
-When prompt guardrails run, `ResolveResponsesHistory` expands the history for
-every route it can see (primary and failover targets) before the prompt phase.
-An attempt that still needs expansion at dispatch reached a route added after
-inspection (for example by a virtual-model update), so `PatchResponsesAttempt`
-refuses it with `409 previous_response_not_inspected` instead of exporting
-stored turns no guardrail screened.
+When prompt guardrails run, `ResolveResponsesHistory` expands stored history
+before the prompt phase whenever the prompt phase edits content or any
+configured route it can see (primary or failover target) may require expansion;
+an inspect-only guardrail on a same-instance native continuation with no
+expanding failover target still forwards `previous_response_id` untouched. An
+attempt that still needs to expand stored history at dispatch reached a route
+added after inspection (for example by a virtual-model update), so
+`PatchResponsesAttempt` refuses it with `409 previous_response_not_inspected`
+instead of exporting unscreened turns, while still returning 404 when the ID is
+not in the store.
 
 ## Consequences
 

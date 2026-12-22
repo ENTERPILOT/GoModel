@@ -47,17 +47,22 @@ func (s *translatedInferenceService) PatchResponsesAttempt(ctx context.Context, 
 			return req, err
 		}
 	}
-	// ResolveResponsesHistory expands the history before the prompt phase
+	patched, err := s.withPreviousResponseHistory(ctx, req, target)
+	if err != nil {
+		return req, err
+	}
+	// ResolveResponsesHistory expands stored history before the prompt phase
 	// whenever any route it saw could need it. Reaching a late expansion with
 	// prompt guardrails on means the route set changed after inspection (for
 	// example a virtual-model update added a backup), so the stored turns were
-	// never screened: refuse this attempt rather than export them.
-	if s.promptPhaseRuns(ctx) {
+	// never screened: refuse this attempt rather than export them. Unstored IDs
+	// still surface their 404 from withPreviousResponseHistory above.
+	if patched != req && s.promptPhaseRuns(ctx) {
 		return req, core.NewInvalidRequestErrorWithStatus(http.StatusConflict,
 			"previous_response_id history was not inspected by prompt guardrails for this provider; retry the request", nil).
 			WithCode("previous_response_not_inspected")
 	}
-	return s.withPreviousResponseHistory(ctx, req, target)
+	return patched, nil
 }
 
 // ResolveResponsesHistory expands the history a Responses request refers to
@@ -231,10 +236,12 @@ type replayTarget struct {
 	crossFailover bool
 }
 
-// issued reports whether stored was served by the target itself, so its
-// provider-bound state (previous_response_id, reasoning.encrypted_content) is
-// valid there. Instance names decide when both are known; provider types
-// otherwise. Unknown provenance counts as the same issuer.
+// issued reports whether stored can be replayed to the target with its
+// provider-bound state (previous_response_id, reasoning.encrypted_content).
+// A cross-provider failover attempt always reports false, even for a response
+// the target issued earlier. Instance names decide otherwise when both are
+// known; provider types otherwise. Unknown provenance counts as the same
+// issuer.
 func (t replayTarget) issued(stored *responsestore.StoredResponse) bool {
 	if t.crossFailover {
 		return false

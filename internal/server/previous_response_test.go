@@ -929,4 +929,12 @@ func TestPatchResponsesAttempt_RefusesLateExpansionUnderPromptGuardrails(t *test
 	same, err := s.PatchResponsesAttempt(ctx, &core.ResponsesRequest{Model: "gpt-5-mini", Provider: "openai-b", Input: "again?", PreviousResponseID: "resp_b"}, "openai")
 	require.NoError(t, err)
 	assert.Equal(t, "resp_b", same.PreviousResponseID)
+
+	// An unstored id keeps its 404 on a translated backup instead of returning
+	// a misleading 409 previous_response_not_inspected.
+	_, err = s.PatchResponsesAttempt(ctx, &core.ResponsesRequest{Model: "claude-sonnet", Input: "again?", PreviousResponseID: "resp_unstored"}, "anthropic")
+	var notFoundErr *core.GatewayError
+	require.ErrorAs(t, err, &notFoundErr)
+	assert.Equal(t, http.StatusNotFound, notFoundErr.StatusCode)
+	assert.Equal(t, core.ErrorTypeNotFound, notFoundErr.Type)
 }

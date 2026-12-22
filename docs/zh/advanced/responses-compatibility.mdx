@@ -31,7 +31,7 @@ GoModel 接受兼容 OpenAI 的 `/v1/responses` 请求，并将其路由到选�
 | `text.format` 结构化输出 | 转发 | 在提供商支持时转换为 `response_format` |
 | 命名空间工具（`type: "namespace"`） | 转发 | 展开为扁平函数工具，并在调用返回时解码回 `namespace` + `name` |
 | 托管的仅 Responses 工具（`web_search`、`file_search`、`computer_use_preview`） | 由提供商决定 | 接受并省略 |
-| `previous_response_id` | 在同一原生提供商实例上继续会话（或该 ID 不在 GoModel 存储中）时转发；如果已存储的 ID 来自聊天翻译提供商、其他提供商或不同提供商实例、发生跨提供商/实例故障转移，或 prompt 护栏需要检查/编辑展开的轮次，则按右侧方式由 GoModel 从存储中解析 | 由 GoModel 解析：将已存储的上一个响应的输入条目和输出前置到输入中。上一个响应必须已被存储（`store` 保持开启），否则请求返回 404（参见 [存储的响应](/zh/advanced/responses-api#已存储的响应)） |
+| `previous_response_id` | 在同一原生提供商实例上继续会话（或该 ID 不在 GoModel 存储中）时转发；如果已存储的 ID 来自聊天翻译提供商、其他提供商或不同提供商实例、发生跨提供商/实例故障转移，或 prompt 护栏编辑内容，则按右侧方式由 GoModel 从存储中解析 | 由 GoModel 解析：将已存储的上一个响应的输入条目和输出前置到输入中。上一个响应必须已被存储（`store` 保持开启），否则请求返回 404（参见 [存储的响应](/zh/advanced/responses-api#已存储的响应)） |
 | `conversation` | 由 GoModel 从网关管理的会话中解析 | 由 GoModel 从网关管理的会话中解析 |
 | `include` 注解 | 转发 | 接受并忽略，`message.output_text.logprobs` 除外 |
 | 未知的 Responses 输入条目类型 | 保留 | 拒绝 |
