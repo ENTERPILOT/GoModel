@@ -54,19 +54,19 @@ var RetentionTables = []string{
 
 var (
 	postgresVacuumAnalyzeSQL = map[string]string{
+		"request_log_attempts":   "VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) request_log_attempts",
+		"request_logs":           "VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) request_logs",
+		"usage":                  "VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) usage",
+		"response_snapshots":     "VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) response_snapshots",
+		"conversation_snapshots": "VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) conversation_snapshots",
+	}
+
+	postgresVacuumOnlineSQL = map[string]string{
 		"request_log_attempts":   "VACUUM (SKIP_LOCKED, ANALYZE) request_log_attempts",
 		"request_logs":           "VACUUM (SKIP_LOCKED, ANALYZE) request_logs",
 		"usage":                  "VACUUM (SKIP_LOCKED, ANALYZE) usage",
 		"response_snapshots":     "VACUUM (SKIP_LOCKED, ANALYZE) response_snapshots",
 		"conversation_snapshots": "VACUUM (SKIP_LOCKED, ANALYZE) conversation_snapshots",
-	}
-
-	postgresVacuumOnlineSQL = map[string]string{
-		"request_log_attempts":   "VACUUM (ANALYZE) request_log_attempts",
-		"request_logs":           "VACUUM (ANALYZE) request_logs",
-		"usage":                  "VACUUM (ANALYZE) usage",
-		"response_snapshots":     "VACUUM (ANALYZE) response_snapshots",
-		"conversation_snapshots": "VACUUM (ANALYZE) conversation_snapshots",
 	}
 
 	postgresVacuumFullSQL = map[string]string{
@@ -110,10 +110,10 @@ type sqliteReclaimStats struct {
 // non-blocking passive WAL checkpoint so freed pages are returned to the OS
 // without stalling the single connection.
 //
-// On PostgreSQL it runs non-blocking VACUUM (SKIP_LOCKED, ANALYZE) on each
+// On PostgreSQL it runs VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE) on each
 // listed table so dead heap, TOAST, and index tuples are immediately returned
-// to PostgreSQL's Free Space Map for reuse and any trailing empty pages are
-// truncated.
+// to PostgreSQL's Free Space Map for reuse without taking an ACCESS EXCLUSIVE
+// tail-truncation lock during live traffic.
 func ReclaimAfterDelete(ctx context.Context, db sqlx.DB, tables ...string) {
 	if db == nil || ctx.Err() != nil {
 		return
@@ -167,10 +167,16 @@ func unlockPostgresSession(conn *pgxpool.Conn, lockKey int64) {
 
 // ConfigurePostgresAutovacuum tunes PostgreSQL's per-table (and TOAST)
 // autovacuum_vacuum_scale_factor on retention-managed tables when not already
-// customized by the operator. It is best-effort: insufficient privileges or
-// lock contention are logged and do not fail startup.
+// customized by the operator (globally, per database/role, or per table). It
+// is best-effort: insufficient privileges or lock contention are logged and do
+// not fail startup.
 func ConfigurePostgresAutovacuum(ctx context.Context, db sqlx.DB, tables ...string) {
 	if db == nil || db.Dialect() != sqlx.PostgreSQL {
+		return
+	}
+	var settingSource string
+	if err := db.QueryRow(ctx, `SELECT source FROM pg_settings WHERE name = 'autovacuum_vacuum_scale_factor'`).Scan(&settingSource); err == nil && settingSource != "" && settingSource != "default" {
+		// Respect operator-configured server/database/role autovacuum policy.
 		return
 	}
 	for _, table := range tables {
@@ -306,18 +312,32 @@ func reclaimSQLite(ctx context.Context, db sqlx.DB, timeBudget time.Duration, ma
 	chunkQuery := fmt.Sprintf("PRAGMA incremental_vacuum(%d)", sqliteIncrementalVacuumChunkPages)
 
 	for reclaimed < maxPages && time.Now().Before(deadline) && ctx.Err() == nil {
-		before := stats.FreelistRemaining
-		if _, err := db.Exec(ctx, chunkQuery); err != nil {
+		chunkCtx, cancel := context.WithDeadline(ctx, deadline)
+		var before, after int64
+		err := db.InTx(chunkCtx, func(q sqlx.Querier) error {
+			if err := q.QueryRow(chunkCtx, "PRAGMA freelist_count").Scan(&before); err != nil {
+				return err
+			}
+			if before <= 0 {
+				after = before
+				return nil
+			}
+			if _, err := q.Exec(chunkCtx, chunkQuery); err != nil {
+				return err
+			}
+			return q.QueryRow(chunkCtx, "PRAGMA freelist_count").Scan(&after)
+		})
+		cancel()
+		if err != nil {
 			if ctx.Err() == nil {
 				slog.Debug("SQLite incremental_vacuum failed", "error", err)
 			}
 			break
 		}
-		var after int64
-		if err := db.QueryRow(ctx, "PRAGMA freelist_count").Scan(&after); err != nil {
+		stats.FreelistRemaining = after
+		if before <= 0 {
 			break
 		}
-		stats.FreelistRemaining = after
 		if after >= before {
 			// PRAGMA incremental_vacuum made no progress. On a legacy database
 			// opened with _pragma=auto_vacuum(INCREMENTAL) before a VACUUM has

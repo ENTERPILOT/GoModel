@@ -400,12 +400,16 @@ func (s *SQLStore) cleanup() {
 }
 
 func deleteExpiredUsage(ctx context.Context, db sqlx.DB, dialect usageDialect, cutoff any, batchSize int) (int64, error) {
-	rowIDCol := "rowid"
+	var query string
 	if dialect.Dialect == sqlx.PostgreSQL {
-		rowIDCol = "ctid"
+		// Match on (tableoid, ctid) rather than bare ctid so operator-partitioned
+		// usage tables cannot accidentally match a fresh row in another partition.
+		query = "DELETE FROM usage WHERE (tableoid, ctid)" +
+			" IN (SELECT tableoid, ctid FROM usage WHERE " + dialect.timeExpr + " < ? LIMIT ?)"
+	} else {
+		query = "DELETE FROM usage WHERE rowid" +
+			" IN (SELECT rowid FROM usage WHERE " + dialect.timeExpr + " < ? LIMIT ?)"
 	}
-	query := "DELETE FROM usage WHERE " + rowIDCol +
-		" IN (SELECT " + rowIDCol + " FROM usage WHERE " + dialect.timeExpr + " < ? LIMIT ?)"
 
 	var totalDeleted int64
 	for ctx.Err() == nil {

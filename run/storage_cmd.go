@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/app"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 	"github.com/enterpilot/gomodel/internal/storage"
 )
 
@@ -32,9 +34,9 @@ SQLite:
     freelist pages via PRAGMA incremental_vacuum and checkpoint the WAL.
 
 PostgreSQL:
-  - Default runs non-blocking VACUUM (ANALYZE) on the retention tables so dead
-    heap, TOAST, and index space is returned to PostgreSQL's Free Space Map.
-    Safe to run while the gateway is serving traffic.
+  - Default runs VACUUM (SKIP_LOCKED, ANALYZE) on the retention tables so dead
+    heap, TOAST, and index space is returned to PostgreSQL's Free Space Map
+    while skipping tables that cannot be locked immediately.
   - With --full, runs VACUUM (FULL, ANALYZE) to rewrite the tables and return
     freed space to the operating system. Holds an ACCESS EXCLUSIVE lock on each
     table while rewriting it; run during a maintenance window.
@@ -95,6 +97,13 @@ func runStorageVacuum(ctx context.Context, opts Options, vacuumOpts storageVacuu
 	result, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
+	}
+	// As at gateway start: outbound trust first, so extensions setting up
+	// and secret references resolving (a vault behind a private CA) use it.
+	// It is process-wide, so it is put back for a caller reusing the process.
+	defer httpclient.RestoreTLS(httpclient.SnapshotTLS())
+	if err := app.ApplyOutboundTLSEarly(ctx, result.Config.HTTP.TLS); err != nil {
+		return err
 	}
 	if err := configHooks(ctx, opts)(result); err != nil {
 		return err

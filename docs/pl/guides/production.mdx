@@ -607,11 +607,12 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
 
 - **SQLite:** Nowe bazy SQLite są tworzone z `auto_vacuum = INCREMENTAL`. Po tym,
   jak retencja usunie wygasłe wiersze (oraz podczas cogodzinnej konserwacji),
-  GoModel wykonuje ograniczone kroki `PRAGMA incremental_vacuum` oraz pasywny
-  checkpoint WAL, dzięki czemu zwolnione strony wracają do systemu operacyjnego
-  bez blokowania pojedynczego połączenia. Podczas resetu WAL SQLite przycina
-  plik WAL do 16 MiB (`journal_size_limit(16777216)`); długo działający czytelnik
-  może opóźnić ten reset.
+  GoModel wykonuje ograniczone kroki `PRAGMA incremental_vacuum` (zwalniając
+  pojedyncze połączenie między partiami, aby zwykły ruch mógł się przeplatać)
+  oraz pasywny checkpoint WAL, dzięki czemu zwolnione strony wracają do systemu
+  operacyjnego. Podczas resetu WAL SQLite przycina plik WAL do 16 MiB
+  (`journal_size_limit(16777216)`); długo działający czytelnik może opóźnić ten
+  reset.
 
   Istniejące bazy SQLite utworzone przed włączeniem przyrostowego auto-vacuum
   pozostają w trybie `auto_vacuum = NONE` do czasu jednorazowego przepisania.
@@ -625,19 +626,23 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   danych:
 
   ```bash
-  docker run --rm -v /path/to/data:/app/data ghcr.io/enterpilot/gomodel storage vacuum
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
   ```
 
   Polecenie sprawdza ilość wolnego miejsca na dysku, przełącza bazę na
   `auto_vacuum = INCREMENTAL`, zmniejsza plik i przycina WAL, dzięki czemu
   kolejne przebiegi retencji będą zwalniać miejsce automatycznie.
-- **PostgreSQL:** Retencja usuwa wygasłe wiersze w ograniczonych partiach
-  (koordynowanych między replikami za pomocą advisory locka), ustawia niższy
-  `autovacuum_vacuum_scale_factor` (`0.05`) na tabelach objętych retencją oraz
-  ich tabelach TOAST i po usunięciu uruchamia nieblokujące
-  `VACUUM (SKIP_LOCKED, ANALYZE)`. Dzięki temu martwe krotki w heapie, TOAST
-  i indeksach wracają do Free Space Map PostgreSQL do ponownego użycia,
-  a rozmiar tabel przestaje rosnąć bez końca.
+- **PostgreSQL:** Retencja logów requestów i użycia usuwa wygasłe wiersze
+  w ograniczonych partiach (koordynowanych między replikami za pomocą advisory
+  locka), ustawia niższy `autovacuum_vacuum_scale_factor` (`0.05`) na tabelach
+  `request_logs`, `request_log_attempts`, `usage` oraz ich tabelach TOAST (o ile
+  operator nie skonfigurował własnej wartości) i po usunięciu uruchamia
+  `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)`. Pomija ono tabele, których
+  nie da się od razu zablokować, i unika blokady `ACCESS EXCLUSIVE` przy
+  przycinaniu końca tabeli w trakcie ruchu (choć fazy indeksów lub `ANALYZE`
+  mogą nadal chwilę poczekać), zwracając martwe krotki z heapa, TOAST i indeksów
+  do Free Space Map PostgreSQL, dzięki czemu kolejne zapisy wykorzystują to
+  miejsce, a rozmiar tabel się stabilizuje.
 
   Standardowe `VACUUM` w PostgreSQL zwraca do systemu operacyjnego jedynie
   całkowicie puste strony na końcu tabeli. Po skróceniu okresu retencji lub
@@ -649,7 +654,10 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   gomodel storage vacuum --full
   ```
 
-  Jeśli potrzebujesz kompaktowania online bez blokowania tabel, użyj `pg_repack`.
+  Aby uniknąć długiej wyłącznej blokady podczas kompaktowania, użyj `pg_repack`
+  (nadal zakłada krótkie blokady `ACCESS EXCLUSIVE` podczas konfiguracji
+  i końcowej podmiany tabeli; przekaż `--no-kill-backend`, jeśli przerywanie
+  zapytań jest nieakceptowalne).
 
 ## Obserwowalność
 

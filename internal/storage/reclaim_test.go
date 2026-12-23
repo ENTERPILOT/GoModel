@@ -216,6 +216,53 @@ func TestVacuumMongoDBAndSQLiteErrors(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestSQLiteFilePath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain path", in: "/var/lib/gomodel/gomodel.db", want: "/var/lib/gomodel/gomodel.db"},
+		{name: "plain path with percent literal", in: "/tmp/100%20literal.db", want: "/tmp/100%20literal.db"},
+		{name: "plain path with query", in: "/tmp/gomodel.db?cache=shared", want: "/tmp/gomodel.db"},
+		{name: "file uri relative escaped", in: "file:my%20db.sqlite?mode=rwc", want: "my db.sqlite"},
+		{name: "file uri absolute escaped", in: "file:/data/my%20db.db", want: "/data/my db.db"},
+		{name: "file uri triple slash", in: "file:///data/my%20db.db?cache=shared", want: "/data/my db.db"},
+		{name: "file uri localhost authority", in: "file://localhost/data/my%20db.db", want: "/data/my db.db"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sqliteFilePath(tt.in)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSQLiteVacuumEscapedFileURI(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	actualPath := filepath.Join(dir, "my gomodel.db")
+
+	raw, err := sql.Open("sqlite", actualPath+"?_journal=WAL&_pragma=auto_vacuum(NONE)")
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)`)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO t (id, body) VALUES (1, ?)`, strings.Repeat("x", 4096))
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	uri := "file:" + filepath.ToSlash(filepath.Join(dir, "my%20gomodel.db")) + "?cache=shared"
+	report, err := Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: uri},
+	}, VacuumOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "vacuum", report.Mode)
+	assert.Equal(t, "NONE", report.AutoVacuumBefore)
+	assert.Equal(t, "INCREMENTAL", report.AutoVacuumAfter)
+}
+
 func TestHasRelOption(t *testing.T) {
 	tests := []struct {
 		name    string

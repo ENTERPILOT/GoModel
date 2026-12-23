@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +80,10 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 	if isMemorySQLitePath(cfg.Path) {
 		return VacuumResult{}, fmt.Errorf("cannot vacuum an in-memory SQLite database (%s)", cfg.Path)
 	}
-	filePath := sqliteFilePath(cfg.Path)
+	filePath, err := sqliteFilePath(cfg.Path)
+	if err != nil {
+		return VacuumResult{}, fmt.Errorf("parse SQLite path %s: %w", cfg.Path, err)
+	}
 	if _, err := os.Stat(filePath); err != nil {
 		return VacuumResult{}, fmt.Errorf("SQLite database %s: %w", filePath, err)
 	}
@@ -133,7 +137,10 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 			// copies them back through the WAL (~2x live data size).
 			required := uint64(liveBytes)*2 + sqliteVacuumHeadroomMarginBytes
 			avail, availErr := availableDiskBytes(filepath.Dir(filePath))
-			if availErr == nil && avail < required {
+			if availErr != nil {
+				return result, fmt.Errorf("check free disk space for full VACUUM: %w (re-run with --force to override)", availErr)
+			}
+			if avail < required {
 				return result, fmt.Errorf(
 					"insufficient free disk space for full VACUUM: need ~%s free (2x live data), have %s available (re-run with --force to override)",
 					formatUintBytes(required),
@@ -156,8 +163,12 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 		result.Mode = "incremental_vacuum"
 	}
 
-	if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	var busy, logPages, checkpointed int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &checkpointed); err != nil {
 		return result, fmt.Errorf("wal_checkpoint(TRUNCATE) failed: %w", err)
+	}
+	if busy != 0 {
+		return result, fmt.Errorf("wal_checkpoint(TRUNCATE) could not truncate the WAL because another connection holds an active snapshot (%d/%d pages checkpointed); stop the gateway and retry", checkpointed, logPages)
 	}
 	_, _ = db.ExecContext(ctx, sqliteShrinkMemory)
 
@@ -173,13 +184,27 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 }
 
 // sqliteFilePath extracts the underlying filesystem path from a plain SQLite
-// path or a file: URI (stripping any query parameters).
-func sqliteFilePath(path string) string {
-	base, _, _ := strings.Cut(path, "?")
-	if len(base) >= len("file:") && strings.EqualFold(base[:len("file:")], "file:") {
-		base = base[len("file:"):]
+// path or a file: URI (stripping query parameters and percent-decoding URI
+// paths while leaving plain filesystem paths unchanged).
+func sqliteFilePath(path string) (string, error) {
+	if len(path) < len("file:") || !strings.EqualFold(path[:len("file:")], "file:") {
+		base, _, _ := strings.Cut(path, "?")
+		return base, nil
 	}
-	return base
+	rest, _, _ := strings.Cut(path[len("file:"):], "?")
+	rest, _, _ = strings.Cut(rest, "#")
+	// Strip optional URI authority (file://localhost/path or file:///path).
+	if strings.HasPrefix(rest, "//") {
+		withoutSlashes := rest[2:]
+		if slash := strings.IndexByte(withoutSlashes, '/'); slash >= 0 {
+			rest = withoutSlashes[slash:]
+		}
+	}
+	decoded, err := url.PathUnescape(rest)
+	if err != nil {
+		return "", err
+	}
+	return decoded, nil
 }
 
 // readSQLiteHeaderAutoVacuum inspects the 100-byte SQLite database header on

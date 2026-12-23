@@ -686,10 +686,11 @@ Zwei weitere Punkte bei hohem Volumen:
 - **SQLite:** Neue SQLite-Datenbanken werden mit `auto_vacuum = INCREMENTAL`
   angelegt. Nachdem die Aufbewahrung abgelaufene Zeilen gelöscht hat (sowie bei
   der stündlichen Wartung), führt GoModel begrenzte `PRAGMA incremental_vacuum`-Schritte
-  gefolgt von einem passiven WAL-Checkpoint aus, sodass freigegebene Seiten an
-  das Betriebssystem zurückgegeben werden, ohne die einzelne Verbindung zu
-  blockieren. SQLite kürzt die WAL-Datei beim Zurücksetzen des WAL auf 16 MiB
-  (`journal_size_limit(16777216)`); ein langlebiger Leser kann dieses
+  aus (wobei die einzelne Verbindung zwischen den Schritten wieder freigegeben
+  wird, damit regulärer Traffic dazwischenlaufen kann), gefolgt von einem
+  passiven WAL-Checkpoint, sodass freigegebene Seiten an das Betriebssystem
+  zurückgegeben werden. SQLite kürzt die WAL-Datei beim Zurücksetzen des WAL
+  auf 16 MiB (`journal_size_limit(16777216)`); ein langlebiger Leser kann dieses
   Zurücksetzen verzögern und die Datei größer lassen.
 
   Bestehende SQLite-Datenbanken, die vor der Aktivierung von inkrementellem
@@ -705,20 +706,25 @@ Zwei weitere Punkte bei hohem Volumen:
   Daten-Volume ausführen:
 
   ```bash
-  docker run --rm -v /path/to/data:/app/data ghcr.io/enterpilot/gomodel storage vacuum
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
   ```
 
   Der Befehl prüft den freien Speicherplatz, stellt die Datenbank auf
   `auto_vacuum = INCREMENTAL` um, verdichtet die Datei und kürzt das WAL, sodass
   künftige Aufbewahrungsläufe Speicherplatz automatisch freigeben.
-- **PostgreSQL:** Aufbewahrungsläufe löschen abgelaufene Zeilen in begrenzten
-  Batches (über ein Advisory Lock zwischen Replikaten koordiniert), setzen ein
-  niedrigeres `autovacuum_vacuum_scale_factor` (`0.05`) auf den
-  Aufbewahrungstabellen und deren TOAST-Tabellen und führen nach Löschungen ein
-  nicht-blockierendes `VACUUM (SKIP_LOCKED, ANALYZE)` aus. Dadurch wird
-  freigewordener Heap-, TOAST- und Index-Speicher an die Free Space Map von
-  PostgreSQL zurückgegeben, sodass neue Inserts ihn wiederverwenden und sich
-  die Tabellengröße stabilisiert.
+- **PostgreSQL:** Aufbewahrungsläufe für Request-Logs und Nutzung löschen
+  abgelaufene Zeilen in begrenzten Batches (über ein Advisory Lock zwischen
+  Replikaten koordiniert), setzen ein niedrigeres
+  `autovacuum_vacuum_scale_factor` (`0.05`) für `request_logs`,
+  `request_log_attempts`, `usage` sowie deren TOAST-Tabellen, sofern Betreiber
+  keine eigene Einstellung gesetzt haben, und führen nach Löschungen
+  `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)` aus. Damit werden Tabellen
+  übersprungen, die nicht sofort gesperrt werden können, und `ACCESS EXCLUSIVE`-Locks
+  für das Kürzen am Tabellenende während des Betriebs vermieden (Index- oder
+  `ANALYZE`-Phasen können dennoch kurz warten), während freigewordener Heap-,
+  TOAST- und Index-Speicher an die Free Space Map von PostgreSQL zurückgegeben
+  wird, sodass neue Inserts ihn wiederverwenden und sich die Tabellengröße
+  stabilisiert.
 
   Ein reguläres PostgreSQL-`VACUUM` gibt nur vollständig leere Seiten am Ende
   einer Tabelle an das Betriebssystem zurück. Nach einer Verkürzung der
@@ -730,8 +736,11 @@ Zwei weitere Punkte bei hohem Volumen:
   gomodel storage vacuum --full
   ```
 
-  Wenn eine Online-Verdichtung ohne Tabellen-Locks nötig ist, stattdessen
-  `pg_repack` verwenden.
+  Um ein langes exklusives Lock während der Verdichtung zu vermeiden,
+  stattdessen `pg_repack` verwenden (es hält weiterhin kurze
+  `ACCESS EXCLUSIVE`-Locks bei Einrichtung und finalem Tabellentausch;
+  `--no-kill-backend` übergeben, wenn abgebrochene Queries nicht akzeptabel
+  sind).
 
 ## Observability
 
