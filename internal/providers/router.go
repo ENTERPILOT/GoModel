@@ -44,6 +44,7 @@ type lookupCaps struct {
 	nameRegistry            providerNameRegistry
 	instanceNamer           providerInstanceNamer
 	initialized             initializedLookup
+	inventoryLoaded         inventoryLoadedLookup
 	typeLister              providerTypeLister
 	nameLister              providerNameLister
 	publicModels            publicModelLister
@@ -53,6 +54,8 @@ type lookupCaps struct {
 	slashModels             slashModelIndexer
 	modelInfo               modelInfoLookup
 	selectorModelInfo       selectorModelInfoLookup
+	unlistedResolver        unlistedModelResolver
+	policyDenier            modelPolicyDenier
 	refresher               providerModelRefresher
 }
 
@@ -62,6 +65,7 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.nameRegistry, _ = lookup.(providerNameRegistry)
 	caps.instanceNamer, _ = lookup.(providerInstanceNamer)
 	caps.initialized, _ = lookup.(initializedLookup)
+	caps.inventoryLoaded, _ = lookup.(inventoryLoadedLookup)
 	caps.typeLister, _ = lookup.(providerTypeLister)
 	caps.nameLister, _ = lookup.(providerNameLister)
 	caps.publicModels, _ = lookup.(publicModelLister)
@@ -71,6 +75,8 @@ func resolveLookupCaps(lookup core.ModelLookup) lookupCaps {
 	caps.slashModels, _ = lookup.(slashModelIndexer)
 	caps.modelInfo, _ = lookup.(modelInfoLookup)
 	caps.selectorModelInfo, _ = lookup.(selectorModelInfoLookup)
+	caps.unlistedResolver, _ = lookup.(unlistedModelResolver)
+	caps.policyDenier, _ = lookup.(modelPolicyDenier)
 	caps.refresher, _ = lookup.(providerModelRefresher)
 	return caps
 }
@@ -91,6 +97,10 @@ type providerNameRegistry interface {
 
 type initializedLookup interface {
 	IsInitialized() bool
+}
+
+type inventoryLoadedLookup interface {
+	HasLoadedInventory() bool
 }
 
 type providerTypeLister interface {
@@ -150,6 +160,14 @@ func (r *Router) selectorModel(selector core.ModelSelector) (info *ModelInfo, ok
 		return nil, false
 	}
 	return r.caps.selectorModelInfo.GetModelForSelector(selector), true
+}
+
+type unlistedModelResolver interface {
+	ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool)
+}
+
+type modelPolicyDenier interface {
+	ModelExcludedByPolicy(selector core.ModelSelector) bool
 }
 
 type providerModelRefresher interface {
@@ -361,6 +379,9 @@ func (r *Router) hasConfiguredProviderName(providerName string) bool {
 	if providerName == "" {
 		return false
 	}
+	if r.caps.nameRegistry != nil {
+		return r.caps.nameRegistry.ProviderByName(providerName) != nil
+	}
 	if r.caps.nameLister != nil {
 		return slices.Contains(r.caps.nameLister.ProviderNames(), providerName)
 	}
@@ -535,16 +556,10 @@ func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider
 }
 
 func (r *Router) ensureProviderInventoryReady() error {
-	if r.caps.initialized != nil {
-		if !r.caps.initialized.IsInitialized() {
-			if err := r.checkReady(); err != nil {
-				if errors.Is(err, ErrRegistryNotInitialized) {
-					return registryUnavailableError(err)
-				}
-				return err
-			}
-		}
-	} else if err := r.checkReady(); err != nil {
+	if r.HasLoadedInventory() {
+		return nil
+	}
+	if err := r.checkReady(); err != nil {
 		if errors.Is(err, ErrRegistryNotInitialized) {
 			return registryUnavailableError(err)
 		}

@@ -1912,3 +1912,29 @@ func TestAdaptAnthropicBatchCacheControl_StripsAnthropicOnlyMessageFieldsForOpen
 	assert.Empty(t, raw)
 	assert.Equal(t, `{"type":"ephemeral"}`, string(chat.Messages[0].ExtraFields.Lookup("cache_control")), "openrouter batch lost cache_control")
 }
+
+type initializedOnlyMockLookup struct {
+	*mockModelLookup
+	initialized bool
+}
+
+func (l *initializedOnlyMockLookup) IsInitialized() bool { return l.initialized }
+
+func TestRouterUnlistedAndInventoryFallbacks(t *testing.T) {
+	lookup := newMockLookup()
+	router, err := NewRouter(lookup)
+	require.NoError(t, err)
+
+	assert.False(t, router.HasLoadedInventory())
+	_, _, ok := router.ResolveUnlistedModel(core.ModelSelector{Model: "jev-1.13.0"})
+	assert.False(t, ok)
+	assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+
+	lookup.models["gpt-5"] = &mockProvider{name: "openai"}
+	assert.True(t, router.HasLoadedInventory())
+
+	initOnly := &initializedOnlyMockLookup{mockModelLookup: newMockLookup(), initialized: true}
+	initRouter, err := NewRouter(initOnly)
+	require.NoError(t, err)
+	assert.True(t, initRouter.HasLoadedInventory())
+}
