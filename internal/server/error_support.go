@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
@@ -268,18 +271,121 @@ func applyErrorResponseHeaders(c *echo.Context, err error) {
 		return
 	}
 	var headerErr responseHeaderError
-	if !errors.As(err, &headerErr) {
-		return
-	}
-	for key, values := range headerErr.ResponseHeaders() {
-		for i, value := range values {
-			if i == 0 {
-				c.Response().Header().Set(key, value)
-				continue
+	if errors.As(err, &headerErr) {
+		for key, values := range headerErr.ResponseHeaders() {
+			for i, value := range values {
+				if i == 0 {
+					c.Response().Header().Set(key, value)
+					continue
+				}
+				c.Response().Header().Add(key, value)
 			}
-			c.Response().Header().Add(key, value)
 		}
 	}
+	applyUpstreamRetryAfterHeader(c, err)
+}
+
+// applyUpstreamRetryAfterHeader forwards a valid upstream Retry-After hint on
+// 429 and 5xx provider errors without exposing any other upstream headers. An
+// explicit Retry-After already set on the response (such as from gateway rate
+// limits or budgets) takes precedence.
+func applyUpstreamRetryAfterHeader(c *echo.Context, err error) {
+	if c.Response().Header().Get("Retry-After") != "" {
+		return
+	}
+	gatewayErr, ok := errors.AsType[*core.GatewayError](err)
+	if !ok || gatewayErr == nil || len(gatewayErr.ResponseHeaders) == 0 {
+		return
+	}
+	status := gatewayErr.HTTPStatusCode()
+	if status != http.StatusTooManyRequests && (status < http.StatusInternalServerError || status >= 600) {
+		return
+	}
+	if value := upstreamRetryAfterHeader(gatewayErr.ResponseHeaders); value != "" {
+		c.Response().Header().Set("Retry-After", value)
+	}
+}
+
+func upstreamRetryAfterHeader(headers http.Header) string {
+	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
+		if value, ok := ceilDecimalSeconds(raw, 0); ok {
+			return value
+		}
+		if _, err := http.ParseTime(raw); err == nil {
+			return raw
+		}
+	}
+	if raw := strings.TrimSpace(headers.Get("Retry-After-Ms")); raw != "" {
+		if value, ok := ceilDecimalSeconds(raw, 3); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// ceilDecimalSeconds parses a non-negative plain decimal string (digits with an
+// optional decimal point), divides it by 10^shiftRight without floating-point
+// precision loss, and returns its ceiling as decimal integer seconds saturated
+// at math.MaxInt64.
+func ceilDecimalSeconds(raw string, shiftRight int) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	dotIdx := -1
+	seenDigit := false
+	for i := range len(raw) {
+		ch := raw[i]
+		if ch >= '0' && ch <= '9' {
+			seenDigit = true
+			continue
+		}
+		if ch == '.' && dotIdx == -1 {
+			dotIdx = i
+			continue
+		}
+		return "", false
+	}
+	if !seenDigit {
+		return "", false
+	}
+
+	intPart := raw
+	fracPart := ""
+	if dotIdx != -1 {
+		intPart = raw[:dotIdx]
+		fracPart = raw[dotIdx+1:]
+	}
+	if shiftRight > 0 {
+		if len(intPart) <= shiftRight {
+			fracPart = intPart + fracPart
+			intPart = "0"
+		} else {
+			split := len(intPart) - shiftRight
+			fracPart = intPart[split:] + fracPart
+			intPart = intPart[:split]
+		}
+	}
+	if intPart == "" {
+		intPart = "0"
+	}
+
+	secs, err := strconv.ParseUint(intPart, 10, 64)
+	if err != nil || secs >= math.MaxInt64 {
+		return strconv.FormatInt(math.MaxInt64, 10), true
+	}
+	if hasNonZeroDigit(fracPart) {
+		secs++
+	}
+	return strconv.FormatUint(secs, 10), true
+}
+
+func hasNonZeroDigit(s string) bool {
+	for i := range len(s) {
+		if s[i] != '0' {
+			return true
+		}
+	}
+	return false
 }
 
 func logHandledError(c *echo.Context, gatewayErr *core.GatewayError) {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,37 +64,65 @@ func resolveDefaultMaxTokens() int {
 	return n
 }
 
-// applyReasoning configures thinking and effort on an anthropicRequest.
+// applyAnthropicThinking configures thinking and effort on dst from src.
 // Adaptive-thinking models (Opus 4.6+) use adaptive thinking with
 // output_config.effort. Older models use manual thinking with budget_tokens.
 // Effort "none" turns thinking off where the model allows it, and asks a
 // model that always thinks for "low", the least it accepts; omitting thinking
 // there would run the model's default effort instead.
-func applyReasoning(req *anthropicRequest, model, effort string) {
-	thinking, outputEffort := reasoningThinking(model, effort)
-	if thinking == nil {
+func applyAnthropicThinking(dst *anthropicRequest, src *core.ChatRequest) {
+	thinking, ok := ThinkingFor(src.Model, src)
+	if !ok {
 		return
 	}
-	req.Thinking = thinking
-	if thinking.Type == "disabled" {
+	thinks := thinking.Type != "disabled"
+	if thinking.Type == "enabled" && forcesAnthropicToolUse(dst.ToolChoice) {
+		// Manual extended thinking is rejected together with tool_choice "any"
+		// or "tool". Adaptive thinking is not: forced tool use is supported,
+		// and output_config.effort still applies to the tool call. Models that
+		// reject forced tool use entirely are already relaxed to "auto".
+		slog.Info("thinking left out: manual thinking cannot force tool use", "model", src.Model)
 		return
 	}
-	if outputEffort != "" {
-		req.OutputConfig = &anthropicOutputConfig{Effort: outputEffort}
+	dst.Thinking = &anthropicThinking{
+		Type:         thinking.Type,
+		BudgetTokens: thinking.BudgetTokens,
+		Display:      thinking.Display,
 	}
-	if budget := thinking.BudgetTokens; budget > 0 && req.MaxTokens <= budget {
+	if !thinks {
+		return
+	}
+	if thinking.Effort != "" {
+		dst.OutputConfig = &anthropicOutputConfig{Effort: thinking.Effort}
+	}
+	if budget := thinking.BudgetTokens; budget > 0 && dst.MaxTokens <= budget {
 		adjusted := budget + thinkingAnswerRoom
 		slog.Info("MaxTokens adjusted for extended thinking",
-			"original", req.MaxTokens, "adjusted", adjusted)
-		req.MaxTokens = adjusted
+			"original", dst.MaxTokens, "adjusted", adjusted)
+		dst.MaxTokens = adjusted
 	}
+	dropSamplingForThinking(dst)
+}
 
-	if req.Temperature != nil {
-		if *req.Temperature != 1.0 {
-			slog.Warn("temperature overridden to nil; extended thinking requires temperature=1",
-				"original_temperature", *req.Temperature)
-			req.Temperature = nil
-		}
+func forcesAnthropicToolUse(choice *anthropicToolChoice) bool {
+	if choice == nil {
+		return false
+	}
+	return choice.Type == "any" || choice.Type == "tool"
+}
+
+// dropSamplingForThinking removes the sampling values Anthropic rejects while
+// thinking is active: a temperature other than 1 and a top_p below 0.95.
+func dropSamplingForThinking(req *anthropicRequest) {
+	if req.Temperature != nil && *req.Temperature != 1.0 {
+		slog.Warn("temperature overridden to nil; extended thinking requires temperature=1",
+			"original_temperature", *req.Temperature)
+		req.Temperature = nil
+	}
+	if req.TopP != nil && *req.TopP < 0.95 {
+		slog.Warn("top_p overridden to nil; extended thinking requires top_p>=0.95",
+			"original_top_p", *req.TopP)
+		req.TopP = nil
 	}
 }
 
@@ -492,13 +521,6 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 	dropUnsupportedSamplingParameters(anthropicReq)
 	dropConflictingSamplingParameter(anthropicReq)
 
-	if effort := resolveAnthropicReasoningEffort(req); effort != "" {
-		applyReasoning(anthropicReq, req.Model, effort)
-	}
-	if wantsReasoningSummary(req) {
-		applyReasoningSummary(anthropicReq, req.Model)
-	}
-
 	// Anthropic has no subset choice: declare only the allowed functions.
 	reqTools, reqToolChoice, err := core.NarrowToAllowedTools(req.Tools, req.ToolChoice)
 	if err != nil {
@@ -515,7 +537,13 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 	} else if err := validateAnthropicToolChoice(toolChoice, anthropicReq.Tools, disableTools); err != nil {
 		return nil, err
 	} else if disableTools {
-		anthropicReq.Tools = nil
+		if len(anthropicReq.Tools) > 0 && hasToolHistory(req.Messages) {
+			// Anthropic rejects tool_use/tool_result blocks when no tools are
+			// declared, so keep them and disable calling via tool_choice.
+			anthropicReq.ToolChoice = &anthropicToolChoice{Type: "none"}
+		} else {
+			anthropicReq.Tools = nil
+		}
 	} else if len(anthropicReq.Tools) > 0 {
 		if toolChoice == nil && req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
 			toolChoice = &anthropicToolChoice{Type: "auto"}
@@ -524,6 +552,8 @@ func convertToAnthropicRequest(req *core.ChatRequest) (*anthropicRequest, error)
 		toolChoice = applyParallelToolCalls(toolChoice, req.ParallelToolCalls)
 		anthropicReq.ToolChoice = toolChoice
 	}
+
+	applyAnthropicThinking(anthropicReq, req)
 
 	conversationStarted := false
 	for _, msg := range req.Messages {
@@ -643,15 +673,24 @@ func relaxForcedToolChoice(choice *anthropicToolChoice, model string) (*anthropi
 // first mapping it onto shared chat semantics and then translating that semantic
 // request into Anthropic's native message payload.
 func convertResponsesRequestToAnthropic(req *core.ResponsesRequest) (*anthropicRequest, error) {
+	anthropicReq, _, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	return anthropicReq, err
+}
+
+func convertResponsesRequestToAnthropicWithToolNames(req *core.ResponsesRequest) (*anthropicRequest, *providers.ResponsesToolNameMap, error) {
 	if req == nil {
-		return nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
+		return nil, nil, core.NewInvalidRequestError("anthropic responses request is required", nil)
 	}
 
-	chatReq, err := providers.ConvertResponsesRequestToChat(req)
+	chatReq, toolNames, err := providers.ConvertResponsesRequestToChatWithToolNames(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return convertToAnthropicRequest(chatReq)
+	anthropicReq, err := convertToAnthropicRequest(chatReq)
+	if err != nil {
+		return nil, nil, err
+	}
+	return anthropicReq, toolNames, nil
 }
 
 // convertDecodedBatchItemToAnthropic translates a canonical known batch item
@@ -683,7 +722,13 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 			if req.Stream {
 				return nil, core.NewInvalidRequestError("streaming is not supported for native batch", nil)
 			}
-			params, err := convertResponsesRequestToAnthropic(req)
+			if providers.ResponsesToolChoiceSelectsNamespaceTool(req.ToolChoice, req.Tools) {
+				return nil, core.NewInvalidRequestError("tool_choice selects a namespace tool, which Anthropic batches do not support", nil)
+			}
+			// Batch results cannot carry a tool-name map, so omit namespace tools.
+			batchReq := *req
+			batchReq.Tools = nonNamespaceTools(req.Tools)
+			params, err := convertResponsesRequestToAnthropic(&batchReq)
 			if err != nil {
 				return nil, err
 			}
@@ -696,6 +741,13 @@ func convertDecodedBatchItemToAnthropic(decoded *core.DecodedBatchItemRequest) (
 		Default: func(decoded *core.DecodedBatchItemRequest) (*anthropicRequest, error) {
 			return nil, core.NewInvalidRequestError(fmt.Sprintf("unsupported anthropic batch url: %s", decoded.Endpoint), nil)
 		},
+	})
+}
+
+func nonNamespaceTools(tools []map[string]any) []map[string]any {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool map[string]any) bool {
+		toolType, _ := tool["type"].(string)
+		return strings.TrimSpace(toolType) == "namespace"
 	})
 }
 
@@ -1106,6 +1158,17 @@ func normalizeAnthropicRequestError(err error) error {
 		message = err.Error()
 	}
 	return core.NewInvalidRequestError(message, err)
+}
+
+// hasToolHistory reports whether the conversation already contains tool calls
+// or tool results, which Anthropic only accepts alongside declared tools.
+func hasToolHistory(messages []core.Message) bool {
+	for _, msg := range messages {
+		if msg.Role == "tool" || len(msg.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func validateAnthropicToolChoice(toolChoice *anthropicToolChoice, tools []anthropicTool, disableTools bool) error {

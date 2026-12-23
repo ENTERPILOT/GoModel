@@ -14,6 +14,8 @@
   import { access } from "$lib/stores/access.svelte.js";
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { versionStore } from "$lib/stores/version.svelte.js";
+  import { extensionManifest } from "$ext";
+  import { mergePageComponents } from "$lib/extensions/merge.js";
   import { syncDocumentLocale } from "$lib/i18n/locale.js";
 
   import OverviewPage from "$pages/overview/OverviewPage.svelte";
@@ -33,22 +35,25 @@
   import ConversationDrawer from "$pages/requests/ConversationDrawer.svelte";
   import { conversationDrawer } from "$pages/requests/conversationDrawer.svelte.js";
 
-  const pageComponents = {
-    overview: OverviewPage,
-    usage: UsagePage,
-    budgets: BudgetsPage,
-    "rate-limits": RateLimitsPage,
-    models: ModelsPage,
-    playground: PlaygroundPage,
-    workflows: WorkflowsPage,
-    requests: RequestsPage,
-    guardrails: GuardrailsPage,
-    "mcp-servers": McpServersPage,
-    "providers-config": ProvidersConfigPage,
-    "auth-keys": AuthKeysPage,
-    users: UsersPage,
-    settings: SettingsPage,
-  };
+  const pageComponents = mergePageComponents(
+    {
+      overview: OverviewPage,
+      usage: UsagePage,
+      budgets: BudgetsPage,
+      "rate-limits": RateLimitsPage,
+      models: ModelsPage,
+      playground: PlaygroundPage,
+      workflows: WorkflowsPage,
+      requests: RequestsPage,
+      guardrails: GuardrailsPage,
+      "mcp-servers": McpServersPage,
+      "providers-config": ProvidersConfigPage,
+      "auth-keys": AuthKeysPage,
+      users: UsersPage,
+      settings: SettingsPage,
+    },
+    extensionManifest.pages,
+  );
 
   syncDocumentLocale();
   timezone.init();

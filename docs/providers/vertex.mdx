@@ -125,7 +125,11 @@ VERTEX_LABELS=team=search,environment=prod
 - Labels require `api_mode: native`, rather than calls going out without them.
   With labels set, a provider in `anthropic` mode fails every request with a
   configuration error. One in `openai_compatible` mode fails chat, Responses,
-  image, and model-listing requests; its embeddings still work.
+  image, and model-listing requests. The embedding adapter still works, but
+  on a fresh gateway a failed listing can leave no embedding models routable.
+  Configure the embedding model IDs explicitly in `VERTEX_MODELS` (or
+  `VERTEX_US_MODELS`, `VERTEX_EU_MODELS` for the suffixed instances above)
+  or the provider's YAML `models` list.
 - Embeddings and Imagen calls never carry labels, in any mode.
 - Vertex AI checks each label against its
   [label requirements](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls)

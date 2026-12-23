@@ -174,7 +174,7 @@ func loadableWith(existing map[string]VirtualModel, declared []VirtualModel, cfg
 	}
 	rows = append(rows, declared...)
 	rows = append(rows, failoverConfigModels(cfg, declared, stored, false)...)
-	_, err := buildSnapshot(rows, true)
+	_, err := buildSnapshot(rows, true, func(VirtualModel) bool { return true })
 	return err
 }
 
@@ -354,7 +354,8 @@ func isMigratedFailoverModel(vm, expected VirtualModel) bool {
 		return false
 	}
 	for i, target := range vm.Targets {
-		if target != expected.Targets[i] {
+		exp := expected.Targets[i]
+		if target.Provider != exp.Provider || target.Model != exp.Model || target.Weight != exp.Weight || target.ReasoningEffort != exp.ReasoningEffort || len(target.Meta) != len(exp.Meta) {
 			return false
 		}
 	}

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 )
 
 // contextKey is a custom type for context keys to avoid collisions.
@@ -60,9 +61,19 @@ const (
 	// the primary request key.
 	failoverUsedKey contextKey = "failover-used"
 
+	// crossProviderFailoverKey marks a failover attempt routed to a different
+	// provider instance than the primary selector, so state bound to the
+	// primary provider's trust domain (previous_response_id,
+	// reasoning.encrypted_content) is resolved or stripped locally.
+	crossProviderFailoverKey contextKey = "cross-provider-failover"
+
 	// requestOriginKey stores the logical request origin for internal execution
 	// flows that still reuse the translated request pipeline.
 	requestOriginKey contextKey = "request-origin"
+
+	// streamOutputTokensKey carries a shared atomic counter updated with
+	// observed streaming output tokens so stream-close telemetry can compute TPOT.
+	streamOutputTokensKey contextKey = "stream-output-tokens"
 
 	// rewriteTokensSavedKey stores the total prompt tokens that applied
 	// request rewriters estimate they removed from the request body. Usage
@@ -77,6 +88,12 @@ const (
 	// to Exchange.Headers.Upstream. The provider client merges them into every
 	// outgoing call, minus credential headers the provider itself sets.
 	pluginUpstreamHeadersKey contextKey = "plugin-upstream-headers"
+
+	// providerTypeSelectorKey marks a native provider selector as a canonical
+	// provider type rather than a configured provider instance name, so legacy
+	// type-only records never resolve to an unrelated instance whose name
+	// shadows a provider type.
+	providerTypeSelectorKey contextKey = "provider-type-selector"
 )
 
 // RequestOrigin identifies whether a request came from an external caller or an
@@ -371,6 +388,25 @@ func GetFailoverUsed(ctx context.Context) bool {
 	return false
 }
 
+// WithCrossProviderFailover returns a context marking whether the current
+// attempt failed over across provider instances.
+func WithCrossProviderFailover(ctx context.Context, cross bool) context.Context {
+	if !cross && !IsCrossProviderFailover(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, crossProviderFailoverKey, cross)
+}
+
+// IsCrossProviderFailover reports whether the current attempt failed over to a
+// different provider instance than the primary route.
+func IsCrossProviderFailover(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	cross, _ := ctx.Value(crossProviderFailoverKey).(bool)
+	return cross
+}
+
 // WithRewriteTokensSaved returns a new context carrying the total prompt
 // tokens that applied request rewriters estimate they removed. Non-positive
 // totals leave the context unchanged.
@@ -390,6 +426,23 @@ func RewriteTokensSavedFromContext(ctx context.Context) int {
 		}
 	}
 	return 0
+}
+
+// WithStreamOutputTokens attaches a shared atomic output-token counter to ctx.
+func WithStreamOutputTokens(ctx context.Context, counter *atomic.Int64) context.Context {
+	if counter == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, streamOutputTokensKey, counter)
+}
+
+// StreamOutputTokensFromContext returns the shared streaming output-token counter, or nil.
+func StreamOutputTokensFromContext(ctx context.Context) *atomic.Int64 {
+	if ctx == nil {
+		return nil
+	}
+	counter, _ := ctx.Value(streamOutputTokensKey).(*atomic.Int64)
+	return counter
 }
 
 // WithRequestOrigin returns a new context with the logical request origin attached.
@@ -429,4 +482,23 @@ func PluginUpstreamHeaders(ctx context.Context) http.Header {
 	}
 	headers, _ := ctx.Value(pluginUpstreamHeadersKey).(http.Header)
 	return headers
+}
+
+// WithProviderTypeSelector marks the outgoing native provider call as carrying
+// a provider type selector rather than a configured provider instance name.
+func WithProviderTypeSelector(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, providerTypeSelectorKey, true)
+}
+
+// IsProviderTypeSelector reports whether ctx marks the provider selector as a
+// canonical provider type rather than a configured instance name.
+func IsProviderTypeSelector(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(providerTypeSelectorKey).(bool)
+	return v
 }

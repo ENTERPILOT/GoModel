@@ -71,6 +71,7 @@ var adminRoutePermissions = map[string]routePermission{
 	"GET /admin/media/:id":                 {ext.AdminRequestBodiesRead, false, ""},
 
 	"GET /admin/providers/status":              {ext.AdminProvidersRead, true, ""},
+	"POST /admin/providers/:name/refresh":      {ext.AdminProvidersWrite, true, ""},
 	"POST /admin/runtime/refresh":              {ext.AdminProvidersWrite, true, ""},
 	"GET /admin/provider-credentials":          {ext.AdminProvidersRead, true, ""},
 	"GET /admin/provider-credentials/types":    {ext.AdminProvidersRead, true, ""},
@@ -122,6 +123,7 @@ var adminRoutePermissions = map[string]routePermission{
 	"PUT /admin/auth-keys/:id/name":               {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/labels":             {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/allowed-models":     {ext.AdminKeysWrite, false, ""},
+	"PUT /admin/auth-keys/:id/api-access":         {ext.AdminKeysWrite, false, ""},
 	"PUT /admin/auth-keys/:id/dashboard-access":   {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},
 	"PUT /admin/auth-keys/:id/passthrough-access": {ext.AdminKeysGrantAccess, false, ext.AdminKeysWrite},
 	"POST /admin/auth-keys/:id/deactivate":        {ext.AdminKeysWrite, false, ""},

@@ -958,9 +958,8 @@ type requestLogPreview struct {
 	LiveState         string                 `json:"_live_state,omitempty"`
 	LivePending       bool                   `json:"_live_pending,omitempty"`
 	// RemoteWrittenAt marks an entry another replica persisted with that
-	// replica's write stamp (unix microseconds, its clock). A dashboard
-	// compares it with a fetched page's as_of to tell the rows that page
-	// already counted.
+	// replica's write stamp (Unix microseconds, its clock). A stamp at or
+	// before a fetched page's as_of does not guarantee that the page counted it.
 	RemoteWrittenAt int64 `json:"_remote_written_at,omitempty"`
 }
 
@@ -1168,6 +1167,10 @@ func usagePreviewFromEntry(entry *usage.UsageEntry) usage.UsageLogEntry {
 		InputTokens:            entry.InputTokens,
 		OutputTokens:           entry.OutputTokens,
 		TotalTokens:            entry.TotalTokens,
+		RewriteTokensSaved:     int64(entry.RewriteTokensSaved),
+		RewriteCostSaved:       entry.RewriteCostSaved,
+		RoutingBaselineModel:   entry.RoutingBaselineModel,
+		RoutingCostSaved:       entry.RoutingCostSaved,
 		InputCost:              entry.InputCost,
 		OutputCost:             entry.OutputCost,
 		TotalCost:              entry.TotalCost,

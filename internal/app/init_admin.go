@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -54,15 +55,23 @@ func (b *bootstrap) initAdmin() error {
 			guardrailService = app.guardrails.Service
 		}
 		usageEnabledForDashboard := app.usage.Logger.Config().Enabled
-		adminRuntimeConfig := dashboardRuntimeConfig(appCfg, usageEnabledForDashboard, b.cfg.DemoMode, b.routeSelector != nil)
-		adminRuntimeConfig.VirtualModelStrategies = dashboardVirtualModelStrategies(b.routeSelector != nil, plugins.RoutePluginNames(app.pluginCatalog))
+		engineStrategies := routeEngineStrategies(b.routeEngines)
+		adminRuntimeConfig := dashboardRuntimeConfig(appCfg, usageEnabledForDashboard, b.cfg.DemoMode, engineStrategies)
+		adminRuntimeConfig.VirtualModelStrategies = dashboardVirtualModelStrategies(engineStrategies, plugins.RoutePluginNames(app.pluginCatalog))
 		adminRuntimeConfig.QuotaTemplatesEnabled = dashboardEnabledValue(b.quotaTemplatesEnabled)
 		adminRuntimeConfig.InvoiceExportEnabled = dashboardEnabledValue(b.invoiceExportEnabled)
 		adminRuntimeConfig.BilledBudgetsEnabled = dashboardEnabledValue(b.billedBudgetsEnabled)
+		var dashboardAssets fs.FS
+		var keyPolicy ext.KeyPolicy
 		if b.cfg.Extensions != nil {
 			if license, ok := b.cfg.Extensions.License(); ok {
 				setDashboardLicense(&adminRuntimeConfig, license)
 			}
+			dashboardAssets = b.cfg.Extensions.DashboardAssets()
+			if policy := b.cfg.Extensions.KeyPolicy(); !nilInterface(policy) {
+				keyPolicy = policy
+			}
+			adminRuntimeConfig.ExtensionCapabilities = dashboardExtensionCapabilities(b.cfg.Extensions.Capabilities())
 		}
 		adminHandler, dashHandler, requestLogReader, adminErr := newAdminHandlers(
 			b.usageReader,
@@ -70,6 +79,7 @@ func (b *bootstrap) initAdmin() error {
 			app.providers.Registry,
 			app.providers.ConfiguredProviders,
 			app.authKeys.Service,
+			keyPolicy,
 			app.users.Service,
 			app.virtualModels.Service,
 			app.pricingOverrides.Service,
@@ -94,6 +104,7 @@ func (b *bootstrap) initAdmin() error {
 			usage.Billing{Enabled: appCfg.Pricing.MarkupsEnabled, BillCacheHits: appCfg.Pricing.BillCacheHits},
 			appCfg.Server.BasePath,
 			adminCfg.UIEnabled,
+			dashboardAssets,
 		)
 		if adminErr != nil {
 			slog.Warn("failed to initialize admin", "error", adminErr)
@@ -140,6 +151,7 @@ func newAdminHandlers(
 	registry *providers.ModelRegistry,
 	configuredProviders []providers.SanitizedProviderConfig,
 	authKeyService *authkeys.Service,
+	keyPolicy ext.KeyPolicy,
 	userService *users.Service,
 	virtualModelService *virtualmodels.Service,
 	pricingOverrideService *pricingoverrides.Service,
@@ -164,6 +176,7 @@ func newAdminHandlers(
 	billing usage.Billing,
 	basePath string,
 	uiEnabled bool,
+	dashboardAssets fs.FS,
 ) (*admin.Handler, *dashboard.Handler, requestlog.Reader, error) {
 	// Pricing recalculation writes through the same storage the reader uses.
 	var pricingRecalculator usage.PricingRecalculator
@@ -212,6 +225,7 @@ func newAdminHandlers(
 		admin.WithBilling(billing),
 		admin.WithRequestLogReader(requestLogReader),
 		admin.WithAuthKeys(authKeyService),
+		admin.WithKeyPolicy(keyPolicy),
 		admin.WithUsers(userService),
 		admin.WithVirtualModels(virtualModelService),
 		admin.WithPricingOverrides(pricingOverrideService),
@@ -236,7 +250,7 @@ func newAdminHandlers(
 
 	var dashHandler *dashboard.Handler
 	if uiEnabled {
-		h, err := dashboard.NewWithDemoMode(basePath, runtimeConfig.DemoMode == "on")
+		h, err := dashboard.NewWithAssets(dashboardAssets, basePath, runtimeConfig.DemoMode == "on")
 		if err != nil {
 			// The dashboard build is generated, not committed (see
 			// docs/adr/0010-dashboard-built-in-ci.md). A binary built without
@@ -250,13 +264,14 @@ func newAdminHandlers(
 	return adminHandler, dashHandler, requestLogReader, nil
 }
 
-func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptiveRouting bool) admin.DashboardConfigResponse {
+func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode bool, engineStrategies []string) admin.DashboardConfigResponse {
 	return admin.DashboardConfigResponse{
 		DemoMode:               dashboardEnabledValue(demoMode),
 		FailoverEnabled:        dashboardEnabledValue(failoverFeatureEnabledGlobally(cfg)),
 		LoggingEnabled:         dashboardEnabledValue(cfg != nil && cfg.Logging.Enabled),
 		LoggingRetentionDays:   dashboardLoggingRetentionDays(cfg),
 		UsageEnabled:           dashboardEnabledValue(cfg != nil && cfg.Usage.Enabled),
+		UsageRetentionDays:     dashboardUsageRetentionDays(cfg),
 		BudgetsEnabled:         dashboardEnabledValue(cfg != nil && cfg.Budgets.Enabled),
 		RateLimitsEnabled:      dashboardEnabledValue(cfg != nil && cfg.RateLimits.Enabled),
 		GuardrailsEnabled:      dashboardEnabledValue(cfg != nil && cfg.Guardrails.Enabled),
@@ -268,7 +283,7 @@ func dashboardRuntimeConfig(cfg *config.Config, usageEnabled, demoMode, adaptive
 		LiveLogsEnabled:        dashboardEnabledValue(cfg != nil && cfg.Admin.LiveLogsEnabled),
 		MCPEnabled:             dashboardEnabledValue(cfg != nil && cfg.MCP.Enabled),
 		MCPToolDiscovery:       dashboardMCPToolDiscovery(cfg),
-		VirtualModelStrategies: dashboardVirtualModelStrategies(adaptiveRouting, nil),
+		VirtualModelStrategies: dashboardVirtualModelStrategies(engineStrategies, nil),
 		UserPathHeader:         dashboardUserPathHeader(cfg),
 		APIKeyDeletionPolicy:   dashboardAPIKeyDeletionPolicy(cfg),
 	}
@@ -331,19 +346,68 @@ func dashboardUserPathHeader(cfg *config.Config) string {
 	return core.UserPathHeaderName(cfg.Server.UserPathHeader)
 }
 
+func routeEngineStrategies(engines []ext.RouteEngine) []string {
+	if len(engines) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(engines))
+	for _, engine := range engines {
+		if nilInterface(engine) {
+			continue
+		}
+		if s := safeRouteEngineStrategy(engine); s != "" {
+			names = append(names, s)
+		}
+	}
+	return names
+}
+
+func safeRouteEngineStrategy(engine ext.RouteEngine) (strategy string) {
+	defer func() {
+		if recover() != nil {
+			strategy = ""
+		}
+	}()
+	return strings.ToLower(strings.TrimSpace(engine.Strategy()))
+}
+
+func dashboardExtensionCapabilities(caps []ext.Capability) string {
+	if len(caps) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(caps))
+	for _, c := range caps {
+		if s := strings.TrimSpace(string(c)); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
 // dashboardVirtualModelStrategies lists the load-balancing strategies the
-// dashboard should offer. Core accepts "adaptive" regardless (it falls back
-// to round robin without a selector), but the UI only advertises it when a
-// route-selector extension is actually registered. Every loaded
-// routing-strategy plugin adds one "plugin:<name>" entry.
-func dashboardVirtualModelStrategies(adaptiveRouting bool, routePlugins []string) string {
+// dashboard should offer: built-ins, any registered ext.RouteEngine strategies,
+// and every loaded routing-strategy plugin ("plugin:<name>").
+func dashboardVirtualModelStrategies(engineStrategies, routePlugins []string) string {
 	strategies := []string{virtualmodels.StrategyRoundRobin, virtualmodels.StrategyCost, virtualmodels.StrategyFailover}
-	if adaptiveRouting {
-		strategies = append(strategies, virtualmodels.StrategyAdaptive)
+	seen := map[string]bool{
+		virtualmodels.StrategyRoundRobin: true,
+		virtualmodels.StrategyCost:       true,
+		virtualmodels.StrategyFailover:   true,
+		virtualmodels.StrategyPlugin:     true,
+	}
+	for _, name := range engineStrategies {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !seen[name] {
+			seen[name] = true
+			strategies = append(strategies, name)
+		}
 	}
 	for _, name := range routePlugins {
 		if name = strings.TrimSpace(name); name != "" {
-			strategies = append(strategies, virtualmodels.StrategyPlugin+":"+name)
+			entry := virtualmodels.StrategyPlugin + ":" + name
+			if !seen[entry] {
+				seen[entry] = true
+				strategies = append(strategies, entry)
+			}
 		}
 	}
 	return strings.Join(strategies, ",")
@@ -354,6 +418,13 @@ func dashboardLoggingRetentionDays(cfg *config.Config) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", cfg.Logging.RetentionDays)
+}
+
+func dashboardUsageRetentionDays(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", cfg.Usage.RetentionDays)
 }
 
 func usagePricingRecalculationConfigured(cfg *config.Config) bool {

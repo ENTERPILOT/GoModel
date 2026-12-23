@@ -23,6 +23,8 @@ type snapshot struct {
 	// requestPolicies reports whether any row sets a request policy, so the
 	// per-attempt lookup costs nothing until one is configured.
 	requestPolicies bool
+	// apiAccess reports the same for an API access limit.
+	apiAccess bool
 }
 
 // Service keeps user policies cached in memory and evaluates model access for
@@ -76,8 +78,7 @@ func (s *Service) SetConfigUsers(users []User) {
 	cloned := make([]User, 0, len(users))
 	for _, user := range users {
 		user.Managed = true
-		user.AllowedModels = append([]string(nil), user.AllowedModels...)
-		cloned = append(cloned, user)
+		cloned = append(cloned, cloneUser(user))
 	}
 	s.configUsers = cloned
 }
@@ -99,6 +100,9 @@ func (s *Service) ValidateManagedConfig(declaredProviders []string) error {
 		}
 		user.AllowedModels = allowed
 		if err := normalizeRequestPolicy(user); err != nil {
+			return fmt.Errorf("users[%d] (%s): %w", i, userPath, err)
+		}
+		if user.APIAccess, err = normalizeAPIAccess(user.APIAccess); err != nil {
 			return fmt.Errorf("users[%d] (%s): %w", i, userPath, err)
 		}
 	}
@@ -153,10 +157,8 @@ func buildSnapshot(rows []User) *snapshot {
 		next.byPath[userPath] = row
 	}
 	for _, row := range next.byPath {
-		if row.hasRequestPolicy() {
-			next.requestPolicies = true
-			break
-		}
+		next.requestPolicies = next.requestPolicies || row.hasRequestPolicy()
+		next.apiAccess = next.apiAccess || len(row.APIAccess) > 0
 	}
 	sort.Strings(next.order)
 	return next
@@ -240,6 +242,10 @@ func (s *Service) Upsert(ctx context.Context, user User) (User, error) {
 	if err := normalizeRequestPolicy(&user); err != nil {
 		return User{}, err
 	}
+	apiAccess, err := normalizeAPIAccess(user.APIAccess)
+	if err != nil {
+		return User{}, err
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	now := time.Now().UTC()
@@ -249,6 +255,7 @@ func (s *Service) Upsert(ctx context.Context, user User) (User, error) {
 		DefaultModel:       user.DefaultModel,
 		MaxReasoningEffort: user.MaxReasoningEffort,
 		MaxOutputTokens:    user.MaxOutputTokens,
+		APIAccess:          apiAccess,
 		Description:        strings.TrimSpace(user.Description),
 		CreatedAt:          now,
 		UpdatedAt:          now,
@@ -381,6 +388,7 @@ func (s *Service) AllowsModel(ctx context.Context, selector core.ModelSelector, 
 
 func cloneUser(user User) User {
 	user.AllowedModels = append([]string(nil), user.AllowedModels...)
+	user.APIAccess = slices.Clone(user.APIAccess)
 	return user
 }
 

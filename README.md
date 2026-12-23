@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">
-  GoModel - The last AI gateway you will ever need
+  GoModel - The AI gateway for agents
 </h1>
 
 <p align="center">
@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  Run coding agents like Claude Code, Codex, and T3 Code - and the agents you build yourself - through one self-hosted gateway. Your apps and SDKs use the same endpoint.
+</p>
+
+<p align="center">
   GoModel is the fastest and the most resource-efficient AI Gateway (<a href="https://gomodel.enterpilot.io/docs/about/benchmarks?utm_source=readme">the self-reproducible benchmarks</a>). It's an alternative to LiteLLM (which was hacked recently) and Portkey (which is no longer maintained on GitHub).
 </p>
 
@@ -35,15 +39,9 @@
   (click on the animation ↑ to see the live demo)
 </p>
 
-<p>
-  GoModel saves you money and nerves.
-</p>
-<p>
-  <strong>Money</strong> - because you can remember the responses on this layer (caching), track your spending and do tricks like prompt compression and intelligent routing.
-</p>
-<p>
-  <strong>Nerves</strong> - because we strive to achieve good quality and reliability. Our ambition is to be the last AI gateway you will need - the most reliable, resource-optimal, feature-rich and fast.
-</p>
+## Why a gateway for agents
+
+This year, enterprises use AI through agents more than through plain SDK calls - and that traffic is where the spend, the risk, and the outages are. GoModel gives each developer and agent its own key, with budgets, rate limits, model access, usage tracking, caching, and failover in one place.
 
 ## Quick Start
 
@@ -83,7 +81,19 @@ gomodel
 http://localhost:8080/admin/dashboard
 ```
 
-**Step 3:** Make an API call
+**Step 3:** Point your agent at GoModel
+
+```bash
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=your-gomodel-key # GOMODEL_MASTER_KEY or a dashboard key
+claude
+```
+
+Claude Code needs an Anthropic provider or [virtual models](https://gomodel.enterpilot.io/docs/features/virtual-models?utm_source=readme) that map Claude model names. Without a master key, GoModel accepts any request - set one before you share the gateway.
+
+Guides: [Claude Code](https://gomodel.enterpilot.io/docs/guides/claude-code?utm_source=readme), [Codex](https://gomodel.enterpilot.io/docs/guides/codex?utm_source=readme) (T3 Code uses both setups), [Cursor](https://gomodel.enterpilot.io/docs/guides/cursor?utm_source=readme), [OpenCode](https://gomodel.enterpilot.io/docs/guides/opencode?utm_source=readme), [other coding agents](https://gomodel.enterpilot.io/docs/guides/other-coding-agents?utm_source=readme), [OpenAI Agents SDK](https://gomodel.enterpilot.io/docs/guides/openai-agents-sdk?utm_source=readme), [OpenClaw](https://gomodel.enterpilot.io/docs/guides/openclaw?utm_source=readme), [n8n](https://gomodel.enterpilot.io/docs/guides/n8n?utm_source=readme).
+
+Or call the API directly:
 
 ```bash
 curl http://localhost:8080/v1/responses \
@@ -94,7 +104,7 @@ curl http://localhost:8080/v1/responses \
   }'
 ```
 
-## GoModel and official SDKs
+## Apps and official SDKs
 
 GoModel accepts requests in three compatible formats:
 
@@ -122,7 +132,13 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Together AI
 - Meta (Muse Spark)
 - OpenRouter
+- Kunavo
 - TrustedRouter
+- AI/ML API
+- Atlara
+- Chutes
+- CoreWeave
+- AssetFeed
 - Z.ai
 - Alibaba Cloud Model Studio (Bailian)
 - Kilo AI

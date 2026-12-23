@@ -36,7 +36,7 @@ export const PENDING_ACCESS = Object.freeze({
 // sections.
 export const PAGE_REQUIREMENTS = Object.freeze({
   "providers-config": { permission: "providers:read", global: true },
-  models: { permission: "models:read", global: true },
+  models: { permission: "models:read" },
   requests: { permission: "request_logs:read" },
   usage: { permission: "usage:read" },
   budgets: { permission: "budgets:read" },
@@ -205,8 +205,12 @@ export function scopeAllows(root, path) {
 
 // pageVisible reports whether a route id is usable: the credential must hold
 // the page's read permission with the reach the page needs.
-export function pageVisible(page, state) {
-  const requirement = PAGE_REQUIREMENTS[page];
+export function pageVisible(page, state, extraRequirements = null) {
+  const requirement = Object.hasOwn(PAGE_REQUIREMENTS, page)
+    ? PAGE_REQUIREMENTS[page]
+    : extraRequirements && Object.hasOwn(extraRequirements, page)
+      ? extraRequirements[page]
+      : null;
   if (!requirement) {
     return true;
   }

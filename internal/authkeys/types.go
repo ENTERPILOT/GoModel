@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 )
 
 const (
@@ -65,12 +67,15 @@ type AuthKey struct {
 	// "provider/model", provider-wide "provider/", or model-wide "model").
 	// Empty means the key alone imposes no model restriction.
 	AllowedModels []string `json:"allowed_models,omitempty" bson:"allowed_models,omitempty"`
-	// DashboardAccess grants the key access to the admin API and dashboard.
-	// Keys without it can still call every model endpoint and /v1/usage.
-	DashboardAccess bool `json:"dashboard_access" bson:"dashboard_access,omitempty"`
-	// PassthroughAccess lets the key call the provider passthrough routes
-	// (/p/{provider}/...), which reach the provider account directly. Keys
-	// issued before the flag existed keep it; new keys start without it.
+	// APIAccess lists the gateway endpoints the key may call, as apiaccess
+	// entries: route groups and endpoint patterns. A record stored before the
+	// list existed has none and is read from its two flags; see effective.
+	APIAccess []string `json:"api_access" bson:"api_access,omitempty"`
+	// DashboardAccess and PassthroughAccess are the two flags the list
+	// replaced, kept for clients and versions that know only them. Each is
+	// derived from the list on every write: true while the key holds the
+	// whole admin or passthrough group.
+	DashboardAccess   bool       `json:"dashboard_access" bson:"dashboard_access,omitempty"`
 	PassthroughAccess bool       `json:"passthrough_access" bson:"passthrough_access"`
 	RedactedValue     string     `json:"redacted_value" bson:"redacted_value"`
 	SecretHash        string     `json:"-" bson:"secret_hash"`
@@ -101,11 +106,15 @@ type IssuedKey struct {
 
 // CreateInput captures the admin request for issuing a new auth key.
 type CreateInput struct {
-	Name              string
-	Description       string
-	UserPath          string
-	Labels            []string
-	AllowedModels     []string
+	Name          string
+	Description   string
+	UserPath      string
+	Labels        []string
+	AllowedModels []string
+	// APIAccess is the key's API access; empty means apiaccess.Standard.
+	// DashboardAccess and PassthroughAccess add the admin and passthrough
+	// groups to it.
+	APIAccess         []string
 	DashboardAccess   bool
 	PassthroughAccess bool
 	ExpiresAt         *time.Time
@@ -141,6 +150,22 @@ const (
 	// was stored.
 	ImportSkipped
 )
+
+// effective returns the key with the access it holds, where the stored record
+// may lack the list or carry a flag an older version changed since (see
+// apiaccess.Stored). Records as stored are what conditional writes compare
+// against; everything else reads the effective key.
+func (k AuthKey) effective() AuthKey {
+	k.APIAccess = apiaccess.Stored(k.APIAccess, k.DashboardAccess, k.PassthroughAccess)
+	k.DashboardAccess, k.PassthroughAccess = apiaccess.Flags(k.APIAccess)
+	return k
+}
+
+// setAPIAccess gives the key a list and the flags derived from it.
+func (k *AuthKey) setAPIAccess(access []string) {
+	k.APIAccess = access
+	k.DashboardAccess, k.PassthroughAccess = apiaccess.Flags(access)
+}
 
 // Active reports whether the key can currently authenticate requests.
 func (k AuthKey) Active(now time.Time) bool {

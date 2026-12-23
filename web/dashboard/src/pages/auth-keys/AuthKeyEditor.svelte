@@ -11,6 +11,7 @@
   import { modelsStore } from "$lib/stores/models.svelte.js";
   import { virtualModels } from "$pages/models/virtualModels.svelte.js";
   import { authKeysStore as store } from "./authKeys.svelte.js";
+  import AuthKeyAPIAccessField from "./AuthKeyAPIAccessField.svelte";
   import { authKeySelectorOptions } from "./authKeysLogic.js";
   import { Check, Plus } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
@@ -144,52 +145,16 @@
           />
         </div>
       </div>
-      <!-- Handing out dashboard access needs keys:grant_access over the key's
+      <!-- Handing out the admin group needs keys:grant_access over the key's
            path (an empty path lands on the keys:write root); passthrough
            reaches the whole provider account, so it needs both permissions
            over the whole gateway. -->
-      {#if access.allows(store.form.user_path || access.defaultPath("/", "keys:write"), "keys:grant_access")}
-      <div class="form-field">
-        <InlineHelpSection copyId="auth-key-dashboard-access-help-copy" label={m.api_keys_dashboard_help_label()}>
-          {#snippet title()}
-            <label class="form-field-label" for="auth-key-dashboard-access">{m.api_keys_dashboard_access()}</label>
-          {/snippet}
-          {#snippet help()}
-            {m.api_keys_dashboard_help()}
-          {/snippet}
-        </InlineHelpSection>
-        <label class="auth-key-dashboard-toggle">
-          <input
-            id="auth-key-dashboard-access"
-            type="checkbox"
-            aria-describedby="auth-key-dashboard-access-help-copy"
-            bind:checked={store.form.dashboard_access}
-          />
-          <span>{m.api_keys_dashboard_allow()}</span>
-        </label>
-      </div>
-      {/if}
-      {#if access.canGlobally("keys:write") && access.canGlobally("keys:grant_access")}
-      <div class="form-field">
-        <InlineHelpSection copyId="auth-key-passthrough-access-help-copy" label={m.api_keys_passthrough_help_label()}>
-          {#snippet title()}
-            <label class="form-field-label" for="auth-key-passthrough-access">{m.api_keys_passthrough_access()}</label>
-          {/snippet}
-          {#snippet help()}
-            {m.api_keys_passthrough_help()}
-          {/snippet}
-        </InlineHelpSection>
-        <label class="auth-key-dashboard-toggle">
-          <input
-            id="auth-key-passthrough-access"
-            type="checkbox"
-            aria-describedby="auth-key-passthrough-access-help-copy"
-            bind:checked={store.form.passthrough_access}
-          />
-          <span>{m.api_keys_passthrough_allow()}</span>
-        </label>
-      </div>
-      {/if}
+      <AuthKeyAPIAccessField
+        id="auth-key-api-access"
+        bind:groups={store.form.api_access_groups}
+        bind:patterns={store.form.api_access_patterns}
+        grants={store.formGrants}
+      />
       <FormField id="auth-key-description" label={m.api_keys_description_optional()}>
         <textarea
           id="auth-key-description"
@@ -215,14 +180,6 @@
   .auth-key-allowed-models-select :global(.search-select) {
     display: flex;
     width: 100%;
-  }
-
-  .auth-key-dashboard-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    cursor: pointer;
   }
 
   .auth-key-issued-banner {

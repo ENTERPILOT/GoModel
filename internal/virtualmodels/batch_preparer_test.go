@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,4 +126,71 @@ func TestBatchPreparerValidateAccess(t *testing.T) {
 	_ = requireGatewayError(t, err, core.ErrorTypeInvalidRequest, "model_access_denied")
 	err = (&BatchPreparer{}).validateAccess(ctx, core.RequestedModelSelector{}, selector)
 	require.NoError(t, err)
+}
+
+// batchInputFile serves one JSONL input file and records a rewritten upload.
+type batchInputFile struct {
+	data    []byte
+	created bool
+}
+
+func (f *batchInputFile) GetFileContent(context.Context, string, string) (*core.FileContentResponse, error) {
+	return &core.FileContentResponse{Data: f.data}, nil
+}
+
+func (f *batchInputFile) CreateFile(context.Context, string, *core.FileCreateRequest) (*core.FileObject, error) {
+	f.created = true
+	return &core.FileObject{ID: "file-rewritten"}, nil
+}
+
+// A line of the input file is either checked against the access policy or
+// refused. A line the preparer cannot check used to be forwarded as written,
+// so a restricted key could run any model through it.
+func TestRewriteBatchSource_ChecksOrRefusesEveryFileLine(t *testing.T) {
+	t.Parallel()
+	const allowed = `{"model":"openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	denied := errors.New("denied")
+	tests := []struct {
+		name        string
+		line        string
+		wantErr     string
+		wantChecked []string
+	}{
+		{name: "allowed chat line", line: `{"custom_id":"1","method":"POST","url":"/v1/chat/completions","body":` + allowed + `}`, wantChecked: []string{"gpt-4o"}},
+		{name: "denied chat line", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"model":"openai/gpt-4o-secret","messages":[]}}`, wantErr: "denied", wantChecked: []string{"gpt-4o-secret"}},
+		{name: "legacy completions", line: `{"custom_id":"1","method":"POST","url":"/v1/completions","body":{"model":"openai/gpt-4o-secret","prompt":"hi"}}`, wantErr: "unsupported batch url"},
+		{name: "image generation", line: `{"custom_id":"1","method":"POST","url":"/v1/images/generations","body":{"model":"openai/gpt-4o-secret","prompt":"hi"}}`, wantErr: "unsupported batch url"},
+		{name: "non-POST method", line: `{"custom_id":"1","method":"PUT","url":"/v1/chat/completions","body":{"model":"openai/gpt-4o-secret","messages":[]}}`, wantErr: "batch items must use POST"},
+		{name: "second body in another case", line: `{"custom_id":"1","url":"/v1/chat/completions","body":` + allowed + `,"BODY":{"model":"openai/gpt-4o-secret","messages":[]}}`, wantErr: `key "BODY" is not a batch item field`},
+		{name: "second model in another case", line: `{"custom_id":"1","url":"/v1/chat/completions","body":{"MODEL":"openai/gpt-4o-secret","model":"openai/gpt-4o","messages":[]}}`, wantErr: "differ only in case"},
+	}
+	catalog := testCatalog()
+	catalog.supported["openai/gpt-4o-secret"] = core.Model{ID: "openai/gpt-4o-secret", Object: "model", OwnedBy: "openai"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			file := &batchInputFile{data: []byte(tt.line + "\n")}
+			var checked []string
+			req := &core.BatchRequest{InputFileID: "file-in", Endpoint: "/v1/chat/completions"}
+
+			_, err := rewriteBatchSource(context.Background(), "openai", req, newRedirectService(t), catalog, file,
+				func(_ context.Context, _ core.RequestedModelSelector, resolved core.ModelSelector) error {
+					checked = append(checked, resolved.Model)
+					if resolved.Model != "gpt-4o" {
+						return denied
+					}
+					return nil
+				})
+
+			assert.Equal(t, tt.wantChecked, checked)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.Contains(t, err.Error(), "batch input file line 1")
+			assert.False(t, file.created, "a refused file is not uploaded")
+		})
+	}
 }

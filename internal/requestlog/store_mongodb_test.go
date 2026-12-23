@@ -212,3 +212,55 @@ func newMonitoredMongoDBStore(t *testing.T, db *mongo.Database) (*MongoDBStore, 
 	store.collection = client.Database(db.Name()).Collection(store.collection.Name())
 	return store, inserts
 }
+
+func TestMongoDBStoreRetentionUpdatesTTLIndexOnRestart(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		readTTL := func(coll *mongo.Collection) (*int32, bool) {
+			t.Helper()
+			cursor, err := coll.Indexes().List(context.Background())
+			require.NoError(t, err)
+			var specs []struct {
+				Key                bson.D `bson:"key"`
+				ExpireAfterSeconds *int32 `bson:"expireAfterSeconds"`
+			}
+			require.NoError(t, cursor.All(context.Background(), &specs))
+			for _, spec := range specs {
+				if len(spec.Key) == 1 && spec.Key[0].Key == "timestamp" {
+					return spec.ExpireAfterSeconds, true
+				}
+			}
+			return nil, false
+		}
+
+		store, err := NewMongoDBStore(db, 30)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+		ttl, found := readTTL(store.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(30*24*60*60), *ttl)
+
+		store2, err := NewMongoDBStore(db, 7)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store2.Close() })
+		ttl, found = readTTL(store2.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(7*24*60*60), *ttl)
+
+		store3, err := NewMongoDBStore(db, 0)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store3.Close() })
+		ttl, found = readTTL(store3.collection)
+		require.True(t, found)
+		assert.Nil(t, ttl)
+
+		store4, err := NewMongoDBStore(db, 14)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store4.Close() })
+		ttl, found = readTTL(store4.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(14*24*60*60), *ttl)
+	})
+}

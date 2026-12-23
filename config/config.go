@@ -139,6 +139,7 @@ func buildDefaultConfig() *Config {
 			UserPathHeader:          "X-GoModel-User-Path",
 			SwaggerEnabled:          false,
 			PprofEnabled:            false,
+			AccessLogEnabled:        false,
 			PIDFile:                 DefaultPIDFilePath(),
 			EnablePassthroughRoutes: true,
 			AllowPassthroughV1Alias: true,

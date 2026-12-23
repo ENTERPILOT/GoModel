@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 
@@ -63,12 +65,72 @@ func resolveServiceModelRoute(
 	resolver RequestModelResolver,
 	model, providerHint string,
 ) (core.ModelSelector, []string, error) {
+	selector, route, _, err := resolveServiceModelPlan(ctx, provider, resolver, model, providerHint)
+	return selector, route, err
+}
+
+// resolveServiceModelPlan is resolveServiceModelRoute that also returns the
+// optional ResolvedRoutePlan produced by a registered ext.RouteEngine.
+func resolveServiceModelPlan(
+	ctx context.Context,
+	provider core.RoutableProvider,
+	resolver RequestModelResolver,
+	model, providerHint string,
+) (core.ModelSelector, []string, *core.ResolvedRoutePlan, error) {
 	// Parse first so a malformed selector is a 400 rather than whatever the
 	// resolver chain reports for it.
 	if _, err := core.ParseModelSelector(model, providerHint); err != nil {
-		return core.ModelSelector{}, nil, core.NewInvalidRequestError(err.Error(), err)
+		return core.ModelSelector{}, nil, nil, core.NewInvalidRequestError(err.Error(), err)
 	}
-	return gateway.ResolveExecutionRoute(ctx, provider, resolver, core.NewRequestedModelSelector(model, providerHint))
+	return gateway.ResolveExecutionPlan(ctx, provider, resolver, core.NewRequestedModelSelector(model, providerHint))
+}
+
+func isValidHTTPHeaderToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+			continue
+		}
+		switch b {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func applyRouteResponseHeaders(dst http.Header, headers map[string]string) {
+	if dst == nil || len(headers) == 0 {
+		return
+	}
+	for k, v := range headers {
+		trimmedKey := strings.TrimSpace(k)
+		if !isValidHTTPHeaderToken(trimmedKey) || strings.ContainsAny(v, "\r\n\x00") {
+			continue
+		}
+		canonical := http.CanonicalHeaderKey(trimmedKey)
+		if skipPassthroughHeader(canonical) {
+			continue
+		}
+		switch canonical {
+		case "Content-Type", "Content-Encoding", "Cache-Control", "Location":
+			continue
+		}
+		dst.Set(canonical, v)
+	}
+}
+
+func applyRoutePlanResponse(c *echo.Context, plan *core.ResolvedRoutePlan) {
+	if c == nil || plan == nil {
+		return
+	}
+	applyRouteResponseHeaders(c.Response().Header(), plan.ResponseHeaders)
+	requestlog.EnrichEntryWithRoutePlan(c, plan)
 }
 
 func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelResolution) {
@@ -84,6 +146,12 @@ func storeRequestModelResolution(c *echo.Context, resolution *core.RequestModelR
 		ctx = core.WithWorkflow(ctx, &cloned)
 		c.SetRequest(c.Request().WithContext(ctx))
 		requestlog.EnrichEntryWithWorkflow(c, &cloned)
+	}
+	if resolution.RoutePlan != nil && len(resolution.RoutePlan.ResponseHeaders) > 0 {
+		applyRouteResponseHeaders(c.Response().Header(), resolution.RoutePlan.ResponseHeaders)
+	}
+	if core.GetWorkflow(ctx) == nil && resolution.RoutePlan != nil {
+		requestlog.EnrichEntryWithRoutePlan(c, resolution.RoutePlan)
 	}
 	if env := core.GetWhiteBoxPrompt(ctx); env != nil {
 		env.RouteHints.Model = resolution.ResolvedSelector.Model
@@ -125,10 +193,24 @@ func resolveAndStoreRequestModelResolution(
 	authorizer RequestModelAuthorizer,
 	model, providerHint string,
 ) (*core.RequestModelResolution, error) {
+	return resolveAndStoreRequestModelResolutionWithOptions(
+		c, provider, resolver, authorizer, model, providerHint,
+		gateway.ResolveRequestModelOptions{},
+	)
+}
+
+func resolveAndStoreRequestModelResolutionWithOptions(
+	c *echo.Context,
+	provider core.RoutableProvider,
+	resolver RequestModelResolver,
+	authorizer RequestModelAuthorizer,
+	model, providerHint string,
+	opts gateway.ResolveRequestModelOptions,
+) (*core.RequestModelResolution, error) {
 	requested := core.NewRequestedModelSelector(model, providerHint)
 	enrichRequestLogEntryWithRequestedModel(c, requested)
 
-	resolution, err := resolveRequestModelWithAuthorizer(c.Request().Context(), provider, resolver, authorizer, requested)
+	resolution, err := gateway.ResolveRequestModelWithOptions(c.Request().Context(), provider, resolver, authorizer, requested, opts)
 	if err != nil {
 		return nil, err
 	}

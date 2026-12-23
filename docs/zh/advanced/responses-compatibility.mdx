@@ -27,9 +27,11 @@ GoModel 接受兼容 OpenAI 的 `/v1/responses` 请求，并将其路由到选�
 | 函数工具 | 转发 | 转换为提供商的函数/工具声明 |
 | 函数调用输出条目 | 转发 | 转换为聊天工具结果消息 |
 | 回放的输出条目元数据（`id`、`status`、`annotations`、`logprobs`） | 转发 | 在分发前丢弃：聊天类提供商没有承载它们的位置，Groq 和 Fireworks 会直接拒绝它们 |
+| 回放的 `reasoning` 条目（`content`、`summary`、`encrypted_content`、`extra_content`） | 移除仅用于输出的 `content`（`reasoning_text`）和外部 `extra_content`；在跨提供商故障转移、`invalid_encrypted_content` 重试时，以及对由其他提供商或实例处理的已存储轮次，移除 `encrypted_content`，既无 `summary` 也无 `encrypted_content` 的条目会被省略 | 在工具调用轮次中将 `reasoning_text`（缺失时回退为 `summary_text`）附加为助手的 `reasoning_content`；仅含 `encrypted_content` 的条目会被省略；移除外部 `extra_content` |
 | `text.format` 结构化输出 | 转发 | 在提供商支持时转换为 `response_format` |
-| 仅 Responses 支持的工具（`web_search`、`file_search`、`computer_use_preview` 和 `namespace`） | 由提供商决定 | 接受并省略 |
-| `previous_response_id` | 转发；但如果该 ID 是 GoModel 为聊天翻译提供商生成的，或运行了编辑内容的 prompt 护栏，则按右侧方式解析 | 由 GoModel 解析：将已存储的上一个响应的输入条目和输出前置到输入中。上一个响应必须已被存储（`store` 保持开启），否则请求返回 404（参见 [存储的响应](/zh/advanced/responses-api#已存储的响应)） |
+| 命名空间工具（`type: "namespace"`） | 转发 | 展开为扁平函数工具，并在调用返回时解码回 `namespace` + `name` |
+| 托管的仅 Responses 工具（`web_search`、`file_search`、`computer_use_preview`） | 由提供商决定 | 接受并省略 |
+| `previous_response_id` | 在同一原生提供商实例上继续会话（或该 ID 不在 GoModel 存储中）时转发；如果已存储的 ID 来自聊天翻译提供商、其他提供商或不同提供商实例、发生跨提供商/实例故障转移，或 prompt 护栏编辑内容，则按右侧方式由 GoModel 从存储中解析 | 由 GoModel 解析：将已存储的上一个响应的输入条目和输出前置到输入中。上一个响应必须已被存储（`store` 保持开启），否则请求返回 404（参见 [存储的响应](/zh/advanced/responses-api#已存储的响应)） |
 | `conversation` | 由 GoModel 从网关管理的会话中解析 | 由 GoModel 从网关管理的会话中解析 |
 | `include` 注解 | 转发 | 接受并忽略，`message.output_text.logprobs` 除外 |
 | 未知的 Responses 输入条目类型 | 保留 | 拒绝 |
@@ -57,12 +59,16 @@ GoModel 接受兼容 OpenAI 的 `/v1/responses` 请求，并将其路由到选�
 - `file_search` 引用提供商的向量存储，例如 `vector_store_ids`。
 - `computer_use_preview` 依赖提供商管理的计算机会话、显示环境和安全模型。
 
-GoModel 不会将这些工具翻译为 Anthropic、Gemini 或其他聊天类提供商的工具调用。虚假的翻译会改变工具运行的位置、状态的存储方式以及适用的安全控制。因此，聊天翻译提供商会接受请求，但在分发给提供商之前省略所有非函数工具。
+GoModel 不会将这些工具翻译为 Anthropic、Gemini 或其他聊天类提供商的工具调用。虚假的翻译会改变工具运行的位置、状态的存储方式以及适用的安全控制。因此，聊天翻译提供商会接受请求，但在分发给提供商之前省略托管工具。
 同一请求中受支持的函数工具仍可正常工作。
 
-`namespace` 工具会作为一个整体被省略，而不是被展开。展开会改变工具名称，破坏客户端的路由约定。选择了被省略工具的 `tool_choice` 也会被省略。如果所有工具都被省略，`parallel_tool_calls` 也会从翻译后的请求中移除。
+## 命名空间工具
 
-这是对能力的优雅降级，而不是对托管工具的模拟。尤其要注意，来自聊天翻译提供商的响应并不意味着发生了网页搜索、文件搜索或计算机操作。当结果依赖于这些工具的运行时，请使用原生 Responses 提供商。
+`namespace` 工具不是托管工具：它们将客户端执行的函数分组在同一名称下，例如 `multi_agent_v1`（`spawn_agent`、`wait_agent`）或 `mcp__t3_code`。聊天翻译提供商会把每个成员展开为常规函数工具，使用确定性且防冲突的名称（`namespace__name`，64 字符上限，仅在截断或冲突时附加哈希后缀），按同一规则展开回放的 `function_call` 历史，并将返回的调用解码回 `namespace` + `name`。带命名空间的 `tool_choice` / `allowed_tools` 条目会被映射；无法映射的条目会被移除，而没有任何有效函数工具的 `allowed_tools` 子集会被拒绝。
+
+原生 Anthropic 批处理无法将逐条目的工具名称映射传递到结果中，因此批处理翻译会省略命名空间工具，而不是返回无法解码的名称。显式选择已声明命名空间函数的 `tool_choice` 会在批处理提交前被拒绝；`allowed_tools` 则会过滤不可用条目并在子集为空时拒绝请求。
+
+托管工具的处理仍然是对能力的优雅降级，而不是模拟。尤其要注意，来自聊天翻译提供商的响应并不意味着发生了网页搜索、文件搜索或计算机操作。当结果依赖于这些工具的运行时，请使用原生 Responses 提供商。
 
 ## Agent SDK
 

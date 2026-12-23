@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/enterpilot/gomodel/internal/storage/mongotest"
 )
@@ -184,12 +185,66 @@ func TestMongoDBStoreWriteBatchEmptyAndDuplicateIDs(t *testing.T) {
 		require.ErrorAs(t, err, &partial)
 		assert.Equal(t, 2, partial.TotalEntries)
 		assert.Equal(t, 1, partial.FailedCount)
+		// The replay is already stored, so no entry is named as lost.
+		ids, known := partial.FailedEntryIDs()
+		assert.True(t, known)
+		assert.Empty(t, ids)
 
 		byID := mongoUsageLogByID(t, reader)
 		require.Len(t, byID, 2)
 		assert.Contains(t, byID, "first")
 		assert.Contains(t, byID, "second")
 	})
+}
+
+// A partial write names the entries the server rejected, and only those: a
+// replayed id is already stored, and the rest of the batch landed.
+func TestMongoDBStoreWriteBatchNamesRejectedEntries(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		store, reader := newMongoUsageStore(t, db, 0)
+		ctx := context.Background()
+		now := time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{Key: "collMod", Value: "usage"},
+			{Key: "validator", Value: bson.D{{Key: "_id", Value: bson.D{{Key: "$ne", Value: "rejected"}}}}},
+		}).Err())
+		// A duplicate on any other unique index is a rejection, not a replay.
+		_, err := db.Collection("usage").Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{Key: "provider_id", Value: 1}},
+			Options: options.Index().SetName("test_unique_provider_id").SetUnique(true),
+		})
+		require.NoError(t, err)
+
+		entry := func(id string) *UsageEntry {
+			return &UsageEntry{ID: id, ProviderID: "p-" + id, Timestamp: now, Model: "gpt-5", Provider: "openai", TotalTokens: 1}
+		}
+		require.NoError(t, store.WriteBatch(ctx, []*UsageEntry{entry("replayed")}))
+		sameProviderID := entry("same-provider-id")
+		sameProviderID.ProviderID = "p-replayed"
+
+		err = store.WriteBatch(ctx, []*UsageEntry{entry("replayed"), entry("rejected"), sameProviderID, entry("stored")})
+
+		var partial *PartialWriteError
+		require.ErrorAs(t, err, &partial)
+		assert.Equal(t, 3, partial.FailedCount)
+		ids, known := partial.FailedEntryIDs()
+		assert.True(t, known)
+		assert.Equal(t, []string{"rejected", "same-provider-id"}, ids)
+
+		byID := mongoUsageLogByID(t, reader)
+		require.Len(t, byID, 2)
+		assert.Contains(t, byID, "replayed")
+		assert.Contains(t, byID, "stored")
+	})
+}
+
+func TestPartialWriteErrorDoesNotNameEntriesAfterWriteConcernError(t *testing.T) {
+	err := &PartialWriteError{
+		FailedIDs: []string{"rejected"},
+		Cause:     mongo.BulkWriteException{WriteConcernError: &mongo.WriteConcernError{}},
+	}
+	_, known := err.FailedEntryIDs()
+	assert.False(t, known)
 }
 
 // MongoDB enforces retention with a TTL index rather than a cleanup loop, so
@@ -220,6 +275,36 @@ func TestMongoDBStoreRetentionConfiguresTTLIndex(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMongoDBStoreRetentionUpdatesTTLIndexOnRestart(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		store, _ := newMongoUsageStore(t, db, 30)
+		ttl, found := mongoTimestampIndexTTL(t, store.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(30*24*60*60), *ttl)
+
+		// Lower retention: updates existing TTL index via collMod.
+		store2, _ := newMongoUsageStore(t, db, 7)
+		ttl, found = mongoTimestampIndexTTL(t, store2.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(7*24*60*60), *ttl)
+
+		// Disable retention: removes TTL from timestamp index.
+		store3, _ := newMongoUsageStore(t, db, 0)
+		ttl, found = mongoTimestampIndexTTL(t, store3.collection)
+		require.True(t, found)
+		assert.Nil(t, ttl)
+
+		// Re-enable retention: recreates TTL index.
+		store4, _ := newMongoUsageStore(t, db, 14)
+		ttl, found = mongoTimestampIndexTTL(t, store4.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(14*24*60*60), *ttl)
+	})
 }
 
 // mongoTimestampIndexTTL returns the expireAfterSeconds of the index keyed on

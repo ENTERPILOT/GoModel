@@ -89,6 +89,38 @@ func TestRedactHeaders(t *testing.T) {
 			},
 		},
 		{
+			name: "redact query key from proxy url headers",
+			input: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=sk-gom-SECRET",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=sk-gom-SECRET",
+				"X-Forwarded-Uri":       "/v1beta/models?key=sk-gom-SECRET",
+				"Referer":               "https://gw.example.com/v1beta/models?key=sk-gom-SECRET",
+			},
+			expected: map[string]string{
+				"X-Original-Url":        "/v1beta/models/gemini-2.5-flash:generateContent?key=REDACTED",
+				"X-Envoy-Original-Path": "/v1beta/models/gemini-2.5-flash:generateContent?alt=sse&key=REDACTED",
+				"X-Forwarded-Uri":       "/v1beta/models?key=REDACTED",
+				"Referer":               "https://gw.example.com/v1beta/models?key=REDACTED",
+			},
+		},
+		{
+			name: "keep non-url values containing a question mark",
+			input: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
+			},
+			expected: map[string]string{
+				"User-Agent":       "Mozilla/5.0 (compatible; bot/1.0; +https://example.com/bot?v=2)",
+				"Sec-Ch-Ua":        `"Not?A_Brand";v="8", "Chromium";v="108"`,
+				"Sec-Ch-Ua-Mobile": "?0",
+				"Accept":           "text/html, */*;q=0.8",
+				"X-Question":       "what? 100% sure",
+			},
+		},
+		{
 			name: "redact authorization",
 			input: map[string]string{
 				"Authorization": "Bearer sk-secret-key",
@@ -295,12 +327,15 @@ func (p *capturingRequestLogLivePublisher) snapshot() []capturedRequestLogLiveEv
 }
 
 type capturingLogger struct {
+	mu      sync.Mutex
 	cfg     Config
 	entries []*LogEntry
 }
 
 func (l *capturingLogger) Write(entry *LogEntry) {
+	l.mu.Lock()
 	l.entries = append(l.entries, entry)
+	l.mu.Unlock()
 }
 
 func (l *capturingLogger) Config() Config {
@@ -1646,4 +1681,88 @@ func TestDecompressBodyEmptyInput(t *testing.T) {
 	result, decompressed = decompressBody(nil, "gzip")
 	assert.False(t, decompressed)
 	assert.Nil(t, result)
+}
+
+type noopLogger struct {
+	cfg Config
+}
+
+func (n *noopLogger) Write(*LogEntry) {}
+func (n *noopLogger) Close() error    { return nil }
+func (n *noopLogger) Config() Config  { return n.cfg }
+
+func TestMiddleware_PooledResponseBodyCaptureConcurrent(t *testing.T) {
+	const (
+		goroutines = 16
+		iterations = 20
+	)
+
+	logger := &capturingLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+
+	wantCounts := make(map[string]int, goroutines)
+	for i := range goroutines {
+		want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+		wantCounts[want] = iterations
+	}
+
+	errCh := make(chan error, goroutines*iterations)
+	var wg sync.WaitGroup
+	for i := range goroutines {
+		wg.Go(func() {
+			want := fmt.Sprintf(`{"id":"resp-%d","text":"%s"}`, i, strings.Repeat("x", 2048))
+			for range iterations {
+				c, rec := echotest.Post(t, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+				handler := mw(func(c *echo.Context) error {
+					c.Response().Header().Set("Content-Type", "application/json")
+					c.Response().WriteHeader(http.StatusOK)
+					_, err := c.Response().Write([]byte(want))
+					return err
+				})
+				if err := handler(c); err != nil {
+					errCh <- err
+					continue
+				}
+				assert.Equal(t, want, rec.Body.String())
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	require.Len(t, logger.entries, goroutines*iterations)
+	gotCounts := make(map[string]int, goroutines)
+	for _, entry := range logger.entries {
+		require.NotNil(t, entry.Data)
+		raw, ok := entry.Data.ResponseBody.(json.RawMessage)
+		require.True(t, ok, "ResponseBody type = %T, want json.RawMessage", entry.Data.ResponseBody)
+		gotCounts[string(raw)]++
+	}
+	require.Equal(t, wantCounts, gotCounts)
+}
+
+func BenchmarkMiddleware_LogBodies(b *testing.B) {
+	logger := &noopLogger{cfg: Config{Enabled: true, LogBodies: true}}
+	mw := Middleware(logger)
+	respBody := []byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"` + strings.Repeat("hello world ", 1024) + `"}}]}`)
+	handler := mw(func(c *echo.Context) error {
+		c.Response().Header().Set("Content-Type", "application/json")
+		c.Response().WriteHeader(http.StatusOK)
+		_, err := c.Response().Write(respBody)
+		return err
+	})
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(respBody)))
+	for b.Loop() {
+		b.StopTimer()
+		c, _ := echotest.Post(b, "/v1/chat/completions", `{"model":"gpt-4o"}`)
+		b.StartTimer()
+		if err := handler(c); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

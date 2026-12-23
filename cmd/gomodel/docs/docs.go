@@ -8442,6 +8442,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/anthropicapi.ErrorResponse"
                         }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/anthropicapi.ErrorResponse"
+                        }
                     }
                 },
                 "security": [
@@ -8568,9 +8574,78 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1/moderations": {
+            "post": {
+                "description": "Classifies text, or text and images, against the provider's moderation categories. model defaults to omni-moderation-latest.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "moderations"
+                ],
+                "summary": "Create moderation (content classification)",
+                "parameters": [
+                    {
+                        "description": "Moderation request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/core.ModerationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/core.ModerationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/realtime": {
             "get": {
-                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters.",
+                "description": "Upgrades to a websocket and relays an OpenAI-compatible realtime (speech-to-speech) session to the provider that owns the model named in the ?model= query parameter. Provider credentials are injected by the gateway. Passing ?call_id= instead attaches to an existing WebRTC/SIP call as a sideband channel; calls created through this gateway instance are routed automatically, others need explicit model (and provider) parameters. A credential with a user path can attach only to a call this gateway instance created inside its scope; any other call_id answers 404.",
                 "tags": [
                     "realtime"
                 ],
@@ -9162,6 +9237,18 @@ const docTemplate = `{
                             "$ref": "#/definitions/core.OpenAIErrorEnvelope"
                         }
                     },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
                     "501": {
                         "description": "Not Implemented",
                         "schema": {
@@ -9220,6 +9307,18 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
                         "schema": {
                             "$ref": "#/definitions/core.OpenAIErrorEnvelope"
                         }
@@ -10153,6 +10252,10 @@ const docTemplate = `{
         "admin.DashboardConfigResponse": {
             "type": "object",
             "properties": {
+                "API_KEY_DELETION_POLICY": {
+                    "description": "APIKeyDeletionPolicy mirrors server.api_key_deletion_policy, so the API\nKeys page hides deactivated keys or offers a permanent delete to match.",
+                    "type": "string"
+                },
                 "BILLED_BUDGETS_ENABLED": {
                     "description": "BilledBudgetsEnabled reports the billed_budgets capability, so the\ndashboard offers budgets on billed cost only where they are accepted.",
                     "type": "string"
@@ -10167,6 +10270,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "DEMO_MODE": {
+                    "type": "string"
+                },
+                "EXTENSION_CAPABILITIES": {
+                    "description": "ExtensionCapabilities is the comma-separated list of enabled ext.Capability\nnames reported by registered extensions.",
                     "type": "string"
                 },
                 "FAILOVER_ENABLED": {
@@ -10235,12 +10342,15 @@ const docTemplate = `{
                 "USAGE_PRICING_RECALCULATION_ENABLED": {
                     "type": "string"
                 },
+                "USAGE_RETENTION_DAYS": {
+                    "type": "string"
+                },
                 "USER_PATH_HEADER": {
                     "description": "UserPathHeader is the canonical name of the inbound header the gateway\nreads user paths from (server.user_path_header), so the Playground sends\nthe header this deployment actually honors.",
                     "type": "string"
                 },
                 "VIRTUAL_MODEL_STRATEGIES": {
-                    "description": "VirtualModelStrategies is the comma-separated list of load-balancing\nstrategies this deployment supports. \"adaptive\" appears only when a\nroute-selector extension is registered, so the dashboard never offers\na strategy that would silently fall back to round robin.",
+                    "description": "VirtualModelStrategies is the comma-separated list of load-balancing\nstrategies this deployment supports, including any registered\next.RouteEngine strategies and routing-strategy plugins.",
                     "type": "string"
                 }
             }
@@ -11029,7 +11139,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "as_of": {
-                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock. A dashboard compares it with the write stamp of another\nreplica's live entry to tell whether this page already counted it.",
+                    "description": "AsOf is the server's Unix microsecond timestamp before the database\nquery, omitted when the reader is unavailable. A remote write stamp\nat or before AsOf does not guarantee inclusion in the page or its totals.",
                     "type": "integer"
                 },
                 "entries": {
@@ -11561,6 +11671,10 @@ const docTemplate = `{
         "admin.virtualModelTargetRequest": {
             "type": "object",
             "properties": {
+                "meta": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "model": {
                     "type": "string"
                 },
@@ -13234,6 +13348,138 @@ const docTemplate = `{
                 }
             }
         },
+        "core.ModerationRequest": {
+            "type": "object",
+            "required": [
+                "input"
+            ],
+            "properties": {
+                "input": {
+                    "description": "Input is a string, an array of strings, or an array of text and\nimage_url parts.",
+                    "oneOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "required": [
+                                            "type",
+                                            "text"
+                                        ],
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "text"
+                                                ]
+                                            },
+                                            "text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": [
+                                            "type",
+                                            "image_url"
+                                        ],
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "image_url"
+                                                ]
+                                            },
+                                            "image_url": {
+                                                "type": "object",
+                                                "required": [
+                                                    "url"
+                                                ],
+                                                "properties": {
+                                                    "url": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "description": "Provider is gateway routing metadata, stripped before dispatching upstream.",
+                    "type": "string"
+                }
+            }
+        },
+        "core.ModerationResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "description": "Provider is a gateway addition, stamped like every other routed response,\nso clients can tell which provider served the request.",
+                    "type": "string"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/core.ModerationResult"
+                    }
+                }
+            }
+        },
+        "core.ModerationResult": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                },
+                "category_applied_input_types": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "category_scores": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "flagged": {
+                    "type": "boolean"
+                }
+            }
+        },
         "core.OpenAIErrorEnvelope": {
             "type": "object",
             "required": [
@@ -13689,6 +13935,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "namespace": {
                     "type": "string"
                 },
                 "role": {
@@ -14917,6 +15166,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "routing_trace": {
+                    "description": "RoutingTrace holds an optional, JSON-serializable decision summary\nproduced by a registered ext.RouteEngine. It must never carry secrets\nor raw prompt text."
+                },
                 "temperature": {
                     "description": "Request parameters",
                     "type": "number"
@@ -15269,11 +15521,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
+                },
+                "routing_cost_saved": {
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "start_date": {
                     "type": "string"
@@ -15947,6 +16204,9 @@ const docTemplate = `{
                 "rewrite_tokens_saved": {
                     "type": "integer"
                 },
+                "routing_cost_saved": {
+                    "type": "number"
+                },
                 "total_tokens": {
                     "type": "integer"
                 },
@@ -16170,6 +16430,12 @@ const docTemplate = `{
                 "rewrite_tokens_saved": {
                     "type": "integer"
                 },
+                "routing_baseline_model": {
+                    "type": "string"
+                },
+                "routing_cost_saved": {
+                    "type": "number"
+                },
                 "session_id": {
                     "type": "string"
                 },
@@ -16194,7 +16460,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "as_of": {
-                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock; the admin API sets it. A dashboard compares it with the write\nstamp of another replica's live entry to tell whether this page\nalready counted it.",
+                    "description": "AsOf is the admin API server's Unix microsecond timestamp before the\ndatabase query, omitted when the reader is unavailable. A remote write\nstamp at or before AsOf does not guarantee inclusion in the page or its totals.",
                     "type": "integer"
                 },
                 "entries": {
@@ -16224,11 +16490,16 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "rewrite_cost_saved": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "rewrite_tokens_saved": {
                     "description": "Rewrite savings: prompt tokens request rewriters removed before the\nprovider call, and the estimated input cost avoided (nil when no\nmatched row had a priced savings estimate).",
                     "type": "integer"
+                },
+                "routing_cost_saved": {
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "total_billed_cost": {
                     "description": "TotalBilledCost is what the period was billed at: provider cost plus\nmarkup. Unlike the other cost fields it includes billed response-cache\nhits in every cache mode, because those are billed to the caller too.",
@@ -16339,6 +16610,10 @@ const docTemplate = `{
         "virtualmodels.Target": {
             "type": "object",
             "properties": {
+                "meta": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "model": {
                     "type": "string"
                 },

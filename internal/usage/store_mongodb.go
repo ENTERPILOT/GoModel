@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -24,7 +24,17 @@ var ErrPartialWrite = errors.New("partial write failure")
 type PartialWriteError struct {
 	TotalEntries int
 	FailedCount  int
-	Cause        mongo.BulkWriteException
+	// FailedIDs names the entries the server rejected. A replayed ID is not
+	// among them: the entry is already stored, as the SQL stores treat it.
+	FailedIDs []string
+	Cause     mongo.BulkWriteException
+}
+
+// FailedEntryIDs names the entries that were not stored. It knows them only
+// when every failure is a per-document write error; a write concern error
+// leaves the fate of the whole batch unknown.
+func (e *PartialWriteError) FailedEntryIDs() ([]string, bool) {
+	return e.FailedIDs, e.Cause.WriteConcernError == nil
 }
 
 func (e *PartialWriteError) Error() string {
@@ -105,28 +115,17 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		},
 	}
 
-	// Add timestamp index - use TTL index if retention is configured,
-	// otherwise use a regular descending index for query performance.
-	// MongoDB doesn't allow multiple indexes on the same field when one is TTL.
-	if retentionDays > 0 {
-		// expireAfterSeconds is an int32; clamp so a very long retention cannot
-		// overflow into a negative TTL.
-		const secondsPerDay = 24 * 60 * 60
-		ttlSeconds := int32(min(retentionDays, math.MaxInt32/secondsPerDay) * secondsPerDay)
-		indexes = append(indexes, mongo.IndexModel{
-			Keys:    bson.D{{Key: "timestamp", Value: -1}},
-			Options: options.Index().SetExpireAfterSeconds(ttlSeconds),
-		})
-	} else {
-		indexes = append(indexes, mongo.IndexModel{
-			Keys: bson.D{{Key: "timestamp", Value: -1}},
-		})
-	}
-
 	_, err := collection.Indexes().CreateMany(ctx, indexes)
 	if err != nil {
 		// Log warning but don't fail - indexes may already exist
 		slog.Warn("failed to create some MongoDB indexes for usage", "error", err)
+	}
+
+	// Reconcile the timestamp index separately so changing retention_days
+	// updates expireAfterSeconds (or switches TTL on/off) without blocking
+	// creation of the other indexes above.
+	if err := storage.EnsureMongoTimestampIndex(ctx, collection, retentionDays); err != nil {
+		slog.Warn("failed to reconcile MongoDB retention index for usage", "error", err)
 	}
 
 	return &MongoDBStore{
@@ -167,6 +166,7 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*UsageEntry) er
 			return &PartialWriteError{
 				TotalEntries: len(entries),
 				FailedCount:  failedCount,
+				FailedIDs:    rejectedEntryIDs(entries, bulkErr.WriteErrors),
 				Cause:        bulkErr,
 			}
 		}
@@ -174,6 +174,18 @@ func (s *MongoDBStore) WriteBatch(ctx context.Context, entries []*UsageEntry) er
 	}
 
 	return nil
+}
+
+// rejectedEntryIDs maps the server's write errors back to entry IDs.
+func rejectedEntryIDs(entries []*UsageEntry, writeErrors []mongo.BulkWriteError) []string {
+	var ids []string
+	for _, we := range writeErrors {
+		if storage.IsReplayedMongoID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
+			continue
+		}
+		ids = append(ids, entries[we.Index].ID)
+	}
+	return ids
 }
 
 // Flush is a no-op for MongoDB as writes are synchronous.

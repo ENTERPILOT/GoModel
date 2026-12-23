@@ -1,6 +1,6 @@
 ---
 title: "Mistral AI"
-description: "Konfigurieren Sie Mistral AI (La Plateforme) in GoModel, inklusive Reasoning-Modellen und wie Thinking-Output für Chat-Clients normalisiert wird."
+description: "Konfiguriere Mistral AI (La Plateforme) in GoModel, inklusive Reasoning-Modellen und wie Thinking-Output für Chat-Clients normalisiert wird."
 icon: "sparkles"
 keywords: ["Mistral", "La Plateforme", "reasoning", "thinking", "Provider-Einrichtung"]
 ---
@@ -33,7 +33,7 @@ werden in einem Vendor-Member `mistral_content_chunks` erhalten, damit keine Ups
 (siehe [Zitierungen](#zitierungen)).
 SSE-Events über 16 MiB werden ebenfalls unverändert weitergeleitet, ohne konvertiert zu werden.
 
-Senden Sie den Aufwand (Effort) mit dem standardmäßigen verschachtelten Parameter; GoModel
+Sende den Aufwand (Effort) mit dem standardmäßigen verschachtelten Parameter; GoModel
 bildet ihn auf das flache `reasoning_effort` von Mistral ab:
 
 ```json
@@ -74,7 +74,7 @@ gängige OpenAI-Felder an, statt den Request scheitern zu lassen:
 ## Zitierungen
 
 Wenn ein Tool-Ergebnis Referenzen liefert, zitiert Mistral sie mit `reference`-Chunks zwischen
-den Text-Chunks der Antwort; jeder Chunk nennt Ihre eigenen Referenz-IDs (siehe Mistrals
+den Text-Chunks der Antwort; jeder Chunk nennt deine eigenen Referenz-IDs (siehe Mistrals
 [Citations-Guide](https://docs.mistral.ai/inference/conversations/citations)). Die
 Zitat-Annotationen von OpenAI brauchen eine URL oder eine Datei-ID, die ein Reference-Chunk
 nicht enthält. GoModel gibt die Chunks deshalb unverändert zurück, statt sie umzuwandeln:
@@ -100,8 +100,8 @@ nicht enthält. GoModel gibt die Chunks deshalb unverändert zurück, statt sie 
 }
 ```
 
-Die Chunks stehen in der Reihenfolge, in der Mistral sie gesendet hat. Ihre Position im Text
-bleibt nicht erhalten, und `annotations` bleibt leer. In Responses liegen sie in
+Die Chunks stehen in der Reihenfolge, in der Mistral sie gesendet hat. Die Position der
+Chunks im Text bleibt nicht erhalten, und `annotations` bleibt leer. In Responses liegen sie in
 [`extra_content`](/de/advanced/extra-content), weil Clients Output-Items unverändert
 zurückspielen und OpenAI ein Item mit einem unbekannten Member ablehnt: GoModel entfernt
 `extra_content.mistral` aus jedem Request, ein zurückgespieltes Item ist also bei jedem
@@ -125,11 +125,11 @@ providers:
 
 <Note>
   Der Provider-`type` ist `mistral`. Der Config-Schlüssel (`mistral` im obigen Beispiel) ist
-  beliebig und identifiziert diesen Eintrag nur innerhalb Ihrer Konfiguration; er kann
+  beliebig und identifiziert diesen Eintrag nur innerhalb deiner Konfiguration; er kann
   geändert werden.
 </Note>
 
-Sie können auch die Base-URL und die Modellliste überschreiben:
+Du kannst auch die Base-URL und die Modellliste überschreiben:
 
 ```bash
 MISTRAL_BASE_URL=https://api.mistral.ai/v1
@@ -139,10 +139,10 @@ MISTRAL_MODELS=mistral-large-4-0,mistral-small-2603,mistral-embed
 <Note>
   `MISTRAL_MODELS` beschränkt die vom Provider bedienten Modelle im standardmäßigen
   `allowlist`-Modus auf diese Liste – Requests für andere Modelle geben 404 zurück. Siehe
-  [Models modes](/advanced/config-yaml#models-modes) für `merge`-/`fallback`-Alternativen.
+  [Modellmodi](/de/advanced/config-yaml#modellmodi) für `merge`-/`fallback`-Alternativen.
   Die 404 gilt nur für modellbasiertes Routing: Aktiviert der Betreiber Passthrough für
   diesen Provider (`ENABLED_PASSTHROUGH_PROVIDERS`, siehe
-  [Passthrough](/features/passthrough-api)), erreichen `/p/mistral/...`-Requests den
+  [Passthrough](/de/features/passthrough-api)), erreichen `/p/mistral/...`-Requests den
   Upstream unabhängig von dieser Liste.
 </Note>
 
@@ -150,7 +150,7 @@ MISTRAL_MODELS=mistral-large-4-0,mistral-small-2603,mistral-embed
 
 GoModels `GET /v1/models` ist eine Gateway-weite Liste (die sichtbaren Modelle aller
 konfigurierten Provider, nicht nur die dieses). Was dieser Provider bedient, folgt seinem
-Models-Modus, kann also eine Teilmenge des Bestands Ihres Mistral-Kontos sein. Rufen Sie eines
+Models-Modus, kann also eine Teilmenge des Bestands deines Mistral-Kontos sein. Rufe eines
 seiner Modelle direkt über den OpenAI-kompatiblen Endpunkt `/v1/chat/completions` auf:
 
 ```yaml

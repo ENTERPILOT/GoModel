@@ -77,7 +77,8 @@ type UsageSummary struct {
 	// provider call, and the estimated input cost avoided (nil when no
 	// matched row had a priced savings estimate).
 	RewriteTokensSaved int64    `json:"rewrite_tokens_saved"`
-	RewriteCostSaved   *float64 `json:"rewrite_cost_saved"`
+	RewriteCostSaved   *float64 `json:"rewrite_cost_saved" extensions:"x-nullable"`
+	RoutingCostSaved   *float64 `json:"routing_cost_saved" extensions:"x-nullable"`
 }
 
 // addInputSegments folds one usage row's provider-cache split into the summary
@@ -408,6 +409,8 @@ type UsageLogEntry struct {
 	CostsCalculationCaveat string         `json:"costs_calculation_caveat,omitempty"`
 	RewriteTokensSaved     int64          `json:"rewrite_tokens_saved,omitempty"`
 	RewriteCostSaved       *float64       `json:"rewrite_cost_saved,omitempty"`
+	RoutingBaselineModel   string         `json:"routing_baseline_model,omitempty"`
+	RoutingCostSaved       *float64       `json:"routing_cost_saved,omitempty"`
 }
 
 // EnrichUsageLogEntry populates the derived provider-cache fields on entry
@@ -435,10 +438,9 @@ type UsageLogResult struct {
 	Total   int             `json:"total"`
 	Limit   int             `json:"limit"`
 	Offset  int             `json:"offset"`
-	// AsOf is when the server read the page, in unix microseconds on its
-	// clock; the admin API sets it. A dashboard compares it with the write
-	// stamp of another replica's live entry to tell whether this page
-	// already counted it.
+	// AsOf is the admin API server's Unix microsecond timestamp before the
+	// database query, omitted when the reader is unavailable. A remote write
+	// stamp at or before AsOf does not guarantee inclusion in the page or its totals.
 	AsOf int64 `json:"as_of,omitempty"`
 }
 
@@ -458,6 +460,7 @@ type RequestUsageSummary struct {
 	EstimatedCachedCharacters int64    `json:"estimated_cached_characters"`
 	RewriteTokensSaved        int64    `json:"rewrite_tokens_saved,omitempty"`
 	RewriteCostSaved          *float64 `json:"rewrite_cost_saved,omitempty"`
+	RoutingCostSaved          *float64 `json:"routing_cost_saved,omitempty"`
 }
 
 // CacheOverviewSummary holds cached-only aggregate statistics over a time period.

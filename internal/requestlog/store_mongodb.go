@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"sync"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -173,24 +173,6 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		},
 	}
 
-	// Add timestamp index - use TTL index if retention is configured,
-	// otherwise use a regular descending index for query performance.
-	// MongoDB doesn't allow multiple indexes on the same field when one is TTL.
-	if retentionDays > 0 {
-		// expireAfterSeconds is an int32; clamp so a very long retention cannot
-		// overflow into a negative TTL.
-		const secondsPerDay = 24 * 60 * 60
-		ttlSeconds := int32(min(retentionDays, math.MaxInt32/secondsPerDay) * secondsPerDay)
-		indexes = append(indexes, mongo.IndexModel{
-			Keys:    bson.D{{Key: "timestamp", Value: -1}},
-			Options: options.Index().SetExpireAfterSeconds(ttlSeconds),
-		})
-	} else {
-		indexes = append(indexes, mongo.IndexModel{
-			Keys: bson.D{{Key: "timestamp", Value: -1}},
-		})
-	}
-
 	// Best-effort: retire the index on the pre-v0.1.17 execution_plan_version_id
 	// field, which the workflow rename left behind on older collections. Most
 	// collections never had it, so "not found" is the expected outcome.
@@ -202,6 +184,13 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 	if err != nil {
 		// Log warning but don't fail - indexes may already exist
 		slog.Warn("failed to create some MongoDB indexes", "error", err)
+	}
+
+	// Reconcile the timestamp index separately so changing retention_days
+	// updates expireAfterSeconds (or switches TTL on/off) without blocking
+	// creation of the other indexes above.
+	if err := storage.EnsureMongoTimestampIndex(ctx, collection, retentionDays); err != nil {
+		slog.Warn("failed to reconcile MongoDB retention index for request logs", "error", err)
 	}
 
 	store := &MongoDBStore{
@@ -308,7 +297,7 @@ func (s *MongoDBStore) insertEach(ctx context.Context, entries []*LogEntry, docs
 func (s *MongoDBStore) insertEntry(ctx context.Context, doc any) error {
 	_, err := s.collection.InsertOne(ctx, doc)
 	if writeErr, ok := errors.AsType[mongo.WriteException](err); ok && writeErr.WriteConcernError == nil &&
-		len(writeErr.WriteErrors) == 1 && isReplayedID(writeErr.WriteErrors[0]) {
+		len(writeErr.WriteErrors) == 1 && storage.IsReplayedMongoID(writeErr.WriteErrors[0]) {
 		return nil
 	}
 	return err
@@ -328,26 +317,12 @@ func nonNilEntries(entries []*LogEntry) []*LogEntry {
 func rejectedEntryIDs(entries []*LogEntry, writeErrors []mongo.BulkWriteError) []string {
 	var ids []string
 	for _, we := range writeErrors {
-		if isReplayedID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
+		if storage.IsReplayedMongoID(we.WriteError) || we.Index < 0 || we.Index >= len(entries) || entries[we.Index] == nil {
 			continue
 		}
 		ids = append(ids, entries[we.Index].ID)
 	}
 	return ids
-}
-
-// isReplayedID reports whether a write error is a duplicate of an _id that is
-// already stored. A conflict on any other unique index rejected the entry.
-func isReplayedID(we mongo.WriteError) bool {
-	if !mongo.IsDuplicateKeyError(we) {
-		return false
-	}
-	keyPattern, ok := we.Raw.Lookup("keyPattern").DocumentOK()
-	if !ok {
-		return false
-	}
-	keys, err := keyPattern.Elements()
-	return err == nil && len(keys) == 1 && keys[0].Key() == "_id"
 }
 
 // Flush is a no-op for MongoDB as writes are synchronous.

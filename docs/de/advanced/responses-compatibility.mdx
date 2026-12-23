@@ -1,6 +1,6 @@
 ---
 title: "Responses-Kompatibilität"
-description: "Erfahren Sie, welche Features der Responses API GoModel für Chat-Provider übersetzen kann, welche native Provider-Unterstützung erfordern und wie sich das auf Agent-SDKs auswirkt."
+description: "Welche Features der Responses API GoModel für Chat-Provider übersetzen kann, welche native Provider-Unterstützung erfordern und wie sich das auf Agent-SDKs auswirkt."
 icon: "route"
 keywords: ["Responses-API-Kompatibilität", "Responses API compatibility", "Feature-Unterstützung", "feature support", "Agent-SDK", "agent SDK", "Übersetzungsgrenzen", "translation limits"]
 ---
@@ -37,9 +37,11 @@ gehostete Tools können sie nicht sicher ausführen.
 | Function Tools | Weitergeleitet | In Function-/Tool-Deklarationen des Providers umgewandelt |
 | Function-Call-Output-Items | Weitergeleitet | In Chat-Nachrichten mit Tool-Ergebnissen umgewandelt |
 | Metadaten wiedergegebener Output-Items (`id`, `status`, `annotations`, `logprobs`) | Weitergeleitet | Vor dem Versand verworfen: Chat-Provider haben keinen Platz dafür, und Groq und Fireworks lehnen sie strikt ab |
+| Wiedergegebene `reasoning`-Items (`content`, `summary`, `encrypted_content`, `extra_content`) | Reines Ausgabefeld `content` (`reasoning_text`) und fremdes `extra_content` entfernt; `encrypted_content` bei Provider-übergreifendem Failover, beim `invalid_encrypted_content`-Retry oder aus gespeicherten Turns eines anderen Providers bzw. einer anderen Instanz entfernt, wobei Items ohne verbleibendes `summary` oder `encrypted_content` weggelassen werden | `reasoning_text` (mit `summary_text` als Fallback) bei Tool-Call-Turns als `reasoning_content` der Assistant-Nachricht übernommen; reine `encrypted_content`-Items weggelassen; fremdes `extra_content` entfernt |
 | Structured Output über `text.format` | Weitergeleitet | In `response_format` umgewandelt, sofern der Provider es unterstützt |
-| Reine Responses-Tools (`web_search`, `file_search`, `computer_use_preview` und `namespace`) | Provider entscheidet | Akzeptiert und weggelassen |
-| `previous_response_id` | Weitergeleitet, außer GoModel hat die ID für einen Chat-übersetzten Provider erzeugt oder ein inhaltsverändernder Prompt-Guardrail läuft: Dann wird sie wie rechts beschrieben aufgelöst | Von GoModel aufgelöst: Die Input-Items und die Ausgabe der gespeicherten vorherigen Response werden dem Input vorangestellt. Die vorherige Response muss gespeichert sein (`store` aktiviert gelassen), sonst liefert der Request 404 (siehe [Gespeicherte Responses](/de/advanced/responses-api#gespeicherte-responses)) |
+| Namespace-Tools (`type: "namespace"`) | Weitergeleitet | In flache Function-Tools expandiert und bei Aufrufen wieder zu `namespace` + `name` dekodiert |
+| Gehostete reine Responses-Tools (`web_search`, `file_search`, `computer_use_preview`) | Provider entscheidet | Akzeptiert und weggelassen |
+| `previous_response_id` | Weitergeleitet bei Fortsetzung auf derselben nativen Provider-Instanz (oder wenn die ID nicht im GoModel-Store liegt); von GoModel aus dem Store wie rechts beschrieben aufgelöst, wenn die gespeicherte ID von einem Chat-übersetzten Provider, einem anderen Provider oder einer anderen Provider-Instanz stammt, bei Failover zwischen Providern oder Provider-Instanzen oder wenn ein Prompt-Guardrail Inhalte ändert | Von GoModel aufgelöst: Die Input-Items und die Ausgabe der gespeicherten vorherigen Response werden dem Input vorangestellt. Die vorherige Response muss gespeichert sein (`store` aktiviert gelassen), sonst liefert der Request 404 (siehe [Gespeicherte Responses](/de/advanced/responses-api#gespeicherte-responses)) |
 | `conversation` | Von GoModel aus der vom Gateway verwalteten Conversation aufgelöst | Von GoModel aus der vom Gateway verwalteten Conversation aufgelöst |
 | `include`-Annotationen | Weitergeleitet | Akzeptiert und ignoriert, außer `message.output_text.logprobs` |
 | Unbekannte Responses-Input-Item-Typen | Beibehalten | Abgelehnt |
@@ -83,20 +85,34 @@ GoModel übersetzt diese nicht in Tool Calls für Anthropic, Gemini oder andere
 Chat-Provider. Eine vorgetäuschte Übersetzung würde ändern, wo das Tool läuft,
 wie der Zustand gespeichert wird und welche Sicherheitskontrollen greifen.
 Chat-übersetzte Provider akzeptieren den Request daher, lassen aber vor dem
-Versand an den Provider jedes Nicht-Function-Tool weg. Unterstützte Function
-Tools im selben Request funktionieren weiterhin normal.
+Versand an den Provider gehostete Tools weg. Unterstützte Function Tools im
+selben Request funktionieren weiterhin normal.
 
-`namespace`-Tools werden als Einheit weggelassen, statt abgeflacht zu werden.
-Ein Abflachen würde die Tool-Namen ändern und den Routing-Vertrag des Clients
-brechen. Ein `tool_choice`, das ein weggelassenes Tool auswählt, wird ebenfalls
-weggelassen. Werden alle Tools weggelassen, wird auch `parallel_tool_calls` aus
-dem übersetzten Request entfernt.
+## Namespace-Tools
 
-Das ist eine kontrollierte Einschränkung der Fähigkeiten, keine Emulation
-gehosteter Tools. Insbesondere bedeutet eine Response eines Chat-übersetzten
-Providers nicht, dass eine Websuche, Dateisuche oder Computer-Aktion
-stattgefunden hat. Verwenden Sie einen nativen Responses-Provider, wenn das
-Ergebnis davon abhängt, dass eines dieser Tools ausgeführt wird.
+`namespace`-Tools sind keine gehosteten Tools, sondern Gruppen clientseitig
+ausgeführter Funktionen unter einem Namen, etwa `multi_agent_v1`
+(`spawn_agent`, `wait_agent`) oder `mcp__t3_code`. Chat-übersetzte Provider
+flachen jedes Mitglied zu einem normalen Function-Tool mit deterministischem,
+kollisionssicherem Namen (`namespace__name`, 64-Zeichen-Grenze, Hash-Suffix nur
+bei Kürzung oder Kollision) ab, flachen wiedergegebene `function_call`-History
+nach demselben Schema ab und dekodieren Aufrufe zurück zu `namespace` + `name`.
+Namespace-Einträge in `tool_choice` / `allowed_tools` werden abgebildet: Nicht
+zugeordnete Einträge werden entfernt; eine `allowed_tools`-Auswahl ohne
+verbleibende Function-Tools wird abgelehnt.
+
+Native Anthropic-Batches können keine Tool-Name-Zuordnung pro Element zu ihren
+Ergebnissen zurücktragen; Namespace-Tools werden daher bei der Batch-Übersetzung
+weggelassen, statt nicht dekodierbare Namen zurückzugeben. Ein explizites
+`tool_choice` für eine deklarierte Namespace-Funktion wird vor dem Batch-Versand
+abgelehnt; `allowed_tools` filtert stattdessen nicht verfügbare Einträge und
+lehnt eine leere Auswahl ab.
+
+Die Behandlung gehosteter Tools bleibt eine kontrollierte Einschränkung, keine
+Emulation. Insbesondere bedeutet eine Response eines Chat-übersetzten Providers
+nicht, dass eine Websuche, Dateisuche oder Computer-Aktion stattgefunden hat.
+Wenn das Ergebnis davon abhängt, dass eines dieser Tools ausgeführt wird, ist ein
+nativer Responses-Provider nötig.
 
 ## Agent-SDKs
 
@@ -141,8 +157,8 @@ run_config = RunConfig(
 )
 ```
 
-Verwenden Sie diese `run_config` beim Aufruf von `Runner.run(...)` oder
-`Runner.run_streamed(...)`.
+Diese `run_config` wird beim Aufruf von `Runner.run(...)` oder
+`Runner.run_streamed(...)` verwendet.
 
 ## Die Kompatibilitätsgrenze testen
 

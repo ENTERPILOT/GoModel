@@ -89,6 +89,15 @@ Embeddingi w Vertex używają natywnej predykcji Vertex AI niezależnie od
 kompatybilnego z OpenAI, a edycja obrazów jest odrzucana. Vertex nie udostępnia
 Gemini Files ani operacji batch kompatybilnych z OpenAI.
 
+Ustawienie `vertex_labels` w trybie `openai_compatible` powoduje błąd
+konfiguracji dla requestów Chat, Responses, obrazów i listowania modeli.
+Jeśli ten sam provider ma obsługiwać te operacje, użyj trybu `native`.
+Requesty embeddingów i Imagen nie zawierają etykiet. Adapter embeddingów
+nadal działa, ale w nowo uruchomionej bramie może nie być żadnych
+modeli embeddingów dostępnych do routingu. Skonfiguruj jawnie ich identyfikatory
+przez `VERTEX_MODELS` (lub `VERTEX_US_MODELS`, `VERTEX_EU_MODELS` dla
+powyższych instancji z sufiksem) albo listę `models` providera w YAML.
+
 Translacja requestów jest współdzielona z [providerem Gemini](/pl/providers/gemini):
 ograniczanie reasoning effort, kary (penalties), które nigdy nie są przekazywane,
 oraz obsługa thought signatures dotyczą modeli Gemini w Vertex

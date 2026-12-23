@@ -173,23 +173,18 @@ func systemOneAvailable(provider core.RoutableProvider) bool {
 }
 
 // decisionWorkflow resolves the model of a System One or Decisions request
-// (virtual models first, then the catalog) and builds its workflow. A model
-// the catalog does not list may still be a pinned version a jev provider
-// accepts; see unlistedJevResolution.
+// (virtual models first, then the catalog, then any unlisted-model policy) and
+// builds its workflow in a single pass.
 func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model string) (*core.Workflow, error) {
 	if workflow := core.GetWorkflow(c.Request().Context()); workflow != nil && workflow.Resolution != nil {
 		return workflow, nil
 	}
-	requested := core.NewRequestedModelSelector(model, "")
-	resolution, ok := s.unlistedJevResolution(c.Request().Context(), requested)
-	if ok {
-		enrichRequestLogEntryWithRequestedModel(c, requested)
-	} else {
-		var err error
-		resolution, err = resolveAndStoreRequestModelResolution(c, s.provider, s.modelResolver, nil, model, "")
-		if err != nil {
-			return nil, err
-		}
+	resolution, err := resolveAndStoreRequestModelResolutionWithOptions(
+		c, s.provider, s.modelResolver, nil, model, "",
+		gateway.ResolveRequestModelOptions{AllowUnlisted: true},
+	)
+	if err != nil {
+		return nil, err
 	}
 	workflow, err := translatedWorkflowForRequest(c, resolution, s.workflowPolicyResolver)
 	if err != nil {
@@ -197,53 +192,6 @@ func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model str
 	}
 	storeWorkflow(c, workflow)
 	return workflow, nil
-}
-
-// providerNamesByType lists configured provider instances of one type; the
-// provider router implements it.
-type providerNamesByType interface {
-	ProviderNamesForType(providerType string) []string
-}
-
-// unlistedJevResolution routes a model the catalog does not list to a jev
-// provider. TypeSafe lists only its aliases, yet accepts every versioned ID
-// (jev-1.13.0) in the model field, so a pinned version must work without
-// being declared first. The provider is the one the model names
-// (jev/jev-1.13.0, kev/...), or for a bare name the only jev provider
-// configured; virtual models apply first, so one can pin a version too. It
-// is checked before the regular resolution, which would refresh the
-// provider's model list on every such request; the upstream reports a name
-// it rejects.
-func (s *translatedInferenceService) unlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
-	selector, aliasApplied, err := gateway.ResolveExecutionSelector(ctx, s.provider, s.modelResolver, requested)
-	if err != nil || selector.Model == "" || s.provider.Supports(selector.QualifiedModel()) {
-		return nil, false
-	}
-	providerName := ""
-	switch named, _ := s.provider.(core.ProviderNameTypeResolver); {
-	case selector.Provider == "":
-		if lister, ok := s.provider.(providerNamesByType); ok {
-			if names := lister.ProviderNamesForType(jevProviderType); len(names) == 1 {
-				providerName = names[0]
-			}
-		}
-	case named != nil && named.GetProviderTypeForName(selector.Provider) == jevProviderType:
-		providerName = selector.Provider
-	case selector.Provider == jevProviderType:
-		if byType, ok := s.provider.(core.ProviderTypeNameResolver); ok {
-			providerName = byType.GetProviderNameForType(jevProviderType)
-		}
-	}
-	if strings.TrimSpace(providerName) == "" {
-		return nil, false
-	}
-	return &core.RequestModelResolution{
-		Requested:        requested,
-		ResolvedSelector: core.ModelSelector{Provider: providerName, Model: selector.Model},
-		ProviderType:     jevProviderType,
-		ProviderName:     providerName,
-		AliasApplied:     aliasApplied,
-	}, true
 }
 
 // modelCatalog describes single catalog models; the provider router

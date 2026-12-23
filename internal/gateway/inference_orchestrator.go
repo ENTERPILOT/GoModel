@@ -120,7 +120,9 @@ type ExecutionMeta struct {
 	ProviderName  string
 	Model         string
 	FailoverModel string
+	ExecutedModel string
 	UsedFailover  bool
+	Synthetic     bool
 }
 
 // ChatCompletionResult is the non-streaming chat completion result.
@@ -132,6 +134,18 @@ type ChatCompletionResult struct {
 // ResponsesResult is the non-streaming Responses API result.
 type ResponsesResult struct {
 	Response *core.ResponsesResponse
+	Meta     ExecutionMeta
+}
+
+// ResponseInputTokensResult is the Responses input_tokens utility result.
+type ResponseInputTokensResult struct {
+	Response *core.ResponseInputTokensResponse
+	Meta     ExecutionMeta
+}
+
+// ResponseCompactResult is the Responses compact utility result.
+type ResponseCompactResult struct {
+	Response *core.ResponseCompactResponse
 	Meta     ExecutionMeta
 }
 

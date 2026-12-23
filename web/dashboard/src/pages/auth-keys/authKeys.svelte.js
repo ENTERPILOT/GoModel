@@ -14,16 +14,19 @@ import { createCopyState } from "$lib/utils/clipboard.svelte.js";
 import { displayModelSelector } from "$lib/utils/modelSelectors.js";
 import { authKeyLabels } from "$lib/utils/authKeyLabels.js";
 import {
+  buildAPIAccess,
   buildCreateAuthKeyPayload,
   countInactiveAuthKeys,
   listedAuthKeys,
   defaultAuthKeyForm,
   duplicateNameWarning,
   filterAuthKeys,
+  grantableAPIAccessGroups,
   parseAuthKeyAllowedModels,
   parseAuthKeyLabels,
   retentionDaysFromConfig,
   sortAuthKeys,
+  splitAPIAccess,
 } from "./authKeysLogic.js";
 
 function emptyNameEditor() {
@@ -36,6 +39,22 @@ function emptyLabelsEditor() {
 
 function emptyAllowedModelsEditor() {
   return { open: false, id: "", name: "", value: [], submitting: false, error: "" };
+}
+
+function emptyAPIAccessEditor() {
+  return {
+    open: false,
+    id: "",
+    name: "",
+    held: [],
+    // The lists of the user paths the key is under, which bound it too.
+    limits: [],
+    groups: [],
+    patterns: "",
+    grants: {},
+    submitting: false,
+    error: "",
+  };
 }
 
 class AuthKeysStore {
@@ -82,9 +101,18 @@ class AuthKeysStore {
   formSubmitting = $state(false);
   issuedValue = $state("");
   deactivatingID = $state("");
-  dashboardAccessID = $state("");
-  passthroughAccessID = $state("");
   form = $state(defaultAuthKeyForm());
+  // What the credential may put in the new key's API access. Handing out the
+  // admin group needs keys:grant_access over the key's path (an empty path
+  // lands on the keys:write root); passthrough reaches the whole provider
+  // account, so it needs both permissions over the whole gateway.
+  formGrants = $derived({
+    onPath: access.allows(
+      normalizeScopePath(this.form.user_path) || access.defaultPath("/", "keys:write"),
+      "keys:grant_access",
+    ),
+    global: access.canGlobally("keys:write") && access.canGlobally("keys:grant_access"),
+  });
   // Non-blocking: a name already in use is allowed, the form only says so.
   formNameWarning = $derived(duplicateNameWarning(this.keys, this.form.name));
   nameEditor = $state(emptyNameEditor());
@@ -93,6 +121,7 @@ class AuthKeysStore {
   );
   labelsEditor = $state(emptyLabelsEditor());
   allowedModelsEditor = $state(emptyAllowedModelsEditor());
+  apiAccessEditor = $state(emptyAPIAccessEditor());
 
   copyState = createCopyState({ logPrefix: "Failed to copy auth key:" });
 
@@ -214,15 +243,10 @@ class AuthKeysStore {
       this.error = m.access_scope_path_outside({ root: access.scopeFor("keys:write") });
       return;
     }
-    // A flag ticked for a path the credential may grant on stays set when
-    // the path changes to one it may not, where its checkbox is hidden: drop
-    // it rather than send a request the server refuses.
-    if (!access.allows(userPath || access.defaultPath("/", "keys:write"), "keys:grant_access")) {
-      this.form.dashboard_access = false;
-    }
-    if (!access.canGlobally("keys:write") || !access.canGlobally("keys:grant_access")) {
-      this.form.passthrough_access = false;
-    }
+    // A group ticked for a path the credential may grant on stays ticked
+    // when the path changes to one it may not, where its checkbox is hidden:
+    // drop it rather than send a request the server refuses.
+    this.form.api_access_groups = grantableAPIAccessGroups(this.form.api_access_groups, [], this.formGrants);
     const built = buildCreateAuthKeyPayload(this.form);
     if (built.error) {
       this.error = built.error;
@@ -465,73 +489,91 @@ class AuthKeysStore {
     }
   }
 
-  async toggleDashboardAccess(key) {
-    if (!key || !key.active || this.dashboardAccessID) {
+  openAPIAccessEditor(key) {
+    if (!key || this.apiAccessEditor.submitting) {
       return;
     }
-    this.dashboardAccessID = key.id;
-    try {
-      await this.updateKeyAccess(key, "dashboard_access", "dashboard-access", {
-        failed: m.api_keys_access_update_failed(),
-        granted: m.api_keys_access_granted({ name: this.displayName(key) }),
-        revoked: m.api_keys_access_revoked({ name: this.displayName(key) }),
-      });
-    } finally {
-      this.dashboardAccessID = "";
-    }
-  }
-
-  async togglePassthroughAccess(key) {
-    if (!key || !key.active || this.passthroughAccessID) {
-      return;
-    }
-    this.passthroughAccessID = key.id;
-    try {
-      await this.updateKeyAccess(key, "passthrough_access", "passthrough-access", {
-        failed: m.api_keys_passthrough_update_failed(),
-        granted: m.api_keys_passthrough_granted({ name: this.displayName(key) }),
-        revoked: m.api_keys_passthrough_revoked({ name: this.displayName(key) }),
-      });
-    } finally {
-      this.passthroughAccessID = "";
-    }
-  }
-
-  // updateKeyAccess flips one boolean access field of key through its
-  // PUT /admin/auth-keys/{id}/{endpoint} route.
-  async updateKeyAccess(key, field, endpoint, messages) {
-    const grant = !key[field];
-    const outcome = await sendAdminMutation(
-      "/admin/auth-keys/" + encodeURIComponent(key.id) + "/" + endpoint,
-      "PUT",
-      { [field]: grant },
-      {
-        label: "update API key " + endpoint,
-        errorFallback: messages.failed,
-        unavailableMessage: m.api_keys_feature_unavailable(),
+    const held = key.api_access || [];
+    // Adding or removing the admin group, and removing passthrough, need
+    // keys:grant_access over the key's path; adding passthrough needs both
+    // permissions over the whole gateway.
+    const onPath = access.allowsListed(key.user_path, "keys:grant_access");
+    this.apiAccessEditor = {
+      ...emptyAPIAccessEditor(),
+      ...splitAPIAccess(held),
+      open: true,
+      id: key.id,
+      name: this.displayName(key),
+      held,
+      limits: key.api_access_limits || [],
+      grants: {
+        onPath,
+        global: onPath && access.canAttemptGlobally("keys:write") && access.canAttemptGlobally("keys:grant_access"),
       },
-    );
-    if (outcome.status === "stale") {
+    };
+  }
+
+  closeAPIAccessEditor() {
+    if (!this.apiAccessEditor.open || this.apiAccessEditor.submitting) {
       return;
     }
-    if (outcome.status === "unavailable") {
-      this.available = false;
-      flash.error(outcome.error);
+    this.apiAccessEditor = emptyAPIAccessEditor();
+  }
+
+  async submitAPIAccessEditor() {
+    const editor = this.apiAccessEditor;
+    if (!editor.open || editor.submitting || !editor.id) {
       return;
     }
-    if (outcome.status === "error") {
-      if (outcome.result && outcome.result.status !== 401) {
-        console.error(
-          "Failed to update auth key " + endpoint + ":",
-          outcome.result.status,
-          outcome.error,
-        );
+    const built = buildAPIAccess(editor.groups, editor.patterns);
+    if (built.error) {
+      editor.error = built.error;
+      return;
+    }
+    editor.submitting = true;
+    editor.error = "";
+
+    try {
+      const outcome = await sendAdminMutation(
+        "/admin/auth-keys/" + encodeURIComponent(editor.id) + "/api-access",
+        "PUT",
+        // The list is replaced as a whole: the one this editor opened with
+        // goes along, so the save is refused instead of bringing back an
+        // entry someone else removed in the meantime.
+        { api_access: built.access, expected_api_access: editor.held },
+        {
+          label: "update API key API access",
+          errorFallback: m.api_keys_api_access_update_failed(),
+          unavailableMessage: m.api_keys_feature_unavailable(),
+        },
+      );
+      if (outcome.status === "stale") {
+        return;
       }
-      flash.error(outcome.error);
-      return;
+      if (outcome.status === "unavailable") {
+        this.available = false;
+        editor.error = outcome.error;
+        return;
+      }
+      if (outcome.status === "error") {
+        if (outcome.result && outcome.result.status === 409) {
+          editor.error = m.api_keys_api_access_changed();
+          void this.fetchKeys();
+          return;
+        }
+        editor.error = outcome.error;
+        if (outcome.result && outcome.result.status !== 401) {
+          console.error("Failed to update auth key API access:", outcome.result.status, editor.error);
+        }
+        return;
+      }
+      flash.success(m.api_keys_api_access_updated({ name: editor.name }));
+      editor.submitting = false;
+      this.closeAPIAccessEditor();
+      void this.fetchKeys();
+    } finally {
+      editor.submitting = false;
     }
-    flash.success(grant ? messages.granted : messages.revoked);
-    void this.fetchKeys();
   }
 
   async deactivateKey(key) {

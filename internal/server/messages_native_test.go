@@ -163,8 +163,9 @@ func TestMessages_NativeNonStreamingBodyErrorIsNotLoggedAsServerError(t *testing
 		name string
 		cfg  *Config
 	}{
-		{name: "model interaction request logger", cfg: &Config{LogOnlyModelInteractions: true}},
-		{name: "default request logger"},
+		{name: "access log disabled"},
+		{name: "model interaction request logger", cfg: &Config{AccessLogEnabled: true, LogOnlyModelInteractions: true}},
+		{name: "default request logger", cfg: &Config{AccessLogEnabled: true}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

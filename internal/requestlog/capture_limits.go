@@ -4,8 +4,9 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/enterpilot/gomodel/internal/storage/sqlutil"
 )
 
 // Limits on the caller-controlled text one request log entry stores. The
@@ -50,7 +51,7 @@ const (
 // PostgreSQL rejects a NUL byte or an invalid sequence in a text column. A
 // value that is already clean and short is returned as it is.
 func boundedText(value string, limit int) string {
-	if len(value) <= limit && isStorableText(value) {
+	if len(value) <= limit && sqlutil.StorableText(value) {
 		return value
 	}
 	truncated := len(value) > limit
@@ -59,18 +60,12 @@ func boundedText(value string, limit int) string {
 		// the request.
 		value = value[:runeCut(value, limit)]
 	}
-	if !isStorableText(value) {
-		value = strings.ReplaceAll(strings.ToValidUTF8(value, "\uFFFD"), "\x00", "")
-	}
+	value = sqlutil.CleanText(value)
 	// Replacing an invalid byte can lengthen the value past the limit.
 	if !truncated && len(value) <= limit {
 		return value
 	}
 	return value[:runeCut(value, limit-len(captureTruncationMarker))] + captureTruncationMarker
-}
-
-func isStorableText(value string) bool {
-	return strings.IndexByte(value, 0) < 0 && utf8.ValidString(value)
 }
 
 // runeCut returns where to cut value so that at most limit bytes remain and

@@ -27,7 +27,7 @@
     proSavedValueText(usagePage.usageSummary, usagePage.usageMode),
   );
   const savedPercent = $derived(
-    proSavedPercentText(usagePage.usageSummary, usagePage.usageMode),
+    proSavedPercentText(usagePage.usageSummary, usagePage.usageMode, usagePage.filters),
   );
 </script>
 
@@ -82,7 +82,7 @@
       <div class="card-label">{m.usage_pro_saved()}</div>
       <div
         class="card-value pro-saved-value"
-        title={proSavedTitle(usagePage.usageSummary, usagePage.usageMode)}
+        title={proSavedTitle(usagePage.usageSummary, usagePage.usageMode, usagePage.filters)}
       >
         <span>{savedValue}</span>
         {#if savedPercent}

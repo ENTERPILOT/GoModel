@@ -99,7 +99,7 @@ func (e *LogEntry) withBodyDocuments() *LogEntry {
 
 // bsonBodyDocument is BodyDocument for BSON, which rejects a NUL byte in a
 // key: one such key would fail the entry's whole log batch. Keys lose their
-// NUL bytes, as PostgreSQL's storableJSON drops them. In valid JSON a NUL can
+// NUL bytes, as sqlutil.PostgresJSON drops them. In valid JSON a NUL can
 // only be the \u0000 escape, so raw bodies without one are not walked. A
 // body the gateway built, such as a streamed response rebuilt from its
 // events, is checked first and copied only when it holds such a key.

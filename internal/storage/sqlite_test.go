@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -98,10 +99,11 @@ func TestSQLiteTuningPragmas(t *testing.T) {
 		{pragma: "journal_mode", want: "wal"},
 		{pragma: "synchronous", want: "1"},
 		{pragma: "busy_timeout", want: "5000"},
-		{pragma: "cache_size", want: "-65536"},
-		{pragma: "mmap_size", want: "268435456"},
-		{pragma: "journal_size_limit", want: "67108864"},
+		{pragma: "cache_size", want: "-8192"},
+		{pragma: "mmap_size", want: "0"},
+		{pragma: "journal_size_limit", want: "16777216"},
 		{pragma: "analysis_limit", want: "100000"},
+		{pragma: "auto_vacuum", want: "2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.pragma, func(t *testing.T) {
@@ -143,4 +145,120 @@ func TestSQLiteMaintenanceAfterClose(t *testing.T) {
 
 	// Returns at once without touching the closed database or panicking.
 	assert.NotPanics(t, func() { StartMaintenance(store) })
+}
+
+func TestSQLiteLazyOpen(t *testing.T) {
+	t.Run("does not create file until first use", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "lazy.db")
+		store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+		require.NoError(t, err)
+
+		_, statErr := os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist, "NewSQLite should not open or create the database file eagerly")
+		assert.Equal(t, 0, store.DB().Stats().OpenConnections)
+
+		// Closing an unused handle leaves no file on disk.
+		require.NoError(t, store.Close())
+		_, statErr = os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("opens on first query with pragmas applied", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "lazy-open.db")
+		store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+		require.NoError(t, err)
+		defer store.Close()
+
+		_, statErr := os.Stat(dbPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+
+		var busyTimeout string
+		require.NoError(t, store.DB().QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout))
+		assert.Equal(t, "5000", busyTimeout)
+
+		_, statErr = os.Stat(dbPath)
+		require.NoError(t, statErr)
+	})
+}
+
+func TestSQLiteLazyOpenConcurrent(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lazy-concurrent.db")
+	store, err := NewSQLite(SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	defer store.Close()
+
+	hc, ok := store.(HealthChecker)
+	require.True(t, ok)
+
+	const goroutines = 8
+	errCh := make(chan error, goroutines*2)
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Go(func() {
+			if err := hc.Ping(context.Background()); err != nil {
+				errCh <- err
+				return
+			}
+			var v int
+			if err := store.DB().QueryRow("SELECT 1").Scan(&v); err != nil {
+				errCh <- err
+				return
+			}
+			assert.Equal(t, 1, v)
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+}
+
+func TestIsMemorySQLitePath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "bare memory", path: ":memory:", want: true},
+		{name: "bare memory with query", path: ":memory:?cache=shared", want: true},
+		{name: "file uri memory", path: "file::memory:", want: true},
+		{name: "file uri memory with query", path: "file::memory:?cache=shared", want: true},
+		{name: "uppercase file scheme memory", path: "FILE::memory:", want: true},
+		{name: "mixed case file scheme memory with query", path: "File::memory:?cache=shared", want: true},
+		{name: "mode=memory query param", path: "file:test.db?mode=memory&cache=shared", want: true},
+		{name: "mode=memory second query param", path: "file:memdb1?cache=shared&mode=memory", want: true},
+		{name: "filename containing mode=memory", path: "mode=memory.db", want: false},
+		{name: "path containing mode=memory dir", path: "/tmp/mode=memory/data.db", want: false},
+		{name: "file uri non-memory mode", path: "file:test.db?mode=rwc", want: false},
+		{name: "file uri memory prefix with extra path", path: "file::memory:/foo.db", want: false},
+		{name: "regular file path", path: "/tmp/gomodel.db", want: false},
+		{name: "empty path", path: "", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isMemorySQLitePath(tt.path))
+		})
+	}
+}
+
+func TestSQLiteFileMemoryURI(t *testing.T) {
+	store, err := NewSQLite(SQLiteConfig{Path: "file::memory:"})
+	require.NoError(t, err)
+	defer store.Close()
+
+	db := store.DB()
+	_, err = db.Exec(`CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO kv (k, v) VALUES ('hello', 'world')`)
+	require.NoError(t, err)
+
+	var got string
+	require.NoError(t, db.QueryRow(`SELECT v FROM kv WHERE k = 'hello'`).Scan(&got))
+	assert.Equal(t, "world", got)
+
+	stats := db.Stats()
+	assert.Equal(t, 1, stats.OpenConnections)
+	assert.Equal(t, int64(0), stats.MaxIdleTimeClosed)
 }
