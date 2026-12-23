@@ -445,6 +445,7 @@ func TestResolveMongoCompactFootprint(t *testing.T) {
 		wantOK        bool
 	}{
 		{name: "both available", before: 1000, beforeOK: true, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
+		{name: "both available prefers measured delta over larger bytesFreed", before: 1000, beforeOK: true, after: 700, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 700, wantReclaimed: 300, wantOK: true},
 		{name: "before unavailable after available", before: 0, beforeOK: false, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
 		{name: "before available after unavailable", before: 1000, beforeOK: true, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
 		{name: "both unavailable marks footprint unavailable", before: 0, beforeOK: false, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 0, wantAfter: 0, wantReclaimed: 600, wantOK: false},

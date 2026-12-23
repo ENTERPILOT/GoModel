@@ -133,14 +133,17 @@ func EnsureMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, rete
 			preserveName = existing.Name
 		}
 		if err := coll.Indexes().DropOne(ctx, existing.Name); err != nil && !isMongoCommandErrorCode(err, mongoIndexNotFoundCode) {
-			return fmt.Errorf("drop %s timestamp index %q: %w", coll.Name(), existing.Name, err)
+			after, stillThere, listErr := findMongoTimestampIndex(ctx, coll)
+			if listErr != nil || (stillThere && !after.hasCustomOptions()) {
+				return fmt.Errorf("drop %s timestamp index %q: %w", coll.Name(), existing.Name, err)
+			}
 		}
 		if err := createMongoTimestampIndex(ctx, coll, preserveName, wantTTL, wantSeconds); err != nil {
 			// Best-effort restore of the previous index so the collection is
 			// not left without a timestamp/retention index on failure.
 			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			if _, foundAfter, listErr := findMongoTimestampIndex(restoreCtx, coll); listErr == nil && foundAfter {
+			if after, foundAfter, listErr := findMongoTimestampIndex(restoreCtx, coll); listErr == nil && foundAfter && !after.hasCustomOptions() {
 				return err
 			}
 			if restoreErr := restoreMongoTimestampIndex(restoreCtx, coll, existing); restoreErr != nil {

@@ -444,7 +444,7 @@ func resolveMongoCompactFootprint(before int64, beforeOK bool, after int64, afte
 	freed := max(bytesFreed, 0)
 	switch {
 	case beforeOK && afterOK:
-		return before, after, max(before-after, freed), true
+		return before, after, max(before-after, 0), true
 	case !beforeOK && afterOK:
 		return after + freed, after, freed, true
 	case beforeOK && !afterOK:
