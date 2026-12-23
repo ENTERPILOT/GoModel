@@ -77,6 +77,7 @@ support, not every individual model capability exposed by an upstream provider.
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
+| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo chat parameters](https://kunavo.com/docs/chat#parameters) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
@@ -220,6 +221,20 @@ support, not every individual model capability exposed by an upstream provider.
   operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
   hosted MCP server can be exposed with `mcp.provider_servers` (see
   [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
+- **Kunavo** — set `KUNAVO_API_KEY` to an inference key. `KUNAVO_BASE_URL`
+  defaults to `https://api.kunavo.com/v1`. For model discovery, request
+  `GET {base_url}/models` at the configured upstream with its inference key.
+  In Kunavo's catalog, choose the exact `id` where `kunavo.endpoint` is
+  `chat`. GoModel's own `/v1/models` exposes this as `chat` in `metadata.modes`.
+  Discovery skips Kunavo media entries and accepts entries marked `embedding`.
+  Custom endpoints may return plain OpenAI records without either field.
+  GoModel retains their IDs without assigning modes. Check the custom
+  endpoint's documentation for supported operations before using those IDs.
+  Chat completions and Responses use their respective upstream endpoints
+  and support streaming. For Responses, omit `background` or set it to `false` or `null`.
+  GoModel rejects other values and different capitalization of the field name
+  before dispatch. This adapter cannot retrieve or cancel background jobs.
+  This provider does not support passthrough.
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token
   pricing from the live `/v1/models` catalog, including routing presets such as
