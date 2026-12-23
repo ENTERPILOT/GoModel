@@ -57,8 +57,12 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 		}
 		models = append(models, upstream.Data...)
 		cursor := strings.TrimSpace(upstream.Pagination.NextCursor)
-		if !upstream.Pagination.HasMore || cursor == "" || seen[cursor] {
+		if !upstream.Pagination.HasMore {
 			break
+		}
+		if cursor == "" || seen[cursor] {
+			return nil, core.NewProviderError("imagineart", http.StatusBadGateway,
+				"ImagineArt models listing returned an unusable continuation cursor", nil)
 		}
 		if page == maxModelPages-1 {
 			return nil, core.NewProviderError("imagineart", http.StatusBadGateway,

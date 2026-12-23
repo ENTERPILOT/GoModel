@@ -2,7 +2,6 @@ package imagineart
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -276,4 +275,38 @@ func TestListModelsStopsAtPageCap(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not end within")
 	assert.Len(t, capture.All(), maxModelPages)
+}
+
+// A page that claims more results but gives no usable way to reach them is
+// a broken catalog, not a complete one: returning the partial list would
+// replace the registry inventory with a truncated set.
+func TestListModelsErrorsOnUnusableCursor(t *testing.T) {
+	for name, firstPage := range map[string]string{
+		"blank cursor": `{"status":"success","data":[
+			{"id":"imagineart-2.0","type":"image","name":"ImagineArt 2.0","maker":"ImagineArt"}
+		],"pagination":{"limit":1,"has_more":true,"next_cursor":""}}`,
+		"repeated cursor": `{"status":"success","data":[
+			{"id":"imagineart-2.0","type":"image","name":"ImagineArt 2.0","maker":"ImagineArt"}
+		],"pagination":{"limit":1,"has_more":true,"next_cursor":"page-2"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+				"/models": func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if r.URL.Query().Get("cursor") == "page-2" {
+						_, _ = io.WriteString(w, `{"status":"success","data":[
+							{"id":"imagineart-frame-1.0","type":"video","name":"Frame 1.0","maker":"ImagineArt"}
+						],"pagination":{"limit":1,"has_more":true,"next_cursor":"page-2"}}`)
+						return
+					}
+					_, _ = io.WriteString(w, firstPage)
+				},
+			})
+			provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+			_, err := provider.ListModels(context.Background())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "continuation cursor")
+		})
+	}
 }
