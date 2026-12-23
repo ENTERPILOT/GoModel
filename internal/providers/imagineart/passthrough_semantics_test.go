@@ -32,3 +32,25 @@ func TestPassthroughSemanticEnricher(t *testing.T) {
 		assert.Equal(t, "/p/imagineart"+endpoint, info.RequestLogPath, "endpoint %q", endpoint)
 	}
 }
+
+// Only the generation submissions act on the model the body names. The
+// status read is addressed by job id, so a model field added to it must not
+// narrow authorization to a model grant; the catalog and pricing routes are
+// account-scoped the same way.
+func TestPassthroughSemanticEnricherRequiresProviderAccessOffGeneration(t *testing.T) {
+	tests := map[string]bool{
+		"/image/generate":               false,
+		"/video/generate":               false,
+		"/generations/job-1/status":     true,
+		"/models":                       true,
+		"/cost":                         true,
+		"/generations/job-1/status?x=1": true,
+	}
+	for endpoint, want := range tests {
+		info := passthroughSemanticEnricher.Enrich(nil, nil, &core.PassthroughRouteInfo{
+			Provider: "imagineart", RawEndpoint: endpoint, NormalizedEndpoint: endpoint, Model: "some-model",
+		})
+		require.NotNil(t, info, "endpoint %q", endpoint)
+		assert.Equal(t, want, info.RequiresProviderAccess, "endpoint %q", endpoint)
+	}
+}
