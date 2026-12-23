@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   clampConversationPanelWidth,
+  conversationCanFollowScroll,
   conversationMessageNavigationTarget,
   conversationOpensFullscreen,
   conversationPanelBounds,
@@ -68,4 +69,13 @@ test("the drawer opens fullscreen only on phone-width viewports", () => {
   assert.equal(conversationOpensFullscreen(769), false);
   assert.equal(conversationOpensFullscreen(1440), false);
   assert.equal(conversationOpensFullscreen(undefined), true);
+});
+
+test("live follow respects a reader's scroll before and after its event", () => {
+  assert.equal(conversationCanFollowScroll(true, null, 0), true);
+  assert.equal(conversationCanFollowScroll(true, 300, 300), true);
+  assert.equal(conversationCanFollowScroll(true, 300.5, 301), true);
+  assert.equal(conversationCanFollowScroll(false, 80, 80), false);
+  assert.equal(conversationCanFollowScroll(true, 300, 80), false);
+  assert.equal(conversationCanFollowScroll(false, 300, 300), false);
 });

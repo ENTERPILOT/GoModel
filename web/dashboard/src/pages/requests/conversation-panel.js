@@ -59,6 +59,13 @@ export function conversationMessageNavigationTarget(
   };
 }
 
+// A scroll event may not have reached the store when a queued follow frame
+// executes. Honor the live scroll position too (allow fractional rounding).
+export function conversationCanFollowScroll(pinned, observedScrollTop, scrollTop) {
+  return pinned && (observedScrollTop === null ||
+    Math.abs(scrollTop - observedScrollTop) <= 1);
+}
+
 function finite(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
