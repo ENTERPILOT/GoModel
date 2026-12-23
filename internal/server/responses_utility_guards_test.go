@@ -419,7 +419,7 @@ func TestResponsesUtility_FailoverAndForeignExtraContentSanitization(t *testing.
 				require.NoError(t, err)
 				f.handler.rateLimiter = limiter
 
-				body := `{"model":"resilient-gpt","input":[{"type":"message","role":"user","content":"hi","extra_content":{"google":{"thought_signature":"sig"}}}],"max_output_tokens":32000,"reasoning":{"effort":"high"}}`
+				body := `{"model":"resilient-gpt","input":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAA-primary"},{"type":"message","role":"user","content":"hi","extra_content":{"google":{"thought_signature":"sig"}}}],"max_output_tokens":32000,"reasoning":{"effort":"high"}}`
 				rec := f.post(t, "/capped", path, body)
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -429,10 +429,14 @@ func TestResponsesUtility_FailoverAndForeignExtraContentSanitization(t *testing.
 				assert.Equal(t, "low", object(t, sent, "reasoning")["effort"])
 				items, ok := sent["input"].([]any)
 				require.True(t, ok)
-				require.Len(t, items, 1)
-				firstItem, ok := items[0].(map[string]any)
+				require.Len(t, items, 2)
+				reasoningItem, ok := items[0].(map[string]any)
 				require.True(t, ok)
-				assert.NotContains(t, firstItem, "extra_content")
+				assert.NotContains(t, reasoningItem, "encrypted_content", "cross-provider utility failover must strip foreign encrypted_content")
+				assert.Contains(t, reasoningItem, "summary")
+				messageItem, ok := items[1].(map[string]any)
+				require.True(t, ok)
+				assert.NotContains(t, messageItem, "extra_content")
 			})
 		}
 	})

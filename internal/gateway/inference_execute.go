@@ -720,7 +720,9 @@ func executeResponsesUtility[Resp any](
 		},
 		eligible,
 		func(selector core.ModelSelector, providerType, providerName string) (utilityReply, string, error) {
-			reply, err := call(core.WithIdempotencyKey(ctx, ""), CloneResponsesRequestForSelector(req, selector), providerName)
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(primaryName, primaryType, providerName, providerType))
+			reply, err := call(failoverCtx, CloneResponsesRequestForSelector(req, selector), providerName)
 			if err != nil {
 				return utilityReply{}, "", err
 			}
