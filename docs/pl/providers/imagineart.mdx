@@ -5,34 +5,72 @@ icon: "image"
 keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0"]
 ---
 
-[ImagineArt](https://www.imagine.art/api) generuje obrazy i wideo z promptu tekstowego. GoModel ma dedykowany typ providera `imagineart`.
+[ImagineArt](https://www.imagine.art/api) generuje obrazy i wideo z promptu
+tekstowego. GoModel ma dedykowany typ providera `imagineart`.
 
-To provider wyłącznie obrazowy. `/v1/images/generations` jest do niego kierowane; czat, `/responses` i `/v1/embeddings` zwracają `invalid_request_error`. Generowanie wideo działa przez natywną powierzchnię poniżej.
+To provider wyłącznie obrazowy. `/v1/images/generations` jest do niego
+kierowane; czat, `/v1/responses` i `/v1/embeddings` zwracają
+`invalid_request_error`, ponieważ ImagineArt nie ma takich endpointów.
+Generowanie wideo nie ma jeszcze w GoModel endpointu zgodnego z OpenAI, więc
+działa przez natywną powierzchnię poniżej.
 
-## Configure
+## Konfiguracja
 
 ```bash
-IMAGINEART_API_KEY=<redacted>
+IMAGINEART_API_KEY=...
 GOMODEL_MASTER_KEY=change-me
 ```
 
-`IMAGINEART_BASE_URL` defaults to `https://api.imagine.art/v1`.
+`IMAGINEART_BASE_URL` jest opcjonalne i domyślnie wynosi
+`https://api.imagine.art/v1`.
+
+## Generowanie obrazu
 
 ```bash
 curl -s http://localhost:8080/v1/images/generations \
-  -H "Authorization: Bearer <redacted>" \
+  -H "Authorization: Bearer ..." \
   -H "Content-Type: application/json" \
   -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
 ```
 
-`size` maps to the closest `aspect_ratio`; native inputs (`aspect_ratio`,
-`style`, `resolution`, `image_urls`) pass through verbatim. `n` submits one
-generation per image. `response_format` must be `url`; `quality` is not
-supported. Output URLs are signed and expire.
+Generacje ImagineArt są asynchroniczne: provider wysyła zadanie i odpytuje je
+do zakończenia, a następnie zwraca podpisany URL wyniku w zwykłej kopercie
+OpenAI. URL-e wyników są podpisane i wygasają, więc warto pobrać to, co ma
+zostać zachowane.
 
-Video and other native routes are reachable through passthrough at
-`/p/imagineart/...` after opting in with
-`ENABLED_PASSTHROUGH_PROVIDERS=...,imagineart`:
-`POST /p/imagineart/video/generate`,
-`GET /p/imagineart/generations/{id}/status`,
-`GET /p/imagineart/models`, `GET /p/imagineart/cost`.
+- `size` jest tłumaczone na najbliższe `aspect_ratio` akceptowane przez
+  każdy model obrazowy (`1792x1024` staje się `16:9`). Jako `size` działa też
+  ciąg proporcji, np. `"3:4"`; proporcje akceptowane tylko przez niektóre
+  modele, np. `4:5`, są tłumaczone na najbliższą wspólną. Aby użyć proporcji
+  właściwej dla modelu, wyślij samo `aspect_ratio`.
+- Natywne dane wejściowe modelu przechodzą bez zmian: wyślij `aspect_ratio`,
+  `style` (ImagineArt 1.5 i 1.5 Pro), `resolution` lub `image_urls` (modele
+  edycji) jako dodatkowe pola, a dotrą do modelu bez zmian. Każdy model
+  deklaruje własne dane wejściowe, wymienione przez upstream `GET /v1/models`.
+- `n` wysyła jedną generację na każdy żądany obraz.
+- `response_format` musi być `url` (domyślne); ImagineArt nie zwraca base64
+  w treści odpowiedzi. `quality` nie jest obsługiwane.
+
+## Modele
+
+`GET /v1/models` raportuje katalog ImagineArt na żywo. Modele obrazowe mają
+tryb `image_generation`; modele wideo pozostają na liście bez trybu, ponieważ
+dostęp do nich odbywa się przez passthrough.
+
+## Natywne endpointy
+
+Trasy ImagineArt bez odpowiednika OpenAI są dostępne przez
+[passthrough](/pl/features/passthrough-api) pod `/p/imagineart/...`, po
+włączeniu ich przez operatora:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,...,imagineart
+```
+
+| Trasa | Co dodaje |
+| --- | --- |
+| `POST /p/imagineart/video/generate` | Wyślij zadanie generowania wideo |
+| `POST /p/imagineart/image/generate` | Wyślij zadanie obrazu bez czekania na nie |
+| `GET /p/imagineart/generations/{id}/status` | Odpytaj zadanie generacji |
+| `GET /p/imagineart/models` | Natywny katalog modeli z danymi wejściowymi każdego modelu |
+| `GET /p/imagineart/cost` | Natywne ceny każdego modelu |

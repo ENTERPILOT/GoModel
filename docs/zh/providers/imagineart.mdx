@@ -5,34 +5,67 @@ icon: "image"
 keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0"]
 ---
 
-[ImagineArt](https://www.imagine.art/api) 根据文本提示生成图像和视频。GoModel 为此提供了专用的 `imagineart` 提供商类型。
+[ImagineArt](https://www.imagine.art/api) 根据文本提示生成图像和视频。GoModel
+为此提供了专用的 `imagineart` 提供商类型。
 
-它是一个图像提供商。`/v1/images/generations` 会路由到它；聊天、`/responses` 和 `/v1/embeddings` 返回 `invalid_request_error`。视频生成走下面的原生接口。
+它是一个图像提供商。`/v1/images/generations` 会路由到它；聊天、`/v1/responses`
+和 `/v1/embeddings` 返回 `invalid_request_error`，因为 ImagineArt 没有这些
+端点。视频生成在 GoModel 中还没有 OpenAI 兼容端点，因此走下面的原生接口。
 
-## Configure
+## 配置
 
 ```bash
-IMAGINEART_API_KEY=<redacted>
+IMAGINEART_API_KEY=...
 GOMODEL_MASTER_KEY=change-me
 ```
 
-`IMAGINEART_BASE_URL` defaults to `https://api.imagine.art/v1`.
+`IMAGINEART_BASE_URL` 是可选的，默认为 `https://api.imagine.art/v1`。
+
+## 生成图像
 
 ```bash
 curl -s http://localhost:8080/v1/images/generations \
-  -H "Authorization: Bearer <redacted>" \
+  -H "Authorization: Bearer ..." \
   -H "Content-Type: application/json" \
   -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
 ```
 
-`size` maps to the closest `aspect_ratio`; native inputs (`aspect_ratio`,
-`style`, `resolution`, `image_urls`) pass through verbatim. `n` submits one
-generation per image. `response_format` must be `url`; `quality` is not
-supported. Output URLs are signed and expire.
+ImagineArt 的生成是异步的：提供商提交任务并轮询直到完成，然后在通常的
+OpenAI 响应结构中返回签名后的输出 URL。输出 URL 带签名且会过期，请下载需要
+保留的内容。
 
-Video and other native routes are reachable through passthrough at
-`/p/imagineart/...` after opting in with
-`ENABLED_PASSTHROUGH_PROVIDERS=...,imagineart`:
-`POST /p/imagineart/video/generate`,
-`GET /p/imagineart/generations/{id}/status`,
-`GET /p/imagineart/models`, `GET /p/imagineart/cost`.
+- `size` 会转换为所有图像模型都接受的最接近的 `aspect_ratio`（`1792x1024`
+  变为 `16:9`）。比例字符串（例如 `"3:4"`）也可以作为 `size`；只有部分模型
+  接受的比例（例如 `4:5`）会转换为最接近的通用比例。如需使用某个模型特有
+  的比例，请直接发送 `aspect_ratio`。
+- 原生模型输入会原样传递：将 `aspect_ratio`、`style`（ImagineArt 1.5 和
+  1.5 Pro）、`resolution` 或 `image_urls`（编辑模型）作为额外字段发送，它们
+  会原样到达模型。每个模型都声明自己的输入，上游 `GET /v1/models` 会列出
+  这些输入。
+- `n` 会为每张请求的图像提交一次生成。
+- `response_format` 必须是 `url`（默认值）；ImagineArt 不返回内联 base64。
+  不支持 `quality`。
+
+## 模型
+
+`GET /v1/models` 返回 ImagineArt 的实时目录。图像模型带有
+`image_generation` 模式；视频模型仍会列出但没有模式，因为它们通过直通接口
+访问。
+
+## 原生端点
+
+没有 OpenAI 对应项的 ImagineArt 路由可通过
+[直通接口](/zh/features/passthrough-api) 在 `/p/imagineart/...` 下访问，前提是
+运维人员已启用：
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,...,imagineart
+```
+
+| 路由 | 用途 |
+| --- | --- |
+| `POST /p/imagineart/video/generate` | 提交视频生成任务 |
+| `POST /p/imagineart/image/generate` | 提交图像任务而不等待其完成 |
+| `GET /p/imagineart/generations/{id}/status` | 轮询生成任务 |
+| `GET /p/imagineart/models` | 原生模型目录，含每个模型的输入 |
+| `GET /p/imagineart/cost` | 每个模型的原生价格 |

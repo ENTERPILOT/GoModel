@@ -3,6 +3,7 @@ package imagineart
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -11,9 +12,15 @@ import (
 )
 
 // modelsResponse mirrors ImagineArt's GET /models payload: an envelope whose
-// data entries describe each generation model and the inputs it accepts.
+// data entries describe each generation model and the inputs it accepts. The
+// catalog is cursor-paginated (20 per page by default), with the continuation
+// in pagination.next_cursor while pagination.has_more is true.
 type modelsResponse struct {
-	Data []modelInfo `json:"data"`
+	Data       []modelInfo `json:"data"`
+	Pagination struct {
+		HasMore    bool   `json:"has_more"`
+		NextCursor string `json:"next_cursor"`
+	} `json:"pagination"`
 }
 
 type modelInfo struct {
@@ -29,14 +36,26 @@ type modelInfo struct {
 // a mode, since the gateway has no video endpoint and they are reached
 // through native passthrough instead.
 func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
-	var upstream modelsResponse
-	if err := p.client.Do(ctx, llmclient.Request{
-		Method:   http.MethodGet,
-		Endpoint: "/models",
-	}, &upstream); err != nil {
-		return nil, err
+	var models []modelInfo
+	endpoint := "/models"
+	seen := map[string]bool{}
+	for {
+		var upstream modelsResponse
+		if err := p.client.Do(ctx, llmclient.Request{
+			Method:   http.MethodGet,
+			Endpoint: endpoint,
+		}, &upstream); err != nil {
+			return nil, err
+		}
+		models = append(models, upstream.Data...)
+		cursor := strings.TrimSpace(upstream.Pagination.NextCursor)
+		if !upstream.Pagination.HasMore || cursor == "" || seen[cursor] {
+			break
+		}
+		seen[cursor] = true
+		endpoint = "/models?cursor=" + url.QueryEscape(cursor)
 	}
-	return providers.ModelList(upstream.Data, modelInfo.toCore), nil
+	return providers.ModelList(models, modelInfo.toCore), nil
 }
 
 func (m modelInfo) toCore() core.Model {

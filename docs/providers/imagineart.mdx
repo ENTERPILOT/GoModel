@@ -9,14 +9,14 @@ keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0
 text prompt. GoModel has a dedicated `imagineart` provider type for it.
 
 It is an image provider. `/v1/images/generations` routes to it; chat,
-`/responses`, and `/v1/embeddings` return `invalid_request_error`, because
+`/v1/responses`, and `/v1/embeddings` return `invalid_request_error`, because
 ImagineArt has no such endpoints. Video generation has no OpenAI-compatible
 endpoint in GoModel yet, so it stays on the native surface below.
 
 ## Configure
 
 ```bash
-IMAGINEART_API_KEY=<redacted>
+IMAGINEART_API_KEY=...
 GOMODEL_MASTER_KEY=change-me
 ```
 
@@ -27,7 +27,7 @@ GOMODEL_MASTER_KEY=change-me
 
 ```bash
 curl -s http://localhost:8080/v1/images/generations \
-  -H "Authorization: Bearer <redacted>" \
+  -H "Authorization: Bearer ..." \
   -H "Content-Type: application/json" \
   -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
 ```
@@ -37,9 +37,11 @@ polls it to completion, then returns the signed output URL in the usual
 OpenAI envelope. Output URLs are signed and expire, so download what you
 want to keep.
 
-- `size` is translated to the closest `aspect_ratio` the image models
-  accept (`1792x1024` becomes `16:9`). A ratio string such as `"4:5"` also
-  works as `size`.
+- `size` is translated to the closest `aspect_ratio` every image model
+  accepts (`1792x1024` becomes `16:9`). A ratio string such as `"3:4"` also
+  works as `size`; ratios only some models accept, such as `4:5`, are
+  translated to the closest shared one. To use a model-specific ratio, send
+  `aspect_ratio` itself.
 - Native model inputs pass through verbatim: send `aspect_ratio`, `style`
   (ImagineArt 1.5 and 1.5 Pro), `resolution`, or `image_urls` (edit models)
   as extra fields and they reach the model unchanged. Each model declares

@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/providertest"
 )
 
@@ -150,9 +152,101 @@ func TestUnsupportedCapabilities_ReturnInvalidRequestErrors(t *testing.T) {
 func TestAspectRatioForSize(t *testing.T) {
 	assert.Equal(t, "", aspectRatioForSize(""))
 	assert.Equal(t, "", aspectRatioForSize("auto"))
-	assert.Equal(t, "4:5", aspectRatioForSize("4:5"))
+	assert.Equal(t, "3:4", aspectRatioForSize("4:5"), "4:5 is rejected by some models, so size translation stays in the shared set")
+	assert.Equal(t, "16:9", aspectRatioForSize("2560x1080"), "21:9 is rejected by some models")
+	assert.Equal(t, "3:4", aspectRatioForSize("1024x1280"))
 	assert.Equal(t, "1:1", aspectRatioForSize("1024x1024"))
 	assert.Equal(t, "16:9", aspectRatioForSize("1792x1024"))
 	assert.Equal(t, "9:16", aspectRatioForSize("1024x1792"))
 	assert.Equal(t, "", aspectRatioForSize("wide"))
+}
+
+// A job's submission and polls must stay on one account's key even when
+// several keys rotate; rotation spreads independent jobs instead.
+func TestCreateImagePinsOneKeyPerJob(t *testing.T) {
+	var jobs atomic.Int32
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/image/generate": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_`+string(rune('0'+jobs.Add(1)))+`","status":"pending"}}`)
+		},
+		"/generations/gen_1/status": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_1","status":"completed","images":[{"url":"https://cdn.example.com/1.png"}]}}`)
+		},
+		"/generations/gen_2/status": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_2","status":"completed","images":[{"url":"https://cdn.example.com/2.png"}]}}`)
+		},
+	})
+	provider := newTestProvider("key-a", server.URL, server.Client(), llmclient.Hooks{})
+	provider.keys = providers.NewKeyring("key-a", "key-b")
+
+	_, err := provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model: "imagineart-2.0", Prompt: "x", N: new(2),
+	})
+	require.NoError(t, err)
+
+	requests := capture.All()
+	require.Len(t, requests, 4)
+	assert.Equal(t, "Bearer key-a", requests[0].Header.Get("Authorization"))
+	assert.Equal(t, "Bearer key-a", requests[1].Header.Get("Authorization"), "poll keeps the submitting key")
+	assert.Equal(t, "Bearer key-b", requests[2].Header.Get("Authorization"), "next job rotates")
+	assert.Equal(t, "Bearer key-b", requests[3].Header.Get("Authorization"))
+}
+
+// The poll deadline cancels a status request already in flight instead of
+// letting it run to the HTTP client's own timeout.
+func TestCreateImagePollTimeoutCancelsInFlightPoll(t *testing.T) {
+	server, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/image/generate": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_slow","status":"pending"}}`)
+		},
+		"/generations/gen_slow/status": func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_slow","status":"processing"}}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+	provider.pollTimeout = 50 * time.Millisecond
+
+	start := time.Now()
+	_, err := provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model: "imagineart-2.0", Prompt: "x",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "did not complete within")
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+func TestListModelsFollowsCursorPagination(t *testing.T) {
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/models": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("cursor") == "page-2" {
+				_, _ = io.WriteString(w, `{"status":"success","data":[
+					{"id":"imagineart-frame-1.0","type":"video","name":"Frame 1.0","maker":"ImagineArt"}
+				],"pagination":{"limit":1,"has_more":false,"next_cursor":null}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"success","data":[
+				{"id":"imagineart-2.0","type":"image","name":"ImagineArt 2.0","maker":"ImagineArt"}
+			],"pagination":{"limit":1,"has_more":true,"next_cursor":"page-2"}}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	resp, err := provider.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 2)
+	assert.Equal(t, "imagineart-2.0", resp.Data[0].ID)
+	assert.Equal(t, "imagineart-frame-1.0", resp.Data[1].ID)
+	assert.Len(t, capture.All(), 2)
 }

@@ -65,7 +65,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *core.ImageGenerationReq
 
 	result := &core.ImageGenerationResponse{Created: time.Now().Unix(), Provider: "imagineart"}
 	for range req.ImageCount() {
-		imageURL, err := p.generateOne(ctx, body)
+		imageURL, err := p.generateOne(ctx, strings.TrimSpace(req.Model), body)
 		if err != nil {
 			return nil, err
 		}
@@ -74,14 +74,18 @@ func (p *Provider) CreateImage(ctx context.Context, req *core.ImageGenerationReq
 	return result, nil
 }
 
-// generateOne submits one job and polls it to completion.
-func (p *Provider) generateOne(ctx context.Context, body []byte) (string, error) {
+// generateOne submits one job and polls it to completion. The model rides on
+// both requests so per-model circuit breakers and traffic counts see them,
+// and one credential is pinned for the whole job.
+func (p *Provider) generateOne(ctx context.Context, model string, body []byte) (string, error) {
+	ctx = p.pinKey(ctx)
 	// The submit answers 202, which the shared client's Do treats as an
 	// error (only 200 is success there), so it goes through passthrough and
 	// the envelope is parsed here, as MiniMax's image endpoint does.
 	upstream, err := p.Passthrough(ctx, &core.PassthroughRequest{
 		Method:   http.MethodPost,
 		Endpoint: "/image/generate",
+		Model:    model,
 		Body:     io.NopCloser(bytes.NewReader(body)),
 		Headers:  http.Header{"Content-Type": {"application/json"}},
 	})
@@ -108,7 +112,10 @@ func (p *Provider) generateOne(ctx context.Context, body []byte) (string, error)
 		return "", core.NewProviderError("imagineart", http.StatusBadGateway, "image generation response contains no job id", nil)
 	}
 
-	deadline := time.Now().Add(p.pollTimeout)
+	// The deadline bounds the whole polling phase, including a status
+	// request already in flight when it expires.
+	pollCtx, cancel := context.WithTimeout(ctx, p.pollTimeout)
+	defer cancel()
 	for {
 		switch strings.ToLower(strings.TrimSpace(job.Status)) {
 		case "completed":
@@ -125,20 +132,25 @@ func (p *Provider) generateOne(ctx context.Context, body []byte) (string, error)
 			}
 			return "", core.NewProviderError("imagineart", http.StatusBadGateway, message, nil)
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-pollCtx.Done():
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			return "", core.NewProviderError("imagineart", http.StatusGatewayTimeout,
 				fmt.Sprintf("image generation %s did not complete within %s", job.ID, p.pollTimeout), nil)
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
 		case <-time.After(p.pollInterval):
 		}
 		var polled generationEnvelope
-		if err := p.client.Do(ctx, llmclient.Request{
+		if err := p.client.Do(pollCtx, llmclient.Request{
 			Method:   http.MethodGet,
 			Endpoint: "/generations/" + url.PathEscape(job.ID) + "/status",
+			Model:    model,
 		}, &polled); err != nil {
+			if ctx.Err() == nil && pollCtx.Err() != nil {
+				return "", core.NewProviderError("imagineart", http.StatusGatewayTimeout,
+					fmt.Sprintf("image generation %s did not complete within %s", job.ID, p.pollTimeout), nil)
+			}
 			return "", err
 		}
 		job = polled.Data
@@ -176,18 +188,23 @@ func imageInput(req *core.ImageGenerationRequest) (map[string]any, error) {
 }
 
 // aspectRatioForSize translates an OpenAI size to an ImagineArt aspect
-// ratio. Ratio strings pass through for clients speaking the native API
-// already; pixel sizes reduce to the closest ratio the image models accept.
-// Anything else, including "auto", is omitted so the model default applies.
+// ratio. Pixel sizes and ratio strings both reduce to the closest ratio in
+// the intersection every image model accepts (verified against the live
+// catalog's per-model aspect_ratio inputs): wider sets such as 21:9 or 4:5
+// are rejected by some models, so a translated size must never land on one.
+// A client that wants a model-specific ratio sends aspect_ratio itself,
+// which passes through verbatim. Anything unparseable, including "auto", is
+// omitted so the model default applies.
 func aspectRatioForSize(size string) string {
 	size = strings.ToLower(strings.TrimSpace(size))
 	if size == "" || size == "auto" {
 		return ""
 	}
+	separator := "x"
 	if strings.Contains(size, ":") {
-		return size
+		separator = ":"
 	}
-	width, height, ok := strings.Cut(size, "x")
+	width, height, ok := strings.Cut(size, separator)
 	w, errW := strconv.Atoi(width)
 	h, errH := strconv.Atoi(height)
 	if !ok || errW != nil || errH != nil || w <= 0 || h <= 0 {
@@ -199,7 +216,6 @@ func aspectRatioForSize(size string) string {
 	}{
 		{"1:1", 1}, {"4:3", 4.0 / 3}, {"3:4", 3.0 / 4}, {"3:2", 3.0 / 2},
 		{"2:3", 2.0 / 3}, {"16:9", 16.0 / 9}, {"9:16", 9.0 / 16},
-		{"21:9", 21.0 / 9}, {"4:5", 4.0 / 5}, {"5:4", 5.0 / 4},
 	}
 	target := float64(w) / float64(h)
 	best := ratios[0]

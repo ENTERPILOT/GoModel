@@ -20,8 +20,9 @@ const defaultBaseURL = "https://api.imagine.art/v1"
 
 // Registration provides factory registration for the ImagineArt provider.
 var Registration = providers.Registration{
-	Type: "imagineart",
-	New:  New,
+	Type:                        "imagineart",
+	New:                         New,
+	PassthroughSemanticEnricher: passthroughSemanticEnricher,
 	Discovery: providers.DiscoveryConfig{
 		DefaultBaseURL: defaultBaseURL,
 	},
@@ -69,10 +70,26 @@ func (p *Provider) SetBaseURL(url string) {
 	p.client.SetBaseURL(url)
 }
 
+// pinnedKeyContextKey carries the API key a multi-request operation must keep
+// using, so key rotation cannot split a job across accounts: a generation
+// submitted under one account's key may not be readable under another's.
+type pinnedKeyContextKey struct{}
+
+// pinKey selects the credential for one job and returns a context carrying
+// it. Rotation still spreads independent jobs across the configured keys.
+func (p *Provider) pinKey(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinnedKeyContextKey{}, p.keys.NextForContext(ctx))
+}
+
 // setHeaders resolves the credential per request rather than capturing it, so
-// several configured keys rotate across calls.
+// several configured keys rotate across calls. A pinned key wins, keeping a
+// job's submission, polls, and retries on the account that started it.
 func (p *Provider) setHeaders(req *http.Request) {
-	providers.SetAuthHeaders(req, p.keys.NextForContext(req.Context()), providers.AuthHeaderConfig{
+	key, pinned := req.Context().Value(pinnedKeyContextKey{}).(string)
+	if !pinned {
+		key = p.keys.NextForContext(req.Context())
+	}
+	providers.SetAuthHeaders(req, key, providers.AuthHeaderConfig{
 		AuthScheme:      "Bearer ",
 		RequestIDHeader: "X-Request-Id",
 	})
