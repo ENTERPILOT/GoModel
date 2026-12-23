@@ -2,6 +2,7 @@ package imagineart
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"sync/atomic"
@@ -249,4 +250,26 @@ func TestListModelsFollowsCursorPagination(t *testing.T) {
 	assert.Equal(t, "imagineart-2.0", resp.Data[0].ID)
 	assert.Equal(t, "imagineart-frame-1.0", resp.Data[1].ID)
 	assert.Len(t, capture.All(), 2)
+}
+
+// An upstream that keeps handing out fresh cursors must not make discovery
+// crawl forever: the listing stops at the page cap and reports an error
+// instead of returning a partial catalog.
+func TestListModelsStopsAtPageCap(t *testing.T) {
+	var pages atomic.Int32
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/models": func(w http.ResponseWriter, _ *http.Request) {
+			page := pages.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":[
+				{"id":"model-%d","type":"image","name":"Model","maker":"ImagineArt"}
+			],"pagination":{"limit":1,"has_more":true,"next_cursor":"cursor-%d"}}`, page, page)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	_, err := provider.ListModels(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "did not end within")
+	assert.Len(t, capture.All(), maxModelPages)
 }
