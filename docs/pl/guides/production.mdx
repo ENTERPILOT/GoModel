@@ -603,8 +603,77 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   `USAGE_RETENTION_DAYS` na niskim poziomie, gdy budżety są włączone, i wybieraj Postgresa
   zamiast SQLite, którego pojedyncze połączenie sprawia, że to dominujący koszt.
 
-Retencja usuwa wiersze, ale nie zmniejsza pliku SQLite. Jeśli rozmiar pliku ma znaczenie,
-wykonuj na nim VACUUM osobno.
+### Odzyskiwanie miejsca na dysku
+
+- **SQLite:** Nowe bazy SQLite są tworzone z `auto_vacuum = INCREMENTAL`. Po tym,
+  jak retencja usunie wygasłe wiersze (oraz podczas cogodzinnej konserwacji),
+  GoModel wykonuje ograniczone kroki `PRAGMA incremental_vacuum` (zwalniając
+  pojedyncze połączenie między partiami, aby zwykły ruch mógł się przeplatać)
+  oraz pasywny checkpoint WAL, dzięki czemu zwolnione strony wracają do systemu
+  operacyjnego. Podczas resetu WAL SQLite przycina plik WAL do 16 MiB
+  (`journal_size_limit(16777216)`); długo działający czytelnik może opóźnić ten
+  reset.
+
+  Istniejące bazy SQLite utworzone przed włączeniem przyrostowego auto-vacuum
+  pozostają w trybie `auto_vacuum = NONE` do czasu jednorazowego przepisania.
+  Zatrzymaj gateway i uruchom:
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  W Dockerze uruchom jednorazowy kontener z zamontowanym tym samym wolumenem
+  danych (przekaż `-e SQLITE_PATH=...`, jeśli używasz niestandardowej ścieżki
+  bazy):
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
+  ```
+
+  Polecenie sprawdza ilość wolnego miejsca na dysku, przełącza bazę na
+  `auto_vacuum = INCREMENTAL`, zmniejsza plik i przycina WAL, dzięki czemu
+  kolejne przebiegi retencji będą zwalniać miejsce automatycznie.
+- **PostgreSQL:** Retencja logów requestów i użycia usuwa wygasłe wiersze
+  w ograniczonych partiach (koordynowanych między replikami za pomocą advisory
+  locka), ustawia niższy `autovacuum_vacuum_scale_factor` (`0.05`) na tabelach
+  `request_logs`, `request_log_attempts`, `usage` oraz ich tabelach TOAST (o ile
+  operator nie skonfigurował własnej wartości) i po usunięciu uruchamia
+  `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)`. Pomija ono tabele, których
+  nie da się od razu zablokować, i unika blokady `ACCESS EXCLUSIVE` przy
+  przycinaniu końca tabeli w trakcie ruchu (choć fazy indeksów lub `ANALYZE`
+  mogą nadal chwilę poczekać), zwracając martwe krotki z heapa, TOAST i indeksów
+  do Free Space Map PostgreSQL, dzięki czemu kolejne zapisy wykorzystują to
+  miejsce, a rozmiar tabel się stabilizuje.
+
+  Standardowe `VACUUM` w PostgreSQL zwraca do systemu operacyjnego jedynie
+  całkowicie puste strony na końcu tabeli. Po skróceniu okresu retencji lub
+  usunięciu dużej zaległości fizyczne zmniejszenie plików na dysku wymaga
+  przepisania tabel w oknie serwisowym (zakłada blokadę `ACCESS EXCLUSIVE` na
+  każdej tabeli):
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  Aby uniknąć długiej wyłącznej blokady podczas kompaktowania, użyj `pg_repack`
+  (nadal zakłada krótkie blokady `ACCESS EXCLUSIVE` podczas konfiguracji
+  i końcowej podmiany tabeli; przekaż `--no-kill-backend`, jeśli przerywanie
+  zapytań jest nieakceptowalne).
+- **MongoDB:** Gdy `LOGGING_RETENTION_DAYS` lub `USAGE_RETENTION_DAYS` jest
+  większe od `0`, logi requestów i użycie wygasają przez indeks TTL MongoDB na
+  polu `timestamp`; wartość `0` używa zwykłego indeksu bez TTL i zachowuje
+  dane bezterminowo. GoModel automatycznie uzgadnia indeks przy starcie po
+  zmianie tych ustawień (aktualizując `expireAfterSeconds` online przez
+  `collMod`, albo odtwarzając indeks przy włączaniu lub wyłączaniu retencji;
+  indeksy `timestamp` z niestandardowymi opcjami operatora, takimi jak filtry
+  częściowe, nie są modyfikowane automatycznie i wymagają ręcznej aktualizacji).
+  Silnik WiredTiger automatycznie ponownie wykorzystuje miejsce zwolnione przez
+  usuwanie TTL w swoich plikach danych, dzięki czemu zużycie dysku stabilizuje
+  się przy stałej retencji. Aby zwrócić nieużywane bloki do systemu operacyjnego
+  po skróceniu retencji lub usunięciu dużej zaległości, uruchom
+  `gomodel storage vacuum` (wykonuje polecenie `compact` silnika WiredTiger na
+  kolekcjach objętych retencją; na węźle primary w replica secie przekaż
+  `--force`) albo włącz `autoCompact` w MongoDB 8.0+.
 
 ## Obserwowalność
 
