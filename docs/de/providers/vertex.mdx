@@ -122,7 +122,8 @@ VERTEX_LABELS=team=search,environment=prod
   funktioniert weiterhin, aber auf einem frisch gestarteten Gateway kann
   nach einem fehlgeschlagenen Modelllisten-Request kein Embedding-Modell
   routbar sein. Konfiguriere die Embedding-Modell-IDs explizit über
-  `VERTEX_MODELS` oder die YAML-Liste `models` des Providers.
+  `VERTEX_MODELS` (bzw. `VERTEX_US_MODELS`, `VERTEX_EU_MODELS` für die
+  obigen Provider-Instanzen mit Suffix) oder die YAML-Liste `models` des Providers.
 - Embeddings und Imagen-Aufrufe tragen in keinem Modus Labels.
 - Vertex AI prüft jedes Label gegen die [Label-Anforderungen](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) und lehnt Requests mit ungültigen Labels ab. Labels werden nur für Pay-as-you-go-Requests an Cloud Billing weitergegeben, nicht für Provisioned Throughput.
 
