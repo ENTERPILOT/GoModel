@@ -2,6 +2,7 @@ package imagineart
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -223,6 +224,9 @@ func TestCreateImagePollTimeoutCancelsInFlightPoll(t *testing.T) {
 		Model: "imagineart-2.0", Prompt: "x",
 	})
 	require.Error(t, err)
+	var gatewayErr *core.GatewayError
+	require.ErrorAs(t, err, &gatewayErr)
+	assert.Equal(t, http.StatusGatewayTimeout, gatewayErr.HTTPStatusCode())
 	assert.Contains(t, err.Error(), "did not complete within")
 	assert.Less(t, time.Since(start), time.Second)
 }

@@ -83,11 +83,12 @@ func (p *Provider) generateOne(ctx context.Context, model string, body []byte) (
 	// error (only 200 is success there), so it goes through passthrough and
 	// the envelope is parsed here, as MiniMax's image endpoint does.
 	upstream, err := p.Passthrough(ctx, &core.PassthroughRequest{
-		Method:   http.MethodPost,
-		Endpoint: "/image/generate",
-		Model:    model,
-		Body:     io.NopCloser(bytes.NewReader(body)),
-		Headers:  http.Header{"Content-Type": {"application/json"}},
+		Method:    http.MethodPost,
+		Endpoint:  "/image/generate",
+		Operation: string(core.OperationImageGenerations),
+		Model:     model,
+		Body:      io.NopCloser(bytes.NewReader(body)),
+		Headers:   http.Header{"Content-Type": {"application/json"}},
 	})
 	if err != nil {
 		return "", err
