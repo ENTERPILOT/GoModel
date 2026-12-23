@@ -31,6 +31,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + GCP 凭据 | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/zh/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/zh/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY`（`DEEPINFRA_BASE_URL` 可选） | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/zh/providers/deepinfra) |
+| Cortecs | `CORTECS_API_KEY`（`CORTECS_BASE_URL` 可选） | `gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Cortecs API 文档](https://docs.cortecs.ai) |
 | Together AI | `TOGETHER_API_KEY`（`TOGETHER_BASE_URL` 可选） | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/zh/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY`（`FIREWORKS_BASE_URL` 可选） | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -75,6 +76,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 - **Amazon Bedrock Mantle**：GPT-5.6 Sol、Terra 和 Luna 在 Mantle 上只接受 Responses API。GoModel 会将 `/v1/responses` 请求直接发送到 AWS，并选择所需的 `/openai/v1/responses` 上游路径。
 - **Fireworks AI**：模型 ID 是账户作用域的路径，例如 `accounts/fireworks/models/gpt-oss-120b`；请在请求和 `FIREWORKS_MODELS` 中原样使用。
 - **ElevenLabs**：仅语音的提供商：支持 `/v1/audio/speech`（文本转语音）、`/v1/audio/transcriptions`（语音转文本）和 `/v1/realtime`（Scribe Realtime 实时转录），但不支持聊天、`/v1/responses` 和嵌入（上表中的 ❌ 反映的是这一点，而不是网关的限制）。OpenAI 的 `voice` 字段必须是 ElevenLabs 的 voice_id。有关支持的音频格式和语音转文本模型，请参阅 [ElevenLabs 指南](/zh/providers/elevenlabs)。
+- **Cortecs**：将 `CORTECS_API_KEY` 设置为 [Cortecs](https://cortecs.ai) API 密钥。GoModel 默认从 `https://api.cortecs.ai/v1/models` 的 Models API 发现聊天、嵌入、图像、语音和转录模型；设置 `CORTECS_BASE_URL` 会更改 Base URL，GoModel 会查询对应的 `/models` 端点。该 API 默认只列出指令模型，因此 GoModel 还会查询 Embedding、Image-Gen、Image-Edit、Speech 和 Transcription 标签，并请求以 USD 计价的定价。聊天和嵌入使用兼容 OpenAI 的路由，`/v1/responses` 直接转发到 Cortecs 原生 `/responses` 端点，图像和音频使用兼容 OpenAI 的 `/v1/images/*` 和 `/v1/audio/*` 路由。Cortecs 不提供原生响应生命周期端点，因此使用 `previous_response_id` 继续响应时会复用 GoModel 存储的快照（使用 `store: false` 的响应以及在 GoModel 之外创建的响应无法继续），并且会拒绝 `background: true` 的响应。透传需要运维人员显式启用，即将 `cortecs` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。不支持 Files 和 Batches。
 - **Chutes AI**：默认使用 `https://llm.chutes.ai/v1`，并从实时目录中发现其当前的模型 ID、上下文限制、能力和定价。GoModel 会将 `/v1/responses` 请求转换为 Chat Completions；Chutes 的共享 LLM 端点不提供嵌入。透传支持需要运维人员显式启用，即将 `chutes` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。
 - **Meta (Muse Spark)**：Meta Model API 兼容 OpenAI；设置 `META_API_KEY` 并路由到 `muse-spark-1.1`。Muse Spark 模型尚未进入上游模型目录，因此如果需要成本追踪和上下文窗口报告，请在 `config.yaml` 的 `providers.meta.models` 元数据下声明 `context_window` 和 `pricing`。
 - **Kilo AI**：模型 ID 使用 `provider/model` 格式（例如 `anthropic/claude-sonnet-4.5`），并原样转发。GoModel 通过将 `/v1/responses` 转换为 Kilo 的 Chat Completions 端点来提供该接口。如果另一个已配置的提供商提供了相同的原始模型 ID，请使用 `kilo/anthropic/claude-sonnet-4.5` 显式选择 Kilo；GoModel 在转发前只会移除外层的 `kilo/` 路由限定符。

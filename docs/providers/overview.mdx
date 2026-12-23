@@ -67,6 +67,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
+| Cortecs | `CORTECS_API_KEY` (`CORTECS_BASE_URL` optional) | `gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Cortecs API docs](https://docs.cortecs.ai) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
@@ -178,6 +179,21 @@ support, not every individual model capability exposed by an upstream provider.
   chat. For per-request project attribution, add `coreweave` to
   `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
   to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **Cortecs** — set `CORTECS_API_KEY` to a [Cortecs](https://cortecs.ai) API key.
+  GoModel discovers chat, embedding, image, speech, and transcription models
+  from the Models API at `https://api.cortecs.ai/v1/models` by default; setting
+  `CORTECS_BASE_URL` changes the base URL and GoModel queries its corresponding
+  `/models` endpoint. The API lists instruction models by default, so GoModel
+  also queries the Embedding, Image-Gen, Image-Edit, Speech, and Transcription
+  tags and requests USD prices. Chat and embeddings use the OpenAI-compatible
+  routes, `/v1/responses` is forwarded to Cortecs' native `/responses`
+  endpoint, and images and audio use the OpenAI-compatible `/v1/images/*` and
+  `/v1/audio/*` routes. Cortecs exposes no native response lifecycle endpoints,
+  so continuing a response with `previous_response_id` reuses GoModel's stored
+  snapshot (`store: false` responses and responses created outside GoModel
+  cannot be continued), and `background: true` responses are rejected.
+  Passthrough support requires explicitly opting in by adding `cortecs` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`. Files and batches are not supported.
 - **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
   (created at https://cloud.atlara.ai). Atlara is a local-first,
   OpenAI-compatible API: the Atlara desktop app runs open models on your own

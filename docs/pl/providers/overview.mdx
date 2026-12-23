@@ -68,6 +68,7 @@ przez providera upstream.
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + dane uwierzytelniające GCP | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/pl/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/pl/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/pl/providers/deepinfra) |
+| Cortecs | `CORTECS_API_KEY` (`CORTECS_BASE_URL` opcjonalnie) | `gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Dokumentacja API Cortecs](https://docs.cortecs.ai) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` opcjonalnie) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/pl/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` opcjonalnie) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -168,6 +169,19 @@ przez providera upstream.
   ograniczeń gatewaya). Pole `voice` z OpenAI musi być voice_id ElevenLabs.
   Obsługiwane formaty audio i modele speech-to-text opisuje
   [przewodnik ElevenLabs](/pl/providers/elevenlabs).
+- **Cortecs** – ustaw `CORTECS_API_KEY` na klucz API [Cortecs](https://cortecs.ai). GoModel
+  wykrywa modele czatu, embeddingów, obrazów, mowy i transkrypcji z Models API domyślnie pod
+  `https://api.cortecs.ai/v1/models`; ustawienie `CORTECS_BASE_URL` zmienia bazowy URL, a GoModel
+  odpytuje odpowiadający mu endpoint `/models`. API domyślnie zwraca modele instrukcji, więc GoModel
+  dodatkowo odpytuje tagi Embedding, Image-Gen, Image-Edit, Speech i Transcription i prosi
+  o ceny w USD. Czat i embeddingi korzystają z tras kompatybilnych z OpenAI, `/v1/responses`
+  jest przekazywane do natywnego endpointu `/responses` Cortecs, a obrazy i audio korzystają
+  z tras `/v1/images/*` i `/v1/audio/*` kompatybilnych z OpenAI. Cortecs nie udostępnia natywnych
+  endpointów cyklu życia odpowiedzi, więc kontynuacja odpowiedzi przez `previous_response_id`
+  korzysta z migawki zapisanej w GoModel (odpowiedzi z `store: false` i utworzone poza GoModel
+  nie mogą być kontynuowane), a odpowiedzi z `background: true` są odrzucane. Obsługa passthrough
+  wymaga jawnego włączenia przez dodanie `cortecs` do `ENABLED_PASSTHROUGH_PROVIDERS`. Pliki
+  i batche nie są obsługiwane.
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint
