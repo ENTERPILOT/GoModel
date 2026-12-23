@@ -1,0 +1,73 @@
+---
+title: "ImagineArt"
+description: "Route GoModel image generation requests to ImagineArt, with video generation on the native passthrough surface."
+icon: "image"
+keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0"]
+---
+
+[ImagineArt](https://www.imagine.art/api) generates images and video from a
+text prompt. GoModel has a dedicated `imagineart` provider type for it.
+
+It is an image provider. `/v1/images/generations` routes to it; chat,
+`/responses`, and `/v1/embeddings` return `invalid_request_error`, because
+ImagineArt has no such endpoints. Video generation has no OpenAI-compatible
+endpoint in GoModel yet, so it stays on the native surface below.
+
+## Configure
+
+```bash
+IMAGINEART_API_KEY=<redacted>
+GOMODEL_MASTER_KEY=change-me
+```
+
+`IMAGINEART_BASE_URL` is optional and defaults to
+`https://api.imagine.art/v1`.
+
+## Generate an image
+
+```bash
+curl -s http://localhost:8080/v1/images/generations \
+  -H "Authorization: Bearer <redacted>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
+```
+
+ImagineArt generations are asynchronous: the provider submits the job and
+polls it to completion, then returns the signed output URL in the usual
+OpenAI envelope. Output URLs are signed and expire, so download what you
+want to keep.
+
+- `size` is translated to the closest `aspect_ratio` the image models
+  accept (`1792x1024` becomes `16:9`). A ratio string such as `"4:5"` also
+  works as `size`.
+- Native model inputs pass through verbatim: send `aspect_ratio`, `style`
+  (ImagineArt 1.5 and 1.5 Pro), `resolution`, or `image_urls` (edit models)
+  as extra fields and they reach the model unchanged. Each model declares
+  its own inputs, listed by `GET /v1/models` upstream.
+- `n` submits one generation per requested image.
+- `response_format` must be `url` (the default); ImagineArt does not return
+  inline base64. `quality` is not supported.
+
+## Models
+
+`GET /v1/models` reports ImagineArt's live catalog. Image models carry the
+`image_generation` mode; video models stay listed without a mode, since
+they are reached through passthrough instead.
+
+## Native endpoints
+
+ImagineArt's routes with no OpenAI equivalent are reachable through
+[passthrough](/features/passthrough-api) at `/p/imagineart/...`, once an
+operator opts in:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,...,imagineart
+```
+
+| Route | What it adds |
+| --- | --- |
+| `POST /p/imagineart/video/generate` | Submit a video generation job |
+| `POST /p/imagineart/image/generate` | Submit an image job without waiting for it |
+| `GET /p/imagineart/generations/{id}/status` | Poll a generation job |
+| `GET /p/imagineart/models` | The native model catalog with per-model inputs |
+| `GET /p/imagineart/cost` | Native per-model pricing |

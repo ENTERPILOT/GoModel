@@ -1,0 +1,38 @@
+---
+title: "ImagineArt"
+description: "Kieruj requesty generowania obrazów GoModel do ImagineArt, generowanie wideo przez natywny passthrough."
+icon: "image"
+keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0"]
+---
+
+[ImagineArt](https://www.imagine.art/api) generuje obrazy i wideo z promptu tekstowego. GoModel ma dedykowany typ providera `imagineart`.
+
+To provider wyłącznie obrazowy. `/v1/images/generations` jest do niego kierowane; czat, `/responses` i `/v1/embeddings` zwracają `invalid_request_error`. Generowanie wideo działa przez natywną powierzchnię poniżej.
+
+## Configure
+
+```bash
+IMAGINEART_API_KEY=<redacted>
+GOMODEL_MASTER_KEY=change-me
+```
+
+`IMAGINEART_BASE_URL` defaults to `https://api.imagine.art/v1`.
+
+```bash
+curl -s http://localhost:8080/v1/images/generations \
+  -H "Authorization: Bearer <redacted>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
+```
+
+`size` maps to the closest `aspect_ratio`; native inputs (`aspect_ratio`,
+`style`, `resolution`, `image_urls`) pass through verbatim. `n` submits one
+generation per image. `response_format` must be `url`; `quality` is not
+supported. Output URLs are signed and expire.
+
+Video and other native routes are reachable through passthrough at
+`/p/imagineart/...` after opting in with
+`ENABLED_PASSTHROUGH_PROVIDERS=...,imagineart`:
+`POST /p/imagineart/video/generate`,
+`GET /p/imagineart/generations/{id}/status`,
+`GET /p/imagineart/models`, `GET /p/imagineart/cost`.

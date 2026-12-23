@@ -1,0 +1,158 @@
+package imagineart
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
+)
+
+func TestCreateImageSubmitsAndPolls(t *testing.T) {
+	var polls atomic.Int32
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/image/generate": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_1","status":"pending"}}`)
+		},
+		"/generations/gen_1/status": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if polls.Add(1) == 1 {
+				_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_1","status":"processing"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_1","status":"completed","images":[{"url":"https://cdn.example.com/a.png"}]}}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	resp, err := provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model:  "imagineart-2.0",
+		Prompt: "a red convertible",
+		Size:   "1792x1024",
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 1)
+	assert.Equal(t, "https://cdn.example.com/a.png", resp.Data[0].URL)
+
+	requests := capture.All()
+	require.Len(t, requests, 3)
+	assert.Equal(t, "Bearer test-key", requests[0].Header.Get("Authorization"))
+	sent := requests[0].JSON(t)
+	assert.Equal(t, "imagineart-2.0", sent["model"])
+	input, ok := sent["input"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "a red convertible", input["prompt"])
+	assert.Equal(t, "16:9", input["aspect_ratio"])
+}
+
+func TestCreateImageForwardsNativeInputFields(t *testing.T) {
+	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/image/generate": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_2","status":"completed","images":[{"url":"https://cdn.example.com/b.png"}]}}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	var req core.ImageGenerationRequest
+	require.NoError(t, req.UnmarshalJSON([]byte(
+		`{"model":"imagineart-1.5-pro","prompt":"poster","aspect_ratio":"4:5","style":"vivid"}`)))
+	_, err := provider.CreateImage(context.Background(), &req)
+	require.NoError(t, err)
+
+	input, ok := capture.Last(t).JSON(t)["input"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "4:5", input["aspect_ratio"])
+	assert.Equal(t, "vivid", input["style"])
+}
+
+func TestCreateImageFailedJob(t *testing.T) {
+	server, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/image/generate": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":{"id":"gen_3","status":"failed","error":{"message":"prompt rejected"}}}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	_, err := provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model: "imagineart-2.0", Prompt: "x",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "prompt rejected")
+}
+
+func TestCreateImageRejectsUnsupportedOptions(t *testing.T) {
+	provider := newTestProvider("test-key", "http://127.0.0.1:1", http.DefaultClient, llmclient.Hooks{})
+
+	_, err := provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model: "imagineart-2.0", Prompt: "x", ResponseFormat: "b64_json",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "url response format")
+
+	_, err = provider.CreateImage(context.Background(), &core.ImageGenerationRequest{
+		Model: "imagineart-2.0", Prompt: "x", Quality: "high",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "quality")
+}
+
+func TestListModels(t *testing.T) {
+	server, _ := providertest.RouteServer(t, map[string]http.HandlerFunc{
+		"/models": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"success","data":[
+				{"id":"imagineart-2.0","type":"image","name":"ImagineArt 2.0","maker":"ImagineArt","description":"Image generation"},
+				{"id":"imagineart-frame-1.0","type":"video","name":"Frame 1.0","maker":"ImagineArt","description":"Avatar video"}
+			]}`)
+		},
+	})
+	provider := newTestProvider("test-key", server.URL, server.Client(), llmclient.Hooks{})
+
+	resp, err := provider.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, resp.Data, 2)
+	assert.Equal(t, "imagineart-2.0", resp.Data[0].ID)
+	require.NotNil(t, resp.Data[0].Metadata)
+	assert.Equal(t, []string{"image_generation"}, resp.Data[0].Metadata.Modes)
+	assert.Equal(t, "imagineart-frame-1.0", resp.Data[1].ID)
+	require.NotNil(t, resp.Data[1].Metadata)
+	assert.Empty(t, resp.Data[1].Metadata.Modes)
+	assert.Equal(t, []core.ModelCategory{core.CategoryVideo}, resp.Data[1].Metadata.Categories)
+}
+
+func TestUnsupportedCapabilities_ReturnInvalidRequestErrors(t *testing.T) {
+	provider := newTestProvider("test-key", "http://127.0.0.1:1", http.DefaultClient, llmclient.Hooks{})
+	ctx := context.Background()
+
+	_, err := provider.ChatCompletion(ctx, &core.ChatRequest{})
+	providertest.AssertUnsupported(t, err)
+	_, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{})
+	providertest.AssertUnsupported(t, err)
+	_, err = provider.Responses(ctx, &core.ResponsesRequest{})
+	providertest.AssertUnsupported(t, err)
+	_, err = provider.StreamResponses(ctx, &core.ResponsesRequest{})
+	providertest.AssertUnsupported(t, err)
+	_, err = provider.Embeddings(ctx, &core.EmbeddingRequest{})
+	providertest.AssertUnsupported(t, err)
+}
+
+func TestAspectRatioForSize(t *testing.T) {
+	assert.Equal(t, "", aspectRatioForSize(""))
+	assert.Equal(t, "", aspectRatioForSize("auto"))
+	assert.Equal(t, "4:5", aspectRatioForSize("4:5"))
+	assert.Equal(t, "1:1", aspectRatioForSize("1024x1024"))
+	assert.Equal(t, "16:9", aspectRatioForSize("1792x1024"))
+	assert.Equal(t, "9:16", aspectRatioForSize("1024x1792"))
+	assert.Equal(t, "", aspectRatioForSize("wide"))
+}
