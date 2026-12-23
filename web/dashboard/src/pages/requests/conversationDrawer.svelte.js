@@ -7,7 +7,7 @@ import { auth } from "$lib/stores/auth.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { untrack } from "svelte";
 import { liveLogs } from "./liveLogs.svelte.js";
-import { conversationCanFollowScroll } from "./conversation-panel.js";
+import { conversationCanFollowScroll, conversationPinnedAfterScroll } from "./conversation-panel.js";
 import {
   requestLogRecordChangesAfter,
   requestLogRecordKey,
@@ -65,11 +65,16 @@ class ConversationDrawerStore {
 
   conversationDialogEl = $state(null);
   conversationCloseBtnEl = $state(null);
-  conversationThreadEl = $state(null);
-  conversationContentEl = $state(null);
+  // An imperative DOM ref, not render state: outgoing fullscreen transitions
+  // can tear down in an older render batch after the new node has mounted.
+  conversationContentEl = null;
   conversationScrollEpoch = 0;
   conversationPinned = true;
   conversationLastScrollTop = null;
+
+  get conversationThreadEl() {
+    return this.conversationContentEl?.querySelector(".conversation-thread") ?? null;
+  }
 
   // The record cache is replaced on every live event of every request. The
   // list keeps its identity while this conversation's own records are
@@ -557,15 +562,18 @@ class ConversationDrawerStore {
     });
   }
 
-  noteConversationScroll() {
-    const content = this.conversationContentEl;
+  noteConversationScroll(content, force = false) {
+    if (!content || content !== this.conversationContentEl) return;
     const target = this.conversationThreadEl?.lastElementChild;
-    if (!content) return;
-    this.conversationLastScrollTop = content.scrollTop;
     // The last message, rather than the status/spacing below it, is what
     // _scheduleLatestScroll brings into view.
-    this.conversationPinned = !target ||
+    const latestVisible = !target ||
       target.getBoundingClientRect().bottom <= content.getBoundingClientRect().bottom + 2;
+    this.conversationPinned = conversationPinnedAfterScroll(
+      this.conversationPinned, this.conversationLastScrollTop, content.scrollTop,
+      latestVisible, force,
+    );
+    this.conversationLastScrollTop = content.scrollTop;
   }
 
   _scheduleLatestScroll(forceScroll = false) {
@@ -582,7 +590,7 @@ class ConversationDrawerStore {
       )) return;
       if (typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ block: "end" });
-        this.noteConversationScroll();
+        this.noteConversationScroll(content, true);
       }
     });
   }

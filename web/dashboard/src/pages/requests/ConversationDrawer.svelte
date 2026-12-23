@@ -23,6 +23,7 @@
     conversationOpensFullscreen,
     conversationPanelBounds,
     conversationPanelWidthFromPointer,
+    registerConversationScrollContent,
   } from "./conversation-panel.js";
 
   const drawer = conversationDrawer;
@@ -131,7 +132,7 @@
   }
 
   function scrollToConversationMessage(direction) {
-    const content = document.getElementById("interactions-drawer-content");
+    const content = drawer.conversationContentEl;
     const thread = drawer.conversationThreadEl;
     if (!content || !thread) return;
     const messages = [...thread.querySelectorAll('[data-conversation-message="true"]')];
@@ -247,6 +248,10 @@
       }
     };
   });
+
+  function registerConversationContent(node) {
+    return registerConversationScrollContent(drawer, node);
+  }
 
   $effect(() => {
     if (router.page !== "requests" && drawer.conversationOpen) {
@@ -379,8 +384,8 @@
 
   <div
     id="interactions-drawer-content"
-    bind:this={drawer.conversationContentEl}
-    onscroll={() => drawer.noteConversationScroll()}
+    use:registerConversationContent
+    onscroll={(event) => drawer.noteConversationScroll(event.currentTarget)}
   >
     {#if drawer.conversationMessages.length > 1}
       <div
@@ -417,7 +422,7 @@
     {/if}
 
     {#if drawer.conversationMessages.length > 0}
-      <div class="conversation-thread" bind:this={drawer.conversationThreadEl}>
+      <div class="conversation-thread">
         {#each drawer.conversationMessages as msg (msg.uid)}
           <ChatMessage {msg} {showPromptCache} />
         {/each}

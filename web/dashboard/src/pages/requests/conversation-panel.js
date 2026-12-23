@@ -66,6 +66,27 @@ export function conversationCanFollowScroll(pinned, observedScrollTop, scrollTop
     Math.abs(scrollTop - observedScrollTop) <= 1);
 }
 
+// Fullscreen replaces the keyed content while the old drawer animates out.
+// Keep the pin, reset only the element-specific position, and ensure the old
+// action's cleanup cannot clear its replacement.
+export function registerConversationScrollContent(drawer, node) {
+  drawer.conversationContentEl = node;
+  drawer.conversationLastScrollTop = node.scrollTop;
+  return {
+    destroy() {
+      if (drawer.conversationContentEl === node) drawer.conversationContentEl = null;
+    },
+  };
+}
+
+// A delayed event for the scroll we already recorded cannot change the
+// reader's intent just because the latest message grew in the meantime.
+export function conversationPinnedAfterScroll(
+  pinned, observedScrollTop, scrollTop, latestVisible, force = false,
+) {
+  return force || observedScrollTop !== scrollTop ? latestVisible : pinned;
+}
+
 function finite(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
