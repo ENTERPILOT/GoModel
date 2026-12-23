@@ -34,6 +34,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/meta"
 	"github.com/enterpilot/gomodel/internal/providers/minimax"
 	"github.com/enterpilot/gomodel/internal/providers/mistral"
+	"github.com/enterpilot/gomodel/internal/providers/nodecode"
 	"github.com/enterpilot/gomodel/internal/providers/nvidianim"
 	"github.com/enterpilot/gomodel/internal/providers/ollama"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
@@ -93,6 +94,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(meta.Registration)
 	factory.Add(minimax.Registration)
 	factory.Add(mistral.Registration)
+	factory.Add(nodecode.Registration)
 	factory.Add(nvidianim.Registration)
 	factory.Add(ollama.Registration)
 	factory.Add(opencodego.Registration)

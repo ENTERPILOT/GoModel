@@ -64,6 +64,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/de/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Nodecode | `NODECODE_API_KEY` (`NODECODE_BASE_URL` optional) | `nodecode-cyber-v1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Nodecode API](https://nodecode.ai/docs/cyber) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/de/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/de/providers/together) |
@@ -177,6 +178,13 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Chat, Streaming und Embeddings weiter (zum Beispiel `gemini-embedding-2`); Modell-IDs beachten
   Groß- und Kleinschreibung (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel übersetzt Responses-Requests
   durch Chat.
+- **Nodecode**: Setze `NODECODE_API_KEY` auf einen [Nodecode-API-Key](https://nodecode.ai/account/keys).
+  Standardmäßig ermittelt GoModel die Chatmodelle unter
+  `https://api.nodecode.ai/v1/models` (`NODECODE_BASE_URL` ändert die Base-URL)
+  und lässt den Klassifikator und die Bildmodelle aus. `nodecode-cyber-v1`
+  unterstützt natives Streaming für Chat Completions und Responses. Da
+  `max_tokens` auch Reasoning-Tokens umfasst, kann bei einem kleinen Tokenlimit
+  im Chat kein Platz für die Antwort bleiben.
 - **NVIDIA NIM** – Setze `NVIDIA_NIM_API_KEY` auf einen API-Key von
   [build.nvidia.com](https://build.nvidia.com/). Standardmäßig ermittelt GoModel Modelle unter
   `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL` ändert die Base-URL. GoModel
