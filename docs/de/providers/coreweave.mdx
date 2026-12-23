@@ -22,11 +22,14 @@ COREWEAVE_API_KEY=your-forge-api-key
 GOMODEL_MASTER_KEY=your-gateway-key
 ```
 
-Führe einen der folgenden Befehle im Verzeichnis mit der Datei `.env` aus.
+Führe das gewünschte Docker-Beispiel im Verzeichnis mit der Datei `.env` aus.
 Das Beispiel mit `-e` führt die Datei als Shell-Skript aus. Verwende dafür
-nur eine vertrauenswürdige, Bash-kompatible `.env`. Wechsle für den
-[Build aus dem Quellcode](/de/advanced/build-from-source) ins
-Stammverzeichnis des Repositorys.
+nur eine vertrauenswürdige, Bash-kompatible `.env`.
+
+Speichere für den [Build aus dem Quellcode](/de/advanced/build-from-source)
+die Datei `.env` im Stammverzeichnis des GoModel-Repositorys und führe
+dort das Beispiel für die Binärdatei aus. GoModel liest `.env` beim Start
+aus dem aktuellen Arbeitsverzeichnis.
 
 <CodeGroup>
 

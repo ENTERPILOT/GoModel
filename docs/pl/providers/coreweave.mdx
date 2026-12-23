@@ -22,10 +22,14 @@ COREWEAVE_API_KEY=your-forge-api-key
 GOMODEL_MASTER_KEY=your-gateway-key
 ```
 
-Uruchom jedno z poniższych poleceń w katalogu z plikiem `.env`.
+Uruchom wybrany przykład dla Dockera w katalogu z plikiem `.env`.
 Wariant z `-e` wykonuje ten plik jako skrypt powłoki, więc użyj go tylko
-z zaufanym plikiem `.env` zgodnym z Bash. Jeśli [kompilujesz program ze źródeł](/pl/advanced/build-from-source),
-użyj głównego katalogu repozytorium.
+z zaufanym plikiem `.env` zgodnym z powłoką Bash.
+
+Jeśli [kompilujesz program ze źródeł](/pl/advanced/build-from-source),
+zapisz plik `.env` w głównym katalogu repozytorium GoModel i wykonaj tam
+polecenie z przykładu dla wersji binarnej. Przy uruchamianiu GoModel
+odczytuje plik `.env` z bieżącego katalogu roboczego.
 
 <CodeGroup>
 

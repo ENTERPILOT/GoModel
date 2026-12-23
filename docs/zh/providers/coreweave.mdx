@@ -17,7 +17,9 @@ COREWEAVE_API_KEY=your-forge-api-key
 GOMODEL_MASTER_KEY=your-gateway-key
 ```
 
-在 `.env` 所在的目录中选择以下一种方式启动 GoModel。使用 `-e` 的示例会将文件作为 shell 脚本执行，因此只应使用可信且兼容 Bash 的 `.env` 文件。如果选择[从源码构建](/zh/advanced/build-from-source)，请在仓库根目录下操作。
+请在 `.env` 所在目录中运行任一 Docker 示例。使用 `-e` 的示例会将文件作为 shell 脚本执行，因此只应使用可信且兼容 Bash 的 `.env` 文件。
+
+如果选择[从源码构建](/zh/advanced/build-from-source)，请将 `.env` 保存在 GoModel 仓库根目录，并在该目录中运行二进制文件示例中的命令。GoModel 启动时会从当前工作目录读取 `.env`。
 
 <CodeGroup>
 

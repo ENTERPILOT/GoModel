@@ -22,10 +22,13 @@ COREWEAVE_API_KEY=your-forge-api-key
 GOMODEL_MASTER_KEY=your-gateway-key
 ```
 
-Run one of the following commands from the directory containing `.env`.
-The `-e` example loads the file as a shell script, so use it only with a
-trusted, Bash-compatible `.env`. For the [source build](/advanced/build-from-source),
-use the repository root.
+For Docker, run either example from the directory containing `.env`.
+The `-e` example runs the file as a shell script, so use it only with a
+trusted, Bash-compatible `.env`.
+
+For the [source build](/advanced/build-from-source), save `.env` in the
+GoModel repository root and run the binary example there. GoModel reads
+`.env` from its working directory at startup.
 
 <CodeGroup>
 
