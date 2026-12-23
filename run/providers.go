@@ -30,6 +30,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/jev"
 	"github.com/enterpilot/gomodel/internal/providers/kilo"
 	"github.com/enterpilot/gomodel/internal/providers/kimicode"
+	"github.com/enterpilot/gomodel/internal/providers/kunavo"
 	"github.com/enterpilot/gomodel/internal/providers/llamacpp"
 	"github.com/enterpilot/gomodel/internal/providers/llmd"
 	"github.com/enterpilot/gomodel/internal/providers/meta"
@@ -90,6 +91,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(jev.Registration)
 	factory.Add(kilo.Registration)
 	factory.Add(kimicode.Registration)
+	factory.Add(kunavo.Registration)
 	factory.Add(llamacpp.Registration)
 	factory.Add(llmd.Registration)
 	factory.Add(meta.Registration)

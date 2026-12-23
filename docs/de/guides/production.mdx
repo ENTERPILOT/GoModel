@@ -681,10 +681,83 @@ Zwei weitere Punkte bei hohem Volumen:
   Postgres ist SQLite vorzuziehen, bei dem die einzelne Verbindung dies zum
   dominierenden Kostenfaktor macht.
 
-Die Aufbewahrung löscht Zeilen, verkleinert aber keine SQLite-Datei. Ist die
-Dateigröße wichtig, ist separat ein VACUUM auszuführen. SQLite kürzt die WAL-Datei
-beim Zurücksetzen des WAL auf 16 MiB (`journal_size_limit(16777216)`); ein
-langlebiger Leser kann dieses Zurücksetzen verzögern und die Datei größer lassen.
+### Speicherplatz zurückgewinnen
+
+- **SQLite:** Neue SQLite-Datenbanken werden mit `auto_vacuum = INCREMENTAL`
+  angelegt. Nachdem die Aufbewahrung abgelaufene Zeilen gelöscht hat (sowie bei
+  der stündlichen Wartung), führt GoModel begrenzte `PRAGMA incremental_vacuum`-Schritte
+  aus (wobei die einzelne Verbindung zwischen den Schritten wieder freigegeben
+  wird, damit regulärer Traffic dazwischenlaufen kann), gefolgt von einem
+  passiven WAL-Checkpoint, sodass freigegebene Seiten an das Betriebssystem
+  zurückgegeben werden. SQLite kürzt die WAL-Datei beim Zurücksetzen des WAL
+  auf 16 MiB (`journal_size_limit(16777216)`); ein langlebiger Leser kann dieses
+  Zurücksetzen verzögern und die Datei größer lassen.
+
+  Bestehende SQLite-Datenbanken, die vor der Aktivierung von inkrementellem
+  Auto-Vacuum erstellt wurden, bleiben im Modus `auto_vacuum = NONE`, bis sie
+  einmalig neu geschrieben werden. Dafür das Gateway stoppen und folgenden
+  Befehl ausführen:
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  In Docker lässt sich der Befehl als einmaliger Container mit demselben
+  Daten-Volume ausführen (bei abweichendem Datenbankpfad zusätzlich
+  `-e SQLITE_PATH=...` übergeben):
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
+  ```
+
+  Der Befehl prüft den freien Speicherplatz, stellt die Datenbank auf
+  `auto_vacuum = INCREMENTAL` um, verdichtet die Datei und kürzt das WAL, sodass
+  künftige Aufbewahrungsläufe Speicherplatz automatisch freigeben.
+- **PostgreSQL:** Aufbewahrungsläufe für Request-Logs und Nutzung löschen
+  abgelaufene Zeilen in begrenzten Batches (über ein Advisory Lock zwischen
+  Replikaten koordiniert), setzen ein niedrigeres
+  `autovacuum_vacuum_scale_factor` (`0.05`) für `request_logs`,
+  `request_log_attempts`, `usage` sowie deren TOAST-Tabellen, sofern Betreiber
+  keine eigene Einstellung gesetzt haben, und führen nach Löschungen
+  `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)` aus. Damit werden Tabellen
+  übersprungen, die nicht sofort gesperrt werden können, und `ACCESS EXCLUSIVE`-Locks
+  für das Kürzen am Tabellenende während des Betriebs vermieden (Index- oder
+  `ANALYZE`-Phasen können dennoch kurz warten), während freigewordener Heap-,
+  TOAST- und Index-Speicher an die Free Space Map von PostgreSQL zurückgegeben
+  wird, sodass neue Inserts ihn wiederverwenden und sich die Tabellengröße
+  stabilisiert.
+
+  Ein reguläres PostgreSQL-`VACUUM` gibt nur vollständig leere Seiten am Ende
+  einer Tabelle an das Betriebssystem zurück. Nach einer Verkürzung der
+  Aufbewahrungsfrist oder dem Abbau eines großen Rückstands erfordert das
+  physische Verkleinern der Dateien ein Neuschreiben der Tabellen in einem
+  Wartungsfenster (hält pro Tabelle ein `ACCESS EXCLUSIVE`-Lock):
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  Um ein langes exklusives Lock während der Verdichtung zu vermeiden,
+  stattdessen `pg_repack` verwenden (es hält weiterhin kurze
+  `ACCESS EXCLUSIVE`-Locks bei Einrichtung und finalem Tabellentausch;
+  `--no-kill-backend` übergeben, wenn abgebrochene Queries nicht akzeptabel
+  sind).
+- **MongoDB:** Ist `LOGGING_RETENTION_DAYS` oder `USAGE_RETENTION_DAYS` größer
+  als `0`, laufen Request-Logs und Nutzung über einen MongoDB-TTL-Index auf
+  `timestamp` ab; bei `0` wird ein Nicht-TTL-Index verwendet und Daten bleiben
+  dauerhaft erhalten. GoModel gleicht den Index beim Start automatisch ab,
+  sobald sich eine der Einstellungen ändert (online per `collMod` für
+  `expireAfterSeconds` oder durch Neuerstellung beim Ein- bzw. Ausschalten der
+  Aufbewahrung; manuell angepasste `timestamp`-Indizes mit zusätzlichen Optionen
+  wie Partial-Filtern bleiben unverändert und müssen manuell aktualisiert
+  werden). WiredTiger verwendet durch TTL-Löschungen freigewordenen Platz
+  in seinen Datendateien automatisch wieder, sodass sich der Speicherverbrauch
+  bei konstanter Aufbewahrung stabilisiert. Um nach einer Verkürzung der
+  Aufbewahrungsfrist oder einem großen Rückstand ungenutzte Extents an das
+  Betriebssystem zurückzugeben, `gomodel storage vacuum` ausführen (führt
+  WiredTigers `compact`-Befehl auf den Aufbewahrungs-Collections aus; auf einem
+  Replica-Set-Primary `--force` übergeben) oder ab MongoDB 8.0 `autoCompact`
+  aktivieren.
 
 ## Observability
 

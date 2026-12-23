@@ -408,17 +408,44 @@ func normalizeModelsResponse(resp *core.ModelsResponse) {
 	}
 }
 
+func (p *CompatibleProvider) adaptedResponsesRequest(req *core.ResponsesRequest, stripEncrypted bool) (*core.ResponsesRequest, error) {
+	input, changed, err := providers.SanitizeResponsesReasoningInput(req.Input, stripEncrypted, p.providerName)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return req, nil
+	}
+	adapted := *req
+	adapted.Input = input
+	return &adapted, nil
+}
+
 func (p *CompatibleProvider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("responses request is required", nil)
 	}
+	stripEncrypted := core.IsCrossProviderFailover(ctx)
+	resp, err := p.responsesOnce(ctx, req, stripEncrypted)
+	if err != nil && !stripEncrypted && providers.IsInvalidEncryptedContentError(err) && providers.InputHasEncryptedReasoning(req.Input) {
+		slog.Debug("retrying responses request without unverifiable encrypted_content", "provider", p.providerName)
+		resp, err = p.responsesOnce(core.WithIdempotencyKey(ctx, ""), req, true)
+	}
+	return resp, err
+}
+
+func (p *CompatibleProvider) responsesOnce(ctx context.Context, req *core.ResponsesRequest, stripEncrypted bool) (*core.ResponsesResponse, error) {
+	adapted, err := p.adaptedResponsesRequest(req, stripEncrypted)
+	if err != nil {
+		return nil, err
+	}
 	var resp core.ResponsesResponse
-	err := p.doModelRequest(ctx, llmclient.Request{
+	err = p.doModelRequest(ctx, llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/responses",
 		Operation: llmclient.OperationChat,
 		Model:     req.Model,
-		Body:      req,
+		Body:      adapted,
 	}, &resp, &resp.Model)
 	if err != nil {
 		return nil, err
@@ -430,12 +457,26 @@ func (p *CompatibleProvider) StreamResponses(ctx context.Context, req *core.Resp
 	if req == nil {
 		return nil, core.NewInvalidRequestError("responses request is required", nil)
 	}
+	stripEncrypted := core.IsCrossProviderFailover(ctx)
+	stream, err := p.streamResponsesOnce(ctx, req, stripEncrypted)
+	if err != nil && !stripEncrypted && providers.IsInvalidEncryptedContentError(err) && providers.InputHasEncryptedReasoning(req.Input) {
+		slog.Debug("retrying responses request without unverifiable encrypted_content", "provider", p.providerName)
+		stream, err = p.streamResponsesOnce(core.WithIdempotencyKey(ctx, ""), req, true)
+	}
+	return stream, err
+}
+
+func (p *CompatibleProvider) streamResponsesOnce(ctx context.Context, req *core.ResponsesRequest, stripEncrypted bool) (io.ReadCloser, error) {
+	adapted, err := p.adaptedResponsesRequest(req, stripEncrypted)
+	if err != nil {
+		return nil, err
+	}
 	stream, err := p.client.DoStream(ctx, p.prepareRequest(llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/responses",
 		Operation: llmclient.OperationChat,
 		Model:     req.Model,
-		Body:      req.WithStreaming(),
+		Body:      adapted.WithStreaming(),
 	}))
 	if err != nil {
 		return nil, err
@@ -498,14 +539,9 @@ func (p *CompatibleProvider) DeleteResponse(ctx context.Context, id string) (*co
 }
 
 func (p *CompatibleProvider) CountResponseInputTokens(ctx context.Context, req *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
-	if req == nil {
-		return nil, core.NewInvalidRequestError("responses input token request is required", nil)
-	}
 	var resp core.ResponseInputTokensResponse
-	err := p.Do(ctx, llmclient.Request{
-		Method:   http.MethodPost,
-		Endpoint: "/responses/input_tokens",
-		Body:     responseInputTokensRequestFromResponses(req),
+	err := p.doResponsesUtility(ctx, req, "responses input token request is required", "/responses/input_tokens", func(r *core.ResponsesRequest) any {
+		return responseInputTokensRequestFromResponses(r)
 	}, &resp)
 	if err != nil {
 		return nil, err
@@ -517,14 +553,9 @@ func (p *CompatibleProvider) CountResponseInputTokens(ctx context.Context, req *
 }
 
 func (p *CompatibleProvider) CompactResponse(ctx context.Context, req *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
-	if req == nil {
-		return nil, core.NewInvalidRequestError("responses compact request is required", nil)
-	}
 	var resp core.ResponseCompactResponse
-	err := p.Do(ctx, llmclient.Request{
-		Method:   http.MethodPost,
-		Endpoint: "/responses/compact",
-		Body:     responseCompactRequestFromResponses(req),
+	err := p.doResponsesUtility(ctx, req, "responses compact request is required", "/responses/compact", func(r *core.ResponsesRequest) any {
+		return responseCompactRequestFromResponses(r)
 	}, &resp)
 	if err != nil {
 		return nil, err
@@ -533,6 +564,36 @@ func (p *CompatibleProvider) CompactResponse(ctx context.Context, req *core.Resp
 		resp.Object = "response.compaction"
 	}
 	return &resp, nil
+}
+
+func (p *CompatibleProvider) doResponsesUtility(
+	ctx context.Context,
+	req *core.ResponsesRequest,
+	requiredMessage, endpoint string,
+	buildBody func(*core.ResponsesRequest) any,
+	result any,
+) error {
+	if req == nil {
+		return core.NewInvalidRequestError(requiredMessage, nil)
+	}
+	callOnce := func(callCtx context.Context, stripEncrypted bool) error {
+		adapted, err := p.adaptedResponsesRequest(req, stripEncrypted)
+		if err != nil {
+			return err
+		}
+		return p.Do(callCtx, llmclient.Request{
+			Method:   http.MethodPost,
+			Endpoint: endpoint,
+			Body:     buildBody(adapted),
+		}, result)
+	}
+	stripEncrypted := core.IsCrossProviderFailover(ctx)
+	err := callOnce(ctx, stripEncrypted)
+	if err != nil && !stripEncrypted && providers.IsInvalidEncryptedContentError(err) && providers.InputHasEncryptedReasoning(req.Input) {
+		slog.Debug("retrying responses utility request without unverifiable encrypted_content", "provider", p.providerName, "endpoint", endpoint)
+		err = callOnce(core.WithIdempotencyKey(ctx, ""), true)
+	}
+	return err
 }
 
 func responseInputTokensRequestFromResponses(req *core.ResponsesRequest) *core.ResponseInputTokensRequest {

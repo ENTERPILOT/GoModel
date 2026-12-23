@@ -3,10 +3,14 @@ package requestlog
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/enterpilot/gomodel/internal/storage"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 	"github.com/stretchr/testify/assert"
@@ -146,6 +150,87 @@ func TestSQLStoreCleanupDropsEntriesPastRetention(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, count)
 	})
+}
+
+func TestSQLStoreCleanupBatchesAndReclaimsSQLiteSpace(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "requestlog-reclaim.db")
+
+	rawStore, err := storage.NewSQLite(storage.SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rawStore.Close() })
+
+	db, err := sqlx.NewSQLite(rawStore.DB())
+	require.NoError(t, err)
+
+	// Pass 0 so the background loop does not race with the controlled cleanup call below.
+	store, err := NewSQLStore(ctx, db, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	store.retentionDays = 1
+
+	now := time.Now().UTC()
+	expiredAt := now.AddDate(0, 0, -5)
+	bigBody := strings.Repeat("a", 8192)
+
+	// Exceed requestLogCleanupBatchSize (500) so cleanup spans multiple batches.
+	const expiredCount = 550
+	entries := make([]*LogEntry, 0, expiredCount+2)
+	for i := range expiredCount {
+		entry := testLogEntry(fmt.Sprintf("stale-%04d", i), expiredAt)
+		entry.Data = &LogData{
+			RequestBody:  bigBody,
+			ResponseBody: bigBody,
+			Attempts: []AttemptSnapshot{{
+				Seq:          1,
+				Kind:         AttemptKindFailover,
+				ProviderType: "openai",
+				Model:        "gpt-4o",
+				StatusCode:   503,
+				ErrorType:    "server_error",
+				StartedAt:    expiredAt,
+			}},
+		}
+		entries = append(entries, entry)
+	}
+	for i := range 2 {
+		entry := testLogEntry(fmt.Sprintf("fresh-%d", i), now)
+		entry.Data = &LogData{
+			Attempts: []AttemptSnapshot{{
+				Seq:          1,
+				Kind:         AttemptKindFailover,
+				ProviderType: "openai",
+				Model:        "gpt-4o",
+				StatusCode:   503,
+				ErrorType:    "server_error",
+				StartedAt:    now,
+			}},
+		}
+		entries = append(entries, entry)
+	}
+	require.NoError(t, store.WriteBatch(ctx, entries))
+
+	_, err = db.Exec(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	peakInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	require.Greater(t, peakInfo.Size(), int64(2*1024*1024))
+
+	store.cleanup()
+
+	var remainingLogs, remainingAttempts int
+	require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_logs`).Scan(&remainingLogs))
+	require.NoError(t, db.QueryRow(ctx, `SELECT COUNT(*) FROM request_log_attempts`).Scan(&remainingAttempts))
+	assert.Equal(t, 2, remainingLogs)
+	assert.Equal(t, 2, remainingAttempts)
+
+	var freelist int64
+	require.NoError(t, db.QueryRow(ctx, "PRAGMA freelist_count").Scan(&freelist))
+	assert.Zero(t, freelist)
+
+	afterInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.Less(t, afterInfo.Size(), peakInfo.Size()/2, "expected request log cleanup to shrink SQLite DB file")
 }
 
 // startSQLStore starts a store and waits for its background index builds, so

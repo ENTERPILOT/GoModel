@@ -137,6 +137,18 @@ type ResponsesResult struct {
 	Meta     ExecutionMeta
 }
 
+// ResponseInputTokensResult is the Responses input_tokens utility result.
+type ResponseInputTokensResult struct {
+	Response *core.ResponseInputTokensResponse
+	Meta     ExecutionMeta
+}
+
+// ResponseCompactResult is the Responses compact utility result.
+type ResponseCompactResult struct {
+	Response *core.ResponseCompactResponse
+	Meta     ExecutionMeta
+}
+
 // EmbeddingResult is the embeddings result.
 type EmbeddingResult struct {
 	Response *core.EmbeddingResponse

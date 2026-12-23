@@ -76,10 +76,13 @@ func TestUnknownJSONFields_WithoutForeignExtraContent(t *testing.T) {
 		{name: "keeps own among several", fields: `{"extra_content":{"google":{"a":1},"anthropic":{"b":2}}}`, keep: "anthropic", want: `{"extra_content":{"anthropic":{"b":2}}}`},
 		{name: "drops non-object member", fields: `{"extra_content":"junk","x":1}`, keep: "google", want: `{"x":1}`},
 		{name: "drops null member", fields: `{"extra_content":null}`, keep: "google", want: `{}`},
+		{name: "collapses duplicate member when later vendor is foreign", fields: `{"extra_content":{"google":{"a":1}},"extra_content":{"anthropic":{"b":2}},"x":1}`, keep: "google", want: `{"x":1}`},
+		{name: "collapses duplicate member keeping winning vendor", fields: `{"extra_content":{"anthropic":{"b":2}},"extra_content":{"google":{"a":1}},"x":1}`, keep: "google", want: `{"extra_content":{"google":{"a":1}},"x":1}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fields := extraContentFields(t, tt.fields)
+			fields, err := extractUnknownJSONFields([]byte(tt.fields))
+			require.NoError(t, err)
 			got := fields.WithoutForeignExtraContent(tt.keep)
 			assertSameJSON(t, got, tt.want)
 			assert.Equal(t, tt.fields != tt.want, fields.HasForeignExtraContent(tt.keep), "HasForeignExtraContent(%q)", tt.keep)

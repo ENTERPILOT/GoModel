@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -457,16 +458,12 @@ func suppliedToolCallIDs(parts []geminiPart) map[string]struct{} {
 	return supplied
 }
 
+// isFunctionResponseContent reports whether content holds tool results, which
+// may sit next to the images those tools returned.
 func isFunctionResponseContent(content geminiContent) bool {
-	if content.Role != "user" || len(content.Parts) == 0 {
-		return false
-	}
-	for _, part := range content.Parts {
-		if part.FunctionResponse == nil {
-			return false
-		}
-	}
-	return true
+	return content.Role == "user" && slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionResponse != nil
+	})
 }
 
 func geminiPartsFromToolMessage(msg core.Message, functionName string) ([]geminiPart, error) {
@@ -477,13 +474,25 @@ func geminiPartsFromToolMessage(msg core.Message, functionName string) ([]gemini
 	if err != nil {
 		return nil, err
 	}
-	return []geminiPart{{
+	out := []geminiPart{{
 		FunctionResponse: &geminiFunctionResponse{
 			ID:       msg.ToolCallID,
 			Name:     functionName,
 			Response: response,
 		},
-	}}, nil
+	}}
+
+	// A function response carries only JSON, so images follow it as parts of
+	// the same turn.
+	parts, _ := core.NormalizeContentParts(msg.Content)
+	images := slices.DeleteFunc(slices.Clone(parts), func(part core.ContentPart) bool {
+		return part.Type != "image_url" && part.Type != "input_image"
+	})
+	imageParts, err := geminiPartsFromContentParts(images)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, imageParts...), nil
 }
 
 func geminiToolResponsePayload(content string) (json.RawMessage, error) {
