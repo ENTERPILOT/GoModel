@@ -620,7 +620,8 @@ Two further points at volume:
   gomodel storage vacuum
   ```
 
-  In Docker, run it as a one-off container mounting the same data volume:
+  In Docker, run it as a one-off container mounting the same data volume (and
+  passing `-e SQLITE_PATH=...` if you use a non-default database path):
 
   ```bash
   docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
@@ -652,6 +653,16 @@ Two further points at volume:
   To avoid a long exclusive lock during compaction, use `pg_repack` instead
   (it still takes brief `ACCESS EXCLUSIVE` locks during setup and final table
   replacement; pass `--no-kill-backend` if query cancellation is unacceptable).
+- **MongoDB:** Request logs and usage rely on a MongoDB TTL index on
+  `timestamp`, which GoModel reconciles on startup whenever
+  `LOGGING_RETENTION_DAYS` or `USAGE_RETENTION_DAYS` changes (updating
+  `expireAfterSeconds` online via `collMod`, or recreating the index when
+  switching retention on or off). WiredTiger automatically reuses space freed
+  by TTL deletes inside its data files, so disk usage stabilizes under steady
+  retention. To return unused extents back to the OS after lowering retention or
+  clearing a large backlog, run `gomodel storage vacuum` (executes WiredTiger's
+  `compact` command on retention collections; pass `--force` on a replica set
+  primary) or enable `autoCompact` on MongoDB 8.0+.
 
 ## Observability
 

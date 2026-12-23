@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
+
+	"github.com/enterpilot/gomodel/internal/storage"
 )
 
 func TestParseCLI_StorageSubcommand(t *testing.T) {
@@ -86,4 +88,21 @@ func TestRunStorageVacuumSQLite(t *testing.T) {
 
 	err = Run(context.Background(), Options{Args: []string{"storage"}, Stdout: io.Discard, Stderr: io.Discard})
 	assert.Equal(t, 2, ExitCode(err))
+}
+
+func TestWriteVacuumReportMongoDB(t *testing.T) {
+	var out bytes.Buffer
+	writeVacuumReport(&out, storage.VacuumResult{
+		Backend:     storage.TypeMongoDB,
+		Mode:        "compact",
+		BytesBefore: 4 * 1024 * 1024,
+		BytesAfter:  1 * 1024 * 1024,
+		Tables: []storage.TableVacuumReport{{
+			Table:       "request_logs",
+			BytesBefore: 4 * 1024 * 1024,
+			BytesAfter:  1 * 1024 * 1024,
+		}},
+	})
+	assert.Contains(t, out.String(), "request_logs: 4.00 MiB -> 1.00 MiB (reclaimed 3.00 MiB")
+	assert.Contains(t, out.String(), "total (compact): 4.00 MiB -> 1.00 MiB (reclaimed 3.00 MiB")
 }

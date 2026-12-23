@@ -11,7 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"github.com/enterpilot/gomodel/internal/storage/mongotest"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 )
@@ -194,14 +197,11 @@ func TestSQLiteVacuumAlreadyIncremental(t *testing.T) {
 	assert.Equal(t, "INCREMENTAL", fullReport.AutoVacuumAfter)
 }
 
-func TestVacuumMongoDBAndSQLiteErrors(t *testing.T) {
+func TestVacuumErrors(t *testing.T) {
 	ctx := context.Background()
 
-	mongoReport, err := Vacuum(ctx, Config{Type: TypeMongoDB}, VacuumOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, TypeMongoDB, mongoReport.Backend)
-	assert.Equal(t, "noop", mongoReport.Mode)
-	assert.NotEmpty(t, mongoReport.Note)
+	_, err := Vacuum(ctx, Config{Type: TypeMongoDB}, VacuumOptions{})
+	require.ErrorContains(t, err, "MongoDB URL is required")
 
 	_, err = Vacuum(ctx, Config{
 		Type:   TypeSQLite,
@@ -220,19 +220,22 @@ func TestSQLiteFilePath(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
+		goos string
 		want string
 	}{
-		{name: "plain path", in: "/var/lib/gomodel/gomodel.db", want: "/var/lib/gomodel/gomodel.db"},
-		{name: "plain path with percent literal", in: "/tmp/100%20literal.db", want: "/tmp/100%20literal.db"},
-		{name: "plain path with query", in: "/tmp/gomodel.db?cache=shared", want: "/tmp/gomodel.db"},
-		{name: "file uri relative escaped", in: "file:my%20db.sqlite?mode=rwc", want: "my db.sqlite"},
-		{name: "file uri absolute escaped", in: "file:/data/my%20db.db", want: "/data/my db.db"},
-		{name: "file uri triple slash", in: "file:///data/my%20db.db?cache=shared", want: "/data/my db.db"},
-		{name: "file uri localhost authority", in: "file://localhost/data/my%20db.db", want: "/data/my db.db"},
+		{name: "plain path", in: "/var/lib/gomodel/gomodel.db", goos: "linux", want: "/var/lib/gomodel/gomodel.db"},
+		{name: "plain path with percent literal", in: "/tmp/100%20literal.db", goos: "linux", want: "/tmp/100%20literal.db"},
+		{name: "plain path with query", in: "/tmp/gomodel.db?cache=shared", goos: "linux", want: "/tmp/gomodel.db"},
+		{name: "file uri relative escaped", in: "file:my%20db.sqlite?mode=rwc", goos: "linux", want: "my db.sqlite"},
+		{name: "file uri absolute escaped", in: "file:/data/my%20db.db", goos: "linux", want: "/data/my db.db"},
+		{name: "file uri triple slash", in: "file:///data/my%20db.db?cache=shared", goos: "linux", want: "/data/my db.db"},
+		{name: "file uri localhost authority", in: "file://localhost/data/my%20db.db", goos: "linux", want: "/data/my db.db"},
+		{name: "windows drive letter triple slash", in: "file:///C:/data/my%20db.db?cache=shared", goos: "windows", want: "C:/data/my db.db"},
+		{name: "windows drive letter localhost", in: "file://localhost/D:/gomodel/gomodel.db", goos: "windows", want: "D:/gomodel/gomodel.db"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := sqliteFilePath(tt.in)
+			got, err := sqliteFilePathForOS(tt.in, tt.goos)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -261,6 +264,63 @@ func TestSQLiteVacuumEscapedFileURI(t *testing.T) {
 	assert.Equal(t, "vacuum", report.Mode)
 	assert.Equal(t, "NONE", report.AutoVacuumBefore)
 	assert.Equal(t, "INCREMENTAL", report.AutoVacuumAfter)
+
+	// Verify the original decoded file on disk was upgraded, not a literal %20 file.
+	modeAfter, err := readSQLiteHeaderAutoVacuum(actualPath)
+	require.NoError(t, err)
+	assert.Equal(t, sqliteAutoVacuumIncremental, modeAfter)
+	_, literalErr := os.Stat(filepath.Join(dir, "my%20gomodel.db"))
+	assert.ErrorIs(t, literalErr, os.ErrNotExist)
+}
+
+func TestEnsureMongoTimestampIndexAndCompact(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		ctx := context.Background()
+		coll := db.Collection("usage")
+
+		// Start with retention disabled (non-TTL index).
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 0))
+		spec, found, err := findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Nil(t, spec.ExpireAfterSeconds)
+
+		// Enable retention (non-TTL -> TTL: drops and recreates).
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 30))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotNil(t, spec.ExpireAfterSeconds)
+		assert.Equal(t, int32(30*mongoSecondsPerDay), *spec.ExpireAfterSeconds)
+
+		// Lower retention (TTL -> different TTL: updates online via collMod).
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 7))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotNil(t, spec.ExpireAfterSeconds)
+		assert.Equal(t, int32(7*mongoSecondsPerDay), *spec.ExpireAfterSeconds)
+
+		// Idempotent re-run with same retention.
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 7))
+
+		// Disable retention (TTL -> non-TTL: drops and recreates without TTL).
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 0))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Nil(t, spec.ExpireAfterSeconds)
+
+		// Insert a document and verify compact runs cleanly on existing collections.
+		_, err = coll.InsertOne(ctx, bson.M{"_id": "row-1", "timestamp": time.Now().UTC()})
+		require.NoError(t, err)
+		report, err := vacuumMongoDatabase(ctx, db, VacuumOptions{Force: true})
+		require.NoError(t, err)
+		assert.Equal(t, TypeMongoDB, report.Backend)
+		assert.Equal(t, "compact", report.Mode)
+		require.Len(t, report.Tables, 1)
+		assert.Equal(t, "usage", report.Tables[0].Table)
+	})
 }
 
 func TestHasRelOption(t *testing.T) {

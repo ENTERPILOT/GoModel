@@ -41,10 +41,17 @@ PostgreSQL:
     freed space to the operating system. Holds an ACCESS EXCLUSIVE lock on each
     table while rewriting it; run during a maintenance window.
 
+MongoDB:
+  - Runs WiredTiger's compact command on the retention collections
+    (request_logs, usage, response_snapshots, conversation_snapshots) to return
+    unused extents back to the operating system. Pass --force when running
+    against a replica set primary.
+
 Flags:
   --full    Force a full VACUUM rewrite (SQLite: full VACUUM even when already
             INCREMENTAL; PostgreSQL: VACUUM FULL, acquires ACCESS EXCLUSIVE lock)
-  --force   Skip the SQLite free-disk-space headroom check before a full VACUUM
+  --force   SQLite: skip free-disk-space check before full VACUUM;
+            MongoDB: pass force: true to compact (required on replica set primaries)
 `, productName)
 }
 
@@ -139,9 +146,9 @@ func writeVacuumReport(w io.Writer, report storage.VacuumResult) {
 			humanBytes(reclaimed),
 			report.Duration.Round(time.Millisecond),
 		)
-	case storage.TypePostgreSQL:
+	case storage.TypePostgreSQL, storage.TypeMongoDB:
 		if len(report.Tables) == 0 {
-			fmt.Fprintf(w, "postgresql (%s): no retention tables found\n", report.Mode)
+			fmt.Fprintf(w, "%s (%s): no retention tables found\n", report.Backend, report.Mode)
 			return
 		}
 		for _, tbl := range report.Tables {

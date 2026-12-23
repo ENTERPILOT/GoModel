@@ -389,7 +389,7 @@ GoModel 分别提供存活和就绪检查，二进制文件还可以自我探测
   gomodel storage vacuum
   ```
 
-  在 Docker 中，可以使用挂载同一数据卷的一次性容器运行：
+  在 Docker 中，可以使用挂载同一数据卷的一次性容器运行（如使用了非默认数据库路径，请同时传入 `-e SQLITE_PATH=...`）：
 
   ```bash
   docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
@@ -405,6 +405,7 @@ GoModel 分别提供存活和就绪检查，二进制文件还可以自我探测
   ```
 
   为避免压缩期间长时间持有排他锁，可改用 `pg_repack`（它在初始化和最终切换表时仍会短暂获取 `ACCESS EXCLUSIVE` 锁；若不能接受查询被取消，请传入 `--no-kill-backend`）。
+- **MongoDB：** 请求日志和用量通过 `timestamp` 上的 MongoDB TTL 索引执行过期清理；当 `LOGGING_RETENTION_DAYS` 或 `USAGE_RETENTION_DAYS` 变更时，GoModel 会在启动时自动同步该索引（TTL 变更时通过 `collMod` 在线更新 `expireAfterSeconds`，开启或关闭保留期时重建索引）。WiredTiger 会自动在数据文件内部复用 TTL 删除释放的空间，因此在稳定保留期下磁盘占用会趋于平稳。若在缩短保留期或清理大量历史积压后希望将空闲空间归还给操作系统，可运行 `gomodel storage vacuum`（对相关集合执行 WiredTiger `compact`；在副本集主节点上需传入 `--force`），或在 MongoDB 8.0+ 上启用 `autoCompact`。
 
 ## 可观测性
 

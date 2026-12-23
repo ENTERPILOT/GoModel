@@ -623,7 +623,8 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   ```
 
   W Dockerze uruchom jednorazowy kontener z zamontowanym tym samym wolumenem
-  danych:
+  danych (przekaż `-e SQLITE_PATH=...`, jeśli używasz niestandardowej ścieżki
+  bazy):
 
   ```bash
   docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
@@ -658,6 +659,18 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   (nadal zakłada krótkie blokady `ACCESS EXCLUSIVE` podczas konfiguracji
   i końcowej podmiany tabeli; przekaż `--no-kill-backend`, jeśli przerywanie
   zapytań jest nieakceptowalne).
+- **MongoDB:** Logi requestów i użycie korzystają z indeksu TTL MongoDB na polu
+  `timestamp`, który GoModel automatycznie uzgadnia przy starcie po zmianie
+  `LOGGING_RETENTION_DAYS` lub `USAGE_RETENTION_DAYS` (aktualizując
+  `expireAfterSeconds` online przez `collMod`, albo odtwarzając indeks przy
+  włączaniu lub wyłączaniu retencji). Silnik WiredTiger automatycznie ponownie
+  wykorzystuje miejsce zwolnione przez usuwanie TTL w swoich plikach danych,
+  dzięki czemu zużycie dysku stabilizuje się przy stałej retencji. Aby zwrócić
+  nieużywane bloki do systemu operacyjnego po skróceniu retencji lub usunięciu
+  dużej zaległości, uruchom `gomodel storage vacuum` (wykonuje polecenie
+  `compact` silnika WiredTiger na kolekcjach objętych retencją; na węźle
+  primary w replica secie przekaż `--force`) albo włącz `autoCompact`
+  w MongoDB 8.0+.
 
 ## Obserwowalność
 

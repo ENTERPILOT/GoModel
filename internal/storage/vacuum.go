@@ -9,10 +9,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 const (
@@ -29,7 +33,9 @@ type VacuumOptions struct {
 	//     per table to physically return freed space to the OS).
 	Full bool
 
-	// Force skips the SQLite free-disk-space headroom check before a full VACUUM.
+	// Force skips the SQLite free-disk-space headroom check before a full
+	// VACUUM, or passes force: true to MongoDB's compact command (required on
+	// replica set primaries).
 	Force bool
 }
 
@@ -63,11 +69,7 @@ func Vacuum(ctx context.Context, cfg Config, opts VacuumOptions) (VacuumResult, 
 	case TypePostgreSQL:
 		return vacuumPostgreSQL(ctx, cfg.PostgreSQL, opts)
 	case TypeMongoDB:
-		return VacuumResult{
-			Backend: TypeMongoDB,
-			Mode:    "noop",
-			Note:    "MongoDB expires rows via TTL indexes and WiredTiger reuses freed space automatically; run MongoDB's `compact` command directly if OS-level shrinking is needed.",
-		}, nil
+		return vacuumMongoDB(ctx, cfg.MongoDB, opts)
 	default:
 		return VacuumResult{}, fmt.Errorf("unknown storage type: %s (valid: sqlite, postgresql, mongodb)", cfg.Type)
 	}
@@ -187,6 +189,10 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 // path or a file: URI (stripping query parameters and percent-decoding URI
 // paths while leaving plain filesystem paths unchanged).
 func sqliteFilePath(path string) (string, error) {
+	return sqliteFilePathForOS(path, runtime.GOOS)
+}
+
+func sqliteFilePathForOS(path, goos string) (string, error) {
 	if len(path) < len("file:") || !strings.EqualFold(path[:len("file:")], "file:") {
 		base, _, _ := strings.Cut(path, "?")
 		return base, nil
@@ -203,6 +209,13 @@ func sqliteFilePath(path string) (string, error) {
 	decoded, err := url.PathUnescape(rest)
 	if err != nil {
 		return "", err
+	}
+	// Standard Windows file URIs encode drive letters as /C:/path; strip the
+	// leading slash so os.Stat and filepath.Dir see C:/path.
+	if goos == "windows" && len(decoded) >= 3 && decoded[0] == '/' &&
+		((decoded[1] >= 'A' && decoded[1] <= 'Z') || (decoded[1] >= 'a' && decoded[1] <= 'z')) &&
+		decoded[2] == ':' {
+		decoded = decoded[1:]
 	}
 	return decoded, nil
 }
@@ -326,6 +339,99 @@ func vacuumPostgreSQLPool(ctx context.Context, pool *pgxpool.Pool, opts VacuumOp
 
 	result.Duration = time.Since(started)
 	return result, nil
+}
+
+// MongoRetentionCollections lists the MongoDB collections that hold
+// retention-managed documents and can be compacted via `gomodel storage vacuum`.
+var MongoRetentionCollections = []string{
+	"request_logs",
+	"usage",
+	"response_snapshots",
+	"conversation_snapshots",
+}
+
+func vacuumMongoDB(ctx context.Context, cfg MongoDBConfig, opts VacuumOptions) (VacuumResult, error) {
+	store, err := NewMongoDB(ctx, cfg)
+	if err != nil {
+		return VacuumResult{}, err
+	}
+	defer func() { _ = store.Close() }()
+
+	return vacuumMongoDatabase(ctx, store.Database(), opts)
+}
+
+func vacuumMongoDatabase(ctx context.Context, db *mongo.Database, opts VacuumOptions) (VacuumResult, error) {
+	started := time.Now()
+	result := VacuumResult{
+		Backend: TypeMongoDB,
+		Mode:    "compact",
+	}
+
+	existingNames, err := db.ListCollectionNames(ctx, bson.D{
+		{Key: "name", Value: bson.D{{Key: "$in", Value: MongoRetentionCollections}}},
+	})
+	if err != nil {
+		return result, fmt.Errorf("list MongoDB collections: %w", err)
+	}
+
+	for _, name := range MongoRetentionCollections {
+		if !slices.Contains(existingNames, name) {
+			continue
+		}
+		before := mongoCollectionFootprint(ctx, db.Collection(name))
+
+		cmd := bson.D{{Key: "compact", Value: name}}
+		if opts.Force {
+			cmd = append(cmd, bson.E{Key: "force", Value: true})
+		}
+
+		collStart := time.Now()
+		var compactResp struct {
+			BytesFreed int64 `bson:"bytesFreed"`
+		}
+		if err := db.RunCommand(ctx, cmd).Decode(&compactResp); err != nil {
+			return result, fmt.Errorf("compact collection %s: %w", name, err)
+		}
+
+		after := mongoCollectionFootprint(ctx, db.Collection(name))
+		if before == 0 && compactResp.BytesFreed > 0 {
+			before = compactResp.BytesFreed
+		}
+		result.Tables = append(result.Tables, TableVacuumReport{
+			Table:       name,
+			BytesBefore: before,
+			BytesAfter:  after,
+			Duration:    time.Since(collStart),
+		})
+		result.BytesBefore += before
+		result.BytesAfter += after
+	}
+
+	result.Duration = time.Since(started)
+	return result, nil
+}
+
+// mongoCollectionFootprint returns the allocated WiredTiger storage + index
+// size in bytes for coll via $collStats, or 0 if unavailable.
+func mongoCollectionFootprint(ctx context.Context, coll *mongo.Collection) int64 {
+	cursor, err := coll.Aggregate(ctx, bson.A{
+		bson.D{{Key: "$collStats", Value: bson.D{{Key: "storageStats", Value: bson.D{}}}}},
+	})
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+
+	var stats []struct {
+		StorageStats struct {
+			StorageSize    int64 `bson:"storageSize"`
+			TotalIndexSize int64 `bson:"totalIndexSize"`
+		} `bson:"storageStats"`
+	}
+	if err := cursor.All(ctx, &stats); err != nil || len(stats) == 0 {
+		return 0
+	}
+	return stats[0].StorageStats.StorageSize + stats[0].StorageStats.TotalIndexSize
 }
 
 func formatUintBytes(b uint64) string {
