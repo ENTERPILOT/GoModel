@@ -384,7 +384,7 @@ func vacuumMongoDatabase(ctx context.Context, db *mongo.Database, opts VacuumOpt
 		if !slices.Contains(existingNames, name) {
 			continue
 		}
-		before := mongoCollectionFootprint(ctx, db.Collection(name))
+		before, beforeOK := mongoCollectionFootprint(ctx, db.Collection(name))
 
 		cmd := bson.D{{Key: "compact", Value: name}}
 		if opts.Force {
@@ -399,32 +399,46 @@ func vacuumMongoDatabase(ctx context.Context, db *mongo.Database, opts VacuumOpt
 			return result, fmt.Errorf("compact collection %s: %w", name, err)
 		}
 
-		after := mongoCollectionFootprint(ctx, db.Collection(name))
-		if before == 0 && compactResp.BytesFreed > 0 {
-			before = compactResp.BytesFreed
-		}
+		after, afterOK := mongoCollectionFootprint(ctx, db.Collection(name))
+		reportedBefore, reportedAfter := resolveMongoCompactFootprint(before, beforeOK, after, afterOK, compactResp.BytesFreed)
 		result.Tables = append(result.Tables, TableVacuumReport{
 			Table:       name,
-			BytesBefore: before,
-			BytesAfter:  after,
+			BytesBefore: reportedBefore,
+			BytesAfter:  reportedAfter,
 			Duration:    time.Since(collStart),
 		})
-		result.BytesBefore += before
-		result.BytesAfter += after
+		result.BytesBefore += reportedBefore
+		result.BytesAfter += reportedAfter
 	}
 
 	result.Duration = time.Since(started)
 	return result, nil
 }
 
+// resolveMongoCompactFootprint combines $collStats storage measurements with
+// the compact command's bytesFreed without conflating unavailable stats with 0.
+func resolveMongoCompactFootprint(before int64, beforeOK bool, after int64, afterOK bool, bytesFreed int64) (int64, int64) {
+	freed := max(bytesFreed, 0)
+	switch {
+	case beforeOK && afterOK:
+		return before, after
+	case !beforeOK && afterOK:
+		return after + freed, after
+	case beforeOK && !afterOK:
+		return before, max(before-freed, 0)
+	default:
+		return freed, 0
+	}
+}
+
 // mongoCollectionFootprint returns the allocated WiredTiger storage + index
-// size in bytes for coll via $collStats, or 0 if unavailable.
-func mongoCollectionFootprint(ctx context.Context, coll *mongo.Collection) int64 {
+// size in bytes for coll via $collStats, and whether the measurement succeeded.
+func mongoCollectionFootprint(ctx context.Context, coll *mongo.Collection) (int64, bool) {
 	cursor, err := coll.Aggregate(ctx, bson.A{
 		bson.D{{Key: "$collStats", Value: bson.D{{Key: "storageStats", Value: bson.D{}}}}},
 	})
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	defer func() { _ = cursor.Close(ctx) }()
 
@@ -435,9 +449,9 @@ func mongoCollectionFootprint(ctx context.Context, coll *mongo.Collection) int64
 		} `bson:"storageStats"`
 	}
 	if err := cursor.All(ctx, &stats); err != nil || len(stats) == 0 {
-		return 0
+		return 0, false
 	}
-	return stats[0].StorageStats.StorageSize + stats[0].StorageStats.TotalIndexSize
+	return stats[0].StorageStats.StorageSize + stats[0].StorageStats.TotalIndexSize, true
 }
 
 func formatUintBytes(b uint64) string {

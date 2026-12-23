@@ -323,6 +323,41 @@ func TestEnsureMongoTimestampIndexAndCompact(t *testing.T) {
 	})
 }
 
+func TestMongoIndexSpecHasCustomOptions(t *testing.T) {
+	ttl := int32(86400)
+	assert.False(t, (mongoIndexSpec{Name: "timestamp_-1", Key: bson.D{{Key: "timestamp", Value: -1}}, ExpireAfterSeconds: &ttl}).hasCustomOptions())
+	assert.True(t, (mongoIndexSpec{PartialFilterExpression: bson.D{{Key: "kind", Value: "temp"}}}).hasCustomOptions())
+	assert.True(t, (mongoIndexSpec{Collation: bson.D{{Key: "locale", Value: "en"}}}).hasCustomOptions())
+	assert.True(t, (mongoIndexSpec{Unique: true}).hasCustomOptions())
+	assert.True(t, (mongoIndexSpec{Sparse: true}).hasCustomOptions())
+	assert.True(t, (mongoIndexSpec{Hidden: true}).hasCustomOptions())
+}
+
+func TestResolveMongoCompactFootprint(t *testing.T) {
+	tests := []struct {
+		name       string
+		before     int64
+		beforeOK   bool
+		after      int64
+		afterOK    bool
+		bytesFreed int64
+		wantBefore int64
+		wantAfter  int64
+	}{
+		{name: "both available", before: 1000, beforeOK: true, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
+		{name: "before unavailable after available", before: 0, beforeOK: false, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
+		{name: "before available after unavailable", before: 1000, beforeOK: true, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
+		{name: "both unavailable uses bytesFreed", before: 0, beforeOK: false, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 600, wantAfter: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotBefore, gotAfter := resolveMongoCompactFootprint(tt.before, tt.beforeOK, tt.after, tt.afterOK, tt.bytesFreed)
+			assert.Equal(t, tt.wantBefore, gotBefore)
+			assert.Equal(t, tt.wantAfter, gotAfter)
+		})
+	}
+}
+
 func TestHasRelOption(t *testing.T) {
 	tests := []struct {
 		name    string
