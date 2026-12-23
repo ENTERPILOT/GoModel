@@ -219,19 +219,36 @@ func (r *Router) LookupModel(model string) (*core.Model, bool) {
 	return &cloned, true
 }
 
-// ProviderNamesForType lists the configured provider instance names of one
-// type, sorted, or nil when the lookup cannot enumerate its providers.
-func (r *Router) ProviderNamesForType(providerType string) []string {
-	providerType = strings.TrimSpace(providerType)
-	if providerType == "" || r.caps.nameLister == nil {
-		return nil
+// HasLoadedInventory reports whether the underlying lookup has populated
+// provider inventory from a network fetch or cache restore, even when
+// filtering left zero listed models.
+func (r *Router) HasLoadedInventory() bool {
+	if r.caps.inventoryLoaded != nil {
+		return r.caps.inventoryLoaded.HasLoadedInventory()
 	}
-	var names []string
-	for _, name := range r.caps.nameLister.ProviderNames() {
-		if r.GetProviderTypeForName(name) == providerType {
-			names = append(names, name)
-		}
+	if r.caps.initialized != nil && r.caps.initialized.IsInitialized() {
+		return true
 	}
-	sort.Strings(names)
-	return names
+	return r.ModelCount() > 0
+}
+
+// ResolveUnlistedModel maps an unlisted model selector to the concrete
+// provider instance and provider type that accepts it under its configured
+// inventory policy, or returns ok=false when the lookup does not support
+// unlisted models or rejects the selector.
+func (r *Router) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	if r.caps.unlistedResolver == nil {
+		return core.ModelSelector{}, "", false
+	}
+	return r.caps.unlistedResolver.ResolveUnlistedModel(selector)
+}
+
+// ModelExcludedByPolicy reports whether selector is deterministically excluded
+// by the target provider's static inventory policy (allowlist or include/exclude
+// model_filter), so an on-demand catalog refresh cannot admit it.
+func (r *Router) ModelExcludedByPolicy(selector core.ModelSelector) bool {
+	if r.caps.policyDenier == nil {
+		return false
+	}
+	return r.caps.policyDenier.ModelExcludedByPolicy(selector)
 }

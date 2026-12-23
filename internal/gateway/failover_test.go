@@ -429,3 +429,47 @@ func TestStreamTranslatedSkipsSaturatedPrimaryAndFailsOver(t *testing.T) {
 
 	stream.Close()
 }
+
+func TestExecuteAndStreamTranslatedMarksCrossProviderFailover(t *testing.T) {
+	o, workflow := failoverTestFixture()
+	o.provider = namedRouteProvider{}
+	o.failoverResolver = stubFailoverResolver{selectors: []core.ModelSelector{
+		{Provider: "openai", Model: "gpt-5"},
+		{Provider: "byok-backup", Model: "gpt-5"},
+	}}
+	workflow.Resolution.ProviderType = "openai"
+	workflow.Resolution.ProviderName = "openai"
+
+	var observed []bool
+	_, _, err := executeTranslatedWithFailover(
+		context.Background(), o, workflow, "req", "openai/gpt-4o", "openai",
+		func(_ string, selector core.ModelSelector) string { return selector.QualifiedModel() },
+		func(ctx context.Context, req string, _ string) (string, string, error) {
+			observed = append(observed, core.IsCrossProviderFailover(ctx))
+			if req != "byok-backup/gpt-5" {
+				return "", "", core.NewProviderError("openai", http.StatusServiceUnavailable, "boom", nil)
+			}
+			return "ok", "openai", nil
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, []bool{false, false, true}, observed, "primary and same-instance failover stay false; cross-instance failover marks true")
+
+	var streamObserved []bool
+	stream, _, err := streamTranslatedProviderRequest(
+		o, context.Background(), workflow, "req", "openai/gpt-4o", "openai",
+		"openai", "openai", "gpt-4o",
+		func(_ string, selector core.ModelSelector) string { return selector.QualifiedModel() },
+		func(ctx context.Context, req string, _ string) (io.ReadCloser, error) {
+			streamObserved = append(streamObserved, core.IsCrossProviderFailover(ctx))
+			if req != "byok-backup/gpt-5" {
+				return nil, core.NewProviderError("openai", http.StatusServiceUnavailable, "boom", nil)
+			}
+			return io.NopCloser(strings.NewReader("data")), nil
+		},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, stream)
+	_ = stream.Close()
+	require.Equal(t, []bool{false, false, true}, streamObserved)
+}

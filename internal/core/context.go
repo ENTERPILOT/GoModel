@@ -61,6 +61,12 @@ const (
 	// the primary request key.
 	failoverUsedKey contextKey = "failover-used"
 
+	// crossProviderFailoverKey marks a failover attempt routed to a different
+	// provider instance than the primary selector, so state bound to the
+	// primary provider's trust domain (previous_response_id,
+	// reasoning.encrypted_content) is resolved or stripped locally.
+	crossProviderFailoverKey contextKey = "cross-provider-failover"
+
 	// requestOriginKey stores the logical request origin for internal execution
 	// flows that still reuse the translated request pipeline.
 	requestOriginKey contextKey = "request-origin"
@@ -374,6 +380,25 @@ func GetFailoverUsed(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// WithCrossProviderFailover returns a context marking whether the current
+// attempt failed over across provider instances.
+func WithCrossProviderFailover(ctx context.Context, cross bool) context.Context {
+	if !cross && !IsCrossProviderFailover(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, crossProviderFailoverKey, cross)
+}
+
+// IsCrossProviderFailover reports whether the current attempt failed over to a
+// different provider instance than the primary route.
+func IsCrossProviderFailover(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	cross, _ := ctx.Value(crossProviderFailoverKey).(bool)
+	return cross
 }
 
 // WithRewriteTokensSaved returns a new context carrying the total prompt
