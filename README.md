@@ -135,6 +135,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - TrustedRouter
 - AI/ML API
 - Atlara
+- Entrim
 - Chutes
 - CoreWeave
 - AssetFeed

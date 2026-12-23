@@ -64,6 +64,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/de/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Entrim | `ENTRIM_API_KEY` (`ENTRIM_BASE_URL` optional) | `zai-org/GLM-5.3-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Entrim-API-Dokumentation](https://docs.entrim.ai) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/de/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/de/providers/together) |
@@ -170,6 +171,18 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   pro Request füge `coreweave` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzu und sende
   `OpenAI-Project: team/project` an `/p/coreweave/chat/completions`. Siehe
   [Passthrough-Zugriff](/de/features/passthrough-api#zugriffskontrolle).
+- **Entrim** – Setze `ENTRIM_API_KEY` auf einen [Entrim](https://entrim.ai)-API-Key.
+  GoModel ermittelt Modelle standardmäßig unter `https://api.entrim.ai/v1/models`; mit
+  `ENTRIM_BASE_URL` ändert sich die Base-URL und GoModel verwendet den entsprechenden
+  `/models`-Endpunkt. GoModel behält für die Modelle Kontextlimits, Ausgabelimits und Preise pro
+  Token in USD; Modell-IDs beachten Groß- und Kleinschreibung und verwenden die Form `org/model`
+  (zum Beispiel `zai-org/GLM-5.3-Flash`). Chat, Streaming und Embeddings verwenden die
+  OpenAI-kompatiblen Routen, und `/v1/responses`-Requests werden durch Chat Completions übersetzt.
+  Passthrough-Unterstützung erfordert ein ausdrückliches Opt-in, indem `entrim` zu
+  `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Der Reasoning-Effort wird als Entrims
+  `reasoning_effort` auf oberster Ebene gesendet: `none` und `minimal` werden auf `low` abgebildet,
+  `medium` bleibt erhalten, `xhigh` und `max` werden auf `high` abgebildet, und andere Werte werden
+  nach Trimmen und Kleinschreibung unverändert weitergeleitet.
 - **Atlara** – Setze `ATLARA_API_KEY` auf einen [Atlara](https://atlara.ai)-API-Key
   (erstellt unter https://cloud.atlara.ai). Atlara ist eine lokale-first, OpenAI-kompatible API: Die
   Atlara-Desktop-App läuft mit offenen Modellen auf dem eigenen Computer, und dieselbe API bedient
