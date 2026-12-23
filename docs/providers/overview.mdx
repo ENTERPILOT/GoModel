@@ -68,6 +68,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Hopscotch | `HOPSCOTCH_API_KEY` (`HOPSCOTCH_BASE_URL` optional) | `z-ai/glm-5.3` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
@@ -186,6 +187,24 @@ support, not every individual model capability exposed by an upstream provider.
   embeddings (for example `gemini-embedding-2`); model IDs are case-sensitive
   (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
   through chat.
+- **Hopscotch**: set `HOPSCOTCH_API_KEY` to a
+  [Hopscotch](https://hopscotchlabs.ai) API key (created at
+  https://platform.hopscotchlabs.ai/keys). Hopscotch is an OpenAI-compatible LLM
+  router. GoModel discovers models at `https://api.hopscotchlabs.ai/v1/models`,
+  lists the ones Hopscotch serves through chat completions or embeddings with
+  their listed context limits and prices, and forwards chat, streaming and
+  embeddings. Model IDs are pinned `provider/model` (`z-ai/glm-5.3`,
+  `anthropic/claude-sonnet-5-5`). Hopscotch rejects a bare ID such as `glm-5.3`
+  with `400 model_id_not_pinned`, so IDs you configure in `HOPSCOTCH_MODELS` or
+  `providers.hopscotch.models` need the full form too. Embedding models such as
+  `cohere/embed-english-v3.0` (1024 dimensions) are listed in the embedding
+  category; `dimensions` is forwarded, and models such as
+  `deepinfra/Qwen3-Embedding-8B` honour it. GoModel translates Responses
+  requests through chat. Passthrough is opt-in: add `hopscotch` to
+  `ENABLED_PASSTHROUGH_PROVIDERS` to use `/p/hopscotch/...`. The caller also
+  needs passthrough access, which only a global admin credential can grant.
+  Passthrough forwards any Hopscotch path, including `/embeddings`. See
+  [passthrough access](/features/passthrough-api#access-control).
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`

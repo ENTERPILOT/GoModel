@@ -68,6 +68,7 @@ przez providera upstream.
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + dane uwierzytelniające GCP | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/pl/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/pl/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/pl/providers/deepinfra) |
+| Hopscotch | `HOPSCOTCH_API_KEY` (`HOPSCOTCH_BASE_URL` opcjonalnie) | `z-ai/glm-5.3` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Dokumentacja Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` opcjonalnie) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/pl/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` opcjonalnie) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -168,6 +169,21 @@ przez providera upstream.
   ograniczeń gatewaya). Pole `voice` z OpenAI musi być voice_id ElevenLabs.
   Obsługiwane formaty audio i modele speech-to-text opisuje
   [przewodnik ElevenLabs](/pl/providers/elevenlabs).
+- **Hopscotch**: ustaw `HOPSCOTCH_API_KEY` na klucz API [Hopscotch](https://hopscotchlabs.ai)
+  (utworzony na https://platform.hopscotchlabs.ai/keys). Hopscotch to router LLM zgodny z OpenAI.
+  GoModel wykrywa modele pod `https://api.hopscotchlabs.ai/v1/models`, wyświetla te, które Hopscotch
+  obsługuje przez Chat Completions lub embeddingi, wraz z podanymi limitami kontekstu i cenami, i
+  przekazuje chat, streaming oraz embeddingi. ID modeli mają stałą postać `provider/model`
+  (`z-ai/glm-5.3`, `anthropic/claude-sonnet-5-5`). Hopscotch odrzuca samo ID, takie jak `glm-5.3`, z
+  kodem `400 model_id_not_pinned`, więc ID w `HOPSCOTCH_MODELS` lub `providers.hopscotch.models` też
+  muszą mieć pełną postać. Modele embeddingów, takie jak `cohere/embed-english-v3.0` (1024 wymiary),
+  trafiają do kategorii embedding; `dimensions` jest przekazywane, a modele takie jak
+  `deepinfra/Qwen3-Embedding-8B` je uwzględniają. GoModel tłumaczy requesty Responses przez chat.
+  Passthrough wymaga włączenia: dodaj `hopscotch` do `ENABLED_PASSTHROUGH_PROVIDERS`, aby korzystać
+  z `/p/hopscotch/...`. Wywołujący potrzebuje też dostępu do passthrough, który może nadać tylko
+  globalne poświadczenie administratora. Passthrough przekazuje każdą ścieżkę Hopscotch, także
+  `/embeddings`. Zobacz [kontrolę dostępu do
+  passthrough](/pl/features/passthrough-api#kontrola-dostępu).
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint
