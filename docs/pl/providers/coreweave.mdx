@@ -1,0 +1,76 @@
+---
+title: "CoreWeave Serverless Inference"
+sidebarTitle: "CoreWeave"
+description: "Połącz GoModel z CoreWeave, przypisuj żądania do projektu w Forge i sprawdź, co zrobić, gdy lista modeli jest pusta."
+icon: "server"
+keywords: ["CoreWeave", "Forge", "Serverless Inference", "OpenAI-Project", "COREWEAVE_API_KEY"]
+---
+
+GoModel pobiera listę modeli z `https://api.inference.wandb.ai/v1/models`
+i używa ich pełnych identyfikatorów do obsługi czatu i streamingu.
+Żądania do `/v1/responses` przekształca w żądania Chat Completions.
+
+## Konfiguracja GoModel
+
+Utwórz klucz API w [ustawieniach Forge](https://forge.coreweave.com/settings).
+Zapisz go w pliku `.env` wraz z osobnym kluczem do uwierzytelniania klientów
+w GoModel. Zastąp obie przykładowe wartości własnymi kluczami.
+
+```bash .env
+COREWEAVE_API_KEY=your-forge-api-key
+GOMODEL_MASTER_KEY=your-gateway-key
+```
+
+Polecenie Docker z opcjami `-e` odczytuje obie zmienne ze środowiska powłoki.
+Plik wykonywalny zbudowany za pomocą `make build` odczytuje plik `.env`
+z bieżącego katalogu.
+
+<CodeGroup>
+
+```bash Docker (.env)
+docker run --rm -p 127.0.0.1:8080:8080 --env-file .env enterpilot/gomodel
+```
+
+```bash Docker (-e)
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e COREWEAVE_API_KEY -e GOMODEL_MASTER_KEY enterpilot/gomodel
+```
+
+```bash Binary (make build)
+./bin/gomodel
+```
+
+</CodeGroup>
+
+## Przypisywanie żądań do projektu w Forge
+
+Domyślnie [CoreWeave](https://docs.coreweave.com/products/inference/serverless/api-reference)
+przypisuje zużycie do projektu `inference` w Twoim domyślnym zespole.
+Aby wybrać inny projekt dla danego żądania, dodaj `coreweave` do
+`ENABLED_PASSTHROUGH_PROVIDERS` i uruchom ponownie GoModel.
+
+W powłoce klienta ustaw zmienną `GOMODEL_API_KEY` na klucz GoModel
+z [dostępem do API passthrough](/pl/features/passthrough-api). Zastąp
+`team/project` nazwami zespołu i projektu w Forge. Użyj pełnego identyfikatora
+modelu z `/v1/models` bez prefiksu routingu `coreweave/`.
+
+```bash
+curl http://localhost:8080/p/coreweave/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -H "OpenAI-Project: team/project" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"meta-llama/Llama-3.1-8B-Instruct","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+## Co zrobić, gdy lista modeli jest pusta
+
+Jeśli podczas pobierania listy modeli CoreWeave zwróci kod `402`, a GoModel
+nie ma żadnych modeli do udostępnienia, klienci mogą otrzymać błąd
+`503 model registry not ready`. Sprawdź w logach bramy kod odpowiedzi
+CoreWeave i przejrzyj [limity użycia w Forge](https://docs.coreweave.com/products/inference/serverless/usage-limits).
+
+Aby sprawdzić działanie konkretnego modelu, ustaw tymczasowo
+`COREWEAVE_MODELS=meta-llama/Llama-3.1-8B-Instruct` i uruchom ponownie GoModel.
+W domyślnym trybie `allowlist` żądanie czatu może wtedy ujawnić błąd `402`
+z CoreWeave. Usuń to ustawienie i uruchom ponownie GoModel, aby przywrócić
+automatyczne pobieranie pełnej listy modeli.

@@ -68,6 +68,7 @@ przez providera upstream.
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + dane uwierzytelniające GCP | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/pl/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/pl/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/pl/providers/deepinfra) |
+| CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` opcjonalnie) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave](/pl/providers/coreweave) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` opcjonalnie) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/pl/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` opcjonalnie) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -169,6 +170,13 @@ przez providera upstream.
   ograniczeń gatewaya). Pole `voice` z OpenAI musi być voice_id ElevenLabs.
   Obsługiwane formaty audio i modele speech-to-text opisuje
   [przewodnik ElevenLabs](/pl/providers/elevenlabs).
+- **CoreWeave** – ustaw `COREWEAVE_API_KEY` na klucz API z CoreWeave Forge.
+  GoModel pobiera listę modeli z `https://api.inference.wandb.ai/v1/models`
+  i używa pełnych ID modeli do czatu i streamingu. Żądania Responses
+  tłumaczy na Chat Completions. Aby przypisać użycie do projektu, dodaj
+  `coreweave` do `ENABLED_PASSTHROUGH_PROVIDERS` i wyślij nagłówek
+  `OpenAI-Project: team/project` na adres `/p/coreweave/chat/completions`.
+  Zobacz [zasady dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu).
 - **Chutes AI** – domyślnie używa `https://llm.chutes.ai/v1` i wykrywa aktualne
   ID modeli, limity kontekstu, możliwości i ceny z bieżącego katalogu. GoModel
   tłumaczy requesty `/v1/responses` na chat completions; współdzielony endpoint

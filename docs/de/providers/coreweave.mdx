@@ -1,0 +1,75 @@
+---
+title: "CoreWeave Serverless Inference"
+sidebarTitle: "CoreWeave"
+description: "Verbinde GoModel mit CoreWeave, ordne Requests einem Forge-Projekt zu und kläre, warum die Modellliste leer bleibt."
+icon: "server"
+keywords: ["CoreWeave", "Forge", "Serverless Inference", "OpenAI-Project", "COREWEAVE_API_KEY"]
+---
+
+GoModel ermittelt die verfügbaren Modelle über `https://api.inference.wandb.ai/v1/models`
+und verwendet ihre vollständigen IDs für Chat und Streaming. Requests an
+`/v1/responses` wandelt GoModel in Chat Completions um.
+
+## GoModel konfigurieren
+
+Erstelle in den [Forge-Einstellungen](https://forge.coreweave.com/settings)
+einen API-Key. Speichere ihn in `.env` zusammen mit einem separaten Key, mit
+dem sich Clients bei GoModel authentifizieren. Ersetze beide Platzhalter.
+
+```bash .env
+COREWEAVE_API_KEY=your-forge-api-key
+GOMODEL_MASTER_KEY=your-gateway-key
+```
+
+Der zweite Docker-Befehl liest beide Variablen aus deiner Shell. Die mit
+`make build` erstellte Binärdatei liest `.env` aus dem aktuellen Verzeichnis.
+
+<CodeGroup>
+
+```bash Docker (.env)
+docker run --rm -p 127.0.0.1:8080:8080 --env-file .env enterpilot/gomodel
+```
+
+```bash Docker (-e)
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e COREWEAVE_API_KEY -e GOMODEL_MASTER_KEY enterpilot/gomodel
+```
+
+```bash Binary (make build)
+./bin/gomodel
+```
+
+</CodeGroup>
+
+## Einen Request einem Forge-Projekt zuordnen
+
+Standardmäßig erfasst [CoreWeave](https://docs.coreweave.com/products/inference/serverless/api-reference)
+die Nutzung im Projekt `inference` deines Standardteams. Um für einen Request
+ein anderes Projekt auszuwählen, füge `coreweave` zu
+`ENABLED_PASSTHROUGH_PROVIDERS` hinzu und starte GoModel neu.
+
+Setze `GOMODEL_API_KEY` in der Shell deines Clients auf einen GoModel-Key mit
+[Passthrough-Zugriff](/de/features/passthrough-api). Ersetze `team/project`
+durch die Namen deines Teams und deines Projekts in Forge. Verwende die
+vollständige Modell-ID aus `/v1/models` ohne das Routing-Präfix `coreweave/`.
+
+```bash
+curl http://localhost:8080/p/coreweave/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -H "OpenAI-Project: team/project" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"meta-llama/Llama-3.1-8B-Instruct","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+## Fehlerbehebung bei leerer Modellliste
+
+Wenn CoreWeave beim Abruf der Modellliste `402` zurückgibt und GoModel
+keine Modelle anbieten kann, erhalten Clients unter Umständen die Meldung
+`503 model registry not ready`. Prüfe den Statuscode von CoreWeave in den
+Gateway-Logs und kontrolliere deine [Nutzungslimits in Forge](https://docs.coreweave.com/products/inference/serverless/usage-limits).
+
+Um ein bekanntes Modell zu testen, setze vorübergehend
+`COREWEAVE_MODELS=meta-llama/Llama-3.1-8B-Instruct` und starte GoModel neu.
+Im Standardmodus `allowlist` kann ein Chat-Request dann den ursprünglichen
+Statuscode `402` von CoreWeave zurückgeben. Entferne die Einstellung und
+starte GoModel neu, um wieder alle verfügbaren Modelle abzurufen.
