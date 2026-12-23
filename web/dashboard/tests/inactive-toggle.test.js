@@ -37,4 +37,5 @@ test("the inactive toggle keeps the count in layout while hidden", async () => {
   assert.doesNotMatch(inactive, /inactive-toggle-count-hidden/);
   assert.equal(activeCount.replace(" inactive-toggle-count-hidden", ""), inactiveCount);
   assert.match(css, /\.inactive-toggle-count-hidden[^{}]*\{\s*visibility: hidden;\s*\}/);
+  assert.doesNotMatch(css, /\.inactive-toggle-count[^{}]*\{[^}]*display:\s*none/);
 });
