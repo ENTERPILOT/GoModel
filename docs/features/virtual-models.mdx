@@ -290,14 +290,19 @@ virtual_models:
 - A `timeout` longer than the inherited response-header timeout also extends
   the wait for headers: a non-streaming call sends its headers only when the
   answer is ready. Set `response_header_timeout` to keep a shorter limit.
-- An attempt that times out is not retried on the same provider; it counts as
-  failed and moves on to the next [failover](/features/failover) target, as
-  the failover policy allows.
-- A timed-out attempt counts as a
+- If the configured timeout expires before a stream is established (or
+  during a non-streaming attempt), the attempt is not retried on the same
+  provider. It fails and moves
+  on to the next [failover](/features/failover) target, as the failover
+  policy allows. Once a stream is established, a timeout while reading its
+  body ends that stream without failover.
+- A timeout that fails an attempt counts as a
   [circuit breaker](/advanced/resilience#what-counts-as-a-failure) failure.
-  Requests running on a per-model timeout always use their model's own
-  breaker, so a tight budget on one model never opens the circuit for the
-  provider's other models.
+  A read timeout on an already established stream does not revise the
+  breaker result recorded when the stream was established. Requests running
+  on a per-model timeout always use their model's own breaker, so a tight
+  budget on one model never opens the circuit for the provider's other
+  models.
 - Each field resolves on its own: the redirects that route the request come
   first (outermost first), then the resolved model's exact policy
   (`openai/gpt-4o`), then its model-wide policy (`gpt-4o`), then the
