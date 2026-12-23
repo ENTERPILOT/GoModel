@@ -155,6 +155,7 @@ func (b *bootstrap) initServerConfig() error {
 		AccessLogEnabled:                appCfg.Server.AccessLogEnabled,
 		RequestLogger:                   app.requestLog.Logger,
 		UsageLogger:                     b.serverUsageLogger,
+		UsageJobs:                       app.usage.UsageJobs,
 		BudgetChecker:                   app.budgets.Service,
 		PricingResolver:                 b.pricingResolver,
 		ModelResolver:                   vm,

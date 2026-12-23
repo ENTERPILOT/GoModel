@@ -93,6 +93,7 @@ type Config struct {
 	RequestLogger                   requestlog.LoggerInterface             // Optional: Request logger for request/response logging
 	RequestLogReader                requestlog.Reader                      // Optional: request log lookup used for dashboard interaction continuations
 	UsageLogger                     usage.LoggerInterface                  // Optional: Usage logger for token tracking
+	UsageJobs                       *usage.JobTracker                      // Optional: account for completed jobs under the submitting key
 	ResponseCostEnabled             bool                                   // Return each model request's calculated cost to its caller (usage.cost in the body, and X-GoModel-Cost headers on buffered responses)
 	ResponseCostBilled              bool                                   // With ResponseCostEnabled: return the billed cost instead of the provider cost (markups enabled)
 	BudgetChecker                   BudgetChecker                          // Optional: per-user-path budget checker
@@ -246,6 +247,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	handler := newHandlerWithAuthorizer(provider, requestLogger, usageLogger, pricingResolver, modelResolver, modelAuthorizer, workflowPolicyResolver, failoverResolver, translatedRequestPatcher)
 	handler.budgetChecker = budgetChecker
 	if cfg != nil {
+		handler.usageJobs = cfg.UsageJobs
 		handler.failoverPolicy = cfg.FailoverPolicy
 		handler.rateLimiter = cfg.RateLimiter
 		handler.usageSummarizer = cfg.UsageSummarizer

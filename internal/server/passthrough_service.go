@@ -11,6 +11,7 @@ import (
 )
 
 type passthroughService struct {
+	usageJobs                    *usage.JobTracker
 	provider                     core.RoutableProvider
 	modelAuthorizer              RequestModelAuthorizer
 	logger                       requestlog.LoggerInterface

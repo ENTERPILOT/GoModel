@@ -16,18 +16,18 @@ import (
 // Result holds the initialized usage logger and its dependencies.
 // The caller is responsible for calling Close() to release resources.
 type Result struct {
-	Logger LoggerInterface
+	Logger    LoggerInterface
+	UsageJobs *JobTracker
 
-	// stopIndexBuild stops the PostgreSQL index build started while usage
-	// tracking is disabled; the store owns it otherwise.
-	stopIndexBuild func()
+	// stopMaintenance stops SQL cleanup and index builds when tracking is disabled.
+	stopMaintenance func()
 }
 
 // Close releases all resources held by the usage logger.
 // Safe to call multiple times.
 func (r *Result) Close() error {
-	if r.stopIndexBuild != nil {
-		r.stopIndexBuild()
+	if r.stopMaintenance != nil {
+		r.stopMaintenance()
 	}
 	if r.Logger != nil {
 		if err := r.Logger.Close(); err != nil {
@@ -50,7 +50,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 			if err != nil {
 				slog.Warn("usage schema update skipped while usage tracking is disabled", "error", err)
 			}
-			result.stopIndexBuild = stop
+			result.stopMaintenance = stop
 		}
 		return result, nil
 	}
@@ -68,7 +68,7 @@ func New(ctx context.Context, cfg *config.Config, store storage.Storage) (*Resul
 	// Create logger configuration
 	logCfg := buildLoggerConfig(cfg.Usage)
 
-	return &Result{Logger: NewLogger(usageStore, logCfg)}, nil
+	return &Result{Logger: NewLogger(usageStore, logCfg), UsageJobs: &JobTracker{store: usageStore}}, nil
 }
 
 // NewReader creates a UsageReader from a storage backend.
@@ -108,38 +108,51 @@ func NewPricingRecalculator(store storage.Storage) (PricingRecalculator, error) 
 	)
 }
 
-// ensureSchema brings the SQL usage table up to date without creating a
-// store; MongoDB needs no migration. On PostgreSQL it also starts the
-// background index build and returns its stop function.
+// ensureSchema keeps SQL history readable and expires job attribution
+// without expiring usage history while tracking is disabled.
 func ensureSchema(ctx context.Context, store storage.Storage) (stop func(), err error) {
 	return storage.ResolveSQLBackend[func()](
 		ctx,
 		store,
 		func(db sqlx.DB) (func(), error) {
-			if err := ensureUsageSchema(ctx, db); err != nil {
+			maintenance, err := newManagedSQLStore(ctx, store, db, 0)
+			if err != nil {
 				return nil, err
 			}
-			return startIndexBuild(store), nil
+			return func() { _ = maintenance.Close() }, nil
 		},
 		func(*mongo.Database) (func(), error) { return nil, nil },
 	)
 }
 
+type usageBackend interface {
+	UsageStore
+	jobStore
+}
+
 // createUsageStore creates the appropriate UsageStore for the given storage backend.
-func createUsageStore(ctx context.Context, store storage.Storage, retentionDays int) (UsageStore, error) {
-	return storage.ResolveSQLBackend[UsageStore](
+func createUsageStore(ctx context.Context, store storage.Storage, retentionDays int) (usageBackend, error) {
+	return storage.ResolveSQLBackend[usageBackend](
 		ctx,
 		store,
-		func(db sqlx.DB) (UsageStore, error) {
-			sqlStore, err := NewSQLStore(ctx, db, retentionDays)
-			if err != nil {
-				return nil, err
-			}
-			sqlStore.stopIndexBuild = startIndexBuild(store)
-			return sqlStore, nil
+		func(db sqlx.DB) (usageBackend, error) {
+			return newManagedSQLStore(ctx, store, db, retentionDays)
 		},
-		func(db *mongo.Database) (UsageStore, error) { return NewMongoDBStore(db, retentionDays) },
+		func(db *mongo.Database) (usageBackend, error) { return NewMongoDBStore(db, retentionDays) },
 	)
+}
+
+func newManagedSQLStore(ctx context.Context, store storage.Storage, db sqlx.DB, retentionDays int) (*SQLStore, error) {
+	sqlStore, err := NewSQLStore(ctx, db, retentionDays)
+	if err != nil {
+		return nil, err
+	}
+	sqlStore.stopIndexBuild = startIndexBuild(store)
+	// Job attribution expires even when usage records are retained indefinitely.
+	if retentionDays <= 0 {
+		go storage.RunCleanupLoop(sqlStore.stopCleanup, CleanupInterval, sqlStore.cleanup)
+	}
+	return sqlStore, nil
 }
 
 // startIndexBuild starts the background index build PostgreSQL needs and

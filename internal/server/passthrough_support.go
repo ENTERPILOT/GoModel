@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/streaming"
 	"github.com/enterpilot/gomodel/internal/usage"
@@ -341,6 +342,16 @@ func passthroughRequestLogPath(c *echo.Context, providerType, endpoint string, i
 }
 
 func (s *passthroughService) proxyPassthroughResponse(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse) error {
+	req := c.Request()
+	route := edenai.MatchJobRoute(providerType, req.Method, endpoint)
+	if route != nil && info != nil && resp != nil && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers) {
+		observer := s.usageJobs.Observer(req.Context(), s.usageLogger, route, providerType, providerName, info.Model, requestIDFromContextOrHeader(req), req.URL.Path)
+		if observer != nil {
+			// A status read may itself contain token counts. Only the job
+			// observer should account for it, even on repeated reads.
+			return proxyPassthroughResponse(c, s.logger, nil, nil, providerType, providerName, endpoint, info, resp, observer)
+		}
+	}
 	return proxyPassthroughResponse(c, s.logger, s.usageLogger, s.pricingResolver, providerType, providerName, endpoint, info, resp)
 }
 
@@ -377,7 +388,16 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 	// one that cannot be read is answered with a gateway error. That error
 	// carries none of the provider's headers: they are relayed with the
 	// answer, once it was read.
-	readsFirst := returnsCost && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers)
+	// A client can poll immediately after receiving the job ID. Persist the
+	// submission before the first byte leaves.
+	submitsJob := false
+	for _, observer := range extraObservers {
+		if job, ok := observer.(*usage.JobObserver); ok && job.IsSubmission() {
+			submitsJob = true
+			break
+		}
+	}
+	readsFirst := (returnsCost || submitsJob) && isJSONContentType(resp.Headers) && !isSSEContentType(resp.Headers)
 	relayHeaders := func() {
 		copyPassthroughResponseHeaders(c.Response().Header(), http.Header(resp.Headers))
 	}
@@ -497,9 +517,8 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 
 // relayJSONAfterObservers reads a JSON object before relaying it, so its usage
 // is priced in time for the response to carry the cost, in its headers and
-// in its usage.cost. Only requests that return their cost take this path: the
-// answer is complete either way, but the default path relays it as it arrives
-// and accounts for it afterwards.
+// in its usage.cost. Job submissions also take this path
+// so their attribution exists before a client can poll.
 //
 // An answer too large to observe carries no cost, as on the default path; the
 // response cost writer still removes an upstream's usage.cost from it. It is
