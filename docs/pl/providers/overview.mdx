@@ -171,9 +171,11 @@ przez providera upstream.
   Obsługiwane formaty audio i modele speech-to-text opisuje
   [przewodnik ElevenLabs](/pl/providers/elevenlabs).
 - **CoreWeave** – ustaw `COREWEAVE_API_KEY` na klucz API z CoreWeave Forge.
-  GoModel pobiera listę modeli z `https://api.inference.wandb.ai/v1/models`
-  i używa pełnych ID modeli do czatu i streamingu. Żądania Responses
-  tłumaczy na Chat Completions. Aby przypisać użycie do projektu, dodaj
+  Domyślnie GoModel pobiera listę modeli z `https://api.inference.wandb.ai/v1/models`.
+  Jeśli ustawisz `COREWEAVE_BASE_URL`, GoModel pobierze listę z `/models` pod tym adresem bazowym.
+  GoModel używa pełnych identyfikatorów modeli do obsługi czatu i streamingu.
+  Żądania do `/v1/responses` przekształca w żądania Chat Completions.
+  Aby przypisać użycie do projektu, dodaj
   `coreweave` do `ENABLED_PASSTHROUGH_PROVIDERS` i wyślij nagłówek
   `OpenAI-Project: team/project` na adres `/p/coreweave/chat/completions`.
   Zobacz [zasady dostępu do passthrough](/pl/features/passthrough-api#kontrola-dostępu).

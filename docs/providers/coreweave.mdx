@@ -6,9 +6,10 @@ icon: "server"
 keywords: ["CoreWeave", "Forge", "Serverless Inference", "OpenAI-Project", "COREWEAVE_API_KEY"]
 ---
 
-GoModel discovers models at `https://api.inference.wandb.ai/v1/models` and
-uses their full IDs for chat and streaming. It translates `/v1/responses`
-requests into chat completions.
+By default, GoModel discovers models at `https://api.inference.wandb.ai/v1/models`.
+If you set `COREWEAVE_BASE_URL`, GoModel requests `/models` at that base URL.
+GoModel uses full model IDs for chat and streaming and translates
+`/v1/responses` requests into chat completions.
 
 ## Configure GoModel
 
@@ -21,32 +22,44 @@ COREWEAVE_API_KEY=your-forge-api-key
 GOMODEL_MASTER_KEY=your-gateway-key
 ```
 
-The inline Docker command reads both variables from your shell. The binary
-built with `make build` reads `.env` from the current directory.
+Run one of the following commands from the directory containing `.env`.
+The `-e` example loads the file as a shell script, so use it only with a
+trusted, Bash-compatible `.env`. For the [source build](/advanced/build-from-source),
+use the repository root.
 
 <CodeGroup>
 
 ```bash Docker (.env)
-docker run --rm -p 127.0.0.1:8080:8080 --env-file .env enterpilot/gomodel
+docker run --rm -p 127.0.0.1:8080:8080 -v gomodel_data:/app/data \
+  --env-file .env enterpilot/gomodel
 ```
 
 ```bash Docker (-e)
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -e COREWEAVE_API_KEY -e GOMODEL_MASTER_KEY enterpilot/gomodel
+(
+  set -a
+  . ./.env || exit 1
+  docker run --rm -p 127.0.0.1:8080:8080 -v gomodel_data:/app/data \
+    -e COREWEAVE_API_KEY -e GOMODEL_MASTER_KEY -e COREWEAVE_BASE_URL \
+    -e ENABLED_PASSTHROUGH_PROVIDERS -e COREWEAVE_MODELS enterpilot/gomodel
+)
 ```
 
 ```bash Binary (make build)
-./bin/gomodel
+make build && ./bin/gomodel
 ```
 
 </CodeGroup>
+
+After editing `.env`, stop the container and rerun the Docker example to
+recreate it with the new settings. A container restart keeps the old
+environment. For the binary, restart `./bin/gomodel`.
 
 ## Attribute a request to a Forge project
 
 By default, [CoreWeave](https://docs.coreweave.com/products/inference/serverless/api-reference)
 records usage under the `inference` project on your default team. To select a
 different project for a request, add `coreweave` to
-`ENABLED_PASSTHROUGH_PROVIDERS` and restart GoModel.
+`ENABLED_PASSTHROUGH_PROVIDERS` in `.env` and apply the change.
 
 Set `GOMODEL_API_KEY` in your client shell to a GoModel key with
 [passthrough access](/features/passthrough-api). Replace `team/project` with
@@ -68,6 +81,7 @@ serve, clients can see `503 model registry not ready`. Check the gateway
 logs for the upstream status and review your [Forge usage limits](https://docs.coreweave.com/products/inference/serverless/usage-limits).
 
 To check a known model, temporarily set
-`COREWEAVE_MODELS=meta-llama/Llama-3.1-8B-Instruct` and restart GoModel.
+`COREWEAVE_MODELS=meta-llama/Llama-3.1-8B-Instruct` in `.env` and apply the change.
 In the default `allowlist` mode, a chat request can then surface the
-upstream `402`. Remove the setting and restart to resume full discovery.
+upstream `402`. Remove the setting and reapply the configuration to resume
+full discovery.
