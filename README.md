@@ -138,6 +138,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Chutes
 - CoreWeave
 - AssetFeed
+- WorldRouter (passthrough is opt-in: add `worldrouter` to `ENABLED_PASSTHROUGH_PROVIDERS`)
 - Z.ai
 - Alibaba Cloud Model Studio (Bailian)
 - Kilo AI
