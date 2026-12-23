@@ -152,7 +152,18 @@ func writeVacuumReport(w io.Writer, report storage.VacuumResult) {
 			return
 		}
 		for _, tbl := range report.Tables {
-			reclaimed := max(tbl.BytesBefore-tbl.BytesAfter, 0)
+			reclaimed := tbl.BytesReclaimed
+			if reclaimed == 0 {
+				reclaimed = max(tbl.BytesBefore-tbl.BytesAfter, 0)
+			}
+			if tbl.FootprintUnavailable {
+				fmt.Fprintf(w, "%s: footprint unavailable (reclaimed %s in %s)\n",
+					tbl.Table,
+					humanBytes(reclaimed),
+					tbl.Duration.Round(time.Millisecond),
+				)
+				continue
+			}
 			fmt.Fprintf(w, "%s: %s -> %s (reclaimed %s in %s)\n",
 				tbl.Table,
 				humanBytes(tbl.BytesBefore),
@@ -161,7 +172,18 @@ func writeVacuumReport(w io.Writer, report storage.VacuumResult) {
 				tbl.Duration.Round(time.Millisecond),
 			)
 		}
-		totalReclaimed := max(report.BytesBefore-report.BytesAfter, 0)
+		totalReclaimed := report.BytesReclaimed
+		if totalReclaimed == 0 && !report.FootprintUnavailable {
+			totalReclaimed = max(report.BytesBefore-report.BytesAfter, 0)
+		}
+		if report.FootprintUnavailable {
+			fmt.Fprintf(w, "total (%s): footprint unavailable (reclaimed %s in %s)\n",
+				report.Mode,
+				humanBytes(totalReclaimed),
+				report.Duration.Round(time.Millisecond),
+			)
+			return
+		}
 		fmt.Fprintf(w, "total (%s): %s -> %s (reclaimed %s in %s)\n",
 			report.Mode,
 			humanBytes(report.BytesBefore),

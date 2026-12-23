@@ -40,26 +40,30 @@ type VacuumOptions struct {
 	Force bool
 }
 
-// TableVacuumReport records before/after storage sizes for one PostgreSQL table.
+// TableVacuumReport records before/after storage sizes for one table or collection.
 type TableVacuumReport struct {
-	Table       string
-	BytesBefore int64
-	BytesAfter  int64
-	Duration    time.Duration
+	Table                string
+	BytesBefore          int64
+	BytesAfter           int64
+	BytesReclaimed       int64
+	FootprintUnavailable bool
+	Duration             time.Duration
 }
 
 // VacuumResult summarizes what Vacuum did.
 type VacuumResult struct {
-	Backend          string
-	Path             string // SQLite database file path
-	Mode             string // e.g. "incremental_vacuum", "vacuum", "vacuum_analyze", "vacuum_full", "noop"
-	AutoVacuumBefore string // SQLite auto_vacuum mode before compaction
-	AutoVacuumAfter  string // SQLite auto_vacuum mode after compaction
-	BytesBefore      int64
-	BytesAfter       int64
-	Tables           []TableVacuumReport
-	Duration         time.Duration
-	Note             string
+	Backend              string
+	Path                 string // SQLite database file path
+	Mode                 string // e.g. "incremental_vacuum", "vacuum", "vacuum_analyze", "vacuum_full", "noop"
+	AutoVacuumBefore     string // SQLite auto_vacuum mode before compaction
+	AutoVacuumAfter      string // SQLite auto_vacuum mode after compaction
+	BytesBefore          int64
+	BytesAfter           int64
+	BytesReclaimed       int64
+	FootprintUnavailable bool
+	Tables               []TableVacuumReport
+	Duration             time.Duration
+	Note                 string
 }
 
 // Vacuum compacts the configured storage backend and reclaims unused space.
@@ -133,6 +137,14 @@ func vacuumSQLite(ctx context.Context, cfg SQLiteConfig, opts VacuumOptions) (Va
 
 	needFull := opts.Full || onDiskMode != sqliteAutoVacuumIncremental
 	if needFull {
+		var preBusy, preLog, preCheckpointed int
+		if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&preBusy, &preLog, &preCheckpointed); err != nil {
+			return result, fmt.Errorf("wal_checkpoint(TRUNCATE) before full VACUUM failed: %w", err)
+		}
+		if preBusy != 0 {
+			return result, fmt.Errorf("SQLite database has active readers or writers (%d/%d WAL pages checkpointed); stop the gateway before running a full VACUUM", preCheckpointed, preLog)
+		}
+
 		livePages := max(pageCount-freelistCount, 0)
 		liveBytes := livePages * pageSize
 		if !opts.Force && liveBytes > 0 {
@@ -400,34 +412,46 @@ func vacuumMongoDatabase(ctx context.Context, db *mongo.Database, opts VacuumOpt
 		}
 
 		after, afterOK := mongoCollectionFootprint(ctx, db.Collection(name))
-		reportedBefore, reportedAfter := resolveMongoCompactFootprint(before, beforeOK, after, afterOK, compactResp.BytesFreed)
+		reportedBefore, reportedAfter, reclaimed, footprintOK := resolveMongoCompactFootprint(before, beforeOK, after, afterOK, compactResp.BytesFreed)
 		result.Tables = append(result.Tables, TableVacuumReport{
-			Table:       name,
-			BytesBefore: reportedBefore,
-			BytesAfter:  reportedAfter,
-			Duration:    time.Since(collStart),
+			Table:                name,
+			BytesBefore:          reportedBefore,
+			BytesAfter:           reportedAfter,
+			BytesReclaimed:       reclaimed,
+			FootprintUnavailable: !footprintOK,
+			Duration:             time.Since(collStart),
 		})
-		result.BytesBefore += reportedBefore
-		result.BytesAfter += reportedAfter
+		result.BytesReclaimed += reclaimed
+		if footprintOK {
+			result.BytesBefore += reportedBefore
+			result.BytesAfter += reportedAfter
+		} else {
+			result.FootprintUnavailable = true
+		}
 	}
 
+	if result.FootprintUnavailable {
+		result.BytesBefore = 0
+		result.BytesAfter = 0
+	}
 	result.Duration = time.Since(started)
 	return result, nil
 }
 
 // resolveMongoCompactFootprint combines $collStats storage measurements with
 // the compact command's bytesFreed without conflating unavailable stats with 0.
-func resolveMongoCompactFootprint(before int64, beforeOK bool, after int64, afterOK bool, bytesFreed int64) (int64, int64) {
+func resolveMongoCompactFootprint(before int64, beforeOK bool, after int64, afterOK bool, bytesFreed int64) (reportedBefore, reportedAfter, reclaimed int64, footprintOK bool) {
 	freed := max(bytesFreed, 0)
 	switch {
 	case beforeOK && afterOK:
-		return before, after
+		return before, after, max(before-after, freed), true
 	case !beforeOK && afterOK:
-		return after + freed, after
+		return after + freed, after, freed, true
 	case beforeOK && !afterOK:
-		return before, max(before-freed, 0)
+		afterEst := max(before-freed, 0)
+		return before, afterEst, before - afterEst, true
 	default:
-		return freed, 0
+		return 0, 0, freed, false
 	}
 }
 

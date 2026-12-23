@@ -664,7 +664,9 @@ Dwie dodatkowe kwestie przy dużym wolumenie:
   polu `timestamp`; wartość `0` używa zwykłego indeksu bez TTL i zachowuje
   dane bezterminowo. GoModel automatycznie uzgadnia indeks przy starcie po
   zmianie tych ustawień (aktualizując `expireAfterSeconds` online przez
-  `collMod`, albo odtwarzając indeks przy włączaniu lub wyłączaniu retencji).
+  `collMod`, albo odtwarzając indeks przy włączaniu lub wyłączaniu retencji;
+  indeksy `timestamp` z niestandardowymi opcjami operatora, takimi jak filtry
+  częściowe, nie są modyfikowane automatycznie i wymagają ręcznej aktualizacji).
   Silnik WiredTiger automatycznie ponownie wykorzystuje miejsce zwolnione przez
   usuwanie TTL w swoich plikach danych, dzięki czemu zużycie dysku stabilizuje
   się przy stałej retencji. Aby zwrócić nieużywane bloki do systemu operacyjnego

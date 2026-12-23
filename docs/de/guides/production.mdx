@@ -748,7 +748,9 @@ Zwei weitere Punkte bei hohem Volumen:
   dauerhaft erhalten. GoModel gleicht den Index beim Start automatisch ab,
   sobald sich eine der Einstellungen ändert (online per `collMod` für
   `expireAfterSeconds` oder durch Neuerstellung beim Ein- bzw. Ausschalten der
-  Aufbewahrung). WiredTiger verwendet durch TTL-Löschungen freigewordenen Platz
+  Aufbewahrung; manuell angepasste `timestamp`-Indizes mit zusätzlichen Optionen
+  wie Partial-Filtern bleiben unverändert und müssen manuell aktualisiert
+  werden). WiredTiger verwendet durch TTL-Löschungen freigewordenen Platz
   in seinen Datendateien automatisch wieder, sodass sich der Speicherverbrauch
   bei konstanter Aufbewahrung stabilisiert. Um nach einer Verkürzung der
   Aufbewahrungsfrist oder einem großen Rückstand ungenutzte Extents an das

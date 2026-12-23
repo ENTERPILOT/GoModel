@@ -20,18 +20,43 @@ const (
 )
 
 type mongoIndexSpec struct {
-	Name                    string `bson:"name"`
-	Key                     bson.D `bson:"key"`
-	ExpireAfterSeconds      *int32 `bson:"expireAfterSeconds"`
-	PartialFilterExpression bson.D `bson:"partialFilterExpression"`
-	Collation               bson.D `bson:"collation"`
-	Unique                  bool   `bson:"unique"`
-	Sparse                  bool   `bson:"sparse"`
-	Hidden                  bool   `bson:"hidden"`
+	Name               string `bson:"name"`
+	Key                bson.D `bson:"key"`
+	ExpireAfterSeconds *int32 `bson:"expireAfterSeconds"`
+	Raw                bson.D `bson:"-"`
 }
 
+// hasCustomOptions reports whether an existing timestamp index carries any
+// operator-configured option beyond standard key/name/version/namespace/TTL
+// metadata (for example partialFilterExpression, collation, storageEngine,
+// unique, sparse, hidden, or future server options).
 func (s mongoIndexSpec) hasCustomOptions() bool {
-	return len(s.PartialFilterExpression) > 0 || len(s.Collation) > 0 || s.Unique || s.Sparse || s.Hidden
+	for _, elem := range s.Raw {
+		switch elem.Key {
+		case "v", "key", "name", "ns", "expireAfterSeconds", "background":
+			continue
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func isDefaultMongoTimestampIndexName(name string) bool {
+	return name == "" || name == "timestamp_-1" || name == "timestamp_1"
+}
+
+func decodeMongoIndexSpec(raw bson.D) (mongoIndexSpec, error) {
+	data, err := bson.Marshal(raw)
+	if err != nil {
+		return mongoIndexSpec{}, err
+	}
+	var spec mongoIndexSpec
+	if err := bson.Unmarshal(data, &spec); err != nil {
+		return mongoIndexSpec{}, err
+	}
+	spec.Raw = raw
+	return spec, nil
 }
 
 // EnsureMongoTimestampIndex ensures collection has a single-field index on
@@ -62,7 +87,7 @@ func EnsureMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, rete
 	}
 
 	if !found {
-		return createMongoTimestampIndex(ctx, coll, wantTTL, wantSeconds)
+		return createMongoTimestampIndex(ctx, coll, "", wantTTL, wantSeconds)
 	}
 
 	hasTTL := existing.ExpireAfterSeconds != nil
@@ -71,12 +96,23 @@ func EnsureMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, rete
 		return nil
 	case wantTTL && hasTTL && *existing.ExpireAfterSeconds == wantSeconds:
 		return nil
+	case existing.hasCustomOptions():
+		// Never overwrite or drop an operator-customized index (for example
+		// partialFilterExpression, storageEngine, collation, unique, sparse, or
+		// hidden): updating its TTL could violate operator policy, and
+		// recreating it without those options could strip operator guarantees
+		// or expand which documents expire.
+		slog.Warn("skipping MongoDB timestamp index update to preserve custom index options; update the index manually if you want to change retention",
+			"collection", coll.Name(),
+			"index", existing.Name,
+			"retention_days", retentionDays)
+		return nil
 	case wantTTL && hasTTL:
 		// Both existing and desired carry a TTL; update online via collMod.
 		cmd := bson.D{
 			{Key: "collMod", Value: coll.Name()},
 			{Key: "index", Value: bson.D{
-				{Key: "keyPattern", Value: existing.Key},
+				{Key: "name", Value: existing.Name},
 				{Key: "expireAfterSeconds", Value: wantSeconds},
 			}},
 		}
@@ -91,24 +127,22 @@ func EnsureMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, rete
 	default:
 		// Switching between TTL and non-TTL requires dropping and recreating
 		// the timestamp index because collMod cannot add or remove TTL mode.
-		// Never drop an operator-customized index (e.g. partialFilterExpression,
-		// unique, sparse, collation): recreating it without those options could
-		// strip operator guarantees or expand which documents expire.
-		if existing.hasCustomOptions() {
-			slog.Warn("skipping MongoDB timestamp index recreation to preserve custom index options; update the index manually if you want to toggle retention",
-				"collection", coll.Name(),
-				"index", existing.Name,
-				"retention_days", retentionDays)
-			return nil
+		// Preserve any operator-assigned custom index name when recreating it.
+		preserveName := ""
+		if !isDefaultMongoTimestampIndexName(existing.Name) {
+			preserveName = existing.Name
 		}
 		if err := coll.Indexes().DropOne(ctx, existing.Name); err != nil && !isMongoCommandErrorCode(err, mongoIndexNotFoundCode) {
 			return fmt.Errorf("drop %s timestamp index %q: %w", coll.Name(), existing.Name, err)
 		}
-		if err := createMongoTimestampIndex(ctx, coll, wantTTL, wantSeconds); err != nil {
+		if err := createMongoTimestampIndex(ctx, coll, preserveName, wantTTL, wantSeconds); err != nil {
 			// Best-effort restore of the previous index so the collection is
 			// not left without a timestamp/retention index on failure.
 			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
+			if _, foundAfter, listErr := findMongoTimestampIndex(restoreCtx, coll); listErr == nil && foundAfter {
+				return err
+			}
 			if restoreErr := restoreMongoTimestampIndex(restoreCtx, coll, existing); restoreErr != nil {
 				return fmt.Errorf("%w (and failed to restore previous index %q: %v)", err, existing.Name, restoreErr)
 			}
@@ -147,13 +181,17 @@ func findMongoTimestampIndex(ctx context.Context, coll *mongo.Collection) (mongo
 	}
 	defer func() { _ = cursor.Close(ctx) }()
 
-	var specs []mongoIndexSpec
-	if err := cursor.All(ctx, &specs); err != nil {
+	var rawSpecs []bson.D
+	if err := cursor.All(ctx, &rawSpecs); err != nil {
 		return mongoIndexSpec{}, false, err
 	}
 	var customMatch mongoIndexSpec
 	var hasCustomMatch bool
-	for _, spec := range specs {
+	for _, raw := range rawSpecs {
+		spec, err := decodeMongoIndexSpec(raw)
+		if err != nil {
+			return mongoIndexSpec{}, false, err
+		}
 		if len(spec.Key) == 1 && spec.Key[0].Key == "timestamp" {
 			if !spec.hasCustomOptions() {
 				return spec, true, nil
@@ -167,12 +205,19 @@ func findMongoTimestampIndex(ctx context.Context, coll *mongo.Collection) (mongo
 	return customMatch, hasCustomMatch, nil
 }
 
-func createMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, wantTTL bool, ttlSeconds int32) error {
+func createMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, customName string, wantTTL bool, ttlSeconds int32) error {
 	model := mongo.IndexModel{
 		Keys: bson.D{{Key: "timestamp", Value: -1}},
 	}
-	if wantTTL {
-		model.Options = options.Index().SetExpireAfterSeconds(ttlSeconds)
+	if customName != "" || wantTTL {
+		opts := options.Index()
+		if customName != "" {
+			opts.SetName(customName)
+		}
+		if wantTTL {
+			opts.SetExpireAfterSeconds(ttlSeconds)
+		}
+		model.Options = opts
 	}
 	if _, err := coll.Indexes().CreateOne(ctx, model); err != nil {
 		return fmt.Errorf("create %s timestamp index: %w", coll.Name(), err)

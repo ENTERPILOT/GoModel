@@ -87,7 +87,11 @@ func NewSQLite(cfg SQLiteConfig) (SQLiteStorage, error) {
 	inMemory := isMemorySQLitePath(cfg.Path)
 	if !inMemory {
 		// Ensure directory exists eagerly so misconfigured paths fail fast.
-		dir := filepath.Dir(cfg.Path)
+		filePath, err := sqliteFilePath(cfg.Path)
+		if err != nil {
+			return nil, fmt.Errorf("invalid SQLite path %s: %w", cfg.Path, err)
+		}
+		dir := filepath.Dir(filePath)
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}

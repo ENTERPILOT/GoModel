@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/enterpilot/gomodel/internal/storage/mongotest"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx"
@@ -270,7 +271,45 @@ func TestSQLiteVacuumEscapedFileURI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sqliteAutoVacuumIncremental, modeAfter)
 	_, literalErr := os.Stat(filepath.Join(dir, "my%20gomodel.db"))
-	assert.ErrorIs(t, literalErr, os.ErrNotExist)
+	require.ErrorIs(t, literalErr, os.ErrNotExist)
+
+	// An open read transaction holding a WAL snapshot must make full VACUUM fail
+	// fast upfront before rewriting the database.
+	reader, err := sql.Open("sqlite", actualPath+"?_journal=WAL")
+	require.NoError(t, err)
+	defer func() { _ = reader.Close() }()
+	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&count))
+	// Write a WAL frame via a short-lived writer so the WAL is non-empty and
+	// pinned by tx's snapshot.
+	writer, err := sql.Open("sqlite", actualPath+"?_journal=WAL")
+	require.NoError(t, err)
+	_, err = writer.ExecContext(ctx, `INSERT INTO t (id, body) VALUES (2, 'wal-frame')`)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	_, busyErr := Vacuum(ctx, Config{
+		Type:   TypeSQLite,
+		SQLite: SQLiteConfig{Path: actualPath},
+	}, VacuumOptions{Full: true})
+	require.ErrorContains(t, busyErr, "stop the gateway before running a full VACUUM")
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, reader.Close())
+
+	// NewSQLite with a file: URI must not create a literal "./file:" directory.
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	nestedDir := filepath.Join(dir, "nested dir")
+	nestedURI := "file:" + filepath.ToSlash(filepath.Join(dir, "nested%20dir", "sub.db")) + "?mode=rwc"
+	s, err := NewSQLite(SQLiteConfig{Path: nestedURI})
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+	_, dirErr := os.Stat(nestedDir)
+	require.NoError(t, dirErr)
+	_, bogusErr := os.Stat(filepath.Join(cwd, "file:"))
+	require.ErrorIs(t, bogusErr, os.ErrNotExist)
 }
 
 func TestEnsureMongoTimestampIndexAndCompact(t *testing.T) {
@@ -320,40 +359,103 @@ func TestEnsureMongoTimestampIndexAndCompact(t *testing.T) {
 		assert.Equal(t, "compact", report.Mode)
 		require.Len(t, report.Tables, 1)
 		assert.Equal(t, "usage", report.Tables[0].Table)
+
+		// Operator-assigned custom index name is preserved across retention toggles.
+		require.NoError(t, coll.Indexes().DropOne(ctx, spec.Name))
+		_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{Key: "timestamp", Value: -1}},
+			Options: options.Index().SetName("custom_operator_ts_idx"),
+		})
+		require.NoError(t, err)
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 14))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "custom_operator_ts_idx", spec.Name)
+		require.NotNil(t, spec.ExpireAfterSeconds)
+		assert.Equal(t, int32(14*mongoSecondsPerDay), *spec.ExpireAfterSeconds)
+
+		// Operator-customized partial TTL index is never overwritten by collMod or dropped on toggle.
+		require.NoError(t, coll.Indexes().DropOne(ctx, spec.Name))
+		customTTL := int32(3 * mongoSecondsPerDay)
+		_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{Key: "timestamp", Value: -1}},
+			Options: options.Index().
+				SetName("partial_ts_ttl").
+				SetExpireAfterSeconds(customTTL).
+				SetPartialFilterExpression(bson.D{{Key: "ephemeral", Value: true}}),
+		})
+		require.NoError(t, err)
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 30))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "partial_ts_ttl", spec.Name)
+		require.NotNil(t, spec.ExpireAfterSeconds)
+		assert.Equal(t, customTTL, *spec.ExpireAfterSeconds)
+
+		require.NoError(t, EnsureMongoTimestampIndex(ctx, coll, 0))
+		spec, found, err = findMongoTimestampIndex(ctx, coll)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "partial_ts_ttl", spec.Name)
+		require.NotNil(t, spec.ExpireAfterSeconds)
+		assert.Equal(t, customTTL, *spec.ExpireAfterSeconds)
 	})
 }
 
 func TestMongoIndexSpecHasCustomOptions(t *testing.T) {
-	ttl := int32(86400)
-	assert.False(t, (mongoIndexSpec{Name: "timestamp_-1", Key: bson.D{{Key: "timestamp", Value: -1}}, ExpireAfterSeconds: &ttl}).hasCustomOptions())
-	assert.True(t, (mongoIndexSpec{PartialFilterExpression: bson.D{{Key: "kind", Value: "temp"}}}).hasCustomOptions())
-	assert.True(t, (mongoIndexSpec{Collation: bson.D{{Key: "locale", Value: "en"}}}).hasCustomOptions())
-	assert.True(t, (mongoIndexSpec{Unique: true}).hasCustomOptions())
-	assert.True(t, (mongoIndexSpec{Sparse: true}).hasCustomOptions())
-	assert.True(t, (mongoIndexSpec{Hidden: true}).hasCustomOptions())
+	mustDecode := func(doc bson.D) mongoIndexSpec {
+		spec, err := decodeMongoIndexSpec(doc)
+		require.NoError(t, err)
+		return spec
+	}
+	assert.False(t, mustDecode(bson.D{
+		{Key: "v", Value: 2},
+		{Key: "key", Value: bson.D{{Key: "timestamp", Value: -1}}},
+		{Key: "name", Value: "timestamp_-1"},
+		{Key: "ns", Value: "gomodel.usage"},
+		{Key: "expireAfterSeconds", Value: int32(86400)},
+	}).hasCustomOptions())
+	assert.False(t, mustDecode(bson.D{
+		{Key: "v", Value: 2},
+		{Key: "key", Value: bson.D{{Key: "timestamp", Value: -1}}},
+		{Key: "name", Value: "operator_custom_timestamp_idx"},
+	}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "partialFilterExpression", Value: bson.D{{Key: "kind", Value: "temp"}}}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "collation", Value: bson.D{{Key: "locale", Value: "en"}}}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "storageEngine", Value: bson.D{{Key: "wiredTiger", Value: bson.D{{Key: "configString", Value: "block_compressor=zstd"}}}}}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "unique", Value: true}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "sparse", Value: true}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "hidden", Value: true}}).hasCustomOptions())
+	assert.True(t, mustDecode(bson.D{{Key: "wildcardProjection", Value: bson.D{{Key: "a", Value: 1}}}}).hasCustomOptions())
 }
 
 func TestResolveMongoCompactFootprint(t *testing.T) {
 	tests := []struct {
-		name       string
-		before     int64
-		beforeOK   bool
-		after      int64
-		afterOK    bool
-		bytesFreed int64
-		wantBefore int64
-		wantAfter  int64
+		name          string
+		before        int64
+		beforeOK      bool
+		after         int64
+		afterOK       bool
+		bytesFreed    int64
+		wantBefore    int64
+		wantAfter     int64
+		wantReclaimed int64
+		wantOK        bool
 	}{
-		{name: "both available", before: 1000, beforeOK: true, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
-		{name: "before unavailable after available", before: 0, beforeOK: false, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
-		{name: "before available after unavailable", before: 1000, beforeOK: true, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 1000, wantAfter: 400},
-		{name: "both unavailable uses bytesFreed", before: 0, beforeOK: false, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 600, wantAfter: 0},
+		{name: "both available", before: 1000, beforeOK: true, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
+		{name: "before unavailable after available", before: 0, beforeOK: false, after: 400, afterOK: true, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
+		{name: "before available after unavailable", before: 1000, beforeOK: true, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 1000, wantAfter: 400, wantReclaimed: 600, wantOK: true},
+		{name: "both unavailable marks footprint unavailable", before: 0, beforeOK: false, after: 0, afterOK: false, bytesFreed: 600, wantBefore: 0, wantAfter: 0, wantReclaimed: 600, wantOK: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotBefore, gotAfter := resolveMongoCompactFootprint(tt.before, tt.beforeOK, tt.after, tt.afterOK, tt.bytesFreed)
+			gotBefore, gotAfter, gotReclaimed, gotOK := resolveMongoCompactFootprint(tt.before, tt.beforeOK, tt.after, tt.afterOK, tt.bytesFreed)
 			assert.Equal(t, tt.wantBefore, gotBefore)
 			assert.Equal(t, tt.wantAfter, gotAfter)
+			assert.Equal(t, tt.wantReclaimed, gotReclaimed)
+			assert.Equal(t, tt.wantOK, gotOK)
 		})
 	}
 }

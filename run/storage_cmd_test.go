@@ -105,4 +105,20 @@ func TestWriteVacuumReportMongoDB(t *testing.T) {
 	})
 	assert.Contains(t, out.String(), "request_logs: 4.00 MiB -> 1.00 MiB (reclaimed 3.00 MiB")
 	assert.Contains(t, out.String(), "total (compact): 4.00 MiB -> 1.00 MiB (reclaimed 3.00 MiB")
+
+	out.Reset()
+	writeVacuumReport(&out, storage.VacuumResult{
+		Backend:              storage.TypeMongoDB,
+		Mode:                 "compact",
+		BytesReclaimed:       512 * 1024,
+		FootprintUnavailable: true,
+		Tables: []storage.TableVacuumReport{{
+			Table:                "request_logs",
+			BytesReclaimed:       512 * 1024,
+			FootprintUnavailable: true,
+		}},
+	})
+	assert.Contains(t, out.String(), "request_logs: footprint unavailable (reclaimed 512.0 KiB")
+	assert.Contains(t, out.String(), "total (compact): footprint unavailable (reclaimed 512.0 KiB")
+	assert.NotContains(t, out.String(), "-> 0 B")
 }
