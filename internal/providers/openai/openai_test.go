@@ -1309,3 +1309,103 @@ func TestCompatibleProviders_ReportInstanceName(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatibleProvider_ResponsesSanitizesReplayedReasoningAndFailover(t *testing.T) {
+	srv, capture := providertest.JSONServer(t, http.StatusOK, responsesReplyJSON)
+	provider := New(providers.ProviderConfig{Type: "openai", APIKey: testAPIKey, BaseURL: srv.URL}, providers.ProviderOptions{})
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5",
+		"input": [
+			{"id":"rs_nim","type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"nim reasoning"}]},
+			{"id":"rs_oai","type":"reasoning","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAA","content":[{"type":"reasoning_text","text":"raw"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]}
+		]
+	}`), &req))
+
+	_, err := provider.Responses(t.Context(), &req)
+	require.NoError(t, err)
+
+	sentInput, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, sentInput, 2, "unusable reasoning_text-only echo must be dropped")
+	kept := sentInput[0].(map[string]any)
+	assert.Equal(t, "rs_oai", kept["id"])
+	assert.Equal(t, "gAAA", kept["encrypted_content"])
+	assert.NotContains(t, kept, "content")
+
+	// Cross-provider failover strips encrypted_content proactively.
+	_, err = provider.Responses(core.WithCrossProviderFailover(t.Context(), true), &req)
+	require.NoError(t, err)
+
+	failoverInput, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, failoverInput, 2)
+	failoverKept := failoverInput[0].(map[string]any)
+	assert.Equal(t, "rs_oai", failoverKept["id"])
+	assert.NotContains(t, failoverKept, "encrypted_content")
+}
+
+func TestCompatibleProvider_ResponsesRetriesOnInvalidEncryptedContent(t *testing.T) {
+	calls := 0
+	srv, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls%2 == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"The encrypted content gAAA could not be verified. Reason: Encrypted content organization_id did not match the target organization.","type":"invalid_request_error","param":"input","code":"invalid_encrypted_content"}}`)
+			return
+		}
+		switch r.URL.Path {
+		case "/responses/input_tokens":
+			_, _ = io.WriteString(w, `{"object":"response.input_tokens","input_tokens":12}`)
+		case "/responses/compact":
+			_, _ = io.WriteString(w, `{"id":"cmp_1","object":"response.compaction","output":[]}`)
+		default:
+			_, _ = io.WriteString(w, responsesReplyJSON)
+		}
+	})
+
+	provider := New(providers.ProviderConfig{Type: "openai", APIKey: testAPIKey, BaseURL: srv.URL}, providers.ProviderOptions{})
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5",
+		"input": [
+			{"id":"rs_1","type":"reasoning","summary":[],"encrypted_content":"gFOREIGN"},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]}
+		]
+	}`), &req))
+
+	ctx := core.WithIdempotencyKey(t.Context(), "idem-oai-1")
+	resp, err := provider.Responses(ctx, &req)
+	require.NoError(t, err)
+	assert.Equal(t, "resp_123", resp.ID)
+
+	compat, ok := provider.(interface {
+		CountResponseInputTokens(context.Context, *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error)
+		CompactResponse(context.Context, *core.ResponsesRequest) (*core.ResponseCompactResponse, error)
+	})
+	require.True(t, ok)
+
+	tokensResp, err := compat.CountResponseInputTokens(ctx, &req)
+	require.NoError(t, err)
+	assert.Equal(t, 12, tokensResp.InputTokens)
+
+	compactResp, err := compat.CompactResponse(ctx, &req)
+	require.NoError(t, err)
+	assert.Equal(t, "cmp_1", compactResp.ID)
+
+	recorded := capture.All()
+	require.Len(t, recorded, 6)
+	for pair := 0; pair < 6; pair += 2 {
+		assert.Equal(t, "idem-oai-1", recorded[pair].Header.Get("Idempotency-Key"))
+		assert.Empty(t, recorded[pair+1].Header.Get("Idempotency-Key"))
+		assert.Len(t, recorded[pair].JSON(t)["input"].([]any), 2)
+		retryInput := recorded[pair+1].JSON(t)["input"].([]any)
+		require.Len(t, retryInput, 1, "encrypted-only item is dropped on retry")
+		retryItem := retryInput[0].(map[string]any)
+		assert.Equal(t, "message", retryItem["type"])
+		assert.NotContains(t, retryItem, "encrypted_content")
+	}
+}
