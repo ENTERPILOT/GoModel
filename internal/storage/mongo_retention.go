@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -85,13 +86,36 @@ func EnsureMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, rete
 			return fmt.Errorf("drop %s timestamp index %q: %w", coll.Name(), existing.Name, err)
 		}
 		if err := createMongoTimestampIndex(ctx, coll, wantTTL, wantSeconds); err != nil {
-			return err
+			// Best-effort restore of the previous index so the collection is
+			// not left without a timestamp/retention index on failure.
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if restoreErr := restoreMongoTimestampIndex(restoreCtx, coll, existing); restoreErr != nil {
+				return fmt.Errorf("%w (and failed to restore previous index %q: %v)", err, existing.Name, restoreErr)
+			}
+			return fmt.Errorf("%w (restored previous index %q)", err, existing.Name)
 		}
 		slog.Info("recreated MongoDB timestamp index for retention change",
 			"collection", coll.Name(),
 			"retention_days", retentionDays)
 		return nil
 	}
+}
+
+func restoreMongoTimestampIndex(ctx context.Context, coll *mongo.Collection, spec mongoIndexSpec) error {
+	model := mongo.IndexModel{
+		Keys: spec.Key,
+	}
+	opts := options.Index()
+	if spec.Name != "" {
+		opts.SetName(spec.Name)
+	}
+	if spec.ExpireAfterSeconds != nil {
+		opts.SetExpireAfterSeconds(*spec.ExpireAfterSeconds)
+	}
+	model.Options = opts
+	_, err := coll.Indexes().CreateOne(ctx, model)
+	return err
 }
 
 func findMongoTimestampIndex(ctx context.Context, coll *mongo.Collection) (mongoIndexSpec, bool, error) {

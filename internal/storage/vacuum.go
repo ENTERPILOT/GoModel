@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 const (
@@ -343,8 +344,11 @@ func vacuumPostgreSQLPool(ctx context.Context, pool *pgxpool.Pool, opts VacuumOp
 
 // MongoRetentionCollections lists the MongoDB collections that hold
 // retention-managed documents and can be compacted via `gomodel storage vacuum`.
+// Includes the legacy audit_logs collection in case a deployment still writes
+// to it after a refused rename.
 var MongoRetentionCollections = []string{
 	"request_logs",
+	"audit_logs",
 	"usage",
 	"response_snapshots",
 	"conversation_snapshots",
@@ -367,9 +371,11 @@ func vacuumMongoDatabase(ctx context.Context, db *mongo.Database, opts VacuumOpt
 		Mode:    "compact",
 	}
 
-	existingNames, err := db.ListCollectionNames(ctx, bson.D{
-		{Key: "name", Value: bson.D{{Key: "$in", Value: MongoRetentionCollections}}},
-	})
+	existingNames, err := db.ListCollectionNames(
+		ctx,
+		bson.D{{Key: "name", Value: bson.D{{Key: "$in", Value: MongoRetentionCollections}}}},
+		options.ListCollections().SetAuthorizedCollections(true).SetNameOnly(true),
+	)
 	if err != nil {
 		return result, fmt.Errorf("list MongoDB collections: %w", err)
 	}

@@ -742,18 +742,20 @@ Zwei weitere Punkte bei hohem Volumen:
   `ACCESS EXCLUSIVE`-Locks bei Einrichtung und finalem Tabellentausch;
   `--no-kill-backend` übergeben, wenn abgebrochene Queries nicht akzeptabel
   sind).
-- **MongoDB:** Request-Logs und Nutzung verwenden einen MongoDB-TTL-Index auf
-  `timestamp`, den GoModel beim Start automatisch abgleicht, sobald sich
-  `LOGGING_RETENTION_DAYS` oder `USAGE_RETENTION_DAYS` ändert (online per
-  `collMod` für `expireAfterSeconds` oder durch Neuerstellung beim Ein- bzw.
-  Ausschalten der Aufbewahrung). WiredTiger verwendet durch TTL-Löschungen
-  freigewordenen Platz in seinen Datendateien automatisch wieder, sodass sich
-  der Speicherverbrauch bei konstanter Aufbewahrung stabilisiert. Um nach einer
-  Verkürzung der Aufbewahrungsfrist oder einem großen Rückstand ungenutzte
-  Extents an das Betriebssystem zurückzugeben, `gomodel storage vacuum`
-  ausführen (führt WiredTigers `compact`-Befehl auf den Aufbewahrungs-Collections
-  aus; auf einem Replica-Set-Primary `--force` übergeben) oder ab MongoDB 8.0
-  `autoCompact` aktivieren.
+- **MongoDB:** Ist `LOGGING_RETENTION_DAYS` oder `USAGE_RETENTION_DAYS` größer
+  als `0`, laufen Request-Logs und Nutzung über einen MongoDB-TTL-Index auf
+  `timestamp` ab; bei `0` wird ein Nicht-TTL-Index verwendet und Daten bleiben
+  dauerhaft erhalten. GoModel gleicht den Index beim Start automatisch ab,
+  sobald sich eine der Einstellungen ändert (online per `collMod` für
+  `expireAfterSeconds` oder durch Neuerstellung beim Ein- bzw. Ausschalten der
+  Aufbewahrung). WiredTiger verwendet durch TTL-Löschungen freigewordenen Platz
+  in seinen Datendateien automatisch wieder, sodass sich der Speicherverbrauch
+  bei konstanter Aufbewahrung stabilisiert. Um nach einer Verkürzung der
+  Aufbewahrungsfrist oder einem großen Rückstand ungenutzte Extents an das
+  Betriebssystem zurückzugeben, `gomodel storage vacuum` ausführen (führt
+  WiredTigers `compact`-Befehl auf den Aufbewahrungs-Collections aus; auf einem
+  Replica-Set-Primary `--force` übergeben) oder ab MongoDB 8.0 `autoCompact`
+  aktivieren.
 
 ## Observability
 
