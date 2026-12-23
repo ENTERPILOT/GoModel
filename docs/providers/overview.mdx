@@ -235,7 +235,17 @@ support, not every individual model capability exposed by an upstream provider.
   example `claude-sonnet-4-6:value-lite` or `deepseek-v4-flash`; the
   `:value-lite` suffix selects one of WorldRouter's pricing routes for the same
   model) for chat and streaming. GoModel translates Responses requests through
-  chat. Embeddings are not supported.
+  chat. Embeddings are not supported. Passthrough requires explicit operator
+  opt-in by adding `worldrouter` to `ENABLED_PASSTHROUGH_PROVIDERS`.
+  To select this provider when model IDs overlap, use
+  `worldrouter/claude-sonnet-4-6:value-lite` (replace `worldrouter` with the
+  configured provider name). Only use a trusted `WORLDROUTER_BASE_URL`, since
+  that endpoint receives the provider key and request content. In replicated
+  deployments, upgrade every serving replica before replacing an existing
+  managed provider with WorldRouter under the same name; older replicas can
+  keep routing to the previous upstream. Alternatively, use a separate provider
+  name and verify model resolution and provider health on every replica before
+  moving traffic.
 - **Meta (Muse Spark)** — the Meta Model API is OpenAI-compatible; set
   `META_API_KEY` and route to `muse-spark-1.1`. Muse Spark models are not in
   the upstream model catalog yet, so declare `context_window` and `pricing`

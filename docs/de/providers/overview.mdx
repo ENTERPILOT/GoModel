@@ -74,6 +74,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
+| WorldRouter | `WORLDROUTER_API_KEY` (`WORLDROUTER_BASE_URL` optional) | `claude-sonnet-4-6:value-lite` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [WorldRouter models](https://worldrouter.ai/models) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/de/providers/edenai) |
 | Z.ai | `ZAI_API_KEY` (`ZAI_BASE_URL` optional) | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -215,6 +216,22 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   eine Response `usage.cost_microdollars`, erfasst GoModel diese Gebühr statt des Katalogpreises,
   was bei einem Routing-Preset nur der niedrigste Preis ist, zu dem es weiterleiten kann.
   Passthrough wird nicht unterstützt.
+- **WorldRouter** – setze `WORLDROUTER_API_KEY`. GoModel ermittelt Modelle unter
+  `https://inference-api.worldrouter.ai/v1/models` und verwendet ihre unveränderten IDs
+  (zum Beispiel `claude-sonnet-4-6:value-lite` oder `deepseek-v4-flash`) für Chat und
+  Streaming. Das Suffix `:value-lite` wählt eine der Preisrouten von WorldRouter für
+  dasselbe Modell. GoModel übersetzt Responses-Requests in Chat-Requests. Embeddings
+  werden nicht unterstützt. Passthrough muss explizit aktiviert werden, indem
+  `worldrouter` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird.
+  Bei überlappenden Modell-IDs wählt `worldrouter/claude-sonnet-4-6:value-lite` diesen
+  Provider aus; ersetze `worldrouter` durch den konfigurierten Providernamen.
+  Verwende nur eine vertrauenswürdige `WORLDROUTER_BASE_URL`, da dieser Endpunkt den
+  Providerschlüssel und den Request-Inhalt erhält. In replizierten Deployments müssen
+  alle bedienenden Replikate aktualisiert werden, bevor ein bestehender verwalteter
+  Provider unter demselben Namen durch WorldRouter ersetzt wird. Ältere Replikate
+  können weiterhin zum vorherigen Upstream routen. Alternativ kann ein separater
+  Providername verwendet werden. Prüfe vor der Umstellung des Traffics die
+  Modellauflösung und den Providerstatus auf jedem Replikat.
 - **Meta (Muse Spark)** – die Meta Model API ist OpenAI-kompatibel; setze `META_API_KEY` und
   route zu `muse-spark-1.1`. Muse-Spark-Modelle sind noch nicht im Upstream-Modellkatalog
   enthalten. Deklariere daher `context_window` und `pricing` in den Metadaten unter
