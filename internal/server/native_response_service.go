@@ -18,16 +18,14 @@ import (
 	"github.com/enterpilot/gomodel/internal/responsestore"
 )
 
-// nativeResponseService owns Responses lifecycle and utility endpoints. Create
-// still uses translatedInferenceService because it participates in fallback,
-// usage, streaming, and response-cache behavior.
+// nativeResponseService owns StoredResponse /:id lifecycle endpoints.
+// Model-bound POST routes (/v1/responses, /input_tokens, /compact) run through
+// translatedInferenceService so preparation, admission, overrides, ceilings,
+// and usage accounting stay in one place.
 type nativeResponseService struct {
-	provider                 core.RoutableProvider
-	modelResolver            RequestModelResolver
-	modelAuthorizer          RequestModelAuthorizer
-	workflowPolicyResolver   RequestWorkflowPolicyResolver
-	translatedRequestPatcher TranslatedRequestPatcher
-	responseStore            responsestore.Store
+	provider             core.RoutableProvider
+	responseStore        responsestore.Store
+	awaitPendingSnapshot func(ctx context.Context, id string)
 }
 
 func (s *nativeResponseService) GetResponse(c *echo.Context) error {
@@ -114,9 +112,9 @@ func (s *nativeResponseService) CancelResponse(c *echo.Context) error {
 	stored, err := s.loadStoredResponse(ctx, id)
 	if err == nil {
 		providerType := storedProvider(stored)
-		providerRoute := storedProviderRoute(stored)
+		dispatchCtx, providerRoute := storedProviderDispatch(ctx, stored)
 		requestLogResponseEntry(c, providerType)
-		resp, err := s.cancelNativeResponse(ctx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id))
+		resp, err := s.cancelNativeResponse(dispatchCtx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id))
 		if err != nil {
 			if isUnsupportedNativeResponseError(err) {
 				return handleError(c, unsupportedResponseOperation("native response cancellation is not available for this provider"))
@@ -126,7 +124,7 @@ func (s *nativeResponseService) CancelResponse(c *echo.Context) error {
 		if resp == nil {
 			return handleError(c, core.NewEmptyProviderResponseError(providerType))
 		}
-		normalizeLifecycleResponse(resp, id, providerType)
+		normalizeLifecycleResponse(resp, id, providerRoute)
 		stored.Response = resp
 		stored.Provider = providerType
 		if updateErr := s.responseStore.Update(ctx, stored); updateErr != nil && !errors.Is(updateErr, responsestore.ErrNotFound) {
@@ -161,9 +159,9 @@ func (s *nativeResponseService) DeleteResponse(c *echo.Context) error {
 	stored, err := s.loadStoredResponse(ctx, id)
 	if err == nil {
 		providerType := storedProvider(stored)
-		providerRoute := storedProviderRoute(stored)
+		dispatchCtx, providerRoute := storedProviderDispatch(ctx, stored)
 		requestLogResponseEntry(c, providerType)
-		deleteResp, deleteErr := s.deleteNativeResponse(ctx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id))
+		deleteResp, deleteErr := s.deleteNativeResponse(dispatchCtx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id))
 		if deleteErr != nil && !isUnsupportedNativeResponseError(deleteErr) && !isNotFoundGatewayError(deleteErr) {
 			return handleError(c, deleteErr)
 		}
@@ -201,111 +199,6 @@ func (s *nativeResponseService) DeleteResponse(c *echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-func (s *nativeResponseService) CountResponseInputTokens(c *echo.Context) error {
-	ctx, _ := requestContextWithRequestID(c.Request())
-	c.SetRequest(c.Request().WithContext(ctx))
-
-	req, providerType, err := s.utilityRequest(c)
-	if err != nil {
-		return handleError(c, err)
-	}
-	// utilityRequest may have replaced the request with one carrying the
-	// plugin headers, so the provider call reads the context from it.
-	ctx = c.Request().Context()
-	requestLogResponseEntry(c, providerType)
-
-	router, ok := s.provider.(core.NativeResponseUtilityRoutableProvider)
-	if !ok {
-		return handleError(c, unsupportedResponseOperation("response input token counting is not supported by the current provider router"))
-	}
-	resp, err := router.CountResponseInputTokens(ctx, providerType, req)
-	if err != nil {
-		if isUnsupportedNativeResponseError(err) {
-			return handleError(c, unsupportedResponseOperation("response input token counting is not supported by this provider"))
-		}
-		return handleError(c, err)
-	}
-	if resp == nil {
-		return handleError(c, core.NewEmptyProviderResponseError(providerType))
-	}
-	if resp.Object == "" {
-		resp.Object = "response.input_tokens"
-	}
-	return c.JSON(http.StatusOK, resp)
-}
-
-func (s *nativeResponseService) CompactResponse(c *echo.Context) error {
-	ctx, _ := requestContextWithRequestID(c.Request())
-	c.SetRequest(c.Request().WithContext(ctx))
-
-	req, providerType, err := s.utilityRequest(c)
-	if err != nil {
-		return handleError(c, err)
-	}
-	// utilityRequest may have replaced the request with one carrying the
-	// plugin headers, so the provider call reads the context from it.
-	ctx = c.Request().Context()
-	requestLogResponseEntry(c, providerType)
-
-	router, ok := s.provider.(core.NativeResponseUtilityRoutableProvider)
-	if !ok {
-		return handleError(c, unsupportedResponseOperation("response compaction is not supported by the current provider router"))
-	}
-	resp, err := router.CompactResponse(ctx, providerType, req)
-	if err != nil {
-		if isUnsupportedNativeResponseError(err) {
-			return handleError(c, unsupportedResponseOperation("response compaction is not supported by this provider"))
-		}
-		return handleError(c, err)
-	}
-	if resp == nil {
-		return handleError(c, core.NewEmptyProviderResponseError(providerType))
-	}
-	if resp.Object == "" {
-		resp.Object = "response.compaction"
-	}
-	if resp.Provider == "" {
-		resp.Provider = providerType
-	}
-	return c.JSON(http.StatusOK, resp)
-}
-
-func (s *nativeResponseService) utilityRequest(c *echo.Context) (*core.ResponsesRequest, string, error) {
-	req, err := canonicalJSONRequestFromSemantics[*core.ResponsesRequest](c, core.DecodeResponsesRequest)
-	if err != nil {
-		return nil, "", invalidRequestBodyError(c, err)
-	}
-	if req == nil {
-		return nil, "", core.NewInvalidRequestError("responses request body is required", errors.New("responses request body is null"))
-	}
-
-	workflow, err := ensureTranslatedRequestWorkflowWithAuthorizer(c, s.provider, s.modelResolver, s.modelAuthorizer, s.workflowPolicyResolver, &req.Model, &req.Provider)
-	if err != nil {
-		return nil, "", err
-	}
-
-	if s.translatedRequestPatcher != nil {
-		req, err = s.translatedRequestPatcher.PatchResponsesRequest(c.Request().Context(), req)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-
-	// The prompt chain above may have added headers to the provider call
-	// (Exchange.Headers.Upstream). Attach them to the live request like the
-	// inference paths do, so token counting and compaction carry them too.
-	applyPluginRequestHeaders(c)
-
-	providerType := ""
-	if workflow != nil {
-		providerType = strings.TrimSpace(workflow.ProviderType)
-	}
-	if providerType == "" {
-		return nil, "", core.NewProviderError("response_router", http.StatusBadGateway, "unable to resolve provider for response utility operation", nil)
-	}
-	return req, providerType, nil
-}
-
 func (s *nativeResponseService) loadStoredResponse(ctx context.Context, id string) (*responsestore.StoredResponse, error) {
 	// A scoped caller may only address responses the gateway tracks inside
 	// its scope; the provider lookup the callers fall back to on
@@ -317,6 +210,9 @@ func (s *nativeResponseService) loadStoredResponse(ctx context.Context, id strin
 			return nil, core.NewNotFoundError("response not found")
 		}
 		return nil, responsestore.ErrNotFound
+	}
+	if s.awaitPendingSnapshot != nil {
+		s.awaitPendingSnapshot(ctx, id)
 	}
 	stored, err := s.responseStore.Get(ctx, id)
 	if err != nil {
@@ -342,13 +238,13 @@ func (s *nativeResponseService) loadStoredResponse(ctx context.Context, id strin
 }
 
 func (s *nativeResponseService) getNativeResponse(ctx context.Context, providerType, id string, params core.ResponseRetrieveParams) (*core.ResponsesResponse, string, error) {
-	return nativeResponseByProvider(ctx, s.provider, providerType, func(router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponsesResponse, error) {
+	return nativeResponseByProvider(ctx, s.provider, providerType, func(ctx context.Context, router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponsesResponse, error) {
 		return router.GetResponse(ctx, candidate, id, params)
 	})
 }
 
 func (s *nativeResponseService) listNativeResponseInputItems(ctx context.Context, providerType, id string, params core.ResponseInputItemsParams) (*core.ResponseInputItemListResponse, string, error) {
-	return nativeResponseByProvider(ctx, s.provider, providerType, func(router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponseInputItemListResponse, error) {
+	return nativeResponseByProvider(ctx, s.provider, providerType, func(ctx context.Context, router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponseInputItemListResponse, error) {
 		return router.ListResponseInputItems(ctx, candidate, id, params)
 	})
 }
@@ -362,7 +258,7 @@ func (s *nativeResponseService) cancelNativeResponse(ctx context.Context, provid
 }
 
 func (s *nativeResponseService) cancelNativeResponseByRequest(ctx context.Context, providerType, id string) (*core.ResponsesResponse, string, error) {
-	return nativeResponseByProvider(ctx, s.provider, providerType, func(router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponsesResponse, error) {
+	return nativeResponseByProvider(ctx, s.provider, providerType, func(ctx context.Context, router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponsesResponse, error) {
 		return router.CancelResponse(ctx, candidate, id)
 	})
 }
@@ -395,7 +291,7 @@ func (s *nativeResponseService) refreshStoredResponse(
 	if stored == nil || stored.Response == nil || !responseStatusPending(stored.Response.Status) {
 		return nil
 	}
-	providerRoute := strings.TrimSpace(storedProviderRoute(stored))
+	dispatchCtx, providerRoute := storedProviderDispatch(ctx, stored)
 	if providerRoute == "" {
 		return nil
 	}
@@ -404,7 +300,7 @@ func (s *nativeResponseService) refreshStoredResponse(
 		return nil
 	}
 
-	resp, err := router.GetResponse(ctx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id), params)
+	resp, err := router.GetResponse(dispatchCtx, providerRoute, gateway.FirstNonEmpty(stored.ProviderResponseID, id), params)
 	if err != nil || resp == nil {
 		if err != nil && !isUnsupportedNativeResponseError(err) && !isNotFoundGatewayError(err) {
 			// The response id comes straight from the request path, so it is
@@ -415,7 +311,7 @@ func (s *nativeResponseService) refreshStoredResponse(
 	}
 
 	providerType := storedProvider(stored)
-	normalizeLifecycleResponse(resp, id, providerType)
+	normalizeLifecycleResponse(resp, id, providerRoute)
 	if resp.PreviousResponseID == "" {
 		// The create path names the predecessor the client asked for; keep it
 		// when the provider does not echo one back.
@@ -459,7 +355,7 @@ func (s *nativeResponseService) deleteNativeResponse(ctx context.Context, provid
 }
 
 func (s *nativeResponseService) deleteNativeResponseByRequest(ctx context.Context, providerType, id string) (*core.ResponseDeleteResponse, string, error) {
-	return nativeResponseByProvider(ctx, s.provider, providerType, func(router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponseDeleteResponse, error) {
+	return nativeResponseByProvider(ctx, s.provider, providerType, func(ctx context.Context, router core.NativeResponseLifecycleRoutableProvider, candidate string) (*core.ResponseDeleteResponse, error) {
 		return router.DeleteResponse(ctx, candidate, id)
 	})
 }
@@ -468,7 +364,7 @@ func nativeResponseByProvider[T any](
 	ctx context.Context,
 	provider core.RoutableProvider,
 	providerType string,
-	call func(core.NativeResponseLifecycleRoutableProvider, string) (T, error),
+	call func(context.Context, core.NativeResponseLifecycleRoutableProvider, string) (T, error),
 ) (T, string, error) {
 	var zero T
 	router, ok := provider.(core.NativeResponseLifecycleRoutableProvider)
@@ -478,7 +374,7 @@ func nativeResponseByProvider[T any](
 
 	providerType = strings.TrimSpace(providerType)
 	if providerType != "" {
-		result, err := call(router, providerType)
+		result, err := call(ctx, router, providerType)
 		return result, providerType, err
 	}
 
@@ -490,12 +386,13 @@ func nativeResponseByProvider[T any](
 		return zero, "", core.NewNotFoundError("response not found")
 	}
 
+	typeCtx := core.WithProviderTypeSelector(ctx)
 	var firstErr error
 	for _, candidate := range providers {
 		if err := ctx.Err(); err != nil {
 			return zero, "", responseLifecycleContextError(err)
 		}
-		result, err := call(router, candidate)
+		result, err := call(typeCtx, router, candidate)
 		if err == nil {
 			return result, candidate, nil
 		}
@@ -724,14 +621,18 @@ func storedProvider(stored *responsestore.StoredResponse) string {
 	return ""
 }
 
-func storedProviderRoute(stored *responsestore.StoredResponse) string {
+func storedProviderDispatch(ctx context.Context, stored *responsestore.StoredResponse) (context.Context, string) {
 	if stored == nil {
-		return ""
+		return ctx, ""
 	}
-	if stored.ProviderName != "" {
-		return stored.ProviderName
+	if name := strings.TrimSpace(stored.ProviderName); name != "" {
+		return ctx, name
 	}
-	return storedProvider(stored)
+	providerType := strings.TrimSpace(storedProvider(stored))
+	if providerType == "" {
+		return ctx, ""
+	}
+	return core.WithProviderTypeSelector(ctx), providerType
 }
 
 func unsupportedResponseOperation(message string) *core.GatewayError {
