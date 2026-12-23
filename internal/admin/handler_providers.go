@@ -19,6 +19,29 @@ func (h *Handler) ProviderStatus(c *echo.Context) error {
 	return c.JSON(http.StatusOK, h.buildProviderStatusResponse())
 }
 
+// RefreshAllProviderModels handles POST /admin/providers/refresh.
+func (h *Handler) RefreshAllProviderModels(c *echo.Context) error {
+	if h.registry == nil {
+		return handleError(c, featureUnavailableError("provider model refresh is unavailable"))
+	}
+	// Each provider listing is bounded on its own by providerListingTimeout,
+	// so clear the server-wide write deadline and bound the sweep at 30s.
+	clearWriteDeadline(c)
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 30*time.Second)
+	defer cancel()
+	result, err := h.registry.RefreshAllProviderModels(ctx)
+	if err != nil {
+		if gatewayErr, ok := errors.AsType[*core.GatewayError](err); ok {
+			switch gatewayErr.HTTPStatusCode() {
+			case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+				return handleError(c, gatewayErr)
+			}
+		}
+		return handleError(c, core.NewProviderError("provider_models", http.StatusServiceUnavailable, "provider model refresh failed", err))
+	}
+	return c.JSON(http.StatusOK, result)
+}
+
 // RefreshProviderModels handles POST /admin/providers/:name/refresh.
 func (h *Handler) RefreshProviderModels(c *echo.Context) error {
 	if h.registry == nil {

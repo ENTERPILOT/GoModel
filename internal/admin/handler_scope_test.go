@@ -63,6 +63,7 @@ func TestRequireGlobalScope(t *testing.T) {
 		wantCode   string
 	}{
 		{name: "scoped credential denied on gateway-wide route", method: http.MethodGet, path: "/admin/providers/status", scope: scopeAlpha, wantStatus: http.StatusForbidden, wantCode: codeAdminScopeDenied},
+		{name: "scoped credential denied on all-providers model refresh", method: http.MethodPost, path: "/admin/providers/refresh", scope: scopeAlpha, wantStatus: http.StatusForbidden, wantCode: codeAdminScopeDenied},
 		{name: "scoped credential denied on provider model refresh", method: http.MethodPost, path: "/admin/providers/alpha/refresh", scope: scopeAlpha, wantStatus: http.StatusForbidden, wantCode: codeAdminScopeDenied},
 		{name: "scoped credential denied on workflows", method: http.MethodGet, path: "/admin/workflows", scope: scopeAlpha, wantStatus: http.StatusForbidden, wantCode: codeAdminScopeDenied},
 		{name: "scoped credential denied on reset all", method: http.MethodPost, path: "/admin/budgets/reset", scope: scopeAlpha, wantStatus: http.StatusForbidden, wantCode: codeAdminScopeDenied},
