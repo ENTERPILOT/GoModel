@@ -47,6 +47,7 @@ func (s *translatedInferenceService) dispatchTranslatedChat(c *echo.Context, req
 		ctx, release := s.outliveClient(ctx, workflow)
 		defer release()
 		result, err := s.inference().StreamChatCompletion(ctx, workflow, req)
+		adm.applyHeaders(c)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
 		}
@@ -60,6 +61,7 @@ func (s *translatedInferenceService) dispatchTranslatedChat(c *echo.Context, req
 	}
 
 	result, err := s.inference().ExecuteChatCompletion(ctx, workflow, req, requestID, dialect.endpoint)
+	adm.applyHeaders(c)
 	if err != nil {
 		return handleError(c, err)
 	}

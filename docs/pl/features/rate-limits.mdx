@@ -24,8 +24,19 @@ Zakresy zachowują się różnie po przekroczeniu limitu. **Ścieżka użytkowni
 nagłówkami `x-ratelimit-*` — zmiana modelu by nie pomogła, bo to konsument jest
 przedmiotem limitu. Nasycony **provider lub model** jest natomiast traktowany jak
 niedostępny cel: load balancing i failover modeli wirtualnych omijają go,
-dopóki inny cel ma wolną przepustowość, i dopiero gdy nie pozostaje żaden
-możliwy cel, klient dostaje `429`.
+dopóki inny cel ma wolną przepustowość. Jeśli admitancja nie powiedzie się dla
+każdego celu, klient dostaje `429`. Pominięcie nasyconego backupu nie zastępuje
+błędu od providera, który faktycznie został wywołany, np. `503` od primary.
+
+Failover liczy konsumenta dokładnie raz, atomowo wraz z rezerwacją pierwszego
+użytecznego celu (przed dispatchem); odrzucone lokalnie cele nie zużywają
+limitu żądań. Anulowanie po admitancji zwalnia współbieżność, ale nie zwraca
+liczników żądań, nawet jeśli dispatch się jeszcze nie rozpoczął. Każdy
+dopuszczony attempt liczy się do limitów własnego providera/modelu. Sloty
+współbieżności providera/modelu są zwalniane między attemptami, a
+współbieżność konsumenta pozostaje zarezerwowana dla całego żądania.
+Attempty strumieniowe i passthrough trzymają swoje sloty do zakończenia
+lub zamknięcia strumienia.
 
 Limity obowiązują na każdym endpointcie modeli: chat completions, responses, messages,
 embeddingi, audio, passthrough, sesje realtime i wysyłanie batchy.
