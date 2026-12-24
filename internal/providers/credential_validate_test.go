@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/enterpilot/gomodel/config"
@@ -56,6 +57,17 @@ func TestValidateCredential_RequiredFields(t *testing.T) {
 		{
 			name:   "keyed type with a key",
 			cred:   ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}},
+			schema: keyed,
+		},
+		{
+			name:   "negative model filter price cap",
+			cred:   ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}, ModelFilter: config.ModelFilter{MaxPricePerMtok: new(-1.0)}},
+			schema: keyed,
+			field:  CredentialFieldModelFilter,
+		},
+		{
+			name:   "zero model filter price cap",
+			cred:   ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}, ModelFilter: config.ModelFilter{MaxPricePerMtok: new(0.0)}},
 			schema: keyed,
 		},
 	}
@@ -230,6 +242,38 @@ func TestValidateCredential_VertexFieldsNeedAnExplicitBackend(t *testing.T) {
 	})
 	err = validateCredential(ManagedProviderCredential{Name: "v", Type: "vertex", VertexProject: "p", VertexLocation: "us-central1"}, vertexOnly)
 	assert.NoError(t, err)
+
+	// A row with neither keys nor Vertex fields has no backend to choose.
+	noKeys := ManagedProviderCredential{Name: "g", Type: "gemini"}
+	require.NoError(t, validateCredential(noKeys, schema))
+
+	// An auth type outside Google's own does not trigger the host-credential
+	// destination rule.
+	customAuth := keyed
+	customAuth.BaseURL = "https://gemini.example.com/v1"
+	customAuth.AuthType = "api_key"
+	require.NoError(t, validateCredential(customAuth, schema))
+}
+
+func TestCredentialFieldNoun(t *testing.T) {
+	assert.Equal(t, "a base URL", credentialFieldNoun(CredentialFieldBaseURL))
+	assert.Equal(t, "an API version", credentialFieldNoun(CredentialFieldAPIVersion))
+	assert.Equal(t, CredentialFieldModels, credentialFieldNoun(CredentialFieldModels))
+}
+
+func TestUnappliableCredentialErrorNamesAPIKeysWhenAccepted(t *testing.T) {
+	withKeys := credentialSchema("keyed", DiscoveryConfig{})
+	cause := errors.New("boom")
+	err := unappliableCredentialError(ManagedProviderCredential{Name: "p"}, withKeys, cause)
+	assertCredentialField(t, err, CredentialFieldAPIKeys)
+
+	withoutKeys := credentialSchema("custom", DiscoveryConfig{
+		CredentialFields: []CredentialField{{Name: CredentialFieldModels}},
+	})
+	err = unappliableCredentialError(ManagedProviderCredential{Name: "p"}, withoutKeys, cause)
+	fieldErr, ok := errors.AsType[*CredentialFieldError](err)
+	require.True(t, ok, "error %v is not a *CredentialFieldError", err)
+	assert.Empty(t, fieldErr.Field)
 }
 
 // A Gemini row only has to satisfy Google's rules once it points at Vertex;

@@ -23,6 +23,7 @@ export const FIELD_BASE_URL = "base_url";
 export const FIELD_SERVICE_ACCOUNT_JSON = "service_account_json";
 export const FIELD_MODELS = "models";
 export const FIELD_MODELS_MODE = "models_mode";
+export const FIELD_MODEL_FILTER = "model_filter";
 
 // The models_mode values, mirroring internal/providers/credential_schema.go.
 // The schema serves them; the schema-less fallback form needs them too, or its
@@ -56,14 +57,20 @@ const PROVIDER_CREDENTIAL_FIELD_NAMES = [
   FIELD_PROXY_URL,
   FIELD_MODELS,
   FIELD_MODELS_MODE,
+  FIELD_MODEL_FILTER,
   FIELD_BILLABLE,
 ];
 
 // Capability toggles that only exist when the gateway's credential schema
 // advertises them. The schema-less fallback form neither shows nor sends them:
 // an older gateway would drop the value, and a save that looks successful
-// must not lose a setting.
-const SCHEMA_ONLY_TOGGLES = new Set([FIELD_SESSION_STICKY_KEYS, FIELD_BILLABLE]);
+// must not lose a setting. The gateway keeps a stored model_filter when the
+// field is omitted, so a schema-less save preserves a filter it cannot render.
+const SCHEMA_ONLY_TOGGLES = new Set([
+  FIELD_SESSION_STICKY_KEYS,
+  FIELD_MODEL_FILTER,
+  FIELD_BILLABLE,
+]);
 
 function providerCredentialFields() {
   return {
@@ -152,6 +159,11 @@ function providerCredentialFields() {
       docsUrl: MODELS_MODE_DOCS_URL,
       docsLabel: m.providers_models_mode_docs(),
     },
+    [FIELD_MODEL_FILTER]: {
+      label: m.providers_model_filter(),
+      control: "model-filter",
+      hint: m.providers_model_filter_hint(),
+    },
     [FIELD_BILLABLE]: {
       label: m.providers_billable(),
       control: "checkbox",
@@ -203,6 +215,14 @@ export function defaultProviderCredentialForm() {
     proxy_per_key: false,
     models: [],
     models_mode: "",
+    model_filter: { include: "", exclude: "", max_price_per_mtok: "" },
+    // The arrays the row arrived with. They preserve patterns that contain
+    // embedded newlines when the operator saves an unrelated field.
+    model_filter_original: {
+      include: [],
+      exclude: [],
+      max_price_per_mtok: "",
+    },
     billable: true,
     enabled: true,
   };
@@ -480,6 +500,12 @@ export function providerCredentialRowToForm(row) {
   // proxy_url is one proxy, or a list with one per API key.
   const proxy = row && row.proxy_url;
   const perKey = Array.isArray(proxy);
+  const modelFilterInclude = Array.isArray(row && row.model_filter && row.model_filter.include)
+    ? row.model_filter.include.slice()
+    : [];
+  const modelFilterExclude = Array.isArray(row && row.model_filter && row.model_filter.exclude)
+    ? row.model_filter.exclude.slice()
+    : [];
   return {
     name: String((row && row.name) || "").trim(),
     type: String((row && row.type) || "").trim(),
@@ -502,6 +528,22 @@ export function providerCredentialRowToForm(row) {
     proxy_per_key: perKey,
     models: modelsToRows(row && row.models),
     models_mode: String((row && row.models_mode) || ""),
+    model_filter: {
+      include: modelFilterInclude.join("\n"),
+      exclude: modelFilterExclude.join("\n"),
+      max_price_per_mtok:
+        row && row.model_filter && row.model_filter.max_price_per_mtok != null
+          ? String(row.model_filter.max_price_per_mtok)
+          : "",
+    },
+    model_filter_original: {
+      include: modelFilterInclude,
+      exclude: modelFilterExclude,
+      max_price_per_mtok:
+        row && row.model_filter && row.model_filter.max_price_per_mtok != null
+          ? String(row.model_filter.max_price_per_mtok)
+          : "",
+    },
     billable: !row || row.billable !== false,
     enabled: !row || row.enabled !== false,
   };
@@ -553,6 +595,13 @@ export function validateProviderCredentialForm(form, mode, existingRows, schema)
 // validateProviderCredentialField checks one field of the form against its
 // schema entry.
 function validateProviderCredentialField(form, field) {
+  if (field.name === FIELD_MODEL_FILTER) {
+    const cap = String((form && form.model_filter && form.model_filter.max_price_per_mtok) ?? "").trim();
+    if (cap && (!Number.isFinite(Number(cap)) || Number(cap) < 0)) {
+      return m.providers_model_filter_price_invalid();
+    }
+    return "";
+  }
   if (field.name === FIELD_API_KEYS) {
     const keys = providerCredentialKeyRowsToArray(form && form.api_keys);
     // "no key at all" first: a required field left as one blank row is a
@@ -631,7 +680,11 @@ export function buildProviderCredentialPayload(form, schema) {
       continue;
     }
     rendered.add(field.name);
-    payload[field.name] = providerCredentialPayloadValue(form, field.name);
+    const value = providerCredentialPayloadValue(form, field.name);
+    if (field.name === FIELD_MODEL_FILTER && value === "") {
+      continue;
+    }
+    payload[field.name] = value;
   }
   for (const name of PROVIDER_CREDENTIAL_FIELD_NAMES) {
     if (rendered.has(name)) {
@@ -644,7 +697,16 @@ export function buildProviderCredentialPayload(form, schema) {
       continue;
     }
     const value = providerCredentialPayloadValue(form, name);
-    if (Array.isArray(value) ? value.length > 0 : String(value).trim() !== "") {
+    const hasValue = Array.isArray(value)
+      ? value.length > 0
+      : value && typeof value === "object"
+        ? Boolean(
+            value.include?.length ||
+              value.exclude?.length ||
+              value.max_price_per_mtok != null,
+          )
+        : String(value).trim() !== "";
+    if (hasValue) {
       payload[name] = value;
     }
   }
@@ -660,6 +722,26 @@ function providerCredentialPayloadValue(form, name) {
       return providerCredentialProxyValue(form);
     case FIELD_MODELS:
       return modelRowsToList(form && form.models);
+    case FIELD_MODEL_FILTER: {
+      const filter = (form && form.model_filter) || {};
+      const original = (form && form.model_filter_original) || {};
+      const include = modelFilterPatterns(filter.include, original.include);
+      const exclude = modelFilterPatterns(filter.exclude, original.exclude);
+      const cap = String(filter.max_price_per_mtok ?? "").trim();
+      const originalCap = String(original.max_price_per_mtok ?? "").trim();
+      // An unchanged filter is omitted so a stale dashboard snapshot cannot
+      // overwrite a filter changed by another operator.
+      if (
+        sameStringList(include, original.include) &&
+        sameStringList(exclude, original.exclude) &&
+        cap === originalCap
+      ) {
+        return "";
+      }
+      const modelFilter = { include, exclude };
+      if (cap !== "") modelFilter.max_price_per_mtok = Number(cap);
+      return modelFilter;
+    }
     case FIELD_SESSION_STICKY_KEYS:
       return Boolean(form && form.session_sticky_keys);
     case FIELD_BILLABLE:
@@ -671,6 +753,28 @@ function providerCredentialPayloadValue(form, name) {
     default:
       return String((form && form[name]) || "").trim();
   }
+}
+
+// sameStringList compares two pattern lists without treating stored arrays and
+// their form round-trip as different merely because one is a new array.
+function sameStringList(left, right) {
+  const a = Array.isArray(left) ? left : [];
+  const b = Array.isArray(right) ? right : [];
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+// modelFilterPatterns keeps the stored array when the textarea still shows the
+// value it was initialized with. Otherwise a pattern containing an embedded
+// newline would be split into several patterns on an unrelated save.
+function modelFilterPatterns(value, original) {
+  const text = String(value ?? "");
+  if (Array.isArray(original) && text === original.join("\n")) {
+    return original.slice();
+  }
+  return text
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
 }
 
 // providerRowsHaveActions reports whether any listed provider can be edited

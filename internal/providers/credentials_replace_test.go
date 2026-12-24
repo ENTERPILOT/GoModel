@@ -189,7 +189,7 @@ func TestCredentialsServiceRefreshKeepsModelsRoutableWhileReplacementFetches(t *
 	t.Cleanup(func() { close(second.release) })
 	factory := keyedProviderFactory(map[string]core.Provider{"sk-one": first, "sk-two": second})
 	cred := ManagedProviderCredential{Name: "swap", Type: "test", APIKeys: []string{"sk-one"}, Enabled: true}
-	require.NoError(t, store.Upsert(ctx, cred))
+	requireUpsert(t)(store.Upsert(ctx, cred))
 	registry := NewModelRegistry()
 	svc, err := NewCredentialsService(ctx, factory, registry, store, nil, config.ResilienceConfig{}, nil)
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestCredentialsServiceRefreshKeepsModelsRoutableWhileReplacementFetches(t *
 	require.Same(t, first, registry.GetProvider("swap/kept"))
 
 	cred.APIKeys = []string{"sk-two"}
-	require.NoError(t, store.Upsert(ctx, cred))
+	requireUpsert(t)(store.Upsert(ctx, cred))
 	require.NoError(t, svc.Refresh(ctx))
 	<-second.started
 
