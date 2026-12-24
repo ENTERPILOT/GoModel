@@ -73,6 +73,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
+| Ainestra Cloud | `AINESTRA_API_KEY` (`AINESTRA_BASE_URL` optional) | `gpt-5.6-sol` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Ainestra Cloud docs](https://docs.ainestracloud.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Chat-Parameter von Kunavo](https://kunavo.com/docs/chat#parameters) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
@@ -208,6 +209,15 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Betreibers, indem `aimlapi` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird. Der gehostete
   MCP-Server kann über `mcp.provider_servers` bereitgestellt werden (siehe
   [MCP-Gateway](/de/features/mcp-gateway#mcp-server-von-providern-bereitstellen)).
+- **Ainestra Cloud** – Setze `AINESTRA_API_KEY` auf einen API-Key. Der Standardwert für
+  `AINESTRA_BASE_URL` ist `https://api.ainestracloud.com/v1`. Modell-IDs werden per
+  Bearer-Authentifizierung über `GET {base_url}/models` ermittelt; Multi-Group-Keys
+  akzeptieren außerdem IDs im Format `route_slug/model`. Chat Completions und Responses
+  nutzen die jeweiligen Upstream-Endpunkte und unterstützen Streaming. Bei
+  Responses-Requests darf `background` fehlen oder den Wert `false` oder `null` haben.
+  GoModel lehnt andere Werte und abweichende Groß- und Kleinschreibung des Feldnamens
+  vor dem Versand ab. Dieser Adapter unterstützt weder Embeddings noch Hintergrundaufträge
+  oder Passthrough.
 - **Kunavo** – Setze `KUNAVO_API_KEY` auf einen Inferenzschlüssel. Der Standardwert für
   `KUNAVO_BASE_URL` ist `https://api.kunavo.com/v1`. Rufe die Modellliste mit
   `GET {base_url}/models` und dem Inferenzschlüssel des konfigurierten Upstreams ab.
