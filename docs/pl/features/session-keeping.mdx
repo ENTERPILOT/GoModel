@@ -83,6 +83,21 @@ niedostępny lub nasycony, strategia wybiera ponownie, a sesja zostaje
 przepięta – sesja nigdy nie jest przyklejona do martwego targetu, a zachowanie
 „uczciwego 429”, gdy wszystkie targety są nasycone, pozostaje bez zmian.
 
+W strategii `failover` sesja bez przypięcia zaczyna od pierwszego dostępnego
+targetu; pierwszy target nigdy nie jest przypinany. Sesja zostaje przypięta
+do targetu o niższym priorytecie, gdy ten odpowie po niepowodzeniu wcześniejszych
+targetów lub zostanie wybrany z powodu ich niedostępności albo nasycenia.
+Sesja pozostaje na tym targecie nawet po powrocie wcześniejszych targetów,
+zgodnie z powyższymi regułami.
+
+Gdy failover obsługuje request w łańcuchu modeli wirtualnych, każdy poziom na
+trasie obsługi z włączonym powiązaniem sesji i wieloma targetami stosuje
+własną regułę przypinania. Poziomy `round_robin` i `cost` przypinają ponownie
+odnogę prowadzącą do targetu, który obsłużył request. Poziom `failover`
+przypina tylko target o niższym priorytecie; jeśli jego pierwszy target
+prowadzi do odpowiedzi, istniejące przypięcie na tym poziomie jest usuwane.
+Poziomy `adaptive` i `plugin` pozostają pod kontrolą swojego selektora tras.
+
 W strategii `adaptive` przypięcie jest przekazywane selektorowi tras, który
 przy każdym requeście decyduje, czy sesja je zachowuje – zawsze, gdy więcej niż
 jeden target jest dostępny. (Przy jednym dostępnym targecie nie ma z czego
