@@ -85,14 +85,17 @@ die Session wird neu gepinnt – eine Session klebt nie an einem toten Ziel, und
 das ehrliche 429-Verhalten bei vollständiger Auslastung aller Ziele bleibt
 unverändert.
 
-Der Pin folgt dem Ziel, das tatsächlich geantwortet hat. Wenn das gepinnte
-Ziel fehlschlägt und ein
-[Failover](/de/features/failover#sessions-bleiben-auf-dem-fallback)-Ziel den
-Request bedient, wird die Session auf dieses Ziel neu gepinnt und bleibt dort,
-auch wenn das ursprüngliche Ziel wieder verfügbar wird; so behält sie den
-Prompt-Cache, den sie erwärmt hat, statt zu einem kalten zurückzukehren. Wenn
-zwei gleichzeitige Requests einer Session auf verschiedene Ziele ausweichen,
-legt sich die Session auf eines der beiden fest.
+Bei Requests mit Session, die über ein virtuelles Modell geroutet werden,
+kann ein erfolgreiches
+[Failover](/de/features/failover#sessions-bleiben-auf-dem-fallback) die Session
+nach den Regeln der Strategie auf das Fallback-Ziel neu pinnen. So wird nicht
+allein wegen der Rückkehr des ursprünglichen Ziels zu einem kalten Prompt-Cache
+gewechselt. Gleichzeitige Failover-Vorgänge können um denselben Pin
+konkurrieren. Ein Request, der den Provider im Feld `provider` angibt, kann
+weiterhin die Failover-Kette eines virtuellen Modells nutzen, das genau
+dieses Modell überlagert und es als Ziel enthält; ein erfolgreicher
+Wiederholungsversuch ändert jedoch keine Pins der Session auf virtuellen
+Modellen.
 
 Bei der Strategie `failover` beginnt eine Session ohne Pin beim ersten
 verfügbaren Ziel, und das erste Ziel wird nie gepinnt. Eine Session wird auf
@@ -100,17 +103,21 @@ ein tieferes Ziel gepinnt, wenn dieses antwortet, nachdem die Ziele darüber
 fehlerhaft waren, oder wenn es gewählt wird, weil die Ziele darüber nicht
 verfügbar oder ausgelastet sind; danach bleibt sie nach den obigen Regeln dort.
 
-Wird ein Request in einer Kette virtueller Modelle durch Failover bedient,
-rekonstruiert das Gateway eine Route zu dem konkreten Modell, das geantwortet
-hat. Ein exakt mit Provider angegebenes Ziel hat Vorrang vor einem Ziel ohne
-Provider; bei mehreren passenden Zweigen wird der zuerst deklarierte passende
-Zweig verwendet. Jede Ebene auf dieser rekonstruierten Route mit mehreren
-Zielen und aktivierter Session-Affinität folgt ihrer eigenen Pinning-Regel.
+Beim erneuten Pinning in einer Kette virtueller Modelle rekonstruiert das
+Gateway eine Route zum erfolgreichen Fallback-Selector, nicht zum Provider,
+der unabhängig davon für die Ausführung gewählt wurde. Zuerst wird eine
+exakte Übereinstimmung mit dem deklarierten Selector gesucht (zum Beispiel
+passt `m` zu `m`, auch wenn Azure den Request ausführt; `azure/m` passt zu
+`azure/m`). Gibt es keine exakte Übereinstimmung, kann ein ohne Provider
+deklariertes Ziel anhand seines Modellnamens passen. In beiden Suchläufen
+wird der zuerst deklarierte passende Zweig verwendet. Jede Ebene auf dieser
+rekonstruierten Route mit mehreren Zielen und aktivierter Session-Affinität
+folgt ihrer eigenen Pinning-Regel.
 `round_robin`- und `cost`-Ebenen pinnen die passende Teilroute neu. Eine
 `failover`-Ebene pinnt nur ein nachrangiges Ziel; entspricht die passende
 Teilroute ihrem ersten Ziel, wird ein vorhandener Pin auf dieser Ebene
-stattdessen aufgehoben. `adaptive`- und Plugin-Ebenen bleiben bei ihrem
-Route-Selector.
+stattdessen aufgehoben. Wo der aktive Route-Selector die Affinität steuert,
+behält er die Kontrolle über den Pin.
 
 Bei der Strategie `adaptive` wird der Pin an den Route-Selector übergeben, der
 bei jedem Request entscheidet, ob die Session ihn behält – sofern mehr als ein
