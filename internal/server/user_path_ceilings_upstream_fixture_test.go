@@ -92,9 +92,10 @@ func (r *upstreamRouter) StreamChatCompletion(ctx context.Context, req *core.Cha
 
 func (r *upstreamRouter) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	adapter := r.adapter(req.Model, req.Provider)
+	providerType := r.GetProviderType(core.ModelSelector{Provider: req.Provider, Model: req.Model}.QualifiedModel())
 	routed := *req
 	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
-	return adapter.Responses(ctx, &routed)
+	return adapter.Responses(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
 }
 
 func (r *upstreamRouter) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
@@ -122,6 +123,10 @@ func (r *upstreamRouter) GetProviderType(model string) string {
 	return upstreamModels[selector.QualifiedModel()]
 }
 
+func (r *upstreamRouter) GetProviderName(model string) string {
+	return r.GetProviderType(model)
+}
+
 // Passthrough forwards a native Messages body to the Anthropic adapter.
 func (r *upstreamRouter) Passthrough(ctx context.Context, providerType string, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
 	native, ok := r.adapters[providerType].(interface {
@@ -131,6 +136,30 @@ func (r *upstreamRouter) Passthrough(ctx context.Context, providerType string, r
 		return nil, core.NewInvalidRequestError("no passthrough for "+providerType, nil)
 	}
 	return native.Passthrough(ctx, req)
+}
+
+func (r *upstreamRouter) CountResponseInputTokens(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
+	utility, ok := r.adapters[providerType].(core.NativeResponseUtilityProvider)
+	if !ok {
+		return nil, unsupportedResponseOperation("response input token counting is not supported by this provider")
+	}
+	routed := *req
+	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
+	return utility.CountResponseInputTokens(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
+}
+
+func (r *upstreamRouter) CompactResponse(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
+	utility, ok := r.adapters[providerType].(core.NativeResponseUtilityProvider)
+	if !ok {
+		return nil, unsupportedResponseOperation("response compaction is not supported by this provider")
+	}
+	routed := *req
+	routed.Model, routed.Provider = bareModel(req.Model, req.Provider), ""
+	return utility.CompactResponse(ctx, providers.AdaptResponsesExtraContent(&routed, providerType))
+}
+
+func (r *upstreamRouter) NativeResponseUtilityProviderTypes() []string {
+	return []string{"openai"}
 }
 
 // upstreamFixture serves the real request path, from workflow resolution
@@ -177,6 +206,10 @@ func newUpstreamFixture(t *testing.T, rows []users.User, models []virtualmodels.
 			case down:
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = io.WriteString(w, `{"error":{"message":"down","type":"server_error"}}`)
+			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses/compact"):
+				_, _ = io.WriteString(w, `{"id":"cmp_1","object":"response.compaction","output":[],"usage":{"input_tokens":120,"output_tokens":30,"total_tokens":150}}`)
+			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses/input_tokens"):
+				_, _ = io.WriteString(w, `{"object":"response.input_tokens","input_tokens":120}`)
 			case name == "openai" && strings.HasSuffix(r.URL.Path, "/responses"):
 				_, _ = io.WriteString(w, providertest.ResponsesJSON)
 			default:
@@ -212,9 +245,11 @@ func (f *upstreamFixture) post(t *testing.T, userPath, path, body string) *httpt
 		c.SetRequest(c.Request().WithContext(core.WithEffectiveUserPath(c.Request().Context(), userPath)))
 	}
 	endpoint := map[string]echo.HandlerFunc{
-		"/v1/chat/completions": f.handler.ChatCompletion,
-		"/v1/responses":        f.handler.Responses,
-		"/v1/messages":         f.handler.Messages,
+		"/v1/chat/completions":       f.handler.ChatCompletion,
+		"/v1/responses":              f.handler.Responses,
+		"/v1/responses/compact":      f.handler.CompactResponse,
+		"/v1/responses/input_tokens": f.handler.ResponseInputTokens,
+		"/v1/messages":               f.handler.Messages,
 	}[path]
 	require.NotNil(t, endpoint, path)
 	require.NoError(t, f.resolve(endpoint)(c))

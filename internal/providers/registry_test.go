@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/cache/modelcache"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/modeldata"
 	"github.com/stretchr/testify/assert"
@@ -2462,22 +2464,302 @@ type unlistedAcceptingProvider struct {
 func (p *unlistedAcceptingProvider) AcceptsUnlistedModels() bool { return true }
 
 func TestModelRegistryAcceptsUnlistedModel(t *testing.T) {
-	registry := NewModelRegistry()
-	registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
-	registry.RegisterProviderWithNameAndType(&registryMockProvider{name: "openai"}, "openai", "openai")
+	t.Run("basic capability", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{name: "openai"}, "openai", "openai")
 
-	tests := []struct {
-		model string
-		want  bool
-	}{
-		{model: "jev/jev-1.13.0", want: true},
-		{model: "jev-1.13.0", want: false},
-		{model: "openai/gpt-9", want: false},
-		{model: "unknown/jev-1.13.0", want: false},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.want, registry.AcceptsUnlistedModel(tt.model), tt.model)
-	}
+		for _, tt := range []struct {
+			model string
+			want  bool
+		}{
+			{"jev/jev-1.13.0", true},
+			{"jev-1.13.0", false},
+			{"openai/gpt-9", false},
+			{"unknown/jev-1.13.0", false},
+		} {
+			assert.Equal(t, tt.want, registry.AcceptsUnlistedModel(tt.model), tt.model)
+		}
+	})
+
+	t.Run("models_mode policy", func(t *testing.T) {
+		for _, tt := range []struct {
+			name       string
+			globalMode config.ConfiguredProviderModelsMode
+			mode       config.ConfiguredProviderModelsMode
+			models     []string
+			want       bool
+		}{
+			{"explicit allowlist", "", config.ConfiguredProviderModelsModeAllowlist, []string{"clef-2:35b-a3b"}, false},
+			{"inherited default allowlist", "", "", []string{"clef-2:35b-a3b"}, false},
+			{"global fallback overridden by allowlist", config.ConfiguredProviderModelsModeFallback, config.ConfiguredProviderModelsModeAllowlist, []string{"clef-2:35b-a3b"}, false},
+			{"empty models under allowlist", "", config.ConfiguredProviderModelsModeAllowlist, nil, true},
+			{"merge mode", "", config.ConfiguredProviderModelsModeMerge, []string{"clef-2:35b-a3b"}, true},
+			{"fallback mode", "", config.ConfiguredProviderModelsModeFallback, []string{"clef-2:35b-a3b"}, true},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				registry := NewModelRegistry()
+				if tt.globalMode != "" {
+					registry.SetConfiguredProviderModelsMode(tt.globalMode)
+				}
+				registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+				registry.SetProviderConfiguredModels("jev", tt.models)
+				registry.SetProviderModelsMode("jev", tt.mode)
+				assert.Equal(t, tt.want, registry.AcceptsUnlistedModel("jev/clef:27b"))
+			})
+		}
+	})
+
+	t.Run("model_filter", func(t *testing.T) {
+		maxPrice, overCap := 1.0, 5.0
+		for _, tt := range []struct {
+			name   string
+			filter config.ModelFilter
+			model  string
+			want   bool
+		}{
+			{"exclude blocks", config.ModelFilter{Exclude: []string{"clef:27b"}}, "jev/clef:27b", false},
+			{"exclude allows", config.ModelFilter{Exclude: []string{"clef:27b"}}, "jev/clef-2:35b-a3b", true},
+			{"include blocks", config.ModelFilter{Include: []string{"jev-*"}}, "jev/clef:27b", false},
+			{"include allows", config.ModelFilter{Include: []string{"jev-*"}}, "jev/jev-1.13.0", true},
+			{"price cap blocks unpriced", config.ModelFilter{MaxPricePerMtok: &maxPrice}, "jev/jev-1.13.0", false},
+			{"price cap blocks discovered over cap", config.ModelFilter{MaxPricePerMtok: &maxPrice}, "jev/expensive-model", false},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				registry := NewModelRegistry()
+				registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{registryMockProvider{
+					modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{
+						{ID: "clef:27b", Object: "model"},
+						{ID: "expensive-model", Object: "model", Metadata: &core.ModelMetadata{Pricing: &core.ModelPricing{InputPerMtok: &overCap}}},
+					}},
+				}}, "jev", "jev")
+				registry.SetProviderModelFilter("jev", tt.filter)
+				require.NoError(t, registry.Initialize(context.Background()))
+				assert.Equal(t, tt.want, registry.AcceptsUnlistedModel(tt.model))
+			})
+		}
+	})
+
+	t.Run("stale inventory and live replaceProvider", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{registryMockProvider{
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "jev-latest", Object: "model"}}},
+		}}, "jev", "jev")
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "gpt-5", Object: "model"}}},
+		}, "openai", "openai")
+		require.NoError(t, registry.Initialize(context.Background()))
+		require.True(t, registry.AcceptsUnlistedModel("jev/clef:27b"))
+
+		registry.replaceProvider(&unlistedAcceptingProvider{}, "jev", "jev", providerSettings{
+			configuredModels: []string{"clef-2:35b-a3b"},
+			modelsMode:       config.ConfiguredProviderModelsModeAllowlist,
+		})
+		assert.False(t, registry.AcceptsUnlistedModel("jev/clef:27b"))
+
+		registry.replaceProvider(&unlistedAcceptingProvider{}, "jev", "jev", providerSettings{
+			configuredModels: []string{"clef-2:35b-a3b"},
+			modelsMode:       config.ConfiguredProviderModelsModeMerge,
+		})
+		assert.True(t, registry.AcceptsUnlistedModel("jev/clef:27b"))
+
+		registry.markProviderInventoryStale("jev")
+		assert.False(t, registry.AcceptsUnlistedModel("jev/clef:27b"))
+	})
+}
+
+func TestModelRegistryResolveUnlistedModel(t *testing.T) {
+	t.Run("sole provider bare, type-qualified, and router delegation", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{registryMockProvider{
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "kev-latest", Object: "model"}}},
+		}}, "kev", "jev")
+		registry.RegisterProviderWithNameAndType(&registryMockProvider{name: "openai"}, "openai", "openai")
+		require.NoError(t, registry.Initialize(context.Background()))
+
+		router, err := NewRouter(registry)
+		require.NoError(t, err)
+
+		for _, sel := range []core.ModelSelector{{Model: "jev-1.13.0"}, {Provider: "kev", Model: "jev-1.13.0"}, {Provider: "jev", Model: "jev-1.13.0"}} {
+			got, ptype, ok := router.ResolveUnlistedModel(sel)
+			require.True(t, ok, sel)
+			assert.Equal(t, core.ModelSelector{Provider: "kev", Model: "jev-1.13.0"}, got)
+			assert.Equal(t, "jev", ptype)
+		}
+
+		registry.SetProviderConfiguredModels("kev", []string{"clef-2:35b-a3b"})
+		registry.SetProviderModelsMode("kev", config.ConfiguredProviderModelsModeAllowlist)
+		for _, sel := range []core.ModelSelector{{Model: "clef:27b"}, {Provider: "kev", Model: "clef:27b"}, {Provider: "jev", Model: "clef:27b"}} {
+			_, _, ok := router.ResolveUnlistedModel(sel)
+			assert.False(t, ok, sel)
+		}
+		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef:27b"}))
+		assert.True(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "clef-2:35b-a3b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "unknown", Model: "clef:27b"}))
+		assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Model: "clef:27b"}))
+		_, _, ok := router.ResolveUnlistedModel(core.ModelSelector{})
+		assert.False(t, ok)
+	})
+
+	t.Run("multiple providers stay ambiguous for bare names and instance name does not fall through", func(t *testing.T) {
+		registry := NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "kev", "jev")
+		registry.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		registry.SetProviderConfiguredModels("jev", []string{"jev-latest"})
+		registry.SetProviderModelsMode("jev", config.ConfiguredProviderModelsModeAllowlist)
+
+		// Bare name must stay ambiguous even when only one provider is unrestricted.
+		_, _, ok := registry.ResolveUnlistedModel(core.ModelSelector{Model: "clef:27b"})
+		assert.False(t, ok)
+		// Naming the allowlisted instance "jev" must not fall through to type "jev" ("kev").
+		_, _, ok = registry.ResolveUnlistedModel(core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"})
+		assert.False(t, ok)
+		assert.True(t, registry.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"}))
+		assert.False(t, registry.ModelExcludedByPolicy(core.ModelSelector{Provider: "kev", Model: "jev-1.13.0"}))
+		// Naming the unrestricted instance directly succeeds.
+		got, ptype, ok := registry.ResolveUnlistedModel(core.ModelSelector{Provider: "kev", Model: "kev-4b"})
+		require.True(t, ok)
+		assert.Equal(t, core.ModelSelector{Provider: "kev", Model: "kev-4b"}, got)
+		assert.Equal(t, "jev", ptype)
+
+		// Type-qualified exclusion requires every instance of that type to forbid the model.
+		registry2 := NewModelRegistry()
+		registry2.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev-eu", "jev")
+		registry2.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev-us", "jev")
+		registry2.SetProviderModelFilter("jev-eu", config.ModelFilter{Exclude: []string{"clef:27b"}})
+		assert.False(t, registry2.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+		registry2.SetProviderModelFilter("jev-us", config.ModelFilter{Include: []string{"jev-1.*"}})
+		assert.True(t, registry2.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+	})
+
+	t.Run("filtered-empty LoadFromCache marks HasLoadedInventory without IsInitialized", func(t *testing.T) {
+		cache := modelcache.NewLocalCache(filepath.Join(t.TempDir(), "models.json"))
+		seed := NewModelRegistry()
+		seed.SetCache(cache)
+		seed.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{registryMockProvider{
+			modelsResponse: &core.ModelsResponse{Object: "list", Data: []core.Model{{ID: "clef:27b", Object: "model"}}},
+		}}, "jev", "jev")
+		require.NoError(t, seed.Initialize(context.Background()))
+		require.NoError(t, seed.SaveToCache(context.Background()))
+
+		restored := NewModelRegistry()
+		restored.SetCache(cache)
+		restored.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		restored.SetProviderModelFilter("jev", config.ModelFilter{Include: []string{"jev-1.13.*"}})
+		assert.False(t, restored.HasLoadedInventory())
+
+		loaded, err := restored.LoadFromCache(context.Background())
+		require.NoError(t, err)
+		assert.Zero(t, loaded)
+		assert.False(t, restored.IsInitialized())
+		assert.True(t, restored.HasLoadedInventory())
+
+		// Unregistering a non-matching provider preserves HasLoadedInventory, while an
+		// empty-providers cache snapshot (e.g. stand-in skipped by SaveToCache) stays not-ready.
+		restored.UnregisterProvider("unrelated")
+		assert.True(t, restored.HasLoadedInventory())
+		restored.UnregisterProvider("jev")
+		assert.False(t, restored.HasLoadedInventory())
+
+		emptyCache := modelcache.NewLocalCache(filepath.Join(t.TempDir(), "empty.json"))
+		require.NoError(t, emptyCache.Set(context.Background(), &modelcache.ModelCache{UpdatedAt: time.Now().UTC()}))
+		emptyRestored := NewModelRegistry()
+		emptyRestored.SetCache(emptyCache)
+		emptyRestored.RegisterProviderWithNameAndType(&unlistedAcceptingProvider{}, "jev", "jev")
+		_, err = emptyRestored.LoadFromCache(context.Background())
+		require.NoError(t, err)
+		assert.False(t, emptyRestored.HasLoadedInventory())
+	})
+
+	t.Run("slash-shaped upstream IDs matching provider prefix are not excluded before startup refresh", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			provName string
+			provType string
+			models   []string
+			filter   config.ModelFilter
+			sel      core.ModelSelector
+			want     bool
+		}{
+			{
+				name: "openrouter allowlist permits openrouter/auto",
+				provName: "openrouter", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter named instance allowlist permits type-qualified openrouter/auto",
+				provName: "openrouter-main", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter allowlist rejects other models",
+				provName: "openrouter", provType: "openrouter",
+				models: []string{"openrouter/auto"},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "free"},
+				want:   true,
+			},
+			{
+				name: "openrouter slash include permits openrouter/auto",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Include: []string{"openrouter/*"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   false,
+			},
+			{
+				name: "openrouter slash include with slash exclude still rejects",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Include: []string{"openrouter/*"}, Exclude: []string{"openrouter/auto"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "auto"},
+				want:   true,
+			},
+			{
+				name: "slash exclude matching only provider-prefixed form does not block permitted parsed ID before discovery",
+				provName: "openai", provType: "openai",
+				filter: config.ModelFilter{Exclude: []string{"openai/*"}},
+				sel:    core.ModelSelector{Provider: "openai", Model: "gpt-4o"},
+				want:   false,
+			},
+			{
+				name: "openrouter slash exclude does not reject qualified vendor/model",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Exclude: []string{"openrouter/*"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "anthropic/claude-3.5-sonnet"},
+				want:   false,
+			},
+			{
+				name: "openrouter slash include rejects qualified other vendor/model",
+				provName: "openrouter", provType: "openrouter",
+				filter: config.ModelFilter{Include: []string{"openrouter/*"}},
+				sel:    core.ModelSelector{Provider: "openrouter", Model: "anthropic/claude-3.5-sonnet"},
+				want:   true,
+			},
+			{
+				name: "bare include glob does not match provider prefix",
+				provName: "openai", provType: "openai",
+				filter: config.ModelFilter{Include: []string{"o*"}},
+				sel:    core.ModelSelector{Provider: "openai", Model: "gpt-4o"},
+				want:   true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				registry := NewModelRegistry()
+				registry.RegisterProviderWithNameAndType(&registryMockProvider{name: tc.provName}, tc.provName, tc.provType)
+				if len(tc.models) > 0 {
+					registry.SetProviderConfiguredModels(tc.provName, tc.models)
+					registry.SetProviderModelsMode(tc.provName, config.ConfiguredProviderModelsModeAllowlist)
+				}
+				if !tc.filter.Empty() {
+					registry.SetProviderModelFilter(tc.provName, tc.filter)
+				}
+				assert.Equal(t, tc.want, registry.ModelExcludedByPolicy(tc.sel))
+			})
+		}
+	})
 }
 
 // moderationRegistryMockProvider extends the mock with moderation support.
@@ -2536,4 +2818,38 @@ func TestRoutableModelSelectors_KeepsStaleProviders(t *testing.T) {
 		{Provider: "openai", Model: "gpt-4o"},
 		{Provider: "anthropic", Model: "claude-3"},
 	}, registry.RoutableModelSelectors())
+}
+
+func TestRefreshNamedProviderModelsDoesNotUseProviderType(t *testing.T) {
+	registry := NewModelRegistry()
+	alpha := &registryMockProvider{name: "alpha", modelsResponse: &core.ModelsResponse{Data: []core.Model{{ID: "alpha-model"}}}}
+	beta := &registryMockProvider{name: "beta", modelsResponse: &core.ModelsResponse{Data: []core.Model{{ID: "beta-model"}}}}
+	registry.RegisterProviderWithNameAndType(alpha, "alpha", "shared")
+	registry.RegisterProviderWithNameAndType(beta, "beta", "shared")
+	ctx := context.Background()
+	require.NoError(t, registry.Initialize(ctx))
+
+	alpha.modelsResponse.Data = []core.Model{{ID: "alpha-new"}}
+	beta.modelsResponse.Data = []core.Model{{ID: "beta-new"}}
+	_, err := registry.RefreshNamedProviderModels(ctx, "shared")
+	require.Error(t, err)
+	require.True(t, registry.Supports("alpha/alpha-model"))
+	require.True(t, registry.Supports("beta/beta-model"))
+
+	delta, err := registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.NoError(t, err)
+	require.Equal(t, ProviderModelRefreshDelta{Added: 1, Removed: 1}, delta)
+	require.True(t, registry.Supports("alpha/alpha-new"))
+	require.True(t, registry.Supports("beta/beta-model"))
+	require.False(t, registry.Supports("beta/beta-new"))
+
+	delta, err = registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.NoError(t, err)
+	require.Equal(t, ProviderModelRefreshDelta{}, delta)
+	alpha.err = errors.New("offline")
+	delta, err = registry.RefreshNamedProviderModels(ctx, "alpha")
+	require.Equal(t, ProviderModelRefreshDelta{}, delta)
+	require.Error(t, err)
+	require.True(t, registry.Supports("alpha/alpha-new"))
+	require.True(t, registry.Supports("beta/beta-model"))
 }

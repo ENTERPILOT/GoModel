@@ -128,7 +128,13 @@ TypeSafe lists only its aliases but accepts any versioned ID, so a pinned
 version works without being declared: GoModel routes a model it does not list
 to a `jev` provider when the name says which one (`jev/jev-1.13.0`), or, for a
 bare name, when exactly one `jev` provider is configured. A virtual model can
-pin a version the same way.
+pin a version the same way. When a `jev` provider defines a `models` list under
+`models_mode: allowlist` (the default once `models` is set), unlisted names are
+not forwarded and return `404` (`model_not_found`). When no `models` list is
+set, or with `models_mode: merge` or `fallback`, any `model_filter` on the
+provider applies to unlisted names as well. To keep discovered aliases and
+unlisted pinned versions routable alongside declared models (such as pricing
+entries), set `models_mode: merge`.
 
 OpenRouter accepts `jev-latest` itself, but GoModel routes on its catalog IDs.
 To keep a plain `jev-latest` (the TypeSafe SDKs' default) working through

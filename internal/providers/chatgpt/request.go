@@ -6,6 +6,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // passthroughFields are backend-accepted fields the gateway keeps in
@@ -37,8 +38,8 @@ const (
 //
 // Stream and Store are pinned: the backend rejects `stream: false` and
 // `store: true` outright.
-func newUpstreamRequest(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesRequest, error) {
-	input, err := normalizeInput(req.Input)
+func newUpstreamRequest(ctx context.Context, req *core.ResponsesRequest, stripEncrypted bool) (*core.ResponsesRequest, error) {
+	input, err := normalizeInput(req.Input, stripEncrypted)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +80,13 @@ func passthroughExtras(ctx context.Context, fields core.UnknownJSONFields) core.
 }
 
 // normalizeInput wraps a bare string prompt in the message list the backend
-// requires; array inputs pass through untouched.
+// requires, and sanitizes replayed reasoning items through the shared native
+// Responses adapter.
 //
 // The content part is a literal rather than a core.ContentPart: that type
 // marshals to the Chat Completions shape, rewriting "input_text" to "text",
 // which is not how the Responses API spells input content.
-func normalizeInput(input any) (any, error) {
+func normalizeInput(input any, stripEncrypted bool) (any, error) {
 	switch v := input.(type) {
 	case nil:
 		return nil, core.NewInvalidRequestError("responses input is required", nil)
@@ -95,6 +97,7 @@ func normalizeInput(input any) (any, error) {
 			Content: []map[string]string{{"type": "input_text", "text": v}},
 		}}, nil
 	default:
-		return v, nil
+		adapted, _, err := providers.SanitizeResponsesReasoningInput(v, stripEncrypted, "chatgpt")
+		return adapted, err
 	}
 }

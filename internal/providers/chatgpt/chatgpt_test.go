@@ -141,6 +141,147 @@ func TestStreamResponses_PreservesEmptyToolOutput(t *testing.T) {
 	}, input[1])
 }
 
+// TestStreamResponses_AdaptsReplayedReasoningItems covers a failover onto
+// chatgpt mid-conversation: reasoning items produced by another provider
+// carry reasoning_text content, which the Codex backend rejects (reasoning
+// content is capped at length zero). A native item keeps its encrypted
+// replay state on same-provider turns, strips foreign encrypted_content on
+// cross-provider failover, keeps summary-backed items, and drops empty
+// foreign echoes instead of failing the request.
+func TestStreamResponses_AdaptsReplayedReasoningItems(t *testing.T) {
+	srv, capture := providertest.SSEServer(t, codexSSE)
+	provider := newTestProvider(tokenWithAccount(t, "acct-123"), srv.URL, srv.Client(), llmclient.Hooks{})
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5.6-terra",
+		"stream": true,
+		"input": [
+			{"id":"rs_foreign","type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"thinking from another provider"}]},
+			{"id":"rs_native","type":"reasoning","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAA","content":[{"type":"reasoning_text","text":"raw"}],"extra_content":{"google":{"thought_signature":"sig"}}},
+			{"id":"rs_summary","type":"reasoning","summary":[{"type":"summary_text","text":"summary only"}],"content":[{"type":"reasoning_text","text":"raw"}]},
+			{"id":"rs_enc_only","type":"reasoning","summary":[],"encrypted_content":"gBBB"},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}
+		]
+	}`), &req))
+
+	// Primary turn on chatgpt keeps own encrypted_content while stripping content & extra_content.
+	stream, err := provider.StreamResponses(t.Context(), &req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+
+	input, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 5, "the empty foreign reasoning echo must be dropped, input = %v", input)
+
+	native, _ := input[0].(map[string]any)
+	assert.Equal(t, "reasoning", native["type"])
+	assert.Equal(t, "rs_native", native["id"])
+	assert.Equal(t, "gAAA", native["encrypted_content"])
+	assert.NotContains(t, native, "content", "reasoning content must not reach the Codex backend")
+	assert.NotContains(t, native, "extra_content", "foreign replay state must not reach the Codex backend")
+	summary, _ := native["summary"].([]any)
+	require.Len(t, summary, 1)
+	assert.Equal(t, map[string]any{"type": "summary_text", "text": "plan"}, summary[0])
+
+	summaryOnly, _ := input[1].(map[string]any)
+	assert.Equal(t, "rs_summary", summaryOnly["id"])
+	assert.NotContains(t, summaryOnly, "content")
+
+	// Cross-provider failover onto chatgpt strips foreign encrypted_content proactively.
+	failoverCtx := core.WithCrossProviderFailover(t.Context(), true)
+	failoverStream, err := provider.StreamResponses(failoverCtx, &req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = failoverStream.Close() })
+	_, err = io.ReadAll(failoverStream)
+	require.NoError(t, err)
+
+	failoverInput, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, failoverInput, 4, "rs_enc_only has no summary once encrypted_content is stripped")
+	failoverReasoning, _ := failoverInput[0].(map[string]any)
+	assert.Equal(t, "rs_native", failoverReasoning["id"])
+	assert.NotContains(t, failoverReasoning, "encrypted_content")
+	assert.NotContains(t, failoverReasoning, "content")
+
+	// The caller's request is not mutated: adaptation happens on the copy
+	// sent upstream, so a retry on another provider still sees the original.
+	elements, ok := req.Input.([]core.ResponsesInputElement)
+	require.True(t, ok)
+	require.Len(t, elements, 6)
+	assert.Contains(t, string(elements[1].Raw), `"reasoning_text"`)
+}
+
+func TestStreamResponses_RetriesOnInvalidEncryptedContent(t *testing.T) {
+	calls := 0
+	srv, capture := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"The encrypted content could not be verified.","type":"invalid_request_error","code":"invalid_encrypted_content"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, codexSSE)
+	})
+
+	provider := newTestProvider(tokenWithAccount(t, "acct-123"), srv.URL, srv.Client(), llmclient.Hooks{})
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5.6-terra",
+		"input": [
+			{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gFOREIGN"},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}
+		]
+	}`), &req))
+
+	ctx := core.WithIdempotencyKey(t.Context(), "idem-chatgpt-1")
+	resp, err := provider.Responses(ctx, &req)
+	require.NoError(t, err)
+	assert.Equal(t, "completed", resp.Status)
+
+	recorded := capture.All()
+	require.Len(t, recorded, 2)
+	assert.Equal(t, "idem-chatgpt-1", recorded[0].Header.Get("Idempotency-Key"))
+	assert.Empty(t, recorded[1].Header.Get("Idempotency-Key"), "body-changing retry must not reuse caller Idempotency-Key")
+
+	firstInput := recorded[0].JSON(t)["input"].([]any)
+	assert.Contains(t, firstInput[0].(map[string]any), "encrypted_content")
+	secondInput := recorded[1].JSON(t)["input"].([]any)
+	assert.NotContains(t, secondInput[0].(map[string]any), "encrypted_content")
+}
+
+func TestNormalizeInput_ZeroAllocOnCleanNativeHistory(t *testing.T) {
+	var history any = []core.ResponsesInputElement{
+		{Type: "message", Role: "user", Content: "first"},
+		{Type: "reasoning", Raw: json.RawMessage(`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAAAABm1234567890"}`)},
+		{Type: "message", Role: "assistant", Content: "reply"},
+		{Type: "message", Role: "user", Content: "second"},
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		out, err := normalizeInput(history, false)
+		if err != nil || out == nil {
+			panic("unexpected error")
+		}
+	})
+	assert.Zero(t, allocs)
+}
+
+func TestNewUpstreamRequest_ValidatesAndPassesThroughInput(t *testing.T) {
+	_, err := newUpstreamRequest(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra"}, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "responses input is required")
+
+	value := 42
+	upstream, err := newUpstreamRequest(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: value}, false)
+	require.NoError(t, err)
+	assert.Equal(t, value, upstream.Input)
+}
+
 // TestStreamResponses_ForwardsPromptCacheAffinity covers the cache signals the
 // Codex CLI sends: prompt_cache_key in the body and the session-id header.
 // The backend routes its cache on the header, so a client key without a

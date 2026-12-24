@@ -132,6 +132,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Together AI
 - Meta (Muse Spark)
 - OpenRouter
+- Kunavo
 - TrustedRouter
 - AI/ML API
 - Atlara
