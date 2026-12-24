@@ -57,6 +57,9 @@
 
   async function setFullscreen(next) {
     if (next === fullscreen) return;
+    // A reader may have moved the outgoing scroller before its scroll event
+    // is delivered. Observe it before the keyed replacement resets the offset.
+    drawer.noteConversationScroll(drawer.conversationContentEl);
     const returning = fullscreen && !next;
     returningFromFullscreen = returning;
     fullscreen = next;
@@ -190,7 +193,7 @@
       "(max-width: " + CONVERSATION_FULLSCREEN_MAX_VIEWPORT + "px)",
     );
     const onPhoneViewportChange = (event) => {
-      if (event.matches) fullscreen = true;
+      if (event.matches) void setFullscreen(true);
     };
     phoneViewport.addEventListener("change", onPhoneViewportChange);
     window.addEventListener("keydown", onKeydown);

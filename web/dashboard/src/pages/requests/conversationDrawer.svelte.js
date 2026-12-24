@@ -566,7 +566,8 @@ class ConversationDrawerStore {
     if (!content || content !== this.conversationContentEl) return;
     const target = this.conversationThreadEl?.lastElementChild;
     // The last message, rather than the status/spacing below it, is what
-    // _scheduleLatestScroll brings into view.
+    // _scheduleLatestScroll brings into view. A very short viewport can be
+    // entirely within the trailing status at the bottom; that still follows.
     const latestVisible = !target ||
       target.getBoundingClientRect().bottom <= content.getBoundingClientRect().bottom + 2;
     this.conversationPinned = conversationPinnedAfterScroll(

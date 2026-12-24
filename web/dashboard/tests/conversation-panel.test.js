@@ -116,3 +116,19 @@ test("replacing the scroller preserves follow intent and ignores stale teardown"
   anotherAction.destroy();
   assert.equal(drawer.conversationContentEl, null);
 });
+
+test("a pending reader scroll recorded before replacing the scroller stays paused", () => {
+  const drawer = { conversationContentEl: null, conversationPinned: true };
+  const old = { scrollTop: 300 };
+  const oldAction = registerConversationScrollContent(drawer, old);
+  old.scrollTop = 180;
+  drawer.conversationPinned = conversationPinnedAfterScroll(
+    drawer.conversationPinned, drawer.conversationLastScrollTop, old.scrollTop, false,
+  );
+  const next = { scrollTop: 0 };
+  const nextAction = registerConversationScrollContent(drawer, next);
+  oldAction.destroy();
+  assert.equal(drawer.conversationContentEl, next);
+  assert.equal(conversationCanFollowScroll(drawer.conversationPinned, 0, 0), false);
+  nextAction.destroy();
+});
