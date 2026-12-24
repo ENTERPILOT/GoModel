@@ -82,6 +82,7 @@ weiterhin die Standard-Responses-API verwenden können:
 | ------------- | -------- |
 | `stream`, `store` | Fest auf `true` / `false` gesetzt – das Backend lehnt alles andere ab |
 | `input` als String | In die vom Backend geforderte Nachrichtenliste verpackt |
+| `reasoning`-Items in `input` | `content` (`reasoning_text`) und `extra_content` verworfen – das Backend begrenzt Reasoning-`content` auf Länge null; `encrypted_content` bleibt bei Turns auf demselben Provider erhalten (`summary_text` in `summary` wird beibehalten), wird bei Provider-übergreifendem Failover oder `invalid_encrypted_content`-Retry entfernt, und Items ohne verbleibendes `encrypted_content` oder `summary` werden weggelassen |
 | `instructions`, `tools`, `tool_choice`, `parallel_tool_calls`, `reasoning`, `text`, `include`, `prompt_cache_key` | Weitergeleitet |
 | `temperature`, `top_p`, `max_output_tokens`, `previous_response_id`, `truncation`, `metadata`, `user`, `service_tier`, `top_logprobs` | Verworfen – upstream nicht unterstützt |
 | `prompt_cache_retention`, `prompt_cache_options` | Verworfen – die Codex CLI sendet sie nie, daher ist die Unterstützung im Backend nicht verifiziert |

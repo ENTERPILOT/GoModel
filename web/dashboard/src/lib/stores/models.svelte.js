@@ -14,6 +14,7 @@ class ModelsStore {
   // before the first inventory request starts.
   loading = $state(true);
   #controller = null;
+  #categoryRequest = 0;
 
   async fetchModels() {
     if (this.#controller) this.#controller.abort();
@@ -44,14 +45,16 @@ class ModelsStore {
   }
 
   async fetchCategories() {
+    const request = ++this.#categoryRequest;
     try {
       const result = await getJSON("/admin/models/categories", {
         label: "categories",
       });
-      if (result.stale) return;
+      if (result.stale || request !== this.#categoryRequest) return;
       this.categories =
         result.ok && Array.isArray(result.data) ? result.data : [];
     } catch (e) {
+      if (request !== this.#categoryRequest) return;
       console.error("Failed to fetch categories:", e);
       this.categories = [];
     }

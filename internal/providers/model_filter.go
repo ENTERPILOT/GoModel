@@ -31,13 +31,34 @@ func newModelFilter(cfg config.ModelFilter) (modelFilter, bool) {
 	}, true
 }
 
+// keepID reports whether modelID passes the static include and exclude globs.
+func (f modelFilter) keepID(modelID string) bool {
+	return (len(f.include) == 0 || matchesAnyGlob(f.include, modelID)) &&
+		!matchesAnyGlob(f.exclude, modelID)
+}
+
+// keepSelectorID reports whether a provider-qualified selector could pass the
+// static include and exclude globs either as modelID or as a raw slash-shaped
+// upstream ID (e.g. "openrouter/auto"). If either candidate form survives the
+// filter, the selector is not treated as deterministically excluded so startup
+// discovery can still refresh the provider (and actual filtering still enforces
+// exclusions on discovered IDs). Only include patterns containing "/" are
+// matched against rawModel when modelID has no slash, so a bare glob like "o*"
+// does not match the provider prefix of "openai/gpt-4o" and "openrouter/*"
+// does not match an already-qualified "openrouter/anthropic/claude" selector.
+func (f modelFilter) keepSelectorID(modelID, rawModel string) bool {
+	if f.keepID(modelID) {
+		return true
+	}
+	return !strings.Contains(modelID, "/") &&
+		len(f.include) > 0 &&
+		matchesAnySlashGlob(f.include, rawModel) &&
+		!matchesAnyGlob(f.exclude, rawModel)
+}
+
 // keep reports whether model survives the filter.
 func (f modelFilter) keep(model core.Model) bool {
-	modelID := strings.TrimSpace(model.ID)
-	if len(f.include) > 0 && !matchesAnyGlob(f.include, modelID) {
-		return false
-	}
-	if matchesAnyGlob(f.exclude, modelID) {
+	if !f.keepID(strings.TrimSpace(model.ID)) {
 		return false
 	}
 	if f.maxPricePerMtok == nil {
@@ -139,6 +160,17 @@ func filterProviderModelMaps(filters map[string]modelFilter, modelsByProvider ma
 func matchesAnyGlob(patterns []string, value string) bool {
 	for _, pattern := range patterns {
 		if matchesGlob(pattern, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchesAnySlashGlob reports whether value matches at least one pattern that
+// explicitly contains "/".
+func matchesAnySlashGlob(patterns []string, value string) bool {
+	for _, pattern := range patterns {
+		if strings.Contains(pattern, "/") && matchesGlob(pattern, value) {
 			return true
 		}
 	}

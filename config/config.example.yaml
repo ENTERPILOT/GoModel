@@ -807,6 +807,11 @@ providers:
     api_key: "${AIMLAPI_API_KEY}"
     # base_url defaults to "https://api.aimlapi.com/v1".
 
+  kunavo:
+    type: kunavo
+    api_key: "${KUNAVO_API_KEY}"
+    # base_url defaults to "https://api.kunavo.com/v1".
+
   trustedrouter:
     type: trustedrouter
     api_key: "${TRUSTEDROUTER_API_KEY}"
@@ -867,9 +872,13 @@ providers:
     # server speaks the same API without authentication: set base_url
     # (e.g. "http://localhost:8009") and omit api_key. Name it "kev" to see
     # that name in logs and usage; no separate provider type is needed.
-    # Pinned versions such as "jev-1.13.0" route here without being listed.
-    # Jev is priced per input token and is not in the upstream model catalog;
-    # declare its pricing here to have the gateway cost System One requests.
+    # Pinned versions such as "jev-1.13.0" route here without being listed
+    # unless a models: list (allowlist is the default models_mode) or
+    # model_filter restricts the provider. Jev is priced per input token and is
+    # not in the upstream model catalog; declare its pricing with
+    # models_mode: merge to keep discovered aliases and pinned versions
+    # routable alongside it.
+    # models_mode: merge
     # models:
     #   - id: "jev-1.13.0"
     #     metadata:

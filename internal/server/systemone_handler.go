@@ -173,24 +173,18 @@ func systemOneAvailable(provider core.RoutableProvider) bool {
 }
 
 // decisionWorkflow resolves the model of a System One or Decisions request
-// (virtual models first, then the catalog) and builds its workflow. A model
-// the catalog does not list may still be a pinned version a jev provider
-// accepts; see unlistedJevResolution.
+// (virtual models first, then the catalog, then any unlisted-model policy) and
+// builds its workflow in a single pass.
 func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model string) (*core.Workflow, error) {
 	if workflow := core.GetWorkflow(c.Request().Context()); workflow != nil && workflow.Resolution != nil {
 		return workflow, nil
 	}
-	requested := core.NewRequestedModelSelector(model, "")
-	resolution, ok := s.directOrUnlistedJevResolution(c.Request().Context(), requested)
-	if ok {
-		enrichRequestLogEntryWithRequestedModel(c, requested)
-		storeRequestModelResolution(c, resolution)
-	} else {
-		var err error
-		resolution, err = resolveAndStoreRequestModelResolution(c, s.provider, s.modelResolver, nil, model, "")
-		if err != nil {
-			return nil, err
-		}
+	resolution, err := resolveAndStoreRequestModelResolutionWithOptions(
+		c, s.provider, s.modelResolver, nil, model, "",
+		gateway.ResolveRequestModelOptions{AllowUnlisted: true},
+	)
+	if err != nil {
+		return nil, err
 	}
 	workflow, err := translatedWorkflowForRequest(c, resolution, s.workflowPolicyResolver)
 	if err != nil {
@@ -198,51 +192,6 @@ func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model str
 	}
 	storeWorkflow(c, workflow)
 	return workflow, nil
-}
-
-// providerNamesByType lists configured provider instances of one type; the
-// provider router implements it.
-type providerNamesByType interface {
-	ProviderNamesForType(providerType string) []string
-}
-
-// directOrUnlistedJevResolution resolves requested once and either returns the
-// ready catalog-backed resolution directly (so route engines never execute
-// twice per request) or maps an unlisted pinned model version to a jev provider
-// without triggering a catalog refresh. It returns false only when resolution
-// fails or targets an unsupported non-jev model that requires normal refresh
-// handling.
-func (s *translatedInferenceService) directOrUnlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
-	selector, route, plan, aliasApplied, err := gateway.ResolveExecutionSelection(ctx, s.provider, s.modelResolver, requested)
-	if err != nil || selector.Model == "" {
-		return nil, false
-	}
-	if s.provider != nil && s.provider.Supports(selector.QualifiedModel()) {
-		return gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, selector, route, plan, aliasApplied), true
-	}
-	providerName := ""
-	switch named, _ := s.provider.(core.ProviderNameTypeResolver); {
-	case selector.Provider == "":
-		if lister, ok := s.provider.(providerNamesByType); ok {
-			if names := lister.ProviderNamesForType(jevProviderType); len(names) == 1 {
-				providerName = names[0]
-			}
-		}
-	case named != nil && named.GetProviderTypeForName(selector.Provider) == jevProviderType:
-		providerName = selector.Provider
-	case selector.Provider == jevProviderType:
-		if byType, ok := s.provider.(core.ProviderTypeNameResolver); ok {
-			providerName = byType.GetProviderNameForType(jevProviderType)
-		}
-	}
-	if strings.TrimSpace(providerName) == "" {
-		return nil, false
-	}
-	resolvedSelector := core.ModelSelector{Provider: providerName, Model: selector.Model}
-	resolution := gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, resolvedSelector, route, plan, aliasApplied)
-	resolution.ProviderType = jevProviderType
-	resolution.ProviderName = providerName
-	return resolution, true
 }
 
 // modelCatalog describes single catalog models; the provider router

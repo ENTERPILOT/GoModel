@@ -74,6 +74,7 @@ przez providera upstream.
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` opcjonalnie) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` opcjonalnie) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` opcjonalnie) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/pl/providers/edenai) |
 | Z.ai | `ZAI_API_KEY` (`ZAI_BASE_URL` opcjonalnie) | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -174,6 +175,21 @@ przez providera upstream.
   LLM Chutes nie udostępnia embeddingów. Obsługa passthrough wymaga jawnego
   włączenia przez operatora – dodania `chutes` do
   `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **Kunavo** – Ustaw `KUNAVO_API_KEY` na klucz do inferencji. Domyślna wartość
+  `KUNAVO_BASE_URL` to `https://api.kunavo.com/v1`. Aby pobrać listę modeli, wyślij
+  `GET {base_url}/models` do skonfigurowanego providera upstream, używając jego klucza do
+  inferencji. W katalogu Kunavo wybierz dokładną wartość `id` wpisu, w którym
+  `kunavo.endpoint` ma wartość `chat`. W odpowiedzi GoModel na `/v1/models` tryb `chat`
+  znajduje się w `metadata.modes`. Podczas wykrywania modeli GoModel pomija modele
+  multimedialne Kunavo i uwzględnia wpisy oznaczone jako `embedding`. Niestandardowe
+  endpointy mogą zwracać wpisy w formacie OpenAI niezawierające żadnego z tych dwóch pól.
+  GoModel zachowuje ich identyfikatory bez przypisywania trybów. Przed użyciem tych
+  identyfikatorów sprawdź w dokumentacji endpointu, które operacje obsługuje. Chat
+  Completions i Responses korzystają z odpowiednich endpointów providera upstream i
+  obsługują strumieniowanie. W żądaniach Responses pomiń pole `background` albo ustaw je na
+  `false` lub `null`. GoModel odrzuca żądania z inną wartością lub inną wielkością liter
+  w nazwie pola przed ich wysłaniem. Ten adapter nie pozwala sprawdzać stanu zadań
+  w tle ani ich anulować. Ten provider nie obsługuje passthrough.
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw
   `META_API_KEY` i kieruj requesty do `muse-spark-1.1`. Modeli Muse Spark nie ma
   jeszcze w katalogu modeli upstream, więc jeśli chcesz śledzić koszty i

@@ -71,6 +71,7 @@ var adminRoutePermissions = map[string]routePermission{
 	"GET /admin/media/:id":                 {ext.AdminRequestBodiesRead, false, ""},
 
 	"GET /admin/providers/status":              {ext.AdminProvidersRead, true, ""},
+	"POST /admin/providers/:name/refresh":      {ext.AdminProvidersWrite, true, ""},
 	"POST /admin/runtime/refresh":              {ext.AdminProvidersWrite, true, ""},
 	"GET /admin/provider-credentials":          {ext.AdminProvidersRead, true, ""},
 	"GET /admin/provider-credentials/types":    {ext.AdminProvidersRead, true, ""},

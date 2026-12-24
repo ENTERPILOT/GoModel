@@ -1463,6 +1463,63 @@ func TestRouterResponseLifecycleRoutesByProviderName(t *testing.T) {
 	require.Equal(t, "openai", resp.Provider)
 }
 
+func TestRouterResponseUtilitiesRouteByConfiguredInstanceName(t *testing.T) {
+	primary := &mockResponseProvider{}
+	namedOpenAI := &mockResponseProvider{}
+	lookup := newTestRegistryWithModels(
+		registryModelEntry{
+			provider:     primary,
+			providerName: "openai_primary",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+		registryModelEntry{
+			provider:     namedOpenAI,
+			providerName: "openai",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+	)
+	router, err := NewRouter(lookup)
+	require.NoError(t, err)
+
+	req := &core.ResponsesRequest{Model: "gpt-4o", Provider: "openai", Input: "hello"}
+	_, err = router.CountResponseInputTokens(context.Background(), "openai", req)
+	require.NoError(t, err)
+	assert.Nil(t, primary.lastInputTokensReq, "configured provider name must win over first provider of same type")
+	require.NotNil(t, namedOpenAI.lastInputTokensReq)
+
+	compactResp, err := router.CompactResponse(context.Background(), "openai_primary", req)
+	require.NoError(t, err)
+	require.NotNil(t, primary.lastCompactReq)
+	assert.Equal(t, "openai", compactResp.Provider)
+
+	// When marked as a type-only selector (legacy stored snapshots and provider-type
+	// fan-out), "openai" resolves by provider type rather than a shadowing instance name.
+	shadowInstance := &mockResponseProvider{}
+	typeLookup := newTestRegistryWithModels(
+		registryModelEntry{
+			provider:     primary,
+			providerName: "openai_primary",
+			providerType: "openai",
+			modelID:      "gpt-4o",
+		},
+		registryModelEntry{
+			provider:     shadowInstance,
+			providerName: "openai",
+			providerType: "custom_openai",
+			modelID:      "gpt-4o",
+		},
+	)
+	typeRouter, err := NewRouter(typeLookup)
+	require.NoError(t, err)
+
+	_, err = typeRouter.CancelResponse(core.WithProviderTypeSelector(context.Background()), "openai", "resp_legacy")
+	require.NoError(t, err)
+	assert.Equal(t, "resp_legacy", primary.cancelledResponse)
+	assert.Empty(t, shadowInstance.cancelledResponse)
+}
+
 func TestRouterListModels(t *testing.T) {
 	lookup := newMockLookup()
 	lookup.addModel("gpt-4o", &mockProvider{}, "openai")
@@ -1911,4 +1968,30 @@ func TestAdaptAnthropicBatchCacheControl_StripsAnthropicOnlyMessageFieldsForOpen
 	raw = chat.Messages[1].ExtraFields.Lookup(core.ExtraContentField)
 	assert.Empty(t, raw)
 	assert.Equal(t, `{"type":"ephemeral"}`, string(chat.Messages[0].ExtraFields.Lookup("cache_control")), "openrouter batch lost cache_control")
+}
+
+type initializedOnlyMockLookup struct {
+	*mockModelLookup
+	initialized bool
+}
+
+func (l *initializedOnlyMockLookup) IsInitialized() bool { return l.initialized }
+
+func TestRouterUnlistedAndInventoryFallbacks(t *testing.T) {
+	lookup := newMockLookup()
+	router, err := NewRouter(lookup)
+	require.NoError(t, err)
+
+	assert.False(t, router.HasLoadedInventory())
+	_, _, ok := router.ResolveUnlistedModel(core.ModelSelector{Model: "jev-1.13.0"})
+	assert.False(t, ok)
+	assert.False(t, router.ModelExcludedByPolicy(core.ModelSelector{Provider: "jev", Model: "clef:27b"}))
+
+	lookup.models["gpt-5"] = &mockProvider{name: "openai"}
+	assert.True(t, router.HasLoadedInventory())
+
+	initOnly := &initializedOnlyMockLookup{mockModelLookup: newMockLookup(), initialized: true}
+	initRouter, err := NewRouter(initOnly)
+	require.NoError(t, err)
+	assert.True(t, initRouter.HasLoadedInventory())
 }
