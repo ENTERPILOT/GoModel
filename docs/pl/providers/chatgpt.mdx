@@ -80,6 +80,7 @@ korzystają ze standardowego Responses API:
 | ------------- | -------- |
 | `stream`, `store` | Ustawione na stałe na `true` / `false` – backend odrzuca inne wartości |
 | `input` jako string | Opakowywane w listę wiadomości wymaganą przez backend |
+| Pozycje `reasoning` w `input` | `content` (`reasoning_text`) i `extra_content` są usuwane – backend ogranicza długość `content` reasoning do zera; `encrypted_content` jest zachowywane w turach u tego samego providera (`summary_text` w `summary` pozostaje), usuwane przy failoverze między providerami lub ponowieniu po `invalid_encrypted_content`, a pozycje pozbawione `encrypted_content` i `summary` są pomijane |
 | `instructions`, `tools`, `tool_choice`, `parallel_tool_calls`, `reasoning`, `text`, `include`, `prompt_cache_key` | Przekazywane |
 | `temperature`, `top_p`, `max_output_tokens`, `previous_response_id`, `truncation`, `metadata`, `user`, `service_tier`, `top_logprobs` | Pomijane – nieobsługiwane przez upstream |
 | `prompt_cache_retention`, `prompt_cache_options` | Pomijane – Codex CLI nigdy ich nie wysyła, więc obsługa po stronie backendu nie jest zweryfikowana |

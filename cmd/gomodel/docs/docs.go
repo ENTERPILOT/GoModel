@@ -8442,6 +8442,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/anthropicapi.ErrorResponse"
                         }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/anthropicapi.ErrorResponse"
+                        }
                     }
                 },
                 "security": [
@@ -9231,6 +9237,18 @@ const docTemplate = `{
                             "$ref": "#/definitions/core.OpenAIErrorEnvelope"
                         }
                     },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
                     "501": {
                         "description": "Not Implemented",
                         "schema": {
@@ -9289,6 +9307,18 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/core.OpenAIErrorEnvelope"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
                         "schema": {
                             "$ref": "#/definitions/core.OpenAIErrorEnvelope"
                         }
@@ -11109,7 +11139,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "as_of": {
-                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock. A dashboard compares it with the write stamp of another\nreplica's live entry to tell whether this page already counted it.",
+                    "description": "AsOf is the server's Unix microsecond timestamp before the database\nquery, omitted when the reader is unavailable. A remote write stamp\nat or before AsOf does not guarantee inclusion in the page or its totals.",
                     "type": "integer"
                 },
                 "entries": {
@@ -13907,6 +13937,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "namespace": {
+                    "type": "string"
+                },
                 "role": {
                     "type": "string"
                 },
@@ -16427,7 +16460,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "as_of": {
-                    "description": "AsOf is when the server read the page, in unix microseconds on its\nclock; the admin API sets it. A dashboard compares it with the write\nstamp of another replica's live entry to tell whether this page\nalready counted it.",
+                    "description": "AsOf is the admin API server's Unix microsecond timestamp before the\ndatabase query, omitted when the reader is unavailable. A remote write\nstamp at or before AsOf does not guarantee inclusion in the page or its totals.",
                     "type": "integer"
                 },
                 "entries": {

@@ -379,7 +379,33 @@ GoModel 分别提供存活和就绪检查，二进制文件还可以自我探测
 - **预算检查会在每个请求上查询用量表。** 启用预算时请将 `USAGE_RETENTION_DAYS` 设置得尽量小，并优先使用 Postgres 而非 SQLite，
   因为 SQLite 的单连接会使这部分成为主要开销。
 
-数据保留会删除行，但不会缩小 SQLite 文件。如果文件大小很重要，请单独执行 VACUUM。
+### 回收磁盘空间
+
+- **SQLite：** 新建的 SQLite 数据库默认启用 `auto_vacuum = INCREMENTAL`。在数据保留清理删除过期行后（以及每小时的维护任务中），GoModel 会分批执行受限的 `PRAGMA incremental_vacuum`（各批次之间释放单连接，让正常请求穿插执行）并配合被动 WAL checkpoint，将空闲页归还给操作系统。SQLite 重置 WAL 时会将其截断至 16 MiB（`journal_size_limit(16777216)`）；长生命周期的读取操作可能会延迟重置。
+
+  在启用增量 auto-vacuum 之前创建的现有 SQLite 数据库仍处于 `auto_vacuum = NONE` 模式，需要执行一次重写迁移。停止网关后运行：
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  在 Docker 中，可以使用挂载同一数据卷的一次性容器运行（如使用了非默认数据库路径，请同时传入 `-e SQLITE_PATH=...`）：
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
+  ```
+
+  该命令会检查可用磁盘空间，将数据库切换为 `auto_vacuum = INCREMENTAL`，压缩数据库文件并截断 WAL，此后的数据保留清理将自动回收磁盘空间。
+- **PostgreSQL：** 请求日志和用量的数据保留清理会分批删除过期行（通过 advisory lock 在多副本间协调），在运维未单独自定义 `autovacuum_vacuum_scale_factor` 时为 `request_logs`、`request_log_attempts`、`usage` 及其 TOAST 表设置为 `0.05`，并在删除后执行 `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)`。它会跳过无法立即加锁的表并避免在线期间因末尾截断获取 `ACCESS EXCLUSIVE` 锁（不过索引或 `ANALYZE` 采样阶段仍可能短暂等待），及时将死元组、TOAST 和索引空间归还给 PostgreSQL 的 Free Space Map 供后续写入复用，使表体积趋于稳定。
+
+  标准的 PostgreSQL `VACUUM` 仅会将表末尾完全空闲的页归还给操作系统。如果缩短了保留期或清理了大量历史积压，要在物理文件层面缩小磁盘占用，需要在维护窗口中重写表（期间会对每张表持有 `ACCESS EXCLUSIVE` 锁）：
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  为避免压缩期间长时间持有排他锁，可改用 `pg_repack`（它在初始化和最终切换表时仍会短暂获取 `ACCESS EXCLUSIVE` 锁；若不能接受查询被取消，请传入 `--no-kill-backend`）。
+- **MongoDB：** 当 `LOGGING_RETENTION_DAYS` 或 `USAGE_RETENTION_DAYS` 大于 `0` 时，请求日志和用量通过 `timestamp` 上的 MongoDB TTL 索引执行过期清理；设为 `0` 时使用非 TTL 索引并永久保留。变更这两个设置时，GoModel 会在启动时自动同步该索引（TTL 变更时通过 `collMod` 在线更新 `expireAfterSeconds`，开启或关闭保留期时重建索引；若运维为 `timestamp` 索引配置了部分过滤条件等自定义选项，GoModel 会保留原索引不变，需手动更新）。WiredTiger 会自动在数据文件内部复用 TTL 删除释放的空间，因此在稳定保留期下磁盘占用会趋于平稳。若在缩短保留期或清理大量历史积压后希望将空闲空间归还给操作系统，可运行 `gomodel storage vacuum`（对相关集合执行 WiredTiger `compact`；在副本集主节点上需传入 `--force`），或在 MongoDB 8.0+ 上启用 `autoCompact`。
 
 ## 可观测性
 

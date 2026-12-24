@@ -268,12 +268,18 @@ func (h *Handler) moderations() *moderationService {
 
 func (h *Handler) nativeResponses() *nativeResponseService {
 	return &nativeResponseService{
-		provider:                 h.provider,
-		modelResolver:            h.modelResolver,
-		modelAuthorizer:          h.modelAuthorizer,
-		workflowPolicyResolver:   h.workflowPolicyResolver,
-		translatedRequestPatcher: h.translatedRequestPatcher,
-		responseStore:            h.currentResponseStore(),
+		provider:             h.provider,
+		responseStore:        h.currentResponseStore(),
+		awaitPendingSnapshot: h.awaitPendingSnapshot,
+	}
+}
+
+func (h *Handler) awaitPendingSnapshot(ctx context.Context, id string) {
+	h.storesMu.RLock()
+	svc := h.translatedSvc
+	h.storesMu.RUnlock()
+	if svc != nil {
+		svc.awaitPendingSnapshot(ctx, id)
 	}
 }
 

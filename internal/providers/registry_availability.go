@@ -62,7 +62,10 @@ func (r *ModelRegistry) markProviderInventoryStale(providerName string) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.markProviderInventoryStaleLocked(providerName)
+}
 
+func (r *ModelRegistry) markProviderInventoryStaleLocked(providerName string) {
 	if len(r.modelsByProvider[providerName]) == 0 || r.providerRuntime[providerName].inventoryStale {
 		return
 	}
