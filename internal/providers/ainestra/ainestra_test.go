@@ -41,6 +41,8 @@ func TestResponsesBackground(t *testing.T) {
 		{"background", `"background":true`, true},
 		{"first", `"background":true,"background":false`, true},
 		{"last", `"background":false,"background":true`, true},
+		{"duplicate false and null", `"background":false,"background":null`, true},
+		{"duplicate false", `"background":false,"background":false`, true},
 		{"foreground", `"background":false`, false},
 		{"mixed case", `"Background":true`, true},
 		{"uppercase", `"BACKGROUND":true`, true},

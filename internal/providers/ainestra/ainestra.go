@@ -49,8 +49,9 @@ func (p *Provider) Passthrough(_ context.Context, _ *core.PassthroughRequest) (*
 	return nil, core.NewInvalidRequestError("Ainestra Cloud does not support passthrough", nil)
 }
 
-// The adapter cannot retrieve or cancel upstream jobs. Check every occurrence
-// because upstream decoders can disagree on which duplicate field wins.
+// The adapter cannot retrieve or cancel upstream jobs. Reject duplicate or
+// differently cased background fields because upstream decoders can disagree
+// on which duplicate member wins.
 func validateForeground(req *core.ResponsesRequest) error {
 	if req == nil {
 		return nil // The shared transport handles nil requests.
@@ -58,7 +59,11 @@ func validateForeground(req *core.ResponsesRequest) error {
 	if len(req.ExtraFields.Respelled("background")) > 0 {
 		return core.NewInvalidRequestError("use the exact field name background", nil)
 	}
-	for _, raw := range req.ExtraFields.LookupAll("background") {
+	values := req.ExtraFields.LookupAll("background")
+	if len(values) > 1 {
+		return core.NewInvalidRequestError("duplicate background fields are not allowed", nil)
+	}
+	for _, raw := range values {
 		if value := string(raw); value != "false" && value != "null" {
 			return core.NewInvalidRequestError("Ainestra Cloud does not support background responses", nil)
 		}
