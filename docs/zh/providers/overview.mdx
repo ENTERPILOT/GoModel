@@ -37,6 +37,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 | Chutes AI | `CHUTES_API_KEY`（`CHUTES_BASE_URL` 可选） | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY`（`META_BASE_URL` 可选） | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Kunavo | `KUNAVO_API_KEY`（`KUNAVO_BASE_URL` 可选） | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo 聊天参数](https://kunavo.com/docs/chat#parameters) |
 | Kilo AI | `KILO_API_KEY`（`KILO_BASE_URL` 可选） | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY`（`EDENAI_BASE_URL` 可选） | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/zh/providers/edenai) |
 | Z.ai | `ZAI_API_KEY`（`ZAI_BASE_URL` 可选） | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -76,6 +77,17 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 - **Fireworks AI**：模型 ID 是账户作用域的路径，例如 `accounts/fireworks/models/gpt-oss-120b`；请在请求和 `FIREWORKS_MODELS` 中原样使用。
 - **ElevenLabs**：仅语音的提供商：支持 `/v1/audio/speech`（文本转语音）、`/v1/audio/transcriptions`（语音转文本）和 `/v1/realtime`（Scribe Realtime 实时转录），但不支持聊天、`/v1/responses` 和嵌入（上表中的 ❌ 反映的是这一点，而不是网关的限制）。OpenAI 的 `voice` 字段必须是 ElevenLabs 的 voice_id。有关支持的音频格式和语音转文本模型，请参阅 [ElevenLabs 指南](/zh/providers/elevenlabs)。
 - **Chutes AI**：默认使用 `https://llm.chutes.ai/v1`，并从实时目录中发现其当前的模型 ID、上下文限制、能力和定价。GoModel 会将 `/v1/responses` 请求转换为 Chat Completions；Chutes 的共享 LLM 端点不提供嵌入。透传支持需要运维人员显式启用，即将 `chutes` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。
+- **Kunavo**：将 `KUNAVO_API_KEY` 设为推理密钥。`KUNAVO_BASE_URL` 默认为
+  `https://api.kunavo.com/v1`。要获取模型列表，请使用所配置上游的推理密钥，向该上游发送
+  `GET {base_url}/models` 请求。在 Kunavo 的模型目录中，找到 `kunavo.endpoint` 为
+  `chat` 的条目，原样使用其 `id`。GoModel 自身的 `/v1/models` 接口会在
+  `metadata.modes` 中列出 `chat`。模型发现会跳过 Kunavo 的媒体模型，并保留标记为
+  `embedding` 的条目。自定义端点可能返回不含上述两个字段的标准 OpenAI 格式记录。
+  GoModel 会保留这些 ID，不为它们指定模式。使用前请查阅该端点的文档，确认支持哪些操作。
+  Chat Completions 和 Responses 分别使用对应的上游端点，均支持流式响应。
+  Responses 请求可以省略 `background`，也可以将其设为 `false` 或 `null`。
+  如果使用其他值或更改字段名的大小写，GoModel 会在转发前拒绝请求。
+  该适配器无法查询或取消后台任务。该提供商不支持透传。
 - **Meta (Muse Spark)**：Meta Model API 兼容 OpenAI；设置 `META_API_KEY` 并路由到 `muse-spark-1.1`。Muse Spark 模型尚未进入上游模型目录，因此如果需要成本追踪和上下文窗口报告，请在 `config.yaml` 的 `providers.meta.models` 元数据下声明 `context_window` 和 `pricing`。
 - **Kilo AI**：模型 ID 使用 `provider/model` 格式（例如 `anthropic/claude-sonnet-4.5`），并原样转发。GoModel 通过将 `/v1/responses` 转换为 Kilo 的 Chat Completions 端点来提供该接口。如果另一个已配置的提供商提供了相同的原始模型 ID，请使用 `kilo/anthropic/claude-sonnet-4.5` 显式选择 Kilo；GoModel 在转发前只会移除外层的 `kilo/` 路由限定符。
 - **Eden AI**：模型 ID 使用 `provider/model` 格式（例如 `openai/gpt-4`），并原样转发；当另一个已配置的提供商提供了相同的原始 ID 时，请使用 `edenai/openai/gpt-4` 显式选择 Eden。GoModel 从 Eden 自身的 `/v3/models` 中发现其模型目录、上下文窗口、能力和按 Token 计的定价，因此没有内置模型列表，新的 Eden 模型也无需升级即可使用。每个请求的成本来自 Eden 在每个响应中返回的精确美元 `cost`，而不是基于 Token 计算。GoModel 通过将 `/v1/responses` 转换为 Eden 的 Chat Completions 端点来提供该接口；Eden 自身的 `/v3/responses` 是另一套 API，永远不会被使用。参阅 [Eden AI 指南](/zh/providers/edenai)。

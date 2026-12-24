@@ -434,3 +434,200 @@ func TestResolveExecutionRouteReturnsVirtualModelPath(t *testing.T) {
 	assert.Equal(t, "openai/gpt-4o", selector.QualifiedModel())
 	assert.Equal(t, []string{"team", "smart"}, route)
 }
+
+type unlistedRequestRefreshProvider struct {
+	*requestRefreshProvider
+	unlisted        map[string]core.ModelSelector
+	excluded        map[string]bool
+	loadedInventory bool
+	unlistedCalls   int
+}
+
+func (p *unlistedRequestRefreshProvider) HasLoadedInventory() bool {
+	return p.loadedInventory || p.ModelCount() > 0
+}
+
+func (p *unlistedRequestRefreshProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	p.unlistedCalls++
+	sel, ok := p.unlisted[selector.QualifiedModel()]
+	return sel, "jev", ok
+}
+
+func (p *unlistedRequestRefreshProvider) ModelExcludedByPolicy(selector core.ModelSelector) bool {
+	return p.excluded[selector.QualifiedModel()]
+}
+
+type testUnlistedResolver struct {
+	base    *requestRefreshProvider
+	calls   int
+	recover map[string]core.ModelSelector
+}
+
+func (r *testUnlistedResolver) ResolveModel(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	r.calls++
+	if target, ok := r.recover[requested.Model]; ok && r.base.refreshCalls > 0 {
+		return target, true, nil
+	}
+	sel, err := requested.Normalize()
+	return sel, false, err
+}
+
+func (r *testUnlistedResolver) ResolveRefreshTarget(requested core.RequestedModelSelector) (core.ModelSelector, bool, error) {
+	target, ok := r.recover[requested.Model]
+	return target, ok, nil
+}
+
+type rejectingModelAuthorizer struct{ err error }
+
+func (a rejectingModelAuthorizer) ValidateModelAccess(context.Context, core.RequestedModelSelector, core.ModelSelector) error {
+	return a.err
+}
+func (a rejectingModelAuthorizer) ValidateProviderAccess(context.Context, string) error { return a.err }
+func (a rejectingModelAuthorizer) AllowsModel(context.Context, core.RequestedModelSelector, core.ModelSelector) bool {
+	return false
+}
+func (a rejectingModelAuthorizer) FilterPublicModels(_ context.Context, m []core.Model) []core.Model {
+	return m
+}
+
+func TestResolveRequestModelWithOptions_AllowUnlisted(t *testing.T) {
+	t.Run("accepts unlisted without refresh and enforces authorizer", func(t *testing.T) {
+		base := newRequestRefreshProvider(1)
+		provider := &unlistedRequestRefreshProvider{
+			requestRefreshProvider: base,
+			unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+		}
+		resolver := &testUnlistedResolver{base: base}
+
+		res, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+			core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.NoError(t, err)
+		assert.Equal(t, 1, resolver.calls)
+		assert.Zero(t, base.refreshCalls)
+		assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+		assert.Equal(t, "jev", res.ProviderType)
+
+		_, err = ResolveRequestModelWithOptions(context.Background(), provider, resolver,
+			rejectingModelAuthorizer{core.NewInvalidRequestError("denied", nil)},
+			core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.ErrorContains(t, err, "denied")
+	})
+
+	t.Run("default options ignore unlisted and rejected selectors return model_not_found", func(t *testing.T) {
+		for _, tt := range []struct {
+			name       string
+			model      string
+			allow      bool
+			wantCalls  int
+			wantLookup int
+		}{
+			{"default options ignore unlisted", "jev-1.13.0", false, 1, 0},
+			{"rejected bare model runs single pass", "clef:27b", true, 1, 1},
+			{"rejected qualified model", "jev/clef:27b", true, 2, 2},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				base := newRequestRefreshProvider(1)
+				provider := &unlistedRequestRefreshProvider{
+					requestRefreshProvider: base,
+					unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+				}
+				resolver := &testUnlistedResolver{base: base}
+
+				_, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+					core.NewRequestedModelSelector(tt.model, ""), ResolveRequestModelOptions{AllowUnlisted: tt.allow})
+				var gwErr *core.GatewayError
+				require.ErrorAs(t, err, &gwErr)
+				assert.Equal(t, http.StatusNotFound, gwErr.HTTPStatusCode())
+				require.NotNil(t, gwErr.Code)
+				assert.Equal(t, "model_not_found", *gwErr.Code)
+				assert.Equal(t, tt.wantCalls, resolver.calls)
+				assert.Equal(t, tt.wantLookup, provider.unlistedCalls)
+			})
+		}
+	})
+
+	t.Run("policy-excluded qualified model returns 404 without refreshing even on empty catalog or down upstream", func(t *testing.T) {
+		for _, count := range []int{1, 0} {
+			base := newRequestRefreshProvider(count)
+			base.resolveErrWhenEmpty = true
+			base.refreshErr = core.NewProviderError("jev", http.StatusServiceUnavailable, "upstream down", nil)
+			provider := &unlistedRequestRefreshProvider{
+				requestRefreshProvider: base,
+				excluded:               map[string]bool{"jev/clef:27b": true},
+			}
+			resolver := &testUnlistedResolver{base: base}
+
+			_, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+				core.NewRequestedModelSelector("jev/clef:27b", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+			var gwErr *core.GatewayError
+			require.ErrorAs(t, err, &gwErr)
+			assert.Equal(t, http.StatusNotFound, gwErr.HTTPStatusCode(), "count=%d", count)
+			require.NotNil(t, gwErr.Code)
+			assert.Equal(t, "model_not_found", *gwErr.Code)
+			assert.Zero(t, base.refreshCalls)
+			assert.Equal(t, 1, resolver.calls)
+		}
+	})
+
+	t.Run("re-checks unlisted after on-demand refresh recovers virtual model target", func(t *testing.T) {
+		base := newRequestRefreshProvider(1)
+		target := core.ModelSelector{Provider: "jev", Model: "jev-1.13.0"}
+		provider := &unlistedRequestRefreshProvider{
+			requestRefreshProvider: base,
+			unlisted:               map[string]core.ModelSelector{"jev/jev-1.13.0": target},
+		}
+		resolver := &testUnlistedResolver{base: base, recover: map[string]core.ModelSelector{"pinned": target}}
+
+		res, err := ResolveRequestModelWithOptions(context.Background(), provider, resolver, nil,
+			core.NewRequestedModelSelector("pinned", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+		require.NoError(t, err)
+		assert.Equal(t, 1, base.refreshCalls)
+		assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+		assert.True(t, res.AliasApplied)
+	})
+
+	t.Run("filtered-empty loaded inventory routes permitted unlisted pin while cold empty registry returns 503", func(t *testing.T) {
+		for _, loaded := range []bool{false, true} {
+			base := newRequestRefreshProvider(0)
+			base.resolveErrWhenEmpty = true
+			provider := &unlistedRequestRefreshProvider{
+				requestRefreshProvider: base,
+				loadedInventory:        loaded,
+				unlisted:               map[string]core.ModelSelector{"jev-1.13.0": {Provider: "jev", Model: "jev-1.13.0"}},
+			}
+
+			res, err := ResolveRequestModelWithOptions(context.Background(), provider, nil, nil,
+				core.NewRequestedModelSelector("jev-1.13.0", ""), ResolveRequestModelOptions{AllowUnlisted: true})
+			if !loaded {
+				var gwErr *core.GatewayError
+				require.ErrorAs(t, err, &gwErr)
+				assert.Equal(t, http.StatusServiceUnavailable, gwErr.HTTPStatusCode())
+				continue
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "jev/jev-1.13.0", res.ResolvedQualifiedModel())
+			assert.Zero(t, base.refreshCalls)
+		}
+	})
+
+	t.Run("helper edge cases for retried plan cost, invalid selector, and non-unlisted provider", func(t *testing.T) {
+		prior := &core.ResolvedRoutePlan{BaselineModel: "openai/gpt-4o", ClassifierCostUSD: 0.01}
+		mergedNil := mergeRetriedPlanCost(prior, nil)
+		require.NotNil(t, mergedNil)
+		assert.Equal(t, "openai/gpt-4o", mergedNil.BaselineModel)
+		assert.InDelta(t, 0.01, mergedNil.ClassifierCostUSD, 1e-9)
+
+		next := &core.ResolvedRoutePlan{BaselineModel: "openai/gpt-5", ClassifierCostUSD: 0.02}
+		mergedBoth := mergeRetriedPlanCost(prior, next)
+		require.NotNil(t, mergedBoth)
+		assert.InDelta(t, 0.03, mergedBoth.ClassifierCostUSD, 1e-9)
+		assert.InDelta(t, 0.02, next.ClassifierCostUSD, 1e-9, "must not mutate next")
+
+		base := newRequestRefreshProvider(1)
+		require.NoError(t, policyExcludedError(base, core.NewRequestedModelSelector("", ""), core.ModelSelector{}))
+		sel, ptype, ok := resolveUnlistedSelector(base, core.ModelSelector{Model: "jev-1.13.0"}, ResolveRequestModelOptions{AllowUnlisted: true})
+		assert.False(t, ok)
+		assert.Empty(t, ptype)
+		assert.Equal(t, "jev-1.13.0", sel.Model)
+	})
+}

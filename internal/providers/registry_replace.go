@@ -122,6 +122,7 @@ func (r *ModelRegistry) swapProviderLocked(provider core.Provider, providerName,
 	r.providers = kept
 	r.providerTypes[provider] = providerType
 	r.providerNames[provider] = providerName
+	r.rebuildProviderIndexesLocked()
 	return previousType, replaced
 }
 

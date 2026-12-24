@@ -58,6 +58,19 @@ func tryFailoverResponse[T any](
 	eligible func(selector core.ModelSelector, providerType string) bool,
 	call func(selector core.ModelSelector, providerType, providerName string) (T, string, error),
 ) (T, ExecutionMeta, error) {
+	return tryFailover(ctx, o, workflow, model, provider, primaryErr, true, eligible, call)
+}
+
+func tryFailover[T any](
+	ctx context.Context,
+	o *InferenceOrchestrator,
+	workflow *core.Workflow,
+	model, provider string,
+	primaryErr error,
+	checkBudget bool,
+	eligible func(selector core.ModelSelector, providerType string) bool,
+	call func(selector core.ModelSelector, providerType, providerName string) (T, string, error),
+) (T, ExecutionMeta, error) {
 	var zero T
 
 	// A canceled or expired context means the client is gone or the deadline
@@ -107,7 +120,7 @@ func tryFailoverResponse[T any](
 			)
 			continue
 		}
-		if o.failoverOverBudget(ctx, workflow, providerName) {
+		if checkBudget && o.failoverOverBudget(ctx, workflow, providerName) {
 			slog.Info("skipping over-budget failover target",
 				"request_id", requestID,
 				"to", qualified,
@@ -177,11 +190,24 @@ func executeWithFailoverResponse[T any](
 	eligible func(selector core.ModelSelector, providerType string) bool,
 	failoverFn func(selector core.ModelSelector, providerType, providerName string) (T, string, error),
 ) (T, ExecutionMeta, error) {
+	return executeWithFailover(ctx, o, workflow, model, provider, true, primary, eligible, failoverFn)
+}
+
+func executeWithFailover[T any](
+	ctx context.Context,
+	o *InferenceOrchestrator,
+	workflow *core.Workflow,
+	model, provider string,
+	checkBudget bool,
+	primary func() (T, string, string, error),
+	eligible func(selector core.ModelSelector, providerType string) bool,
+	failoverFn func(selector core.ModelSelector, providerType, providerName string) (T, string, error),
+) (T, ExecutionMeta, error) {
 	resp, resolvedProviderType, resolvedProviderName, err := primary()
 	if err == nil {
 		return resp, ExecutionMeta{ProviderType: resolvedProviderType, ProviderName: resolvedProviderName}, nil
 	}
-	return tryFailoverResponse(ctx, o, workflow, model, provider, err, eligible, failoverFn)
+	return tryFailover(ctx, o, workflow, model, provider, err, checkBudget, eligible, failoverFn)
 }
 
 func executeTranslatedWithFailover[Req any, Resp any](
@@ -216,7 +242,9 @@ func executeTranslatedWithFailover[Req any, Resp any](
 		func(selector core.ModelSelector, providerType, providerName string) (Resp, string, error) {
 			// A failover target gets a different request body, so it must not
 			// reuse the client's idempotency key.
-			resp, responseProvider, err := call(core.WithIdempotencyKey(ctx, ""), cloneForSelector(req, selector), providerName)
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(ProviderNameFromWorkflow(workflow), ProviderTypeFromWorkflow(workflow), providerName, providerType))
+			resp, responseProvider, err := call(failoverCtx, cloneForSelector(req, selector), providerName)
 			if err != nil {
 				var zero Resp
 				return zero, "", err
@@ -224,6 +252,15 @@ func executeTranslatedWithFailover[Req any, Resp any](
 			return resp, ResponseProviderType(providerType, responseProvider), nil
 		},
 	)
+}
+
+func isCrossProviderFailover(primaryName, primaryType, targetName, targetType string) bool {
+	primaryName = strings.TrimSpace(primaryName)
+	targetName = strings.TrimSpace(targetName)
+	if primaryName != "" || targetName != "" {
+		return primaryName != targetName
+	}
+	return !strings.EqualFold(strings.TrimSpace(primaryType), strings.TrimSpace(targetType))
 }
 
 func tryFailoverStream(

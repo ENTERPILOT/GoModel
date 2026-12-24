@@ -1286,7 +1286,7 @@ Mit `types=request_log,usage` wechsle zu den neuen Namen.
 
 Bei mehr als einem Replikat auf einer gemeinsamen Datenbank trägt der Stream zusätzlich die Requests, die andere Replikate bedient haben, als `request_log.flushed`-Events (`audit.flushed` bei einem Stream, der weiterhin die alten Namen erhält) und `usage.flushed`-Events, sobald diese Replikate sie persistiert haben, typischerweise innerhalb von 7 Sekunden.
 Ihre Nutzdaten enthalten `_remote_written_at`, den Schreibzeitpunkt des schreibenden Replikats in Unix-Mikrosekunden. `GET /admin/request-logs`, `/admin/request-logs/sessions` und
-`/admin/usage/log` liefern `as_of`, den Zeitpunkt, an dem der Server die Seite gelesen hat, auf derselben Skala. Der Vergleich mit `_remote_written_at` ist aber kein Beweis für die Aufnahme in diese Seite: Ein Eintrag kann seinen Schreibzeitstempel vor dem Seitenlesen erhalten haben, während seine Seitenabfrage bereits vor dem Abschluss seines Schreibvorgangs lief.
+`/admin/usage/log` liefern `as_of`, wenn die jeweilige Lesekomponente verfügbar ist. Das ist der Zeitstempel des lesenden Replikats auf derselben Skala, erfasst vor der Datenbankabfrage. Der Vergleich mit `_remote_written_at` ist aber kein Beweis für die Aufnahme in diese Seite: Ein Eintrag kann seinen Schreibzeitstempel vor dem Seitenlesen erhalten haben, während seine Seitenabfrage bereits vor dem Abschluss seines Schreibvorgangs lief.
 Siehe [Live-Logs über mehrere Replikate](/de/guides/production#live-logs-über-mehrere-replikate).
 
 ## Admin-Features deaktivieren

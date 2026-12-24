@@ -99,7 +99,7 @@ curl -s http://localhost:8080/v1/systemone \
 
 System One 模型在 `GET /v1/models` 中被列为不带生成模式的工具类模型。
 
-TypeSafe 只列出其别名，但接受任何带版本的 ID，因此固定版本无需声明即可使用：当名称指明了提供商时（`jev/jev-1.13.0`），或者对于裸名称而言恰好只配置了一个 `jev` 提供商时，GoModel 会将未列出的模型路由到该 `jev` 提供商。虚拟模型也可以用同样的方式固定版本。
+TypeSafe 只列出其别名，但接受任何带版本的 ID，因此固定版本无需声明即可使用：当名称指明了提供商时（`jev/jev-1.13.0`），或者对于裸名称而言恰好只配置了一个 `jev` 提供商时，GoModel 会将未列出的模型路由到该 `jev` 提供商。虚拟模型也可以用同样的方式固定版本。当 `jev` 提供商在 `models_mode: allowlist`（配置 `models` 时的默认模式）下定义了 `models` 列表时，未列出的名称不会被转发，而是返回 `404`（`model_not_found`）。未设置 `models` 列表时，或使用 `models_mode: merge` / `fallback` 时，提供商上配置的 `model_filter` 同样适用于未列出的名称。如需在声明模型（例如定价条目）的同时保持已发现别名和未列出固定版本的可路由性，请设置 `models_mode: merge`。
 
 OpenRouter 本身接受 `jev-latest`，但 GoModel 按其目录 ID 进行路由。
 如需让普通的 `jev-latest`（TypeSafe SDK 的默认值）通过 OpenRouter 正常工作，请添加一个虚拟模型：

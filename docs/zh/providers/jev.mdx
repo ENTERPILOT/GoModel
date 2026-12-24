@@ -171,27 +171,27 @@ console.log(result.answers.billing.noul);
 
 ## 模型、访问控制与成本
 
-`GET /v1/models` 会列出上游报告的内容，如 `jev/jev-latest` 等。TypeSafe 会列出其别名（`jev-latest`、
+`GET /v1/models` 会列出上游报告的内容（受提供商的[模型模式](/zh/advanced/config-yaml#模型模式)和 `model_filter` 约束），如 `jev/jev-latest` 等。TypeSafe 会列出其别名（`jev-latest`、
 `jev-preview`）；Kev 服务器会列出其检查点（`kev-latest`）及其响应的别名。`jev-1.13.0` 这类带版本号的 ID，
-无论是否被列出，`model` 字段都会接受。这些模型被归类为没有生成模式的工具类模型：它们响应 `/v1/decisions`
+无论是否被列出，上游的 `model` 字段都会接受。这些模型被归类为没有生成模式的工具类模型：它们响应 `/v1/decisions`
 和 `/v1/systemone`，而不响应聊天请求。基础 URL 为 TypeSafe 托管 API 的提供商会为其模型报告 `vision` 能力；
 其他任何基础 URL 都会被视为 Kev 服务器，其模型报告 `vision: false`，GoModel 会拒绝向其发送图像请求。
 
 每个 System One 请求都会指定其模型，因此 `/v1/systemone` 和透传接口都会像其他请求一样，
 对其应用调用方的[模型允许列表](/zh/features/users)。
 
-`jev-1.13.0` 这样的固定版本无需声明即可使用；关于未列出名称的路由方式，请参阅
-[模型](/zh/advanced/systemone-api#模型)。
+在 `/v1/systemone` 和 `/v1/decisions` 路由上，`jev-1.13.0` 这样的固定版本无需声明即可使用，除非在 `allowlist` 模式（默认）下配置了 `models` 列表或通过 `model_filter` 限制了该提供商——在 `merge` 或 `fallback` 模式下，只要未被 `model_filter` 拦截，未列出的固定版本仍可路由。透传路由（`/p/jev/...`）不应用这些清单规则；请参阅[模型](/zh/advanced/systemone-api#模型)和[模型模式](/zh/advanced/config-yaml#模型模式)。
 
 响应中的 `usage.input_tokens` 和 `usage.output_tokens` 会被记录，因此 System One 调用会以实际响应的模型
 （`jev-1.13.0` 或 Kev 检查点）出现在 Usage API 和控制台中。Jev 按输入 Token 计价，且不在上游模型目录中；
-请在提供商上声明其定价以便为这些记录计算成本，或者在[定价覆盖编辑器](/zh/features/cost-tracking)中进行设置：
+请在提供商上结合 `models_mode: merge` 声明其定价（使上游别名和固定版本保持可路由）以便为这些记录计算成本，或者在[定价覆盖编辑器](/zh/features/cost-tracking)中进行设置：
 
 ```yaml
 providers:
   jev:
     type: jev
     api_key: "${JEV_API_KEY}"
+    models_mode: merge
     models:
       - id: "jev-1.13.0"
         metadata:
