@@ -101,12 +101,16 @@ fehlerhaft waren, oder wenn es gewählt wird, weil die Ziele darüber nicht
 verfügbar oder ausgelastet sind; danach bleibt sie nach den obigen Regeln dort.
 
 Wird ein Request in einer Kette virtueller Modelle durch Failover bedient,
-folgt jede Ebene auf der bedienenden Route mit mehreren Zielen und aktivierter
-Session-Affinität ihrer eigenen Pinning-Regel. `round_robin`- und `cost`-Ebenen
-pinnen die Teilroute zum bedienenden Ziel neu. Eine `failover`-Ebene pinnt nur
-ein nachrangiges Ziel; führt ihr erstes Ziel zur Antwort, wird ein vorhandener
-Pin auf dieser Ebene stattdessen aufgehoben. `adaptive`- und Plugin-Ebenen
-bleiben bei ihrem Route-Selector.
+rekonstruiert das Gateway eine Route zu dem konkreten Modell, das geantwortet
+hat. Ein exakt mit Provider angegebenes Ziel hat Vorrang vor einem Ziel ohne
+Provider; bei mehreren passenden Zweigen wird der zuerst deklarierte passende
+Zweig verwendet. Jede Ebene auf dieser rekonstruierten Route mit mehreren
+Zielen und aktivierter Session-Affinität folgt ihrer eigenen Pinning-Regel.
+`round_robin`- und `cost`-Ebenen pinnen die passende Teilroute neu. Eine
+`failover`-Ebene pinnt nur ein nachrangiges Ziel; entspricht die passende
+Teilroute ihrem ersten Ziel, wird ein vorhandener Pin auf dieser Ebene
+stattdessen aufgehoben. `adaptive`- und Plugin-Ebenen bleiben bei ihrem
+Route-Selector.
 
 Bei der Strategie `adaptive` wird der Pin an den Route-Selector übergeben, der
 bei jedem Request entscheidet, ob die Session ihn behält – sofern mehr als ein

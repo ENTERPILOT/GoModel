@@ -93,12 +93,15 @@ to a lower target when that target answers after the targets above it
 failed, or when it is selected because the targets above it are unavailable
 or saturated; it then stays there under the rules above.
 
-When failover serves a request in a chain of virtual models, each level on
-the serving route with session affinity enabled and multiple targets follows
-its own pinning rule. Round-robin and cost levels re-pin to the leg leading
-to the serving target. A `failover` level pins only a lower-priority target;
-if its first target leads to the answer, any pin at that level is cleared
-instead. Adaptive and plugin levels stay under their route selector.
+When failover serves a request in a chain of virtual models, the gateway
+reconstructs a route to the concrete model that answered. It prefers an exact
+provider-qualified target over a target without a provider; if several
+branches match, it uses the first declared matching branch. Each level on
+that reconstructed route with session affinity enabled and multiple targets
+follows its own pinning rule. Round-robin and cost levels re-pin to the
+matching leg. A `failover` level pins only a lower-priority leg; if the
+matching leg is its first target, any pin at that level is cleared instead.
+Adaptive and plugin levels stay under their route selector.
 
 Under the `adaptive` strategy the pin is handed to the route selector, which
 decides on every request whether the session keeps it — whenever more than
