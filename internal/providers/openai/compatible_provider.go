@@ -627,6 +627,9 @@ func (p *CompatibleProvider) Embeddings(ctx context.Context, req *core.Embedding
 	if len(batches) <= 1 {
 		return p.embeddingsCall(ctx, req)
 	}
+	// Every batch has a different body, so none may reuse the caller's
+	// Idempotency-Key.
+	ctx = core.WithIdempotencyKey(ctx, "")
 	var merged *core.EmbeddingResponse
 	offset := 0
 	for _, batch := range batches {

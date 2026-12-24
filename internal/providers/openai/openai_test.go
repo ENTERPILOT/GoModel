@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -1359,6 +1360,101 @@ func TestEmbeddingsSplitsInputsIntoOpenAIBatches(t *testing.T) {
 		assert.Equal(t, "["+strconv.Itoa(i%7+1)+"]", string(d.Embedding))
 	}
 	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 2100, TotalTokens: 2100}, resp.Usage)
+}
+
+func TestEmbeddingsBatchesDropIdempotencyKey(t *testing.T) {
+	tests := []struct {
+		name     string
+		inputs   int
+		wantKeys []string
+	}{
+		{name: "single call keeps the key", inputs: 2048, wantKeys: []string{"idem-emb-1"}},
+		{name: "batches go out without the key", inputs: 2049, wantKeys: []string{"", ""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+				writeEmbeddings(w, embeddingInputCount(r))
+			})
+			provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+			_, err := provider.Embeddings(core.WithIdempotencyKey(t.Context(), "idem-emb-1"), &core.EmbeddingRequest{
+				Model: "text-embedding-3-small",
+				Input: make([]string, tt.inputs),
+			})
+			require.NoError(t, err)
+
+			var keys []string
+			for _, sent := range capture.All() {
+				keys = append(keys, sent.Header.Get("Idempotency-Key"))
+			}
+			assert.Equal(t, tt.wantKeys, keys)
+		})
+	}
+}
+
+func TestEmbeddingsBatchFailureReturnsNoPartialResult(t *testing.T) {
+	tests := []struct {
+		name       string
+		secondCall func(w http.ResponseWriter, inputs int)
+		wantStatus int
+	}{
+		{
+			name:       "short reply",
+			secondCall: func(w http.ResponseWriter, inputs int) { writeEmbeddings(w, inputs-1) },
+			wantStatus: http.StatusBadGateway,
+		},
+		{
+			name: "upstream error",
+			secondCall: func(w http.ResponseWriter, _ int) {
+				http.Error(w, `{"error":{"message":"bad input"}}`, http.StatusBadRequest)
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server, capture := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+				inputs := embeddingInputCount(r)
+				if calls.Add(1) == 2 {
+					tt.secondCall(w, inputs)
+					return
+				}
+				writeEmbeddings(w, inputs)
+			})
+			provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+			resp, err := provider.Embeddings(t.Context(), &core.EmbeddingRequest{
+				Model: "text-embedding-3-small",
+				Input: make([]string, 2*2048+1),
+			})
+			assert.Nil(t, resp)
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, err, &gatewayErr)
+			assert.Equal(t, tt.wantStatus, gatewayErr.HTTPStatusCode())
+			assert.Len(t, capture.All(), 2, "the third batch is not sent")
+		})
+	}
+}
+
+func embeddingInputCount(r *http.Request) int {
+	var body struct {
+		Input []string `json:"input"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	return len(body.Input)
+}
+
+func writeEmbeddings(w http.ResponseWriter, n int) {
+	data := make([]map[string]any, n)
+	for i := range data {
+		data[i] = map[string]any{"object": "embedding", "index": i, "embedding": []float64{1}}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"object": "list", "model": "text-embedding-3-small", "data": data,
+	})
 }
 
 func TestSplitEmbeddingInput(t *testing.T) {
