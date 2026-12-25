@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"crypto/sha256"
 	"io"
 	"strings"
 	"testing"
@@ -280,9 +281,18 @@ func TestEnsureResponsesDone_OversizedEventPassesThrough(t *testing.T) {
 	}
 	readers = append(readers, strings.NewReader(suffix))
 	stream := EnsureResponsesDone(io.NopCloser(io.MultiReader(readers...)))
-	n, err := io.Copy(io.Discard, stream)
+	// Verify the exact byte stream without retaining two 65 MiB copies.
+	wantHash := sha256.New()
+	_, _ = io.WriteString(wantHash, prefix)
+	for range 65 {
+		_, _ = io.WriteString(wantHash, line)
+	}
+	_, _ = io.WriteString(wantHash, suffix)
+	gotHash := sha256.New()
+	n, err := io.Copy(gotHash, stream)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(prefix)+65*len(line)+len(suffix)), n)
+	require.Equal(t, wantHash.Sum(nil), gotHash.Sum(nil))
 }
 
 func TestEnsureResponsesDone_LargeValidMultilineEvent(t *testing.T) {
