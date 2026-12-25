@@ -11,6 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/openai"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
@@ -333,6 +337,41 @@ func BenchmarkStreamCompletionGuard(b *testing.B) {
 					}
 				}
 			}
+		})
+	}
+}
+
+// Native Responses adapters synthesize [DONE] before the server's completion
+// guard. A truncated terminal JSON event must not be converted to success.
+func TestGuardStreamCompletion_NativeResponsesMalformedTerminal(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		complete bool
+	}{
+		{name: "truncated terminal JSON", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\""},
+		{name: "truncated terminal with separator", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":\n\n"},
+		{name: "nonterminal with terminal type in metadata", body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"metadata\":{\"type\":\"response.completed\"}}}\n\n"},
+		{name: "valid completed JSON", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
+		{name: "valid spaced completed JSON", body: "event: response.completed\ndata: {\"type\" : \"response.completed\", \"response\" : {\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream, _ := providertest.SSEServer(t, tt.body)
+			provider := openai.NewCompatibleProvider("test-key", providers.ProviderOptions{HTTPClient: upstream.Client()}, openai.CompatibleProviderConfig{ProviderName: "test-provider", BaseURL: upstream.URL})
+			body, err := provider.StreamResponses(context.Background(), &core.ResponsesRequest{Model: "test-model", Input: "Hello"})
+			require.NoError(t, err)
+			defer func() { _ = body.Close() }()
+			got, err := readGuarded(t, "/v1/responses", body)
+			require.True(t, strings.HasPrefix(got, tt.body))
+			if tt.complete {
+				require.NoError(t, err)
+				assert.Equal(t, tt.body+"data: [DONE]\n\n", got)
+				return
+			}
+			require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+			assert.Contains(t, got, "stream_incomplete")
+			assert.NotContains(t, got, "data: [DONE]")
 		})
 	}
 }

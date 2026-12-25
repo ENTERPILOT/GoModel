@@ -3,6 +3,8 @@ package providers
 import (
 	"bytes"
 	"io"
+
+	"github.com/tidwall/gjson"
 )
 
 var responsesDoneMarker = []byte("data: [DONE]\n\n")
@@ -14,9 +16,9 @@ var responsesDoneLines = [][]byte{[]byte("data: [DONE]"), []byte("data:[DONE]")}
 var responsesDataPrefix = []byte("data:")
 
 var responsesCompletionPatterns = [][]byte{
-	[]byte(`"type":"response.completed"`),
-	[]byte(`"type":"response.done"`),
-	[]byte(`"type":"response.incomplete"`),
+	[]byte(`response.completed"`),
+	[]byte(`response.done"`),
+	[]byte(`response.incomplete"`),
 }
 
 // EnsureResponsesDone normalizes Responses API streams so clients always receive
@@ -212,12 +214,25 @@ func isCompletedDataLine(line []byte) bool {
 		return false
 	}
 
-	payload := line[len(responsesDataPrefix):]
+	payload := bytes.TrimSpace(line[len(responsesDataPrefix):])
+	// Most deltas cannot terminate a stream. Only validate potential terminal
+	// events, including JSON-escaped spellings of the event type.
+	candidate := bytes.Contains(payload, []byte(`\u00`))
 	for _, pattern := range responsesCompletionPatterns {
 		if bytes.Contains(payload, pattern) {
-			return true
+			candidate = true
+			break
 		}
 	}
-
-	return false
+	// A truncated JSON event or a nested metadata field with a terminal-looking
+	// type is not a reason to synthesize DONE: it would hide a premature EOF.
+	if !candidate || !gjson.ValidBytes(payload) {
+		return false
+	}
+	switch gjson.GetBytes(payload, "type").String() {
+	case "response.completed", "response.done", "response.incomplete":
+		return true
+	default:
+		return false
+	}
 }

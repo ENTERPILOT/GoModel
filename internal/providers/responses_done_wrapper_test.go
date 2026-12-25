@@ -189,3 +189,28 @@ func TestEnsureResponsesDone_DataLineSpacing(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureResponsesDone_RequiresValidTerminalEvent(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantDone bool
+	}{
+		{name: "truncated JSON", body: "data: {\"type\":\"response.completed\",\"response\":"},
+		{name: "malformed JSON with event separator", body: "data: {\"type\":\"response.completed\",\"response\":\n\n"},
+		{name: "nested type", body: "data: {\"type\":\"response.created\",\"response\":{\"metadata\":{\"type\":\"response.completed\"}}}\n\n"},
+		{name: "spaces around colon", body: "data: {\"type\" : \"response.completed\", \"response\": {}}\n\n", wantDone: true},
+		{name: "escaped JSON type", body: "data: {\"type\":\"response.\\u0064one\"}\n\n", wantDone: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := io.ReadAll(EnsureResponsesDone(io.NopCloser(strings.NewReader(tt.body))))
+			require.NoError(t, err)
+			want := tt.body
+			if tt.wantDone {
+				want += "data: [DONE]\n\n"
+			}
+			require.Equal(t, want, string(data))
+		})
+	}
+}
