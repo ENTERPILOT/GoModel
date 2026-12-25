@@ -16,6 +16,14 @@ export const GRANULARITIES = {
   days: { apiName: "day", windowLabel: m.overview_last_30_days, refreshMs: 60000 },
 };
 
+// A persisted or programmatic value must be one of the configured buckets,
+// not a property inherited from Object.prototype.
+export function normalizeLiveTokensGranularity(value) {
+  return typeof value === "string" && Object.hasOwn(GRANULARITIES, value)
+    ? value
+    : null;
+}
+
 export function granularityOptions() {
   return [
     { value: "seconds", label: m.overview_seconds() },
