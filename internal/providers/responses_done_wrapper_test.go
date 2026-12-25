@@ -4,6 +4,9 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
+
+	"github.com/enterpilot/gomodel/internal/streaming"
 
 	"github.com/stretchr/testify/require"
 )
@@ -243,4 +246,51 @@ func TestEnsureResponsesDone_AssembledTerminalEvent(t *testing.T) {
 			require.Equal(t, tt.body+tt.suffix, out.String())
 		})
 	}
+}
+
+func TestEnsureResponsesDone_DoesNotReuseFinalDataFieldAtEOF(t *testing.T) {
+	body := "data: {\"type\":\ndata: \"response.completed\",\"response\":{\ndata: }"
+	stream := EnsureResponsesDone(io.NopCloser(iotest.DataErrReader(strings.NewReader(body))))
+	got, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.Equal(t, body, string(got))
+}
+
+func TestEnsureResponsesDone_OversizedEventData(t *testing.T) {
+	wrapper := &responsesDoneWrapper{eventData: make([]byte, streaming.MaxObservedEventBytes-1), eventHasData: true}
+	// The separator and payload would exceed the established SSE event limit.
+	wrapper.appendEventData([]byte("x"))
+	require.Empty(t, wrapper.eventData)
+	wrapper.processLine(nil)
+	// The next event is independent and can still complete.
+	wrapper.processLine([]byte("data: {\"type\":\"response.completed\"}"))
+	wrapper.processLine(nil)
+	require.Equal(t, responsesDoneMarker, wrapper.synthesizeDoneSuffix())
+}
+
+func TestEnsureResponsesDone_OversizedEventPassesThrough(t *testing.T) {
+	// A syntactically valid terminal event whose assembled data exceeds the
+	// shared limit. Forward it byte-for-byte without inventing a marker.
+	prefix := "data: {\"type\":\"response.completed\",\n"
+	line := "data: " + strings.Repeat(" ", 1<<20) + "\n"
+	suffix := "data: \"response\":{}}\n\n"
+	readers := []io.Reader{strings.NewReader(prefix)}
+	for range 65 {
+		readers = append(readers, strings.NewReader(line))
+	}
+	readers = append(readers, strings.NewReader(suffix))
+	stream := EnsureResponsesDone(io.NopCloser(io.MultiReader(readers...)))
+	n, err := io.Copy(io.Discard, stream)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(prefix)+65*len(line)+len(suffix)), n)
+}
+
+func TestEnsureResponsesDone_LargeValidMultilineEvent(t *testing.T) {
+	body := "data: {\"type\":\"response.completed\",\ndata: \"response\":{\"output\":\"" + strings.Repeat("a", 128<<10) + "\"}}\n\n"
+	stream := EnsureResponsesDone(io.NopCloser(strings.NewReader(body)))
+	got, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.Len(t, got, len(body)+len(responsesDoneMarker))
+	require.True(t, strings.HasPrefix(string(got), body))
+	require.True(t, strings.HasSuffix(string(got), string(responsesDoneMarker)))
 }

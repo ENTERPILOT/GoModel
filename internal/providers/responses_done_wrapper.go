@@ -39,10 +39,12 @@ func EnsureResponsesDone(stream io.ReadCloser) io.ReadCloser {
 type responsesDoneWrapper struct {
 	io.ReadCloser
 	lineBuf                    []byte
+	lineOversized              bool
 	pending                    []byte
 	sawDone                    bool
 	eventData                  []byte
 	eventHasData               bool
+	eventOversized             bool
 	completedEventReadyForDone bool
 	atEventBoundary            bool
 	currentLineAtEventBoundary bool
@@ -78,6 +80,9 @@ func (w *responsesDoneWrapper) Read(p []byte) (int, error) {
 
 		missingSuffix := w.synthesizeDoneSuffix()
 		if len(missingSuffix) == 0 {
+			// The upstream has ended. Do not reprocess a final data line
+			// on the caller's next Read when EOF arrived with bytes.
+			w.emitted = true
 			if n > 0 {
 				return n, nil
 			}
@@ -109,23 +114,46 @@ func (w *responsesDoneWrapper) trackStream(data []byte) {
 			continue
 		}
 
-		w.lineBuf = append(w.lineBuf, data[start:i]...)
-		w.processLine(w.lineBuf)
-		w.lineBuf = w.lineBuf[:0]
+		w.appendLinePart(data[start:i])
+		if w.lineOversized {
+			w.discardEventData()
+			w.completedEventReadyForDone = false
+			w.atEventBoundary = false
+			w.lineOversized = false
+		} else {
+			w.processLine(w.lineBuf)
+		}
+		if cap(w.lineBuf) > 64*1024 {
+			w.lineBuf = nil
+		} else {
+			w.lineBuf = w.lineBuf[:0]
+		}
 		start = i + 1
 		w.currentLineAtEventBoundary = w.atEventBoundary
 	}
 
 	if start < len(data) {
-		w.lineBuf = append(w.lineBuf, data[start:]...)
+		w.appendLinePart(data[start:])
 	}
+}
+
+func (w *responsesDoneWrapper) appendLinePart(part []byte) {
+	if w.lineOversized {
+		return
+	}
+	if len(part) > streaming.MaxObservedEventBytes-len(w.lineBuf) {
+		w.lineBuf = nil
+		w.lineOversized = true
+		return
+	}
+	w.lineBuf = append(w.lineBuf, part...)
 }
 
 func (w *responsesDoneWrapper) processLine(line []byte) {
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(line) == 0 {
 		if w.eventHasData {
-			w.completedEventReadyForDone = isCompletedEventData(w.eventData)
+			w.completedEventReadyForDone = !w.eventOversized && isCompletedEventData(w.eventData)
 		}
 		if cap(w.eventData) > 64*1024 {
 			w.eventData = nil
@@ -133,6 +161,7 @@ func (w *responsesDoneWrapper) processLine(line []byte) {
 			w.eventData = w.eventData[:0]
 		}
 		w.eventHasData = false
+		w.eventOversized = false
 		w.atEventBoundary = true
 		return
 	}
@@ -154,7 +183,7 @@ func (w *responsesDoneWrapper) processLine(line []byte) {
 }
 
 func (w *responsesDoneWrapper) synthesizeDoneSuffix() []byte {
-	if w.sawDone {
+	if w.sawDone || w.lineOversized || w.eventOversized {
 		return nil
 	}
 
@@ -216,12 +245,31 @@ func doneLineRemainder(line []byte) ([]byte, bool) {
 }
 
 // appendEventData joins data fields exactly as the SSE event parser does.
+// Beyond the shared event limit, pass bytes through without synthesizing DONE
+// from an unvalidated event. A following event can still complete the stream.
 func (w *responsesDoneWrapper) appendEventData(data []byte) {
+	if w.eventOversized {
+		return
+	}
+	separator := 0
 	if w.eventHasData {
+		separator = 1
+	}
+	if len(data) > streaming.MaxObservedEventBytes-len(w.eventData)-separator {
+		w.discardEventData()
+		return
+	}
+	if separator > 0 {
 		w.eventData = append(w.eventData, '\n')
 	}
 	w.eventData = append(w.eventData, data...)
 	w.eventHasData = true
+}
+
+func (w *responsesDoneWrapper) discardEventData() {
+	w.eventData = nil
+	w.eventHasData = true
+	w.eventOversized = true
 }
 
 func isCompletedEventData(payload []byte) bool {

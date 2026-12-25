@@ -248,6 +248,21 @@ func TestGuardStreamCompletion_LargeEvents(t *testing.T) {
 			complete: true,
 		},
 		{
+			name: "responses long nonterminal with nested completion marker",
+			path: "/v1/responses",
+			body: "data: {\"type\":\"response.created\",\"metadata\":{\"type\":\"response.completed\"},\"padding\":\"" + large + "\"}\n\n",
+		},
+		{
+			name: "responses long truncated multiline terminal",
+			path: "/v1/responses",
+			body: "data: {\"type\":\ndata: \"response.completed\",\"response\":{\"output\":\"" + large,
+		},
+		{
+			name: "responses long truncated single line terminal",
+			path: "/v1/responses",
+			body: "data: {\"type\":\"response.completed\",\"response\":{\"output\":\"" + large,
+		},
+		{
 			name:     "responses completed with large multiline payload",
 			path:     "/v1/responses",
 			body:     "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"output\":\"" + large + "\"}}\n\n",
@@ -395,4 +410,17 @@ func TestGuardStreamCompletion_NativeResponsesMalformedTerminal(t *testing.T) {
 			assert.NotContains(t, got, "data: [DONE]")
 		})
 	}
+}
+
+func TestGuardStreamCompletion_ResetsOversizedResponsesEvent(t *testing.T) {
+	guard := &completionGuard{kind: responsesStream, responseData: make([]byte, streaming.MaxObservedEventBytes-1), responseHasData: true}
+	guard.observeResponsesLine([]byte("data: x"), false)
+	require.Empty(t, guard.responseData)
+	require.False(t, guard.completed)
+	guard.observeResponsesLine(nil, false)
+	require.False(t, guard.completed)
+	// An explicit terminal marker after the oversized event is still valid.
+	guard.observeResponsesLine([]byte("data: [DONE]"), false)
+	guard.observeResponsesLine(nil, false)
+	require.True(t, guard.completed)
 }
