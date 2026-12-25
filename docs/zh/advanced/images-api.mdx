@@ -177,7 +177,7 @@ providers:
 - Gemini 图片模型不支持多候选输出，因此 `n`（最大 10）会以 `n` 个并行的 `generateContent` 调用来处理，并合并其结果；每次调用都会由 Google 单独计费。对于 Imagen，`n` 映射为 `sampleCount`；`size` 映射为最接近的受支持宽高比（`1024x1024` → `1:1`、`1536x1024` → `3:2` 等），而 `"16:9"` 这样的原始比例会直接透传。未知的 JSON 字段会原样转发，因此原生参数（`personGeneration`、`sampleImageSize`、`imageConfig` 等）可直接使用。
 - 图片始终以 `b64_json` 返回。Gemini 图片模型随图片一起生成的任何文本都会以 `revised_prompt` 返回。
 - Gemini 图片模型会报告 Token `usage`（按 Token 计费）；Imagen 不报告（请按 `per_image` 计价）。
-- 编辑仅适用于 Gemini 图片模型：上传的内容会作为内联图片部分放在提示词之前。不支持 `mask`，请在提示词中描述需要修改的区域。Imagen 模型仅支持生成。
+- 编辑仅适用于 Gemini 图片模型：上传的内容会作为内联图片部分放在提示词之前。不支持 `mask`，请在提示词中描述需要修改的区域。Imagen 模型仅支持生成。 对于 Gemini 原生图片编辑，可在 multipart 文本字段中将 `imageConfig` 作为 JSON 对象传入，例如 `{"aspectRatio":"16:9","imageSize":"2K"}`（取决于模型支持情况）。该对象优先于 `size` 的映射；未提供时，仍按 `size` 映射宽高比。无效的 JSON 或非对象值会返回 HTTP 400。
 
 在兼容 OpenAI 模式下，生成请求会转发到 Gemini 的 `/openai/images/generations` 端点，编辑请求会被拒绝（该接口没有编辑端点）。
 

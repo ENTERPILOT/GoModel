@@ -283,7 +283,12 @@ verfügbar.
 - Bearbeitungen funktionieren nur mit Gemini-Bildmodellen: Uploads werden zu
   eingebetteten Bildteilen vor dem Prompt. `mask` wird nicht unterstützt –
   den zu ändernden Bereich im Prompt beschreiben. Imagen-Modelle können
-  nur generieren.
+  nur generieren. Bei nativen Gemini-Bearbeitungen kann `imageConfig` als
+  JSON-Objekt in einem Multipart-Textfeld gesendet werden, z. B.
+  `{"aspectRatio":"16:9","imageSize":"2K"}` (modellabhängig). Das Objekt
+  hat Vorrang vor der `size`-Abbildung; ohne dieses Feld wird `size` weiterhin
+  auf das Seitenverhältnis abgebildet. Ungültiges JSON oder ein Wert, der kein
+  Objekt ist, führt zu HTTP 400.
 
 Im OpenAI-kompatiblen Modus wird die Generierung an Geminis Endpunkt
 `/openai/images/generations` weitergeleitet, und Bearbeitungen werden
