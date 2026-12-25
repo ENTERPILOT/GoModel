@@ -30,6 +30,7 @@ type chatMessage struct {
 	Role       string     `json:"role"`
 	Content    any        `json:"content,omitempty"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
+	ToolPlan   string     `json:"tool_plan,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 

@@ -148,6 +148,7 @@ func toCohereMessage(message core.Message) (chatMessage, error) {
 	}
 	out.Content = content
 	if role == "assistant" {
+		out.ToolPlan = rawString(message.ExtraFields.Lookup("tool_plan"))
 		out.ToolCalls = make([]toolCall, 0, len(message.ToolCalls))
 		for _, call := range message.ToolCalls {
 			arguments := strings.TrimSpace(call.Function.Arguments)
