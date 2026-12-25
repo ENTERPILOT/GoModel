@@ -667,3 +667,61 @@ func TestAccountIDFromToken(t *testing.T) {
 		})
 	}
 }
+
+func TestResponses_MultilineSSEEvents(t *testing.T) {
+	terminal := "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.6-terra\",\"output\":[]}}\n\n"
+	item := "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\ndata: \"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]}}\n\n"
+	compact := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.6-terra\",\"output\":[]}}"
+	tests := []struct {
+		name, body, wantError string
+		wantItem              bool
+	}{
+		{name: "multiline terminal", body: terminal},
+		{name: "multiline terminal CRLF", body: strings.ReplaceAll(terminal, "\n", "\r\n")},
+		{name: "multiline terminal EOF", body: strings.TrimRight(terminal, "\n")},
+		{name: "multiline output item", body: item + compact + "\n\n", wantItem: true},
+		{name: "multiline item and terminal", body: item + terminal, wantItem: true},
+		{name: "multiline error", body: "event: error\ndata: {\"type\":\"error\",\ndata: \"message\":\"upstream exploded\"}\n\n", wantError: "upstream exploded"},
+		{name: "terminal-looking line in invalid event", body: compact + "\ndata: invalid\n\n", wantError: "ended before completion"},
+		{name: "truncated multiline event", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":\n\n", wantError: "ended before completion"},
+		{name: "single-line control", body: compact + "\n\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := providertest.SSEServer(t, tc.body)
+			provider := newTestProvider("token", srv.URL, srv.Client(), llmclient.Hooks{})
+			response, err := provider.Responses(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: "hi"})
+			if tc.wantError != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+			assert.Equal(t, "completed", response.Status)
+			if tc.wantItem {
+				require.Len(t, response.Output, 1)
+				assert.Equal(t, "msg_1", response.Output[0].ID)
+				require.Len(t, response.Output[0].Content, 1)
+				assert.Equal(t, "answer", response.Output[0].Content[0].Text)
+			}
+		})
+	}
+}
+
+func TestCollapseResponsesStream_BoundsMultilineEvent(t *testing.T) {
+	// Every data line fits the old line limit; the assembled event does not.
+	line := "data: " + strings.Repeat(" ", maxSSEEventBytes/2) + "\n"
+	_, err := collapseResponsesStream(strings.NewReader(line + line + "\n"))
+	require.ErrorContains(t, err, "response stream event exceeds size limit")
+}
+
+type emptyStreamReader struct{}
+
+func (emptyStreamReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestCollapseResponsesStream_EmptyReads(t *testing.T) {
+	_, err := collapseResponsesStream(emptyStreamReader{})
+	require.ErrorIs(t, err, io.ErrNoProgress)
+}
