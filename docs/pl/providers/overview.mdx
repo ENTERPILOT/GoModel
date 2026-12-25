@@ -75,6 +75,7 @@ przez providera upstream.
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` opcjonalnie) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
+| Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` opcjonalnie) | `glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Dokumentacja Sidehop](https://sidehop.com/docs/) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` opcjonalnie) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` opcjonalnie) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/pl/providers/edenai) |
 | Z.ai | `ZAI_API_KEY` (`ZAI_BASE_URL` opcjonalnie) | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -190,6 +191,14 @@ przez providera upstream.
   `false` lub `null`. GoModel odrzuca żądania z inną wartością lub inną wielkością liter
   w nazwie pola przed ich wysłaniem. Ten adapter nie pozwala sprawdzać stanu zadań
   w tle ani ich anulować. Ten provider nie obsługuje passthrough.
+- **Sidehop** – domyślnie używa `https://api.sidehop.com/v1` i wykrywa
+  identyfikatory modeli, limity kontekstu, obsługę narzędzi i ceny z aktualnego
+  katalogu `/v1/models`. Identyfikatory nie mają prefiksu (na przykład `glm-5.3`
+  lub `deepseek-v4.1-flash-1214-uncensored`). Wykrywanie pomija modele, które
+  korzystają z innego endpointu, takiego jak `/v1/decisions`. GoModel tłumaczy
+  requesty `/v1/responses` na Chat Completions. Sidehop nie udostępnia endpointu
+  embeddingów. Obsługa passthrough wymaga włączenia przez operatora – dodania
+  `sidehop` do `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw
   `META_API_KEY` i kieruj requesty do `muse-spark-1.1`. Modeli Muse Spark nie ma
   jeszcze w katalogu modeli upstream, więc jeśli chcesz śledzić koszty i
