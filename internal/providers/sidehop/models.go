@@ -39,7 +39,7 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 		Data []modelInfo `json:"data"`
 	}
 	if err := p.Do(ctx, llmclient.Request{Method: http.MethodGet, Endpoint: "/models"}, &catalog); err != nil {
-		return nil, err
+		return nil, core.MarkModelListingUnsupported(err)
 	}
 	return providers.ModelList(catalog.Data, modelInfo.toCore), nil
 }
@@ -50,7 +50,8 @@ func (m modelInfo) toCore() core.Model {
 	if m.Endpoint != "" && m.Endpoint != chatEndpoint {
 		return core.Model{}
 	}
-	modes := []string{"chat", "responses"}
+	// Responses requests are translated to chat, so only chat is native.
+	modes := []string{"chat"}
 	meta := &core.ModelMetadata{
 		Modes:      modes,
 		Categories: core.CategoriesForModes(modes),

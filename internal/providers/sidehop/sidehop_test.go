@@ -50,7 +50,7 @@ func TestListModelsKeepsCatalogDetails(t *testing.T) {
 	assert.Equal(t, "DeepSeek", full.OwnedBy)
 	assert.Equal(t, int64(1797206400), full.Created)
 	require.NotNil(t, full.Metadata)
-	assert.Equal(t, []string{"chat", "responses"}, full.Metadata.Modes)
+	assert.Equal(t, []string{"chat"}, full.Metadata.Modes)
 	assert.Equal(t, []core.ModelCategory{core.CategoryTextGeneration}, full.Metadata.Categories)
 	assert.Equal(t, new(1000000), full.Metadata.ContextWindow)
 	assert.Equal(t, map[string]bool{"function_calling": true, "streaming": true}, full.Metadata.Capabilities)
@@ -77,4 +77,11 @@ func TestListModelsReturnsUpstreamError(t *testing.T) {
 	var gatewayErr *core.GatewayError
 	require.ErrorAs(t, err, &gatewayErr)
 	assert.Equal(t, http.StatusUnauthorized, gatewayErr.StatusCode)
+}
+
+func TestListModelsMarksMissingEndpoint(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusNotFound, `{"error":{"message":"not found"}}`)
+	provider := New(providers.ProviderConfig{APIKey: "test-key", BaseURL: server.URL}, providertest.Options(llmclient.Hooks{}))
+	_, err := provider.ListModels(t.Context())
+	assert.ErrorIs(t, err, core.ErrModelListingUnsupported)
 }
