@@ -55,13 +55,14 @@ func TestConverseStreamRequiresMessageStop(t *testing.T) {
 				Credentials: credentials.NewStaticCredentialsProvider("id", "secret", ""),
 			})}
 			t.Run("chat", func(t *testing.T) {
+				before := capture.Count()
 				stream, err := p.StreamChatCompletion(t.Context(), &core.ChatRequest{
 					Model: "test-model", Messages: []core.Message{{Role: "user", Content: "hello"}},
 				})
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = stream.Close() })
 				data, err := io.ReadAll(stream)
-				assert.Equal(t, 1, capture.Count())
+				assert.Equal(t, before+1, capture.Count())
 				if tc.wantIncomplete {
 					assert.NotContains(t, string(data), "data: [DONE]")
 					assert.NotContains(t, string(data), `"finish_reason":"stop"`)
@@ -80,11 +81,12 @@ func TestConverseStreamRequiresMessageStop(t *testing.T) {
 				}
 			})
 			t.Run("responses", func(t *testing.T) {
+				before := capture.Count()
 				stream, err := p.StreamResponses(t.Context(), &core.ResponsesRequest{Model: "test-model", Input: "hello"})
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = stream.Close() })
 				data, err := io.ReadAll(stream)
-				assert.Equal(t, 2, capture.Count())
+				assert.Equal(t, before+1, capture.Count())
 				if tc.wantIncomplete {
 					assert.Contains(t, string(data), `"type":"response.incomplete"`)
 					assert.NotContains(t, string(data), `"type":"response.completed"`)
