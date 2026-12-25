@@ -143,11 +143,13 @@ func TestImageEdits_GeminiNativeImageConfig(t *testing.T) {
 	mock.supportedModels = []string{"gemini-3.1-flash-image"}
 	svc := &imageService{modelCallService: modelCallService{provider: &geminiImageEditRouter{mock, editor}}}
 
-	post := func(raw string) *httptest.ResponseRecorder {
+	post := func(raw ...string) *httptest.ResponseRecorder {
 		t.Helper()
-		c, rec := newImageEditRequest(t, [][2]string{
-			{"model", "gemini-3.1-flash-image"}, {"prompt", "edit"}, {"imageConfig", raw}, {"size", "1024x1536"},
-		}, catPNG)
+		values := [][2]string{{"model", "gemini-3.1-flash-image"}, {"prompt", "edit"}, {"size", "1024x1536"}}
+		for _, value := range raw {
+			values = append(values, [2]string{"imageConfig", value})
+		}
+		c, rec := newImageEditRequest(t, values, catPNG)
 		require.NoError(t, svc.CreateImageEdit(c))
 		return rec
 	}
@@ -163,6 +165,13 @@ func TestImageEdits_GeminiNativeImageConfig(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "imageConfig")
 	assert.Equal(t, 1, capture.Count(), "invalid multipart value must not call Gemini")
+
+	for _, second := range []string{`{"imageSize":"4K"}`, `[]`} {
+		rec = post(`{"imageSize":"2K"}`, second)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "imageConfig")
+		assert.Equal(t, 1, capture.Count(), "repeated multipart value must not call Gemini")
+	}
 }
 
 func TestImageEdits_CollectsImageArray(t *testing.T) {

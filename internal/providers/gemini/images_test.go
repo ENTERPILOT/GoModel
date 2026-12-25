@@ -252,6 +252,27 @@ func TestCreateImageEdit_InvalidImageConfig(t *testing.T) {
 	}
 }
 
+func TestCreateImageEdit_DuplicateImageConfig(t *testing.T) {
+	for _, second := range []string{`{"imageSize":"2K"}`, `{"imageSize":"4K"}`, `[]`, `{`} {
+		t.Run(second, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"ZWRpdGVk"}}]}}]}`)
+			p := newNativeTestProvider(t, server)
+			resp, err := p.CreateImageEdit(context.Background(), &core.ImageEditRequest{
+				Model: "gemini-3.1-flash-image", Prompt: "edit", Images: []core.ImageFile{{Filename: "a.png", Data: []byte{1}}},
+				Fields: []core.FormField{{Name: "imageConfig", Value: `{"imageSize":"2K"}`}, {Name: "size", Value: "16:9"}, {Name: "imageConfig", Value: second}},
+			})
+			assert.Nil(t, resp)
+			var gatewayErr *core.GatewayError
+			if assert.ErrorAs(t, err, &gatewayErr) {
+				assert.Equal(t, http.StatusBadRequest, gatewayErr.StatusCode)
+				assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+				assert.Contains(t, gatewayErr.Message, "imageConfig")
+			}
+			assert.Zero(t, capture.Count(), "repeated imageConfig must not call Gemini")
+		})
+	}
+}
+
 func TestCreateImageEdit_Rejections(t *testing.T) {
 	server, capture := providertest.Server(t, nil)
 

@@ -266,7 +266,8 @@ there; Imagen remains available on [Vertex AI](/providers/vertex).
   send `imageConfig` as a JSON object in a multipart text field, e.g.
   `{"aspectRatio":"16:9","imageSize":"2K"}` (model support varies). This
   object takes precedence over the `size` mapping; if absent, `size` still
-  maps to the aspect ratio. Malformed JSON or a non-object value returns HTTP 400.
+  maps to the aspect ratio. Supply `imageConfig` at most once; duplicates,
+  malformed JSON, or non-object values return HTTP 400.
 
 In OpenAI-compatible mode, generation forwards to Gemini's
 `/openai/images/generations` endpoint and edits are rejected (that surface has

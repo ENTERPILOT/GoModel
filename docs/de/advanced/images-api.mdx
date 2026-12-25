@@ -287,8 +287,9 @@ verfügbar.
   JSON-Objekt in einem Multipart-Textfeld gesendet werden, z. B.
   `{"aspectRatio":"16:9","imageSize":"2K"}` (modellabhängig). Das Objekt
   hat Vorrang vor der `size`-Abbildung; ohne dieses Feld wird `size` weiterhin
-  auf das Seitenverhältnis abgebildet. Ungültiges JSON oder ein Wert, der kein
-  Objekt ist, führt zu HTTP 400.
+  auf das Seitenverhältnis abgebildet. `imageConfig` darf höchstens einmal
+  angegeben werden; Duplikate, ungültiges JSON oder Werte, die keine Objekte
+  sind, führen zu HTTP 400.
 
 Im OpenAI-kompatiblen Modus wird die Generierung an Geminis Endpunkt
 `/openai/images/generations` weitergeleitet, und Bearbeitungen werden

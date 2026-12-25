@@ -63,11 +63,19 @@ func (p *Provider) CreateImageEdit(ctx context.Context, req *core.ImageEditReque
 
 	// The multipart parser preserves provider-specific text fields. Decode the
 	// native imageConfig object before the upstream call, just as JSON image
-	// generation passes a nested object through to generationConfig.
+	// generation passes a nested object through to generationConfig. A repeat
+	// is ambiguous (even if both are valid), so reject it rather than silently
+	// ignoring a later value.
 	var extra map[string]any
-	if raw, ok := req.Field("imageConfig"); ok {
+	for _, field := range req.Fields {
+		if field.Name != "imageConfig" {
+			continue
+		}
+		if extra != nil {
+			return nil, core.NewInvalidRequestError("imageConfig may only be specified once", nil)
+		}
 		var imageConfig map[string]any
-		if err := json.Unmarshal([]byte(raw), &imageConfig); err != nil || imageConfig == nil {
+		if err := json.Unmarshal([]byte(field.Value), &imageConfig); err != nil || imageConfig == nil {
 			return nil, core.NewInvalidRequestError("imageConfig must be a JSON object", nil)
 		}
 		extra = map[string]any{"imageConfig": imageConfig}
