@@ -84,9 +84,14 @@ type completionGuard struct {
 	linePooled *[]byte
 	tail       []byte
 	longLine   bool
-	completed  bool
-	errEvent   []byte
-	endErr     error
+	// Responses data fields are joined until the event boundary. Keep the
+	// same bounded classification policy for oversized events as for lines.
+	responseData    []byte
+	responseHasData bool
+	responseLong    bool
+	completed       bool
+	errEvent        []byte
+	endErr          error
 }
 
 func (g *completionGuard) ensureLineBuffer() {
@@ -111,6 +116,7 @@ func (g *completionGuard) releaseBuffers() {
 	}
 	g.line = nil
 	g.tail = nil
+	g.responseData = nil
 }
 
 func (g *completionGuard) Close() error {
@@ -137,6 +143,9 @@ func (g *completionGuard) Read(p []byte) (int, error) {
 	}
 	// A final line without its newline still counts.
 	g.classifyLine()
+	if g.kind == responsesStream && !g.completed {
+		g.classifyResponsesEvent()
+	}
 	g.releaseBuffers()
 	if g.completed {
 		return n, err
@@ -189,6 +198,10 @@ func (g *completionGuard) keepTail(part []byte) {
 func (g *completionGuard) classifyLine() {
 	head, tail, long := g.line, g.tail, g.longLine
 	g.line, g.tail, g.longLine = g.line[:0], g.tail[:0], false
+	if g.kind == responsesStream {
+		g.observeResponsesLine(head, long)
+		return
+	}
 	payload, ok := bytes.CutPrefix(bytes.TrimSpace(head), []byte("data:"))
 	if !ok {
 		return
@@ -199,6 +212,49 @@ func (g *completionGuard) classifyLine() {
 	} else {
 		g.completed = isTerminalPayload(g.kind, payload)
 	}
+	if g.completed {
+		g.releaseBuffers()
+	}
+}
+
+// observeResponsesLine preserves an event's data fields until the blank line
+// (or EOF), so neither partial JSON nor a terminal-looking first line can
+// misclassify a multiline Responses event.
+func (g *completionGuard) observeResponsesLine(line []byte, long bool) {
+	if len(bytes.TrimSuffix(line, []byte("\r"))) == 0 {
+		g.classifyResponsesEvent()
+		return
+	}
+	payload, ok := streaming.ParseDataLine(line)
+	if !ok || g.responseLong {
+		return
+	}
+	if g.responseHasData {
+		g.responseData = append(g.responseData, '\n')
+	}
+	g.responseHasData = true
+	if long || len(g.responseData)+len(payload) > maxGuardLineBytes {
+		g.responseLong = true
+		pos := min(len(g.responseData), guardEdgeBytes)
+		g.responseData = g.responseData[:pos]
+		g.responseData = append(g.responseData, payload[:min(len(payload), guardEdgeBytes-pos)]...)
+		return
+	}
+	g.responseData = append(g.responseData, payload...)
+}
+
+func (g *completionGuard) classifyResponsesEvent() {
+	if !g.responseHasData {
+		return
+	}
+	payload := bytes.Trim(g.responseData, " \t\r\n")
+	if g.responseLong {
+		g.completed = isTerminalLongPayload(g.kind, payload, nil)
+	} else {
+		g.completed = isTerminalPayload(g.kind, payload)
+	}
+	g.responseData = g.responseData[:0]
+	g.responseHasData, g.responseLong = false, false
 	if g.completed {
 		g.releaseBuffers()
 	}

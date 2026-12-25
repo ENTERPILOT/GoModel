@@ -5,6 +5,8 @@ import (
 	"io"
 
 	"github.com/tidwall/gjson"
+
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 var responsesDoneMarker = []byte("data: [DONE]\n\n")
@@ -12,8 +14,6 @@ var responsesDoneMarker = []byte("data: [DONE]\n\n")
 // responsesDoneLines are the spellings of the terminal marker line. SSE allows
 // the field name with or without a space before the value.
 var responsesDoneLines = [][]byte{[]byte("data: [DONE]"), []byte("data:[DONE]")}
-
-var responsesDataPrefix = []byte("data:")
 
 var responsesCompletionPatterns = [][]byte{
 	[]byte(`response.completed"`),
@@ -41,7 +41,8 @@ type responsesDoneWrapper struct {
 	lineBuf                    []byte
 	pending                    []byte
 	sawDone                    bool
-	eventCompletedCandidate    bool
+	eventData                  []byte
+	eventHasData               bool
 	completedEventReadyForDone bool
 	atEventBoundary            bool
 	currentLineAtEventBoundary bool
@@ -123,10 +124,15 @@ func (w *responsesDoneWrapper) trackStream(data []byte) {
 func (w *responsesDoneWrapper) processLine(line []byte) {
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(line) == 0 {
-		if w.eventCompletedCandidate {
-			w.completedEventReadyForDone = true
+		if w.eventHasData {
+			w.completedEventReadyForDone = isCompletedEventData(w.eventData)
 		}
-		w.eventCompletedCandidate = false
+		if cap(w.eventData) > 64*1024 {
+			w.eventData = nil
+		} else {
+			w.eventData = w.eventData[:0]
+		}
+		w.eventHasData = false
 		w.atEventBoundary = true
 		return
 	}
@@ -140,10 +146,8 @@ func (w *responsesDoneWrapper) processLine(line []byte) {
 		w.sawDone = true
 	}
 
-	if bytes.HasPrefix(line, responsesDataPrefix) {
-		if isCompletedDataLine(line) {
-			w.eventCompletedCandidate = true
-		}
+	if data, ok := streaming.ParseDataLine(line); ok {
+		w.appendEventData(data)
 	}
 
 	w.atEventBoundary = false
@@ -154,12 +158,15 @@ func (w *responsesDoneWrapper) synthesizeDoneSuffix() []byte {
 		return nil
 	}
 
-	if w.eventCompletedCandidate && len(w.lineBuf) == 0 {
-		return append([]byte{'\n'}, responsesDoneMarker...)
-	}
-
-	if isCompletedDataLine(w.lineBuf) {
-		return append([]byte("\n\n"), responsesDoneMarker...)
+	if len(w.lineBuf) == 0 {
+		if w.eventHasData && isCompletedEventData(w.eventData) {
+			return append([]byte{'\n'}, responsesDoneMarker...)
+		}
+	} else if data, ok := streaming.ParseDataLine(w.lineBuf); ok {
+		w.appendEventData(data)
+		if isCompletedEventData(w.eventData) {
+			return append([]byte("\n\n"), responsesDoneMarker...)
+		}
 	}
 
 	if !w.completedEventReadyForDone {
@@ -208,13 +215,17 @@ func doneLineRemainder(line []byte) ([]byte, bool) {
 	return nil, false
 }
 
-func isCompletedDataLine(line []byte) bool {
-	line = bytes.TrimSuffix(line, []byte("\r"))
-	if !bytes.HasPrefix(line, responsesDataPrefix) {
-		return false
+// appendEventData joins data fields exactly as the SSE event parser does.
+func (w *responsesDoneWrapper) appendEventData(data []byte) {
+	if w.eventHasData {
+		w.eventData = append(w.eventData, '\n')
 	}
+	w.eventData = append(w.eventData, data...)
+	w.eventHasData = true
+}
 
-	payload := bytes.TrimSpace(line[len(responsesDataPrefix):])
+func isCompletedEventData(payload []byte) bool {
+	payload = bytes.Trim(payload, " \t\r\n")
 	// Most deltas cannot terminate a stream. Only validate potential terminal
 	// events, including JSON-escaped spellings of the event type.
 	candidate := bytes.Contains(payload, []byte(`\u00`))

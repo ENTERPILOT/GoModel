@@ -67,6 +67,8 @@ func TestGuardStreamCompletion_CompleteStreamsPassThrough(t *testing.T) {
 		{name: "chat in-band error", path: "/v1/chat/completions", body: "data: {\"error\":{\"message\":\"boom\"}}\n\n"},
 		{name: "chat DONE at EOF without newline", path: "/v1/chat/completions", body: "data: [DONE]"},
 		{name: "responses completed", path: "/v1/responses", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"},
+		{name: "responses joined data", path: "/v1/responses", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n\n"},
+		{name: "responses joined data at EOF", path: "/v1/responses", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}"},
 		{name: "responses incomplete", path: "/v1/responses", body: "event: response.incomplete\r\ndata: {\"type\":\"response.incomplete\"}\r\n\r\n"},
 		{name: "messages stop", path: "/v1/messages", body: "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
 		{name: "base path prefix", path: "/g/v1/chat/completions", body: "data: [DONE]\n\n"},
@@ -126,6 +128,14 @@ func TestGuardStreamCompletion_TruncatedStreamsEndWithErrorEvent(t *testing.T) {
 			name:      "finish_reason null is not terminal",
 			path:      "/v1/chat/completions",
 			chunks:    []string{"data: {\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n"},
+			readErr:   io.EOF,
+			wantErr:   io.ErrUnexpectedEOF,
+			wantEvent: "\"code\":\"stream_incomplete\"",
+		},
+		{
+			name:      "responses terminal-looking first line of invalid event",
+			path:      "/v1/responses",
+			chunks:    []string{"data: {\"type\":\"response.completed\"}\ndata: invalid\n\n"},
 			readErr:   io.EOF,
 			wantErr:   io.ErrUnexpectedEOF,
 			wantEvent: "\"code\":\"stream_incomplete\"",
@@ -235,6 +245,12 @@ func TestGuardStreamCompletion_LargeEvents(t *testing.T) {
 			name:     "responses completed carrying the whole response",
 			path:     "/v1/responses",
 			body:     "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"" + large + "\"}]}]}}\n\n",
+			complete: true,
+		},
+		{
+			name:     "responses completed with large multiline payload",
+			path:     "/v1/responses",
+			body:     "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"output\":\"" + large + "\"}}\n\n",
 			complete: true,
 		},
 		{
@@ -353,6 +369,11 @@ func TestGuardStreamCompletion_NativeResponsesMalformedTerminal(t *testing.T) {
 		{name: "truncated terminal with separator", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":\n\n"},
 		{name: "nonterminal with terminal type in metadata", body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"metadata\":{\"type\":\"response.completed\"}}}\n\n"},
 		{name: "valid completed JSON", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
+		{name: "valid multiline terminal", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp_1\"}}\n\n", complete: true},
+		{name: "Unicode whitespace", body: "data: \u00a0{\"type\":\"response.completed\"}\n\n"},
+		{name: "control whitespace", body: "data: {\"type\":\"response.completed\"}\v\n\n"},
+		{name: "valid JSON line followed by invalid data", body: "data: {\"type\":\"response.completed\"}\ndata: invalid\n\n"},
+		{name: "truncated multiline terminal", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":\n\n"},
 		{name: "valid spaced completed JSON", body: "event: response.completed\ndata: {\"type\" : \"response.completed\", \"response\" : {\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
 	}
 	for _, tt := range tests {

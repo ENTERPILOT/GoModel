@@ -214,3 +214,33 @@ func TestEnsureResponsesDone_RequiresValidTerminalEvent(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureResponsesDone_AssembledTerminalEvent(t *testing.T) {
+	tests := []struct {
+		name, body, suffix string
+	}{
+		{"multiline", "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n\n", "data: [DONE]\n\n"},
+		{"multiline CRLF", "event: response.completed\r\ndata: {\"type\":\"response.completed\",\r\ndata: \"response\":{}}\r\n\r\n", "data: [DONE]\n\n"},
+		{"multiline with existing DONE", "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n\ndata: [DONE]\n\n", ""},
+		{"multiline with partial DONE", "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n\ndata: [DO", "NE]\n\n"},
+		{"multiline EOF", "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}", "\n\ndata: [DONE]\n\n"},
+		{"multiline EOF newline", "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n", "\ndata: [DONE]\n\n"},
+		{"JSON followed by invalid data field", "data: {\"type\":\"response.completed\"}\ndata: invalid\n\n", ""},
+		{"truncated multiline", "data: {\"type\":\"response.completed\",\ndata: \"response\":\n\n", ""},
+		{"non-JSON Unicode whitespace", "data: \u00a0{\"type\":\"response.completed\"}\n\n", ""},
+		{"non-JSON control whitespace", "data: {\"type\":\"response.completed\"}\v\n\n", ""},
+		{"valid JSON whitespace", "data: \t{\"type\":\"response.completed\"} \t\n\n", "data: [DONE]\n\n"},
+		{"empty data then JSON", "data:\ndata: {\"type\":\"response.completed\"}\n\n", "data: [DONE]\n\n"},
+		{"comment inside multiline terminal event", "data: {\"type\":\"response.completed\",\n: heartbeat\ndata: \"response\":{}}\n\n", "data: [DONE]\n\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stream := EnsureResponsesDone(io.NopCloser(strings.NewReader(tt.body)))
+			defer func() { _ = stream.Close() }()
+			var out strings.Builder
+			_, err := io.CopyBuffer(&out, stream, make([]byte, 3))
+			require.NoError(t, err)
+			require.Equal(t, tt.body+tt.suffix, out.String())
+		})
+	}
+}
