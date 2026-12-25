@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -724,4 +725,59 @@ func (emptyStreamReader) Read([]byte) (int, error) { return 0, nil }
 func TestCollapseResponsesStream_EmptyReads(t *testing.T) {
 	_, err := collapseResponsesStream(emptyStreamReader{})
 	require.ErrorIs(t, err, io.ErrNoProgress)
+}
+
+// nearLimitResponseEvent uses two data lines whose raw body is exactly two
+// bytes below the event limit. The CRLF separator is appended by the caller.
+func nearLimitResponseEvent(size int) string {
+	prefix := "data: {\"type\":\"response.completed\",\r\ndata: \"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"metadata\":{\"pad\":\""
+	suffix := "\"}}}"
+	return prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+}
+
+func TestCollapseResponsesStream_SplitSeparatorAtLimit(t *testing.T) {
+	body := nearLimitResponseEvent(maxSSEEventBytes - 2)
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+	}{
+		{"whole", strings.NewReader(body + "\r\n\r\n")},
+		{"split", io.MultiReader(strings.NewReader(body+"\r\n\r"), strings.NewReader("\n"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response, err := collapseResponsesStream(tc.reader)
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
+}
+
+func BenchmarkCollapseResponsesStream_LargeEvent(b *testing.B) {
+	body := nearLimitResponseEvent(4<<20) + "\r\n\r\n"
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		response, err := collapseResponsesStream(strings.NewReader(body))
+		if err != nil || response == nil {
+			b.Fatalf("collapse response: %v", err)
+		}
+	}
+}
+
+func TestCollapseResponsesStream_ExactEventLimit(t *testing.T) {
+	body := nearLimitResponseEvent(maxSSEEventBytes)
+	response, err := collapseResponsesStream(io.MultiReader(strings.NewReader(body+"\r\n\r"), strings.NewReader("\n")))
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	_, err = collapseResponsesStream(strings.NewReader(nearLimitResponseEvent(maxSSEEventBytes+1) + "\n\n"))
+	require.ErrorContains(t, err, "response stream event exceeds size limit")
+}
+
+func TestCollapseResponsesStream_OneByteReads(t *testing.T) {
+	body := "event: response.completed\r\ndata: {\"type\":\"response.completed\",\r\ndata: \"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\r\n\r\n"
+	response, err := collapseResponsesStream(iotest.OneByteReader(strings.NewReader(body)))
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	assert.Equal(t, "resp_1", response.ID)
 }

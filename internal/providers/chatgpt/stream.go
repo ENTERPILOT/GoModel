@@ -1,7 +1,9 @@
 package chatgpt
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
@@ -28,83 +30,116 @@ const maxSSEEventBytes = 8 << 20
 // the last in-progress envelope, which would otherwise be served as an empty
 // but successful answer.
 func collapseResponsesStream(stream io.Reader) (*core.ResponsesResponse, error) {
-	scanner := streaming.EventScanner{MaxEventBytes: maxSSEEventBytes, AnyLineEnding: true}
+	scanner := bufio.NewScanner(stream)
+	// Include room for CRLF; the assembled event-body limit is enforced
+	// separately so a partially delivered delimiter cannot change it.
+	scanner.Buffer(make([]byte, 0, 64<<10), maxSSEEventBytes+2)
+	searched := 0
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		// Scanner supplies the same pending line until we advance. Search
+		// only bytes not already examined, even on a long fragmented line.
+		if idx := bytes.IndexByte(data[searched:], '\n'); idx >= 0 {
+			end := searched + idx + 1
+			searched = 0
+			return end, data[:end], nil
+		}
+		searched = len(data)
+		if atEOF && len(data) > 0 {
+			searched = 0
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
 	var items []indexedOutputItem
-	consume := func(events []streaming.RawEvent) (*core.ResponsesResponse, error) {
-		for _, raw := range events {
-			if raw.Oversized {
-				return nil, core.NewProviderError("chatgpt", http.StatusBadGateway,
-					"response stream event exceeds size limit", nil)
+	consume := func(data []byte) (*core.ResponsesResponse, error) {
+		data = bytes.Trim(data, " \t\r\n")
+		if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+			return nil, nil
+		}
+		var event struct {
+			Type        string                    `json:"type"`
+			Message     string                    `json:"message"`
+			Response    *core.ResponsesResponse   `json:"response"`
+			OutputIndex int                       `json:"output_index"`
+			Item        *core.ResponsesOutputItem `json:"item"`
+		}
+		if err := json.Unmarshal(data, &event); err != nil {
+			return nil, nil
+		}
+		switch event.Type {
+		case "response.output_item.done":
+			if event.Item != nil {
+				items = append(items, indexedOutputItem{index: event.OutputIndex, item: *event.Item})
 			}
-			data := bytes.Trim(raw.Data, " \t\r\n")
-			if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
-				continue
+		// The three terminal lifecycle events all carry the full object.
+		// failed and incomplete are reported to the caller as a normal
+		// response whose status says so, matching what the Responses API
+		// returns for a non-streaming call.
+		case "response.completed", "response.failed", "response.incomplete":
+			if event.Response == nil {
+				return nil, core.NewEmptyProviderResponseError("chatgpt")
 			}
-			var event struct {
-				Type        string                    `json:"type"`
-				Message     string                    `json:"message"`
-				Response    *core.ResponsesResponse   `json:"response"`
-				OutputIndex int                       `json:"output_index"`
-				Item        *core.ResponsesOutputItem `json:"item"`
+			if len(event.Response.Output) == 0 && len(items) > 0 {
+				event.Response.Output = streamedOutput(items)
 			}
-			if err := json.Unmarshal(data, &event); err != nil {
-				continue
+			return event.Response, nil
+		case "error":
+			message := event.Message
+			if message == "" {
+				message = "upstream reported a stream error"
 			}
-			switch event.Type {
-			case "response.output_item.done":
-				if event.Item != nil {
-					items = append(items, indexedOutputItem{index: event.OutputIndex, item: *event.Item})
-				}
-			// The three terminal lifecycle events all carry the full object.
-			// failed and incomplete are reported to the caller as a normal
-			// response whose status says so, matching what the Responses API
-			// returns for a non-streaming call.
-			case "response.completed", "response.failed", "response.incomplete":
-				if event.Response == nil {
-					return nil, core.NewEmptyProviderResponseError("chatgpt")
-				}
-				if len(event.Response.Output) == 0 && len(items) > 0 {
-					event.Response.Output = streamedOutput(items)
-				}
-				return event.Response, nil
-			case "error":
-				message := event.Message
-				if message == "" {
-					message = "upstream reported a stream error"
-				}
-				return nil, core.NewProviderError("chatgpt", http.StatusBadGateway, message, nil)
-			}
+			return nil, core.NewProviderError("chatgpt", http.StatusBadGateway, message, nil)
 		}
 		return nil, nil
 	}
-	buf := make([]byte, 32<<10)
-	emptyReads := 0
-	for {
-		n, err := stream.Read(buf)
-		if n > 0 {
-			emptyReads = 0
-			if response, eventErr := consume(scanner.Feed(buf[:n])); response != nil || eventErr != nil {
-				return response, eventErr
+	var eventData []byte
+	hasData := false
+	bodyBytes, previousEnding := 0, 0
+	tooLarge := func() error {
+		return core.NewProviderError("chatgpt", http.StatusBadGateway,
+			"response stream event exceeds size limit", nil)
+	}
+	for scanner.Scan() {
+		raw := scanner.Bytes()
+		line := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
+		if len(line) == 0 {
+			if response, err := consume(eventData); response != nil || err != nil {
+				return response, err
 			}
-		} else if err == nil {
-			// As with bufio.Scanner, do not spin indefinitely on a reader
-			// that repeatedly returns no data and no error.
-			emptyReads++
-			if emptyReads >= 100 {
-				err = io.ErrNoProgress
+			if cap(eventData) > 64<<10 {
+				eventData = nil
+			} else {
+				eventData = eventData[:0]
 			}
+			hasData, bodyBytes, previousEnding = false, 0, 0
+			continue
 		}
-		if err == io.EOF {
-			// Some providers omit the final blank line before closing.
-			if response, eventErr := consume(scanner.Flush()); response != nil || eventErr != nil {
-				return response, eventErr
+		// The previous line ending belongs to the event body only when
+		// another nonblank line follows it. Neither separator line ending
+		// counts toward the event-body limit.
+		if len(line) > maxSSEEventBytes-bodyBytes-previousEnding {
+			return nil, tooLarge()
+		}
+		bodyBytes += previousEnding + len(line)
+		previousEnding = len(raw) - len(line)
+		if payload, ok := streaming.ParseDataLine(line); ok {
+			if hasData {
+				eventData = append(eventData, '\n')
 			}
-			break
+			eventData = append(eventData, payload...)
+			hasData = true
 		}
-		if err != nil {
-			return nil, core.NewProviderError("chatgpt", http.StatusBadGateway,
-				"failed to read response stream: "+err.Error(), err)
+	}
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return nil, tooLarge()
 		}
+		return nil, core.NewProviderError("chatgpt", http.StatusBadGateway,
+			"failed to read response stream: "+err.Error(), err)
+	}
+	// Some providers omit the final blank line before closing.
+	if response, err := consume(eventData); response != nil || err != nil {
+		return response, err
 	}
 	return nil, core.NewProviderError("chatgpt", http.StatusBadGateway,
 		"response stream ended before completion", nil)
