@@ -80,6 +80,8 @@ func TestCohereToolPlanIsAssistantOnly(t *testing.T) {
 	}{
 		{name: "absent", role: "assistant"},
 		{name: "null", role: "assistant", plan: json.RawMessage(`null`)},
+		{name: "empty", role: "assistant", plan: json.RawMessage(`""`)},
+		{name: "noncanonical role", role: " Assistant ", plan: json.RawMessage(`"not a canonical assistant plan"`)},
 		{name: "not a string", role: "assistant", plan: json.RawMessage(`{"step":"lookup"}`)},
 		{name: "user", role: "user", plan: json.RawMessage(`"not a plan"`)},
 		{name: "system", role: "system", plan: json.RawMessage(`"not a plan"`)},
