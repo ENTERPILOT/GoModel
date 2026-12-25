@@ -38,8 +38,18 @@ func collapseResponsesStream(stream io.Reader) (*core.ResponsesResponse, error) 
 	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
 		// Scanner supplies the same pending line until we advance. Search
 		// only bytes not already examined, even on a long fragmented line.
-		if idx := bytes.IndexByte(data[searched:], '\n'); idx >= 0 {
+		if idx := bytes.IndexAny(data[searched:], "\r\n"); idx >= 0 {
 			end := searched + idx + 1
+			if data[end-1] == '\r' {
+				if end == len(data) && !atEOF {
+					// Revisit just the CR to distinguish it from a split CRLF.
+					searched = end - 1
+					return 0, nil, nil
+				}
+				if end < len(data) && data[end] == '\n' {
+					end++
+				}
+			}
 			searched = 0
 			return end, data[:end], nil
 		}

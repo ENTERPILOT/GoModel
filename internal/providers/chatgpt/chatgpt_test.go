@@ -678,6 +678,7 @@ func TestResponses_MultilineSSEEvents(t *testing.T) {
 		wantItem              bool
 	}{
 		{name: "multiline terminal", body: terminal},
+		{name: "mixed LF CR separators", body: "data: {\"type\":\"response.created\"}\n\r" + compact + "\n\n"},
 		{name: "multiline terminal CRLF", body: strings.ReplaceAll(terminal, "\n", "\r\n")},
 		{name: "multiline terminal EOF", body: strings.TrimRight(terminal, "\n")},
 		{name: "multiline output item", body: item + compact + "\n\n", wantItem: true},
@@ -780,4 +781,23 @@ func TestCollapseResponsesStream_OneByteReads(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	assert.Equal(t, "resp_1", response.ID)
+}
+
+func TestCollapseResponsesStream_LineEndings(t *testing.T) {
+	terminal := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"bare CR", "data: {\"type\":\"response.created\"}\r\r" + terminal + "\r\r"},
+		{"mixed LF CR", "data: {\"type\":\"response.created\"}\n\r" + terminal + "\r\n\r"},
+		{"multiline bare CR", strings.ReplaceAll(terminal, ",\"response\":", ",\rdata: \"response\":") + "\r\r"},
+		{"bare CR at EOF", terminal + "\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response, err := collapseResponsesStream(iotest.OneByteReader(strings.NewReader(tc.body)))
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
 }
