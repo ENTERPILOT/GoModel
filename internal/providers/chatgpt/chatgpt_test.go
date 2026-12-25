@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -800,4 +801,64 @@ func TestCollapseResponsesStream_LineEndings(t *testing.T) {
 			assert.Equal(t, "resp_1", response.ID)
 		})
 	}
+}
+
+type unexpectedStreamRead struct{ reads int }
+
+func (r *unexpectedStreamRead) Read([]byte) (int, error) {
+	r.reads++
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestCollapseResponsesStream_TerminalBlankLineWithoutEOF(t *testing.T) {
+	terminal := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}"
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+	}{
+		{"bare CR", []string{terminal + "\r\r"}},
+		{"mixed LF CR", []string{terminal + "\n\r"}},
+		{"LF control", []string{terminal + "\n\n"}},
+		{"split CRLF after data", []string{terminal + "\r", "\n\r\n"}},
+		{"split CRLF at terminal blank", []string{terminal + "\r\n\r"}},
+		{"split CRLF at earlier blank", []string{"data: {\"type\":\"response.created\"}\r\n\r", "\n" + terminal + "\r\r"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readers := make([]io.Reader, 0, len(tc.chunks)+1)
+			for _, chunk := range tc.chunks {
+				readers = append(readers, strings.NewReader(chunk))
+			}
+			// A complete terminal event must not read again, even when the
+			// server keeps the connection open instead of returning EOF.
+			extra := &unexpectedStreamRead{}
+			readers = append(readers, extra)
+			response, err := collapseResponsesStream(io.MultiReader(readers...))
+			assert.Zero(t, extra.reads, "read after a complete terminal event")
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
+}
+
+func TestResponses_TerminalBareCRBeforeUpstreamCloses(t *testing.T) {
+	const body = "data: {\"type\":\"response.created\"}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\r"
+	srv, _ := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, err := io.WriteString(w, body)
+		assert.NoError(t, err)
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		// Keep the upstream open after its terminal event until the client
+		// closes the body or its deadline fires.
+		<-r.Context().Done()
+	})
+	provider := newTestProvider("token", srv.URL, srv.Client(), llmclient.Hooks{})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	response, err := provider.Responses(ctx, &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: "hi"})
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	assert.Equal(t, "resp_1", response.ID)
+	assert.NoError(t, ctx.Err(), "terminal event should return without waiting for the upstream to close")
 }

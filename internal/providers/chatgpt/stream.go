@@ -41,8 +41,10 @@ func collapseResponsesStream(stream io.Reader) (*core.ResponsesResponse, error) 
 		if idx := bytes.IndexAny(data[searched:], "\r\n"); idx >= 0 {
 			end := searched + idx + 1
 			if data[end-1] == '\r' {
-				if end == len(data) && !atEOF {
-					// Revisit just the CR to distinguish it from a split CRLF.
+				// A blank line already ends the event; a later LF would
+				// only be another empty line. Don't wait for it.
+				if end == len(data) && !atEOF && end > 1 {
+					// Revisit a data-line CR to distinguish split CRLF.
 					searched = end - 1
 					return 0, nil, nil
 				}
