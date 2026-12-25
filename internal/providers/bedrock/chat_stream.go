@@ -14,6 +14,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 // StreamChatCompletion runs Bedrock ConverseStream and exposes an
@@ -134,6 +135,10 @@ func (s *streamConverter) Read(p []byte) (int, error) {
 			if streamErr := s.stream.GetStream().Err(); streamErr != nil {
 				s.done = true
 				return 0, mapAWSError(streamErr)
+			}
+			if !s.havePendingStop {
+				s.done = true
+				return 0, streaming.IncompleteStreamError(io.EOF)
 			}
 			// Metadata never arrived — emit the deferred finish chunk now
 			// (without usage) so we never swallow it.
