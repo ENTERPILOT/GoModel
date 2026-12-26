@@ -113,6 +113,13 @@ docker run -d --name gomodel -p 8080:8080 \
   enterpilot/gomodel
 ```
 
+Edge builds are published from `main` after successful CI runs; newer runs may
+supersede older runs before publishing. Pull
+`enterpilot/gomodel:edge` to track the latest main build, or pin the matching
+`enterpilot/gomodel:sha-<short>` tag when you want to stay on one main commit.
+Version checks for these builds also read `edge.txt`, so a newer main build is
+reported the same way a stable release is.
+
 ### Binary
 
 Re-run the installer. It fetches the latest release and replaces the binary in

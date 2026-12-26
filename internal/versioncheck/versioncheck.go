@@ -135,6 +135,9 @@ func New(cfg Config) *Checker {
 		cfg.Client = httpclient.NewDownloadClient(cfg.Timeout)
 	}
 	manifest := manifestURL(cfg.URL, cfg.App)
+	if isEdgeVersion(cfg.Version) {
+		manifest = channelURL(cfg.URL, "edge")
+	}
 	return &Checker{cfg: cfg, url: manifest, safeURL: SafeURL(manifest)}
 }
 
@@ -152,7 +155,11 @@ func (c *Checker) installID(ctx context.Context) string {
 // produce ".../version?token=abc/core.txt", leaving the path pointing at the
 // wrong file.
 func manifestURL(base, app string) string {
-	channel := version.ChannelFor(app) + ".txt"
+	return channelURL(base, version.ChannelFor(app))
+}
+
+func channelURL(base, channel string) string {
+	channel += ".txt"
 	parsed, err := url.Parse(base)
 	if err != nil {
 		// Left for http.NewRequest to reject, so the operator sees the parse
@@ -256,11 +263,17 @@ func (c *Checker) Refresh(ctx context.Context, beacon Beacon) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	latest, err := c.fetch(ctx, beacon)
+	latest, err := c.fetch(ctx, c.url, beacon)
+	if err == nil {
+		if isEdgeVersion(c.cfg.Version) {
+			if !isEdgeVersion(latest) {
+				err = fmt.Errorf("edge version manifest did not contain an edge version")
+			}
+		} else if _, _, ok := parseVersion(latest); !ok {
+			err = fmt.Errorf("version manifest did not contain a version")
+		}
+	}
 	if err != nil {
-		// Logged here rather than at each call site: the dashboard dispatches
-		// its refresh in the background and has nowhere to surface an error,
-		// so a mirror that is persistently failing would otherwise be silent.
 		if !errors.Is(err, context.Canceled) {
 			slog.Debug("version check failed", "error", err, "host", c.safeURL, "channel", version.ChannelFor(c.cfg.App))
 		}
@@ -301,10 +314,11 @@ func (c *Checker) reserve(dashboard bool) bool {
 		c.budgetDay = day
 		c.budgetUsed = 0
 	}
-	if c.budgetUsed >= c.cfg.MaxDailyChecks {
+	requestCount := 1
+	if c.budgetUsed+requestCount > c.cfg.MaxDailyChecks {
 		return false
 	}
-	c.budgetUsed++
+	c.budgetUsed += requestCount
 	if dashboard {
 		c.beacons++
 	} else {
@@ -326,8 +340,8 @@ func (c *Checker) release(dashboard bool) {
 	c.mu.Unlock()
 }
 
-func (c *Checker) fetch(ctx context.Context, beacon Beacon) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+func (c *Checker) fetch(ctx context.Context, rawURL string, beacon Beacon) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}

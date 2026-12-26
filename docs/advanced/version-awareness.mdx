@@ -26,12 +26,20 @@ If you have any concerns about this data, please tell us: open an issue on
 [Discord](https://discord.gg/gaEB9BQSPH). For anything security-sensitive, use
 the contact in [SECURITY.md](https://github.com/ENTERPILOT/GoModel/blob/main/SECURITY.md).
 
-The check reads one plain-text file:
+Release builds read one plain-text file. Edge builds also read one file,
+`edge.txt`, because the edge channel tracks its own versions:
 
 | Distribution | URL                              | Contents    |
 | ------------ | -------------------------------- | ----------- |
-| GoModel      | `(thiswebsite)/version/core.txt` | `X.Y.Z`     |
-| GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro` |
+| GoModel      | `(thiswebsite)/version/core.txt` | `X.Y.Z`                       |
+| GoModel Pro  | `(thiswebsite)/version/pro.txt`  | `X.Y.Z+pro`                   |
+| Edge builds  | `(thiswebsite)/version/edge.txt` | `edge.<count>.<short>` |
+
+Edge checks count as one manifest request against `max_daily_checks`.
+
+Edge builds are published after successful CI runs on `main`; a newer run may
+supersede an older run before it publishes. A higher edge count is a newer
+build, and edge builds are not compared with release versions.
 
 ## When it runs
 
@@ -153,14 +161,17 @@ dashboard simply shows no update notice.
 catalog download; see the
 [production guide](/guides/production#air-gapped-and-offline-deployments).
 
-To keep update notices inside an air gap instead, point the check at your own host and serve `core.txt` (or `pro.txt`) from it:
+To keep update notices inside an air gap instead, point the check at your own
+host. Release builds need `core.txt` (or `pro.txt`); edge builds need
+`edge.txt` containing a bare `edge.<count>.<short-sha>` version.
 
 ```bash
 GOMODEL_VERSION_CHECK_URL=https://releases.internal.example.com/version
 ```
 
-The gateway appends `/core.txt` or `/pro.txt` based on its distribution, and
-expects a bare version string with no leading `v`.
+The gateway appends `/core.txt`, `/pro.txt`, or `/edge.txt` based on its
+distribution. Release manifests expect a bare semantic version with no leading
+`v`; edge manifests expect the bare edge version shown above.
 
 A mirror may annotate the value with semantic-versioning **build metadata**
 (`1.2.3+mirror`), which is excluded from precedence and therefore safe. Do not
