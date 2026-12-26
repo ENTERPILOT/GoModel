@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -666,4 +668,197 @@ func TestAccountIDFromToken(t *testing.T) {
 			assert.Equal(t, tc.want, accountIDFromToken(tc.token))
 		})
 	}
+}
+
+func TestResponses_MultilineSSEEvents(t *testing.T) {
+	terminal := "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.6-terra\",\"output\":[]}}\n\n"
+	item := "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\ndata: \"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]}}\n\n"
+	compact := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.6-terra\",\"output\":[]}}"
+	tests := []struct {
+		name, body, wantError string
+		wantItem              bool
+	}{
+		{name: "multiline terminal", body: terminal},
+		{name: "mixed LF CR separators", body: "data: {\"type\":\"response.created\"}\n\r" + compact + "\n\n"},
+		{name: "multiline terminal CRLF", body: strings.ReplaceAll(terminal, "\n", "\r\n")},
+		{name: "multiline terminal EOF", body: strings.TrimRight(terminal, "\n")},
+		{name: "multiline output item", body: item + compact + "\n\n", wantItem: true},
+		{name: "multiline item and terminal", body: item + terminal, wantItem: true},
+		{name: "multiline error", body: "event: error\ndata: {\"type\":\"error\",\ndata: \"message\":\"upstream exploded\"}\n\n", wantError: "upstream exploded"},
+		{name: "terminal-looking line in invalid event", body: compact + "\ndata: invalid\n\n", wantError: "ended before completion"},
+		{name: "truncated multiline event", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":\n\n", wantError: "ended before completion"},
+		{name: "single-line control", body: compact + "\n\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := providertest.SSEServer(t, tc.body)
+			provider := newTestProvider("token", srv.URL, srv.Client(), llmclient.Hooks{})
+			response, err := provider.Responses(context.Background(), &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: "hi"})
+			if tc.wantError != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+			assert.Equal(t, "completed", response.Status)
+			if tc.wantItem {
+				require.Len(t, response.Output, 1)
+				assert.Equal(t, "msg_1", response.Output[0].ID)
+				require.Len(t, response.Output[0].Content, 1)
+				assert.Equal(t, "answer", response.Output[0].Content[0].Text)
+			}
+		})
+	}
+}
+
+func TestCollapseResponsesStream_BoundsMultilineEvent(t *testing.T) {
+	// Every data line fits the old line limit; the assembled event does not.
+	line := "data: " + strings.Repeat(" ", maxSSEEventBytes/2) + "\n"
+	_, err := collapseResponsesStream(strings.NewReader(line + line + "\n"))
+	require.ErrorContains(t, err, "response stream event exceeds size limit")
+}
+
+type emptyStreamReader struct{}
+
+func (emptyStreamReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestCollapseResponsesStream_EmptyReads(t *testing.T) {
+	_, err := collapseResponsesStream(emptyStreamReader{})
+	require.ErrorIs(t, err, io.ErrNoProgress)
+}
+
+// nearLimitResponseEvent uses two data lines whose raw body is exactly two
+// bytes below the event limit. The CRLF separator is appended by the caller.
+func nearLimitResponseEvent(size int) string {
+	prefix := "data: {\"type\":\"response.completed\",\r\ndata: \"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"metadata\":{\"pad\":\""
+	suffix := "\"}}}"
+	return prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+}
+
+func TestCollapseResponsesStream_SplitSeparatorAtLimit(t *testing.T) {
+	body := nearLimitResponseEvent(maxSSEEventBytes - 2)
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+	}{
+		{"whole", strings.NewReader(body + "\r\n\r\n")},
+		{"split", io.MultiReader(strings.NewReader(body+"\r\n\r"), strings.NewReader("\n"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response, err := collapseResponsesStream(tc.reader)
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
+}
+
+func BenchmarkCollapseResponsesStream_LargeEvent(b *testing.B) {
+	body := nearLimitResponseEvent(4<<20) + "\r\n\r\n"
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		response, err := collapseResponsesStream(strings.NewReader(body))
+		if err != nil || response == nil {
+			b.Fatalf("collapse response: %v", err)
+		}
+	}
+}
+
+func TestCollapseResponsesStream_ExactEventLimit(t *testing.T) {
+	body := nearLimitResponseEvent(maxSSEEventBytes)
+	response, err := collapseResponsesStream(io.MultiReader(strings.NewReader(body+"\r\n\r"), strings.NewReader("\n")))
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	_, err = collapseResponsesStream(strings.NewReader(nearLimitResponseEvent(maxSSEEventBytes+1) + "\n\n"))
+	require.ErrorContains(t, err, "response stream event exceeds size limit")
+}
+
+func TestCollapseResponsesStream_OneByteReads(t *testing.T) {
+	body := "event: response.completed\r\ndata: {\"type\":\"response.completed\",\r\ndata: \"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\r\n\r\n"
+	response, err := collapseResponsesStream(iotest.OneByteReader(strings.NewReader(body)))
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	assert.Equal(t, "resp_1", response.ID)
+}
+
+func TestCollapseResponsesStream_LineEndings(t *testing.T) {
+	terminal := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"bare CR", "data: {\"type\":\"response.created\"}\r\r" + terminal + "\r\r"},
+		{"mixed LF CR", "data: {\"type\":\"response.created\"}\n\r" + terminal + "\r\n\r"},
+		{"multiline bare CR", strings.ReplaceAll(terminal, ",\"response\":", ",\rdata: \"response\":") + "\r\r"},
+		{"bare CR at EOF", terminal + "\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response, err := collapseResponsesStream(iotest.OneByteReader(strings.NewReader(tc.body)))
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
+}
+
+type unexpectedStreamRead struct{ reads int }
+
+func (r *unexpectedStreamRead) Read([]byte) (int, error) {
+	r.reads++
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestCollapseResponsesStream_TerminalBlankLineWithoutEOF(t *testing.T) {
+	terminal := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}"
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+	}{
+		{"bare CR", []string{terminal + "\r\r"}},
+		{"mixed LF CR", []string{terminal + "\n\r"}},
+		{"LF control", []string{terminal + "\n\n"}},
+		{"split CRLF after data", []string{terminal + "\r", "\n\r\n"}},
+		{"split CRLF at terminal blank", []string{terminal + "\r\n\r"}},
+		{"split CRLF at earlier blank", []string{"data: {\"type\":\"response.created\"}\r\n\r", "\n" + terminal + "\r\r"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readers := make([]io.Reader, 0, len(tc.chunks)+1)
+			for _, chunk := range tc.chunks {
+				readers = append(readers, strings.NewReader(chunk))
+			}
+			// A complete terminal event must not read again, even when the
+			// server keeps the connection open instead of returning EOF.
+			extra := &unexpectedStreamRead{}
+			readers = append(readers, extra)
+			response, err := collapseResponsesStream(io.MultiReader(readers...))
+			assert.Zero(t, extra.reads, "read after a complete terminal event")
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			assert.Equal(t, "resp_1", response.ID)
+		})
+	}
+}
+
+func TestResponses_TerminalBareCRBeforeUpstreamCloses(t *testing.T) {
+	const body = "data: {\"type\":\"response.created\"}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\r"
+	srv, _ := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, err := io.WriteString(w, body)
+		assert.NoError(t, err)
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		// Keep the upstream open after its terminal event until the client
+		// closes the body or its deadline fires.
+		<-r.Context().Done()
+	})
+	provider := newTestProvider("token", srv.URL, srv.Client(), llmclient.Hooks{})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	response, err := provider.Responses(ctx, &core.ResponsesRequest{Model: "gpt-5.6-terra", Input: "hi"})
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	assert.Equal(t, "resp_1", response.ID)
+	assert.NoError(t, ctx.Err(), "terminal event should return without waiting for the upstream to close")
 }
