@@ -54,6 +54,11 @@ func convertChatStream(body io.ReadCloser, out *io.PipeWriter, model string, inc
 				return
 			}
 			data.Reset()
+			// message-end carries the outcome and usage. Do not wait for
+			// transport EOF (or turn a later read error into a second outcome).
+			if state.finished {
+				break
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "data:") {
@@ -63,17 +68,19 @@ func convertChatStream(body io.ReadCloser, out *io.PipeWriter, model string, inc
 			data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
 		}
 	}
-	if data.Len() > 0 {
-		if err := state.consume(out, data.String()); err != nil {
-			closeStreamWithError(out, err)
+	if !state.finished {
+		if data.Len() > 0 {
+			if err := state.consume(out, data.String()); err != nil {
+				closeStreamWithError(out, err)
+				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			closeStreamWithError(out, core.NewProviderError(
+				"cohere", 502, "failed to read Cohere stream", err,
+			))
 			return
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		closeStreamWithError(out, core.NewProviderError(
-			"cohere", 502, "failed to read Cohere stream", err,
-		))
-		return
 	}
 	if !state.finished {
 		if err := writeStreamError(out, "Cohere stream ended before message-end"); err != nil {
