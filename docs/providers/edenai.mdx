@@ -63,9 +63,8 @@ dashboard instead of using env vars.
 ## Models
 
 GoModel discovers Eden's catalog from Eden's own `GET /v3/models` on startup
-and on every registry refresh. **There is no built-in model list**: a model
-Eden adds is routable as soon as the catalog refreshes, with no GoModel
-upgrade and no configuration change.
+and on every registry refresh. Newly listed models become routable on refresh
+unless you have pinned a subset.
 
 Model IDs use `provider/model` notation and are forwarded unchanged:
 
@@ -95,6 +94,7 @@ the router, filters, and cost strategies use:
 | `capabilities.supports_*` | capabilities, with the prefix stripped (`reasoning`, `function_calling`, `prompt_caching`, …) |
 | `capabilities.input_modalities` | `vision` / `audio` / `video` capabilities |
 | `capabilities.output_modalities` | modes and categories |
+| `mode: evaluation` | utility model for Decisions, even with text output |
 | `pricing` | per-model pricing (see below) |
 
 Output modalities also decide what GoModel advertises: a model whose only
@@ -196,6 +196,10 @@ unknown top-level JSON fields on chat requests, so these reach Eden unchanged:
 For text classification, add a model from [Eden AI's decision catalog](https://www.edenai.co/docs/v3/llms/decisions)
 to `EDENAI_MODELS`. This setting selects the full list of models to serve,
 so include any chat or embedding models you want to keep.
+
+GoModel uses Eden's `mode` to distinguish decision models from chat models.
+When the catalog omits `mode`, GoModel recognizes known decision aliases and
+provider IDs by exact match. This does not add them to the discovered list.
 
 ```bash
 EDENAI_MODELS=openai/gpt-4,jev-latest,azure/microsoft-decision-1@eu

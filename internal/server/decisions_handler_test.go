@@ -681,11 +681,27 @@ func TestDecisions_RecordsOpenRoutersReportedCost(t *testing.T) {
 }
 
 func TestDecisions_EdenAIAlias(t *testing.T) {
-	const model = "azure/microsoft-decision-1@eu"
+	for _, model := range []string{
+		"azure/microsoft-decision-1@eu", // configured but absent from /models
+		"vertex/gemini-decision-2@eu",
+		"jev-latest",
+		"new-evaluator",
+	} {
+		t.Run(model, func(t *testing.T) { testEdenAIDecisionAlias(t, model) })
+	}
+}
+
+func testEdenAIDecisionAlias(t *testing.T, model string) {
+	t.Helper()
 	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/v3/models": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"data":[{"id":"chat-model","capabilities":{"output_modalities":["text"]}}]}`)
+			_, _ = io.WriteString(w, `{"data":[
+				{"id":"chat-model","capabilities":{"output_modalities":["text"]}},
+				{"id":"vertex/gemini-decision-2@eu","capabilities":{"output_modalities":["text"]}},
+				{"id":"jev-latest","capabilities":{"output_modalities":["text"]}},
+				{"id":"new-evaluator","mode":"evaluation","capabilities":{"output_modalities":["text"]}}
+			]}`)
 		},
 		"/v3/alpha/decisions": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
