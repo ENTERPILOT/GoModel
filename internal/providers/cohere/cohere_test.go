@@ -327,6 +327,90 @@ func TestStreamMessageEndDoesNotWaitForUpstreamEOF(t *testing.T) {
 	}
 }
 
+func TestStreamMessageEndAtTransportBoundary(t *testing.T) {
+	const complete = `data: {"type":"message-end","delta":{"finish_reason":"COMPLETE","usage":{"tokens":{"input_tokens":8,"output_tokens":3}}}}`
+	const failed = `data: {"type":"message-end","delta":{"finish_reason":"ERROR","error":"capacity exhausted"}}`
+	for _, tt := range []struct {
+		name, terminal string
+		truncated      bool
+		wantError      string
+	}{
+		{"undelimited_success_read_error", complete + "\n", true, "failed to read Cohere stream"},
+		{"undelimited_failure_read_error", failed + "\n", true, "failed to read Cohere stream"},
+		{"partial_json_read_error", complete[:len(complete)-1], true, "failed to read Cohere stream"},
+		{"undelimited_clean_eof", complete + "\n", false, ""},
+		{"undelimited_failure_clean_eof", failed, false, "capacity exhausted"},
+		{"framed_success_read_error", complete + "\n\n", true, ""},
+		{"framed_failure_read_error", failed + "\n\n", true, "capacity exhausted"},
+	} {
+		for _, responses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/responses=%t", tt.name, responses), func(t *testing.T) {
+				payload := sseBody(
+					`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`, "",
+					`data: {"type":"content-delta","delta":{"message":{"content":{"text":"Hello"}}}}`, "",
+					tt.terminal,
+				)
+				server, _ := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if tt.truncated {
+						// A short HTTP body produces io.ErrUnexpectedEOF rather
+						// than a successful EOF even when the JSON is complete.
+						w.Header().Set("Content-Length", strconv.Itoa(len(payload)+1))
+					}
+					_, _ = io.WriteString(w, payload)
+					assert.NoError(t, http.NewResponseController(w).Flush())
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+				var stream io.ReadCloser
+				var err error
+				if responses {
+					stream, err = provider.StreamResponses(core.WithEnforceReturningUsageData(ctx, true), &core.ResponsesRequest{Model: "command-a", Input: "hello"})
+				} else {
+					stream, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{
+						Model: "command-a", Messages: []core.Message{{Role: "user", Content: "hello"}},
+						StreamOptions: &core.StreamOptions{IncludeUsage: true},
+					})
+				}
+				require.NoError(t, err)
+				defer stream.Close()
+				body, err := io.ReadAll(stream)
+				require.NoError(t, err)
+				output := string(body)
+				assert.Contains(t, output, "Hello")
+				assert.Equal(t, 1, strings.Count(output, "data: [DONE]"))
+				if tt.wantError != "" {
+					assert.Contains(t, output, tt.wantError)
+					if tt.wantError != "capacity exhausted" {
+						assert.NotContains(t, output, "capacity exhausted")
+					}
+					if responses {
+						assert.Equal(t, 1, strings.Count(output, "event: response.failed"))
+						assert.NotContains(t, output, "event: response.completed")
+						assert.NotContains(t, output, `"input_tokens":8`)
+					} else {
+						assert.Equal(t, 1, strings.Count(output, `"type":"provider_error"`))
+						assert.NotContains(t, output, `"finish_reason":"stop"`)
+						assert.NotContains(t, output, `"prompt_tokens":8`)
+					}
+				} else {
+					assert.NotContains(t, output, "failed to read Cohere stream")
+					if responses {
+						assert.Equal(t, 1, strings.Count(output, "event: response.completed"))
+						assert.NotContains(t, output, "event: response.failed")
+						assert.Contains(t, output, `"input_tokens":8`)
+					} else {
+						assert.Equal(t, 1, strings.Count(output, `"finish_reason":"stop"`))
+						assert.Contains(t, output, `"prompt_tokens":8`)
+						assert.NotContains(t, output, `"type":"provider_error"`)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestStreamChatCompletionKeepsLengthFinishAfterToolCall(t *testing.T) {
 	server, _ := providertest.SSEServer(t, sseBody(
 		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,

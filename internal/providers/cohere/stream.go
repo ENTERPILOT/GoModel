@@ -69,17 +69,21 @@ func convertChatStream(body io.ReadCloser, out *io.PipeWriter, model string, inc
 		}
 	}
 	if !state.finished {
-		if data.Len() > 0 {
-			if err := state.consume(out, data.String()); err != nil {
-				closeStreamWithError(out, err)
-				return
-			}
-		}
+		// A non-EOF read error means the pending SSE event was never
+		// dispatched. Do not publish its finish/usage (or provider error)
+		// before reporting the transport failure. Only clean EOF retains
+		// the existing tolerance for a final event without a blank line.
 		if err := scanner.Err(); err != nil {
 			closeStreamWithError(out, core.NewProviderError(
 				"cohere", 502, "failed to read Cohere stream", err,
 			))
 			return
+		}
+		if data.Len() > 0 {
+			if err := state.consume(out, data.String()); err != nil {
+				closeStreamWithError(out, err)
+				return
+			}
 		}
 	}
 	if !state.finished {
