@@ -112,10 +112,16 @@ func convertResponsesContentParts(parts []any) (any, bool) {
 			if !ok {
 				return nil, false
 			}
+			// Responses carries detail on the part; chat nests it under image_url.
+			partKeys := []string{"type", "image_url"}
+			if detail, ok := partMap["detail"].(string); ok && imageURL.Detail == "" {
+				imageURL.Detail = strings.TrimSpace(detail)
+				partKeys = append(partKeys, "detail")
+			}
 			typedParts = append(typedParts, core.ContentPart{
 				Type:        "image_url",
 				ImageURL:    imageURL,
-				ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(partMap, "type", "image_url")),
+				ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(partMap, partKeys...)),
 			})
 		case "input_audio":
 			inputAudio, ok := normalizeResponsesInputAudioForChat(partMap["input_audio"])

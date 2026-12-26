@@ -406,7 +406,16 @@ func convertResponsesInputElement(item core.ResponsesInputElement, index int, to
 		if callID == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
 		}
-		content, err := stringifyResponsesInputValueWithError(item.Output)
+		var output any = item.Output
+		if item.OutputIsArray {
+			var parts []any
+			if err := json.Unmarshal([]byte(item.Output), &parts); err == nil {
+				if content, ok := responsesToolOutputParts(parts); ok {
+					output = content
+				}
+			}
+		}
+		content, err := responsesToolOutputContent(output)
 		if err != nil {
 			return core.Message{}, "", core.NewInvalidRequestError(
 				fmt.Sprintf("invalid responses input item at index %d: function_call_output.output must be JSON-serializable", index),
@@ -474,7 +483,20 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 		if callID == "" {
 			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
 		}
-		content, err := stringifyResponsesInputValueWithError(item["output"])
+		output := item["output"]
+		if typed, ok := output.([]map[string]any); ok {
+			parts := make([]any, len(typed))
+			for i, part := range typed {
+				parts[i] = part
+			}
+			output = parts
+		}
+		if parts, ok := output.([]any); ok {
+			if content, ok := responsesToolOutputParts(parts); ok {
+				output = content
+			}
+		}
+		content, err := responsesToolOutputContent(output)
 		if err != nil {
 			return core.Message{}, "", core.NewInvalidRequestError(
 				fmt.Sprintf("invalid responses input item at index %d: function_call_output.output must be JSON-serializable", index),
@@ -604,6 +626,33 @@ func firstNonEmptyString(item map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// responsesToolOutputParts converts a function_call_output array made only of
+// input_text, input_image and input_file parts into chat content, so images and
+// files reach the model as such. Any other array is plain tool data.
+func responsesToolOutputParts(parts []any) (core.MessageContent, bool) {
+	for _, part := range parts {
+		partMap, ok := part.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		switch partMap["type"] {
+		case "input_text", "input_image", "input_file":
+		default:
+			return nil, false
+		}
+	}
+	return ConvertResponsesContentToChatContent(parts)
+}
+
+// responsesToolOutputContent keeps converted content parts and serializes any
+// other tool output to a string.
+func responsesToolOutputContent(output any) (core.MessageContent, error) {
+	if parts, ok := output.([]core.ContentPart); ok {
+		return parts, nil
+	}
+	return stringifyResponsesInputValueWithError(output)
 }
 
 func stringifyResponsesInputValue(value any) string {

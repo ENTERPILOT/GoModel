@@ -230,6 +230,7 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 		}
 		if v, ok := raw["output"]; ok {
 			e.Output = stringifyRawValue(v)
+			e.OutputIsArray = bytes.HasPrefix(bytes.TrimSpace(v), []byte("["))
 		}
 	case "", "message":
 		if v, ok := raw["role"]; ok {
@@ -293,15 +294,20 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 			Status:    e.Status,
 		}, e.ExtraFields)
 	case "function_call_output":
+		// Content parts stay an array, so saved history replays them as media.
+		var output any = e.Output
+		if e.OutputIsArray && isContentPartArray(e.Output) {
+			output = json.RawMessage(e.Output)
+		}
 		return marshalWithUnknownJSONFields(struct {
 			Type   string `json:"type"`
 			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output"`
+			Output any    `json:"output"`
 			Status string `json:"status,omitempty"`
 		}{
 			Type:   "function_call_output",
 			CallID: e.CallID,
-			Output: e.Output,
+			Output: output,
 			Status: e.Status,
 		}, e.ExtraFields)
 	case "", "message":
@@ -408,6 +414,25 @@ func ResponsesBlocksFromContentParts(parts []ContentPart) []any {
 // value so stored Raw fields stay independent of the decoder's backing buffer.
 func cloneRawMessage(data []byte) json.RawMessage {
 	return CloneRawJSON(bytes.TrimSpace(data))
+}
+
+// isContentPartArray reports whether s is a JSON array made only of input_text,
+// input_image and input_file parts.
+func isContentPartArray(s string) bool {
+	var parts []struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal([]byte(s), &parts); err != nil || len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		switch part.Type {
+		case "input_text", "input_image", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // stringifyRawValue converts a json.RawMessage to a string.
