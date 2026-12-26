@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -62,7 +63,7 @@ func TestBudgetEnforcementSQLite_E2E(t *testing.T) {
 	require.Equal(t, http.StatusOK, firstResp.StatusCode)
 	closeBody(firstResp)
 
-	waitForBudgetSpent(t, fixture.budgetService, "/team/sqlite", sqliteBudgetAmount)
+	waitForBudgetExhausted(t, fixture.budgetService, "/team/sqlite")
 
 	secondResp := sendBudgetChatRequest(t, ts.URL, "budget sqlite second", "budget-sqlite-second", "/team/sqlite/app")
 	defer closeBody(secondResp)
@@ -185,16 +186,17 @@ func (f *budgetE2EFixture) close(t *testing.T) {
 	require.NoError(t, f.closeErr)
 }
 
-func waitForBudgetSpent(t *testing.T, service *budget.Service, userPath string, amount float64) {
+// waitForBudgetExhausted waits until admission rejects userPath: the usage has
+// to be flushed, and the spend admission read for the first request has to
+// lapse (budget.SpendCacheTTL).
+func waitForBudgetExhausted(t *testing.T, service *budget.Service, userPath string) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
-		statuses, err := service.Statuses(context.Background(), time.Now().UTC())
-		if err != nil || len(statuses) != 1 {
-			return false
-		}
-		return statuses[0].Budget.Subject == userPath && statuses[0].HasUsage && statuses[0].Spent > amount
-	}, 2*time.Second, 20*time.Millisecond)
+		err := service.Check(context.Background(), budget.Subjects{UserPath: userPath}, time.Now().UTC())
+		_, exceeded := errors.AsType[*budget.ExceededError](err)
+		return exceeded
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 func sendBudgetChatRequest(t *testing.T, serverURL, message, requestID, userPath string) *http.Response {
