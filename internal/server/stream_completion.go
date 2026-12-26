@@ -15,14 +15,13 @@ import (
 )
 
 const (
-	// maxGuardLineBytes caps how much of one SSE line the completion guard
-	// parses as JSON.
+	// maxGuardLineBytes caps JSON parsing of a chat SSE line and retained
+	// buffer capacity between Responses events.
 	maxGuardLineBytes = 64 * 1024
 	// defaultGuardLineCap is the initial pooled line buffer capacity.
 	defaultGuardLineCap = 4 * 1024
-	// guardEdgeBytes is how much of each end of a longer line is kept to
-	// classify it: a large final chat chunk or a response.completed event
-	// that carries the whole response.
+	// guardEdgeBytes is how much of each end of a longer chat line is kept
+	// for its existing completion heuristic.
 	guardEdgeBytes = 4 * 1024
 )
 
@@ -33,12 +32,11 @@ var completionGuardLinePool = sync.Pool{
 	},
 }
 
-// Terminal markers of a payload too long to parse. Quotes escaped inside
+// Terminal markers of a chat payload too long to parse. Quotes escaped inside
 // string content never match them.
 var (
-	longInBandError       = regexp.MustCompile(`^\{\s*"error"\s*:\s*\{`)
-	longChatTerminal      = regexp.MustCompile(`"finish_reason"\s*:\s*"`)
-	longResponsesTerminal = regexp.MustCompile(`"type"\s*:\s*"(?:response\.(?:completed|incomplete|failed|done)|error)"`)
+	longInBandError  = regexp.MustCompile(`^\{\s*"error"\s*:\s*\{`)
+	longChatTerminal = regexp.MustCompile(`"finish_reason"\s*:\s*"`)
 )
 
 type streamKind int
@@ -78,15 +76,22 @@ func guardStreamCompletion(path string, stream io.ReadCloser) io.ReadCloser {
 type completionGuard struct {
 	io.ReadCloser
 	kind streamKind
-	// line holds the current line, or only its first guardEdgeBytes once
-	// longLine is set; tail then holds its last guardEdgeBytes.
+	// line holds the current line, or the first guardEdgeBytes for a long
+	// chat line (tail holds its last guardEdgeBytes). Over-limit Responses
+	// lines are discarded from classification.
 	line       []byte
 	linePooled *[]byte
 	tail       []byte
 	longLine   bool
-	completed  bool
-	errEvent   []byte
-	endErr     error
+	// Responses data fields are joined until the event boundary, with the
+	// existing shared SSE observer limit. Unlike chat's long-line heuristic,
+	// a Responses event is classified only after complete JSON validation.
+	responseData    []byte
+	responseHasData bool
+	responseLong    bool
+	completed       bool
+	errEvent        []byte
+	endErr          error
 }
 
 func (g *completionGuard) ensureLineBuffer() {
@@ -111,6 +116,7 @@ func (g *completionGuard) releaseBuffers() {
 	}
 	g.line = nil
 	g.tail = nil
+	g.responseData = nil
 }
 
 func (g *completionGuard) Close() error {
@@ -137,6 +143,9 @@ func (g *completionGuard) Read(p []byte) (int, error) {
 	}
 	// A final line without its newline still counts.
 	g.classifyLine()
+	if g.kind == responsesStream && !g.completed {
+		g.classifyResponsesEvent()
+	}
 	g.releaseBuffers()
 	if g.completed {
 		return n, err
@@ -161,16 +170,28 @@ func (g *completionGuard) observe(chunk []byte) {
 
 func (g *completionGuard) appendLine(part []byte) {
 	if g.longLine {
-		g.keepTail(part)
+		if g.kind != responsesStream {
+			g.keepTail(part)
+		}
 		return
 	}
 	g.ensureLineBuffer()
-	if len(g.line)+len(part) <= maxGuardLineBytes {
+	limit := maxGuardLineBytes
+	if g.kind == responsesStream {
+		limit = streaming.MaxObservedEventBytes
+	}
+	if len(part) <= limit-len(g.line) {
 		g.line = append(g.line, part...)
 		return
 	}
-	// Too long to parse: keep only its first and last guardEdgeBytes.
 	g.longLine = true
+	if g.kind == responsesStream {
+		// An over-limit Responses event cannot serve as a verified terminal
+		// event. Ignore its remaining fields, but allow later events.
+		g.line = nil
+		return
+	}
+	// Too long to parse: keep only its first and last guardEdgeBytes.
 	g.tail = append(g.tail[:0], g.line...)
 	g.keepTail(part)
 	if len(g.line) < guardEdgeBytes {
@@ -189,6 +210,13 @@ func (g *completionGuard) keepTail(part []byte) {
 func (g *completionGuard) classifyLine() {
 	head, tail, long := g.line, g.tail, g.longLine
 	g.line, g.tail, g.longLine = g.line[:0], g.tail[:0], false
+	if g.kind == responsesStream {
+		g.observeResponsesLine(head, long)
+		if cap(g.line) > maxGuardLineBytes {
+			g.line = nil
+		}
+		return
+	}
 	payload, ok := bytes.CutPrefix(bytes.TrimSpace(head), []byte("data:"))
 	if !ok {
 		return
@@ -199,6 +227,55 @@ func (g *completionGuard) classifyLine() {
 	} else {
 		g.completed = isTerminalPayload(g.kind, payload)
 	}
+	if g.completed {
+		g.releaseBuffers()
+	}
+}
+
+// observeResponsesLine preserves an event's data fields until the blank line
+// (or EOF), so neither partial JSON nor a terminal-looking first line can
+// misclassify a multiline Responses event.
+func (g *completionGuard) observeResponsesLine(line []byte, long bool) {
+	if long {
+		g.responseLong = true
+		g.responseData = nil
+		return
+	}
+	if len(bytes.TrimSuffix(line, []byte("\r"))) == 0 {
+		g.classifyResponsesEvent()
+		return
+	}
+	payload, ok := streaming.ParseDataLine(line)
+	if !ok || g.responseLong {
+		return
+	}
+	separator := 0
+	if g.responseHasData {
+		separator = 1
+	}
+	if len(payload) > streaming.MaxObservedEventBytes-len(g.responseData)-separator {
+		g.responseLong = true
+		g.responseData = nil
+		return
+	}
+	if separator > 0 {
+		g.responseData = append(g.responseData, '\n')
+	}
+	g.responseHasData = true
+	g.responseData = append(g.responseData, payload...)
+}
+
+func (g *completionGuard) classifyResponsesEvent() {
+	if !g.responseLong && g.responseHasData {
+		payload := bytes.Trim(g.responseData, " \t\r\n")
+		g.completed = isTerminalPayload(g.kind, payload)
+	}
+	if cap(g.responseData) > maxGuardLineBytes {
+		g.responseData = nil
+	} else {
+		g.responseData = g.responseData[:0]
+	}
+	g.responseHasData, g.responseLong = false, false
 	if g.completed {
 		g.releaseBuffers()
 	}
@@ -337,8 +414,6 @@ func isTerminalLongPayload(kind streamKind, head, tail []byte) bool {
 	switch kind {
 	case chatStream:
 		return longChatTerminal.Match(tail)
-	case responsesStream:
-		return longResponsesTerminal.Match(head)
 	}
 	return false
 }

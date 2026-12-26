@@ -11,6 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/openai"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
@@ -63,6 +67,8 @@ func TestGuardStreamCompletion_CompleteStreamsPassThrough(t *testing.T) {
 		{name: "chat in-band error", path: "/v1/chat/completions", body: "data: {\"error\":{\"message\":\"boom\"}}\n\n"},
 		{name: "chat DONE at EOF without newline", path: "/v1/chat/completions", body: "data: [DONE]"},
 		{name: "responses completed", path: "/v1/responses", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"},
+		{name: "responses joined data", path: "/v1/responses", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{}}\n\n"},
+		{name: "responses joined data at EOF", path: "/v1/responses", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":{}}"},
 		{name: "responses incomplete", path: "/v1/responses", body: "event: response.incomplete\r\ndata: {\"type\":\"response.incomplete\"}\r\n\r\n"},
 		{name: "messages stop", path: "/v1/messages", body: "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
 		{name: "base path prefix", path: "/g/v1/chat/completions", body: "data: [DONE]\n\n"},
@@ -122,6 +128,14 @@ func TestGuardStreamCompletion_TruncatedStreamsEndWithErrorEvent(t *testing.T) {
 			name:      "finish_reason null is not terminal",
 			path:      "/v1/chat/completions",
 			chunks:    []string{"data: {\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n"},
+			readErr:   io.EOF,
+			wantErr:   io.ErrUnexpectedEOF,
+			wantEvent: "\"code\":\"stream_incomplete\"",
+		},
+		{
+			name:      "responses terminal-looking first line of invalid event",
+			path:      "/v1/responses",
+			chunks:    []string{"data: {\"type\":\"response.completed\"}\ndata: invalid\n\n"},
 			readErr:   io.EOF,
 			wantErr:   io.ErrUnexpectedEOF,
 			wantEvent: "\"code\":\"stream_incomplete\"",
@@ -234,6 +248,27 @@ func TestGuardStreamCompletion_LargeEvents(t *testing.T) {
 			complete: true,
 		},
 		{
+			name: "responses long nonterminal with nested completion marker",
+			path: "/v1/responses",
+			body: "data: {\"type\":\"response.created\",\"metadata\":{\"type\":\"response.completed\"},\"padding\":\"" + large + "\"}\n\n",
+		},
+		{
+			name: "responses long truncated multiline terminal",
+			path: "/v1/responses",
+			body: "data: {\"type\":\ndata: \"response.completed\",\"response\":{\"output\":\"" + large,
+		},
+		{
+			name: "responses long truncated single line terminal",
+			path: "/v1/responses",
+			body: "data: {\"type\":\"response.completed\",\"response\":{\"output\":\"" + large,
+		},
+		{
+			name:     "responses completed with large multiline payload",
+			path:     "/v1/responses",
+			body:     "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"output\":\"" + large + "\"}}\n\n",
+			complete: true,
+		},
+		{
 			name:     "in-band error with a long message",
 			path:     "/v1/chat/completions",
 			body:     "data: {\"error\":{\"message\":\"" + large + "\"}}\n\n",
@@ -335,4 +370,57 @@ func BenchmarkStreamCompletionGuard(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Native Responses adapters synthesize [DONE] before the server's completion
+// guard. A truncated terminal JSON event must not be converted to success.
+func TestGuardStreamCompletion_NativeResponsesMalformedTerminal(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		complete bool
+	}{
+		{name: "truncated terminal JSON", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\""},
+		{name: "truncated terminal with separator", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":\n\n"},
+		{name: "nonterminal with terminal type in metadata", body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"metadata\":{\"type\":\"response.completed\"}}}\n\n"},
+		{name: "valid completed JSON", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
+		{name: "valid multiline terminal", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp_1\"}}\n\n", complete: true},
+		{name: "Unicode whitespace", body: "data: \u00a0{\"type\":\"response.completed\"}\n\n"},
+		{name: "control whitespace", body: "data: {\"type\":\"response.completed\"}\v\n\n"},
+		{name: "valid JSON line followed by invalid data", body: "data: {\"type\":\"response.completed\"}\ndata: invalid\n\n"},
+		{name: "truncated multiline terminal", body: "data: {\"type\":\"response.completed\",\ndata: \"response\":\n\n"},
+		{name: "valid spaced completed JSON", body: "event: response.completed\ndata: {\"type\" : \"response.completed\", \"response\" : {\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n", complete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream, _ := providertest.SSEServer(t, tt.body)
+			provider := openai.NewCompatibleProvider("test-key", providers.ProviderOptions{HTTPClient: upstream.Client()}, openai.CompatibleProviderConfig{ProviderName: "test-provider", BaseURL: upstream.URL})
+			body, err := provider.StreamResponses(context.Background(), &core.ResponsesRequest{Model: "test-model", Input: "Hello"})
+			require.NoError(t, err)
+			defer func() { _ = body.Close() }()
+			got, err := readGuarded(t, "/v1/responses", body)
+			require.True(t, strings.HasPrefix(got, tt.body))
+			if tt.complete {
+				require.NoError(t, err)
+				assert.Equal(t, tt.body+"data: [DONE]\n\n", got)
+				return
+			}
+			require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+			assert.Contains(t, got, "stream_incomplete")
+			assert.NotContains(t, got, "data: [DONE]")
+		})
+	}
+}
+
+func TestGuardStreamCompletion_ResetsOversizedResponsesEvent(t *testing.T) {
+	guard := &completionGuard{kind: responsesStream, responseData: make([]byte, streaming.MaxObservedEventBytes-1), responseHasData: true}
+	guard.observeResponsesLine([]byte("data: x"), false)
+	require.Empty(t, guard.responseData)
+	require.False(t, guard.completed)
+	guard.observeResponsesLine(nil, false)
+	require.False(t, guard.completed)
+	// An explicit terminal marker after the oversized event is still valid.
+	guard.observeResponsesLine([]byte("data: [DONE]"), false)
+	guard.observeResponsesLine(nil, false)
+	require.True(t, guard.completed)
 }
