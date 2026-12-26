@@ -30,7 +30,7 @@ func FromChatResponse(resp *core.ChatResponse) (*pluginapi.Completion, error) {
 			return nil, fmt.Errorf("exchange: choice %d: %w", i, err)
 		}
 		msg := pluginapi.Message{ID: choiceKey(i), Role: pluginapi.RoleAssistant}
-		msg.Parts = reasoningParts(ch.Message.ExtraFields, parts)
+		msg.Parts = reasoningParts(chatReasoning(ch.Message.ExtraFields), parts)
 		if refusal := lookupString(ch.Message.ExtraFields, "refusal"); refusal != "" {
 			msg.Parts = append(msg.Parts, pluginapi.Part{Kind: pluginapi.PartRefusal, Text: refusal})
 		}
@@ -89,7 +89,7 @@ func ApplyToChatResponse(original *core.ChatResponse, c *pluginapi.Completion) (
 			}
 			target.Message.Content = rewritten
 		}
-		fields, err := patchChatReasoning(target.Message.ExtraFields, unified.Message)
+		fields, err := patchChatReasoning(target.Message.ExtraFields, unified.Message, chatReasoning(target.Message.ExtraFields))
 		if err != nil {
 			return nil, fmt.Errorf("exchange: choice %d: %w", idx, err)
 		}

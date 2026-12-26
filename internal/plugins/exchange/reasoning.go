@@ -35,10 +35,23 @@ func chatReasoning(fields core.UnknownJSONFields) []chatReasoningText {
 	return out
 }
 
+// chatRequestReasoning also projects Cohere's replayed assistant plan. It is
+// request-only and kept separate from reasoning aliases (even if the texts
+// match), so edits write back to the original vendor member. The prompt
+// chain can run before selecting a particular upstream/fallback provider.
+func chatRequestReasoning(m core.Message) []chatReasoningText {
+	texts := chatReasoning(m.ExtraFields)
+	if m.Role == string(pluginapi.RoleAssistant) {
+		if plan := lookupString(m.ExtraFields, "tool_plan"); plan != "" {
+			texts = append(texts, chatReasoningText{text: plan, members: []string{"tool_plan"}})
+		}
+	}
+	return texts
+}
+
 // reasoningParts prepends a reasoning part per reasoning text of the chat
 // message to parts: the unified message lists reasoning first.
-func reasoningParts(fields core.UnknownJSONFields, parts []pluginapi.Part) []pluginapi.Part {
-	texts := chatReasoning(fields)
+func reasoningParts(texts []chatReasoningText, parts []pluginapi.Part) []pluginapi.Part {
 	if len(texts) == 0 {
 		return parts
 	}
@@ -52,8 +65,7 @@ func reasoningParts(fields core.UnknownJSONFields, parts []pluginapi.Part) []plu
 // patchChatReasoning writes the reasoning parts of m back, in order, to the
 // members they were read from when a plugin changed them. Other fields stay
 // as they are.
-func patchChatReasoning(fields core.UnknownJSONFields, m pluginapi.Message) (core.UnknownJSONFields, error) {
-	texts := chatReasoning(fields)
+func patchChatReasoning(fields core.UnknownJSONFields, m pluginapi.Message, texts []chatReasoningText) (core.UnknownJSONFields, error) {
 	patch := map[string]json.RawMessage{}
 	i := 0
 	for _, part := range m.Parts {
