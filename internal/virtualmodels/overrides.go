@@ -106,7 +106,7 @@ func (s *snapshot) redirectOverridesFor(resolution *core.RequestModelResolution,
 	if len(resolution.VirtualModelPath) > 0 && attempt.QualifiedModel() == resolution.ResolvedSelector.QualifiedModel() {
 		chain = s.routeChain(resolution.VirtualModelPath)
 	} else if redirect, ok := s.findRedirect(resolution.Requested.Model, userPath, true); ok {
-		if path, found := s.pathChain(redirect, attempt, nil); found {
+		if path, found := s.pathChain(redirect, attempt, userPath, nil); found {
 			chain = path
 		} else {
 			chain = []*redirectEntry{redirect}
@@ -198,7 +198,7 @@ func (s *snapshot) routeChain(path []string) []*redirectEntry {
 // path outermost first. found is false when no target leads to attempt.
 // When several paths lead to the same concrete model, the first declared one
 // decides: a failover leg carries only its concrete model, not a path to it.
-func (s *snapshot) pathChain(entry *redirectEntry, attempt core.ModelSelector, above []*redirectEntry) (chain []*redirectEntry, found bool) {
+func (s *snapshot) pathChain(entry *redirectEntry, attempt core.ModelSelector, userPath string, above []*redirectEntry) (chain []*redirectEntry, found bool) {
 	here := append(slices.Clone(above), entry)
 	for _, target := range entry.targets {
 		inner, chained := s.chained(entry.vm.Source, target)
@@ -208,10 +208,10 @@ func (s *snapshot) pathChain(entry *redirectEntry, attempt core.ModelSelector, a
 			}
 			continue
 		}
-		if !inner.vm.Enabled {
+		if !inner.vm.Enabled || !userPathAllowed(userPath, inner.vm.UserPaths) {
 			continue
 		}
-		if chain, found := s.pathChain(inner, attempt, here); found {
+		if chain, found := s.pathChain(inner, attempt, userPath, here); found {
 			return chain, true
 		}
 	}

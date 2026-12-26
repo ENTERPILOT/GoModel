@@ -60,7 +60,10 @@ na cały timeout.
 
 **Retry** są uruchamiane przy błędach transportu (odmowa połączenia, resety, błędy
 DNS) oraz domyślnie przy odpowiedziach `429`, `502`, `503`, `504`, `522` i `524`. Inne statusy –
-w tym `500` – są zwracane do wywołującego bez ponawiania. Poniższe ścieżki
+w tym `500` – są zwracane do wywołującego bez ponawiania. Model wirtualny lub
+polityka modelu może
+[zmienić ponawianie dla poszczególnych statusów](/pl/features/virtual-models#ustawianie-reguł-ponawiania-dla-statusów),
+w tym wyłączyć je dla statusu, który normalnie byłby ponawiany. Poniższe ścieżki
 ponawiają rzadziej, niż sugeruje tabela:
 
 - **Lokalne timeouty klienta HTTP** zwracają błąd od razu, bez ponawiania. Wygaśnięcie

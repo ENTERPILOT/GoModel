@@ -34,9 +34,12 @@ import {
   moveFormTarget,
   normalizeUserPaths,
   parseParamsJSON,
+  defaultRetryRuleFormRow,
   removePrimaryTarget as removePrimaryTargetPure,
+  retryRuleFormRows,
   virtualModelTargetOptions,
   vmFormParamsValid,
+  vmFormRetryRulesValid,
   vmFormTimeoutsValid,
   vmFormPopulatedTargetCount,
   vmFormTargetCount,
@@ -92,6 +95,20 @@ class VirtualModelEditorStore {
 
   removePrimaryTarget() {
     removePrimaryTargetPure(this.vmForm);
+  }
+
+  addVmRetryRule() {
+    if (!Array.isArray(this.vmForm.retry_rules)) {
+      this.vmForm.retry_rules = [];
+    }
+    this.vmForm.retry_rules.push(defaultRetryRuleFormRow());
+  }
+
+  removeVmRetryRule(index) {
+    if (!Array.isArray(this.vmForm.retry_rules)) {
+      return;
+    }
+    this.vmForm.retry_rules.splice(index, 1);
   }
 
   // vmTargetCount feeds the drag handle: the handle shows only when there is
@@ -347,6 +364,7 @@ class VirtualModelEditorStore {
       slowdown: alias.slowdown ?? "",
       timeout: alias.timeout ?? "",
       response_header_timeout: alias.response_header_timeout ?? "",
+      retry_rules: retryRuleFormRows(alias.retry_rules),
       reasoning_effort: alias.reasoning_effort || "",
       params: formatParamsJSON(alias.params),
       default_params: formatParamsJSON(alias.default_params),
@@ -425,6 +443,7 @@ class VirtualModelEditorStore {
       slowdown: override && override.slowdown != null ? override.slowdown : "",
       timeout: (override && override.timeout) ?? "",
       response_header_timeout: (override && override.response_header_timeout) ?? "",
+      retry_rules: retryRuleFormRows(override && override.retry_rules),
       reasoning_effort: (override && override.reasoning_effort) || "",
       params: formatParamsJSON(override && override.params),
       default_params: formatParamsJSON(override && override.default_params),
@@ -492,6 +511,11 @@ class VirtualModelEditorStore {
 
     if (!vmFormTimeoutsValid(this.vmForm)) {
       this.vmFormError = m.models_timeout_invalid();
+      return;
+    }
+
+    if (!vmFormRetryRulesValid(this.vmForm)) {
+      this.vmFormError = m.models_retry_rules_invalid();
       return;
     }
 

@@ -76,11 +76,13 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 	var lastErr error
 	var lastStatusCode int
 	lastErrFromTransport := false
-	var nextWait time.Duration
-	maxAttempts := c.maxAttempts()
+	rules := c.retryRulesForContext(ctx)
+	budgets := newRetryBudgets(rules, c.maxAttempts())
+	maxAttempts := budgets.maxAttempts
 	if req.RawBodyReader != nil {
 		maxAttempts = 1
 	}
+	var nextWait time.Duration
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := c.waitForRetryAttempt(ctx, scope, nextWait); err != nil {
@@ -117,16 +119,25 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 				c.completeScope(scope, lastStatusCode, lastErr, lastErr)
 				return nil, lastErr
 			}
-			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, 0)
-			if !retry {
-				break
+			if budgets.allowGateway() {
+				wait, retry := c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, 0, 0)
+				if retry {
+					nextWait = wait
+					continue
+				}
 			}
-			nextWait = wait
-			continue
+			break
 		}
 
-		// Check for retryable status codes
-		if c.isRetryable(resp.StatusCode) {
+		// Check for retryable status codes. A configured rule decides both
+		// whether this status retries and how many times: max_retries 0
+		// disables retries even when the gateway policy would retry it.
+		rule, hasRule := ruleForStatus(rules, resp.StatusCode)
+		retryable := c.isRetryable(resp.StatusCode)
+		if hasRule {
+			retryable = rule.MaxRetries > 0
+		}
+		if retryable {
 			lastErr = attachResponseHeaders(core.ParseProviderError(c.config.ProviderName, resp.StatusCode, resp.Body, nil), resp.Header)
 			lastStatusCode = resp.StatusCode
 			lastErrFromTransport = false
@@ -135,12 +146,15 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 				c.completeScope(scope, lastStatusCode, lastErr, nil)
 				return nil, lastErr
 			}
-			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header))
-			if !retry {
-				break
+			baseDelay, budgeted := budgets.allowStatus(rule, hasRule)
+			if budgeted {
+				wait, retry := c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header), baseDelay)
+				if retry {
+					nextWait = wait
+					continue
+				}
 			}
-			nextWait = wait
-			continue
+			break
 		}
 
 		// Non-retryable error
@@ -158,10 +172,18 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (*Response, error) {
 			lastStatusCode = embedded.StatusCode
 			lastErrFromTransport = false
 			c.fireAttemptEnd(scope, attemptStarted, lastStatusCode, 0, false, lastErr)
-			if c.isRetryable(embedded.StatusCode) {
-				if wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(embedded.StatusCode, resp.Header)); retry {
-					nextWait = wait
-					continue
+			embeddedRule, hasEmbeddedRule := ruleForStatus(rules, embedded.StatusCode)
+			embeddedRetryable := c.isRetryable(embedded.StatusCode)
+			if hasEmbeddedRule {
+				embeddedRetryable = embeddedRule.MaxRetries > 0
+			}
+			if embeddedRetryable {
+				baseDelay, budgeted := budgets.allowStatus(embeddedRule, hasEmbeddedRule)
+				if budgeted {
+					if wait, retry := c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, retryWaitHint(embedded.StatusCode, resp.Header), baseDelay); retry {
+						nextWait = wait
+						continue
+					}
 				}
 			}
 			c.completeScope(scope, lastStatusCode, lastErr, nil)
@@ -319,9 +341,12 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 	}
 	ctx = scope.ctx
 
+	replayable := canRetryPassthrough(req)
+	rules := c.retryRulesForContext(ctx)
+	budgets := newRetryBudgets(rules, c.maxAttempts())
 	maxAttempts := 1
-	if canRetryPassthrough(req) {
-		maxAttempts = c.maxAttempts()
+	if replayable {
+		maxAttempts = budgets.maxAttempts
 	}
 	var nextWait time.Duration
 
@@ -347,21 +372,37 @@ func (c *Client) DoPassthrough(ctx context.Context, req Request) (*http.Response
 				c.finishRequestWithoutBreaker(scope, statusCode, err)
 				return nil, err
 			}
-			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, 0)
-			if !retry || isClientTimeoutGatewayError(err) {
+			if isClientTimeoutGatewayError(err) {
 				c.completeScope(scope, statusCode, err, err)
 				return nil, err
 			}
-			nextWait = wait
-			continue
+			if budgets.allowGateway() {
+				wait, retry := c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, 0, 0)
+				if retry {
+					nextWait = wait
+					continue
+				}
+			}
+			c.completeScope(scope, statusCode, err, err)
+			return nil, err
 		}
 
 		retryAfter := parseRetryAfterHeaders(resp.Header)
-		if c.isRetryable(resp.StatusCode) {
+		rule, hasRule := ruleForStatus(rules, resp.StatusCode)
+		retryable := c.isRetryable(resp.StatusCode)
+		if hasRule {
+			retryable = rule.MaxRetries > 0
+		}
+		if retryable {
 			c.fireAttemptEnd(scope, attemptStarted, resp.StatusCode, retryAfter, stream, nil)
 			// A response that will not be retried is proxied as it is, so the
 			// caller sees the upstream status, body and Retry-After.
-			wait, retry := c.nextRetry(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header))
+			baseDelay, budgeted := budgets.allowStatus(rule, hasRule)
+			retry := false
+			var wait time.Duration
+			if budgeted {
+				wait, retry = c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, retryWaitHint(resp.StatusCode, resp.Header), baseDelay)
+			}
 			if !retry {
 				scope.retryAfter = retryAfter
 				c.completeScope(scope, resp.StatusCode, nil, nil)

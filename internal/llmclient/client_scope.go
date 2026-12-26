@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
 // ErrCircuitOpen is wrapped by the error returned when an open circuit
@@ -419,6 +420,29 @@ func (c *Client) waitForRetryAttempt(ctx context.Context, scope requestScope, wa
 		return err
 	}
 	return nil
+}
+
+// retryRulesForContext returns the per-status retry rules in effect: explicit
+// context overrides first, then the ones resolved for the request's model.
+func (c *Client) retryRulesForContext(ctx context.Context) []httpclient.AttemptRetryRule {
+	if httpclient.HasAttemptRetryRules(ctx) {
+		return httpclient.AttemptRetryRulesFromContext(ctx)
+	}
+	workflow := core.GetWorkflow(ctx)
+	if workflow == nil || workflow.Resolution == nil || len(workflow.Resolution.RetryRules) == 0 {
+		return nil
+	}
+	return httpclient.AttemptRetryRulesFromUpstream(workflow.Resolution.RetryRules)
+}
+
+// ruleForStatus returns the retry rule for status, if one was configured.
+func ruleForStatus(rules []httpclient.AttemptRetryRule, status int) (httpclient.AttemptRetryRule, bool) {
+	for _, rule := range rules {
+		if rule.Status == status {
+			return rule, true
+		}
+	}
+	return httpclient.AttemptRetryRule{}, false
 }
 
 func (c *Client) recordCircuitBreakerCompletion(scope requestScope, statusCode int, err error) {

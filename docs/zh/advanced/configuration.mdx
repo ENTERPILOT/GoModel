@@ -360,6 +360,8 @@ server:
 | `HTTP_RESPONSE_HEADER_TIMEOUT` | 等待响应头的时间（秒） | `600`（10 分钟） |
 | `HTTP_STREAM_IDLE_TIMEOUT`     | 流在收到首批字节后允许保持静默的最长时间（秒）；`0` 表示禁用 | `300`（5 分钟） |
 
+如需覆盖特定上游状态码的重试行为，请参阅[按状态码设置重试规则](/zh/features/virtual-models#按状态码设置重试规则)。
+
 静默时间超过 `HTTP_STREAM_IDLE_TIMEOUT` 的流会以 `504` 提供商错误关闭，而不会一直挂起到 `HTTP_TIMEOUT`。等待首个 Token 的时间不计入其中，因此较慢的推理模型不受影响。仅当某个提供商确实会在流中途合理地暂停数分钟时，才需要调大该值。
 
 标准的 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY` 变量适用于所有上游连接，除非某个提供商设置了自己的[出站代理](/zh/providers/outbound-proxy)。
