@@ -951,6 +951,14 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   masked URL that several stored proxies share keeps the password of the same
   key's proxy, and the save is rejected for a key that has none. See
   [Outbound Proxies](/providers/outbound-proxy#one-proxy-per-api-key).
+- `api_key_descriptions` gives API keys an optional short description (up to
+  200 characters), such as the account a key belongs to: entry *n* describes
+  `api_keys` entry *n*, and an empty entry leaves that key unlabeled.
+  Descriptions are returned as stored, not masked, so keep secrets out of
+  them. To change one without repeating the key, send the masked key with the
+  new description. When the field is omitted, every key the request keeps
+  also keeps its description; `[]` clears them all. Providers declared in
+  `config.yaml` or env vars have no descriptions.
 - `billable: false` marks a provider whose cost the caller does not owe you;
   see [Budgets](/features/budgets#non-billable-providers).
 - `DELETE` returns `204`, or `404` for an unknown name.

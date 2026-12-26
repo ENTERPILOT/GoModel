@@ -33,7 +33,9 @@ didn't change, and the gateway keeps the stored value. Disabling a provider
 configuration on file. The same multi-key rotation env vars support
 (`api_keys`, an ordered list) and the per-provider
 [outbound proxy](/providers/outbound-proxy) are available from the dashboard
-form.
+form. Each key takes an optional description, such as `Primary — chat`, shown
+under the masked key so several keys can be told apart; it can be changed
+without entering the key again.
 
 Every provider also carries a `billable` setting, on by default. Turn it off
 for a provider whose cost the caller does not owe you, such as a customer's

@@ -46,10 +46,15 @@ const redactedCredentialValue = "***********"
 // service-account fields preserves the stored value; api_keys entries follow
 // mergeRedactedAPIKeys.
 type upsertProviderCredentialRequest struct {
-	Name              string   `json:"name"`
-	Type              string   `json:"type"`
-	APIKeys           []string `json:"api_keys,omitempty"`
-	SessionStickyKeys *bool    `json:"session_sticky_keys,omitempty"`
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	APIKeys []string `json:"api_keys,omitempty"`
+	// APIKeyDescriptions holds an optional short note on each API key: entry
+	// i describes api_keys entry i, and an empty or missing entry leaves that
+	// key unlabeled. Omitted keeps the stored description of every key the
+	// request keeps.
+	APIKeyDescriptions []string `json:"api_key_descriptions,omitempty"`
+	SessionStickyKeys  *bool    `json:"session_sticky_keys,omitempty"`
 	// Billable false marks a provider whose cost the caller does not owe the
 	// operator, such as a customer's own key. Omitted keeps the stored value
 	// (true for a new provider).
@@ -112,9 +117,12 @@ type providerCredentialTypeResponse struct {
 // credential: its definition (secrets redacted) plus whether it is read-only
 // (config/env-declared).
 type providerCredentialViewResponse struct {
-	Name                     string   `json:"name"`
-	Type                     string   `json:"type"`
-	APIKeys                  []string `json:"api_keys,omitempty"`
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	APIKeys []string `json:"api_keys,omitempty"`
+	// APIKeyDescriptions holds the note on each API key, entry i for api_keys
+	// entry i. It is not masked.
+	APIKeyDescriptions       []string `json:"api_key_descriptions,omitempty"`
 	SessionStickyKeys        bool     `json:"session_sticky_keys"`
 	Billable                 bool     `json:"billable"`
 	BaseURL                  string   `json:"base_url,omitempty"`
@@ -364,6 +372,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		Name:                     name,
 		Type:                     strings.TrimSpace(req.Type),
 		APIKeys:                  apiKeys,
+		APIKeyDescriptions:       mergeAPIKeyDescriptions(req.APIKeyDescriptions, req.APIKeys, current),
 		SessionStickyKeys:        req.SessionStickyKeys,
 		Billable:                 req.Billable,
 		BaseURL:                  strings.TrimSpace(req.BaseURL),
@@ -583,6 +592,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		Name:               cred.Name,
 		Type:               cred.Type,
 		APIKeys:            redactAPIKeys(cred.APIKeys),
+		APIKeyDescriptions: cred.APIKeyDescriptions,
 		SessionStickyKeys:  cred.SessionStickyKeys == nil || *cred.SessionStickyKeys,
 		Billable:           cred.Billable == nil || *cred.Billable,
 		BaseURL:            cred.BaseURL,

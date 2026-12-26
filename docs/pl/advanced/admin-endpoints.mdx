@@ -926,6 +926,14 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   który pasuje do kilku zapisanych proxy, zachowuje hasło proxy tego samego
   klucza, a dla klucza bez zapisanego proxy zapis jest odrzucany. Zobacz
   [Proxy wychodzące](/pl/providers/outbound-proxy).
+- `api_key_descriptions` nadaje kluczom API opcjonalny krótki opis (do 200
+  znaków), np. konto, do którego należy klucz: wpis *n* opisuje wpis *n* z
+  `api_keys`, a pusty wpis zostawia klucz bez opisu. Opisy są zwracane tak,
+  jak zostały zapisane, bez maskowania, więc nie umieszczaj w nich sekretów.
+  Aby zmienić opis bez powtarzania klucza, wyślij zamaskowany klucz z nowym
+  opisem. Gdy pole jest pominięte, każdy klucz zachowany w żądaniu zachowuje
+  też swój opis; `[]` usuwa wszystkie. Providery zadeklarowane w
+  `config.yaml` lub zmiennych środowiskowych nie mają opisów.
 - `billable: false` oznacza providera, za którego koszt wywołujący nie jest
   ci winien; zobacz [Budżety](/pl/features/budgets#providerzy-nierozliczani).
 - `DELETE` zwraca `204` albo `404` dla nieznanej nazwy.
