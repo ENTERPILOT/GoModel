@@ -62,9 +62,10 @@ dashboard instead of using env vars.
 
 ## Models
 
-GoModel discovers Eden's catalog from Eden's own `GET /v3/models` on startup
-and on every registry refresh. Newly listed models become routable on refresh
-unless you have pinned a subset.
+GoModel discovers Eden's catalog from `GET /v3/models`. If you set
+`EDENAI_MODELS`, the default `allowlist` mode serves only the IDs you list.
+Use [`merge` or `fallback`](/advanced/config-yaml#models-modes) to keep
+serving newly discovered models on refresh.
 
 Model IDs use `provider/model` notation and are forwarded unchanged:
 
@@ -77,7 +78,7 @@ another configured provider exposes the same raw ID:
 `edenai/anthropic/claude-sonnet-latest`. GoModel strips only the outer
 `edenai/` routing qualifier before forwarding.
 
-Optionally pin a configured subset:
+To serve only these two models in `allowlist` mode:
 
 ```bash
 EDENAI_MODELS=openai/gpt-4,anthropic/claude-sonnet-latest
@@ -194,16 +195,20 @@ unknown top-level JSON fields on chat requests, so these reach Eden unchanged:
 ## Decisions
 
 For text classification, add a model from [Eden AI's decision catalog](https://www.edenai.co/docs/v3/llms/decisions)
-to `EDENAI_MODELS`. This setting selects the full list of models to serve,
-so include any chat or embedding models you want to keep.
-
-GoModel uses Eden's `mode` to distinguish decision models from chat models.
-When the catalog omits `mode`, GoModel recognizes known decision aliases and
-provider IDs by exact match. This does not add them to the discovered list.
+to `EDENAI_MODELS`. In `allowlist` mode, include any chat or embedding models
+you want to keep.
 
 ```bash
 EDENAI_MODELS=openai/gpt-4,jev-latest,azure/microsoft-decision-1@eu
 ```
+
+To serve unlisted decision models alongside Eden's discovered models, set
+`EDENAI_MODELS_MODE=merge`. In `fallback` mode, GoModel uses the configured
+list only when discovery fails or returns no models.
+
+GoModel uses Eden's `mode` to distinguish decision models from chat models.
+When the catalog omits `mode`, GoModel recognizes known decision aliases and
+provider IDs by exact match. This does not add them to the discovered list.
 
 Send a [Decisions request](/advanced/decisions-api) to `POST /v1/decisions`
 with `model` set to `edenai/jev-latest` or a virtual model pointing to it.

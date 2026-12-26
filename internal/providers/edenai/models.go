@@ -211,8 +211,8 @@ func (m modelInfo) isDecisionModel() bool {
 }
 
 // modes maps Eden's output modalities onto the gateway's mode vocabulary.
-// Generative text models claim both "chat" and "responses": the Responses surface is
-// served for them by translating through chat completions. Modalities the
+// Text output maps to "chat" and "responses" through chat translation.
+// Without a recognized output, advertise only the explicit chat mode. Modalities the
 // gateway has no Eden-backed surface for still produce their mode, so the
 // registry can hide models this provider cannot actually serve (it implements
 // neither core.AudioProvider nor core.ImageProvider).
@@ -243,7 +243,7 @@ func (m modelInfo) modes() []string {
 	}
 	if len(modes) == 0 {
 		if strings.EqualFold(strings.TrimSpace(m.Mode), "chat") {
-			return []string{"chat", "responses"}
+			return []string{"chat"}
 		}
 		return nil
 	}

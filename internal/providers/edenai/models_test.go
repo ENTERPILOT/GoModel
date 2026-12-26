@@ -493,7 +493,7 @@ func TestListModels_DecisionMode(t *testing.T) {
 	t.Run("chat without output modalities", func(t *testing.T) {
 		model := firstModel(t, `{"data":[{"id":"chat-model","mode":"chat"}]}`)
 		require.NotNil(t, model.Metadata)
-		assert.Equal(t, []string{"chat", "responses"}, model.Metadata.Modes)
+		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
 	})
 	for _, tt := range []struct {
 		id, mode string
