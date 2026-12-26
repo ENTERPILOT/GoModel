@@ -23,6 +23,7 @@
     conversationOpensFullscreen,
     conversationPanelBounds,
     conversationPanelWidthFromPointer,
+    registerConversationScrollContent,
   } from "./conversation-panel.js";
 
   const drawer = conversationDrawer;
@@ -56,6 +57,9 @@
 
   async function setFullscreen(next) {
     if (next === fullscreen) return;
+    // A reader may have moved the outgoing scroller before its scroll event
+    // is delivered. Observe it before the keyed replacement resets the offset.
+    drawer.noteConversationScroll(drawer.conversationContentEl);
     const returning = fullscreen && !next;
     returningFromFullscreen = returning;
     fullscreen = next;
@@ -131,7 +135,7 @@
   }
 
   function scrollToConversationMessage(direction) {
-    const content = document.getElementById("interactions-drawer-content");
+    const content = drawer.conversationContentEl;
     const thread = drawer.conversationThreadEl;
     if (!content || !thread) return;
     const messages = [...thread.querySelectorAll('[data-conversation-message="true"]')];
@@ -189,7 +193,7 @@
       "(max-width: " + CONVERSATION_FULLSCREEN_MAX_VIEWPORT + "px)",
     );
     const onPhoneViewportChange = (event) => {
-      if (event.matches) fullscreen = true;
+      if (event.matches) void setFullscreen(true);
     };
     phoneViewport.addEventListener("change", onPhoneViewportChange);
     window.addEventListener("keydown", onKeydown);
@@ -247,6 +251,10 @@
       }
     };
   });
+
+  function registerConversationContent(node) {
+    return registerConversationScrollContent(drawer, node);
+  }
 
   $effect(() => {
     if (router.page !== "requests" && drawer.conversationOpen) {
@@ -377,7 +385,11 @@
     {/if}
   </div>
 
-  <div id="interactions-drawer-content">
+  <div
+    id="interactions-drawer-content"
+    use:registerConversationContent
+    onscroll={(event) => drawer.noteConversationScroll(event.currentTarget)}
+  >
     {#if drawer.conversationMessages.length > 1}
       <div
         class="conversation-message-navigation"
@@ -413,7 +425,7 @@
     {/if}
 
     {#if drawer.conversationMessages.length > 0}
-      <div class="conversation-thread" bind:this={drawer.conversationThreadEl}>
+      <div class="conversation-thread">
         {#each drawer.conversationMessages as msg (msg.uid)}
           <ChatMessage {msg} {showPromptCache} />
         {/each}
