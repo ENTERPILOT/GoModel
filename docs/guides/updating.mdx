@@ -179,6 +179,10 @@ that cannot get its table is skipped with a logged warning, along with the
 request log indexes after it, and the start continues; the next start creates
 them.
 
+That retry budget applies only to table locks. If another replica is still
+building a request log index, startup can wait longer than a minute for the
+separate advisory lock that coordinates those builds.
+
 After v0.2.5 the request log's storage was renamed from `audit_logs` to
 `request_logs`: the tables on SQLite and PostgreSQL, the collection on
 MongoDB. The rename happens in place and copies no rows; on SQLite and
