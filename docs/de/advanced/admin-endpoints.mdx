@@ -919,11 +919,22 @@ aufgeführten Typen sein) sowie die Felder, die dieser Typ akzeptiert: `api_keys
 (geordnete Rotationsliste), `base_url`, `api_version`, `backend`, `auth_type`,
 `api_mode`, `vertex_project`, `vertex_location`, `service_account_file`,
 `service_account_json`, `service_account_json_base64`, `gcp_scope`,
-`proxy_url`, `models`, `session_sticky_keys`, `billable` und `enabled`.
+`proxy_url`, `models`, `models_mode`, `session_sticky_keys`, `billable`,
+`circuit_breaker_enabled` und `enabled`.
 `session_sticky_keys`, `billable` und `enabled` sind bei einem neuen Provider
 standardmäßig `true`; werden sie bei einer Aktualisierung weggelassen, behalten
 sie ihren gespeicherten Wert. Ein deaktivierter Provider bleibt gespeichert,
 wird aber aus dem Routing entfernt.
+
+`circuit_breaker_enabled` überschreibt den globalen Circuit Breaker: `true`
+aktiviert ihn, wenn der effektive `failure_threshold` des Providers positiv
+ist, `false` deaktiviert ihn, sodass jede Anfrage versucht wird, und `null`
+löscht die Überschreibung, um die globale Einstellung zu übernehmen.
+Wird das Feld weggelassen, bleibt der gespeicherte Wert erhalten. Gleichzeitige
+Änderungen werden versioniert geprüft: die verlierende Anfrage liefert HTTP
+`400` und muss neu laden und erneut speichern. Das Dashboard
+stellt dieselbe Auswahl als **Globalen Standard übernehmen**, **Aktiviert** und
+**Deaktiviert** unter den erweiterten Feldern des Formulars bereit.
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

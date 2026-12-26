@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -40,6 +42,27 @@ type ProviderCredentialsAdmin interface {
 // references alone (${scheme:reference}) is shown as stored: it names where
 // the secret lives and is not secret itself.
 const redactedCredentialValue = "***********"
+
+// optionalBoolField distinguishes an omitted boolean field (keep the stored
+// value) from an explicit null (clear the override).
+type optionalBoolField struct {
+	Set   bool
+	Value *bool
+}
+
+func (f *optionalBoolField) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		f.Value = nil
+		return nil
+	}
+	var value bool
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	f.Value = &value
+	return nil
+}
 
 // upsertProviderCredentialRequest is the admin upsert contract for one
 // provider credential. A value containing only three or more asterisks in the
@@ -81,7 +104,10 @@ type upsertProviderCredentialRequest struct {
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
-	Enabled    *bool  `json:"enabled,omitempty"`
+	// CircuitBreakerEnabled overrides the global circuit breaker for this
+	// provider. Null clears the override; omitted keeps the stored value.
+	CircuitBreakerEnabled optionalBoolField `json:"circuit_breaker_enabled,omitempty" swaggertype:"boolean" extensions:"x-nullable"`
+	Enabled               *bool             `json:"enabled,omitempty"`
 }
 
 // providerCredentialFieldResponse describes one credential field a provider
@@ -133,10 +159,13 @@ type providerCredentialViewResponse struct {
 	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
 	Models     []string             `json:"models,omitempty"`
 	ModelsMode string               `json:"models_mode,omitempty"`
-	Enabled    bool                 `json:"enabled"`
-	Managed    bool                 `json:"managed"`
-	CreatedAt  *time.Time           `json:"created_at,omitempty"`
-	UpdatedAt  *time.Time           `json:"updated_at,omitempty"`
+	// CircuitBreakerEnabled is nil when the provider inherits the global
+	// circuit breaker setting.
+	CircuitBreakerEnabled *bool      `json:"circuit_breaker_enabled" extensions:"x-nullable"`
+	Enabled               bool       `json:"enabled"`
+	Managed               bool       `json:"managed"`
+	CreatedAt             *time.Time `json:"created_at,omitempty"`
+	UpdatedAt             *time.Time `json:"updated_at,omitempty"`
 }
 
 // ListProviderCredentials handles GET /admin/provider-credentials.
@@ -381,6 +410,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
 		ModelsMode:               string(config.NormalizeConfiguredProviderModelsMode(config.ConfiguredProviderModelsMode(req.ModelsMode))),
+		CircuitBreakerEnabled:    req.CircuitBreakerEnabled.Value,
 		Enabled:                  enabled,
 	}
 	if current != nil {
@@ -390,6 +420,9 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		}
 		if req.Billable == nil {
 			cred.Billable = current.Billable
+		}
+		if !req.CircuitBreakerEnabled.Set {
+			cred.CircuitBreakerEnabled = current.CircuitBreakerEnabled
 		}
 	}
 	return cred, kept, nil
@@ -580,27 +613,28 @@ func isRedactedCredentialValue(value string) bool {
 // shape, redacting secrets.
 func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredential) providerCredentialViewResponse {
 	resp := providerCredentialViewResponse{
-		Name:               cred.Name,
-		Type:               cred.Type,
-		APIKeys:            redactAPIKeys(cred.APIKeys),
-		SessionStickyKeys:  cred.SessionStickyKeys == nil || *cred.SessionStickyKeys,
-		Billable:           cred.Billable == nil || *cred.Billable,
-		BaseURL:            cred.BaseURL,
-		APIVersion:         cred.APIVersion,
-		Backend:            cred.Backend,
-		AuthType:           cred.AuthType,
-		APIMode:            cred.APIMode,
-		VertexProject:      cred.VertexProject,
-		VertexLocation:     cred.VertexLocation,
-		ServiceAccountFile: cred.ServiceAccountFile,
-		GCPScope:           cred.GCPScope,
-		ProxyURL:           redactProxy(cred),
-		Models:             cred.Models,
-		ModelsMode:         cred.ModelsMode,
-		Enabled:            cred.Enabled,
-		Managed:            h.providerCredentials.IsManaged(cred.Name),
-		CreatedAt:          nonZeroTime(cred.CreatedAt),
-		UpdatedAt:          nonZeroTime(cred.UpdatedAt),
+		Name:                  cred.Name,
+		Type:                  cred.Type,
+		APIKeys:               redactAPIKeys(cred.APIKeys),
+		SessionStickyKeys:     cred.SessionStickyKeys == nil || *cred.SessionStickyKeys,
+		Billable:              cred.Billable == nil || *cred.Billable,
+		BaseURL:               cred.BaseURL,
+		APIVersion:            cred.APIVersion,
+		Backend:               cred.Backend,
+		AuthType:              cred.AuthType,
+		APIMode:               cred.APIMode,
+		VertexProject:         cred.VertexProject,
+		VertexLocation:        cred.VertexLocation,
+		ServiceAccountFile:    cred.ServiceAccountFile,
+		GCPScope:              cred.GCPScope,
+		ProxyURL:              redactProxy(cred),
+		Models:                cred.Models,
+		ModelsMode:            cred.ModelsMode,
+		CircuitBreakerEnabled: cred.CircuitBreakerEnabled,
+		Enabled:               cred.Enabled,
+		Managed:               h.providerCredentials.IsManaged(cred.Name),
+		CreatedAt:             nonZeroTime(cred.CreatedAt),
+		UpdatedAt:             nonZeroTime(cred.UpdatedAt),
 	}
 	resp.ServiceAccountJSON = redactCredentialValue(cred.ServiceAccountJSON)
 	resp.ServiceAccountJSONBase64 = redactCredentialValue(cred.ServiceAccountJSONBase64)
@@ -624,17 +658,18 @@ func redactCredentialValue(value string) string {
 // there is nothing to redact because nothing sensitive was ever loaded.
 func (h *Handler) declaredProviderCredentialView(cfg providers.SanitizedProviderConfig) providerCredentialViewResponse {
 	return providerCredentialViewResponse{
-		Name:              cfg.Name,
-		Type:              cfg.Type,
-		BaseURL:           cfg.BaseURL,
-		APIVersion:        cfg.APIVersion,
-		Models:            cfg.Models,
-		ModelsMode:        cfg.ModelsMode,
-		SessionStickyKeys: cfg.SessionStickyKeys,
-		Billable:          cfg.Billable,
-		ProxyURL:          cfg.ProxyURL,
-		Enabled:           true,
-		Managed:           true,
+		Name:                  cfg.Name,
+		Type:                  cfg.Type,
+		BaseURL:               cfg.BaseURL,
+		APIVersion:            cfg.APIVersion,
+		Models:                cfg.Models,
+		ModelsMode:            cfg.ModelsMode,
+		CircuitBreakerEnabled: cfg.CircuitBreakerEnabled,
+		SessionStickyKeys:     cfg.SessionStickyKeys,
+		Billable:              cfg.Billable,
+		ProxyURL:              cfg.ProxyURL,
+		Enabled:               true,
+		Managed:               true,
 	}
 }
 
@@ -665,6 +700,9 @@ func providerCredentialWriteError(err error) error {
 			return invalid
 		}
 		return invalid.WithParam(fieldErr.Field)
+	}
+	if errors.Is(err, providers.ErrCredentialConflict) {
+		return core.NewInvalidRequestError(err.Error(), err)
 	}
 	return core.NewProviderError("provider_credentials", http.StatusBadGateway, err.Error(), err)
 }

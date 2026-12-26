@@ -1472,6 +1472,7 @@ func TestBuildProviderConfig_CircuitBreaker_InheritsGlobal(t *testing.T) {
 	got := buildProviderConfig(raw, global)
 
 	assert.Equal(t, global.CircuitBreaker, got.Resilience.CircuitBreaker)
+	assert.Nil(t, got.CircuitBreakerEnabled)
 }
 
 func TestBuildProviderConfig_CircuitBreaker_NilOverride(t *testing.T) {
@@ -1516,6 +1517,7 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 	successThreshold := 1
 	timeout := 10 * time.Second
 	slowCallThreshold := 45 * time.Second
+	enabled := false
 
 	raw := config.RawProviderConfig{
 		Type:   "openai",
@@ -1526,6 +1528,7 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 				SuccessThreshold:  &successThreshold,
 				Timeout:           &timeout,
 				SlowCallThreshold: &slowCallThreshold,
+				Enabled:           &enabled,
 			},
 		},
 	}
@@ -1536,6 +1539,8 @@ func TestBuildProviderConfig_CircuitBreaker_FullOverride(t *testing.T) {
 	assert.Equal(t, 1, cb.SuccessThreshold)
 	assert.Equal(t, 10*time.Second, cb.Timeout)
 	assert.Equal(t, 45*time.Second, cb.SlowCallThreshold)
+	require.NotNil(t, got.CircuitBreakerEnabled)
+	assert.False(t, *got.CircuitBreakerEnabled)
 }
 
 func TestBuildProviderConfig_CircuitBreaker_ZeroValueOverride(t *testing.T) {

@@ -10844,6 +10844,11 @@ const docTemplate = `{
                 "billable": {
                     "type": "boolean"
                 },
+                "circuit_breaker_enabled": {
+                    "description": "CircuitBreakerEnabled is nil when the provider inherits the global\ncircuit breaker setting.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -11502,6 +11507,11 @@ const docTemplate = `{
                 "billable": {
                     "description": "Billable false marks a provider whose cost the caller does not owe the\noperator, such as a customer's own key. Omitted keeps the stored value\n(true for a new provider).",
                     "type": "boolean"
+                },
+                "circuit_breaker_enabled": {
+                    "description": "CircuitBreakerEnabled overrides the global circuit breaker for this\nprovider. Null clears the override; omitted keeps the stored value.",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "enabled": {
                     "type": "boolean"

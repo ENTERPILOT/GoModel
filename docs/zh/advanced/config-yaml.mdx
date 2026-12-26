@@ -237,10 +237,11 @@ failed to parse config.yaml: line 2: field uranium-geryon-9b not found; line 5: 
 
 请将提供商条目在 `providers:` 下缩进两个空格。在引入严格解析之前，这种配置会以零个 YAML 提供商启动，且不报任何错误。使用 `CONFIG_STRICT=false` 时，它会以零个 YAML 提供商启动，并为每个未缩进的键输出一条警告。
 
-### 按提供商的弹性与容错设置只能来自 YAML
+### 按提供商的弹性与容错设置主要来自 YAML
 
 环境变量覆盖遍历会跳过 `map` 字段。`RETRY_MAX_RETRIES` 会更改所有提供商的全局默认值，但无法针对单个提供商。
 按提供商调整需要在 `config.yaml` 中使用 `providers.<name>.resilience:` 块。
+仪表盘管理的提供商是例外：仪表盘和管理 API 也可以设置其熔断器覆盖值。
 
 ### 部分 YAML 会让其余字段保持默认值
 

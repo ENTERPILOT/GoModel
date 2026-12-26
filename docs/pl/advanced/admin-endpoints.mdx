@@ -881,11 +881,20 @@ zwracanych przez `/types`) oraz pola, które dany typ akceptuje: `api_keys`
 (uporządkowany zestaw rotacji), `base_url`, `api_version`, `backend`,
 `auth_type`, `api_mode`, `vertex_project`, `vertex_location`,
 `service_account_file`, `service_account_json`,
-`service_account_json_base64`, `gcp_scope`, `proxy_url`, `models`,
-`session_sticky_keys`, `billable` i `enabled`. `session_sticky_keys`,
+`service_account_json_base64`, `gcp_scope`, `proxy_url`, `models`, `models_mode`,
+`session_sticky_keys`, `billable`, `circuit_breaker_enabled` i `enabled`. `session_sticky_keys`,
 `billable` i `enabled` domyślnie mają wartość `true` dla nowego providera;
 pominięte przy aktualizacji zachowują zapisaną wartość. Wyłączony provider
 pozostaje zapisany, ale jest wyrejestrowany z routingu.
+
+`circuit_breaker_enabled` nadpisuje globalny circuit breaker: `true` go włącza,
+gdy efektywny `failure_threshold` providera jest dodatni; `false` go wyłącza,
+więc każde żądanie jest próbowane, a `null` usuwa nadpisanie, aby przejąć
+ustawienie globalne. Pominięcie pola zachowuje zapisaną wartość. Jednoczesne
+edycje są weryfikowane przez wersję: przegrana zwraca HTTP `400` i wymaga
+ponownego odczytania oraz zapisania. Dashboard udostępnia ten sam wybór jako
+**Dziedzicz globalną wartość**,
+**Włączony** i **Wyłączony** w zaawansowanych polach formularza.
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

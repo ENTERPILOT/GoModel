@@ -44,25 +44,25 @@ func TestCredentialSchemas_DerivesTheFormFromDiscoveryFlags(t *testing.T) {
 		{
 			name:     "an API key against one endpoint",
 			spec:     DiscoveryConfig{DefaultBaseURL: "https://api.example.com/v1"},
-			fields:   []string{"api_keys", "base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			fields:   []string{"api_keys", "base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 			required: []string{"api_keys"},
 			// Nothing else to configure once the key is filled in.
-			advanced: []string{"base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			advanced: []string{"base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 		},
 		{
 			name:     "keyless",
 			spec:     DiscoveryConfig{DefaultBaseURL: "http://localhost:11434", AllowAPIKeyless: true},
-			fields:   []string{"api_keys", "base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			fields:   []string{"api_keys", "base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 			required: nil,
 			// With no key to fill in, the endpoint is the configuration.
-			advanced: []string{"session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			advanced: []string{"session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 		},
 		{
 			name:     "an endpoint the operator must name",
 			spec:     DiscoveryConfig{RequireBaseURL: true, SupportsAPIVersion: true},
-			fields:   []string{"api_keys", "base_url", "api_version", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			fields:   []string{"api_keys", "base_url", "api_version", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 			required: []string{"api_keys", "base_url"},
-			advanced: []string{"session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			advanced: []string{"session_sticky_keys", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"},
 		},
 	}
 
@@ -114,7 +114,7 @@ func TestCredentialSchemas_UsesTheRegistrationsDeclaredForm(t *testing.T) {
 	})
 
 	schema := factory.CredentialSchemas()[0]
-	require.Equal(t, []string{"auth_type", "vertex_project", "base_url", "proxy_url", "models", "models_mode", "billable"}, fieldNames(schema), "declared order, proxy_url, models, models_mode and billable appended")
+	require.Equal(t, []string{"auth_type", "vertex_project", "base_url", "proxy_url", "models", "models_mode", "billable", "circuit_breaker_enabled"}, fieldNames(schema), "declared order, proxy_url, models, models_mode, billable and circuit_breaker_enabled appended")
 	// A type that authenticates another way must not offer an API key field.
 	assert.False(t, schema.Accepts(CredentialFieldAPIKeys))
 

@@ -22,6 +22,10 @@ import (
 // credential row was not found.
 var ErrCredentialNotFound = errors.New("provider credential not found")
 
+// ErrCredentialConflict reports that the stored credential changed while this
+// save was in progress. The caller must read it again before retrying.
+var ErrCredentialConflict = errors.New("provider credential changed during save")
+
 // ManagedProviderCredential is one admin-managed provider instance: the
 // dashboard equivalent of a `providers.<name>:` entry in config.yaml. Name is
 // the configured provider instance name (what shows up as the qualifier in
@@ -67,12 +71,20 @@ type ManagedProviderCredential struct {
 	// this provider: "fallback", "allowlist", or "merge". Empty uses the
 	// global mode.
 	ModelsMode string
+	// CircuitBreakerEnabled overrides the global circuit breaker for this
+	// provider. Nil inherits the global setting; false keeps requests flowing
+	// even after consecutive upstream failures.
+	CircuitBreakerEnabled *bool
 
 	// Enabled controls whether this credential is applied to the running
 	// registry. Disabling one keeps the row (and its keys) on file without
 	// routing traffic to it — the same effect as deleting it, without losing
 	// the configuration.
 	Enabled bool
+
+	// rowVersion is an internal optimistic-concurrency token maintained by
+	// stores that support compare-and-save. It is never part of the API.
+	rowVersion int64
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -102,6 +114,12 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		Models:                   rawProviderModelsFromIDs(m.Models),
 		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
 	}
+	if m.CircuitBreakerEnabled != nil {
+		enabled := *m.CircuitBreakerEnabled
+		raw.Resilience = &config.RawResilienceConfig{
+			CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &enabled},
+		}
+	}
 	if len(m.APIKeys) > 0 {
 		raw.APIKey = m.APIKeys[0]
 	}
@@ -115,6 +133,13 @@ type CredentialStore interface {
 	Upsert(ctx context.Context, cred ManagedProviderCredential) error
 	Delete(ctx context.Context, name string) error
 	Close() error
+}
+
+// credentialCASStore supports writes that commit only if the row still has
+// the version read before the save. Stores without it keep the legacy
+// last-writer-wins Upsert.
+type credentialCASStore interface {
+	UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error
 }
 
 // CredentialsService merges declarative (config.yaml / env var) provider
@@ -285,7 +310,29 @@ func (s *CredentialsService) Refresh(ctx context.Context) error {
 			}
 		}()
 	}
+	if err == nil {
+		for name := range s.Skipped() {
+			if s.Installed(name) && s.breakerEnableUnapplied(ctx, name) {
+				return fmt.Errorf("provider %q still has an unbuilt stored credential", name)
+			}
+		}
+	}
 	return err
+}
+
+// breakerEnableUnapplied reports whether an installed provider is still
+// running without the stored row's enabled circuit-breaker override. Unlike a
+// normal unbuildable edit, a breaker-only enable changes protection, so the
+// refresh must fail and keep the cluster-sync revision unseen.
+func (s *CredentialsService) breakerEnableUnapplied(ctx context.Context, name string) bool {
+	row, err := s.storedCredential(ctx, name)
+	if err != nil || row == nil || row.CircuitBreakerEnabled == nil || !*row.CircuitBreakerEnabled {
+		return false
+	}
+	s.mu.RLock()
+	installed, ok := s.rows[name]
+	s.mu.RUnlock()
+	return ok && (installed.CircuitBreakerEnabled == nil || !*installed.CircuitBreakerEnabled)
 }
 
 // credentialModelRefreshTimeout bounds the background model fetch after a
@@ -599,8 +646,15 @@ func (s *CredentialsService) apply(ctx context.Context, cred ManagedProviderCred
 		return err
 	}
 	// ErrSealUnconfirmed means the row was written: apply it like any other
-	// save, then report the error.
-	saveErr := s.store.Upsert(ctx, cred)
+	// save, then report the error. A compare-and-save closes the gap between
+	// the final read and commit so a save that omits a field cannot overwrite
+	// another replica's newer version.
+	var saveErr error
+	if cas, ok := s.store.(credentialCASStore); ok {
+		saveErr = cas.UpsertCAS(ctx, cred, current)
+	} else {
+		saveErr = s.store.Upsert(ctx, cred)
+	}
 	if saveErr != nil && !errors.Is(saveErr, encryption.ErrSealUnconfirmed) {
 		// The stored row is unchanged, so whatever it holds stays.
 		s.releaseSecrets(ctx, cred.Name, written, kept)
@@ -670,6 +724,7 @@ func (m ManagedProviderCredential) KeyProxies() []string {
 // back as its enabled default, and an empty list read back as nil or empty.
 func comparableCredential(c ManagedProviderCredential) ManagedProviderCredential {
 	c.CreatedAt, c.UpdatedAt = time.Time{}, time.Time{}
+	c.rowVersion = 0
 	sticky := sessionStickyKeysEnabled(c.SessionStickyKeys)
 	c.SessionStickyKeys = &sticky
 	billable := enabledByDefault(c.Billable)

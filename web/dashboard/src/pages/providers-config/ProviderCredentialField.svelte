@@ -12,7 +12,10 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import ProviderModelsControl from "./ProviderModelsControl.svelte";
   import { providersConfig } from "./providersConfig.svelte.js";
-  import { providerCredentialProxyPerKey } from "./providersConfigLogic.js";
+  import {
+    FIELD_CIRCUIT_BREAKER_ENABLED,
+    providerCredentialProxyPerKey,
+  } from "./providersConfigLogic.js";
   import { Plus, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
@@ -51,6 +54,10 @@
 
   function onInput() {
     providersConfig.clearFieldError(field.name);
+  }
+
+  function optionLabel(option) {
+    return (field.optionLabels && field.optionLabels[option]) || option;
   }
 </script>
 
@@ -170,11 +177,16 @@
       aria-invalid={error ? "true" : undefined}
       aria-describedby={describedBy}
       bind:value={providersConfig.form[field.name]}
-      onchange={onInput}
+      onchange={(event) => {
+        if (field.name === FIELD_CIRCUIT_BREAKER_ENABLED) {
+          providersConfig.form.circuit_breaker_enabled_changed = true;
+        }
+        onInput(event);
+      }}
     >
-      <option value="">{m.providers_default()}</option>
+      <option value="">{field.defaultOptionLabel || m.providers_default()}</option>
       {#each options as option (option)}
-        <option value={option}>{option}</option>
+        <option value={option}>{optionLabel(option)}</option>
       {/each}
     </select>
   {:else if field.control === "checkbox"}
