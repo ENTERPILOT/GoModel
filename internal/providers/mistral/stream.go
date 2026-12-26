@@ -83,13 +83,19 @@ func (s *thinkingChunkStream) pump() {
 		}
 	}
 	if err != nil {
-		for _, raw := range s.scanner.Flush() {
-			s.emit(raw)
-		}
-		s.upstreamEOF = true
-		if err != io.EOF {
+		// A clean EOF may end a trailing unframed event. On a transport
+		// failure, only events completed by Feed are trustworthy: rewriting
+		// the pending block would manufacture its missing SSE boundary, and
+		// could turn a cut-off answer into a completed Responses response.
+		if err == io.EOF {
+			for _, raw := range s.scanner.Flush() {
+				s.emit(raw)
+			}
+		} else {
+			s.scanner = streaming.EventScanner{}
 			s.readErr = err
 		}
+		s.upstreamEOF = true
 	}
 }
 
