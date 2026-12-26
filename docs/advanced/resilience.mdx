@@ -44,11 +44,12 @@ you need.
 
 To disable retries, set `max_retries: 0` — every request gets exactly one
 attempt. To disable the circuit breaker, set `circuit_breaker.enabled: false`
-(or `CIRCUIT_BREAKER_ENABLED=false`); the thresholds are kept but never
-consulted, so flipping it back on restores your tuning. Setting
-`failure_threshold: 0` also disables the breaker. Both switches work globally
-or per provider, and a per-provider `enabled: true` re-enables the breaker for
-that provider when it is off globally.
+(or `CIRCUIT_BREAKER_ENABLED=false` globally, or
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED=false` for one provider); the
+thresholds are kept but never consulted, so flipping it back on restores your
+tuning. Setting `failure_threshold: 0` also disables the breaker. Both switches
+work globally or per provider, and a per-provider `enabled: true` re-enables the
+breaker for that provider when it is off globally.
 
 Turn the breaker off when something in front of the provider already sheds
 load (a provider-side load balancer, a service mesh) or when a short burst of
@@ -220,6 +221,30 @@ in YAML.
 | `CIRCUIT_BREAKER_TIMEOUT`           | duration | `30s`   | How long the circuit stays open before probing |
 | `CIRCUIT_BREAKER_SLOW_CALL_THRESHOLD` | duration | `0`   | Answers slower than this count as failures; `0` disables |
 
+`CIRCUIT_BREAKER_ENABLED` can also target one provider with
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` — for example,
+`OPENAI_CIRCUIT_BREAKER_ENABLED=false` or `OPENAI_EU_CIRCUIT_BREAKER_ENABLED=true`.
+The provider-specific value overrides YAML for the matching provider. For a
+differently named YAML provider, a bare variable only fills fields not set in
+YAML. If multiple same-type YAML providers exist and none is named after its
+type, the bare variable applies to none and GoModel logs a warning; a suffixed
+variable targets the provider named `<type>-<suffix>` and has no fallback. A
+bare variable targets the provider named after the type when it has the expected
+type. If that name is absent or belongs to a provider of another type and
+exactly one other provider of the type exists, it targets that provider instead.
+A variable can create an absent provider only when it also configures it and
+supplies a base URL when required. A breaker-only variable can update an
+existing provider even when its type requires an API key, but it cannot create
+one.
+The provider is retained when its type permits keyless configuration, its API
+key is configured, or it uses workload identity. Vertex providers are also
+retained with a base URL or project/location pair when using ADC, or when
+service-account authentication also sets `SERVICE_ACCOUNT_FILE`,
+`SERVICE_ACCOUNT_JSON`, or `SERVICE_ACCOUNT_JSON_BASE64`.
+Values use Go boolean syntax (`true`/`false`, `1`/`0`, `t`/`f`); invalid literal
+values fail startup. Secret references (`${...}`) are resolved only when the
+override applies, so an ignored variable's reference is not resolved.
+
 ## YAML
 
 The same fields are available under the global `resilience:` block, and can
@@ -268,9 +293,10 @@ overridden. Everything else inherits from the global section, which in turn
 inherits from the built-in defaults.
 
 <Note>
-  Per-provider tuning **must** come from YAML. Environment variables set
-  global defaults only — `RETRY_MAX_RETRIES` cannot target a single provider.
-  See [config.yaml gotchas](/advanced/config-yaml#gotchas).
+  Most per-provider tuning **must** come from YAML. Environment variables set
+  global defaults; only `<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED` can switch
+  one provider's breaker on or off. `RETRY_MAX_RETRIES`, for example, cannot
+  target a single provider. See [config.yaml gotchas](/advanced/config-yaml#gotchas).
 </Note>
 
 ### Worked example

@@ -684,6 +684,238 @@ func TestApplyProviderEnvVars_BillableRejectsMalformedValue(t *testing.T) {
 	require.ErrorContains(t, err, "OPENAI_BILLABLE: value is not a boolean")
 }
 
+func TestApplyProviderEnvVars_CircuitBreakerEnabled(t *testing.T) {
+	disabled := false
+	enabled := true
+	threshold := 9
+	tests := []struct {
+		name              string
+		env               map[string]string
+		raw               map[string]config.RawProviderConfig
+		provider          string
+		want              *bool
+		wantThreshold     *int
+		wantResilienceNil bool
+	}{
+		{
+			name:     "unsuffixed false",
+			env:      map[string]string{"OPENAI_API_KEY": "sk-primary", "OPENAI_CIRCUIT_BREAKER_ENABLED": "false"},
+			provider: "openai",
+			want:     &disabled,
+		},
+		{
+			name:     "suffixed true",
+			env:      map[string]string{"OPENAI_EU_API_KEY": "sk-eu", "OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "true"},
+			provider: "openai-eu",
+			want:     &enabled,
+		},
+		{
+			name: "environment overrides yaml and preserves other fields",
+			env:  map[string]string{"OPENAI_API_KEY": "sk-env", "OPENAI_CIRCUIT_BREAKER_ENABLED": "true"},
+			raw: map[string]config.RawProviderConfig{"openai": {
+				Type:   "openai",
+				APIKey: "sk-yaml",
+				Resilience: &config.RawResilienceConfig{
+					CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &disabled, FailureThreshold: &threshold},
+				},
+			}},
+			provider:      "openai",
+			want:          &enabled,
+			wantThreshold: &threshold,
+		},
+		{
+			name:     "environment creates resilience when yaml has none",
+			env:      map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "false"},
+			raw:      map[string]config.RawProviderConfig{"openai": {Type: "openai", APIKey: "sk-yaml"}},
+			provider: "openai",
+			want:     &disabled,
+		},
+		{
+			name: "environment creates circuit breaker inside existing yaml resilience",
+			env:  map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "true"},
+			raw: map[string]config.RawProviderConfig{"openai": {
+				Type:       "openai",
+				APIKey:     "sk-yaml",
+				Resilience: &config.RawResilienceConfig{},
+			}},
+			provider: "openai",
+			want:     &enabled,
+		},
+		{
+			name:              "unset leaves breaker unspecified",
+			env:               map[string]string{"OPENAI_API_KEY": "sk-env"},
+			provider:          "openai",
+			wantResilienceNil: true,
+		},
+		{
+			name: "bare variable yields to differently named provider's explicit breaker setting",
+			env:  map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "true"},
+			raw: map[string]config.RawProviderConfig{"alpha": {
+				Type:   "openai",
+				APIKey: "sk-alpha",
+				Resilience: &config.RawResilienceConfig{
+					CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &disabled},
+				},
+			}},
+			provider: "alpha",
+			want:     &disabled,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			got, _ := applyEnv(t, tt.raw)
+			resilience := got[tt.provider].Resilience
+			if tt.wantResilienceNil {
+				require.Nil(t, resilience)
+				return
+			}
+			require.NotNil(t, resilience)
+			require.NotNil(t, resilience.CircuitBreaker)
+			require.NotNil(t, resilience.CircuitBreaker.Enabled)
+			require.Equal(t, *tt.want, *resilience.CircuitBreaker.Enabled)
+			if tt.wantThreshold != nil {
+				require.NotNil(t, resilience.CircuitBreaker.FailureThreshold)
+				require.Equal(t, *tt.wantThreshold, *resilience.CircuitBreaker.FailureThreshold)
+			}
+		})
+	}
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledResolves(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env")
+	t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "false")
+
+	got, _ := applyEnv(t, nil)
+	resolved := buildProviderConfig(got["openai"], config.ResilienceConfig{CircuitBreaker: config.DefaultCircuitBreakerConfig()})
+	assert.False(t, resolved.Resilience.CircuitBreaker.Enabled)
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledTypeCollision(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "false")
+	logs := captureSlog(t)
+
+	got, _ := applyEnv(t, map[string]config.RawProviderConfig{
+		"openai": {Type: "anthropic", APIKey: "sk-yaml"},
+	})
+
+	existing, exists := got["openai"]
+	require.True(t, exists, "the existing provider must survive the type collision")
+	assert.Equal(t, "anthropic", existing.Type)
+	assert.Equal(t, "sk-yaml", existing.APIKey)
+	assert.Nil(t, existing.Resilience)
+	assert.Contains(t, logs.String(), "a provider with the type name already uses another type")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledSecretReference(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env")
+	t.Setenv("OPENAI_EU_API_KEY", "sk-eu")
+
+	t.Run("applied unsuffixed reference resolves", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "false")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		got, _ := applyEnv(t, nil)
+		resilience := got["openai"].Resilience
+		require.NotNil(t, resilience)
+		require.NotNil(t, resilience.CircuitBreaker)
+		require.NotNil(t, resilience.CircuitBreaker.Enabled)
+		assert.False(t, *resilience.CircuitBreaker.Enabled)
+	})
+
+	t.Run("applied suffixed reference resolves", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "true")
+		t.Setenv("OPENAI_EU_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		got, _ := applyEnv(t, nil)
+		resilience := got["openai-eu"].Resilience
+		require.NotNil(t, resilience)
+		require.NotNil(t, resilience.CircuitBreaker)
+		require.NotNil(t, resilience.CircuitBreaker.Enabled)
+		assert.True(t, *resilience.CircuitBreaker.Enabled)
+	})
+
+	t.Run("applied malformed reference is rejected", func(t *testing.T) {
+		t.Setenv("BREAKER_FLAG", "maybe")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_FLAG}")
+
+		_, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, os.Environ())
+		require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean")
+		require.NotContains(t, err.Error(), "maybe", "resolved values must not appear in errors")
+	})
+
+	t.Run("applied unset reference fails to resolve", func(t *testing.T) {
+		t.Setenv("BREAKER_MISSING_FLAG", "")
+		t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "${env:BREAKER_MISSING_FLAG}")
+
+		_, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, os.Environ())
+		require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: secret reference")
+		require.ErrorContains(t, err, "environment variable BREAKER_MISSING_FLAG is empty")
+	})
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledRejectsMalformedValue(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env")
+	t.Setenv("OPENAI_CIRCUIT_BREAKER_ENABLED", "maybe")
+
+	_, _, err := applyProviderEnvVars(t.Context(), nil, nil, testDiscoveryConfigs, os.Environ())
+	require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean")
+	require.NotContains(t, err.Error(), "maybe", "the value may be a resolved secret")
+
+	// The same when it is the provider's only variable: the group must not be
+	// dropped as empty before the value is checked.
+	t.Setenv("OPENAI_API_KEY", "")
+	_, _, err = applyProviderEnvVars(t.Context(), nil, nil, testDiscoveryConfigs, os.Environ())
+	require.ErrorContains(t, err, "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerOnlyDoesNotCreateProviders(t *testing.T) {
+	environ := []string{
+		"VLLM_CIRCUIT_BREAKER_ENABLED=false",
+		"VLLM_EU_CIRCUIT_BREAKER_ENABLED=true",
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), nil, nil, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.NotContains(t, got, "vllm")
+	require.NotContains(t, got, "vllm-eu")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerOnlyIgnoresUnresolvedReference(t *testing.T) {
+	environ := []string{
+		"VLLM_CIRCUIT_BREAKER_ENABLED=${env:BREAKER_FLAG}",
+		"BREAKER_FLAG=maybe",
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), nil, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.NotContains(t, got, "vllm")
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerOnlyDoesNotCreateOverlappingPrefix(t *testing.T) {
+	environ := []string{
+		"BEDROCK_CIRCUIT_BREAKER_ENABLED=false",
+		"BEDROCK_MANTLE_CIRCUIT_BREAKER_ENABLED=true",
+	}
+	raw := map[string]config.RawProviderConfig{
+		"mantle": {Type: "bedrock-mantle", APIKey: "sk-mantle"},
+	}
+
+	got, _, err := applyProviderEnvVars(t.Context(), nil, raw, testDiscoveryConfigs, environ)
+	require.NoError(t, err)
+	require.Contains(t, got, "mantle")
+	assert.Equal(t, "bedrock-mantle", got["mantle"].Type)
+	require.NotNil(t, got["mantle"].Resilience)
+	require.NotNil(t, got["mantle"].Resilience.CircuitBreaker)
+	require.NotNil(t, got["mantle"].Resilience.CircuitBreaker.Enabled)
+	require.True(t, *got["mantle"].Resilience.CircuitBreaker.Enabled)
+	require.NotContains(t, got, "bedrock")
+}
+
 func TestApplyProviderEnvVars_VertexLabels(t *testing.T) {
 	yamlLabels := map[string]string{"team": "yaml"}
 	tests := []struct {
@@ -1834,4 +2066,100 @@ func mustResolveProviders(t *testing.T, raw map[string]config.RawProviderConfig,
 	resolved, filtered, err := resolveProviders(t.Context(), nil, raw, global, discovery)
 	require.NoError(t, err)
 	return resolved, filtered
+}
+
+func TestApplyProviderEnvVars_CircuitBreakerEnabledIgnoredGroups(t *testing.T) {
+	disabled := false
+	tests := []struct {
+		name string
+		env  map[string]string
+		raw  map[string]config.RawProviderConfig
+		want string
+	}{
+		{
+			name: "unsuffixed with several providers",
+			env:  map[string]string{"OPENAI_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			raw: map[string]config.RawProviderConfig{
+				"alpha": {Type: "openai"},
+				"beta":  {Type: "openai"},
+			},
+			want: "OPENAI_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+		{
+			name: "unsuffixed provider missing required base URL",
+			env:  map[string]string{"LLMD_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			want: "LLMD_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+		{
+			name: "suffixed provider has a different type",
+			env:  map[string]string{"OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "maybe"},
+			raw:  map[string]config.RawProviderConfig{"openai-eu": {Type: "anthropic"}},
+			want: "OPENAI_EU_CIRCUIT_BREAKER_ENABLED: value is not a boolean",
+		},
+		{
+			name: "referenced invalid value with several providers is not resolved",
+			env: map[string]string{
+				"OPENAI_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
+				"BREAKER_FLAG":                   "maybe",
+			},
+			raw: map[string]config.RawProviderConfig{
+				"alpha": {Type: "openai"},
+				"beta":  {Type: "openai"},
+			},
+		},
+		{
+			name: "referenced missing variable with missing required base URL is not resolved",
+			env: map[string]string{
+				"LLMD_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_MISSING_FLAG}",
+				"BREAKER_MISSING_FLAG":         "",
+			},
+		},
+		{
+			name: "referenced missing variable for suffixed provider of another type is not resolved",
+			env: map[string]string{
+				"OPENAI_EU_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_MISSING_FLAG}",
+				"BREAKER_MISSING_FLAG":              "",
+			},
+			raw: map[string]config.RawProviderConfig{"openai-eu": {Type: "anthropic"}},
+		},
+		{
+			name: "referenced invalid value is not resolved for explicit yaml override",
+			env: map[string]string{
+				"OPENAI_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
+				"BREAKER_FLAG":                   "maybe",
+			},
+			raw: map[string]config.RawProviderConfig{"alpha": {
+				Type: "openai",
+				Resilience: &config.RawResilienceConfig{
+					CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: &disabled},
+				},
+			}},
+		},
+		{
+			name: "valid referenced value remains ignored for several providers",
+			env: map[string]string{
+				"OPENAI_CIRCUIT_BREAKER_ENABLED": "${env:BREAKER_FLAG}",
+				"BREAKER_FLAG":                   "true",
+			},
+			raw: map[string]config.RawProviderConfig{
+				"alpha": {Type: "openai"},
+				"beta":  {Type: "openai"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			_, _, err := applyProviderEnvVars(t.Context(), config.NewSecrets(), tt.raw, testDiscoveryConfigs, os.Environ())
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.want)
+			require.NotContains(t, err.Error(), "maybe", "resolved values must not appear in errors")
+		})
+	}
 }
