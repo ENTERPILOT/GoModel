@@ -26,6 +26,7 @@ type modelsResponse struct {
 // and a map keeps new ones flowing through without a source change here.
 type modelInfo struct {
 	ID            string         `json:"id"`
+	Mode          string         `json:"mode"`
 	Object        string         `json:"object"`
 	OwnedBy       string         `json:"owned_by"`
 	Description   string         `json:"description"`
@@ -134,9 +135,7 @@ func rateFrom(block *modelPricing, field func(*modelPricing) *float64) *float64 
 
 // ListModels returns Eden's live catalog, retaining the context window,
 // capability flags, modalities, and per-token pricing Eden publishes with it.
-// Eden's /models response is the source of truth for this provider: no static
-// list is kept here, so a model Eden adds appears at the next registry
-// refresh without a source change.
+// Only entries returned by /models are advertised on discovery.
 func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
 	var upstream modelsResponse
 	if err := p.compat.Do(ctx, llmclient.Request{
@@ -157,7 +156,9 @@ func (m modelInfo) toCore() core.Model {
 		Capabilities: m.capabilities(),
 		Pricing:      m.effectivePricing(),
 	}
-	if modes := m.modes(); len(modes) > 0 {
+	if m.isDecisionModel() {
+		metadata.Categories = []core.ModelCategory{core.CategoryUtility}
+	} else if modes := m.modes(); len(modes) > 0 {
 		metadata.Modes = modes
 		metadata.Categories = core.CategoriesForModes(modes)
 	}
@@ -185,12 +186,33 @@ func metadataEmpty(metadata *core.ModelMetadata) bool {
 		len(metadata.Capabilities) == 0 &&
 		metadata.Pricing == nil &&
 		len(metadata.Modes) == 0 &&
+		len(metadata.Categories) == 0 &&
 		metadata.ContextWindow == nil
 }
 
+// Decision models also report text output. Eden's explicit mode takes
+// precedence. For rows without a mode, match only exact aliases and endpoint
+// IDs from /alpha/decisions/models (2026-12-26). This never adds a model
+// to discovery or requires another upstream request.
+func (m modelInfo) isDecisionModel() bool {
+	if mode := strings.TrimSpace(m.Mode); mode != "" {
+		return strings.EqualFold(mode, "evaluation")
+	}
+	switch strings.TrimSpace(m.ID) {
+	case "jev-latest", "typesafe/jev-latest", "jev-preview", "typesafe/jev-preview",
+		"decision-1", "azure/microsoft-decision-1", "azure/microsoft-decision-1@eu", "azure/microsoft-decision-1@us",
+		"gemini-decision-2", "vertex/gemini-decision-2", "vertex/gemini-decision-2@eu", "vertex/gemini-decision-2@us",
+		"clef", "sference/Cloudflare/clef", "clef-flash", "ovhcloud/clef-flash",
+		"mammoth-1", "sference/baselabs/mammoth-1", "metis", "greenpt/metis",
+		"gpt-6-luna-decisions", "openai/gpt-6-luna-decisions":
+		return true
+	}
+	return false
+}
+
 // modes maps Eden's output modalities onto the gateway's mode vocabulary.
-// Text models claim both "chat" and "responses": the Responses surface is
-// served for them by translating through chat completions. Modalities the
+// Text output maps to "chat" and "responses" through chat translation.
+// Without a recognized output, advertise only the explicit chat mode. Modalities the
 // gateway has no Eden-backed surface for still produce their mode, so the
 // registry can hide models this provider cannot actually serve (it implements
 // neither core.AudioProvider nor core.ImageProvider).
@@ -220,6 +242,9 @@ func (m modelInfo) modes() []string {
 		}
 	}
 	if len(modes) == 0 {
+		if strings.EqualFold(strings.TrimSpace(m.Mode), "chat") {
+			return []string{"chat"}
+		}
 		return nil
 	}
 	return modes
