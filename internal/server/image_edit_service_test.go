@@ -15,6 +15,10 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/gemini"
+	"github.com/enterpilot/gomodel/internal/providers/providertest"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
@@ -117,6 +121,56 @@ func TestImageEdits_ReturnsProviderResponse(t *testing.T) {
 
 	for i := range want {
 		assert.Equal(t, want[i], req.Fields[i], "fields[%d] = %+v, want %+v", i, req.Fields[i], want[i])
+	}
+}
+
+// geminiImageEditRouter keeps routing in the test mock but hands edits to the
+// real native Gemini adapter, so the multipart parser and provider boundary
+// are both exercised without calling Google.
+type geminiImageEditRouter struct {
+	*imageMockProvider
+	core.ImageEditProvider
+}
+
+func TestImageEdits_GeminiNativeImageConfig(t *testing.T) {
+	upstream, capture := providertest.JSONServer(t, http.StatusOK, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"ZWRpdGVk"}}]}}]}`)
+	opts := providertest.Options(llmclient.Hooks{})
+	opts.HTTPClient = upstream.Client()
+	adapter := gemini.New(providers.ProviderConfig{APIKey: "test-key", BaseURL: upstream.URL, APIMode: "native"}, opts)
+	editor, ok := adapter.(core.ImageEditProvider)
+	require.True(t, ok)
+	mock := newImageMock()
+	mock.supportedModels = []string{"gemini-3.1-flash-image"}
+	svc := &imageService{modelCallService: modelCallService{provider: &geminiImageEditRouter{mock, editor}}}
+
+	post := func(raw ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		values := [][2]string{{"model", "gemini-3.1-flash-image"}, {"prompt", "edit"}, {"size", "1024x1536"}}
+		for _, value := range raw {
+			values = append(values, [2]string{"imageConfig", value})
+		}
+		c, rec := newImageEditRequest(t, values, catPNG)
+		require.NoError(t, svc.CreateImageEdit(c))
+		return rec
+	}
+
+	rec := post(`{"aspectRatio":"16:9","imageSize":"2K"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, capture.Count())
+	config, ok := capture.Last(t).JSON(t)["generationConfig"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"aspectRatio": "16:9", "imageSize": "2K"}, config["imageConfig"])
+
+	rec = post(`[]`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "imageConfig")
+	assert.Equal(t, 1, capture.Count(), "invalid multipart value must not call Gemini")
+
+	for _, second := range []string{`{"imageSize":"4K"}`, `[]`} {
+		rec = post(`{"imageSize":"2K"}`, second)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "imageConfig")
+		assert.Equal(t, 1, capture.Count(), "repeated multipart value must not call Gemini")
 	}
 }
 

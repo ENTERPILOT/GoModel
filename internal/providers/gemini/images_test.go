@@ -176,6 +176,103 @@ func TestCreateImageEdit_GenerateContent(t *testing.T) {
 	assert.Equal(t, "ZWRpdGVk", resp.Data[0].B64JSON)
 }
 
+func TestCreateImageEdit_ImageConfig(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields []core.FormField
+		want   map[string]any
+	}{
+		{
+			name:   "native object",
+			fields: []core.FormField{{Name: "imageConfig", Value: `{"aspectRatio":"16:9","imageSize":"2K"}`}},
+			want:   map[string]any{"aspectRatio": "16:9", "imageSize": "2K"},
+		},
+		{
+			name: "explicit object wins over size",
+			fields: []core.FormField{
+				{Name: "size", Value: "1024x1536"},
+				{Name: "imageConfig", Value: `{"aspectRatio":"16:9","imageSize":"4K"}`},
+			},
+			want: map[string]any{"aspectRatio": "16:9", "imageSize": "4K"},
+		},
+		{
+			name:   "empty object is explicit",
+			fields: []core.FormField{{Name: "size", Value: "16:9"}, {Name: "imageConfig", Value: `{}`}},
+			want:   map[string]any{},
+		},
+		{
+			name:   "size fallback",
+			fields: []core.FormField{{Name: "size", Value: "1024x1536"}},
+			want:   map[string]any{"aspectRatio": "2:3"},
+		},
+		{name: "neither field"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"ZWRpdGVk"}}]}}]}`)
+			p := newNativeTestProvider(t, server)
+			resp, err := p.CreateImageEdit(context.Background(), &core.ImageEditRequest{
+				Model: "gemini-3.1-flash-image", Prompt: "edit", Images: []core.ImageFile{{Filename: "a.png", Data: []byte{1}}}, Fields: tt.fields,
+			})
+			require.NoError(t, err)
+			require.Len(t, resp.Data, 1)
+			assert.Equal(t, 1, capture.Count())
+			sent := capture.Last(t)
+			assert.Equal(t, "/v1beta/models/gemini-3.1-flash-image:generateContent", sent.Path)
+			config, ok := sent.JSON(t)["generationConfig"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, []any{"TEXT", "IMAGE"}, config["responseModalities"])
+			if tt.want == nil {
+				assert.NotContains(t, config, "imageConfig")
+			} else {
+				assert.Equal(t, tt.want, config["imageConfig"])
+			}
+		})
+	}
+}
+
+func TestCreateImageEdit_InvalidImageConfig(t *testing.T) {
+	for _, raw := range []string{"", "{", "null", "[]", `"16:9"`, "42", "true", `{} {}`} {
+		t.Run(raw, func(t *testing.T) {
+			server, capture := providertest.Server(t, nil)
+			p := newNativeTestProvider(t, server)
+			resp, err := p.CreateImageEdit(context.Background(), &core.ImageEditRequest{
+				Model: "gemini-3.1-flash-image", Prompt: "edit", Images: []core.ImageFile{{Filename: "a.png", Data: []byte{1}}},
+				Fields: []core.FormField{{Name: "size", Value: "16:9"}, {Name: "imageConfig", Value: raw}},
+			})
+			assert.Nil(t, resp)
+			var gatewayErr *core.GatewayError
+			if assert.ErrorAs(t, err, &gatewayErr) {
+				assert.Equal(t, http.StatusBadRequest, gatewayErr.StatusCode)
+				assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+				assert.Contains(t, gatewayErr.Message, "imageConfig")
+			}
+			assert.Zero(t, capture.Count(), "malformed input must not call Gemini")
+		})
+	}
+}
+
+func TestCreateImageEdit_DuplicateImageConfig(t *testing.T) {
+	for _, second := range []string{`{"imageSize":"2K"}`, `{"imageSize":"4K"}`, `[]`, `{`} {
+		t.Run(second, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"ZWRpdGVk"}}]}}]}`)
+			p := newNativeTestProvider(t, server)
+			resp, err := p.CreateImageEdit(context.Background(), &core.ImageEditRequest{
+				Model: "gemini-3.1-flash-image", Prompt: "edit", Images: []core.ImageFile{{Filename: "a.png", Data: []byte{1}}},
+				Fields: []core.FormField{{Name: "imageConfig", Value: `{"imageSize":"2K"}`}, {Name: "size", Value: "16:9"}, {Name: "imageConfig", Value: second}},
+			})
+			assert.Nil(t, resp)
+			var gatewayErr *core.GatewayError
+			if assert.ErrorAs(t, err, &gatewayErr) {
+				assert.Equal(t, http.StatusBadRequest, gatewayErr.StatusCode)
+				assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+				assert.Contains(t, gatewayErr.Message, "imageConfig")
+			}
+			assert.Zero(t, capture.Count(), "repeated imageConfig must not call Gemini")
+		})
+	}
+}
+
 func TestCreateImageEdit_Rejections(t *testing.T) {
 	server, capture := providertest.Server(t, nil)
 

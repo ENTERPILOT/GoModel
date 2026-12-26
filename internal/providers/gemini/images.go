@@ -61,6 +61,26 @@ func (p *Provider) CreateImageEdit(ctx context.Context, req *core.ImageEditReque
 		return nil, core.NewInvalidRequestError("Gemini image edits do not support mask; describe the region to change in the prompt", nil)
 	}
 
+	// The multipart parser preserves provider-specific text fields. Decode the
+	// native imageConfig object before the upstream call, just as JSON image
+	// generation passes a nested object through to generationConfig. A repeat
+	// is ambiguous (even if both are valid), so reject it rather than silently
+	// ignoring a later value.
+	var extra map[string]any
+	for _, field := range req.Fields {
+		if field.Name != "imageConfig" {
+			continue
+		}
+		if extra != nil {
+			return nil, core.NewInvalidRequestError("imageConfig may only be specified once", nil)
+		}
+		var imageConfig map[string]any
+		if err := json.Unmarshal([]byte(field.Value), &imageConfig); err != nil || imageConfig == nil {
+			return nil, core.NewInvalidRequestError("imageConfig must be a JSON object", nil)
+		}
+		extra = map[string]any{"imageConfig": imageConfig}
+	}
+
 	parts := make([]geminiPart, 0, len(req.Images)+1)
 	for _, image := range req.Images {
 		parts = append(parts, geminiPart{InlineData: &geminiBlob{
@@ -73,7 +93,7 @@ func (p *Provider) CreateImageEdit(ctx context.Context, req *core.ImageEditReque
 	size, _ := req.Field("size")
 	body := &geminiGenerateContentRequest{
 		Contents:         []geminiContent{{Role: "user", Parts: parts}},
-		GenerationConfig: imageGenerationConfig(size, nil),
+		GenerationConfig: imageGenerationConfig(size, extra),
 	}
 	return p.generateContentImages(ctx, req.Model, body, imageEditCount(req))
 }
