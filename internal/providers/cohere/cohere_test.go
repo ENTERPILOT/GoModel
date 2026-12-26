@@ -411,6 +411,68 @@ func TestStreamMessageEndAtTransportBoundary(t *testing.T) {
 	}
 }
 
+func TestStreamPreTerminalDataAtReadError(t *testing.T) {
+	const previous = `data: {"type":"content-delta","delta":{"message":{"content":{"text":"Previous"}}}}`
+	const pending = `data: {"type":"content-delta","delta":{"message":{"content":{"text":"Pending"}}}}`
+	for _, tt := range []struct {
+		name, suffix           string
+		shortBody, wantPending bool
+		wantError              string
+	}{
+		{"framed_read_error", "\n\n", true, true, "failed to read Cohere stream"},
+		{"unframed_read_error", "\n", true, false, "failed to read Cohere stream"},
+		{"unframed_clean_eof", "", false, true, "Cohere stream ended before message-end"},
+	} {
+		for _, responses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/responses=%t", tt.name, responses), func(t *testing.T) {
+				payload := sseBody(previous, "", pending+tt.suffix)
+				server, _ := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if tt.shortBody {
+						w.Header().Set("Content-Length", strconv.Itoa(len(payload)+1))
+					}
+					_, _ = io.WriteString(w, payload)
+					assert.NoError(t, http.NewResponseController(w).Flush())
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+				var stream io.ReadCloser
+				var err error
+				if responses {
+					stream, err = provider.StreamResponses(core.WithEnforceReturningUsageData(ctx, true), &core.ResponsesRequest{Model: "command-a", Input: "hello"})
+				} else {
+					stream, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{Model: "command-a", Messages: []core.Message{{Role: "user", Content: "hello"}}, StreamOptions: &core.StreamOptions{IncludeUsage: true}})
+				}
+				require.NoError(t, err)
+				defer stream.Close()
+				body, err := io.ReadAll(stream)
+				require.NoError(t, err)
+				output := string(body)
+				previousAt := strings.Index(output, "Previous")
+				errorAt := strings.Index(output, tt.wantError)
+				require.GreaterOrEqual(t, previousAt, 0)
+				require.Greater(t, errorAt, previousAt, "fully dispatched text must precede failure")
+				if tt.wantPending {
+					pendingAt := strings.Index(output, "Pending")
+					require.Greater(t, pendingAt, previousAt)
+					assert.Greater(t, errorAt, pendingAt)
+				} else {
+					assert.NotContains(t, output, "Pending")
+				}
+				assert.Equal(t, 1, strings.Count(output, "data: [DONE]"))
+				if responses {
+					assert.Equal(t, 1, strings.Count(output, "event: response.failed"))
+					assert.NotContains(t, output, "event: response.completed")
+				} else {
+					assert.Equal(t, 1, strings.Count(output, `"type":"provider_error"`))
+					assert.NotContains(t, output, `"finish_reason":"stop"`)
+				}
+			})
+		}
+	}
+}
+
 func TestStreamChatCompletionKeepsLengthFinishAfterToolCall(t *testing.T) {
 	server, _ := providertest.SSEServer(t, sseBody(
 		`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`,
