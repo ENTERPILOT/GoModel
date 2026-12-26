@@ -83,6 +83,37 @@ niedostępny lub nasycony, strategia wybiera ponownie, a sesja zostaje
 przepięta – sesja nigdy nie jest przyklejona do martwego targetu, a zachowanie
 „uczciwego 429”, gdy wszystkie targety są nasycone, pozostaje bez zmian.
 
+Dla requestów z sesją, kierowanych przez model wirtualny, udany failover
+może przepiąć sesję na fallback zgodnie z regułami strategii. Pozwala to
+uniknąć powrotu do zimnego prompt cache tylko dlatego, że pierwotny target
+znów jest dostępny. Równoczesne operacje failover mogą konkurować o to samo
+przypięcie. Request z providerem wskazanym w polu `provider` nadal może korzystać z łańcucha
+failover modelu wirtualnego, który przesłania dokładnie ten model i zawiera
+go jako target, ale udana ponowna próba nie zmienia przypięć sesji do modeli
+wirtualnych.
+
+W strategii `failover` sesja bez przypięcia zaczyna od pierwszego dostępnego
+targetu; pierwszy target nigdy nie jest przypinany. Sesja zostaje przypięta
+do targetu o niższym priorytecie, gdy ten odpowie po niepowodzeniu wcześniejszych
+targetów lub zostanie wybrany z powodu ich niedostępności albo nasycenia.
+Sesja pozostaje na tym targecie nawet po powrocie wcześniejszych targetów,
+zgodnie z powyższymi regułami.
+
+Przy ponownym przypinaniu w łańcuchu modeli wirtualnych brama odtwarza trasę
+do selektora fallbacku, który zakończył się powodzeniem, a nie do providera
+wybranego niezależnie do wykonania requestu. Najpierw szuka dokładnego
+dopasowania do zadeklarowanego selektora (np. `m` pasuje do `m`, nawet gdy
+request wykonuje Azure, a `azure/m` pasuje do `azure/m`). Jeśli nie ma
+dokładnego dopasowania, może dopasować target zadeklarowany bez providera
+według nazwy modelu. W każdym z tych dwóch przebiegów wybiera pierwszą
+zadeklarowaną pasującą odnogę.
+Każdy poziom na tak odtworzonej trasie z włączonym powiązaniem sesji i wieloma
+targetami stosuje własną regułę przypinania. Poziomy `round_robin` i `cost`
+przypinają ponownie pasującą odnogę. Poziom `failover` przypina tylko target
+o niższym priorytecie; jeśli pasująca odnoga to jego pierwszy target,
+istniejące przypięcie na tym poziomie jest usuwane. Jeśli aktywny selektor
+tras zarządza powiązaniem sesji, zachowuje kontrolę nad przypięciem.
+
 W strategii `adaptive` przypięcie jest przekazywane selektorowi tras, który
 przy każdym requeście decyduje, czy sesja je zachowuje – zawsze, gdy więcej niż
 jeden target jest dostępny. (Przy jednym dostępnym targecie nie ma z czego

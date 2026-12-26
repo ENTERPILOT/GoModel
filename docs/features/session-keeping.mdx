@@ -80,12 +80,14 @@ saturated, the strategy picks again and the session re-pins — a session is
 never glued to a dead target, and the all-saturated honest-429 behavior is
 unchanged.
 
-The pin follows the target that actually answered. When the pinned target
-fails and a [failover](/features/failover#sessions-stay-on-the-fallback)
-target serves the request, the session re-pins to that target and stays there
-after the original target recovers, so it keeps the prompt cache it warmed
-instead of returning to a cold one. When two concurrent requests of one
-session fail over to different targets, the session settles on one of them.
+For session-bearing requests routed through a virtual model, a successful
+[failover](/features/failover#sessions-stay-on-the-fallback) can re-pin the
+session to the fallback under the strategy's rules. This avoids switching
+back to a cold prompt cache just because the original target recovers.
+Concurrent failovers can compete to update the same pin. A request naming
+its provider in the `provider` field may still use the failover chain of
+a virtual model that shadows that exact model and lists it as a target,
+but a successful retry does not change the session's virtual-model pins.
 
 Under the `failover` strategy a session with no pin starts at the first
 available target, and the first target is never pinned. A session is pinned
@@ -93,10 +95,18 @@ to a lower target when that target answers after the targets above it
 failed, or when it is selected because the targets above it are unavailable
 or saturated; it then stays there under the rules above.
 
-In a chain of virtual models, every round-robin, cost, or failover level on
-the route to the target that answered is re-pinned, so the session stays on
-the same concrete model. Adaptive and plugin levels stay under their route
-selector.
+For re-pinning in a chain of virtual models, the gateway reconstructs a
+route to the successful fallback selector, not to the provider independently
+chosen to execute it. It first looks for an exact match to the selector
+as declared (for example, `m` matches `m` even if Azure executes the
+request, while `azure/m` matches `azure/m`). If there is no exact match,
+it can match a target declared without a provider by model name. Within
+either matching pass, it uses the first declared matching branch. Each level on
+that reconstructed route with session affinity enabled and multiple targets
+follows its own pinning rule. Round-robin and cost levels re-pin to the
+matching leg. A `failover` level pins only a lower-priority leg; if the
+matching leg is its first target, any pin at that level is cleared instead.
+Where the active route selector owns affinity, it retains control of the pin.
 
 Under the `adaptive` strategy the pin is handed to the route selector, which
 decides on every request whether the session keeps it — whenever more than
