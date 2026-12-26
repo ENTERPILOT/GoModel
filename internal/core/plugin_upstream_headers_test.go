@@ -60,6 +60,10 @@ func TestIsPluginUpstreamHeaderDenied(t *testing.T) {
 		{name: "Helicone-Property-Tenant", want: false},
 		{name: "X-Tenant", want: false},
 		{name: "Anthropic-Version", want: false},
+		{name: "User-Agent", want: false},
+		{name: "Editor-Version", want: false},
+		{name: "Editor-Plugin-Version", want: false},
+		{name: "Copilot-Integration-Id", want: false},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, IsPluginUpstreamHeaderDenied(tt.name), "IsPluginUpstreamHeaderDenied(%q)", tt.name)
