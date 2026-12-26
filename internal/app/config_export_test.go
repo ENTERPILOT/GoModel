@@ -101,7 +101,8 @@ func seedDashboardObjects(t *testing.T, db sqlx.DB) {
 		{Name: "old", Type: "openai", APIKeys: []string{"sk-old-do-not-leak"}},
 		{Name: "openai", Type: "openai", APIKeys: []string{"sk-shadowed-do-not-leak"}, Enabled: true},
 	} {
-		require.NoError(t, creds.Upsert(ctx, cred))
+		_, err := creds.Upsert(ctx, cred)
+		require.NoError(t, err)
 	}
 	servers, err := mcpgateway.NewSQLStore(ctx, db)
 	require.NoError(t, err)

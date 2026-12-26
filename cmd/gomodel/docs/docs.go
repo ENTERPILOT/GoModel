@@ -10865,6 +10865,15 @@ const docTemplate = `{
                 "models_mode": {
                     "type": "string"
                 },
+                "model_filter": {
+                    "description": "ModelFilter narrows a provider's discovered model inventory.",
+                    "type": "object",
+                    "properties": {
+                        "include": {"type": "array", "items": {"type": "string"}},
+                        "exclude": {"type": "array", "items": {"type": "string"}},
+                        "max_price_per_mtok": {"type": "number", "format": "double"}
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -11518,6 +11527,15 @@ const docTemplate = `{
                 "models_mode": {
                     "description": "ModelsMode overrides the global configured provider models mode for\nthis provider: fallback, allowlist, or merge. Empty uses the global mode.",
                     "type": "string"
+                },
+                "model_filter": {
+                    "description": "ModelFilter narrows a provider's discovered model inventory.",
+                    "type": "object",
+                    "properties": {
+                        "include": {"type": "array", "items": {"type": "string"}},
+                        "exclude": {"type": "array", "items": {"type": "string"}},
+                        "max_price_per_mtok": {"type": "number", "format": "double"}
+                    }
                 },
                 "name": {
                     "type": "string"

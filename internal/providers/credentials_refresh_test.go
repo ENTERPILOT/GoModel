@@ -86,7 +86,7 @@ func TestCredentialsServiceRefreshLeavesDeclaredProvidersAlone(t *testing.T) {
 	reader.registry.RegisterProviderWithNameAndType(declared, "openai", "openai")
 
 	// A stored row shadowed by a declared provider never replaces it.
-	require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "openai", Type: "test", APIKeys: []string{"sk"}, Enabled: true}))
+	requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "openai", Type: "test", APIKeys: []string{"sk"}, Enabled: true}))
 	require.NoError(t, reader.service.Refresh(ctx))
 	assert.Same(t, declared, reader.registry.ProviderByName("openai"))
 
@@ -99,13 +99,13 @@ func TestCredentialsServiceRefreshKeepsRunningProviderWhenEditDoesNotBuild(t *te
 	ctx := t.Context()
 	store := newFakeCredentialStore()
 	reader := newCredentialsInstance(t, store)
-	require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk"}, Enabled: true}))
+	requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk"}, Enabled: true}))
 	require.NoError(t, reader.service.Refresh(ctx))
 	running := reader.registry.ProviderByName("flaky")
 	require.NotNil(t, running)
 
 	// Stored without a key, which this type needs: it cannot build here.
-	require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", Enabled: true}))
+	requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", Enabled: true}))
 	require.NoError(t, reader.service.Refresh(ctx))
 	assert.Same(t, running, reader.registry.ProviderByName("flaky"))
 	assert.Contains(t, reader.service.Skipped(), "flaky")

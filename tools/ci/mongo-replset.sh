@@ -46,7 +46,7 @@ pull_and_run() {
 		echo failed >"$state"
 		return 1
 	fi
-	if ! docker run -d --rm --name "$name" -p "127.0.0.1:$port:27017" "$ref" --replSet rs --bind_ip_all; then
+	if ! docker run -d --rm --name "$name" -p "127.0.0.1:$port:27017" "$ref" --replSet rs --bind_ip_all --setParameter enableTestCommands=1; then
 		echo failed >"$state"
 		return 1
 	fi

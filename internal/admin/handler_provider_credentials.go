@@ -81,7 +81,12 @@ type upsertProviderCredentialRequest struct {
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: fallback, allowlist, or merge. Empty uses the global mode.
 	ModelsMode string `json:"models_mode,omitempty"`
-	Enabled    *bool  `json:"enabled,omitempty"`
+	// ModelFilter narrows the provider's routable models. Omitted keeps the
+	// stored filter; an explicit empty object clears it. The dashboard omits
+	// the field when the credential schema did not load, so treating omission
+	// as "clear" would silently drop a stored filter on an unrelated edit.
+	ModelFilter *config.ModelFilter `json:"model_filter,omitempty"`
+	Enabled     *bool               `json:"enabled,omitempty"`
 }
 
 // providerCredentialFieldResponse describes one credential field a provider
@@ -130,13 +135,14 @@ type providerCredentialViewResponse struct {
 	GCPScope                 string   `json:"gcp_scope,omitempty"`
 	// ProxyURL is the provider's outbound proxy, or an array with the proxy
 	// of each API key, entry i for api_keys entry i. Passwords are masked.
-	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
-	Models     []string             `json:"models,omitempty"`
-	ModelsMode string               `json:"models_mode,omitempty"`
-	Enabled    bool                 `json:"enabled"`
-	Managed    bool                 `json:"managed"`
-	CreatedAt  *time.Time           `json:"created_at,omitempty"`
-	UpdatedAt  *time.Time           `json:"updated_at,omitempty"`
+	ProxyURL    config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
+	Models      []string             `json:"models,omitempty"`
+	ModelsMode  string               `json:"models_mode,omitempty"`
+	ModelFilter config.ModelFilter   `json:"model_filter,omitempty"`
+	Enabled     bool                 `json:"enabled"`
+	Managed     bool                 `json:"managed"`
+	CreatedAt   *time.Time           `json:"created_at,omitempty"`
+	UpdatedAt   *time.Time           `json:"updated_at,omitempty"`
 }
 
 // ListProviderCredentials handles GET /admin/provider-credentials.
@@ -360,6 +366,15 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		enabled = current.Enabled
 	}
 
+	var modelFilter config.ModelFilter
+	if req.ModelFilter != nil {
+		modelFilter = req.ModelFilter.Normalize()
+	}
+	// Stores preserve the stored filter for omitted requests, including a
+	// row created concurrently after the lookup. An explicit empty object
+	// still clears it.
+	modelFilterSet := new(req.ModelFilter != nil)
+
 	cred := providers.ManagedProviderCredential{
 		Name:                     name,
 		Type:                     strings.TrimSpace(req.Type),
@@ -381,6 +396,8 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
 		ModelsMode:               string(config.NormalizeConfiguredProviderModelsMode(config.ConfiguredProviderModelsMode(req.ModelsMode))),
+		ModelFilter:              modelFilter.Normalize(),
+		ModelFilterSet:           modelFilterSet,
 		Enabled:                  enabled,
 	}
 	if current != nil {
@@ -390,6 +407,9 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		}
 		if req.Billable == nil {
 			cred.Billable = current.Billable
+		}
+		if req.ModelFilter == nil {
+			cred.ModelFilter = current.ModelFilter.Normalize()
 		}
 	}
 	return cred, kept, nil
@@ -597,6 +617,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		ProxyURL:           redactProxy(cred),
 		Models:             cred.Models,
 		ModelsMode:         cred.ModelsMode,
+		ModelFilter:        cred.ModelFilter.Normalize(),
 		Enabled:            cred.Enabled,
 		Managed:            h.providerCredentials.IsManaged(cred.Name),
 		CreatedAt:          nonZeroTime(cred.CreatedAt),
@@ -630,6 +651,7 @@ func (h *Handler) declaredProviderCredentialView(cfg providers.SanitizedProvider
 		APIVersion:        cfg.APIVersion,
 		Models:            cfg.Models,
 		ModelsMode:        cfg.ModelsMode,
+		ModelFilter:       cfg.ModelFilter.Normalize(),
 		SessionStickyKeys: cfg.SessionStickyKeys,
 		Billable:          cfg.Billable,
 		ProxyURL:          cfg.ProxyURL,

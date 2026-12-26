@@ -412,14 +412,15 @@ type sealUnconfirmedCredentialStore struct {
 	unconfirmed bool
 }
 
-func (s *sealUnconfirmedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
-	if err := s.fakeCredentialStore.Upsert(ctx, cred); err != nil {
-		return err
+func (s *sealUnconfirmedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
+	written, err := s.fakeCredentialStore.Upsert(ctx, cred)
+	if err != nil {
+		return written, err
 	}
 	if s.unconfirmed {
-		return encryption.ErrSealUnconfirmed
+		return written, encryption.ErrSealUnconfirmed
 	}
-	return nil
+	return written, nil
 }
 
 // A save whose data key is unconfirmed was written: it is applied, the

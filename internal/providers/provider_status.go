@@ -38,11 +38,12 @@ type SanitizedResilienceConfig struct {
 
 // SanitizedProviderConfig is the admin-safe provider configuration view.
 type SanitizedProviderConfig struct {
-	Name       string   `json:"name"`
-	Type       string   `json:"type"`
-	BaseURL    string   `json:"base_url,omitempty"`
-	APIVersion string   `json:"api_version,omitempty"`
-	Models     []string `json:"models,omitempty"`
+	Name        string             `json:"name"`
+	Type        string             `json:"type"`
+	BaseURL     string             `json:"base_url,omitempty"`
+	APIVersion  string             `json:"api_version,omitempty"`
+	Models      []string           `json:"models,omitempty"`
+	ModelFilter config.ModelFilter `json:"model_filter,omitzero"`
 	// ModelsMode is the provider's override of the global configured
 	// provider models mode; empty when the global mode applies.
 	ModelsMode        string `json:"models_mode,omitempty"`
@@ -136,6 +137,7 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 			APIVersion:        strings.TrimSpace(cfg.APIVersion),
 			Models:            models,
 			ModelsMode:        string(cfg.ModelsMode),
+			ModelFilter:       cfg.ModelFilter.Normalize(),
 			SessionStickyKeys: cfg.SessionStickyKeys,
 			Billable:          cfg.Billable,
 			ProxyURL:          sanitizedProxy(cfg),
