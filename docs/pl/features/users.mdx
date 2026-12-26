@@ -176,7 +176,9 @@ Klucz API przypisany do `/acme/eng/alice` z własnym
 `allowed_models: [anthropic/claude-sonnet-4-6]` dodatkowo zawęża dostęp Alice do tego
 jednego modelu.
 
-Odrzucony request otrzymuje `400` z kodem `model_access_denied`.
+Odrzucony request otrzymuje `400` z kodem `model_access_denied`. Modele, które
+request wymienia jako zapasowe w tablicy `models` OpenRoutera, są sprawdzane tak
+samo, więc jeden niedozwolony model odrzuca cały request.
 
 ## Polityka requestów
 
