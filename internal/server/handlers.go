@@ -54,6 +54,7 @@ type Handler struct {
 	conversationStore            conversationstore.Store
 	normalizePassthroughV1Prefix bool
 	enabledPassthroughProviders  map[string]struct{}
+	passthroughCostOnlyFilters   map[string]core.PassthroughCostFilter
 	realtimeEnabled              bool
 	mcpEnabled                   bool
 	mcpGateway                   *mcpgateway.Service
@@ -349,5 +350,6 @@ func (h *Handler) passthrough() *passthroughService {
 		pricingResolver:              h.pricingResolver,
 		normalizePassthroughV1Prefix: h.normalizePassthroughV1Prefix,
 		enabledPassthroughProviders:  h.enabledPassthroughProviders,
+		passthroughCostOnlyFilters:   h.passthroughCostOnlyFilters,
 	}
 }

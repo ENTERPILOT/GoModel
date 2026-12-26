@@ -43,6 +43,7 @@ var Registration = providers.Registration{
 	Type:                        providerType,
 	New:                         New,
 	PassthroughSemanticEnricher: passthroughSemanticEnricher,
+	PassthroughCostOnlyFilter:   costOnlyFilter,
 	Discovery: providers.DiscoveryConfig{
 		DefaultBaseURL: defaultBaseURL,
 	},

@@ -49,3 +49,7 @@ type PassthroughSemanticEnricher interface {
 	ProviderType() string
 	Enrich(snapshot *RequestSnapshot, prompt *WhiteBoxPrompt, info *PassthroughRouteInfo) *PassthroughRouteInfo
 }
+
+// PassthroughCostFilter returns nil for unmatched routes. Its predicate lets
+// a matching JSON response report a charge without token counts.
+type PassthroughCostFilter func(method, endpoint string) func(map[string]any) bool
