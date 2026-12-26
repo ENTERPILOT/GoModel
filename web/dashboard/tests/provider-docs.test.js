@@ -72,6 +72,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "openai",
     "openrouter",
     "aimlapi",
+    "ainestra",
     "chutes",
     "fireworks",
     "groq",

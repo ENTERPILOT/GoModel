@@ -74,6 +74,7 @@ przez providera upstream.
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` opcjonalnie) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Ainestra Cloud | `AINESTRA_API_KEY` (`AINESTRA_BASE_URL` opcjonalnie) | `gpt-5.6-sol` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Dokumentacja Ainestra Cloud](https://docs.ainestracloud.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` opcjonalnie) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` opcjonalnie) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/pl/providers/edenai) |
@@ -175,6 +176,14 @@ przez providera upstream.
   LLM Chutes nie udostępnia embeddingów. Obsługa passthrough wymaga jawnego
   włączenia przez operatora – dodania `chutes` do
   `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **Ainestra Cloud** – Ustaw `AINESTRA_API_KEY` na klucz API. Domyślna wartość
+  `AINESTRA_BASE_URL` to `https://api.ainestracloud.com/v1`. Lista modeli jest pobierana
+  przez `GET {base_url}/models` z uwierzytelnianiem Bearer; klucze wielogrupowe akceptują
+  również identyfikatory w formacie `route_slug/model`. Chat Completions i Responses
+  korzystają z odpowiednich endpointów upstream i obsługują strumieniowanie. W żądaniach
+  Responses pomiń pole `background` albo ustaw je na `false` lub `null`. GoModel odrzuca
+  inne wartości oraz inną wielkość liter w nazwie pola przed wysłaniem. Ten adapter nie
+  obsługuje embeddingów, zadań w tle ani passthrough.
 - **Kunavo** – Ustaw `KUNAVO_API_KEY` na klucz do inferencji. Domyślna wartość
   `KUNAVO_BASE_URL` to `https://api.kunavo.com/v1`. Aby pobrać listę modeli, wyślij
   `GET {base_url}/models` do skonfigurowanego providera upstream, używając jego klucza do

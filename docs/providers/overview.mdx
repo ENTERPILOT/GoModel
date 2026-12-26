@@ -77,6 +77,7 @@ support, not every individual model capability exposed by an upstream provider.
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
+| Ainestra Cloud | `AINESTRA_API_KEY` (`AINESTRA_BASE_URL` optional) | `gpt-5.6-sol` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Ainestra Cloud docs](https://docs.ainestracloud.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo chat parameters](https://kunavo.com/docs/chat#parameters) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
@@ -221,6 +222,15 @@ support, not every individual model capability exposed by an upstream provider.
   operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
   hosted MCP server can be exposed with `mcp.provider_servers` (see
   [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
+- **Ainestra Cloud** — set `AINESTRA_API_KEY` to an API key. `AINESTRA_BASE_URL`
+  defaults to `https://api.ainestracloud.com/v1`. Model IDs are discovered from
+  `GET {base_url}/models` using bearer authentication; multi-group keys also
+  accept `route_slug/model` IDs. Chat completions and Responses use their
+  respective upstream endpoints and support streaming. For Responses, omit
+  `background` or set it to `false` or `null`. GoModel rejects other values and
+  different capitalization of the field name before dispatch. This adapter does
+  not support embeddings, background response lifecycle operations, or
+  passthrough.
 - **Kunavo** — set `KUNAVO_API_KEY` to an inference key. `KUNAVO_BASE_URL`
   defaults to `https://api.kunavo.com/v1`. For model discovery, request
   `GET {base_url}/models` at the configured upstream with its inference key.
