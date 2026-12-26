@@ -24,10 +24,15 @@ type passthroughService struct {
 
 // validatePassthroughAccess checks a body that names a model like any model
 // call. A request that names none, such as GET /files, acts on the whole
-// provider account, so the caller must be granted the whole provider.
+// provider account, so the caller must be granted the whole provider. So
+// does an endpoint the provider marks account-scoped: a model field added
+// to such a request is not bound to the resource it addresses.
 func (s *passthroughService) validatePassthroughAccess(ctx context.Context, info *core.PassthroughRouteInfo) error {
 	if s.modelAuthorizer == nil {
 		return nil
+	}
+	if info.RequiresProviderAccess {
+		return s.modelAuthorizer.ValidateProviderAccess(ctx, info.ProviderName)
 	}
 	if selector, ok := passthroughAccessSelector(s.provider, info); ok {
 		return s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector)
