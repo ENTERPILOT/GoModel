@@ -56,6 +56,30 @@ func TestTapRecordsEveryPipelineAndDelegates(t *testing.T) {
 	assert.True(t, inner.closed)
 }
 
+// refusingLogger records the entries written with WriteWait and refuses them.
+type refusingLogger struct {
+	recordingLogger
+	waited []*usage.UsageEntry
+}
+
+func (l *refusingLogger) WriteWait(entry *usage.UsageEntry) bool {
+	l.waited = append(l.waited, entry)
+	return false
+}
+
+func TestTapForwardsWriteWait(t *testing.T) {
+	inner := &refusingLogger{}
+	recorder := &sampleRecorder{}
+	tap := NewTap(inner, NewCallers(config.MetricsCallerDimensionsConfig{}, nil), recorder)
+
+	entry := &usage.UsageEntry{Provider: "openai", Model: "gpt-5", InputTokens: 10}
+	assert.False(t, usage.WriteWait(tap, entry), "the wrapped logger's answer is returned")
+	assert.Len(t, recorder.samples, 1)
+	require.Len(t, inner.waited, 1)
+	assert.Same(t, entry, inner.waited[0])
+	assert.Empty(t, inner.entries)
+}
+
 func TestTapSkipsEntriesWithNothingToCount(t *testing.T) {
 	tests := []struct {
 		name  string
