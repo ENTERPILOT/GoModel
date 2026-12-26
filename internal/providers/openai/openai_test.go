@@ -211,11 +211,15 @@ func TestCompatibleProvider_GetBatchResultsAppliesRequestMutator(t *testing.T) {
 	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/batches/batch_1": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"batch_1","status":"completed","output_file_id":"file_1","endpoint":"/v1/chat/completions"}`))
+			_, _ = w.Write([]byte(`{"id":"batch_1","status":"completed","output_file_id":"file_1","error_file_id":"file_errors","endpoint":"/v1/chat/completions"}`))
 		},
 		"/files/file_1/content": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/jsonl")
 			_, _ = w.Write([]byte(`{"custom_id":"ok-1","response":{"status_code":200,"url":"/v1/chat/completions","body":{"id":"resp-1","model":"gpt-4o-mini"}}}`))
+		},
+		"/files/file_errors/content": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/jsonl")
+			_, _ = w.Write([]byte(`{"custom_id":"err-1","error":{"code":"batch_expired","message":"expired"}}`))
 		},
 	})
 
@@ -225,11 +229,13 @@ func TestCompatibleProvider_GetBatchResultsAppliesRequestMutator(t *testing.T) {
 	})
 	provider.SetRequestMutator(markMutated)
 
-	_, err := provider.GetBatchResults(context.Background(), "batch_1")
+	resp, err := provider.GetBatchResults(context.Background(), "batch_1")
 	require.NoError(t, err)
+	require.Len(t, resp.Data, 2)
+	require.Equal(t, "err-1", resp.Data[1].CustomID)
 
 	requests := capture.All()
-	require.Len(t, requests, 2)
+	require.Len(t, requests, 3)
 	for _, req := range requests {
 		assert.Equal(t, "1", req.Query.Get("mutated"), "%s not mutated", req.Path)
 		assert.Equal(t, "yes", req.Header.Get("X-Test-Mutated"), "%s not mutated", req.Path)
