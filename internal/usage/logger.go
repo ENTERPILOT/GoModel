@@ -32,6 +32,8 @@ type Logger struct {
 	// writerID is stamped on every entry the logger flushes; see
 	// UsageEntry.Stamp.
 	writerID string
+	// next takes the entries written after Close; see HandOver.
+	next atomic.Pointer[LoggerInterface]
 }
 
 // NewLogger creates a new async buffered Logger.
@@ -92,8 +94,9 @@ func dropEntry(reason, message string, entry *UsageEntry) {
 }
 
 // Write queues a usage entry for async writing.
-// This method is non-blocking. If the buffer is full or the logger is closed,
-// the entry is dropped and a warning is logged.
+// This method is non-blocking. If the buffer is full, or the logger is closed
+// and has not handed over to another one, the entry is dropped and a warning
+// is logged.
 func (l *Logger) Write(entry *UsageEntry) {
 	if entry == nil {
 		return
@@ -101,7 +104,7 @@ func (l *Logger) Write(entry *UsageEntry) {
 
 	// Check if logger is shut down to avoid sending on closed channel
 	if l.closed.Load() {
-		dropEntry(dropLoggerClosed, "usage logger closed, dropping entry", entry)
+		l.writeClosed(entry)
 		return
 	}
 
@@ -111,7 +114,7 @@ func (l *Logger) Write(entry *UsageEntry) {
 
 	// Double-check after registering - Close() may have set closed between first check and Add(1)
 	if l.closed.Load() {
-		dropEntry(dropLoggerClosed, "usage logger closed, dropping entry", entry)
+		l.writeClosed(entry)
 		return
 	}
 
@@ -122,6 +125,24 @@ func (l *Logger) Write(entry *UsageEntry) {
 		l.publishLiveEvent(LiveEventUsageFailed, entry)
 		dropEntry(dropBufferFull, "usage log buffer full, dropping entry", entry)
 	}
+}
+
+// HandOver sends the entries written after Close to next instead of dropping
+// them. A configuration reload closes this logger while requests it served
+// are still running; the logger of the generation that replaced it stores
+// what they record.
+func (l *Logger) HandOver(next LoggerInterface) {
+	l.next.Store(&next)
+}
+
+// writeClosed passes an entry written after Close to the logger this one
+// handed over to, or drops it when there is none.
+func (l *Logger) writeClosed(entry *UsageEntry) {
+	if next := l.next.Load(); next != nil {
+		(*next).Write(entry)
+		return
+	}
+	dropEntry(dropLoggerClosed, "usage logger closed, dropping entry", entry)
 }
 
 // SetLivePublisher attaches the optional realtime dashboard publisher.
