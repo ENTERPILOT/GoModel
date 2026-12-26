@@ -13,12 +13,19 @@ import { getJSON, apiFetch, isAbortError } from "$lib/api/client.js";
 import { access } from "$lib/stores/access.svelte.js";
 import { consumeEventStream, nextReconnect } from "$lib/api/eventStream.js";
 import { runtimeConfig } from "$lib/stores/runtimeConfig.svelte.js";
-import { GRANULARITIES } from "./liveTokensLogic.js";
+import { readStored, writeStored } from "$lib/utils/storage.js";
+import {
+  GRANULARITIES,
+  normalizeLiveTokensGranularity,
+} from "./liveTokensLogic.js";
 
 const USAGE_FLUSH_DEBOUNCE_MS = 900;
+const GRANULARITY_STORAGE_KEY = "gomodel_overview_live_granularity";
 
 class LiveTokensState {
-  granularity = $state("minutes");
+  granularity = $state(
+    normalizeLiveTokensGranularity(readStored(GRANULARITY_STORAGE_KEY)) ?? "minutes",
+  );
   buckets = $state([]);
   active = $state(false);
   // False until the first response for the selected granularity arrives, so
@@ -65,10 +72,12 @@ class LiveTokensState {
   }
 
   setGranularity(value) {
-    if (!GRANULARITIES[value] || value === this.granularity) {
+    const next = normalizeLiveTokensGranularity(value);
+    if (!next || next === this.granularity) {
       return;
     }
-    this.granularity = value;
+    this.granularity = next;
+    writeStored(GRANULARITY_STORAGE_KEY, next);
     this.buckets = []; // force a re-bucketed chart
     this.loaded = false;
     this.#restartScroll();
