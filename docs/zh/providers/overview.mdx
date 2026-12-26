@@ -35,6 +35,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY`（`FIREWORKS_BASE_URL` 可选） | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
 | Chutes AI | `CHUTES_API_KEY`（`CHUTES_BASE_URL` 可选） | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
+| GMI Cloud | `GMICLOUD_API_KEY`（`GMICLOUD_BASE_URL` 可选） | `deepseek-ai/DeepSeek-V4-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [GMI Cloud API 文档](https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference) |
 | Meta (Muse Spark) | `META_API_KEY`（`META_BASE_URL` 可选） | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Kunavo | `KUNAVO_API_KEY`（`KUNAVO_BASE_URL` 可选） | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo 聊天参数](https://kunavo.com/docs/chat#parameters) |
@@ -77,6 +78,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 - **Fireworks AI**：模型 ID 是账户作用域的路径，例如 `accounts/fireworks/models/gpt-oss-120b`；请在请求和 `FIREWORKS_MODELS` 中原样使用。
 - **ElevenLabs**：仅语音的提供商：支持 `/v1/audio/speech`（文本转语音）、`/v1/audio/transcriptions`（语音转文本）和 `/v1/realtime`（Scribe Realtime 实时转录），但不支持聊天、`/v1/responses` 和嵌入（上表中的 ❌ 反映的是这一点，而不是网关的限制）。OpenAI 的 `voice` 字段必须是 ElevenLabs 的 voice_id。有关支持的音频格式和语音转文本模型，请参阅 [ElevenLabs 指南](/zh/providers/elevenlabs)。
 - **Chutes AI**：默认使用 `https://llm.chutes.ai/v1`，并从实时目录中发现其当前的模型 ID、上下文限制、能力和定价。GoModel 会将 `/v1/responses` 请求转换为 Chat Completions；Chutes 的共享 LLM 端点不提供嵌入。透传支持需要运维人员显式启用，即将 `chutes` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。
+- **GMI Cloud**：将 `GMICLOUD_API_KEY` 设为 [GMI Cloud](https://docs.gmicloud.ai) 的 API 密钥。GMI Cloud 的文档将该密钥称为 `GMI_API_KEY`；GoModel 读取的是 `GMICLOUD_API_KEY`。`GMICLOUD_BASE_URL` 默认为 `https://api.gmi-serving.com/v1`。GoModel 通过 `/v1/models` 发现模型，并转发聊天、流式响应和嵌入请求；模型 ID 原样传递（例如 `deepseek-ai/DeepSeek-V4-Flash`）。GoModel 会将 Responses 请求转换为聊天请求。GMI Cloud 的文档未说明其模型列表包含定价或上下文限制。如需成本追踪，请在 `config.yaml` 的 `providers.gmicloud.models` 元数据中声明这些信息，并设置 `models_mode: merge`；在默认的 `allowlist` 模式下，只会开放列出的模型。
 - **Kunavo**：将 `KUNAVO_API_KEY` 设为推理密钥。`KUNAVO_BASE_URL` 默认为
   `https://api.kunavo.com/v1`。要获取模型列表，请使用所配置上游的推理密钥，向该上游发送
   `GET {base_url}/models` 请求。在 Kunavo 的模型目录中，找到 `kunavo.endpoint` 为

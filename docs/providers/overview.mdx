@@ -68,6 +68,7 @@ support, not every individual model capability exposed by an upstream provider.
 | DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| GMI Cloud | `GMICLOUD_API_KEY` (`GMICLOUD_BASE_URL` optional) | `deepseek-ai/DeepSeek-V4-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [GMI Cloud API docs](https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
@@ -187,6 +188,17 @@ support, not every individual model capability exposed by an upstream provider.
   embeddings (for example `gemini-embedding-2`); model IDs are case-sensitive
   (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
   through chat.
+- **GMI Cloud** — set `GMICLOUD_API_KEY` to a
+  [GMI Cloud](https://docs.gmicloud.ai) API key. GMI Cloud's docs call the key
+  `GMI_API_KEY`; GoModel reads `GMICLOUD_API_KEY`. `GMICLOUD_BASE_URL` defaults
+  to `https://api.gmi-serving.com/v1`. GoModel discovers models at `/v1/models`
+  and forwards chat, streaming and embeddings; model IDs are passed through
+  unchanged (for example `deepseek-ai/DeepSeek-V4-Flash`). GoModel translates
+  Responses requests through chat. GMI Cloud documents no pricing or context
+  limits in its model list. For cost tracking, declare them under
+  `providers.gmicloud.models` metadata in `config.yaml` and set
+  `models_mode: merge` on the provider; under the default `allowlist` mode only
+  the listed models are exposed.
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
