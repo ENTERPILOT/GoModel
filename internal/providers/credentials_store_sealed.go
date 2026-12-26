@@ -33,6 +33,7 @@ func credentialSecretFields(cred *ManagedProviderCredential) []encryption.Field 
 	fields := []encryption.Field{
 		{Name: "service_account_json", Value: &cred.ServiceAccountJSON},
 		{Name: "service_account_json_base64", Value: &cred.ServiceAccountJSONBase64},
+		{Name: "refresh_token", Value: &cred.RefreshToken},
 		{Name: "proxy_url", Value: &cred.ProxyURL},
 	}
 	for i := range cred.APIKeys {

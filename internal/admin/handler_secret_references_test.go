@@ -182,24 +182,27 @@ func TestSecretRedaction_MasksValuesMixingLiteralsAndReferences(t *testing.T) {
 func TestUpsertProviderCredential_MixedValueRoundTripsAsMask(t *testing.T) {
 	fake := newProviderCredentialsAdminFake()
 	fake.rows["openai"] = providers.ManagedProviderCredential{
-		Name:     "openai",
-		Type:     "openai",
-		APIKeys:  []string{"sk-live-${env:TAIL}"},
-		ProxyURL: "http://u:hunter2@${env:PROXY_HOST}:3128",
-		Enabled:  true,
+		Name:         "openai",
+		Type:         "openai",
+		APIKeys:      []string{"sk-live-${env:TAIL}"},
+		RefreshToken: "refresh-live-${env:TAIL}",
+		ProxyURL:     "http://u:hunter2@${env:PROXY_HOST}:3128",
+		Enabled:      true,
 	}
 	h := newProviderCredentialsHandler(fake)
 
 	c, rec := echotest.Get(t, "/admin/provider-credentials")
 	require.NoError(t, h.ListProviderCredentials(c))
 	assert.NotContains(t, rec.Body.String(), "sk-live")
+	assert.NotContains(t, rec.Body.String(), "refresh-live")
 	assert.NotContains(t, rec.Body.String(), "hunter2")
 
-	body := `{"name":"openai","type":"openai","api_keys":["***********"],"proxy_url":"***********"}`
+	body := `{"name":"openai","type":"openai","api_keys":["***********"],"refresh_token":"***********","proxy_url":"***********"}`
 	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials", body)
 	require.NoError(t, h.UpsertProviderCredential(c))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"sk-live-${env:TAIL}"}, fake.rows["openai"].APIKeys)
+	assert.Equal(t, "refresh-live-${env:TAIL}", fake.rows["openai"].RefreshToken)
 	assert.Equal(t, "http://u:hunter2@${env:PROXY_HOST}:3128", fake.rows["openai"].ProxyURL)
 }
 
