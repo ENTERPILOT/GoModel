@@ -12,9 +12,45 @@
   import { providersConfig } from "./providersConfig.svelte.js";
   import ProviderCredentialList from "./ProviderCredentialList.svelte";
   import ProviderCredentialEditor from "./ProviderCredentialEditor.svelte";
-  import { Plus } from "lucide";
+  import { sendJSON } from "$lib/api/client.js";
+  import { flash } from "$lib/stores/flash.svelte.js";
+  import { modelsStore } from "$lib/stores/models.svelte.js";
+  import { Plus, RefreshCw } from "lucide";
 
   const PAGE = "providers-config";
+
+  let refreshingAll = $state(false);
+  const hasEnabledProviders = $derived(providersConfig.rows.some((row) => row.enabled));
+
+  async function refreshAllModels() {
+    if (refreshingAll) return;
+    refreshingAll = true;
+    try {
+      const result = await sendJSON(
+        "/admin/providers/refresh", "POST", undefined,
+        { label: "provider models refresh" },
+      );
+      if (result.stale) return;
+      if (access.can("models:read")) {
+        void modelsStore.fetchModels();
+        void modelsStore.fetchCategories();
+      }
+      if (!result.ok) {
+        flash.error(m.providers_refresh_all_failed());
+        return;
+      }
+      const { providers = 0, added = 0, removed = 0, failed_providers: failed = 0 } = result.data ?? {};
+      if (failed > 0) {
+        flash.error(m.providers_refresh_all_partial({ providers, added, removed, failed }));
+        return;
+      }
+      flash.success(m.providers_refresh_all_done({ providers, added, removed }));
+    } catch {
+      flash.error(m.providers_refresh_all_failed());
+    } finally {
+      refreshingAll = false;
+    }
+  }
 
   // Re-fetch when the page becomes active or the API key changes.
   $effect(() => {
@@ -38,6 +74,19 @@
     </div>
     <div class="page-header-controls">
       {#if providersConfig.available && !auth.needsAuth && access.canGlobally("providers:write")}
+        {#if hasEnabledProviders}
+          <button
+            type="button"
+            class="btn btn-secondary btn-with-icon"
+            class:is-refreshing={refreshingAll}
+            disabled={refreshingAll}
+            aria-busy={refreshingAll ? "true" : "false"}
+            onclick={refreshAllModels}
+          >
+            <Icon icon={RefreshCw} class="form-action-icon" />
+            <span>{m.providers_refresh_all_action()}</span>
+          </button>
+        {/if}
         <button
           type="button"
           class="btn btn-primary btn-with-icon"
