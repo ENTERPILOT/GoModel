@@ -319,6 +319,7 @@ func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *cor
 		ctx, release := s.outliveClient(ctx, workflow)
 		defer release()
 		result, err := s.inference().StreamResponses(ctx, workflow, req)
+		adm.applyHeaders(c)
 		if err != nil {
 			return handleStreamingDispatchError(c, err)
 		}
@@ -337,6 +338,7 @@ func (s *translatedInferenceService) dispatchResponses(c *echo.Context, req *cor
 	}
 
 	result, err := s.inference().ExecuteResponses(ctx, workflow, req, requestID, "/v1/responses")
+	adm.applyHeaders(c)
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -550,6 +552,7 @@ func (s *translatedInferenceService) dispatchEmbeddings(c *echo.Context, req *co
 	requestID := requestIDFromContextOrHeader(c.Request())
 	ctx := adm.dispatchContext(c.Request().Context())
 	result, err := s.inference().ExecuteEmbeddings(ctx, workflow, req, requestID, "/v1/embeddings")
+	adm.applyHeaders(c)
 	if err != nil {
 		return handleError(c, err)
 	}

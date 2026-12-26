@@ -28,8 +28,20 @@ genauen `Retry-After`-Header und `x-ratelimit-*`-Headern – ein Modellwechsel
 würde nicht helfen, denn der Verbraucher ist das Subjekt. Ein ausgelasteter
 **Provider oder ein ausgelastetes Modell** wird dagegen wie ein nicht
 verfügbares Ziel behandelt: Load Balancing und Failover virtueller Modelle
-umgehen es, solange ein anderes Ziel Kapazität hat, und erst wenn kein
-brauchbares Ziel mehr übrig ist, erhält der Client `429`.
+umgehen es, solange ein anderes Ziel Kapazität hat. Schlägt die Admission
+für jedes Ziel fehl, erhält der Client `429`. Das Überspringen eines
+ausgelasteten Backups ersetzt keinen Fehler eines Providers, der tatsächlich
+aufgerufen wurde, etwa den `503` des primären Ziels.
+
+Failover verrechnet den Verbraucher genau einmal, atomar mit der Reservierung
+der ersten brauchbaren Route (vor dem Dispatch); lokal abgelehnte Routen
+verbrauchen kein Request-Kontingent. Ein Abbruch nach der Admission gibt
+Parallelität frei, erstattet aber keine Request-Zähler – auch wenn der Dispatch
+noch nicht begonnen hat. Jeder zugelassene Attempt zählt gegen die Limits
+seines eigenen Providers/Modells. Parallelitäts-Slots von Provider und Modell
+werden zwischen Attempts freigegeben, während die Verbraucher-Parallelität für
+die gesamte Request reserviert bleibt. Streaming- und Passthrough-Attempts
+halten ihre Slots bis zum Ende oder Schließen des Streams.
 
 Limits gelten für alle Modell-Endpunkte: Chat Completions, Responses, Messages,
 Embeddings, Audio, Passthrough, Realtime-Sessions und das Einreichen von

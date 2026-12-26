@@ -470,7 +470,9 @@ func streamTranslatedProviderRequest[Req any](
 	// the provider call and enters the failover sweep with its stored 429.
 	err := core.PrimaryRouteSaturated(ctx)
 	if err == nil {
-		stream, err = call(ctx, req, providerName)
+		stream, err = callAdmittedStream(ctx, providerName, currentSelectorForWorkflow(workflow, model, provider), func() (io.ReadCloser, error) {
+			return call(ctx, req, providerName)
+		})
 		if err == nil && stream != nil {
 			recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, currentSelectorForWorkflow(workflow, model, provider), started, nil))
 			return stream, ExecutionMeta{ProviderType: providerType, ProviderName: providerName, Model: usageModel}, nil
