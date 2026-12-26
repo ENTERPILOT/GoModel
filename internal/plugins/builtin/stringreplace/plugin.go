@@ -58,7 +58,7 @@ func (p *Plugin) Manifest() pluginapi.Manifest {
 			},
 			{
 				Key: "roles", Label: "Prompt roles", Input: pluginapi.InputCheckboxes, Default: []string{"user"},
-				Help:    "Which prompt messages the rules apply to. In the response phase the assistant text is always the target.",
+				Help:    "Which prompt messages the rules apply to. In the response phase the assistant text and the tool-call arguments are always the target.",
 				Options: pluginapi.RoleOptions(),
 			},
 			{
