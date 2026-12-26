@@ -111,6 +111,7 @@ type Config struct {
 	KeepOnlyAliasesAtModelsEndpoint bool                                   // Whether GET /v1/models should hide concrete provider models
 	VLLMDiscoveryCompat             bool                                   // Whether GET /v1/models should advertise models the way a vLLM runtime does
 	PassthroughSemanticEnrichers    []core.PassthroughSemanticEnricher     // Optional: provider-owned passthrough semantic enrichers before workflow resolution
+	PassthroughCostOnlyFilters      map[string]core.PassthroughCostFilter  // Optional: provider-owned passthrough cost-only response filters
 	BatchStore                      batchstore.Store                       // Optional: Batch lifecycle persistence store
 	FileStore                       filestore.Store                        // Optional: File provider mapping persistence store
 	MediaStore                      *mediastore.Service                    // Optional: where logged audio and image payloads are stored
@@ -261,6 +262,7 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 		handler.cacheProbe = cfg.CacheProbe
 		handler.modelInventory = cfg.ModelInventory
 		handler.healthCheckers = validHealthCheckers(cfg.HealthCheckers)
+		handler.passthroughCostOnlyFilters = cfg.PassthroughCostOnlyFilters
 	}
 	if cfg != nil && cfg.EnabledPassthroughProviders != nil {
 		handler.setEnabledPassthroughProviders(cfg.EnabledPassthroughProviders)

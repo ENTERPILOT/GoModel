@@ -20,6 +20,8 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
 )
@@ -38,6 +40,49 @@ func TestBuildPassthroughHeadersSkipsConfiguredUserPathHeader(t *testing.T) {
 	require.Empty(t, value, "%s should not be forwarded, got %q", core.UserPathHeader, value)
 	value = got.Get("OpenAI-Beta")
 	require.Equal(t, "responses=v1", value)
+}
+
+func TestPassthroughCostFilterRegistration(t *testing.T) {
+	factory := providers.NewProviderFactory()
+	reg := edenai.Registration
+	factory.Add(reg)
+	registered := factory.PassthroughCostOnlyFilters()
+	reg.PassthroughCostOnlyFilter = nil
+	factory.Add(reg)
+
+	for _, tt := range []struct {
+		name       string
+		filters    map[string]core.PassthroughCostFilter
+		body       string
+		wantTokens int
+		wantCost   string
+	}{
+		{"registered", registered, `{"status":"success","cost":0.015}`, 0, "0.015"},
+		{"reported zero", registered, `{"status":"success","cost":0}`, 0, "0"},
+		{"with tokens", registered, `{"status":"success","cost":0.015,"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`, 6, "0.015"},
+		{"after removal", factory.PassthroughCostOnlyFilters(), `{"status":"success","cost":0.015}`, 0, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := costPassthroughProvider(jsonHeader(), strings.NewReader(tt.body))
+			provider.providerNames = map[string]string{"ocr": "expert"}
+			provider.providerTypes = map[string]string{"ocr": "edenai"}
+			srv, logger := costGateway(t, provider, returnCosts, func(cfg *Config) {
+				cfg.PassthroughSemanticEnrichers = factory.PassthroughSemanticEnrichers()
+				cfg.PassthroughCostOnlyFilters = tt.filters
+			})
+			rec := postJSON(t, srv, "/p/expert/universal-ai", `{"model":"ocr"}`)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.wantCost, rec.Header().Get(responseCostHeader))
+			if tt.wantCost == "" {
+				assert.Empty(t, logger.entries)
+				return
+			}
+			require.Len(t, logger.entries, 1)
+			assert.Equal(t, "expert", logger.entries[0].ProviderName)
+			assert.Equal(t, usage.CostSourceEdenAICost, logger.entries[0].CostSource)
+			assert.Equal(t, tt.wantTokens, logger.entries[0].TotalTokens)
+		})
+	}
 }
 
 // TestDefaultEnabledPassthroughProvidersIncludesMatrixProviders asserts that
@@ -88,6 +133,9 @@ func TestProxyPassthroughNonStreamingLogsUsage(t *testing.T) {
 
 func TestProxyPassthroughEdenAIUniversalCost(t *testing.T) {
 	const success = `{"status":"success","cost":"0.015","output":{"text":"example"}}`
+	factory := providers.NewProviderFactory()
+	factory.Add(edenai.Registration)
+	costFilters := factory.PassthroughCostOnlyFilters()
 	for _, tt := range []struct {
 		name, provider, method, endpoint, body string
 		wantCost                               bool
@@ -121,7 +169,8 @@ func TestProxyPassthroughEdenAIUniversalCost(t *testing.T) {
 				Headers:    map[string][]string{"Content-Type": {"application/json"}},
 				Body:       io.NopCloser(strings.NewReader(tt.body)),
 			}
-			require.NoError(t, proxyPassthroughResponse(c, nil, logger, nil, tt.provider, "expert", tt.endpoint, info, resp))
+			service := passthroughService{usageLogger: logger, passthroughCostOnlyFilters: costFilters}
+			require.NoError(t, service.proxyPassthroughResponse(c, tt.provider, "expert", tt.endpoint, info, resp))
 			assert.Equal(t, tt.body, rec.Body.String())
 			if !tt.wantCost {
 				assert.Empty(t, logger.entries)
