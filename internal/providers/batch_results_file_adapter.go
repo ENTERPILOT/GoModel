@@ -74,7 +74,7 @@ func fetchBatchResultsFromOpenAICompatibleEndpoints(ctx context.Context, provide
 		return nil, core.NewProviderError(providerName, http.StatusBadGateway, "provider returned empty batch response", fmt.Errorf("nil response"))
 	}
 
-	outputFileID, status, endpoint := parseBatchFileMetadata(batchRaw.Body)
+	outputFileID, errorFileID, status, endpoint := parseBatchFileMetadata(batchRaw.Body)
 	if outputFileID == "" {
 		if isPendingBatchStatus(status) {
 			return nil, core.NewInvalidRequestErrorWithStatus(
@@ -83,12 +83,44 @@ func fetchBatchResultsFromOpenAICompatibleEndpoints(ctx context.Context, provide
 				nil,
 			)
 		}
-		return nil, core.NewProviderError(providerName, http.StatusBadGateway, "provider batch response missing output file id", nil)
+		if errorFileID == "" {
+			return nil, core.NewProviderError(providerName, http.StatusBadGateway, "provider batch response missing output file id", nil)
+		}
 	}
 
+	// Successful and failed requests can be stored in separate JSONL files.
+	// Read successes first to preserve their existing indexes and avoid
+	// double-reading a provider that uses one file for both.
+	fileIDs := []string{outputFileID}
+	if errorFileID != outputFileID {
+		fileIDs = append(fileIDs, errorFileID)
+	}
+	items := make([]core.BatchResultItem, 0)
+	for _, fileID := range fileIDs {
+		if fileID == "" {
+			continue
+		}
+		rows, err := fetchBatchResultFile(ctx, providerName, fileID, endpoint, endpointPrefix, doPassthrough)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			rows[i].Index += len(items)
+		}
+		items = append(items, rows...)
+	}
+
+	return &core.BatchResultsResponse{
+		Object:  "list",
+		BatchID: batchID,
+		Data:    items,
+	}, nil
+}
+
+func fetchBatchResultFile(ctx context.Context, providerName, fileID, endpoint, endpointPrefix string, doPassthrough openAICompatiblePassthroughRequester) ([]core.BatchResultItem, error) {
 	fileResp, err := doPassthrough(ctx, llmclient.Request{
 		Method:   http.MethodGet,
-		Endpoint: endpointPrefix + "/files/" + url.PathEscape(outputFileID) + "/content",
+		Endpoint: endpointPrefix + "/files/" + url.PathEscape(fileID) + "/content",
 	})
 	if err != nil {
 		return nil, err
@@ -108,11 +140,7 @@ func fetchBatchResultsFromOpenAICompatibleEndpoints(ctx context.Context, provide
 		return nil, core.NewProviderError(providerName, http.StatusBadGateway, "failed to parse batch output file", err)
 	}
 
-	return &core.BatchResultsResponse{
-		Object:  "list",
-		BatchID: batchID,
-		Data:    items,
-	}, nil
+	return items, nil
 }
 
 func normalizeOpenAICompatibleEndpointPrefix(prefix string) string {
@@ -123,16 +151,17 @@ func normalizeOpenAICompatibleEndpointPrefix(prefix string) string {
 	return "/" + strings.Trim(strings.TrimPrefix(trimmed, "/"), "/")
 }
 
-func parseBatchFileMetadata(raw []byte) (outputFileID, status, endpoint string) {
+func parseBatchFileMetadata(raw []byte) (outputFileID, errorFileID, status, endpoint string) {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 
 	outputFileID = firstString(payload["output_file_id"], payload["output_file"], payload["result_file_id"])
+	errorFileID = firstString(payload["error_file_id"])
 	status = strings.TrimSpace(strings.ToLower(firstString(payload["status"])))
 	endpoint = strings.TrimSpace(firstString(payload["endpoint"]))
-	return outputFileID, status, endpoint
+	return outputFileID, errorFileID, status, endpoint
 }
 
 func isPendingBatchStatus(status string) bool {
