@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-json"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -273,4 +275,73 @@ func TestChatCompletion_DropsEmptyReasoningObject(t *testing.T) {
 			assert.NotContains(t, sent, "reasoning_effort")
 		})
 	}
+}
+
+// xAI answers 400 to presence_penalty and frequency_penalty on every Grok
+// chat model, and to stop on nearly all of them, "-non-reasoning" ids
+// included. The penalties are dropped and stop is emulated for every model.
+func TestChatCompletion_AdaptsStopAndPenalties(t *testing.T) {
+	models := []string{
+		"grok-4.5",
+		"xai/grok-4-0709",
+		"grok-3-mini",
+		"grok-4-fast-non-reasoning",
+		"grok-3",
+		"grok-build-0.1",
+		"grok-99-new",
+	}
+	for _, model := range models {
+		t.Run(model, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{"id":"chatcmpl-1","object":"chat.completion","model":"grok",
+				"choices":[{"index":0,"message":{"role":"assistant","content":"1 2 3 4 5"},"finish_reason":"stop"}],
+				"usage":{"prompt_tokens":5,"completion_tokens":5,"total_tokens":10}}`)
+			provider := newTestProvider(server.URL)
+
+			resp, err := provider.ChatCompletion(context.Background(), &core.ChatRequest{
+				Model:    model,
+				Messages: []core.Message{{Role: "user", Content: "count"}},
+				ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"stop":              json.RawMessage(`["4"]`),
+					"presence_penalty":  json.RawMessage(`0.5`),
+					"frequency_penalty": json.RawMessage(`0.5`),
+				}),
+			})
+			require.NoError(t, err)
+
+			sent := capture.Last(t).JSON(t)
+			choice := resp.Choices[0]
+			assert.NotContains(t, sent, "stop")
+			assert.NotContains(t, sent, "presence_penalty")
+			assert.NotContains(t, sent, "frequency_penalty")
+			assert.Equal(t, "1 2 3 ", choice.Message.Content)
+			assert.Equal(t, "stop", choice.FinishReason)
+			assert.Equal(t, "4", choice.StopSequence)
+		})
+	}
+}
+
+func TestStreamChatCompletion_EmulatesStop(t *testing.T) {
+	chunk := func(content string, finish string) string {
+		f := "null"
+		if finish != "" {
+			f = `"` + finish + `"`
+		}
+		return `data: {"id":"c1","object":"chat.completion.chunk","model":"grok-4.5","choices":[{"index":0,"delta":{"content":"` + content + `"},"finish_reason":` + f + `}]}` + "\n\n"
+	}
+	server, capture := providertest.SSEServer(t, chunk("1 2 ", "")+chunk("3 4 5", "")+chunk("", "stop")+"data: [DONE]\n\n")
+	provider := newTestProvider(server.URL)
+
+	body, err := provider.StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:       "grok-4.5",
+		Messages:    []core.Message{{Role: "user", Content: "count"}},
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"stop": json.RawMessage(`"4"`)}),
+	})
+	require.NoError(t, err)
+	defer func() { _ = body.Close() }()
+	raw, err := io.ReadAll(body)
+	require.NoError(t, err)
+
+	assert.NotContains(t, capture.Last(t).JSON(t), "stop")
+	assert.NotContains(t, string(raw), "4 5", "the text after the stop sequence must not reach the client")
+	assert.Contains(t, string(raw), `"stop_sequence":"4"`)
 }
