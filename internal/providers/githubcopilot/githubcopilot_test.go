@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -419,6 +420,13 @@ func TestHeaders(t *testing.T) {
 			assert.Equal(t, tt.wantPath, req.Path)
 			assert.Equal(t, "Bearer gho_test", req.Header.Get("Authorization"))
 			assert.Equal(t, "conversation-edits", req.Header.Get("Openai-Intent"))
+			editorVersion := req.Header.Get("Editor-Version")
+			assert.True(t, strings.HasPrefix(editorVersion, "vscode/"), "Editor-Version = %q, want prefix vscode/", editorVersion)
+			editorPluginVersion := req.Header.Get("Editor-Plugin-Version")
+			assert.True(t, strings.HasPrefix(editorPluginVersion, "copilot-chat/"), "Editor-Plugin-Version = %q, want prefix copilot-chat/", editorPluginVersion)
+			assert.Equal(t, "vscode-chat", req.Header.Get("Copilot-Integration-Id"))
+			userAgent := req.Header.Get("User-Agent")
+			assert.True(t, strings.HasPrefix(userAgent, "GithubCopilot/"), "User-Agent = %q, want prefix GithubCopilot/", userAgent)
 			assert.Equal(t, tt.wantInitiator, req.Header.Get("X-Initiator"))
 			if tt.wantVision {
 				assert.Equal(t, "true", req.Header.Get("Copilot-Vision-Request"))
@@ -427,4 +435,32 @@ func TestHeaders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPassthrough_PreservesCopilotUserAgentWithoutMutatingRequest(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{}`)
+	provider := newTestProvider("gho_test", server.URL, server.Client(), llmclient.Hooks{})
+	req := &core.PassthroughRequest{
+		Method:   http.MethodGet,
+		Endpoint: "/models",
+		Headers: http.Header{
+			"User-Agent":             {"Go-http-client/1.1"},
+			"X-Forwarded-Header":     {"client-value"},
+			"X-Plugin-Override-Test": {"client-value"},
+		},
+	}
+	originalHeaders := req.Headers.Clone()
+	ctx := core.WithPluginUpstreamHeaders(context.Background(), http.Header{
+		"X-Plugin-Override-Test": {"plugin-value"},
+	})
+
+	resp, err := provider.Passthrough(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	outbound := capture.Last(t).Header
+	assert.Equal(t, defaultUserAgent, outbound.Get(userAgentHeader))
+	assert.Equal(t, "client-value", outbound.Get("X-Forwarded-Header"))
+	assert.Equal(t, "plugin-value", outbound.Get("X-Plugin-Override-Test"))
+	assert.Equal(t, originalHeaders, req.Headers, "passthrough must not mutate caller headers")
 }

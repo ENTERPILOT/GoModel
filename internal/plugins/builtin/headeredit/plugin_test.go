@@ -137,6 +137,8 @@ func TestInitAccepts(t *testing.T) {
 		{"token-ish remove allowed", `{"request_remove": "X-Session-Token"}`},
 		{"value with colon", `{"response_set": "X-Time: 12:30"}`},
 		{"upstream metadata", `{"upstream_set": "Helicone-Property-Tenant: acme"}`},
+		{"upstream user-agent", `{"upstream_set": "User-Agent: custom-agent/1.0"}`},
+		{"upstream copilot headers", `{"upstream_set": "Editor-Version: vscode/1.0\nEditor-Plugin-Version: copilot-chat/1.0\nCopilot-Integration-Id: vscode-chat"}`},
 		// The upstream deny list applies to upstream_set only: the other fields
 		// edit the live request or the client response, not the provider call.
 		{"request content type", `{"request_set": "Content-Type: application/json"}`},
@@ -145,6 +147,16 @@ func TestInitAccepts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := New().Init(context.Background(), json.RawMessage(tt.cfg), plugintest.NewHost())
+			require.NoError(t, err)
+
+			if tt.cfg == "" || tt.cfg == "null" {
+				return
+			}
+			cfg, err := decodeConfig(json.RawMessage(tt.cfg))
+			require.NoError(t, err)
+			_, _, _, err = compile(cfg, func(field string, line int, err error) {
+				t.Errorf("unexpected ignored header on %s line %d: %v", field, line, err)
+			})
 			require.NoError(t, err)
 		})
 	}
