@@ -31,6 +31,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 | Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + GCP 凭据 | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/zh/providers/vertex) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/zh/providers/deepseek) |
 | DeepInfra | `DEEPINFRA_API_KEY`（`DEEPINFRA_BASE_URL` 可选） | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/zh/providers/deepinfra) |
+| CoreWeave | `COREWEAVE_API_KEY`（`COREWEAVE_BASE_URL` 可选） | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave](/zh/providers/coreweave) |
 | Together AI | `TOGETHER_API_KEY`（`TOGETHER_BASE_URL` 可选） | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/zh/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY`（`FIREWORKS_BASE_URL` 可选） | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
@@ -76,6 +77,7 @@ GoModel 通过一个网关将兼容 OpenAI 的请求路由到众多 AI 提供商
 - **Amazon Bedrock Mantle**：GPT-5.6 Sol、Terra 和 Luna 在 Mantle 上只接受 Responses API。GoModel 会将 `/v1/responses` 请求直接发送到 AWS，并选择所需的 `/openai/v1/responses` 上游路径。
 - **Fireworks AI**：模型 ID 是账户作用域的路径，例如 `accounts/fireworks/models/gpt-oss-120b`；请在请求和 `FIREWORKS_MODELS` 中原样使用。
 - **ElevenLabs**：仅语音的提供商：支持 `/v1/audio/speech`（文本转语音）、`/v1/audio/transcriptions`（语音转文本）和 `/v1/realtime`（Scribe Realtime 实时转录），但不支持聊天、`/v1/responses` 和嵌入（上表中的 ❌ 反映的是这一点，而不是网关的限制）。OpenAI 的 `voice` 字段必须是 ElevenLabs 的 voice_id。有关支持的音频格式和语音转文本模型，请参阅 [ElevenLabs 指南](/zh/providers/elevenlabs)。
+- **CoreWeave**：将 `COREWEAVE_API_KEY` 设为 CoreWeave Forge 的 API 密钥。默认情况下，GoModel 从 `https://api.inference.wandb.ai/v1/models` 获取模型列表。设置 `COREWEAVE_BASE_URL` 后，GoModel 会请求该基础 URL 下的 `/models`。GoModel 使用完整的模型 ID 发起对话和流式请求，并将 `/v1/responses` 请求转换为对话补全请求。要将单次请求的用量计入指定项目，请将 `coreweave` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`，并在发往 `/p/coreweave/chat/completions` 的请求中添加 `OpenAI-Project: team/project` 请求头。参阅[透传访问控制](/zh/features/passthrough-api#访问控制)。
 - **Chutes AI**：默认使用 `https://llm.chutes.ai/v1`，并从实时目录中发现其当前的模型 ID、上下文限制、能力和定价。GoModel 会将 `/v1/responses` 请求转换为 Chat Completions；Chutes 的共享 LLM 端点不提供嵌入。透传支持需要运维人员显式启用，即将 `chutes` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS`。
 - **Kunavo**：将 `KUNAVO_API_KEY` 设为推理密钥。`KUNAVO_BASE_URL` 默认为
   `https://api.kunavo.com/v1`。要获取模型列表，请使用所配置上游的推理密钥，向该上游发送
