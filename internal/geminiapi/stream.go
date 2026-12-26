@@ -86,12 +86,13 @@ type streamedCall struct {
 // and closes it on Close.
 func NewStreamConverter(body io.ReadCloser, model string, opts ResponseOptions) io.ReadCloser {
 	return &streamConverter{
-		reader: bufio.NewReader(body),
-		body:   body,
-		model:  model,
-		opts:   opts,
-		buffer: streaming.NewStreamBuffer(1024),
-		calls:  make(map[int]*streamedCall),
+		reader:   bufio.NewReader(body),
+		body:     body,
+		model:    model,
+		opts:     opts,
+		buffer:   streaming.NewStreamBuffer(1024),
+		calls:    make(map[int]*streamedCall),
+		replaced: make(map[int][]*streamedCall),
 	}
 }
 
@@ -106,6 +107,7 @@ type streamConverter struct {
 	model      string
 	responseID string
 	calls      map[int]*streamedCall
+	replaced   map[int][]*streamedCall
 	// signature is the latest thought signature of the text turn.
 	signature string
 	finish    string
@@ -220,7 +222,14 @@ func (sc *streamConverter) handleChunk(chunk *chatChunk) {
 
 func (sc *streamConverter) handleToolCall(delta chatToolCallDelta) {
 	call, seen := sc.calls[delta.Index]
-	if !seen {
+	// Some upstreams number every parallel call with the same index. A name
+	// with a different id is a new call: set the finished one aside.
+	reused := seen && delta.ID != "" && delta.Function.Name != "" &&
+		call.id != "" && delta.ID != call.id
+	if reused {
+		sc.replaced[delta.Index] = append(sc.replaced[delta.Index], call)
+	}
+	if !seen || reused {
 		call = &streamedCall{}
 		sc.calls[delta.Index] = call
 	}
@@ -285,8 +294,9 @@ func (sc *streamConverter) emitFinal() {
 	slices.Sort(indexes)
 	parts := make([]ResponsePart, 0, len(indexes))
 	for _, index := range indexes {
-		call := sc.calls[index]
-		parts = append(parts, functionCallPart(call.id, call.name, call.arguments.String(), call.signature))
+		for _, call := range append(sc.replaced[index], sc.calls[index]) {
+			parts = append(parts, functionCallPart(call.id, call.name, call.arguments.String(), call.signature))
+		}
 	}
 	if len(parts) == 0 {
 		empty := ""

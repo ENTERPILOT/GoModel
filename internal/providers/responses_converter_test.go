@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -1732,4 +1733,149 @@ data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choice
 			assert.Equal(t, tt.want, terminal, "terminal output")
 		})
 	}
+}
+
+// Some OpenAI-compatible upstreams number every parallel call with the same
+// index; a new id and name there is a new call, not a continuation.
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndex(t *testing.T) {
+	mockStream := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"\"paris\"}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":\"CET\"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
+
+	converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "groq")
+	raw, err := io.ReadAll(converter)
+	require.NoError(t, err)
+
+	var calls []string
+	for _, event := range parseTestSSEEvents(t, string(raw)) {
+		if event.Name != "response.completed" {
+			continue
+		}
+		response, _ := event.Payload["response"].(map[string]any)
+		output, _ := response["output"].([]any)
+		for _, entry := range output {
+			item, _ := entry.(map[string]any)
+			calls = append(calls, fmt.Sprintf("%v %v %v", item["call_id"], item["name"], item["arguments"]))
+		}
+	}
+	require.Equal(t, []string{`call_1 get_weather {"city":"paris"}`, `call_2 get_time {"tz":"CET"}`}, calls)
+}
+
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEdgeCases(t *testing.T) {
+	chunk := func(call string) string {
+		return `data: {"choices":[{"delta":{"tool_calls":[` + call + `]}}]}`
+	}
+	finish := `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`
+	named := func(index, id, args string) string {
+		return chunk(`{"index":` + index + `,"id":"` + id + `","function":{"name":"lookup","arguments":"` + args + `"}}`)
+	}
+
+	tests := []struct {
+		name   string
+		chunks []string
+		want   map[string]string
+	}{
+		{
+			name:   "new call after the calls closed is ignored",
+			chunks: []string{named("0", "call_1", "{}"), finish, named("0", "call_2", "{}")},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
+			name: "blank stored id is not a separate call",
+			chunks: []string{
+				chunk(`{"index":0,"id":" ","function":{"arguments":"{\"a\":"}}`),
+				named("0", "call_1", "1}"),
+				finish,
+			},
+			want: map[string]string{"call_1": `{"a":1}`},
+		},
+		{
+			name:   "blank incoming id is not a separate call",
+			chunks: []string{named("0", "call_1", "{"), named("0", " ", "}"), finish},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
+			name:   "padding around an id is not a separate call",
+			chunks: []string{named("0", " call_1 ", "{"), named("0", "call_1", "}"), finish},
+			want:   map[string]string{"call_1": "{}"},
+		},
+		{
+			name:   "displaced call survives a negative upstream index",
+			chunks: []string{named("-2", "call_1", "{}"), named("-2", "call_2", "{}"), finish},
+			want:   map[string]string{"call_1": "{}", "call_2": "{}"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockStream := strings.Join(append(tt.chunks, "data: [DONE]", ""), "\n\n")
+			converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "mock")
+			raw, err := io.ReadAll(converter)
+			require.NoError(t, err)
+
+			got := map[string]string{}
+			for _, event := range parseTestSSEEvents(t, string(raw)) {
+				if event.Done || event.Name != "response.completed" {
+					continue
+				}
+				response, _ := event.Payload["response"].(map[string]any)
+				output, _ := response["output"].([]any)
+				for _, entry := range output {
+					item, _ := entry.(map[string]any)
+					callID, _ := item["call_id"].(string)
+					require.NotContains(t, got, callID, "call listed twice")
+					require.Equal(t, ResponsesFunctionCallItemID(callID), item["id"])
+					got[callID], _ = item["arguments"].(string)
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestOpenAIResponsesStreamConverter_ReusedToolCallIndexEvents(t *testing.T) {
+	mockStream := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"{\"a\":1}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":" call_2 ","function":{"name":"lookup","arguments":"{"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`
+
+	converter := NewOpenAIResponsesStreamConverter(io.NopCloser(strings.NewReader(mockStream)), "test-model", "mock")
+	raw, err := io.ReadAll(converter)
+	require.NoError(t, err)
+
+	deltas := map[string]string{}
+	callIDs := map[string][]string{}
+	for _, event := range parseTestSSEEvents(t, string(raw)) {
+		switch event.Name {
+		case "response.function_call_arguments.delta":
+			itemID, _ := event.Payload["item_id"].(string)
+			delta, _ := event.Payload["delta"].(string)
+			deltas[itemID] += delta
+		case "response.output_item.added", "response.output_item.done":
+			item, _ := event.Payload["item"].(map[string]any)
+			itemID, _ := item["id"].(string)
+			callID, _ := item["call_id"].(string)
+			callIDs[itemID] = append(callIDs[itemID], callID)
+		}
+	}
+	// A displaced call's buffered arguments must go out as a delta too, so
+	// that stream transforms can see and replace them.
+	require.Equal(t, map[string]string{"fc_call_1": `{"a":1}`, "fc_call_2": "{}"}, deltas)
+	require.Equal(t, map[string][]string{
+		"fc_call_1": {"call_1", "call_1"},
+		"fc_call_2": {"call_2", "call_2"},
+	}, callIDs)
 }

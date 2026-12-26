@@ -30,6 +30,7 @@ type chatChoiceState struct {
 	role         string
 	text         cappedText
 	toolCalls    map[int]*streamToolCall
+	replaced     map[int][]*streamToolCall
 	finishReason string
 }
 
@@ -201,15 +202,27 @@ func (s *chatChoiceState) observeDelta(delta map[string]any) {
 			s.toolCalls = make(map[int]*streamToolCall)
 		}
 		state, ok := s.toolCalls[index]
-		if !ok {
+		id, _ := call["id"].(string)
+		function, hasFunction := call["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		// Some upstreams number every parallel call with the same index. A
+		// name with a different id is a new call.
+		reused := ok && id != "" && name != "" && state.id != "" && id != state.id
+		if reused {
+			if s.replaced == nil {
+				s.replaced = make(map[int][]*streamToolCall)
+			}
+			s.replaced[index] = append(s.replaced[index], state)
+		}
+		if !ok || reused {
 			state = &streamToolCall{}
 			s.toolCalls[index] = state
 		}
-		if id, ok := call["id"].(string); ok && id != "" {
+		if id != "" {
 			state.id = id
 		}
-		if function, ok := call["function"].(map[string]any); ok {
-			if name, ok := function["name"].(string); ok && name != "" {
+		if hasFunction {
+			if name != "" {
 				state.name = name
 			}
 			if arguments, ok := function["arguments"].(string); ok {
@@ -228,12 +241,13 @@ func (o *generationStreamObserver) chatResponse() *core.ChatResponse {
 			message.Content = text
 		}
 		for _, callIndex := range sortedKeys(state.toolCalls) {
-			call := state.toolCalls[callIndex]
-			message.ToolCalls = append(message.ToolCalls, core.ToolCall{
-				ID:       call.id,
-				Type:     "function",
-				Function: core.FunctionCall{Name: call.name, Arguments: call.arguments.String()},
-			})
+			for _, call := range append(state.replaced[callIndex], state.toolCalls[callIndex]) {
+				message.ToolCalls = append(message.ToolCalls, core.ToolCall{
+					ID:       call.id,
+					Type:     "function",
+					Function: core.FunctionCall{Name: call.name, Arguments: call.arguments.String()},
+				})
+			}
 		}
 		resp.Choices = append(resp.Choices, core.Choice{Index: index, Message: message, FinishReason: state.finishReason})
 	}

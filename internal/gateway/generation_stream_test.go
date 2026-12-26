@@ -191,3 +191,23 @@ func TestGenerationStreamObserverDecodesOnlyWhatItNeeds(t *testing.T) {
 	assert.False(t, responses.WantsJSONEvent([]byte(`{"type":"response.output_text.delta","delta":"Hi"}`)))
 	assert.True(t, responses.WantsJSONEvent([]byte(`{"type":"response.incomplete","response":{}}`)))
 }
+
+func TestGenerationStreamObserverReusedToolCallIndex(t *testing.T) {
+	observer := &generationStreamObserver{content: true}
+	for _, call := range []map[string]any{
+		{"id": "call_1", "function": map[string]any{"name": "get_weather", "arguments": "{}"}},
+		{"id": "call_2", "function": map[string]any{"name": "get_time", "arguments": "{\"tz\":"}},
+		{"function": map[string]any{"arguments": "\"CET\"}"}},
+	} {
+		call["index"] = float64(0)
+		observer.OnJSONEvent(map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"tool_calls": []any{call}},
+		}}})
+	}
+
+	var calls []string
+	for _, call := range observer.chatResponse().Choices[0].Message.ToolCalls {
+		calls = append(calls, call.ID+" "+call.Function.Name+" "+call.Function.Arguments)
+	}
+	assert.Equal(t, []string{`call_1 get_weather {}`, `call_2 get_time {"tz":"CET"}`}, calls)
+}
