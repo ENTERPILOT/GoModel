@@ -138,6 +138,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Atlara
 - Fluence
 - Entrim
+- Cortecs
 - Chutes
 - CoreWeave
 - AssetFeed
