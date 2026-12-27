@@ -816,4 +816,47 @@ func TestResponses_ReplayedHistoryEnforcesCallerFileScope(t *testing.T) {
 	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenMaster,
 		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_foreign_file"}`)
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Replacing the file store after translatedInference initialization propagates.
+	emptyFiles := filestore.NewMemoryStore()
+	srv.handler.SetFileStore(emptyFiles)
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_own_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "late SetFileStore replacement must take effect")
+	srv.handler.SetFileStore(fileStore)
+
+	// An unverified ancestor (missing from local store) forces local expansion
+	// of the verified prefix instead of forwarding an opaque previous_response_id.
+	require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_unverified_ancestor", Object: "response", Provider: "mock", Status: "completed",
+			PreviousResponseID: "resp_expired_upstream",
+		},
+		Provider:   "mock",
+		UserPath:   "/team/alpha",
+		InputItems: []json.RawMessage{toolItem("file_alpha")},
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"resp_unverified_ancestor"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, provider.capturedResponsesReq)
+	assert.Empty(t, provider.capturedResponsesReq.PreviousResponseID, "opaque previous_response_id must not be forwarded when ancestry is incomplete")
+
+	// Chains exceeding maxPreviousResponseChain fail closed with 400 on native routes too.
+	prevID := "resp_chain_root"
+	for i := range maxPreviousResponseChain + 1 {
+		id := fmt.Sprintf("resp_chain_%d", i)
+		require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+			Response: &core.ResponsesResponse{
+				ID: id, Object: "response", Provider: "mock", Status: "completed",
+				PreviousResponseID: prevID,
+			},
+			Provider: "mock",
+			UserPath: "/team/alpha",
+		}))
+		prevID = id
+	}
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"`+prevID+`"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }

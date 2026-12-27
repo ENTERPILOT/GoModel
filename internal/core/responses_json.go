@@ -292,7 +292,7 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 		if output == nil {
 			output = ""
 		} else if parts, ok := output.([]ContentPart); ok {
-			if blocks := ResponsesBlocksFromContentParts(parts); blocks != nil {
+			if blocks := responsesToolOutputBlocksFromContentParts(parts); blocks != nil {
 				output = blocks
 			}
 		}
@@ -405,6 +405,81 @@ func ResponsesBlocksFromContentParts(parts []ContentPart) []any {
 		blocks = append(blocks, block)
 	}
 	return blocks
+}
+
+// responsesToolOutputBlocksFromContentParts converts canonical or Responses-named
+// typed ContentParts into flat OpenAI Responses tool-output blocks (input_text,
+// input_image with a string image_url and flat detail, input_file with flat
+// file_* fields), preserving any unknown extra fields on the part or payload.
+func responsesToolOutputBlocksFromContentParts(parts []ContentPart) []any {
+	if len(parts) == 0 {
+		return nil
+	}
+	blocks := make([]any, 0, len(parts))
+	for _, part := range parts {
+		block, ok := responsesToolOutputBlockFromPart(part)
+		if !ok {
+			return nil
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+func responsesToolOutputBlockFromPart(part ContentPart) (map[string]any, bool) {
+	block := make(map[string]any)
+	mergeUnknownFieldsIntoMap(block, part.ExtraFields)
+	switch part.Type {
+	case "text", "input_text":
+		block["type"] = "input_text"
+		block["text"] = part.Text
+		return block, true
+	case "image_url", "input_image":
+		if part.ImageURL == nil || part.ImageURL.URL == "" {
+			return nil, false
+		}
+		mergeUnknownFieldsIntoMap(block, part.ImageURL.ExtraFields)
+		block["type"] = "input_image"
+		block["image_url"] = part.ImageURL.URL
+		if part.ImageURL.Detail != "" {
+			block["detail"] = part.ImageURL.Detail
+		}
+		return block, true
+	case "file", "input_file":
+		if !ValidFilePayload(part.File) {
+			return nil, false
+		}
+		mergeUnknownFieldsIntoMap(block, part.File.ExtraFields)
+		block["type"] = "input_file"
+		if part.File.FileData != "" {
+			block["file_data"] = part.File.FileData
+		}
+		if part.File.FileURL != "" {
+			block["file_url"] = part.File.FileURL
+		}
+		if part.File.FileID != "" {
+			block["file_id"] = part.File.FileID
+		}
+		if part.File.Filename != "" {
+			block["filename"] = part.File.Filename
+		}
+		return block, true
+	default:
+		return nil, false
+	}
+}
+
+func mergeUnknownFieldsIntoMap(dst map[string]any, fields UnknownJSONFields) {
+	if fields.IsEmpty() {
+		return
+	}
+	if decoded, err := decodeJSONValueUseNumber(fields.raw); err == nil {
+		if m, ok := decoded.(map[string]any); ok {
+			for k, v := range m {
+				dst[k] = v
+			}
+		}
+	}
 }
 
 // IsResponsesToolOutputParts reports whether parts is a non-empty Responses

@@ -132,6 +132,32 @@ function ensureResponsesInputElementSchema() {
   if (!schemas) {
     throw new Error("missing OpenAPI components.schemas");
   }
+  if (!schemas["core.ResponsesToolOutputPart"]) {
+    schemas["core.ResponsesToolOutputPart"] = {
+      description: 'Structured content part accepted inside Responses function_call_output.output ("input_text", "input_image", or "input_file").',
+      type: "object",
+      required: ["type"],
+      properties: {
+        detail: { type: "string" },
+        file: { $ref: "#/components/schemas/core.FileContent" },
+        file_data: { type: "string" },
+        file_id: { type: "string" },
+        file_url: { type: "string" },
+        filename: { type: "string" },
+        image_url: {
+          oneOf: [
+            { type: "string" },
+            { $ref: "#/components/schemas/core.ImageURLContent" },
+          ],
+        },
+        text: { type: "string" },
+        type: {
+          type: "string",
+          enum: ["input_text", "input_image", "input_file"],
+        },
+      },
+    };
+  }
   if (schemas["core.ResponsesInputElement"]) {
     return;
   }
@@ -161,7 +187,7 @@ function ensureResponsesInputElementSchema() {
           { type: "string" },
           {
             type: "array",
-            items: { $ref: "#/components/schemas/core.ContentPart" },
+            items: { $ref: "#/components/schemas/core.ResponsesToolOutputPart" },
           },
         ],
       },

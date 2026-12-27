@@ -78,11 +78,24 @@ func isSystemOneForm(req *http.Request, contentType string) bool {
 // is refused when the gateway tracks it outside scope; an ID it does not
 // track may be prose, and is left to the provider.
 func checkFileReferences(ctx context.Context, store filestore.Store, scope core.AccessScope, data []byte, what string) error {
+	return checkFileReferencesSeen(ctx, store, scope, data, what, nil)
+}
+
+func checkFileReferencesSeen(
+	ctx context.Context,
+	store filestore.Store,
+	scope core.AccessScope,
+	data []byte,
+	what string,
+	checked map[string]struct{},
+) error {
 	refs, mentions, err := core.FileReferences(data)
 	if err != nil {
 		return core.NewInvalidRequestError("invalid JSON in "+what, err)
 	}
-	checked := make(map[string]struct{}, len(refs)+len(mentions))
+	if checked == nil && len(refs)+len(mentions) > 0 {
+		checked = make(map[string]struct{}, len(refs)+len(mentions))
+	}
 	for i, id := range append(refs, mentions...) {
 		id = strings.TrimSpace(id)
 		if _, done := checked[id]; done || id == "" {
@@ -102,14 +115,23 @@ func checkFileReferences(ctx context.Context, store filestore.Store, scope core.
 // checkStoredRawItemsFileReferences enforces the caller's file scope on stored
 // conversation or previous-response items before they are replayed into an
 // active request, so continuing a shared or delegated conversation cannot
-// dereference files outside the caller's own scope.
-func checkStoredRawItemsFileReferences(ctx context.Context, store filestore.Store, items []json.RawMessage) error {
+// dereference files outside the caller's own scope. checked deduplicates file
+// lookups across items and chained hops when non-nil.
+func checkStoredRawItemsFileReferences(
+	ctx context.Context,
+	store filestore.Store,
+	items []json.RawMessage,
+	checked map[string]struct{},
+) error {
 	scope := core.AccessScopeFromContext(ctx)
 	if scope.Global() || len(items) == 0 {
 		return nil
 	}
+	if checked == nil {
+		checked = make(map[string]struct{})
+	}
 	for _, raw := range items {
-		if err := checkFileReferences(ctx, store, scope, raw, "stored history"); err != nil {
+		if err := checkFileReferencesSeen(ctx, store, scope, raw, "stored history", checked); err != nil {
 			return err
 		}
 	}

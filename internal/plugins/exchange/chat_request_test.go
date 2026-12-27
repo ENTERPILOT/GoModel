@@ -441,3 +441,46 @@ func TestChatSetMediaSameBytesNewFormat(t *testing.T) {
 	}
 	assert.Equal(t, "wav", req.Messages[1].Content.([]any)[0].(map[string]any)["input_audio"].(map[string]any)["format"])
 }
+
+func TestChatSetToolResultPreservesUntouchedImageMetadata(t *testing.T) {
+	req := &core.ChatRequest{Model: "m", Messages: []core.Message{
+		{
+			Role:       "tool",
+			ToolCallID: "call_1",
+			Content: []core.ContentPart{
+				{Type: "image_url", ImageURL: &core.ImageURLContent{URL: "https://x/1.png", Detail: "low"}},
+				{Type: "image_url", ImageURL: &core.ImageURLContent{URL: "https://x/2.png", Detail: "high"}},
+			},
+		},
+		{
+			Role:       "tool",
+			ToolCallID: "call_2",
+			Content: []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://x/1.png", "detail": "low"}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://x/2.png", "detail": "high"}},
+			},
+		},
+	}}
+	p, err := FromChatRequest(req)
+	require.NoError(t, err)
+
+	for i, id := range []string{"m0", "m1"} {
+		callID := p.Messages[i].ToolCallID
+		parts := append([]pluginapi.Part(nil), p.Messages[i].Parts[0].ToolResult.Parts...)
+		parts[0] = pluginapi.Part{Kind: pluginapi.PartText, Text: "[redacted]"}
+		require.NoError(t, p.SetToolResult(id, callID, parts))
+	}
+
+	applied, err := ApplyToChatRequest(req, p)
+	require.NoError(t, err)
+
+	for idx := range applied.Messages {
+		gotParts, ok := applied.Messages[idx].Content.([]core.ContentPart)
+		require.True(t, ok, "message %d content = %T", idx, applied.Messages[idx].Content)
+		require.Len(t, gotParts, 2)
+		assert.Equal(t, "text", gotParts[0].Type)
+		assert.Equal(t, "[redacted]", gotParts[0].Text)
+		require.NotNil(t, gotParts[1].ImageURL)
+		assert.Equal(t, "high", gotParts[1].ImageURL.Detail)
+	}
+}

@@ -23,9 +23,9 @@ const (
 )
 
 // genAIMessage and genAIPart follow the OpenTelemetry GenAI message schema
-// used by gen_ai.input.messages and gen_ai.output.messages. Media and file
-// parts keep only their type: captured content never carries binary payloads
-// or data URLs.
+// used by gen_ai.input.messages and gen_ai.output.messages. Message media and
+// file parts keep only their type, and tool_call_response records only text:
+// captured content never carries binary payloads or data URLs.
 type genAIMessage struct {
 	Role         string      `json:"role"`
 	Parts        []genAIPart `json:"parts"`
@@ -147,8 +147,31 @@ func toolResponseMessage(callID string, content any) genAIMessage {
 	return genAIMessage{Role: "tool", Parts: []genAIPart{{
 		Type:     "tool_call_response",
 		ID:       callID,
-		Response: truncateContent(core.ExtractTextContent(content)),
+		Response: truncateContent(toolResponseText(content)),
 	}}}
+}
+
+func toolResponseText(content any) string {
+	switch typed := content.(type) {
+	case nil:
+		return ""
+	case string:
+		return typed
+	case []core.ContentPart, []map[string]any:
+		return core.ExtractTextContent(typed)
+	case []any:
+		if core.IsResponsesToolOutputParts(typed) {
+			return core.ExtractTextContent(typed)
+		}
+	}
+	if text := core.ExtractTextContent(content); text != "" {
+		return text
+	}
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 
 func chatOutputMessages(choices []core.Choice) []genAIMessage {

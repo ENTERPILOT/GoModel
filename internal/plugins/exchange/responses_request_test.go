@@ -431,6 +431,8 @@ func TestResponsesStructuredToolOutputEdits(t *testing.T) {
 
 		applied, err := ApplyToResponsesRequest(singleImageReq, p)
 		require.NoError(t, err)
+		elements := applied.Input.([]core.ResponsesInputElement)
+		assert.JSONEq(t, `[{"type":"input_text","text":`+string(mustJSON(t, literal))+`}]`, string(mustJSON(t, elements[0].Output)))
 		encoded := mustJSON(t, applied)
 		refs, _, err := core.FileReferences(encoded)
 		require.NoError(t, err)
@@ -451,9 +453,68 @@ func TestResponsesStructuredToolOutputEdits(t *testing.T) {
 
 		appliedMap, err := ApplyToResponsesRequest(mapReq, p)
 		require.NoError(t, err)
+		mapItems := appliedMap.Input.([]map[string]any)
+		assert.JSONEq(t, `[{"type":"input_text","text":`+string(mustJSON(t, literal))+`}]`, string(mustJSON(t, mapItems[0]["output"])))
 		encodedMap := mustJSON(t, appliedMap)
 		refs, _, err = core.FileReferences(encodedMap)
 		require.NoError(t, err)
 		assert.Empty(t, refs, "map-backed replacement text must not materialize a file reference: %s", encodedMap)
+	})
+
+	t.Run("preserves untouched input_file and applies in-place file and byte-image replacements", func(t *testing.T) {
+		fileReq := decodeResponses(t, `{
+			"model":"gpt-5",
+			"input":[{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"attach secret"},
+				{"type":"input_file","file_id":"file_orig","filename":"doc.pdf"},
+				{"type":"input_image","file_id":"img_orig","detail":"low"}
+			]}]
+		}`)
+		p, err := FromResponsesRequest(fileReq)
+		require.NoError(t, err)
+		parts := append([]pluginapi.Part(nil), p.Messages[0].Parts[0].ToolResult.Parts...)
+		require.Len(t, parts, 3)
+
+		// First: edit only the text part and confirm input_file survives untouched.
+		parts[0].Text = "attach safe"
+		require.NoError(t, p.SetToolResult("m0", "call_1", parts))
+		applied, err := ApplyToResponsesRequest(fileReq, p)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[
+				{"type":"input_text","text":"attach safe"},
+				{"type":"input_file","file_id":"file_orig","filename":"doc.pdf"},
+				{"type":"input_image","file_id":"img_orig","detail":"low"}
+			]
+		}`, string(mustJSON(t, applied.Input.([]core.ResponsesInputElement)[0])))
+
+		// Second: replace both file and image in-place (clearing Raw) and confirm
+		// original file_id references are stripped while unrelated metadata stays.
+		p2, err := FromResponsesRequest(fileReq)
+		require.NoError(t, err)
+		imgBytes := []byte("safe-png")
+		wantImgURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imgBytes)
+		require.NoError(t, p2.SetToolResult("m0", "call_1", []pluginapi.Part{
+			{Kind: pluginapi.PartText, Text: "redacted"},
+			{Kind: pluginapi.PartFile, Data: []byte("data:application/pdf;base64,U0FGRQ==")},
+			{Kind: pluginapi.PartImage, MediaType: "image/png", Data: imgBytes},
+		}))
+		applied2, err := ApplyToResponsesRequest(fileReq, p2)
+		require.NoError(t, err)
+		encoded2 := mustJSON(t, applied2.Input.([]core.ResponsesInputElement)[0])
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[
+				{"type":"input_text","text":"redacted"},
+				{"type":"input_file","file_data":"data:application/pdf;base64,U0FGRQ==","filename":"doc.pdf"},
+				{"type":"input_image","image_url":"`+wantImgURL+`","detail":"low"}
+			]
+		}`, string(encoded2))
+		refs, _, err := core.FileReferences(encoded2)
+		require.NoError(t, err)
+		assert.Empty(t, refs, "replaced file and image blocks must not retain original file_id: %s", encoded2)
 	})
 }

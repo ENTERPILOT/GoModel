@@ -178,11 +178,9 @@ type ResponsesInputElement struct {
 	Arguments string `json:"arguments,omitempty"`
 
 	// Function call output fields (type="function_call_output") — CallID shared above
-	Output any `json:"output,omitempty"` // Can be string or []ContentPart
-	//nolint:govet // Intentional duplicate json tag for Swagger docs: output is string OR []ContentPart.
-	OutputSchema []ContentPart     `json:"output,omitempty" extensions:"x-oneOf=[{\"type\":\"string\"},{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/core.ContentPart\"}}]"`
-	Raw          json.RawMessage   `json:"-" swaggerignore:"true"`
-	ExtraFields  UnknownJSONFields `json:"-" swaggerignore:"true"`
+	Output      any               `json:"output,omitempty"` // Can be string or array of Responses tool-output parts
+	Raw         json.RawMessage   `json:"-" swaggerignore:"true"`
+	ExtraFields UnknownJSONFields `json:"-" swaggerignore:"true"`
 }
 
 // ResponsesResponse represents the response from the Responses API.

@@ -306,6 +306,14 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_img","response":"Image loaded."}]}]`,
 		},
 		{
+			name: "responses Go-constructed map function_call_output serializes as JSON",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_obj", Output: map[string]any{"count": 2}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_obj","response":"{\"count\":2}"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},

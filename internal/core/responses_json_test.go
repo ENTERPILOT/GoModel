@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1028,6 +1029,9 @@ func TestResponsesInputElementJSON_FunctionCallOutputContentParts(t *testing.T) 
 			encoded, err := json.Marshal(elem)
 			require.NoError(t, err)
 			require.JSONEq(t, `{"type":"function_call_output","call_id":"call_1","output":`+tt.wantJSONOutput+`}`, string(encoded))
+			if strings.Contains(tt.rawOutput, "9007199254740993") {
+				require.Contains(t, string(encoded), `"x_id":9007199254740993`, "encoded = %s", encoded)
+			}
 		})
 	}
 }
@@ -1041,9 +1045,25 @@ func TestResponsesInputElementMarshalJSON_FunctionCallOutputNilAndTypedParts(t *
 	typed := ResponsesInputElement{
 		Type:   "function_call_output",
 		CallID: "call_2",
-		Output: []ContentPart{{Type: "input_text", Text: "ok"}},
+		Output: []ContentPart{
+			{Type: "text", Text: "ok"},
+			{Type: "image_url", ImageURL: &ImageURLContent{URL: "https://example.com/a.png", Detail: "low"}},
+			{Type: "file", File: &FileContent{FileID: "file_123", Filename: "a.pdf"}},
+		},
 	}
 	encoded, err = json.Marshal(typed)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"function_call_output","call_id":"call_2","output":[{"type":"input_text","text":"ok"}]}`, string(encoded))
+	require.JSONEq(t, `{
+		"type":"function_call_output",
+		"call_id":"call_2",
+		"output":[
+			{"type":"input_text","text":"ok"},
+			{"type":"input_image","image_url":"https://example.com/a.png","detail":"low"},
+			{"type":"input_file","file_id":"file_123","filename":"a.pdf"}
+		]
+	}`, string(encoded))
+
+	var roundTripped ResponsesInputElement
+	require.NoError(t, json.Unmarshal(encoded, &roundTripped))
+	require.True(t, HasStructuredContent(roundTripped.Output), "typed parts must survive round-trip as structured parts")
 }

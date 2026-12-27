@@ -68,7 +68,7 @@ func (s *translatedInferenceService) applyResponsesConversation(ctx context.Cont
 	if !core.AccessScopeFromContext(ctx).Allows(stored.UserPath) {
 		return ctx, req, core.NewNotFoundError(fmt.Sprintf("Conversation with id '%s' not found.", id))
 	}
-	if err := checkStoredRawItemsFileReferences(ctx, s.fileStore, stored.Items); err != nil {
+	if err := checkStoredRawItemsFileReferences(ctx, s.currentFileStore(), stored.Items, nil); err != nil {
 		return ctx, req, err
 	}
 

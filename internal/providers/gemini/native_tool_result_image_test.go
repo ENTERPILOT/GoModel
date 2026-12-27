@@ -40,3 +40,46 @@ func TestConvertChatRequestToGemini_ToolResultImages(t *testing.T) {
 		assert.Equal(t, want.data, blob.Data)
 	}
 }
+
+func TestConvertChatRequestToGemini_ToolResultFiles(t *testing.T) {
+	call := core.ToolCall{ID: "call_1", Type: "function", Function: core.FunctionCall{Name: "read_pdf", Arguments: "{}"}}
+
+	t.Run("forwards inline data URL file", func(t *testing.T) {
+		out, err := convertChatRequestToGemini(&core.ChatRequest{
+			Model: "gemini-2.5-flash",
+			Messages: []core.Message{
+				{Role: "user", Content: "read the report"},
+				{Role: "assistant", ToolCalls: []core.ToolCall{call}},
+				{Role: "tool", ToolCallID: "call_1", Content: []core.ContentPart{{
+					Type: "file",
+					File: &core.FileContent{FileData: "data:application/pdf;base64,JVBERi0=", Filename: "report.pdf"},
+				}}},
+			},
+		})
+		require.NoError(t, err)
+		require.Len(t, out.Contents, 3)
+		require.Len(t, out.Contents[2].Parts, 2)
+		require.NotNil(t, out.Contents[2].Parts[0].FunctionResponse)
+		blob := out.Contents[2].Parts[1].inlineData()
+		require.NotNil(t, blob)
+		assert.Equal(t, "application/pdf", blob.MimeType)
+		assert.Equal(t, "JVBERi0=", blob.Data)
+	})
+
+	t.Run("rejects unsupported file_id reference instead of dropping", func(t *testing.T) {
+		_, err := convertChatRequestToGemini(&core.ChatRequest{
+			Model: "gemini-2.5-flash",
+			Messages: []core.Message{
+				{Role: "user", Content: "read the report"},
+				{Role: "assistant", ToolCalls: []core.ToolCall{call}},
+				{Role: "tool", ToolCallID: "call_1", Content: []core.ContentPart{{
+					Type: "file",
+					File: &core.FileContent{FileID: "file_123"},
+				}}},
+			},
+		})
+		var gwErr *core.GatewayError
+		require.ErrorAs(t, err, &gwErr)
+		assert.Equal(t, 400, gwErr.HTTPStatusCode())
+	})
+}
