@@ -5,6 +5,8 @@ package gmicloud
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -40,9 +42,31 @@ var (
 // New creates a GMI Cloud provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	return &Provider{openai.NewChatCompatible(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-		ProviderName: "gmicloud",
-		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		ProviderName:     "gmicloud",
+		BaseURL:          providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		AdaptChatRequest: adaptChatRequest,
 	})}
+}
+
+// adaptChatRequest sends the token limit of OpenAI's GPT models as
+// max_completion_tokens, the parameter GMI Cloud's examples for them use. A
+// max_completion_tokens the caller set wins.
+func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+	if req == nil || req.MaxTokens == nil || !strings.HasPrefix(req.Model, "openai/gpt-") {
+		return req, nil
+	}
+	adapted := *req
+	adapted.MaxTokens = nil
+	if req.ExtraFields.Lookup("max_completion_tokens") == nil {
+		extra, err := core.MergeUnknownJSONFields(req.ExtraFields, map[string]json.RawMessage{
+			"max_completion_tokens": json.RawMessage(strconv.Itoa(*req.MaxTokens)),
+		})
+		if err != nil {
+			return nil, core.NewInvalidRequestError("failed to adapt GMI Cloud request: "+err.Error(), err)
+		}
+		adapted.ExtraFields = extra
+	}
+	return &adapted, nil
 }
 
 // ListModels marks language models as chat-only, since Responses requests are
