@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/apiaccess"
@@ -92,6 +93,23 @@ func checkFileReferences(ctx context.Context, store filestore.Store, scope core.
 			continue
 		}
 		if _, err := scopedFile(ctx, store, scope, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkStoredRawItemsFileReferences enforces the caller's file scope on stored
+// conversation or previous-response items before they are replayed into an
+// active request, so continuing a shared or delegated conversation cannot
+// dereference files outside the caller's own scope.
+func checkStoredRawItemsFileReferences(ctx context.Context, store filestore.Store, items []json.RawMessage) error {
+	scope := core.AccessScopeFromContext(ctx)
+	if scope.Global() || len(items) == 0 {
+		return nil
+	}
+	for _, raw := range items {
+		if err := checkFileReferences(ctx, store, scope, raw, "stored history"); err != nil {
 			return err
 		}
 	}

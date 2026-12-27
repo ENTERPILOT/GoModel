@@ -229,7 +229,7 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &e.Status)
 		}
 		if v, ok := raw["output"]; ok {
-			e.Output = stringifyRawValue(v)
+			e.Output = decodeResponsesToolOutput(v)
 		}
 	case "", "message":
 		if v, ok := raw["role"]; ok {
@@ -239,12 +239,7 @@ func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
 			_ = json.Unmarshal(v, &e.Status)
 		}
 		if v, ok := raw["content"]; ok {
-			trimmed := bytes.TrimSpace(v)
-			if len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null")) {
-				var content any
-				_ = json.Unmarshal(trimmed, &content)
-				e.Content = content
-			}
+			e.Content = decodeResponsesMessageContent(v)
 		}
 	default:
 		// Unknown item types are preserved verbatim in Raw, which already holds
@@ -293,15 +288,23 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 			Status:    e.Status,
 		}, e.ExtraFields)
 	case "function_call_output":
+		output := e.Output
+		if output == nil {
+			output = ""
+		} else if parts, ok := output.([]ContentPart); ok {
+			if blocks := ResponsesBlocksFromContentParts(parts); blocks != nil {
+				output = blocks
+			}
+		}
 		return marshalWithUnknownJSONFields(struct {
 			Type   string `json:"type"`
 			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output"`
+			Output any    `json:"output"`
 			Status string `json:"status,omitempty"`
 		}{
 			Type:   "function_call_output",
 			CallID: e.CallID,
-			Output: e.Output,
+			Output: output,
 			Status: e.Status,
 		}, e.ExtraFields)
 	case "", "message":
@@ -402,6 +405,76 @@ func ResponsesBlocksFromContentParts(parts []ContentPart) []any {
 		blocks = append(blocks, block)
 	}
 	return blocks
+}
+
+// IsResponsesToolOutputParts reports whether parts is a non-empty Responses
+// function_call_output content array (input_text, input_image, input_file).
+// Arbitrary JSON arrays returned as raw tool data (numbers, empty arrays, or
+// domain objects) return false so Postel's Law normalizes them to JSON text.
+func IsResponsesToolOutputParts(parts []any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		partMap, ok := part.(map[string]any)
+		if !ok {
+			return false
+		}
+		partType, _ := partMap["type"].(string)
+		switch partType {
+		case "input_text", "input_image", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func decodeResponsesMessageContent(raw json.RawMessage) any {
+	trimmed := bytes.TrimSpace(raw)
+	if IsJSONNull(trimmed) {
+		return nil
+	}
+	content, err := decodeJSONValueUseNumber(trimmed)
+	if err != nil {
+		return nil
+	}
+	return content
+}
+
+// decodeResponsesToolOutput decodes function_call_output.output: strings stay
+// strings, Responses content-part arrays stay structured slices, and any other
+// JSON value (objects, scalars, or non-part arrays) is stringified so native
+// Responses upstreams and chat translators receive valid tool output.
+func decodeResponsesToolOutput(raw json.RawMessage) any {
+	trimmed := bytes.TrimSpace(raw)
+	if IsJSONNull(trimmed) {
+		return ""
+	}
+	switch trimmed[0] {
+	case '"':
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err == nil {
+			return s
+		}
+	case '[':
+		if decoded, err := decodeJSONValueUseNumber(trimmed); err == nil {
+			if parts, ok := decoded.([]any); ok && IsResponsesToolOutputParts(parts) {
+				return parts
+			}
+		}
+	}
+	return string(trimmed)
+}
+
+func decodeJSONValueUseNumber(trimmed []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }
 
 // cloneRawMessage returns a detached, whitespace-trimmed copy of a raw JSON

@@ -141,6 +141,43 @@ func TestStreamResponses_PreservesEmptyToolOutput(t *testing.T) {
 	}, input[1])
 }
 
+func TestStreamResponses_PreservesStructuredToolOutputParts(t *testing.T) {
+	srv, capture := providertest.SSEServer(t, codexSSE)
+	provider := newTestProvider(tokenWithAccount(t, "acct-123"), srv.URL, srv.Client(), llmclient.Hooks{})
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-6.1-terra",
+		"stream": true,
+		"input": [
+			{"type":"message","role":"user","content":"What is written in the picture?"},
+			{"type":"function_call","call_id":"call_1","name":"vision_analyze","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"Image loaded."},
+				{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/4AAQ"}
+			]}
+		]
+	}`), &req))
+
+	stream, err := provider.StreamResponses(t.Context(), &req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+
+	input, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 3)
+	toolOutput, ok := input[2].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "function_call_output", toolOutput["type"])
+	assert.Equal(t, "call_1", toolOutput["call_id"])
+	assert.Equal(t, []any{
+		map[string]any{"type": "input_text", "text": "Image loaded."},
+		map[string]any{"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/4AAQ"},
+	}, toolOutput["output"])
+}
+
 // TestStreamResponses_AdaptsReplayedReasoningItems covers a failover onto
 // chatgpt mid-conversation: reasoning items produced by another provider
 // carry reasoning_text content, which the Codex backend rejects (reasoning

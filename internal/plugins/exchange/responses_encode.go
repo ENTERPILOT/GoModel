@@ -24,7 +24,11 @@ func patchResponsesElement(original core.ResponsesInputElement, m pluginapi.Mess
 			out.Arguments = argumentsToString(calls[0].Arguments)
 		}
 	case "function_call_output":
-		out.Output = joinText(content)
+		rewritten, err := rewriteResponsesContent(original.Output, pluginapi.RoleTool, content)
+		if err != nil {
+			return core.ResponsesInputElement{}, err
+		}
+		out.Output = rewritten
 	case "", "message":
 		rewritten, err := rewriteResponsesContent(original.Content, m.Role, content)
 		if err != nil {
@@ -40,11 +44,11 @@ func patchResponsesElement(original core.ResponsesInputElement, m pluginapi.Mess
 // unified parts otherwise. A string stays a string while the message is a
 // single text part.
 func rewriteResponsesContent(original any, role pluginapi.Role, parts []pluginapi.Part) (any, error) {
+	if len(parts) == 0 {
+		return "", nil
+	}
 	switch orig := original.(type) {
 	case nil, string:
-		if len(parts) == 0 {
-			return "", nil
-		}
 		if len(parts) == 1 && parts[0].Kind == pluginapi.PartText {
 			return parts[0].Text, nil
 		}
@@ -90,13 +94,13 @@ func rewriteBlocks(blocks []any, role pluginapi.Role, parts []pluginapi.Part) ([
 		case pluginapi.PartText:
 			m, ok := out[i].(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("exchange: content block %d is not a text block", i)
+				return blocksFromParts(role, parts)
 			}
 			switch m["type"] {
 			case "input_text", "output_text", "text":
 				m["text"] = part.Text
 			default:
-				return nil, fmt.Errorf("exchange: content block %d is not a text block", i)
+				return blocksFromParts(role, parts)
 			}
 		case pluginapi.PartImage:
 			// A replaced payload (Prompt.SetMedia) has no Raw any more and
@@ -172,21 +176,19 @@ func encodeResponsesElements(m pluginapi.Message) []core.ResponsesInputElement {
 		if callID == "" {
 			callID = toolResultCallID(m)
 		}
-		return []core.ResponsesInputElement{{Type: "function_call_output", CallID: callID, Output: joinText(content)}}
+		return []core.ResponsesInputElement{{
+			Type:   "function_call_output",
+			CallID: callID,
+			Output: encodeResponsesContent(m.Role, content),
+		}}
 	}
 	var out []core.ResponsesInputElement
 	if len(content) > 0 || len(calls) == 0 {
-		el := core.ResponsesInputElement{Type: "message", Role: string(m.Role)}
-		if len(content) == 1 && content[0].Kind == pluginapi.PartText {
-			el.Content = content[0].Text
-		} else if len(content) == 0 {
-			el.Content = ""
-		} else if blocks, err := blocksFromParts(m.Role, content); err == nil {
-			el.Content = blocks
-		} else {
-			el.Content = joinText(content)
-		}
-		out = append(out, el)
+		out = append(out, core.ResponsesInputElement{
+			Type:    "message",
+			Role:    string(m.Role),
+			Content: encodeResponsesContent(m.Role, content),
+		})
 	}
 	for _, call := range calls {
 		out = append(out, core.ResponsesInputElement{
@@ -197,4 +199,17 @@ func encodeResponsesElements(m pluginapi.Message) []core.ResponsesInputElement {
 		})
 	}
 	return out
+}
+
+func encodeResponsesContent(role pluginapi.Role, content []pluginapi.Part) any {
+	if len(content) == 0 {
+		return ""
+	}
+	if len(content) == 1 && content[0].Kind == pluginapi.PartText {
+		return content[0].Text
+	}
+	if blocks, err := blocksFromParts(role, content); err == nil {
+		return blocks
+	}
+	return joinText(content)
 }

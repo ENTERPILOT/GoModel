@@ -56,12 +56,13 @@ func messageFromInputElement(id string, el core.ResponsesInputElement) (pluginap
 			ToolCall: &pluginapi.ToolCall{ID: el.CallID, Name: el.Name, Arguments: argumentsFromString(el.Arguments)},
 		}}}, nil
 	case "function_call_output":
-		result := &pluginapi.ToolResult{CallID: el.CallID}
-		if el.Output != "" {
-			result.Parts = []pluginapi.Part{{Kind: pluginapi.PartText, Text: el.Output}}
+		parts, err := partsFromResponsesContent(el.Output)
+		if err != nil {
+			return pluginapi.Message{}, err
 		}
 		return pluginapi.Message{ID: id, Role: pluginapi.RoleTool, ToolCallID: el.CallID, Parts: []pluginapi.Part{{
-			Kind: pluginapi.PartToolResult, ToolResult: result,
+			Kind:       pluginapi.PartToolResult,
+			ToolResult: &pluginapi.ToolResult{CallID: el.CallID, Parts: parts},
 		}}}, nil
 	case "", "message":
 		parts, err := partsFromResponsesContent(el.Content)
@@ -313,14 +314,6 @@ func patchInputMap(origMap map[string]any, item inputItem) (map[string]any, erro
 		delete(out, key)
 	}
 	maps.Copy(out, updated)
-	if item.elem.Type == "function_call_output" {
-		if _, wasString := origMap["output"].(string); !wasString {
-			var decoded any
-			if err := json.Unmarshal([]byte(item.elem.Output), &decoded); err == nil {
-				out["output"] = decoded
-			}
-		}
-	}
 	return out, nil
 }
 

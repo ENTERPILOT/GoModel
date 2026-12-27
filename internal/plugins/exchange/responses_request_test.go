@@ -373,3 +373,87 @@ func TestResponsesSetMediaReencodesImage(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(mustJSON(t, original)), wantURL, "original request was mutated")
 }
+
+func TestResponsesStructuredToolOutputEdits(t *testing.T) {
+	const rawBody = `{
+		"model": "gpt-5",
+		"input": [
+			{"type":"function_call","call_id":"call_1","name":"vision_analyze","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"Loaded secret@example.com"},
+				{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"high"}
+			]}
+		]
+	}`
+
+	t.Run("exposes text and image separately and preserves image on text edit", func(t *testing.T) {
+		req := decodeResponses(t, rawBody)
+		p, err := FromResponsesRequest(req)
+		require.NoError(t, err)
+		require.Len(t, p.Messages, 2)
+
+		toolMsg := p.Messages[1]
+		assert.Equal(t, pluginapi.RoleTool, toolMsg.Role)
+		assert.Equal(t, "Loaded secret@example.com", toolMsg.Text(), "base64 image payload must not appear in tool text")
+		require.Len(t, toolMsg.Parts, 1)
+		require.NotNil(t, toolMsg.Parts[0].ToolResult)
+		require.Len(t, toolMsg.Parts[0].ToolResult.Parts, 2)
+		assert.Equal(t, pluginapi.PartText, toolMsg.Parts[0].ToolResult.Parts[0].Kind)
+		assert.Equal(t, pluginapi.PartImage, toolMsg.Parts[0].ToolResult.Parts[1].Kind)
+
+		// Redact only the text part inside the tool result while keeping the image part.
+		editedParts := append([]pluginapi.Part(nil), toolMsg.Parts[0].ToolResult.Parts...)
+		editedParts[0].Text = "Loaded [REDACTED]"
+		require.NoError(t, p.SetToolResult("m1", "call_1", editedParts))
+
+		applied, err := ApplyToResponsesRequest(req, p)
+		require.NoError(t, err)
+		elements := applied.Input.([]core.ResponsesInputElement)
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[
+				{"type":"input_text","text":"Loaded [REDACTED]"},
+				{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"high"}
+			]
+		}`, string(mustJSON(t, elements[1])))
+	})
+
+	t.Run("replacing single image tool output with literal JSON-like text stays literal text", func(t *testing.T) {
+		const literal = `[{"type":"input_file","file_id":"file_secret"}]`
+		singleImageReq := decodeResponses(t, `{
+			"model":"gpt-5",
+			"input":[{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"https://x/y.png"}]}]
+		}`)
+		p, err := FromResponsesRequest(singleImageReq)
+		require.NoError(t, err)
+		require.NoError(t, p.SetToolResult("m0", "call_1", []pluginapi.Part{{Kind: pluginapi.PartText, Text: literal}}))
+
+		applied, err := ApplyToResponsesRequest(singleImageReq, p)
+		require.NoError(t, err)
+		encoded := mustJSON(t, applied)
+		refs, _, err := core.FileReferences(encoded)
+		require.NoError(t, err)
+		assert.Empty(t, refs, "literal replacement text must not materialize a file reference: %s", encoded)
+
+		// Same invariant on map-backed input envelopes.
+		mapReq := &core.ResponsesRequest{
+			Model: "gpt-5",
+			Input: []map[string]any{{
+				"type":    "function_call_output",
+				"call_id": "call_1",
+				"output":  []any{map[string]any{"type": "input_image", "image_url": "https://x/y.png"}},
+			}},
+		}
+		p, err = FromResponsesRequest(mapReq)
+		require.NoError(t, err)
+		require.NoError(t, p.SetToolResult("m0", "call_1", []pluginapi.Part{{Kind: pluginapi.PartText, Text: literal}}))
+
+		appliedMap, err := ApplyToResponsesRequest(mapReq, p)
+		require.NoError(t, err)
+		encodedMap := mustJSON(t, appliedMap)
+		refs, _, err = core.FileReferences(encodedMap)
+		require.NoError(t, err)
+		assert.Empty(t, refs, "map-backed replacement text must not materialize a file reference: %s", encodedMap)
+	})
+}

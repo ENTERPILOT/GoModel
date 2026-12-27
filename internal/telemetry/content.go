@@ -133,11 +133,7 @@ func chatInputMessages(messages []core.Message) []genAIMessage {
 	out := make([]genAIMessage, 0, len(messages))
 	for _, message := range messages {
 		if message.Role == "tool" {
-			out = append(out, genAIMessage{Role: "tool", Parts: []genAIPart{{
-				Type:     "tool_call_response",
-				ID:       message.ToolCallID,
-				Response: truncateContent(core.ExtractTextContent(message.Content)),
-			}}})
+			out = append(out, toolResponseMessage(message.ToolCallID, message.Content))
 			continue
 		}
 		parts := appendContentParts(nil, message.Content)
@@ -145,6 +141,14 @@ func chatInputMessages(messages []core.Message) []genAIMessage {
 		out = append(out, genAIMessage{Role: message.Role, Parts: parts})
 	}
 	return out
+}
+
+func toolResponseMessage(callID string, content any) genAIMessage {
+	return genAIMessage{Role: "tool", Parts: []genAIPart{{
+		Type:     "tool_call_response",
+		ID:       callID,
+		Response: truncateContent(core.ExtractTextContent(content)),
+	}}}
 }
 
 func chatOutputMessages(choices []core.Choice) []genAIMessage {
@@ -201,11 +205,7 @@ func responsesItemMessages(items []core.ResponsesInputElement) []genAIMessage {
 		case "function_call":
 			out = append(out, genAIMessage{Role: "assistant", Parts: []genAIPart{toolCallPart(item.CallID, item.Name, item.Arguments)}})
 		case "function_call_output":
-			out = append(out, genAIMessage{Role: "tool", Parts: []genAIPart{{
-				Type:     "tool_call_response",
-				ID:       item.CallID,
-				Response: truncateContent(item.Output),
-			}}})
+			out = append(out, toolResponseMessage(item.CallID, item.Output))
 		}
 	}
 	return out

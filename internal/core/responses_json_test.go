@@ -950,3 +950,100 @@ func TestResponsesInputElementJSON_FunctionCallNamespaceRoundTrip(t *testing.T) 
 	require.NoError(t, err)
 	require.JSONEq(t, original, string(body))
 }
+
+func TestResponsesInputElementJSON_FunctionCallOutputContentParts(t *testing.T) {
+	const image = "data:image/jpeg;base64,/9j/4AAQ"
+
+	tests := []struct {
+		name           string
+		rawOutput      string
+		wantStructured bool
+		wantJSONOutput string
+		wantExtracted  string
+	}{
+		{
+			name:           "text and image array preserved as array",
+			rawOutput:      `[{"type":"input_text","text":"Image loaded.","x_id":9007199254740993},{"type":"input_image","image_url":"` + image + `"}]`,
+			wantStructured: true,
+			wantJSONOutput: `[{"type":"input_text","text":"Image loaded.","x_id":9007199254740993},{"type":"input_image","image_url":"` + image + `"}]`,
+			wantExtracted:  "Image loaded.",
+		},
+		{
+			name:           "input_file array preserved as array",
+			rawOutput:      `[{"type":"input_file","file_id":"file_123","filename":"report.pdf"}]`,
+			wantStructured: true,
+			wantJSONOutput: `[{"type":"input_file","file_id":"file_123","filename":"report.pdf"}]`,
+		},
+		{
+			name:           "plain string stays string",
+			rawOutput:      `"sunny"`,
+			wantStructured: false,
+			wantJSONOutput: `"sunny"`,
+			wantExtracted:  "sunny",
+		},
+		{
+			name:           "string containing JSON array stays string",
+			rawOutput:      `"[{\"type\":\"input_text\",\"text\":\"literal\"}]"`,
+			wantStructured: false,
+			wantJSONOutput: `"[{\"type\":\"input_text\",\"text\":\"literal\"}]"`,
+			wantExtracted:  `[{"type":"input_text","text":"literal"}]`,
+		},
+		{
+			name:           "empty array stringified by Postel's Law",
+			rawOutput:      `[]`,
+			wantStructured: false,
+			wantJSONOutput: `"[]"`,
+			wantExtracted:  "[]",
+		},
+		{
+			name:           "numeric array stringified by Postel's Law",
+			rawOutput:      `[1,2,3]`,
+			wantStructured: false,
+			wantJSONOutput: `"[1,2,3]"`,
+			wantExtracted:  "[1,2,3]",
+		},
+		{
+			name:           "domain object array with non-Responses type stringified",
+			rawOutput:      `[{"type":"credit","amount":100}]`,
+			wantStructured: false,
+			wantJSONOutput: `"[{\"type\":\"credit\",\"amount\":100}]"`,
+			wantExtracted:  `[{"type":"credit","amount":100}]`,
+		},
+		{
+			name:           "null output normalizes to empty string",
+			rawOutput:      `null`,
+			wantStructured: false,
+			wantJSONOutput: `""`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := `{"type":"function_call_output","call_id":"call_1","output":` + tt.rawOutput + `}`
+			var elem ResponsesInputElement
+			require.NoError(t, json.Unmarshal([]byte(raw), &elem))
+			require.Equal(t, tt.wantStructured, HasStructuredContent(elem.Output))
+			require.Equal(t, tt.wantExtracted, ExtractTextContent(elem.Output))
+
+			encoded, err := json.Marshal(elem)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"type":"function_call_output","call_id":"call_1","output":`+tt.wantJSONOutput+`}`, string(encoded))
+		})
+	}
+}
+
+func TestResponsesInputElementMarshalJSON_FunctionCallOutputNilAndTypedParts(t *testing.T) {
+	empty := ResponsesInputElement{Type: "function_call_output", CallID: "call_1"}
+	encoded, err := json.Marshal(empty)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"function_call_output","call_id":"call_1","output":""}`, string(encoded))
+
+	typed := ResponsesInputElement{
+		Type:   "function_call_output",
+		CallID: "call_2",
+		Output: []ContentPart{{Type: "input_text", Text: "ok"}},
+	}
+	encoded, err = json.Marshal(typed)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"function_call_output","call_id":"call_2","output":[{"type":"input_text","text":"ok"}]}`, string(encoded))
+}

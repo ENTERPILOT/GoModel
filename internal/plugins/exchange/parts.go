@@ -183,7 +183,8 @@ func rewriteChatContent(original any, originalNull bool, parts []pluginapi.Part)
 		switch parts[i].Kind {
 		case pluginapi.PartText:
 			if !isMap || !isChatTextType(m["type"]) {
-				return nil, false, fmt.Errorf("exchange: content part %d is not a text part", i)
+				content, err = chatContentFromParts(parts)
+				return content, false, err
 			}
 			m["text"] = parts[i].Text
 		case pluginapi.PartImage:
@@ -222,7 +223,8 @@ func rewriteContentParts(orig []core.ContentPart, parts []pluginapi.Part) (any, 
 		switch part.Kind {
 		case pluginapi.PartText:
 			if out[i].Type != "text" && out[i].Type != "input_text" {
-				return nil, false, fmt.Errorf("exchange: content part %d is not a text part", i)
+				content, err := chatContentFromParts(parts)
+				return content, false, err
 			}
 			out[i].Text = part.Text
 		case pluginapi.PartImage:

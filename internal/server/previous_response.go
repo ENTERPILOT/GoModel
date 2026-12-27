@@ -222,11 +222,44 @@ func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context,
 	if !core.AccessScopeFromContext(ctx).Allows(stored.UserPath) {
 		return false, previousResponseNotFound(id)
 	}
+	if err := s.checkPreviousResponseChainFiles(ctx, store, id); err != nil {
+		return false, err
+	}
 	if !s.providerTypeResolvesPreviousResponse(stored.Provider) {
 		return true, nil
 	}
 	target := replayTarget{providerType: targetProviderType, providerName: targetProviderName, crossFailover: core.IsCrossProviderFailover(ctx)}
 	return !target.issued(stored), nil
+}
+
+func (s *translatedInferenceService) checkPreviousResponseChainFiles(ctx context.Context, store responsestore.Store, id string) error {
+	scope := core.AccessScopeFromContext(ctx)
+	if scope.Global() || store == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for hop := 0; id != "" && hop < maxPreviousResponseChain; hop++ {
+		if _, cyclic := seen[id]; cyclic {
+			break
+		}
+		seen[id] = struct{}{}
+		s.awaitPendingSnapshot(ctx, id)
+		stored, err := store.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, responsestore.ErrNotFound) {
+				break
+			}
+			return core.NewProviderError("response_store", http.StatusInternalServerError, "failed to load previous response", err)
+		}
+		if stored == nil || stored.Response == nil || !scope.Allows(stored.UserPath) {
+			break
+		}
+		if err := checkStoredRawItemsFileReferences(ctx, s.fileStore, stored.InputItems); err != nil {
+			return err
+		}
+		id = strings.TrimSpace(stored.Response.PreviousResponseID)
+	}
+	return nil
 }
 
 // replayTarget is the provider an expanded history is about to reach.
@@ -388,6 +421,9 @@ func (s *translatedInferenceService) previousResponseHistory(ctx context.Context
 			for i, item := range segment {
 				segment[i] = withoutEncryptedReasoning(item)
 			}
+		}
+		if err := checkStoredRawItemsFileReferences(ctx, s.fileStore, segment); err != nil {
+			return nil, err
 		}
 		segments = append(segments, segment)
 		id = strings.TrimSpace(stored.Response.PreviousResponseID)

@@ -187,6 +187,7 @@ func (h *Handler) translatedInference() *translatedInferenceService {
 			budgetChecker:            h.budgetChecker,
 			rateLimiter:              h.rateLimiter,
 			pricingResolver:          h.pricingResolver,
+			fileStore:                h.fileStore,
 			responseCache:            h.responseCache,
 			guardrailsHash:           h.guardrailsHash,
 			responseStore:            h.currentResponseStore(),

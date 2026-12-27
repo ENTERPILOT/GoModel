@@ -19,6 +19,7 @@ import (
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/conversationstore"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/filestore"
 	"github.com/enterpilot/gomodel/internal/gateway"
 	"github.com/enterpilot/gomodel/internal/observability"
 	"github.com/enterpilot/gomodel/internal/plugins"
@@ -47,6 +48,7 @@ type translatedInferenceService struct {
 	budgetChecker            BudgetChecker
 	rateLimiter              RateLimiter
 	pricingResolver          usage.PricingResolver
+	fileStore                filestore.Store
 	responseCache            *responsecache.ResponseCacheMiddleware
 	guardrailsHash           string
 	responseStore            responsestore.Store

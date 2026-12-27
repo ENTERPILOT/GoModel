@@ -157,7 +157,13 @@ function ensureResponsesInputElementSchema() {
       name: { type: "string" },
       output: {
         description: 'Function call output fields (type="function_call_output") - CallID shared above',
-        type: "string",
+        oneOf: [
+          { type: "string" },
+          {
+            type: "array",
+            items: { $ref: "#/components/schemas/core.ContentPart" },
+          },
+        ],
       },
       role: {
         description: 'Message fields (type="" or "message")',

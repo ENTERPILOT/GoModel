@@ -295,6 +295,17 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			]`,
 		},
 		{
+			name: "responses multimodal function_call_output omits binary data URLs",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_img", Output: []any{
+					map[string]any{"type": "input_text", "text": "Image loaded."},
+					map[string]any{"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/4AAQ"},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_img","response":"Image loaded."}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},
