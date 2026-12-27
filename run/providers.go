@@ -22,6 +22,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/deepseek"
 	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/providers/elevenlabs"
+	"github.com/enterpilot/gomodel/internal/providers/entrim"
 	"github.com/enterpilot/gomodel/internal/providers/fireworks"
 	"github.com/enterpilot/gomodel/internal/providers/fluence"
 	"github.com/enterpilot/gomodel/internal/providers/gemini"
@@ -83,6 +84,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(deepseek.Registration)
 	factory.Add(edenai.Registration)
 	factory.Add(elevenlabs.Registration)
+	factory.Add(entrim.Registration)
 	factory.Add(fireworks.Registration)
 	factory.Add(fluence.Registration)
 	factory.Add(gemini.Registration)
