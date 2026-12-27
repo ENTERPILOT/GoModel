@@ -4,7 +4,11 @@
 package gmicloud
 
 import (
+	"context"
+	"strings"
+
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/modeldata"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
 )
@@ -39,4 +43,28 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ProviderName: "gmicloud",
 		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
 	})}
+}
+
+// ListModels marks language models as chat-only, since Responses requests are
+// translated to chat completions. GMI Cloud's listing does not report model
+// types, so embedding and other non-chat models, recognized by ID, are left
+// unmarked.
+func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
+	list, err := p.ChatCompatible.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Data {
+		model := &list.Data[i]
+		// laion/ holds CLIP embedding models, whose IDs do not say so.
+		if modeldata.InferModesFromID(model.ID) != nil || strings.HasPrefix(model.ID, "laion/") {
+			continue
+		}
+		if model.Metadata == nil {
+			model.Metadata = &core.ModelMetadata{}
+		}
+		model.Metadata.Modes = []string{"chat"}
+		model.Metadata.Categories = core.CategoriesForModes(model.Metadata.Modes)
+	}
+	return list, nil
 }

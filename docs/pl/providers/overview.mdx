@@ -182,9 +182,10 @@ przez providera upstream.
   `https://api.gmi-serving.com/v1`. GoModel wykrywa modele pod `/v1/models` i przekazuje czat,
   strumieniowanie oraz embeddingi; identyfikatory modeli są przekazywane bez zmian (na przykład
   `deepseek-ai/DeepSeek-V4-Flash`). GoModel tłumaczy żądania Responses na czat. Dokumentacja
-  GMI Cloud nie wymienia cen ani limitów kontekstu na liście modeli. Aby śledzić koszty,
-  zadeklaruj je w `config.yaml` w metadanych `providers.gmicloud.models` i ustaw
-  `models_mode: merge`; w domyślnym trybie `allowlist` dostępne są tylko wymienione modele.
+  GMI Cloud nie wymienia cen ani limitów kontekstu na liście modeli. Możesz je zadeklarować
+  w `config.yaml` w metadanych `providers.gmicloud.models`; skonfigurowana lista wpływa też na to,
+  które modele są dostępne (zobacz [Tryby modeli](/pl/advanced/config-yaml#tryby-modeli)).
+  Passthrough wymaga dodania `gmicloud` do `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **Kunavo** – Ustaw `KUNAVO_API_KEY` na klucz do inferencji. Domyślna wartość
   `KUNAVO_BASE_URL` to `https://api.kunavo.com/v1`. Aby pobrać listę modeli, wyślij
   `GET {base_url}/models` do skonfigurowanego providera upstream, używając jego klucza do

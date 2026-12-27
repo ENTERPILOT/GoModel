@@ -195,10 +195,11 @@ support, not every individual model capability exposed by an upstream provider.
   and forwards chat, streaming and embeddings; model IDs are passed through
   unchanged (for example `deepseek-ai/DeepSeek-V4-Flash`). GoModel translates
   Responses requests through chat. GMI Cloud documents no pricing or context
-  limits in its model list. For cost tracking, declare them under
-  `providers.gmicloud.models` metadata in `config.yaml` and set
-  `models_mode: merge` on the provider; under the default `allowlist` mode only
-  the listed models are exposed.
+  limits in its model list. You can declare them under
+  `providers.gmicloud.models` metadata in `config.yaml`; a configured list also
+  affects which models are exposed (see
+  [Models modes](/advanced/config-yaml#models-modes)). Passthrough needs
+  `gmicloud` in `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
   [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
   models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
