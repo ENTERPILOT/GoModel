@@ -1,0 +1,1085 @@
+---
+title: "Configuration"
+description: "Configure GoModel with environment variables, .env files, or config.yaml, and see which layer wins. Every setting has a default, so zero config works."
+icon: "sliders-horizontal"
+keywords: ["configuration", "environment variables", ".env", "settings"]
+---
+
+## Good defaults
+
+GoModel uses a good defaults philosophy. This means that the default settings should be enough to use it.
+
+## How to override the default settings?
+
+We use a three-layer configuration pipeline. Every setting has a sensible default, so you can start the server with zero configuration.
+
+{/* Environment Variables (always win) → config.yaml (optional) → Code Defaults */}
+
+```mermaid
+flowchart LR
+    A[Environment Variables] -->|always win| B[config.yaml]
+    B -->|optional| C[Code Defaults]
+```
+
+<Tip>
+  As GoModel works out of the box with no configuration files, you can try it in
+  a minute.
+
+Start here: [Quick Start](/getting-started/quickstart)
+
+</Tip>
+
+GoModel automatically discovers providers from well-known environment variables.
+
+## Configuration Methods
+
+### 1. Environment Variables
+
+The most common way to configure GoModel. Set any of the variables below to override defaults.
+
+#### Server
+
+| Variable             | Description                                           | Default                |
+| -------------------- | ----------------------------------------------------- | ---------------------- |
+| `PORT`               | HTTP server port                                      | `8080`                 |
+| `BASE_PATH`          | Mount path prefix, for example `/g`                   | `/`                    |
+| `GOMODEL_MASTER_KEY` | Authentication key for securing the gateway           | _(empty, unsafe mode)_ |
+| `MASTER_KEY_DISABLED` | Turn off master key authentication, leaving [managed keys](/features/users) and authentication extensions as the only credentials | `false`                |
+| `AUTH_KEY_PREFIX`    | Prefix of newly issued [managed keys](/features/users); see [Managed key prefix](#managed-key-prefix) | `sk_gom_`              |
+| `API_KEY_DELETION_POLICY` | What deactivating a [managed key](/features/users) does to its record: `soft`, `soft-and-hide`, or `hard`; see [API key deletion policy](#api-key-deletion-policy) | `soft` |
+| `GOMODEL_DEMO_MODE`  | Enable public demo warnings in logs and the dashboard  | `false`                |
+| `BODY_SIZE_LIMIT`    | Max request body size (e.g., `10M`, `1024K`, `500KB`), compressed and decompressed | `10M`                  |
+| `STREAM_STALL_TIMEOUT` | Seconds one response write on a model route may wait for the client to read it; `0` disables | `60`                   |
+| `USER_PATH_HEADER`   | Header used to read/write request `user_path` values  | `X-GoModel-User-Path`  |
+| `SERVER_TRUSTED_PROXIES` | Networks your own proxies sit on; enables header-based client addresses | _(empty)_ |
+| `SERVER_CLIENT_IP_HEADER` | Header a trusted proxy passes the client address in | `X-Forwarded-For` |
+| `SERVER_TRUSTED_HOPS` | Proxies between the client and the gateway; `0` scans the chain instead | `0` |
+| `SERVER_TLS_CERT_FILE` | PEM certificate the listener serves HTTPS with; set together with the key | _(empty, plain HTTP)_ |
+| `SERVER_TLS_KEY_FILE` | Private key for `SERVER_TLS_CERT_FILE` | _(empty)_ |
+| `SERVER_TLS_CLIENT_CA_FILE` | PEM CA bundle; when set, every request except `/health` and `/health/ready` needs a client certificate it signed (mTLS) | _(empty)_ |
+| `SWAGGER_ENABLED`    | Expose [Swagger UI](/advanced/swagger-ui); needs a `-tags=swagger` build | `false`                |
+| `ACCESS_LOG_ENABLED` | Emit per-request HTTP access logs to stdout (respects `LOGGING_ONLY_MODEL_INTERACTIONS`); enable when container stdout access logs are needed | `false`                |
+| `AUTH_VERIFY_ENABLED` | Expose [`GET /v1/auth/verify`](/advanced/api-endpoints#key-verification), which reports whether the API key a request carries is valid | `false`                |
+| `PID_FILE`           | Where the running gateway records its process id for `gomodel --reload`. Changing it needs a restart | `data/gomodel.pid` next to a `./data` directory, otherwise the per-user data directory |
+
+Request bodies may be compressed with `Content-Encoding: gzip` (or `x-gzip`)
+or `zstd`; the TypeSafe SDKs zstd-compress bodies of 1 KiB or more by
+default. The gateway decodes them before routing, so guardrails, the request log, and
+providers see the plain body, and `BODY_SIZE_LIMIT` applies to both the
+compressed and the decoded size (`413` when either is over). Other encodings
+return `415`. A body is read and decoded only after the request is
+authenticated, so none of the body of a request without valid credentials is
+read, and its request log entry has no request body. Such a request gets `401` even
+when its body would be over the limit once decoded; only a declared size over
+the limit is still `413`.
+
+`STREAM_STALL_TIMEOUT` (`server.stream_stall_timeout` in YAML) protects the
+gateway from clients that open a streaming response and stop reading it. Each
+write to the client gets a fresh deadline, so it fires only when the client's
+socket stays full for that long, never while a slow model has nothing to send.
+When it fires the connection is closed, the upstream provider request is
+cancelled, and the request log entry records `client_stalled`, also when the stream
+was served from the response cache. Raise it for clients that legitimately
+pause reading a stream for over a minute; set `0` to disable.
+
+#### Client addresses behind a proxy
+
+Every client address GoModel reports — request log entries, rate limit keys, logs —
+is the address of the connection that reached the gateway, so behind a reverse
+proxy they all show the proxy. Set `SERVER_TRUSTED_PROXIES` to the networks
+your own proxies sit on and GoModel reads the forwarded client instead.
+Nothing is trusted until you list it, not even loopback, and changing these
+settings needs a restart.
+
+```bash
+SERVER_TRUSTED_PROXIES=10.42.0.0/16,loopback
+```
+
+Entries are CIDR networks, bare addresses (a single host), or a preset:
+
+| Preset     | Expands to                                           |
+| ---------- | ---------------------------------------------------- |
+| `loopback` | `127.0.0.0/8`, `::1/128`                             |
+| `private`  | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7` |
+
+Prefer the one subnet your proxy sits on. `private` trusts every private
+client to set its own forwarded address, which is the wrong answer when your
+clients are on private addresses too — a home lab whose clients live on
+`192.168.1.0/24` and whose cluster runs on `10.42.0.0/16` should list
+`10.42.0.0/16` alone.
+
+By default GoModel reads `X-Forwarded-For`, where each hop appends the address
+it saw, and records the nearest hop that is not one of your trusted networks:
+the last address your own infrastructure wrote, and the furthest one a client
+cannot overwrite. A request from outside the listed networks, a chain it cannot
+parse, and a chain made entirely of trusted networks all keep the connection
+address — in that last case every entry is a claim an internal client could
+have invented.
+
+Two settings change how the header is read:
+
+- `SERVER_CLIENT_IP_HEADER` names a different header. Anything other than
+  `X-Forwarded-For` carries a single address and is taken verbatim, which is
+  the correct reading behind an edge that resolves the client itself:
+  `SERVER_CLIENT_IP_HEADER=CF-Connecting-IP` behind Cloudflare, or `X-Real-IP`
+  behind an nginx that sets it. RFC 7239 `Forwarded` is not supported.
+- `SERVER_TRUSTED_HOPS` takes the `X-Forwarded-For` entry at a fixed depth
+  instead of scanning the chain — `1` is the rightmost entry, `2` the one
+  before it. Use it when your edge sits at a known depth but rotates through
+  addresses you cannot enumerate. The connection must still come from a trusted
+  network, and a chain shorter than the configured depth falls back to the
+  connection address.
+
+Both require `SERVER_TRUSTED_PROXIES`; on their own they are a startup error
+rather than a setting that silently does nothing.
+
+Set `GOMODEL_DEMO_MODE=true` for a public or shared demonstration instance.
+GoModel logs a warning at startup and every five minutes, renders a persistent
+warning at the top of the dashboard, and exposes `DEMO_MODE=on` through the
+allowlisted `/admin/runtime/config` response. Demo mode does not reset storage;
+schedule that separately in the deployment.
+
+Demo mode also does not bypass authentication. A startup log mode of
+`managed_keys` means the configured storage still contains at least one managed
+gateway API key, so requests require a bearer token even when
+`GOMODEL_MASTER_KEY` is empty. Disabled or expired managed keys keep
+authentication enabled as a fail-closed safety measure. Delete every managed
+key to return to unauthenticated mode, or configure a master key for recovery.
+
+#### Disabling the master key
+
+The master key is a single global credential: whoever holds it is every user
+of the gateway at once. Once managed gateway API keys are issued, set
+`MASTER_KEY_DISABLED=true` (`server.master_key_disabled` in YAML) to retire it
+and leave those keys — together with any authentication extension you run,
+such as SSO — as the only way in. Per-key user paths, budgets, rate limits,
+and request logs then apply to every request, including the admin API.
+
+```bash
+MASTER_KEY_DISABLED=true
+```
+
+GoModel forgets any configured master key at startup, so nothing accepts or
+derives from it: it fails against the gateway, against
+[`GET /v1/auth/verify`](/advanced/api-endpoints#key-verification), and against
+`/admin`. A key left in the environment or `config.yaml` is inert rather than
+an error, which is what makes the switch safe to flip ahead of removing it.
+
+Disabling is not the same as leaving `GOMODEL_MASTER_KEY` empty, which runs the
+gateway unauthenticated and opens `/admin/*` so the dashboard can bootstrap its
+first managed key. Unless an authentication extension is configured,
+`/admin/*` stays open even after managed keys exist, and GoModel logs a
+security warning at startup while it does, so set a master key or disable it
+as soon as the first key with dashboard access is issued. A disabled master
+key fails closed instead: every request
+needs a credential, and the admin API stays behind one carrying dashboard
+access. Issue that credential before flipping the switch — with no master key,
+no managed key, and no authentication extension, the gateway rejects every
+request and logs a warning at startup saying so.
+
+#### Managed key prefix
+
+By default, managed keys start with `sk_gom_`. Set `AUTH_KEY_PREFIX`
+(`server.auth_key_prefix` in YAML) to white-label them, or to match your
+organization's key format or the patterns your secret scanner looks for:
+
+```bash
+AUTH_KEY_PREFIX=sk-acme-
+```
+
+The prefix is up to 32 ASCII letters, digits, `_`, and `-`; anything else stops
+startup, and an empty value keeps the default. Only keys issued afterwards get
+the new prefix. Existing keys, including ones issued under an earlier custom
+prefix, keep working and keep the redacted value they were shown with.
+
+#### API key deletion policy
+
+Deactivating a managed key always stops it from authenticating, for good.
+`API_KEY_DELETION_POLICY` (`server.api_key_deletion_policy` in YAML) decides
+what happens to its record:
+
+| Value           | Record in storage | API Keys page                    |
+| --------------- | ----------------- | -------------------------------- |
+| `soft`          | kept              | listed under **Show inactive**   |
+| `soft-and-hide` | kept              | not listed                       |
+| `hard`          | removed           | gone; the action reads **Delete** |
+
+Keep the default, `soft`, for an auditable key history. Use `soft-and-hide` for
+a tidy dashboard without losing that history: `GET /admin/auth-keys` still
+returns hidden keys, and switching back to `soft` shows them again. Use `hard`
+when revoked keys must not be retained. Any other value stops startup.
+
+```bash
+API_KEY_DELETION_POLICY=hard
+```
+
+With `hard`:
+
+- `POST /admin/auth-keys/{id}/deactivate` removes the key, and the dashboard
+  offers **Delete** on every key, including ones deactivated or expired
+  earlier. Nothing is removed on its own when you turn the policy on.
+- Usage and request log entries keep the key's id but lose its name.
+- A hard-deleted [imported LiteLLM key](/advanced/admin-endpoints) leaves no
+  trace, so importing the same token again makes it work again. A key the
+  import itself deactivates (`"enabled": false`) is kept for that reason.
+- Without a master key, `MASTER_KEY_DISABLED=true`, or an authentication
+  extension, stored keys are what makes the gateway require a credential. In
+  that setup a key is removed only while another key that is not deactivated
+  exists. Otherwise it is deactivated and kept, and deleting it
+  again returns `409 auth_key_last_key`. To remove it, create a new key first
+  or set `GOMODEL_MASTER_KEY` and restart.
+
+#### Serving HTTPS
+
+Leave the `SERVER_TLS_*` settings unset to serve plain HTTP behind a proxy that
+terminates TLS. Set the certificate and key (`server.tls_cert_file` and
+`server.tls_key_file` in YAML) when clients connect to the gateway directly:
+
+```yaml
+server:
+  tls_cert_file: /etc/gomodel/tls/tls.crt
+  tls_key_file: /etc/gomodel/tls/tls.key
+  # tls_client_ca_file: /etc/gomodel/tls/ca.crt # require client certificates
+```
+
+The listener then serves only HTTPS, with TLS 1.2 or later and HTTP/2. The files
+are checked every 5 seconds and a rotated certificate is picked up without a
+restart; a rotation that fails to load keeps the previous one. A rotated client
+CA applies from the next TLS handshake, so open connections keep the access
+they were granted. Setting only one
+of the pair, or a file that is missing or invalid at startup, is an error. The
+settings take file paths, not PEM contents, and a value holding PEM is
+rejected. They accept `${env:...}` references; `${file:...}` resolves to a
+file's contents, so use it only for a file that holds a path.
+These settings cover inbound connections only; [outbound TLS
+trust](#outbound-tls-trust) is configured separately. See the [production
+guide](/guides/production#native-tls) for a cert-manager example.
+
+#### MCP Gateway
+
+See [MCP Gateway](/features/mcp-gateway) for the full feature guide.
+
+| Variable      | Description                                                                                                                      | Default            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `MCP_ENABLED` | Expose the MCP endpoints `/mcp` and `/mcp/{server}`                                                                              | `true`             |
+| `MCP_SERVERS` | JSON object of upstream MCP servers, merged over the `mcp.servers` YAML map per name (entries are read-only in the dashboard)     | _(none)_           |
+| `MCP_ALLOWED_ORIGINS` | Comma-separated browser origins (`scheme://host[:port]`) allowed to call `/mcp`; the default trusts none, which is what blocks DNS rebinding. `*` disables the check | _(none)_           |
+| `MCP_TOOL_DISCOVERY` | `off` lists every tool; `search` serves `search_tools` and `call_tool` instead, so large catalogs stop filling model context. Clients override it per session with `X-MCP-Tool-Discovery` | `off` |
+| `MCP_PROVIDER_SERVERS` | Comma-separated configured provider names whose own hosted MCP servers to expose with that provider's API key (for example `zai`). See [provider-hosted MCP servers](/features/mcp-gateway#expose-provider-hosted-mcp-servers) | _(none)_ |
+| `MCP_VIRTUAL_SERVERS` | JSON object of virtual servers, merged over the `mcp.virtual_servers` YAML map per name. Each serves a subset of the MCP servers at `/mcp/{name}` | _(none)_ |
+
+#### Logging
+
+Runtime logger output. For the persisted request log (request/response
+bodies, headers), see [Request Logging](#request-logging) below.
+
+| Variable     | Description                                                                                                                                                                       | Default              |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `LOG_FORMAT` | `text` for colorized human output, `json` for structured logs. Unset auto-detects: text on a TTY, JSON otherwise. Force `json` in production / CloudWatch / Datadog / GCP setups. | _(auto-detect)_      |
+| `LOG_LEVEL`  | Minimum log level: `debug`, `info`, `warn`, `error`. Aliases `dbg`, `inf`, `warning`, `err` are also accepted.                                                                    | `info`               |
+
+#### Cache
+
+| Variable            | Description                       | Default          |
+| ------------------- | --------------------------------- | ---------------- |
+| `GOMODEL_CACHE_DIR` | Directory for local cache files   | `.cache`         |
+| `CACHE_REFRESH_INTERVAL` | Seconds between provider model re-discovery runs | `3600` (1h) |
+| `PROVIDER_RECHECK_INTERVAL` | Seconds between re-probes of providers whose last refresh failed (`0` disables) | `60` |
+| `MODEL_LIST_URL`    | Model metadata catalog: an HTTP URL, a local file path (`/etc/gomodel/models.json` or `file://...`), or `off` | public catalog on GitHub |
+| `GOMODEL_OFFLINE`   | Air-gap switch: disables the update check, drops HTTP catalog URLs, and stops allowlist providers from listing `/models` for metadata. Local catalog files and inference requests to configured providers are unaffected | `false` |
+| `ALLOWLIST_UPSTREAM_METADATA` | In `allowlist` mode, read a provider's `/models` only to fill in metadata (context window, max output tokens, pricing, display name, model type) for its configured models; never adds models. `false` stops that call; offline mode forces it off | `true` |
+| `REDIS_URL`         | Redis connection URL              | _(empty)_        |
+| `REDIS_KEY_MODELS`     | Redis key for model cache           | `gomodel:models`    |
+| `REDIS_KEY_RESPONSES`  | Redis key for response cache        | `gomodel:response:` |
+| `REDIS_TTL_MODELS`     | TTL in seconds for model cache      | `86400` (24h)    |
+| `REDIS_TTL_RESPONSES`  | TTL in seconds for response cache   | `3600` (1h)      |
+| `RESPONSE_CACHE_PARTITION_BY_USER_PATH` | Give each effective `user_path` its own exact and semantic cache entries | `false` |
+
+<Tip>
+  See [Cache](/features/cache) for exact-cache behavior, response headers,
+  analytics endpoints, and how partitioning by `user_path` works and where its
+  isolation ends.
+</Tip>
+
+<Note>
+  `CACHE_REFRESH_INTERVAL` also sets how often the dashboard re-checks
+  provider health ("Last checked"), and `PROVIDER_RECHECK_INTERVAL` how
+  quickly a failed provider is re-probed for recovery. See
+  [Resilience](/advanced/resilience#circuit-breaker-and-dashboard-provider-health).
+</Note>
+
+#### Storage
+
+Storage is shared by request logging, usage tracking, and future features like IAM.
+
+| Variable             | Description                                   | Default           |
+| -------------------- | --------------------------------------------- | ----------------- |
+| `STORAGE_TYPE`       | Backend: `sqlite`, `postgresql`, or `mongodb` | `sqlite`          |
+| `SQLITE_PATH`        | SQLite database file path                     | `data/gomodel.db` |
+| `POSTGRES_URL`       | PostgreSQL connection string                  | _(empty)_         |
+| `POSTGRES_MAX_CONNS` | PostgreSQL connection pool size               | `10`              |
+| `MONGODB_URL`        | MongoDB connection string; a database named in its path is used | _(empty)_ |
+| `MONGODB_DATABASE`   | MongoDB database name; overrides the URL path | `gomodel`         |
+| `GOMODEL_ENCRYPTION_KEY` | Encrypts dashboard-managed secrets at rest; see [Encryption at Rest](/advanced/encryption-at-rest) | _(empty)_ |
+| `GOMODEL_ENCRYPTION_KEY_PREVIOUS` | Previous key during a key rotation | _(empty)_ |
+
+<Warning>
+  **Upgrading a PostgreSQL deployment past v0.1.59.** The `workflow_versions`
+  table stored `created_at` as `TIMESTAMPTZ` on PostgreSQL and as unix seconds
+  on SQLite. The two are now unified on unix seconds, and the first startup
+  converts the column in place. No manual migration is needed, but the change
+  is one-way: an older binary started against a converted database fails to
+  boot. Take a backup before upgrading if you may need to roll back, and roll
+  back by restoring it rather than by swapping the binary. Workflow
+  `created_at` values are floored to whole seconds and rendered in UTC.
+  SQLite and MongoDB deployments are unaffected.
+</Warning>
+
+#### Media Storage
+
+Media files — the audio and images captured for the request log when
+`LOGGING_LOG_AUDIO_BODIES` or `LOGGING_LOG_IMAGE_BODIES` is on — are kept
+outside the database. Their metadata lives in the storage backend above; only
+the bytes go here, so they are never capped in size and the database stays
+small. See [ADR-0013](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0013-media-storage.md).
+
+| Variable             | Description                                                  | Default      |
+| -------------------- | ------------------------------------------------------------ | ------------ |
+| `MEDIA_STORAGE_TYPE` | Blob backend: `filesystem` or `memory` (lost on restart)     | `filesystem` |
+| `MEDIA_STORAGE_PATH` | Directory for the filesystem backend                         | `data/media` |
+
+The default path follows the SQLite rule: `./data/media` when a `./data`
+directory exists next to the process, otherwise the OS per-user data
+directory. In containers mount a volume there; with several replicas use a
+shared mount (EFS, an S3 FUSE mount) so every instance can serve every file.
+Files are retained as long as the request log entries that reference them
+(`LOGGING_RETENTION_DAYS`) and removed by an hourly sweep.
+
+#### Request Logging
+
+| Variable                          | Description                                | Default |
+| --------------------------------- | ------------------------------------------ | ------- |
+| `LOGGING_ENABLED`                 | Enable request logging                     | `true`  |
+| `LOGGING_LOG_BODIES`              | Log request/response bodies                | `true`  |
+| `LOGGING_LOG_REVISION_BODIES`     | Log rewritten bodies from request rewriters and prompt guardrails | `true`  |
+| `LOGGING_LOG_GUARDRAIL_STEPS`     | One request log revision per editing prompt guardrail (off: one per chain) | `true`  |
+| `LOGGING_LOG_AUDIO_BODIES`        | Log audio endpoint inputs/outputs          | `false` |
+| `LOGGING_LOG_IMAGE_BODIES`        | Log image endpoint inputs/outputs          | `false` |
+| `LOGGING_LOG_IMAGE_BODIES_SCOPE`  | Which image bytes to store: `all`, `input`, `output` | `all` |
+| `LOGGING_LOG_EMBEDDING_BODIES`    | Log embeddings request/response bodies (off: metadata only) | `true`  |
+| `LOGGING_LOG_HEADERS`             | Log headers (sensitive ones auto-redacted) | `true`  |
+| `LOGGING_ONLY_MODEL_INTERACTIONS` | Only log AI model endpoints                | `true`  |
+| `LOGGING_BUFFER_SIZE`             | In-memory buffer before flush              | `1000`  |
+| `LOGGING_FLUSH_INTERVAL`          | Flush interval in seconds                  | `5`     |
+| `LOGGING_RETENTION_DAYS`          | Auto-delete after N days (0 = forever)     | `30`    |
+
+Request log entries record the client address the gateway resolved. Behind a reverse
+proxy that is the proxy until you list its network in
+`SERVER_TRUSTED_PROXIES` — see [client addresses behind a
+proxy](#client-addresses-behind-a-proxy).
+
+Realtime dashboard previews and persisted request logs are separate features.
+With `DASHBOARD_LIVE_LOGS_ENABLED=true` and `LOGGING_ENABLED=false`, requests
+can appear live but are not written to storage and disappear after a page
+refresh. When request logging is enabled, writes are asynchronous and can take up
+to `LOGGING_FLUSH_INTERVAL` seconds to appear through the stored-log API.
+
+<Note>
+  On PostgreSQL, the request log's free-text search uses a trigram index from the
+  bundled `pg_trgm` extension. GoModel installs the extension and builds the
+  index on startup when its database role is allowed to; otherwise the search
+  still works but scans every entry in the selected date range. To enable it on
+  a restricted role, run `CREATE EXTENSION pg_trgm;` as a superuser once and
+  restart GoModel.
+</Note>
+
+<Tip>
+  On large request logs, pick a field next to the Requests page's search box
+  instead of **All fields**. **User path** and **Model** match values that
+  start with what you type (case-sensitive, so `voxina` finds
+  `/voxinate/events/…`; **Model** checks the requested and the resolved model,
+  for example `openai/gpt-5`). **Request ID** and **Session ID** match exactly.
+  These filters use indexes on SQLite, PostgreSQL, and MongoDB. The API takes
+  them as `user_path_prefix`, `model_prefix`, `request_id`, and `session_id`.
+</Tip>
+
+<Warning>
+  When `LOGGING_LOG_BODIES` is enabled, request and response bodies are stored
+  in full, except where the per-endpoint settings below drop them or replace
+  them with placeholders. These may contain sensitive data such as PII or API
+  keys embedded in prompts.
+</Warning>
+
+<Note>
+  `LOGGING_LOG_REVISION_BODIES` refines `LOGGING_LOG_BODIES` for the ingress
+  request-rewrite chain — it has no effect unless body logging is enabled. With
+  both on, every rewriter that changed a request (for example GoModel Pro token
+  compression) and every prompt guardrail that edited the prompt store the
+  request as they left it alongside the original client body in the request log
+  entry, so a chain of edits reads step by step. `LOGGING_LOG_GUARDRAIL_STEPS`
+  controls that per-step record (the request bodies are encoded off the request
+  path): turn it off to record a chain's edits as one revision carrying the
+  request as forwarded, with no per-step snapshots.
+  Disabling `LOGGING_LOG_REVISION_BODIES` keeps the revision metadata (rewriter name, byte sizes, tokens
+  saved, change detail) but drops the extra body copies, roughly halving request log
+  storage per rewritten request.
+</Note>
+
+<Note>
+  `LOGGING_LOG_AUDIO_BODIES` refines `LOGGING_LOG_BODIES` for audio endpoints —
+  it has no effect unless body logging is enabled. With both on, `/v1/audio/speech`
+  stores its text input and the generated audio (base64, capped at 8 MB) so the
+  dashboard can play it back, and `/v1/audio/transcriptions` stores the uploaded
+  audio (base64, capped at 8 MB, also playable) plus its upload metadata. It
+  defaults to `false` because audio payloads are
+  large and grow the request log quickly. When body logging is on but this is off,
+  audio bodies (the speech response and the transcription upload, which keeps its
+  metadata) are recorded as a lightweight `{__audio__, content_type, bytes, stored: false}`
+  placeholder; when body logging is off, no audio body is stored at all.
+</Note>
+
+<Note>
+  `LOGGING_LOG_EMBEDDING_BODIES` refines `LOGGING_LOG_BODIES` for embeddings —
+  it has no effect unless body logging is enabled. It covers `/v1/embeddings`
+  and provider passthrough calls to an embeddings endpoint (`/p/{provider}/.../embeddings`,
+  llama.cpp `/embedding`, Cohere and Ollama `.../embed`, Gemini `:embedContent` and
+  `:batchEmbedContents`). Embedding inputs
+  can be whole documents or base64 images and the responses are float vectors,
+  so bulk indexing jobs grow the request log quickly. When body logging is on
+  but this is off, embedding entries keep their metadata (model, provider,
+  status, timing, user path, usage) and drop the request and response bodies.
+  It defaults to `true`, which keeps the earlier behaviour.
+</Note>
+
+<Note>
+  `LOGGING_LOG_IMAGE_BODIES` refines `LOGGING_LOG_BODIES` for the
+  [Images API](/advanced/images-api) — it has no effect unless body logging is
+  enabled. With both on, generated images (`/v1/images/generations`,
+  `/v1/images/edits`) and uploaded edit sources and masks are stored as base64
+  (8 MB per entry, images beyond the budget become placeholders) so the
+  dashboard can display them. `LOGGING_LOG_IMAGE_BODIES_SCOPE` narrows this to
+  `input` (uploads only) or `output` (results only); the default `all` stores
+  both. It defaults to `false` because image payloads are large and grow the
+  request log quickly. When body logging is on but this is off, image entries
+  keep everything except the pixels: the prompt and parameters, the response
+  envelope (`usage`, `size`, `quality`), hosted URLs, and a sized
+  `{role, content_type, bytes, stored: false}` placeholder per image.
+</Note>
+
+#### Token Usage Tracking
+
+| Variable                       | Description                                    | Default |
+| ------------------------------ | ---------------------------------------------- | ------- |
+| `USAGE_ENABLED`                | Enable token usage tracking                    | `true`  |
+| `USAGE_PRICING_RECALCULATION_ENABLED` | Enable the admin usage pricing recalculation action when supported | `true` |
+| `ENFORCE_RETURNING_USAGE_DATA` | Auto-add `include_usage` to streaming requests | `true`  |
+| `USAGE_RESPONSE_COST_ENABLED`  | Return the cost GoModel calculated for a request to its caller, when it is known, as `usage.cost` (OpenRouter's shape), plus the `X-GoModel-Cost` and `X-GoModel-Cost-Currency` headers on buffered responses. Requires `USAGE_ENABLED=true`. See [Response cost](/features/response-cost) | `false` |
+| `USAGE_BUFFER_SIZE`            | In-memory buffer before flush                  | `1000`  |
+| `USAGE_FLUSH_INTERVAL`         | Flush interval in seconds                      | `5`     |
+| `USAGE_STREAM_DISCONNECT_GRACE` | Seconds the gateway keeps reading a translated chat or Responses stream after its client disconnected, so the usage the provider reports in its last event is still recorded. The provider keeps generating meanwhile, and the stream is cut off once that long has passed since the disconnect. Requires `USAGE_ENABLED=true`; passthrough routes (`/p/{provider}/...`) are not covered. `0` closes the provider stream with the client, and such a request records no usage | `0` |
+| `USAGE_RETENTION_DAYS`         | Auto-delete after N days (0 = forever)         | `90`    |
+
+#### Budgets
+
+Budgets use tracked usage cost records. If usage tracking is disabled, GoModel
+starts with budget management disabled and logs a warning.
+
+| Variable                     | Description                                                                        | Default   |
+| ---------------------------- | ---------------------------------------------------------------------------------- | --------- |
+| `BUDGETS_ENABLED`            | Enable budget management and workflow budget checks when usage tracking is enabled | `true`    |
+| `BUDGETS_PROVIDER_BILLED_CACHE_HITS` | Count billed response-cache hits in provider budgets on billed cost (GoModel Pro) | `true` |
+| `SET_BUDGET_<PATH>`          | Seed budget limits for a user path, such as `daily=10`                             | _(empty)_ |
+| `SET_PROVIDER_BUDGET_<NAME>` | Seed budget limits for a provider instance, such as `daily=100`                    | _(empty)_ |
+| `BUDGETS_ALERTS_WEBHOOK_URL` | Webhook that receives [budget alerts](/features/budgets#alerts) as JSON. Alerts need `BUDGETS_ENABLED` and usage tracking, and are evaluated only once a webhook is set or a custom build registers an `ext.AlertSink` | _(empty)_ |
+| `BUDGETS_ALERTS_WEBHOOK_SECRET` | Signs each delivery: `X-GoModel-Signature` carries a timestamp and the HMAC-SHA256 of `<timestamp>.<body>` | _(empty)_ |
+| `BUDGETS_ALERTS_THRESHOLDS`  | Default alert thresholds, percentages of the budget amount, each `1`-`100`         | `80,100`  |
+| `BUDGETS_ALERTS_INTERVAL`    | Seconds between alert evaluations                                                  | `60`      |
+| `BUDGETS_ALERTS_WEBHOOK_TIMEOUT` | Seconds per webhook delivery attempt                                           | `10`      |
+| `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | Retries of a failed webhook delivery, with exponential backoff; `0`-`10`  | `3`       |
+
+`SET_BUDGET_<PATH>` supports the standard periods `hourly`, `daily`, `weekly`,
+and `monthly`. The `<PATH>` suffix is lowercased; use double underscores
+(`__`) between path segments, while single underscores stay inside a segment.
+For example, `SET_BUDGET_TEAM__ALPHA__SERVICE="daily=10"` configures
+`/team/alpha/service`, and `SET_BUDGET_TEAM_ALPHA="daily=10"` configures
+`/team_alpha`. This differs from provider `<SUFFIX>` variables below, which
+convert underscores to hyphens in provider names; `SET_PROVIDER_BUDGET_<NAME>`
+follows the provider convention, so `SET_PROVIDER_BUDGET_OPENAI_PROD` limits
+`openai-prod`.
+
+`SET_BUDGET_="monthly=500"` means a literal environment variable named
+`SET_BUDGET_`, which configures the root path `/`. POSIX permits that name, but
+some shells and orchestrators, including some Kubernetes validators, may reject
+it. Use YAML or the dashboard when your environment cannot set it.
+
+Migration note: budget management depends on usage tracking. If
+`USAGE_ENABLED=false`, GoModel starts with budgets disabled and logs a warning,
+even when `BUDGETS_ENABLED=true`. Set both `USAGE_ENABLED=true` and
+`BUDGETS_ENABLED=true` to enforce budgets.
+
+See [Budgets](/features/budgets) for YAML examples, periods, matching, and
+workflow enforcement.
+
+#### Metrics
+
+<Note>
+  Prometheus support is **experimental**. See the
+  [Prometheus Metrics guide](/guides/prometheus-metrics) for details.
+</Note>
+
+| Variable           | Description                              | Default    |
+| ------------------ | ---------------------------------------- | ---------- |
+| `METRICS_ENABLED`  | Enable Prometheus metrics (experimental) | `false`    |
+| `METRICS_ENDPOINT` | HTTP path for metrics                    | `/metrics` |
+| `METRICS_REQUIRE_AUTH` | Keep the metrics endpoint behind the gateway's bearer auth; no effect when none is configured | `false` |
+| `METRICS_CALLER_USER_PATH` | Add the user path to the token and cost metrics, Prometheus and OpenTelemetry alike, and to the Prometheus per-caller request counter (see [Caller dimensions](/guides/prometheus-metrics#caller-dimensions)) | `false` |
+| `METRICS_CALLER_USER_PATH_DEPTH` | Leading user path segments kept on metrics; a value below 1 uses the default | `2` |
+| `METRICS_CALLER_AUTH_KEY` | Add the managed API key's name to those metrics | `false` |
+| `METRICS_CALLER_REQUEST_LABELS` | Add the request labels to those metrics | `false` |
+| `METRICS_CALLER_MAX_VALUES` | Distinct values kept per caller dimension; later ones, values over 256 bytes or not valid UTF-8, and reserved names are reported as `{other}` (`/{other}` for user paths). A value below 1 uses the default | `100` |
+| `OTEL_ENABLED`     | Export OpenTelemetry traces and metrics over OTLP (see [OpenTelemetry](/guides/opentelemetry)) | `false`    |
+
+#### Admin
+
+| Variable                              | Description                                      | Default |
+| ------------------------------------- | ------------------------------------------------ | ------- |
+| `ADMIN_ENDPOINTS_ENABLED`             | Enable the admin REST API                        | `true`  |
+| `ADMIN_UI_ENABLED`                    | Enable the admin dashboard UI                    | `true`  |
+| `DASHBOARD_LIVE_LOGS_ENABLED`         | Stream realtime dashboard request/usage previews | `true`  |
+| `DASHBOARD_LIVE_LOGS_BUFFER_SIZE`     | In-memory replay window for live dashboard events | `10000` |
+| `DASHBOARD_LIVE_LOGS_REPLAY_LIMIT`    | Max events replayed to one reconnecting client   | `1000`  |
+| `DASHBOARD_LIVE_LOGS_HEARTBEAT_SECONDS` | Idle stream heartbeat interval in seconds      | `15`    |
+
+Live dashboard logs are compact previews for the Requests and Usage pages.
+They update rows before the async database flush finishes. The stored request-log and
+usage tables remain the source of truth; if a browser reconnects with a cursor
+outside the replay window, the dashboard reloads from the normal REST APIs.
+
+#### HTTP Client
+
+These control timeouts and connection pooling for upstream API requests to LLM providers.
+
+| Variable                       | Description                                  | Default        |
+| ------------------------------ | -------------------------------------------- | -------------- |
+| `HTTP_TIMEOUT`                 | Overall request timeout in seconds           | `600` (10 min) |
+| `HTTP_RESPONSE_HEADER_TIMEOUT` | Time to wait for response headers in seconds | `600` (10 min) |
+| `HTTP_STREAM_IDLE_TIMEOUT`     | Longest silence in seconds a stream may keep once its first bytes arrived; `0` disables | `300` (5 min) |
+| `HTTP_MAX_IDLE_CONNS_PER_HOST` | Idle keep-alive connections each provider keeps open to its upstream; `0` or less uses the default | `512` |
+
+To give one model or redirect a different `HTTP_TIMEOUT` or
+`HTTP_RESPONSE_HEADER_TIMEOUT`, see
+[Set upstream timeouts](/features/virtual-models#set-upstream-timeouts).
+
+A stream that goes quiet for longer than `HTTP_STREAM_IDLE_TIMEOUT` is closed
+with a `504` provider error instead of hanging until `HTTP_TIMEOUT`. The wait
+for the first token does not count, so slow reasoning models are unaffected.
+Raise it only for a provider that legitimately pauses for minutes mid-stream.
+
+`HTTP_MAX_IDLE_CONNS_PER_HOST` matters for HTTP/1.1 upstreams such as self-hosted
+vLLM, Ollama, or llm-d, which use one connection per in-flight request. Past the
+limit, extra connections are closed after each response and reopened on the
+next one. Raise it if a single provider regularly serves more concurrent
+requests than the limit. HTTP/2 providers multiplex requests over a few
+connections and are unaffected; their connections are pinged after 15s of
+silence, so a connection that dies without a close is dropped instead of
+stalling requests.
+
+The standard `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables apply to
+every upstream connection, unless a provider sets its own
+[outbound proxy](/providers/outbound-proxy).
+
+#### Outbound TLS trust
+
+These apply to the gateway's outbound HTTPS clients: providers, the model
+catalog, the update check, MCP upstreams, vector stores, and embedding
+endpoints. The default trusts the operating system certificate store, which is
+right unless an internal CA or a TLS-intercepting proxy sits between the gateway
+and upstreams.
+
+They do not cover connections that other clients open, which keep their own
+settings: OpenTelemetry export reads `OTEL_EXPORTER_OTLP_CERTIFICATE`,
+PostgreSQL takes `sslmode` and `sslrootcert` in its URL (prefer
+`sslmode=verify-full`), MongoDB takes `tls=true` and `tlsCAFile` in its URL,
+and Redis over `rediss://` trusts the system store.
+
+| Variable                        | Description                                                        | Default |
+| ------------------------------- | ------------------------------------------------------------------ | ------- |
+| `HTTP_TLS_CA_FILE`              | PEM bundle of extra root certificates, appended to the system store | unset   |
+| `HTTP_TLS_CLIENT_CERT_FILE`     | Client certificate for mTLS; set together with the key             | unset   |
+| `HTTP_TLS_CLIENT_KEY_FILE`      | Private key for the client certificate                             | unset   |
+| `HTTP_TLS_INSECURE_SKIP_VERIFY` | Disable certificate verification. Lab use only; logged as a warning | `false` |
+
+A missing or unparseable file is a startup error, so a typo in the path cannot
+silently fall back to trusting nothing extra. The files are re-read on a
+[configuration reload](/advanced/cli#configuration-reload) but not watched, so
+reload or restart after rotating them. See the
+[production guide](/guides/production#private-cas-and-proxies) for a worked
+example.
+
+#### Provider API Keys
+
+Set these to automatically register providers. No YAML configuration required.
+
+| Variable             | Provider                                           |
+| -------------------- | -------------------------------------------------- |
+| `OPENAI_API_KEY`     | OpenAI                                             |
+| `ANTHROPIC_API_KEY`  | Anthropic                                          |
+| `COHERE_API_KEY`     | Cohere                                             |
+| `GEMINI_API_KEY`     | Google Gemini                                      |
+| `DEEPSEEK_API_KEY`   | DeepSeek                                           |
+| `DEEPINFRA_API_KEY`  | DeepInfra (`DEEPINFRA_BASE_URL` optional)          |
+| `ASSETFEED_API_KEY`  | AssetFeed (`ASSETFEED_BASE_URL` optional)          |
+| `TOGETHER_API_KEY`   | Together AI (`TOGETHER_BASE_URL` optional)         |
+| `OPENROUTER_API_KEY` | OpenRouter                                         |
+| `AIMLAPI_API_KEY`    | AI/ML API (`AIMLAPI_BASE_URL` optional)            |
+| `KUNAVO_API_KEY`     | Kunavo (`KUNAVO_BASE_URL` optional)                |
+| `TRUSTEDROUTER_API_KEY` | TrustedRouter (`TRUSTEDROUTER_BASE_URL` optional) |
+| `KILO_API_KEY`       | Kilo AI Gateway                                    |
+| `EDENAI_API_KEY`     | Eden AI                                            |
+| `ZAI_API_KEY`        | Z.ai                                               |
+| `XAI_API_KEY`        | xAI (Grok)                                         |
+| `GROQ_API_KEY`       | Groq                                               |
+| `CHUTES_API_KEY`     | Chutes AI (`CHUTES_BASE_URL` optional)             |
+| `COREWEAVE_API_KEY`  | CoreWeave Forge (`COREWEAVE_BASE_URL` optional)    |
+| `ATLARA_API_KEY`     | Atlara (`ATLARA_BASE_URL` optional)                |
+| `FLUENCE_API_KEY`    | Fluence (`FLUENCE_BASE_URL` optional)              |
+| `ENTRIM_API_KEY`     | Entrim (`ENTRIM_BASE_URL` optional)                |
+| `CORTECS_API_KEY`    | Cortecs (`CORTECS_BASE_URL` optional)              |
+| `NVIDIA_NIM_API_KEY` | NVIDIA NIM (`NVIDIA_NIM_BASE_URL` optional)        |
+| `AZURE_API_KEY`      | Azure OpenAI (`AZURE_BASE_URL` also required)     |
+| `ORACLE_API_KEY`     | Oracle GenAI (`ORACLE_BASE_URL` also required)    |
+| `OLLAMA_BASE_URL`    | Ollama (no API key needed)                        |
+| `SGLANG_BASE_URL`    | SGLang (no API key needed unless upstream requires) |
+| `VLLM_BASE_URL`      | vLLM (no API key needed unless upstream requires) |
+| `LLAMACPP_BASE_URL`  | llama.cpp llama-server / LM Studio (no API key needed unless started with `--api-key`) |
+| `LLMD_BASE_URL`      | llm-d Router/EPP (no API key needed unless its Gateway requires one) |
+
+Most providers can use a custom base URL via `<PROVIDER>_BASE_URL` (for example `OPENAI_BASE_URL`). Chutes AI defaults to `https://llm.chutes.ai/v1` and can be overridden with `CHUTES_BASE_URL`. DeepSeek defaults to `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only for a compatible proxy or alternate DeepSeek endpoint. OpenRouter defaults to `https://openrouter.ai/api/v1` and can be overridden with `OPENROUTER_BASE_URL`. AI/ML API defaults to `https://api.aimlapi.com/v1`; keep it for direct access and set `AIMLAPI_BASE_URL` only for a compatible proxy or alternate endpoint; a base URL on another origin gets no hosted MCP server. TrustedRouter defaults to `https://api.trustedrouter.com/v1` and can be overridden with `TRUSTEDROUTER_BASE_URL`. Kilo AI defaults to `https://api.kilo.ai/api/gateway` and can be overridden with `KILO_BASE_URL`. Eden AI defaults to `https://api.edenai.run/v3` and can be overridden with `EDENAI_BASE_URL`. Z.ai defaults to `https://api.z.ai/api/paas/v4`; set `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4` for the GLM Coding Plan endpoint. SGLang defaults to `http://localhost:30000/v1` when `SGLANG_API_KEY` is set, but keyless deployments should set `SGLANG_BASE_URL` explicitly to register the provider. vLLM follows the same pattern at `http://localhost:8000/v1`. llama.cpp's `LLAMACPP_BASE_URL` is always required (llama-server's default port collides with GoModel's own 8080, so there is no default); `LLAMACPP_API_KEY` is optional. llm-d has no universal endpoint, so `LLMD_BASE_URL` is always required; `LLMD_API_KEY` is optional. Azure uses `AZURE_BASE_URL` for its deployment base URL and accepts an optional `AZURE_API_VERSION` override; otherwise it defaults to `2024-10-21` on deployment URLs and sends none on `/openai/v1` (Azure AI Foundry) URLs. Oracle requires `ORACLE_BASE_URL` because its OpenAI-compatible endpoint is region-specific.
+
+Every provider type also accepts a comma-separated configured model list via
+`<PROVIDER>_MODELS`, for example `OPENROUTER_MODELS`, `ORACLE_MODELS`,
+`AZURE_MODELS`, `SGLANG_MODELS`, `VLLM_MODELS`, or `LLMD_MODELS`. YAML
+`providers.<name>.models` provides the same model-list input for named provider
+blocks. How a list combines with the provider's `/models` is set by
+`CONFIGURED_PROVIDER_MODELS_MODE` (default `allowlist`), or for one provider by
+`<PROVIDER>[_SUFFIX]_MODELS_MODE` (YAML: `providers.<name>.models_mode`), for
+example `OPENROUTER_MODELS_MODE=fallback`; see
+[Models modes](/advanced/config-yaml#models-modes). An OpenAI-compatible
+provider without a `/models` endpoint (404 or 405) is served from its
+configured list and reported healthy, which suits single-API servers such as
+speech-to-text.
+
+<Warning>
+**Breaking change:** the default used to be `fallback`. Providers with a
+configured list now serve only those models, and other models return 404. See
+[Models modes](/advanced/config-yaml#models-modes) to restore the old behavior.
+</Warning>
+
+`GET /v1/models` lists provider-qualified IDs (`openai/gpt-5`) by default. Set
+`UNQUALIFIED_MODEL_IDS_AT_MODELS_ENDPOINT=true` (YAML:
+`models.unqualified_model_ids_at_models_endpoint`) to list bare model IDs
+(`gpt-5`) instead, for clients that validate the requested model against the
+list and only know plain names. Caveat: when two providers expose the same
+model ID, only the provider an unqualified request routes to (the first
+registered one) is listed. Pin a name to a specific provider with a
+[virtual model](/features/virtual-models#list-bare-model-ids), for example
+`source: gpt-5` with `target: azure/gpt-5`.
+
+Every provider model is available by default. Set
+`MODELS_ENABLED_BY_DEFAULT=false` (YAML: `models.enabled_by_default`) to
+require an explicit allow entry in
+[virtual models](/features/virtual-models#model-availability-by-default)
+instead: requests for other models then fail with `400 model_access_denied`,
+and the models stay out of `GET /v1/models`. To hide provider models from
+`GET /v1/models` while keeping them routable, set
+`KEEP_ONLY_ALIASES_AT_MODELS_ENDPOINT=true`
+(YAML: `models.keep_only_aliases_at_models_endpoint`); the endpoint then lists
+only enabled virtual model redirects.
+
+To narrow a provider's inventory instead of listing it model by model, use
+`<PROVIDER>_MODEL_FILTER_INCLUDE`, `<PROVIDER>_MODEL_FILTER_EXCLUDE`, and
+`<PROVIDER>_MODEL_FILTER_MAX_PRICE_PER_MTOK` (YAML:
+`providers.<name>.model_filter`). See
+[Filtering a provider's models](/advanced/config-yaml#filtering-a-providers-models).
+
+Set `MODELS_VLLM_DISCOVERY_COMPAT=true` (YAML:
+`models.vllm_discovery_compat`) when a client discovers models only from a
+vLLM runtime — OpenCode's `vllm` provider is one: it probes `/health` and
+`/v1/models` and drops every entry whose `owned_by` is not `vllm` or that lacks
+`max_model_len`. With the setting on, `GET /v1/models` reports `owned_by` as
+`vllm` and fills `max_model_len` on every entry, so the client picks the
+gateway's models up with no hand-written list. It is a lie about the owner, so
+it stays off by default and is meant for gateways whose consumers need it.
+
+The limit has two sources, in this order:
+
+1. **The provider's own report.** A runtime that serves the model itself — vLLM,
+   SGLang, llm-d, and any OpenAI-compatible server that returns `max_model_len`
+   in its `/models` listing — knows the real limit of the process it is running,
+   so its value wins.
+2. **`metadata.context_window`.** The catalog value, used only for a model whose
+   provider reported no limit. It is what makes a hosted model discoverable.
+
+A model with neither — one the catalog does not know, served by a runtime that
+does not report its limit — is listed with `owned_by: "vllm"` and
+`max_model_len: 0`. Zero means the limit is unknown, not that the entry is
+incomplete: the field is never omitted, because these clients decode the whole
+listing against a schema where it is required, so one entry without it fails the
+response and every other model disappears with it. A client that reads the value
+only when it is positive keeps its own default. To advertise the real window,
+declare it on the model:
+
+```yaml
+providers:
+  my-custom-llm:
+    type: openai
+    base_url: "https://api.example.com/v1"
+    api_key: "..."
+    models:
+      - id: "my-finetune"
+        metadata:
+          context_window: 32768
+```
+
+See [Model metadata](/advanced/model-metadata) for the other fields an entry
+takes.
+
+For OpenRouter, GoModel also sends default attribution headers unless the request already sets them. Override those defaults with `OPENROUTER_SITE_URL` and `OPENROUTER_APP_NAME`.
+
+### 2. `.env` File
+
+GoModel automatically loads a `.env` file from the working directory at startup. This is convenient for local development.
+
+```bash
+# .env
+PORT=3000
+BASE_PATH=/g
+OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Copy `.env.template` to `.env` and uncomment the values you need:
+
+```bash
+cp .env.template .env
+```
+
+<Note>
+  Real environment variables always override values from the `.env` file. The
+  `.env` file is only loaded if it exists — missing it is not an error.
+</Note>
+
+### 3. Configuration File (YAML)
+
+For more complex setups, you can use an optional YAML configuration file. GoModel looks for it in two locations (in order):
+
+1. `config/config.yaml`
+2. `config.yaml`
+
+If you are deciding whether you need YAML at all, see
+[config.yaml](/advanced/config-yaml).
+
+To get started, copy the example:
+
+```bash
+cp config/config.example.yaml config/config.yaml
+```
+
+Then uncomment and edit the settings you want to change:
+
+```yaml
+server:
+  port: "3000"
+  base_path: "/g"
+  user_path_header: "X-GoModel-User-Path"
+  master_key: "my-secret-key"
+
+cache:
+  model:
+    redis:
+      url: "redis://my-redis:6379"
+
+budgets:
+  enabled: true
+  user_paths:
+    - path: "/team/alpha"
+      limits:
+        - period: "daily"
+          amount: 10.00
+        - period: "weekly"
+          amount: 50.00
+
+providers:
+  openai:
+    type: openai
+    api_key: "sk-..."
+
+  anthropic:
+    type: anthropic
+    api_key: "sk-ant-..."
+
+  # Custom OpenAI-compatible provider
+  my-custom-llm:
+    type: openai
+    base_url: "https://api.example.com/v1"
+    api_key: "..."
+```
+
+The YAML file supports environment variable expansion using `${VAR}` and `${VAR:-default}` syntax:
+
+```yaml
+server:
+  port: "${PORT:-8080}"
+
+providers:
+  openai:
+    type: openai
+    api_key: "${OPENAI_API_KEY}"
+```
+
+To read a value from a mounted file, or to fail startup when a variable is
+unset, use a [secret reference](/advanced/secret-references):
+`${file:/run/secrets/openai}` or `${env:OPENAI_API_KEY}`.
+
+<Tip>
+  The YAML file is entirely optional. Any setting you can put in YAML can also
+  be set via environment variables. Use YAML when you need per-provider
+  resilience overrides, generated provider names are not enough, or you prefer
+  a structured config file.
+</Tip>
+
+## Provider Configuration
+
+### Auto-Discovery from Environment Variables
+
+The simplest way to add providers. GoModel checks for well-known API key environment variables and automatically registers providers:
+
+```bash
+export OPENAI_API_KEY="sk-..."      # Registers "openai" provider
+export ANTHROPIC_API_KEY="sk-ant-..." # Registers "anthropic" provider
+export COHERE_API_KEY="..."           # Registers "cohere" provider
+export GEMINI_API_KEY="..."          # Registers "gemini" provider
+export DEEPSEEK_API_KEY="..."        # Registers "deepseek" provider
+export DEEPINFRA_API_KEY="..."       # Registers "deepinfra" provider
+export TOGETHER_API_KEY="..."        # Registers "together" provider
+export XAI_API_KEY="..."             # Registers "xai" provider
+export GROQ_API_KEY="gsk_..."        # Registers "groq" provider
+export CHUTES_API_KEY="cpk_..."      # Registers "chutes" provider
+export OPENROUTER_API_KEY="sk-or-..." # Registers "openrouter" provider
+export KILO_API_KEY="..."            # Registers "kilo" provider
+export EDENAI_API_KEY="..."          # Registers "edenai" provider
+export ZAI_API_KEY="..."             # Registers "zai" provider
+# Optional: export ZAI_BASE_URL="https://api.z.ai/api/coding/paas/v4"
+export AZURE_API_KEY="..."           # Registers "azure" provider when paired with AZURE_BASE_URL
+export AZURE_BASE_URL="https://your-resource.openai.azure.com/openai/deployments/your-deployment"
+export ORACLE_API_KEY="..."          # Registers "oracle" provider when paired with ORACLE_BASE_URL
+export ORACLE_BASE_URL="https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/20231130/actions/v1"
+export ORACLE_MODELS="openai.gpt-oss-120b,xai.grok-3" # Optional configured model list
+export OPENROUTER_MODELS="openai/gpt-oss-120b,anthropic/claude-sonnet-4"
+export KILO_MODELS="anthropic/claude-sonnet-4.5,openai/gpt-5.5"
+export CONFIGURED_PROVIDER_MODELS_MODE="allowlist" # allowlist (default), fallback, or merge
+# Optional: export OPENROUTER_MODELS_MODE="fallback" # per-provider override
+export OLLAMA_BASE_URL="http://localhost:11434/v1" # Registers "ollama" provider
+export SGLANG_BASE_URL="http://localhost:30000/v1" # Registers keyless "sglang" provider
+# Optional: export SGLANG_API_KEY="token-abc123"
+export VLLM_BASE_URL="http://localhost:8000/v1" # Registers keyless "vllm" provider
+# Optional: export VLLM_API_KEY="token-abc123"
+export LLMD_BASE_URL="http://quickstart-epp.llm-d.svc.cluster.local/v1" # Registers keyless "llmd" provider
+export LLMD_MODELS="Qwen/Qwen2.5-0.5B-Instruct"
+# Optional: export LLMD_INFERENCE_OBJECTIVE="standard-traffic"
+# Optional: export LLMD_FAIRNESS_FROM_USER_PATH="true"
+```
+
+Bare `<PROVIDER>_*` variables win over the `config.yaml` provider named after
+the type (`openai`). A provider you renamed (`alpha: {type: openai}`) only picks
+up fields it left empty; its explicit `api_key` or `base_url` is kept and the
+ignored variables are logged as a warning at startup. When several renamed
+providers share a type, the bare variables are ignored with the same warning.
+
+Use suffixed variables to register more than one instance of the same provider
+type without YAML. GoModel normalizes the suffix to lowercase and converts
+underscores to hyphens in the configured provider name:
+
+```bash
+export OPENAI_EAST_API_KEY="sk-..." # Registers "openai-east", type "openai"
+export OPENAI_EAST_BASE_URL="https://east.example.com/v1"
+
+export OPENAI_WEST_API_KEY="sk-..." # Registers "openai-west", type "openai"
+export OPENAI_WEST_BASE_URL="https://west.example.com/v1"
+```
+
+The same pattern works for every registered provider type:
+`<PROVIDER>_<SUFFIX>_API_KEY`, `<PROVIDER>_<SUFFIX>_BASE_URL`, and
+`<PROVIDER>_<SUFFIX>_MODELS`. Azure also supports
+`<PROVIDER>_<SUFFIX>_API_VERSION`. Azure and Oracle still require their
+suffixed `BASE_URL` values because their endpoints are deployment- or
+region-specific.
+
+Google Vertex AI uses the `VERTEX_*` prefix and follows the same
+suffix-to-name rule as other providers:
+
+```bash
+export VERTEX_PROJECT="prod-ai"
+export VERTEX_LOCATION="us-central1" # Registers "vertex", type "vertex"
+
+export VERTEX_US_PROJECT="prod-ai"
+export VERTEX_US_LOCATION="us-central1" # Registers "vertex-us", type "vertex"
+```
+
+### YAML Provider Blocks
+
+For more control (custom names, per-provider resilience, or larger structured
+settings), use the YAML file:
+
+```yaml
+models:
+  # How configured provider model lists are used: allowlist (default), fallback,
+  # or merge. See the Models modes table in the config.yaml guide.
+  configured_provider_models_mode: allowlist
+  # allowlist reads upstream /models for metadata only; false stops that call
+  # (GOMODEL_OFFLINE=true stops it too).
+  allowlist_upstream_metadata: true
+  # List bare model IDs (gpt-5) from GET /v1/models instead of provider-qualified
+  # ones (openai/gpt-5). When two providers expose the same ID only the provider an
+  # unqualified request routes to (the first registered one) is listed; pin a name
+  # with a virtual model (source gpt-5 -> target azure/gpt-5).
+  unqualified_model_ids_at_models_endpoint: false
+
+providers:
+  # Override OpenAI base URL
+  openai:
+    type: openai
+    api_key: "sk-..."
+    base_url: "https://my-proxy.example.com/v1"
+
+  # Add a second OpenAI-compatible endpoint
+  azure:
+    type: azure
+    base_url: "https://my-resource.openai.azure.com/openai/deployments/gpt-4"
+    api_key: "..."
+    api_version: "2024-10-21"
+
+  # Add Oracle's OpenAI-compatible endpoint
+  oracle:
+    type: oracle
+    base_url: "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/20231130/actions/v1"
+    api_key: "..."
+    models:
+      - openai.gpt-oss-120b
+      - xai.grok-3
+
+  # Add DeepSeek. GoModel translates /v1/responses to DeepSeek chat completions.
+  deepseek:
+    type: deepseek
+    base_url: "https://api.deepseek.com"
+    api_key: "..."
+
+  # Add a vLLM OpenAI-compatible server
+  vllm:
+    type: vllm
+    base_url: "http://localhost:8000/v1"
+    # api_key is optional; set it only when vllm serve uses --api-key.
+    # api_key: "token-abc123"
+
+  # Add an SGLang OpenAI-compatible server
+  sglang:
+    type: sglang
+    base_url: "http://localhost:30000/v1"
+    # api_key is optional; set it only when launch_server uses --api-key.
+    # api_key: "token-abc123"
+
+  # Configure a model list (how it is used depends on the models mode)
+  gemini:
+    type: gemini
+    api_key: "..."
+    models:
+      - gemini-2.0-flash
+      - gemini-1.5-pro
+
+  # Add Google Vertex AI. Project and location are required.
+  vertex:
+    type: vertex
+    auth_type: gcp_adc
+    vertex_project: "prod-ai"
+    vertex_location: "us-central1"
+    api_mode: native
+    models:
+      - google/gemini-2.5-flash
+```
+
+<Note>
+  `models:` works for every provider block; how it combines with upstream
+  `/models` depends on the [models mode](/advanced/config-yaml#models-modes).
+  For Oracle GenAI, see the [Oracle GenAI
+  guide](/providers/oracle) for the required OCI policy and a tested configuration.
+</Note>
+
+### Ollama (Local Models)
+
+Ollama does not require an API key. Set the base URL to enable it:
+
+```bash
+export OLLAMA_BASE_URL="http://localhost:11434/v1"
+```
+
+Or in YAML:
+
+```yaml
+providers:
+  ollama:
+    type: ollama
+    base_url: "http://localhost:11434/v1"
+```
+
+### vLLM
+
+vLLM uses its OpenAI-compatible `/v1` API. In Docker, set `VLLM_BASE_URL` to
+register a keyless vLLM server:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e VLLM_BASE_URL="http://host.docker.internal:8000/v1" \
+  enterpilot/gomodel
+```
+
+If the upstream server was started with `vllm serve ... --api-key token-abc123`,
+also set:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e VLLM_BASE_URL="http://host.docker.internal:8000/v1" \
+  -e VLLM_API_KEY="token-abc123" \
+  enterpilot/gomodel
+```
+
+You can also register more than one vLLM instance without YAML:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e VLLM_BASE_URL="http://host.docker.internal:8000/v1" \
+  -e VLLM_TEST_BASE_URL="http://host.docker.internal:8000/v1" \
+  enterpilot/gomodel
+```
+
+This registers providers `vllm` and `vllm-test`. Use YAML only when the
+generated provider names are not enough or you need a larger structured block.
+
+## Provider Behavior Notes
+
+### Anthropic `max_tokens` default
+
+Anthropic requires `max_tokens` on every `/v1/messages` request. If a client
+omits it, GoModel injects a fallback so the request still succeeds. OpenAI and
+Gemini treat the field as optional and GoModel does not inject a default for
+them.
+
+| Variable                       | Description                                       | Default |
+| ------------------------------ | ------------------------------------------------- | ------- |
+| `ANTHROPIC_DEFAULT_MAX_TOKENS` | Value injected when the caller omits `max_tokens` | `4096`  |
+
+Raise this for newer models that routinely produce longer outputs (Sonnet 4.6,
+Opus 4.7). Setting `max_tokens` explicitly on a request always wins over the
+env-driven default. Invalid or non-positive values fall back to `4096`.

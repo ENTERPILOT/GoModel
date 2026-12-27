@@ -1,0 +1,28 @@
+---
+title: "Uwierzytelnianie kluczem API"
+description: "Wysyłanie klucza GoModel API w żądaniach zgodnych z OpenAI i Anthropic."
+icon: "key"
+---
+
+Do bramy wysyłaj klucz GoModel, a nie klucz dostawcy modeli. W aplikacjach i agentach używaj zarządzanego klucza GoModel API z niezbędnymi uprawnieniami. Klucz główny zachowaj do administracji.
+
+## Jak przesłać klucz
+
+Użyj `Authorization: Bearer <key>` z zarządzanym kluczem API lub kluczem głównym. Klienci Anthropic mogą zamiast tego przesyłać `x-api-key: <key>`. Wysyłaj tylko jeden nagłówek: niepusty `Authorization` ma pierwszeństwo, nawet jeśli ma nieprawidłowy format.
+
+Ustawienie bramy `GOMODEL_MASTER_KEY` jest domyślnie puste. Pusty klucz główny nie oznacza, że żądania do modeli są anonimowe: zarządzane klucze, rozszerzenie uwierzytelniania lub ustawienie wymagające danych uwierzytelniających nadal mogą wymagać uwierzytelnienia. [Skonfiguruj uwierzytelnianie bramy](/pl/advanced/configuration) przed udostępnieniem jej innym.
+
+Przed uruchomieniem przykładu ustaw `GOMODEL_API_KEY` w powłoce klienta na wydany, zarządzany klucz API GoModel. Zmienna służy do uruchomienia przykładu i nie jest serwerowym ustawieniem `GOMODEL_MASTER_KEY`.
+
+```bash
+curl http://localhost:8080/v1/models \
+  -H "Authorization: Bearer $GOMODEL_API_KEY"
+```
+
+W administracyjnym REST API użyj `Authorization: Bearer <key>` i klucza głównego albo zarządzanego klucza z wymaganym [dostępem administracyjnym](/pl/advanced/admin-endpoints). Natywne metody dla SDK Google opisano w [dokumentacji Gemini](/pl/advanced/gemini-api).
+
+## Rozwiązywanie błędu 401
+
+- **Brak danych uwierzytelniających:** Sprawdź, czy klient wysłał jeden z obsługiwanych nagłówków.
+- **Nieprawidłowy format Authorization:** Po `Bearer` podaj spację i klucz.
+- **Nieprawidłowy klucz API lub klucz główny:** Sprawdź, czy klucz jest aktywny i należy do tej bramy GoModel.

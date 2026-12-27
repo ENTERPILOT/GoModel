@@ -1,0 +1,372 @@
+---
+title: "Vaults"
+sidebarTitle: "Vaults"
+description: "Read provider keys and other secrets from HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager, or Azure Key Vault with ${vault:...} references, with rotation without restarts, KMS key wrapping, and write-back."
+icon: "vault"
+tag: "Pro"
+keywords: ["GoModel Pro", "vaults", "secret manager", "HashiCorp Vault", "AWS Secrets Manager", "GCP Secret Manager", "Azure Key Vault", "secret references", "secret rotation", "dynamic secrets", "KMS", "write-back"]
+---
+
+## Overview
+
+Vaults adds the `vault` scheme to
+[secret references](/advanced/secret-references). A reference works wherever
+GoModel accepts `${env:...}`: `config.yaml`, provider environment variables,
+and other Pro extension sections.
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        auth:
+          method: kubernetes
+          role: gomodel
+
+providers:
+  openai:
+    api_key: ${vault:prod/llm#openai}
+```
+
+- Secrets are cached in memory and re-read every `refresh_interval`. A new
+  value is applied without a restart.
+- Every store must answer at startup. There is no on-disk cache.
+- Resolved values of 8 bytes or more are replaced in every log line with
+  `[vault:<store>/<path>]`.
+
+<Warning>
+  Vaults needs the `vaults` entitlement, which the `pro` license includes.
+  Enabling vaults without it stops startup, and without vaults any
+  `${vault:...}` reference stops startup with a message naming what is
+  missing.
+</Warning>
+
+## References
+
+```text
+${vault:<store>/<path>[#<field>][@<version>]}
+```
+
+- **`#field`** selects a top-level key of a JSON secret. A HashiCorp secret
+  with exactly one key needs no field.
+- **`@version`** pins a version. A pinned version is never re-read. The last
+  `@` always starts the version, so a path or field that contains `@` must
+  end with `@latest`, which is not pinned.
+- Binary secrets (AWS `SecretBinary`, non-UTF-8 GCP payloads) are refused.
+
+| Store type | `path` | `@version` |
+| --- | --- | --- |
+| `hashicorp` | path under the mount | KV v2 version number, pinned |
+| `aws_secrets_manager` | name or ARN | version ID, pinned; or a staging label such as `@AWSPREVIOUS`, followed across rotations |
+| `gcp_secret_manager` | secret ID | version number, pinned; or an alias; default `latest` |
+| `azure_key_vault` | secret name | version ID, pinned |
+
+## Settings
+
+| YAML under `extensions.vaults` | Environment | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | `PRO_VAULTS_ENABLED` | `false` | Turns vaults on. |
+| `refresh_interval` | `PRO_VAULTS_REFRESH_INTERVAL` | `5m` | How often cached secrets are re-read, with 10% jitter. |
+| `negative_ttl` | `PRO_VAULTS_NEGATIVE_TTL` | `30s` | How long a "not found" answer is cached. |
+| `stale_ttl` | `PRO_VAULTS_STALE_TTL` | `24h` | How long the last value is served while a store fails. `0` disables it. |
+| `stores` | none | required | Named stores, YAML only. |
+
+Store credentials come from `${env:...}`, `${file:...}`, or the ambient
+identity of the machine. A `${vault:...}` inside `extensions.vaults` is an
+error.
+
+## Stores
+
+<Tabs>
+  <Tab title="HashiCorp Vault">
+    ```yaml
+    stores:
+      prod:
+        type: hashicorp
+        address: https://vault.internal:8200
+        namespace: ai-platform    # optional, Vault Enterprise
+        mount: secret             # default
+        kv_version: 2             # default; 1 for KV v1
+        auth:
+          method: kubernetes      # token | approle | kubernetes | jwt | aws_iam
+          role: gomodel
+        tls:
+          ca_file: /etc/vault/ca.pem
+    ```
+
+    | `auth.method` | Settings |
+    | --- | --- |
+    | `token` | `token`, or `VAULT_TOKEN` from Vault Agent |
+    | `approle` | `role_id`, `secret_id` |
+    | `kubernetes` | `role`; `jwt_file` defaults to the service-account token |
+    | `jwt` | `jwt_file`, optional `role` |
+    | `aws_iam` | optional `role`, `header_value`, `aws_region` |
+
+    The auth mount defaults to the method name (`aws` for `aws_iam`). Tokens
+    are renewed at two-thirds of their TTL, and the gateway logs in again
+    when Vault rejects the token or stops extending it. Grant `update` on
+    `auth/token/renew-self` to keep tokens renewable.
+
+    With `aws_region` set, the login is signed for that region's STS
+    endpoint, so Vault's AWS auth configuration needs a matching
+    `sts_endpoint` and `sts_region`.
+  </Tab>
+  <Tab title="AWS Secrets Manager">
+    ```yaml
+    stores:
+      aws:
+        type: aws_secrets_manager
+        region: eu-central-1
+        assume_role_arn: arn:aws:iam::123456789012:role/gomodel-secrets  # optional
+        external_id: gomodel                                             # optional
+    ```
+
+    Credentials come from the AWS default chain.
+  </Tab>
+  <Tab title="GCP Secret Manager">
+    ```yaml
+    stores:
+      gcp:
+        type: gcp_secret_manager
+        project: my-project
+        credentials_file: /etc/gcp/sa.json   # optional
+    ```
+
+    Without `credentials_file`, Application Default Credentials are used.
+  </Tab>
+  <Tab title="Azure Key Vault">
+    ```yaml
+    stores:
+      azure:
+        type: azure_key_vault
+        vault_url: https://gomodel.vault.azure.net
+        # Optional service principal.
+        tenant_id: ${env:AZURE_TENANT_ID}
+        client_id: ${env:AZURE_CLIENT_ID}
+        client_secret: ${file:/run/secrets/azure-client-secret}
+    ```
+
+    Without a service principal, `DefaultAzureCredential` is used, and
+    `client_id` alone selects a user-assigned identity. `vault_url` must use
+    HTTPS.
+  </Tab>
+</Tabs>
+
+AWS and GCP stores take an optional `endpoint` for LocalStack or an emulator.
+A HashiCorp `address` or a store `endpoint` may use plain `http`, but off
+loopback the credentials and every secret then travel unencrypted, and
+startup logs a warning naming the store.
+
+### Dynamic secrets
+
+A Vault read that returns a lease, such as database credentials, follows the
+lease instead of `refresh_interval`. Read it through a `kv_version: 1` store
+whose `mount` is the engine's mount:
+
+```yaml
+stores:
+  db:
+    type: hashicorp
+    address: https://vault.internal:8200
+    mount: database
+    kv_version: 1
+    auth: { method: kubernetes, role: gomodel }
+```
+
+- The lease is renewed at two-thirds of its duration while it is renewable,
+  and the secret is read again, with new credentials, when the lease can no
+  longer be extended. The policy needs `update` on `sys/leases/renew`.
+- Vault revokes a lease when the token that read it expires. After every new
+  login the gateway therefore reads leased secrets again at once. With a
+  `token_max_ttl` shorter than the secret's `max_ttl`, credentials are
+  re-issued once per `token_max_ttl`; set a longer `token_max_ttl` or use a
+  periodic token to avoid that.
+- Replaced leases and leases outstanding at shutdown are left to expire and
+  are not revoked, so credentials still in use keep working.
+
+## Rotation
+
+When a re-read finds a new value, GoModel re-resolves every reference:
+provider API keys are swapped in place, and any other change in
+`config.yaml` or the environment reloads the configuration as `SIGHUP` does.
+A reference saved from the Dashboard is re-read for its own entity and never
+reloads the configuration. See
+[Rotation](/advanced/secret-references#rotation).
+
+`POST /admin/vaults/refresh` re-reads everything at once, on the replica that
+receives the request.
+
+## When a store fails
+
+- **At startup** a store that does not answer stops the gateway.
+- **At runtime** a failed re-read keeps serving the last value for up to
+  `stale_ttl`. After that the entry is dropped and the next resolution fails.
+- **A dynamic secret** is served until its lease runs out, whatever
+  `stale_ttl` says, and dropped then.
+- **Readiness.** While a store is failing or a secret is served stale,
+  `GET /health/ready` reports the `vaults` component as `degraded` with HTTP
+  200, so the replica stays in rotation. It is never `down`, and
+  `GET /health` ignores it.
+
+## What needs a restart
+
+- **Store definitions.** A reload keeps the running stores and warns that a
+  change under `extensions.vaults` needs a restart.
+- **Store credentials you supply** (`auth.token`, `auth.secret_id`,
+  `client_secret`). A reload that resolves one to a new value, such as a
+  rotated `${file:...}`, warns and keeps the value read at startup.
+
+Credentials the gateway obtains itself refresh without a restart: a Vault
+login token, `jwt_file` (read on every login), and AWS, GCP, and Azure
+ambient credentials.
+
+## Status, metrics, and logs
+
+`GET /admin/vaults/status` lists the stores and the cached references, never
+values, and names the setting that uses each reference. Both vault endpoints
+use the [admin API](/advanced/admin-endpoints) authorization. An identity
+limited to admin permissions needs `settings:read` for the status and
+`settings:write` for the refresh.
+
+| Metric | Counts |
+| --- | --- |
+| `gomodel_pro_vault_resolutions_total{store,result}` | Resolutions |
+| `gomodel_pro_vault_refresh_errors_total{store}` | Failed re-reads |
+| `gomodel_pro_vault_stale_reads_total{store}` | Values served stale |
+| `gomodel_pro_vault_rotations_total{store}` | Changed values found |
+| `gomodel_pro_vault_secret_age_seconds{store}` | Age of the oldest secret that is re-read on `refresh_interval` |
+
+First resolutions, rotations, stale reads, and failures are logged with
+`audit=vault`, without values. Each record names the setting that holds the
+reference as `consumer`, for example `providers.openai.api_keys[1]` or
+`OPENAI_API_KEY`.
+
+Every resolved value of 8 bytes or more is replaced with
+`[vault:<store>/<path>]` wherever it appears in a log message or attribute,
+including errors, and in its JSON-escaped, quoted, and URL-escaped forms. The
+previous value stays scrubbed after a rotation.
+
+## KMS key wrapping
+
+<Note>
+  KMS key wrapping and write-back need an `enterprise` license (the `kms`
+  and `vault_writeback` entitlements). Configuring either without it stops
+  startup. Both are set up at startup only.
+</Note>
+
+A KMS key replaces the key derived from `GOMODEL_ENCRYPTION_KEY` that wraps
+the data key for dashboard-managed secrets
+([Encryption at rest](/advanced/encryption-at-rest)).
+
+```yaml
+extensions:
+  vaults:
+    enabled: true
+    kms:
+      type: aws_kms        # aws_kms | gcp_kms | azure_key_vault | vault_transit
+      key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-...
+      store: aws           # optional: reuse a store's credentials; required for vault_transit
+      previous:            # keys being replaced; their data keys are re-wrapped at startup
+        - { type: vault_transit, store: prod, key: gomodel }
+```
+
+| `type` | `key` | Credentials | Permissions |
+| --- | --- | --- | --- |
+| `aws_kms` | key ARN or alias; `previous` keys must be key ARNs | default chain, or an `aws_secrets_manager` store's assumed role | `kms:Encrypt`, `kms:Decrypt` |
+| `gcp_kms` | `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>` | Application Default Credentials, or a `gcp_secret_manager` store's `credentials_file` | `cloudkms.cryptoKeyVersions.useToEncrypt`, `useToDecrypt` |
+| `azure_key_vault` | `https://<vault>/keys/<name>`, or `<name>` with an `azure_key_vault` store | the store's credential, or `DefaultAzureCredential` | keys `wrapKey`, `unwrapKey` |
+| `vault_transit` | transit key name; `mount` defaults to `transit` | the `hashicorp` store's authentication | `update` on `<mount>/encrypt/<key>` and `<mount>/decrypt/<key>` |
+
+A previous key needs only the decrypt permission.
+
+- **First start.** The key is checked with a wrap and unwrap at startup, and
+  an unusable key stops startup. Keep `GOMODEL_ENCRYPTION_KEY` set for the
+  first start with a KMS key, so the existing data key can be moved to it.
+- **Rotating inside the service** (a new KMS or transit key version) needs no
+  change.
+- **Moving to another key.** Configure the new key and list the old one
+  under `previous` until every instance has started once.
+
+<Warning>
+  A data key stays wrapped by the key version that first wrapped it. Keep
+  every old version enabled. Destroying a GCP key version, disabling an old
+  Azure key version, or raising transit's `min_decryption_version` stops
+  startup, and once a GCP destruction completes, every dashboard secret is
+  lost for good. To retire an old version, move to a new key as above.
+</Warning>
+
+### Moving off KMS
+
+List the old keys under `kms.previous`, each with its `type` and `key`. Leave
+`kms.type` and `kms.key` themselves unset, and set `GOMODEL_ENCRYPTION_KEY`. Each data key is re-wrapped with the local key at
+startup. Remove `kms` once every instance has started.
+
+```yaml
+extensions:
+  vaults:
+    kms:
+      previous:
+        - { type: aws_kms, key: arn:aws:kms:eu-central-1:123456789012:key/1234abcd-... }
+```
+
+This form needs no `kms` entitlement and works with vaults disabled or after
+a license has expired, so a gateway can always read its dashboard secrets
+and leave KMS. Removing `kms` outright while a data key is still wrapped by
+it stops startup.
+
+## Write-back
+
+With write-back, a literal secret saved through the Dashboard is stored in a
+secret manager, and the database keeps only the `${vault:...}` reference.
+
+```yaml
+extensions:
+  vaults:
+    stores:
+      prod:
+        type: hashicorp
+        # ...
+        access_mode: read_write    # default read_only
+        writeback: true            # at most one store
+        writeback_prefix: gomodel  # default
+```
+
+- Every save writes a new secret at
+  `<prefix>/<entity>/<id>/<field>/<write id>`. Write-back never writes over
+  an existing secret, so a save that fails keeps the previous secret.
+- Once a save commits, the secret it replaced is deleted. Deleting the entity
+  deletes its secrets.
+- Write-back deletes only secrets it wrote, which carry the
+  `managed-by=gomodel` marker. Keep hand-written secrets out of
+  `<prefix>/` anyway.
+- `writeback: true` on a `hashicorp` store needs `kv_version: 2`.
+
+| Store | Written as | Delete | Permissions |
+| --- | --- | --- | --- |
+| `hashicorp` | KV field `value` | every version destroyed | `create`, `read` on `<mount>/data/<prefix>/*`; `create`, `update`, `read`, `delete` on `<mount>/metadata/<prefix>/*` |
+| `aws_secrets_manager` | raw string; optional `kms_key_id` | scheduled, 30-day recovery window | `secretsmanager:CreateSecret`, `TagResource`, `GetSecretValue`, `DescribeSecret`, `DeleteSecret`; with `kms_key_id`, `kms:GenerateDataKey` and `kms:Decrypt` |
+| `gcp_secret_manager` | raw string | immediate and permanent | `secretmanager.secrets.create`, `secrets.get`, `secrets.delete`, `versions.add`, `versions.access` |
+| `azure_key_vault` | raw string | soft delete, vault retention | secrets `get`, `set`, `delete` |
+
+<Warning>
+  Keep the prefix and the store stable. Changing `writeback_prefix`, moving
+  `writeback: true` to another store, or turning write-back off leaves every
+  secret written so far unowned: GoModel never deletes them, and you must
+  clean them up by hand.
+</Warning>
+
+With write-back on, every secret saved through the Dashboard is a reference,
+so the rule for
+[dashboard-managed credentials](/advanced/secret-references#dashboard-managed-credentials)
+applies to all of them. When a master key is configured, only it can change
+where an entity sends its secret (for example a provider's `base_url`) while
+keeping the stored secret. Other admins get
+`403 secret_reference_requires_master_key` and must type the secret again in
+the same save.
+
+Writes, deletes, and KMS calls are logged with `audit=vault` and counted in
+`gomodel_pro_vault_writes_total{store,operation,result}` and
+`gomodel_pro_vault_kms_operations_total{type,operation,result}`.

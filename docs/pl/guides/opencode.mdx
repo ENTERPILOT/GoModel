@@ -1,0 +1,156 @@
+---
+title: "OpenCode: każdy model Claude i GPT z pełnym reasoning effort"
+sidebarTitle: "OpenCode"
+description: "Umieść GoModel między OpenCode a swoimi providerami, dodając jeden blok konfiguracji na providera. OpenCode sam wypisuje modele i oferuje każdy poziom effort aż do max."
+icon: "code"
+keywords: ["OpenCode", "opencode.json", "reasoning effort", "xhigh", "max", "Claude", "GPT", "agent programistyczny", "przewodnik konfiguracji"]
+---
+
+`OpenCode -> GoModel -> Anthropic / OpenAI`
+
+Skieruj wbudowanych providerów `anthropic` i `openai` w OpenCode na GoModel. Nie
+wypisujesz modeli: OpenCode już je zna, a Ty dostajesz pełny zakres reasoning
+effort każdego modelu (od `low` do `max` w aktualnych modelach Claude, do
+`xhigh` w GPT) zamiast samych `low`/`medium`/`high`, które dostaje własny
+provider kompatybilny z OpenAI.
+
+## 1. Uruchom GoModel
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e ANTHROPIC_API_KEY="sk-ant-..." \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+Skonfiguruj tylko tych providerów, z których korzystasz.
+
+## 2. Skonfiguruj OpenCode
+
+Dodaj to do `~/.config/opencode/opencode.json` albo do `opencode.json` w swoim
+projekcie:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "anthropic": {
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      }
+    },
+    "openai": {
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+```bash
+export GOMODEL_API_KEY=change-me
+```
+
+Użyj klucza głównego albo klucza API GoModel (`sk_gom_...`). Zostaw tylko te
+bloki providerów, których potrzebujesz.
+
+OpenCode wysyła teraz requesty do Claude na `/v1/messages` w GoModel, a requesty
+do GPT na `/v1/responses`. Oba rodzaje widać na stronie Requests w dashboardzie.
+
+## 3. Wybierz model i effort
+
+```bash
+opencode models
+opencode run -m 'anthropic/claude-opus-4-7#max' 'Reply with exactly ok'
+```
+
+W TUI wybierz model przez `/models` i przełączaj effort skrótem `variant_cycle`.
+W wierszu poleceń dopisz `#<effort>` do modelu.
+
+| OpenCode | Poziomy effort | Wysyłane do GoModel jako |
+| -------- | -------------- | ------------------------ |
+| `anthropic/claude-opus-4-7` i nowsze | `low`, `medium`, `high`, `xhigh`, `max` | `output_config.effort` z adaptacyjnym thinking |
+| `anthropic/claude-opus-4-6`, `claude-sonnet-4-6` | `low`, `medium`, `high`, `max` | `output_config.effort` z adaptacyjnym thinking |
+| Starsze modele Claude | `high`, `max` | `thinking.budget_tokens` |
+| `openai/gpt-5.x` | to, co obsługuje model, do `xhigh` | `reasoning.effort` |
+
+GoModel przekazuje effort bez zmian. Aby ograniczyć go lub ustawić na stałe na
+bramce, użyj
+[`max_reasoning_effort` użytkownika](/pl/features/users#polityka-requestów) albo
+[wymuszonego reasoning effort](/pl/features/virtual-models#wymuszanie-reasoning-effort).
+
+## Rozwiązywanie problemów
+
+**`unsupported model: claude-haiku-4-5`.** OpenCode wypisuje każdy znany sobie
+model, także aliasy bez daty. GoModel obsługuje identyfikatory zgłaszane przez
+Twoich providerów, a w Anthropic są one często z datą
+(`claude-haiku-4-5-20251001`). Zmapuj alias
+[modelem wirtualnym](/pl/features/virtual-models#definiowanie-modeli-wirtualnych-w-kodzie):
+
+```yaml
+virtual_models:
+  - source: claude-haiku-4-5
+    target: anthropic/claude-haiku-4-5-20251001
+```
+
+Polecenie `curl -s localhost:8080/v1/models -H "Authorization: Bearer change-me"`
+pokazuje, co obsługuje GoModel.
+
+**Requesty w tle do innego modelu.** OpenCode tworzy tytuły sesji małym
+modelem, na przykład `claude-haiku-5-5` albo małym modelem GPT. Jeśli GoModel go
+nie obsługuje, ustaw `"small_model": "anthropic/claude-sonnet-4-6"` w
+`opencode.json`.
+
+**`405` na `GET /v1/responses`.** OpenCode najpierw próbuje WebSocketu
+Responses. GoModel odpowiada `405`, a OpenCode przechodzi na HTTP. Możesz to
+zignorować.
+
+## Inni providerzy
+
+Modele spoza Anthropic i OpenAI wymagają własnego providera z wypisanym każdym
+modelem. OpenCode oferuje wtedy tylko `low`, `medium` i `high`, i tylko dla
+modeli oznaczonych `"reasoning": true`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "gomodel": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "GoModel",
+      "options": {
+        "baseURL": "http://localhost:8080/v1",
+        "apiKey": "{env:GOMODEL_API_KEY}"
+      },
+      "models": {
+        "deepseek/deepseek-reasoner": {
+          "name": "DeepSeek Reasoner",
+          "reasoning": true,
+          "limit": { "context": 128000, "output": 64000 }
+        }
+      }
+    }
+  }
+}
+```
+
+Aby zaoferować inny poziom akceptowany przez model, dodaj go do wpisu modelu,
+na przykład `"variants": { "max": { "reasoningEffort": "max" } }`. Ukryj poziom
+przez `"high": { "disabled": true }`. OpenCode wysyła poziom jako
+`reasoning_effort`.
+
+## Zweryfikowano 10 grudnia 2026 r.
+
+Z OpenCode 2.5.1 na lokalnym GoModel:
+
+- `claude-opus-4-7` na każdym poziomie od `low` do `max` oraz
+  `claude-sonnet-4-6#max` dotarły do `/v1/messages` z odpowiednim
+  `output_config.effort`
+- `gpt-5.5#low` i `#xhigh` dotarły do `/v1/responses` z odpowiednim
+  `reasoning.effort`
+- wywołanie narzędzia czytającego plik zadziałało z `claude-opus-4-7#xhigh` i
+  `gpt-5.5#high`

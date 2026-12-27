@@ -1,0 +1,175 @@
+---
+title: "Google Vertex AI"
+description: "Konfiguriere Gemini und Claude auf Google Vertex AI in GoModel, einschließlich ADC- und Service-Account-Authentifizierung, Regionen sowie nativem, OpenAI-kompatiblem oder Anthropic-Routing."
+icon: "/brand/vertex.svg"
+keywords: ["Google Vertex AI", "Gemini", "ADC", "Service-Account", "service account", "Provider-Einrichtung"]
+---
+
+Diese Seite behandelt Gemini, gehostet auf **Google Vertex AI**. Für Gemini über API-Keys von
+Google AI Studio siehe den [Google-Gemini-Leitfaden](/de/providers/gemini).
+
+Vertex benötigt ein GCP-Projekt, eine Region, in der das Modell verfügbar ist, und entweder
+Application Default Credentials oder einen JSON-Key eines Service-Accounts. GoModel routet
+standardmäßig zum nativen Gemini-Publisher-Endpunkt von Vertex; wechsle zum
+OpenAI-kompatiblen Endpunkt, wenn du dessen Kompatibilitätsverhalten benötigst.
+
+<Note>
+  Die Vertex-Authentifizierung ist auf Unternehmen ausgerichtet und kann in einem zukünftigen
+  Release kostenpflichtig oder lizenzpflichtig werden.
+</Note>
+
+## Konfigurieren
+
+```bash
+VERTEX_PROJECT=my-gcp-project
+VERTEX_LOCATION=us-central1
+VERTEX_AUTH_TYPE=gcp_adc       # Standard; ADC über gcloud, GKE Workload Identity oder Metadata-Server
+VERTEX_API_MODE=native         # oder openai_compatible, anthropic (Claude)
+```
+
+Oder in `config.yaml`:
+
+```yaml
+providers:
+  vertex:
+    type: vertex
+    auth_type: gcp_adc
+    vertex_project: my-gcp-project
+    vertex_location: us-central1
+    api_mode: native
+```
+
+### Authentifizierung per Service-Account
+
+```bash
+VERTEX_AUTH_TYPE=gcp_service_account
+VERTEX_SERVICE_ACCOUNT_FILE=/secrets/service-account.json
+# oder VERTEX_SERVICE_ACCOUNT_JSON / VERTEX_SERVICE_ACCOUNT_JSON_BASE64
+```
+
+### Mehrere Regionen oder Konten
+
+Verwende Umgebungsvariablen mit Suffix, um zusätzliche Vertex-Provider zu registrieren:
+
+```bash
+VERTEX_US_PROJECT=prod-ai
+VERTEX_US_LOCATION=us-central1
+VERTEX_US_AUTH_TYPE=gcp_adc
+
+VERTEX_EU_PROJECT=prod-ai
+VERTEX_EU_LOCATION=europe-west4
+VERTEX_EU_AUTH_TYPE=gcp_service_account
+VERTEX_EU_SERVICE_ACCOUNT_FILE=/secrets/vertex-eu.json
+```
+
+Damit werden `vertex-us` und `vertex-eu` registriert.
+
+## Base-URLs und Modi
+
+Die Standard-Basen werden aus Projekt und Standort abgeleitet:
+
+- OpenAI-kompatibel: `.../projects/{project}/locations/{location}/endpoints/openapi`
+- natives Gemini: `.../projects/{project}/locations/{location}/publishers/google`
+
+Ein im Dashboard gespeicherter Provider nutzt die Application Default Credentials
+des Hosts oder eine Service-Account-Datei auf dem Host nur für Googles
+Vertex-AI-Endpunkte: `aiplatform.googleapis.com`, `{location}-aiplatform.googleapis.com`
+und `aiplatform.{location}.rep.googleapis.com`, jeweils über HTTPS. Speichere
+für jede andere Base URL, etwa einen Proxy oder einen Private-Service-Connect-Endpunkt,
+den Auth-Typ `gcp_service_account` und Service-Account-JSON mit dem Provider. Für Provider, die in `config.yaml` oder über
+Umgebungsvariablen deklariert sind, gilt diese Einschränkung nicht.
+
+Vertex-Embeddings verwenden unabhängig von `VERTEX_API_MODE` die native Vorhersage (Prediction)
+von Vertex AI. Im nativen Modus (dem Standard) werden die [Bild-Endpunkte](/de/advanced/images-api)
+über die Publisher-Endpunkte bedient (Imagen über `predict`, Gemini-Bildmodelle über
+`generateContent`); im Modus `openai_compatible` wird die Bildgenerierung an den OpenAI-kompatiblen
+Endpunkt weitergeleitet, und Bildbearbeitungen werden abgelehnt. Vertex stellt weder Gemini Files
+noch OpenAI-kompatible Batch-Operationen bereit.
+
+Die Request-Übersetzung wird mit dem [Gemini-Provider](/de/providers/gemini) geteilt: Die
+Begrenzung des Reasoning-Efforts, die nie weitergeleiteten Penalties und die Behandlung von
+Thought-Signaturen gelten in beiden Modi für Vertex-Gemini-Modelle (`google/gemini-4-argon`, …),
+und der native Modus verwirft zusätzlich die Sampling-Parameter bei Gemini 3 und 4. Gemini 4 wird
+aus den Locations `global`, `us` und `eu` bedient.
+
+## Abrechnungs-Labels
+
+Setze `vertex_labels`, um die Ausgaben eines Providers in Cloud Billing zuzuordnen. GoModel sendet sie bei jedem Gemini-`generateContent`- und `streamGenerateContent`-Aufruf als [Request-Labels](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls): Chat, Responses und Gemini-Bildmodelle. Sie erscheinen dann neben den übrigen Vertex-AI-Kosten des Projekts in Abrechnungsberichten und im Abrechnungsexport.
+
+```yaml
+providers:
+  vertex:
+    type: vertex
+    vertex_project: my-gcp-project
+    vertex_location: global
+    vertex_labels:
+      team: search
+      environment: "${ENVIRONMENT}"
+```
+
+Oder setze sie aus der Umgebung als durch Kommas getrennte `key=value`-Paare. `VERTEX_LABELS` ersetzt `vertex_labels` des Providers; eine Instanz mit Suffix verwendet ihren eigenen Wert, etwa `VERTEX_US_LABELS`:
+
+```bash
+VERTEX_LABELS=team=search,environment=prod
+```
+
+- Standardmäßig werden keine Labels gesendet.
+- Labels erfordern `api_mode: native`. In anderen Modi werden die betroffenen
+  Requests abgelehnt, statt ohne Labels gesendet zu werden. Mit gesetzten
+  Labels schlägt ein Provider im Modus `anthropic` jeden Request mit einem
+  Konfigurationsfehler fehl. Im Modus `openai_compatible` schlagen Chat-,
+  Responses-, Bild- und Modelllisten-Requests fehl. Der Embedding-Adapter
+  funktioniert weiterhin, aber auf einem frisch gestarteten Gateway kann
+  nach einem fehlgeschlagenen Modelllisten-Request kein Embedding-Modell
+  routbar sein. Konfiguriere die Embedding-Modell-IDs explizit über
+  `VERTEX_MODELS` (bzw. `VERTEX_US_MODELS`, `VERTEX_EU_MODELS` für die
+  obigen Provider-Instanzen mit Suffix) oder die YAML-Liste `models` des Providers.
+- Embeddings und Imagen-Aufrufe tragen in keinem Modus Labels.
+- Vertex AI prüft jedes Label gegen die [Label-Anforderungen](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) und lehnt Requests mit ungültigen Labels ab. Labels werden nur für Pay-as-you-go-Requests an Cloud Billing weitergegeben, nicht für Provisioned Throughput.
+
+## Claude-Modelle
+
+Setze `api_mode: anthropic`, um Claude (Partnermodelle von Anthropic) über Vertex zu bedienen.
+Chat- und Responses-Requests werden als Anthropic Messages an
+`.../publishers/anthropic/models/{model}:rawPredict` gesendet (`:streamRawPredict` beim Streaming),
+authentifiziert mit denselben ADC- oder Service-Account-Credentials.
+
+Die Base-URL kann die `/endpoints/openapi`- oder `/publishers/google`-URL sein, die du bereits
+verwendest; GoModel leitet daraus die `/publishers/anthropic`-URL ab. Vertex listet Claude-Modelle
+nicht pro Projekt auf, führe sie daher unter `models` auf. Verwende die Modell-ID von der
+Model-Garden-Karte.
+
+```yaml
+providers:
+  vertex-claude:
+    type: vertex
+    auth_type: gcp_service_account
+    service_account_file: /secrets/service-account.json
+    base_url: https://aiplatform.eu.rep.googleapis.com/v1/projects/my-gcp-project/locations/eu/endpoints/openapi
+    api_mode: anthropic
+    models:
+      - id: claude-sonnet-5
+```
+
+Eine Instanz in diesem Modus bedient Claude-Chat und -Responses und weiterhin Embeddings über
+die native Vertex-API für jedes unter `models` aufgeführte Embedding-Modell; behalte eine
+zweite `vertex`-Instanz für Gemini-Chat. Token-Zählung
+und Anthropic-Batches werden nicht unterstützt.
+
+## Bild-Input
+
+| Modus | `image_url` im OpenAI-Stil |
+| ---- | ----- |
+| `native` (Standard) | nur inline `data:`-URLs – entfernte `https://...`-URLs werden abgelehnt |
+| `openai_compatible` | Entfernte URLs im OpenAI-Stil werden an den OpenAI-kompatiblen Endpunkt von Vertex durchgereicht |
+
+## Noch nicht integriert
+
+- Automatisches Abrufen entfernter `image_url`-Werte im nativen Modus.
+- Vertex Files und die APIs für Batch-Vorhersagen.
+
+## Referenzen
+
+- [Vertex AI OpenAI compatibility](https://cloud.google.com/vertex-ai/generative-ai/docs/start/openai)
+- [Gemini API in Vertex AI](https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference)
+- [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials)

@@ -1,0 +1,201 @@
+---
+title: "Quick Start"
+description: "GoModel AI gateway: run an OpenAI-compatible LLM gateway in 20 seconds, send your first request and see the real-time logs."
+icon: "rocket"
+keywords: ["quick start", "install", "getting started", "AI gateway setup", "Docker", "password", "login", "master key", "authentication"]
+---
+
+## Run GoModel in 20 Seconds
+
+### 1. Install and start GoModel
+
+<Tabs>
+  <Tab title="Docker">
+    ```bash
+    docker run --rm -p 8080:8080 \
+      -v gomodel_data:/app/data \
+      enterpilot/gomodel
+    ```
+  </Tab>
+  <Tab title="macOS / Linux">
+    ```bash
+    curl -fsSL https://gomodel.enterpilot.io/install.sh | sh
+    gomodel
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```powershell
+    irm https://gomodel.enterpilot.io/install.ps1 | iex
+    gomodel
+    ```
+  </Tab>
+  <Tab title="Live Demo" icon="monitor-play">
+    [https://demo.enterpilot.io/admin/dashboard](https://demo.enterpilot.io/admin/dashboard?utm_source=gomodel_docs)
+  </Tab>
+</Tabs>
+
+### 2. Set up a provider
+
+You can do this with an [environment variable](/advanced/configuration#auto-discovery-from-environment-variables),
+a [config.yaml file](/advanced/config-yaml) (infrastructure as code), or from
+the Dashboard's [Providers page](/providers/overview#configuring-providers-without-env-vars) -
+(no restart required in this case).
+
+![Add Provider dialog in the GoModel dashboard](./images/add-provider.png)
+
+### 3. Send your first request
+
+Use `curl`, the OpenAI SDK, or the Anthropic SDK for Python and JavaScript
+against the same gateway:
+
+For the accepted request headers and common 401 errors, see [API Key Authentication](/getting-started/authentication).
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer change-me" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [{"role": "user", "content": "Say hello in one sentence."}]
+  }'
+```
+
+```python Python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key="change-me",
+)
+
+completion = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Say hello in one sentence."}],
+)
+
+print(completion.choices[0].message.content)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: "change-me",
+});
+
+const completion = await client.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "Say hello in one sentence." }],
+});
+
+console.log(completion.choices[0].message.content);
+```
+
+```python Python (Anthropic)
+import anthropic
+
+client = anthropic.Anthropic(
+    base_url="http://localhost:8080",
+    api_key="change-me",
+)
+
+message = client.messages.create(
+    model="claude-sonnet-4-6",
+    max_tokens=256,
+    messages=[{"role": "user", "content": "Say hello in one sentence."}],
+)
+
+print(message.content[0].text)
+```
+
+```javascript JavaScript (Anthropic)
+import Anthropic from "@anthropic-ai/sdk";
+
+const client = new Anthropic({
+  baseURL: "http://localhost:8080",
+  apiKey: "change-me",
+});
+
+const message = await client.messages.create({
+  model: "claude-sonnet-4-6",
+  max_tokens: 256,
+  messages: [{ role: "user", content: "Say hello in one sentence." }],
+});
+
+console.log(message.content[0].text);
+```
+
+</CodeGroup>
+
+<Tip>
+  The Anthropic SDK examples call `POST /v1/messages`, GoModel's
+  [Anthropic-compatible endpoint](/advanced/anthropic-messages-api). Any
+  configured provider's model can be used there, not only Anthropic's.
+</Tip>
+
+### 4. Connect an agent (optional)
+
+Most teams send the bulk of their traffic from agents. For example, point
+Claude Code at GoModel with two environment variables:
+
+<CodeGroup>
+
+```bash macOS / Linux
+export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_AUTH_TOKEN=change-me
+claude
+```
+
+```powershell Windows
+$env:ANTHROPIC_BASE_URL = "http://localhost:8080"
+$env:ANTHROPIC_AUTH_TOKEN = "change-me"
+claude
+```
+
+</CodeGroup>
+
+Claude Code requests Claude models, so GoModel needs an Anthropic provider, or
+[virtual models](/features/virtual-models) that map those names to another
+provider. Otherwise requests fail with `model not found`.
+
+For Codex, OpenCode, Cline, and others, see the
+[Claude Code](/guides/claude-code), [Codex](/guides/codex), and
+[other coding agents](/guides/other-coding-agents) guides. Cursor has its own
+[Cursor guide](/guides/cursor). T3 Code runs Claude Code and Codex under the
+hood: start it from the shell where you set the variables, or put them in the
+`env` block of `~/.claude/settings.json`. Building your own agent? See the
+[OpenAI Agents SDK](/guides/openai-agents-sdk) guide.
+
+## Admin Panel Preview
+
+Open this URL in your browser to see the management dashboard and real-time request logs and more:
+
+`http://localhost:8080/admin/dashboard`
+
+<Tip>
+  Dashboard UI is enabled by default (`ADMIN_UI_ENABLED=true`). Admin API
+  endpoints are at `/admin/*` and use the same bearer auth as the main
+  API.
+</Tip>
+
+### Usage Analytics
+
+![GoModel AI gateway usage analytics dashboard](./images/usage-analytics.png)
+
+### Requests
+
+![GoModel AI gateway request logs dashboard](./images/audit-logs.png)
+
+## Next Steps
+
+- Take it to production: [Production Deployment](/guides/production)
+- Route your agents: [Claude Code](/guides/claude-code), [Codex](/guides/codex), [OpenAI Agents SDK](/guides/openai-agents-sdk)
+- Update, pin a version, or uninstall: [FAQ](/about/faq)
+- Understand response caching: [Cache](/features/cache)
+- Add spend limits: [Budgets](/features/budgets)
+- Configure production settings: [Configuration](/advanced/configuration)
+- Add request policies: [Guardrails](/advanced/guardrails)
+- Connect OpenClaw: [Using GoModel with OpenClaw](/guides/openclaw)

@@ -1,0 +1,136 @@
+---
+title: "Verschlüsselung ruhender Daten"
+description: "Verschlüsselung der über das Dashboard gespeicherten Provider-Zugangsdaten, MCP-Header und OAuth-Tokens sowie Guardrail-Secrets mit GOMODEL_ENCRYPTION_KEY."
+icon: "lock"
+keywords: ["Verschlüsselung ruhender Daten", "encryption at rest", "GOMODEL_ENCRYPTION_KEY", "Key Rotation", "key rotation", "Secrets", "AES-256-GCM", "KMS"]
+---
+
+Secrets, die über das Dashboard oder die Admin API gespeichert werden, werden
+in der Datenbank von GoModel abgelegt. Ist `GOMODEL_ENCRYPTION_KEY` gesetzt,
+werden sie vor dem Schreiben verschlüsselt. Eine Datenbankdatei, ein Dump, ein
+Backup oder ein Replikat enthält sie dann nicht mehr im Klartext.
+
+Verschlüsselte Felder:
+
+| Tabelle / Collection    | Felder                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `provider_credentials`  | `api_keys`, `service_account_json`, `service_account_json_base64`, `proxy_url`, `api_key_proxy_urls` |
+| `mcp_servers`           | Werte von `headers`                                                            |
+| `mcp_server_oauth`      | der gesamte OAuth-Anmeldedatensatz (Tokens und Client-Secret)                  |
+| `guardrail_definitions` | Konfigurationsfelder, die das Plugin als geheim markiert (zum Beispiel `api_key` von Presidio) |
+
+Zugangsdaten, die in Umgebungsvariablen oder in `config.yaml` deklariert sind,
+werden nie in die Datenbank geschrieben und sind daher nicht betroffen.
+
+Standardwert: nicht gesetzt. Secrets werden im Klartext gespeichert, und GoModel
+protokolliert beim Start eine Warnung, wenn ein aktiviertes Feature (Provider
+sowie MCP oder Guardrails, sofern aktiviert) ein Secret im Klartext lädt.
+
+## Aktivieren
+
+Einen Key erzeugen und ihn an jede Instanz übergeben, die die Datenbank
+gemeinsam nutzt:
+
+```bash
+openssl rand -base64 32
+```
+
+```bash
+GOMODEL_ENCRYPTION_KEY=<generated value>
+```
+
+Ein leerer Wert lässt die Verschlüsselung deaktiviert. Jede andere Zeichenkette
+funktioniert, aber der Key-Encryption-Key wird daraus abgeleitet. Ein kurzer
+oder leicht zu erratender Wert schwächt daher die Verschlüsselung: wie oben 32
+zufällige Bytes verwenden. Der Key wird wie andere Secrets bereitgestellt: zur
+Laufzeit aus einem Secret-Manager und nicht aus einer eingecheckten Datei.
+Eine [Secret-Referenz](/de/advanced/secret-references) wie
+`GOMODEL_ENCRYPTION_KEY=${file:/run/secrets/gomodel-encryption-key}`
+funktioniert ebenfalls.
+
+<Warning>
+  Wenn der Key verloren geht, lassen sich die verschlüsselten Secrets nicht mehr
+  wiederherstellen. Er ist so sorgfältig aufzubewahren wie die Datenbank-Backups,
+  die er schützt, und getrennt von diesen. Ohne den Key verweigert GoModel den
+  Start mit einer Datenbank, die verschlüsselte Secrets enthält.
+</Warning>
+
+## Vorhandene Klartext-Secrets
+
+Das Aktivieren des Keys schreibt nichts um. Klartextwerte funktionieren weiterhin
+und werden verschlüsselt, sobald der jeweilige Eintrag das nächste Mal
+gespeichert wird. Zum Verschlüsseln aller Einträge auf einmal:
+
+```bash
+gomodel secrets reencrypt
+```
+
+Der Befehl verwendet dieselbe Konfiguration und Umgebung wie das Gateway, gibt
+Anzahlen pro Tabelle aus (niemals Werte) und kann gefahrlos mehrfach sowie bei
+laufendem Gateway ausgeführt werden. Jedes Umschreiben gelingt nur, wenn die
+Secrets des Eintrags noch dem entsprechen, was der Befehl gelesen hat. Eine
+während des Laufs vorgenommene Änderung oder Löschung wird daher nie
+überschrieben; der Befehl liest den Eintrag stattdessen erneut. Ein Eintrag, der
+sich ständig ändert, wird als übersprungen gemeldet und beim nächsten Lauf
+verarbeitet.
+
+## Den Key rotieren
+
+Zum Ändern von `GOMODEL_ENCRYPTION_KEY` mit dem neuen Key starten, während der
+alte Key in `GOMODEL_ENCRYPTION_KEY_PREVIOUS` steht:
+
+```bash
+GOMODEL_ENCRYPTION_KEY=<new value>
+GOMODEL_ENCRYPTION_KEY_PREVIOUS=<old value>
+```
+
+Beim Start verpackt GoModel den Data Key der Datenbank neu mit dem neuen Key.
+Gespeicherte Secrets werden nicht umgeschrieben, daher geschieht dies sofort.
+Sobald alle Instanzen mit dem neuen Key laufen, lässt sich
+`GOMODEL_ENCRYPTION_KEY_PREVIOUS` entfernen.
+
+Zum Ersetzen des Data Keys selbst, zum Beispiel nach einem vermuteten Leck einer
+Datenbankkopie zusammen mit dem alten Key:
+
+```bash
+gomodel secrets reencrypt --rotate-data-key
+```
+
+Dadurch wird ein neuer Data Key erzeugt und jedes Secret damit neu
+verschlüsselt. Werte unter älteren Data Keys bleiben währenddessen lesbar. Ein
+laufendes Gateway prüft vor dem Speichern eines Secrets, welcher Data Key aktiv
+ist, wechselt also ohne Neustart zum neuen Key, und prüft nach dem Speichern
+erneut: Ein Speichervorgang, der beim Wechsel des Keys bereits lief,
+verschlüsselt sich selbst mit dem neuen Key neu. Wenn diese zweite Prüfung den
+Key-Speicher nicht erreicht, wird das Secret trotzdem gespeichert, der
+Speichervorgang gibt aber einen Fehler zurück, der zum erneuten Speichern oder
+zum Ausführen von `gomodel secrets reencrypt` auffordert.
+
+## Funktionsweise
+
+Jede Datenbank erhält einen zufälligen 256-Bit-Data-Key, der ausschließlich in
+verpackter Form in der Tabelle `encryption_keys` gespeichert wird. Der Key, der
+ihn verpackt, wird mit Argon2id aus `GOMODEL_ENCRYPTION_KEY` abgeleitet.
+Secret-Werte werden mit AES-256-GCM verschlüsselt und als
+`enc:v1:<key-id>:<ciphertext>` gespeichert; Zeile und Feld sind in den
+Chiffretext eingebunden. Ein Wert, der in eine andere Zeile oder ein anderes Feld
+kopiert wird, lässt sich daher nicht entschlüsseln, statt dort verwendet zu
+werden.
+
+Die Admin API bleibt unverändert: Secrets werden in Responses weiterhin maskiert.
+
+Die Verschlüsselung ruhender Daten schützt Kopien der Datenbank. Sie schützt
+nicht vor jemandem, der die Umgebung oder den Speicher des Gateways lesen kann,
+und sie ersetzt nicht die Einschränkung des Zugriffs auf die Datenbank und ihre
+Backups.
+
+## Eigene Distributionen
+
+Eine auf GoModel aufbauende Distribution kann den Data Key statt mit
+`GOMODEL_ENCRYPTION_KEY` mit einem KMS verpacken, indem sie
+`LoadResult.SetKeyWrapper` mit einem `config.KeyWrapper` aus
+`run.Options.SetupConfig` aufruft. Beim ersten Start mit einem neuen Wrapper
+`GOMODEL_ENCRYPTION_KEY` einmal gesetzt lassen, damit der vorhandene Data Key
+dorthin übertragen werden kann. Für einen Wechsel von einem Wrapper zu einem
+anderen den alten als vorherigen Wrapper übergeben:
+`SetKeyWrapper(next, previous)`.

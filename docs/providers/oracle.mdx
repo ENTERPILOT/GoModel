@@ -1,0 +1,166 @@
+---
+title: "Oracle GenAI"
+description: "Configure Oracle GenAI's OpenAI-compatible endpoint in GoModel, including the required OCI policy and configured model lists."
+icon: "/brand/oracle.svg"
+keywords: ["Oracle GenAI", "OCI", "provider setup"]
+---
+
+GoModel calls Oracle Generative AI through Oracle's OpenAI-compatible inference
+endpoint. Setup needs an OCI IAM policy for `generativeaiapikey`, a
+region-specific base URL, and a configured model list (Oracle's `/models` is
+not reliably available on the API-key flow).
+
+## 1. Add the OCI policy
+
+```text
+Allow any-user to use generative-ai-family in tenancy where ALL {request.principal.type='generativeaiapikey'}
+```
+
+This tenancy-level policy is enough for testing. In production, narrow it to a
+compartment, API key, or specific model.
+
+## 2. Configure
+
+```bash
+ORACLE_BASE_URL=https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/20231130/actions/v1
+ORACLE_API_KEY=...
+ORACLE_MODELS=openai.gpt-oss-120b,xai.grok-3
+GOMODEL_MASTER_KEY=change-me
+```
+
+`ORACLE_MODELS` is a comma-separated list (whitespace trimmed). By default only
+these models are served, and requests for other models return 404. To let
+Oracle's `/models` drive the list, set `ORACLE_MODELS_MODE=fallback` (or the
+global `CONFIGURED_PROVIDER_MODELS_MODE`); see
+[Models modes](/advanced/config-yaml#models-modes).
+
+Or in `config.yaml`:
+
+```yaml
+providers:
+  oracle:
+    type: oracle
+    base_url: "${ORACLE_BASE_URL}"
+    api_key: "${ORACLE_API_KEY}"
+    models:
+      - openai.gpt-oss-120b
+```
+
+If both are set, `ORACLE_MODELS` overrides YAML `models:` for the matching
+provider.
+
+## 3. Run GoModel
+
+<CodeGroup>
+
+```bash Docker (.env file)
+docker run --rm -p 8080:8080 --env-file .env enterpilot/gomodel
+```
+
+```bash Docker (inline -e)
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e ORACLE_BASE_URL="https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/20231130/actions/v1" \
+  -e ORACLE_API_KEY="..." \
+  -e ORACLE_MODELS="openai.gpt-oss-120b,xai.grok-3" \
+  enterpilot/gomodel
+```
+
+```bash Binary (make build)
+make build
+./bin/gomodel
+```
+
+</CodeGroup>
+
+## 4. Verify
+
+<CodeGroup>
+
+```bash curl
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "openai.gpt-oss-120b",
+    "messages": [{"role": "user", "content": "Reply with the single word ok."}],
+    "max_tokens": 80
+  }'
+```
+
+```python Python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="change-me")
+
+completion = client.chat.completions.create(
+    model="openai.gpt-oss-120b",
+    messages=[{"role": "user", "content": "Reply with the single word ok."}],
+    max_tokens=80,
+)
+
+print(completion.choices[0].message.content)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: "change-me",
+});
+
+const completion = await client.chat.completions.create({
+  model: "openai.gpt-oss-120b",
+  messages: [{ role: "user", content: "Reply with the single word ok." }],
+  max_tokens: 80,
+});
+
+console.log(completion.choices[0].message.content);
+```
+
+</CodeGroup>
+
+`GET /v1/models` returns models such as `openai.gpt-oss-120b` with
+`owned_by: "oracle"`. Responses API works the same way.
+
+<Note>
+  Use a high enough `max_tokens` budget. Some Oracle-backed reasoning models
+  can spend short completions on reasoning content before emitting final
+  assistant text.
+</Note>
+
+## Multiple Oracle providers
+
+Use suffixed env vars to register a second Oracle instance:
+
+```bash
+ORACLE_US_BASE_URL=https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/20231130/actions/v1
+ORACLE_US_API_KEY=...
+ORACLE_US_MODELS=openai.gpt-oss-120b
+```
+
+This registers provider `oracle-us`. Reach for YAML only when generated names
+don't fit or you want per-provider resilience overrides.
+
+## Not yet integrated
+
+- Native OCI-based model auto-discovery (would remove the need for
+  `ORACLE_MODELS` / YAML `models:`).
+- Reliable use of Oracle's OpenAI-compatible `/models` endpoint on the API-key
+  flow.
+
+## Troubleshooting
+
+- **`404 Authorization failed or requested resource not found`** — missing OCI
+  policy, wrong region, or model not available to the account.
+- **`model registry has no models`** — set `ORACLE_MODELS` or YAML `models:`.
+- **OCI CLI works but Oracle bearer requests fail** — different auth flows.
+  OCI CLI uses API signing keys; Oracle Generative AI inference uses the
+  Generative AI bearer API key.
+
+## References
+
+- [Oracle API keys overview](https://docs.oracle.com/en-us/iaas/Content/generative-ai/api-keys.htm)
+- [Oracle API key permissions](https://docs.oracle.com/en-us/iaas/Content/generative-ai/add-api-permission.htm)
+- [Oracle OpenAI-compatible endpoint](https://docs.oracle.com/en-us/iaas/Content/generative-ai/oci-openai.htm)

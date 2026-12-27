@@ -1,0 +1,87 @@
+version: 2
+
+project_name: gomodel
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    # See GO_BUILD_TAGS in the Makefile.
+    tags:
+      - grpcnotrace
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    main: ./cmd/gomodel
+    ldflags:
+      - -s -w
+      - -X github.com/enterpilot/gomodel/internal/version.Version={{.Version}}
+      - -X github.com/enterpilot/gomodel/internal/version.Commit={{.Commit}}
+      - -X github.com/enterpilot/gomodel/internal/version.Date={{.Date}}
+
+archives:
+  - formats: ['tar.gz']
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: ['zip']
+  # The prebuilt admin dashboard, for building from source without Node.
+  # Paths are relative to the repository root: unpack it there before `go build`.
+  - id: dashboard
+    meta: true
+    formats: ['tar.gz']
+    name_template: "{{ .ProjectName }}_{{ .Version }}_dashboard"
+    files:
+      - src: internal/admin/dashboard/static/dist
+        info:
+          owner: root
+          group: root
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  replace_existing_draft: true
+  footer: |
+    {{- if .PreviousTag }}
+    **Full Changelog**: https://github.com/ENTERPILOT/GoModel/compare/{{ .PreviousTag }}...{{ .Tag }}
+    {{- end }}
+
+snapshot:
+  version_template: "{{ .Tag }}-next"
+
+changelog:
+  sort: asc
+  groups:
+    - title: "Breaking Changes"
+      regexp: '^[a-z]+(\([^)]+\))?!:'
+      order: 0
+    - title: "Features"
+      regexp: '^feat(\([^)]+\))?:'
+      order: 1
+    - title: "Bug Fixes"
+      regexp: '^fix(\([^)]+\))?:'
+      order: 2
+    - title: "Performance"
+      regexp: '^perf(\([^)]+\))?:'
+      order: 3
+    - title: "Other Changes"
+      order: 999
+  filters:
+    exclude:
+      - '^docs(\([^)]+\))?!?:'
+      - '^test(\([^)]+\))?!?:'
+      - '^ci(\([^)]+\))?!?:'
+      - '^build(\([^)]+\))?!?:'
+      - '^chore(\([^)]+\))?!?:'
+      - '^refactor(\([^)]+\))?!?:'
+      - 'Merge pull request'
+      - 'Merge branch'

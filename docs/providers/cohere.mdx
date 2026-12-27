@@ -1,0 +1,262 @@
+---
+title: "Cohere"
+description: "Configure Cohere in GoModel and use Command chat, tool calling, reasoning, image input, audio transcription, and Embed models through OpenAI-compatible APIs."
+icon: "message-circle"
+keywords: ["Cohere", "Command models", "Embed", "tool calling", "provider setup"]
+---
+
+GoModel translates OpenAI-compatible Chat Completions, Responses, Embeddings,
+and Audio Transcription requests to Cohere's native v2 API. Model
+discovery uses Cohere's model catalog and exposes chat, embedding, and
+transcription models through `/v1/models`.
+
+## Configure
+
+```bash
+COHERE_API_KEY=...
+# COHERE_BASE_URL=https://api.cohere.com   # optional override
+```
+
+Or in `config.yaml`:
+
+```yaml
+providers:
+  cohere:
+    type: cohere
+    api_key: "${COHERE_API_KEY}"
+```
+
+Multiple keys use the standard `COHERE_API_KEY_2`,
+`COHERE_API_KEY_3`, ... rotation convention. You can restrict or supplement
+model discovery with `COHERE_MODELS`.
+
+## Chat and Responses
+
+Use a Cohere Command model with either OpenAI-compatible endpoint:
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "command-a-plus-05-2026",
+    "messages": [{"role": "user", "content": "Explain vector search briefly"}]
+  }'
+```
+
+```python Python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+)
+
+completion = client.chat.completions.create(
+    model="command-a-plus-05-2026",
+    messages=[{"role": "user", "content": "Explain vector search briefly"}],
+)
+
+print(completion.choices[0].message.content)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: process.env.GOMODEL_API_KEY,
+});
+
+const completion = await client.chat.completions.create({
+  model: "command-a-plus-05-2026",
+  messages: [{ role: "user", content: "Explain vector search briefly" }],
+});
+
+console.log(completion.choices[0].message.content);
+```
+
+</CodeGroup>
+
+Chat streaming, system and developer messages, image URL parts, JSON response
+formats, tool definitions, tool calls, and tool results are translated to the
+Cohere v2 format. `/v1/responses` uses the same chat adapter.
+Image URL parts are supported in user messages. Tool results accept text only
+and return HTTP 400 if they include images or other non-text content.
+
+Cohere reasoning models enable thinking by default. To control Cohere's native
+reasoning behavior, include its `thinking` object as an extension:
+
+```json
+{
+  "model": "command-a-reasoning-08-2025",
+  "messages": [{"role": "user", "content": "Solve this carefully..."}],
+  "thinking": {"type": "enabled", "token_budget": 4000}
+}
+```
+
+A `reasoning_effort` (or `reasoning.effort`) is translated to the same control
+when the request carries no `thinking` object of its own: `none` turns thinking
+off, and on a reasoning model `minimal` and `low` set a `token_budget` of 1024,
+`medium` 8192, and `high` and `xhigh` 24576, while `max` keeps Cohere's default
+of unlimited thinking. These budgets are upper bounds: when the request sets
+`max_tokens`, the budget is lowered to leave 1024 tokens of it for the answer
+(`high` with `max_tokens: 4000` sends 2976), and thinking is turned off when no
+budget fits. Reasoning models are `command-a-reasoning` and `command-a-plus`; the others
+refuse thinking that is enabled, so they ignore every effort but `none`.
+
+Thinking output is returned as the OpenAI-compatible `reasoning_content`
+extension in both normal and streaming responses.
+
+Cohere cannot limit a turn to a subset of the declared tools. For a
+`tool_choice` of type `allowed_tools`, GoModel sends only the listed functions,
+with `tool_choice: REQUIRED` when the mode is `required` and Cohere's default
+otherwise. A subset that names no declared function is rejected with a 400.
+`allowed_tools` exists so a client can send the same tool list on every turn and
+keep its prompt cache; narrowing changes the tool definitions sent to Cohere, so
+a subset that changes between turns changes the request prefix.
+
+## Audio transcription
+
+Cohere audio uses a dedicated speech-to-text model and endpoint; Command chat
+models do not accept audio content mixed into Chat Completions or Responses.
+Transcribe audio through the OpenAI-compatible endpoint:
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/v1/audio/transcriptions \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -F "model=cohere/cohere-transcribe-03-2026" \
+  -F "language=en" \
+  -F "response_format=json" \
+  -F "file=@recording.wav"
+```
+
+```python Python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+)
+
+with open("recording.wav", "rb") as audio_file:
+    transcription = client.audio.transcriptions.create(
+        file=audio_file,
+        model="cohere/cohere-transcribe-03-2026",
+        language="en",
+        response_format="json",
+    )
+
+print(transcription.text)
+```
+
+```javascript JavaScript
+import { createReadStream } from "node:fs";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: process.env.GOMODEL_API_KEY,
+});
+
+const transcription = await client.audio.transcriptions.create({
+  file: createReadStream("recording.wav"),
+  model: "cohere/cohere-transcribe-03-2026",
+  language: "en",
+  response_format: "json",
+});
+
+console.log(transcription.text);
+```
+
+</CodeGroup>
+
+The Cohere transcription API requires `language` and returns JSON. GoModel
+accepts the OpenAI-compatible `response_format=json` field but omits it from the
+native request because JSON is Cohere's fixed response format. Cohere does not
+support text-to-speech, prompt hints, timestamp granularities, or streaming
+transcription.
+
+## Embeddings
+
+GoModel supplies Cohere's required embedding fields while retaining the
+OpenAI request shape:
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/v1/embeddings \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "embed-v4.0",
+    "input": ["first document", "second document"],
+    "dimensions": 1024,
+    "input_type": "search_document"
+  }'
+```
+
+```python Python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key=os.environ["GOMODEL_API_KEY"],
+)
+
+embeddings = client.embeddings.create(
+    model="embed-v4.0",
+    input=["first document", "second document"],
+    dimensions=1024,
+    extra_body={"input_type": "search_document"},
+)
+
+print(embeddings.data[0].embedding)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: process.env.GOMODEL_API_KEY,
+});
+
+const embeddings = await client.embeddings.create({
+  model: "embed-v4.0",
+  input: ["first document", "second document"],
+  dimensions: 1024,
+  input_type: "search_document",
+});
+
+console.log(embeddings.data[0].embedding);
+```
+
+</CodeGroup>
+
+`input_type` defaults to `search_document`. Set it to `search_query`,
+`classification`, or `clustering` when that better describes the input.
+`encoding_format` supports `float` (the default) and `base64`. Cohere-native
+`truncate`, `max_tokens`, and `priority` fields are also passed through.
+
+## Native passthrough
+
+Add `cohere` to `server.enabled_passthrough_providers`, then use paths such as
+`/p/cohere/v2/chat` or `/p/cohere/v2/rerank` to call Cohere-native APIs that do
+not have an OpenAI-compatible GoModel surface.
+
+See Cohere's [Chat API](https://docs.cohere.com/reference/chat),
+[Embed API](https://docs.cohere.com/reference/embed),
+[Audio Transcription API](https://docs.cohere.com/reference/create-audio-transcription),
+and [reasoning guide](https://docs.cohere.com/docs/reasoning) for native fields
+and model-specific capabilities.

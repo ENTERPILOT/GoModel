@@ -1,0 +1,293 @@
+---
+title: "Images API"
+description: "OpenAI-compatible image generation and editing through GoModel, routed by model with the same access rules, budgets, rate limits, and cost tracking as chat."
+icon: "image"
+keywords: ["images API", "image generation", "image edit", "inpainting", "dall-e", "gpt-image-2", "grok-2-image"]
+---
+
+## Overview
+
+GoModel exposes the **OpenAI-compatible image endpoints** for generation and
+editing. Clients and SDKs that already call OpenAI's `/v1/images/generations`
+or `/v1/images/edits` can point at GoModel unchanged.
+
+Requests route **by model** through the same registry used for chat and
+embeddings, so `model` selection, `provider` hints, virtual models, per-key model
+access rules ([user paths](/features/user-path)), [budgets](/features/budgets),
+and [rate limits](/features/rate-limits) all apply. Image generation is served by
+OpenAI and the OpenAI-compatible providers that implement the endpoint
+(Azure OpenAI, OpenRouter, [xAI](/providers/xai)), and by
+[Google Gemini](/providers/gemini) — Gemini image models through the native
+API, plus Imagen on [Vertex AI](/providers/vertex). Image edits are served by
+OpenAI and Azure OpenAI, by
+Gemini image models (`gemini-2.5-flash-image`, ...), plus any
+OpenAI-compatible provider that accepts OpenAI's multipart upload on
+`/images/edits`. A provider without the capability returns
+a clear `model "…" does not support image generation` (or `image edits`) error
+rather than mis-routing, and image-only models are hidden from `/v1/models` for
+providers without image support.
+
+## Supported endpoints
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /v1/images/generations` | Generate images from a text prompt. Accepts a JSON body and returns the OpenAI images envelope (`created`, `data[]`, optional `usage`). |
+| `POST /v1/images/edits` | Edit or extend an uploaded image (inpainting with an optional mask, image-to-image). Accepts `multipart/form-data` and returns the same envelope. |
+
+## Generate an image
+
+<CodeGroup>
+
+```bash curl
+curl https://your-gateway/v1/images/generations \
+  -H "Authorization: Bearer $GOMODEL_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-image-2",
+    "prompt": "A watercolor painting of a lighthouse at dawn",
+    "n": 1,
+    "size": "1024x1024",
+    "quality": "medium"
+  }'
+```
+
+```python Python
+import base64
+import os
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://your-gateway/v1",
+    api_key=os.environ["GOMODEL_KEY"],
+)
+
+result = client.images.generate(
+    model="gpt-image-2",
+    prompt="A watercolor painting of a lighthouse at dawn",
+    size="1024x1024",
+    quality="medium",
+)
+
+with open("lighthouse.png", "wb") as f:
+    f.write(base64.b64decode(result.data[0].b64_json))
+```
+
+```javascript JavaScript
+import { writeFile } from "node:fs/promises";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://your-gateway/v1",
+  apiKey: process.env.GOMODEL_KEY,
+});
+
+const result = await client.images.generate({
+  model: "gpt-image-2",
+  prompt: "A watercolor painting of a lighthouse at dawn",
+  size: "1024x1024",
+  quality: "medium",
+});
+
+await writeFile("lighthouse.png", Buffer.from(result.data[0].b64_json, "base64"));
+```
+
+</CodeGroup>
+
+`model` and `prompt` are required. Every other field — `n`, `size`, `quality`,
+`style`, `response_format`, `background`, `output_format`, `output_compression`,
+`moderation`, `user`, and any future parameter — is **forwarded to the provider
+unchanged**, so model-specific options work without a gateway update. The
+provider decides which values it accepts and returns its own error otherwise.
+The exception is Gemini's native adapter, which translates `n` and `size` to
+their native equivalents — see [Google Gemini](#google-gemini).
+
+The response is the OpenAI images envelope. `data[]` entries carry either a
+hosted `url` (DALL·E, `response_format: "url"`) or inline `b64_json`
+(GPT Image models return base64). GoModel adds a `provider` field naming the
+provider type that served the request; everything else is passed through,
+including the `usage` block and the output parameters GPT Image models echo.
+
+<Tip>
+  Use a `provider/model` selector (for example `"model": "openai/dall-e-3"`) or
+  the `"provider"` hint when the same model ID is configured on several
+  providers, exactly as with chat.
+</Tip>
+
+## Edit an image
+
+Edits upload the source image(s) and optional mask as `multipart/form-data`,
+exactly as OpenAI's endpoint expects. `image`, `prompt`, and `model` are
+required; send several source images as `image[]` to models that accept more
+than one. A `mask` is a PNG whose transparent pixels mark the area to change.
+
+<CodeGroup>
+
+```bash curl
+curl https://your-gateway/v1/images/edits \
+  -H "Authorization: Bearer $GOMODEL_KEY" \
+  -F model="gpt-image-2" \
+  -F image="@lighthouse.png" \
+  -F mask="@mask.png" \
+  -F prompt="Add a sailboat on the horizon" \
+  -F size="1024x1024"
+```
+
+```python Python
+result = client.images.edit(
+    model="gpt-image-2",
+    image=open("lighthouse.png", "rb"),
+    mask=open("mask.png", "rb"),
+    prompt="Add a sailboat on the horizon",
+    size="1024x1024",
+)
+
+with open("lighthouse-edited.png", "wb") as f:
+    f.write(base64.b64decode(result.data[0].b64_json))
+```
+
+```javascript JavaScript
+import fs from "node:fs";
+
+const result = await client.images.edit({
+  model: "gpt-image-2",
+  image: fs.createReadStream("lighthouse.png"),
+  mask: fs.createReadStream("mask.png"),
+  prompt: "Add a sailboat on the horizon",
+  size: "1024x1024",
+});
+
+await writeFile("lighthouse-edited.png", Buffer.from(result.data[0].b64_json, "base64"));
+```
+
+</CodeGroup>
+
+As with generation, every other form field (`n`, `size`, `quality`,
+`response_format`, `background`, `output_format`, `input_fidelity`, `user`, …)
+is forwarded to the provider unchanged. The uploaded files count toward the
+gateway's request body limit (`BODY_SIZE_LIMIT`).
+
+## Cost tracking
+
+Image calls are recorded in [usage tracking](/features/cost-tracking) under the
+`/v1/images/generations` and `/v1/images/edits` endpoints:
+
+The prompt is always priced at `input_per_mtok` when the provider reports input
+tokens. The **generated images** are billed one of two ways, never both — the
+reported usage decides:
+
+- **Token-billed models** (GPT Image, Gemini image models) report `usage`.
+  GoModel stores the token counts and prices the generated tokens with the
+  model's `output_image_per_mtok` rate (falling back to `output_per_mtok`).
+  The image output rate is the one
+  providers charge here: Gemini 3 Pro Image, for example, bills image output at $120/Mtok against $12/Mtok for text.
+  Pricing this way is exact for every size and quality.
+- **Per-image models** (DALL·E, `grok-imagine-image`, Imagen) report no tokens.
+  GoModel records the number of returned images (`images` in the raw usage
+  data) and prices it with the model's `per_image` rate.
+
+Providers that report an exact per-request cost take precedence over the
+catalog rates, as on chat: OpenRouter's `usage.cost` is recorded with
+`cost_source: "openrouter_credits"`. OpenRouter answers with the Chat naming
+(`prompt_tokens`, `completion_tokens`); GoModel accepts both namings and passes
+the extra usage members (`cost`, `cost_details`) through to the client.
+
+Catalog entries often carry both rates for the same model, because `per_image`
+is the flat equivalent of one typical image's tokens ($0.039 for a 1290-token
+`gemini-2.5-flash-image`). A response that reported generated tokens is priced
+by those tokens alone, so the two are never added together.
+
+When the pricing cannot cost the generated images — no rate for the image output
+tokens the response reported, or no reported output tokens and no
+`per_image`/`per_request` rate — the usage row is flagged with a
+cost-calculation caveat so it reads as "unreported usage" rather than a free
+call.
+
+Set `per_image` through a [pricing override](/features/cost-tracking#override-pricing)
+or in `config.yaml` when the model catalog has no price for an image model:
+
+```yaml
+providers:
+  openai:
+    type: openai
+    api_key: "${OPENAI_API_KEY}"
+    models:
+      - id: dall-e-3
+        metadata:
+          pricing:
+            currency: USD
+            per_image: 0.04
+```
+
+## Limitations
+
+The image endpoints are a thin, model-routed pass to the provider and **do not
+run through the full inference orchestrator**. Compared with `/v1/chat/completions`:
+
+- **No failover, guardrails, or response cache** — these stages are skipped.
+  Requests are still authorized, budget-checked, rate-limited, metered, and
+  written to the [request log](/advanced/admin-endpoints).
+- **No streaming** — `stream: true` is rejected with a `400` because streamed
+  image generation is delivered as server-sent events, which these endpoints do
+  not relay. Omit `stream` (or set it to `false`) to receive the complete JSON
+  response.
+- **Variations** (`/v1/images/variations`) are not exposed. Use the
+  [passthrough API](/features/passthrough-api) (`/p/{provider}/v1/images/...`)
+  to reach them on a specific provider.
+- **OpenAI request shape in** — Google Gemini's native image APIs (Imagen
+  `predict`, Gemini image model `generateContent`) are translated behind these
+  endpoints; see [provider notes](#google-gemini) below. Other providers whose
+  native image API differs from OpenAI's are not translated; use passthrough
+  for those.
+
+## Google Gemini
+
+With the Gemini provider in native API mode (the default), Gemini image
+models (`gemini-2.5-flash-image`, ...) generate through `generateContent`,
+and `imagen-*` models through Imagen's `predict` API. Google retired Imagen
+from the Gemini API (AI Studio) on August 17, 2026 — use a Gemini image model
+there; Imagen remains available on [Vertex AI](/providers/vertex).
+
+- Gemini image models do not support multi-candidate output, so `n` (up to
+  10) is served as `n` parallel `generateContent` calls whose results are
+  merged — each call is billed by Google. For Imagen, `n` maps to
+  `sampleCount`; `size` maps to the closest supported
+  aspect ratio (`1024x1024` → `1:1`, `1536x1024` → `3:2`, ...), and a raw
+  ratio such as `"16:9"` passes through. Unknown JSON fields are forwarded
+  verbatim, so native parameters (`personGeneration`, `sampleImageSize`,
+  `imageConfig`, ...) work unchanged.
+- Images always return as `b64_json`. Any text a Gemini image model produces
+  alongside the image is surfaced as `revised_prompt`.
+- Gemini image models report token `usage` (token-billed); Imagen reports
+  none (price it `per_image`).
+- Edits work with Gemini image models only: uploads become inline image
+  parts ahead of the prompt. `mask` is not supported — describe the region to
+  change in the prompt. Imagen models only generate.
+
+In OpenAI-compatible mode, generation forwards to Gemini's
+`/openai/images/generations` endpoint and edits are rejected (that surface has
+no edits endpoint).
+
+## Request logging
+
+Image requests appear in the request log like any other model interaction. When
+`LOGGING_LOG_BODIES` is enabled:
+
+- The generation request is stored as JSON. An edit request is stored as an
+  image body: the prompt and parameters plus one item per uploaded source
+  image and mask (filename, content type, size).
+- The response is stored as an image body too — the envelope (`created`,
+  `usage`, `size`, `quality`, …) plus one item per returned image. Hosted URLs
+  are kept as links.
+
+The pixels themselves are **not** stored unless
+[`LOGGING_LOG_IMAGE_BODIES=true`](/advanced/configuration#request-logging). With
+it on, uploads and generated images are written to
+[media storage](/advanced/configuration#media-storage) and each item carries a
+`media_id` the dashboard renders inline through `GET /admin/media/{id}`;
+`LOGGING_LOG_IMAGE_BODIES_SCOPE` limits this to `input` (edit uploads) or
+`output` (results). Without it, each image is a sized placeholder
+(`stored: false`). Either way the entry stays small and complete — it never
+hits the generic 1 MB body truncation even for large `b64_json` results, and
+there is no per-entry cap on stored images. Files are kept as long as the
+request log entries that reference them (`LOGGING_RETENTION_DAYS`).

@@ -1,0 +1,73 @@
+---
+title: "Roadmap"
+description: "GoModel roadmap, separated into commercial features and the public 0.2.0 and 0.3.0 milestones."
+icon: "list-todo"
+keywords: ["roadmap", "milestones", "upcoming features", "releases"]
+---
+
+## Roadmap to 0.2.0
+
+- [x] Improving/reinventing the testing strategy
+- [x] Guardrails hardening: better UI, simpler architecture, easier custom guardrails, and response-side guardrails applied before output reaches the client
+- [x] Writing the customized Code of Conduct
+- [x] Plugins - at least for guardrails
+- [x] OpenTelemetry (OTel) support
+- [x] Full support for the OpenAI `/conversations` lifecycle
+- [x] Full support for the OpenAI `/responses` lifecycle
+- [x] Anthropic-compatible `/messages` ingress and `/messages/count_tokens`
+- [x] Budget management with limits per `user_path` and/or API key
+- [x] Editable model pricing for accurate cost tracking and budgeting
+- [x] Prompt cache visibility showing how much of each prompt was cached by the provider
+- [x] UI visibility for prompt caching and local cache usage
+- [x] Fixed failover charts in the dashboard
+
+## Roadmap to 0.3.0
+
+- [ ] Hardening and extending MCP proxy features
+- [ ] Improving the overall quality and simplicity of configuration and UI
+- [ ] Rethinking and reworking pass-through API
+- [ ] Support for Gemini native API and translations from Gemini native API calls to other dialects
+- [ ] Default prices correctness improvements
+  - [ ] setting up an AI curator / agent to monitor the prices across the providers websites
+- [ ] Improving UI and Requests view performance
+- [ ] Improving resilient features (explicit failure + failover for cases like vLLM stopped in the middle of streaming etc.)
+- [ ] Facilitate migration from LiteLLM to GoModel
+  - [x] `gomodel migrate litellm` config.yaml converter and [migration guide](/guides/migrate-from-litellm)
+  - [x] Importing virtual keys, teams, users, budgets, and rate limits from the LiteLLM database
+  - [ ] Carrying over LiteLLM spend
+- [ ] Better support for /audio related endpoints and modalities
+- [ ] Better for Video Generation (storing artifacts and more)
+- [ ] Provider-native passthrough for all providers, beyond the current beta coverage
+- [ ] Failover for the image endpoints, so image generation and edits can fall back across providers like chat does
+- [ ] Streaming image generation (SSE relay of partial images on `/v1/images/*`)
+- [ ] Plugins hardening
+- [ ] Driving model properties by models.json file attributes more than the model names
+  - [ ] \<think\> / \<thinking\> blocks instead of a separated field in the response
+  - [ ] Supported endpoints per model
+- [ ] Dashboard customization (more charts, more data to surface, waterfall charts)
+- [ ] Workflows rework with better UI/UX and a more flexible design
+
+## Commercial features (Pro version)
+
+- [x] Intelligent routing ([GoModel Pro](/pro/intelligent-routing))
+- [x] Context window compression ([GoModel Pro](/pro/compression)) and courtesy replies ([GoModel Pro](/pro/courtesy-replies))
+- [x] OIDC single sign-on, SAML 2.0, group mapping to user paths, and role-based access control (RBAC) ([GoModel Pro](/pro/sso), [SAML 2.0](/pro/saml))
+- [x] Reseller billing: per-customer markups, billed-cost budgets, and invoice exports ([GoModel Pro](/pro/billing))
+- [x] Per-child quota templates for budgets and rate limits ([GoModel Pro](/pro/overview#quota-templates))
+- [x] Egress proxy pools with health checks and failover ([GoModel Pro](/pro/egress); per-provider `proxy_url` is in [core](/providers/outbound-proxy))
+- [x] Secret manager integrations (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager), KMS key wrapping, and vault write-back ([GoModel Pro](/pro/vaults)); [secret references](/advanced/secret-references) with `env` and `file` are in core
+- [ ] Cluster mode
+- [ ] LDAP integration
+- [ ] SCIM directory sync
+- [ ] Request-log export/streaming to object storage and data lakes
+- [ ] IP / CIDR allowlists
+- [ ] LTS channel with signed artifacts, SBOM, and CVE pre-notification
+- [ ] Claude Code managed settings sync: push per-group Claude Code settings to a Claude Enterprise organization through Anthropic's [managed settings API](https://platform.claude.com/docs/en/api/beta/organization/claude_code/managed_settings)
+
+## Any suggestions?
+
+The roadmap is shaped by what users actually need - tell us what's missing:
+
+- Chat with us on [Discord](https://discord.gg/gaEB9BQSPH)
+- Report an issue or request a feature on [GitHub](https://github.com/ENTERPILOT/GoModel/issues)
+- [Schedule a short call](https://cal.com/jakubw/30) with the team

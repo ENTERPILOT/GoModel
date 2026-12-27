@@ -1,0 +1,1324 @@
+---
+title: "Admin Endpoints"
+description: "Built-in REST API and dashboard for monitoring usage, budgets, models, and gateway health."
+icon: "server-cog"
+keywords: ["admin API", "dashboard", "REST API", "monitoring", "gateway health"]
+---
+
+## Philosophy
+
+GoModel ships with admin endpoints **enabled by default**. The goal is simple: you should be able to deploy GoModel and immediately have visibility into what's happening — no extra services, no separate monitoring stack, no configuration.
+
+The admin layer is split into two independently controllable pieces:
+
+1. **Admin REST API** (`/admin/*`) — machine-readable JSON endpoints for usage data, budgets, and model inventory. Protected by `GOMODEL_MASTER_KEY` like all other API routes.
+2. **Admin Dashboard UI** (`/admin/dashboard`) — a lightweight, embedded HTML dashboard that visualizes the same data. No external dependencies, no JavaScript frameworks to install — it's compiled into the binary.
+
+Both are on by default because observability shouldn't be opt-in. If you don't need them, turn them off with a single environment variable.
+
+## Configuration
+
+Admin and dashboard behavior is controlled by environment variables (or the
+equivalent `admin:` YAML block). See
+[Admin configuration](/advanced/configuration#admin) for the full table of
+variables, defaults, and the equivalent `admin:` YAML block.
+
+<Note>
+  The dashboard UI requires the REST API to be enabled. If you set
+  `ADMIN_ENDPOINTS_ENABLED=false` but leave `ADMIN_UI_ENABLED=true`, the UI
+  will be automatically disabled with a warning in the logs.
+</Note>
+
+## Authentication
+
+The admin REST API endpoints (`/admin/*`) accept two credentials as a Bearer token:
+
+- **`GOMODEL_MASTER_KEY`** — always has admin access.
+- **A managed API key with dashboard access** — the `admin` group in its [API access](#api-access). Managed keys are created *without* it by default, so a key handed out for model traffic cannot read the request log, issue new keys, or change gateway settings. Requests made with a managed key that lacks access return `403` with error code `dashboard_access_denied`.
+
+<CodeGroup>
+
+```bash curl
+curl -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  http://localhost:8080/admin/usage/summary
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+summary = client.get("/admin/usage/summary", cast_to=httpx.Response)
+
+print(summary.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const summary = await client.get("/admin/usage/summary");
+console.log(summary);
+```
+
+</CodeGroup>
+
+`GET /admin/auth-keys` rows carry `restricted` and `effective_models` — the
+catalog models a request with that key can actually call, with its user path
+policies, its own allowlist, and model-side policies applied. A virtual model
+is listed too when the key can use it only because an allowlist
+[names it](/features/users#virtual-models).
+
+Restrict a key to specific models with the optional `allowed_models` on
+`POST /admin/auth-keys` (omitted means no key-level restriction, like every
+other optional creation field) or later with
+`PUT /admin/auth-keys/<key-id>/allowed-models` (`{"allowed_models": ["anthropic/*", "openai/gpt-4o"]}`;
+an explicit empty list lifts the key-level restriction; omitting the field is rejected). Group- and user-level
+allowlists are managed through the [user endpoints](#user-endpoints).
+
+Key names need not be unique; only the token is. Rename a key with
+`PUT /admin/auth-keys/<key-id>/name` (`{"name": "ci-deploy-old"}`), which
+answers with the updated key. The name is trimmed and must not be empty, as on
+creation. A key cannot rename itself (`403 auth_key_self_update`). Usage
+records store the key id, not its name, so the dashboard shows past usage under
+the new name; request log entries show the key id. Re-importing a LiteLLM key sets
+its name from the import again. Where two keys share a name, the dashboard
+shows each key's redacted token next to it, adding a short key id where the
+tokens match or are missing. The create form and the rename dialog warn when a
+name is already in use.
+
+### API access
+
+`api_access` lists the gateway endpoints a managed key may call. Each entry is
+a group or an endpoint pattern; the key may call what any entry covers.
+Anything else returns `403` before the request body is read, with code
+`api_access_denied` (`passthrough_access_denied` for `/p/...`,
+`dashboard_access_denied` for `/admin/...`). The master key is never limited.
+A user path can carry a list too, which limits every key under it; see
+[API access limit](/features/users#api-access-limit). `GET /admin/auth-keys`
+returns the lists of the paths a key is under as `api_access_limits`.
+
+| Group | Endpoints |
+| --- | --- |
+| `standard` | Every group below except `passthrough` and `admin`, plus routes added by extensions and groups added later. The default. |
+| `openai` | The OpenAI-compatible `/v1/...` routes that are in no other group |
+| `anthropic` | `/v1/messages...` |
+| `gemini` | `/v1beta/...` |
+| `mcp` | `/mcp...` |
+| `info` | `/v1/models...`, `/v1/usage`, `/v1/auth/verify`. Included with `openai`, `anthropic`, `gemini`, and `mcp`; list it for a key that holds only patterns. |
+| `passthrough` | `/p/...` (see [Passthrough access control](/features/passthrough-api#access-control)) |
+| `admin` | `/admin/...`, which the dashboard reads its data from. The dashboard pages and assets themselves take no credential. |
+
+A pattern is `/path` or `METHOD /path`, written without `BASE_PATH`. `*` as a
+whole segment matches exactly one segment, and a trailing `/*` matches
+everything below. The first segment is literal and cannot be `admin`. A request
+path with `.`, `..`, or empty segments matches no pattern.
+
+Set the list with `api_access` on `POST /admin/auth-keys` (omitted or empty
+means `["standard"]`), on the dashboard's API Keys page, or later with
+`PUT /admin/auth-keys/<key-id>/api-access`, which replaces it
+(`{"api_access": ["standard", "admin"]}`; an empty list resets to `standard`,
+omitting the field is rejected). To keep an edit from overwriting someone
+else's change, also send the list you read as `expected_api_access`; the
+request returns `409 api_access_changed` when the key holds a different list
+by then. An unknown group or a malformed pattern returns `400`. This seat key can call one model on one endpoint and nothing
+else:
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "seat-anna",
+    "allowed_models": ["openrouter/openai/gpt-4o"],
+    "api_access": ["POST /p/openrouter/v1/chat/completions"]
+  }'
+```
+
+`allowed_models` is still checked on every request the list lets through.
+
+`dashboard_access` and `passthrough_access` still work: key responses derive
+them from the list (`true` when it holds the whole group), `true` on creation
+adds the group, and `PUT /admin/auth-keys/<key-id>/dashboard-access`
+(`{"dashboard_access": true}`) and `/passthrough-access` add or remove it.
+Revoking passthrough access also removes patterns under `/p/`; a revoke that
+would leave the list empty is refused with `400`. Keys created before
+`api_access` existed keep what their flags allowed.
+
+A version older than `api_access` reads only the two flags. After a rollback
+to one, a key narrowed below `standard` can call every standard endpoint
+again, and a key limited to patterns under `/p/` has no passthrough access.
+Treat such a rollback as widening access.
+
+### Importing keys from LiteLLM
+
+`POST /admin/auth-keys/import` adds a LiteLLM virtual key by the SHA-256 hash
+LiteLLM stores for it, so clients keep sending the same `sk-...` token. GoModel
+never receives the token itself.
+
+```bash
+curl -X POST http://localhost:8080/admin/auth-keys/import \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "search-team",
+    "imported_from": "litellm",
+    "secret_hash": "<64-character hex token column from LiteLLM_VerificationToken>",
+    "redacted_value": "sk-...k6Hd",
+    "user_path": "/acme/search"
+  }'
+```
+
+It takes the same optional fields as `POST /admin/auth-keys` (`description`,
+`user_path`, `labels`, `allowed_models`, `api_access`, `expires_at`) and
+answers `201` with the key, which then shows `"imported_from": "litellm"`.
+`redacted_value` is LiteLLM's `key_name`, such as `sk-...k6Hd`, and defaults to
+`sk-...`. An `allowed_models` entry naming a virtual model stays as it is, so the
+key can [call the virtual model](/features/users#virtual-models) but not the
+models behind it, like a LiteLLM key that names a model group. An entry that
+also matches a catalog model, such as a virtual model named `gpt-4o`, is
+replaced with the models the virtual model routes to, since the bare name would
+also allow that model from any provider. Only such an entry is resolved once; a
+kept name follows the virtual model when its targets change. If that virtual
+model routes nowhere, the import is refused with `400`.
+Importing a token that was imported before updates that key instead and
+answers `200`: its name, path, labels, allowed models, and expiry. API
+access and a deactivation stay as they are. `"enabled": false` marks a key the
+source blocked: an earlier import is deactivated and otherwise left unchanged,
+and a key never imported is not created (`204`). A hash that belongs to a key GoModel issued answers `409`
+with code `auth_key_exists`.
+
+An imported key only matches the whole LiteLLM `sk-` token, and a key GoModel
+issued is matched by its secret (the part after the prefix), so neither can
+stand in for the other. This
+holds with a [custom key prefix](/advanced/configuration#managed-key-prefix)
+that starts with `sk-` too. Without imported keys, LiteLLM tokens are rejected
+as before. Deactivate an imported key like any
+other. The import endpoint needs global admin access.
+
+An imported key is exactly as strong as the LiteLLM key. LiteLLM lets you pick
+custom keys such as `sk-1234`; replace those with a new GoModel key instead of
+importing them.
+
+### Scoped admin access
+
+A managed key's `user_path` also bounds what it can administer. A key with
+dashboard access and no `user_path` (or `/`) is a **global admin** and sees
+everything, like the master key. A key bound to `/team/alpha` is a **scoped
+admin**: it reads and manages only `/team/alpha` and its descendants
+(`/team/alpha/service`, `/team/alpha/service/worker`, ...). The
+`X-GoModel-User-Path` header never widens a key's scope.
+
+Extension identities such as SSO sessions follow the same rule: the session's
+user path is the subtree it administers, so an extension binds gateway admins
+to `/` and team admins to the team root.
+
+Use `GET /admin/access` to find out which one a credential is:
+
+```json
+{"scope": "global"}
+{"scope": "user_path", "user_path": "/team/alpha"}
+```
+
+For a scoped admin:
+
+- Usage, request-log, API key, user, budget, and rate-limit endpoints are filtered
+  to the scope. An omitted `user_path` filter means the scope root; a
+  `user_path` outside the scope returns `403` with code
+  `user_path_out_of_scope`.
+- Objects addressed by ID that belong to another subtree (a request log entry, an
+  API key) return `404`, exactly as if they did not exist.
+- New API keys and user policies default to the scope root and cannot be
+  created outside it. Keys with dashboard access created this way are scoped
+  admins of that subtree in turn.
+- A key cannot change its own name, labels, allowed models, or access flags
+  (`403 auth_key_self_update`); it can still deactivate itself. A key with
+  allowed models can only give the keys it creates or edits models it is
+  allowed itself: `openai/*` can grant `openai/gpt-4o-mini`, but not
+  `anthropic/*` or an unrestricted key (`403 allowed_models_out_of_scope`).
+  These rules apply to global keys too, which also cannot import a key with
+  broader models or re-import their own token, except with
+  `"enabled": false` to deactivate it.
+- Only user-path budgets and rate limits are visible and editable; label,
+  provider, and model rules are gateway-wide.
+- Gateway-wide endpoints return `403` with code `admin_scope_denied`: provider
+  status, credentials, and model refresh; runtime settings and refresh; API key import,
+  tagging settings, virtual models, workflows, guardrails, MCP servers, pricing
+  overrides, cache overview, live logs, token throughput, pricing
+  recalculation, budget and rate-limit reset-all, and budget settings updates. The dashboard hides the
+  matching pages and actions.
+
+Rows recorded without a user path (for example traffic sent with the master
+key and no header) are visible to global admins only.
+
+The same scope applies to `/v1` lifecycle objects; see
+[User Path → Object ownership](/features/user-path#object-ownership).
+
+### Admin permissions
+
+Every admin endpoint needs one permission, named `<area>:<action>`. The master
+key and managed API keys hold all of them over their scope, so nothing changes
+for them. An identity an extension signs in, such as a [GoModel Pro](/pro/overview)
+SSO login, can be limited to some of them, each over its own user path: one
+person may read usage for the whole gateway and manage keys on their own path
+only.
+
+| Permission | Endpoints |
+| --- | --- |
+| `usage:read` | `GET /admin/usage/*`, `/admin/cache/overview` |
+| `usage:write` | `POST /admin/usage/recalculate-pricing` |
+| `request_logs:read` | `/admin/request-logs`, `/sessions`, `/stats` |
+| `request_bodies:read` | `/admin/request-logs/detail`, `/conversation`, `/admin/media/{id}`, `/admin/live/logs` |
+| `keys:read` | `GET /admin/auth-keys` |
+| `keys:write` | `POST /admin/auth-keys`, `/import`, `/{id}/deactivate`; `PUT /admin/auth-keys/{id}/name`, `/labels`, `/allowed-models`, `/api-access` |
+| `keys:grant_access` | `PUT /admin/auth-keys/{id}/dashboard-access`, `/passthrough-access` |
+| `users:read`, `users:write` | `/admin/users` |
+| `budgets:read`, `budgets:write` | `/admin/budgets` |
+| `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/providers/:name/refresh`, `/admin/runtime/refresh` |
+| `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
+| `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
+| `workflows:read`, `workflows:write` | `/admin/workflows` |
+| `mcp:read`, `mcp:write` | `/admin/mcp-servers`, `/admin/mcp-virtual-servers` |
+| `settings:read`, `settings:write` | `/admin/runtime/settings`, `/admin/tagging/settings` |
+
+A read permission covers the `GET` endpoints of its area and a write permission
+the ones that change it; `write` does not include `read`. `request_logs:read`
+gives the request log without bodies, and `request_bodies:read` is what shows
+prompts and responses.
+
+- A request without the permission returns `403` with code
+  `admin_permission_denied`.
+- The permission's user path replaces the credential's scope for that
+  endpoint, and the rules of [Scoped admin access](#scoped-admin-access) apply
+  to it. A gateway-wide endpoint therefore needs the permission over `/`;
+  held over a subtree, it returns `403 admin_scope_denied`.
+- Adding or removing a privileged `api_access` entry (`admin`, `passthrough`,
+  or a pattern under `/p/`) needs `keys:grant_access` besides `keys:write`, at
+  creation, on import, on `/api-access`, and on the two flag endpoints: over
+  the key's user path for `admin` and for taking passthrough away, since an
+  `admin` key is an admin of that subtree, and with both permissions over `/`
+  for adding `passthrough` or a `/p/` pattern, which reach the provider
+  account directly. An import that moves a key which already holds such an
+  entry needs it too.
+- Saving, deleting, or resetting one user, budget, or rate limit answers with
+  the list its `GET` returns. That list follows the read permission: it covers the subtree the
+  read permission is held over, and without the read permission the write
+  answers `204` with no body.
+- Admin endpoints added by an extension need `settings:read` for a `GET` or
+  `HEAD` and `settings:write` otherwise, over `/`.
+
+`GET /admin/access` and `GET /admin/runtime/config` need no permission.
+
+The dashboard UI pages (`/admin/dashboard`), static assets (`/admin/static/*`), and the redirects to the dashboard from `/`, `/admin`, and `/admin/` **skip authentication** so the dashboard shell is accessible without configuring API keys in the browser — the data it loads still requires a key with dashboard access.
+
+<Warning>
+  If your GoModel instance is publicly accessible, be aware that the dashboard
+  UI is unauthenticated. Disable it with `ADMIN_UI_ENABLED=false` or restrict
+  access at the network level.
+</Warning>
+
+## REST API Endpoints
+
+All admin API endpoints are mounted under `/admin`.
+
+<Note>
+  **Legacy path alias** — until **2026-08-09**, the same endpoints are also
+  reachable under `/admin/api/v1/*`. Responses on the legacy path carry
+  `Deprecation: true`, `Sunset: Sun, 09 Aug 2026 00:00:00 GMT`, and a `Link`
+  header pointing to the new path. To migrate, replace `/admin/api/v1/` with
+  `/admin/` in your scripts. One endpoint also moved within `/admin`:
+  `/admin/api/v1/dashboard/config` → `/admin/runtime/config`.
+</Note>
+
+### GET /admin/access
+
+Returns the caller's admin scope so scripts and the dashboard can adapt. See
+[Scoped admin access](#scoped-admin-access).
+
+**Response:**
+
+```json
+{"scope": "user_path", "user_path": "/team/alpha"}
+```
+
+`scope` is `global` (master key, or a key without a `user_path`) or
+`user_path`; `user_path` is present only for scoped credentials.
+
+An identity limited to [admin permissions](#admin-permissions) also gets
+`role`, a name for its permission set, and `permissions`, each permission it
+holds with the user path it is held over:
+
+```json
+{
+  "scope": "user_path",
+  "user_path": "/users/alice@example.com",
+  "role": "auditor",
+  "permissions": {"usage:read": "/", "request_logs:read": "/", "keys:write": "/users/alice@example.com"}
+}
+```
+
+Without `permissions`, the credential holds every permission over `scope`. An
+empty `permissions` object means it holds none.
+
+### GET /admin/usage/summary
+
+Returns aggregate token usage statistics over a configurable time window.
+
+**Query parameters:**
+
+| Parameter    | Type   | Description                                              | Default              |
+| ------------ | ------ | -------------------------------------------------------- | -------------------- |
+| `start_date` | string | Range start in `YYYY-MM-DD` format                       | 29 days before end   |
+| `end_date`   | string | Range end in `YYYY-MM-DD` format                         | Today                |
+| `days`       | int    | Shorthand for look-back window (ignored if dates are set) | `30`                |
+| `cache_mode` | string | Which requests to count: `uncached`, `cached`, `all` (see [Cache mode](#cache-mode)) | `uncached` |
+| `auth_key_id` | string | Exact managed auth key id that authenticated the requests | —                  |
+
+Use `start_date`/`end_date` for explicit ranges or `days` as a shorthand. When both are provided, `start_date`/`end_date` take priority.
+
+Every usage row records the managed auth key that made the request, so
+`auth_key_id` answers "how much did this key spend?". Every reporting endpoint
+under `/admin/usage/*` except `throughput` accepts it, and `/admin/usage/log`
+entries include it. `/admin/usage/recalculate-pricing` does not accept this
+filter. Requests made with the master key, and rows recorded before this field
+existed, have no key id.
+
+```bash
+curl "http://localhost:8080/admin/usage/summary?auth_key_id=$KEY_ID" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+**Response:**
+
+```json
+{
+  "total_requests": 1542,
+  "total_input_tokens": 2450000,
+  "total_output_tokens": 890000,
+  "total_tokens": 3340000
+}
+```
+
+If usage tracking is disabled, returns zeroed values.
+
+### GET /admin/usage/daily
+
+Returns per-period token usage breakdown over a configurable time window, grouped by the specified interval.
+
+**Query parameters:**
+
+| Parameter    | Type   | Description                                              | Default              |
+| ------------ | ------ | -------------------------------------------------------- | -------------------- |
+| `start_date` | string | Range start in `YYYY-MM-DD` format                       | 29 days before end   |
+| `end_date`   | string | Range end in `YYYY-MM-DD` format                         | Today                |
+| `days`       | int    | Shorthand for look-back window (ignored if dates are set) | `30`                |
+| `interval`   | string | Grouping: `daily`, `weekly`, `monthly`, `yearly`         | `daily`              |
+| `cache_mode` | string | Which requests to count: `uncached`, `cached`, `all` (see [Cache mode](#cache-mode)) | `uncached` |
+
+The `date` field in the response changes format based on the interval: `YYYY-MM-DD` (daily), `YYYY-Www` (weekly), `YYYY-MM` (monthly), or `YYYY` (yearly).
+
+**Response:**
+
+```json
+[
+  {
+    "date": "2026-02-17",
+    "requests": 84,
+    "input_tokens": 120000,
+    "output_tokens": 45000,
+    "total_tokens": 165000
+  },
+  {
+    "date": "2026-02-16",
+    "requests": 102,
+    "input_tokens": 155000,
+    "output_tokens": 58000,
+    "total_tokens": 213000
+  }
+]
+```
+
+Returns an empty array if usage tracking is disabled or no data exists for the period.
+
+### GET /admin/usage/sessions
+
+Returns a bounded page of usage grouped by detected, user-path-scoped session,
+ordered by latest session activity. Rows without a detected session are
+omitted.
+
+Request and token totals include local response-cache hits. Cost totals include
+provider-bound requests only, so avoided cache cost is not reported as spend.
+
+**Query parameters:**
+
+| Parameter    | Type   | Description                                      | Default |
+| ------------ | ------ | ------------------------------------------------ | ------- |
+| `days`       | int    | Number of days                                   | `30`    |
+| `start_date` | string | Start date (`YYYY-MM-DD`)                        | —       |
+| `end_date`   | string | End date (`YYYY-MM-DD`)                          | —       |
+| `session_id` | string | Exact detected session id                        | —       |
+| `auth_key_id` | string | Exact managed auth key id                       | —       |
+| `user_path`  | string | Tracked user-path subtree                        | —       |
+| `model`      | string | Exact model name                                 | —       |
+| `provider`   | string | Provider name or type                            | —       |
+| `label`      | string | Exact request label                              | —       |
+| `limit`      | int    | Page size, capped at 200                          | `50`    |
+| `offset`     | int    | Pagination offset                                | `0`     |
+
+```json
+{
+  "entries": [
+    {
+      "session_id": "scoped-0123456789abcdef0123456789abcdef",
+      "user_path": "/team/alpha",
+      "requests": 8,
+      "input_tokens": 24000,
+      "output_tokens": 4100,
+      "total_tokens": 28100,
+      "input_cost": 0.42,
+      "output_cost": 0.16,
+      "total_cost": 0.58
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+### GET /admin/usage/endpoints
+
+Returns usage grouped by request endpoint, so you can see what chat, audio, or
+embeddings cost. Each row carries the `operation` its endpoint belongs to;
+endpoints that mean the same thing share one, so `/v1/chat/completions` and
+`/v1/messages` are both `chat_completions`. Sum rows by `operation` for a
+per-operation view. `operation` is omitted for endpoints the gateway does not
+classify.
+
+It accepts the date range parameters (`days`, `start_date`, `end_date`) and the
+data filters `model`, `provider`, `label`, `user_path`, `session_id`,
+`auth_key_id`, `endpoint`, `operation`, and `cache_mode`.
+
+```json
+[
+  {
+    "endpoint": "/v1/audio/transcriptions",
+    "operation": "audio_transcriptions",
+    "requests": 42,
+    "input_tokens": 0,
+    "output_tokens": 18000,
+    "total_tokens": 18000,
+    "input_cost": 0,
+    "output_cost": 1.26,
+    "total_cost": 1.26
+  },
+  {
+    "endpoint": "/v1/messages",
+    "operation": "chat_completions",
+    "requests": 310,
+    "input_tokens": 920000,
+    "output_tokens": 140000,
+    "total_tokens": 1060000,
+    "input_cost": 2.76,
+    "output_cost": 2.1,
+    "total_cost": 4.86
+  }
+]
+```
+
+### Endpoint and operation filters
+
+Every reporting endpoint under `/admin/usage/*` except `throughput`, plus
+`/admin/cache/overview`, accepts two endpoint filters:
+
+| Parameter   | Description                                                        |
+| ----------- | ------------------------------------------------------------------ |
+| `endpoint`  | Exact request endpoints, comma-separated or repeated, e.g. `/v1/chat/completions,/v1/messages` |
+| `operation` | Comma-separated operations; a row matches if its endpoint belongs to any of them |
+
+Operations: `chat_completions`, `responses`, `conversations`, `embeddings`,
+`batches`, `files`, `audio_speech`, `audio_transcriptions`,
+`audio_translations`, `image_generations`, `image_edits`, `realtime`, `mcp`,
+`systemone`, and `provider_passthrough`. An unknown operation returns `400`.
+Provider passthrough traffic (`/p/{provider}/...`) counts as
+`provider_passthrough`, whatever endpoint it reaches upstream.
+
+```bash
+# What did audio cost in the last 30 days?
+curl "http://localhost:8080/admin/usage/summary?operation=audio_speech,audio_transcriptions,audio_translations" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Both take lists, so you can compare dialects or add them up:
+
+```bash
+# Chat Completions, Responses, and Messages together
+curl "http://localhost:8080/admin/usage/summary?endpoint=/v1/chat/completions,/v1/responses,/v1/messages" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+`/admin/usage/log` also matches its `search` text against the endpoint.
+
+### Multi-value filters
+
+The data filters `model`, `provider`, `label`, `auth_key_id`, `user_path`, and
+`endpoint` each take several values. Repeat the parameter to pass more than
+one. A request matches a filter when it has any of the values, and it must
+match every filter you set:
+
+```bash
+# gpt-5 or claude-sonnet-4-5, used by /team/alice or /team/bob, labelled env:dev
+curl "http://localhost:8080/admin/usage/summary?model=gpt-5&model=claude-sonnet-4-5&user_path=/team/alice&user_path=/team/bob&label=env:dev" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+- Each `user_path` value matches its whole subtree.
+- `model`, `provider`, `auth_key_id`, and `endpoint` also accept a
+  comma-separated list. `label` and `user_path` do not, because labels and
+  user paths may contain commas.
+- A single value works as before, so existing calls are unaffected.
+- For a [user-path scoped](#scoped-admin-access) credential, every
+  `user_path` must lie inside its subtree; the filters only narrow the scope.
+
+These filters apply to every reporting endpoint under `/admin/usage/*` except
+`throughput`, and to `/admin/cache/overview`.
+
+### GET /admin/usage/breakdown
+
+Pivots the filtered usage by a row dimension and an optional column dimension,
+for questions like "cost per month by user path" or "who uses which model".
+
+| Parameter         | Type   | Description                                                                 | Default   |
+| ----------------- | ------ | --------------------------------------------------------------------------- | --------- |
+| `rows`            | string | Row dimension (required): `model`, `provider`, `user_path`, `label`, `endpoint`, `auth_key`, `period` | — |
+| `columns`         | string | Column dimension, different from `rows`; omit (or `none`) for a single column | —         |
+| `metric`          | string | Ranks keys for the top-N cut: `cost`, `tokens`, `requests`                  | `cost`    |
+| `limit`           | int    | Keys kept per dimension; the rest fold into one "other" key; values above 50 are capped at 50 | `10`      |
+| `interval`        | string | Period size for `period`: `daily`, `weekly`, `monthly`, `yearly`            | `daily`   |
+| `user_path_depth` | int    | Group user paths by their first N segments; `2` counts `/team/alice/laptop` under `/team/alice`. `0` keeps full paths; at most `16`, larger values return `400` | `0` |
+
+It also accepts the date range parameters, `cache_mode`, and every data filter.
+Periods use the time zone from the `X-GoModel-Timezone` header, like
+`/admin/usage/daily`.
+
+```bash
+# Cost per month by team, over the last 90 days
+curl "http://localhost:8080/admin/usage/breakdown?rows=user_path&user_path_depth=1&columns=period&interval=monthly&days=90" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+```json
+{
+  "row_dimension": "user_path",
+  "column_dimension": "period",
+  "metric": "cost",
+  "rows": [{ "key": "/team" }, { "key": "/ops" }, { "key": "", "other": true, "folded": 4 }],
+  "columns": [{ "key": "2026-08" }, { "key": "2026-09" }],
+  "cells": [
+    {
+      "row": 0,
+      "column": 1,
+      "requests": 1608,
+      "input_tokens": 17444061,
+      "output_tokens": 3910953,
+      "total_tokens": 21355014,
+      "total_cost": 5.2,
+      "billed_cost": 6.24
+    }
+  ]
+}
+```
+
+- Cells reference `rows` and `columns` by index. Pairs without traffic have no
+  cell.
+- Keys are ordered by the metric, highest first. Keys past `limit` share the
+  trailing key marked `"other": true`, whose `folded` counts them. `period`
+  keys stay in date order and are never folded.
+- An empty `key` groups requests without a value: no label, or no managed API
+  key.
+- A request with several labels counts once per label, so label rows can add up
+  to more than the period total.
+- `total_cost` and `billed_cost` are `null` when no request in the cell had
+  pricing.
+
+### GET /admin/usage/invoice
+
+Exports billed usage for a period as per-customer invoices: model and provider
+line items per customer, each customer's subtotal, and a grand total, in USD.
+Requires a GoModel Pro license with the `billing` entitlement (otherwise `403`
+`invoice_export_not_entitled`) and `PRICING_MARKUPS_ENABLED=true` (otherwise
+`409` `markups_disabled`). See
+[Invoice export](/features/cost-tracking#invoice-export-gomodel-pro).
+
+| Parameter | Type   | Description                                                                 | Default |
+| --------- | ------ | --------------------------------------------------------------------------- | ------- |
+| `format`  | string | `csv` (downloaded as an attachment) or `json`                               | `csv`   |
+| `parent`  | string | Bill each direct child of this user path as one customer; usage on the parent itself stays under the parent. Omit to bill every user path on its own | — |
+
+It also accepts the date range parameters and every data filter. It ignores
+`cache_mode`: requests, tokens, and `provider_cost` cover provider-bound
+requests, while `billed_cost` also includes billed cache hits.
+
+```bash
+curl "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=2026-10-01&end_date=2026-10-31&format=json" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+```json
+{
+  "start_date": "2026-10-01",
+  "end_date": "2026-10-31",
+  "time_zone": "UTC",
+  "currency": "USD",
+  "parent": "/customers",
+  "customers": [
+    {
+      "customer": "/customers/acme",
+      "lines": [
+        {
+          "model": "gpt-5",
+          "provider": "openai",
+          "requests": 1200,
+          "input_tokens": 950000,
+          "output_tokens": 210000,
+          "provider_cost": 3.2875,
+          "billed_cost": 3.945,
+          "effective_markup_percent": 20
+        }
+      ],
+      "subtotal": { "requests": 1200, "input_tokens": 950000, "output_tokens": 210000, "provider_cost": 3.2875, "billed_cost": 3.945, "effective_markup_percent": 20 }
+    }
+  ],
+  "total": { "requests": 1200, "input_tokens": 950000, "output_tokens": 210000, "provider_cost": 3.2875, "billed_cost": 3.945, "effective_markup_percent": 20 }
+}
+```
+
+- Customers are sorted by user path, and lines by model and provider.
+- The period's days are read in the `X-GoModel-Timezone` header's zone, UTC
+  without it, and `time_zone` reports it (the last CSV column too).
+- An invoice holds at most 50,000 lines (customer × model × provider); past
+  that it returns `400`. Narrow the period or filters, or group customers with
+  `parent`.
+- Costs and `effective_markup_percent` are `null` when unknown;
+  `effective_markup_percent` is billed cost over provider cost, minus one.
+
+### GET /admin/usage/benchmark
+
+Returns the monthly cost per active user of a group: each direct child of
+`parent` is one user with its whole subtree summed, and each calendar month
+reports active users, total cost, and the mean, median (`p50`), `p90`, and
+maximum cost per active user. No Pro license is needed. See
+[Cost per active user](/features/cost-tracking#cost-per-active-user-benchmark).
+
+| Parameter     | Type   | Description                                                                 | Default |
+| ------------- | ------ | --------------------------------------------------------------------------- | ------- |
+| `parent`      | string | Group whose direct children are the users; usage on the parent itself is reported as `unattributed_cost` | Credential's scope root, or `/` |
+| `months`      | int    | Months ending at `end_month`, `1` to `12`; ignored and not validated when `start_month` is set | `7`     |
+| `start_month` | string | First month, `YYYY-MM`; the range covers at most 12 months                   | From `months` |
+| `end_month`   | string | Last month, `YYYY-MM`; may not be after the current month                    | Current month |
+| `cost_basis`  | string | `provider`, or `billed` (provider cost plus markup, including billed cache hits) | `provider` |
+| `top_users`   | int    | List each month's N highest-cost users, `0` to `50`; `0` returns aggregates only | `0` |
+
+It also accepts every data filter. `start_date`, `end_date`, and `days` are
+ignored and not validated. It ignores `cache_mode` too: requests and provider
+cost cover provider-bound requests, while cache hits make a user active and
+count toward billed cost.
+
+```bash
+# Eleven complete months plus the current one, with the five most expensive users per month
+curl "http://localhost:8080/admin/usage/benchmark?parent=/eng&months=12&top_users=5" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+```json
+{
+  "parent": "/eng",
+  "time_zone": "UTC",
+  "currency": "USD",
+  "cost_basis": "provider",
+  "months": [
+    {
+      "month": "2026-11",
+      "partial": true,
+      "active_users": 38,
+      "unpriced_users": 1,
+      "partly_priced_users": 0,
+      "total_cost": 512.3,
+      "mean": 13.48,
+      "p50": 9.1,
+      "p90": 27.75,
+      "max": 64.2,
+      "mean_change_percent": null,
+      "p50_change_percent": null,
+      "unattributed_cost": 0,
+      "top_users": [{ "user": "/eng/alice", "requests": 1840, "cost": 64.2 }]
+    }
+  ]
+}
+```
+
+- `months` holds every month in the range, oldest first, including months
+  without usage; the current month has `"partial": true` and no change
+  percentages.
+- Months are read in the `X-GoModel-Timezone` header's zone, UTC without it,
+  and `time_zone` reports it.
+- `mean`, `p50`, `p90`, and `max` are `null` without active users. The change
+  fields are `null` for the first month, the partial month, a month without
+  active users, or a previous value that is not positive.
+- Each user's cost matches the invoice export's subtotal for that customer.
+  `unpriced_users` counts users whose cost is wholly unknown (counted at `0`),
+  `partly_priced_users` users counted at the known part of their cost.
+- `top_users` is omitted unless requested; its `requests` are provider-bound,
+  as on the invoice.
+- Every user is counted, never folded into "other". A benchmark holds at most
+  100,000 user months; past that it returns `400`. Pick a deeper `parent`,
+  fewer months, or narrower filters.
+
+| Status | Code | When |
+| ------ | ---- | ---- |
+| `400`  | —    | Invalid month, `cost_basis`, or `top_users`; `months` outside `1` to `12` (including `0`) or not a whole number, unless `start_month` is set; a range over 12 months; `end_month` after the current month; a repeated `parent`; more than 100,000 user months |
+| `403`  | `user_path_out_of_scope` | A scoped credential names a `parent` or `user_path` outside its subtree |
+| `409`  | `markups_disabled` | `cost_basis=billed` while `PRICING_MARKUPS_ENABLED` is off |
+
+### Cache mode
+
+Every [response-cache](/features/cache) hit is recorded as a usage entry, with
+the caller's `user_path` and a `cache_type` of `exact` or `semantic`. The usage
+endpoints leave those entries out by default, so requests, tokens, and cost all
+describe provider spend. Pass `cache_mode` to change that:
+
+| Value      | Counts                                                    |
+| ---------- | --------------------------------------------------------- |
+| `uncached` | Provider-bound requests only — the default                 |
+| `cached`   | Local cache hits only — what the cache served for free     |
+| `all`      | Both, the gateway's total request volume                   |
+
+```bash
+curl "http://localhost:8080/admin/usage/summary?user_path=/team/alpha&cache_mode=all" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Accepted by `/admin/usage/summary`, `/admin/usage/daily`, `/admin/usage/log`,
+`/admin/usage/models`, `/admin/usage/labels`, `/admin/usage/user-paths`,
+`/admin/usage/endpoints`, `/admin/usage/breakdown`, and
+`/v1/usage` (see the [usage API](/advanced/usage-api#cache-mode)). Unrecognized
+values fall back to `uncached`. `/admin/usage/sessions` ignores it: session
+request and token totals always include cache hits, while its cost fields stay
+provider-only.
+
+Two endpoints ignore it by design: `/admin/cache/overview` always reports cache
+hits only, and `/admin/usage/sessions` always includes them (its cost fields
+stay provider-only).
+
+### GET /admin/request-logs/stats
+
+Returns time-bucketed request counts grouped into `2xx`/`4xx`/`5xx` status
+classes, an overall success-rate summary, and average request duration per
+provider. This powers the "Requests by Status" and "Provider Latency" charts on
+the dashboard's Overview page. Data comes from the request log (request logging is enabled by default;
+`LOGGING_ENABLED`).
+
+<Note>
+  **Renamed paths** — the request-log endpoints used to live under
+  `/admin/audit/`: `/admin/audit/log` is now `/admin/request-logs`, and
+  `/admin/audit/sessions`, `/stats`, `/detail`, and `/conversation` are now
+  `/admin/request-logs/sessions`, `/stats`, `/detail`, and `/conversation`.
+  The old `/admin/audit/...` paths are deprecated: they still work, and their
+  responses carry a `Deprecation: true` header and a `Link` header naming the
+  replacement. No removal date is set. Query parameters and response bodies
+  are unchanged.
+</Note>
+
+**Query parameters:**
+
+| Parameter    | Type   | Description                                              | Default              |
+| ------------ | ------ | -------------------------------------------------------- | -------------------- |
+| `start_date` | string | Range start in `YYYY-MM-DD` format                       | 29 days before end   |
+| `end_date`   | string | Range end in `YYYY-MM-DD` format                         | Today                |
+| `days`       | int    | Shorthand for look-back window (ignored if dates are set) | `30`                |
+
+Ranges up to 3 days use hourly buckets (`"interval": "hour"`); longer ranges use
+daily buckets (`"interval": "day"`). Buckets are zero-filled from the range
+start up to the current time.
+
+**Response:**
+
+```json
+{
+  "interval": "day",
+  "buckets": [
+    {
+      "start": "2026-02-17T00:00:00Z",
+      "requests": 84,
+      "status_2xx": 80,
+      "status_4xx": 3,
+      "status_5xx": 1,
+      "status_other": 0
+    }
+  ],
+  "summary": {
+    "requests": 84,
+    "status_2xx": 80,
+    "status_4xx": 3,
+    "status_5xx": 1,
+    "status_other": 0,
+    "success_rate": 0.952,
+    "avg_duration_ms": 812.4
+  },
+  "provider_latency": [
+    {
+      "provider": "openai",
+      "requests": [78],
+      "avg_duration_ms": [795.1]
+    }
+  ]
+}
+```
+
+Each `provider_latency` series aligns index-by-index with `buckets`. Entries are
+`null` for buckets where the provider served no successful request, and the
+averages cover only successful (2xx) requests that reached the provider — local
+response-cache hits and failed requests are excluded. If request logging is
+disabled, returns empty buckets.
+
+### Provider credentials
+
+The dashboard's Providers page manages provider instances through these
+endpoints. A provider saved here registers into the running gateway at once,
+without a restart.
+
+| Method   | Path                                 | Description                                              |
+| -------- | ------------------------------------ | -------------------------------------------------------- |
+| `GET`    | `/admin/provider-credentials`        | List every provider instance, secrets redacted           |
+| `GET`    | `/admin/provider-credentials/types`  | List constructible provider types and their credential fields |
+| `PUT`    | `/admin/provider-credentials`        | Create or update one provider instance                   |
+| `DELETE` | `/admin/provider-credentials/{name}` | Delete one provider instance                             |
+
+`PUT` takes `name` and `type` (required; `type` must be one of the types
+`/types` lists) plus the fields that type accepts: `api_keys` (ordered
+rotation set), `base_url`, `api_version`, `backend`, `auth_type`, `api_mode`,
+`vertex_project`, `vertex_location`, `service_account_file`,
+`service_account_json`, `service_account_json_base64`, `gcp_scope`,
+`proxy_url`, `models`, `session_sticky_keys`, `billable`, and `enabled`.
+`session_sticky_keys`, `billable`, and `enabled` default to `true` for a new
+provider; when omitted on an update they keep their stored value. A disabled
+provider stays on file but is unregistered from routing.
+
+```bash
+curl -X PUT http://localhost:8080/admin/provider-credentials \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "openai-u123", "type": "openai", "api_keys": ["sk-..."], "billable": false}'
+```
+
+- `name` is the provider instance name used in `name/model` selectors, so it
+  may not contain `/`.
+- Providers declared in `config.yaml` or env vars are listed with
+  `"managed": true` and are read-only: a `PUT` or `DELETE` for such a name
+  returns `400`. A stored row shadowed by a same-named declared provider is
+  not listed.
+- Responses redact `api_keys`, `service_account_json`, and
+  `service_account_json_base64` to a run of asterisks (`***********`), and
+  mask any password in `proxy_url`. Sending back any value of three or more
+  asterisks keeps the stored one, so an edit never has to repeat a secret; a
+  redacted entry with no stored value behind it returns `400`. A masked API
+  key shows its first 5 and last 3 characters (keys of 20 or more
+  characters) and names the stored key it stands for:
+  `sk-pr***********7Qa#2` is the second, so entries can be removed or
+  reordered. Slots refer to the stored list at save time: a mask whose
+  characters no longer match its stored key returns `400`. That check misses
+  fully masked short keys and keys that share their visible characters, so
+  reload before saving after concurrent edits. A bare mask keeps the stored key at its own position. A `proxy_url`
+  sent back with its password still masked (`xxxxx`) keeps the stored
+  password, also when the scheme, host, port, or username changes. A value
+  made only of secret references is shown as is.
+- `proxy_url` is one proxy URL, or an array that gives single API keys their
+  own proxy: entry *n* is the proxy of `api_keys` entry *n*, and a key
+  with an empty entry uses the gateway-wide proxy settings. Passwords in an
+  array are masked the same way. A masked URL sent back unchanged keeps the
+  password it was stored with, also when it is moved to another key; an
+  edited one keeps the password of the proxy stored for the same key. A
+  masked URL that several stored proxies share keeps the password of the same
+  key's proxy, and the save is rejected for a key that has none. See
+  [Outbound Proxies](/providers/outbound-proxy#one-proxy-per-api-key).
+- `billable: false` marks a provider whose cost the caller does not owe you;
+  see [Budgets](/features/budgets#non-billable-providers).
+- `DELETE` returns `204`, or `404` for an unknown name.
+
+### Refresh one provider's models
+
+`POST /admin/providers/{name}/refresh` refreshes the exact named provider on
+the receiving replica. It requires gateway-wide `providers:write` access.
+The Providers page exposes the action on each enabled row.
+
+A successful response reports the number of published model IDs `added` and
+`removed` for this provider after filtering. An unchanged refresh returns zero
+for both. If the upstream listing fails or is empty but the registry can use
+its configured or catalog fallback, the response reports changes to that
+fallback inventory; it does not imply a successful upstream discovery.
+
+If no inventory can be refreshed, the endpoint returns `503` and retains
+previously known model IDs. When another provider is healthy, the registry
+can temporarily hide the failed provider's retained models from catalog
+listings until it recovers. An unregistered name returns `404`. If the
+provider is replaced under the same name during discovery, the endpoint
+discards the old result and returns `409 provider_changed`; retry the refresh
+to use the current configuration. A refresh that times out waiting for the
+registry returns `504`.
+
+### Budget endpoints
+
+Budgets are managed under `/admin/budgets`. These endpoints are
+available when budget management is enabled.
+
+| Method   | Path                                  | Description                          |
+| -------- | ------------------------------------- | ------------------------------------ |
+| `GET`    | `/admin/budgets`               | List budgets with current status     |
+| `PUT`    | `/admin/budgets/{user_path}/{period}` | Create or update one budget          |
+| `DELETE` | `/admin/budgets/{user_path}/{period}` | Delete one budget                    |
+| `GET`    | `/admin/budgets/settings`      | Read budget reset settings           |
+| `PUT`    | `/admin/budgets/settings`      | Update budget reset settings         |
+| `POST`   | `/admin/budgets/reset-one`     | Reset one budget period              |
+| `POST`   | `/admin/budgets/reset`         | Reset all budget periods             |
+
+`PUT`, `DELETE`, and `reset-one` identify one budget by the composite
+`(user_path, period)` key, or `(user_path, period_seconds)` for custom periods.
+These operations are not global per period. For the path-scoped `PUT` and
+`DELETE` routes, URL-encode `user_path`; see [Budgets](/features/budgets) for
+the request shape.
+
+`GET /admin/budgets` returns each budget with its status and, once 5% of its
+period has elapsed, `projected_spend`. `projected_exhaustion_at` is added only
+while the budget is projected to run out before the period ends and is not yet
+spent; a per-child template has neither field. The top-level `alerts` object reports whether [budget alerts](/features/budgets#alerts)
+are `enabled` and their `default_thresholds`; a budget with its own carries
+`alert_thresholds`, which `PUT` accepts.
+
+See [Budgets](/features/budgets) for request examples and enforcement behavior.
+
+### User endpoints
+
+| Method   | Endpoint                             | Description                                   |
+| -------- | ------------------------------------ | --------------------------------------------- |
+| `GET`    | `/admin/users`                       | The user-path tree with model allowlists      |
+| `PUT`    | `/admin/users`                       | Create or replace one node's policy           |
+| `DELETE` | `/admin/users?user_path=<path>`      | Remove one node's policy                      |
+
+`GET /admin/users` returns every node the gateway knows about — stored
+policies, the user paths of managed API keys, and their ancestors — sorted by
+path:
+
+```json
+{
+  "users": [
+    {
+      "user_path": "/acme",
+      "allowed_models": ["openai/", "anthropic/"],
+      "configured": true,
+      "key_count": 0,
+      "inherited_from": [],
+      "restricted": true,
+      "effective_models": ["openai/gpt-4o", "anthropic/claude-sonnet-4-6"],
+      "created_at": "2026-08-30T10:00:00Z",
+      "updated_at": "2026-08-30T10:00:00Z"
+    },
+    {
+      "user_path": "/acme/eng/alice",
+      "allowed_models": [],
+      "configured": false,
+      "key_count": 2,
+      "inherited_from": ["/acme"],
+      "restricted": true,
+      "effective_models": ["openai/gpt-4o", "anthropic/claude-sonnet-4-6"]
+    }
+  ]
+}
+```
+
+`allowed_models` is the node's own list in canonical form (`anthropic/` for a
+provider wildcard, `/` for everything); `inherited_from` lists the ancestors
+whose lists also apply. `effective_models` is the path-level result — the node's list, its ancestors'
+lists, and the model-side virtual-model policies — evaluated through the same
+authorizer inference uses; a managed API key's own `allowed_models` may narrow
+a request further. An empty list with `restricted: true` means the node's
+lists intersect to nothing. `configured` is `false` for nodes implied only by keys
+or descendants; `managed: true` marks policies declared in configuration,
+which are read-only here (`409`, code `user_managed`).
+
+`PUT /admin/users` takes `{"user_path": "/acme/eng", "allowed_models": ["anthropic/*"], "default_model": "anthropic/claude-sonnet-4-6", "max_reasoning_effort": "medium", "max_output_tokens": 8000, "description": "..."}`
+and returns the updated tree. It replaces the node's `allowed_models` and
+`description`: one left out is cleared. `default_model`,
+`max_reasoning_effort`, and `max_output_tokens` are the node's
+[request policy](/features/users#request-policy), and one of them left out (or
+`null`) keeps its value, so a client that does not send these fields cannot
+lift a ceiling by saving the node. Send `""` or `0` to clear one. A node in
+`GET /admin/users` carries its own values in those fields and, in
+`request_policy`, the values in force once its ancestors' are combined, each
+with the path it comes from (`max_output_tokens_from`, for example).
+`api_access` is the node's [API access limit](/features/users#api-access-limit):
+the entries a key's list takes, without `admin`. It is kept the same way when
+left out, and `[]` clears it; `api_access_limits` on a node lists the lists in
+force on it, root first, each with its `user_path`. Selectors
+are validated against the configured providers. See [Users](/features/users)
+for the matching rules.
+
+### GET /admin/models
+
+Returns all registered models with both provider type and configured provider name.
+
+**Response:**
+
+```json
+[
+  {
+    "model": {
+      "id": "gpt-4o",
+      "object": "model",
+      "created": 1715367049,
+      "owned_by": "system"
+    },
+    "provider_type": "openai",
+    "provider_name": "openai_primary",
+    "selector": "openai_primary/gpt-4o"
+  },
+  {
+    "model": {
+      "id": "claude-sonnet-4-5-20250929",
+      "object": "model",
+      "created": 1727568000,
+      "owned_by": "system"
+    },
+    "provider_type": "anthropic",
+    "provider_name": "anthropic_main",
+    "selector": "anthropic_main/claude-sonnet-4-5-20250929"
+  }
+]
+```
+
+This differs from the standard `/v1/models` endpoint: the admin version includes both `provider_type` and `provider_name` for each model, making it useful for understanding both the provider family and the concrete configured provider instance that serves the model.
+
+
+### GET /admin/models/metadata
+
+Returns where one model's metadata comes from: the merged metadata the gateway
+serves (`effective`) and each layer it was merged from. `provider` is what the
+provider reported in its own model listing, `catalog` the
+[ai-model-list](https://github.com/ENTERPILOT/ai-model-list) entry, and
+`config` the `config.yaml` metadata override; a `null` layer knows nothing
+about the model. `sources` names the winning layer per effective field
+(`config`, `provider`, `catalog`, or `inferred` for modes guessed from the
+model ID). See [Model metadata](/advanced/model-metadata) for the precedence.
+
+The dashboard's **Models** page fetches this when a row is expanded. Nothing
+is stored for it: the layers are already held per model and the catalog entry
+is resolved on demand.
+
+**Query parameters:**
+
+- `provider` (required): provider instance name or provider type
+- `model` (required): raw upstream model ID
+
+**Response:**
+
+```json
+{
+  "selector": "local/gemma-3-4b-it",
+  "effective": { "display_name": "Gemma (local)", "modes": ["chat"], "context_window": 4096 },
+  "provider": { "context_window": 4096 },
+  "catalog": { "display_name": "Gemma 3 4B IT", "modes": ["chat"], "context_window": 131072 },
+  "config": { "display_name": "Gemma (local)" },
+  "sources": {
+    "display_name": "config",
+    "context_window": "provider",
+    "modes": "catalog",
+    "categories": "catalog"
+  }
+}
+```
+
+Returns `400` when a parameter is missing and `404` when the model is not
+registered.
+
+### GET /admin/mcp-servers/catalog
+
+Exports the tool inventory of the [MCP gateway](/features/mcp-gateway): every
+tool across all MCP servers in one response, for security reviews and audits.
+It is gateway-wide, so it needs a global admin credential.
+
+| Parameter        | Type   | Description                                                           | Default |
+| ---------------- | ------ | --------------------------------------------------------------------- | ------- |
+| `format`         | string | `json` or `csv`; CSV is downloaded as an attachment                   | `json`  |
+| `server`         | string | Keep the rows of one MCP server, by slug                              | —       |
+| `virtual_server` | string | Keep the members of one virtual server                                | —       |
+| `user_path`      | string | Keep the servers a caller with this user path can see, e.g. `/team/x` | —       |
+
+The filters narrow the servers and combine. An unknown `server` or
+`virtual_server` returns `404`.
+
+```bash
+curl "http://localhost:8080/admin/mcp-servers/catalog?user_path=/team/x" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+```json
+{
+  "servers": [
+    { "server": "github", "server_name": "GitHub", "transport": "http", "enabled": true, "status": "connected", "user_paths": ["/team"], "disallowed_user_paths": [] },
+    { "server": "wiki", "server_name": "Wiki", "transport": "http", "enabled": true, "status": "degraded", "user_paths": [], "disallowed_user_paths": [] }
+  ],
+  "tools": [
+    {
+      "server": "github",
+      "server_name": "GitHub",
+      "transport": "http",
+      "enabled": true,
+      "status": "connected",
+      "user_paths": ["/team"],
+      "disallowed_user_paths": [],
+      "name": "github_create_issue",
+      "upstream_name": "create_issue",
+      "description": "Create an issue",
+      "read_only": false,
+      "destructive": false,
+      "exposed": true
+    }
+  ]
+}
+```
+
+- Each tool row repeats its server's fields. `name` is what clients call on
+  `/mcp`, or on `/mcp/{virtual_server}` when `virtual_server` is set;
+  `upstream_name` is the name the server itself gives the tool, served at
+  `/mcp/{slug}`.
+- `exposed` is `false`, and `name` empty, for a tool the server's
+  `allowed_tools` / `disallowed_tools` hide. Clients can call a tool only when
+  it is exposed and its server is enabled.
+- `shadowed_by` is set when two servers produce the same `/mcp` name, such as
+  server `a` with tool `b_read` and server `a_b` with tool `read`. The gateway
+  keeps the first server in slug order, so the other tool's row has an empty
+  `name` and names that server in `shadowed_by`. Its `exposed` stays `true`:
+  the tool is still callable at `/mcp/{slug}` under `upstream_name`. The owner
+  is decided among the servers that `virtual_server` and `user_path` leave, or
+  among all servers without them; `server` does not change it. JSON omits the
+  field when it is empty.
+- `read_only` and `destructive` are `true` only when the server set the hint;
+  `false` means it did not say.
+- `user_path` filters servers by their `user_paths` and
+  `disallowed_user_paths` only. It keeps disabled servers and hidden tools,
+  which `enabled` and `exposed` mark. An empty `user_path` does not filter.
+- The export reads the catalogs the gateway already holds, so an unreachable
+  server never fails it. A disabled server, or one that has never connected,
+  is listed in `servers` with its status and no tools; a `degraded` server
+  that connected before keeps its last catalog, so its tools stay in the
+  export.
+- CSV has one row per tool, with the same fields as columns; a server without
+  tools is one row with empty tool columns. User paths are separated by line
+  breaks. Values that start with `=`, `+`, `-`, `@`, a tab, or a carriage
+  return get a leading `'`, so a spreadsheet does not run them as formulas.
+
+### Plugin, guardrail, and workflow endpoints
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/admin/plugins` | Every loaded plugin type: `name` and its title `label`, manifest, hook kinds, config schema, source, health, and whether it is a `guardrail` |
+| `GET` | `/admin/guardrails/types` | Guardrail types with their editor schema, `phases`, `source`, `mutates`, and `guardrail` |
+| `GET` | `/admin/guardrails` | Guardrail instances with `fail_mode`, `timeout_ms`, `phases`, `summary`, and `guardrail` |
+| `PUT` | `/admin/guardrails` | Create or update one instance (accepts `fail_mode` and `timeout_ms`; refused when the new type lacks a phase an active workflow uses the instance in) |
+| `DELETE` | `/admin/guardrails` | Delete one instance (refused while an active workflow references it) |
+| `GET` | `/admin/workflows/guardrails` | Instances available to workflow steps, with the `phases` each supports |
+| `GET` | `/admin/workflows` | Active workflows; views carry per-phase `chain_hashes` |
+| `POST` | `/admin/workflows` | Create a workflow version (`schema_version: 2` with `steps[].phase`; version 1 still accepted) |
+
+Response shapes are documented in [Plugins](/advanced/plugins#admin-endpoints)
+and [Workflows](/advanced/workflows#guardrail-steps). The plugin and guardrail
+endpoints answer `503` with code `feature_unavailable` while the plugin system
+is off (`PLUGINS_ENABLED=false` and `GUARDRAILS_ENABLED=false`).
+
+## Admin Dashboard
+
+The dashboard is a server-rendered HTML page embedded in the GoModel binary. Access it at:
+
+```
+http://localhost:8080/admin/dashboard
+```
+
+While the dashboard UI is enabled, opening the gateway's root, `/admin`, or
+`/admin/` redirects there, for example `http://localhost:8080/`. With
+`BASE_PATH=/g`, every path is prefixed: the dashboard is at
+`/g/admin/dashboard`, and `/g/` and `/g/admin` redirect to it. The redirect is a `302`,
+so turning the UI off or changing `BASE_PATH` takes effect immediately in
+browsers. Only `GET` and `HEAD` are redirected; other methods on these paths are
+not. A path another route already serves, such as `METRICS_ENDPOINT=/` or an
+extension's route, keeps that route instead of redirecting.
+
+It provides a visual overview of usage statistics and registered models using the same data as the REST API endpoints above.
+
+When `DASHBOARD_LIVE_LOGS_ENABLED=true`, the dashboard opens
+`GET /admin/live/logs` and streams compact request-log/usage lifecycle previews. This
+lets the Requests and Usage pages show a request as it moves through the
+workflow before the async database flush finishes. The stream uses sequence
+cursors, bounded replay, and heartbeat events so reconnecting browsers can catch
+up after short network drops.
+
+The persisted request-log and usage tables remain the source of truth. If the
+browser's cursor falls outside the replay buffer, the stream sends a reset event
+and the dashboard reloads from the normal REST endpoints.
+
+Request log events are named `request_log.started`, `request_log.updated`,
+`request_log.stream`, `request_log.completed`, `request_log.failed`,
+`request_log.flushed` and `request_log.removed`, and usage events `usage.*`.
+The `types` query parameter picks the kinds a stream receives:
+`types=request_log,usage`.
+
+Request log events were named `audit.*` before the request log was renamed.
+Those names are deprecated but still served. A stream that lists `request_log`
+in `types` gets the new names. A stream that lists only the old `audit` alias,
+or passes no `types`, keeps getting `audit.*` (as the SSE event name, in the
+`type` field and in the payload's `_live_state`) until the deprecated names are
+removed; no removal date is set yet. Pass `types=request_log,usage` to move to
+the new names.
+
+With more than one replica on a shared database, the stream also carries the
+requests the other replicas served, as `request_log.flushed` (`audit.flushed` on
+a stream that still gets the old names) and `usage.flushed` events once those
+replicas have persisted them, typically within 7 seconds.
+Their payload carries `_remote_written_at`, the writing replica's stamp in Unix
+microseconds. `GET /admin/request-logs`, `/admin/request-logs/sessions` and
+`/admin/usage/log` return `as_of` when the corresponding reader is available.
+It is the reading replica's timestamp on the same scale, captured before the
+database query. A remote entry stamped at or before `as_of` is not necessarily
+included in the returned page or its totals: the write may have been stamped
+before the read but committed after it.
+See [live logs across replicas](/guides/production#live-logs-across-replicas).
+
+## Disabling Admin Features
+
+To disable all admin features:
+
+```bash
+export ADMIN_ENDPOINTS_ENABLED=false
+```
+
+This disables both the REST API and the dashboard UI. To keep the API but hide the dashboard:
+
+```bash
+export ADMIN_ENDPOINTS_ENABLED=true
+export ADMIN_UI_ENABLED=false
+```
+
+<Tip>
+  The admin layer is designed to degrade gracefully. If usage tracking is off,
+  the usage endpoints return empty results instead of errors. If the model
+  registry isn't ready, the models endpoint returns an empty array. The gateway
+  keeps running regardless.
+</Tip>

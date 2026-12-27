@@ -1,0 +1,173 @@
+---
+title: "ElevenLabs"
+description: "ElevenLabs in GoModel konfigurieren: voice_id statt benannter Stimmen, unterstützte Audioformate, Zeitstempel bei Speech-to-Text und Realtime-Transkription mit Scribe Realtime."
+icon: "audio-lines"
+keywords: ["ElevenLabs", "Text-to-Speech", "text-to-speech", "TTS", "Speech-to-Text", "speech-to-text", "STT", "Scribe Realtime", "Realtime-Transkription", "Stimme", "voice", "Provider-Einrichtung", "provider setup"]
+---
+
+ElevenLabs ist ein reiner Sprach-Provider: Er stellt Text-to-Speech und
+Speech-to-Text hinter den Standard-Endpunkten `/v1/audio/speech` und
+`/v1/audio/transcriptions` bereit, dazu Streaming-Speech-to-Text (Scribe
+Realtime) hinter dem WebSocket `/v1/realtime`. Er hat keine Chat-, `/responses`- oder
+Embeddings-API, daher liefern diese Endpunkte für Modelle, die an ElevenLabs
+geroutet werden, `invalid_request_error`.
+
+## Konfiguration
+
+```bash
+ELEVENLABS_API_KEY=...
+```
+
+Oder in `config.yaml`:
+
+```yaml
+providers:
+  elevenlabs:
+    type: elevenlabs
+    api_key: "${ELEVENLABS_API_KEY}"
+    # base_url ist standardmäßig "https://api.elevenlabs.io".
+```
+
+## Stimmen sind IDs, keine Namen
+
+Anders als bei den festen Stimmnamen von OpenAI (`alloy`, `verse`, ...) gibt es
+bei ElevenLabs keine eingebauten benannten Stimmen – jede Stimme ist eine ID aus
+der ElevenLabs-Stimmbibliothek (eingebaut, geklont oder geteilt). Übergib
+diese ID im OpenAI-kompatiblen Feld `voice`:
+
+```json
+{
+  "model": "eleven_multilingual_v2",
+  "input": "Hello there",
+  "voice": "21m00Tcm4TlvDq8ikWAM"
+}
+```
+
+Verfügbare Stimm-IDs lassen sich im ElevenLabs-Dashboard oder über
+[Passthrough](/de/features/passthrough-api) (sobald `elevenlabs` zu
+`ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wurde) unter
+`/p/elevenlabs/v2/voices` auflisten. Der neuere Such-Endpunkt ist `GET /v2/voices`.
+`/p/elevenlabs/v1/voices` funktioniert derzeit nicht: Der
+Provider-Passthrough-Router von GoModel behandelt ein führendes `v1/`-Segment im
+Pfad als Alias für Provider, deren Base-URL bereits `/v1` enthält (z. B.
+OpenAI), und entfernt es vor der Weiterleitung. Die Base-URL von ElevenLabs ist
+`https://api.elevenlabs.io` ohne `/v1`, daher liefert jeder
+`/p/elevenlabs/v1/...`-Passthrough-Aufruf derzeit 404. Das betrifft die gesamte
+native `/v1`-Oberfläche von ElevenLabs über Passthrough, nicht nur das Auflisten
+von Stimmen – siehe „Nicht implementiert“ weiter unten.
+
+## Unterstützte Sprachformate
+
+`response_format` akzeptiert `mp3` (Standard), `opus`, `pcm` und `wav`; jedes
+Format wird auf ein festes ElevenLabs-`output_format` abgebildet
+(`mp3_44100_128`, `opus_48000_128`, `pcm_24000`, `wav_44100`). `aac` und `flac`
+werden nicht unterstützt und liefern `invalid_request_error`. `speed` wird, falls
+gesetzt, auf den ElevenLabs-Stimmeinstellungsbereich `0.7`-`1.2` begrenzt
+(OpenAI akzeptiert `0.25`-`4.0`); `instructions` wird nicht unterstützt.
+
+## Speech-to-Text-Modelle und Zeitstempel
+
+Transkriptionsmodelle (`scribe_v2`, aktuell; `scribe_v1`, weiterhin gültig)
+bilden eine eigene Modellfamilie neben dem Text-to-Speech-Katalog und werden von
+der `/v1/models`-Liste von ElevenLabs nicht zurückgegeben – GoModel fügt sie
+selbst zur Ausgabe von `/v1/models` hinzu. `response_format` akzeptiert `json`
+(Standard), `text` und `verbose_json`; `srt`/`vtt` werden nicht unterstützt.
+Wird `verbose_json` angefordert oder `word` in `timestamp_granularities` angegeben,
+fragt GoModel bei ElevenLabs Zeitangaben auf Wortebene an und bildet sie auf das
+OpenAI-Array `words` ab. `prompt` wird nicht unterstützt.
+
+## Realtime-Transkription
+
+`scribe_v2_realtime` und `scribe_v3_live` transkribieren einen Live-Audiostream
+über den [Realtime-WebSocket](/de/advanced/api-endpoints). Scribe Realtime hat
+ein eigenes WebSocket-Protokoll, das GoModel übersetzt: Clients senden und
+empfangen die Transkriptions-Events von OpenAI Realtime und brauchen keinen
+ElevenLabs-spezifischen Code.
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime?model=scribe_v2_realtime"
+```
+
+| OpenAI-Realtime-Event | Client | ElevenLabs-Nachricht |
+| --------------------------------------------------- | --------- | ------------------------------------------- |
+| `input_audio_buffer.append`                         | sendet | `input_audio_chunk` |
+| `input_audio_buffer.commit`                         | sendet | `input_audio_chunk` mit `commit: true` |
+| `session.created`                                   | empfängt | `session_started` |
+| `conversation.item.input_audio_transcription.delta` | empfängt | `partial_transcript` |
+| `input_audio_buffer.committed`, dann `conversation.item.input_audio_transcription.completed` | empfängt | `committed_transcript` |
+| `error`                                             | empfängt | `auth_error`, `quota_exceeded`, `input_error` und die übrigen Fehlernachrichten |
+
+Standardwerte und Unterschiede zu einer OpenAI-Transkriptions-Session:
+
+- **Audio ist PCM16 mono mit 24 kHz**, der Standard von OpenAI Realtime. Ein
+  `session.update`, das ein anderes Format anfordert, erhält ein `error`-Event.
+- **Die Sprachaktivitätserkennung beendet ein Segment**, wie das
+  standardmäßige `server_vad` von OpenAI. `input_audio_buffer.commit` beendet
+  es vorzeitig.
+- **Die Session-Einstellungen stehen beim Öffnen der Session fest.** ElevenLabs
+  erwartet sie in der WebSocket-URL, bevor ein `session.update` eintreffen kann.
+  GoModel beantwortet `session.update` mit einem `session.updated`-Event, das
+  die tatsächlich geltende Session beschreibt; die Einstellungen `language`,
+  `prompt` und `turn_detection` werden nicht angewendet. Die gesprochene Sprache
+  wird automatisch erkannt.
+- **Deltas hängen nur an.** ElevenLabs kann frühere Wörter korrigieren, solange
+  ein Segment offen ist. In diesem Fall sendet GoModel für dieses Segment keine
+  weiteren Deltas; das `completed`-Event enthält den endgültigen Text.
+- **Andere Client-Events** (`input_audio_buffer.clear`, `response.create`,
+  Conversation Items) erhalten ein `error`-Event: ElevenLabs hat dafür kein
+  Gegenstück.
+- **Inaktive Sessions werden geschlossen.** ElevenLabs schließt eine Session,
+  die 15 Sekunden lang kein Audio erhält; sende daher fortlaufend Audio,
+  solange die Session offen ist.
+- **Die Nutzung wird aus dem von GoModel weitergeleiteten Audio ermittelt**, zum
+  sekundengenauen Input-Preis des Modells, weil ElevenLabs keine Nutzung meldet.
+  Hat das Modell keinen Preis im Katalog, wird die Dauer trotzdem erfasst;
+  [überschreibe den Preis](/de/features/cost-tracking), um die Kosten zu
+  berechnen.
+
+Diese beiden Modelle bedienen ausschließlich Realtime-Sessions: ElevenLabs lehnt
+sie unter `/v1/audio/transcriptions` ab. WebRTC-Calls und Client Secrets
+(`/v1/realtime/calls`, `/v1/realtime/client_secrets`) stehen für
+ElevenLabs-Modelle nicht zur Verfügung.
+
+## Von ElevenLabs nicht unterstützt
+
+Alle folgenden Optionen liefern `invalid_request_error`, statt die Option
+stillschweigend zu verwerfen:
+
+- Chat Completions, `/v1/responses` und Embeddings.
+- Speech-`instructions` sowie `response_format`-Werte außer
+  `mp3`/`opus`/`pcm`/`wav`.
+- Transkriptions-`prompt` sowie `response_format`-Werte außer
+  `json`/`text`/`verbose_json`.
+
+## Nicht implementiert
+
+GoModel implementiert nur die ElevenLabs-Funktionen, die sich auf
+OpenAI-kompatible Endpunkte abbilden lassen: Text-to-Speech, Speech-to-Text und
+Realtime-Transkription.
+Für alles andere, was ElevenLabs anbietet, gibt es in GoModel derzeit keine
+typisierte Unterstützung:
+
+- **Speech-to-Speech (Voice Changer)** – `POST /v1/speech-to-speech/{voice_id}`
+  hat kein OpenAI-kompatibles Gegenstück, aus dem übersetzt werden könnte, daher
+  gibt es dafür keinen typisierten Endpunkt. Es könnte künftig als nativer
+  Passthrough-Pfad ergänzt werden, aber **auch Passthrough funktioniert dafür
+  derzeit nicht** – siehe die oben beschriebene Einschränkung beim
+  `/v1`-Alias; für Speech-to-Speech gibt es keinen `/v2`-Pfad, mit dem sich das
+  umgehen ließe, daher ist es über GoModel aktuell überhaupt nicht erreichbar.
+- **Dubbing, Voice Cloning/Design, Projekte (Studio) und Conversational AI
+  (Agents)** – aus demselben Grund: Es gibt kein OpenAI-kompatibles Format, in
+  das übersetzt werden könnte, und (für die reinen `/v1`-Teile dieser APIs) gilt
+  dieselbe Passthrough-Einschränkung. Sie sind sinnvolle Kandidaten für künftige
+  native Passthrough-Unterstützung, sobald diese Einschränkung behoben ist.
+- **Streaming-TTS** (`/v1/text-to-speech/{voice_id}/stream`,
+  Input-Streaming per WebSocket) – `/v1/audio/speech` von GoModel arbeitet
+  synchron nach dem Request/Response-Prinzip; für ElevenLabs ist keine
+  Streaming-Variante implementiert.
+
+Nichts davon ist eine ElevenLabs-spezifische Abgrenzung gegen ausufernden
+Funktionsumfang – es spiegelt wider, dass die Audio-Oberfläche von GoModel
+bewusst an OpenAI ausgerichtet ist und die API von ElevenLabs deutlich größer ist
+als das TTS/STT-Paar von OpenAI.

@@ -1,0 +1,240 @@
+---
+title: "User Path"
+description: "Use user_path to scope keys, model access, model lists, workflows, usage, and request logs."
+icon: "route"
+keywords: ["user_path", "multi-tenancy", "scoping", "access control", "team isolation"]
+---
+
+## Overview
+
+`user_path` is a normalized hierarchy for the caller, for example
+`/team/alpha` or `/team/alpha/service`.
+
+GoModel uses it to keep model access, workflows, budgets, usage, and request log data
+scoped to the right team, tenant, service, or customer.
+
+## API keys
+
+You can bind a user path to a managed API key in the admin dashboard:
+
+`API Keys -> Create API Key -> User Path`
+
+<img
+  src="/features/auth-keys-labels.png"
+  alt="GoModel dashboard API Keys page with a User Path column showing values like /agents/team1, /engineering/ai, and /sales/john"
+  style={{ width: "100%", maxWidth: "1280px", height: "auto" }}
+  className="rounded-lg"
+/>
+
+The **API Keys** page lists each key's bound `user_path` alongside its
+labels, so you can confirm which subtree a key resolves to at a glance.
+
+When a request uses that key, GoModel treats the key's `user_path` as the
+effective user path for the request.
+
+## HTTP header
+
+Clients can also send a user path directly:
+
+```http
+X-GoModel-User-Path: /team/alpha
+```
+
+The header name is configurable with `USER_PATH_HEADER` or
+`server.user_path_header` in `config.yaml`. If unset, GoModel uses
+`X-GoModel-User-Path`.
+
+If the API key has its own `user_path`, the key wins. GoModel overwrites the
+header value with the key-bound path before workflow matching, request logging,
+usage tracking, and model access checks run.
+
+A request that fails authentication is recorded in the request log under `/`
+and without labels, whatever path and labels its headers named.
+
+## Access scope
+
+The key-bound `user_path` is also the key's **access scope**: the subtree it
+may read and manage. A key bound to `/team/alpha` can reach `/team/alpha` and
+every descendant, but not `/team/beta`, not `/team`, and not rows recorded
+without a user path. The header never widens the scope; it only chooses the
+path a request is attributed to.
+
+| Credential                              | Scope                        |
+| --------------------------------------- | ---------------------------- |
+| Master key                              | Global                       |
+| Managed key without `user_path` (or `/`) | Global                      |
+| Managed key bound to `/team/alpha`      | `/team/alpha` and descendants |
+| SSO or other extension identity         | Its session user path, by the same rule |
+
+The rule is the same for every credential: the user path is the node you act
+as, and you can see that node and everything below it. An SSO session bound to
+`/users/alice` therefore administers only that subtree. An extension that wants
+to hand out gateway admins binds those sessions to `/`, and team admins to the
+team root such as `/team/alpha`, exactly as you would create an API key at
+that path.
+
+The scope applies in two places:
+
+- **Admin API and dashboard.** A key with dashboard access and a `user_path`
+  is a scoped admin of that subtree. See
+  [Scoped admin access](/advanced/admin-endpoints#scoped-admin-access).
+- **Object ownership** on `/v1` lifecycle endpoints, described next.
+
+## Object ownership
+
+Responses, conversations, batches, and uploaded files remember the `user_path`
+they were created under. Retrieving, listing, updating, cancelling, or deleting
+one of them by ID succeeds only when that path lies inside the caller's scope;
+otherwise the gateway answers `404`, exactly as for an unknown ID. A
+`/v1/responses` call that references a conversation, or a
+`previous_response_id`, from another subtree fails the same way — including on
+providers that resolve `previous_response_id` themselves. So does a `/v1/batches`
+call whose `input_file_id` belongs to another subtree, and a model call (chat,
+Responses, Messages, or a batch item) that hands the model a `file_id` from
+another subtree.
+
+Realtime calls follow the same rule: `GET /v1/realtime?call_id=...` attaches a
+scoped credential only to a call created inside its scope. Calls are kept in
+the memory of the gateway instance that created them, whatever the storage
+backend. A scoped credential therefore cannot attach on another replica, after
+a restart, or to a call that was not created through `/v1/realtime/calls` (for
+example one a browser opened with a client secret); use a global credential
+for those.
+
+Scoped credentials can only address objects the gateway tracks: an ID the
+gateway has no record of is reported as missing, and `GET /v1/files` lists the
+caller's tracked files from the gateway's own records rather than from the
+provider. Global credentials see every object, including legacy rows recorded
+before the path was stored, and still fall back to the provider for untracked
+IDs. Use a persistent store so every object stays tracked across restarts.
+
+## Model access
+
+Model access policies are enabled by default. A policy is a virtual model with
+no target; it can use `user_paths` to limit a selector to a subtree, or be
+disabled to turn the selector off entirely. Selectors can target:
+
+- `/` for all providers and models
+- `{provider_name}/` for one configured provider
+- `{provider_name}/{model}` for one model on one provider
+- a model ID without a provider name
+
+`*` is not a wildcard in a policy selector: a selector that is `*` or ends in
+`/*`, such as `openai/*`, returns `400` on the admin API and refuses to load
+from `config.yaml` or `VIRTUAL_MODELS`, whether or not that provider exists.
+Use `openai/` for every model of a provider, or `/` for all models.
+
+For example:
+
+- selector: `openai/gpt-5`
+- `user_paths`: `["/team/alpha"]`
+
+This allows `/team/alpha` and its descendants, such as `/team/alpha/service`.
+
+Use `Models -> New virtual model` in the dashboard to manage these rules: leave
+**Target model** empty to create an access policy on the **Source** selector.
+See [Virtual Models](/features/virtual-models) for redirects (aliases).
+
+The **Users** page answers the same question from the other side: which models
+may a group, user, or API key call. Each user path node and each managed API key carries an
+optional `allowed_models` list; lists intersect down the tree, so a child can
+only narrow what its group allows. See [Users](/features/users).
+
+## Request policy
+
+A user path node can also set a `default_model` for chat, Responses, and
+Messages requests that name neither a model nor a provider, and ceilings on
+reasoning effort (`max_reasoning_effort`) and output tokens
+(`max_output_tokens`) for every model. Everything below the node inherits them: the nearest default wins, and the lowest ceiling up to `/`
+applies, so a child cannot loosen its group's ceiling. The effort ceiling only
+lowers an effort the request carries, so it never switches reasoning on; the
+token ceiling also sets the limit on a request that sends none. A policy on `/`
+binds every request, including those without a user path. Unlike a virtual
+model's `reasoning_effort`, which forces one value for one model, these bound
+every model the path uses; only a model that cannot reason below a minimum
+level keeps that minimum under a lower effort ceiling. See
+[Users](/features/users#request-policy).
+
+A key without a bound `user_path` picks its path through the header above, and
+with it its own subtree's policy. Put caps on keys with a fixed `user_path`, or
+on `/`.
+
+<Warning>
+Batches and passthrough under `/p/` are not capped. A capped key that may use
+them can bypass its request policy.
+</Warning>
+
+A node can limit the gateway endpoints the same way: an `api_access` list on a
+path bounds every key under it, and a child can narrow it but not widen it. A
+list that leaves out the batch endpoints or `/p/` keeps those keys off them;
+the items of an accepted batch are not checked against the list one by one. See
+[API access limit](/features/users#api-access-limit).
+
+## Exposed models
+
+`GET /v1/models` uses the effective `user_path` too.
+
+That means two API keys can see different model lists if their user paths have
+different model access rules.
+
+## Workflows
+
+Workflows can also include `scope_user_path`, so different teams or services can
+use different budget, cache, request logging, usage, guardrail, and failover settings.
+
+You can combine user path with provider and model scope, for example:
+
+- `/team/alpha`
+- `openai_primary` + `/team/alpha`
+- `openai_primary` + `gpt-5` + `/team/alpha`
+
+See [Workflows](/advanced/workflows) for the full matching order.
+
+## Budgets
+
+Budgets are also scoped by `user_path`. A budget for `/team/alpha` applies to
+`/team/alpha` and descendants such as `/team/alpha/service`, but not to sibling
+paths such as `/team-alpha`.
+
+See [Budgets](/features/budgets) for spend limits and workflow enforcement.
+
+## Self-service usage and limits
+
+Callers can check their own consumption without admin access:
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/v1/usage \
+  -H "Authorization: Bearer sk_gom_..."
+```
+
+```python Python
+import httpx
+
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080", api_key="sk_gom_...")
+usage = client.get("/v1/usage", cast_to=httpx.Response)
+
+print(usage.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: "sk_gom_...",
+});
+
+const usage = await client.get("/v1/usage");
+console.log(usage);
+```
+
+</CodeGroup>
+
+The response covers the caller's effective user path: recorded usage over a
+date window, plus the status of every budget and rate limit rule gating that
+path. See the [Usage API](/advanced/usage-api) for a full example and the
+field reference.

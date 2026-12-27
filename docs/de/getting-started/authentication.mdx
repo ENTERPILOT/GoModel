@@ -1,0 +1,28 @@
+---
+title: "Authentifizierung mit API-Schlüssel"
+description: "GoModel-API-Schlüssel bei OpenAI- und Anthropic-kompatiblen Anfragen mitsenden."
+icon: "key"
+---
+
+Das Gateway erhält einen GoModel-Schlüssel, nicht den Schlüssel des Modellanbieters. Für Anwendungen und Agenten sollte ein verwalteter GoModel-API-Schlüssel mit den benötigten Berechtigungen verwendet werden. Der Hauptschlüssel sollte der Administration vorbehalten sein.
+
+## Schlüssel übermitteln
+
+Zur Schlüsselübermittlung wird `Authorization: Bearer <key>` mit einem verwalteten API-Schlüssel oder dem Hauptschlüssel verwendet. Anthropic-Clients können stattdessen `x-api-key: <key>` senden. Es wird nur ein Header gesendet: Ein nicht leerer `Authorization`-Header hat auch bei falschem Format Vorrang.
+
+Die Gateway-Einstellung `GOMODEL_MASTER_KEY` ist standardmäßig leer. Ein leerer Hauptschlüssel allein bedeutet nicht, dass Modellanfragen ohne Anmeldedaten möglich sind: Verwaltete Schlüssel, eine Authentifizierungserweiterung oder eine Einstellung, die Anmeldedaten verlangt, können weiterhin eine Authentifizierung erfordern. Bevor das Gateway gemeinsam genutzt wird, muss die [Gateway-Authentifizierung](/de/advanced/configuration) konfiguriert werden.
+
+Vor dem Beispiel muss `GOMODEL_API_KEY` in der Client-Shell auf einen ausgestellten, verwalteten GoModel-API-Schlüssel gesetzt werden. Diese Variable dient nur dem Beispiel und ist nicht die Servereinstellung `GOMODEL_MASTER_KEY`.
+
+```bash
+curl http://localhost:8080/v1/models \
+  -H "Authorization: Bearer $GOMODEL_API_KEY"
+```
+
+Für die Admin-REST-API wird `Authorization: Bearer <key>` mit dem Hauptschlüssel oder einem verwalteten Schlüssel mit dem erforderlichen [Admin-Zugriff](/de/advanced/admin-endpoints#authentifizierung) verwendet. Informationen zu nativen Anmeldedaten für Google-SDKs stehen in der [Gemini-Dokumentation](/de/advanced/gemini-api#authentifizierung).
+
+## Fehler 401 beheben
+
+- **Fehlende Anmeldedaten:** Prüfen, ob der Client einen der unterstützten Header sendet.
+- **Ungültiges Authorization-Format:** Auf `Bearer` müssen ein Leerzeichen und der Schlüssel folgen.
+- **Ungültiger API- oder Hauptschlüssel:** Prüfen, ob der Schlüssel aktiv ist und zu diesem GoModel-Gateway gehört.

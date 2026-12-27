@@ -1,0 +1,95 @@
+---
+title: "DeepSeek"
+description: "Configure DeepSeek V4 in GoModel and understand how reasoning effort is mapped to DeepSeek's reasoning_effort field."
+icon: "brain"
+keywords: ["DeepSeek", "reasoning effort", "provider setup"]
+---
+
+DeepSeek does not expose a native Responses API, so GoModel translates
+`/v1/responses` to `/chat/completions` automatically. It also remaps
+OpenAI-style reasoning levels to the ones DeepSeek accepts.
+
+## Configure
+
+```bash
+DEEPSEEK_API_KEY=...
+```
+
+Or in `config.yaml`:
+
+```yaml
+providers:
+  deepseek:
+    type: deepseek
+    base_url: "https://api.deepseek.com"
+    api_key: "${DEEPSEEK_API_KEY}"
+```
+
+<Note>
+  If you previously configured DeepSeek as `type: openai`, switch to
+  `type: deepseek`. The generic OpenAI provider does not translate `/responses`
+  or remap reasoning effort.
+</Note>
+
+## Reasoning effort mapping
+
+DeepSeek V4 reasoning models accept `reasoning_effort` as a top-level string
+with two reasoning levels, `high` and `max`, and `none`, which turns reasoning
+off.
+
+| Client sends | DeepSeek receives |
+| ------------ | ----------------- |
+| `none` | `none` (reasoning off) |
+| `minimal` / `low` / `medium` / `high` | `high` |
+| `xhigh` / `max` | `max` |
+| anything else | passed through by GoModel, then rejected by DeepSeek |
+
+Under a user path's [`max_reasoning_effort`](/features/users#request-policy) a
+level above the ceiling is never sent: a ceiling of `high` or `xhigh` sends
+`high` at most, and a ceiling below `high` sends `none`, since DeepSeek has no
+lower reasoning level.
+
+GoModel rewrites the OpenAI-shaped `"reasoning": {"effort": "..."}` into
+DeepSeek's top-level `reasoning_effort` — no client change required. Validate
+or normalize custom client values to `high` or `max` before calling GoModel.
+DeepSeek reasons by default, so omitting the `reasoning` field leaves it on;
+send `none` to disable it. Any other `reasoning.effort`, including `low`, is
+mapped and enables reasoning. A
+[forced reasoning effort](/features/virtual-models#force-a-reasoning-effort)
+replaces the client's value either way.
+
+## Tool calls and reasoning
+
+In thinking mode, DeepSeek requires `reasoning_content` on every earlier
+assistant turn whenever the request includes `tools`, even turns without tool
+calls. GoModel keeps the value a client sends and fills in a single space when
+it is missing, so clients that don't know DeepSeek serves the request (for
+example through a virtual model) keep working.
+
+## Structured outputs
+
+DeepSeek accepts `response_format: {"type": "json_object"}` but not
+`json_schema`. For `json_schema` requests (including `text.format` on
+`/v1/responses`), GoModel follows `DEEPSEEK_JSON_SCHEMA_MODE`:
+
+| Value | Behavior |
+| ----- | -------- |
+| `downgrade` (default) | Sends `json_object` and adds the schema to the conversation as a system message. |
+| `error` | Returns `invalid_request_error` naming the provider and model. |
+
+```bash
+DEEPSEEK_JSON_SCHEMA_MODE=error
+```
+
+<Note>
+  Downgraded output is valid JSON aimed at the schema, but DeepSeek does not
+  enforce it. Validate the result if you depend on the exact shape, or set
+  `error` when clients must never receive unenforced output.
+</Note>
+
+Both rules also apply to DeepSeek models served by
+[OpenCode Go](/providers/opencode-go).
+
+## Not supported by DeepSeek
+
+- Embeddings (returns `invalid_request_error`).

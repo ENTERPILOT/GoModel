@@ -1,0 +1,175 @@
+---
+title: "Google Workspace 单点登录"
+sidebarTitle: "Google Workspace"
+description: "通过 SAML 2.0 使用 Google Workspace 登录 GoModel 控制台：创建群组和 SAML 应用，将登录限制在您的域名内，并将 Google 群组映射到用户路径和角色。"
+icon: "building-2"
+tag: "Pro"
+keywords: ["GoModel Pro", "Google Workspace", "Google SSO", "SAML", "SSO", "单点登录", "single sign-on", "Google 群组", "Google groups", "组映射", "group mapping", "角色绑定", "role bindings", "RBAC", "allowed domains"]
+---
+
+## 概述
+
+本指南让用户通过 [SAML 2.0](/zh/pro/saml) 使用 Google Workspace 账号登录
+GoModel Pro，将登录限制在您的域名内，并用 Google 群组决定谁可以登录、用量记在哪里以及拥有什么角色。
+
+<Note>
+  与 Google Workspace 配合时请使用 SAML，而不是 OIDC。Google 的 OIDC ID
+  令牌不带组声明，因此 `admin_groups`、`group_mappings` 和 `role_bindings`
+  无从匹配。自定义 SAML 应用可以发送群组成员关系。
+</Note>
+
+以下步骤已在真实的 Workspace 租户上执行过。管理控制台中的名称以英文给出。
+
+## 开始之前
+
+- 一个 Google Workspace 超级管理员账号。
+- 带有 `sso` 和 `saml` 授权的 GoModel Pro 许可证；使用 `role_bindings`
+  时还需要 `rbac`。`pro` 许可证包含这三项。
+- 网关的公开 HTTPS 地址，例如 `https://gomodel.example.com`。Google 拒绝非
+  HTTPS 的 ACS URL，也拒绝主机名 `localhost`，即使使用 HTTPS。本地试用时，请使用一个解析到本机的主机名并在其上提供
+  TLS（`SERVER_TLS_CERT_FILE`、`SERVER_TLS_KEY_FILE`）。
+- 设置了 `BASE_PATH` 时，本指南中的每个网关 URL 都位于它之下：`BASE_PATH=/g` 时，ACS URL 为
+  `https://gomodel.example.com/g/sso/saml/acs`。
+
+## 1. 创建群组
+
+只有在 SAML 应用中选中的群组（第 2 步），Google
+才会发送，所以请先确定群组。常见做法是网关管理员一个群组，每个团队一个群组。
+
+在管理控制台中打开 **Directory > Groups > Create group**。
+
+- 在设置步骤中，将 **Who can join the group** 设为 **Only invited users**。
+- 添加成员。
+
+<Warning>
+  默认情况下，组织内任何人都可以加入新建的 Google
+  群组。加入角色绑定所指定的群组就会获得该角色，因此这类群组应仅限受邀者加入。
+</Warning>
+
+Google 发送的是群组的**名称**（`gomodel-admins`），而不是它的邮箱地址。GoModel
+对群组名称做精确、区分大小写的比较。
+
+## 2. 创建 SAML 应用
+
+打开 **Apps > Web and mobile apps > Add app > Add custom SAML app**。
+
+1. **App details。** 填写名称。Google 拒绝括号等特殊字符。
+2. **Google Identity Provider details。** 点击 **Download metadata**
+   并保存文件；网关在第 4 步读取它。
+3. **Service provider details。**
+
+   | 字段 | 值 |
+   | --- | --- |
+   | ACS URL | `https://gomodel.example.com/sso/saml/acs` |
+   | Entity ID | `https://gomodel.example.com/sso/saml/metadata` |
+   | Start URL | 留空 |
+   | Signed response | 不勾选：此时 Google 对断言签名，这是 GoModel 所要求的 |
+   | Name ID format | `UNSPECIFIED` |
+   | Name ID | `Basic Information > Primary email` |
+
+4. **Attribute mapping。**
+   - 在 **Attributes** 下，添加 `Basic Information > Primary email`，应用属性填
+     `email`。
+   - 在 **Group membership** 下，选中 GoModel 需要看到的每个群组，应用属性填
+     `groups`。未在此处选中的群组永远不会发送，即使用户是其成员。
+
+## 3. 启用应用
+
+新建的 SAML 应用是 **OFF for everyone**。打开应用，点击 **User
+access**，选择一个群组或组织部门，将服务状态设为 **ON** 并保存。只对一个群组启用可以把试用范围控制得很小。
+
+Google 通常在几分钟内应用访问权限和群组的变更，但最长可能需要 24 小时。
+
+## 4. 配置网关
+
+把第 2 步的元数据文件放到网关可以读取的位置。
+
+```yaml
+extensions:
+  sso:
+    enabled: true
+    protocol: saml
+    session_secret: ${PRO_SSO_SESSION_SECRET}   # openssl rand -hex 32
+    allowed_domains: [example.com]
+    saml:
+      acs_url: https://gomodel.example.com/sso/saml/acs
+      idp_metadata_file: /etc/gomodel/GoogleIDPMetadata.xml
+      trust_email: true
+    # 按需选择；见下文“谁可以登录”。
+    admin_groups: [gomodel-admins]
+```
+
+对应的环境变量：
+
+```bash
+PRO_SSO_ENABLED=true
+PRO_SSO_PROTOCOL=saml
+PRO_SSO_SESSION_SECRET=$(openssl rand -hex 32)
+PRO_SSO_ALLOWED_DOMAINS=example.com
+PRO_SSO_SAML_ACS_URL=https://gomodel.example.com/sso/saml/acs
+PRO_SSO_SAML_IDP_METADATA_FILE=/etc/gomodel/GoogleIDPMetadata.xml
+PRO_SSO_SAML_TRUST_EMAIL=true
+PRO_SSO_ADMIN_GROUPS=gomodel-admins
+```
+
+- **不需要 `saml.attributes` 映射。** 第 2 步中的应用属性 `email` 和 `groups`
+  正是 GoModel 默认读取的名称。
+- **必须设置 `trust_email: true`**，默认的 `user_path_claim: email` 和
+  `allowed_domains` 都需要它。SAML 没有 `email_verified`，所以 GoModel
+  要求您确认邮箱地址由身份提供商控制（[邮箱信任](/zh/pro/saml#邮箱信任)）。在
+  Workspace 中，主邮箱由管理员设置，这就是该确认。不要把 `email`
+  映射到用户可以自行编辑的个人资料字段。
+- **`allowed_domains`** 拒绝您域名之外的任何地址。Google 只让您自己的 Workspace
+  用户登录此应用，所以这是第二道检查。
+
+### 谁可以登录、落在哪里、拥有什么角色
+
+| 目标 | 设置 |
+| --- | --- |
+| 只允许某个群组的成员 | `admin_groups: [gomodel-admins]` |
+| 允许 SAML 应用已对其启用的所有人 | `allow_all_admins: true` 且不设置 `admin_groups`：设置了 `admin_groups` 时，非成员仍会被拒绝。此时登录范围与第 3 步的 **User access** 一样宽。 |
+| 把一个团队的用量记在同一路径下 | `group_mappings: [{group: eng-platform, user_path: /eng/platform}]` |
+| 给群组分配角色 | `role_bindings: [{group: gomodel-admins, role: admin, scope: /}]`（尚未包含在任何发布版本中） |
+
+用户落在 `<节点>/<邮箱>`：匹配到[组映射](/zh/pro/sso#组映射)时位于映射的路径下，否则位于
+`user_path_prefix`（默认 `/users`）下。设置了[角色绑定](/zh/pro/sso#角色)后，未匹配任何绑定的人都是
+`member`，只能管理自己的路径和密钥。
+
+## 5. 验证
+
+1. 启动网关。日志显示 `SAML SSO enabled` 以及 Google 签名证书的 SHA-256
+   指纹；请与应用的 **Google Identity Provider details** 页面上的指纹比对。
+2. 打开 `https://gomodel.example.com/sso/login`。Google 询问账号，然后返回控制台。
+3. 带着会话请求 `GET /admin/access` 可以看到用户路径、角色及其权限。对于同时属于 `eng-platform` 和
+   `gomodel-admins` 的成员，按上面的设置（此处省略权限）：
+
+   ```json
+   {"scope":"user_path","user_path":"/eng/platform/ada@example.com","role":"admin"}
+   ```
+
+请始终从 `/sso/login` 开始。GoModel 拒绝由 IdP 发起的登录，而 Google
+启动器中的应用图标和管理控制台的 **Test SAML login** 按钮发送的正是这种登录。
+
+## 登录失败时
+
+GoModel 显示 "Sign-in unsuccessful" 和一个参考编号。在网关日志中搜索该编号；`SSO login
+rejected` 这一行带有[原因](/zh/pro/sso#登录被拒绝的原因)。
+
+| 原因 | 起因 |
+| --- | --- |
+| `group_denied` | 用户不在任何 `admin_groups` 中。请检查其是否为成员，以及该群组是否已在 SAML 应用的 **Group membership** 下选中。 |
+| `group_unmapped` | 没有匹配的组映射或角色绑定，且未设置 `admin_groups` 和 `allow_all_admins`。 |
+| `domain_denied` | 邮箱的域名不在 `allowed_domains` 中。 |
+
+如果在返回 GoModel 之前 Google 自己显示了错误，请查看其错误代码。`app_not_enabled_for_user`
+表示应用尚未对该用户启用（第 3 步），或者变更还没有生效。`app_not_configured_for_user`
+通常表示应用上的 Entity ID 或 ACS URL 与网关不一致（第 2 步）。
+
+## 注意事项
+
+- **修改 `group_mappings`、`role_bindings` 或路径设置会结束所有会话**；用户需按新配置重新登录。SSO
+  设置在启动时读取，因此修改后需要重启。
+- **Google 侧的群组变更在下次登录时生效**，最迟在 `session_ttl`（默认 1h）之后。
+- **Google 的签名证书会在五年后过期**；日期显示在应用页面上。请在此之前先在管理控制台中创建新证书并在 SAML 应用上选用它（[Google 的步骤](https://knowledge.workspace.google.com/admin/apps/maintain-saml-certificates)），然后下载新的元数据、替换文件并重启网关：该文件只在启动时读取一次。
+- **使用 SQLite 时只运行一个副本。** 退出登录和 SAML
+  重放保护存储在网关的数据库中；多于一个副本时请使用 PostgreSQL 或 MongoDB。

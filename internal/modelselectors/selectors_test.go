@@ -1,0 +1,307 @@
+package modelselectors
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+type selectorTestCatalog struct{ names []string }
+
+func (c selectorTestCatalog) ProviderNames() []string { return c.names }
+
+type selectorCase struct {
+	name         string
+	providers    []string
+	raw          string
+	want         Selector
+	wantScope    ScopeKind
+	wantExactKey string
+	wantErr      bool
+}
+
+func TestNormalizeInputWithProviderNames(t *testing.T) {
+	tests := []selectorCase{
+		{name: "empty input", providers: []string{"prov"}, raw: " ", wantErr: true},
+		{name: "global", providers: []string{"prov"}, raw: " / ", want: Selector{Selector: "/"}, wantScope: ScopeGlobal},
+		{name: "provider only", providers: []string{"prov"}, raw: " prov/ ", want: Selector{Selector: "prov/", ProviderName: "prov"}, wantScope: ScopeProvider},
+		{name: "model only", providers: []string{"prov"}, raw: " model ", want: Selector{Selector: "model", Model: "model"}, wantScope: ScopeModel},
+		{
+			name:         "provider model",
+			providers:    []string{"prov"},
+			raw:          " prov/model ",
+			want:         Selector{Selector: "prov/model", ProviderName: "prov", Model: "model"},
+			wantScope:    ScopeProviderModel,
+			wantExactKey: "prov/model",
+		},
+		{
+			name:      "slash-shaped model without provider catalog",
+			raw:       "org/model",
+			want:      Selector{Selector: "org/model", Model: "org/model"},
+			wantScope: ScopeModel,
+		},
+		{
+			name:      "slash-shaped model with unknown provider",
+			providers: []string{"prov"},
+			raw:       "unknown/model",
+			want:      Selector{Selector: "unknown/model", Model: "unknown/model"},
+			wantScope: ScopeModel,
+		},
+		{
+			name:         "trimmed provider names",
+			providers:    []string{" prov "},
+			raw:          "prov/model",
+			want:         Selector{Selector: "prov/model", ProviderName: "prov", Model: "model"},
+			wantScope:    ScopeProviderModel,
+			wantExactKey: "prov/model",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NormalizeInputWithProviderNames(tt.providers, tt.raw)
+			assertNormalizeResult(t, got, err, tt)
+		})
+	}
+}
+
+func TestNormalizeInputUsesCatalogProviderNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		catalog Catalog
+		input   selectorCase
+	}{
+		{
+			name:    "nil catalog treats slash input as model id",
+			catalog: nil,
+			input: selectorCase{
+				raw:       "org/model",
+				want:      Selector{Selector: "org/model", Model: "org/model"},
+				wantScope: ScopeModel,
+			},
+		},
+		{
+			name:    "catalog provider creates exact selector",
+			catalog: selectorTestCatalog{names: []string{"prov"}},
+			input: selectorCase{
+				raw:          "prov/model",
+				want:         Selector{Selector: "prov/model", ProviderName: "prov", Model: "model"},
+				wantScope:    ScopeProviderModel,
+				wantExactKey: "prov/model",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NormalizeInput(tt.catalog, tt.input.raw)
+			assertNormalizeResult(t, got, err, tt.input)
+		})
+	}
+}
+
+func TestProviderNames(t *testing.T) {
+	got := ProviderNames(nil)
+	require.Nil(t, got)
+
+	names := []string{"prov"}
+	got = ProviderNames(selectorTestCatalog{names: names})
+	require.Len(t, got, 1)
+	require.Equal(t, "prov", got[0])
+
+	got[0] = "changed"
+	require.Equal(t, "prov", names[0], "ProviderNames() did not return a copy; original names = %#v", names)
+}
+
+func TestNormalizeStored(t *testing.T) {
+	tests := []struct {
+		name         string
+		selector     string
+		providerName string
+		model        string
+		input        selectorCase
+	}{
+		{name: "empty stored parts", input: selectorCase{wantErr: true}},
+		{name: "global stored selector", selector: " / ", input: selectorCase{want: Selector{Selector: "/"}, wantScope: ScopeGlobal}},
+		{
+			name:         "provider column without selector",
+			providerName: " prov ",
+			input:        selectorCase{want: Selector{Selector: "prov/", ProviderName: "prov"}, wantScope: ScopeProvider},
+		},
+		{
+			name:  "model column without selector",
+			model: " model ",
+			input: selectorCase{want: Selector{Selector: "model", Model: "model"}, wantScope: ScopeModel},
+		},
+		{
+			name:         "columns override stale selector",
+			selector:     "old",
+			providerName: "prov",
+			model:        "model",
+			input: selectorCase{
+				want:         Selector{Selector: "prov/model", ProviderName: "prov", Model: "model"},
+				wantScope:    ScopeProviderModel,
+				wantExactKey: "prov/model",
+			},
+		},
+		{
+			name:     "legacy provider model selector",
+			selector: "prov/model",
+			input: selectorCase{
+				want:         Selector{Selector: "prov/model", ProviderName: "prov", Model: "model"},
+				wantScope:    ScopeProviderModel,
+				wantExactKey: "prov/model",
+			},
+		},
+		{name: "legacy provider selector", selector: "prov/", input: selectorCase{want: Selector{Selector: "prov/", ProviderName: "prov"}, wantScope: ScopeProvider}},
+		{name: "legacy model selector", selector: "model", input: selectorCase{want: Selector{Selector: "model", Model: "model"}, wantScope: ScopeModel}},
+		{
+			name:     "legacy slash-shaped model is best-effort provider model",
+			selector: "org/model",
+			input: selectorCase{
+				want:         Selector{Selector: "org/model", ProviderName: "org", Model: "model"},
+				wantScope:    ScopeProviderModel,
+				wantExactKey: "org/model",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NormalizeStored(tt.selector, tt.providerName, tt.model)
+			assertNormalizeResult(t, got, err, tt.input)
+		})
+	}
+}
+
+func TestParseStoredParts(t *testing.T) {
+	tests := []struct {
+		name         string
+		selector     string
+		wantProvider string
+		wantModel    string
+	}{
+		{name: "empty"},
+		{name: "global", selector: "/"},
+		{name: "provider only", selector: "prov/", wantProvider: "prov"},
+		{name: "provider model", selector: "prov/model", wantProvider: "prov", wantModel: "model"},
+		{name: "model only", selector: "model", wantModel: "model"},
+		{name: "trims parts", selector: " prov / model ", wantProvider: "prov", wantModel: "model"},
+		{name: "slash-shaped model legacy fallback", selector: "org/model/variant", wantProvider: "org", wantModel: "model/variant"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			providerName, model := ParseStoredParts(tt.selector)
+			require.Equal(t, tt.wantProvider, providerName)
+			require.Equal(t, tt.wantModel, model)
+		})
+	}
+}
+
+func TestSelectorHelpers(t *testing.T) {
+	t.Run("String", func(t *testing.T) {
+		tests := []struct{ name, providerName, model, want string }{
+			{name: "empty"},
+			{name: "provider", providerName: " prov ", want: "prov/"},
+			{name: "model", model: " model ", want: "model"},
+			{name: "provider model", providerName: " prov ", model: " model ", want: "prov/model"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got := String(tt.providerName, tt.model)
+				require.Equal(t, tt.want, got)
+			})
+		}
+	})
+
+	t.Run("IsGlobal", func(t *testing.T) {
+		tests := []struct {
+			raw  string
+			want bool
+		}{{raw: "/", want: true}, {raw: " / ", want: true}, {raw: ""}, {raw: "prov/"}}
+		for _, tt := range tests {
+			got := IsGlobal(tt.raw)
+			require.Equal(t, tt.want, got, "IsGlobal(%q) = %v, want %v", tt.raw, got, tt.want)
+		}
+	})
+
+	t.Run("ScopeKindFor", func(t *testing.T) {
+		tests := []struct {
+			name         string
+			selector     string
+			providerName string
+			model        string
+			want         ScopeKind
+		}{
+			{name: "global", selector: "/", want: ScopeGlobal},
+			{name: "provider model", providerName: "prov", model: "model", want: ScopeProviderModel},
+			{name: "provider", providerName: "prov", want: ScopeProvider},
+			{name: "model", model: "model", want: ScopeModel},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got := ScopeKindFor(tt.selector, tt.providerName, tt.model)
+				require.Equal(t, tt.want, got)
+			})
+		}
+	})
+
+	t.Run("ExactMatchKey", func(t *testing.T) {
+		tests := []struct{ name, providerName, model, want string }{
+			{name: "empty"},
+			{name: "provider only", providerName: "prov"},
+			{name: "model only", model: "model"},
+			{name: "provider model", providerName: " prov ", model: " model ", want: "prov/model"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got := ExactMatchKey(tt.providerName, tt.model)
+				require.Equal(t, tt.want, got)
+			})
+		}
+	})
+
+	t.Run("splitFirst", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			value      string
+			wantPrefix string
+			wantRest   string
+			wantOK     bool
+		}{
+			{name: "no slash", value: "model"},
+			{name: "provider only", value: " prov / ", wantPrefix: "prov", wantOK: true},
+			{name: "provider model", value: " prov / model ", wantPrefix: "prov", wantRest: "model", wantOK: true},
+			{name: "first slash only", value: "org/model/variant", wantPrefix: "org", wantRest: "model/variant", wantOK: true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				prefix, rest, ok := splitFirst(tt.value)
+				require.Equal(t, tt.wantPrefix, prefix)
+				require.Equal(t, tt.wantRest, rest)
+				require.Equal(t, tt.wantOK, ok)
+			})
+		}
+	})
+}
+
+func assertNormalizeResult(t *testing.T, got Selector, err error, tt selectorCase) {
+	t.Helper()
+	if tt.wantErr {
+		require.Error(t, err)
+		require.True(t, IsValidationError(err))
+
+		return
+	}
+	require.NoError(t, err)
+	require.Equal(t, tt.want, got)
+
+	if !IsGlobal(got.Selector) {
+		require.Equal(t, String(got.ProviderName, got.Model), got.Selector, "selector string")
+	}
+	scope := ScopeKindFor(got.Selector, got.ProviderName, got.Model)
+	require.Equal(t, tt.wantScope, scope)
+	key := ExactMatchKey(got.ProviderName, got.Model)
+	require.Equal(t, tt.wantExactKey, key)
+}

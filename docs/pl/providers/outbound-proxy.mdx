@@ -1,0 +1,163 @@
+---
+title: "Proxy wychodzące"
+description: "Wysyłaj ruch jednego providera przez proxy HTTP, HTTPS lub SOCKS5, podczas gdy pozostali korzystają z ustawień proxy całego gatewaya."
+icon: "route"
+keywords: ["proxy", "proxy wychodzące", "SOCKS5", "HTTP proxy", "egress", "ruch wychodzący", "HTTPS_PROXY", "ograniczenia geograficzne", "geo-restricted", "stały adres IP", "static IP"]
+---
+
+Domyślnie GoModel łączy się z każdym providerem bezpośrednio, respektując standardowe
+zmienne `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY` dla całego procesu. To wystarcza
+w przypadku firmowego proxy wychodzącego, przez które musi przechodzić cały ruch.
+
+Ustaw `proxy_url` w providerze, gdy proxy potrzebują tylko **niektórzy** providerzy
+albo różni providerzy potrzebują różnych proxy: aby dotrzeć do providera
+zablokowanego w Twoim regionie, nadać jednemu providerowi stały wychodzący adres IP
+dla jego allowlisty lub podglądać ruch jednego providera, podczas gdy reszta idzie
+bezpośrednio.
+
+## Konfiguracja
+
+Providerzy konfigurowani wyłącznie przez środowisko używają prefiksu providera
+i opcjonalnego sufiksu instancji, tak jak każde inne ustawienie providera:
+
+```bash
+OPENAI_API_KEY=sk-...
+OPENAI_PROXY_URL=socks5://user:pass@10.0.0.1:1080
+
+# Druga instancja tego samego typu, z własnym proxy
+OPENAI_EU_API_KEY=sk-...
+OPENAI_EU_PROXY_URL=http://egress-eu.internal:3128
+
+# Modele lokalne łączą się bezpośrednio: bez proxy_url
+OLLAMA_BASE_URL=http://localhost:11434
+```
+
+Albo w `config.yaml`:
+
+```yaml
+providers:
+  openai:
+    type: openai
+    api_key: "${OPENAI_API_KEY}"
+    proxy_url: "${OPENAI_PROXY_URL}"
+  anthropic:
+    type: anthropic
+    api_key: "${ANTHROPIC_API_KEY}"
+    proxy_url: "http://egress.internal:3128"
+```
+
+To samo ustawienie to pole **Outbound proxy URL** w edytorze providera w dashboardzie,
+wśród pól zaawansowanych. Po zapisaniu hasło jest maskowane; edycja innego pola
+ponownie wysyła zamaskowaną wartość, a gateway zachowuje zapisaną.
+
+## Osobne proxy dla każdego klucza API
+
+Provider z [kilkoma kluczami API](/pl/providers/key-rotation) wysyła każdy klucz
+przez to samo proxy. Nadaj kluczowi własne proxy, gdy klucze należą do różnych
+kont, z których każde musi wychodzić z własnego adresu, na przykład dwa konta
+z osobnymi allowlistami IP. Jeden provider obsługuje wtedy wszystkie konta,
+z jedną listą modeli i jednym zestawem budżetów.
+
+W `config.yaml` zapisz `proxy_url` jako listę zamiast jednego URL-a. Podaje ona
+proxy w kolejności `api_keys`:
+
+```yaml
+providers:
+  groq:
+    type: groq
+    api_keys:
+      - "${GROQ_ACCOUNT_A_KEY}"
+      - "${GROQ_ACCOUNT_B_KEY}"
+    proxy_url:
+      - "socks5://user:pass@10.0.0.1:1080"
+      - "socks5://user:pass@10.0.0.2:1080"
+```
+
+W zmiennych środowiskowych `<PROVIDER>_PROXY_URL_<n>` to proxy klucza
+`<PROVIDER>_API_KEY_<n>`. Slot 1 to także nienumerowany `<PROVIDER>_API_KEY`,
+chyba że ustawiono również `<PROVIDER>_API_KEY_1`:
+
+```bash
+GROQ_API_KEY_1=gsk-account-a
+GROQ_PROXY_URL_1=socks5://user:pass@10.0.0.1:1080
+GROQ_API_KEY_2=gsk-account-b
+GROQ_PROXY_URL_2=socks5://user:pass@10.0.0.2:1080
+```
+
+- Jeden URL to proxy wszystkich kluczy; lista to jedno proxy na klucz, także
+  gdy zawiera tylko jeden wpis. Zostaw wpis pusty (`""`) dla klucza bez
+  własnego proxy. Lista odpowiada pozycjom `api_keys`, więc wpisz wszystkie
+  klucze tam, a nie w `api_key`.
+- Klucz bez własnego proxy używa `<PROVIDER>_PROXY_URL`, gdy jest ustawiona,
+  a potem ustawień proxy całego gatewaya.
+- Każdy request wychodzi przez proxy klucza, z którym jest wysyłany, także
+  wykrywanie modeli.
+- Request, którego klucz został wymieniony w trakcie wysyłania, kończy się
+  błędem, zamiast wyjść przez proxy innego konta.
+- Embeddingi semantic cache i wbudowane serwery MCP providera są wysyłane poza
+  własnymi połączeniami providera: używają ustawień proxy całego gatewaya, a nie
+  `proxy_url` ani proxy klucza. GoModel loguje ostrzeżenie przy starcie, gdy
+  taki provider ma proxy.
+- Nieprawidłowy URL proxy powoduje pominięcie providera przy starcie, tak jak
+  nieprawidłowy `proxy_url`. Tak samo działa proxy zapisane jako `${VAR}`, gdy
+  `VAR` nie jest ustawiona: klucz nigdy nie wychodzi bez swojego proxy.
+- Więcej proxy niż kluczy, `<PROVIDER>_PROXY_URL_<n>` bez klucza w slocie
+  `<n>` albo jeden klucz podany dwa razy z dwoma różnymi proxy zatrzymuje
+  start.
+- Klucze ze środowiska zastępują klucze z `config.yaml`. Proxy ustawione
+  w `config.yaml` zostaje przy swoim kluczu, gdy środowisko dostarcza ten sam
+  klucz, a start zatrzymuje się, gdy go nie dostarcza.
+
+Dla providera zapisanego w dashboardzie przełącz pole **Adres URL proxy
+wychodzącego** wśród pól zaawansowanych edytora providera na **Osobno dla
+każdego klucza API**: pokazuje ono wtedy jeden wiersz na każdy klucz API.
+Przełącznik pojawia się, gdy provider ma kilka kluczy.
+
+## Obsługiwane proxy
+
+| Schemat | Typ proxy |
+| --- | --- |
+| `http://` | Proxy HTTP CONNECT (upstreamy HTTPS są tunelowane) |
+| `https://` | Proxy HTTP CONNECT osiągane przez TLS |
+| `socks5://` | SOCKS5, z opcjonalnym uwierzytelnianiem `user:pass@` |
+| `socks5h://` | To samo co `socks5://` |
+
+Nazwy hostów są zawsze rozwiązywane na proxy, więc `socks5://` i `socks5h://`
+działają identycznie. URL składa się ze schematu, hosta, opcjonalnego portu
+(domyślnie 80, 443 lub 1080) i opcjonalnych danych uwierzytelniających: ścieżka,
+query lub fragment są odrzucane przy starcie i w dashboardzie.
+
+## Zasady
+
+- `proxy_url` providera dotyczy tego, co ten provider wysyła własnymi
+  połączeniami: wykrywania modeli, inferencji, streamingu, realtime (również
+  WebRTC), plików i batchy. Embeddingi semantic cache i wbudowane serwery MCP
+  używają zamiast tego ustawień proxy całego gatewaya, z ostrzeżeniem przy
+  starcie, gdy provider ma proxy.
+- Provider z `proxy_url` ignoruje `HTTP_PROXY`, `HTTPS_PROXY` i `NO_PROXY`.
+  Provider bez niego zachowuje zachowanie obowiązujące dla całego procesu.
+- Nieprawidłowy `proxy_url` to błąd konfiguracji: provider jest pomijany przy
+  starcie z wpisem w logu podającym jego nazwę, a dashboard odrzuca zapis.
+- Dane uwierzytelniające proxy nigdy nie trafiają do logów. Admin API i status
+  providera pokazują URL z hasłem zastąpionym przez `xxxxx`.
+- Połączenia są poolowane per provider, więc każdy provider utrzymuje własne
+  połączenia keep-alive do swojego proxy.
+
+## Weryfikacja
+
+Endpoint statusu providerów raportuje zamaskowane proxy dla każdego providera,
+jako listę z jednym wpisem na klucz API, gdy którykolwiek klucz ma własne:
+
+```bash
+curl -s -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  http://localhost:8080/admin/providers/status | jq '.providers[] | {name, proxy_url: .config.proxy_url}'
+```
+
+Następnie wyślij jeden request i potwierdź, że pojawia się w logu dostępu proxy,
+a z własnego adresu IP gatewaya nic nie trafia do providera.
+
+<Note>
+  Pule proxy z health checkami, automatyczny failover między proxy i reguły
+  przypisania obejmujące wielu providerów naraz to
+  [funkcja GoModel Pro](/pl/pro/egress).
+</Note>

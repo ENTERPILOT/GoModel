@@ -1,0 +1,48 @@
+---
+title: "ComfyUI z GoModel"
+sidebarTitle: "ComfyUI"
+description: "Kieruj nody LLM i vision w ComfyUI przez GoModel, aby uzyskać jeden punkt dostępu do dostawców, logi i kontrolę kosztów."
+icon: "workflow"
+keywords: ["ComfyUI", "comfy", "comfyui", "OpenAI-compatible", "nody LLM", "VLM", "generowanie obrazów", "base URL"]
+---
+
+Wbudowane nody OpenAI w ComfyUI nie udostępniają własnego adresu bazowego, więc najprostszą konfiguracją jest instalacja pakietu **OpenAI API** (`hekmon/comfyui-openai-api`) i wskazanie go na GoModel. Klucze API nie trafiają wtedy do plików JSON z workflow, a zapytania mogą trafiać do dowolnego dostawcy w GoModel.
+
+Przepływ: `Node ComfyUI -> GoModel /v1 -> OpenAI / Anthropic / Gemini / modele lokalne`
+
+## 1. Uruchom GoModel
+
+Uruchom GoModel z kluczem bramy i co najmniej jednym dostawcą:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e OPENAI_API_KEY="sk-..." \
+  enterpilot/gomodel
+```
+
+## 2. Zainstaluj `comfyui-openai-api` i ustaw `OPENAI_API_KEY`
+
+1. W ComfyUI otwórz **Manager -> Custom Nodes Manager**, wyszukaj **OpenAI API** (`hekmon/comfyui-openai-api`), zainstaluj pakiet i zatrzymaj ComfyUI.
+2. Przed ponownym uruchomieniem ComfyUI ustaw klucz GoModel w zmiennej `OPENAI_API_KEY` w środowisku serwera ComfyUI (w Dockerze przez `-e OPENAI_API_KEY=change-me` lub `environment:` w Compose; `comfyui-openai-api` celowo czyta klucz ze zmiennej środowiskowej zamiast z workflow):
+
+```bash
+export OPENAI_API_KEY="change-me"
+```
+
+## 3. Skonfiguruj nody
+
+1. Dodaj **OpenAI API - Client** i ustaw **Base URL** na `http://localhost:8080/v1`. Jeśli ComfyUI działa w Dockerze, umieść oba kontenery we wspólnej sieci Dockera i użyj `http://gomodel:8080/v1` (kontener na Linuksie nie osiągnie portu hosta związanego wyłącznie z `127.0.0.1`).
+2. Dodaj **OpenAI API - Chat Completion**, połącz klienta z wejściem **API Client**, ustaw **Model** na model obsługujący czat z `GET /v1/models` (np. `openai/gpt-4.1-mini` lub `anthropic/claude-sonnet-4-6`) i wpisz **Prompt**.
+3. Połącz **Response** z **Preview Any** i uruchom workflow.
+
+<Tip>
+  Utwórz dedykowany klucz API GoModel dla ComfyUI przypisany do własnego [user path](/pl/features/user-path), aby zastosować [budżet](/pl/features/budgets) i [limit zapytań](/pl/features/rate-limits). Workflow wsadowe potrafią wysłać dziesiątki promptów w jednym uruchomieniu.
+</Tip>
+
+## 4. Zweryfikuj ruch
+
+Sprawdź zapytanie w panelu GoModel pod adresem `http://localhost:8080/admin/dashboard/requests`.
+
+Jeśli potrzebujesz także nodów do generowania obrazów lub mowy z własnym Base URL, użyj `ComfyUI-AI-CustomURL` (`bowtiedbluefin/ComfyUI-AI-CustomURL`) i sprawdź [Images API](/pl/advanced/images-api).

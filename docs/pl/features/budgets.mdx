@@ -1,0 +1,908 @@
+---
+title: "Budżety"
+description: "Ustawiaj limity wydatków dla ścieżki użytkownika, etykiety requestu lub providera i egzekwuj je za pomocą kontrolki budżetu w workflow."
+icon: "wallet"
+keywords: ["budżety", "budgets", "limity wydatków", "spend limits", "kontrola kosztów", "cost controls", "ścieżka użytkownika", "user path", "etykiety", "labels", "providerzy", "providers"]
+---
+
+## Przegląd
+
+Budżety pozwalają ustawić limity wydatków dla poddrzewa `user_path`, [etykiety](/pl/features/labelling)
+requestu lub providera. GoModel ocenia je na podstawie śledzonych rekordów kosztów użycia
+i blokuje pasujące requesty, gdy limit został już wyczerpany.
+
+Każdy budżet ma **scope**, który określa, co ogranicza:
+
+| Scope       | Podmiot                            | Dopasowuje                                           |
+| ----------- | ---------------------------------- | ---------------------------------------------------- |
+| `user_path` | Ścieżka użytkownika (`/team/alpha`) | Tę ścieżkę i każdą ścieżkę poniżej niej              |
+| `label`     | Etykieta (`Mobile-App-iOS`)         | Każdy request z tą etykietą                          |
+| `provider`  | Nazwa providera (`openai-prod`)     | Każdy request kierowany do tej instancji providera   |
+
+Używaj budżetów, gdy potrzebujesz limitów takich jak:
+
+- `/team/alpha` może wydać `$10` dziennie
+- `/team/alpha` może wydać `$50` tygodniowo
+- `/` ma globalny limit miesięczny
+- wszystko z etykietą `Mobile-App-iOS` może wydać `$500` miesięcznie
+- provider `openai-prod` może wydać `$100` dziennie, łącznie dla wszystkich użytkowników
+
+<Info>
+  Egzekwowanie budżetów działa tylko wtedy, gdy budżety są włączone globalnie, a aktywny
+  workflow ma włączony Budget. Kontrolka Budget w workflow jest domyślnie włączona,
+  gdy globalna funkcja budżetów jest włączona.
+</Info>
+
+Budżety są limitami miękkimi. Request jest dopuszczany na starcie na podstawie
+już zapisanych wydatków, a cel failover, który przekroczył swój budżet, jest
+pomijany. Użycie jest zapisywane partiami, co
+`USAGE_FLUSH_INTERVAL` (domyślnie 5 s) albo co 100 wpisów, więc budżet nie widzi
+jeszcze requestów z partii, która jest właśnie zbierana, ani requestów wciąż
+trwających, takich jak długie streamy. Te requesty kończą się, a ich wydatki
+liczą się do budżetu po zapisaniu, według podstawy kosztu budżetu i zasad dla
+[providerów nierozliczanych](#providerzy-nierozliczani). To, jak daleko wydatki
+mogą przekroczyć limit, zależy od ruchu i długości requestów, i rośnie, gdy
+zapisy do magazynu są wolne, więc zostaw zapas, gdy budżet jest limitem
+kredytowym klienta. Wpisy użycia, które nigdy nie zostają zapisane, bo bufor
+(`USAGE_BUFFER_SIZE`) jest pełny albo zapis się nie powiódł, są logowane i
+liczone w `gomodel_usage_entries_dropped_total`, i nigdy nie trafiają do
+budżetu.
+
+Stream, z którym klient rozłączy się przed ostatnim zdarzeniem providera,
+również nie zapisuje użycia, bo to zdarzenie je przekazuje, więc jego koszt
+nigdy nie trafia do budżetu. Ustaw `USAGE_STREAM_DISCONNECT_GRACE` (domyślnie
+`0`, wyłączone), aby kontynuować odczyt tłumaczonych streamów czatu i Responses
+przez maksymalnie tyle sekund po rozłączeniu klienta: provider generuje dalej,
+a użycie zostaje zapisane, jeśli provider prześle je przed upływem tego czasu.
+Trasy passthrough (`/p/{provider}/...`) nie są objęte.
+
+## Włącz budżety
+
+Budżety są domyślnie włączone:
+
+```env
+BUDGETS_ENABLED=true
+```
+
+Budżety zależą od śledzenia użycia, ponieważ wydatki są wyliczane z rekordów kosztów
+użycia:
+
+```env
+USAGE_ENABLED=true
+```
+
+Jeśli śledzenie użycia jest wyłączone, GoModel uruchamia się z wyłączonym zarządzaniem
+budżetami i zapisuje ostrzeżenie w logach.
+
+## Utwórz budżety
+
+Budżety możesz tworzyć w dashboardzie:
+
+```text
+Budgets -> Create Budget
+```
+
+<img
+  src="/features/budgets.png"
+  alt="Strona Budgets w dashboardzie GoModel z listą miesięcznych, tygodniowych i dziennych budżetów dla ścieżek użytkownika, z paskami wydatków i pozostałymi kwotami"
+  style={{ width: "100%", maxWidth: "1280px", height: "auto" }}
+  className="rounded-lg"
+/>
+
+W formularzu ustaw **scope**, **subject** (ścieżkę użytkownika, etykietę lub providera),
+**period** oraz **amount**. Każdy wiersz na stronie Budgets pokazuje wtedy wydatki jako
+procent limitu, wydaną kwotę w porównaniu z limitem oraz pozostałe saldo dla bieżącego
+okresu. Budżety etykiet i providerów mają obok okresu znacznik `label` lub
+`provider`. Budżety utworzone w dashboardzie są oznaczone jako `manual`. Budżety
+wczytane z YAML lub zmiennych środowiskowych są oznaczone jako `config`.
+
+Budżety możesz też zainicjować z YAML:
+
+```yaml
+budgets:
+  enabled: true
+  user_paths:
+    - path: "/team/alpha"
+      limits:
+        - period: "daily"
+          amount: 10.00
+        - period: "weekly"
+          amount: 50.00
+    - path: "/customers"
+      # GoModel Pro: wymaga uprawnienia licencyjnego quota_templates.
+      per_child: true
+      limits:
+        - period: "daily"
+          amount: 5.00
+    - path: "/"
+      limits:
+        - period: "monthly"
+          amount: 500.00
+  labels:
+    - label: "Mobile-App-iOS"
+      limits:
+        - period: "monthly"
+          amount: 500.00
+  providers:
+    - name: "openai-prod"
+      limits:
+        - period: "daily"
+          amount: 100.00
+```
+
+Albo użyj zmiennych środowiskowych:
+
+```env
+SET_BUDGET_TEAM__ALPHA="daily=10,weekly=50"
+SET_BUDGET_="monthly=500"
+# GoModel Pro (uprawnienie licencyjne quota_templates):
+SET_BUDGET_CUSTOMERS='[{"period":"daily","amount":5,"per_child":true}]'
+SET_PROVIDER_BUDGET_OPENAI_PROD="daily=100"
+```
+
+Sufiks po `SET_BUDGET_` staje się ścieżką użytkownika. Między segmentami ścieżki używaj
+podwójnych podkreśleń (`__`); pojedyncze podkreślenia pozostają częścią segmentu:
+
+- `SET_BUDGET_TEAM__ALPHA` -> `/team/alpha`
+- `SET_BUDGET_USER_123` -> `/user_123`
+- `SET_BUDGET_` -> `/`
+
+Nie ma sposobu na zapisanie dosłownego podwójnego podkreślenia wewnątrz segmentu
+ścieżki. Dla ścieżek, które wymagają segmentu z `__`, użyj YAML lub dashboardu.
+
+Budżety providerów mają własny prefiks, `SET_PROVIDER_BUDGET_<NAME>`, podobnie jak
+`SET_PROVIDER_RATE_LIMIT_<NAME>`. Podkreślenia w sufiksie zamieniają się w myślniki, więc
+`SET_PROVIDER_BUDGET_OPENAI_PROD` ogranicza providera `openai-prod`.
+
+<Note>
+  Budżety etykiet nie mają formy zmiennej środowiskowej. Etykiety są dopasowywane
+  dosłownie, łącznie z wielkością liter, i mogą zawierać znaki, których nie da się
+  wyrazić w nazwach zmiennych środowiskowych. Zadeklaruj je w `budgets.labels` w YAML
+  albo utwórz w dashboardzie lub przez Admin API.
+</Note>
+
+Obsługiwane standardowe okresy:
+
+| Okres     | Sekundy   |
+| --------- | --------- |
+| `hourly`  | `3600`    |
+| `daily`   | `86400`   |
+| `weekly`  | `604800`  |
+| `monthly` | `2592000` |
+
+Kolumna Sekundy to wewnętrzny identyfikator okresu. Standardowe okresy korzystają
+ze skonfigurowanej logiki punktów resetu; na przykład `monthly` jest przechowywany jako
+`2592000`, ale resetuje się według punktów miesiąca kalendarzowego i przycina dzień resetu
+w krótszych miesiącach. Tylko niestandardowe wartości `period_seconds` działają jako
+okna o stałej liczbie sekund.
+
+Dla niestandardowych okien ustaw `period_seconds` w YAML:
+
+```yaml
+budgets:
+  user_paths:
+    - path: "/team/alpha"
+      limits:
+        - period_seconds: 7200
+          amount: 5.00
+```
+
+## Jak działa dopasowywanie
+
+Ścieżki budżetów dotyczą skonfigurowanej ścieżki i jej potomków:
+
+- ścieżka budżetu `/team`
+- ścieżka requestu `/team/app`
+- wynik: budżet obowiązuje
+
+Ścieżki równoległe nie pasują:
+
+- ścieżka budżetu `/team`
+- ścieżka requestu `/team-alpha`
+- wynik: budżet nie obowiązuje
+
+Budżety etykiet dopasowują etykietę dokładnie, bez poddrzew i bez ignorowania wielkości liter:
+
+- etykieta budżetu `Mobile-App-iOS`
+- etykiety requestu `["Mobile-App-iOS", "prod"]`
+- wynik: budżet obowiązuje
+
+- etykieta budżetu `Mobile-App-iOS`
+- etykiety requestu `["mobile-app-ios"]`
+- wynik: budżet nie obowiązuje
+
+Etykiety pochodzą z reguł tagowania, z etykiet przypisanych do zarządzanego klucza API,
+który uwierzytelnił request, oraz z tagów LiteLLM wysyłanych przez klienta;
+zobacz [Etykietowanie](/pl/features/labelling). Request z kilkoma etykietami jest
+obciążany w każdym pasującym budżecie etykiety. Tagi LiteLLM wybiera klient, więc
+ustaw `LITELLM_TAGS_ENABLED=false`, gdy klient nie może obciążać budżetu etykiety
+innego zespołu.
+
+Budżety providerów dopasowują skonfigurowaną instancję providera, która obsługuje
+request, bez rozróżniania wielkości liter. Budżet providera ogranicza łączne wydatki
+tego providera dla wszystkich ścieżek użytkowników i etykiet; nie zawęża budżetu
+ścieżki użytkownika ani etykiety. Requesty, których provider nie jest znany w momencie
+przyjęcia, np. zgłoszenia batchy i wywołania MCP, nie są sprawdzane względem budżetów
+providerów.
+
+Jeśli do requestu pasuje kilka budżetów, GoModel sprawdza wszystkie pasujące limity
+w jednym zapytaniu. Request jest odrzucany, jeśli którykolwiek pasujący limit jest wyczerpany.
+
+### Providerzy nierozliczani
+
+Provider skonfigurowany z `billable: false` obsługuje requesty, za których koszt
+wywołujący nie jest ci winien – zwykle własny klucz API klienta zarejestrowany
+jako osobna instancja providera. Budżety ścieżek użytkowników i etykiet ani nie
+blokują requestu kierowanego do takiego providera, ani nie liczą jego wydatków,
+na żadnej z podstaw kosztu. Budżety providerów nadal go obejmują: na koszcie
+providera liczą jego użycie w całości, a budżet providera na koszcie
+rozliczeniowym widzi jego koszt rozliczeniowy równy `0`. Użycie jest śledzone
+i wyceniane jak zwykle, a każdy wiersz zapisuje `billable: false`; flaga jest
+utrwalana w chwili zapisu wiersza, więc jej późniejsza zmiana nie przepisuje
+wcześniejszych wydatków.
+
+Na przykład platforma pozwala użytkownikom korzystać z własnego klucza OpenAI,
+a jednocześnie oferuje twoje hostowane modele. Zarejestruj klucz użytkownika
+jako osobnego providera, oznacz go jako nierozliczany i nałóż budżet na ścieżkę
+użytkownika: budżet ogranicza wtedy tylko hostowane modele, a użycie OpenAI
+przez użytkownika pozostaje widoczne w raportach użycia i w `GET /v1/usage`.
+
+```bash
+curl -X PUT http://localhost:8080/admin/provider-credentials \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "openai-u123", "type": "openai", "api_keys": ["sk-..."], "billable": false}'
+```
+
+```yaml
+budgets:
+  user_paths:
+    - path: "/users/u123"
+      limits:
+        - period: "monthly"
+          amount: 20.00
+```
+
+Powiąż klucz API użytkownika ze ścieżką `/users/u123`. Requesty do
+`openai-u123/...` nie są sprawdzane względem budżetu i nic do niego nie dodają;
+requesty do twojego hostowanego providera – tak. W `config.yaml` to samo
+ustawienie to `providers.<name>.billable: false`, a w środowisku
+`<PROVIDER>[_SUFFIX]_BILLABLE=false`; zobacz
+[Śledzenie kosztów](/pl/features/cost-tracking#narzuty-i-koszt-rozliczeniowy),
+aby dowiedzieć się, jak rozliczane jest użycie nierozliczane.
+
+### Budżety providerów i failover
+
+Gdy budżet providera jest wyczerpany, a request ma cele
+[failoveru](/pl/features/failover), GoModel pomija wyczerpanego providera
+i próbuje celów failoveru zamiast odrzucać request. Failover pomija także każdy
+cel, którego własny budżet providera jest wyczerpany. Jeśli nie zostaje żaden cel,
+klient otrzymuje pierwotny błąd `budget_exceeded`. Budżety ścieżek użytkowników
+i etykiet zawsze odrzucają request: zmiana providera nie może ich odciążyć.
+
+Jedynym wyjątkiem jest request przyjęty na providerze nierozliczanym, dla
+którego budżety ścieżek użytkowników i etykiet nie były sprawdzane. Gdy
+przechodzi w failoverze na rozliczany cel, failover sprawdza te budżety dla
+tego celu i pomija go, jeśli któryś jest wyczerpany, więc własny klucz klienta
+nigdy nie otwiera drogi do obejścia jego budżetu na twoich providerach.
+
+### Dynamiczne budżety dla każdego potomka
+
+<Info>
+  Dynamiczne budżety dla każdego potomka są dostępne w GoModel Pro i wymagają
+  uprawnienia licencyjnego `quota_templates`. Bez niego zapisy przez Admin API są
+  odrzucane z 403 `quota_templates_not_entitled`, a `per_child: true`
+  w konfiguracji przerywa uruchamianie – GoModel nigdy nie przechodzi po cichu na
+  jeden wspólny budżet poddrzewa, ponieważ zmieniłoby to semantykę egzekwowania.
+</Info>
+
+Ustaw `per_child: true` we wpisie ścieżki użytkownika, gdy jego limit ma być szablonem
+dla bezpośrednich potomków, a nie jednym wspólnym budżetem poddrzewa. Dla szablonu
+na `/customers`:
+
+- `/customers/alice` i `/customers/alice/app` wydają z budżetu Alice
+- `/customers/bob` wydaje z niezależnego budżetu Boba
+- samo `/customers` nie pasuje do szablonu, ponieważ nie ma potomka
+
+Dashboard pokazuje definicję jako szablon `per child` zamiast wymyślać zagregowaną
+wartość użycia. Użyj `GET /v1/usage` z efektywną ścieżką użytkownika potomka, aby
+sprawdzić rozwiązany budżet tego potomka. Zresetowanie szablonu rozpoczyna nowy
+okres dla wszystkich jego potomków.
+
+## Budżety na koszcie rozliczeniowym (GoModel Pro)
+
+<Info>
+  Budżety na koszcie rozliczeniowym wymagają licencji GoModel Pro z uprawnieniem
+  `billing` oraz `PRICING_MARKUPS_ENABLED=true`. Bez nich API administracyjne
+  odrzuca zapisy z `"cost_basis": "billed"` (403 `billed_budgets_not_entitled`
+  albo 400 `billed_budgets_markups_disabled`, gdy narzuty są wyłączone), a
+  budżet rozliczeniowy w bieżącej konfiguracji przerywa start. Zapisany już
+  budżet rozliczeniowy (utworzony w dashboardzie albo przez wcześniejszą
+  konfigurację) nigdy nie blokuje startu: dopóki brakuje uprawnienia lub
+  narzutów, GoModel raz loguje ostrzeżenie i egzekwuje go na koszcie providera,
+  więc limit nadal obowiązuje. Pozostaje zapisany jako rozliczeniowy: zmiana
+  kwoty w dashboardzie albo z `"cost_basis": "billed"` go zachowuje, a gdy
+  uprawnienie i narzuty wrócą, znowu ogranicza koszt rozliczony.
+</Info>
+
+Domyślnie budżet ogranicza koszt providera: to, co płacisz upstream za requesty
+spoza cache. Ustaw `cost_basis: billed`, aby zamiast tego ograniczyć to, czym
+obciążany jest wywołujący — koszt providera plus
+[narzut](/pl/features/cost-tracking). Używaj tego, gdy budżet jest limitem
+kredytowym klienta.
+
+```yaml
+budgets:
+  labels:
+    - label: "customer-acme"
+      limits:
+        - period: "monthly"
+          amount: 500.00
+          cost_basis: "billed"
+```
+
+```bash
+curl -X PUT http://localhost:8080/admin/budgets \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope": "label",
+    "subject": "customer-acme",
+    "cost_basis": "billed",
+    "budget_key": { "period": "monthly" },
+    "amount": 500.00
+  }'
+```
+
+Budżet rozliczeniowy:
+
+- sumuje `billed_cost`, łącznie z rozliczonymi cache hitami w response cache.
+  Przy `PRICING_BILL_CACHE_HITS=false` cache hity są rozliczane na `0` i nic nie
+  dodają.
+- liczy użycie zapisane bez kosztu rozliczeniowego (sprzed włączenia narzutów)
+  po koszcie providera, więc włączenie narzutów w trakcie okresu nigdy nie
+  zaniża wydatków.
+- obejmuje też cache hity: dopóki cache hity są rozliczane, wyczerpany budżet
+  rozliczeniowy ścieżki użytkownika lub labela odrzuca request, zanim
+  odpowiedź z cache zostanie zwrócona. Budżety na koszcie providera nigdy nie
+  liczą cache hitów, a budżety providerów ich nie dotyczą, bo hit nie trafia do
+  żadnego providera. Hit na modelu
+  [providera nierozliczanego](#providerzy-nierozliczani) jest mimo to
+  przyjmowany, tak jak przyjęty zostałby sam request.
+- na providerze nadal wlicza do wydatków rozliczone cache hity jego modeli. Ustaw
+  `BUDGETS_PROVIDER_BILLED_CACHE_HITS=false` (`budgets.provider_billed_cache_hits`),
+  aby limitować tylko to, co rozliczono za requesty obsłużone przez providera.
+
+`cost_basis` przyjmuje wartość `provider` (domyślnie) albo `billed`. To atrybut,
+nie część klucza budżetu: zakres, podmiot i okres wyznaczają jeden budżet na
+jednej z dwóch podstaw, a zmiana podstawy zachowuje bieżący okres. `PUT` bez
+`cost_basis` ustawia `provider`; istniejące budżety nadal ograniczają koszt
+providera. `GET /admin/budgets` i `GET /v1/usage` zwracają zapisany `cost_basis` każdego
+budżetu i `enforced_cost_basis`, czyli podstawę, na której liczone jest
+`spent`. Różnią się tylko dla budżetu rozliczeniowego egzekwowanego na koszcie
+providera. W dashboardzie formularz budżetu pokazuje wybór **Podstawa kosztu**,
+gdy uprawnienie i narzuty są włączone, budżety rozliczeniowe mają chip
+`rozliczany`, a budżet rozliczeniowy egzekwowany na koszcie providera ma chip
+`rozliczany · na koszcie dostawcy`.
+
+## Egzekwowanie w workflow
+
+Aktywny workflow decyduje, czy dla requestu są wykonywane sprawdzenia budżetu.
+
+W payloadzie workflow:
+
+```json
+{
+  "schema_version": 1,
+  "features": {
+    "budget": true,
+    "cache": true,
+    "request_logs": true,
+    "usage": true,
+    "guardrails": true,
+    "failover": true
+  }
+}
+```
+
+Używaj workflow z zakresem, aby włączać lub wyłączać egzekwowanie budżetów dla
+providera, modelu lub poddrzewa `user_path`. Kolejność dopasowywania opisuje strona
+[Workflows](/pl/advanced/workflows).
+
+<Note>
+  Cache hity odpowiedzi mogą zwrócić wynik przed egzekwowaniem budżetu. Jeśli istnieje
+  odpowiedź w cache'u, GoModel może ją zwrócić bez dodatkowych kosztów u providera.
+</Note>
+
+## Okna resetu
+
+Punkty resetu budżetów konfiguruje się w dashboardzie w:
+
+```text
+Settings -> Budget Resets
+```
+
+Ustawienia resetu są obliczane w UTC.
+
+W przypadku budżetów miesięcznych, jeśli skonfigurowany dzień nie istnieje w danym
+miesiącu, reset następuje w ostatnim dniu tego miesiąca. Na przykład miesięczny
+dzień resetu `31` wypada 30 kwietnia oraz 28 lub 29 lutego.
+
+Edycja budżetu zmienia limit, ale nie resetuje bieżącego okresu. Użyj akcji Reset
+w wierszu, aby rozpocząć nowy okres dla jednego budżetu, lub
+`Settings -> Reset All Budgets`, aby zresetować wszystkie budżety.
+
+## Alerty
+
+Budżet odrzuca requesty, gdy zostanie wydany. Alerty informują wcześniej:
+każdy budżet ma progi, wyrażone jako procent kwoty, a GoModel wysyła alert,
+gdy wydatki osiągną któryś z nich.
+
+Alerty wymagają włączonych budżetów, a więc i śledzenia użycia
+(`BUDGETS_ENABLED` i `USAGE_ENABLED`, oba domyślnie włączone); w przeciwnym
+razie ustawienia `BUDGETS_ALERTS_*` nie są stosowane. Błędna wartość nadal
+przerywa start: liczba niecałkowita w `BUDGETS_ALERTS_INTERVAL`,
+`BUDGETS_ALERTS_WEBHOOK_TIMEOUT` lub `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` albo
+referencja do sekretu w `BUDGETS_ALERTS_THRESHOLDS`, jak dla każdej zmiennej
+czytanej jako liczba. Są też wyłączone, dopóki
+nie mają dokąd trafić: do webhooka albo do `ext.AlertSink` zarejestrowanego
+we własnym buildzie. Zadeklaruj webhook, a każdy budżet zacznie alarmować przy
+domyślnych progach 80% i 100%:
+
+```env
+BUDGETS_ALERTS_WEBHOOK_URL=https://alerts.example.com/gomodel
+BUDGETS_ALERTS_WEBHOOK_SECRET=${file:/run/secrets/alert_webhook_secret}
+```
+
+```yaml
+budgets:
+  alerts:
+    thresholds: [80, 100]
+    webhooks:
+      - url: "https://alerts.example.com/gomodel"
+        secret: "${env:ALERT_HOOK_SECRET}"
+```
+
+URL i sekret przyjmują [referencje do sekretów](/pl/advanced/secret-references).
+Zmienne środowiskowe deklarują jeden webhook i zastępują listę z YAML; kilka
+webhooków zadeklaruj w YAML.
+
+| Ustawienie (`budgets.alerts.`) | Zmienna środowiskowa                 | Domyślnie | Zmień, gdy                                                                  |
+| ------------------------------ | ------------------------------------ | --------- | --------------------------------------------------------------------------- |
+| `thresholds`                   | `BUDGETS_ALERTS_THRESHOLDS`          | `80,100`  | Chcesz wcześniejszego ostrzeżenia (`50,80,100`). Każda wartość to 1-100.    |
+| `interval`                     | `BUDGETS_ALERTS_INTERVAL`            | `60`      | Potrzebujesz alertów szybciej niż minutę po zapisaniu wydatków. Sekundy.    |
+| `webhooks`                     | `BUDGETS_ALERTS_WEBHOOK_URL`, `_SECRET` | _(brak)_ | Zawsze, chyba że własny build rejestruje `ext.AlertSink`: bez żadnego z nich nic nie jest oceniane. |
+| `webhook_timeout`              | `BUDGETS_ALERTS_WEBHOOK_TIMEOUT`     | `10`      | Twój odbiorca jest wolny. Sekundy na próbę.                                 |
+| `webhook_max_retries`          | `BUDGETS_ALERTS_WEBHOOK_MAX_RETRIES` | `3`       | `0`, aby nigdy nie ponawiać; najwyżej `10`.                                 |
+
+### Progi dla pojedynczego budżetu
+
+Budżet może mieć własne progi, które zastępują dla niego wartości domyślne.
+Ustaw **Alert Thresholds** w formularzu budżetu, `alert_thresholds` w Admin
+API albo w konfiguracji:
+
+```yaml
+budgets:
+  user_paths:
+    - path: "/team/alpha"
+      limits:
+        - period: "monthly"
+          amount: 500.00
+          alert_thresholds: [50, 75, 90]
+```
+
+```env
+SET_BUDGET_TEAM__ALPHA='[{"period":"monthly","amount":500,"alert_thresholds":[50,75,90]}]'
+```
+
+Pusta lista oznacza wartości domyślne. Strona Budgets pokazuje progi każdego
+budżetu, oznaczone jako `inactive`, dopóki nie skonfigurowano celu.
+
+### Kiedy alert jest wysyłany
+
+GoModel ocenia budżety w tle, co `interval` sekund, nigdy podczas obsługi
+requestu. Alert jest wysyłany raz dla każdej rewizji budżetu, okresu i progu:
+
+- Repliki współdzielące bazę danych wysyłają go łącznie raz: instancja
+  zapisuje alert w bazie przed jego dostarczeniem i wygrywa tylko pierwszy
+  zapis. Z SQLite każda instancja ma własną bazę i alarmuje samodzielnie.
+- Nowy okres albo [reset](#okna-resetu) zaczyna od nowa i może wysłać alert
+  ponownie. Tak samo zmiana kotwicy resetu w ustawieniach: okres jest
+  przeliczany od nowej kotwicy, a jego progi wysyłają alert, gdy wydatki w nim
+  je osiągną.
+- Zmiana kwoty albo podstawy kosztu budżetu, a także jego usunięcie i ponowne
+  utworzenie, to nowa rewizja budżetu, która ponownie uzbraja wszystkie progi
+  do końca okresu: podniesiony ze 100 do 1000 po alercie 80%, alarmuje znowu
+  przy 800. Każda taka zmiana to nowa rewizja, także powrót do wcześniejszej
+  kwoty: zmieniony ze 100 na 200 i z powrotem na 100, alarmuje znowu przy 80.
+  Sama edycja progów nie jest nową rewizją: próg, który już wysłał alert,
+  pozostaje wysłany, a nowy wysyła alert, gdy wydatki go osiągną.
+- Gdy między dwiema ocenami wydatki przekroczą kilka progów, każdy z nich
+  wysyła alert, od najniższego.
+- [Budżet dla każdego potomka](#dynamiczne-budżety-dla-każdego-potomka)
+  alarmuje osobno dla każdego potomka: każdy osiąga progi własnego budżetu,
+  na tych samych wydatkach, które liczy egzekwowanie, łącznie ze ścieżkami
+  poniżej potomka. Jedna ocena czyta 10 000 potomków o największych
+  wydatkach; pozostali nie są oceniani.
+- Wydatki są odczytywane z zapisanego zużycia, więc alert jest opóźniony
+  względem requestu, który go wywołał, o zapis zużycia
+  (`USAGE_FLUSH_INTERVAL`, 5 s) plus najwyżej jeden interwał.
+- Zakończony okres jest oceniany jeszcze przez dwa interwały plus 30 s, więc
+  próg osiągnięty w jego ostatnich chwilach nadal wywołuje alert. Taki alert
+  ma `period_end` wcześniejsze niż `timestamp`: budżet jest już w kolejnym
+  okresie. Budżet zapisany lub zresetowany po zakończeniu okresu nie jest dla
+  niego oceniany: liczy się każda zmiana, także samych progów, oraz restart w
+  przypadku budżetu zadeklarowanego w konfiguracji.
+
+Dostarczenie następuje najwyżej raz i nie jest gwarantowane. Zapis następuje
+przed dostarczeniem, a alert nigdy nie jest zgłaszany po raz drugi: gateway
+zatrzymany między jednym a drugim traci ten alert, a alert, którego nie udało
+się dostarczyć mimo ponowień, jest odrzucany: logowany i zliczany, a nie
+wysyłany później. Przy zamykaniu alerty w kolejce mają 5 s na dostarczenie;
+te, które nadal czekają, są porzucane, logowane i zliczane jako błędy
+dostarczenia.
+
+Odbiorca może mimo to zobaczyć ten sam alert dwa razy. Ponowienie powtarza
+`POST`, na który odpowiedź zaginęła w drodze powrotnej, z tym samym `id`, więc
+deduplikuj po `id`. Repliki bez wspólnej bazy, jak przy SQLite, liczą wydatki
+osobno i zgłaszają własne alerty, których `id` nie łączy.
+
+### Payload webhooka
+
+Każdy alert to jeden `POST` z treścią JSON:
+
+```json
+{
+  "schema_version": 1,
+  "type": "budget.threshold_reached",
+  "id": "bgt_5f0c2a9d41b7e3a86c1d02ef",
+  "timestamp": "2026-04-25T12:00:07Z",
+  "budget": {
+    "scope": "user_path",
+    "subject": "/customers",
+    "effective_subject": "/customers/alice",
+    "per_child": true,
+    "period_seconds": 86400,
+    "period": "daily",
+    "amount": 100,
+    "cost_basis": "provider",
+    "revision": "4MZ7Q2KXJ5T3WNBAG6RHV8YPDC"
+  },
+  "threshold_percent": 80,
+  "spent": 81.2,
+  "usage_ratio": 0.812,
+  "period_start": "2026-04-25T00:00:00Z",
+  "period_end": "2026-04-26T00:00:00Z",
+  "projected_spend": 162.4,
+  "projected_exhaustion_at": "2026-04-25T14:47:00Z"
+}
+```
+
+| Pole                       | Znaczenie                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `schema_version`           | `1`. Zmienia się tylko, gdy pole zostanie przemianowane, usunięte lub zmieni znaczenie.                |
+| `type`                     | `budget.threshold_reached`. Ignoruj nieznane typy: mogą dojść kolejne.                                 |
+| `id`                       | Identyfikuje alert; deduplikuj po nim. Zobacz niżej.                                                   |
+| `timestamp`                | Kiedy GoModel zgłosił alert (UTC).                                                                     |
+| `budget.scope`, `.subject` | Budżet: `user_path`, `label` albo `provider`, oraz jego podmiot.                                       |
+| `budget.effective_subject` | Dla kogo policzono wydatki: ścieżka potomka w budżecie dla każdego potomka, w innym razie podmiot.     |
+| `budget.period_seconds`, `.period` | Okres resetu i jego nazwa (`hourly`, `daily`, `weekly`, `monthly` albo `<n>s`).               |
+| `budget.amount`, `.cost_basis` | Limit oraz koszt, na którym mierzone jest `spent` (`provider` albo `billed`).                      |
+| `budget.revision`          | Nieprzezroczysta. Nowa przy każdej zmianie kwoty lub podstawy kosztu, także z powrotem na wcześniejszą wartość, i po ponownym utworzeniu; nie przy samej zmianie progów. |
+| `threshold_percent`        | Osiągnięty próg.                                                                                       |
+| `spent`, `usage_ratio`     | Wydatki w okresie w chwili zgłoszenia alertu oraz `spent / amount` (powyżej `1` po przekroczeniu).     |
+| `period_start`, `period_end` | Okres, do którego należy alert. Reset przesuwa `period_start` na czas resetu. `period_end` jest wcześniejsze niż `timestamp`, gdy okres właśnie się zakończył. |
+| `projected_spend`          | Zobacz [Prognoza wydatków](#prognoza-wydatków). Pomijane, gdy minęło zbyt mało okresu.                 |
+| `projected_exhaustion_at`  | Kiedy budżet wyczerpie się w obecnym tempie. Pomijane bez prognozy albo gdy budżet wystarczy na okres. |
+
+Dwa dostarczenia mają to samo `id` dokładnie wtedy, gdy są tym samym alertem:
+ten sam budżet (`scope`, `subject`, `effective_subject`, okres), ta sama
+`revision`, ten sam `period_start` i ten sam `threshold_percent`. Ponowienia
+i dostarczenia z innej repliki korzystającej z tej samej bazy używają go
+ponownie. Nowy okres, reset,
+przesunięta kotwica resetu albo nowa rewizja dają nowe `id`.
+
+Pola są wyłącznie dodawane. Każde dostarczenie niesie też te nagłówki:
+
+| Nagłówek              | Wartość                                                                  |
+| --------------------- | ------------------------------------------------------------------------ |
+| `X-GoModel-Event`     | `type` alertu                                                            |
+| `X-GoModel-Delivery`  | `id` alertu                                                              |
+| `X-GoModel-Signature` | `t=<sekundy Unix>,v1=<hex>`: czas próby oraz HMAC-SHA256 z `<t>.<surowa treść>` z kluczem `secret` webhooka. Wysyłany tylko, gdy ustawiono sekret. |
+
+Zweryfikuj podpis na surowej treści requestu, zanim ją sparsujesz, i odrzuć
+znacznik czasu odległy o więcej niż 5 minut od twojego zegara, aby zablokować
+powtórzenia. Każda próba jest podpisywana w chwili wysłania, więc ponowienia
+też przechodzą. Ignoruj pary inne niż `t` i `v1`: późniejszy schemat dojdzie
+jako `v2=` obok `v1`.
+
+```python
+import hashlib, hmac, time
+
+TOLERANCE = 300  # seconds
+
+def verified(secret: bytes, body: bytes, header: str) -> bool:
+    pairs = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+    t, signature = pairs.get("t", ""), pairs.get("v1", "")
+    if not t.isdigit() or abs(time.time() - int(t)) > TOLERANCE:
+        return False
+    expected = hmac.new(secret, t.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), signature.encode())
+```
+
+Odpowiedz dowolnym `2xx`. Błąd sieci, `408`, `429` albo `5xx` jest ponawiany
+do `webhook_max_retries` razy, z odstępami 1 s, 2 s, 4 s i tak dalej
+(najwyżej 30 s); żaden inny status nie jest ponawiany. Śledzone jest tylko
+`307` albo `308` do tego samego originu, bo powtarza `POST` z jego treścią;
+każde inne przekierowanie liczy się jako nieudane dostarczenie, więc
+skonfiguruj docelowy URL. Dostarczenia korzystają z wychodzącego proxy gatewaya
+(`HTTPS_PROXY`) i jego zaufania TLS (`http.tls`). Niedziałający webhook nie
+opóźnia oceny innych budżetów ani innego webhooka.
+
+Webhook to celowo generyczny JSON: GoModel nie formatuje wiadomości dla
+Slacka, Teams ani e-maila. Skieruj go na mały odbiornik albo narzędzie do
+automatyzacji, które to robi, albo we własnym buildzie zarejestruj
+`ext.AlertSink`, który otrzymuje te same zdarzenia, każde najwyżej raz i bez
+ponowień ze strony gatewaya. Sink tworzy klientów HTTP
+przez `ext.NewHTTPClient`, aby używać tego samego proxy i zaufania TLS, może
+implementować `ext.SharedStoreAware`, aby współdzielić stan między
+replikami, a zwalnia go build, który go zarejestrował, po zamknięciu
+gatewaya.
+
+Alertom towarzyszą dwa liczniki Prometheusa:
+`gomodel_budget_alerts_fired_total` (`scope`, `threshold`) oraz
+`gomodel_budget_alert_delivery_failures_total` (`destination`); zobacz
+[Metryki Prometheusa](/pl/guides/prometheus-metrics#alertowanie-o-niedostarczonych-alertach-budżetowych).
+
+## Prognoza wydatków
+
+`GET /admin/budgets` i strona Budgets pokazują, dokąd zmierza każdy budżet:
+
+- `projected_spend`: wydatki na koniec okresu, jeśli utrzyma się dotychczasowe
+  tempo, `spent / period_ratio`.
+- `projected_exhaustion_at`: kiedy budżet wyczerpie się w tym tempie. Obecne
+  tylko, gdy prognoza przekracza kwotę, a budżet nie jest jeszcze wydany.
+
+Prognoza jest liniowa, więc skok na początku okresu odczytuje jako tempo
+całego okresu. Dlatego oba pola są pomijane, dopóki nie minie 5% okresu (72
+minuty doby, około półtora dnia miesiąca). Po resecie okres trwa od resetu do
+swojego końca, więc 5% liczy się z tego krótszego okna: dzienny budżet
+zresetowany o 12:00 pokazuje oba pola od 12:36.
+Szablon dla każdego potomka nie ma prognozy, bo nie ma jednej sumy wydatków.
+
+## Admin API
+
+Zarządzanie budżetami jest dostępne także przez Admin API:
+
+<CodeGroup>
+
+```bash curl
+curl -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  http://localhost:8080/admin/budgets
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+budgets = client.get("/admin/budgets", cast_to=httpx.Response)
+
+print(budgets.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const budgets = await client.get("/admin/budgets");
+console.log(budgets);
+```
+
+</CodeGroup>
+
+Każdy budżet w odpowiedzi niesie swój status (`spent`, `remaining`,
+`usage_ratio`, `period_ratio`), [prognozę](#prognoza-wydatków)
+(`projected_spend`, `projected_exhaustion_at`) oraz własne `alert_thresholds`,
+jeśli je ma. Obiekt `alerts` na najwyższym poziomie informuje, czy alerty są
+włączone (`enabled`, istnieje cel), oraz podaje `default_thresholds`.
+
+Utwórz lub zaktualizuj budżet. Budżet jest identyfikowany przez `scope`, `subject`
+i okres; dla budżetów ścieżek użytkowników `user_path` jest akceptowane jako skrócony
+zapis podmiotu. `alert_thresholds` jest opcjonalne: `PUT` bez tego pola przywraca
+budżetowi progi domyślne.
+
+<CodeGroup>
+
+```bash curl
+curl -X PUT http://localhost:8080/admin/budgets \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope": "user_path",
+    "subject": "/team/alpha",
+    "per_child": false,
+    "budget_key": { "period": "daily" },
+    "amount": 10.00,
+    "alert_thresholds": [50, 90]
+  }'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+budget = client.put(
+    "/admin/budgets",
+    cast_to=httpx.Response,
+    body={
+        "scope": "user_path",
+        "subject": "/team/alpha",
+        "budget_key": {"period": "daily"},
+        "amount": 10.00,
+    },
+)
+
+print(budget.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const budget = await client.put("/admin/budgets", {
+  body: {
+    scope: "user_path",
+    subject: "/team/alpha",
+    budget_key: { period: "daily" },
+    amount: 10.0,
+  },
+});
+
+console.log(budget);
+```
+
+</CodeGroup>
+
+To samo wywołanie dla budżetu etykiety (dla budżetu providera użyj `"scope": "provider"`
+z nazwą providera jako podmiotem):
+
+<CodeGroup>
+
+```bash curl
+curl -X PUT http://localhost:8080/admin/budgets \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope": "label",
+    "subject": "Mobile-App-iOS",
+    "budget_key": { "period": "monthly" },
+    "amount": 500.00
+  }'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+budget = client.put(
+    "/admin/budgets",
+    cast_to=httpx.Response,
+    body={
+        "scope": "label",
+        "subject": "Mobile-App-iOS",
+        "budget_key": {"period": "monthly"},
+        "amount": 500.00,
+    },
+)
+
+print(budget.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const budget = await client.put("/admin/budgets", {
+  body: {
+    scope: "label",
+    subject: "Mobile-App-iOS",
+    budget_key: { period: "monthly" },
+    amount: 500.0,
+  },
+});
+
+console.log(budget);
+```
+
+</CodeGroup>
+
+Usuń budżet:
+
+<CodeGroup>
+
+```bash curl
+curl -X DELETE http://localhost:8080/admin/budgets \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope": "label",
+    "subject": "Mobile-App-iOS",
+    "budget_key": { "period": "monthly" }
+  }'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+deleted = client.delete(
+    "/admin/budgets",
+    cast_to=httpx.Response,
+    body={
+        "scope": "label",
+        "subject": "Mobile-App-iOS",
+        "budget_key": {"period": "monthly"},
+    },
+)
+
+print(deleted.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const deleted = await client.delete("/admin/budgets", {
+  body: {
+    scope: "label",
+    subject: "Mobile-App-iOS",
+    budget_key: { period: "monthly" },
+  },
+});
+
+console.log(deleted);
+```
+
+</CodeGroup>
+
+Listę endpointów znajdziesz na stronie [Admin Endpoints](/pl/advanced/admin-endpoints).

@@ -1,0 +1,550 @@
+---
+title: "Supported LLM Providers and How to Configure Them"
+sidebarTitle: "Overview"
+description: "Supported AI providers in GoModel and which ones have dedicated configuration guides."
+icon: "list"
+keywords: ["AI providers", "supported providers", "LLM providers", "provider list", "configure provider"]
+---
+
+GoModel routes OpenAI-compatible requests to many AI providers through one
+gateway. For most providers, setting the API key is the whole setup. The pages
+in this section exist for the ones whose setup is **not** purely "set an API
+key" — auth flows from cloud credentials, deployment-based URLs, region or
+project requirements, dual native + OpenAI-compatible API surfaces, or other
+quirks.
+
+## Configuring providers without env vars
+
+Every credential below (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...) can
+instead be set from the **Providers** page in the admin dashboard
+(`/admin/dashboard`) — no restart required. This is the easiest way to run
+GoModel with zero provider env vars: start the gateway with none configured
+(the catalog starts empty; the gateway still boots and serves the dashboard),
+then add providers from the UI. A provider added this way registers into the
+running gateway immediately.
+
+Providers declared via env vars or `config.yaml` always take precedence: a
+name configured either way is **read-only** in the dashboard (shown with a
+"Config" badge), the same rule GoModel already applies to MCP servers,
+virtual models, and rate limits. API keys and service-account secrets are
+masked (`***`) once saved — editing a provider re-sends `***` for anything you
+didn't change, and the gateway keeps the stored value. Disabling a provider
+(rather than deleting it) unregisters it from routing but keeps its
+configuration on file. The same multi-key rotation env vars support
+(`api_keys`, an ordered list) and the per-provider
+[outbound proxy](/providers/outbound-proxy) are available from the dashboard
+form.
+
+Every provider also carries a `billable` setting, on by default. Turn it off
+for a provider whose cost the caller does not owe you, such as a customer's
+own API key registered as its own provider instance: usage is still tracked
+and priced, but user-path and label budgets neither gate it nor count it, and
+with [markups](/features/cost-tracking#markups-and-billed-cost) enabled it is
+billed at zero. Set it with `providers.<name>.billable: false` in
+`config.yaml`, `<PROVIDER>[_SUFFIX]_BILLABLE=false` in the environment, the
+**Billable** checkbox under the dashboard form's advanced fields, or
+`"billable": false` on `PUT /admin/provider-credentials`. A non-empty
+`<PROVIDER>_BILLABLE` value that is not a boolean (such as `true`, `false`,
+`1`, `0`, `t`, `F`, or `TRUE`) refuses startup, so a typo never leaves a
+provider billable by accident; an empty value is ignored. See
+[Budgets](/features/budgets#non-billable-providers).
+
+## Supported providers
+
+Example model identifiers are illustrative and subject to change; consult
+provider catalogs for current models. Feature columns reflect gateway API
+support, not every individual model capability exposed by an upstream provider.
+
+| Provider | Credential | Example Model | Chat | `/responses` | Embed | Files | Batches | Passthru | Guide |
+| -------- | ---------- | ------------- | :--: | :----------: | :---: | :---: | :-----: | :------: | ----- |
+| OpenAI | `OPENAI_API_KEY` | `gpt-5.5` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| ChatGPT subscription | `CHATGPT_API_KEY` (Codex sign-in token) | `gpt-5.6-sol` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [ChatGPT subscription](/providers/chatgpt) |
+| GitHub Copilot | `GITHUB_COPILOT_API_KEY` (GitHub OAuth token) | `claude-sonnet-5.5` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [GitHub Copilot](/providers/github-copilot) |
+| Anthropic | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | [Anthropic](/providers/anthropic) |
+| Cohere | `COHERE_API_KEY` | `command-a-plus-05-2026` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Cohere](/providers/cohere) |
+| Google Gemini | `GEMINI_API_KEY` | `gemini-3.7-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | [Google Gemini](/providers/gemini) |
+| Google Vertex AI | `VERTEX_PROJECT` + `VERTEX_LOCATION` + GCP credentials | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Google Vertex AI](/providers/vertex) |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [DeepSeek](/providers/deepseek) |
+| DeepInfra | `DEEPINFRA_API_KEY` (`DEEPINFRA_BASE_URL` optional) | `Qwen/Qwen3-32B` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [DeepInfra](/providers/deepinfra) |
+| CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
+| Cortecs | `CORTECS_API_KEY` (`CORTECS_BASE_URL` optional) | `gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Cortecs API docs](https://docs.cortecs.ai) |
+| Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
+| Entrim | `ENTRIM_API_KEY` (`ENTRIM_BASE_URL` optional) | `zai-org/GLM-5.3-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Entrim API docs](https://docs.entrim.ai) |
+| NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
+| Fluence | `FLUENCE_API_KEY` (`FLUENCE_BASE_URL` optional) | `openai/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Fluence Inference docs](https://inference.fluence.cloud/docs) |
+| AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
+| Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
+| Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
+| Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` optional) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
+| Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` optional) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
+| Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` optional) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
+| OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
+| Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo chat parameters](https://kunavo.com/docs/chat#parameters) |
+| TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
+| Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
+| Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
+| Z.ai | `ZAI_API_KEY` (`ZAI_BASE_URL` optional) | `glm-5.1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
+| xAI (Grok) | `XAI_API_KEY` | `grok-4.6` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | [xAI (Grok)](/providers/xai) |
+| Alibaba Cloud Model Studio (Bailian) | `BAILIAN_API_KEY` (`BAILIAN_BASE_URL` optional) | `qwen3-max` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Alibaba Cloud Model Studio](/providers/bailian) |
+| MiniMax | `MINIMAX_API_KEY` (`MINIMAX_BASE_URL` optional) | `MiniMax-M3` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [MiniMax](/providers/minimax) |
+| Mistral AI | `MISTRAL_API_KEY` (`MISTRAL_BASE_URL` optional) | `mistral-large-latest` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Mistral AI](/providers/mistral) |
+| Xiaomi MiMo | `XIAOMI_API_KEY` (`XIAOMI_BASE_URL` optional) | `mimo-v2.5-pro` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Xiaomi MiMo](/providers/xiaomi) |
+| ElevenLabs (voice only) | `ELEVENLABS_API_KEY` (`ELEVENLABS_BASE_URL` optional) | `eleven_multilingual_v2` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | [ElevenLabs](/providers/elevenlabs) |
+| audio.cpp (audio only) | `AUDIOCPP_BASE_URL` (`AUDIOCPP_API_KEY` optional) | `pocket-tts` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | [audio.cpp](/providers/audiocpp) |
+| Jev / Kev (decisions only) | `JEV_API_KEY` (`JEV_BASE_URL` optional) | `jev-latest` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | [Jev](/providers/jev) |
+| OpenCode Go | `OPENCODE_GO_API_KEY` (`OPENCODE_GO_BASE_URL` optional) | `glm-5.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [OpenCode Go](/providers/opencode-go) |
+| CommandCode | `COMMANDCODE_API_KEY` (`COMMANDCODE_BASE_URL` optional) | `z-ai/glm-5.3-flash` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CommandCode](/providers/commandcode) |
+| Kimi Code | `KIMICODE_API_KEY` | `kimi-for-coding` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Kimi Code](/providers/kimicode) |
+| Hetzner (experimental) | `HETZNER_API_KEY` (`HETZNER_BASE_URL` optional) | `Qwen/Qwen3.6-35B-A3B-FP8` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Hetzner](/providers/hetzner) |
+| Azure OpenAI | `AZURE_API_KEY` + `AZURE_BASE_URL` (`AZURE_API_VERSION` optional) | `gpt-5` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [Azure OpenAI](/providers/azure) |
+| Oracle GenAI | `ORACLE_API_KEY` + `ORACLE_BASE_URL` | `openai.gpt-oss-120b` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Oracle GenAI](/providers/oracle) |
+| Ollama | `OLLAMA_BASE_URL` | `llama3.2` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Ollama](/providers/multiple-ollama) |
+| SGLang | `SGLANG_BASE_URL` (`SGLANG_API_KEY` optional) | `Qwen/Qwen2.5-0.5B-Instruct` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [SGLang](/providers/sglang) |
+| vLLM | `VLLM_BASE_URL` (`VLLM_API_KEY` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [vLLM](/providers/vllm) |
+| llama.cpp / LM Studio | `LLAMACPP_BASE_URL` (`LLAMACPP_API_KEY` optional) | `gemma-3-4b-it` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [llama.cpp](/providers/llamacpp) |
+| llm-d | `LLMD_BASE_URL` (`LLMD_API_KEY` optional) | `Qwen/Qwen2.5-0.5B-Instruct` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [llm-d](/providers/llmd) |
+| Amazon Bedrock | `BEDROCK_BASE_URL` (region or endpoint) + `BEDROCK_API_KEY` or AWS credentials | `anthropic.claude-3-5-haiku-20241022-v1:0` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Amazon Bedrock](/providers/bedrock) |
+| Amazon Bedrock Mantle | `BEDROCK_MANTLE_API_KEY` or AWS credentials | `openai.gpt-5.6-sol` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | [Bedrock Mantle](/providers/bedrock-mantle) |
+
+✅ Supported ❌ Unsupported
+
+## Provider notes
+
+- **OpenAI reasoning models** — for o-series and GPT-5 or later models
+  (including GPT-6), GoModel sends `max_tokens` as `max_completion_tokens` and
+  drops `temperature` and `top_p` unless `reasoning_effort` is `"none"` (the
+  only case these models accept them). OpenAI rejects `stop` for these models, so
+  GoModel cuts the output at the first stop sequence itself and reports it in
+  `stop_sequence`. A `reasoning_effort` the model does not accept moves to the
+  closest level it does (for example `minimal` becomes `low` from GPT-5.1 on,
+  and `max` becomes `xhigh`). From GPT-5.6 on, OpenAI accepts function tools on
+  Chat Completions only with `reasoning_effort: "none"`, so a tool request that
+  sets no effort gets `"none"`.
+- **OpenAI requests served through Responses** — some chat requests (Chat
+  Completions and `/v1/messages`) cannot be served by OpenAI's Chat
+  Completions: function tools with a reasoning effort on GPT-5.6+, any tool
+  call on GPT-6 Astra and GPT-6.1 (they reject `"none"`), tool results with
+  images or files (Chat Completions accepts them but the model never sees
+  them), and files given by URL. GoModel sends these to OpenAI's
+  `/v1/responses` with `store: false` and returns a normal chat completion or
+  chunk stream. A request with a field the Responses API has no equivalent for
+  (for example `n` or `logprobs`) stays on Chat Completions.
+- **Allowed tools on OpenAI-compatible providers** — a `tool_choice` of type
+  `allowed_tools` reaches OpenAI, Azure OpenAI, and Fireworks unchanged, since
+  they honor it. Other OpenAI-compatible providers (xAI, Groq, OpenRouter,
+  vLLM, Ollama, and the rest) receive only the allowed functions, with
+  `tool_choice: "required"` when the mode is `required` and `"auto"`
+  otherwise: some of them ignore the choice and would let the model call any
+  declared tool. The narrowed tool list can cost prompt-cache hits when the
+  subset changes between turns. A subset that names no declared function is
+  rejected with a 400.
+- **llm-d** — point `LLMD_BASE_URL` at the Router/EPP service and declare
+  `LLMD_MODELS` when the route does not serve `/v1/models`. The dedicated
+  provider injects trusted inference-objective and user-path fairness headers.
+- **Z.ai GLM Coding Plan** — set
+  `ZAI_BASE_URL=https://api.z.ai/api/coding/paas/v4`.
+- **Z.ai reasoning effort** — `reasoning.effort` (Chat Completions and
+  Responses) is sent as Z.ai's top-level `reasoning_effort`. GLM-5.3 and
+  GLM-5.3-Flash always think and accept only `low`, `high`, and `max`, so
+  `none` and `minimal` map to `low`, `medium` to `high`, and `xhigh` to `max`.
+  Other GLM models receive the level unchanged.
+- **Groq reasoning and transcriptions** — on the gpt-oss and qwen3 families
+  GoModel defaults Groq's `reasoning_format` to `parsed`, so chain of thought
+  arrives in `reasoning` instead of as inline `<think>…</think>` text inside
+  the answer. Send `reasoning_format` yourself (`raw` or `hidden`) to override
+  it. JSON transcription and translation responses have Groq's vendor `x_groq`
+  member removed so they match the OpenAI shape.
+- **MiniMax regions and current text models** — the default global endpoint is
+  `https://api.minimax.io/v1`; accounts on the China platform should set
+  `MINIMAX_BASE_URL=https://api.minimaxi.com/v1`. The current text model IDs
+  are `MiniMax-M3` (1,000,000-token context; text, image, and video input) and
+  `MiniMax-M2.7` (204,800-token context; text input). Per-million-token USD
+  pricing is $0.60 input, $2.40 output, and $0.12 cached input for M3, and
+  $0.30 input, $1.20 output, $0.06 cached input, and $0.375 cache writes for
+  M2.7. M3 supports adaptive or disabled thinking; M2.7 always thinks.
+- **Amazon Bedrock Mantle** — GPT-5.6 Sol, Terra, and Luna accept only the
+  Responses API on Mantle. GoModel sends `/v1/responses` requests directly to
+  AWS and selects the required `/openai/v1/responses` upstream path.
+- **Fireworks AI** — model IDs are account-scoped paths such as
+  `accounts/fireworks/models/gpt-oss-120b`; use them verbatim in requests and
+  in `FIREWORKS_MODELS`. Chat completion requests include the detected
+  [session id](/features/session-keeping) in the `x-session-affinity` header;
+  requests without a detected session omit the header.
+- **ElevenLabs** — a voice-only provider: `/v1/audio/speech` (text-to-speech),
+  `/v1/audio/transcriptions` (speech-to-text), and `/v1/realtime` (Scribe
+  Realtime transcription) are supported, but chat, `/v1/responses`, and
+  embeddings are not (the ❌s above reflect that, not a gateway limitation). The OpenAI `voice` field must be an ElevenLabs
+  voice_id. See the [ElevenLabs guide](/providers/elevenlabs) for supported
+  audio formats and speech-to-text models.
+- **CoreWeave** — set `COREWEAVE_API_KEY` to a CoreWeave Forge API key. GoModel
+  discovers models at `https://api.inference.wandb.ai/v1/models` and uses their
+  full IDs for chat and streaming. GoModel translates Responses requests through
+  chat. For per-request project attribution, add `coreweave` to
+  `ENABLED_PASSTHROUGH_PROVIDERS` and send `OpenAI-Project: team/project`
+  to `/p/coreweave/chat/completions`. See [passthrough access](/features/passthrough-api#access-control).
+- **Entrim** — set `ENTRIM_API_KEY` to an [Entrim](https://entrim.ai) API key.
+  GoModel discovers models at `https://api.entrim.ai/v1/models` by default;
+  setting `ENTRIM_BASE_URL` changes the base URL and GoModel queries its
+  corresponding `/models` endpoint. GoModel keeps each model's context limits,
+  output limits, and per-token USD pricing; model IDs are case-sensitive and
+  use the `org/model` form (such as `zai-org/GLM-5.3-Flash`). Chat, streaming,
+  and embeddings use the OpenAI-compatible routes, and `/v1/responses` requests
+  are translated through chat completions. Passthrough support requires
+  explicitly opting in by adding `entrim` to `ENABLED_PASSTHROUGH_PROVIDERS`.
+  Reasoning effort is sent as Entrim's top-level `reasoning_effort`: `none` is
+  forwarded as-is and skips reasoning on models that allow disabling it,
+  `minimal` maps to `low`, `medium` stays, `xhigh` and `max` map to `high`, and
+  other values are forwarded after trimming and lowercasing.
+- **Cortecs** — set `CORTECS_API_KEY` to a [Cortecs](https://cortecs.ai) API key.
+  GoModel discovers chat, embedding, image, speech, and transcription models
+  from the Models API at `https://api.cortecs.ai/v1/models` by default; setting
+  `CORTECS_BASE_URL` changes the base URL and GoModel queries its corresponding
+  `/models` endpoint. The API lists instruction models by default, so GoModel
+  also queries the Embedding, Image-Gen, Image-Edit, Speech, and Transcription
+  tags and requests USD prices. Chat and embeddings use the OpenAI-compatible
+  routes, `/v1/responses` is forwarded to Cortecs' native `/responses`
+  endpoint, and images and audio use the OpenAI-compatible `/v1/images/*` and
+  `/v1/audio/*` routes. Cortecs exposes no native response lifecycle endpoints,
+  so continuing a response with `previous_response_id` reuses GoModel's stored
+  snapshot (`store: false` responses and responses created outside GoModel
+  cannot be continued), and `background: true` responses are rejected.
+  Passthrough support requires explicitly opting in by adding `cortecs` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`. Files and batches are not supported.
+- **Atlara** — set `ATLARA_API_KEY` to an [Atlara](https://atlara.ai) API key
+  (created at https://cloud.atlara.ai). Atlara is a local-first,
+  OpenAI-compatible API: the Atlara desktop app runs open models on your own
+  computer, and the same API serves them in the cloud. GoModel discovers models
+  at `https://api.atlara.ai/v1/models` and forwards chat, streaming and
+  embeddings (for example `gemini-embedding-2`); model IDs are case-sensitive
+  (`DeepSeek-V4.1-Flash`, `GLM-5.3`). GoModel translates Responses requests
+  through chat.
+- **NVIDIA NIM** — set `NVIDIA_NIM_API_KEY` to an API key from
+  [build.nvidia.com](https://build.nvidia.com/). By default GoModel discovers
+  models at `https://integrate.api.nvidia.com/v1/models`; `NVIDIA_NIM_BASE_URL`
+  changes the base URL. GoModel uses the full model IDs for chat, streaming and
+  embeddings, and translates Responses requests through chat. NVIDIA's
+  retrieval embedding models require `input_type` (`query` or `passage`), which
+  GoModel forwards unchanged. NVIDIA serves the model list without checking the
+  key, so a wrong key fails on the first request, not at startup. The list is
+  not limited to chat and embedding models; with the default `allowlist`
+  [models mode](/advanced/config-yaml#models-modes), `NVIDIA_NIM_MODELS`
+  exposes only the IDs you list.
+- **Fluence** - set `FLUENCE_API_KEY` to a [Fluence Inference](https://inference.fluence.cloud)
+  API key (sign-up is open). GoModel discovers models at
+  `https://api.fluence.cloud/v1/models` and forwards chat, streaming and
+  embeddings; model IDs use the `vendor/model` form (for example
+  `openai/gpt-oss-120b`). GoModel translates Responses requests through chat.
+- **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
+  discovers models at
+  `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
+  serves `/v1/embeddings` (1024, 512 or 256 dimensions, up to 64 inputs per
+  request) and `assetfeed/assetfeed-ocr-v1` reads the text in images sent as
+  `image_url` parts to `/v1/chat/completions`; it does not stream, so
+  requests with `stream: true` are rejected by GoModel. GoModel has no rerank route, so
+  `assetfeed/assetfeed-rerank-v1` is not listed.
+- **Chutes AI** — defaults to `https://llm.chutes.ai/v1` and discovers its
+  current model IDs, context limits, capabilities, and pricing from the live
+  catalog. GoModel translates `/v1/responses` requests to chat completions;
+  Chutes' shared LLM endpoint does not expose embeddings. Passthrough support
+  requires explicit operator opt-in by adding `chutes` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **AI/ML API** — defaults to `https://api.aimlapi.com/v1` and discovers model
+  IDs, names, and context limits from the live `/v1/models` catalog. The
+  catalog also lists image, video, audio, and realtime models; GoModel keeps
+  only the chat completion and embedding entries (an entry with no `type` is
+  kept, without modes). `/v1/responses` requests are
+  translated to chat completions. Passthrough support requires explicit
+  operator opt-in by adding `aimlapi` to `ENABLED_PASSTHROUGH_PROVIDERS`. Its
+  hosted MCP server can be exposed with `mcp.provider_servers` (see
+  [MCP gateway](/features/mcp-gateway#expose-provider-hosted-mcp-servers)).
+- **Kunavo** — set `KUNAVO_API_KEY` to an inference key. `KUNAVO_BASE_URL`
+  defaults to `https://api.kunavo.com/v1`. For model discovery, request
+  `GET {base_url}/models` at the configured upstream with its inference key.
+  In Kunavo's catalog, choose the exact `id` where `kunavo.endpoint` is
+  `chat`. GoModel's own `/v1/models` exposes this as `chat` in `metadata.modes`.
+  Discovery skips Kunavo media entries and accepts entries marked `embedding`.
+  Custom endpoints may return plain OpenAI records without either field.
+  GoModel retains their IDs without assigning modes. Check the custom
+  endpoint's documentation for supported operations before using those IDs.
+  Chat completions and Responses use their respective upstream endpoints
+  and support streaming. For Responses, omit `background` or set it to `false` or `null`.
+  GoModel rejects other values and different capitalization of the field name
+  before dispatch. This adapter cannot retrieve or cancel background jobs.
+  This provider does not support passthrough.
+- **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
+  discovers model IDs, modes, context limits, capabilities, and per-token
+  pricing from the live `/v1/models` catalog, including routing presets such as
+  `trustedrouter/auto`, `trustedrouter/zdr`, `trustedrouter/e2e`,
+  `trustedrouter/fast`, `trustedrouter/cheap`, and `trustedrouter/free`. Chat
+  completions, native stateless `/v1/responses`, and `/v1/embeddings` are
+  supported. When a response reports `usage.cost_microdollars`, GoModel records
+  that charge instead of the catalog price, which for a routing preset is only
+  the lowest price it can route to. Passthrough is not supported.
+- **Meta (Muse Spark)** — the Meta Model API is OpenAI-compatible; set
+  `META_API_KEY` and route to `muse-spark-1.1`. Muse Spark models are not in
+  the upstream model catalog yet, so declare `context_window` and `pricing`
+  under `providers.meta.models` metadata in `config.yaml` if you want cost
+  tracking and context-window reporting.
+- **Kilo AI** — model IDs use `provider/model` (for example,
+  `anthropic/claude-sonnet-4.5`) and are forwarded unchanged. GoModel serves
+  `/v1/responses` by translating it to Kilo's chat-completions endpoint. If
+  another configured provider exposes the same raw model ID, select Kilo
+  explicitly with `kilo/anthropic/claude-sonnet-4.5`; GoModel removes only the
+  outer `kilo/` routing qualifier before forwarding.
+- **Eden AI** — model IDs use `provider/model` (for example, `openai/gpt-4`)
+  and are forwarded unchanged; select Eden explicitly with
+  `edenai/openai/gpt-4` when another configured provider exposes the same raw
+  ID. GoModel discovers Eden's catalog, context windows, capabilities, and
+  per-token pricing from Eden's own `/v3/models`, so there is no built-in
+  model list and new Eden models need no upgrade. Per-request cost comes from
+  the exact USD `cost` Eden returns on each response rather than from token
+  math. GoModel serves `/v1/responses` by translating it to Eden's
+  chat-completions endpoint — Eden's own `/v3/responses` is a different API
+  and is never used. See the [Eden AI guide](/providers/edenai).
+- **Xiaomi MiMo** — TTS (`mimo-v2.5-tts*`) and ASR (`mimo-v2.5-asr`) are served
+  through `/v1/audio/speech` and `/v1/audio/transcriptions` (translated to
+  MiMo's chat-completions audio dialect) as well as directly via chat
+  completions; for 1M context append `[1m]` to the model ID, list it in
+  `XIAOMI_MODELS`, and set `XIAOMI_MODELS_MODE=merge`.
+- **OpenCode Go (OpenCode Zen)** — routes per model: most models use
+  OpenAI-style `/chat/completions`, while `/messages`-only models (default
+  `qwen3.7-max`, override with `OPENCODE_GO_MESSAGES_MODELS`) are sent to the
+  Anthropic-native endpoint. Chat requests without a reasoning parameter get
+  `reasoning_effort: "low"` injected, because some models always think and
+  reject requests that omit it (override with
+  `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Set `OPENCODE_GO_API_KEY`; the base
+  URL defaults to `https://opencode.ai/zen/go/v1`.
+- **ChatGPT subscription** — billed against the ChatGPT plan's quota rather
+  than API credit. The upstream serves `/v1/responses` only; chat completions
+  are translated to Responses calls. The upstream accepts a strict
+  parameter allowlist and streams only; GoModel adapts requests and collapses
+  the stream for non-streaming callers. Set `CHATGPT_API_KEY` to the access
+  token from `codex login`. Reported cost is not real spend: these model IDs
+  also exist on the OpenAI Platform, so the registry attaches their per-token
+  prices to flat-rate subscription traffic — keep budgets and `cost` load
+  balancing off it.
+- **GitHub Copilot** — billed in GitHub AI Credits per token, drawn first from
+  the Copilot plan's monthly allowance.
+  Copilot serves GPT-5 and later only on `/responses` and other models only on
+  `/chat/completions`; GoModel reads each model's endpoints from `/models` and
+  translates, so both APIs work on every model. Set `GITHUB_COPILOT_API_KEY` to
+  a GitHub OAuth token for the account, such as `gh auth token`; the models it
+  can call depend on the Copilot plan. Reported cost is an estimate that ignores
+  the plan's included allowance.
+- **Kimi Code** — no per-token pricing; quota refreshes weekly and is also
+  constrained by a rolling 5-hour window. Usage-cost tracking reports zero for
+  Kimi Code, so `cost` load-balancing cannot price it; prefer conservative
+  retry strategies.
+- **Hetzner (experimental)** — Hetzner declares the inference API experimental:
+  expect breaking changes and no SLA. The model catalogue and rate-limit windows
+  change while the experiment runs; query the live `/v1/models` endpoint and the
+  official docs instead of relying on snapshots. The example model ID in the table
+  above (`Qwen/Qwen3.6-35B-A3B-FP8`) is the entry from the official Hetzner docs as
+  of 2026-08-17 and may differ at read time. Free while experimental, so
+  usage-cost tracking reports zero and `cost` load-balancing cannot price it.
+  No embeddings endpoint; chat, `/v1/responses` (via chat), model listing, and
+  passthrough only. Passthrough is a generic forwarder — the ✅ marks adapter
+  capability; Hetzner's tolerance for arbitrary upstream paths is unverified
+  while the API is experimental. `hetzner` is included in the default
+  `ENABLED_PASSTHROUGH_PROVIDERS` allowlist so `/p/hetzner/...` routes work
+  without operator opt-in; remove it from the list to gate them.
+- **Configured model lists** — available for every provider with
+  `<PROVIDER>_MODELS`, for example
+  `OPENROUTER_MODELS=openai/gpt-oss-120b,anthropic/claude-sonnet-4` or
+  `ORACLE_MODELS=openai.gpt-oss-120b,xai.grok-3`. DeepSeek defaults to
+  `https://api.deepseek.com`; set `DEEPSEEK_BASE_URL` only when using a
+  compatible proxy or alternate DeepSeek endpoint. By default only the
+  configured models are served and other models return 404. Change that with
+  `CONFIGURED_PROVIDER_MODELS_MODE`, per provider with
+  `<PROVIDER>[_SUFFIX]_MODELS_MODE` (for example `OPENROUTER_MODELS_MODE=fallback`),
+  or **Models mode** in the dashboard; see
+  [Models modes](/advanced/config-yaml#models-modes).
+- **Model filters** — narrow a large catalog by glob pattern or price instead of
+  listing models one by one: `OPENROUTER_MODEL_FILTER_INCLUDE=*:free` keeps only
+  OpenRouter's free tier, and `<PROVIDER>_MODEL_FILTER_MAX_PRICE_PER_MTOK` caps
+  what a provider may route to. See
+  [Filtering a provider's models](/advanced/config-yaml#filtering-a-providers-models).
+- **Model categories (chat vs embeddings vs audio)** — a model's category comes
+  from its `modes`, resolved from four sources in precedence order: the remote
+  model registry, operator metadata declared under `providers.<name>.models` in
+  `config.yaml` (e.g. `modes: [embedding]`), capability signals in the
+  provider's own model listing (Gemini `supportedGenerationMethods`, Cohere
+  `endpoints`, OpenRouter architecture modalities, Ollama `/api/show`
+  capabilities), and finally a conservative name check for models still
+  unclassified: IDs containing `embed` or matching well-known embedding
+  families (`bge`, `e5`, `gte`, `minilm`) are categorized as embedding models,
+  IDs containing `rerank` as reranking models, and IDs with a `tts`,
+  `whisper`, `transcribe`, `asr`, or `stt` token as audio models (an embedding
+  or reranking match wins over an audio token) — namespaced IDs like
+  `org/model` are checked by their final path segment. Declare operator
+  metadata only when a model stays unclassified after all of this. Categories
+  affect dashboard grouping only; `/v1/embeddings`
+  routes to any model the provider serves regardless of category.
+- **vLLM** — set `VLLM_API_KEY` only if the upstream server was started with
+  `--api-key`.
+- **audio.cpp** — `AUDIOCPP_BASE_URL` is required (audiocpp_server's default
+  port collides with GoModel's own 8080, so there is no default);
+  `AUDIOCPP_API_KEY` is usually unset, since audio.cpp has no authentication of
+  its own. Audio only: `/v1/audio/speech` and `/v1/audio/transcriptions` route
+  to it, and its detail, alignment, and live-streaming routes are reachable
+  through passthrough. See [audio.cpp](/providers/audiocpp).
+- **Jev / Kev** — TypeSafe's System One API is a decision API (state plus
+  typed questions in, calibrated probabilities out). GoModel forwards it
+  natively, untranslated, at `POST /v1/systemone` (with virtual models,
+  guardrails, request logging, and usage) and through passthrough at `/p/jev/...`, and
+  answers OpenAI's [Decisions API](/advanced/decisions-api) at
+  `POST /v1/decisions` with it by translating both ways. `/v1/decisions` is
+  available once an `openai`, `jev`, or `openrouter` provider is configured, and
+  `/v1/systemone` once a `jev` or `openrouter` provider is; OpenRouter serves
+  Jev natively, and its decision models are listed as utility models.
+  `JEV_API_KEY` configures the hosted API; for a self-hosted Kev server, which
+  speaks the same API without authentication, set `JEV_BASE_URL` and leave the
+  key unset. See [Jev](/providers/jev).
+- **llama.cpp / LM Studio** — `LLAMACPP_BASE_URL` is required (llama-server's
+  default port collides with GoModel's own 8080, so there is no default);
+  `LLAMACPP_API_KEY` is optional. Do not register these servers as `ollama`,
+  which speaks Ollama's native API. See [llama.cpp](/providers/llamacpp).
+- **llm-d** — `LLMD_BASE_URL` is required. `LLMD_API_KEY` is optional and is
+  sent only when the Gateway in front of the Router requires bearer auth.
+- **SGLang** — set `SGLANG_API_KEY` only if the upstream server was started
+  with `--api-key`; otherwise `SGLANG_BASE_URL` is enough.
+- **Multiple API keys for one provider** — set `OPENAI_API_KEY_2`,
+  `OPENAI_API_KEY_3`, and so on to spread sessions across keys while keeping
+  each conversation on one key for prompt-cache affinity. See
+  [API key rotation](/providers/key-rotation).
+- **Multiple instances of one provider type** — without `config.yaml`, use
+  suffixed env vars such as `OPENAI_EAST_API_KEY` and `OPENAI_EAST_BASE_URL`;
+  add `OPENAI_EAST_MODELS` to configure that instance's model list. This
+  registers provider `openai-east` with type `openai`. Vertex AI follows the
+  same suffix pattern — `VERTEX_US_PROJECT` registers provider `vertex-us`.
+  Vertex project and location env vars must match the instance prefix: for a
+  suffixed instance such as `VERTEX_US_PROJECT`, also set `VERTEX_US_LOCATION`
+  and any other suffixed settings for that instance, rather than the generic
+  `VERTEX_PROJECT` / `VERTEX_LOCATION`. `VERTEX_AUTH_TYPE` defaults to
+  Application Default Credentials (`gcp_adc`).
+
+## What GoModel normalizes in responses
+
+GoModel returns one shape per field no matter which provider answered, and
+forwards everything else exactly as the provider sent it.
+
+- **Reasoning text** comes back as `reasoning_content`, on
+  `choices[].message` and on streamed `choices[].delta`. Groq returns it as
+  `reasoning`; GoModel renames it, so the same client code reads the chain of
+  thought from Groq, DeepSeek, Anthropic, Cohere and vLLM alike.
+- **Vendor members are not stripped.** Groq's `x_groq` and its
+  `queue_time` / `prompt_time` / `completion_time` usage timings, and
+  DeepSeek's `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`, reach the
+  client untouched — that passthrough is how you get at provider-native extras
+  without waiting for a GoModel release. Read cache hits from the portable
+  `usage.prompt_tokens_details.cached_tokens` if you want provider-independent
+  code. See [ADR-0011](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0011-field-forwarding-on-translated-paths.md).
+- **Streams carry a final `usage` even if you did not ask for it.** With usage
+  tracking on, GoModel adds `stream_options.include_usage` to every streaming
+  request so it can price the call, and the provider's usage chunk is relayed
+  as-is; OpenAI's own API omits usage unless the client asks. Most providers
+  send it as a separate trailing chunk with an empty `choices` array, DeepSeek
+  attaches it to its last content chunk. Ignore the member, or set
+  `ENFORCE_RETURNING_USAGE_DATA=false` to stop GoModel asking for it — at the
+  cost of usage records for streamed requests on providers that only report
+  usage when asked.
+
+## Why some providers have dedicated pages
+
+These are the providers most users hit friction on:
+
+- **Google Vertex AI** — needs a GCP project, region, and either Application
+  Default Credentials or a service-account JSON key.
+- **Amazon Bedrock** — a Bedrock API key or the AWS credential chain, and
+  explicit model access in the Bedrock console.
+- **Azure OpenAI** — deployment-scoped or `/openai/v1` base URLs, the `api-version` query
+  parameter, and the `api-key` header instead of `Authorization: Bearer`.
+- **Oracle GenAI** — requires an OCI IAM policy for `generativeaiapikey` and a
+  region-specific OpenAI-compatible endpoint URL.
+- **Google Gemini (AI Studio)** — two routing modes (native `generateContent`
+  vs OpenAI-compatible) with different image-input behavior.
+- **Anthropic** — reasoning effort maps to Claude's adaptive thinking and
+  effort control, which differ across model generations.
+- **DeepSeek** — reasoning effort mapping quirks for DeepSeek V4.
+- **Ollama / SGLang / vLLM** — local-model hosting with optional multi-instance setup
+  through suffixed env vars and provider-qualified model IDs.
+- **Xiaomi MiMo** — thinking mode on by default, a `[1m]` context suffix, and
+  TTS/ASR that run through chat completions rather than native audio endpoints.
+- **OpenCode Go** — OpenCode Zen splits models across OpenAI-style
+  `/chat/completions` and Anthropic-native `/messages`; GoModel routes per model
+  (the `/messages`-only set is maintained manually, default `qwen3.7-max`).
+- **ChatGPT subscription** — a Responses-only upstream with a strict parameter
+  allowlist, used to put GoModel between Codex and a ChatGPT plan.
+- **GitHub Copilot** — getting a token, Business and Enterprise endpoints,
+  and per-model routing between chat completions and Responses.
+
+<Tip>
+  Every provider page shows three launch forms in one CodeGroup: Docker with
+  `--env-file .env` (recommended), Docker with inline `-e` flags, and a
+  prebuilt binary from `make build`. Once you have more than a couple of
+  variables, copy `.env.template`, fill in the values you need, and reuse the
+  same file for both Docker and the native binary.
+</Tip>
+
+Providers without a dedicated page (OpenAI, Groq, Fireworks AI, Meta,
+OpenRouter, Kilo AI, Z.ai, xAI, MiniMax) follow the same pattern: set the API key (and
+optional base URL where supported), start GoModel, route by model ID. The full env-var reference
+lives in [Configuration](/advanced/configuration).
+
+## Provider status
+
+The admin dashboard (`/admin/dashboard`) shows live status for every
+configured provider in the **Providers Overview** section of the
+**Overview** page.
+
+<img
+  src="/providers/provider-status.png"
+  alt="GoModel dashboard Providers Overview with a Degraded openai card showing a failing model and a Healthy vllm card"
+  style={{ width: "100%", maxWidth: "1280px", height: "auto" }}
+  className="rounded-lg"
+/>
+
+Each card's status pill combines two signals — **model discovery** (can the
+provider's model inventory be fetched?) and **request health** (are real
+requests through the gateway succeeding?). Real-traffic signals only ever
+worsen a status, never mask a discovery failure. Hover over the pill for the
+classification reason and the most recent error.
+
+| Pill | Meaning |
+| ---- | ------- |
+| `Healthy` | Model discovery succeeded and recent traffic (if any) looks fine |
+| `Starting` | Configured and awaiting first model discovery |
+| `Configured` | Configured but no models exposed yet |
+| `Degraded` | A specific model's recent requests keep failing, **or** every provider is failing at once and the previous inventory still serves |
+| `Recovering` | The circuit breaker is half-open and probing whether the provider recovered |
+| `Circuit Open` | The circuit breaker is open; traffic to the provider is paused |
+| `Offline` | The latest refresh or availability check failed; the provider's models are hidden from the model list until it recovers |
+| `Unhealthy` | Model discovery failed and no models are available |
+
+Expand a card (the arrow strip at the bottom, or the section-wide
+**Show Details** switch) to see request health details:
+
+- **Recent Requests** — requests and errors through the gateway in the last
+  10 minutes.
+- **Breaker State** — the provider's live circuit-breaker state
+  (see [Resilience](/advanced/resilience#circuit-breaker-and-dashboard-provider-health)).
+  While the breaker is open, the card's error line keeps the upstream error
+  that tripped it, marked `— circuit breaker open`, instead of the fast-fail
+  `circuit breaker is open` rejection. The rejection shows only when no
+  upstream error is known from the last 10 minutes, for example when slow
+  calls tripped the breaker.
+- **Models (Recent Traffic)** — per-model request/error counts. A model with
+  at least 3 errors making up half or more of its windowed requests is
+  flagged in red — this catches a single broken model on an otherwise
+  healthy provider, which model discovery alone cannot see. Hover a row for
+  the model's latest error message. A `200` response with no choices, no
+  output, or no token usage counts as an error here too.
+
+Request-health tracking is passive: it observes traffic your clients already
+send (the gateway's own background probes — model discovery and availability
+checks — are excluded), so an idle provider simply shows no recent requests. Counters are in-memory per gateway instance and
+reset on restart.
+
+The same data is available as JSON from `GET /admin/providers/status` for
+scripting and external monitoring.

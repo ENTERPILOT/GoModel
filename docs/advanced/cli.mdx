@@ -1,0 +1,291 @@
+---
+title: "CLI Operations"
+description: "Command-line flags for inspecting the GoModel binary, probing a running gateway's health, and reloading its configuration."
+icon: "terminal"
+keywords: ["CLI", "command-line flags", "health check", "version probe", "config reload", "SIGHUP", "config export", "storage vacuum"]
+---
+
+## Overview
+
+The `gomodel` binary exposes a small set of command-line flags for operational
+tasks. Flags accept both single-dash (`-flag`) and double-dash (`--flag`) forms;
+the examples below use the long form.
+
+| Flag               | Description                                              | Default |
+| ------------------ | ------------------------------------------------------- | ------- |
+| `--version`        | Print version information and exit                       | —       |
+| `--open`           | Start the gateway and open the dashboard in the default browser | —   |
+| `--health`         | Probe the local `/health` (liveness) endpoint and exit  | —       |
+| `--health-timeout` | Maximum time to wait for the `--health` probe            | `2s`    |
+| `--ready`          | Probe the local `/health/ready` (readiness) endpoint and exit | — |
+| `--ready-timeout`  | Maximum time to wait for the `--ready` probe            | `4s`    |
+| `--reload`         | Tell the running gateway to reload its configuration and exit | —   |
+
+## Version
+
+Print the build version and exit:
+
+```bash
+gomodel --version
+```
+
+## Open the dashboard
+
+`--open` starts the gateway as usual and opens the admin dashboard in your
+default browser. Use it when you run GoModel on your own computer:
+
+```bash
+gomodel --open
+```
+
+The dashboard opens once, when the gateway starts listening; a configuration
+reload does not open it again. When no browser can be opened (a server or
+container without a graphical session), the gateway keeps serving and logs a
+warning with the dashboard address. When the dashboard is turned off
+(`ADMIN_UI_ENABLED=false`), it logs that `--open` was ignored.
+
+## Health probe
+
+`--health` makes the binary act as a health-check client: it loads the same
+configuration as the server, requests the local `/health` endpoint, and exits.
+
+```bash
+gomodel --health
+```
+
+- Exits `0` when the endpoint returns HTTP `200` with `{"status":"ok"}`.
+- Exits non-zero otherwise (connection refused, non-`200` status, or any other
+  status value).
+
+The probe always targets the loopback interface (`127.0.0.1`) since it runs
+inside the same container as the server, but it derives the `PORT` and
+`BASE_PATH` from configuration instead of hardcoding `8080` and `/health`. Bound
+the request with `--health-timeout`:
+
+```bash
+gomodel --health --health-timeout 5s
+```
+
+### Docker `HEALTHCHECK`
+
+Because the probe is built into the binary, container images can report health
+without shipping `curl` or `wget` — useful for minimal/distroless runtimes. The
+official image wires it up automatically:
+
+```dockerfile
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/gomodel", "--health"]
+```
+
+Orchestrators (Docker, Compose, Kubernetes) can then detect and restart an
+unhealthy gateway.
+
+## Readiness probe
+
+`--ready` probes `/health/ready`, which reports whether the instance should
+receive traffic. Unlike liveness, readiness checks the dependencies the gateway
+owns:
+
+- **Storage** is required. If the backend (SQLite/PostgreSQL/MongoDB) is
+  unreachable, readiness reports `not_ready` (HTTP `503`).
+- **Redis exact cache** (when configured) is a performance optimization. If it
+  is unreachable, readiness reports `degraded` but stays HTTP `200` — the
+  gateway still serves requests.
+
+Upstream **provider** reachability is deliberately excluded: a provider outage
+must not pull a healthy gateway out of rotation.
+
+```bash
+gomodel --ready
+```
+
+- Exits `0` when the endpoint returns HTTP `200` (`ready` or `degraded`).
+- Exits non-zero on `not_ready` (HTTP `503`), connection refused, or an
+  unexpected status value.
+
+```json
+{ "status": "ready", "components": { "storage": "ok", "cache": "ok" } }
+```
+
+## Configuration reload
+
+`--reload` applies configuration changes to a running gateway without
+restarting it — the same operation as `nginx -s reload`:
+
+```bash
+gomodel --reload
+```
+
+It loads the same configuration the gateway does to find the pid file, signals
+that process, and exits. Loading it first means a `config.yaml` the binary
+cannot parse fails the command — non-zero exit, no signal sent — before the
+running gateway is ever asked to look at it. On success the gateway:
+
+1. Re-reads the `.env` file. New and edited values are applied; values removed
+   from the file are unset. Variables exported into the process environment
+   keep winning over the file, exactly as they do at startup — a container's
+   environment is not overridden by a file inside it.
+2. Re-reads `config/config.yaml` (or `config.yaml`) and every environment
+   variable, then rebuilds itself from the result. Providers, virtual models,
+   budgets, rate limits, guardrails, MCP servers, caching, logging, admin
+   settings — all of it reloads, because the reload re-runs the same startup
+   path rather than a hand-picked subset.
+
+The replacement is built **before** the running configuration is stopped, so a
+configuration that fails to load or initialize changes nothing: the gateway logs
+`reload failed; keeping the running configuration` and keeps serving on what
+already works.
+
+The listening socket is held for the lifetime of the process and handed to each
+configuration in turn, so requests arriving mid-reload wait to be accepted
+rather than being refused. In-flight requests get the same 10-second drain
+window as a shutdown, and streamed responses that outlive it are cut, so a
+reload during heavy streaming traffic is not free — but no connection is dropped
+at the socket.
+
+That last guarantee depends on the operating system letting the gateway
+duplicate a listening socket, which covers every platform that can be sent a
+reload signal in the first place. Where duplication is unavailable, the next
+configuration rebinds the address instead, and connections are refused for the
+length of the swap.
+
+Sending the signal directly does the same thing, which is what a process manager
+or a container without a shell can use:
+
+```bash
+kill -HUP "$(cat data/gomodel.pid)"
+```
+
+<Note>
+  Reload is a POSIX signal feature and is not available on Windows.
+</Note>
+
+### The pid file
+
+The gateway writes its process id to `PID_FILE` / `server.pid_file` at startup
+and removes it on shutdown. The default is `data/gomodel.pid` when a `./data`
+directory exists (Docker images and existing deployments) and the
+OS-conventional per-user data directory otherwise — the same resolution the
+SQLite database uses.
+
+Give each instance its own path when several gateways share a host, since
+`--reload` signals whichever process the file names. To write no pid file at
+all, set `server.pid_file: ""` in `config.yaml` — that disables `--reload`,
+though `kill -HUP` still works. An empty `PID_FILE` env var reads as unset and
+keeps the default, the same as every other setting. If the path is not writable
+the gateway logs a warning and serves normally, only without `--reload` support.
+
+Both the gateway and `gomodel --reload` resolve the path from the same
+configuration, so run the command from the same working directory (or with the
+same `PID_FILE`) as the gateway:
+
+```bash
+docker exec my-gateway /gomodel --reload
+```
+
+### What a reload does not change
+
+- **`PORT`** — the socket stays bound so no connection is refused; a port change
+  needs a restart. The gateway logs a warning naming both ports.
+- **`PID_FILE`** — it names the process that is already running.
+- **`GOMODEL_DEMO_MODE`** — the demo warnings are wired up once at startup.
+- **In-memory state** — virtual-model session affinity and live log buffers
+  start fresh, exactly as they would after a restart. Request and token rate
+  limit windows are written on shutdown and restored by the next generation.
+  Concurrency gauges and budgets/usage behave as they do on restart (gauges
+  start empty; budgets and usage live in the database).
+
+For refreshing provider model catalogs and admin-managed data *without* re-reading
+configuration, the dashboard's runtime refresh (`POST /admin/runtime/refresh`) is
+the lighter option.
+
+Liveness (`--health`) is the right signal for a Docker `HEALTHCHECK` (restart on
+crash). Readiness (`/health/ready`) is the right signal for a Kubernetes
+`readinessProbe` (gate traffic) — point it at the HTTP endpoint directly or run
+`gomodel --ready` as an exec probe. Keep `--ready-timeout` larger than the
+server's internal per-dependency probe timeout (`2s`) so a slow backend returns
+a clean `not_ready` instead of the client timing out first.
+
+## Plugin tooling
+
+`gomodel plugin` builds and inspects shared-object plugins (`.so`) with the
+toolchain of the running binary; see [Plugins](/advanced/plugins#shared-object-plugins).
+
+```sh
+gomodel plugin build [-o out.so] <dir>   # go build -buildmode=plugin with this binary's flags
+gomodel plugin inspect <file.so>         # open the file and print its manifest and build info
+```
+
+`plugin build` forces `CGO_ENABLED=1`, pins `GOTOOLCHAIN` to the host's Go
+version, stamps a `GoModelBuildInfo` variable into the plugin, and refuses an
+output built with a different Go version. Loading needs a cgo build of
+GoModel (`make build-plugins` or the `gomodel:<version>-plugins` image).
+`gomodel --version` prints the Go and `pluginapi` versions plugins must match.
+
+## Encrypting stored secrets
+
+`gomodel secrets reencrypt` encrypts every dashboard-managed secret that is
+still in plaintext and moves values under older data keys to the active one.
+It needs `GOMODEL_ENCRYPTION_KEY`, prints counts only, and is idempotent.
+
+```bash
+gomodel secrets reencrypt [--rotate-data-key]
+```
+
+See [Encryption at Rest](/advanced/encryption-at-rest).
+
+## Exporting the configuration
+
+`gomodel config export` prints the settings a gateway started now would run
+with, from defaults, `config.yaml`, environment variables, and the dashboard,
+as a `config.yaml` with secrets written as references.
+
+```bash
+gomodel config export > gomodel-export.yaml
+```
+
+Settings that hold their default value are left out. Add `--include-defaults`
+to write them too, except settings that are empty by default.
+
+Do not redirect it onto the `config.yaml` it reads; the shell empties that
+file first.
+
+See [Exporting the Effective Configuration](/advanced/config-yaml#exporting-the-effective-configuration).
+
+## Reclaiming storage disk space
+
+`gomodel storage vacuum` compacts the configured storage backend and reclaims
+disk space freed by retention cleanup. It reads the same configuration as the
+gateway (`STORAGE_TYPE`, `SQLITE_PATH`, `POSTGRES_URL`, `config.yaml`). Stop
+the gateway before a full SQLite `VACUUM`.
+
+```bash
+gomodel storage vacuum [--full] [--force]
+```
+
+`--full` forces a full rewrite: a full SQLite `VACUUM`, or PostgreSQL
+`VACUUM FULL`, which holds an `ACCESS EXCLUSIVE` lock on each table. `--force`
+skips the SQLite free-disk-space check, and on MongoDB passes `force` to
+`compact`, which replica set primaries require.
+
+See [Production Deployment](/guides/production#reclaiming-disk-space).
+
+## Migrating from LiteLLM
+
+`gomodel migrate litellm` converts a LiteLLM proxy `config.yaml` into a GoModel
+`config.yaml`, a `.env` with the secrets that were inline, and a migration
+report. Without `--out` it writes no files.
+
+It also reads keys, teams, users, and budgets from the LiteLLM database when it
+has a URL (`--database-url`, the config's `database_url`, or `DATABASE_URL`),
+and with `--gomodel-url` imports them into a running GoModel. Re-running brings
+GoModel up to date. A `--gomodel-url` on another machine must use `https` unless
+you pass `--allow-http`. `--skip-database` converts the config only.
+
+```sh
+gomodel migrate litellm [--out DIR] [--force] [--database-url URL | --skip-database]
+  [--gomodel-url URL [--allow-http]] <litellm-config.yaml>
+```
+
+See [Migrating from LiteLLM](/guides/migrate-from-litellm) for the full
+walkthrough.

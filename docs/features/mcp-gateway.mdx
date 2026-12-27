@@ -1,0 +1,658 @@
+---
+title: "MCP Gateway"
+description: "Aggregate your MCP servers behind one authenticated GoModel endpoint with per-key tool visibility, usage tracking, and rate limits."
+icon: "plug"
+keywords: ["MCP gateway", "Model Context Protocol", "MCP servers", "tool aggregation", "MCP proxy"]
+---
+
+## What the MCP gateway does
+
+GoModel can sit between your agent clients (Claude Code, Claude Desktop,
+Cursor, VS Code, …) and the MCP (Model Context Protocol) servers they use —
+the same way it already sits between your apps and model providers:
+
+- **One endpoint, one key.** Clients connect to `https://your-gateway/mcp`
+  with a GoModel API key. They never hold upstream MCP credentials; the
+  gateway injects each server's headers itself.
+- **Aggregation with namespacing.** Tools and prompts from every configured
+  server appear in one catalog as `{slug}_{name}` (for example
+  `github_create_issue`), in a stable, deterministic order.
+- **Least-privilege discovery.** A server can be scoped to `user_paths` and
+  carved out with `disallowed_user_paths`; hidden callers do not merely get errors — the tools never
+  appear in their `tools/list` at all. Operator-level `allowed_tools` /
+  `disallowed_tools` filters trim noisy servers, which keeps agent context
+  small.
+- **Observability.** Every tool call becomes a usage entry (server, tool,
+  duration, sizes, error flag, labels, user path) and MCP requests appear in
+  the request log and on the usage page like any other model traffic — labelled with
+  the JSON-RPC method, and with the tool or prompt name for calls, so a
+  `tools/call` row reads `github_create_issue`, not a bare path. With
+  `LOGGING_LOG_BODIES=true` the JSON-RPC request and response frames are
+  recorded on the request log entry as well (tool arguments and results included),
+  subject to the same 1 MB capture cap as other endpoints. User-path
+  rate limits and budgets gate MCP requests too.
+
+## Connect a client
+
+Point any streamable-HTTP MCP client at the gateway and pass your GoModel key
+as a bearer token:
+
+```json
+{
+  "mcpServers": {
+    "gomodel": {
+      "type": "http",
+      "url": "https://your-gateway/mcp",
+      "headers": {
+        "Authorization": "Bearer sk-your-gomodel-key"
+      }
+    }
+  }
+}
+```
+
+The dashboard's **MCP Servers** page has a **Connect a client** panel with
+the endpoint URL and a ready-to-copy client config.
+
+For client-specific commands, environment-variable authentication, and
+verification steps, see [Connect Claude Code and Codex](/mcp-proxy/claude-code-and-codex).
+
+Four ways to narrow what a client sees:
+
+- `/mcp` — everything the key's user path may see, namespaced.
+- `/mcp/{slug}` — a single server with its **original** tool names.
+- `/mcp/{name}` — a [virtual server](#group-servers-into-virtual-servers): a
+  named subset of servers, namespaced.
+- `X-MCP-Servers: github,jira` header — a comma-separated subset on `/mcp`.
+
+## Group servers into virtual servers
+
+A virtual server serves a fixed subset of your MCP servers at its own URL. Use
+one for clients that accept only a URL and no custom headers, or to hand each
+team or agent a curated set.
+
+Create one on the **MCP Servers** page with **Add Virtual Server**: pick a
+name, the member servers, and optionally the tool list mode. Changes apply
+immediately. To manage them as code, declare them in config instead:
+
+```yaml
+mcp:
+  virtual_servers:
+    coding:
+      description: Code review tools
+      servers: [github, linear, sentry]
+      tool_discovery: search # optional; default: mcp.tool_discovery
+```
+
+Clients connect to `https://your-gateway/mcp/coding` and see tools namespaced
+as on `/mcp` (`github_create_issue`). The same map works as JSON in
+`MCP_VIRTUAL_SERVERS`.
+
+- **It only narrows.** Every member keeps its `user_paths` and tool filters, so
+  a key that cannot see `github` does not see it through `coding` either.
+  `X-MCP-Servers` narrows a virtual server further.
+- **Names share `/mcp/{name}` with server slugs.** Startup fails if a virtual
+  server in config is named after a server in config, and the dashboard
+  rejects a new server or virtual server whose name the other already uses. If
+  a server and a virtual server end up with the same name anyway (for example,
+  config added after a dashboard entry), the server keeps the URL and the
+  virtual server is not served; the log and the dashboard say so.
+- **Config entries win.** A virtual server declared in config hides a
+  dashboard one with the same name and is read-only in the dashboard.
+- **Missing members are skipped.** The dashboard only offers existing servers,
+  but a member deleted later, or one named in config before it exists, is
+  skipped with a warning and flagged on the **MCP Servers** page.
+
+The **Connect a client** panel can build the client config for each virtual
+server.
+
+With several gateway instances on one database, a dashboard change applies at
+once on the instance that saved it. The others pick it up on their next
+background refresh (`CACHE_REFRESH_INTERVAL`, default 1 hour) or a runtime
+refresh from the dashboard. Dashboard-added MCP servers propagate the same way.
+
+## Search tools instead of listing them
+
+Every tool in `tools/list` is sent to the model on every turn. With a few
+large servers that can be tens of thousands of tokens. Search discovery
+replaces the list with two tools:
+
+- `search_tools` takes keywords (or an exact tool name) and returns the
+  matching tools with their descriptions and input schemas.
+- `call_tool` runs a found tool by `name` with its `arguments`.
+
+It is off by default. Turn it on for every client:
+
+```yaml
+mcp:
+  tool_discovery: search # env: MCP_TOOL_DISCOVERY; default: off
+```
+
+Or per client, with a header that overrides the default for that session.
+The **Connect a client** panel shows the gateway default; its config snippet
+adds the header only when the mode you pick differs from that default:
+
+```json
+{
+  "mcpServers": {
+    "gomodel": {
+      "type": "http",
+      "url": "https://your-gateway/mcp",
+      "headers": {
+        "Authorization": "Bearer sk-your-gomodel-key",
+        "X-MCP-Tool-Discovery": "search"
+      }
+    }
+  }
+}
+```
+
+Use it for clients that send every tool to the model, such as custom agents
+and SDK loops. Leave it off for clients with their own tool search, such as
+Claude Code: they already defer tools, and they get per-tool permission
+prompts and read-only/destructive hints only when tools are listed directly.
+Through `call_tool`, every call looks like the same tool to the client.
+
+Search results and calls respect user paths and tool filters. Failures, such
+as an unknown name or an unreachable server, come back as tool errors the
+model can read and recover from. Usage entries and the request log record the
+real tool name, not `call_tool`. If the catalog is only
+large because of tools nobody uses, trimming it with
+[tool filters](#choose-which-tools-each-server-exposes) or `X-MCP-Servers`
+is simpler and keeps tools listed directly.
+
+## Declare servers
+
+Servers can be managed in the dashboard (**MCP Servers** page) or declared as
+infrastructure-as-code — declarative entries override same-slug dashboard
+rows and are read-only there:
+
+<img
+  src="/features/mcp-servers.png"
+  alt="GoModel dashboard MCP Servers page listing two servers with their transport, endpoint, status, tool count, and enabled toggle"
+  style={{ width: "100%", maxWidth: "1280px", height: "auto" }}
+  className="rounded-lg"
+/>
+
+### Add a server from the dashboard
+
+Open **MCP Servers** and click **Add MCP Server**. Fill in:
+
+- **Name** — human-facing; you can rename it later.
+- **Transport** — `http` (streamable HTTP, default) or `sse` (legacy).
+- **URL** — the upstream MCP endpoint.
+- **Headers** — upstream credentials (for example `Authorization: Bearer …`);
+  saved values are shown redacted afterward.
+- **Tools** — check the tools clients may use; see
+  [Choose which tools each server exposes](#choose-which-tools-each-server-exposes).
+- Optional **user paths** and **excluded user paths** under **Advanced**; see
+  [Limit who can see a server](#limit-who-can-see-a-server).
+
+Save to connect immediately. Use the row's refresh icon to force a
+**Reconnect**, the list icon to open the catalog inspector, and the pencil
+icon to edit. Rows added this way accept edits and deletes; rows sourced from
+`config.yaml` or `MCP_SERVERS` show as read-only here.
+
+Dashboard-managed servers have two identifiers:
+
+- **Name** is human-facing, accepts Unicode, and can be edited later.
+- **Slug** is derived from the name by default. It uses lowercase ASCII
+  letters, numbers, hyphens, and underscores, and can be adjusted while
+  creating the server. It becomes immutable after creation because it is used
+  in `/mcp/{slug}`, `X-MCP-Servers`, and aggregated tool names.
+
+For declarative servers, the `mcp.servers` map key is the slug and is also
+shown as the name in the dashboard.
+
+```yaml
+mcp:
+  enabled: true # default; MCP_ENABLED=false disables the endpoints
+  servers:
+    github:
+      url: https://api.githubcopilot.com/mcp
+      headers:
+        Authorization: "Bearer ${GITHUB_PAT}"
+      user_paths: ["/engineering"] # optional visibility scope
+      disallowed_user_paths: ["/engineering/contractors"] # carve-out; wins over user_paths
+      disallowed_tools: ["delete_repo"]
+    local-files:
+      transport: stdio # declarative-only; see security notes
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+```
+
+Or via the `MCP_SERVERS` env var (a JSON object, merged over YAML per name):
+
+```bash
+MCP_SERVERS='{"github":{"url":"https://api.githubcopilot.com/mcp","headers":{"Authorization":"Bearer ${GITHUB_PAT}"}}}'
+```
+
+Per-server fields:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `url` | — | Endpoint for `http` (streamable HTTP) and `sse` transports |
+| `transport` | `http` | `http`, `sse` (legacy), or `stdio` (config-only) |
+| `headers` | — | Sent verbatim upstream; values support `${ENV}` |
+| `command`, `args`, `env` | — | stdio subprocess definition |
+| `enabled` | `true` | Toggle without deleting |
+| `allowed_tools` | all | Allowlist of upstream tool names |
+| `disallowed_tools` | none | Blocklist, applied after the allowlist |
+| `user_paths` | everyone | Visibility subtrees, like virtual models |
+| `disallowed_user_paths` | none | Subtrees that never see the server; wins over `user_paths` |
+| `tool_timeout` | `30s` | Upper bound for one `tools/call` |
+
+Invalid declarations (bad slug, missing `url`/`command`, unknown transport)
+abort startup with a clear error rather than silently dropping the server.
+
+### Run stdio servers with Docker
+
+The official image contains only the GoModel binary — no shell, Node, or
+Python — so `npx` and `uvx` commands cannot start inside it. stdio servers
+that ship as a static binary work: mount the binary and point `command` at it.
+
+For everything else, run the stdio server in its own container behind a
+stdio-to-HTTP bridge such as
+[supergateway](https://github.com/supercorp-ai/supergateway), and declare it
+as a regular `http` server:
+
+```yaml
+services:
+  mcp-files:
+    image: supercorp/supergateway
+    command:
+      - --stdio
+      - npx -y @modelcontextprotocol/server-filesystem /data
+      - --outputTransport
+      - streamableHttp
+      - --port
+      - "8000"
+    volumes:
+      - ./files:/data
+
+  gomodel:
+    image: enterpilot/gomodel
+    ports: ["8080:8080"]
+    environment:
+      GOMODEL_MASTER_KEY: change-me
+      MCP_SERVERS: '{"files":{"url":"http://mcp-files:8000/mcp"}}'
+    depends_on: [mcp-files]
+```
+
+This keeps the MCP server's runtime and dependencies out of the gateway
+container. The bridge has no authentication, so do not publish its port —
+leave it reachable only on the internal Compose network.
+
+To spawn the subprocess from the gateway itself, build your own image instead.
+The binary is static, so it runs on any base:
+
+```dockerfile
+FROM node:22-slim
+COPY --from=enterpilot/gomodel /gomodel /gomodel
+COPY --from=enterpilot/gomodel /app /app
+RUN chown -R node:node /app
+USER node
+WORKDIR /app
+EXPOSE 8080
+ENTRYPOINT ["/gomodel"]
+```
+
+You then own that image's updates and security patches.
+
+## Expose provider-hosted MCP servers
+
+Some providers host MCP servers of their own, reachable with the same API key
+as their models. List a configured provider in `mcp.provider_servers` and the
+gateway serves its hosted servers with that provider's key, so you do not copy
+the key into `mcp.servers`:
+
+```yaml
+mcp:
+  provider_servers: [zai] # env: MCP_PROVIDER_SERVERS=zai; default: none
+```
+
+| Provider type | Servers | Upstream tools |
+| --- | --- | --- |
+| `zai` | `zai-web-search`, `zai-web-reader`, `zai-zread` | `webSearchPrime`, `webReader`, `search_doc` / `get_repo_structure` / `read_file` |
+| `aimlapi` | `aimlapi-mcp` | AI/ML API's hosted MCP server at `https://mcp.aimlapi.com/mcp` (web search and crawling, document parsing, social and SEO data, plus its chat, image, video, and speech models) |
+
+Clients call them like any other server, for example
+`zai-web-search_webSearchPrime` on `/mcp`.
+
+- **Opt-in.** Nothing is exposed by default: every call is billed to the
+  provider key. Z.ai serves these tools only to
+  [GLM Coding Plan](https://docs.z.ai/devpack/mcp) keys.
+- **Names are configured provider names**, not types. A provider named
+  `zai-coding` is served as `zai-coding-web-search`.
+- **Same host as the models.** The MCP URL is built from the provider's
+  `base_url`, so a mainland (`open.bigmodel.cn`) or proxied base URL reaches the
+  matching MCP endpoint and the key goes nowhere new. AI/ML API hosts its MCP
+  server on `mcp.aimlapi.com`, so `aimlapi-mcp` is only offered when the
+  provider's `base_url` is on the `https://api.aimlapi.com` origin (HTTPS, host
+  `api.aimlapi.com`, no credentials, port omitted or 443). The path does not
+  matter, so the default `https://api.aimlapi.com/v1` qualifies. A proxied or
+  other-origin base URL gets no server, and the key is not sent to the MCP host.
+- **Read-only in the dashboard**, like declared servers. To scope one with
+  `user_paths` or trim its tools, declare a server with the same slug in
+  `mcp.servers`; it replaces the provider-hosted one.
+- Only providers from `config.yaml` or environment variables qualify, and the
+  first API key is used. A name that is not a configured provider is skipped
+  with a warning.
+
+## Health and lifecycle
+
+The dashboard shows each server as **connected**, **degraded**, **connecting**,
+or **disabled**, with tool counts and the last error, and the Overview page
+summarizes MCP server health whenever servers are configured. A server whose
+listing fails keeps its previous catalog (marked degraded) and is re-probed
+every 60 seconds; healthy catalogs re-list every 5 minutes and refresh
+immediately when the upstream sends a `list_changed` notification.
+**Reconnect** on the dashboard (or `POST /admin/mcp-servers/{slug}/reconnect`)
+forces a redial.
+
+A server saved from the dashboard starts as **connecting**: the first dial runs
+in the background so the save never blocks on upstream IO. The dashboard
+re-checks every few seconds until the row settles on connected or degraded, so
+no page reload is needed.
+
+A last error of `no MCP endpoint at that path` means the URL answered the
+handshake with HTTP 404: something listens there, but not an MCP endpoint at
+that path. Servers mount their endpoint under different paths, so `url` must
+include it — for example `http://localhost:18080/http` for mcp-devtools or
+`http://localhost:3000/v2/mcp` for self-hosted Firecrawl. A last error
+mentioning HTTP 405 means the path exists but rejects the handshake method,
+which is what a streamable HTTP endpoint answers when `transport` is `sse`
+(and an SSE endpoint when it is `http`): fix `transport` first, then the
+path. Stateless servers (no `Mcp-Session-Id`) need no extra configuration.
+
+A last error mentioning `x509: certificate signed by unknown authority` means
+the server's TLS certificate is issued by a CA the container does not trust.
+See [private CA certificates](/guides/production#upstream-certificates-behind-a-private-ca).
+
+## Sign in with OAuth
+
+Some MCP servers (Notion, Linear, GitHub, Sentry, ...) require an
+interactive OAuth sign-in instead of a static token. GoModel signs in to each
+server once, and every client of the gateway shares that sign-in. From the
+dashboard:
+
+1. Click **Add MCP Server** and pick the service under **Server**: Linear,
+   Notion, GitHub, Sentry, Stripe, Supabase, Vercel, or Hugging Face. The URL
+   is filled in.
+2. Choose how to connect:
+   - **Sign in with ...**: click **Save and sign in**, then approve access on
+     the service's sign-in page. You return to **MCP Servers**, and the server
+     reconnects with the new token.
+   - **API key or token**, where the service offers it: paste the key and
+     click **Save**. The server reconnects with it; there is no sign-in page.
+     Hugging Face offers this or **No authentication**.
+
+For any other server, pick **Custom server**, enter its URL with no
+`Authorization` header, and save. It shows **Sign-in required** once it
+answers `401 Unauthorized`; click the row's sign-in icon, then **Continue to
+sign-in**. The connection and access settings of a preset server are under
+**Advanced settings**; choose its tools later by editing the server.
+
+GitHub has no dynamic client registration: register a
+[GitHub OAuth app](https://github.com/settings/applications/new) once with the
+redirect URI the sign-in dialog shows, then enter its client ID and secret
+there.
+
+GoModel follows the
+[MCP authorization spec](https://modelcontextprotocol.io/specification/latest/basic/authorization):
+it discovers the authorization server from the server's protected resource
+metadata, requires S256 PKCE, sends the `resource` indicator on every token
+request, and checks `state` and `iss` on the way back. It registers itself as
+an OAuth client with dynamic client registration. If the authorization server
+does not support that, register a client yourself with the redirect URI the
+dialog shows (`https://<gateway>/admin/mcp-oauth/callback`) and enter its
+client ID (and secret, for a confidential client) under **Use your own OAuth
+client**.
+
+Tokens are stored in the gateway database, encrypted with
+[`GOMODEL_ENCRYPTION_KEY`](/advanced/encryption-at-rest) when it is set, and
+are never returned by the admin API. GoModel refreshes an expired access token
+with the refresh token and saves the rotated refresh token. When the server
+answers `401 Unauthorized` to a token that has not expired yet (for example one
+revoked early), GoModel refreshes it once and retries the request, if the
+authorization server issued a refresh token; otherwise the row shows **Sign-in
+needs attention** and you sign in again. The row shows
+**Signed in**, **Sign-in expired** (no refresh token left; sign in again), or
+**Sign-in needs attention** with the error. A failed refresh is retried on the
+next request, so sign in again only if the error persists. The sign-out icon
+deletes the stored tokens.
+
+Notes:
+
+- Sign-in works for `http` and `sse` servers, including ones declared in
+  `config.yaml`; tokens are runtime state, not configuration. The server URL
+  must use `https`; plain `http` works only on a loopback host (`localhost`,
+  `127.0.0.1`, `::1`).
+- A signed-in token replaces a configured `Authorization` header, and is only
+  sent to the server's own origin. Changing a server's URL stops using its
+  tokens until you sign in again.
+- Discovery, client registration, and token requests only connect to public
+  addresses, so a public server cannot point the gateway at internal
+  services. The exceptions are the MCP server's own host; private networks
+  (`10.x`, `192.168.x`, and similar) when the MCP server is on a private
+  network too, such as an internal server signing in through an internal
+  identity provider; and loopback when the server URL itself is on loopback.
+  Link-local addresses, including cloud metadata endpoints, are always
+  refused.
+- Every client of the gateway shares the one sign-in. Per-user upstream
+  tokens are not supported yet.
+- With several gateway instances, the sign-in callback must reach the
+  instance that started it (use sticky sessions for `/admin`). Instances
+  sharing the database take turns refreshing a token, so a rotating refresh
+  token is used once; the others pick up the refreshed token from the
+  database.
+
+The admin API equivalents are `POST /admin/mcp-servers/{slug}/oauth/start`
+(body: `redirect_uri`, optional `client_id`/`client_secret`; returns
+`authorization_url`) and `DELETE /admin/mcp-servers/{slug}/oauth`.
+
+## Sessions across replicas
+
+Replicas that share a PostgreSQL or MongoDB database share MCP sessions too, so
+clients need no sticky sessions behind a load balancer. When `initialize`
+succeeds, the replica that answered stores the session's binding in the
+database: the auth key ID, user path, endpoint, `X-MCP-Servers` scope,
+discovery mode, and the client's `initialize` parameters. It is keyed by a
+SHA-256 digest of the `Mcp-Session-Id`, never the ID itself, and holds no
+secrets. A request with that ID on another replica is checked against the
+binding and resumes the session there, without a new `initialize`.
+
+| | Across replicas |
+| --- | --- |
+| Tool calls, listings, prompts, resources | Work on any replica, with the scope and discovery mode the session opened with. A replica that resumes a session lists the catalog as it is at the resume, which can differ from an earlier listing. |
+| Negotiated protocol version, client info and capabilities | Carried over. |
+| Session binding (auth key, user path, endpoint) | Checked on every replica; a leaked ID under another identity gets 404 everywhere. |
+| `DELETE` | Ends the session on every replica: each refuses its requests within about 2 seconds. An open `GET` stream on another replica is not closed early; it ends when the client closes it or at that replica's idle timeout. |
+| Deleting a virtual server | Ends its sessions on every replica, even if it is recreated under the same name: each refuses their requests within about 2 seconds. Open `GET` streams are not closed early. |
+| Idle timeout | 30 minutes without a request on any replica, to within a minute. A call still running counts as activity. |
+| A response stream in flight | Stays on its replica. If that replica stops, the client sees that request fail; the session continues on another. |
+| The `GET` notification stream | Stays open on the replica it was opened on, until the client closes it or that replica ends the session. A client that reconnects it lands on any replica. |
+
+Stream resumption with `Last-Event-ID` is not supported, on one replica or
+several. The gateway sends no sampling, elicitation, or roots requests to
+clients (see [protocol coverage](#protocol-coverage)), so no such request can be
+stranded on another replica.
+
+With SQLite, sessions stay on the instance that opened them, as SQLite serves a
+single replica. If the database cannot be reached when a session opens, that
+session stays on its replica too, and the gateway logs a warning. If it cannot
+be read later, a replica already serving the session keeps serving it for up to
+30 minutes, without seeing a `DELETE` sent elsewhere, and then ends it; any
+other replica answers 404, and the client initializes a new session. A `DELETE`
+sent while the database cannot be written ends the session only on the replica
+that receives it: until the session's record expires, up to 30 minutes later,
+the same client can still resume it on another replica, and a resumed session
+then continues as usual.
+
+## Choose which tools each server exposes
+
+By default every tool a server reports is exposed. Trim a server's tools to
+keep agent context small and to keep risky tools, such as deletes or merges,
+away from clients.
+
+In the dashboard, edit a server and use its **Tools** section. It lists every
+tool the server reports, with a checkbox for each, a filter box, and
+**Expose all** / **Exclude all** for the filtered rows. Tools the server
+annotates as `read-only` or `destructive` carry a badge. These hints come from
+the upstream; GoModel does not verify them.
+
+**Tools the server adds later** controls what happens when the upstream grows:
+
+| Choice | Saved as | New upstream tools |
+| --- | --- | --- |
+| **Expose automatically** (default) | `disallowed_tools`: the unchecked tools | Exposed |
+| **Keep hidden** | `allowed_tools`: the checked tools | Hidden until you check them |
+
+Choose **Keep hidden** for servers you do not control, so a new tool can never
+reach clients without review.
+
+You can also add a tool by name, for example before the server first
+connects. Names the server does not report stay in the list, marked
+**Not reported by the server**, so typos and removed tools stay visible.
+
+Changing tool filters applies immediately without reconnecting to the server.
+The change also covers MCP sessions that are already open: an excluded tool
+fails with an error even for a client that listed it before the change.
+
+In `config.yaml` the same filters use original, unprefixed tool names:
+
+```yaml
+mcp:
+  servers:
+    github:
+      url: https://api.githubcopilot.com/mcp
+      disallowed_tools: ["delete_repository", "merge_pull_request"]
+```
+
+## Limit who can see a server
+
+`user_paths` lists who may see a server; `disallowed_user_paths` carves callers
+out. Both match subtrees, so `/contractors` also covers `/contractors/acme`,
+and an exclusion wins over an allowed path.
+
+| Goal | Configuration |
+| --- | --- |
+| Everyone | leave both empty (default) |
+| Only engineering | `user_paths: ["/engineering"]` |
+| Everyone except contractors | `disallowed_user_paths: ["/contractors"]` |
+| Engineering except its contractors | both of the above, scoped under `/engineering` |
+
+The caller's user path comes from its API key when the key has one. Otherwise,
+including with the master key, it comes from the `X-GoModel-User-Path` header
+(or the header named by `USER_PATH_HEADER`), which is a quick way to check what
+a given subtree sees.
+
+Hidden servers are left out of `tools/list`, and `/mcp/{slug}` returns 404 for
+them. Like tool filters, visibility edits apply without reconnecting to the
+server and are checked on every call, so they also reach MCP sessions that are
+already open.
+
+## Inspect a server's catalog
+
+The dashboard's catalog inspector (or
+`GET /admin/mcp-servers/{slug}/catalog`) lists what a server currently exposes
+through the gateway: tools, prompts, resources, and resource templates with
+their descriptions, after your `allowed_tools` / `disallowed_tools` filters.
+Tools that the server reports but the filters hide are listed separately under
+`excluded_tools`. Names are the upstream originals; the aggregated `/mcp`
+endpoint serves them as `{slug}_{name}`.
+
+To see every tool at once, click **All tools** on the MCP Servers page. It
+lists the tools of all servers in one searchable list, with descriptions,
+read-only and destructive hints, and the owning server. Exposed tools are named
+as clients call them (`{slug}_{name}`); hidden tools keep their upstream name. Pick a virtual server to see only its members' tools, and
+turn on **Show tools hidden by filters** to include excluded tools. Servers
+that are not connected, or whose catalog failed to load, are listed above the
+tools, since their tools may be missing. The list is the gateway-wide view: it
+does not apply a given API key's `user_paths` limits, so some clients may not
+see every server listed.
+
+### Export the tool inventory
+
+For a security review, download every tool across all servers as one file.
+Click **Download CSV** or **Download JSON** in **All tools**, or call the admin
+API with a global admin key:
+
+```bash
+curl -OJ "http://localhost:8080/admin/mcp-servers/catalog?format=csv" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+Each row is one tool with its server, or a server without tools: the server's
+slug, display name, transport, enabled flag, and status; the tool's
+client-facing name (`{slug}_{name}`), upstream name, description, and read-only
+and destructive hints; whether the server's tool filters expose it; and the
+server's `user_paths` and `disallowed_user_paths`. Tools hidden by filters are
+included with `exposed` set to `false`. When two servers produce the same
+`{slug}_{name}`, the gateway keeps the first in slug order; the other tool has
+no client-facing name and `shadowed_by` names the server that owns it. A
+disabled or unreachable server does not fail the export. A disabled server, or
+one that has never connected, is listed with its status and no tools; a
+`degraded` server that connected before keeps its last catalog, so its tools
+stay in the export.
+
+To narrow the export, add `server=<slug>`, `virtual_server=<name>`, or
+`user_path=/team/x`, which keeps only the servers a caller with that user path
+can see. The dashboard download covers the endpoint selected in **All tools**.
+See [GET /admin/mcp-servers/catalog](/advanced/admin-endpoints#get-adminmcp-serverscatalog)
+for the full schema.
+
+## Security notes
+
+- **Credential boundary.** The MCP spec forbids token passthrough; GoModel
+  terminates the client's bearer token and injects per-server credentials
+  from configuration or an operator OAuth sign-in. Client keys never reach an upstream, and configured
+  upstream headers are not sent across cross-origin redirects.
+- **Browser origins are denied by default.** MCP clients are not web pages, so
+  `/mcp` refuses any request carrying browser fetch metadata (`Origin` or
+  `Sec-Fetch-Site`) unless it comes from an origin listed in
+  `mcp.allowed_origins` (`MCP_ALLOWED_ORIGINS`). Write entries as a browser
+  serializes them — `https://console.example.com`, no trailing slash, default
+  ports optional. An allowlisted origin gets a whole session, including the
+  `GET` notification stream, which browsers send without an `Origin` header. This is what blocks browser-based DNS rebinding:
+  rebinding changes only which address a hostname resolves to, so a rebound
+  page's `Origin` and `Host` still agree with each other and the browser still
+  reports `Sec-Fetch-Site: same-origin` — comparing them proves nothing, and
+  only an explicit allowlist tells your origin apart from an attacker's. Set
+  `allowed_origins` only if you serve an MCP web client from a known origin;
+  `"*"` trusts every origin, disables the defense, and is warned about at
+  startup.
+- **stdio is declarative-only.** stdio servers spawn subprocesses on the
+  gateway host, so they can only be declared in `config.yaml` / `MCP_SERVERS`.
+  The admin API and dashboard reject them — a dashboard login must never be
+  equivalent to code execution on the gateway.
+- **stdio subprocesses get a minimal environment.** Only `PATH`, `HOME`,
+  `TMPDIR`, `USER`, and `LANG` are inherited — never the gateway's provider
+  API keys or master key. Pass anything else explicitly via the server's
+  `env:` map (values support `${VAR}`).
+- **Dashboard-managed credentials live in the gateway database.** Headers of
+  admin-created servers are stored in the configured storage backend (they
+  are only redacted at the API/UI layer). If your threat model excludes
+  secrets in the database, declare those servers in `config.yaml` /
+  `MCP_SERVERS` instead — `${ENV}` references keep the secret in the
+  environment, and declarative servers never touch the store.
+- **Remote URLs are server-side egress.** Dashboard-managed HTTP/SSE servers
+  deliberately support private and loopback endpoints. Protect admin write
+  access and enforce your deployment's egress policy so untrusted operators
+  cannot use the gateway to probe internal services.
+- **Sessions are not authentication.** Every request is bearer-authenticated,
+  and a session is additionally bound to the managed auth-key identity, user
+  path, and pinned endpoint that initialized it; presenting a leaked session
+  ID under another identity returns 404, on every replica.
+- Secret header values are shown redacted (`***`) in the admin API and
+  dashboard; saving a form with `***` preserves the stored secret.
+
+## Protocol coverage
+
+Tools, prompts, resources, and resource templates are aggregated and relayed.
+Valid schemas and all results remain untouched; malformed tool schemas are
+normalized to safe object schemas rather than crashing downstream sessions.
+Upstream `instructions` are merged into the gateway's `initialize` response.
+Server-initiated features (sampling, elicitation, roots) and resource
+subscriptions are not negotiated in this version, which downstream clients
+handle transparently.

@@ -1,0 +1,120 @@
+{
+  "chunks": [
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "",
+            "refusal": null,
+            "role": "assistant"
+          },
+          "finish_reason": null,
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "0gUaBW",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "Hello"
+          },
+          "finish_reason": null,
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "H7h",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": ","
+          },
+          "finish_reason": null,
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "budQQ8l",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": " World"
+          },
+          "finish_reason": null,
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "eF",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    },
+    {
+      "choices": [
+        {
+          "delta": {
+            "content": "!"
+          },
+          "finish_reason": null,
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "AwRCezn",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    },
+    {
+      "choices": [
+        {
+          "delta": {},
+          "finish_reason": "stop",
+          "index": 0,
+          "logprobs": null
+        }
+      ],
+      "created": 0,
+      "id": "chatcmpl-Ee0mRWqTwqiPsCUvyVepB88kmXYhR",
+      "model": "gpt-4o-mini-2024-07-18",
+      "obfuscation": "bm",
+      "object": "chat.completion.chunk",
+      "service_tier": "default",
+      "system_fingerprint": "fp_c5012d6921"
+    }
+  ],
+  "done": true,
+  "text": "Hello, World!"
+}

@@ -1,0 +1,99 @@
+package chutes
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
+)
+
+type modelsResponse struct {
+	Object string      `json:"object"`
+	Data   []modelInfo `json:"data"`
+}
+
+type modelInfo struct {
+	ID                  string        `json:"id"`
+	Object              string        `json:"object"`
+	OwnedBy             string        `json:"owned_by"`
+	Created             int64         `json:"created"`
+	ContextLength       int           `json:"context_length"`
+	MaxOutputLength     int           `json:"max_output_length"`
+	InputModalities     []string      `json:"input_modalities"`
+	SupportedFeatures   []string      `json:"supported_features"`
+	ConfidentialCompute bool          `json:"confidential_compute"`
+	Pricing             *modelPricing `json:"pricing"`
+}
+
+type modelPricing struct {
+	Prompt         *float64 `json:"prompt"`
+	Completion     *float64 `json:"completion"`
+	InputCacheRead *float64 `json:"input_cache_read"`
+}
+
+// ListModels returns Chutes' live model catalog while retaining the context,
+// feature, and per-million-token pricing data included in its response.
+func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
+	var upstream modelsResponse
+	if err := p.compat.Do(ctx, llmclient.Request{
+		Method:   http.MethodGet,
+		Endpoint: "/models",
+	}, &upstream); err != nil {
+		return nil, err
+	}
+
+	return providers.ModelList(upstream.Data, modelInfo.toCore), nil
+}
+
+// toCore normalizes a Chutes catalog entry into GoModel's provider-neutral model shape.
+func (m modelInfo) toCore() core.Model {
+	modes := []string{"chat", "responses"}
+	metadata := &core.ModelMetadata{
+		Modes:        modes,
+		Categories:   core.CategoriesForModes(modes),
+		Capabilities: modelCapabilities(m),
+		Pricing:      m.Pricing.toCore(),
+	}
+	if m.ContextLength > 0 {
+		metadata.ContextWindow = new(m.ContextLength)
+	}
+	if m.MaxOutputLength > 0 {
+		metadata.MaxOutputTokens = new(m.MaxOutputLength)
+	}
+
+	return core.Model{
+		ID:       strings.TrimSpace(m.ID),
+		Object:   providers.ModelObject(m.Object),
+		OwnedBy:  strings.TrimSpace(m.OwnedBy),
+		Created:  m.Created,
+		Metadata: metadata,
+	}
+}
+
+// modelCapabilities maps Chutes features and input modalities onto the
+// catalog's capability keys (tools → function_calling, image → vision, ...);
+// confidential_compute has no catalog key and keeps its own.
+func modelCapabilities(m modelInfo) map[string]bool {
+	capabilities := providers.CapabilitiesFromFeatures(nil, m.SupportedFeatures)
+	capabilities = providers.CapabilitiesFromInputModalities(capabilities, m.InputModalities)
+	if m.ConfidentialCompute {
+		capabilities = providers.SetCapability(capabilities, "confidential_compute", true)
+	}
+	return capabilities
+}
+
+// toCore converts Chutes' per-million-token prices to GoModel pricing metadata.
+func (p *modelPricing) toCore() *core.ModelPricing {
+	if p == nil || (p.Prompt == nil && p.Completion == nil && p.InputCacheRead == nil) {
+		return nil
+	}
+	return &core.ModelPricing{
+		Currency:           "USD",
+		InputPerMtok:       p.Prompt,
+		OutputPerMtok:      p.Completion,
+		CachedInputPerMtok: p.InputCacheRead,
+	}
+}

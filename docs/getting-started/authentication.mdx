@@ -1,0 +1,28 @@
+---
+title: "API Key Authentication"
+description: "Send a GoModel API key with OpenAI-compatible and Anthropic-compatible requests."
+icon: "key"
+---
+
+Send a GoModel key to the gateway, not your upstream provider's key. For applications and agents, use a managed GoModel API key scoped to the access they need. Keep the master key for administration.
+
+## Send a key
+
+Use `Authorization: Bearer <key>` with a managed API key or the master key. Anthropic clients can send `x-api-key: <key>` instead. Send one header: when `Authorization` is non-empty, it takes precedence even if it is malformed.
+
+The gateway’s `GOMODEL_MASTER_KEY` setting is empty by default. An empty master key alone does not make inference requests anonymous: managed keys, an authentication extension, or a setting that requires credentials can still require authentication. [Configure gateway authentication](/advanced/configuration) before sharing the gateway.
+
+Before running this example, set `GOMODEL_API_KEY` in your client shell to an issued managed GoModel API key. This is a convenience variable for the example, not the server’s `GOMODEL_MASTER_KEY` setting.
+
+```bash
+curl http://localhost:8080/v1/models \
+  -H "Authorization: Bearer $GOMODEL_API_KEY"
+```
+
+Use `Authorization: Bearer <key>` for the admin REST API and use the master key or a managed key with the required [admin access](/advanced/admin-endpoints#authentication). For Google SDKs, see [Gemini authentication](/advanced/gemini-api#authentication) for the native credential options.
+
+## Troubleshoot a 401
+
+- **Missing credentials:** Check that the client sent one of the supported headers.
+- **Invalid Authorization header format:** Use `Bearer` followed by a space and the key.
+- **Invalid API key or master key:** Check that the credential is active and belongs to this GoModel gateway.

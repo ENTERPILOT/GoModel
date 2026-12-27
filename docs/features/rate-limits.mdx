@@ -1,0 +1,572 @@
+---
+title: "Rate Limits"
+description: "Cap requests per minute, tokens per minute, and in-flight concurrency per user path, provider, or model."
+icon: "gauge"
+keywords: ["rate limits", "rpm", "tpm", "429", "concurrency", "throttling", "user path", "provider", "model"]
+---
+
+## Overview
+
+Rate limits cap request rate, token rate, and in-flight concurrency. Every
+rule has a **scope** that decides what it protects:
+
+- **User path** (consumer control) — e.g. `/team/alpha` can send `100`
+  requests per minute, consume `50,000` tokens per minute, and hold `10`
+  requests in flight, across everything under that path.
+- **Provider** (upstream protection) — e.g. send provider `openai` at most
+  `500` requests per minute across all consumers and models, so the gateway
+  never blows through your provider quota.
+- **Model** — e.g. `openai/gpt-4o` may consume `90,000` tokens per minute; a
+  bare id like `gpt-4o` caps the model across every provider.
+
+The scopes behave differently on breach. A **user path** over its limit gets
+`429` with an OpenAI-shaped error, an accurate `Retry-After` header, and
+`x-ratelimit-*` headers — switching models would not help, the consumer is the
+subject. A saturated **provider or model** is instead treated like an
+unavailable target: virtual-model load balancing and failover route around it
+while another target has capacity, and only when no viable target remains does
+the client get `429`.
+
+Limits apply to every model endpoint: chat completions, responses, messages,
+embeddings, audio, passthrough, realtime sessions, and batch submission.
+
+Use rate limits for traffic control and budgets for spend control: budgets cap
+dollars over hours-to-months from durable usage records, rate limits cap
+request and token velocity over seconds-to-a-day with fast in-memory counters
+that replicas sharing a database keep in step.
+
+## Enable rate limits
+
+Rate limits are enabled by default and cost nothing until rules exist:
+
+```env
+RATE_LIMITS_ENABLED=true
+```
+
+Token limits (`max_tokens`) are counted from usage records, so they require
+usage tracking:
+
+```env
+USAGE_ENABLED=true
+```
+
+Request and concurrency limits work without usage tracking. If token rules are
+configured while usage tracking is off, GoModel starts and logs a warning; the
+token limits are not enforced.
+
+## Create rate limits
+
+In the dashboard:
+
+```text
+Rate Limits -> Create Rate Limit
+```
+
+<img
+  src="/features/rate-limits.png"
+  alt="GoModel dashboard Rate Limits page listing user-path, provider, and model rules with live usage bars for requests, tokens, and concurrency"
+  style={{ width: "100%", maxWidth: "1280px", height: "auto" }}
+  className="rounded-lg"
+/>
+
+Pick the scope (user path, provider, or model), the subject, a period, and the
+caps. Dashboard-created rules are marked `manual`. Rules loaded from YAML or
+environment variables are marked `config` and are read-only in the dashboard.
+Each row shows live usage against its limit; the reset icon clears just that
+rule's counters, and the trash icon deletes the rule (which also resets it).
+
+The Models page has a gauge button on every model row and provider header that
+opens the same limits for that subject in context: the model's own rules, the
+provider rules it shares, and the global (root user-path) rules — each with
+live usage — plus add and edit actions.
+
+Editing a rule's scope, subject, or period **moves** it: the rule is recreated
+under the new key and its live counters restart. Editing only the caps keeps
+the counters.
+
+Seed rules from YAML:
+
+```yaml
+rate_limits:
+  enabled: true
+  user_paths:
+    - path: "/team/alpha"
+      limits:
+        - period: "minute"
+          max_requests: 100
+          max_tokens: 50000
+        - period: "day"
+          max_requests: 10000
+        - period: "concurrent"
+          max_requests: 10
+    - path: "/customers"
+      # GoModel Pro: requires the quota_templates entitlement.
+      per_child: true
+      limits:
+        - period: "minute"
+          max_requests: 100
+  providers:
+    - name: "openai"
+      limits:
+        - period: "minute"
+          max_requests: 500
+        - period: "concurrent"
+          max_requests: 50
+  models:
+    - model: "openai/gpt-4o"
+      limits:
+        - period: "minute"
+          max_tokens: 90000
+```
+
+Or use environment variables. User-path rules use `SET_RATE_LIMIT_<PATH>`
+(the suffix maps to a user path exactly like `SET_BUDGET_*`; `__` separates
+path segments); provider rules use `SET_PROVIDER_RATE_LIMIT_<NAME>`
+(underscores become hyphens, like provider-instance env vars):
+
+```env
+SET_RATE_LIMIT_TEAM__ALPHA="rpm=100,tpm=50000,rpd=10000,concurrent=10"
+SET_RATE_LIMIT_="rpm=1000"
+SET_PROVIDER_RATE_LIMIT_OPENAI="rpm=500,concurrent=50"
+# GoModel Pro (quota_templates entitlement):
+SET_RATE_LIMIT_CUSTOMERS='[{"period":"minute","max_requests":100,"per_child":true}]'
+```
+
+Compact names map to periods: `rpm`/`tpm` per minute, `rph`/`tph` per hour,
+`rpd`/`tpd` per day, and `concurrent` for the in-flight cap. A JSON array of
+rule objects is also accepted for custom windows:
+
+```env
+SET_RATE_LIMIT_TEAM__ALPHA='[{"period_seconds":300,"max_requests":50}]'
+```
+
+Model rules have no env form (model ids are not env-name safe); declare them
+in YAML or through the admin API and dashboard.
+
+Supported named periods:
+
+| Period       | Seconds | Meaning                          |
+| ------------ | ------- | -------------------------------- |
+| `minute`     | `60`    | requests/tokens per minute       |
+| `hour`       | `3600`  | requests/tokens per hour         |
+| `day`        | `86400` | requests/tokens per day          |
+| `concurrent` | `0`     | max in-flight requests right now |
+
+Custom windows use `period_seconds` directly.
+
+## How matching and counting work
+
+Rule paths apply to the configured path and its descendants, exactly like
+budgets: a rule on `/team` matches `/team/app` but not `/team-alpha`. A rule
+on `/` applies to all traffic.
+
+Provider rules match the resolved provider instance by name. Model rules
+match the executed model: a provider-qualified subject (`openai/gpt-4o`)
+covers one provider's model, a bare subject (`gpt-4o`) covers that model on
+any provider. Matching is case-insensitive, and the rule keeps the spelling
+you wrote it with — a rule on provider `openai-EU` is listed and reported as
+`openai-EU`, while still matching the route however it is cased.
+
+**A rule owns one shared counter for its whole subject.** A `100 rpm` rule on
+`/team` allows 100 requests per minute across everything under `/team`
+combined; a `500 rpm` rule on provider `openai` is shared by every consumer
+and model routed there. For per-key limits, bind each managed API key to its
+own user path and define rules there.
+
+<Info>
+  Dynamic per-child rate limits are available in GoModel Pro and require the
+  `quota_templates` license entitlement. Without it, admin API writes are
+  rejected with 403 `quota_templates_not_entitled`, and `per_child: true` in
+  configuration aborts startup — GoModel never silently falls back to one
+  shared subtree counter, since that would change enforcement semantics.
+</Info>
+
+Set `per_child: true` on a user-path entry to turn it into a dynamic template.
+Each direct child then owns independent counters: with a template on
+`/customers`, `/customers/alice/app` shares `/customers/alice`'s counter while
+`/customers/bob` gets another. The template path `/customers` itself does not
+match. Provider and model rules cannot be per-child.
+
+The global admin list shows a `per child` template without a misleading
+aggregate counter. `GET /v1/usage` resolves the template for the caller's user
+path and returns that child's live counters. Resetting or deleting the template
+clears all child request and token windows for that definition; active
+concurrency slots release normally when their requests finish.
+
+All matching rules are checked; the first exhausted limit rejects the request.
+
+## Provider and model limits route around saturation
+
+A saturated provider or model behaves like one with stale inventory:
+
+- **Virtual-model load balancing** skips the saturated target and picks the
+  next available one, so an alias with several targets keeps serving. When
+  every target is saturated, the alias resolves to its first target anyway so
+  the client gets the honest `429` with `Retry-After` (or failover takes
+  over) rather than an unavailable-model error, and the alias stays listed
+  in `/v1/models` throughout.
+- **The failover chain** takes over for a saturated primary route: the primary
+  provider is never called (it would happily serve the request and defeat the
+  limit), the sweep over the redirect's remaining targets starts immediately,
+  and rate-saturated candidates are skipped along the way.
+- **Direct requests** with no virtual model receive `429` with an
+  honest `Retry-After` — the same answer the provider itself would eventually
+  give, minus the wasted upstream call. Consumer (user path) breaches always
+  return `429`: switching targets cannot relieve them.
+
+Token accounting charges the provider and model that actually executed the
+request (recorded on the usage entry), so the windows stay correct under
+aliasing and failover. Batch submissions skip provider/model rules — the
+batch file can mix models, so only user-path rules apply at submission.
+
+Details worth knowing:
+
+- Request windows use a sliding-window estimate, so bursts cannot double up at
+  window boundaries.
+- Token usage is counted after each response completes (streams included).
+  One request can overshoot a token window before the counter catches up —
+  the same behavior as other gateways that count tokens from responses.
+- Response-cache hits are served before enforcement and count nothing.
+- A realtime session counts as one request and holds one concurrency slot for
+  the whole session. A batch submission counts as one request and holds no
+  concurrency slot.
+- Request and token windows live in memory for admission and are saved to
+  the configured store about once a second (and on shutdown), so they
+  survive a restart and `gomodel --reload`. A restart counts the previous
+  run's saved counts once, not twice; a crash loses at most the counts since
+  the last flush. Tune the interval with
+  `RATE_LIMITS_FLUSH_INTERVAL` (seconds; default `1`). `0` skips the
+  periodic write: counts still load on start and save on a clean shutdown,
+  but replicas no longer see each other's traffic after start.
+- A reset applies to every replica: the replica that serves it clears its
+  request and token windows at once, and the others within a few seconds, when they
+  [reload the rules](/guides/production#config-changes-reach-every-replica-within-seconds).
+  Active concurrency slots stay held until their requests finish.
+  Switching a rule between shared and per-child, or deleting and
+  re-creating it, starts its counts from zero the same way. Stored counts
+  from before a reset or such a change never come back, even after a
+  restart or after switching back. Editing a limit keeps the counts. Finish
+  a rolling upgrade from a release before per-replica snapshots before
+  resetting or deleting rules: a reset or delete served by an older replica can come back after a
+  restart.
+
+## Several replicas share one limit
+
+With a nonzero `RATE_LIMITS_FLUSH_INTERVAL` (the default is `1`), replicas
+that share a database enforce each rule together: a `100 rpm` rule
+admits about 100 requests per minute across all of them, not 100 per
+replica. Each replica saves what it counted itself, and on every flush reads
+what the others saved since its previous read. Admission checks the
+replica's own live count plus the others' last saved counts, entirely in
+memory: no request waits on the database. Remaining-request headers, the
+admin and dashboard usage, `GET /v1/usage`, and routing around a saturated
+provider or model all report the cluster-wide count.
+
+The limit is approximate, not exact:
+
+- Another replica's requests reach this one within about two flush
+  intervals: one for that replica to save them, one for this replica to
+  read them. Until then each replica admits as if those requests had not
+  happened, so the cluster can overshoot by up to about two seconds of the
+  other replicas' traffic at the default interval. Requests that several
+  replicas admit at the same instant can all take the last slot.
+- Concurrency caps are shared the same way: each replica publishes its
+  in-flight count every flush. A replica that crashes holds its slots until
+  its count goes stale, after three flush intervals and at least 5 seconds,
+  and then they free on every other replica. Freshness compares the time a
+  replica saved its count with the reader's clock, so keep replica clocks
+  synchronized (NTP).
+- A cap that must never be exceeded, such as `concurrent=1` across
+  replicas, needs a per-request check against shared state, which GoModel
+  does not offer yet. Use a single replica for it, or route every request
+  the rule counts to the same replica.
+
+Each flush writes only the request and token counters that changed since
+the last one, plus every nonzero concurrency gauge, which is rewritten on
+every flush as a heartbeat so other replicas can tell a live replica's slots
+from a crashed one's. It reads only the rows other replicas wrote since
+shortly before its previous read, with a full read once a minute. Rows nobody
+has saved for two of their periods (a day for concurrency gauges) are deleted
+about once a minute per replica, whatever `RATE_LIMITS_FLUSH_INTERVAL` is, even
+`0`. On MongoDB a TTL index on `expires_at` deletes them instead; the
+once-a-minute cleanup still removes rows saved before that field existed.
+[Budgets](/features/budgets) remain the durable control for spend.
+
+<Note>
+Upgrading from v0.2.1 or earlier: counters those releases saved are merged by
+maximum, since each of those rows also holds what its writer restored at
+start. Until those windows roll out (up to two periods), traffic counted by
+several v0.2.1 replicas can be under-counted, and a v0.2.1 replica restarted
+mid-rollout can count some traffic twice. Both end once those windows roll
+out. To start clean instead, reset the counters
+(`POST /admin/rate-limits/reset`) after the rollout: every rule then counts
+from zero.
+</Note>
+
+## Client behavior
+
+Requests over a limit receive:
+
+```json
+{
+  "error": {
+    "type": "rate_limit_error",
+    "message": "rate limit exceeded for /team/alpha: minute request limit of 100 reached",
+    "code": "rate_limit_exceeded",
+    "param": null
+  }
+}
+```
+
+with status `429` and a `Retry-After` header holding the seconds until a
+retry would actually be admitted under the sliding window (which can extend
+past the next window boundary). OpenAI SDKs back off automatically on this
+shape.
+
+The breach also carries the `x-ratelimit-*` headers for the limit that was
+hit: `limit`/`remaining`/`reset` for a request or token window. A
+**concurrency** breach sends `x-ratelimit-limit-requests` and
+`x-ratelimit-remaining-requests` (always `0`) but no
+`x-ratelimit-reset-requests`: an in-flight gauge has no window to reset — a
+slot frees when a request finishes, which is what `Retry-After` estimates.
+
+Successful responses on limited paths carry OpenAI-style headers from the
+most-constrained matching rule:
+
+```text
+x-ratelimit-limit-requests: 100
+x-ratelimit-remaining-requests: 97
+x-ratelimit-reset-requests: 42
+x-ratelimit-limit-tokens: 50000
+x-ratelimit-remaining-tokens: 31200
+x-ratelimit-reset-tokens: 42
+```
+
+## Admin API
+
+<CodeGroup>
+
+```bash curl
+curl -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  http://localhost:8080/admin/rate-limits
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+rate_limits = client.get("/admin/rate-limits", cast_to=httpx.Response)
+
+print(rate_limits.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const rateLimits = await client.get("/admin/rate-limits");
+console.log(rateLimits);
+```
+
+</CodeGroup>
+
+Create or update a rule (`user_path` is shorthand for
+`"scope": "user_path", "subject": ...`):
+
+<CodeGroup>
+
+```bash curl
+curl -X PUT http://localhost:8080/admin/rate-limits \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_path": "/team/alpha",
+    "per_child": false,
+    "limit_key": {"period": "minute"},
+    "max_requests": 100,
+    "max_tokens": 50000
+  }'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+rate_limit = client.put(
+    "/admin/rate-limits",
+    cast_to=httpx.Response,
+    body={
+        "user_path": "/team/alpha",
+        "limit_key": {"period": "minute"},
+        "max_requests": 100,
+        "max_tokens": 50000,
+    },
+)
+
+print(rate_limit.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const rateLimit = await client.put("/admin/rate-limits", {
+  body: {
+    user_path: "/team/alpha",
+    limit_key: { period: "minute" },
+    max_requests: 100,
+    max_tokens: 50000,
+  },
+});
+
+console.log(rateLimit);
+```
+
+</CodeGroup>
+
+Provider and model rules name their subject explicitly:
+
+<CodeGroup>
+
+```bash curl
+curl -X PUT http://localhost:8080/admin/rate-limits \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope": "provider",
+    "subject": "openai",
+    "limit_key": {"period": "minute"},
+    "max_requests": 500
+  }'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+rate_limit = client.put(
+    "/admin/rate-limits",
+    cast_to=httpx.Response,
+    body={
+        "scope": "provider",
+        "subject": "openai",
+        "limit_key": {"period": "minute"},
+        "max_requests": 500,
+    },
+)
+
+print(rate_limit.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const rateLimit = await client.put("/admin/rate-limits", {
+  body: {
+    scope: "provider",
+    subject: "openai",
+    limit_key: { period: "minute" },
+    max_requests: 500,
+  },
+});
+
+console.log(rateLimit);
+```
+
+</CodeGroup>
+
+Delete a rule:
+
+<CodeGroup>
+
+```bash curl
+curl -X DELETE http://localhost:8080/admin/rate-limits \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"scope": "provider", "subject": "openai", "limit_key": {"period": "minute"}}'
+```
+
+```python Python
+import os
+
+import httpx
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080",
+    api_key=os.environ["GOMODEL_MASTER_KEY"],
+)
+deleted = client.delete(
+    "/admin/rate-limits",
+    cast_to=httpx.Response,
+    body={
+        "scope": "provider",
+        "subject": "openai",
+        "limit_key": {"period": "minute"},
+    },
+)
+
+print(deleted.json())
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: process.env.GOMODEL_MASTER_KEY,
+});
+
+const deleted = await client.delete("/admin/rate-limits", {
+  body: {
+    scope: "provider",
+    subject: "openai",
+    limit_key: { period: "minute" },
+  },
+});
+
+console.log(deleted);
+```
+
+</CodeGroup>
+
+Reset the request and token counters for one rule
+(`POST /admin/rate-limits/reset-one` with
+`{"scope": ..., "subject": ..., "period": ...}`) or for all rules
+(`POST /admin/rate-limits/reset` with `{"confirmation": "reset"}`), on every
+replica. Active concurrency slots stay held until their requests finish. Editing only a rule's caps never resets its counters; deleting it,
+moving it to a new scope, subject, or period, or switching it between shared
+and per-child does.
+
+See [Admin Endpoints](/advanced/admin-endpoints) for the endpoint list.

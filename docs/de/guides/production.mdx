@@ -1,0 +1,932 @@
+---
+title: "Deployment im Produktivbetrieb"
+description: "Eine Checkliste für den produktionsreifen Betrieb von GoModel: Storage-Backends, Umgang mit Zugangsdaten, Air-Gapped-Installationen, Verhalten mit mehreren Replikaten, Aufbewahrung und Härtung."
+icon: "server-cog"
+keywords: ["Produktion", "production", "Deployment", "Self-Hosting", "self-hosted", "Air-Gapped", "air-gapped", "offline", "Kubernetes", "helm", "helm chart", "helmchart", "Portainer", "systemd", "install service", "system requirements", "requirements", "Härtung", "hardening", "Sicherheit", "security"]
+---
+
+Diese Seite fasst die Best Practices für den Produktivbetrieb von GoModel
+zusammen. Mit dem [Schnellstart](/de/getting-started/quickstart) lässt sich in
+einer Minute Traffic verarbeiten; diese Seite behandelt, was vor dem ersten
+echten Lastbetrieb entschieden werden sollte.
+
+Jeder Abschnitt nennt den Standardwert, wann er ausreicht und wann er geändert
+werden sollte. Eine kompakte [Checkliste](/de/guides/production#checkliste-für-den-produktivbetrieb) steht am
+Ende.
+
+## Klein genug für jede Umgebung
+
+GoModel ist ein einzelnes statisches Go-Binary ohne Laufzeitabhängigkeiten. Die
+Mindestanforderungen sind gering: Ein Host unter Linux, macOS oder Windows
+(x86_64 oder arm64) oder ein Container mit 128 MB RAM genügt für typischen
+Gateway-Traffic. GoModel wird mit `CGO_ENABLED=0` gebaut und auf
+`distroless/static` ausgeliefert. Der Container hat daher keine Shell, keinen
+Paketmanager und keine libc, die gepatcht werden müsste.
+
+| | GoModel |
+| --- | --- |
+| Container-Image (komprimiert) | `14 MB` |
+| Maximaler RAM-Verbrauch unter Last | `60 MB` |
+| Kaltstart | `0.76 s` |
+
+Diese Werte stammen von der Seite [Benchmarks](/de/about/benchmarks) und wurden
+auf identischer Hardware im Vergleich mit anderen Gateways gemessen.
+
+Praktisch bedeutet das: GoModel passt problemlos dorthin, wo Größe und
+Kaltstarts bestraft werden – Cloud Run, Fargate, Container Apps, Fly.io,
+Container-Lambdas oder eine kleine VM neben der Anwendung. Es benötigt keinen
+eigenen Node-Pool.
+
+<Warning>
+  Umgebungen mit Scale-to-Zero und Autoscaling ändern zwei Dinge. Die lokale
+  Festplatte ist flüchtig, daher ist SQLite dort kein gültiges Backend (siehe
+  [Storage](/de/guides/production#ein-storage-backend-wählen)), und mehrere In-Memory-Kontrollen
+  vervielfachen sich mit der Anzahl der laufenden Instanzen (siehe
+  [mehrere Replikate](/de/guides/production#mehr-als-ein-replikat-betreiben)).
+</Warning>
+
+## Ein Storage-Backend wählen
+
+GoModel speichert Request-Logs, Nutzungsdaten, Budgets, virtuelle Modelle,
+verwaltete API-Keys und weiteren Admin-Zustand über `STORAGE_TYPE`.
+
+| Backend | `STORAGE_TYPE` | Verwenden, wenn |
+| --- | --- | --- |
+| SQLite (Standard) | `sqlite` | Eine einzelne Instanz mit dauerhafter lokaler Festplatte oder einem eingebundenen Volume. |
+| PostgreSQL | `postgresql` | Mehr als ein Replikat, oder Postgres ist bereits im Betrieb. Die übliche Wahl für die Produktion. |
+| MongoDB | `mongodb` | MongoDB ist bereits im Betrieb und wird Postgres vorgezogen. |
+
+Bei MongoDB ist ein Replica Set zu bevorzugen, auch ein einzelner Knoten
+genügt, wie ihn die `docker-compose.yaml` des Repositorys startet. Ein
+eigenständiger `mongod` funktioniert ebenfalls, kennt aber keine Transaktionen:
+GoModel protokolliert eine Warnung und führt Änderungen über mehrere Dokumente
+(Budget- und Rate-Limit-Konfiguration, Guardrails, Workflow-Versionen,
+Neuberechnung der Nutzungspreise) als einzelne Schreibvorgänge aus. Eine
+unterbrochene Änderung kann daher nur teilweise wirksam werden; erneut ausführen,
+um sie abzuschließen. Wird das Speichern eines Workflows unterbrochen,
+während die neue Version aktiviert wird, kann der Scope ohne aktiven Workflow
+bleiben (beim globalen Scope schlägt das Neuladen der Workflows fehl), bis dieser
+Workflow erneut gespeichert wird.
+
+SQLite ist der Standardwert, damit GoModel ohne jede Konfiguration
+funktioniert, und für eine einzelne Instanz mit persistentem Volume eine echte
+Option für die Produktion. Es spart einen Netzwerk-Hop und eine zu betreibende
+Komponente.
+
+In zwei Fällen ist es nicht mehr tragfähig: bei mehr als einem Replikat und bei
+jeder Laufzeitumgebung, deren Dateisystem einen Neustart nicht übersteht. Zwei
+SQLite-Replikate teilen sich keine Datenbank, sondern haben jeweils eine eigene.
+Nutzung, Budgets und verwaltete API-Keys laufen daher unbemerkt auseinander.
+Ein auf einem Pod erstellter Key existiert auf dem anderen nicht.
+
+SQLite läuft außerdem bewusst mit einer einzigen offenen Verbindung, um einen
+einzigen Schreiber zu haben und Lock-Konflikte zu vermeiden. Jeder Flush von
+Request-Log- und Nutzungsdaten und jede Budget-Prüfung wird darüber serialisiert, was
+unter Dauerlast eine Obergrenze für den Durchsatz darstellt.
+
+Die Verbindung nutzt einen 8 MiB großen Page-Cache (`cache_size(-8192)`), und
+Memory-Mapping ist deaktiviert (`mmap_size(0)`), sodass SQLite über den Cache des
+Betriebssystems liest, statt bis zu 256 MiB der Datenbankdatei in den Prozessspeicher
+zu mappen. GoModel aktualisiert die Statistiken des Query-Planers beim Start und
+stündlich.
+
+Für Postgres ist `POSTGRES_MAX_CONNS` standardmäßig `10`. Dieser Wert ist zuerst zu
+erhöhen, wenn hohe Parallelität mit aktivierten Budgets oder Rate-Limits betrieben
+wird.
+
+<Warning>
+  **Das Docker-Image deklariert kein Volume.** Der Standardpfad der Datenbank
+  wird im Image zu `/app/data/gomodel.db` aufgelöst, einem Verzeichnis in einem
+  Image-Layer. Ohne explizit eingebundenes Volume gehen alle Request-Logs,
+  Nutzungsdaten, Budgets, verwalteten API-Keys und gespeicherten Zugangsdaten
+  verloren, wenn der Container ersetzt wird. Immer ein Volume unter
+  `/app/data` einbinden oder zu Postgres/MongoDB wechseln. Das Gateway
+  protokolliert beim Start eine Warnung, wenn es diese Situation erkennt, und
+  die `docker-compose.yaml` des Repositorys bindet dort das Volume
+  `gomodel_data` ein.
+</Warning>
+
+Der Standardpfad für SQLite ist `./data/gomodel.db`, wenn neben dem Binary
+bereits ein Verzeichnis `./data` existiert, andernfalls das
+benutzerspezifische Datenverzeichnis des Betriebssystems. Der Standardpfad
+hängt damit vom Arbeitsverzeichnis ab; `SQLITE_PATH` ist in der
+Produktion daher explizit zu setzen. Der aufgelöste Pfad wird beim Start als
+`storage configured` ausgegeben. Siehe
+[Wo speichert GoModel seine Daten?](/de/about/faq#wo-speichert-gomodel-seine-daten).
+
+### Redis
+
+Redis ist optional. Es dient als Speicher für den gemeinsamen Snapshot des
+Modellkatalogs und den exakten [Response-Cache](/de/features/cache). Ohne Redis
+verwendet GoModel einen prozessinternen Cache und einen lokalen Datei-Cache.
+Das ist korrekt, wird aber nicht zwischen Replikaten geteilt. Redis ist
+hinzuzufügen, wenn mehrere Replikate Discovery-Ergebnisse und Cache-Treffer teilen
+sollen.
+
+<Note>
+  Ist ein Redis-Modell-Cache konfiguriert und Redis **beim Start** nicht
+  erreichbar, startet das Gateway nicht. Ein späterer Verlust von Redis ist nur
+  ein eingeschränkter Zustand. Das ist bei der Startreihenfolge
+  der Services zu berücksichtigen.
+</Note>
+
+Redis koordiniert weder Rate-Limits noch Budgets: Replikate teilen beides über
+die Datenbank. Redis ist ein Cache, kein verteilter Lock.
+
+## Provider-Zugangsdaten
+
+GoModel bezieht Provider-Zugangsdaten aus Umgebungsvariablen, aus
+`config.yaml` oder von der Seite **Providers** im Dashboard. Alle drei Wege
+funktionieren, bergen aber nicht dasselbe Risiko.
+
+**Provider in der Produktion über Umgebungsvariablen konfigurieren und die Werte
+aus dem Secret-Manager beziehen.** Injizieren mit AWS
+Secrets Manager, Google Secret Manager, Azure Key Vault, HashiCorp Vault oder
+einem Kubernetes-Secret, das vom External Secrets Operator oder vom Secrets
+Store CSI Driver befüllt wird.
+
+Dafür gibt es zwei Gründe, und der zweite wird oft übersehen.
+
+**Secrets bleiben aus der Datenbank heraus.** Im Dashboard gespeicherte
+Provider-Zugangsdaten werden im Speicher `provider_credentials` persistiert,
+Header von MCP-Servern und Secrets von Guardrails in ihren jeweiligen
+Speichern. Sofern `GOMODEL_ENCRYPTION_KEY` nicht gesetzt ist, werden sie im
+Klartext gespeichert: Die Maskierung mit `***` wird nur beim Lesen angewendet,
+sodass der gespeicherte Wert für jeden lesbar ist, der Zugriff auf die
+Datenbankdatei, ein Backup, einen Snapshot oder ein Lesereplikat hat. Mit
+gesetztem Key werden sie verschlüsselt gespeichert (siehe
+[Verschlüsselung ruhender Daten](/de/advanced/encryption-at-rest)), der Key
+muss dann aber geschützt und aufbewahrt werden. Zugangsdaten, die über
+Umgebungsvariablen oder `config.yaml` deklariert werden, werden überhaupt nie
+in den Speicher geschrieben.
+
+**In der Konfiguration deklarierte Provider lassen sich zur Laufzeit nicht
+bearbeiten.** Ein in Umgebungsvariablen oder `config.yaml` deklarierter
+Provider ist im Dashboard schreibgeschützt. Ein in der Datenbank gespeicherter
+Provider kann von jedem bearbeitet werden, der einen Key mit Dashboard-Zugriff
+besitzt – einschließlich seiner `base_url`. Wird `base_url` auf einen vom
+Angreifer kontrollierten Host umgebogen, landen jeder Prompt und der
+injizierte Upstream-Key unbemerkt dort. Werden Provider als Code deklariert,
+kann eine solche Änderung nur über die Deployment-Pipeline erfolgen.
+
+<Warning>
+  Eine Umgebungsvariable ist nur so gut wie ihre Quelle. Ein Key, der fest in
+  ein `Dockerfile`, eine eingecheckte `.env` oder eine Compose-Datei
+  geschrieben ist, ist schlechter als das Dashboard, nicht besser. Entscheidend
+  ist, dass der Wert zur Laufzeit von einem Secret-Manager geliefert wird, der
+  für Rotation, Zugriffskontrolle und Audit-Trail zuständig ist.
+
+  Umgebungsvariablen sind außerdem über `/proc/<pid>/environ`,
+  `docker inspect` und Crash-Dumps sichtbar. Daher ist zu beschränken, wer per
+  Exec in den Container gelangen oder den Pod beschreiben darf.
+</Warning>
+
+Wenn die Secret-Werkzeuge Dateien einbinden, mit einer
+[Secret-Referenz](/de/advanced/secret-references) auf die Datei verweisen, statt den
+Inhalt in eine Umgebungsvariable zu kopieren:
+
+```bash
+OPENAI_API_KEY='${file:/run/secrets/openai}'
+POSTGRES_URL='${file:/run/secrets/postgres-url}'
+```
+
+Eine Referenz, die sich nicht auflösen lässt, verhindert den Start, und ein
+fehlgeschlagener Reload behält die laufende Konfiguration bei. Secrets direkt
+aus HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager oder Azure Key
+Vault zu lesen, ist mit [GoModel Pro](/de/pro/overview) möglich.
+
+Der Weg über das Dashboard bleibt die richtige Wahl für Entwicklung,
+Evaluierungen und das Hinzufügen eines Providers ohne erneutes Deployment.
+Bei Nutzung in der Produktion `GOMODEL_ENCRYPTION_KEY` setzen und die Datenbank
+trotzdem als sensibel behandeln: Volume verschlüsseln, Zugriff beschränken und
+Backups entsprechend einstufen.
+
+### Weiterer Umgang mit Zugangsdaten
+
+- **Verwaltete API-Keys** werden als SHA-256-Hash eines zufälligen Secrets mit
+  hoher Entropie gespeichert, niemals wiederherstellbar. Der Klartext wird
+  einmalig bei der Erstellung angezeigt. Das unterscheidet sich bewusst von
+  Provider-Zugangsdaten.
+- **Header mit Client-Zugangsdaten werden vor dem Persistieren geschwärzt.**
+  Mit `LOGGING_LOG_HEADERS=true` werden `Authorization`, `x-api-key`, `Cookie`
+  und die übrigen Header mit Zugangsdaten beim Schreiben durch `[REDACTED]`
+  ersetzt, sodass der Request-Log-Speicher sie nie erhält. Dasselbe gilt für jeden
+  Header, dessen Name nach Zugangsdaten aussieht: wenn er auf `token`, `-key`
+  oder `-auth` endet oder `authorization`, `api-key`, `apikey`, `secret`,
+  `password`, `signature` oder `jwt` enthält. `Idempotency-Key` und
+  `Sec-WebSocket-Key` bleiben erhalten.
+- **Gespeicherte Request-Metadaten sind begrenzt.** Ein Request-Log-Eintrag behält
+  höchstens 8 KiB je Header-Wert und 32 KiB an Headern pro Request oder Response.
+  Ein längerer Wert endet in `... [truncated]`, und ein `[truncated]`-Eintrag zählt
+  die ausgelassenen Header. Dasselbe 8-KiB-Limit gilt für User Agent und
+  Fehlermeldung, 2 KiB für Pfad und User Path und 32 Byte für die Methode.
+  NUL-Bytes werden entfernt und ungültiges UTF-8 ersetzt. Ein Request, der die
+  Authentifizierung nicht besteht, speichert höchstens etwa 90 KB, und keine der
+  Labels oder des User Path, die seine Header genannt haben.
+- **`GOMODEL_MASTER_KEY` setzen.** Ist er leer und gibt es keine
+  verwalteten Keys, wird jeder Request ohne Authentifizierung zugelassen, und
+  `/admin/*` wird als Wiederherstellungspfad bei Aussperrung in die Liste der
+  von der Authentifizierung ausgenommenen Pfade aufgenommen. Ein aus dem
+  Internet erreichbares Gateway in diesem Zustand gibt jedem Zugriff auf die
+  vollständige Admin API.
+
+### TLS
+
+Standardmäßig liefert GoModel einfaches HTTP aus und erwartet einen Reverse
+Proxy oder Load Balancer davor, der TLS terminiert. Bei jedem Deployment, das
+nicht nur auf Loopback läuft, ist ein solcher zu nutzen oder
+[natives TLS](#natives-tls) einzuschalten: Ohne beides gehen Client-API-Keys,
+verwaltete Gateway-Keys und der Master-Key im Klartext über das Netzwerk.
+
+Es gibt außerdem keine CORS-Middleware, sodass Browser-Clients von einem
+anderen Origin das Gateway nicht direkt aufrufen können. Die Header sind bei
+Bedarf im Proxy zu ergänzen.
+
+### Natives TLS
+
+Zertifikat und Schlüssel setzen, und der Listener liefert HTTPS auf demselben
+Port aus, mit TLS 1.2 oder neuer, den Standard-Cipher-Suites von Go und HTTP/2.
+Das ist zu nutzen, wenn Clients das Gateway direkt erreichen, etwa Pod zu Pod über
+einen Kubernetes-Service: Es gibt keinen TLS-Sidecar zu pflegen, und das Gateway
+sieht die echte Client-Adresse.
+
+```bash
+SERVER_TLS_CERT_FILE=/etc/gomodel/tls/tls.crt
+SERVER_TLS_KEY_FILE=/etc/gomodel/tls/tls.key
+# Optional: require a client certificate signed by this CA (mTLS)
+SERVER_TLS_CLIENT_CA_FILE=/etc/gomodel/tls/ca.crt
+```
+
+- Die Dateien werden höchstens alle 5 Sekunden auf Änderungen geprüft. Ein
+  rotiertes Zertifikat oder eine rotierte Client-CA gilt ab dem nächsten
+  Handshake, ohne Neustart oder Reload.
+- Eine Rotation, die sich nicht laden lässt, etwa ein halb geschriebenes Paar,
+  behält das bisherige Zertifikat und protokolliert eine Warnung. Eine fehlende
+  oder ungültige Datei beim Start ist ein Fehler.
+- Geänderte Pfade werden bei einem
+  [Reload der Konfiguration](/de/advanced/cli#konfiguration-neu-laden) wirksam.
+- Sobald TLS aktiv ist, beantwortet der Port kein einfaches HTTP mehr.
+  `gomodel --health` und `gomodel --ready`, die der Docker-`HEALTHCHECK`
+  ausführt, wechseln automatisch zu HTTPS.
+- Antworten enthalten `Strict-Transport-Security: max-age=15552000` (180 Tage,
+  ohne `includeSubDomains` oder `preload`), damit Browser für diesen Host bei
+  HTTPS bleiben. Einfaches HTTP hinter einem TLS-terminierenden Proxy sendet
+  keinen HSTS-Header; er ist am Proxy zu setzen.
+
+**Kubernetes mit cert-manager.** Das Zertifikat in ein Secret ausstellen und als
+Volume mounten. `subPath` ist zu vermeiden: Das Kubelet aktualisiert
+`subPath`-Mounts nicht, sodass ein erneuertes Zertifikat den Pod nie erreichen
+würde.
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gomodel-tls
+spec:
+  secretName: gomodel-tls
+  dnsNames: [gomodel.ai.svc, gomodel.ai.svc.cluster.local]
+  issuerRef: { kind: ClusterIssuer, name: internal-ca }
+```
+
+Mit dem Helm-Chart in `helm/`:
+
+```yaml
+env:
+  SERVER_TLS_CERT_FILE: /etc/gomodel/tls/tls.crt
+  SERVER_TLS_KEY_FILE: /etc/gomodel/tls/tls.key
+extraVolumes:
+  - name: tls
+    secret: { secretName: gomodel-tls }
+extraVolumeMounts:
+  - { name: tls, mountPath: /etc/gomodel/tls, readOnly: true }
+livenessProbe:
+  httpGet: { path: /health, port: http, scheme: HTTPS }
+readinessProbe:
+  httpGet: { path: /health/ready, port: http, scheme: HTTPS }
+```
+
+Das Kubelet prüft das Zertifikat einer HTTPS-Probe nicht. Bei aktivem mTLS
+antworten `/health` und `/health/ready` weiterhin ohne Client-Zertifikat, sodass
+diese Probes unverändert funktionieren; jeder andere Pfad antwortet ohne
+verifiziertes Zertifikat mit 401. Der ServiceMonitor des Charts scrapt einfaches
+HTTP; bei nativem TLS ist ein eigener mit `scheme: https` zu definieren. Bei
+mTLS braucht auch `/metrics` ein Client-Zertifikat; diesem
+ServiceMonitor ist daher eine `tlsConfig` mit `ca` für die CA zu geben, die das
+Gateway-Zertifikat ausgestellt hat, sowie `cert` und `keySecret` aus einem
+Zertifikat, das die Client-CA signiert hat. `helm test` und die
+Port-Forward-Hinweise nach der Installation wechseln automatisch zu HTTPS, sobald
+`env.SERVER_TLS_CERT_FILE` gesetzt ist.
+
+### Upstream-Zertifikate hinter einer privaten CA
+
+Ausgehendes HTTPS – zu Providern und MCP-Servern – wird gegen das
+CA-Bundle des Systems geprüft. Die Container-Images liefern es mit
+(`/etc/ssl/certs/ca-certificates.crt`), sodass öffentliche Endpunkte keine
+Einrichtung benötigen.
+
+Bei einem Upstream, dessen Zertifikat von einer internen oder
+unternehmenseigenen CA ausgestellt wurde, schlägt die Verbindung mit
+`x509: certificate signed by unknown authority` fehl. Das CA-Zertifikat ist in
+das vertrauenswürdige Verzeichnis einzubinden, das GoModel zusätzlich
+zu den öffentlichen Root-Zertifikaten liest:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v "$PWD/corp-ca.crt:/etc/ssl/certs/corp-ca.crt:ro" \
+  enterpilot/gomodel:latest
+```
+
+`SSL_CERT_FILE` funktioniert ebenfalls, ersetzt aber die Bundle-Datei, statt
+sie zu ergänzen. Damit ist also auf ein Bundle zu verweisen, das auch die
+benötigten öffentlichen Root-Zertifikate enthält.
+
+Außerhalb eines Containers oder wenn zusätzlich ein Client-Zertifikat gesendet
+werden soll, ist stattdessen `HTTP_TLS_CA_FILE` zu setzen; siehe
+[Private CAs und Proxys](#private-cas-und-proxys).
+
+## Air-Gapped- und Offline-Deployments
+
+**GoModel läuft vollständig air-gapped.** Es gibt keine Telemetrie, keine
+Analytics und keine Lizenzprüfung. Das Admin-Dashboard ist in das Binary
+eingebettet und seine Schriftarten werden mitgeliefert, sodass die
+Oberfläche keine CDN-Ressourcen lädt. In Kombination mit lokalen Modellservern
+wie [Ollama](/de/providers/multiple-ollama), [SGLang](/de/providers/sglang) oder
+[vLLM](/de/providers/vllm) benötigt das Gateway keine Route ins öffentliche
+Internet.
+
+Standardmäßig führt das Gateway genau zwei ausgehende Aufrufe durch, die nicht
+an einen konfigurierten Provider gehen, und ein einziger Schalter deaktiviert
+beide:
+
+```bash
+GOMODEL_OFFLINE=true
+```
+
+| Aufruf | Funktion | Standardwert |
+| --- | --- | --- |
+| [Update-Prüfung](/de/advanced/version-awareness) unter `GOMODEL_VERSION_CHECK_URL` | Tägliches Abrufen der neuesten Release-Nummer mit einer anonymen Installations-ID | an |
+| [Modellkatalog](/de/advanced/model-metadata) unter `MODEL_LIST_URL` | Preise, Kontextfenster und Fähigkeiten, abgerufen beim Start und bei jeder Cache-Aktualisierung | an |
+
+`GOMODEL_OFFLINE=true` (oder `offline: true` in `config.yaml`) deaktiviert die
+Update-Prüfung, verwirft jede HTTP-URL für den Katalog und stoppt die
+Metadaten-Abfrage von `/models` bei Providern im Modus `allowlist`. Die Einstellung wird
+nach allen anderen angewendet, sodass nichts in `config.yaml` oder in der
+Umgebung darunter einen ausgehenden Aufruf wieder aktivieren kann.
+Inferenz-Aufrufe an konfigurierte Provider und an alles, was selbst deklariert
+wurde – etwa einen OTLP-Collector, MCP-Upstreams oder einen Vector Store –,
+bleiben unberührt. Das Startprotokoll bestätigt den Modus.
+
+Diese Aufrufe lassen sich auch einzeln steuern, mit
+`GOMODEL_VERSION_CHECK_ENABLED=false`, `MODEL_LIST_URL=off` und
+`ALLOWLIST_UPSTREAM_METADATA=false`.
+
+Der Abruf des Katalogs erfolgt nach dem Best-Effort-Prinzip. Ist er
+abgeschaltet oder schlägt er fehl, startet das Gateway normal, `/health` und
+`/health/ready` liefern `200`, die Modelllisten stammen weiterhin vom
+jeweiligen `/models`-Endpunkt des Providers (bei `allowlist`-Providern aus der
+konfigurierten Liste, die keine Upstream-Erkennung braucht), und Requests werden
+normal geroutet. Was verloren geht, ist die Anreicherung aus dem Katalog;
+Metadaten, die ein Provider in seinem eigenen `/models` meldet (auch über den
+Metadatenaufruf im Modus `allowlist`, sofern nicht
+`ALLOWLIST_UPSTREAM_METADATA=false`), gelten weiterhin.
+
+<Warning>
+  Ohne Katalog-Anreicherung hat ein Modell **keine Preise**, es sei denn, sein
+  Provider meldet Preise in `/models` oder sie sind hinterlegt
+  (`models[].metadata.pricing` in `config.yaml` oder eine Preisüberschreibung im Dashboard). Die
+  Kostenerfassung meldet dann keine Kosten, und da
+  [Budgets](/de/features/budgets) die Ausgaben aus den Kostendaten der Nutzung
+  lesen, haben Budgets nichts, worauf sie Kosten anrechnen können, und setzen
+  keine Ausgabenlimits durch.
+</Warning>
+
+Preise lassen sich in einer Air-Gapped-Umgebung auf drei Arten erhalten:
+
+1. **Den Katalog als Datei mitliefern.** `models.min.json` außerhalb
+   der Air-Gapped-Umgebung herunterladen, die Datei hineinkopieren und das
+   Gateway darauf ausrichten. Eine lokale Datei wird gelesen, nie abgerufen,
+   und bleibt daher auch mit `GOMODEL_OFFLINE=true` aktiv:
+
+   ```bash
+   MODEL_LIST_URL=/etc/gomodel/models.json   # oder file:///etc/gomodel/models.json
+   ```
+
+   Die Datei wird bei jeder Cache-Aktualisierung neu gelesen. Wird sie auf
+   der Festplatte ersetzt, werden die Preise ohne Neustart aktualisiert.
+2. **Den Katalog spiegeln.** Die Datei über einen internen
+   HTTP-Host bereitstellen und `MODEL_LIST_URL` auf diese URL setzen.
+   `GOMODEL_OFFLINE` ungesetzt lassen und die Update-Prüfung separat deaktivieren,
+   oder auch `GOMODEL_VERSION_CHECK_URL` auf einen internen
+   Spiegel ausrichten.
+3. **Preise pro Modell deklarieren** unter
+   `providers.<name>.models[].metadata.pricing` in `config.yaml`.
+
+<Note>
+  Ein leerer String für `MODEL_LIST_URL` deaktiviert den Download
+  **nicht**: Leere Umgebungswerte werden übersprungen, sodass die
+  Standard-URL erhalten bleibt. Stattdessen `off` oder
+  `GOMODEL_OFFLINE=true` verwenden.
+</Note>
+
+Ist ein Bedrock-Provider konfiguriert, kann das AWS SDK außerdem den
+Link-Local-Endpunkt für Instanz-Metadaten (`169.254.169.254`) nach
+Zugangsdaten abfragen. Eine Air-Gapped-Installation würde Bedrock nicht
+konfigurieren, aber es ist gut, das zu wissen.
+
+## Private CAs und Proxys
+
+Alle ausgehenden Verbindungen des Gateways teilen sich einen HTTP-Transport.
+Proxy- und Vertrauenseinstellungen werden daher einmal konfiguriert und gelten
+gleichermaßen für Provider, Modellkatalog, Update-Prüfung, MCP-Upstreams,
+Vector Stores und Embedding-Endpunkte.
+
+**Proxy.** Die Standardvariablen `HTTPS_PROXY` und `HTTP_PROXY`
+(jede deckt Upstreams ihres eigenen Schemas ab; die meisten Deployments sprechen
+nur mit `https://`-Upstreams, aber ein Modellserver mit reinem HTTP würde einen
+nur über `HTTPS_PROXY` gesetzten Proxy umgehen) sowie `NO_PROXY` für lokale
+Modellserver setzen. Mehr ist nicht nötig. Braucht der Proxy Zugangsdaten, ist
+ihm eine `https://`-URL zu geben: Das Schema in der Proxy-Variable beschreibt die
+Verbindung zum Proxy, und eine `http://`-Proxy-URL sendet
+`Proxy-Authorization` im Klartext. Um einen einzelnen Provider über einen
+anderen Proxy zu leiten, siehe [ausgehende Proxys](/de/providers/outbound-proxy).
+
+**Private CA.** Das CA-Bundle einbinden und das Gateway darauf verweisen:
+
+```bash
+HTTP_TLS_CA_FILE=/etc/gomodel/ca.pem
+```
+
+Das Bundle wird an den Systemspeicher angehängt, sodass öffentliche Provider
+neben internen weiter funktionieren. Eine fehlende oder leere Datei lässt den
+Start fehlschlagen, statt stillschweigend weniger zu vertrauen als gewünscht.
+
+**Mutual TLS.** Wenn ein interner Modellserver oder Egress-Proxy ein
+Client-Zertifikat verlangt:
+
+```bash
+HTTP_TLS_CLIENT_CERT_FILE=/etc/gomodel/tls.crt
+HTTP_TLS_CLIENT_KEY_FILE=/etc/gomodel/tls.key
+```
+
+Ein einziges Client-Zertifikat wird an jeden Upstream gesendet, der eines
+anfordert.
+
+**Rotation.** GoModel liest diese Dateien beim Start und bei jedem
+[Reload der Konfiguration](/de/advanced/cli#konfiguration-neu-laden), überwacht
+sie aber nicht. Nach einer Rotation, etwa wenn cert-manager ein
+eingebundenes Secret erneuert, `gomodel --reload` ausführen (oder `SIGHUP`
+senden) oder neu starten. Lässt sich eine rotierte Datei nicht laden,
+wird der Reload abgelehnt und die laufende Konfiguration bleibt aktiv.
+
+Dieselben Einstellungen liegen unter `http.tls` in `config.yaml`.
+`HTTP_TLS_INSECURE_SKIP_VERIFY=true` gehört nur in Testumgebungen: Es deaktiviert die
+Prüfung für jeden Upstream, und das Gateway warnt beim Start davor.
+
+## Mehr als ein Replikat betreiben
+
+Die Request-Verarbeitung ist zustandslos, sodass Replikate für gewöhnlichen
+Traffic keine Affinität benötigen. Mehrere Features halten jedoch Zustand im
+Prozessspeicher und stimmen sich nicht zwischen Instanzen ab.
+
+| Zustand | Geltungsbereich | Folge bei N Replikaten |
+| --- | --- | --- |
+| Durchsetzung von [Budgets](/de/features/budgets) | Dauerhaft (Datenbank) | Korrekt über alle Replikate. Ausgaben werden aus der gemeinsamen Nutzungstabelle gelesen. |
+| [Nutzungs- und Kostendaten](/de/features/cost-tracking) | Dauerhaft (Datenbank) | Korrekt aggregiert. |
+| Request-Logs | Dauerhaft (Datenbank) | Vollständig über alle Replikate. |
+| [SSO](/de/pro/sso)-Abmeldung (Pro) | Dauerhaft (Datenbank) | Eine abgemeldete Session wird innerhalb von etwa 2 Sekunden auf jedem Replikat abgelehnt. |
+| [Rate-Limits](/de/features/rate-limits) | In-Memory, über die Datenbank geteilt | Replikate setzen ein Limit gemeinsam durch, näherungsweise: Jedes sieht die Zählerstände der anderen innerhalb von etwa zwei Flush-Intervallen. Ein Neustart stellt die zuletzt gespeicherten Request- und Token-Zähler einmal wieder her; ein Absturz kann die Zählungen seit dem letzten Flush verlieren. Ein Reset leert diese Fenster auf allen Replikaten; belegte Concurrency-Slots bleiben belegt, bis ihre Requests abgeschlossen sind. |
+| Circuit Breaker | In-Memory, pro Prozess | Jedes Replikat erkennt einen Ausfall separat, sodass der Upstream bis zu `N x failure_threshold` Fehler sieht, bevor sich ein Breaker öffnet. |
+| Pins der [Session-Affinität](/de/features/session-keeping) | In-Memory, pro Instanz | Sessions bleiben pro Replikat gebunden, nicht global, sofern der Load Balancer nicht sticky ist. |
+| [Live-Logs](/de/advanced/admin-endpoints#admin-dashboard) | Lokale Ereignisse In-Memory, die anderer Replikate aus der Datenbank | Ein Dashboard sieht die Requests seines eigenen Replikats sofort und die jedes anderen Replikats in der Regel innerhalb von 7 Sekunden, sobald sie gespeichert sind. Siehe [Live-Logs über mehrere Replikate](#live-logs-über-mehrere-replikate). |
+| Downstream-Sessions von MCP | Dauerhaft (Datenbank) | Eine auf einem Replikat geöffnete Session läuft auf jedem anderen weiter, daher benötigen [MCP](/de/features/mcp-gateway#sessions-über-replikate-hinweg)-Clients keine Sticky Sessions. Nach einem `DELETE` lehnt jedes Replikat ihre Requests innerhalb von etwa 2 Sekunden ab; ein offener `GET`-Stream wird nicht vorzeitig geschlossen. Ein `DELETE`, das eintrifft, während die Datenbank nicht beschreibbar ist, beendet die Session nur auf dem Replikat, das es empfängt; bis ihr Eintrag abläuft, bis zu 30 Minuten später, kann derselbe Client sie noch auf einem anderen Replikat fortsetzen, und die fortgesetzte Session läuft wie gewohnt weiter. Ein laufender Response-Stream bleibt auf dem Replikat, das ihn bedient. |
+| [MCP-OAuth](/de/features/mcp-gateway#mit-oauth-anmelden)-Anmeldung | Laufende Anmeldungen In-Memory, pro Instanz; Tokens dauerhaft (Datenbank) | Der Callback der Dashboard-Anmeldung muss das Replikat erreichen, das sie gestartet hat; `/admin` ist während der Anmeldung daher mit Session-Affinität zu routen. Gespeicherte und erneuerte Tokens erhalten alle Replikate über die Datenbank. |
+| Request-Zustand der Provider | In-Memory, pro Instanz | Der Provider-Status im Dashboard spiegelt das Replikat wider, das geantwortet hat. |
+
+Überraschend sind meist die Rate-Limits: Die Zulassung geschieht im Speicher,
+daher erfährt ein Replikat vom Traffic der anderen erst, wenn es deren
+gespeicherte Zählerstände liest, standardmäßig etwa einmal pro Sekunde. Drei
+Replikate mit einer Regel von 100 rpm lassen insgesamt etwa 100 rpm zu, können
+das Limit aber um etwa zwei Sekunden Traffic der anderen Replikate
+überschreiten, und die Concurrency-Slots eines abgestürzten Replikats bleiben
+einige Sekunden belegt. Auf Rate-Limits ist nicht zu setzen für eine
+Obergrenze, die nie überschritten werden darf, etwa einen gleichzeitigen
+Request über alle Replikate hinweg; [Budgets](/de/features/budgets) sind
+die dauerhafte, instanzübergreifende Kontrolle
+der Ausgaben. Siehe
+[Mehrere Replikate teilen sich ein Limit](/de/features/rate-limits#mehrere-replikate-teilen-sich-ein-limit).
+`RATE_LIMITS_FLUSH_INTERVAL=0` beendet das Teilen der Zählerstände nach dem
+Start, sodass die Replikate zusammen wieder bis zu etwa dem `N x` des Limits
+zulassen.
+
+### Live-Logs über mehrere Replikate
+
+Ein Dashboard streamt Live-Logs von dem Replikat, mit dem es verbunden ist.
+Dieses Replikat zeigt seine eigenen Requests sofort beim Start, mit Vorschauen
+für laufende und streamende Requests. Solange mindestens ein Dashboard verbunden
+ist, liest es außerdem alle 2 Sekunden die Request-Log- und Nutzungszeilen, die die
+anderen Replikate gespeichert haben, und streamt sie in dieselbe Ansicht. Dabei
+entstehen keine zusätzlichen Datenbank-Schreibvorgänge: Jedes Replikat versieht
+die Batches, die es ohnehin schreibt, mit seiner eigenen ID, und ohne offenes
+Dashboard liest kein Replikat irgendetwas.
+
+Requests, die ein anderes Replikat bedient hat:
+
+- erscheinen erst, wenn dieses Replikat sie geflusht hat, also nach bis zu
+  `LOGGING_FLUSH_INTERVAL` / `USAGE_FLUSH_INTERVAL` (Standard 5 Sekunden) plus
+  dem 2-Sekunden-Poll, in der Regel innerhalb von 7 Sekunden; ein Schreibvorgang,
+  den die Datenbank nur langsam abschließt, erscheint erst danach, also später;
+- erscheinen als abgeschlossene Einträge mit Status, Dauer, Modell, Provider,
+  Nutzung und Kosten, aber ohne Vorschau für laufende Requests oder einzelne
+  Stream-Chunks; Bodies werden aus der Datenbank geladen, wenn der Eintrag
+  aufgeklappt wird;
+- erscheinen nur, wenn sie gespeichert wurden. Request-Log- und Nutzungseinträge
+  stammen aus getrennten Features: Ein Replikat mit deaktiviertem Request-Logging
+  liefert keine Request-Log-Einträge, eines mit deaktiviertem Usage-Tracking keine
+  Nutzungseinträge. Das Replikat, mit dem das Dashboard verbunden ist, zeigt die
+  Request-Log-Einträge eines anderen Replikats nur, wenn bei ihm selbst Request-Logging
+  aktiv ist, und dessen Nutzungseinträge nur mit aktivem Usage-Tracking;
+- werden nach Request-Zeit in die Liste einsortiert, unterhalb von allem
+  Neueren.
+
+Bei hohem Traffic werden pro Poll höchstens 200 Request-Log- und 200 Nutzungseinträge
+anderer Replikate gestreamt; gibt es mehr, werden die neuesten 200 ausgewählt.
+Die übrigen stehen nach einem Neuladen trotzdem in der Liste. Ein Dashboard, das sich neu verbindet, oder ein
+Replikat, dessen Lesezugriffe eine Weile fehlgeschlagen sind, holt nach, was die
+anderen Replikate in der Zwischenzeit gespeichert haben, bis zu 5 Minuten
+zurück und innerhalb desselben Limits von 200 Einträgen pro Poll. Die Uhren der
+Replikate sollten auf wenige Sekunden übereinstimmen, was NTP sicherstellt.
+
+### Konfigurationsänderungen erreichen alle Replikate in Sekunden
+
+Vom Admin verwaltete Konfiguration liegt dauerhaft in der Datenbank und wird auf
+jedem Replikat aus einem In-Memory-Snapshot bedient. Eine im Dashboard oder über
+die Admin-API gespeicherte Änderung gilt sofort auf dem Replikat, das sie
+verarbeitet hat; dieses erhöht zusätzlich eine Revision für den betroffenen
+Bereich in der gemeinsamen Tabelle `config_revisions`. Jedes Replikat fragt die
+Tabelle alle 2 Sekunden ab und lädt neu, was sich geändert hat, sodass die
+Änderung die anderen innerhalb weniger Sekunden erreicht. Beteiligt ist nur die
+gemeinsame Datenbank: kein Redis, und es funktioniert auf PostgreSQL und MongoDB
+gleich.
+
+Das umfasst Budgets (Definitionen, Einstellungen und Resets), Rate-Limit-Regeln
+und Zähler-Resets, Provider-Zugangsdaten (Anlegen, Bearbeiten, Deaktivieren, Löschen), verwaltete
+API-Keys (einschließlich Widerruf), Benutzerrichtlinien, virtuelle Modelle,
+Preisüberschreibungen, Tagging-Regeln, Guardrails, Workflows und MCP-Server. Ein
+auf einem anderen Replikat hinzugefügter Provider routet, sobald seine
+Modellliste abgerufen wurde. Ein Provider, dessen Zugangsdaten sich bei
+unverändertem Typ ändern, routet die bereits bedienten Modelle weiter, nun über
+die neuen Zugangsdaten, während seine Modellliste neu abgerufen wird. Die
+konfigurierten Modelle und der Modellfilter der Änderung gelten sofort. Ein aus
+der konfigurierten Liste entferntes Modell wird nicht mehr geroutet; führt der
+Upstream es noch, kann es fehlen, bis die neue Liste eintrifft. Sobald die neue
+Liste eintrifft, werden Modelle, die sie nicht mehr enthält, nicht mehr
+geroutet, ausgenommen konfigurierte Modelle im `merge`-Modus. Schlägt der Abruf
+fehl oder liefert er keine Modelle, während ein anderer Provider gesund ist,
+bleiben die bisherigen Modelle als veraltet erhalten: Requests, die sie nennen,
+werden weiterhin an den Provider geroutet, aber Modelllisten und das Load
+Balancing virtueller Modelle lassen sie aus. Ein Provider, dessen Typ sich
+ändert, routet, sobald seine neue Modellliste abgerufen wurde.
+
+Ein Replikat, das eine Änderung nicht übernehmen kann, protokolliert einmal eine
+Warnung und versucht es bei jeder Abfrage erneut, bis sie gilt. Eine Abfrage wartet
+höchstens 5 Sekunden auf die Revisionen und 30 Sekunden je Reload, sodass eine
+Datenbank, die nicht mehr antwortet, die Abfrage scheitern lässt, statt sie zu
+blockieren. Eine Ausnahme:
+Ein gespeicherter Provider, der sich auf einem Replikat nicht aufbauen lässt,
+behält, was unter seinem Namen bereits lief, und wird bei der nächsten Änderung
+an einem beliebigen gespeicherten Provider erneut versucht, da jede Änderung alle
+neu lädt, oder beim Neustart. Ein Replikat, das eine Änderung nicht in
+`config_revisions` eintragen kann, versucht es ebenfalls bei jeder Abfrage
+erneut. Bis das gelingt, übernehmen die anderen Replikate die Änderung mit einer
+späteren Änderung im selben Bereich, mit der langsameren periodischen
+Aktualisierung, die einige Bereiche bereits hatten, mit einem manuellen
+Runtime-Refresh oder beim Neustart.
+
+`POST /admin/runtime/refresh` lädt auf dem empfangenden Replikat verwaltete
+API-Keys, virtuelle Modelle, Guardrails, Workflows, MCP-Server, Budgets und
+Rate-Limits neu. Gespeicherte Provider-Zugangsdaten lädt es nicht neu.
+
+### Health-Probes und Herunterfahren
+
+GoModel stellt Liveness und Readiness getrennt bereit, und das Binary kann sich
+selbst prüfen. Das funktioniert auch in einem Distroless-Image ohne Shell oder
+`curl`.
+
+| Zweck | HTTP | CLI | Prüft |
+| --- | --- | --- | --- |
+| Liveness | `GET /health` | `gomodel --health` | Nichts. Bestätigt, dass der Listener antwortet. |
+| Readiness | `GET /health/ready` | `gomodel --ready` | Storage (503 bei Ausfall), Redis (eingeschränkt, weiterhin 200), Erweiterungskomponenten (eingeschränkt: 200, ausgefallen: 503). |
+
+Die Kubernetes-Readiness ist auf `/health/ready` auszurichten, nicht auf
+`/health`. Das Helm-Chart im Verzeichnis `helm/` des Repositorys erledigt das
+bereits, führt das Gateway als Nicht-Root-Benutzer des Images auf einem
+schreibgeschützten Dateisystem aus, hält SQLite auf einem persistenten Volume
+und verweigert mehr als ein Replikat, bis `storage.type` auf `postgresql`
+oder `mongodb` umgestellt ist. Die Werte stehen in `helm/README.md`.
+
+<Note>
+  Readiness wartet nicht auf den Modellkatalog, der asynchron geladen wird.
+  Ein frischer Pod kann „ready“ melden, während `GET /v1/models` noch leer ist
+  und die ersten Requests fehlschlagen. Das ist in den Rollout-Einstellungen zu
+  berücksichtigen, oder Pods sind vorzuwärmen, bevor Traffic umgeleitet wird.
+</Note>
+
+Bei `SIGTERM` lässt das Gateway laufende HTTP-Arbeit 10 Sekunden lang
+auslaufen und schließt den Abbau dann innerhalb von 30 Sekunden ab, wobei
+gepufferte Nutzungs- und Request-Log-Einträge geschrieben werden. Keiner der beiden
+Timeouts ist konfigurierbar. Laufende gestreamte Responses werden nach 10
+Sekunden abgebrochen, sodass eine lange Completion während eines Rolling
+Deployments abgeschnitten wird. `terminationGracePeriodSeconds` ist auf
+mehr als 30 zu setzen (45 ist eine sinnvolle Wahl), damit der Abbau nicht mit SIGKILL um
+die Wette läuft.
+
+## Datenaufbewahrung und Festplattenwachstum
+
+Request-Logging und Nutzungserfassung schreiben pro Request eine Zeile, und
+beide bereinigen stündlich.
+
+| Einstellung | Standardwert | Hinweise |
+| --- | --- | --- |
+| `LOGGING_RETENTION_DAYS` | `30` | Ältere Request-Log-Einträge werden entfernt. |
+| `USAGE_RETENTION_DAYS` | `90` | Ältere Nutzungsdaten werden entfernt. |
+| `LOGGING_LOG_BODIES` | `true` | Erfasst vollständige Request- und Response-Bodys mit jeweils bis zu 1 MB. |
+
+<Warning>
+  `LOGGING_LOG_BODIES` ist standardmäßig aktiviert und speichert vollständige
+  Prompt- und Response-Bodys ohne Schwärzung von Inhalten. Das ist
+  hervorragend für das Debugging und mit großem Abstand der größte Treiber des
+  Datenbankwachstums: bis zu etwa 2 MB pro Request, aufbewahrt für 30 Tage. Es
+  bedeutet auch, dass alles Sensible, das ein Benutzer in einen Prompt
+  eingibt, für die gesamte Aufbewahrungsdauer gespeichert wird.
+
+  In regulierten Umgebungen oder überall dort, wo Prompts
+  personenbezogene Daten enthalten, `LOGGING_LOG_BODIES=false` setzen und das
+  Request-Log nur mit Metadaten behalten.
+</Warning>
+
+Zwei weitere Punkte bei hohem Volumen:
+
+- **Nutzungs- und Request-Log-Schreibvorgänge werden gepuffert und bei vollem Puffer
+  verworfen, nicht blockiert.** Ein Burst oder eine langsame Datenbank kann
+  unbemerkt Nutzungseinträge verlieren, was zu verlorenen Kostendaten und zu
+  gering belasteten Budgets führt. Ein Alert ist auf
+  `gomodel_usage_entries_dropped_total` einzurichten (siehe
+  [Alerts bei verlorener Nutzung](/de/guides/prometheus-metrics#alerts-bei-verlorener-nutzung))
+  oder ohne Metriken auf die Log-Meldungen `usage log buffer full`,
+  `usage logger closed` und `failed to write usage batch`. Ein verworfener
+  Request-Log-Eintrag protokolliert `request log buffer full`.
+- **Budget-Prüfungen fragen bei jedem Request die Nutzungstabelle ab.**
+  `USAGE_RETENTION_DAYS` ist knapp zu halten, wenn Budgets aktiviert sind, und
+  Postgres ist SQLite vorzuziehen, bei dem die einzelne Verbindung dies zum
+  dominierenden Kostenfaktor macht.
+
+### Speicherplatz zurückgewinnen
+
+- **SQLite:** Neue SQLite-Datenbanken werden mit `auto_vacuum = INCREMENTAL`
+  angelegt. Nachdem die Aufbewahrung abgelaufene Zeilen gelöscht hat (sowie bei
+  der stündlichen Wartung), führt GoModel begrenzte `PRAGMA incremental_vacuum`-Schritte
+  aus (wobei die einzelne Verbindung zwischen den Schritten wieder freigegeben
+  wird, damit regulärer Traffic dazwischenlaufen kann), gefolgt von einem
+  passiven WAL-Checkpoint, sodass freigegebene Seiten an das Betriebssystem
+  zurückgegeben werden. SQLite kürzt die WAL-Datei beim Zurücksetzen des WAL
+  auf 16 MiB (`journal_size_limit(16777216)`); ein langlebiger Leser kann dieses
+  Zurücksetzen verzögern und die Datei größer lassen.
+
+  Bestehende SQLite-Datenbanken, die vor der Aktivierung von inkrementellem
+  Auto-Vacuum erstellt wurden, bleiben im Modus `auto_vacuum = NONE`, bis sie
+  einmalig neu geschrieben werden. Dafür das Gateway stoppen und folgenden
+  Befehl ausführen:
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  In Docker lässt sich der Befehl als einmaliger Container mit demselben
+  Daten-Volume ausführen (bei abweichendem Datenbankpfad zusätzlich
+  `-e SQLITE_PATH=...` übergeben):
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
+  ```
+
+  Der Befehl prüft den freien Speicherplatz, stellt die Datenbank auf
+  `auto_vacuum = INCREMENTAL` um, verdichtet die Datei und kürzt das WAL, sodass
+  künftige Aufbewahrungsläufe Speicherplatz automatisch freigeben.
+- **PostgreSQL:** Aufbewahrungsläufe für Request-Logs und Nutzung löschen
+  abgelaufene Zeilen in begrenzten Batches (über ein Advisory Lock zwischen
+  Replikaten koordiniert), setzen ein niedrigeres
+  `autovacuum_vacuum_scale_factor` (`0.05`) für `request_logs`,
+  `request_log_attempts`, `usage` sowie deren TOAST-Tabellen, sofern Betreiber
+  keine eigene Einstellung gesetzt haben, und führen nach Löschungen
+  `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)` aus. Damit werden Tabellen
+  übersprungen, die nicht sofort gesperrt werden können, und `ACCESS EXCLUSIVE`-Locks
+  für das Kürzen am Tabellenende während des Betriebs vermieden (Index- oder
+  `ANALYZE`-Phasen können dennoch kurz warten), während freigewordener Heap-,
+  TOAST- und Index-Speicher an die Free Space Map von PostgreSQL zurückgegeben
+  wird, sodass neue Inserts ihn wiederverwenden und sich die Tabellengröße
+  stabilisiert.
+
+  Ein reguläres PostgreSQL-`VACUUM` gibt nur vollständig leere Seiten am Ende
+  einer Tabelle an das Betriebssystem zurück. Nach einer Verkürzung der
+  Aufbewahrungsfrist oder dem Abbau eines großen Rückstands erfordert das
+  physische Verkleinern der Dateien ein Neuschreiben der Tabellen in einem
+  Wartungsfenster (hält pro Tabelle ein `ACCESS EXCLUSIVE`-Lock):
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  Um ein langes exklusives Lock während der Verdichtung zu vermeiden,
+  stattdessen `pg_repack` verwenden (es hält weiterhin kurze
+  `ACCESS EXCLUSIVE`-Locks bei Einrichtung und finalem Tabellentausch;
+  `--no-kill-backend` übergeben, wenn abgebrochene Queries nicht akzeptabel
+  sind).
+- **MongoDB:** Ist `LOGGING_RETENTION_DAYS` oder `USAGE_RETENTION_DAYS` größer
+  als `0`, laufen Request-Logs und Nutzung über einen MongoDB-TTL-Index auf
+  `timestamp` ab; bei `0` wird ein Nicht-TTL-Index verwendet und Daten bleiben
+  dauerhaft erhalten. GoModel gleicht den Index beim Start automatisch ab,
+  sobald sich eine der Einstellungen ändert (online per `collMod` für
+  `expireAfterSeconds` oder durch Neuerstellung beim Ein- bzw. Ausschalten der
+  Aufbewahrung; manuell angepasste `timestamp`-Indizes mit zusätzlichen Optionen
+  wie Partial-Filtern bleiben unverändert und müssen manuell aktualisiert
+  werden). WiredTiger verwendet durch TTL-Löschungen freigewordenen Platz
+  in seinen Datendateien automatisch wieder, sodass sich der Speicherverbrauch
+  bei konstanter Aufbewahrung stabilisiert. Um nach einer Verkürzung der
+  Aufbewahrungsfrist oder einem großen Rückstand ungenutzte Extents an das
+  Betriebssystem zurückzugeben, `gomodel storage vacuum` ausführen (führt
+  WiredTigers `compact`-Befehl auf den Aufbewahrungs-Collections aus; auf einem
+  Replica-Set-Primary `--force` übergeben) oder ab MongoDB 8.0 `autoCompact`
+  aktivieren.
+
+## Observability
+
+- **Metriken sind standardmäßig deaktiviert.** `METRICS_ENABLED=true` setzen, um
+  Prometheus-Metriken unter `METRICS_ENDPOINT`
+  (`/metrics`) bereitzustellen. Der Endpunkt ist ohne `METRICS_REQUIRE_AUTH=true`
+  (wirkt nur mit konfigurierter Gateway-Authentifizierung) nicht
+  authentifiziert, also innerhalb des Perimeters zu halten oder mit einem
+  Credential zu schützen. Siehe den
+  [Prometheus-Leitfaden](/de/guides/prometheus-metrics).
+- **Der OpenTelemetry-Export ist standardmäßig deaktiviert.** `OTEL_ENABLED=true`
+  und `OTEL_EXPORTER_OTLP_ENDPOINT` setzen, um Traces und
+  GenAI-Metriken an den Collector zu senden. Siehe den
+  [OpenTelemetry-Leitfaden](/de/guides/opentelemetry).
+- **Logs sind automatisch JSON, wenn stdout kein TTY ist**, sodass Container
+  ohne Konfiguration strukturierte Logs erhalten. `LOG_FORMAT` ist
+  explizit zu setzen, um dies zu überschreiben. `LOG_LEVEL` ist standardmäßig `info`;
+  ein ungültiger Wert lässt den Start fehlschlagen.
+- **`gomodel_circuit_breaker_state`** ist die Gauge, auf die für den
+  Provider-Zustand Alerts zu setzen sind. Sie wird pro Request aktualisiert,
+  sodass ein inaktiver Provider seinen zuletzt beobachteten Wert behält.
+- **Die Request-Dauer bei Streaming-Responses misst die Zeit bis zum Aufbau
+  des Streams**, nicht die Gesamtdauer des Streams. Panels zur
+  Stream-Latenz sind mit diesem Wissen zu lesen.
+- **In Prometheus gibt es keine Token- oder Kostenmetriken.** Die Erfassung
+  von Ausgaben und Tokens liegt in der Nutzungsdatenbank, im Dashboard und in
+  [`GET /v1/usage`](/de/advanced/usage-api). Alerts für Ausgaben gehören
+  zu Budgets, nicht zu Prometheus.
+
+## Hinweise zur Härtung
+
+- **Die Admin-Oberfläche gehört hinter den Perimeter.** Das
+  Dashboard und `/admin/*` werden auf demselben Port wie die Modell-API
+  ausgeliefert und lassen sich nicht auf einen separaten Listener verlegen.
+  Sie ist auf Proxy- oder Netzwerkebene zu beschränken oder mit
+  `ADMIN_ENDPOINTS_ENABLED=false` zu deaktivieren. Die Dashboard-Shell und ihre statischen
+  Ressourcen umgehen die Authentifizierung bewusst; geschützt sind nur die
+  Daten, die sie laden.
+- **Den Zugriff auf die Datenbankdatei beschränken.** Das
+  SQLite-Datenverzeichnis wird mit `0755` und die Datenbankdatei mit
+  Standardberechtigungen angelegt, sodass sie auf einem gemeinsam genutzten
+  Host für alle lesbar sein kann. GoModel unter einem eigenen
+  Benutzer ausführen und die Berechtigungen verschärfen, insbesondere wenn
+  Zugangsdaten über das Dashboard gespeichert werden.
+- **Ein schreibgeschütztes Root-Dateisystem braucht ein beschreibbares
+  `/tmp`.** SQLite legt dort temporäre Dateien an. Ohne `/tmp` schlagen
+  Audit-Log-Batches mit zwei oder mehr Einträgen mit `disk I/O error (6410)`
+  fehl und werden verworfen. `docker run --read-only` um
+  `--tmpfs /tmp` ergänzen, oder in Kubernetes ein `emptyDir` unter `/tmp`
+  einbinden. Das Helm-Chart erledigt das bereits.
+- **`BODY_SIZE_LIMIT` vernünftig halten.** Der Standardwert ist `10M`, und
+  diese Einstellung verhindert, dass ein übergroßer Body zum Vektor für
+  Speichererschöpfung wird. Ein nicht parsbarer Wert fällt nur mit einer
+  Warnung auf den Standardwert zurück – also die Schreibweise prüfen.
+- **`STREAM_STALL_TIMEOUT` aktiviert lassen.** Der Standardwert ist `60`
+  Sekunden, und diese Einstellung gibt die Goroutine und die
+  Upstream-Provider-Verbindung frei, die ein Client belegt, wenn er einen
+  Stream öffnet und aufhört zu lesen. Wird sie deaktiviert (`0`), kann ein
+  solcher Client beides blockieren, bis der providerseitige `HTTP_TIMEOUT`
+  abläuft.
+- **`pprof` deaktiviert lassen.** Es ist standardmäßig aus und im
+  aktivierten Zustand nicht authentifiziert.
+- **Verwaltete API-Keys eingrenzen.** Jedem Verbraucher einen
+  eigenen Key mit eigenem [User Path](/de/features/user-path) geben; das ermöglicht
+  auch Rate-Limits und Budgets pro Verbraucher. Die
+  [API-Zugriff](/de/advanced/admin-endpoints#api-zugriff)-Gruppen `admin` und
+  [`passthrough`](/de/features/passthrough-api#zugriffskontrolle) nur vergeben, wo
+  sie benötigt werden.
+
+## Deployment-Optionen
+
+### Kubernetes und Helm-Chart
+
+GoModel wird in Kubernetes mit dem offiziellen Helm-Chart aus
+[`helm/`](https://github.com/ENTERPILOT/GoModel/tree/main/helm) bereitgestellt.
+Installationsbefehle, Umgang mit Secrets, Storage für mehrere Replikate,
+Ingress/HTTPRoute und Optionen in
+[`values.yaml`](https://github.com/ENTERPILOT/GoModel/blob/main/helm/values.yaml)
+sind im [Helm-Chart-Leitfaden](/de/guides/helm) beschrieben.
+
+### Portainer
+
+In Portainer **Stacks -> Add stack** öffnen, diese Compose-Datei einfügen und
+`GOMODEL_MASTER_KEY` sowie `OPENAI_API_KEY` unter **Environment variables** des
+Stacks setzen. Die Bindung an `127.0.0.1` hält GoModel lokal auf dem
+Portainer-Host. Für entfernten Zugriff ist ein Reverse Proxy vorzuschalten oder
+`8080:8080` mit [nativem TLS](#natives-tls) zu veröffentlichen.
+
+```yaml docker-compose.yml
+services:
+  gomodel:
+    image: enterpilot/gomodel
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      GOMODEL_MASTER_KEY: ${GOMODEL_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    volumes:
+      - gomodel_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  gomodel_data:
+```
+
+### Linux-systemd-Dienst
+
+Das Binary `gomodel` unter `/usr/local/bin/gomodel` installieren (zum Beispiel
+mit `curl -fsSL https://gomodel.enterpilot.io/install.sh | sudo env GOMODEL_INSTALL_DIR=/usr/local/bin sh`),
+den Systembenutzer und die Verzeichnisse anlegen und dann die Unit-Datei
+installieren:
+
+```bash
+sudo useradd --system --user-group --home-dir /var/lib/gomodel --no-create-home --shell /usr/sbin/nologin gomodel
+sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /var/cache/gomodel /etc/gomodel
+```
+
+```ini /etc/systemd/system/gomodel.service
+[Unit]
+Description=GoModel AI Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gomodel
+Group=gomodel
+WorkingDirectory=/var/lib/gomodel
+EnvironmentFile=/etc/gomodel/gomodel.env
+ExecStart=/usr/local/bin/gomodel
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/gomodel/gomodel.env` erstellen (`chmod 600`, Besitzer `gomodel`) mit
+`GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`,
+`PID_FILE=/var/lib/gomodel/gomodel.pid`,
+`MEDIA_STORAGE_PATH=/var/lib/gomodel/media`,
+`GOMODEL_CACHE_DIR=/var/cache/gomodel` und den Provider-Keys. Danach den
+Dienst aktivieren und starten:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now gomodel
+```
+
+## Checkliste für den Produktivbetrieb
+
+- `GOMODEL_MASTER_KEY` auf einen starken Wert setzen.
+- TLS in einem Proxy vor dem Gateway terminieren oder
+  [natives TLS](#natives-tls) einschalten.
+- `/admin/*`, das Dashboard und `/metrics` am Netzwerkperimeter beschränken.
+- Postgres oder MongoDB bei mehr als einem Replikat oder bei
+  einem flüchtigen Dateisystem verwenden; bei SQLite ein Volume einbinden und
+  `SQLITE_PATH` setzen.
+- Provider in Umgebungsvariablen oder `config.yaml` deklarieren, mit
+  Werten aus einem Secret-Manager.
+- Die Uhren der Replikate synchron halten (NTP); geteilte Concurrency-Limits
+  sind darauf angewiesen.
+- `LOGGING_LOG_BODIES` bewusst festlegen und die Aufbewahrungsfristen gezielt
+  setzen.
+- Die Readiness auf `/health/ready` ausrichten und
+  `terminationGracePeriodSeconds` auf mehr als 30 setzen.
+- Metriken aktivieren und Alerts für
+  `gomodel_circuit_breaker_state` und
+  `gomodel_usage_entries_dropped_total` einrichten.
+- Bei Air-Gapped-Installationen `GOMODEL_OFFLINE=true` setzen und dann den
+  Modellkatalog als Datei mitliefern oder Modellpreise in
+  der Konfiguration deklarieren, damit Kostenerfassung und Budgets weiter funktionieren.

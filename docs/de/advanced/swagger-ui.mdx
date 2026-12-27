@@ -1,0 +1,70 @@
+---
+title: "Swagger UI"
+description: "Eine interaktive Swagger UI für die API von GoModel aus einem Binary bereitstellen, das mit dem Build-Tag swagger gebaut wurde."
+icon: "file-code"
+keywords: ["Swagger", "Swagger UI", "OpenAPI", "Build-Tag", "build tag", "API-Explorer", "API explorer"]
+---
+
+GoModel kann unter `/swagger/index.html` eine interaktive Swagger UI
+bereitstellen. Sie muss auf zwei Ebenen aktiviert werden: Das Binary muss mit
+dem Build-Tag `swagger` kompiliert sein, und `SWAGGER_ENABLED` muss zur
+Laufzeit gesetzt sein.
+
+## Warum sie nicht im Standard-Build enthalten ist
+
+Release-Binarys und das offizielle Docker-Image werden **ohne** das Tag
+`swagger` gebaut. Die eingebettete Spezifikation und die UI-Assets vergrößern
+das Binary um mehr als 30 MB (bei einem nicht gestrippten Build etwa von 55 MB
+auf 88 MB) und damit auch das Image, und der Endpunkt wird im Produktivbetrieb
+selten benötigt. Ohne sie bleiben die Artefakte klein und die exponierte
+Angriffsfläche minimal.
+
+Wird nur die API-Spezifikation benötigt, lässt sich stattdessen die
+eingecheckte
+[`docs/openapi.json`](https://github.com/ENTERPILOT/GoModel/blob/main/docs/openapi.json)
+in einem beliebigen OpenAPI-Viewer öffnen.
+
+## Mit Swagger bauen
+
+```bash
+go build -tags=swagger -o bin/gomodel ./cmd/gomodel
+```
+
+`make run` baut mit dem Tag und aktiviert die UI für die lokale Entwicklung
+automatisch.
+
+## Zur Laufzeit aktivieren
+
+| Einstellung                  | Standardwert | Beschreibung                                    |
+| ------------------------ | ------- | ---------------------------------------------- |
+| `SWAGGER_ENABLED`        | `false` | Stellt die Swagger UI unter `/swagger/index.html` bereit |
+
+```bash
+SWAGGER_ENABLED=true ./bin/gomodel
+```
+
+Oder in `config.yaml`:
+
+```yaml
+server:
+  swagger_enabled: true
+```
+
+<Warning>
+`/swagger/*` umgeht `GOMODEL_MASTER_KEY` und die Authentifizierung per
+Gateway-API-Key. Wird der Endpunkt aktiviert, wird damit eine interaktive
+API-Dokumentation für jeden veröffentlicht, der den Server erreichen kann. Daher
+nur in Entwicklungs- oder vertrauenswürdigen Umgebungen aktivieren oder den
+Pfad auf Netzwerkebene einschränken.
+</Warning>
+
+Die UI berücksichtigt `BASE_PATH`. Ist `SWAGGER_ENABLED=true` bei einem Binary
+gesetzt, das ohne das Tag gebaut wurde, protokolliert GoModel beim Start eine
+Warnung und liefert unter `/swagger/*` nichts aus.
+
+## Spezifikation neu generieren
+
+Nach Änderungen an API-Annotationen `make swagger` ausführen, um das
+eingebettete docs-Paket und `docs/openapi.json` neu zu generieren. Details
+stehen in
+[DEVELOPMENT.md](https://github.com/ENTERPILOT/GoModel/blob/main/docs/DEVELOPMENT.md).

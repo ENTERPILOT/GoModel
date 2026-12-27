@@ -1,0 +1,24 @@
+apiVersion: v2
+name: gomodel
+description: GoModel is a lightweight AI gateway that routes OpenAI-compatible requests to many LLM providers.
+type: application
+version: 0.2.15
+appVersion: "0.2.15"
+kubeVersion: ">=1.25.0-0"
+
+keywords:
+  - llm
+  - ai
+  - gateway
+  - openai
+  - anthropic
+  - proxy
+
+home: https://gomodel.enterpilot.io
+icon: https://raw.githubusercontent.com/ENTERPILOT/GoModel/main/docs/logo.svg
+sources:
+  - https://github.com/ENTERPILOT/GoModel
+
+maintainers:
+  - name: ENTERPILOT
+    url: https://github.com/ENTERPILOT

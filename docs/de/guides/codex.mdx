@@ -1,0 +1,183 @@
+---
+title: "Codex CLI: Eigene Base-URL und Modell-Routing"
+sidebarTitle: "Codex"
+description: "GoModel zwischen Codex und die Modelle setzen: weiterhin über das ChatGPT-Abonnement abrechnen oder Codex zu einem beliebigen anderen Provider routen."
+icon: "code-xml"
+keywords: ["Codex", "Codex CLI", "OpenAI Codex", "eigene Base-URL", "custom base URL", "ChatGPT-Abonnement", "Coding-Agent", "Einrichtungsanleitung"]
+---
+
+GoModel passt gut zu Codex, weil Codex bereits die OpenAI Responses API verwendet.
+
+`Codex -> GoModel -> upstream`
+
+Codex kommuniziert mit GoModel über einen GoModel-Master-Key, sodass jeder Request im Dashboard
+erscheint. Zu entscheiden ist nur, welcher Provider das Modell bereitstellt, denn davon hängt
+ab, worüber abgerechnet wird:
+
+| Provider | Upstream | Abrechnung |
+| -------- | -------- | ------- |
+| [`chatgpt`](/de/providers/chatgpt) | Das Codex-Backend hinter dem ChatGPT-Plan | Kontingent des ChatGPT-Abonnements |
+| `openai`, [`deepseek`](/de/providers/deepseek), [`anthropic`](/de/providers/anthropic), [jeder andere](/de/providers/overview) | Die API dieses Providers | API-Guthaben bei diesem Provider |
+
+Alles ab hier ist in beiden Fällen gleich.
+
+## Bevor du beginnst
+
+- Codex auf dem Rechner installieren.
+- Einen GoModel-Master-Key wählen, zum Beispiel `change-me`.
+
+Um Codex über den ChatGPT-Plan abzurechnen, einmal anmelden, damit Codex seine
+Token-Datei schreibt, und dieses Token dann an GoModel übergeben:
+
+```bash
+codex login
+export CHATGPT_API_KEY=$(jq -r .tokens.access_token ~/.codex/auth.json)
+```
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e CHATGPT_API_KEY="$CHATGPT_API_KEY" \
+  enterpilot/gomodel
+```
+
+Auf der [Seite zum ChatGPT-Provider](/de/providers/chatgpt) stehen die Modellliste, die
+Lebensdauer des Tokens von ca. 10 Tagen und die Responses-Parameter, die dieses Backend
+akzeptiert.
+
+Um stattdessen über API-Guthaben abzurechnen, einen beliebigen
+anderen Provider wie gewohnt konfigurieren – zum Beispiel `-e OPENAI_API_KEY="sk-..."` – und in Schritt 2 eines
+seiner Modelle verwenden.
+
+## 1. Responses API prüfen
+
+Optional: Prüfen, ob GoModel einen einfachen Responses-Request beantwortet, bevor Codex
+einbezogen wird. Ein Modell verwenden, das der konfigurierte Provider tatsächlich bereitstellt.
+
+```bash
+curl -s http://localhost:8080/v1/responses \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gpt-5.6-sol", "input": "Reply with exactly ok"}'
+```
+
+Die Response enthält `ok`. Die Entsprechungen in Python und JavaScript stehen in der
+[Referenz zur Responses API](/de/advanced/responses-api).
+
+## 2. Codex für GoModel konfigurieren
+
+In `~/.codex/config.toml` einen Responses-basierten Provider hinzufügen:
+
+```toml
+model_provider = "gomodel"
+model = "gpt-5.6-sol"   # oder ein beliebiges Modell, das die GoModel-Instanz bereitstellt
+
+[model_providers.gomodel]
+name = "GoModel"
+base_url = "http://localhost:8080/v1"
+env_key = "GOMODEL_API_KEY"
+wire_api = "responses"
+```
+
+Dann den GoModel-Master-Key für diesen Provider exportieren:
+
+```bash
+export GOMODEL_API_KEY=change-me
+```
+
+<Note>
+  Codex verlangt diese Variable auch dann, wenn eine Anmeldung mit ChatGPT besteht, und sie enthält
+  den GoModel-Master-Key – keinen OpenAI-Key. Ohne sie startet der Provider nicht.
+</Note>
+
+Um es auszuprobieren, ohne die Konfiguration zu bearbeiten, dieselben
+Einstellungen inline übergeben:
+
+```bash
+GOMODEL_API_KEY=change-me codex exec \
+  -c model_provider=gomodel \
+  -c 'model_providers.gomodel.name="GoModel"' \
+  -c 'model_providers.gomodel.base_url="http://localhost:8080/v1"' \
+  -c 'model_providers.gomodel.env_key="GOMODEL_API_KEY"' \
+  -c 'model_providers.gomodel.wire_api="responses"' \
+  -m gpt-5.6-sol 'Reply with exactly ok and no punctuation.'
+```
+
+<Note>
+  Codex ignoriert `OPENAI_BASE_URL`. Die obige Provider-Konfiguration verwenden, oder
+  `openai_base_url` in der Codex-Konfiguration setzen, wenn bewusst der eingebaute
+  OpenAI-Provider überschrieben werden soll.
+</Note>
+
+## 3. Einen Test-Prompt mit Codex ausführen
+
+```bash
+codex exec -m gpt-5.6-sol 'Reply with exactly ok and no punctuation.'
+```
+
+Das validierte Ergebnis war:
+
+```text
+ok
+```
+
+<Note>
+  Codex 0.147.0 loggt beim Start `failed to refresh available models: missing field
+  "models"`. Codex ruft seinen eigenen Katalog-Endpunkt auf, den GoModel im Standardformat von
+  OpenAI `/v1/models` beantwortet. Die Meldung ist rein kosmetisch – Codex greift auf einen
+  Fallback zurück, und die Session funktioniert.
+</Note>
+
+## 4. Traffic in GoModel prüfen
+
+Die Seite „Anfragen“ im GoModel-Dashboard öffnen:
+
+[http://localhost:8080/admin/dashboard/requests](http://localhost:8080/admin/dashboard/requests)
+
+So lässt sich bestätigen, dass Codex GoModel erreicht, und der vollständige Verlauf von Request
+und Response lässt sich einsehen. Im selben Dashboard lassen sich der GoModel-Traffic und die Nutzung
+weiter verfolgen.
+
+## DeepSeek V4
+
+Codex sendet `POST /v1/responses`, was DeepSeek nicht nativ bedient. `type: deepseek` statt
+`type: openai` verwenden: Der DeepSeek-Provider übersetzt `/responses` in
+`/chat/completions`, während der generische OpenAI-Provider den Request unverändert an den
+Upstream weiterleitet.
+
+```yaml
+providers:
+  deepseek:
+    type: deepseek
+    api_key: "${DEEPSEEK_API_KEY}"
+```
+
+Dann `model = "deepseek-v4-pro"` in der Codex-Konfiguration aus Schritt 2 setzen. Auf der
+[DeepSeek-Seite](/de/providers/deepseek) steht die Zuordnung des Reasoning-Efforts, und unter
+[Responses-Kompatibilität](/de/advanced/responses-compatibility) steht, was Provider mit
+Chat-Übersetzung verwerfen – einschließlich des `reasoning.encrypted_content`, das Codex bei jedem
+Request anfordert.
+
+## Aktueller Stand
+
+- der empfohlene Integrationsweg ist Codex Custom Provider -> Standard-URL
+  `http://localhost:8080/v1`
+- im Custom-Provider-Modus sendet Codex `POST /v1/responses` als einfaches JSON, daher ist der
+  alte Workaround `--disable enable_request_compression` nicht mehr erforderlich
+
+## Referenzen
+
+- Diskussion zu OpenAI Codex: [Deprecating `chat/completions` support in Codex](https://github.com/openai/codex/discussions/7782)
+- Repository von OpenAI Codex: [openai/codex](https://github.com/openai/codex)
+
+## Validiert am 20. August 2026
+
+Diese Anleitung wurde mit einer lokalen GoModel-Instanz und Codex CLI `0.147.0` validiert. Die
+lokale Validierung hat bestätigt:
+
+- `codex exec` hat über `Codex -> GoModel -> ChatGPT subscription` den Wert `ok` zurückgegeben
+- `POST /v1/responses` hat sowohl für Streaming- als auch für Nicht-Streaming-Aufrufer `200 OK`
+  zurückgegeben
+- Codex hat einfaches JSON gesendet; es war kein `Content-Encoding: zstd`-Header vorhanden
+- der benutzerdefinierte `gomodel`-Provider ist ohne seinen `env_key` fehlgeschlagen, weil Codex
+  diese Variable auch bei einer Anmeldung mit ChatGPT verlangt

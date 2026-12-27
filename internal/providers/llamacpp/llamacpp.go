@@ -1,0 +1,134 @@
+// Package llamacpp provides llama.cpp llama-server OpenAI-compatible API
+// integration for the LLM gateway. The same provider type fits LM Studio and
+// other plain OpenAI-compatible local servers.
+package llamacpp
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/openai"
+)
+
+// Registration provides factory registration for the llama.cpp provider.
+// llama-server's default port (8080) collides with the gateway's own, so the
+// base URL is required rather than defaulted; the API key is optional and only
+// needed when llama-server was started with --api-key.
+var Registration = providers.Registration{
+	Type:                        "llamacpp",
+	New:                         New,
+	PassthroughSemanticEnricher: passthroughSemanticEnricher,
+	Discovery: providers.DiscoveryConfig{
+		RequireBaseURL:  true,
+		AllowAPIKeyless: true,
+	},
+}
+
+// Provider implements the core.Provider interface for llama.cpp.
+type Provider struct {
+	compatible *openai.CompatibleProvider
+	// RootPassthrough serves Passthrough: OpenAI-shaped endpoints go through
+	// the /v1 base, and llama-server's native endpoints (/health, /props,
+	// /slots, /rerank, /infill, /tokenize, ...) live at the server root.
+	*openai.RootPassthrough
+	// propsClient issues the optional /props metadata call. It is deliberately
+	// separate from the root passthrough client: /props is best-effort
+	// enrichment, so it must not spend the retry budget or trip the circuit
+	// breaker that native passthrough routes share. A server that fails /props
+	// with a retryable status would otherwise take /health, /rerank and
+	// /tokenize down with it.
+	propsClient *llmclient.Client
+}
+
+var (
+	_ core.Provider            = (*Provider)(nil)
+	_ core.PassthroughProvider = (*Provider)(nil)
+)
+
+// New creates a new llama.cpp provider.
+func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	// One keyring shared by every client, resolved per request rather than
+	// captured, so native root endpoints rotate across configured keys exactly
+	// like the OpenAI-compatible surface.
+	keys := opts.Keyring(cfg.APIKey)
+	opts.Keys = keys
+	compatible := openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
+		ProviderName: "llamacpp",
+		BaseURL:      baseURL,
+		SetHeaders:   setHeaders,
+	})
+	return &Provider{
+		compatible:      compatible,
+		RootPassthrough: openai.NewRootPassthrough(compatible, opts, setHeaders, v1PassthroughPrefixes),
+		propsClient: newPropsClient(opts.ClientName("llamacpp"), baseURL, opts.Hooks, opts.HTTPClient, func(req *http.Request) {
+			setHeaders(req, keys.NextForContext(req.Context()))
+		}),
+	}
+}
+
+// newPropsClient builds the client used for optional /props enrichment: no
+// retries and no circuit breaker, so a failing /props costs one request and
+// leaves the shared native-route budget untouched.
+func newPropsClient(providerName, baseURL string, hooks llmclient.Hooks, httpClient *http.Client, setHeader llmclient.HeaderSetter) *llmclient.Client {
+	return llmclient.NewWithOptionalHTTPClient(httpClient, llmclient.Config{
+		ProviderName: providerName,
+		BaseURL:      providers.PassthroughBaseURL(baseURL),
+		Hooks:        hooks,
+	}, setHeader)
+}
+
+// SetBaseURL allows configuring a custom base URL for the provider.
+func (p *Provider) SetBaseURL(url string) {
+	p.RootPassthrough.SetBaseURL(url)
+	p.propsClient.SetBaseURL(providers.PassthroughBaseURL(url))
+}
+
+func setHeaders(req *http.Request, apiKey string) {
+	providers.SetAuthHeaders(req, apiKey, providers.AuthHeaderConfig{
+		AuthScheme:      "Bearer ",
+		RequestIDHeader: "X-Request-Id",
+		OptionalAPIKey:  true,
+	})
+}
+
+// ChatCompletion sends a chat completion request to llama-server.
+func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
+	return p.compatible.ChatCompletion(ctx, req)
+}
+
+// StreamChatCompletion returns a raw response body for streaming.
+func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
+	return p.compatible.StreamChatCompletion(ctx, req)
+}
+
+// Responses sends a Responses API request to llama-server.
+func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+	return p.compatible.Responses(ctx, req)
+}
+
+// StreamResponses streams a Responses API request to llama-server.
+func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
+	return p.compatible.StreamResponses(ctx, req)
+}
+
+// Embeddings sends an embeddings request to llama-server. The loaded model
+// must use a pooling type other than none for llama-server to serve it.
+func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {
+	return p.compatible.Embeddings(ctx, req)
+}
+
+// v1PassthroughPrefixes are the paths llamacpp serves from its
+// OpenAI-compatible /v1 surface; everything else goes to its root paths.
+var v1PassthroughPrefixes = []string{
+	"/models",
+	"/chat/completions",
+	"/responses",
+	"/completions",
+	"/embeddings",
+}

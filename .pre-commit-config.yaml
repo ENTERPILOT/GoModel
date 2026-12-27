@@ -1,0 +1,76 @@
+repos:
+  # 1. Standard hooks for file hygiene (trailing whitespace, newlines, etc.)
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        exclude: ^helm/templates/
+      - id: check-json
+      - id: check-added-large-files
+
+  # 2. Go-specific hooks for formatting and tidying
+  # The pre-commit-golang repo has a v1.0.0+ fork which is more actively maintained.
+  - repo: https://github.com/Bahjat/pre-commit-golang
+    rev: e6dbd4ef19c8ed1b09be6abb3e342df86484ee05  # frozen: v1.0.6
+    hooks:
+      - id: go-fmt-import # Runs goimports + gofmt on staged .go files
+
+  # 2b. Go module tidying (local hook)
+  - repo: local
+    hooks:
+      # frontend-stub first: the Go suites embed the dashboard bundle, which is
+      # generated, gitignored, and therefore absent in a fresh clone or a new
+      # worktree. It is a no-op once a real build exists. CI test jobs do the
+      # same before running the suites.
+      - id: go-unit-tests
+        name: make test-race
+        entry: make frontend-stub test-race
+        language: system
+        pass_filenames: false
+        files: '^((cmd|config|internal)/.*\.go|go\.(mod|sum)|Makefile|\.github/workflows/test\.yml)$'
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy
+        language: system
+        pass_filenames: false
+        files: '(\.go$|^go\.(mod|sum)$)'
+      - id: dashboard-js-tests
+        name: dashboard JavaScript unit tests
+        entry: make test-dashboard
+        language: system
+        pass_filenames: false
+        files: '^(web/dashboard/(src|tests)/.*\.(js|svelte)|web/dashboard/package\.json|Makefile|\.github/workflows/test\.yml)$'
+      - id: perf-hotpath-guard
+        name: hot-path performance guard (alloc/byte thresholds)
+        entry: make perf-check
+        language: system
+        pass_filenames: false
+        files: '^(internal/(requestlog|core|providers|server|usage)/.*\.go|tests/perf/.*\.go|Makefile|\.github/workflows/test\.yml)$'
+      # Reports Go modernizations (maps.Copy, slices.Contains, min/max, new(expr),
+      # range-over-int, ...) that `go fix` would apply. Check-only, by design:
+      # `go fix` rewrites source in place, and when it marks a helper
+      # `//go:fix inline` it only inlines the callers on a *later* run, leaving the
+      # helper orphaned and tripping the `unused` linter. An auto-applying hook
+      # would therefore mutate the commit and still fail it. Run `make fix` to
+      # apply, re-run until clean, then delete any now-unused helper.
+      - id: go-fix-check
+        name: make fix-check
+        entry: make fix-check
+        language: system
+        pass_filenames: false
+        files: '(\.go$|^go\.(mod|sum)$|^Makefile$)'
+
+      - id: go-lint
+        name: make lint
+        entry: make lint
+        language: system
+        pass_filenames: false
+        files: '^(\.golangci\.yml|Makefile|\.github/workflows/test\.yml|.*\.go)$'
+      - id: mint-validate
+        name: mint validate
+        entry: bash -c 'if command -v mint >/dev/null 2>&1; then cd docs && mint validate; else echo "mint not found; skipping docs validation"; fi'
+        language: system
+        pass_filenames: false
+        files: '^docs/(docs\.json|openapi\.json|.*\.(mdx|md|jsx|tsx|css|svg|png|jpg|jpeg|webp))$'

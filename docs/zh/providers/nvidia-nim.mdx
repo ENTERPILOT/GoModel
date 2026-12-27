@@ -1,0 +1,76 @@
+---
+title: "NVIDIA NIM：凭据与模型路由"
+sidebarTitle: "NVIDIA NIM"
+description: "在 GoModel 中配置 NVIDIA NIM (build.nvidia.com) 或自托管 NIM 微服务，用于对话补全、流式输出和向量嵌入。"
+icon: "cpu"
+keywords: ["nvidia", "NVIDIA NIM", "nvidia-nim", "NIM", "build.nvidia.com", "nemotron", "embeddings", "提供商配置"]
+---
+
+GoModel 内置 `nvidia-nim` 提供商，支持托管的 NVIDIA NIM API（`https://integrate.api.nvidia.com/v1`）和自托管 NIM 微服务。支持对话补全、流式传输、向量嵌入和透传，并通过对话补全转换 `/v1/responses` 请求。
+
+## 配置
+
+在 [build.nvidia.com](https://build.nvidia.com/) 获取 API 密钥并设置 `NVIDIA_NIM_API_KEY`：
+
+```bash
+NVIDIA_NIM_API_KEY=nvapi-...
+# NVIDIA_NIM_BASE_URL=https://integrate.api.nvidia.com/v1  # 可选；自托管 NIM 时覆盖
+GOMODEL_MASTER_KEY=change-me
+```
+
+或在 `config.yaml` 中配置：
+
+```yaml config.yaml
+providers:
+  nvidia-nim:
+    type: nvidia-nim
+    api_key: ${NVIDIA_NIM_API_KEY}
+    # base_url: http://nim.internal:8000/v1  # 自托管 NIM 时可选
+```
+
+<Note>
+  NVIDIA 返回 `/v1/models` 时不校验 API 密钥，因此无效的 `NVIDIA_NIM_API_KEY` 会在首次推理请求时报错，而不是在启动时失败。
+</Note>
+
+## 启动 GoModel
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v gomodel_data:/app/data \
+  -e GOMODEL_MASTER_KEY="change-me" \
+  -e NVIDIA_NIM_API_KEY="nvapi-..." \
+  enterpilot/gomodel
+```
+
+自托管 NIM 请同时传入 `-e NVIDIA_NIM_BASE_URL="http://nim.internal:8000/v1"`。
+
+## 验证
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "messages": [{"role": "user", "content": "Reply with exactly ok."}]
+  }'
+```
+
+## 向量嵌入
+
+NVIDIA 检索嵌入模型要求提供 `input_type`（`query` 或 `passage`）。GoModel 会原样透传额外字段：
+
+```bash
+curl -s http://localhost:8080/v1/embeddings \
+  -H "Authorization: Bearer change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "nvidia/nv-embedqa-e5-v5",
+    "input": "How do I configure NVIDIA NIM?",
+    "input_type": "query"
+  }'
+```
+
+## 模型列表说明
+
+`build.nvidia.com` 的 `/v1/models` 目录包含对话和嵌入之外的模型（例如图像、音频和护栏模型）。在默认的 `allowlist` 模式下（见 [模型模式](/zh/advanced/config-yaml#模型模式)），可设置 `NVIDIA_NIM_MODELS` 限制暴露的模型。

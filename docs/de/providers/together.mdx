@@ -1,0 +1,97 @@
+---
+title: "Together AI"
+description: "Konfiguriere Together AI in GoModel für Chat, Responses und Embeddings mit offenen Modellen."
+icon: "server"
+tag: "Beta"
+keywords: ["Together AI", "together", "offene Modelle", "open models", "Provider-Einrichtung", "provider setup", "Embeddings"]
+---
+
+<Warning>
+  Die Unterstützung für Together AI befindet sich in der Beta-Phase. Sie ist
+  durch automatisierte Tests gegen eine simulierte API abgedeckt, wurde aber
+  noch nicht mit dem echten Together-AI-Dienst geprüft. Bitte melde
+  Probleme, auf die du stößt.
+</Warning>
+
+Together AI stellt offene Modelle über eine OpenAI-kompatible API unter
+`https://api.together.ai/v1` bereit. GoModel leitet diese Endpunkte dorthin weiter:
+
+| GoModel-Endpunkt | Together-AI-Modelle |
+| ---------------- | ------------------- |
+| `/v1/chat/completions` | Chat-Modelle (`meta-llama/Llama-3.3-70B-Instruct-Turbo`, `openai/gpt-oss-120b`, ...) |
+| `/v1/responses` | Chat-Modelle, übersetzt über Chat Completions |
+| `/v1/embeddings` | Embedding-Modelle (`BAAI/bge-base-en-v1.5`, ...) |
+
+## Konfiguration
+
+Erstelle im [Together-AI-Dashboard](https://api.together.ai/settings/api-keys) einen API-Key und setze:
+
+```bash
+TOGETHER_API_KEY=...
+```
+
+Oder in `config.yaml`:
+
+```yaml
+providers:
+  together:
+    type: together
+    api_key: "${TOGETHER_API_KEY}"
+    # base_url ist standardmäßig "https://api.together.ai/v1".
+```
+
+Überschreibe die Base-URL oder lege eine Modellliste nur fest,
+wenn du dies benötigst, zum Beispiel für die regionalen Endpunkte von Together
+(`https://us-api.together.ai/v1`):
+
+```bash
+TOGETHER_BASE_URL=https://api.together.ai/v1
+TOGETHER_MODELS=meta-llama/Llama-3.3-70B-Instruct-Turbo,BAAI/bge-base-en-v1.5
+```
+
+Mit gesetztem `TOGETHER_MODELS` werden standardmäßig nur diese Modelle
+bereitgestellt, andere Modelle liefern 404; mit `TOGETHER_MODELS_MODE=fallback`
+bestimmt wieder die Liste von Together das Angebot. Siehe [Modellmodi](/de/advanced/config-yaml#modellmodi).
+
+## Modelle
+
+GoModel liest die aktuelle `/models`-Liste von Together, einschließlich Typ,
+Anzeigename, Kontextlänge und Token-Preisen jedes Modells. Mit einer
+`TOGETHER_MODELS`-Allowlist kommen diese Angaben für die gelisteten Modelle
+weiterhin aus dieser Liste, außer der Metadaten-Aufruf ist abgeschaltet
+(`ALLOWLIST_UPSTREAM_METADATA=false` oder `GOMODEL_OFFLINE=true`). Schlägt
+dieser Aufruf fehl, bleiben die Metadaten der letzten erfolgreichen Liste
+erhalten; vor der ersten erfolgreichen Liste gibt es keine Upstream-Metadaten,
+nur, was der Katalog oder deine eigene Konfiguration
+(`models[].metadata`, Preisüberschreibungen im Dashboard) liefert. Ein
+konfiguriertes Modell, das Together nicht listet, bezieht seine Metadaten aus GoModels
+Modellkatalog und kann ohne sie bleiben. Bild-, Audio-, Video-
+und Rerank-Modelle werden ausgelassen, weil GoModel diese Endpunkte nicht an
+Together weiterleitet. Modell-IDs enthalten einen Schrägstrich; verwende sie
+unverändert oder stelle den Providernamen voran, um die Route festzulegen:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "together/meta-llama/Llama-3.3-70B-Instruct-Turbo", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+Verwende das Präfix immer dann, wenn die ID mit dem Namen eines anderen
+konfigurierten Providers beginnt: Ist ein OpenAI-Provider konfiguriert, wird
+`openai/gpt-oss-120b` bei OpenAI gesucht und schlägt fehl; sende stattdessen
+`together/openai/gpt-oss-120b`.
+
+## Hinweise zum Verhalten
+
+- **Responses laufen über Chat Completions.** Der native `/responses`-Endpunkt
+  von Together ist eine Beta, die viele Serverless-Modelle ablehnt. Deshalb
+  übersetzt GoModel Responses-Anfragen in Chat Completions, die jedes
+  Chat-Modell unterstützt. Mit einem konfigurierten GoModel-Response-Store
+  funktionieren `previous_response_id`-Ketten: Das Gateway spielt den
+  gespeicherten Verlauf erneut ein.
+- **Passthrough ist opt-in.** Füge `together` zu
+  `ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um `/p/together/...` freizugeben. Dieser
+  Pfad leitet jeden Pfad unter der Base-URL mit dem Together-Key des Gateways
+  weiter. Nutze ihn für Together-Endpunkte, die GoModel nicht routet, etwa
+  Bilder oder Rerank.

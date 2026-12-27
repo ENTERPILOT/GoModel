@@ -1,0 +1,72 @@
+---
+title: "Batches i Files API"
+description: "Uruchamiaj asynchroniczne zadania wsadowe OpenAI i Anthropic oraz zarządzaj przesłanymi plikami przez GoModel ze spójną kontrolą dostępu, guardrails i rozliczaniem zużycia."
+icon: "layers"
+keywords: ["batches", "zadania wsadowe", "files", "pliki", "/v1/batches", "/v1/files", "/v1/messages/batches", "async", "OpenAI", "Anthropic"]
+---
+
+## Przegląd
+
+GoModel udostępnia kompatybilne z OpenAI endpointy **Files** (`/v1/files`) oraz **Batches** (`/v1/batches`), a także kompatybilne z Anthropic **Message Batches** (`/v1/messages/batches`). Metadane zadań wsadowych i rekordy plików są utrwalane w skonfigurowanym magazynie danych (SQLite, PostgreSQL lub MongoDB), dzięki czemu zadania pozostają widoczne po restartach i na wszystkich replikach.
+
+Każdy request przechodzi przez to samo uwierzytelnianie i ograniczanie zakresem [ścieżki użytkownika](/pl/features/user-path) co inferencja synchroniczna. Elementy zadań wsadowych egzekwują listy dozwolonych modeli przed wysłaniem, a wpisy zużycia i kosztów dla poszczególnych elementów są zapisywane dopiero wtedy, gdy klient pobierze wyniki przez `/v1/batches/{id}/results` lub `/v1/messages/batches/{id}/results` (odpytywanie statusu zadania lub pobieranie pliku wyjściowego przez `/v1/files/{id}/content` ich nie zapisuje).
+
+## Files API kompatybilne z OpenAI
+
+| Endpoint | Metoda | Przeznaczenie |
+| --- | --- | --- |
+| `/v1/files` | `POST` | Prześlij plik (formularz multipart) |
+| `/v1/files` | `GET` | Wylistuj zapisane pliki |
+| `/v1/files/{id}` | `GET` | Pobierz metadane pliku |
+| `/v1/files/{id}` | `DELETE` | Usuń plik |
+| `/v1/files/{id}/content` | `GET` | Strumieniuj surową zawartość pliku |
+
+Prześlij wejściowy plik JSONL przed utworzeniem zadania wsadowego OpenAI opartego na pliku. Gdy skonfigurowano więcej niż jednego providera obsługującego pliki, przekaż `?provider=<typ>`, aby wybrać docelowy typ providera (na przykład `openai`; parametr wskazuje typ providera, a nie nazwę konkretnej instancji):
+
+```bash
+curl "http://localhost:8080/v1/files?provider=openai" \
+  -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -F purpose="batch" \
+  -F file="@requests.jsonl"
+```
+
+## Batches API kompatybilne z OpenAI
+
+| Endpoint | Metoda | Przeznaczenie |
+| --- | --- | --- |
+| `/v1/batches` | `POST` | Utwórz natywne zadanie wsadowe u providera (oparte na pliku lub z tablicą `requests` inline, tam gdzie jest wspierana) |
+| `/v1/batches` | `GET` | Wylistuj zapisane zadania wsadowe |
+| `/v1/batches/{id}` | `GET` | Pobierz status i metadane zadania wsadowego |
+| `/v1/batches/{id}/cancel` | `POST` | Anuluj trwające zadanie wsadowe |
+| `/v1/batches/{id}/results` | `GET` | Pobierz wyniki zadania wsadowego, gdy są dostępne |
+
+### Dozwolone endpointy elementów i walidacja
+
+Każdy element zadania wsadowego — zarówno inline, jak i pojedyncza linia w pliku wejściowym — musi wysyłać `POST` na `/v1/chat/completions`, `/v1/responses` lub `/v1/embeddings` (niewersjonowane ścieżki Azure, takie jak `/chat/completions`, są akceptowane i normalizowane). GoModel sprawdza listy dozwolonych modeli dla każdego elementu przed przekazaniem zadania do providera.
+
+Elementy kierowane na `/v1/completions`, `/v1/moderations`, endpointy audio lub obrazów są odrzucane z kodem `400`, podobnie jak błędnie sformułowane elementy ze zduplikowanymi kluczami JSON lub niezgodną wielkością liter w nazwach pól.
+
+### Guardrails dla zadań wsadowych
+
+Guardrails dla elementów wsadowych inline są domyślnie wyłączone. Włącz je za pomocą:
+
+```bash
+ENABLE_GUARDRAILS_FOR_BATCH_PROCESSING=true
+```
+
+Po włączeniu skonfigurowane [guardrails](/pl/advanced/guardrails) dla requestów oceniają elementy inline `/v1/batches` (takie jak ładunki `/v1/chat/completions` i `/v1/responses`) przed ich wysłaniem.
+
+## Message Batches kompatybilne z Anthropic
+
+Klienci Anthropic SDK mogą natywnie wysyłać i odpytywać zadania wsadowe wiadomości bez zmiany endpointów:
+
+| Endpoint | Metoda | Przeznaczenie |
+| --- | --- | --- |
+| `/v1/messages/batches` | `POST` | Utwórz zadanie wsadowe wiadomości Anthropic |
+| `/v1/messages/batches` | `GET` | Wylistuj zadania wsadowe wiadomości |
+| `/v1/messages/batches/{id}` | `GET` | Pobierz zadanie wsadowe wiadomości |
+| `/v1/messages/batches/{id}/cancel` | `POST` | Anuluj zadanie wsadowe wiadomości |
+| `/v1/messages/batches/{id}` | `DELETE` | Usuń zadanie wsadowe wiadomości |
+| `/v1/messages/batches/{id}/results` | `GET` | Strumieniuj wyniki zadania wsadowego |
+
+Pełne szczegóły protokołu znajdziesz w sekcjach [Endpointy API](/pl/advanced/api-endpoints) i [Anthropic Messages API](/pl/advanced/anthropic-messages-api).

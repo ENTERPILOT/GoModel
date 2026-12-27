@@ -1,0 +1,672 @@
+---
+title: "Prometheus-Metriken"
+description: "Aktiviere die experimentellen Prometheus-Metriken von GoModel mit METRICS_ENABLED, scrape den /metrics-Endpunkt und sieh, welche Gateway-Metriken exportiert werden."
+icon: "chart-line"
+keywords: ["Prometheus", "Metriken", "metrics", "Monitoring", "Observability", "Grafana"]
+---
+
+<Warning>
+  Die Prometheus-Unterstützung ist **experimentell**. Metriknamen, Labels und
+  Konfigurationsoptionen können sich ohne Vorankündigung ändern. Pinne eine bestimmte
+  GoModel-Version, wenn du auf ein stabiles Schema angewiesen bist.
+</Warning>
+
+Dieser Leitfaden erklärt, wie du den experimentellen Prometheus-Metrik-Endpunkt in GoModel
+konfigurierst.
+
+## Schnellstart
+
+### Standardmäßig deaktiviert
+
+Metriken sind **standardmäßig deaktiviert**. Um die Erfassung von Metriken zu aktivieren, setze
+`METRICS_ENABLED=true` und starte GoModel:
+
+<CodeGroup>
+
+```bash Docker (.env-Datei)
+# Füge METRICS_ENABLED=true zu deiner .env-Datei hinzu, dann:
+docker run --rm -p 8080:8080 --env-file .env enterpilot/gomodel
+# Metriken verfügbar unter http://localhost:8080/metrics
+```
+
+```bash Docker (inline -e)
+docker run --rm -p 8080:8080 \
+  -e METRICS_ENABLED=true \
+  enterpilot/gomodel
+# Metriken verfügbar unter http://localhost:8080/metrics
+```
+
+```bash Binary (make build)
+# Erfordert Go 1.27.5+; erzeugt bin/gomodel.
+make build
+
+export METRICS_ENABLED=true
+./bin/gomodel
+# Metriken verfügbar unter http://localhost:8080/metrics
+```
+
+</CodeGroup>
+
+<Note>
+  Im restlichen Leitfaden wird nur das Setzen der Variablen gezeigt. Wende sie über die oben
+  gewählte Startmethode an – `.env` plus `--env-file`, ein Inline-Flag `-e` oder `export` vor
+  `./bin/gomodel` – und starte GoModel neu.
+</Note>
+
+### Metriken deaktivieren
+
+**Option 1: Umgebungsvariable**
+
+```bash
+METRICS_ENABLED=false
+```
+
+**Option 2: .env-Datei**
+
+```bash
+echo "METRICS_ENABLED=false" >> .env
+```
+
+**Option 3: config.yaml**
+
+```yaml
+metrics:
+  enabled: false
+```
+
+### Eigener Metrik-Endpunkt
+
+Ändere den Standardpfad `/metrics`:
+
+```bash
+METRICS_ENABLED=true
+METRICS_ENDPOINT=/internal/prometheus
+```
+
+## Konfigurationsoptionen
+
+### Über Umgebungsvariablen
+
+| Variable                         | Standardwert | Beschreibung                                                   |
+| -------------------------------- | ------------ | -------------------------------------------------------------- |
+| `METRICS_ENABLED`                | `false`      | Erfassung von Metriken aktivieren/deaktivieren                 |
+| `METRICS_ENDPOINT`               | `/metrics`   | HTTP-Pfad des Metrik-Endpunkts                                 |
+| `METRICS_REQUIRE_AUTH`           | `false`      | Bearer-Credential für den Metrik-Endpunkt verlangen            |
+| `METRICS_CALLER_USER_PATH`       | `false`      | Fügt den User Path zu den [Aufrufer-Metriken](/de/guides/prometheus-metrics#aufrufer-dimensionen) hinzu |
+| `METRICS_CALLER_USER_PATH_DEPTH` | `2`          | Anzahl der führenden User-Path-Segmente, die erhalten bleiben  |
+| `METRICS_CALLER_AUTH_KEY`        | `false`      | Fügt den Namen des verwalteten API-Keys hinzu                  |
+| `METRICS_CALLER_REQUEST_LABELS`  | `false`      | Fügt die Request-Labels hinzu                                  |
+| `METRICS_CALLER_MAX_VALUES`      | `100`        | Unterschiedliche Werte, die je Aufrufer-Dimension erhalten bleiben |
+
+### Über config.yaml
+
+```yaml
+metrics:
+  # Erfassung von Prometheus-Metriken aktivieren oder deaktivieren
+  # Wenn deaktiviert, werden keine Metriken erfasst und der Endpunkt gibt 404 zurück
+  enabled: true
+
+  # HTTP-Endpunktpfad, unter dem die Metriken bereitgestellt werden
+  endpoint: "/metrics"
+
+  # Wer den Request gestellt hat, auf den Token-, Kosten- und
+  # Aufrufer-Request-Metriken. Standardmäßig alles aus; siehe
+  # „Aufrufer-Dimensionen" weiter unten.
+  caller_dimensions:
+    user_path: false
+    user_path_depth: 2
+    auth_key: false
+    request_labels: false
+    max_values: 100
+```
+
+## Beispiele
+
+### Produktiv-Setup (Metriken aktiviert)
+
+**.env**
+
+```bash
+PORT=8080
+GOMODEL_MASTER_KEY=your-secret-key
+METRICS_ENABLED=true
+METRICS_ENDPOINT=/metrics
+OPENAI_API_KEY=sk-...
+```
+
+### Entwicklungs-Setup (Metriken deaktiviert)
+
+**.env**
+
+```bash
+PORT=8080
+METRICS_ENABLED=false
+OPENAI_API_KEY=sk-...
+```
+
+### Eigener Endpunkt für internes Monitoring
+
+**config.yaml**
+
+```yaml
+server:
+  port: "8080"
+  master_key: "${GOMODEL_MASTER_KEY}"
+
+metrics:
+  enabled: true
+  endpoint: "/internal/prometheus" # Eigener Pfad
+
+providers:
+  openai:
+    type: "openai"
+    api_key: "${OPENAI_API_KEY}"
+```
+
+## Überprüfung
+
+### Prüfen, ob Metriken aktiviert sind
+
+Starte den Server und achte auf folgende Log-Meldungen:
+
+**Metriken aktiviert:**
+
+```json
+{ "level": "INFO", "msg": "prometheus metrics enabled", "endpoint": "/metrics" }
+```
+
+**Metriken deaktiviert:**
+
+```json
+{ "level": "INFO", "msg": "prometheus metrics disabled" }
+```
+
+### Metrik-Endpunkt testen
+
+**Wenn aktiviert:**
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/metrics
+# Gibt Prometheus-Metriken im Textformat zurück
+```
+
+```python Python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080", api_key="unused")
+metrics = client.get("/metrics", cast_to=str)
+
+print(metrics)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: "unused",
+});
+
+const metrics = await client.get("/metrics");
+console.log(metrics);
+```
+
+</CodeGroup>
+
+**Wenn deaktiviert:**
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/metrics
+# Gibt 404 Not Found zurück
+```
+
+```python Python
+from openai import NotFoundError, OpenAI
+
+client = OpenAI(base_url="http://localhost:8080", api_key="unused")
+
+try:
+    client.get("/metrics", cast_to=str)
+except NotFoundError as error:
+    print(error.status_code)  # 404
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: "unused",
+});
+
+try {
+  await client.get("/metrics");
+} catch (error) {
+  console.log(error.status); // 404
+}
+```
+
+</CodeGroup>
+
+## Auswirkungen auf die Performance
+
+### Metriken aktiviert
+
+- Minimaler Overhead: ca. 100 ns pro Request für die Ausführung der Hooks
+- Arbeitsspeicher: ca. 1 MB für die Speicherung der Metriken (abhängig von der Kardinalität)
+- CPU: Vernachlässigbare Auswirkung (`<0.1%` in Benchmarks)
+
+### Metriken deaktiviert
+
+- **Kein Overhead**: keine Hooks registriert, keine Erfassung
+- Die Metrik-Bibliothek ist weiterhin gelinkt, aber inaktiv
+- Empfohlen für maximale Performance in Nicht-Produktivumgebungen
+
+## Sicherheitsaspekte
+
+### Den Metrik-Endpunkt bereitstellen
+
+Standardmäßig überspringt der Metrik-Endpunkt die Authentifizierung, auch wenn
+ein Master-Key oder verwaltete API-Keys konfiguriert sind, damit Prometheus ohne
+Zugangsdaten scrapen kann. Jeder, der das Gateway erreicht, kann ihn dann lesen,
+auch über einen Ingress, der `/` an GoModel weiterleitet.
+
+Setze `METRICS_REQUIRE_AUTH=true` (`metrics.require_auth: true`), um ihn hinter
+die normale Bearer-Authentifizierung des Gateways zu legen: Akzeptiert werden der
+Master-Key und jeder verwaltete API-Key. Verwende für Prometheus besser einen
+eigenen verwalteten Key statt des Master-Keys. Ohne konfigurierte
+Authentifizierung hat die Einstellung keine Wirkung.
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["gomodel:8080"]
+    metrics_path: "/metrics"
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gomodel-token
+```
+
+Mit dem Prometheus Operator setze dasselbe Credential am ServiceMonitor-Endpunkt
+(`authorization.credentials` mit Verweis auf einen Secret-Key); das Helm-Chart
+erledigt das mit `metrics.serviceMonitor.bearerTokenSecret`. Das Secret muss im
+Namespace des ServiceMonitors liegen.
+
+Wenn du den Metrik-Endpunkt zusätzlich schützen musst:
+
+1. **Verwende einen eigenen internen Pfad:**
+
+   ```yaml
+   metrics:
+     endpoint: "/internal/prometheus" # Schwerer zu erraten
+   ```
+
+2. **Verwende Sicherheit auf Netzwerkebene:**
+   - Konfiguriere Firewall-Regeln, die nur den Prometheus-Server zulassen
+   - Verwende ein privates Netzwerk für die Erfassung von Metriken
+   - Betreibe Prometheus in derselben VPC bzw. demselben Netzwerk
+
+3. **Reverse Proxy mit Authentifizierung:**
+
+   ```nginx
+   location /metrics {
+       auth_basic "Metrics";
+       auth_basic_user_file /etc/nginx/.htpasswd;
+       proxy_pass http://gomodel:8080/metrics;
+   }
+   ```
+
+## Alerts bei leeren Responses
+
+Ein Provider antwortet manchmal mit `200`, liefert aber keine Choices, keinen Output oder keine
+Token-Nutzung. `gomodel_requests_total` zählt diese Aufrufe als Erfolge, daher erhöht GoModel
+zusätzlich `gomodel_empty_responses_total` und loggt eine Warnung
+(`provider returned 200 with an empty response`).
+
+| Label      | Werte                                     |
+| ---------- | ----------------------------------------- |
+| `provider` | Provider-Name aus deiner Konfiguration     |
+| `model`    | An den Upstream gesendetes Modell         |
+| `reason`   | `no_choices`, `no_output` oder `no_usage` |
+
+Eine Chat Completion ohne Choices gibt dem Client außerdem `502` zurück oder löst ein Failover
+aus, wenn ein Failover-Ziel existiert. Eine Response mit Inhalt, aber ohne Nutzungsangaben, wird
+trotzdem zurückgegeben; sie beeinträchtigt nur die Nutzungs- und Kostenerfassung.
+
+```promql
+sum(rate(gomodel_empty_responses_total[5m])) by (provider, model, reason) > 0
+```
+
+## Alerts bei verlorener Nutzung
+
+Die Nutzung wird gebündelt in den Speicher geschrieben. Ein Eintrag, der den Speicher nie
+erreicht, fehlt in Nutzungsansichten, [Budgets](/de/features/budgets) und Rechnungen, daher
+zählt GoModel ihn in `gomodel_usage_entries_dropped_total` und loggt ihn.
+
+| Label    | Werte                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reason` | `buffer_full` (`USAGE_BUFFER_SIZE` erreicht), `write_failed` (das Schreiben des Batches gab einen Fehler zurück) oder `logger_closed` (siehe unten) |
+
+Erhöhe `USAGE_BUFFER_SIZE` bei `buffer_full`. Bei `write_failed` enthält das Server-Log
+den Schreibfehler. `logger_closed` zählt Nutzung, die erfasst wurde, nachdem der Usage-Logger
+heruntergefahren war, etwa durch einen Request oder eine Session, die beim Herunterfahren noch lief;
+der Prozess kann enden, bevor Prometheus den Wert abruft, daher hält das Log den Verlust fest.
+
+```promql
+sum(increase(gomodel_usage_entries_dropped_total[5m])) by (reason) > 0
+```
+
+## Warnung bei nicht zugestellten Budget-Warnungen
+
+[Budget-Warnungen](/de/features/budgets#warnungen) werden an einen Webhook
+zugestellt; ein ausfallender Webhook bleibt also stumm, wenn du ihn nicht
+überwachst. `gomodel_budget_alerts_fired_total` zählt die Warnungen, die eine
+Instanz ausgelöst hat, und `gomodel_budget_alert_delivery_failures_total` jene,
+die ein Ziel nicht erhalten hat: ein Webhook, der auch nach seinen
+Wiederholungen fehlschlug, ein fehlgeschlagener Sink, eine Warnung, die
+verworfen wurde, weil die Warteschlange dieses Ziels voll war, oder eine, die
+beim Herunterfahren aufgegeben wurde. Der Grund steht im Server-Log.
+
+| Metrik                                         | Label         | Werte                                          |
+| ---------------------------------------------- | ------------- | ---------------------------------------------- |
+| `gomodel_budget_alerts_fired_total`            | `scope`       | `user_path`, `label` oder `provider`           |
+|                                                | `threshold`   | Die Schwelle in Prozent, etwa `80`             |
+| `gomodel_budget_alert_delivery_failures_total` | `destination` | `webhook` oder der Name eines registrierten Sinks |
+
+```promql
+sum(increase(gomodel_budget_alert_delivery_failures_total[1h])) by (destination) > 0
+```
+
+## Token- und Kostenmetriken
+
+GoModel zählt die Token und die Kosten jedes Requests, für den es Nutzung
+aufzeichnet. So kannst du Ausgaben grafisch darstellen und Alerts darauf
+setzen, ohne die Nutzungsdatenbank abzufragen. Die Zähler werden aktualisiert,
+wenn die Response endet; ein Streaming-Request wird einmal gezählt, wenn sein
+Stream schließt.
+
+| Metrik                            | Zählt                                                          |
+| --------------------------------- | -------------------------------------------------------------- |
+| `gomodel_tokens_total`            | Token, die an Provider gesendet und von ihnen zurückgegeben wurden |
+| `gomodel_token_details_total`     | Gecachte Token, Cache-Write-Token und Reasoning-Token          |
+| `gomodel_provider_cost_usd_total` | Was Provider berechnen, in USD                                 |
+| `gomodel_billed_cost_usd_total`   | Was Aufrufern berechnet wird, in USD (Provider-Kosten plus Aufschlag) |
+
+Alle vier tragen `provider` (den Provider-Namen aus deiner Konfiguration) und
+`model` (das Modell, das geantwortet hat) sowie die
+[Aufrufer-Labels](/de/guides/prometheus-metrics#aufrufer-dimensionen). Die
+beiden Token-Metriken haben zusätzlich `token_type`:
+
+| Metrik                        | `token_type`        | Bedeutung                                                  |
+| ----------------------------- | ------------------- | ---------------------------------------------------------- |
+| `gomodel_tokens_total`        | `input`             | Alle Prompt-Token: ungecacht, gecacht und Cache-Write      |
+| `gomodel_tokens_total`        | `output`            | Alle Completion-Token, einschließlich Reasoning            |
+| `gomodel_token_details_total` | `input_cached`      | Prompt-Token, die der Provider aus seinem Prompt-Cache gelesen hat |
+| `gomodel_token_details_total` | `input_cache_write` | Prompt-Token, die der Provider in seinen Prompt-Cache geschrieben hat |
+| `gomodel_token_details_total` | `output_reasoning`  | Reasoning-Token („Thinking")                               |
+
+Die Details sind **Teile** von `gomodel_tokens_total`, keine Ergänzungen, und
+deshalb eine eigene Metrik: `sum(gomodel_tokens_total)` ist die Token-Summe,
+und keine Summe über eine einzelne Metrik zählt ein Token doppelt. Dasselbe
+gilt für die beiden Kostenmetriken. Provider melden gecachte Token und
+Reasoning-Token unterschiedlich: Anthropic meldet Cache-Lesezugriffe
+zusätzlich zum Input; xAI in Chat Completions und Gemini in der nativen API
+melden Reasoning zusätzlich zum Output. GoModel normalisiert sie, sodass
+`input` und `output` für jeden Provider dasselbe bedeuten.
+
+```promql
+# Token pro Minute nach Modell und Richtung
+sum(rate(gomodel_tokens_total[5m])) by (model, token_type) * 60
+
+# Anteil der Prompt-Token aus dem Prompt-Cache des Providers
+sum(rate(gomodel_token_details_total{token_type="input_cached"}[5m]))
+  / sum(rate(gomodel_tokens_total{token_type="input"}[5m]))
+
+# Provider-Ausgaben pro Stunde nach Provider
+sum(increase(gomodel_provider_cost_usd_total[1h])) by (provider)
+```
+
+Was gezählt wird und was nicht:
+
+- **Die Nutzungserfassung muss aktiv sein** (`USAGE_ENABLED=true`, der
+  Standard). Die Metriken stammen aus denselben Einträgen, die das
+  Nutzungs-Dashboard zeigt.
+- **Kosten brauchen Preise.** Ein Request an ein Modell ohne bekannten Preis
+  fügt Token hinzu, aber keine Kosten. `gomodel_billed_cost_usd_total` wird
+  nur aufgezeichnet, wenn [Preisaufschläge](/de/features/cost-tracking)
+  aktiviert sind.
+- **Response-Cache-Treffer** erreichen nie einen Provider und fügen daher
+  weder Token noch Provider-Kosten hinzu. Ein berechneter Cache-Treffer
+  (`pricing.bill_cache_hits`) zählt weiterhin in
+  `gomodel_billed_cost_usd_total`.
+- **MCP-Tool-Aufrufe** zeichnen weder Token noch Kosten auf und fügen daher
+  nichts hinzu.
+- Eine Serie erscheint, sobald sie einen Wert ungleich null hat.
+
+## Aufrufer-Dimensionen
+
+Standardmäßig sagen die Metriken nichts darüber, wer einen Request gestellt
+hat. Drei Dimensionen lassen sich einzeln einschalten:
+
+| Einstellung                     | Label            | Wert                                                                 |
+| ------------------------------- | ---------------- | -------------------------------------------------------------------- |
+| `METRICS_CALLER_USER_PATH`      | `user_path`      | Der [User Path](/de/features/user-path), gekürzt auf `METRICS_CALLER_USER_PATH_DEPTH` Segmente; `/` bei einem Request ohne User Path |
+| `METRICS_CALLER_AUTH_KEY`       | `auth_key`       | Der Name des verwalteten API-Keys. Leer beim Master-Key              |
+| `METRICS_CALLER_REQUEST_LABELS` | `request_labels` | Die Labels des Requests, sortiert und durch Kommas getrennt (`prod,team-a`). Ein Komma innerhalb eines Labels wird als `%2C` geschrieben, ein Prozentzeichen als `%25` |
+
+```bash
+METRICS_ENABLED=true
+METRICS_CALLER_AUTH_KEY=true
+```
+
+```promql
+# Token pro Minute nach API-Key
+sum(rate(gomodel_tokens_total[5m])) by (auth_key) * 60
+
+# Fehlerrate nach API-Key
+sum(rate(gomodel_caller_requests_total{status_type="error"}[5m])) by (auth_key)
+  / sum(rate(gomodel_caller_requests_total[5m])) by (auth_key)
+
+# Berechnete Kosten der letzten 24 Stunden für ein Team-Label, unabhängig von weiteren Labels des Requests
+sum(increase(gomodel_billed_cost_usd_total{request_labels=~"(.*,)?team-a(,.*)?"}[24h]))
+```
+
+Die Labels stehen auf den vier Token- und Kostenmetriken und auf
+`gomodel_caller_requests_total`, einem Request-Zähler mit `provider`, `model`
+und `status_type`, der nur existiert, solange eine Aufrufer-Dimension aktiv
+ist. Sie werden **nicht** zu `gomodel_requests_total`, zum Histogramm
+`gomodel_request_duration_seconds` oder zum In-Flight-Gauge hinzugefügt: Jeder
+Aufrufer-Wert würde jede ihrer Serien vervielfachen, und ein Histogramm hat
+eine Serie pro Bucket.
+
+Eine Dimension, die ausgeschaltet ist oder für einen Request keinen Wert hat,
+wird als leeres Label exportiert, das Prometheus wie ein fehlendes behandelt.
+Der User Path hat, einmal eingeschaltet, immer einen Wert: Ein Request ohne
+User Path wird als `/` gemeldet. Das Secret und die ID des API-Keys werden nie
+exportiert; ein Key, der nicht mehr existiert, wird als `{unknown}` gemeldet.
+
+### Kardinalität begrenzen
+
+Jede aktive Dimension vervielfacht die Anzahl der Serien. Schalte daher
+nur ein, was du abfragst.
+
+- **User-Path-Tiefe.** Mit der Standardtiefe 2 wird `/team/alice/laptop` als
+  `/team/alice` gemeldet. Senke den Wert, um stärker zu gruppieren;
+  erhöhe ihn nur, wenn die tieferen Ebenen wenige Werte haben.
+- **Obergrenze für Werte.** Jede Dimension behält die ersten
+  `METRICS_CALLER_MAX_VALUES` (Standard 100) unterschiedlichen Werte, die sie
+  sieht. Die Obergrenze gilt pro Dimension: Mit allen drei Dimensionen werden
+  bis zu 300 Werte behalten. Spätere Werte teilen sich eine Serie: `{other}`
+  (`/{other}` bei User Paths). Aufgenommene Werte behalten ihre eigene Serie,
+  bis GoModel neu startet.
+- **Abgelehnte Werte.** Ein Wert über 256 Bytes, ein Wert, der kein gültiges
+  UTF-8 ist, oder ein Wert, der wie ein reservierter Name lautet (`{other}`,
+  `/{other}`, `{unknown}`, `/{unknown}`), wird als `{other}` gemeldet
+  (`/{other}` bei User Paths) und belegt keinen Platz unter der Obergrenze.
+- **Request-Labels sind ein Wert pro Label-Menge.** `prod,team-a` und `team-a`
+  sind unterschiedliche Werte, daher füllen Label-Mengen die Obergrenze viel
+  schneller als einzelne Labels: Ein Client, der 7 Labels frei kombiniert,
+  kann 127 verschiedene Mengen senden und damit allein die
+  Standardobergrenze füllen. Jede spätere Menge, ob legitim oder nicht, wird
+  dann bis zum Neustart als `{other}` gemeldet. Wenn Clients frei wählbare
+  Labels senden, lasse diese Dimension aus.
+- **Ungünstigster Fall.** Jede Dimension trägt höchstens ihre Obergrenze plus
+  `{other}` und den leeren Wert bei (bei API-Keys zusätzlich `{unknown}`). Mit
+  allen drei Dimensionen und der Standardobergrenze kann ein Provider mit
+  einem Modell 102 × 103 × 102 ≈ 1,07 Millionen Serien pro Token-Typ
+  erreichen. Exportiert werden nur tatsächlich auftretende Kombinationen;
+  aktiviere trotzdem eine Dimension nach der anderen und senke
+  `METRICS_CALLER_MAX_VALUES` auf die erwartete Anzahl.
+
+## Prometheus-Konfiguration
+
+### Scrape-Konfiguration
+
+**prometheus.yml**
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["localhost:8080"]
+    metrics_path: "/metrics" # Oder ein eigener Pfad
+    scrape_interval: 15s
+    scrape_timeout: 10s
+```
+
+### Mit eigenem Endpunkt
+
+```yaml
+scrape_configs:
+  - job_name: "gomodel"
+    static_configs:
+      - targets: ["localhost:8080"]
+    metrics_path: "/internal/prometheus" # Eigener Pfad
+    scrape_interval: 15s
+```
+
+## Fehlerbehebung
+
+### Metrik-Endpunkt gibt 404 zurück
+
+**Ursache:** Metriken sind deaktiviert (der Standard).
+
+**Lösung:**
+
+```bash
+# Konfiguration prüfen
+echo $METRICS_ENABLED  # "true" aktiviert; leer oder "false" deaktiviert
+```
+
+Setze `METRICS_ENABLED=true` über deine `.env`-Datei, ein Inline-Flag
+`-e METRICS_ENABLED=true` oder `export METRICS_ENABLED=true` (die drei Startvarianten findest du
+im [Schnellstart](/de/guides/prometheus-metrics#standardmäßig-deaktiviert)) und starte GoModel dann neu.
+
+### Es erscheinen keine Metrikdaten
+
+**Ursache:** Es wurden noch keine Requests gestellt.
+
+**Lösung:** Stelle einige Requests, um Metriken zu erzeugen:
+
+<CodeGroup>
+
+```bash curl
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer your-master-key" \
+  -d '{"model": "gpt-4", "messages": [{"role": "user", "content": "Hi"}]}'
+
+# Dann die Metriken prüfen
+curl http://localhost:8080/metrics | grep gomodel_requests_total
+```
+
+```python Python
+from openai import OpenAI
+
+models = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key="your-master-key",
+)
+models.chat.completions.create(
+    model="gpt-4",
+    messages=[{"role": "user", "content": "Hi"}],
+)
+
+gateway = OpenAI(base_url="http://localhost:8080", api_key="your-master-key")
+metrics = gateway.get("/metrics", cast_to=str)
+
+for line in metrics.splitlines():
+    if "gomodel_requests_total" in line:
+        print(line)
+```
+
+```javascript JavaScript
+import OpenAI from "openai";
+
+const models = new OpenAI({
+  baseURL: "http://localhost:8080/v1",
+  apiKey: "your-master-key",
+});
+await models.chat.completions.create({
+  model: "gpt-4",
+  messages: [{ role: "user", content: "Hi" }],
+});
+
+const gateway = new OpenAI({
+  baseURL: "http://localhost:8080",
+  apiKey: "your-master-key",
+});
+const metrics = await gateway.get("/metrics");
+
+for (const line of metrics.split("\n")) {
+  if (line.includes("gomodel_requests_total")) console.log(line);
+}
+```
+
+</CodeGroup>
+
+### Eigener Endpunkt funktioniert nicht
+
+**Ursache:** Der Endpunkt muss mit `/` beginnen.
+
+**Falsch:**
+
+```bash
+export METRICS_ENDPOINT=metrics  # Führender Schrägstrich fehlt
+```
+
+**Richtig:**
+
+```bash
+export METRICS_ENDPOINT=/metrics  # Mit führendem Schrägstrich
+```
+
+## Best Practices
+
+### Entwicklung
+
+- **Deaktiviere Metriken** für einen schnelleren Start und weniger Rauschen
+- Aktiviere sie nur, wenn du Observability-Features testest
+
+### Staging
+
+- **Aktiviere Metriken**, um das Monitoring-Setup zu testen
+- Verwende bei Bedarf aus Sicherheitsgründen einen eigenen Endpunkt
+
+### Produktion
+
+- **Aktiviere Metriken** für vollständige Observability
+- Richte Alerting in Prometheus ein
+- Verwende Grafana-Dashboards zur Visualisierung
+- Erwäge aus Sicherheitsgründen einen eigenen Endpunkt
+- Überwache die Kardinalität der Metriken, um eine Explosion zu vermeiden
+
+## Siehe auch
+
+- [Konfiguration](/de/advanced/configuration) – vollständige Referenz der Umgebungsvariablen
+- [config.yaml](/de/advanced/config-yaml) – Referenz der YAML-Konfiguration

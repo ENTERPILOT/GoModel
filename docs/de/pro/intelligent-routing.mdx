@@ -1,0 +1,149 @@
+---
+title: "Intelligentes Routing"
+description: "Leite jeden Request mit einer einheitlichen Strategie für virtuelle Modelle an die passende Fähigkeitsstufe und den gesündesten, kosteneffizientesten Provider weiter."
+icon: "route"
+tag: "Pro"
+keywords: ["GoModel Pro", "intelligentes Routing", "intelligent routing", "Modellstufen", "model tiers", "Load Balancing", "Kostenoptimierung", "Entscheidungsmodell", "decision model"]
+---
+
+## Übersicht
+
+Intelligentes Routing vereint inhaltsbewusste Fähigkeitsstufen (Capability Tiering) und Live-Ausgleich nach Provider-Zustand, Latenz und Kosten unter einer einzigen Strategie für [virtuelle Modelle](/de/features/virtual-models): `strategy: intelligent`.
+
+Konfiguriere ein virtuelles Modell mit deinem Ziel-Pool. Bei jedem Request durchläuft GoModel Pro eine vierstufige Pipeline:
+
+1. **Stufe 0 – Profil-Extraktion (`< 0.1 ms`)**: Prüft Chat Completions-, Responses-, Anthropic-Messages- und Gemini-Requests auf Token-Größe, benötigte Modalitäten (`image`, `audio`, `video`, `pdf`), Tool-/JSON-Schema-Anforderungen, explizite Reasoning-Wünsche, angeforderte Ausgabe-Tokens, Prompt-Cache-TTL-Hinweise und aufeinanderfolgende Tool-Fehler.
+2. **Stufe 1 – Harter Fähigkeits- und Zustandsfilter**: Filtert Ziele heraus, denen benötigte Modalitäten oder Fähigkeiten fehlen, die das geschätzte Kontextfenster oder die angeforderten Ausgabe-Tokens nicht aufnehmen können oder die sich im aktiven Backoff-Cooldown befinden.
+3. **Stufe 2 – Schwierigkeitsklassifizierung**: Ordnet eine erforderliche Fähigkeitsstufe (`trivial`, `standard`, `complex` oder `expert`) zu – standardmäßig über die 0-ms-Schnellheuristik oder über ein optionales `decision_model` pro virtuellem Modell. Teilen sich alle Ziele dieselbe Fähigkeitsstufe (zum Beispiel dasselbe Modell über Anthropic, Bedrock und Vertex), wird Stufe 2 in `0 ms` übersprungen.
+4. **Stufe 3 – Mehrziel-Bewertung und Failover**: Bewertet geeignete Ziele innerhalb der gewählten Stufe anhand von Live-Peak-EWMA-TTFT, Streaming-TPOT, abklingender Fehlerrate, Request-bezogenen Kosten für gecachte Tokens, weichen SLO-Obergrenzen und warmer Prompt-Cache-Affinität. Wählt das primäre Ziel per Power-of-Two-Choices und ordnet Failovers zunächst innerhalb derselben Stufe, dann aufsteigend in höheren Stufen und schließlich absteigend in niedrigeren Stufen.
+
+## Schnellstart
+
+Füge ein virtuelles Modell mit `strategy: intelligent` in `config.yaml` hinzu oder erstelle eines im Dashboard unter **Models -> New virtual model**:
+
+```yaml
+virtual_models:
+  - source: auto
+    strategy: intelligent
+    strategy_config:
+      objective: balanced             # balanced | cost | latency | quality
+      quality_target: 0.85            # 0.50–0.99
+      session_tier_policy: cache_aware # cache_aware | strict | stateless
+      # Optional: weglassen für 0-ms-Schnellheuristik oder ein Decision-/Chat-Modell angeben
+      decision_model: gemini/gemini-2.5-flash-lite
+    targets:
+      - model: groq/llama-4-scout
+      - model: openai/gpt-5-mini
+      - model: anthropic/claude-opus-4-6
+```
+
+Ziele werden anhand von Katalog-Benchmarks und Ausgabe-Preisen automatisch in Fähigkeitsstufen gruppiert. Du kannst jedes Ziel explizit über `meta.tier` (`auto`, `trivial`, `standard`, `complex` oder `expert`) festlegen:
+
+```yaml
+virtual_models:
+  - source: auto-explicit
+    strategy: intelligent
+    targets:
+      - model: vllm-a/small-model
+        meta:
+          tier: trivial
+      - model: vllm-b/frontier-model
+        meta:
+          tier: expert
+```
+
+### Funktioniert mit 1-Stufen-, 2-Modell- und 3-Modell-Pools
+
+- **1-Stufen-Peer-Pool** (etwa Claude Sonnet über Anthropic und Bedrock): Gruppiert sich in eine einzige Stufe, überspringt die Klassifizierung in `0 ms` und verteilt rein nach Live-TTFT, TPOT, Fehlern, Cooldowns und Prompt-Cache-Wärme.
+- **2-Modell-Pool** (etwa `gpt-5-mini` + `claude-opus-4-6`): Ordnet Fähigkeitsstufe 0 automatisch sowohl `trivial`- als auch `standard`-Requests zu und Fähigkeitsstufe 1 sowohl `complex`- als auch `expert`-Requests.
+- **3-Modell-Pool** (etwa `llama-4-scout` + `gpt-5-mini` + `claude-opus-4-6`): Ordnet die Abdeckung automatisch so zu, dass eine starke Mittelstufe `standard`- und `complex`-Arbeit übernimmt, während die Spitzenstufe für `expert`-Prompts reserviert bleibt.
+
+Explorations-Traffic (`min_weight_fraction`, Standardwert `0.05`) bleibt innerhalb der gewählten Stufe isoliert, sodass Routine-Prompts niemals zufällig in eine höhere Stufe abwandern.
+
+## Schwierigkeitsklassifizierung
+
+Jedes intelligente virtuelle Modell wählt seinen eigenen Klassifizierer über `strategy_config.decision_model`:
+
+| Konfiguration | Verhalten |
+| --- | --- |
+| Nicht gesetzt (Standard) | **Schnellheuristik (`0 ms`)**: deterministischer Multi-Signal-Klassifizierer ohne externen Modellaufruf. |
+| Dediziertes Entscheidungsmodell (z. B. `jev/jev-latest`, OpenRouter System One, OpenAI `gpt-6-luna`) | Ruft `POST /v1/decisions` für eine kalibrierte 4-Stufen-Wahrscheinlichkeitsverteilung auf und wählt die günstigste Stufe, deren kumulative Abdeckung `quality_target` erreicht. Fällt bei Timeout oder Fehler auf die Schnellheuristik zurück. |
+| Beliebiges Chat-LLM oder nicht-intelligentes virtuelles Modell (z. B. `gemini/gemini-2.5-flash-lite`, `openai/gpt-4o-mini`) | Sendet automatisch an `POST /v1/chat/completions` mit einem strikten JSON-Bewertungsschema und fällt bei Timeout oder Fehler auf die Schnellheuristik zurück. |
+
+Klassifizierungsaufrufe werden im Arbeitsspeicher gecacht (`PRO_ROUTING_VERDICT_CACHE_SIZE`, `PRO_ROUTING_VERDICT_CACHE_TTL`) und durch einen 3-Strike-Circuit-Breaker mit 60 Sekunden Dauer geschützt. Das `decision_model` eines virtuellen Modells darf weder auf sich selbst noch auf ein anderes intelligentes virtuelles Modell verweisen.
+
+### Session-Stufenbindung und Verlaufs-Eskalation
+
+Wenn [Session Keeping](/de/features/session-keeping) eine Session erkennt:
+
+- **Cache-bewusste Pins (`cache_aware`, Standard)**: Halten eine eskalierte Stufe, solange der Provider-Prompt-Cache des gepinnten Ziels warm ist (unter Berücksichtigung von Request-TTLs wie Anthropic `1h` und OpenAI `24h`, Provider-Standardwerten und Upstream-Cache-Hit-Rückmeldungen), und stufen bei einfacheren Folge-Turns automatisch auf günstigere Stufen herab, sobald der Prompt-Cache abläuft.
+- **Strikte Pins (`strict`)**: Nur Eskalation über die gesamte `PRO_ROUTING_SESSION_PIN_TTL` – niemals Herabstufung mitten in einer Session.
+- **Zustandslos (`stateless`)**: Klassifiziert jeden menschlichen Turn unabhängig und erlaubt sofortiges Herabstufen, selbst wenn der Prompt-Cache einer höheren Stufe noch warm ist.
+- **Zero-Latency-Tool-Loop-Wiederholung**: Nicht-menschliche Tool-Ergebnis-Folge-Requests verwenden den aktiven Session-Pin in `0 ms` wieder.
+- **Verlaufs-Eskalation (Trajectory Escalation)**: Ist `trajectory_escalation` aktiviert (Standard `true`), eskalieren zwei aufeinanderfolgende Tool-Fehler die Session automatisch um eine Stufe.
+
+## Richtlinie pro virtuellem Modell (`strategy_config`)
+
+| Feld | Standardwert | Beschreibung |
+| --- | --- | --- |
+| `decision_model` | `""` (Schnellheuristik) | Optionaler Klassifizierer pro virtuellem Modell: dediziertes `/v1/decisions`-Modell, beliebiges Chat-LLM oder nicht-intelligentes virtuelles Modell. |
+| `objective` | `balanced` | Bewertungsziel: `balanced`, `cost`, `latency` oder `quality`. |
+| `quality_target` | `0.85` | Minimale kumulative Wahrscheinlichkeit (`0.50`–`0.99`), um eine Stufe zu akzeptieren. |
+| `session_tier_policy` | `cache_aware` | Session-Stufenbindung: `cache_aware`, `strict` oder `stateless`. |
+| `baseline_model` | Ziel der höchsten Stufe | Referenzmodell zur Berechnung von `routing_cost_saved` in Nutzungsdatensätzen. |
+| `max_ttft_ms` | `0` (nicht gesetzt) | Weiche TTFT-Obergrenze in Millisekunden; Ziele darüber werden abgewertet. |
+| `max_cost_usd` | `0` (nicht gesetzt) | Weiche Obergrenze der geschätzten Kosten pro Request in USD. |
+| `strict_capabilities` | `false` | Lehnt Ziele ab, deren Katalog-Metadaten eine angeforderte Fähigkeit oder Modalität nicht aufführen. |
+| `trajectory_escalation` | `true` | Eskaliert nach 2 aufeinanderfolgenden Tool-Ergebnis-Fehlern in einer Agenten-Session um +1 Stufe. |
+| `strict_tier_failover` | `false` | Bei `true` weichen Failovers niemals auf niedrigere Stufen aus, wenn die höchste Stufe fehlschlägt. |
+| `allow_client_override` | `false` | Bei `true` wird der Request-Header `X-GoModel-Route-Tier` beachtet, ohne Session-Pins zu verändern. |
+
+## Globale Konfiguration
+
+Lege Deployment-weite Engine-Parameter in `config.yaml` unter `extensions.routing`, über `PRO_ROUTING_*`-Umgebungsvariablen (die diese Felder im Dashboard sperren) oder live über die Seite **Routing** im Pro-Dashboard fest.
+
+| Umgebungsvariable | YAML-Schlüssel (`extensions.routing.*`) | Standardwert | Beschreibung |
+| --- | --- | --- | --- |
+| `PRO_ROUTING_ENABLED` | `enabled` | `true` | Aktiviert die Engine für intelligentes Routing. |
+| `PRO_ROUTING_DECISION_TIMEOUT` | `decision_timeout` | `2000ms` | Timeout für Klassifizierungsaufrufe pro virtuellem Modell vor dem Rückfall auf die Schnellheuristik. |
+| `PRO_ROUTING_VERDICT_CACHE_SIZE` | `verdict_cache_size` | `10000` | Maximale Anzahl gecachter Klassifizierungsurteile (`0` deaktiviert den Cache). |
+| `PRO_ROUTING_VERDICT_CACHE_TTL` | `verdict_cache_ttl` | `10m` | Lebensdauer des Urteil-Caches. |
+| `PRO_ROUTING_SESSION_PIN_TTL` | `session_pin_ttl` | `30m` | Gleitende Lebensdauer von Session-Stufen-Pins. |
+| `PRO_ROUTING_COOLDOWN_BASE` | `cooldown_base` | `15s` | Anfänglicher Backoff-Cooldown für rate-limitierte oder wiederholt fehlschlagende Ziele. |
+| `PRO_ROUTING_COOLDOWN_MAX` | `cooldown_max` | `5m` | Maximale Cooldown-Obergrenze (wird auch nach zwei `401`/`403`-Antworten innerhalb von 30 s angewendet). |
+| `PRO_ROUTING_MIN_WEIGHT_FRACTION` | `min_weight_fraction` | `0.05` | Explorations-Untergrenze innerhalb derselben Stufe (`0`–`0.5`). |
+| `PRO_ROUTING_WARM_CACHE_WEIGHT` | `warm_cache_weight` | `4` | Bewertungsmultiplikator (`1`–`100`) für ein Ziel mit warmem Prompt-Cache für die Session. |
+| `PRO_ROUTING_WARM_CACHE_TTL` | `warm_cache_ttl` | `5m` | Standardmäßig angenommene Lebensdauer eines warmen Provider-Prompt-Caches, wenn keine Provider- oder Request-TTL gilt. |
+| `PRO_ROUTING_LEVELS` | `levels` | 4 eingebaute Stufen | JSON-Array mit genau 4 `{name, description}`-Schwierigkeitsrubriken (`trivial`, `standard`, `complex`, `expert`). |
+
+## Beobachtbarkeit und Admin-Endpunkte
+
+Jede geroutete Response gibt Trace-Header aus:
+
+```http
+X-GoModel-Route-Target: openai/gpt-5-mini
+X-GoModel-Route-Tier: standard
+X-GoModel-Route-Stage: decision_model
+X-GoModel-Route-Score: 1.42
+X-GoModel-Route-Est-Savings: 74.2%
+X-GoModel-Route-Latency-Ms: 42.3
+```
+
+GoModel Pro zeichnet den strukturierten Routing-Trace in Request-Logs auf (direkt auf der Seite **Requests** dargestellt), rechnet die kontrafaktische Einsparung `routing_cost_saved` in die Karte **Pro Saved** unter „Usage“ ein, stellt Prometheus-Metriken unter `gomodel_pro_routing_*` bereit und bietet Admin-Endpunkte unter `/admin/routing/`:
+
+- `GET /admin/routing/status` – Engine-Status, aktive Einstellungen, Umgebungsvariablen-Sperren, Trefferquote des Urteil-Caches und Pin-Anzahl.
+- `PUT /admin/routing/settings` – Entsperrte globale Einstellungen aktualisieren (partieller Patch) und über Replikas hinweg persistieren.
+- `GET /admin/routing/targets` – Live-TTFT, TPOT, Fehlerrate, laufende Requests und Cooldown-Status pro Ziel.
+- `POST /admin/routing/targets/reset` – Cooldowns für ein Ziel (`{"qualified": "provider/model"}`) oder alle Ziele (`{"qualified": "*"}`) zurücksetzen.
+- `POST /admin/routing/simulate` – Probelauf der Stufen 0–3 für einen Beispiel-Prompt, ohne Session-Pins zu verändern.
+- `POST /admin/routing/preview-tiers` – Vorschau, wie der Ziel-Pool eines virtuellen Modells in Fähigkeitsstufen gruppiert wird.
+- `GET /admin/routing/analytics` – Gesamtzahl gerouteter Requests, Median-/p95-Entscheidungslatenz sowie Aufschlüsselungen nach Stufe und Tier.
+
+### Pro-Dashboard-UI
+
+GoModel Pro ergänzt das eingebettete Dashboard direkt um eigene Routing-Steuerelemente:
+
+- **Routing-Seite**: zeige KPI-Karten an (gesamte geroutete Requests, Median-/p95-Entscheidungslatenz, Urteil-Cache-Trefferquote, aktive Pins und Cooldowns), bearbeite entsperrte globale Engine-Einstellungen, prüfe die Live-Tabelle **Target Health & Cooldowns** und setze Cooldowns mit einem Klick zurück.
+- **Route Simulator**: Teste Beispiel-Prompts gegen beliebige intelligente virtuelle Modelle, um die gewählte Stufe, Zielbewertungen und Filterentscheidungen zu prüfen, ohne aktive Session-Pins zu beeinflussen.
+- **Editor für virtuelle Modelle & Stufen-Badges**: Konfiguriere `strategy: intelligent`-Richtlinien und sieh die automatische Gruppierung in Fähigkeitsstufen direkt an jedem Ziel in der Vorschau.
+- **Requests & Playground**: Prüfe den strukturierten **Request Routing Trace** bei jedem gerouteten Log-Eintrag und sieh das Live-**Routing Badge** direkt im Playground.

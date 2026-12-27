@@ -1,0 +1,115 @@
+---
+title: "Google Antigravity 接入 GoModel"
+sidebarTitle: "Antigravity"
+description: "将 Google Antigravity CLI 与 Python SDK 的模型流量路由至 GoModel，并将 Antigravity App、IDE 和 CLI 连接到 GoModel MCP Proxy。"
+icon: "sparkles"
+keywords: ["Antigravity", "Google Antigravity", "agy", "GOOGLE_GEMINI_BASE_URL", "MCP", "Python SDK", "GeminiAPIEndpoint", "编程代理"]
+---
+
+Google Antigravity 可在三个入口与 GoModel 集成：
+
+- **Antigravity CLI (`agy`)** 通过 `GOOGLE_GEMINI_BASE_URL` 和 `GEMINI_API_KEY` 将模型流量路由至 GoModel 的 [Gemini API](/zh/advanced/gemini-api)（`/v1beta`）。
+- **Antigravity App、IDE 和 CLI** 通过 Streamable HTTP 连接 GoModel 的 [MCP Proxy](/zh/features/mcp-gateway)，使用单个网关密钥访问上游 MCP 服务器。
+- **Antigravity Python SDK (`google-antigravity`)** 通过 `GeminiAPIEndpoint` 将模型流量路由至 GoModel 的 `/v1beta` Gemini API（或在无鉴权本地场景下通过 `LocalOpenAIAgentConfig` 接入 `/v1`）。
+
+<Note>
+  桌面版 **Antigravity App** 不支持自定义模型 Base URL（其内置的 Gemini API Key 设置会直接请求 Google）。在 App 中请使用 MCP Proxy；如需将模型调用经过 GoModel，请使用 **Antigravity CLI** 或 **Python SDK**。
+</Note>
+
+## 1. 通过 GoModel 路由 Antigravity CLI (`agy`)
+
+链路：`agy -> GoModel /v1beta -> Gemini / OpenAI / Anthropic / ...`
+
+1. 在 `~/.gemini/antigravity-cli/settings.json` 中启用 Gemini API Key 模式：
+
+```json ~/.gemini/antigravity-cli/settings.json
+{
+  "modelProvider": "gemini"
+}
+```
+
+2. 导出 GoModel 密钥和网关地址，然后启动 `agy`：
+
+```bash
+export GEMINI_API_KEY="change-me"
+export GOOGLE_GEMINI_BASE_URL="http://localhost:8080"
+agy
+```
+
+`agy` 会跳过 OAuth 登录并将请求发送到 GoModel 的 `/v1beta/models/{model}:streamGenerateContent?alt=sse` 端点。由于 GoModel 会将 Gemini API 请求转换为统一管线，你可以路由到 Gemini，或通过[虚拟模型](/zh/features/virtual-models)映射到任意已配置提供商。
+
+## 2. 将 Antigravity App、IDE 或 CLI 连接到 MCP Proxy
+
+链路：`Antigravity App / IDE / CLI -> GoModel /mcp -> 上游 MCP 服务器`
+
+如果已安装 CLI，一条命令即可注册 GoModel（会写入 App、IDE 和 CLI 共用的 `~/.gemini/config/mcp_config.json`）：
+
+```bash
+agy mcp add --header "Authorization: Bearer change-me" gomodel http://localhost:8080/mcp
+```
+
+或者手动添加到全局 `~/.gemini/config/mcp_config.json` 或工作区 `.agents/mcp_config.json`：
+
+```json mcp_config.json
+{
+  "mcpServers": {
+    "gomodel": {
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer change-me"
+      }
+    }
+  }
+}
+```
+
+远程部署请使用 `https://gomodel.example.com/mcp`。如果只想暴露单个上游服务器，可将 URL 指向 `/mcp/<server-name>`（例如 `http://localhost:8080/mcp/github`）。
+
+## 3. 通过 GoModel 路由 Antigravity Python SDK
+
+链路：`Antigravity Python SDK -> GoModel /v1beta -> Gemini / OpenAI / Anthropic / ...`
+
+使用 `LocalAgentConfig` 搭配 `GeminiAPIEndpoint`，并可通过 `McpStreamableHttpServer` 挂载 MCP Proxy：
+
+```python agent.py
+import asyncio
+import os
+from google.antigravity import (
+    Agent,
+    GeminiAPIEndpoint,
+    LocalAgentConfig,
+    ModelTarget,
+    ModelType,
+    types,
+)
+
+api_key = os.environ["GOMODEL_API_KEY"]
+
+endpoint = GeminiAPIEndpoint(
+    base_url="http://localhost:8080",
+    api_key=api_key,
+)
+
+gomodel_mcp = types.McpStreamableHttpServer(
+    name="gomodel",
+    url="http://localhost:8080/mcp",
+    headers={"Authorization": f"Bearer {api_key}"},
+)
+
+config = LocalAgentConfig(
+    api_key=api_key,
+    models=[ModelTarget(name="gemini-2.5-flash", types=[ModelType.TEXT], endpoint=endpoint)],
+    mcp_servers=[gomodel_mcp],
+)
+
+async def main():
+    async with Agent(config=config) as agent:
+        response = await agent.chat("Reply with ok")
+        print(await response.text())
+
+asyncio.run(main())
+```
+
+<Tip>
+  建议在 GoModel 控制台（`API Keys -> Create API Key`）创建绑定到独立[用户路径](/zh/features/user-path)的专用 API 密钥以配置预算或限流，而不是直接复用 `GOMODEL_MASTER_KEY`。
+</Tip>

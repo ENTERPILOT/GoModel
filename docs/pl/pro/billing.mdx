@@ -1,0 +1,78 @@
+---
+title: "Rozliczenia (Billing)"
+description: "Narzuty dla poszczególnych klientów według ścieżki użytkownika, budżety egzekwowane na koszcie rozliczeniowym oraz eksporty faktur CSV lub JSON z uwzględnieniem strefy czasowej dla resellerów AI i rozliczeń wewnętrznych."
+icon: "receipt"
+tag: "Pro"
+keywords: ["GoModel Pro", "rozliczenia", "billing", "narzuty", "markups", "koszt rozliczeniowy", "billed cost", "faktury", "invoices", "reseller", "chargeback", "CSV", "JSON"]
+---
+
+## Przegląd
+
+Rozliczenia w GoModel Pro rozszerzają open source'owe [śledzenie kosztów i narzuty](/pl/features/cost-tracking#narzuty-i-koszt-rozliczeniowy) z myślą o resellerach, agencjach i zespołach platformowych prowadzących wewnętrzne rozliczenia (chargeback).
+
+Dodają trzy możliwości w ramach uprawnienia licencyjnego `billing` (zawartego w pakiecie licencyjnym `pro`):
+
+- **Narzuty dla poszczególnych klientów** (`pricing.user_path_markups`): nadpisuj globalny narzut dla każdego poddrzewa [ścieżki użytkownika](/pl/features/user-path), aby każdy klient lub dział miał własną stawkę.
+- **Budżety na koszcie rozliczeniowym** (`cost_basis: billed`): egzekwuj limity wydatków na podstawie kwoty, którą obciążasz klienta (koszt providera plus narzut, wliczając rozliczane trafienia w cache odpowiedzi), zamiast surowego kosztu providera.
+- **Eksport faktur** (`GET /admin/usage/invoice`): eksportuj rozliczone zużycie dla poszczególnych klientów za okres do 365 dni na zapytanie jako CSV lub JSON (dłuższe okresy podziel na kilka zapytań), dopasowane do Twojej rozliczeniowej strefy czasowej.
+
+<Warning>
+  Gdy `pricing.markups_enabled: true`, narzuty dla klientów (`pricing.user_path_markups`) oraz budżety na koszcie rozliczeniowym zadeklarowane w konfiguracji przerywają start, jeśli brakuje uprawnienia licencyjnego `billing`, dzięki czemu klienci nigdy nie są rozliczani według niewłaściwej stawki. Bez uprawnienia endpoint `GET /admin/usage/invoice` zwraca `403 invoice_export_not_entitled`.
+</Warning>
+
+## Narzuty dla poszczególnych klientów
+
+Włącz narzuty globalnie i zdefiniuj nadpisania w sekcji `pricing.user_path_markups` w pliku `config.yaml`:
+
+```yaml
+pricing:
+  markups_enabled: true
+  markups:
+    "/": 15                       # domyślny narzut 15%
+  user_path_markups:
+    /customers/acme:
+      "/": 25                     # domyślne 25% dla Acme
+      "openai/gpt-5": 20          # nadpisanie dla konkretnego modelu
+    /customers/beta:
+      "/": 10
+```
+
+Ścieżki są normalizowane (`acme/` i `/acme` dopasowują ten sam węzeł), a zastosowanie ma najbardziej szczegółowa pasująca ścieżka użytkownika. Logi requestów zapisują wygrywającą regułę w polu `markup_selector` w formacie `<ścieżka użytkownika>:<selektor>` (na przykład `/customers/acme:openai/gpt-5`).
+
+Zobacz [Narzuty i koszt rozliczeniowy](/pl/features/cost-tracking#narzuty-i-koszt-rozliczeniowy), aby poznać kolejność pierwszeństwa selektorów, zasady rozliczania cache'u odpowiedzi oraz obsługę nierozliczanego zużycia.
+
+## Budżety na koszcie rozliczeniowym
+
+Ustaw `cost_basis: billed` w budżecie (wymaga `pricing.markups_enabled: true` i uprawnienia `billing`; użycie `per_child: true` wymaga także `quota_templates` — oba są zawarte w pakiecie `pro`), aby limity wydatków śledziły `billed_cost` zamiast kosztu providera:
+
+```yaml
+budgets:
+  enabled: true
+  user_paths:
+    - path: /customers
+      per_child: true             # niezależny budżet 500 USD kosztu rozliczeniowego na klienta
+      limits:
+        - period: monthly
+          amount: 500
+          cost_basis: billed
+```
+
+Budżety na koszcie rozliczeniowym obejmują zarówno rozliczane trafienia w cache odpowiedzi, jak i wywołania upstream. Jeśli uprawnienie licencyjne `billing` zostanie później usunięte, istniejące budżety zapisane w dashboardzie nadal będą egzekwowane na koszcie providera (z ostrzeżeniem) zamiast usuwać limit, natomiast zapis nowych budżetów na koszcie rozliczeniowym zostanie odrzucony.
+
+Zobacz [Budżety na koszcie rozliczeniowym](/pl/features/budgets#budżety-na-koszcie-rozliczeniowym-gomodel-pro), aby poznać pełną semantykę egzekwowania i oznaczenia w dashboardzie.
+
+## Eksport faktur
+
+Eksportuj rozliczone zużycie pogrupowane według klientów za pomocą `GET /admin/usage/invoice`:
+
+```bash
+curl -OJ "http://localhost:8080/admin/usage/invoice?parent=/customers&start_date=2026-10-01&end_date=2026-10-31&format=csv" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "X-GoModel-Timezone: America/New_York"
+```
+
+- Przekaż `parent=/customers`, aby zsumować każde bezpośrednie poddrzewo potomne (na przykład `/customers/acme/app1` i `/customers/acme/app2`) w jeden blok klienta pod `/customers/acme`.
+- Wybierz `format=csv` (domyślny) lub `format=json` albo kliknij **Export invoice** na stronie Usage w dashboardzie.
+- Ustawiaj `X-GoModel-Timezone` spójnie między okresami rozliczeniowymi, aby granice miesięcy wyrównywały się do jednej strefy czasowej (domyślnie UTC).
+
+Zobacz [Eksport faktur](/pl/features/cost-tracking#eksport-faktur-gomodel-pro), aby sprawdzić wszystkie parametry zapytania i pola wyjściowe.

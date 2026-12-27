@@ -1,0 +1,128 @@
+---
+title: "FAQ"
+description: "GoModel aktualisieren, auf eine Version festlegen und deinstallieren; wo das Gateway seine Daten speichert und warum ein Teil des Projekts kommerziell ist."
+icon: "lightbulb"
+keywords: ["faq", "aktualisieren", "update", "deinstallieren", "uninstall", "Speicherort", "data location", "Version festlegen", "version pinning", "open source", "Lizenz", "license", "pro"]
+---
+
+## Wie aktualisiere ich GoModel?
+
+Sichere zuerst deine Datenbank — unter [GoModel aktualisieren](/de/guides/updating)
+stehen die Backup-Befehle für jedes Storage-Backend sowie Hinweise zur
+Überprüfung und zum Rollback. Danach:
+
+<Tabs>
+  <Tab title="Docker">
+    ```bash
+    docker pull enterpilot/gomodel
+    ```
+
+    Erstelle anschließend den Container neu. Mit Docker Compose:
+
+    ```bash
+    docker compose pull && docker compose up -d
+    ```
+  </Tab>
+  <Tab title="macOS / Linux">
+    Führe das Installationsskript erneut aus — es lädt immer das neueste
+    Release und ersetzt die Binärdatei direkt:
+
+    ```bash
+    curl -fsSL https://gomodel.enterpilot.io/install.sh | sh
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```powershell
+    irm https://gomodel.enterpilot.io/install.ps1 | iex
+    ```
+  </Tab>
+</Tabs>
+
+Starte das Gateway nach dem Aktualisieren neu; ein Hot-Upgrade im
+laufenden Betrieb gibt es nicht.
+
+## Wie prüfe ich, welche Version ich verwende?
+
+```bash
+gomodel --version
+```
+
+Die Version wird außerdem in der ersten Zeile des Startup-Logs ausgegeben.
+
+## Kann ich eine bestimmte Version installieren oder ein Rollback durchführen?
+
+Ja — setze `GOMODEL_VERSION`, bevor du das Installationsskript ausführst:
+
+```bash
+curl -fsSL https://gomodel.enterpilot.io/install.sh | GOMODEL_VERSION=vX.Y.Z sh
+```
+
+Unter Windows setze zuerst `$env:GOMODEL_VERSION`. Verwende bei Docker
+einen Versions-Tag (`enterpilot/gomodel:X.Y.Z`) statt `latest`. Ersetze
+`X.Y.Z` durch ein [veröffentlichtes GoModel-Release](https://github.com/ENTERPILOT/GoModel/releases).
+
+## Ist das Aktualisieren für meine Daten sicher?
+
+Ja, das Aktualisieren schon. Das Schema wird beim Start migriert, und ein Update
+verschiebt oder löscht niemals deine Datenbank, Konfiguration oder deinen Cache.
+
+Ein Rollback erfordert dagegen Sorgfalt. Die meisten Migrationen sind additiv,
+und eine ältere Binärdatei ignoriert, was sie nicht kennt — einige Releases bauen
+den Speicher jedoch in eine neue Struktur um, wie es bei Scoped Budgets und
+Rate-Limits der Fall war, und die ältere Binärdatei findet dann nicht, was sie
+erwartet. Stelle in diesem Fall stattdessen ein Backup wieder her, das vor
+dem Update erstellt wurde. GoModel erscheint in kurzen Abständen – erstelle
+also bei jedem Update ein Backup. Die Befehle stehen unter
+[GoModel aktualisieren](/de/guides/updating#1-die-datenbank-sichern).
+
+## Wo speichert GoModel seine Daten?
+
+Wenn neben dem Verzeichnis, aus dem GoModel gestartet wird, ein Verzeichnis `./data`
+existiert (bestehende Deployments, das Docker-Image), bleibt die Datenbank unter
+`./data/gomodel.db`. Andernfalls verwendet die Binärdatei die üblichen
+benutzerspezifischen Verzeichnisse des jeweiligen Betriebssystems:
+
+| | Datenbank | Modell-Cache |
+| --- | --- | --- |
+| Linux | `~/.local/share/gomodel/` | `~/.cache/gomodel/` |
+| macOS | `~/Library/Application Support/gomodel/` | `~/Library/Caches/gomodel/` |
+| Windows | `%LocalAppData%\gomodel\` | `%LocalAppData%\gomodel\cache\` |
+
+Der aufgelöste Datenbankpfad wird beim Start ausgegeben (`storage configured`).
+`SQLITE_PATH` überschreibt den Datenbankpfad, `GOMODEL_CACHE_DIR` das
+Verzeichnis des Modell-Caches. Verfügbar ab v0.1.54; ältere Binärdateien
+verwenden immer `./data` relativ zum Arbeitsverzeichnis.
+
+## Wie deinstalliere ich GoModel?
+
+Entferne die Binärdatei und — wenn du ganz sauber neu beginnen möchtest —
+die Datenverzeichnisse:
+
+```bash
+rm "$(command -v gomodel)"
+rm -rf ~/.local/share/gomodel ~/.cache/gomodel   # Linux
+rm -rf ~/Library/"Application Support"/gomodel ~/Library/Caches/gomodel   # macOS
+```
+
+Lösche unter Windows `%LOCALAPPDATA%\Programs\gomodel` (und
+`%LOCALAPPDATA%\gomodel` für die Daten) und entferne den Ordner dann aus
+deinem Benutzer-PATH. Bei Docker entferne Container und Image wie gewohnt.
+
+## Warum ist GoModel nicht zu 100 % Open Source?
+
+Fast alles davon ist es. Das Gateway steht unter der MIT-Lizenz und bleibt
+dabei. Eine kleine kommerzielle Distribution — [GoModel Pro](/de/pro/overview),
+die Prompt-Komprimierung, intelligentes Routing, OIDC-SSO und einige weitere
+Erweiterungen ergänzt — ist verfügbar; sie macht rund 3 % der Codebasis aus.
+
+**Das Projekt muss sich selbst tragen.** Einen kleinen Teil kommerziell zu
+halten bedeutet, dass die Unternehmen, die von einem gut gebauten AI-Gateway
+profitieren, dafür bezahlen — und für alle anderen bleibt es kostenlos. Das
+erscheint uns als der fairste mögliche Kompromiss.
+
+**Über einzelne Features lässt sich reden.** Wenn du ein Pro-Feature brauchst
+und sich Pro für dich nicht lohnt, sag es uns.
+Eine günstigere Lizenz für die private Nutzung — oder die Veröffentlichung genau
+dieses Features als Open Source — ist denkbar. Frag auf
+[Discord](https://discord.gg/gaEB9BQSPH) oder
+[GitHub](https://github.com/ENTERPILOT/GoModel/issues).

@@ -1,0 +1,88 @@
+# ===================
+# Git
+# ===================
+.git
+.gitignore
+
+# ===================
+# Build artifacts
+# ===================
+bin/
+gomodel
+coverage.out
+
+# ===================
+# Tests
+# ===================
+tests/
+**/*_test.go
+
+# ===================
+# Documentation
+# ===================
+*.md
+LICENSE
+
+# ===================
+# CI/CD & Release
+# ===================
+.github/
+.goreleaser.yaml
+
+# ===================
+# Development tooling
+# ===================
+.golangci.yml
+.pre-commit-config.yaml
+Makefile
+
+# ===================
+# Docker & Kubernetes
+# ===================
+Dockerfile
+.dockerignore
+docker-compose.yaml
+helm/
+prometheus.yml
+
+# ===================
+# IDE & Editor configs
+# ===================
+.claude/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===================
+# Environment & Secrets
+# ===================
+.env
+.env.*
+# Local developer config (gitignored). The image ships config.example.yaml only;
+# runtime config comes from env vars or a mounted file.
+config/config.yaml
+
+# ===================
+# Not read by the image build
+# ===================
+# The dashboard is built outside Docker (`make frontend`) into
+# internal/admin/dashboard/static/dist, which stays in the context; its sources
+# and node_modules are not needed.
+web/
+# Docs are not embedded in the binary. The example plugins stay: they are Go
+# packages the plugin-builder stage of Dockerfile.plugins can build in place.
+docs/
+!docs/example_plugins/
+# Local git worktrees.
+.worktrees/
+
+# ===================
+# Miscellaneous
+# ===================
+.cache/
+data/
+*.bck.yml
+repomix-output.*
+session-*.md

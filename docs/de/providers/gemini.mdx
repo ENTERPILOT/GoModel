@@ -1,0 +1,372 @@
+---
+title: "Google Gemini"
+description: "Konfiguriere Google Gemini über AI Studio in GoModel, wähle natives oder OpenAI-kompatibles Routing und verstehe das Verhalten von image_url."
+icon: "sparkles"
+keywords: ["Google Gemini", "AI Studio", "native Gemini API", "Provider-Einrichtung", "provider setup"]
+---
+
+Diese Seite behandelt Gemini über API-Keys von **Google AI Studio**. Für Gemini
+auf Vertex AI von Google Cloud siehe den
+[Leitfaden zu Google Vertex AI](/de/providers/vertex).
+
+Standardmäßig routet GoModel Gemini-Requests für Chat, Responses, Embeddings
+und [Bilder](/de/advanced/images-api) über die nativen APIs von Gemini
+(`generateContent`, `batchEmbedContents`, Imagen `predict`). Wechsle zum
+OpenAI-kompatiblen Endpunkt, wenn du Kompatibilitätsverhalten benötigst, das
+der native Adapter noch nicht implementiert (insbesondere entfernte
+`image_url`-Werte).
+
+## Konfigurieren
+
+```bash
+GEMINI_API_KEY=...
+GEMINI_API_MODE=native        # oder openai_compatible
+```
+
+Oder in `config.yaml`:
+
+```yaml
+providers:
+  gemini:
+    type: gemini
+    api_key: "${GEMINI_API_KEY}"
+    api_mode: native
+```
+
+<Note>
+  `USE_GOOGLE_GEMINI_NATIVE_API` wird weiterhin als veralteter globaler
+  Schalter berücksichtigt, wenn `GEMINI_API_MODE` pro Provider nicht gesetzt
+  ist. Verwende bevorzugt `GEMINI_API_MODE`.
+</Note>
+
+Der native AI-Studio-Modus kann außerdem GoModels Prompt-Cache-Pläne nach dem
+Routing als fünfminütige Cached-Content-Objekte von Gemini umsetzen. Die
+Wiederverwendung ist auf den für die Session gewählten API-Key beschränkt;
+Datenverkehr ohne Session mit rotierenden Keys überspringt das Anlegen der
+Objekte, damit eine Ressource nie unter falschen Zugangsdaten wiederverwendet
+wird. Gemini-4-Modelle haben kein explizites Caching (Google cacht gemeinsame
+Präfixe implizit), daher werden für sie keine Objekte angelegt. Vertex erhält
+derzeit den ursprünglichen Request ohne Cached-Content-Objekte.
+
+Google speichert Gemini-API-Requests bei neuen Projekten im kostenpflichtigen
+Tarif standardmäßig. Im nativen Modus wird ein `store: false` aus Chat
+Completions als Geminis Opt-out pro Request weitergeleitet; der
+OpenAI-kompatible Endpunkt hat kein solches Feld.
+
+Im nativen AI-Studio-Modus beantwortet Geminis eigenes `countTokens`
+`/v1/messages/count_tokens`, die Zählung enthält also den Overhead pro Request,
+den Gemini 4 berechnet. Der Modus `openai_compatible`, Vertex und Requests, deren
+`countTokens`-Aufruf fehlschlägt, erhalten GoModels Schätzung.
+
+## Base-URLs
+
+GoModel verwendet intern getrennte Basis-URLs für natives Gemini und die
+OpenAI-kompatible API:
+
+- nativer Chat/Modelle: `https://generativelanguage.googleapis.com/v1beta`
+- OpenAI-kompatibel: `https://generativelanguage.googleapis.com/v1beta/openai`
+
+`GEMINI_BASE_URL` überschreibt sie. Endet der Wert auf `/openai`, verwendet
+GoModel ihn für den OpenAI-kompatiblen Client und leitet die native Basis ab,
+indem `/openai` entfernt wird. Dateien und Batches verwenden immer die
+OpenAI-kompatible Schnittstelle; Chat, Embeddings und Bilder folgen dem
+API-Modus.
+
+## Embeddings
+
+Im nativen Modus werden Embeddings über `models/{model}:batchEmbedContents`
+bedient. `dimensions` wird auf `outputDimensionality` abgebildet, und
+`encoding_format: "base64"` wird berücksichtigt. Der native Modus erfasst die
+Token-Nutzung, die Gemini für neuere Modelle wie `gemini-embedding-2` meldet.
+Ältere Modelle wie `gemini-embedding-001` und die OpenAI-kompatible
+Schnittstelle melden keine. Diese Responses enthalten daher Token-Zahlen von
+null. Wird das Modell pro Token abgerechnet, werden diese Nutzungszeilen ohne
+Token-Zahlen mit einem Vorbehalt zur Kostenberechnung markiert.
+
+## Bildgenerierung und -bearbeitung
+
+Im nativen Modus funktionieren die
+[OpenAI-kompatiblen Bild-Endpunkte](/de/advanced/images-api) mit
+Gemini-Bildmodellen (`gemini-2.5-flash-image`, `gemini-3.1-flash-image`,
+`gemini-nano-banana-2.1`, ..., über `generateContent`). Liefert das Modell kein
+Bild, enthält der Fehler Geminis Finish-Reason und Meldung (zum Beispiel
+`IMAGE_RECITATION`).
+Google hat Imagen im August 2026 aus der AI-Studio-API entfernt; Imagen wird
+weiterhin auf [Vertex AI](/de/providers/vertex) bereitgestellt.
+Bildbearbeitungen erfordern den nativen Modus und ein Gemini-Bildmodell; Masken
+werden nicht unterstützt. Details zur Parameterabbildung und zu den Preisen
+findest du in den
+[Provider-Hinweisen der Images API](/de/advanced/images-api#google-gemini).
+
+### Bilder in Chat-Responses
+
+Im nativen Modus können bildfähige Modelle (`gemini-2.5-flash-image`,
+`gemini-3-pro-image-preview`, ...) Bilder aus Chat Completions und Responses
+zurückgeben. `message.content` bleibt der Text-String. Bei Chat Completions
+landen die Bilder in einem separaten Array `images`, demselben Feld, das auch
+OpenRouter verwendet. Clients, die das Feld nicht auslesen, ignorieren es
+einfach:
+
+```json
+"message": {
+  "role": "assistant",
+  "content": "Here is an image of a cat",
+  "images": [{
+    "type": "image_url",
+    "image_url": {
+      "url": "data:image/png;base64,iVBORw0...",
+      "extra_content": {"google": {"thought_signature": "EvAC..."}}
+    }
+  }]
+}
+```
+
+In der Responses API ist jedes Bild ein eigenes Output-Item
+`image_generation_call`. Das Base64-Bild steht in `result` und das Format in
+`output_format`, wie im Output von OpenAI. Um das Bild in einem späteren Turn zu
+bearbeiten, sende die Assistant-Nachricht (mit `images`) oder das Item
+`image_generation_call` unverändert zurück, damit Gemini die Thought Signature
+jedes Bildes erhält. Clients von `/v1/messages` (Anthropic Messages API)
+erhalten nur den Text. Beim Streaming kommt jedes Bild vollständig an: in Chat
+Completions im `delta.images` eines Chunks, in der Responses API als fertiges
+Item `image_generation_call`. Ein Upstream-Stream-Event, das ein ganzes Bild als
+Base64 enthält, darf bis zu 32 MiB groß sein; Stream-Plugins halten
+standardmäßig höchstens 4 MiB, daher beendet ein größeres Bild einen Stream, der
+durch sie läuft. Fordere 2K- und 4K-Bilder ohne Streaming an, wenn solche
+Plugins aktiv sind.
+
+Jedes Bild umfasst mehrere Megabyte Base64. Request-Logs erfassen höchstens 1 MB
+eines Response-Bodys, sodass ein protokollierter Body gekürzt und entsprechend
+markiert wird. Der Response-Cache speichert die gesamte Response.
+
+## Reasoning Effort
+
+Im nativen Modus wird `reasoning_effort` (oder `reasoning.effort`) in Geminis
+`thinkingConfig` übersetzt:
+
+| Modellfamilie | `none` / `minimal` | `low` / `medium` / `high` |
+| ------------ | ------------------ | ------------------------- |
+| Gemini 2.5 | `thinkingBudget` 0 / 1024 | `thinkingBudget` 1024 / 8192 / 24576 |
+| Gemini 3 Flash, 3.5, 3.6 | `thinkingLevel: minimal` | `thinkingLevel` wie angegeben |
+| Gemini 3 Pro, 3.1 Pro, 3.7 Flash, 3.8 Flash, Gemini 4 | `thinkingLevel: low` | `thinkingLevel` wie angegeben |
+
+Thinking lässt sich bei Gemini 3 und 4 nicht abschalten, und Pro-Modelle, 3.7
+und 3.8 Flash, Gemini 4 (`gemini-4-argon`, ...) sowie die `-latest`-Aliase lehnen `minimal` ab.
+GoModel sendet daher die niedrigste Stufe, die diese Modelle akzeptieren, statt
+Googles 400 weiterzugeben. Ebenso akzeptiert nur Gemini 4 Hydrogen `xhigh`,
+sodass jedes andere Gemini-Modell `high` erhält (bei Gemini 2.5 das Budget für
+`high`). Ein explizites `extra_body.google.thinking_config`
+wird unverändert weitergeleitet, wenn es `thinking_budget` oder
+`thinking_level` setzt; andernfalls ergänzt `reasoning_effort` darin seine
+Stufe oder sein Budget. Dieselbe Begrenzung gilt für Gemini 3 und 4 im Modus `openai_compatible`,
+in dem Googles Endpunkt `reasoning_effort` als Thinking-Stufe weiterleitet und
+dieselben Werte ablehnt.
+
+Bei Gemini 4 zählen Thinking-Tokens gegen `max_tokens`, und eine lange Antwort,
+die das Ausgabelimit pro Request erreicht, endet mit `length` (Geminis
+`CONTINUATION`); GoModel setzt sie nicht fort.
+
+Google berechnet Thinking-Tokens als Output. Der OpenAI-kompatible Endpunkt
+zählt sie in `total_tokens`, lässt sie aber in `completion_tokens` aus. Im Modus
+`openai_compatible` rechnet GoModel sie deshalb wieder hinzu, bevor es die
+Nutzung erfasst und dem Client antwortet. Wie im nativen Modus enthält die
+Output-Zahl dann das Thinking: Chat Completions melden es in
+`completion_tokens` und `completion_tokens_details.reasoning_tokens`, die
+Responses API in `output_tokens` und `output_tokens_details.reasoning_tokens`.
+Erfasste Output-Token und Kosten steigen entsprechend. Wie viel hinzukommt,
+hängt von der Antwort ab:
+
+- **Reasoning-Tokens ausgewiesen**: Höchstens diese Anzahl wird hinzugerechnet,
+  und eine ausdrückliche `0` fügt nichts hinzu. `reasoning_tokens` meldet die
+  ausgewiesene Anzahl oder, wenn diese größer ist, die Output-Zahl, unabhängig
+  davon, ob etwas hinzugerechnet wurde; der Wert übersteigt die Output-Zahl
+  also nie.
+- **Nicht ausgewiesen** (die von Gemini 2.5 Flash und 3 Flash aufgezeichnete
+  Form): Der gesamte Teil von `total_tokens`, der über Prompt- und
+  Completion-Tokens hinausgeht, wird hinzugerechnet und als Reasoning-Tokens
+  gemeldet. Er kann Prompt-Tokens von Googles eingebauten Tools enthalten, die
+  dann wie Thinking bepreist werden: zum Output-Preis oder zu
+  `reasoning_output_per_mtok`, wenn das Modell einen solchen Preis hat.
+
+## Sampling-Parameter bei Gemini 3 und 4
+
+Googles Migrationsleitfäden für Gemini 3 und 4 empfehlen, `temperature`,
+`top_p` und `top_k` aus jedem Request zu entfernen, weil die Modelle auf ihre
+Standardwerte abgestimmt sind (Gemini 4 ignoriert sie), und führen
+`candidate_count` als nicht unterstützt. Im nativen Modus entfernt GoModel
+diese vier Felder daher für Gemini 3 und neuer (`gemini-3-*`, `gemini-3.8-*`,
+`gemini-4-*`, ...) und leitet sie für Gemini 2.5, Gemma und andere Modelle
+weiterhin weiter. `presence_penalty` und `frequency_penalty` werden nie
+weitergeleitet: Jedes aktuelle Modell der Gemini API, 2.5 eingeschlossen,
+antwortet mit HTTP 400 „Penalty is not enabled for this model“. `max_tokens`,
+`stop`, `response_format` und Thinking-Einstellungen sind nicht betroffen.
+
+Im Modus `openai_compatible` entfernt GoModel außerdem die Felder, die Googles
+Endpunkt als unbekannt ablehnt (`seed`, `logprobs`, `top_logprobs`, `store`,
+`metadata`, `logit_bias`, `top_k`, `prediction`, `prompt_cache_key`,
+`safety_identifier`, `verbosity`, `web_search_options`), zusammen mit den
+Penalties, und repariert die gestreamten Tool-Aufrufe, die dieser Endpunkt ohne
+`index` ausgibt und mit `stop` statt `tool_calls` beendet.
+
+## Thought Signatures
+
+Gemini 3 und 4 hängen den von ihnen ausgegebenen Funktionsaufrufen eine
+verschlüsselte `thoughtSignature` an und lehnen einen Folge-Request ab (HTTP 400, „Function
+call is missing a thought_signature“), wenn dieser Aufruf ohne Signatur im
+Verlauf zurückkommt. Im nativen Modus stellt GoModel die Signatur auf dieselbe
+Weise bereit wie Googles eigener OpenAI-kompatibler Endpunkt, sodass ein
+Client, der Assistant-Nachrichten unverändert zurücksendet, weiterhin
+funktioniert:
+
+```json
+{
+  "role": "assistant",
+  "tool_calls": [{
+    "id": "call_1",
+    "type": "function",
+    "function": {"name": "lookup_weather", "arguments": "{\"city\":\"Warsaw\"}"},
+    "extra_content": {"google": {"thought_signature": "EvACCu0CARFNMg..."}}
+  }]
+}
+```
+
+Dasselbe `extra_content`-Element erscheint bei gestreamten
+`tool_calls`-Deltas, bei `function_call`-Ausgabeelementen der Responses API,
+bei `tool_use`-Blöcken der Anthropic Messages API und (bei reinen
+Text-Turns) an der Assistant-Nachricht selbst. Sende es unverändert
+zurück; nur der erste Aufruf eines parallelen Batches trägt eine Signatur.
+Andere Provider sehen es nie; die gemeinsame Konvention ist unter
+[Extra Content, Thinking-Blöcke und Thought Signatures](/de/advanced/extra-content)
+beschrieben. Eine flache `thought_signature` (oder `thoughtSignature`) am
+Tool-Aufruf oder an dessen `function`-Objekt wird ebenfalls akzeptiert, sodass
+Clients, die für andere Gateways gebaut wurden, weiterhin funktionieren.
+
+Enthält ein Gemini-3- oder Gemini-4-Verlauf einen Funktionsaufruf ohne jede
+Signatur (die Konversation begann mit einem anderen Modell, oder der Client hat
+das Feld verworfen), sendet GoModel Googles dokumentierten Platzhalter
+`skip_thought_signature_validator`, statt den 400 weiterzugeben – im nativen
+Modus wie im Modus `openai_compatible`. Die Reasoning-Kontinuität ist für
+diesen Turn eingeschränkt, sende daher bevorzugt die echte Signatur zurück.
+
+## Bildeingabe
+
+| Modus | `image_url` im OpenAI-Stil |
+| ---- | ----- |
+| `native` (Standard) | nur eingebettete `data:`-URLs – entfernte `https://...`-URLs werden abgelehnt |
+| `openai_compatible` | entfernte URLs im OpenAI-Stil werden an Googles OpenAI-kompatiblen Endpunkt durchgereicht |
+
+Für per URL gehostete Bilder im nativen Modus rufen Googles eigene Beispiele
+zuerst die URL ab und senden die Bytes an `generateContent`.
+
+## Videoeingabe
+
+| Modus | `video_url` im OpenAI-Stil |
+| ---- | ----- |
+| `native` (Standard) | eingebettete `data:`-URLs, YouTube-Links, URIs der Gemini Files API und `gs://`-Objekte |
+| `openai_compatible` | unverändert weitergeleitet, aber Googles OpenAI-kompatibler Endpunkt unterstützt keine Videoeingabe – verwende `native` |
+
+```json
+{"type":"video_url","video_url":{"url":"https://www.youtube.com/watch?v=abc123"}}
+```
+
+Im nativen Modus wird eine `data:`-URL zu einem eingebetteten Videoteil
+(standardmäßig `video/mp4`, wenn die Data-URL keinen Medientyp angibt), während
+URIs von YouTube, Files API und Cloud Storage als Dateireferenz gesendet
+werden, die Gemini selbst auflöst. Jede andere entfernte `https://...`-URL wird
+abgelehnt statt verworfen – lade sie zuerst über die Gemini Files API
+hoch.
+
+## Nachrichten und Tools
+
+Im nativen Modus werden OpenAI-Chat-Felder wie folgt auf `generateContent`
+abgebildet:
+
+| OpenAI-Feld | Gemini `generateContent` |
+| ------------ | ------------------------ |
+| `system`- und `developer`-Nachrichten | `system_instruction` (Gemini hat keine eigene Developer-Rolle) |
+| `tool_choice: "auto"` / `"required"` / `"none"` | `functionCallingConfig.mode` `AUTO` / `ANY` / `NONE` |
+| `tool_choice`, das eine Funktion benennt | `ANY` mit `allowedFunctionNames: [name]` |
+| `tool_choice: {"type": "allowed_tools", ...}` mit Modus `required` | `ANY` mit `allowedFunctionNames` |
+| `tool_choice: {"type": "allowed_tools", ...}` mit Modus `auto` | `VALIDATED` mit `allowedFunctionNames` |
+| `strict: true` bei einem beliebigen Function-Tool | `VALIDATED` statt `AUTO`; `ANY` erzwingt das Schema bereits |
+| `parallel_tool_calls: false` | verworfen; Gemini hat keine Entsprechung |
+
+Gemini akzeptiert `allowedFunctionNames` nur mit `ANY` oder `VALIDATED`.
+Deshalb wird aus einer `auto`-Teilmenge `VALIDATED`: Das Modell kann weiterhin
+mit Text antworten, aber jeder Aufruf, den es tätigt, ist auf die
+aufgelisteten Tools beschränkt. `VALIDATED` gilt für den gesamten Request,
+sodass ein einziges strict-Tool dazu führt, dass jedes deklarierte Tool
+schemavalidiert wird.
+
+Gemini bietet keine Möglichkeit, einen Turn auf einen einzigen
+Funktionsaufruf zu beschränken, und das Benennen eines einzelnen Tools hilft
+nicht: Gemini kann dieselbe Funktion in einem Turn mehrfach aufrufen. Wenn
+`parallel_tool_calls: false` (oder Anthropics `disable_parallel_tool_use`)
+wichtig ist, behandle oder verwirf die zusätzlichen Aufrufe in deinem
+Client.
+
+Eine `allowed_tools`-Auswahl mit leerer `tools`-Liste wird mit 400 abgelehnt,
+wie bei OpenAI.
+
+## Realtime-Übersetzung
+
+`gemini-3.5-live-translate-preview` übersetzt einen Live-Audiostream über den
+[Realtime-Übersetzungs-Websocket](/de/advanced/api-endpoints#realtime-übersetzungs-sessions) in eine
+andere Sprache. Die Gemini Live API hat ein eigenes Websocket-Protokoll, das GoModel übersetzt:
+Clients senden und empfangen OpenAI-Realtime-Übersetzungs-Events und brauchen keinen
+Gemini-spezifischen Code.
+
+```bash
+wscat -H "Authorization: Bearer $GOMODEL_API_KEY" \
+  -c "ws://localhost:8080/v1/realtime/translations?model=gemini-3.5-live-translate-preview"
+```
+
+```json
+{"type": "session.update", "session": {"audio": {"output": {"language": "pl"}}}}
+```
+
+| OpenAI-Realtime-Übersetzungs-Event  | Client    | Gemini-Live-Nachricht                            |
+| ----------------------------------- | --------- | ------------------------------------------------ |
+| `session.update`                    | sendet    | bestimmt die `setup`-Nachricht, die mit dem ersten Audio gesendet wird |
+| `session.input_audio_buffer.append` | sendet    | `realtimeInput.audio`                            |
+| `session.close`                     | sendet    | `realtimeInput.audioStreamEnd`                   |
+| `session.created`, `session.updated`, `session.closed` | empfängt | von GoModel beantwortet       |
+| `session.output_audio.delta`        | empfängt  | Audio aus `serverContent.modelTurn`              |
+| `session.output_transcript.delta`   | empfängt  | `serverContent.outputTranscription`              |
+| `session.input_transcript.delta`    | empfängt  | `serverContent.inputTranscription`               |
+
+Standardwerte und Unterschiede zu einer OpenAI-Übersetzungs-Session:
+
+- **Die Zielsprache ist standardmäßig `en`.** Lege sie per `session.update` fest, bevor
+  Audio gesendet wird. Sie wird beim Senden des ersten Audios fixiert, daher führt eine spätere Änderung
+  zu einem `error`-Event; öffne stattdessen eine neue Session. Die gesprochene Sprache
+  wird automatisch erkannt.
+- **Audio ist PCM16 mono mit 24 kHz** in beide Richtungen, wie bei OpenAI. Ein `session.update`,
+  das ein anderes Format verlangt, erhält ein `error`-Event.
+- **Das Quelltranskript ist optional**, wie bei OpenAI: Setze
+  `session.audio.input.transcription` auf ein Objekt, um `session.input_transcript.delta` zu
+  erhalten. Gemini transkribiert mit dem Übersetzungsmodell selbst, das dort genannte `model` wird
+  nicht verwendet.
+- **`session.close` wartet nicht auf die restliche Übersetzung.** Gemini signalisiert nicht, wann es
+  fertig ist, daher wird `session.closed` sofort gesendet. Sende vor dem Schließen ein bis zwei
+  Sekunden Stille, um das Ende der Übersetzung zu erhalten.
+- **Deltas enthalten kein `elapsed_ms`**, und Einstellungen zur Rauschunterdrückung werden nicht
+  angewendet.
+- **Eine fehlgeschlagene Session schließt den Websocket.** Gemini meldet Fehler, etwa einen nicht
+  unterstützten Sprachcode, als Close-Grund, den GoModel weitergibt.
+- **Die Nutzung wird einmal am Ende der Session erfasst**, anhand der Tokens, die Gemini für jede
+  Richtung meldet. Der Audio-Anteil wird zu den Audio-Preisen des Modells berechnet.
+
+Auf diese Weise werden nur Live-Translate-Modelle bedient, und nur über das AI-Studio-Backend.
+Andere Gemini-Live-Modelle, WebRTC-Calls und Client-Secrets werden nicht unterstützt.
+
+## Noch nicht integriert
+
+- Automatisches Abrufen entfernter `image_url`-Werte im nativen Modus.
+- Hochladen entfernter Bilder oder Videos über die Gemini Files API vor einem Chat-Request.
+
+## Referenzen
+
+- [Bildverständnis mit Gemini](https://ai.google.dev/gemini-api/docs/image-understanding)
+- [Videoverständnis mit Gemini](https://ai.google.dev/gemini-api/docs/video-understanding)
+- [OpenAI-Kompatibilität von Gemini](https://ai.google.dev/gemini-api/docs/openai)

@@ -1,0 +1,25 @@
+/* GoModel Dashboard Styles — entry point.
+ *
+ * The shared design system is split into the modules below, bundled by Vite
+ * into one stylesheet. IMPORT ORDER IS THE CASCADE ORDER of the original
+ * monolithic sheet: equal-specificity rules rely on it, so append new rules
+ * to the module that owns them and never reorder these imports.
+ *
+ * No CSS preprocessor on purpose: Svelte scoped styles, custom properties,
+ * and native nesting cover what Sass/Less would add, with zero extra
+ * dependencies or build steps.
+ */
+@import "./themes.css";
+@import "./base.css";
+@import "./auth-dialog.css";
+@import "./layout.css";
+@import "./cards-charts.css";
+@import "./alerts.css";
+@import "./tables.css";
+@import "./forms.css";
+@import "./usage-requests.css";
+@import "./buttons.css";
+@import "./settings.css";
+@import "./budgets.css";
+@import "./responsive.css";
+@import "./page-globals.css";

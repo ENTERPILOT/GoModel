@@ -1,0 +1,298 @@
+---
+title: "Cache"
+description: "How GoModel response caching works, how to enable exact and semantic cache layers, and what is included in the exact-cache key."
+icon: "database"
+keywords: ["response cache", "semantic cache", "exact cache", "cache key", "Redis"]
+---
+
+## Overview
+
+GoModel ships with two response-cache layers for streaming and non-streaming
+requests on:
+
+- `/v1/chat/completions`
+- `/v1/responses`
+- `/v1/messages`
+- `/v1/embeddings`
+- `/v1/systemone` (and Kev's `/permute` and `/separate`)
+
+Streaming and non-streaming variants of the same request are cached
+independently: a streaming miss stores the raw SSE bytes and a streaming hit
+replays them verbatim as `text/event-stream`. A stream longer than 4 MiB still
+reaches the client in full but is not cached. Streamed `/v1/messages` replies
+are not cached yet; non-streaming ones are.
+
+Exact-match cache returns byte-identical responses with:
+
+```http
+X-Cache: HIT (exact)
+```
+
+Semantic cache uses embeddings plus vector search so meaning-equivalent prompts
+can reuse a stored response:
+
+```http
+X-Cache: HIT (semantic)
+```
+
+<Note>
+  `/v1/embeddings` participates in the exact cache only. An embedding has to
+  represent the exact text it was requested for, so replaying the vector of a
+  merely similar input would be a wrong answer rather than an equivalent one.
+  Embeddings requests are also never streamed, so only the JSON response is
+  cached. The same holds for [System One](/advanced/systemone-api#caching)
+  decisions: a similar state is not the same decision.
+</Note>
+
+## Enable the exact cache
+
+Point response caching at Redis:
+
+```yaml
+cache:
+  response:
+    simple:
+      redis:
+        url: redis://localhost:6379
+        ttl: 3600
+```
+
+You can also configure it with environment variables:
+
+- `REDIS_URL`
+- `REDIS_KEY_RESPONSES`
+- `REDIS_TTL_RESPONSES`
+
+## Enable semantic caching
+
+Add a `semantic` block with an embedder provider and a vector store:
+
+```yaml
+cache:
+  response:
+    semantic:
+      enabled: true
+      embedder:
+        provider: openai
+      vector_store:
+        type: qdrant
+        qdrant:
+          url: http://localhost:6333
+          collection: gomodel_semantic
+```
+
+Supported vector stores:
+
+- `qdrant`
+- `pgvector`
+- `pinecone`
+- `weaviate`
+
+Both cache layers run after workflow and guardrail patching, so they operate on
+the final request sent upstream. Use `Cache-Control: no-cache` or
+`Cache-Control: no-store` to bypass caching per request. A
+[plugin](/advanced/plugins#decisions) can also keep one response out of both
+layers with `NoStore` on its decision, which a guardrail that restores
+request-specific data into the reply uses so the restored text is never
+replayed to another caller. A `background: true` request on
+[`/v1/responses`](/advanced/responses-api#background-responses) bypasses both
+layers as well: its `queued` body carries an id that belongs to one caller's
+response.
+
+For the full semantic-cache design and storage options, see
+[ADR-0006](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0006-semantic-response-cache.md).
+
+## What the exact cache keys on
+
+The exact cache hashes:
+
+- the request path
+- the resolved workflow context used for execution
+  specifically execution mode, provider type, and resolved model
+- the guardrail chain the request resolves to, across the prompt, response and
+  stream phases
+- the final request body
+- the effective `user_path`, only when `partition_by_user_path` is on (see below)
+
+This means guardrails and workflows affect cache keys when they change the
+resolved workflow or the final body sent through execution.
+
+A cache hit replays the stored response without re-running the response and
+stream guardrail chains, so an entry is only ever served to a request whose
+chain matches the one that produced it. Editing, adding or removing a guardrail
+step — or a second workflow with a different chain — yields a miss instead of a
+reply those guardrails never saw. Changing guardrail configuration therefore
+invalidates the entries stored under the old chain.
+
+JSON object member order and insignificant whitespace are canonicalized before
+hashing. Requests that differ only in formatting therefore share one exact
+entry. Concurrent identical misses are also coalesced in-process: one request
+reaches the provider and the waiters replay its response. Failed or otherwise
+non-cacheable responses are never fanned out.
+
+On `/v1/chat/completions` and `/v1/messages`, fields that identify the caller
+or steer provider prompt caching are left out of the hashed body, because they
+do not change the answer: `user` (Anthropic `metadata.user_id`), `metadata`,
+`safety_identifier`, `prompt_cache_key` and `prompt_cache_retention`. Claude
+Code, for example, sends a new session id in `metadata.user_id` for every
+session, and a repeated non-streaming request from a new session still hits. To
+keep tenants apart, partition the cache by `user_path` (see below); callers
+under the same path still share entries.
+
+## What the semantic cache keys on
+
+A semantic hit needs a similar last user message and an identical match on
+everything else:
+
+- the request path, resolved provider and model, guardrail chain, and embedder
+- the earlier conversation turns, plus any non-text parts of the last user
+  message
+- every other top-level request field, such as `temperature`, `seed`, `stop`,
+  `n`, `tools`, `tool_choice`, `response_format`, `text`, `reasoning_effort`,
+  `thinking` or `system`, and any field GoModel does not recognize
+- whether the request streams; `stream_options` only counts when `stream` is
+  `true`
+
+The order of Chat Completions function tools with distinct names does not
+matter; any other tool list has to match in order.
+
+These fields are left out, because they do not change the answer: `user`,
+`metadata`, `safety_identifier`, `prompt_cache_key` and
+`prompt_cache_retention`. On `/v1/responses` they count, because the response
+echoes them back to the caller. With `exclude_system_prompt: true`, system
+messages and a top-level `system` are left out as well; Responses
+`instructions` always count.
+
+## Provider prompt-cache planning
+
+After routing resolves the concrete provider and model, GoModel adds a cache
+plan when the stable prefix meets that provider's minimum size and the client
+did not already supply a cache directive:
+
+- OpenAI receives a stable `prompt_cache_key`; models supporting explicit
+  caching also receive a breakpoint and explicit cache mode.
+- Anthropic receives top-level automatic ephemeral caching.
+- Amazon Bedrock Converse receives a cache point after the stable prefix.
+- Native Gemini AI Studio creates and reuses a five-minute cached-content
+  object, with concurrent creation coalesced by prefix and stable credential.
+
+The plan is applied post-routing so provider-only fields cannot leak through a
+fallback to another backend. Cache keys include the concrete provider instance
+and model, and caller-supplied cache controls always win.
+
+Provider prompt-cache planning is enabled by default. To disable GoModel's
+automatic planning while continuing to pass through compatible client cache
+directives, set:
+
+```bash
+PROVIDER_PROMPT_CACHE_PLANNER_ENABLED=false
+```
+
+The flag accepts Go boolean values. Missing, empty, or invalid values keep the
+safe default (`true`) and an invalid value emits a startup warning.
+
+## `user_path` behavior
+
+By default, `user_path` is not part of the cache key in either layer.
+
+That is intentional. If two requests end up with the same path, resolved
+workflow, and final request body, they can share the same entry even when they
+originate from different `user_path` values, and so can similar prompts in the
+semantic cache. Sharing gives the best hit rate, and it also means one tenant
+can be served a response cached for another.
+
+### Partition the cache by `user_path`
+
+Enable partitioning when callers must not receive each other's cached
+responses, for example when API keys bound to a `user_path` belong to different
+tenants:
+
+```yaml
+cache:
+  response:
+    partition_by_user_path: true # default: false
+```
+
+Or set `RESPONSE_CACHE_PARTITION_BY_USER_PATH=true`.
+
+The setting covers every cache layer each endpoint above uses (embeddings and
+System One use only the exact cache), streaming or not:
+
+- Requests with different effective `user_path` values never share an entry. In
+  the exact cache, concurrent identical misses only wait for a request from
+  their own path.
+- Paths match exactly. `/team/alpha` does not reuse entries from `/team` or
+  `/team/alpha/bob`.
+- Requests with no `user_path` form their own partition, separate from `/`.
+- Each path pays for its own first request, so hit rates drop when tenants send
+  the same prompts.
+
+<Warning>
+  Isolation only holds between API keys bound to a `user_path`. The master key
+  and managed keys with no bound path choose their path through the
+  [user path header](/features/user-path), so they can read any partition, as can
+  every caller when authentication is off.
+</Warning>
+
+Changing the setting causes cache misses for existing entries: they are never
+served across modes. They are not deleted either. They expire by their TTL, and
+they are served again if you switch back before then. To keep previously shared
+entries from coming back, wait out the TTL or clear the cache before switching
+back. Semantic entries stored with `ttl: 0` never expire, so clear those.
+
+### Other ways to scope the cache
+
+If you only need different cache behavior per scope, not isolation:
+
+- disable cache in a scoped workflow
+- use different scoped workflows for different `user_path` values
+- include scope-specific context so the final request body differs
+
+## Responses served through failover are not cached
+
+When a request is answered by a [failover](/features/failover) target rather
+than the one routing picked first, the response is not stored. The exact-cache
+key is hashed from the pre-failover resolution, so storing the backup's answer
+would serve it under the primary's key once the primary recovers.
+
+The practical consequence: a virtual model whose first target is chronically
+down stops accumulating cache entries for as long as it stays down — every
+request that misses fails over and is served fresh, and nothing it produces is
+stored. Entries written before the outage keep serving until their TTL expires:
+a lookup runs ahead of dispatch, so a hit is returned without touching either
+target. If a target is going to be unavailable for a while, reorder the chain
+(or point the virtual model at a healthy target) so the responses that answer
+it are cacheable again.
+
+Retries within one target are unaffected: only a response produced after the
+sweep moved to another target is withheld from both cache layers.
+
+## Cache analytics
+
+When response caching and usage tracking are enabled, the admin API exposes a
+cached-only overview at:
+
+```text
+/admin/cache/overview
+```
+
+Cache hits are also recorded as usage entries, with the caller's `user_path`
+and a `cache_type` of `exact` or `semantic`. The usage endpoints
+(`/admin/usage/*` and `/v1/usage`) leave them out by default so that totals and
+cost track provider spend; pass `cache_mode=all` to include them, or
+`cache_mode=cached` to see only the hits. `/admin/usage/sessions` is the
+exception: session request and token totals always include cache hits, while
+its cost fields stay provider-only.
+
+```bash
+# provider-bound requests only (default)
+curl "http://localhost:8080/admin/usage/summary?user_path=/team/alpha" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+
+# including local cache hits
+curl "http://localhost:8080/admin/usage/summary?user_path=/team/alpha&cache_mode=all" \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY"
+```
+
+See [admin endpoints](/advanced/admin-endpoints#cache-mode) and the
+[usage API](/advanced/usage-api#cache-mode).
