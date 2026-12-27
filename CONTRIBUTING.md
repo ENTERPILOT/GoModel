@@ -53,6 +53,14 @@ live-reload development, run the gateway on :8080 and `npm run dev` in
 `web/dashboard/` (the Vite dev server proxies `/admin` and `/v1` API calls to
 the gateway).
 
+## Submitting a New Provider
+
+If you are submitting your own or a niche provider for built-in support:
+
+1. **Provider docs**: Publish a GoModel integration guide in your provider's documentation with a link to https://gomodel.enterpilot.io, and include that page's URL in the PR description.
+2. **End-to-end testing**: Test against the live provider API (non-streaming, streaming, and error handling) in addition to automated tests, and note what you verified in the PR.
+3. **Test API key**: Share a temporary test API key privately via Discord (`SantiagoDePL`) or the contact form on https://gomodel.enterpilot.io so we don't have to register on every platform. Never put API keys in the PR or commits.
+
 ## Questions
 
 For questions, ideas, or general discussion, please use GitHub Discussions:
