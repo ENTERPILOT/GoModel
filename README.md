@@ -136,6 +136,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - TrustedRouter
 - AI/ML API
 - Atlara
+- GMI Cloud
 - Chutes
 - CoreWeave
 - AssetFeed

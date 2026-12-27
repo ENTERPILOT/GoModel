@@ -72,6 +72,7 @@ przez providera upstream.
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | Fireworks AI | `FIREWORKS_API_KEY` (`FIREWORKS_BASE_URL` opcjonalnie) | `accounts/fireworks/models/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — |
 | Chutes AI | `CHUTES_API_KEY` (`CHUTES_BASE_URL` opcjonalnie) | `Qwen/Qwen3-32B-TEE` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
+| GMI Cloud | `GMICLOUD_API_KEY` (`GMICLOUD_BASE_URL` opcjonalnie) | `deepseek-ai/DeepSeek-V4-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Dokumentacja API GMI Cloud](https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference) |
 | Meta (Muse Spark) | `META_API_KEY` (`META_BASE_URL` opcjonalnie) | `muse-spark-1.1` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` opcjonalnie) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Parametry czatu w Kunavo](https://kunavo.com/docs/chat#parameters) |
@@ -175,6 +176,16 @@ przez providera upstream.
   LLM Chutes nie udostępnia embeddingów. Obsługa passthrough wymaga jawnego
   włączenia przez operatora – dodania `chutes` do
   `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **GMI Cloud** – ustaw `GMICLOUD_API_KEY` na klucz API
+  [GMI Cloud](https://docs.gmicloud.ai). Dokumentacja GMI Cloud nazywa ten klucz `GMI_API_KEY`;
+  GoModel odczytuje `GMICLOUD_API_KEY`. Domyślna wartość `GMICLOUD_BASE_URL` to
+  `https://api.gmi-serving.com/v1`. GoModel wykrywa modele pod `/v1/models` i przekazuje czat,
+  strumieniowanie oraz embeddingi; identyfikatory modeli są przekazywane bez zmian (na przykład
+  `deepseek-ai/DeepSeek-V4-Flash`). GoModel tłumaczy żądania Responses na czat. Dokumentacja
+  GMI Cloud nie wymienia cen ani limitów kontekstu na liście modeli. Możesz je zadeklarować
+  w `config.yaml` w metadanych `providers.gmicloud.models`; skonfigurowana lista wpływa też na to,
+  które modele są dostępne (zobacz [Tryby modeli](/pl/advanced/config-yaml#tryby-modeli)).
+  Passthrough wymaga dodania `gmicloud` do `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **Kunavo** – Ustaw `KUNAVO_API_KEY` na klucz do inferencji. Domyślna wartość
   `KUNAVO_BASE_URL` to `https://api.kunavo.com/v1`. Aby pobrać listę modeli, wyślij
   `GET {base_url}/models` do skonfigurowanego providera upstream, używając jego klucza do
