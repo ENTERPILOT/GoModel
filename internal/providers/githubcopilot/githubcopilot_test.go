@@ -392,6 +392,48 @@ func TestHeaders(t *testing.T) {
 			wantPath: "/responses", wantInitiator: "agent", wantVision: true,
 		},
 		{
+			name: "decoded responses JSON tool result carrying the only image",
+			call: func(p *Provider) error {
+				var req core.ResponsesRequest
+				if err := json.Unmarshal([]byte(`{
+					"model":"gpt-5.6-luna",
+					"input":[
+						{"role":"user","content":"describe the screenshot"},
+						{"type":"function_call","call_id":"call_1","name":"screenshot","arguments":"{}"},
+						{"type":"function_call_output","call_id":"call_1","output":[
+							{"type":"input_image","image_url":"data:image/png;base64,AAAA"}
+						]}
+					]
+				}`), &req); err != nil {
+					return err
+				}
+				_, err := p.Responses(context.Background(), &req)
+				return err
+			},
+			wantPath: "/responses", wantInitiator: "agent", wantVision: true,
+		},
+		{
+			name: "decoded responses JSON tool result carrying image on chat-routed model",
+			call: func(p *Provider) error {
+				var req core.ResponsesRequest
+				if err := json.Unmarshal([]byte(`{
+					"model":"claude-haiku-4.5",
+					"input":[
+						{"role":"user","content":"describe the screenshot"},
+						{"type":"function_call","call_id":"call_1","name":"screenshot","arguments":"{}"},
+						{"type":"function_call_output","call_id":"call_1","output":[
+							{"type":"input_image","image_url":"data:image/png;base64,AAAA"}
+						]}
+					]
+				}`), &req); err != nil {
+					return err
+				}
+				_, err := p.Responses(context.Background(), &req)
+				return err
+			},
+			wantPath: "/chat/completions", wantInitiator: "agent", wantVision: true,
+		},
+		{
 			name: "chat tool result carrying the only image on a Responses-only model",
 			call: func(p *Provider) error {
 				_, err := p.ChatCompletion(context.Background(), &core.ChatRequest{Model: "gpt-5.6-luna", Messages: []core.Message{

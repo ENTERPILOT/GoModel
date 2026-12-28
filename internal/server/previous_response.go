@@ -222,11 +222,69 @@ func (s *translatedInferenceService) nativePreviousResponse(ctx context.Context,
 	if !core.AccessScopeFromContext(ctx).Allows(stored.UserPath) {
 		return false, previousResponseNotFound(id)
 	}
+	complete, err := s.checkPreviousResponseChainFiles(ctx, store, id)
+	if err != nil {
+		return false, err
+	}
+	if !complete {
+		// When an ancestor is expired or outside the caller's scope, replay
+		// locally from the verified prefix rather than delegating opaque
+		// upstream ancestry under the gateway's shared credential.
+		return true, nil
+	}
 	if !s.providerTypeResolvesPreviousResponse(stored.Provider) {
 		return true, nil
 	}
 	target := replayTarget{providerType: targetProviderType, providerName: targetProviderName, crossFailover: core.IsCrossProviderFailover(ctx)}
 	return !target.issued(stored), nil
+}
+
+func (s *translatedInferenceService) checkPreviousResponseChainFiles(ctx context.Context, store responsestore.Store, id string) (bool, error) {
+	scope := core.AccessScopeFromContext(ctx)
+	if scope.Global() || store == nil {
+		return true, nil
+	}
+	fileStore := s.currentFileStore()
+	var checkedFiles fileRefCheckCache
+	seen := make(map[string]struct{})
+	for hop := 0; id != ""; hop++ {
+		if hop >= maxPreviousResponseChain {
+			return false, core.NewInvalidRequestError(fmt.Sprintf("previous_response_id chain exceeds %d responses", maxPreviousResponseChain), nil)
+		}
+		if _, cyclic := seen[id]; cyclic {
+			return false, nil
+		}
+		seen[id] = struct{}{}
+		s.awaitPendingSnapshot(ctx, id)
+		stored, err := store.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, responsestore.ErrNotFound) {
+				return false, nil
+			}
+			return false, core.NewProviderError("response_store", http.StatusInternalServerError, "failed to load previous response", err)
+		}
+		if stored == nil || stored.Response == nil || !scope.Allows(stored.UserPath) {
+			return false, nil
+		}
+		if err := checkStoredRawItemsFileReferences(ctx, fileStore, stored.InputItems, &checkedFiles); err != nil {
+			return false, err
+		}
+		if len(stored.Response.Output) > 0 {
+			outputItems := make([]json.RawMessage, 0, len(stored.Response.Output))
+			for _, item := range stored.Response.Output {
+				raw, err := json.Marshal(item)
+				if err != nil {
+					return false, core.NewProviderError("response_store", http.StatusInternalServerError, "stored response output is not serializable", err)
+				}
+				outputItems = append(outputItems, raw)
+			}
+			if err := checkStoredRawItemsFileReferences(ctx, fileStore, outputItems, &checkedFiles); err != nil {
+				return false, err
+			}
+		}
+		id = strings.TrimSpace(stored.Response.PreviousResponseID)
+	}
+	return true, nil
 }
 
 // replayTarget is the provider an expanded history is about to reach.
@@ -345,6 +403,8 @@ const maxPreviousResponseChain = 256
 // walk, leaving the history that is still available.
 func (s *translatedInferenceService) previousResponseHistory(ctx context.Context, store responsestore.Store, id string, target replayTarget) ([]json.RawMessage, error) {
 	var segments [][]json.RawMessage
+	fileStore := s.currentFileStore()
+	var checkedFiles fileRefCheckCache
 	seen := make(map[string]struct{})
 	for hop := 0; id != ""; hop++ {
 		if hop >= maxPreviousResponseChain {
@@ -388,6 +448,9 @@ func (s *translatedInferenceService) previousResponseHistory(ctx context.Context
 			for i, item := range segment {
 				segment[i] = withoutEncryptedReasoning(item)
 			}
+		}
+		if err := checkStoredRawItemsFileReferences(ctx, fileStore, segment, &checkedFiles); err != nil {
+			return nil, err
 		}
 		segments = append(segments, segment)
 		id = strings.TrimSpace(stored.Response.PreviousResponseID)

@@ -663,6 +663,8 @@ func TestModelCalls_FileReferencesFollowAccessScope(t *testing.T) {
 		{name: "member names in another case", token: scopeTokenBeta, path: "/v1/chat/completions", body: chat(`{"type":"file","FILE":{"File_Id":"file_alpha"}}`), want: http.StatusNotFound},
 		{name: "responses input file hidden", token: scopeTokenBeta, path: "/v1/responses", body: responses(`{"type":"input_file","file_id":"file_alpha"}`), want: http.StatusNotFound},
 		{name: "responses input image hidden", token: scopeTokenBeta, path: "/v1/responses", body: responses(`{"type":"input_image","file_id":"file_alpha"}`), want: http.StatusNotFound},
+		{name: "responses tool output file hidden", token: scopeTokenBeta, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":[{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file_id":"file_alpha"}]}]}`, want: http.StatusNotFound},
+		{name: "responses tool output own file", token: scopeTokenAlpha, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":[{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file_id":"file_alpha"}]}]}`, want: http.StatusOK},
 		{name: "responses own input file", token: scopeTokenAlpha, path: "/v1/responses", body: responses(`{"type":"input_file","file_id":"file_alpha"}`), want: http.StatusOK},
 		{name: "code interpreter container hidden", token: scopeTokenBeta, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":"run","tools":[{"type":"code_interpreter","container":{"type":"auto","file_ids":["file_alpha"]}}]}`, want: http.StatusNotFound},
 		{name: "shell environment hidden", token: scopeTokenBeta, path: "/v1/responses", body: `{"model":"gpt-4o-mini","input":"run","tools":[{"type":"shell","environment":{"type":"container_auto","file_ids":["file_alpha"]}}]}`, want: http.StatusNotFound},
@@ -750,4 +752,146 @@ func TestBatches_InputFileLinesFollowAccessScope(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResponses_ReplayedHistoryEnforcesCallerFileScope(t *testing.T) {
+	fileStore := filestore.NewMemoryStore()
+	require.NoError(t, fileStore.Upsert(context.Background(), &filestore.StoredFile{
+		ID: "file_alpha", ProviderType: "openai", UserPath: "/team/alpha",
+	}))
+	require.NoError(t, fileStore.Upsert(context.Background(), &filestore.StoredFile{
+		ID: "file_beta", ProviderType: "openai", UserPath: "/team/beta",
+	}))
+
+	toolItem := func(fileID string) json.RawMessage {
+		return json.RawMessage(`{"id":"fco_1","type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file_id":"` + fileID + `"}]}`)
+	}
+
+	convStore := conversationstore.NewMemoryStore()
+	require.NoError(t, convStore.Create(context.Background(), &conversationstore.StoredConversation{
+		Conversation: &core.Conversation{ID: "conv_own_file", Object: core.ConversationObject},
+		UserPath:     "/team/alpha",
+		Items:        []json.RawMessage{toolItem("file_alpha")},
+	}))
+	require.NoError(t, convStore.Create(context.Background(), &conversationstore.StoredConversation{
+		Conversation: &core.Conversation{ID: "conv_foreign_file", Object: core.ConversationObject},
+		UserPath:     "/team/alpha",
+		Items:        []json.RawMessage{toolItem("file_beta")},
+	}))
+
+	respStore := responsestore.NewMemoryStore(responsestore.WithUnboundedRetention())
+	require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+		Response:   &core.ResponsesResponse{ID: "resp_foreign_file", Object: "response", Provider: "mock", Status: "completed"},
+		Provider:   "mock",
+		UserPath:   "/team/alpha",
+		InputItems: []json.RawMessage{toolItem("file_beta")},
+	}))
+
+	provider := &mockProvider{
+		supportedModels: []string{"gpt-5-mini"},
+		providerTypes:   map[string]string{"gpt-5-mini": "mock"},
+		responsesResponse: &core.ResponsesResponse{
+			ID: "resp_next", Object: "response", Model: "gpt-5-mini", Status: "completed",
+		},
+	}
+	srv := scopedObjectServer(provider, &Config{
+		FileStore:         fileStore,
+		ConversationStore: convStore,
+		ResponseStore:     respStore,
+	})
+
+	rec := scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_own_file"}`)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_foreign_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"resp_foreign_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	// Global scope can continue the same history.
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenMaster,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_foreign_file"}`)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Replacing the file store after translatedInference initialization propagates.
+	emptyFiles := filestore.NewMemoryStore()
+	srv.handler.SetFileStore(emptyFiles)
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_own_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "late SetFileStore replacement must take effect")
+	srv.handler.SetFileStore(fileStore)
+
+	// An unverified ancestor (missing from local store) forces local expansion
+	// of the verified prefix instead of forwarding an opaque previous_response_id.
+	require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_unverified_ancestor", Object: "response", Provider: "mock", Status: "completed",
+			PreviousResponseID: "resp_expired_upstream",
+		},
+		Provider:   "mock",
+		UserPath:   "/team/alpha",
+		InputItems: []json.RawMessage{toolItem("file_alpha")},
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"resp_unverified_ancestor"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, provider.capturedResponsesReq)
+	assert.Empty(t, provider.capturedResponsesReq.PreviousResponseID, "opaque previous_response_id must not be forwarded when ancestry is incomplete")
+
+	// Chains exceeding maxPreviousResponseChain fail closed with 400 on native routes too.
+	prevID := "resp_chain_root"
+	for i := range maxPreviousResponseChain + 1 {
+		id := fmt.Sprintf("resp_chain_%d", i)
+		require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+			Response: &core.ResponsesResponse{
+				ID: id, Object: "response", Provider: "mock", Status: "completed",
+				PreviousResponseID: prevID,
+			},
+			Provider: "mock",
+			UserPath: "/team/alpha",
+		}))
+		prevID = id
+	}
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"`+prevID+`"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// An allowed untracked fileid:// prose mention in an earlier stored item must
+	// not suppress rejecting a structural file_id reference to the same untracked ID.
+	require.NoError(t, convStore.Create(context.Background(), &conversationstore.StoredConversation{
+		Conversation: &core.Conversation{ID: "conv_mention_then_ref", Object: core.ConversationObject},
+		UserPath:     "/team/alpha",
+		Items: []json.RawMessage{
+			json.RawMessage(`{"id":"msg_1","type":"message","role":"user","content":"what is fileid://file_untracked?"}`),
+			toolItem("file_untracked"),
+		},
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_mention_then_ref"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "prose mention must not whitelist structural file_id: %s", rec.Body.String())
+
+	// Native previous_response_id continuation checks stored Response.Output file references too.
+	require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_output_foreign_file", Object: "response", Provider: "mock", Status: "completed",
+			Output: []core.ResponsesOutputItem{{
+				ID:   "msg_out_1",
+				Type: "message",
+				Role: "assistant",
+				Content: []core.ResponsesContentItem{{
+					Type:   "input_file",
+					FileID: "file_beta",
+				}},
+			}},
+		},
+		Provider: "mock",
+		UserPath: "/team/alpha",
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"resp_output_foreign_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "foreign file in stored Response.Output must be rejected: %s", rec.Body.String())
 }

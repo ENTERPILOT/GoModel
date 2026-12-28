@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
 
 	"github.com/enterpilot/gomodel/internal/apiaccess"
@@ -77,21 +78,87 @@ func isSystemOneForm(req *http.Request, contentType string) bool {
 // is refused when the gateway tracks it outside scope; an ID it does not
 // track may be prose, and is left to the provider.
 func checkFileReferences(ctx context.Context, store filestore.Store, scope core.AccessScope, data []byte, what string) error {
+	var cache fileRefCheckCache
+	return checkFileReferencesSeen(ctx, store, scope, data, what, &cache)
+}
+
+// fileRefCheckCache deduplicates file-store reads across items and chained
+// history hops while keeping structural file references distinct from prose
+// mentions: verified[id] is true once scopedFile succeeds, and false when id
+// was only allowed as an untracked fileid:// prose mention.
+type fileRefCheckCache struct {
+	verified map[string]bool
+}
+
+func checkFileReferencesSeen(
+	ctx context.Context,
+	store filestore.Store,
+	scope core.AccessScope,
+	data []byte,
+	what string,
+	cache *fileRefCheckCache,
+) error {
 	refs, mentions, err := core.FileReferences(data)
 	if err != nil {
 		return core.NewInvalidRequestError("invalid JSON in "+what, err)
 	}
-	checked := make(map[string]struct{}, len(refs)+len(mentions))
-	for i, id := range append(refs, mentions...) {
-		id = strings.TrimSpace(id)
-		if _, done := checked[id]; done || id == "" {
-			continue
+	if len(refs)+len(mentions) == 0 {
+		return nil
+	}
+	if cache.verified == nil {
+		cache.verified = make(map[string]bool, len(refs)+len(mentions))
+	}
+	checkOne := func(rawID string, mention bool) error {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return nil
 		}
-		checked[id] = struct{}{}
-		if mention := i >= len(refs); mention && untrackedFile(ctx, store, id) {
-			continue
+		if verified, seen := cache.verified[id]; verified || (seen && mention) {
+			return nil
+		}
+		if mention && untrackedFile(ctx, store, id) {
+			cache.verified[id] = false
+			return nil
 		}
 		if _, err := scopedFile(ctx, store, scope, id); err != nil {
+			return err
+		}
+		cache.verified[id] = true
+		return nil
+	}
+	for _, id := range refs {
+		if err := checkOne(id, false); err != nil {
+			return err
+		}
+	}
+	for _, id := range mentions {
+		if err := checkOne(id, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkStoredRawItemsFileReferences enforces the caller's file scope on stored
+// conversation or previous-response items before they are replayed into an
+// active request, so continuing a shared or delegated conversation cannot
+// dereference files outside the caller's own scope. cache deduplicates file
+// lookups across items and chained hops when non-nil.
+func checkStoredRawItemsFileReferences(
+	ctx context.Context,
+	store filestore.Store,
+	items []json.RawMessage,
+	cache *fileRefCheckCache,
+) error {
+	scope := core.AccessScopeFromContext(ctx)
+	if scope.Global() || len(items) == 0 {
+		return nil
+	}
+	if cache == nil {
+		cache = &fileRefCheckCache{}
+	}
+	for _, raw := range items {
+		if err := checkFileReferencesSeen(ctx, store, scope, raw, "stored history", cache); err != nil {
 			return err
 		}
 	}

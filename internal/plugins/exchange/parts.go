@@ -2,7 +2,6 @@ package exchange
 
 import (
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"maps"
 	"strings"
@@ -104,10 +103,7 @@ func contentPartFromPart(p pluginapi.Part) (core.ContentPart, error) {
 	case pluginapi.PartText:
 		return core.ContentPart{Type: "text", Text: p.Text}, nil
 	case pluginapi.PartImage:
-		url := p.URL
-		if url == "" && len(p.Data) > 0 {
-			url = "data:" + p.MediaType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
-		}
+		url := imagePartURL(p)
 		if url == "" {
 			return core.ContentPart{}, fmt.Errorf("exchange: image part has neither URL nor data")
 		}
@@ -178,35 +174,75 @@ func rewriteChatContent(original any, originalNull bool, parts []pluginapi.Part)
 		return content, false, err
 	}
 	out := cloneAnySlice(items)
-	for i, item := range out {
-		m, isMap := item.(map[string]any)
-		switch parts[i].Kind {
+	if len(out) != len(parts) {
+		content, err = chatContentFromParts(parts)
+		return content, false, err
+	}
+	for i, part := range parts {
+		m, isMap := out[i].(map[string]any)
+		switch part.Kind {
 		case pluginapi.PartText:
-			if !isMap || !isChatTextType(m["type"]) {
-				return nil, false, fmt.Errorf("exchange: content part %d is not a text part", i)
+			if isMap && isChatTextType(m["type"]) {
+				m["text"] = part.Text
+				continue
 			}
-			m["text"] = parts[i].Text
 		case pluginapi.PartImage:
 			// Nested maps are shared with the caller's request, so the
 			// edited one is copied before its payload member changes.
-			if isMap && parts[i].URL != "" {
-				if image, ok := m["image_url"].(map[string]any); ok && image["url"] != parts[i].URL {
-					image = maps.Clone(image)
-					image["url"] = parts[i].URL
-					delete(image, "media_type")
-					m["image_url"] = image
+			url := imagePartURL(part)
+			if isMap && url != "" {
+				if image, ok := m["image_url"].(map[string]any); ok {
+					if image["url"] != url {
+						image = maps.Clone(image)
+						image["url"] = url
+						delete(image, "media_type")
+						m["image_url"] = image
+					}
+					continue
 				}
 			}
 		case pluginapi.PartAudio:
-			if isMap && len(parts[i].Data) > 0 {
-				format := strings.TrimPrefix(parts[i].MediaType, "audio/")
-				if audio, ok := m["input_audio"].(map[string]any); ok && (audio["data"] != string(parts[i].Data) || audio["format"] != format) {
-					audio = maps.Clone(audio)
-					audio["data"] = string(parts[i].Data)
-					audio["format"] = format
-					m["input_audio"] = audio
+			if isMap && len(part.Data) > 0 {
+				format := strings.TrimPrefix(part.MediaType, "audio/")
+				if audio, ok := m["input_audio"].(map[string]any); ok {
+					if audio["data"] != string(part.Data) || audio["format"] != format {
+						audio = maps.Clone(audio)
+						audio["data"] = string(part.Data)
+						audio["format"] = format
+						m["input_audio"] = audio
+					}
+					continue
 				}
 			}
+		case pluginapi.PartOpaque:
+			if len(part.Raw) > 0 {
+				var decoded any
+				if err := json.Unmarshal(part.Raw, &decoded); err == nil {
+					out[i] = decoded
+					continue
+				}
+			}
+		}
+		if len(out) == 1 && part.Kind == pluginapi.PartText {
+			return part.Text, false, nil
+		}
+		cp, err := contentPartFromPart(part)
+		if err != nil {
+			return nil, false, err
+		}
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			return nil, false, err
+		}
+		var encoded map[string]any
+		if err := json.Unmarshal(raw, &encoded); err != nil {
+			return nil, false, err
+		}
+		out[i] = encoded
+	}
+	if len(out) == 1 && parts[0].Kind == pluginapi.PartText {
+		if m, ok := out[0].(map[string]any); ok && len(m) == 2 && isChatTextType(m["type"]) {
+			return parts[0].Text, false, nil
 		}
 	}
 	return out, false, nil
@@ -221,24 +257,39 @@ func rewriteContentParts(orig []core.ContentPart, parts []pluginapi.Part) (any, 
 	for i, part := range parts {
 		switch part.Kind {
 		case pluginapi.PartText:
-			if out[i].Type != "text" && out[i].Type != "input_text" {
-				return nil, false, fmt.Errorf("exchange: content part %d is not a text part", i)
+			if out[i].Type == "text" || out[i].Type == "input_text" {
+				out[i].Text = part.Text
+				continue
 			}
-			out[i].Text = part.Text
 		case pluginapi.PartImage:
 			// A replaced payload (Prompt.SetMedia) arrives as a data URI;
 			// the wire part keeps its other members, such as detail.
-			if image := out[i].ImageURL; image != nil && part.URL != "" && image.URL != part.URL {
-				image.URL = part.URL
-				image.MediaType = ""
+			url := imagePartURL(part)
+			if image := out[i].ImageURL; image != nil && url != "" {
+				if image.URL != url {
+					image.URL = url
+					image.MediaType = ""
+				}
+				continue
 			}
 		case pluginapi.PartAudio:
 			format := strings.TrimPrefix(part.MediaType, "audio/")
-			if audio := out[i].InputAudio; audio != nil && len(part.Data) > 0 && (audio.Data != string(part.Data) || audio.Format != format) {
-				audio.Data = string(part.Data)
-				audio.Format = format
+			if audio := out[i].InputAudio; audio != nil && len(part.Data) > 0 {
+				if audio.Data != string(part.Data) || audio.Format != format {
+					audio.Data = string(part.Data)
+					audio.Format = format
+				}
+				continue
 			}
 		}
+		cp, err := contentPartFromPart(part)
+		if err != nil {
+			return nil, false, err
+		}
+		out[i] = cp
+	}
+	if len(out) == 1 && out[0].Type == "text" && out[0].ExtraFields.IsEmpty() && orig[0].Type != "text" && orig[0].Type != "input_text" {
+		return out[0].Text, false, nil
 	}
 	return out, false, nil
 }

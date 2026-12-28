@@ -482,17 +482,18 @@ func geminiPartsFromToolMessage(msg core.Message, functionName string) ([]gemini
 		},
 	}}
 
-	// A function response carries only JSON, so images follow it as parts of
-	// the same turn.
+	// A function response carries only JSON, so media and inline files follow it
+	// as parts of the same turn; unsupported file references fail via
+	// geminiPartsFromContentParts rather than being silently dropped.
 	parts, _ := core.NormalizeContentParts(msg.Content)
-	images := slices.DeleteFunc(slices.Clone(parts), func(part core.ContentPart) bool {
-		return part.Type != "image_url" && part.Type != "input_image"
+	nonText := slices.DeleteFunc(slices.Clone(parts), func(part core.ContentPart) bool {
+		return part.Type == "text" || part.Type == "input_text"
 	})
-	imageParts, err := geminiPartsFromContentParts(images)
+	mediaParts, err := geminiPartsFromContentParts(nonText)
 	if err != nil {
 		return nil, err
 	}
-	return append(out, imageParts...), nil
+	return append(out, mediaParts...), nil
 }
 
 func geminiToolResponsePayload(content string) (json.RawMessage, error) {
