@@ -138,25 +138,43 @@ func partFromBlock(m map[string]any) pluginapi.Part {
 	case "input_image":
 		part := opaquePart(m)
 		part.Kind = pluginapi.PartImage
-		switch img := m["image_url"].(type) {
-		case string:
-			part.URL = img
-		case map[string]any:
-			part.URL, _ = img["url"].(string)
-		}
+		part.URL = blockImageURL(m)
 		part.MediaType = dataURIMediaType(part.URL)
 		return part
 	case "input_file":
 		part := opaquePart(m)
 		part.Kind = pluginapi.PartFile
-		part.URL, _ = m["file_url"].(string)
-		if data, ok := m["file_data"].(string); ok {
-			part.Data = []byte(data)
+		rawURL, rawData := blockFileFields(m)
+		part.URL = rawURL
+		if rawData != "" {
+			part.Data = []byte(rawData)
 		}
 		return part
 	default:
 		return opaquePart(m)
 	}
+}
+
+func blockImageURL(m map[string]any) string {
+	switch img := m["image_url"].(type) {
+	case string:
+		return img
+	case map[string]any:
+		url, _ := img["url"].(string)
+		return url
+	default:
+		return ""
+	}
+}
+
+func blockFileFields(m map[string]any) (fileURL, fileData string) {
+	fileMap := m
+	if nested, ok := m["file"].(map[string]any); ok {
+		fileMap = nested
+	}
+	fileURL, _ = fileMap["file_url"].(string)
+	fileData, _ = fileMap["file_data"].(string)
+	return fileURL, fileData
 }
 
 // inputItem is one entry of the applied input list: the element to emit and,

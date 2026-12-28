@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -156,11 +157,21 @@ func toolResponseText(content any) string {
 	case nil:
 		return ""
 	case string:
+		if isDataURI(typed) {
+			return "[redacted]"
+		}
+		if trimmed := strings.TrimSpace(typed); (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && hasDataSchemeCaseFold([]byte(trimmed)) {
+			return redactEncodedDataURIs([]byte(typed))
+		}
 		return typed
-	case []core.ContentPart, []map[string]any:
+	case []core.ContentPart:
 		return core.ExtractTextContent(typed)
+	case []map[string]any:
+		if isTelemetryContentPartMaps(typed) {
+			return core.ExtractTextContent(typed)
+		}
 	case []any:
-		if core.IsResponsesToolOutputParts(typed) {
+		if isTelemetryContentParts(typed) {
 			return core.ExtractTextContent(typed)
 		}
 	}
@@ -171,7 +182,118 @@ func toolResponseText(content any) string {
 	if err != nil {
 		return ""
 	}
-	return string(encoded)
+	return redactEncodedDataURIs(encoded)
+}
+
+func isTelemetryContentParts(parts []any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, raw := range parts {
+		m, ok := raw.(map[string]any)
+		if !ok || !isTelemetryContentPartType(m["type"]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTelemetryContentPartMaps(parts []map[string]any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, m := range parts {
+		if !isTelemetryContentPartType(m["type"]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTelemetryContentPartType(v any) bool {
+	t, _ := v.(string)
+	switch t {
+	case "text", "input_text", "output_text", "refusal",
+		"image_url", "input_image", "file", "input_file",
+		"input_audio", "video_url":
+		return true
+	default:
+		return false
+	}
+}
+
+func redactEncodedDataURIs(encoded []byte) string {
+	if !hasDataSchemeCaseFold(encoded) {
+		return string(encoded)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return string(encoded)
+	}
+	sanitized, changed := scrubDataURIValues(decoded)
+	if !changed {
+		return string(encoded)
+	}
+	reencoded, err := json.Marshal(sanitized)
+	if err != nil {
+		return ""
+	}
+	return string(reencoded)
+}
+
+func hasDataSchemeCaseFold(b []byte) bool {
+	for i := 0; i+len("data:") <= len(b); i++ {
+		if (b[i]|0x20) == 'd' &&
+			(b[i+1]|0x20) == 'a' &&
+			(b[i+2]|0x20) == 't' &&
+			(b[i+3]|0x20) == 'a' &&
+			b[i+4] == ':' {
+			return true
+		}
+	}
+	return false
+}
+
+func scrubDataURIValues(v any) (any, bool) {
+	switch typed := v.(type) {
+	case string:
+		if isDataURI(typed) {
+			return "[redacted]", true
+		}
+		return typed, false
+	case []any:
+		changed := false
+		for i, elem := range typed {
+			next, c := scrubDataURIValues(elem)
+			if c {
+				typed[i] = next
+				changed = true
+			}
+		}
+		return typed, changed
+	case map[string]any:
+		changed := false
+		for k, val := range typed {
+			next, c := scrubDataURIValues(val)
+			if c {
+				typed[k] = next
+				changed = true
+			}
+		}
+		return typed, changed
+	default:
+		return v, false
+	}
+}
+
+func isDataURI(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) < len("data:,") || !strings.EqualFold(trimmed[:len("data:")], "data:") {
+		return false
+	}
+	return strings.Contains(trimmed[len("data:"):], ",")
 }
 
 func chatOutputMessages(choices []core.Choice) []genAIMessage {

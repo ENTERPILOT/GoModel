@@ -245,7 +245,7 @@ func (s *translatedInferenceService) checkPreviousResponseChainFiles(ctx context
 		return true, nil
 	}
 	fileStore := s.currentFileStore()
-	checkedFiles := make(map[string]struct{})
+	var checkedFiles fileRefCheckCache
 	seen := make(map[string]struct{})
 	for hop := 0; id != ""; hop++ {
 		if hop >= maxPreviousResponseChain {
@@ -266,8 +266,21 @@ func (s *translatedInferenceService) checkPreviousResponseChainFiles(ctx context
 		if stored == nil || stored.Response == nil || !scope.Allows(stored.UserPath) {
 			return false, nil
 		}
-		if err := checkStoredRawItemsFileReferences(ctx, fileStore, stored.InputItems, checkedFiles); err != nil {
+		if err := checkStoredRawItemsFileReferences(ctx, fileStore, stored.InputItems, &checkedFiles); err != nil {
 			return false, err
+		}
+		if len(stored.Response.Output) > 0 {
+			outputItems := make([]json.RawMessage, 0, len(stored.Response.Output))
+			for _, item := range stored.Response.Output {
+				raw, err := json.Marshal(item)
+				if err != nil {
+					return false, core.NewProviderError("response_store", http.StatusInternalServerError, "stored response output is not serializable", err)
+				}
+				outputItems = append(outputItems, raw)
+			}
+			if err := checkStoredRawItemsFileReferences(ctx, fileStore, outputItems, &checkedFiles); err != nil {
+				return false, err
+			}
 		}
 		id = strings.TrimSpace(stored.Response.PreviousResponseID)
 	}
@@ -391,7 +404,7 @@ const maxPreviousResponseChain = 256
 func (s *translatedInferenceService) previousResponseHistory(ctx context.Context, store responsestore.Store, id string, target replayTarget) ([]json.RawMessage, error) {
 	var segments [][]json.RawMessage
 	fileStore := s.currentFileStore()
-	checkedFiles := make(map[string]struct{})
+	var checkedFiles fileRefCheckCache
 	seen := make(map[string]struct{})
 	for hop := 0; id != ""; hop++ {
 		if hop >= maxPreviousResponseChain {
@@ -436,7 +449,7 @@ func (s *translatedInferenceService) previousResponseHistory(ctx context.Context
 				segment[i] = withoutEncryptedReasoning(item)
 			}
 		}
-		if err := checkStoredRawItemsFileReferences(ctx, fileStore, segment, checkedFiles); err != nil {
+		if err := checkStoredRawItemsFileReferences(ctx, fileStore, segment, &checkedFiles); err != nil {
 			return nil, err
 		}
 		segments = append(segments, segment)

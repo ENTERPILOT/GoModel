@@ -158,7 +158,31 @@ function ensureResponsesInputElementSchema() {
       },
     };
   }
+  const contentSchema = {
+    description: "Can be string or []ContentPart",
+    oneOf: [
+      { type: "string" },
+      {
+        type: "array",
+        items: { $ref: "#/components/schemas/core.ContentPart" },
+      },
+    ],
+  };
+  const outputSchema = {
+    description: 'Function call output fields (type="function_call_output") - CallID shared above',
+    oneOf: [
+      { type: "string" },
+      {
+        type: "array",
+        items: { $ref: "#/components/schemas/core.ResponsesToolOutputPart" },
+      },
+    ],
+  };
   if (schemas["core.ResponsesInputElement"]) {
+    schemas["core.ResponsesInputElement"].properties ??= {};
+    schemas["core.ResponsesInputElement"].properties.content = contentSchema;
+    schemas["core.ResponsesInputElement"].properties.output = outputSchema;
+    schemas["core.ResponsesInputElement"].properties.extra_content ??= freeFormObjectSchema();
     return;
   }
   schemas["core.ResponsesInputElement"] = {
@@ -170,27 +194,9 @@ function ensureResponsesInputElementSchema() {
         type: "string",
       },
       extra_content: freeFormObjectSchema(),
-      content: {
-        description: "Can be string or []ContentPart",
-        oneOf: [
-          { type: "string" },
-          {
-            type: "array",
-            items: { $ref: "#/components/schemas/core.ContentPart" },
-          },
-        ],
-      },
+      content: contentSchema,
       name: { type: "string" },
-      output: {
-        description: 'Function call output fields (type="function_call_output") - CallID shared above',
-        oneOf: [
-          { type: "string" },
-          {
-            type: "array",
-            items: { $ref: "#/components/schemas/core.ResponsesToolOutputPart" },
-          },
-        ],
-      },
+      output: outputSchema,
       role: {
         description: 'Message fields (type="" or "message")',
         type: "string",

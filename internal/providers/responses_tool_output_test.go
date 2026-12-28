@@ -137,3 +137,32 @@ func TestCloneResponsesContentPart_ClonesFilePayload(t *testing.T) {
 	cloned.File.Filename = "b.pdf"
 	assert.Equal(t, "a.pdf", orig.File.Filename)
 }
+
+func BenchmarkConvertResponsesInputToMessages_ToolOutputParts(b *testing.B) {
+	var req core.ResponsesRequest
+	payload := []byte(`{
+		"model":"gpt-5-mini",
+		"input":[
+			{"type":"message","role":"user","content":"inspect screenshot"},
+			{"type":"function_call","call_id":"call_1","name":"take_screenshot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"Captured viewport."},
+				{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB","detail":"high"}
+			]}
+		]
+	}`)
+	if err := json.Unmarshal(payload, &req); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		msgs, err := ConvertResponsesInputToMessages(req.Input)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(msgs) != 3 {
+			b.Fatalf("len(msgs) = %d, want 3", len(msgs))
+		}
+	}
+}

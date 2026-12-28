@@ -859,4 +859,39 @@ func TestResponses_ReplayedHistoryEnforcesCallerFileScope(t *testing.T) {
 	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
 		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"`+prevID+`"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// An allowed untracked fileid:// prose mention in an earlier stored item must
+	// not suppress rejecting a structural file_id reference to the same untracked ID.
+	require.NoError(t, convStore.Create(context.Background(), &conversationstore.StoredConversation{
+		Conversation: &core.Conversation{ID: "conv_mention_then_ref", Object: core.ConversationObject},
+		UserPath:     "/team/alpha",
+		Items: []json.RawMessage{
+			json.RawMessage(`{"id":"msg_1","type":"message","role":"user","content":"what is fileid://file_untracked?"}`),
+			toolItem("file_untracked"),
+		},
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","conversation":"conv_mention_then_ref"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "prose mention must not whitelist structural file_id: %s", rec.Body.String())
+
+	// Native previous_response_id continuation checks stored Response.Output file references too.
+	require.NoError(t, respStore.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_output_foreign_file", Object: "response", Provider: "mock", Status: "completed",
+			Output: []core.ResponsesOutputItem{{
+				ID:   "msg_out_1",
+				Type: "message",
+				Role: "assistant",
+				Content: []core.ResponsesContentItem{{
+					Type:   "input_file",
+					FileID: "file_beta",
+				}},
+			}},
+		},
+		Provider: "mock",
+		UserPath: "/team/alpha",
+	}))
+	rec = scopedRequest(t, srv, http.MethodPost, "/v1/responses", scopeTokenAlpha,
+		`{"model":"gpt-5-mini","input":"continue","previous_response_id":"resp_output_foreign_file"}`)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "foreign file in stored Response.Output must be rejected: %s", rec.Body.String())
 }

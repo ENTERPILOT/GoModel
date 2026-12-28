@@ -56,8 +56,24 @@ func responsesInputItemsSlice(input any) []any {
 // before any namespace alias is allocated, so flattened namespace members
 // receive a collision suffix instead of shadowing genuine flat functions.
 func reserveResponsesFlatFunctionNames(input any, toolNames *ResponsesToolNameMap) {
-	for _, item := range responsesInputItemsSlice(input) {
-		reserveResponsesFlatFunctionName(item, toolNames)
+	switch in := input.(type) {
+	case []core.ResponsesInputElement:
+		for i := range in {
+			if in[i].Type == "function_call" && strings.TrimSpace(in[i].Namespace) == "" {
+				toolNames.reserveFlat(in[i].Name)
+			}
+		}
+	case []map[string]any:
+		for _, item := range in {
+			if itemType, _ := item["type"].(string); itemType == "function_call" && trimmedString(item, "namespace") == "" {
+				name, _ := item["name"].(string)
+				toolNames.reserveFlat(name)
+			}
+		}
+	case []any:
+		for _, item := range in {
+			reserveResponsesFlatFunctionName(item, toolNames)
+		}
 	}
 }
 
@@ -536,9 +552,8 @@ func responsesToolOutputContent(output any) (core.MessageContent, error) {
 			}
 		}
 	case []map[string]any:
-		parts := responsesInputItemsSlice(typed)
-		if core.IsResponsesToolOutputParts(parts) {
-			if content, ok := ConvertResponsesContentToChatContent(parts); ok {
+		if isResponsesToolOutputPartMaps(typed) {
+			if content, ok := ConvertResponsesContentToChatContent(typed); ok {
 				return content, nil
 			}
 		}
@@ -550,6 +565,21 @@ func responsesToolOutputContent(output any) (core.MessageContent, error) {
 		}
 	}
 	return stringifyResponsesInputValueWithError(output)
+}
+
+func isResponsesToolOutputPartMaps(parts []map[string]any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, partMap := range parts {
+		partType, _ := partMap["type"].(string)
+		switch partType {
+		case "input_text", "input_image", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func isTypedResponsesToolOutputParts(parts []core.ContentPart) bool {

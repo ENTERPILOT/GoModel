@@ -1,6 +1,8 @@
 package exchange
 
 import (
+	"bytes"
+	stdjson "encoding/json"
 	"fmt"
 	"maps"
 
@@ -99,8 +101,11 @@ func rewriteBlocks(blocks []any, role pluginapi.Role, parts []pluginapi.Part) ([
 }
 
 func rewriteBlock(orig any, role pluginapi.Role, part pluginapi.Part, index int) (any, error) {
-	if len(part.Raw) > 0 && part.Kind != pluginapi.PartText {
-		return orig, nil
+	if rawPartUnmodified(part) {
+		if rawMatchesBlock(part.Raw, orig) {
+			return orig, nil
+		}
+		return decodeRawBlock(part.Raw, index)
 	}
 	m, isMap := orig.(map[string]any)
 	switch part.Kind {
@@ -127,6 +132,7 @@ func rewriteBlock(orig any, role pluginapi.Role, part pluginapi.Part, index int)
 		}
 	case pluginapi.PartFile:
 		if isMap && m["type"] == "input_file" && (part.URL != "" || len(part.Data) > 0) {
+			delete(m, "file")
 			delete(m, "file_id")
 			delete(m, "file_url")
 			delete(m, "file_data")
@@ -134,7 +140,11 @@ func rewriteBlock(orig any, role pluginapi.Role, part pluginapi.Part, index int)
 				m["file_url"] = part.URL
 			}
 			if len(part.Data) > 0 {
-				m["file_data"] = string(part.Data)
+				data := string(part.Data)
+				m["file_data"] = data
+				if fn, _ := m["filename"].(string); fn == "" {
+					m["filename"] = core.DefaultFilename(data)
+				}
 			}
 			return m, nil
 		}
@@ -161,12 +171,8 @@ func blockFromPart(role pluginapi.Role, part pluginapi.Part, index int) (any, er
 	if role == pluginapi.RoleAssistant {
 		textType = "output_text"
 	}
-	if len(part.Raw) > 0 && part.Kind != pluginapi.PartText {
-		var block any
-		if err := json.Unmarshal(part.Raw, &block); err != nil {
-			return nil, fmt.Errorf("exchange: part %d has invalid raw JSON: %w", index, err)
-		}
-		return block, nil
+	if rawPartUnmodified(part) {
+		return decodeRawBlock(part.Raw, index)
 	}
 	switch part.Kind {
 	case pluginapi.PartText:
@@ -181,12 +187,61 @@ func blockFromPart(role pluginapi.Role, part pluginapi.Part, index int) (any, er
 			block["file_url"] = part.URL
 		}
 		if len(part.Data) > 0 {
-			block["file_data"] = string(part.Data)
+			data := string(part.Data)
+			block["file_data"] = data
+			block["filename"] = core.DefaultFilename(data)
 		}
 		return block, nil
 	default:
 		return nil, fmt.Errorf("exchange: part kind %q is not supported in responses content", part.Kind)
 	}
+}
+
+// rawPartUnmodified reports whether part carries an unedited Raw wire block.
+// If a caller mutated typed fields on a decoded image or file part without
+// clearing Raw, typed fields take precedence so the edit is honored.
+func rawPartUnmodified(part pluginapi.Part) bool {
+	if len(part.Raw) == 0 || part.Kind == pluginapi.PartText || part.Kind == pluginapi.PartRefusal {
+		return false
+	}
+	switch part.Kind {
+	case pluginapi.PartImage:
+		if len(part.Data) > 0 {
+			return false
+		}
+		var m map[string]any
+		if json.Unmarshal(part.Raw, &m) != nil {
+			return true
+		}
+		return part.URL == blockImageURL(m)
+	case pluginapi.PartFile:
+		var m map[string]any
+		if json.Unmarshal(part.Raw, &m) != nil {
+			return true
+		}
+		rawURL, rawData := blockFileFields(m)
+		return part.URL == rawURL && string(part.Data) == rawData
+	default:
+		return true
+	}
+}
+
+func rawMatchesBlock(raw json.RawMessage, orig any) bool {
+	encoded, err := json.Marshal(orig)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(bytes.TrimSpace(raw), encoded)
+}
+
+func decodeRawBlock(raw json.RawMessage, index int) (any, error) {
+	decoder := stdjson.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var block any
+	if err := decoder.Decode(&block); err != nil {
+		return nil, fmt.Errorf("exchange: part %d has invalid raw JSON: %w", index, err)
+	}
+	return block, nil
 }
 
 // encodeResponsesElements encodes a message a plugin inserted. A message

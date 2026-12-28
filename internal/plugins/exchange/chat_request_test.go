@@ -483,4 +483,30 @@ func TestChatSetToolResultPreservesUntouchedImageMetadata(t *testing.T) {
 		require.NotNil(t, gotParts[1].ImageURL)
 		assert.Equal(t, "high", gotParts[1].ImageURL.Detail)
 	}
+
+	// Single-item opaque or image chat content replaced with an empty text part collapses to "".
+	content, isNull, err := rewriteChatContent(
+		[]any{map[string]any{"type": "custom_widget", "payload": "x"}},
+		false,
+		[]pluginapi.Part{{Kind: pluginapi.PartText, Text: ""}},
+	)
+	require.NoError(t, err)
+	assert.False(t, isNull)
+	require.IsType(t, "", content)
+	assert.Empty(t, content)
+
+	singleImgReq := &core.ChatRequest{Model: "m", Messages: []core.Message{
+		{
+			Role:       "tool",
+			ToolCallID: "call_img",
+			Content:    []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://x/1.png"}}},
+		},
+	}}
+	pSingle, err := FromChatRequest(singleImgReq)
+	require.NoError(t, err)
+	require.NoError(t, pSingle.SetToolResult("m0", "call_img", []pluginapi.Part{{Kind: pluginapi.PartText, Text: ""}}))
+	appliedSingle, err := ApplyToChatRequest(singleImgReq, pSingle)
+	require.NoError(t, err)
+	require.IsType(t, "", appliedSingle.Messages[0].Content)
+	assert.Empty(t, appliedSingle.Messages[0].Content)
 }

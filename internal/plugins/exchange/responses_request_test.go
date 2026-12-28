@@ -516,5 +516,67 @@ func TestResponsesStructuredToolOutputEdits(t *testing.T) {
 		refs, _, err := core.FileReferences(encoded2)
 		require.NoError(t, err)
 		assert.Empty(t, refs, "replaced file and image blocks must not retain original file_id: %s", encoded2)
+
+		// Replacing an input_file that had no filename derives DefaultFilename for inline file_data.
+		namelessFileReq := decodeResponses(t, `{
+			"model":"gpt-5",
+			"input":[{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file_id":"file_orig"}]}]
+		}`)
+		p3, err := FromResponsesRequest(namelessFileReq)
+		require.NoError(t, err)
+		require.NoError(t, p3.SetToolResult("m0", "call_1", []pluginapi.Part{
+			{Kind: pluginapi.PartFile, Data: []byte("data:application/pdf;base64,U0FGRQ==")},
+		}))
+		applied3, err := ApplyToResponsesRequest(namelessFileReq, p3)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[{"type":"input_file","file_data":"data:application/pdf;base64,U0FGRQ==","filename":"document.pdf"}]
+		}`, string(mustJSON(t, applied3.Input.([]core.ResponsesInputElement)[0])))
+
+		// Replacing an input_file carrying a nested file object clears the nested file too.
+		nestedFileReq := decodeResponses(t, `{
+			"model":"gpt-5",
+			"input":[{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file":{"file_id":"file_nested_orig"}}]}]
+		}`)
+		p4, err := FromResponsesRequest(nestedFileReq)
+		require.NoError(t, err)
+		require.NoError(t, p4.SetToolResult("m0", "call_1", []pluginapi.Part{
+			{Kind: pluginapi.PartFile, Data: []byte("data:text/plain;base64,U0FGRQ==")},
+		}))
+		applied4, err := ApplyToResponsesRequest(nestedFileReq, p4)
+		require.NoError(t, err)
+		encoded4 := mustJSON(t, applied4.Input.([]core.ResponsesInputElement)[0])
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[{"type":"input_file","file_data":"data:text/plain;base64,U0FGRQ==","filename":"document.txt"}]
+		}`, string(encoded4))
+
+		// Reordering or duplicating Raw-backed parts in an equal-length SetToolResult
+		// emits the moved parts rather than leaving the old block at that index.
+		twoImagesReq := decodeResponses(t, `{
+			"model":"gpt-5",
+			"input":[{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_image","image_url":"https://x/unsafe.png","detail":"low"},
+				{"type":"input_image","image_url":"https://x/safe.png","detail":"high"}
+			]}]
+		}`)
+		p5, err := FromResponsesRequest(twoImagesReq)
+		require.NoError(t, err)
+		imgParts := p5.Messages[0].Parts[0].ToolResult.Parts
+		require.Len(t, imgParts, 2)
+		require.NoError(t, p5.SetToolResult("m0", "call_1", []pluginapi.Part{imgParts[1], imgParts[1]}))
+		applied5, err := ApplyToResponsesRequest(twoImagesReq, p5)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[
+				{"type":"input_image","image_url":"https://x/safe.png","detail":"high"},
+				{"type":"input_image","image_url":"https://x/safe.png","detail":"high"}
+			]
+		}`, string(mustJSON(t, applied5.Input.([]core.ResponsesInputElement)[0])))
 	})
 }

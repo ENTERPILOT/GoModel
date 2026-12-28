@@ -1049,6 +1049,7 @@ func TestResponsesInputElementMarshalJSON_FunctionCallOutputNilAndTypedParts(t *
 			{Type: "text", Text: "ok"},
 			{Type: "image_url", ImageURL: &ImageURLContent{URL: "https://example.com/a.png", Detail: "low"}},
 			{Type: "file", File: &FileContent{FileID: "file_123", Filename: "a.pdf"}},
+			{Type: "file", File: &FileContent{FileData: "data:application/pdf;base64,JVBERi0="}},
 		},
 	}
 	encoded, err = json.Marshal(typed)
@@ -1059,7 +1060,8 @@ func TestResponsesInputElementMarshalJSON_FunctionCallOutputNilAndTypedParts(t *
 		"output":[
 			{"type":"input_text","text":"ok"},
 			{"type":"input_image","image_url":"https://example.com/a.png","detail":"low"},
-			{"type":"input_file","file_id":"file_123","filename":"a.pdf"}
+			{"type":"input_file","file_id":"file_123","filename":"a.pdf"},
+			{"type":"input_file","file_data":"data:application/pdf;base64,JVBERi0=","filename":"document.pdf"}
 		]
 	}`, string(encoded))
 

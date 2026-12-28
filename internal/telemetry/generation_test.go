@@ -314,6 +314,27 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_obj","response":"{\"count\":2}"}]}]`,
 		},
 		{
+			name: "responses Go-constructed non-part tool output redacts embedded data URLs",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_data", Output: map[string]any{
+					"count":      1,
+					"screenshot": "data:image/png;base64,iVBORw0KGgo=",
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_data","response":"{\"count\":1,\"screenshot\":\"[redacted]\"}"}]}]`,
+		},
+		{
+			name: "chat Go-constructed media-only interface slice tool result omits binary payload",
+			outcome: core.GenerationOutcome{Request: &core.ChatRequest{Messages: []core.Message{
+				{Role: "tool", ToolCallID: "call_chat_img", Content: []any{
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_chat_img"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},

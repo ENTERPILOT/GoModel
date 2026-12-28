@@ -178,18 +178,22 @@ func rewriteChatContent(original any, originalNull bool, parts []pluginapi.Part)
 		return content, false, err
 	}
 	out := cloneAnySlice(items)
-	for i, item := range out {
-		m, isMap := item.(map[string]any)
-		switch parts[i].Kind {
+	if len(out) != len(parts) {
+		content, err = chatContentFromParts(parts)
+		return content, false, err
+	}
+	for i, part := range parts {
+		m, isMap := out[i].(map[string]any)
+		switch part.Kind {
 		case pluginapi.PartText:
 			if isMap && isChatTextType(m["type"]) {
-				m["text"] = parts[i].Text
+				m["text"] = part.Text
 				continue
 			}
 		case pluginapi.PartImage:
 			// Nested maps are shared with the caller's request, so the
 			// edited one is copied before its payload member changes.
-			url := imagePartURL(parts[i])
+			url := imagePartURL(part)
 			if isMap && url != "" {
 				if image, ok := m["image_url"].(map[string]any); ok {
 					if image["url"] != url {
@@ -202,12 +206,12 @@ func rewriteChatContent(original any, originalNull bool, parts []pluginapi.Part)
 				}
 			}
 		case pluginapi.PartAudio:
-			if isMap && len(parts[i].Data) > 0 {
-				format := strings.TrimPrefix(parts[i].MediaType, "audio/")
+			if isMap && len(part.Data) > 0 {
+				format := strings.TrimPrefix(part.MediaType, "audio/")
 				if audio, ok := m["input_audio"].(map[string]any); ok {
-					if audio["data"] != string(parts[i].Data) || audio["format"] != format {
+					if audio["data"] != string(part.Data) || audio["format"] != format {
 						audio = maps.Clone(audio)
-						audio["data"] = string(parts[i].Data)
+						audio["data"] = string(part.Data)
 						audio["format"] = format
 						m["input_audio"] = audio
 					}
@@ -215,15 +219,18 @@ func rewriteChatContent(original any, originalNull bool, parts []pluginapi.Part)
 				}
 			}
 		case pluginapi.PartOpaque:
-			if len(parts[i].Raw) > 0 {
+			if len(part.Raw) > 0 {
 				var decoded any
-				if err := json.Unmarshal(parts[i].Raw, &decoded); err == nil {
+				if err := json.Unmarshal(part.Raw, &decoded); err == nil {
 					out[i] = decoded
 					continue
 				}
 			}
 		}
-		cp, err := contentPartFromPart(parts[i])
+		if len(out) == 1 && part.Kind == pluginapi.PartText {
+			return part.Text, false, nil
+		}
+		cp, err := contentPartFromPart(part)
 		if err != nil {
 			return nil, false, err
 		}
