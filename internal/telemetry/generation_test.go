@@ -364,6 +364,14 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_mixed","response":"{\"image\":\"[redacted]\"} OCR says hello"}]}]`,
 		},
 		{
+			name: "responses inline data URL containing parentheses consumes complete URI token",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_parens", Output: `prefix data:text/plain,alpha)omega suffix`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_parens","response":"prefix [redacted] suffix"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},

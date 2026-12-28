@@ -367,7 +367,7 @@ func isDataURI(s string) bool {
 	if len(trimmed) < len("data:,") || !strings.EqualFold(trimmed[:len("data:")], "data:") {
 		return false
 	}
-	if strings.ContainsAny(trimmed, " \t\r\n\"'") {
+	if strings.ContainsAny(trimmed, " \t\r\n\"'\\") {
 		return false
 	}
 	return strings.Contains(trimmed[len("data:"):], ",")
@@ -416,7 +416,7 @@ func isASCIIAlphaNum(c byte) bool {
 
 func isDataURIDelimiter(c byte) bool {
 	switch c {
-	case ' ', '\t', '\r', '\n', '"', '\'', '\\', ')', ']', '}', '>':
+	case ' ', '\t', '\r', '\n', '"', '\'', '\\':
 		return true
 	default:
 		return false
