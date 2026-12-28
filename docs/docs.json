@@ -409,6 +409,7 @@
                             "providers/audiocpp",
                             "providers/jev",
                             "providers/opencode-go",
+                            "providers/commandcode",
                             "providers/sglang",
                             "providers/vllm",
                             "providers/llamacpp",
