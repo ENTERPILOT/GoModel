@@ -79,7 +79,7 @@ cannot silently send Claude models to the wrong endpoint.
 
 Command Code requires a `CommandCode-Session-Id` header on every Provider API
 request (GOAT/Pro/Max plans answer `400 session_id_required` without one from
-2026-12-23). GoModel adds the header to every Command Code request by default,
+2026-12-23). GoModel adds the header to Command Code requests by default when a usable value is available,
 on both the `/chat/completions` and `/messages` paths, using the first
 available value:
 
