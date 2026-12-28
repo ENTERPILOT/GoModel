@@ -178,7 +178,7 @@ type ResponsesInputElement struct {
 	Arguments string `json:"arguments,omitempty"`
 
 	// Function call output fields (type="function_call_output") — CallID shared above
-	Output      string            `json:"output,omitempty"`
+	Output      any               `json:"output,omitempty"` // Can be string or array of Responses tool-output parts
 	Raw         json.RawMessage   `json:"-" swaggerignore:"true"`
 	ExtraFields UnknownJSONFields `json:"-" swaggerignore:"true"`
 }

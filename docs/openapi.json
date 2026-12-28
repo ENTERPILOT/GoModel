@@ -21690,6 +21690,54 @@
           }
         }
       },
+      "core.ResponsesToolOutputPart": {
+        "description": "Structured content part accepted inside Responses function_call_output.output (\"input_text\", \"input_image\", or \"input_file\").",
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "file": {
+            "$ref": "#/components/schemas/core.FileContent"
+          },
+          "file_data": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "file_url": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "image_url": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/core.ImageURLContent"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "input_text",
+              "input_image",
+              "input_file"
+            ]
+          }
+        }
+      },
       "core.ResponsesInputElement": {
         "type": "object",
         "properties": {
@@ -21723,7 +21771,17 @@
           },
           "output": {
             "description": "Function call output fields (type=\"function_call_output\") - CallID shared above",
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/core.ResponsesToolOutputPart"
+                }
+              }
+            ]
           },
           "role": {
             "description": "Message fields (type=\"\" or \"message\")",
