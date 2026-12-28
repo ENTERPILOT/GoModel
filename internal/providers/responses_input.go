@@ -540,31 +540,115 @@ func buildResponsesRoleMessage(
 
 // responsesToolOutputContent converts a Responses function_call_output array of
 // input_text, input_image, and input_file parts into Chat message content so
-// multimodal tool results reach chat-translated providers intact. Any other
-// output (plain strings, JSON objects/arrays of domain data, or parts Chat
-// cannot carry such as file_id images) falls back to its serialized string.
+// multimodal tool results reach chat-translated providers intact. Empty tool
+// text parts are omitted so sibling media parts survive Chat normalization. Any
+// other output (plain strings, JSON objects/arrays of domain data, or parts
+// Chat cannot carry such as file_id images) falls back to its serialized string.
 func responsesToolOutputContent(output any) (core.MessageContent, error) {
 	switch typed := output.(type) {
 	case []core.ContentPart:
 		if isTypedResponsesToolOutputParts(typed) {
-			if content, ok := ConvertResponsesContentToChatContent(typed); ok {
+			filtered := withoutEmptyTypedToolTextParts(typed)
+			if len(filtered) == 0 {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
 				return content, nil
 			}
 		}
 	case []map[string]any:
 		if isResponsesToolOutputPartMaps(typed) {
-			if content, ok := ConvertResponsesContentToChatContent(typed); ok {
+			filtered, hadValidEmpty := withoutEmptyMapToolTextParts(typed)
+			if len(filtered) == 0 && hadValidEmpty {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
 				return content, nil
 			}
 		}
 	case []any:
 		if core.IsResponsesToolOutputParts(typed) {
-			if content, ok := ConvertResponsesContentToChatContent(typed); ok {
+			filtered, hadValidEmpty := withoutEmptyInterfaceToolTextParts(typed)
+			if len(filtered) == 0 && hadValidEmpty {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
 				return content, nil
 			}
 		}
 	}
 	return stringifyResponsesInputValueWithError(output)
+}
+
+func withoutEmptyTypedToolTextParts(parts []core.ContentPart) []core.ContentPart {
+	hasEmpty := false
+	for _, part := range parts {
+		if (part.Type == "text" || part.Type == "input_text") && part.Text == "" {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts
+	}
+	filtered := make([]core.ContentPart, 0, len(parts))
+	for _, part := range parts {
+		if (part.Type == "text" || part.Type == "input_text") && part.Text == "" {
+			continue
+		}
+		filtered = append(filtered, part)
+	}
+	return filtered
+}
+
+func withoutEmptyMapToolTextParts(parts []map[string]any) ([]map[string]any, bool) {
+	hasEmpty := false
+	for _, partMap := range parts {
+		if isEmptyResponsesToolTextMap(partMap) {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts, false
+	}
+	filtered := make([]map[string]any, 0, len(parts))
+	for _, partMap := range parts {
+		if isEmptyResponsesToolTextMap(partMap) {
+			continue
+		}
+		filtered = append(filtered, partMap)
+	}
+	return filtered, true
+}
+
+func withoutEmptyInterfaceToolTextParts(parts []any) ([]any, bool) {
+	hasEmpty := false
+	for _, part := range parts {
+		if partMap, ok := part.(map[string]any); ok && isEmptyResponsesToolTextMap(partMap) {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts, false
+	}
+	filtered := make([]any, 0, len(parts))
+	for _, part := range parts {
+		if partMap, ok := part.(map[string]any); ok && isEmptyResponsesToolTextMap(partMap) {
+			continue
+		}
+		filtered = append(filtered, part)
+	}
+	return filtered, true
+}
+
+func isEmptyResponsesToolTextMap(partMap map[string]any) bool {
+	if partType, _ := partMap["type"].(string); partType != "input_text" {
+		return false
+	}
+	text, ok := partMap["text"].(string)
+	return ok && text == ""
 }
 
 func isResponsesToolOutputPartMaps(parts []map[string]any) bool {

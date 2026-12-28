@@ -42,6 +42,12 @@ func TestConvertResponsesRequestToChat_ToolOutputContentParts(t *testing.T) {
 			output: `[{"type":"input_image","image_url":{"url":"` + image + `","detail":"high"},"detail":"low"}]`,
 			want:   []core.ContentPart{{Type: "image_url", ImageURL: &core.ImageURLContent{URL: image, Detail: "high"}}},
 		},
+		{
+			name:   "empty input_text beside image retains image",
+			output: `[{"type":"input_text","text":""},{"type":"input_image","image_url":"` + image + `"}]`,
+			want:   []core.ContentPart{{Type: "image_url", ImageURL: &core.ImageURLContent{URL: image}}},
+		},
+		{name: "empty input_text alone collapses to empty string", output: `[{"type":"input_text","text":""}]`, want: ""},
 		{name: "text only collapses to string", output: `[{"type":"input_text","text":"sunny"}]`, want: "sunny"},
 		{name: "plain string", output: `"sunny"`, want: "sunny"},
 		{name: "string holding parts stays literal string", output: `"[{\"type\":\"input_text\",\"text\":\"a\"}]"`, want: `[{"type":"input_text","text":"a"}]`},
@@ -99,6 +105,34 @@ func TestConvertResponsesInputToMessages_ContainerShapesAndReplay(t *testing.T) 
 			Type:   "function_call_output",
 			CallID: "call_1",
 			Output: []core.ContentPart{{Type: "input_image", ImageURL: &core.ImageURLContent{URL: image}}},
+		}})
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Equal(t, want, messages[0].Content)
+	})
+
+	t.Run("typed slice with empty input_text beside image retains image", func(t *testing.T) {
+		messages, err := ConvertResponsesInputToMessages([]core.ResponsesInputElement{{
+			Type:   "function_call_output",
+			CallID: "call_1",
+			Output: []core.ContentPart{
+				{Type: "input_text", Text: ""},
+				{Type: "input_image", ImageURL: &core.ImageURLContent{URL: image}},
+			},
+		}})
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Equal(t, want, messages[0].Content)
+	})
+
+	t.Run("map slice with empty input_text beside image retains image", func(t *testing.T) {
+		messages, err := ConvertResponsesInputToMessages([]any{map[string]any{
+			"type":    "function_call_output",
+			"call_id": "call_1",
+			"output": []map[string]any{
+				{"type": "input_text", "text": ""},
+				{"type": "input_image", "image_url": image},
+			},
 		}})
 		require.NoError(t, err)
 		require.Len(t, messages, 1)

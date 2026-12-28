@@ -3,6 +3,7 @@ package telemetry
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -159,34 +160,93 @@ func toolResponseText(content any) string {
 	case string:
 		return scrubToolResponseString(typed)
 	case []core.ContentPart:
-		return scrubToolResponseString(core.ExtractTextContent(typed))
+		return extractScrubbedTypedPartsText(typed)
 	case []map[string]any:
 		if isTelemetryContentPartMaps(typed) {
-			return scrubToolResponseString(core.ExtractTextContent(typed))
+			return extractScrubbedMapPartsText(typed)
+		}
+		if text := extractScrubbedMapPartsText(typed); text != "" {
+			return text
 		}
 	case []any:
 		if isTelemetryContentParts(typed) {
-			return scrubToolResponseString(core.ExtractTextContent(typed))
+			return extractScrubbedInterfacePartsText(typed)
 		}
-	}
-	if text := core.ExtractTextContent(content); text != "" {
-		return scrubToolResponseString(text)
+		if text := extractScrubbedInterfacePartsText(typed); text != "" {
+			return text
+		}
 	}
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return ""
 	}
-	return redactEncodedDataURIs(encoded)
+	if redacted, ok := redactCompleteJSONDataURIs(encoded); ok {
+		return redacted
+	}
+	return scrubInlineDataURIs(string(encoded))
+}
+
+func extractScrubbedTypedPartsText(parts []core.ContentPart) string {
+	texts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		switch part.Type {
+		case "text", "input_text", "output_text":
+			if part.Text != "" {
+				texts = append(texts, scrubToolResponseString(part.Text))
+			}
+		}
+	}
+	return strings.Join(texts, " ")
+}
+
+func extractScrubbedMapPartsText(parts []map[string]any) string {
+	texts := make([]string, 0, len(parts))
+	for _, m := range parts {
+		if text := telemetryMapPartText(m); text != "" {
+			texts = append(texts, scrubToolResponseString(text))
+		}
+	}
+	return strings.Join(texts, " ")
+}
+
+func extractScrubbedInterfacePartsText(parts []any) string {
+	texts := make([]string, 0, len(parts))
+	for _, raw := range parts {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if text := telemetryMapPartText(m); text != "" {
+			texts = append(texts, scrubToolResponseString(text))
+		}
+	}
+	return strings.Join(texts, " ")
+}
+
+func telemetryMapPartText(m map[string]any) string {
+	t, _ := m["type"].(string)
+	switch t {
+	case "text", "input_text", "output_text":
+		text, _ := m["text"].(string)
+		return text
+	default:
+		return ""
+	}
 }
 
 func scrubToolResponseString(s string) string {
 	if isDataURI(s) {
 		return "[redacted]"
 	}
-	if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && hasDataSchemeCaseFold([]byte(trimmed)) {
-		return redactEncodedDataURIs([]byte(s))
+	if !hasDataSchemeCaseFold([]byte(s)) {
+		return s
 	}
-	return s
+	if trimmed := strings.TrimSpace(s); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if redacted, ok := redactCompleteJSONDataURIs([]byte(s)); ok {
+			return redacted
+		}
+	}
+	return scrubInlineDataURIs(s)
 }
 
 func isTelemetryContentParts(parts []any) bool {
@@ -226,25 +286,32 @@ func isTelemetryContentPartType(v any) bool {
 	}
 }
 
-func redactEncodedDataURIs(encoded []byte) string {
+// redactCompleteJSONDataURIs scrubs data: URIs inside a single standalone JSON
+// value. Strings with trailing non-JSON text return ok=false so callers do not
+// truncate suffixes after the first JSON value.
+func redactCompleteJSONDataURIs(encoded []byte) (string, bool) {
 	if !hasDataSchemeCaseFold(encoded) {
-		return string(encoded)
+		return string(encoded), true
 	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
 	var decoded any
 	if err := decoder.Decode(&decoded); err != nil {
-		return string(encoded)
+		return "", false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return "", false
 	}
 	sanitized, changed := scrubDataURIValues(decoded)
 	if !changed {
-		return string(encoded)
+		return string(encoded), true
 	}
 	reencoded, err := json.Marshal(sanitized)
 	if err != nil {
-		return ""
+		return "", true
 	}
-	return string(reencoded)
+	return string(reencoded), true
 }
 
 func hasDataSchemeCaseFold(b []byte) bool {
@@ -265,6 +332,9 @@ func scrubDataURIValues(v any) (any, bool) {
 	case string:
 		if isDataURI(typed) {
 			return "[redacted]", true
+		}
+		if scrubbed := scrubInlineDataURIs(typed); scrubbed != typed {
+			return scrubbed, true
 		}
 		return typed, false
 	case []any:
@@ -297,7 +367,60 @@ func isDataURI(s string) bool {
 	if len(trimmed) < len("data:,") || !strings.EqualFold(trimmed[:len("data:")], "data:") {
 		return false
 	}
+	if strings.ContainsAny(trimmed, " \t\r\n\"'") {
+		return false
+	}
 	return strings.Contains(trimmed[len("data:"):], ",")
+}
+
+func scrubInlineDataURIs(s string) string {
+	var b strings.Builder
+	written := 0
+	for i := 0; i+len("data:,") <= len(s); i++ {
+		if i > 0 && isASCIIAlphaNum(s[i-1]) {
+			continue
+		}
+		if (s[i]|0x20) != 'd' ||
+			(s[i+1]|0x20) != 'a' ||
+			(s[i+2]|0x20) != 't' ||
+			(s[i+3]|0x20) != 'a' ||
+			s[i+4] != ':' {
+			continue
+		}
+		end := i + len("data:")
+		comma := -1
+		for end < len(s) && !isDataURIDelimiter(s[end]) {
+			if s[end] == ',' && comma < 0 {
+				comma = end
+			}
+			end++
+		}
+		if comma < 0 {
+			continue
+		}
+		b.WriteString(s[written:i])
+		b.WriteString("[redacted]")
+		written = end
+		i = end - 1
+	}
+	if written == 0 {
+		return s
+	}
+	b.WriteString(s[written:])
+	return b.String()
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func isDataURIDelimiter(c byte) bool {
+	switch c {
+	case ' ', '\t', '\r', '\n', '"', '\'', '\\', ')', ']', '}', '>':
+		return true
+	default:
+		return false
+	}
 }
 
 func chatOutputMessages(choices []core.Choice) []genAIMessage {

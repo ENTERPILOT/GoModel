@@ -345,6 +345,25 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_txt_data","response":"[redacted]"}]}]`,
 		},
 		{
+			name: "responses multiple input_text parts redact data URL without dropping sibling text",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_multi_txt", Output: []any{
+					map[string]any{"type": "input_text", "text": "data:image/png;base64,QUJD"},
+					map[string]any{"type": "input_text", "text": "OCR says hello"},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_multi_txt","response":"[redacted] OCR says hello"}]}]`,
+		},
+		{
+			name: "responses mixed JSON prefix and prose suffix preserves trailing text while redacting data URL",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_mixed", Output: `{"image":"data:image/png;base64,QUJD"} OCR says hello`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_mixed","response":"{\"image\":\"[redacted]\"} OCR says hello"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},
