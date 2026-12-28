@@ -396,6 +396,14 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_keys","response":"{\"[redacted]\":\"x\",\"[redacted]\":\"y\"}"}]}]`,
 		},
 		{
+			name: "responses nested JSON string with unicode-escaped data scheme is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_nested", Output: `{"payload":"{\"image\":\"\\u0064ata:image/png;base64,AAAA\"}"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_nested","response":"{\"payload\":\"{\\\"image\\\":\\\"[redacted]\\\"}\"}"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},

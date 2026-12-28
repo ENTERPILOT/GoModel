@@ -230,12 +230,21 @@ func telemetryMapPartText(m map[string]any) string {
 	}
 }
 
+const maxJSONScrubDepth = 4
+
 func scrubToolResponseString(s string) string {
+	return scrubToolResponseStringDepth(s, 0)
+}
+
+func scrubToolResponseStringDepth(s string, depth int) string {
 	if isDataURI(s) {
 		return "[redacted]"
 	}
 	if !hasDataSchemeOrUnicodeEscape(s) {
 		return s
+	}
+	if depth >= maxJSONScrubDepth {
+		return scrubPlainDataURIs(s)
 	}
 	var b strings.Builder
 	written := 0
@@ -292,7 +301,7 @@ func scrubToolResponseString(s string) string {
 			pos = end
 			continue
 		}
-		if scrubbed := scrubPlainDataURIs(unescaped); scrubbed != unescaped {
+		if scrubbed := scrubToolResponseStringDepth(unescaped, depth+1); scrubbed != unescaped {
 			if reencoded, ok := marshalJSONString(scrubbed); ok {
 				b.WriteString(s[written:pos])
 				b.Write(reencoded)
