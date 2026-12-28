@@ -38,6 +38,11 @@ func TestFailoverPolicyShouldRetry(t *testing.T) {
 		{"nil policy uses defaults: 5xx", nil, http.StatusBadGateway, "", "bad gateway", true},
 		{"nil policy uses defaults: plain 400", nil, http.StatusBadRequest, "", "invalid request", false},
 		{"default matches error code words", nil, http.StatusBadRequest, "model_not_found", "nope", true},
+		// The match rests on two scattered tokens: "unsupported" from the
+		// error code, "model" from the message. If CommandCode changes
+		// either, this sweep stops matching — this row pins today's shape.
+		{"commandcode off refusal matches code+message", nil, http.StatusBadRequest, "unsupported_value", `Model "z-ai/glm-5.3-flash" does not support reasoning_effort "off". Only models that can turn thinking off accept it.`, true},
+		{"commandcode off refusal without the word model does not match", nil, http.StatusBadRequest, "unsupported_value", `does not support reasoning_effort "off"`, false},
 		{"custom status listed", custom, http.StatusRequestTimeout, "", "slow", true},
 		{"custom status replaces default 429", custom, http.StatusTooManyRequests, "", "slow down", false},
 		{"custom status replaces default 500", custom, http.StatusInternalServerError, "", "boom", false},
