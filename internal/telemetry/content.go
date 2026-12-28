@@ -3,7 +3,6 @@ package telemetry
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -180,10 +179,7 @@ func toolResponseText(content any) string {
 	if err != nil {
 		return ""
 	}
-	if redacted, ok := redactCompleteJSONDataURIs(encoded); ok {
-		return redacted
-	}
-	return scrubInlineDataURIs(string(encoded))
+	return scrubToolResponseString(string(encoded))
 }
 
 func extractScrubbedTypedPartsText(parts []core.ContentPart) string {
@@ -238,15 +234,116 @@ func scrubToolResponseString(s string) string {
 	if isDataURI(s) {
 		return "[redacted]"
 	}
-	if !hasDataSchemeCaseFold([]byte(s)) {
+	if !hasDataSchemeOrUnicodeEscape(s) {
 		return s
 	}
-	if trimmed := strings.TrimSpace(s); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		if redacted, ok := redactCompleteJSONDataURIs([]byte(s)); ok {
-			return redacted
+	var b strings.Builder
+	written := 0
+	for pos := 0; pos < len(s); {
+		if s[pos] != '"' {
+			nextQuote := strings.IndexByte(s[pos:], '"')
+			end := len(s)
+			if nextQuote >= 0 {
+				end = pos + nextQuote
+			}
+			plain := s[pos:end]
+			if scrubbed := scrubPlainDataURIs(plain); scrubbed != plain {
+				b.WriteString(s[written:pos])
+				b.WriteString(scrubbed)
+				written = end
+			}
+			pos = end
+			continue
+		}
+
+		end, hasEscape, ok := scanJSONStringLiteral(s, pos)
+		if !ok {
+			plain := s[pos:end]
+			if scrubbed := scrubPlainDataURIs(plain); scrubbed != plain {
+				b.WriteString(s[written:pos])
+				b.WriteString(scrubbed)
+				written = end
+			}
+			pos = end
+			continue
+		}
+
+		if !hasEscape {
+			inner := s[pos+1 : end-1]
+			if scrubbed := scrubPlainDataURIs(inner); scrubbed != inner {
+				b.WriteString(s[written : pos+1])
+				b.WriteString(scrubbed)
+				b.WriteByte('"')
+				written = end
+			}
+			pos = end
+			continue
+		}
+
+		var unescaped string
+		if err := json.Unmarshal([]byte(s[pos:end]), &unescaped); err != nil {
+			inner := s[pos+1 : end-1]
+			if scrubbed := scrubPlainDataURIs(inner); scrubbed != inner {
+				b.WriteString(s[written : pos+1])
+				b.WriteString(scrubbed)
+				b.WriteByte('"')
+				written = end
+			}
+			pos = end
+			continue
+		}
+		if scrubbed := scrubPlainDataURIs(unescaped); scrubbed != unescaped {
+			if reencoded, ok := marshalJSONString(scrubbed); ok {
+				b.WriteString(s[written:pos])
+				b.Write(reencoded)
+				written = end
+			}
+		}
+		pos = end
+	}
+	if written == 0 {
+		return s
+	}
+	b.WriteString(s[written:])
+	return b.String()
+}
+
+func marshalJSONString(s string) ([]byte, bool) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}), true
+}
+
+// scanJSONStringLiteral scans an RFC 8259 string literal starting at
+// s[start] == '"', returning the index after its closing quote and whether any
+// backslash escape was seen. Control bytes (< 0x20) or EOF before a closing
+// quote return the index stopped at and ok = false.
+func scanJSONStringLiteral(s string, start int) (end int, hasEscape bool, ok bool) {
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 {
+			return i, hasEscape, false
+		}
+		if c == '\\' {
+			hasEscape = true
+			i++
+			if i >= len(s) {
+				return len(s), hasEscape, false
+			}
+			if s[i] < 0x20 {
+				return i, hasEscape, false
+			}
+			continue
+		}
+		if c == '"' {
+			return i + 1, hasEscape, true
 		}
 	}
-	return scrubInlineDataURIs(s)
+	return len(s), hasEscape, false
 }
 
 func isTelemetryContentParts(parts []any) bool {
@@ -286,80 +383,21 @@ func isTelemetryContentPartType(v any) bool {
 	}
 }
 
-// redactCompleteJSONDataURIs scrubs data: URIs inside a single standalone JSON
-// value. Strings with trailing non-JSON text return ok=false so callers do not
-// truncate suffixes after the first JSON value.
-func redactCompleteJSONDataURIs(encoded []byte) (string, bool) {
-	if !hasDataSchemeCaseFold(encoded) {
-		return string(encoded), true
-	}
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.UseNumber()
-	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return "", false
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return "", false
-	}
-	sanitized, changed := scrubDataURIValues(decoded)
-	if !changed {
-		return string(encoded), true
-	}
-	reencoded, err := json.Marshal(sanitized)
-	if err != nil {
-		return "", true
-	}
-	return string(reencoded), true
-}
-
-func hasDataSchemeCaseFold(b []byte) bool {
-	for i := 0; i+len("data:") <= len(b); i++ {
-		if (b[i]|0x20) == 'd' &&
-			(b[i+1]|0x20) == 'a' &&
-			(b[i+2]|0x20) == 't' &&
-			(b[i+3]|0x20) == 'a' &&
-			b[i+4] == ':' {
+func hasDataSchemeOrUnicodeEscape(s string) bool {
+	for i := range len(s) {
+		if s[i] == '\\' && i+1 < len(s) && (s[i+1]|0x20) == 'u' {
+			return true
+		}
+		if i+len("data:") <= len(s) &&
+			(s[i]|0x20) == 'd' &&
+			(s[i+1]|0x20) == 'a' &&
+			(s[i+2]|0x20) == 't' &&
+			(s[i+3]|0x20) == 'a' &&
+			s[i+4] == ':' {
 			return true
 		}
 	}
 	return false
-}
-
-func scrubDataURIValues(v any) (any, bool) {
-	switch typed := v.(type) {
-	case string:
-		if isDataURI(typed) {
-			return "[redacted]", true
-		}
-		if scrubbed := scrubInlineDataURIs(typed); scrubbed != typed {
-			return scrubbed, true
-		}
-		return typed, false
-	case []any:
-		changed := false
-		for i, elem := range typed {
-			next, c := scrubDataURIValues(elem)
-			if c {
-				typed[i] = next
-				changed = true
-			}
-		}
-		return typed, changed
-	case map[string]any:
-		changed := false
-		for k, val := range typed {
-			next, c := scrubDataURIValues(val)
-			if c {
-				typed[k] = next
-				changed = true
-			}
-		}
-		return typed, changed
-	default:
-		return v, false
-	}
 }
 
 func isDataURI(s string) bool {
@@ -373,7 +411,10 @@ func isDataURI(s string) bool {
 	return strings.Contains(trimmed[len("data:"):], ",")
 }
 
-func scrubInlineDataURIs(s string) string {
+func scrubPlainDataURIs(s string) string {
+	if isDataURI(s) {
+		return "[redacted]"
+	}
 	var b strings.Builder
 	written := 0
 	for i := 0; i+len("data:,") <= len(s); i++ {
@@ -396,6 +437,7 @@ func scrubInlineDataURIs(s string) string {
 			end++
 		}
 		if comma < 0 {
+			i = end - 1
 			continue
 		}
 		b.WriteString(s[written:i])

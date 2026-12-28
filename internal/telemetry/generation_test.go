@@ -372,6 +372,30 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_parens","response":"prefix [redacted] suffix"}]}]`,
 		},
 		{
+			name: "responses unicode-escaped data scheme in JSON tool string is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_uesc", Output: `{"image":"\u0064ata:image/png;base64,AAAA"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_uesc","response":"{\"image\":\"[redacted]\"}"}]}]`,
+		},
+		{
+			name: "responses escaped slash in JSON prefix with trailing prose redacts URI and preserves suffix",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_esc_mixed", Output: `{"image":"data:image\/png;base64,QUJD"} OCR says hello`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_esc_mixed","response":"{\"image\":\"[redacted]\"} OCR says hello"}]}]`,
+		},
+		{
+			name: "responses data URI object keys are redacted without collapsing duplicate entries",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_keys", Output: `{"data:image/png;base64,AAAA":"x","data:image/png;base64,BBBB":"y"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_keys","response":"{\"[redacted]\":\"x\",\"[redacted]\":\"y\"}"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},
@@ -463,4 +487,10 @@ func TestContentAttributesKeepNewestMessagesWithinAttributeBudget(t *testing.T) 
 		}
 	}
 	assert.LessOrEqual(t, total, maxAttributeContentBytes, "markers count toward the budget")
+}
+
+func TestScrubToolResponseString_LinearOnRepeatedFailedCandidates(t *testing.T) {
+	adversarial := strings.Repeat("data:", 16000)
+	got := scrubToolResponseString(adversarial)
+	assert.Equal(t, adversarial, got)
 }
