@@ -11,6 +11,7 @@ package githubcopilot
 import (
 	"context"
 	"io"
+	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -61,6 +62,22 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		RequestMutator:     addResponsesHeaders,
 	})
 	return p
+}
+
+// Passthrough keeps Copilot's required User-Agent while forwarding other headers.
+func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
+	if req == nil {
+		return p.ChatCompatible.Passthrough(ctx, nil)
+	}
+
+	forwarded := *req
+	forwarded.Headers = req.Headers.Clone()
+	for name := range forwarded.Headers {
+		if strings.EqualFold(name, userAgentHeader) {
+			delete(forwarded.Headers, name)
+		}
+	}
+	return p.ChatCompatible.Passthrough(ctx, &forwarded)
 }
 
 // ChatCompletion sends the request to /chat/completions, or through the

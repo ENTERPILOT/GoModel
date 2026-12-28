@@ -131,7 +131,10 @@ func TestSQLStoreParameterLimitFitsOneChunk(t *testing.T) {
 }
 
 func TestSQLStoreCleanupDropsEntriesPastRetention(t *testing.T) {
-	runSQLStoreTest(t, 1, func(t *testing.T, store *SQLStore, db sqlx.DB) {
+	// Disable the startup sweep so it cannot hold the PostgreSQL lock during store.cleanup.
+	runSQLStoreTest(t, 0, func(t *testing.T, store *SQLStore, db sqlx.DB) {
+		store.retentionDays = 1
+
 		ctx := context.Background()
 		now := time.Now().UTC()
 		err := store.WriteBatch(ctx, []*LogEntry{
