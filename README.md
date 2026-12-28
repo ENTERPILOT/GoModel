@@ -148,6 +148,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Mistral AI
 - Xiaomi MiMo
 - OpenCode Go
+- CommandCode
 - Azure OpenAI
 - Oracle
 - Ollama
