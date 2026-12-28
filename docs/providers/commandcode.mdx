@@ -37,8 +37,9 @@ the Command Code console.
 ## Models
 
 `GET /v1/models` proxies Command Code's model list, exposing IDs such as
-`z-ai/glm-5.3-flash`. Restrict the advertised set with a configured list when
-you only want a subset:
+Configured model lists use the default `allowlist` mode: only listed IDs are
+served, and unlisted requests return 404. See [Models modes](/advanced/config-yaml#models-modes)
+for `fallback` and `merge` behavior:
 
 ```bash
 COMMANDCODE_MODELS=z-ai/glm-5.3-flash
