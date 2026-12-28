@@ -2,7 +2,7 @@
 title: "CLI Operations"
 description: "Command-line flags for inspecting the GoModel binary, probing a running gateway's health, and reloading its configuration."
 icon: "terminal"
-keywords: ["CLI", "command-line flags", "health check", "version probe", "config reload", "SIGHUP", "config export"]
+keywords: ["CLI", "command-line flags", "health check", "version probe", "config reload", "SIGHUP", "config export", "storage vacuum"]
 ---
 
 ## Overview
@@ -251,6 +251,24 @@ Do not redirect it onto the `config.yaml` it reads; the shell empties that
 file first.
 
 See [Exporting the Effective Configuration](/advanced/config-yaml#exporting-the-effective-configuration).
+
+## Reclaiming storage disk space
+
+`gomodel storage vacuum` compacts the configured storage backend and reclaims
+disk space freed by retention cleanup. It reads the same configuration as the
+gateway (`STORAGE_TYPE`, `SQLITE_PATH`, `POSTGRES_URL`, `config.yaml`). Stop
+the gateway before a full SQLite `VACUUM`.
+
+```bash
+gomodel storage vacuum [--full] [--force]
+```
+
+`--full` forces a full rewrite: a full SQLite `VACUUM`, or PostgreSQL
+`VACUUM FULL`, which holds an `ACCESS EXCLUSIVE` lock on each table. `--force`
+skips the SQLite free-disk-space check, and on MongoDB passes `force` to
+`compact`, which replica set primaries require.
+
+See [Production Deployment](/guides/production#reclaiming-disk-space).
 
 ## Migrating from LiteLLM
 
