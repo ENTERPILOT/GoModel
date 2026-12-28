@@ -51,8 +51,8 @@ auth) and Claude models only on the Anthropic-native `/messages` endpoint
 (`x-api-key` auth). GoModel routes per model:
 
 - **OpenAI-style models** (GLM, Kimi, DeepSeek, MiMo, and the other open
-  models) go to `/chat/completions`. `/models` and `/v1/responses`
-  (translated to chat completions) use the same path.
+  models) go to `/chat/completions`. `/models` remains the model-list
+  endpoint, while `/v1/responses` is translated to chat completions.
 - **Claude models** are translated to the Anthropic Messages dialect and sent
   to `/messages`, mirroring how GoModel already serves native Anthropic. Both
   paths normalize to the same OpenAI-compatible response, so clients see one
