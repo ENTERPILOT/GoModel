@@ -41,6 +41,7 @@ test("claude-mem preset uses hosted Streamable HTTP OAuth DCR", () => {
   assert.ok(preset);
   assert.equal(preset.url, "https://cmem.ai/api/mcp");
   assert.deepEqual(preset.auth, [MCP_AUTH_OAUTH]);
+  assert.equal(preset.oauthClient, undefined);
   const form = { ...defaultMcpServerForm(), name: preset.name, slug: preset.id, url: preset.url };
   const built = buildMcpServerPayload(form, "create", []);
   assert.equal(built.error, undefined);
