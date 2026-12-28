@@ -37,9 +37,10 @@ the Command Code console.
 ## Models
 
 `GET /v1/models` proxies Command Code's model list, exposing IDs such as
-Configured model lists use the default `allowlist` mode: only listed IDs are
-served, and unlisted requests return 404. See [Models modes](/advanced/config-yaml#models-modes)
-for `fallback` and `merge` behavior:
+`z-ai/glm-5.3-flash`. Configured model lists use the default `allowlist`
+mode: only listed IDs are served, and unlisted requests return 404. See
+[Models modes](/advanced/config-yaml#models-modes) for `fallback` and
+`merge` behavior:
 
 ```bash
 COMMANDCODE_MODELS=z-ai/glm-5.3-flash
@@ -72,9 +73,10 @@ Override the prefix rule with an explicit list when needed:
 COMMANDCODE_MESSAGES_MODELS=claude-sonnet-5-5
 ```
 
-An explicit list replaces the prefix rule entirely. An empty or malformed
-value (for example `,`) leaves the prefix rule in force, so a bad env value
-cannot silently send Claude models to the wrong endpoint.
+An explicit list replaces the prefix rule entirely. An empty value, or a
+value containing only commas, keeps the prefix rule in force; any non-empty
+token becomes an explicit override, so a mistyped model list can silently
+disable Claude routing. Double-check spelling before deploying.
 
 ## Session header
 
