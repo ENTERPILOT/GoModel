@@ -335,6 +335,16 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_chat_img"}]}]`,
 		},
 		{
+			name: "responses structured input_text containing data URL is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_txt_data", Output: []any{
+					map[string]any{"type": "input_text", "text": "data:image/png;base64,iVBORw0KGgo="},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_txt_data","response":"[redacted]"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},

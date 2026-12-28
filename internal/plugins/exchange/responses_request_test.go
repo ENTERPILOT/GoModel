@@ -578,5 +578,25 @@ func TestResponsesStructuredToolOutputEdits(t *testing.T) {
 				{"type":"input_image","image_url":"https://x/safe.png","detail":"high"}
 			]
 		}`, string(mustJSON(t, applied5.Input.([]core.ResponsesInputElement)[0])))
+
+		// Mutating Data on an existing decoded PartImage (whose URL and Raw are still set)
+		// prefers the new Data bytes over the stale URL.
+		p6, err := FromResponsesRequest(twoImagesReq)
+		require.NoError(t, err)
+		mutatedParts := append([]pluginapi.Part(nil), p6.Messages[0].Parts[0].ToolResult.Parts...)
+		mutatedParts[0].MediaType = "image/png"
+		mutatedParts[0].Data = []byte("inline-replacement")
+		require.NoError(t, p6.SetToolResult("m0", "call_1", mutatedParts))
+		applied6, err := ApplyToResponsesRequest(twoImagesReq, p6)
+		require.NoError(t, err)
+		wantReplacedURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("inline-replacement"))
+		assert.JSONEq(t, `{
+			"type":"function_call_output",
+			"call_id":"call_1",
+			"output":[
+				{"type":"input_image","image_url":"`+wantReplacedURL+`","detail":"low"},
+				{"type":"input_image","image_url":"https://x/safe.png","detail":"high"}
+			]
+		}`, string(mustJSON(t, applied6.Input.([]core.ResponsesInputElement)[0])))
 	})
 }

@@ -2,7 +2,6 @@ package exchange
 
 import (
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"maps"
 	"strings"
@@ -104,10 +103,7 @@ func contentPartFromPart(p pluginapi.Part) (core.ContentPart, error) {
 	case pluginapi.PartText:
 		return core.ContentPart{Type: "text", Text: p.Text}, nil
 	case pluginapi.PartImage:
-		url := p.URL
-		if url == "" && len(p.Data) > 0 {
-			url = "data:" + p.MediaType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
-		}
+		url := imagePartURL(p)
 		if url == "" {
 			return core.ContentPart{}, fmt.Errorf("exchange: image part has neither URL nor data")
 		}

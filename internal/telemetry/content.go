@@ -157,32 +157,36 @@ func toolResponseText(content any) string {
 	case nil:
 		return ""
 	case string:
-		if isDataURI(typed) {
-			return "[redacted]"
-		}
-		if trimmed := strings.TrimSpace(typed); (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && hasDataSchemeCaseFold([]byte(trimmed)) {
-			return redactEncodedDataURIs([]byte(typed))
-		}
-		return typed
+		return scrubToolResponseString(typed)
 	case []core.ContentPart:
-		return core.ExtractTextContent(typed)
+		return scrubToolResponseString(core.ExtractTextContent(typed))
 	case []map[string]any:
 		if isTelemetryContentPartMaps(typed) {
-			return core.ExtractTextContent(typed)
+			return scrubToolResponseString(core.ExtractTextContent(typed))
 		}
 	case []any:
 		if isTelemetryContentParts(typed) {
-			return core.ExtractTextContent(typed)
+			return scrubToolResponseString(core.ExtractTextContent(typed))
 		}
 	}
 	if text := core.ExtractTextContent(content); text != "" {
-		return text
+		return scrubToolResponseString(text)
 	}
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return ""
 	}
 	return redactEncodedDataURIs(encoded)
+}
+
+func scrubToolResponseString(s string) string {
+	if isDataURI(s) {
+		return "[redacted]"
+	}
+	if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && hasDataSchemeCaseFold([]byte(trimmed)) {
+		return redactEncodedDataURIs([]byte(s))
+	}
+	return s
 }
 
 func isTelemetryContentParts(parts []any) bool {

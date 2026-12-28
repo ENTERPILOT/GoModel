@@ -89,16 +89,14 @@ func DecisionRequestBody(req pluginapi.DecisionRequest) ([]byte, error) {
 	return json.Marshal(body)
 }
 
-// imagePartURL is an image part's URL, or a data URL of its inline bytes,
-// or "" when it has neither.
+// imagePartURL is a data URL of an image part's inline bytes when Data is set,
+// otherwise its URL, or "" when it has neither. Decoded image parts populate
+// only URL, so non-empty Data always represents a caller-supplied replacement.
 func imagePartURL(part pluginapi.Part) string {
-	if url := strings.TrimSpace(part.URL); url != "" {
-		return url
+	if len(part.Data) > 0 {
+		return "data:" + part.MediaType + ";base64," + base64.StdEncoding.EncodeToString(part.Data)
 	}
-	if len(part.Data) == 0 {
-		return ""
-	}
-	return "data:" + part.MediaType + ";base64," + base64.StdEncoding.EncodeToString(part.Data)
+	return strings.TrimSpace(part.URL)
 }
 
 type decisionReply struct {
