@@ -69,6 +69,7 @@ support, not every individual model capability exposed by an upstream provider.
 | CoreWeave | `COREWEAVE_API_KEY` (`COREWEAVE_BASE_URL` optional) | `meta-llama/Llama-3.1-8B-Instruct` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [CoreWeave API reference](https://docs.coreweave.com/products/inference/serverless/api-reference) |
 | Atlara | `ATLARA_API_KEY` (`ATLARA_BASE_URL` optional) | `DeepSeek-V4.1-Flash` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Atlara API docs](https://cloud.atlara.ai/docs) |
 | NVIDIA NIM | `NVIDIA_NIM_API_KEY` (`NVIDIA_NIM_BASE_URL` optional) | `nvidia/nemotron-3.5-lightning-30b-a3b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [NVIDIA NIM](/providers/nvidia-nim) |
+| Fluence | `FLUENCE_API_KEY` (`FLUENCE_BASE_URL` optional) | `openai/gpt-oss-120b` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Fluence Inference docs](https://inference.fluence.cloud/docs) |
 | AssetFeed | `ASSETFEED_API_KEY` (`ASSETFEED_BASE_URL` optional) | `assetfeed/assetfeed-embed-v1` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AssetFeed models](https://assetfeed.com/models) |
 | Together AI | `TOGETHER_API_KEY` (`TOGETHER_BASE_URL` optional) | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Together AI](/providers/together) |
 | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
@@ -198,6 +199,11 @@ support, not every individual model capability exposed by an upstream provider.
   not limited to chat and embedding models; with the default `allowlist`
   [models mode](/advanced/config-yaml#models-modes), `NVIDIA_NIM_MODELS`
   exposes only the IDs you list.
+- **Fluence** - set `FLUENCE_API_KEY` to a [Fluence Inference](https://inference.fluence.cloud)
+  API key (sign-up is open). GoModel discovers models at
+  `https://api.fluence.cloud/v1/models` and forwards chat, streaming and
+  embeddings; model IDs use the `vendor/model` form (for example
+  `openai/gpt-oss-120b`). GoModel translates Responses requests through chat.
 - **AssetFeed** — set `ASSETFEED_API_KEY` to an AssetFeed API key. GoModel
   discovers models at
   `https://api.assetfeed.com/api/v1/models/models`. `assetfeed/assetfeed-embed-v1`
