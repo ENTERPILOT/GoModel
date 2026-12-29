@@ -16,12 +16,15 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/chatgpt"
 	"github.com/enterpilot/gomodel/internal/providers/chutes"
 	"github.com/enterpilot/gomodel/internal/providers/cohere"
+	"github.com/enterpilot/gomodel/internal/providers/commandcode"
 	"github.com/enterpilot/gomodel/internal/providers/coreweave"
 	"github.com/enterpilot/gomodel/internal/providers/deepinfra"
 	"github.com/enterpilot/gomodel/internal/providers/deepseek"
 	"github.com/enterpilot/gomodel/internal/providers/edenai"
 	"github.com/enterpilot/gomodel/internal/providers/elevenlabs"
+	"github.com/enterpilot/gomodel/internal/providers/entrim"
 	"github.com/enterpilot/gomodel/internal/providers/fireworks"
+	"github.com/enterpilot/gomodel/internal/providers/fluence"
 	"github.com/enterpilot/gomodel/internal/providers/gemini"
 	"github.com/enterpilot/gomodel/internal/providers/githubcopilot"
 	"github.com/enterpilot/gomodel/internal/providers/groq"
@@ -29,6 +32,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/jev"
 	"github.com/enterpilot/gomodel/internal/providers/kilo"
 	"github.com/enterpilot/gomodel/internal/providers/kimicode"
+	"github.com/enterpilot/gomodel/internal/providers/kunavo"
 	"github.com/enterpilot/gomodel/internal/providers/llamacpp"
 	"github.com/enterpilot/gomodel/internal/providers/llmd"
 	"github.com/enterpilot/gomodel/internal/providers/meta"
@@ -75,12 +79,15 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(chatgpt.Registration)
 	factory.Add(chutes.Registration)
 	factory.Add(cohere.Registration)
+	factory.Add(commandcode.Registration)
 	factory.Add(coreweave.Registration)
 	factory.Add(deepinfra.Registration)
 	factory.Add(deepseek.Registration)
 	factory.Add(edenai.Registration)
 	factory.Add(elevenlabs.Registration)
+	factory.Add(entrim.Registration)
 	factory.Add(fireworks.Registration)
+	factory.Add(fluence.Registration)
 	factory.Add(gemini.Registration)
 	factory.Add(githubcopilot.Registration)
 	factory.Add(vertex.Registration)
@@ -89,6 +96,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(jev.Registration)
 	factory.Add(kilo.Registration)
 	factory.Add(kimicode.Registration)
+	factory.Add(kunavo.Registration)
 	factory.Add(llamacpp.Registration)
 	factory.Add(llmd.Registration)
 	factory.Add(meta.Registration)

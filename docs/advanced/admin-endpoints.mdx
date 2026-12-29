@@ -251,7 +251,7 @@ For a scoped admin:
 - Only user-path budgets and rate limits are visible and editable; label,
   provider, and model rules are gateway-wide.
 - Gateway-wide endpoints return `403` with code `admin_scope_denied`: provider
-  status and credentials, runtime settings and refresh, API key import,
+  status, credentials, and model refresh; runtime settings and refresh; API key import,
   tagging settings, virtual models, workflows, guardrails, MCP servers, pricing
   overrides, cache overview, live logs, token throughput, pricing
   recalculation, budget and rate-limit reset-all, and budget settings updates. The dashboard hides the
@@ -284,7 +284,7 @@ only.
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
-| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/runtime/refresh` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/providers/:name/refresh`, `/admin/runtime/refresh` |
 | `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
@@ -955,6 +955,27 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
   see [Budgets](/features/budgets#non-billable-providers).
 - `DELETE` returns `204`, or `404` for an unknown name.
 
+### Refresh one provider's models
+
+`POST /admin/providers/{name}/refresh` refreshes the exact named provider on
+the receiving replica. It requires gateway-wide `providers:write` access.
+The Providers page exposes the action on each enabled row.
+
+A successful response reports the number of published model IDs `added` and
+`removed` for this provider after filtering. An unchanged refresh returns zero
+for both. If the upstream listing fails or is empty but the registry can use
+its configured or catalog fallback, the response reports changes to that
+fallback inventory; it does not imply a successful upstream discovery.
+
+If no inventory can be refreshed, the endpoint returns `503` and retains
+previously known model IDs. When another provider is healthy, the registry
+can temporarily hide the failed provider's retained models from catalog
+listings until it recovers. An unregistered name returns `404`. If the
+provider is replaced under the same name during discovery, the endpoint
+discards the old result and returns `409 provider_changed`; retry the refresh
+to use the current configuration. A refresh that times out waiting for the
+registry returns `504`.
+
 ### Budget endpoints
 
 Budgets are managed under `/admin/budgets`. These endpoints are
@@ -1271,11 +1292,13 @@ With more than one replica on a shared database, the stream also carries the
 requests the other replicas served, as `request_log.flushed` (`audit.flushed` on
 a stream that still gets the old names) and `usage.flushed` events once those
 replicas have persisted them, typically within 7 seconds.
-Their payload carries `_remote_written_at`, the writing replica's stamp in unix
+Their payload carries `_remote_written_at`, the writing replica's stamp in Unix
 microseconds. `GET /admin/request-logs`, `/admin/request-logs/sessions` and
-`/admin/usage/log` return `as_of`, when the server read the page on the same
-scale, so a client can tell that a remote entry stamped at or before it is
-already in that page's totals.
+`/admin/usage/log` return `as_of` when the corresponding reader is available.
+It is the reading replica's timestamp on the same scale, captured before the
+database query. A remote entry stamped at or before `as_of` is not necessarily
+included in the returned page or its totals: the write may have been stamped
+before the read but committed after it.
 See [live logs across replicas](/guides/production#live-logs-across-replicas).
 
 ## Disabling Admin Features

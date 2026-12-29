@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
 	"github.com/enterpilot/gomodel/internal/storage"
@@ -116,28 +115,17 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		},
 	}
 
-	// Add timestamp index - use TTL index if retention is configured,
-	// otherwise use a regular descending index for query performance.
-	// MongoDB doesn't allow multiple indexes on the same field when one is TTL.
-	if retentionDays > 0 {
-		// expireAfterSeconds is an int32; clamp so a very long retention cannot
-		// overflow into a negative TTL.
-		const secondsPerDay = 24 * 60 * 60
-		ttlSeconds := int32(min(retentionDays, math.MaxInt32/secondsPerDay) * secondsPerDay)
-		indexes = append(indexes, mongo.IndexModel{
-			Keys:    bson.D{{Key: "timestamp", Value: -1}},
-			Options: options.Index().SetExpireAfterSeconds(ttlSeconds),
-		})
-	} else {
-		indexes = append(indexes, mongo.IndexModel{
-			Keys: bson.D{{Key: "timestamp", Value: -1}},
-		})
-	}
-
 	_, err := collection.Indexes().CreateMany(ctx, indexes)
 	if err != nil {
 		// Log warning but don't fail - indexes may already exist
 		slog.Warn("failed to create some MongoDB indexes for usage", "error", err)
+	}
+
+	// Reconcile the timestamp index separately so changing retention_days
+	// updates expireAfterSeconds (or switches TTL on/off) without blocking
+	// creation of the other indexes above.
+	if err := storage.EnsureMongoTimestampIndex(ctx, collection, retentionDays); err != nil {
+		slog.Warn("failed to reconcile MongoDB retention index for usage", "error", err)
 	}
 
 	return &MongoDBStore{

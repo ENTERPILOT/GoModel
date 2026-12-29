@@ -50,14 +50,16 @@ const (
 
 // ExtraContent returns the vendor's object under extra_content, or nil when
 // the member is absent, is not an object, or has no entry for the vendor.
+// When an object repeats extra_content, the last occurrence decides the value,
+// matching standard JSON decoder semantics.
 func (fields UnknownJSONFields) ExtraContent(vendor string) json.RawMessage {
-	return extraContentVendors(fields.Lookup(ExtraContentField))[vendor]
+	return extraContentVendors(fields.lastExtraContent())[vendor]
 }
 
 // WithExtraContent returns fields with extra_content.<vendor> set to value.
 // Other vendors' objects and every other member are kept.
 func (fields UnknownJSONFields) WithExtraContent(vendor string, value json.RawMessage) (UnknownJSONFields, error) {
-	vendors := extraContentVendors(fields.Lookup(ExtraContentField))
+	vendors := extraContentVendors(fields.lastExtraContent())
 	if vendors == nil {
 		vendors = make(map[string]json.RawMessage, 1)
 	}
@@ -70,13 +72,18 @@ func (fields UnknownJSONFields) WithExtraContent(vendor string, value json.RawMe
 }
 
 // HasForeignExtraContent reports whether WithoutForeignExtraContent(keep)
-// would remove anything.
+// would remove anything. Duplicate extra_content members always trigger a
+// rewrite so an earlier owned member cannot leave a later foreign member in
+// the serialized object.
 func (fields UnknownJSONFields) HasForeignExtraContent(keep string) bool {
-	raw := fields.Lookup(ExtraContentField)
-	if len(raw) == 0 {
+	all := fields.LookupAll(ExtraContentField)
+	if len(all) == 0 {
 		return false
 	}
-	vendors := extraContentVendors(raw)
+	if len(all) > 1 {
+		return true
+	}
+	vendors := extraContentVendors(all[0])
 	if _, ok := vendors[keep]; !ok || keep == "" {
 		return true
 	}
@@ -90,7 +97,7 @@ func (fields UnknownJSONFields) WithoutForeignExtraContent(keep string) UnknownJ
 	if !fields.HasForeignExtraContent(keep) {
 		return fields
 	}
-	kept := KeepExtraContentVendor(fields.Lookup(ExtraContentField), keep)
+	kept := KeepExtraContentVendor(fields.lastExtraContent(), keep)
 	if kept == nil {
 		return fields.Without(ExtraContentField)
 	}
@@ -99,6 +106,14 @@ func (fields UnknownJSONFields) WithoutForeignExtraContent(keep string) UnknownJ
 		return fields.Without(ExtraContentField)
 	}
 	return merged
+}
+
+func (fields UnknownJSONFields) lastExtraContent() json.RawMessage {
+	all := fields.LookupAll(ExtraContentField)
+	if len(all) == 0 {
+		return nil
+	}
+	return all[len(all)-1]
 }
 
 // KeepExtraContentVendor reduces a raw extra_content value to the keep

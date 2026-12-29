@@ -957,6 +957,12 @@ http://localhost:8080/admin/dashboard
 
 在请求日志重命名之前，这些事件名为 `audit.*`。这些旧名称已弃用，但仍会继续提供。在 `types` 中列出 `request_log` 的流会收到新名称。只列出旧别名 `audit` 或未传 `types` 的流仍会收到 `audit.*`（包括 SSE 事件名、`type` 字段以及负载中的 `_live_state`），直到这些已弃用的名称被移除；目前尚未确定移除日期。传入 `types=request_log,usage` 即可改用新名称。
 
+多个副本共用数据库时，其他副本处理的请求在持久化后也会通过流传送，通常在 7 秒内出现，事件名称为 `request_log.flushed`（仍使用旧名称的流为 `audit.flushed`）和 `usage.flushed`。
+
+事件负载包含 `_remote_written_at`，即写入副本以 Unix 微秒表示的时间戳。`GET /admin/request-logs`、`/admin/request-logs/sessions` 和 `/admin/usage/log` 在相应读取器可用时返回同一时间尺度上的 `as_of`，这是读取副本在查询数据库之前记录的时间戳。时间戳早于或等于 `as_of` 的远端条目不一定已纳入返回的页面或其统计总数，因为写入可能在读取之前获得时间戳，但在读取之后才提交。
+
+参阅[跨副本的实时日志](/zh/guides/production#跨副本的实时日志)。
+
 ## 禁用管理功能
 
 禁用所有管理功能：

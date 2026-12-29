@@ -23,6 +23,16 @@ const (
 	// SQLITE_MAX_VARIABLE_NUMBER and PostgreSQL's wire-protocol limit.
 	sqliteMaxBindParameters   = 999
 	postgresMaxBindParameters = 65535
+
+	// usageCleanupBatchSize bounds each retention delete statement so large
+	// backlogs commit incremental progress without stalling SQLite's single
+	// connection or holding a long PostgreSQL transaction snapshot.
+	usageCleanupBatchSize = 5000
+	usageCleanupTimeout   = 5 * time.Minute
+
+	// usageCleanupLockKey coordinates PostgreSQL retention sweeps across
+	// replicas so only one instance deletes and vacuums at a time.
+	usageCleanupLockKey int64 = 0x676d2d75732d636c
 )
 
 // SQLStore implements UsageStore and PricingRecalculator for SQLite and
@@ -33,6 +43,8 @@ type SQLStore struct {
 	retentionDays          int
 	recalculationBatchSize int
 	stopCleanup            chan struct{}
+	cleanupCtx             context.Context
+	cancelCleanup          context.CancelFunc
 	closeOnce              sync.Once
 
 	// stopIndexBuild stops the background PostgreSQL index build, if any.
@@ -112,12 +124,15 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 		return nil, err
 	}
 
+	cleanupCtx, cancelCleanup := context.WithCancel(context.Background())
 	store := &SQLStore{
 		db:                     db,
 		dialect:                usageDialectFor(db.Dialect()),
 		retentionDays:          retentionDays,
 		recalculationBatchSize: defaultRecalculationBatchSize,
 		stopCleanup:            make(chan struct{}),
+		cleanupCtx:             cleanupCtx,
+		cancelCleanup:          cancelCleanup,
 	}
 	if retentionDays > 0 {
 		go storage.RunCleanupLoop(store.stopCleanup, CleanupInterval, store.cleanup)
@@ -140,6 +155,7 @@ func ensureUsageSchema(ctx context.Context, db sqlx.DB) error {
 			slog.Warn("failed to create index", "error", err)
 		}
 	}
+	storage.ConfigurePostgresAutovacuum(ctx, db, "usage")
 	return nil
 }
 
@@ -337,32 +353,76 @@ func (s *SQLStore) Close() error {
 	if s.stopIndexBuild != nil {
 		s.stopIndexBuild()
 	}
-	if s.retentionDays > 0 && s.stopCleanup != nil {
-		s.closeOnce.Do(func() {
+	s.closeOnce.Do(func() {
+		if s.cancelCleanup != nil {
+			s.cancelCleanup()
+		}
+		if s.retentionDays > 0 && s.stopCleanup != nil {
 			close(s.stopCleanup)
-		})
-	}
+		}
+	})
 	return nil
 }
 
-// cleanup deletes usage entries older than the retention period.
+// cleanup deletes usage entries older than the retention period in bounded
+// batches and reclaims freed space (incremental vacuum on SQLite, non-blocking
+// VACUUM ANALYZE on PostgreSQL).
 func (s *SQLStore) cleanup() {
 	if s.retentionDays <= 0 {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	parentCtx := s.cleanupCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, usageCleanupTimeout)
 	defer cancel()
 
-	cutoff := time.Now().AddDate(0, 0, -s.retentionDays)
-	deleted, err := s.db.Exec(ctx, "DELETE FROM usage WHERE "+s.dialect.timeExpr+" < ?", s.dialect.timeArg(cutoff))
-	if err != nil {
+	cutoff := s.dialect.timeArg(time.Now().AddDate(0, 0, -s.retentionDays))
+	err := storage.WithPostgresCleanupLock(ctx, s.db, usageCleanupLockKey, func(ctx context.Context, db sqlx.DB) error {
+		totalDeleted, err := deleteExpiredUsage(ctx, db, s.dialect, cutoff, usageCleanupBatchSize)
+		if err != nil && totalDeleted == 0 {
+			return err
+		}
+		if err != nil {
+			slog.Error("usage retention cleanup stopped early", "deleted", totalDeleted, "error", err)
+		}
+		if totalDeleted > 0 {
+			slog.Info("cleaned up old usage entries", "deleted", totalDeleted)
+			storage.ReclaimAfterDelete(ctx, db, "usage")
+		}
+		return nil
+	})
+	if err != nil && parentCtx.Err() == nil {
 		slog.Error("failed to cleanup old usage entries", "error", err)
-		return
 	}
-	if deleted > 0 {
-		slog.Info("cleaned up old usage entries", "deleted", deleted)
+}
+
+func deleteExpiredUsage(ctx context.Context, db sqlx.DB, dialect usageDialect, cutoff any, batchSize int) (int64, error) {
+	var query string
+	if dialect.Dialect == sqlx.PostgreSQL {
+		// Match on (tableoid, ctid) rather than bare ctid so operator-partitioned
+		// usage tables cannot accidentally match a fresh row in another partition.
+		query = "DELETE FROM usage WHERE (tableoid, ctid)" +
+			" IN (SELECT tableoid, ctid FROM usage WHERE " + dialect.timeExpr + " < ? LIMIT ?)"
+	} else {
+		query = "DELETE FROM usage WHERE rowid" +
+			" IN (SELECT rowid FROM usage WHERE " + dialect.timeExpr + " < ? LIMIT ?)"
 	}
+
+	var totalDeleted int64
+	for ctx.Err() == nil {
+		deleted, err := db.Exec(ctx, query, cutoff, batchSize)
+		if err != nil {
+			return totalDeleted, err
+		}
+		totalDeleted += deleted
+		if deleted < int64(batchSize) {
+			return totalDeleted, nil
+		}
+	}
+	return totalDeleted, ctx.Err()
 }
 
 // marshalRawData marshals raw_data to JSON for SQL storage.

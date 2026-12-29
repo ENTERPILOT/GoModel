@@ -33,10 +33,14 @@ honored, ignored, or refused.
 On translated paths, a field the client sends is handled by the first rule
 that matches, in this order:
 
-1. **Unknown to the gateway.** Forward untouched, in both directions. This is
-   the ADR-0002 forward-compatibility promise and is how clients reach
-   provider-native extras (for example OpenRouter routing preferences) without
-   waiting for a GoModel release.
+1. **Unknown to the gateway.** Forward untouched, in both directions, for
+   current-turn request parameters and response payloads. This is the ADR-0002
+   forward-compatibility promise and is how clients reach provider-native
+   extras (for example OpenRouter routing preferences) without waiting for a
+   GoModel release. Replayed multi-turn history items (`messages` assistant/tool
+   replay state and `/v1/responses` `input` history items) are carved out of
+   blind Rule 1 forwarding whenever they carry vendor-bound or output-only
+   replay members — see ADR-0019.
 2. **Known, and the target accepts it.** Forward as-is.
 3. **Known, and the target needs a different shape.** Translate. The client
    asked for something the provider can do; only the spelling differs.
@@ -58,9 +62,10 @@ answer is wrong or unhelpful: the provider silently ignores the field, needs
 another spelling, or returns an error a client cannot act on.
 
 Gateway-reserved fields are outside the ladder. Members the gateway itself
-sets or interprets, such as `provider` on requests and responses and the
-usage options it injects into streams, are never forwarded from the client
-and never taken from the provider.
+sets or interprets, such as `provider` on requests and responses, `extra_content`
+vendor replay envelopes on messages, tool calls, and Responses items, and the
+usage options it injects into streams, are never forwarded to an upstream that
+does not own them.
 
 ### Scope
 
@@ -79,9 +84,16 @@ invariant then has to be re-implemented on the shortcut.
 
 Each provider adapter owns its own field decisions, table-driven and tested
 per field, as the OpenAI adapter does today. There is no central
-field-capability registry; ADR-0004's capability model describes routes and
-features, not fields. Revisit if three adapters end up with the same table
-shape.
+field-capability registry; provider capabilities are discovered by
+type-asserting optional interfaces in `internal/core`. Revisit if three
+adapters end up with the same table shape.
+
+Replayed `/v1/responses` history items crossed that three-adapter threshold
+(OpenAI Platform, ChatGPT Codex, Azure, GitHub Copilot, xAI, OpenRouter, and
+Kimi Code all reject output-only `reasoning.content` and foreign replay state
+on `input` items), so `/v1/responses` replay sanitization lives in shared
+helpers in `internal/providers` rather than being duplicated per adapter
+(ADR-0019).
 
 A rule that translates or drops a field should log the decision at debug
 level so operators can see why an outbound request differs from the inbound
@@ -117,6 +129,7 @@ a provider starts accepting a field.
 | `verbosity` | Anthropic | 4 | dropped |
 | `temperature` together with `top_p` | Anthropic | 4 | `top_p` dropped, `temperature` kept |
 | `metadata` | xAI `/responses` | 4 | dropped |
+| `extra_content.<vendor>` | providers that do not own `<vendor>` (including raw-backed `/v1/responses` items) | reserved | dropped by the router |
 | `stream_options.include_usage` | any | reserved | set by the gateway when usage tracking is on |
 | `provider` | any | reserved | set by the gateway |
 
@@ -127,6 +140,20 @@ not change what the caller asked for, and rule 5 would lock OpenAI SDKs that
 fill in both sampling defaults out of Anthropic entirely. The dropped value is
 logged. `metadata` is removed only from the outbound provider request, so the
 gateway can still echo the member back to the client.
+
+### Replayed `/v1/responses` `input` history items
+
+Clients and gateway-managed chains echo prior `/v1/responses` `output` items
+back in `input` on subsequent turns. Because a session can fail over across
+chat-translated and native `/v1/responses` providers mid-conversation
+(ADR-0019), replayed `reasoning` items are projected for the target route:
+
+| Field | Target | Rule | Treatment |
+|---|---|---|---|
+| `reasoning.content` (`reasoning_text`, falling back to `reasoning.summary` `summary_text`) | Chat-translated providers (`ConvertResponsesInputToMessages`) | 3 | attached as assistant `reasoning_content` on tool-call turns; `reasoning` items carrying only `encrypted_content` are omitted |
+| `reasoning.content` (`reasoning_text`) | Native `/v1/responses` providers (`CompatibleProvider`, `chatgpt`) | 4 | dropped (output-only in the Responses input schema); items left with neither `encrypted_content` nor non-empty `summary` are omitted |
+| `reasoning.encrypted_content` | Native `/v1/responses` provider on cross-provider failover or after `400 invalid_encrypted_content` | 4 | dropped; items left without non-empty `summary` are omitted |
+| `extra_content.<vendor>` on any Responses input item (`message`, `function_call`, `reasoning`, `image_generation_call`, etc.) | providers that do not own `<vendor>` | reserved | dropped before dispatch |
 
 ### Response direction
 

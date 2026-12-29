@@ -2,9 +2,12 @@ package core
 
 import (
 	"bytes"
+	stdjson "encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/goccy/go-json"
+	"github.com/tidwall/gjson"
 )
 
 // Known-field lists are derived from the struct definitions (json tags) at
@@ -15,6 +18,10 @@ var (
 	responsesRequestFields        = jsonFieldSetOf(ResponsesRequest{})
 	responsesUtilityRequestFields = jsonFieldSetOf(ResponseInputTokensRequest{})
 	responsesOutputItemFields     = jsonFieldSetOf(ResponsesOutputItem{})
+
+	responsesInputFunctionCallFields       = []string{"type", "call_id", "id", "name", "namespace", "arguments", "status"}
+	responsesInputFunctionCallOutputFields = []string{"type", "call_id", "status", "output"}
+	responsesInputMessageFields            = []string{"type", "role", "status", "content"}
 )
 
 // responsesExtrasAndInput finishes a responses-shaped decode: it captures
@@ -35,10 +42,77 @@ func responsesExtrasAndInput(data []byte, rawInput json.RawMessage, knownFields 
 
 // UnmarshalJSON preserves dynamic input payloads while supporting Swagger-only schema fields.
 // Array inputs are deserialized as []ResponsesInputElement for type-safe downstream handling.
-// The body decodes through an alias embedding so every typed field (present and
-// future) is populated by the JSON package directly — only Input (a raw union)
-// and ExtraFields need explicit handling.
+// The body decodes in place first so large multimodal input arrays are not copied
+// per nesting level; anything that path rejects falls back to the reference decode.
 func (r *ResponsesRequest) UnmarshalJSON(data []byte) error {
+	if r.unmarshalJSONInPlace(data) != nil {
+		return r.unmarshalJSONReference(data)
+	}
+	return nil
+}
+
+func (r *ResponsesRequest) unmarshalJSONInPlace(data []byte) error {
+	type alias ResponsesRequest
+	rawInput := bytes.TrimSpace(lastMatchingJSONMember(data, "input"))
+	switch {
+	case len(rawInput) == 0 || rawInput[0] == '[' || bytes.Equal(rawInput, []byte("null")):
+		var raw struct {
+			alias
+			// Shadows alias.Input so the decoder checks array/null shape
+			// without copying the input payload.
+			Input    []struct{}     `json:"input"`
+			Provider providerMember `json:"provider"`
+		}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		var input any
+		if len(rawInput) > 0 && rawInput[0] == '[' {
+			items, err := decodeJSONObjectSliceMember[ResponsesInputElement](data, "input")
+			if err != nil {
+				return err
+			}
+			input = items
+		}
+		extraFields, err := extractUnknownJSONFieldsSet(data, responsesRequestFields)
+		if err != nil {
+			return err
+		}
+		if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
+			return err
+		}
+		*r = ResponsesRequest(raw.alias)
+		r.Provider = raw.Provider.name
+		r.Input = input
+		r.ExtraFields = extraFields
+		return nil
+	case rawInput[0] == '"':
+		var raw struct {
+			alias
+			Input    string         `json:"input"`
+			Provider providerMember `json:"provider"`
+		}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		extraFields, err := extractUnknownJSONFieldsSet(data, responsesRequestFields)
+		if err != nil {
+			return err
+		}
+		if extraFields, err = raw.Provider.withProviderRouting(extraFields); err != nil {
+			return err
+		}
+		*r = ResponsesRequest(raw.alias)
+		r.Provider = raw.Provider.name
+		r.Input = raw.Input
+		r.ExtraFields = extraFields
+		return nil
+	default:
+		return errUnexpectedJSONKind
+	}
+}
+
+func (r *ResponsesRequest) unmarshalJSONReference(data []byte) error {
 	type alias ResponsesRequest
 	var raw struct {
 		alias
@@ -70,6 +144,9 @@ func decodeResponsesInput(raw json.RawMessage) (any, error) {
 		return nil, nil
 	}
 	if trimmed[0] == '[' {
+		if elements, err := decodeJSONObjectSlice[ResponsesInputElement](trimmed); err == nil {
+			return elements, nil
+		}
 		var elements []ResponsesInputElement
 		if err := json.Unmarshal(trimmed, &elements); err != nil {
 			return nil, err
@@ -189,82 +266,116 @@ func (r ResponseCompactRequest) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON deserializes a ResponsesInputElement, switching on the "type"
-// field to populate variant-specific fields.
+// field to populate variant-specific fields without copying nested content or
+// tool-output payloads into an intermediate map.
 func (e *ResponsesInputElement) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		return fmt.Errorf("expected JSON object")
 	}
+
+	var (
+		rawType, rawName, rawNamespace       []byte
+		rawCallID, rawID, rawStatus          []byte
+		rawArguments, rawOutput              []byte
+		rawRole, rawContent                  []byte
+		hasCallID, hasID, hasArgs, hasOutput bool
+		hasContent                           bool
+	)
+	parseJSONInPlace(trimmed).ForEach(func(key, value gjson.Result) bool {
+		v := jsonResultBytes(value)
+		switch key.Str {
+		case "type":
+			rawType = v
+		case "name":
+			rawName = v
+		case "namespace":
+			rawNamespace = v
+		case "call_id":
+			rawCallID = v
+			hasCallID = true
+		case "id":
+			rawID = v
+			hasID = true
+		case "status":
+			rawStatus = v
+		case "arguments":
+			rawArguments = v
+			hasArgs = true
+		case "output":
+			rawOutput = v
+			hasOutput = true
+		case "role":
+			rawRole = v
+		case "content":
+			rawContent = v
+			hasContent = true
+		}
+		return true
+	})
+
 	*e = ResponsesInputElement{}
-
-	if v, ok := raw["type"]; ok {
-		_ = json.Unmarshal(v, &e.Type)
+	if rawType != nil {
+		_ = json.Unmarshal(rawType, &e.Type)
 	}
 
+	var knownFields []string
 	switch e.Type {
 	case "function_call":
-		if v, ok := raw["name"]; ok {
-			_ = json.Unmarshal(v, &e.Name)
+		if rawName != nil {
+			_ = json.Unmarshal(rawName, &e.Name)
 		}
-		if v, ok := raw["namespace"]; ok {
-			_ = json.Unmarshal(v, &e.Namespace)
+		if rawNamespace != nil {
+			_ = json.Unmarshal(rawNamespace, &e.Namespace)
 		}
 		// Accept both call_id and id for compatibility.
-		if v, ok := raw["call_id"]; ok {
-			_ = json.Unmarshal(v, &e.CallID)
-		} else if v, ok := raw["id"]; ok {
-			_ = json.Unmarshal(v, &e.CallID)
+		if hasCallID {
+			_ = json.Unmarshal(rawCallID, &e.CallID)
+		} else if hasID {
+			_ = json.Unmarshal(rawID, &e.CallID)
 		}
-		if v, ok := raw["status"]; ok {
-			_ = json.Unmarshal(v, &e.Status)
+		if rawStatus != nil {
+			_ = json.Unmarshal(rawStatus, &e.Status)
 		}
-		if v, ok := raw["arguments"]; ok {
-			e.Arguments = stringifyRawValue(v)
+		if hasArgs {
+			e.Arguments = stringifyRawValue(rawArguments)
 		}
+		knownFields = responsesInputFunctionCallFields
 	case "function_call_output":
-		if v, ok := raw["call_id"]; ok {
-			_ = json.Unmarshal(v, &e.CallID)
+		if hasCallID {
+			_ = json.Unmarshal(rawCallID, &e.CallID)
 		}
-		if v, ok := raw["status"]; ok {
-			_ = json.Unmarshal(v, &e.Status)
+		if rawStatus != nil {
+			_ = json.Unmarshal(rawStatus, &e.Status)
 		}
-		if v, ok := raw["output"]; ok {
-			e.Output = stringifyRawValue(v)
+		if hasOutput {
+			e.Output = decodeResponsesToolOutput(rawOutput)
 		}
+		knownFields = responsesInputFunctionCallOutputFields
 	case "", "message":
-		if v, ok := raw["role"]; ok {
-			_ = json.Unmarshal(v, &e.Role)
+		if rawRole != nil {
+			_ = json.Unmarshal(rawRole, &e.Role)
 		}
-		if v, ok := raw["status"]; ok {
-			_ = json.Unmarshal(v, &e.Status)
+		if rawStatus != nil {
+			_ = json.Unmarshal(rawStatus, &e.Status)
 		}
-		if v, ok := raw["content"]; ok {
-			trimmed := bytes.TrimSpace(v)
-			if len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null")) {
-				var content any
-				_ = json.Unmarshal(trimmed, &content)
-				e.Content = content
-			}
+		if hasContent {
+			e.Content = decodeResponsesMessageContent(rawContent)
 		}
+		knownFields = responsesInputMessageFields
 	default:
 		// Unknown item types are preserved verbatim in Raw, which already holds
 		// every field. Skip ExtraFields extraction here so a round trip emits Raw
 		// once; ExtraFields stays reserved for metadata added after decoding.
-		e.Raw = cloneRawMessage(data)
+		e.Raw = cloneRawMessage(trimmed)
 		return nil
 	}
 
-	knownFields := []string{"type"}
-	switch e.Type {
-	case "function_call":
-		knownFields = append(knownFields, "call_id", "id", "name", "namespace", "arguments", "status")
-	case "function_call_output":
-		knownFields = append(knownFields, "call_id", "status", "output")
-	case "", "message":
-		knownFields = append(knownFields, "role", "status", "content")
-	}
-
-	extraFields, err := extractUnknownJSONFields(data, knownFields...)
+	extraFields, err := extractUnknownJSONFields(trimmed, knownFields...)
 	if err != nil {
 		return err
 	}
@@ -293,15 +404,23 @@ func (e ResponsesInputElement) MarshalJSON() ([]byte, error) {
 			Status:    e.Status,
 		}, e.ExtraFields)
 	case "function_call_output":
+		output := e.Output
+		if output == nil {
+			output = ""
+		} else if parts, ok := output.([]ContentPart); ok {
+			if blocks := responsesToolOutputBlocksFromContentParts(parts); blocks != nil {
+				output = blocks
+			}
+		}
 		return marshalWithUnknownJSONFields(struct {
 			Type   string `json:"type"`
 			CallID string `json:"call_id,omitempty"`
-			Output string `json:"output"`
+			Output any    `json:"output"`
 			Status string `json:"status,omitempty"`
 		}{
 			Type:   "function_call_output",
 			CallID: e.CallID,
-			Output: e.Output,
+			Output: output,
 			Status: e.Status,
 		}, e.ExtraFields)
 	case "", "message":
@@ -391,17 +510,252 @@ func ResponsesBlocksFromContentParts(parts []ContentPart) []any {
 		if err != nil {
 			return nil
 		}
-		// UseNumber keeps integer extras above 2^53 exact through re-encoding.
-		decoder := json.NewDecoder(bytes.NewReader(encoded))
-		decoder.UseNumber()
-		var block map[string]any
-		if err := decoder.Decode(&block); err != nil {
+		decoded, err := decodeJSONValue(encoded)
+		if err != nil {
+			return nil
+		}
+		block, ok := decoded.(map[string]any)
+		if !ok {
 			return nil
 		}
 		block["type"] = part.Type
 		blocks = append(blocks, block)
 	}
 	return blocks
+}
+
+// responsesToolOutputBlocksFromContentParts converts canonical or Responses-named
+// typed ContentParts into flat OpenAI Responses tool-output blocks (input_text,
+// input_image with a string image_url and flat detail, input_file with flat
+// file_* fields), preserving any unknown extra fields on the part or payload.
+func responsesToolOutputBlocksFromContentParts(parts []ContentPart) []any {
+	if len(parts) == 0 {
+		return nil
+	}
+	blocks := make([]any, 0, len(parts))
+	for _, part := range parts {
+		block, ok := responsesToolOutputBlockFromPart(part)
+		if !ok {
+			return nil
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+func responsesToolOutputBlockFromPart(part ContentPart) (map[string]any, bool) {
+	block := make(map[string]any)
+	mergeUnknownFieldsIntoMap(block, part.ExtraFields)
+	switch part.Type {
+	case "text", "input_text":
+		block["type"] = "input_text"
+		block["text"] = part.Text
+		return block, true
+	case "image_url", "input_image":
+		if part.ImageURL == nil || part.ImageURL.URL == "" {
+			return nil, false
+		}
+		mergeUnknownFieldsIntoMap(block, part.ImageURL.ExtraFields)
+		block["type"] = "input_image"
+		block["image_url"] = part.ImageURL.URL
+		if part.ImageURL.Detail != "" {
+			block["detail"] = part.ImageURL.Detail
+		}
+		return block, true
+	case "file", "input_file":
+		if !ValidFilePayload(part.File) {
+			return nil, false
+		}
+		mergeUnknownFieldsIntoMap(block, part.File.ExtraFields)
+		block["type"] = "input_file"
+		if part.File.FileData != "" {
+			block["file_data"] = part.File.FileData
+		}
+		if part.File.FileURL != "" {
+			block["file_url"] = part.File.FileURL
+		}
+		if part.File.FileID != "" {
+			block["file_id"] = part.File.FileID
+		}
+		filename := part.File.Filename
+		if part.File.FileData != "" && filename == "" {
+			filename = DefaultFilename(part.File.FileData)
+		}
+		if filename != "" {
+			block["filename"] = filename
+		}
+		return block, true
+	default:
+		return nil, false
+	}
+}
+
+func mergeUnknownFieldsIntoMap(dst map[string]any, fields UnknownJSONFields) {
+	if fields.IsEmpty() {
+		return
+	}
+	if decoded, err := decodeJSONValue(fields.raw); err == nil {
+		if m, ok := decoded.(map[string]any); ok {
+			maps.Copy(dst, m)
+		}
+	}
+}
+
+// IsResponsesToolOutputParts reports whether parts is a non-empty Responses
+// function_call_output content array (input_text, input_image, input_file).
+// Arbitrary JSON arrays returned as raw tool data (numbers, empty arrays, or
+// domain objects) return false so Postel's Law normalizes them to JSON text.
+func IsResponsesToolOutputParts(parts []any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		partMap, ok := part.(map[string]any)
+		if !ok {
+			return false
+		}
+		partType, _ := partMap["type"].(string)
+		switch partType {
+		case "input_text", "input_image", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func decodeResponsesMessageContent(raw json.RawMessage) any {
+	trimmed := bytes.TrimSpace(raw)
+	if IsJSONNull(trimmed) {
+		return nil
+	}
+	content, err := decodeJSONValue(trimmed)
+	if err != nil {
+		return nil
+	}
+	return content
+}
+
+// decodeResponsesToolOutput decodes function_call_output.output: strings stay
+// strings, Responses content-part arrays stay structured slices, and any other
+// JSON value (objects, scalars, or non-part arrays) is stringified so native
+// Responses upstreams and chat translators receive valid tool output.
+func decodeResponsesToolOutput(raw json.RawMessage) any {
+	trimmed := bytes.TrimSpace(raw)
+	if IsJSONNull(trimmed) {
+		return ""
+	}
+	switch trimmed[0] {
+	case '"':
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err == nil {
+			return s
+		}
+	case '[':
+		if mayContainResponsesToolOutputParts(trimmed) {
+			if decoded, err := decodeJSONValue(trimmed); err == nil {
+				if parts, ok := decoded.([]any); ok && IsResponsesToolOutputParts(parts) {
+					return parts
+				}
+			}
+		}
+	}
+	return string(trimmed)
+}
+
+// mayContainResponsesToolOutputParts rejects non-part JSON arrays (such as [],
+// [1,2,3], or domain object arrays without "input_*" types) before allocating
+// maps for full decoding, while allowing unicode-escaped JSON strings through.
+func mayContainResponsesToolOutputParts(trimmed []byte) bool {
+	return bytes.Contains(trimmed, []byte("input_")) || bytes.Contains(trimmed, []byte(`\u`))
+}
+
+// decodeJSONValue decodes trimmed JSON into its Go representation while
+// keeping arbitrary-precision numbers exact on re-encoding. Strings and
+// payloads without float64-lossy numbers take the direct byte-slice decoder;
+// only payloads carrying 16+ digit integers, decimals, exponents, or -0 fall
+// back to stdlib UseNumber.
+func decodeJSONValue(trimmed []byte) (any, error) {
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("unexpected end of JSON input")
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	if !hasNumberNeedingUseNumber(trimmed) {
+		var value any
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return nil, err
+		}
+		return value, nil
+	}
+	return decodeJSONValueUseNumber(trimmed)
+}
+
+func decodeJSONValueUseNumber(trimmed []byte) (any, error) {
+	decoder := stdjson.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func hasNumberNeedingUseNumber(data []byte) bool {
+	inString := false
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		if inString {
+			if b == '\\' {
+				i++
+				continue
+			}
+			if b == '"' {
+				inString = false
+			}
+			continue
+		}
+		if b == '"' {
+			inString = true
+			continue
+		}
+		if b == '-' || (b >= '0' && b <= '9') {
+			neg := b == '-'
+			if neg {
+				i++
+				if i >= len(data) {
+					return true
+				}
+				b = data[i]
+			}
+			if neg && b == '0' {
+				return true
+			}
+			digits := 0
+			for ; i < len(data); i++ {
+				c := data[i]
+				switch {
+				case c >= '0' && c <= '9':
+					digits++
+					if digits >= 16 {
+						return true
+					}
+				case c == '.', c == 'e', c == 'E', c == '+', c == '-':
+					return true
+				default:
+					i--
+					goto nextToken
+				}
+			}
+		}
+	nextToken:
+	}
+	return false
 }
 
 // cloneRawMessage returns a detached, whitespace-trimmed copy of a raw JSON

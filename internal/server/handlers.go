@@ -126,7 +126,12 @@ func (h *Handler) SetFileStore(store filestore.Store) {
 	if store == nil {
 		return
 	}
+	h.storesMu.Lock()
+	defer h.storesMu.Unlock()
 	h.fileStore = store
+	if h.translatedSvc != nil {
+		h.translatedSvc.setFileStore(store)
+	}
 }
 
 // SetMediaStore routes logged audio and image payloads into the media store,
@@ -187,12 +192,14 @@ func (h *Handler) translatedInference() *translatedInferenceService {
 			budgetChecker:            h.budgetChecker,
 			rateLimiter:              h.rateLimiter,
 			pricingResolver:          h.pricingResolver,
+			fileStore:                h.currentFileStore(),
 			responseCache:            h.responseCache,
 			guardrailsHash:           h.guardrailsHash,
 			responseStore:            h.currentResponseStore(),
 		}
 		s.initHandlers()
 		h.storesMu.Lock()
+		s.setFileStore(h.fileStore)
 		s.setResponseStore(h.responseStore)
 		s.setConversationStore(h.conversationStore)
 		h.translatedSvc = s
@@ -204,13 +211,14 @@ func (h *Handler) translatedInference() *translatedInferenceService {
 }
 
 func (h *Handler) nativeBatch() *nativeBatchService {
+	fileStore := h.currentFileStore()
 	return &nativeBatchService{
 		provider:                             h.provider,
 		modelResolver:                        h.modelResolver,
 		modelAuthorizer:                      h.modelAuthorizer,
-		inputFileProviderResolver:            newBatchInputFileProviderResolver(h.provider, h.fileStore),
+		inputFileProviderResolver:            newBatchInputFileProviderResolver(h.provider, fileStore),
 		workflowPolicyResolver:               h.workflowPolicyResolver,
-		batchRequestPreparer:                 &fileReferenceBatchPreparer{next: h.batchRequestPreparer, provider: h.provider, fileStore: h.fileStore},
+		batchRequestPreparer:                 &fileReferenceBatchPreparer{next: h.batchRequestPreparer, provider: h.provider, fileStore: fileStore},
 		batchStore:                           h.batchStore,
 		cleanupPreparedBatchInputFile:        h.cleanupPreparedBatchInputFile,
 		cleanupStoredBatchRewrittenInputFile: h.cleanupStoredBatchRewrittenInputFile,
@@ -222,7 +230,7 @@ func (h *Handler) nativeBatch() *nativeBatchService {
 }
 
 func (h *Handler) nativeFiles() *nativeFileService {
-	return &nativeFileService{provider: h.provider, fileStore: h.fileStore}
+	return &nativeFileService{provider: h.provider, fileStore: h.currentFileStore()}
 }
 
 func (h *Handler) modelCalls() modelCallService {
@@ -268,12 +276,18 @@ func (h *Handler) moderations() *moderationService {
 
 func (h *Handler) nativeResponses() *nativeResponseService {
 	return &nativeResponseService{
-		provider:                 h.provider,
-		modelResolver:            h.modelResolver,
-		modelAuthorizer:          h.modelAuthorizer,
-		workflowPolicyResolver:   h.workflowPolicyResolver,
-		translatedRequestPatcher: h.translatedRequestPatcher,
-		responseStore:            h.currentResponseStore(),
+		provider:             h.provider,
+		responseStore:        h.currentResponseStore(),
+		awaitPendingSnapshot: h.awaitPendingSnapshot,
+	}
+}
+
+func (h *Handler) awaitPendingSnapshot(ctx context.Context, id string) {
+	h.storesMu.RLock()
+	svc := h.translatedSvc
+	h.storesMu.RUnlock()
+	if svc != nil {
+		svc.awaitPendingSnapshot(ctx, id)
 	}
 }
 
@@ -293,6 +307,12 @@ func (h *Handler) currentResponseStore() responsestore.Store {
 	h.storesMu.RLock()
 	defer h.storesMu.RUnlock()
 	return h.responseStore
+}
+
+func (h *Handler) currentFileStore() filestore.Store {
+	h.storesMu.RLock()
+	defer h.storesMu.RUnlock()
+	return h.fileStore
 }
 
 // drainSnapshotWrites stops new background response snapshot writes and waits

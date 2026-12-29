@@ -141,7 +141,7 @@ jobs:
         run: make test-dashboard
 
       - name: Check dashboard sources
-        run: cd web/dashboard && npx svelte-check --tsconfig ./jsconfig.json
+        run: cd web/dashboard && npx svelte-check --tsconfig ./jsconfig.json --tsgo
 
       - name: Build dashboard
         run: cd web/dashboard && npm run build

@@ -1,0 +1,172 @@
+---
+title: "Command Code: Base URL & OpenAI-Compatible Endpoint"
+sidebarTitle: "Command Code"
+description: "Configure Command Code's Provider API in GoModel using an OpenAI-compatible endpoint."
+icon: "terminal"
+keywords: ["Command Code", "COMMANDCODE_BASE_URL", "Command Code endpoint", "provider setup"]
+---
+
+[Command Code](https://commandcode.ai) exposes its Provider API models behind
+one base URL. GoModel ships a native `commandcode` provider that defaults the
+base URL, so you only need an API key.
+
+## Configure
+
+```bash
+COMMANDCODE_API_KEY=sk-...
+# Optional: override the default endpoint.
+# COMMANDCODE_BASE_URL=https://api.commandcode.ai/provider/v1
+```
+
+Or in `config.yaml`:
+
+```yaml
+providers:
+  commandcode:
+    type: commandcode
+    api_key: "${COMMANDCODE_API_KEY}"
+    # Optional: override the default endpoint.
+    # base_url: "https://api.commandcode.ai/provider/v1"
+```
+
+The default base URL is `https://api.commandcode.ai/provider/v1`. Authentication
+uses `Authorization: Bearer <api_key>` on the OpenAI-compatible paths and
+`x-api-key` on the Anthropic-native `/messages` path, with the key generated in
+the Command Code console.
+
+## Models
+
+`GET /v1/models` proxies Command Code's model list, exposing IDs such as
+`z-ai/glm-5.3-flash`. Configured model lists use the default `allowlist`
+mode: only listed IDs are served, and unlisted requests return 404. See
+[Models modes](/advanced/config-yaml#models-modes) for `fallback` and
+`merge` behavior:
+
+```bash
+COMMANDCODE_MODELS=z-ai/glm-5.3-flash
+```
+
+## Endpoints
+
+Command Code serves most models on OpenAI-style `/chat/completions` (Bearer
+auth) and Claude models only on the Anthropic-native `/messages` endpoint
+(`x-api-key` auth). GoModel routes per model:
+
+- **OpenAI-style models** (GLM, Kimi, DeepSeek, MiMo, and the other open
+  models) go to `/chat/completions`. `/models` remains the model-list
+  endpoint, while `/v1/responses` is translated to chat completions.
+- **Claude models** are translated to the Anthropic Messages dialect and sent
+  to `/messages`, mirroring how GoModel already serves native Anthropic. Both
+  paths normalize to the same OpenAI-compatible response, so clients see one
+  consistent surface regardless of which model they pick — whether they call
+  `/v1/chat/completions` or `/v1/messages`.
+
+Routing follows the `claude-` prefix on the bare model ID, so every Claude
+generation and every plan is covered; access per model is enforced upstream.
+The three open models that also answer on `/messages` (GLM-5.3 Flash, Kimi K3,
+DeepSeek V4.1 Flash) stay on `/chat/completions`, because both shapes serve
+them.
+
+Override the prefix rule with an explicit list when needed:
+
+```bash
+COMMANDCODE_MESSAGES_MODELS=claude-sonnet-5-5
+```
+
+An explicit list replaces the prefix rule entirely. An empty value, or a
+value containing only commas, keeps the prefix rule in force; any non-empty
+token becomes an explicit override, so a mistyped model list can silently
+disable Claude routing. Double-check spelling before deploying.
+
+## Session header
+
+Command Code requires a `CommandCode-Session-Id` header on every Provider API
+request (GOAT/Pro/Max plans answer `400 session_id_required` without one from
+2026-12-23). GoModel adds the header to Command Code requests by default when a usable value is available,
+on both the `/chat/completions` and `/messages` paths, using the first
+available value:
+
+1. A `CommandCode-Session-Id` header sent by the client is forwarded verbatim.
+2. Otherwise one of Command Code's documented fallback headers is forwarded
+   under `CommandCode-Session-Id`: `X-Claude-Code-Session-Id`, `session-id`,
+   `session_id`, `x-session-affinity`, `x-deepseek-harness-session-id`,
+   `agent-session-id`, or `x-session-id`.
+3. Otherwise the session GoModel detected through
+   [session keeping](/features/session-keeping): OpenCode's `X-Session-Id`,
+   Claude Code's session id, a session body field, or the content-derived
+   `auto-…` id for agents that send no signal at all.
+
+Values outside printable ASCII or longer than 256 characters are dropped and
+fall through to the next source instead of producing an upstream `400`.
+GoModel identifies itself with a `gomodel/<version>` User-Agent.
+
+Disable session forwarding only if upstream asks you to:
+
+```bash
+COMMANDCODE_SESSION_HEADER=false
+```
+
+## Zero data retention
+
+Command Code can route only to upstreams that store nothing when the
+`x-cmd-zdr: 1` header is present. Enable it per deployment:
+
+```bash
+COMMANDCODE_ZDR=1
+```
+
+To opt out for a single request, send an explicit falsey `x-cmd-zdr` value
+(`0`, `false`, `no`, or `off`); blank values never suppress the default. When
+ZDR is on and no upstream can honor it, Command Code answers
+`422 cmd_zdr_no_providers` instead of falling back silently — GoModel never
+trades the guarantee for failover.
+
+## Reasoning
+
+Command Code's openai-shape models reject a bare request less often than
+OpenCode Zen's, but `reasoning_effort: "none"` is refused outright
+(`400 Invalid option`). GoModel therefore sends `reasoning_effort: "low"` on
+`/chat/completions` when a request carries no reasoning parameter at all.
+Models that ignore the parameter are unaffected. Raise the default per
+deployment:
+
+```bash
+COMMANDCODE_DEFAULT_REASONING_EFFORT=high
+```
+
+Set it to `none` (or `off`) to inject nothing and forward requests untouched.
+
+Clients keep control when they ask for reasoning themselves: nothing is
+injected over an explicit `reasoning.effort` or a top-level
+`reasoning_effort`. The mapping below is measured against the live Provider
+API — Command Code accepts `off`/`low`/`medium`/`high`/`xhigh`/`max`, and
+`off` is refused per model on glm/ember/kimi but accepted on
+deepseek/hy4/mimo:
+
+| Requested effort         | Sent upstream |
+| ------------------------ | ------------- |
+| `none`                   | `off`         |
+| `minimal`                | `low`         |
+| `low`, `medium`, `high`, `xhigh`, `max` | unchanged |
+| any other value (`turbo`, say) | unchanged (forwarded as-is) |
+
+`reasoning.effort` is GoModel's canonical field, so a request that sets both
+it and a top-level `reasoning_effort` is sent with the mapped
+`reasoning.effort` — the same precedence every other GoModel provider
+applies.
+
+Models routed to `/messages` use the Anthropic thinking dialect instead and
+are not affected by this mapping.
+
+## DeepSeek models
+
+Model IDs starting with `deepseek` get the same request handling as the native
+DeepSeek provider, including when a virtual model routes to them:
+`reasoning_content` is filled in on earlier assistant turns when tools are
+present, and `json_schema` structured output follows
+`DEEPSEEK_JSON_SCHEMA_MODE`. See
+[DeepSeek](/providers/deepseek#structured-outputs) for details.
+
+## Not supported
+
+- Embeddings (returns `invalid_request_error`).

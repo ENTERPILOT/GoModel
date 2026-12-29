@@ -133,6 +133,13 @@ więc przypięta wersja działa bez deklarowania: GoModel kieruje model, któreg
 nie ma na liście, do providera `jev`, gdy nazwa wskazuje, do którego
 (`jev/jev-1.13.0`), albo – przy gołej nazwie – gdy skonfigurowany jest dokładnie
 jeden provider `jev`. Model wirtualny może przypiąć wersję w ten sam sposób.
+Gdy provider `jev` definiuje listę `models` w trybie `models_mode: allowlist`
+(domyślnym, gdy ustawiono `models`), niewymienione nazwy nie są przekazywane i
+zwracają `404` (`model_not_found`). Gdy lista `models` nie jest ustawiona albo
+używany jest tryb `models_mode: merge` lub `fallback`, każdy `model_filter`
+skonfigurowany dla providera dotyczy również niewymienionych nazw. Aby
+wykryte aliasy i niewymienione przypięte wersje pozostały dostępne obok
+zadeklarowanych modeli (np. wpisów z cennikiem), ustaw `models_mode: merge`.
 
 OpenRouter sam przyjmuje `jev-latest`, ale GoModel routuje według ID z jego
 katalogu. Aby zwykłe `jev-latest` (wartość domyślna SDK TypeSafe) działało przez

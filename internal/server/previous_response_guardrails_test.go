@@ -222,3 +222,55 @@ func TestResponsesWithPreviousResponseID_GuardedFailoverExpandsBeforePromptPhase
 	require.NotContains(t, string(raw), "zebra")
 	require.Contains(t, string(raw), "[animal]", "translated failover forwarded %s, want the replayed output redacted", raw)
 }
+
+// Even when the prompt guardrail only classifies/blocks (EditsPromptContent ==
+// false) and every route is native, a cross-instance failover target causes
+// history expansion on failover, so ResolveResponsesHistory must expand before
+// the prompt phase rather than letting PatchResponsesAttempt add uninspected
+// stored turns after the guardrail ran.
+func TestResponsesWithPreviousResponseID_GuardedCrossInstanceNativeFailoverExpandsBeforePromptPhase(t *testing.T) {
+	provider := &chainingFailoverProvider{
+		failoverProvider: &failoverProvider{
+			responsesErrors: map[string]error{
+				"gpt-5-mini": core.NewProviderError("openai", http.StatusServiceUnavailable, "primary down", nil),
+			},
+			responsesResponses: map[string]*core.ResponsesResponse{
+				"openai-backup/gpt-5-mini": {ID: "resp_backup", Object: "response", Status: "completed", Output: []core.ResponsesOutputItem{}},
+			},
+			supportedModels: map[string]string{
+				"gpt-5-mini":               "openai",
+				"openai-backup/gpt-5-mini": "openai",
+			},
+		},
+		native:   []string{"openai"},
+		requests: map[string]*core.ResponsesRequest{},
+	}
+	handler := newHandler(provider, nil, nil, nil, nil, nil, failoverResolverStub{
+		selectors: []core.ModelSelector{{Provider: "openai-backup", Model: "gpt-5-mini"}},
+	}, nil)
+	patcher := &inspectingPatcher{}
+	handler.translatedRequestPatcher = patcher
+	store := responsestore.NewMemoryStore()
+	t.Cleanup(func() { _ = store.Close() })
+	handler.SetResponseStore(store)
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_native", Object: "response", Status: "completed",
+			Output: []core.ResponsesOutputItem{{ID: "msg_1", Type: "message", Role: "assistant", Content: []core.ResponsesContentItem{{Type: "output_text", Text: "secret zebra"}}}},
+		},
+		InputItems:   []json.RawMessage{json.RawMessage(`{"id":"in_1","type":"message","role":"user","content":[{"type":"input_text","text":"remember"}]}`)},
+		Provider:     "openai",
+		ProviderName: "openai-primary",
+	}))
+
+	c, rec := echotest.Post(t, "/v1/responses", `{"model":"gpt-5-mini","input":"again?","previous_response_id":"resp_native"}`)
+	require.NoError(t, handler.Responses(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	require.NotEmpty(t, patcher.seen)
+	require.Contains(t, patcher.seen[len(patcher.seen)-1], "secret zebra", "inspecting guardrail must see stored turns whenever a failover route may expand them")
+
+	backup := provider.requests["openai-backup/gpt-5-mini"]
+	require.NotNil(t, backup)
+	require.Empty(t, backup.PreviousResponseID)
+}

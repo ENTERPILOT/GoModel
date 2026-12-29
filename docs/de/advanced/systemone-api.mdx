@@ -139,7 +139,14 @@ eine fest gepinnte Version funktioniert, ohne deklariert zu werden: GoModel
 routet ein nicht gelistetes Modell an einen `jev`-Provider, wenn der Name angibt,
 an welchen (`jev/jev-1.13.0`), oder – bei einem einfachen Namen –, wenn genau
 ein `jev`-Provider konfiguriert ist. Ein virtuelles Modell kann eine Version auf
-dieselbe Weise pinnen.
+dieselbe Weise pinnen. Definiert ein `jev`-Provider eine `models`-Liste unter
+`models_mode: allowlist` (dem Standard, sobald `models` gesetzt ist), werden
+nicht gelistete Namen nicht weitergeleitet und liefern `404` (`model_not_found`).
+Wenn keine `models`-Liste gesetzt ist oder `models_mode: merge` bzw. `fallback`
+gilt, wirkt ein `model_filter` am Provider auch auf nicht gelistete Namen. Um
+erkannte Aliase und nicht gelistete gepinnte Versionen neben deklarierten
+Modellen (etwa Preiseinträgen) routbar zu halten, lässt sich `models_mode: merge`
+setzen.
 
 OpenRouter akzeptiert `jev-latest` selbst, GoModel routet aber anhand der
 Katalog-IDs. Damit ein einfaches `jev-latest` (der Standard der TypeSafe-SDKs)

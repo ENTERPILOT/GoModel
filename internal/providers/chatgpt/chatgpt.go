@@ -11,6 +11,7 @@ package chatgpt
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -125,7 +126,19 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	if req == nil {
 		return nil, core.NewInvalidRequestError("responses request is required", nil)
 	}
-	body, err := newUpstreamRequest(ctx, req)
+	stripEncrypted := core.IsCrossProviderFailover(ctx)
+	stream, err := p.streamResponsesOnce(ctx, req, stripEncrypted)
+	if err != nil && !stripEncrypted && providers.IsInvalidEncryptedContentError(err) && providers.InputHasEncryptedReasoning(req.Input) {
+		slog.Debug("retrying responses request without unverifiable encrypted_content", "provider", "chatgpt")
+		// The repaired retry changes the request body, so it must not reuse
+		// the caller's Idempotency-Key.
+		stream, err = p.streamResponsesOnce(core.WithIdempotencyKey(ctx, ""), req, true)
+	}
+	return stream, err
+}
+
+func (p *Provider) streamResponsesOnce(ctx context.Context, req *core.ResponsesRequest, stripEncrypted bool) (io.ReadCloser, error) {
+	body, err := newUpstreamRequest(ctx, req, stripEncrypted)
 	if err != nil {
 		return nil, err
 	}

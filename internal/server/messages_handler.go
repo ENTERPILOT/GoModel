@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -51,6 +50,7 @@ func (h *Handler) Messages(c *echo.Context) error {
 // @Success      200      {object}  anthropicapi.CountTokensResponse
 // @Failure      400      {object}  anthropicapi.ErrorResponse
 // @Failure      401      {object}  anthropicapi.ErrorResponse
+// @Failure      429      {object}  anthropicapi.ErrorResponse
 // @Router       /v1/messages/count_tokens [post]
 func (h *Handler) CountMessageTokens(c *echo.Context) error {
 	return h.translatedInference().CountMessageTokens(c)
@@ -215,7 +215,8 @@ func (s *translatedInferenceService) CountMessageTokens(c *echo.Context) error {
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
-	count, ok, err := s.countMessageTokensUpstream(c.Request().Context(), req, body)
+	count, ok, release, err := s.countMessageTokensUpstream(c, req, body)
+	defer release()
 	if err != nil {
 		return handleError(c, err)
 	}
@@ -232,18 +233,27 @@ func (s *translatedInferenceService) CountMessageTokens(c *echo.Context) error {
 // chat translation. ok is false when no provider can answer: guardrails apply
 // to the request, the model does not resolve, the provider has no counting
 // endpoint, or the call failed. err is a denial: the caller may not use the
-// model, as an inference request would be told.
-func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Context, req *anthropicapi.MessagesRequest, body []byte) (int, bool, error) {
+// model or breached a rate limit, as an inference request would be told.
+func (s *translatedInferenceService) countMessageTokensUpstream(c *echo.Context, req *anthropicapi.MessagesRequest, body []byte) (int, bool, func(), error) {
+	ctx := c.Request().Context()
 	selector, err := resolveServiceModel(ctx, s.provider, s.modelResolver, req.Model, "")
 	if err != nil {
-		return 0, false, nil
+		release, rlErr := enforceRateLimit(c, s.rateLimiter, rateLimitRoute{})
+		return 0, false, release, rlErr
 	}
 	// The count sends the prompt to the model's provider, so the caller must
 	// be allowed to use the model, exactly as for inference.
 	if s.modelAuthorizer != nil {
 		if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.NewRequestedModelSelector(req.Model, ""), selector); err != nil {
-			return 0, false, err
+			return 0, false, noopRelease, err
 		}
+	}
+	release, err := enforceRateLimit(c, s.rateLimiter, rateLimitRoute{
+		provider: gateway.ResolvedProviderName(s.provider, selector, ""),
+		model:    selector.QualifiedModel(),
+	})
+	if err != nil {
+		return 0, false, noopRelease, err
 	}
 	// Prompt guardrails run in the prompt phase of an inference request,
 	// which a count skips. Under a workflow with prompt guardrails the prompt
@@ -251,22 +261,22 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 	// block or redact), so the count is estimated locally instead. Response-
 	// and stream-only rules never see the prompt and keep exact counts.
 	if core.GetWorkflow(ctx).PromptGuardrailsHash() != "" {
-		return 0, false, nil
+		return 0, false, release, nil
 	}
 	model := selector.QualifiedModel()
 	if counter, ok := s.provider.(core.MessagesTokenCounter); ok {
 		count, err := counter.CountMessagesTokens(ctx, model, body)
 		if err == nil {
-			return count, true, nil
+			return count, true, release, nil
 		}
 		if !errors.Is(err, core.ErrMessagesTokenCountUnsupported) {
 			slog.Debug("count_tokens: provider count failed, falling back to the estimate", "model", model, "error", err)
-			return 0, false, nil
+			return 0, false, release, nil
 		}
 	}
 	counter, ok := s.provider.(core.ChatTokenCounter)
 	if !ok {
-		return 0, false, nil
+		return 0, false, release, nil
 	}
 	// A count request carries no max_tokens; the translation requires one,
 	// and it does not affect the input.
@@ -274,7 +284,7 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 	countable.MaxTokens = max(countable.MaxTokens, 1)
 	chatReq, err := anthropicapi.ToChatRequest(&countable)
 	if err != nil {
-		return 0, false, nil
+		return 0, false, release, nil
 	}
 	chatReq.Model = model
 	count, err := counter.CountChatTokens(core.WithRequestDialect(ctx, core.RequestDialectAnthropicMessages), chatReq)
@@ -282,9 +292,9 @@ func (s *translatedInferenceService) countMessageTokensUpstream(ctx context.Cont
 		if !errors.Is(err, core.ErrMessagesTokenCountUnsupported) {
 			slog.Debug("count_tokens: provider count failed, falling back to the estimate", "model", model, "error", err)
 		}
-		return 0, false, nil
+		return 0, false, release, nil
 	}
-	return count, true, nil
+	return count, true, release, nil
 }
 
 func (s *translatedInferenceService) dispatchMessages(c *echo.Context, req *core.ChatRequest, workflow *core.Workflow) error {

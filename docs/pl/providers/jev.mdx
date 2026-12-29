@@ -189,28 +189,37 @@ wskazujące błędne pole, a `429` lub `529` oznaczają, że należy się wycofa
 
 ## Modele, kontrola dostępu i koszty
 
-`GET /v1/models` wypisuje to, co raportuje upstream, jako `jev/jev-latest` itd.
-TypeSafe wypisuje swoje aliasy (`jev-latest`, `jev-preview`); serwer Kev
-wypisuje swój checkpoint (`kev-latest`) i aliasy, na które odpowiada. Wersjonowane
-identyfikatory, takie jak `jev-1.13.0`, są akceptowane przez pole `model` niezależnie od tego,
-czy są wypisane. Modele są kategoryzowane jako modele narzędziowe bez trybu
-generowania: odpowiadają na `/v1/decisions` i `/v1/systemone`, a nie na czat. Provider,
-którego bazowy URL to hostowane API TypeSafe, raportuje możliwość `vision` dla
-swoich modeli; każdy inny bazowy URL jest traktowany jako serwer Kev, którego modele
-raportują `vision: false`, a GoModel odrzuca kierowane do nich requesty z obrazami.
+`GET /v1/models` wypisuje to, co raportuje upstream (z uwzględnieniem
+[trybu modeli](/pl/advanced/config-yaml#tryby-modeli) oraz `model_filter`
+providera), jako `jev/jev-latest` itd. TypeSafe wypisuje swoje aliasy
+(`jev-latest`, `jev-preview`); serwer Kev wypisuje swój checkpoint
+(`kev-latest`) i aliasy, na które odpowiada. Wersjonowane identyfikatory, takie
+jak `jev-1.13.0`, są akceptowane przez pole `model` po stronie upstreamu
+niezależnie od tego, czy są wypisane. Modele są kategoryzowane jako modele
+narzędziowe bez trybu generowania: odpowiadają na `/v1/decisions` i
+`/v1/systemone`, a nie na czat. Provider, którego bazowy URL to hostowane API
+TypeSafe, raportuje możliwość `vision` dla swoich modeli; każdy inny bazowy URL
+jest traktowany jako serwer Kev, którego modele raportują `vision: false`, a
+GoModel odrzuca kierowane do nich requesty z obrazami.
 
 Każdy request System One wskazuje swój model, więc zarówno `/v1/systemone`, jak
 i powierzchnia passthrough stosują do niego [allowlistę modeli](/pl/features/users) wywołującego,
 tak jak do każdego innego requestu.
 
-Przypięta wersja, taka jak `jev-1.13.0`, działa bez deklarowania; jak routowane są
-niewypisane nazwy, opisuje sekcja [Modele](/pl/advanced/systemone-api#modele).
+Na `/v1/systemone` i `/v1/decisions` przypięta wersja, taka jak `jev-1.13.0`,
+działa bez deklarowania, o ile skonfigurowana lista `models` w trybie
+`allowlist` (domyślnym) lub `model_filter` nie ogranicza providera — w trybach
+`merge` i `fallback` niewymienione przypięte wersje pozostają dostępne, chyba że
+zablokuje je `model_filter`. Passthrough (`/p/jev/...`) pomija te reguły
+katalogu; zobacz [Modele](/pl/advanced/systemone-api#modele) oraz
+[Tryby modeli](/pl/advanced/config-yaml#tryby-modeli).
 
 `usage.input_tokens` i `usage.output_tokens` z odpowiedzi są zapisywane, więc
 wywołania System One pojawiają się w Usage API i w dashboardzie pod modelem, który
 odpowiedział (`jev-1.13.0` lub checkpoint Kev). Jev jest wyceniany za token wejściowy
-i nie ma go w katalogu modeli upstreamu; zadeklaruj jego cennik w providerze,
-aby te wiersze miały wyliczony koszt, albo ustaw go w
+i nie ma go w katalogu modeli upstreamu; zadeklaruj jego cennik w providerze z
+`models_mode: merge` (aby aliasy z upstreamu i przypięte wersje pozostały
+dostępne obok niego), aby te wiersze miały wyliczony koszt, albo ustaw go w
 [edytorze nadpisań cennika](/pl/features/cost-tracking):
 
 ```yaml
@@ -218,6 +227,7 @@ providers:
   jev:
     type: jev
     api_key: "${JEV_API_KEY}"
+    models_mode: merge
     models:
       - id: "jev-1.13.0"
         metadata:

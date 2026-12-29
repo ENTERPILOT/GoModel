@@ -60,6 +60,10 @@ func (p *scriptedDecisionsProvider) LookupModel(model string) (*core.Model, bool
 	return &found, ok
 }
 
+func (p *scriptedDecisionsProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	return resolveMockUnlistedJevModel(p.mockProvider, selector)
+}
+
 func newScriptedDecisionsProvider(models map[string]string, types ...string) *scriptedDecisionsProvider {
 	mock := &mockProvider{providerTypes: map[string]string{}, providerNames: map[string]string{}}
 	for qualified, providerType := range models {

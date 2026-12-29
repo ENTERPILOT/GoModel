@@ -73,6 +73,7 @@ func TestRegisterRoutes_RegistersExpectedPaths(t *testing.T) {
 		"GET /admin/media/:id",
 
 		"GET /admin/providers/status",
+		"POST /admin/providers/:name/refresh",
 		"POST /admin/runtime/refresh",
 
 		"GET /admin/provider-credentials",

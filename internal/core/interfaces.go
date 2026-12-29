@@ -213,6 +213,12 @@ type NativeResponseProviderTypeLister interface {
 	NativeResponseProviderTypes() []string
 }
 
+// NativeResponseUtilityProviderTypeLister exposes registered provider types
+// that support native Responses utility operations (/input_tokens, /compact).
+type NativeResponseUtilityProviderTypeLister interface {
+	NativeResponseUtilityProviderTypes() []string
+}
+
 // RoutableProvider extends Provider with routing capability.
 // This is implemented by the Router which uses a model registry
 // to determine if a model is supported.

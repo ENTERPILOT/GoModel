@@ -67,6 +67,7 @@ Codex 后端只提供 `/responses`。对于 `chatgpt` 模型，`/v1/chat/complet
 | ------------- | -------- |
 | `stream`、`store` | 固定为 `true` / `false`——后端会拒绝其他任何值 |
 | 字符串形式的 `input` | 包装为后端要求的消息列表 |
+| `input` 中的 `reasoning` 项 | 丢弃 `content`（`reasoning_text`）和 `extra_content`——后端将 reasoning 的 `content` 长度上限设为 0；同一提供商轮次中保留 `encrypted_content`（并保留 `summary` 中的 `summary_text`），跨提供商故障转移或 `invalid_encrypted_content` 重试时移除 `encrypted_content`，既无 `encrypted_content` 也无 `summary` 的项会被省略 |
 | `instructions`、`tools`、`tool_choice`、`parallel_tool_calls`、`reasoning`、`text`、`include`、`prompt_cache_key` | 转发 |
 | `temperature`、`top_p`、`max_output_tokens`、`previous_response_id`、`truncation`、`metadata`、`user`、`service_tier`、`top_logprobs` | 丢弃——上游不支持 |
 | `prompt_cache_retention`、`prompt_cache_options` | 丢弃——Codex CLI 从不发送它们，因此后端是否支持尚未验证 |

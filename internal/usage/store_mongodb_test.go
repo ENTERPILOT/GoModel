@@ -277,6 +277,36 @@ func TestMongoDBStoreRetentionConfiguresTTLIndex(t *testing.T) {
 	}
 }
 
+func TestMongoDBStoreRetentionUpdatesTTLIndexOnRestart(t *testing.T) {
+	mongotest.Run(t, func(t *testing.T, db *mongo.Database) {
+		store, _ := newMongoUsageStore(t, db, 30)
+		ttl, found := mongoTimestampIndexTTL(t, store.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(30*24*60*60), *ttl)
+
+		// Lower retention: updates existing TTL index via collMod.
+		store2, _ := newMongoUsageStore(t, db, 7)
+		ttl, found = mongoTimestampIndexTTL(t, store2.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(7*24*60*60), *ttl)
+
+		// Disable retention: removes TTL from timestamp index.
+		store3, _ := newMongoUsageStore(t, db, 0)
+		ttl, found = mongoTimestampIndexTTL(t, store3.collection)
+		require.True(t, found)
+		assert.Nil(t, ttl)
+
+		// Re-enable retention: recreates TTL index.
+		store4, _ := newMongoUsageStore(t, db, 14)
+		ttl, found = mongoTimestampIndexTTL(t, store4.collection)
+		require.True(t, found)
+		require.NotNil(t, ttl)
+		assert.Equal(t, int32(14*24*60*60), *ttl)
+	})
+}
+
 // mongoTimestampIndexTTL returns the expireAfterSeconds of the index keyed on
 // timestamp, or nil when that index carries no TTL.
 func mongoTimestampIndexTTL(t *testing.T, coll *mongo.Collection) (*int32, bool) {

@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +66,30 @@ func (o *InferenceOrchestrator) ExecuteResponses(ctx context.Context, workflow *
 	}
 	return executeResultWithSlowdown(ctx, workflow, func() (*ResponsesResult, error) {
 		return executeTranslatedResult(o, ctx, workflow, req, requestID, endpoint, responsesExecutionSpec)
+	})
+}
+
+// ExecuteResponseInputTokens executes POST /v1/responses/input_tokens with
+// per-attempt overrides, ceilings, and failover across native-utility targets.
+func (o *InferenceOrchestrator) ExecuteResponseInputTokens(ctx context.Context, workflow *core.Workflow, req *core.ResponsesRequest) (*ResponseInputTokensResult, error) {
+	if err := o.validateProviderAndRequest(req != nil, "responses request is required"); err != nil {
+		return nil, err
+	}
+	resp, meta, err := o.executeResponseInputTokens(ctx, workflow, req)
+	if err != nil {
+		return nil, err
+	}
+	return &ResponseInputTokensResult{Response: resp, Meta: meta}, nil
+}
+
+// ExecuteCompactResponse executes POST /v1/responses/compact with per-attempt
+// overrides, ceilings, failover, usage metering, and slowdown.
+func (o *InferenceOrchestrator) ExecuteCompactResponse(ctx context.Context, workflow *core.Workflow, req *core.ResponsesRequest, requestID, endpoint string) (*ResponseCompactResult, error) {
+	if err := o.validateProviderAndRequest(req != nil, "responses request is required"); err != nil {
+		return nil, err
+	}
+	return executeResultWithSlowdown(ctx, workflow, func() (*ResponseCompactResult, error) {
+		return executeTranslatedResult(o, ctx, workflow, req, requestID, endpoint, compactResponseExecutionSpec)
 	})
 }
 
@@ -252,7 +278,7 @@ type translatedExecutionSpec[Req any, Resp any, Result any] struct {
 	execute func(*InferenceOrchestrator, context.Context, *core.Workflow, Req) (Resp, ExecutionMeta, error)
 	model   func(Resp) string
 	request func(Req) string
-	usage   func(Resp, string, string, string, *core.ModelPricing) *usage.UsageEntry
+	usage   func(Resp, string, string, string, string, *core.ModelPricing) *usage.UsageEntry
 	build   func(Resp, ExecutionMeta) Result
 }
 
@@ -260,7 +286,7 @@ var chatExecutionSpec = translatedExecutionSpec[*core.ChatRequest, *core.ChatRes
 	execute: (*InferenceOrchestrator).executeChatCompletion,
 	model:   chatResponseModel,
 	request: chatRequestModel,
-	usage: func(resp *core.ChatResponse, requestID, providerType, endpoint string, pricing *core.ModelPricing) *usage.UsageEntry {
+	usage: func(resp *core.ChatResponse, _, requestID, providerType, endpoint string, pricing *core.ModelPricing) *usage.UsageEntry {
 		return usage.ExtractFromChatResponse(resp, requestID, providerType, endpoint, pricing)
 	},
 	build: func(resp *core.ChatResponse, meta ExecutionMeta) *ChatCompletionResult {
@@ -272,11 +298,23 @@ var responsesExecutionSpec = translatedExecutionSpec[*core.ResponsesRequest, *co
 	execute: (*InferenceOrchestrator).executeResponses,
 	model:   responsesResponseModel,
 	request: responsesRequestModel,
-	usage: func(resp *core.ResponsesResponse, requestID, providerType, endpoint string, pricing *core.ModelPricing) *usage.UsageEntry {
+	usage: func(resp *core.ResponsesResponse, _, requestID, providerType, endpoint string, pricing *core.ModelPricing) *usage.UsageEntry {
 		return usage.ExtractFromResponsesResponse(resp, requestID, providerType, endpoint, pricing)
 	},
 	build: func(resp *core.ResponsesResponse, meta ExecutionMeta) *ResponsesResult {
 		return &ResponsesResult{Response: resp, Meta: meta}
+	},
+}
+
+var compactResponseExecutionSpec = translatedExecutionSpec[*core.ResponsesRequest, *core.ResponseCompactResponse, *ResponseCompactResult]{
+	execute: (*InferenceOrchestrator).executeCompactResponse,
+	model:   func(*core.ResponseCompactResponse) string { return "" },
+	request: responsesRequestModel,
+	usage: func(resp *core.ResponseCompactResponse, executedModel, requestID, providerType, endpoint string, pricing *core.ModelPricing) *usage.UsageEntry {
+		return usage.ExtractFromResponseCompactResponse(resp, executedModel, requestID, providerType, endpoint, pricing)
+	},
+	build: func(resp *core.ResponseCompactResponse, meta ExecutionMeta) *ResponseCompactResult {
+		return &ResponseCompactResult{Response: resp, Meta: meta}
 	},
 }
 
@@ -295,8 +333,8 @@ func executeTranslatedResult[Req any, Resp any, Result any](
 		},
 		requestModel(req, spec.request),
 		spec.model,
-		func(resp Resp, providerType string, pricing *core.ModelPricing) *usage.UsageEntry {
-			return spec.usage(resp, requestID, providerType, endpoint, pricing)
+		func(resp Resp, executedModel, providerType string, pricing *core.ModelPricing) *usage.UsageEntry {
+			return spec.usage(resp, executedModel, requestID, providerType, endpoint, pricing)
 		},
 	)
 	outcome := core.GenerationOutcome{Request: req}
@@ -318,7 +356,7 @@ func executeWithUsage[Resp any](
 	execute func() (Resp, ExecutionMeta, error),
 	requestedModel string,
 	modelFromResponse func(Resp) string,
-	entry func(Resp, string, *core.ModelPricing) *usage.UsageEntry,
+	entry func(Resp, string, string, *core.ModelPricing) *usage.UsageEntry,
 ) (Resp, ExecutionMeta, error) {
 	resp, meta, err := execute()
 	if err != nil {
@@ -332,7 +370,7 @@ func executeWithUsage[Resp any](
 		executedModel = ResolvedModelFromWorkflow(workflow, requestedModel)
 	}
 	o.logUsageWithExecutedModel(ctx, workflow, pricingModel, executedModel, meta.ProviderType, meta.ProviderName, func(pricing *core.ModelPricing) *usage.UsageEntry {
-		return entry(resp, meta.ProviderType, pricing)
+		return entry(resp, executedModel, meta.ProviderType, pricing)
 	})
 	return resp, meta, nil
 }
@@ -404,6 +442,10 @@ func nameProviderInstance[Resp any](resp Resp, providerName string) Resp {
 		if typed != nil {
 			typed.Provider = providerName
 		}
+	case *core.ResponseCompactResponse:
+		if typed != nil {
+			typed.Provider = providerName
+		}
 	case *core.EmbeddingResponse:
 		if typed != nil {
 			typed.Provider = providerName
@@ -440,16 +482,18 @@ func streamTranslatedProviderRequest[Req any](
 	recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, currentSelectorForWorkflow(workflow, model, provider), started, err))
 
 	return tryFailoverStream(ctx, o, workflow, model, provider, err,
-		func(selector core.ModelSelector, providerType, providerName string) (io.ReadCloser, string, string, error) {
+		func(selector core.ModelSelector, targetProviderType, targetProviderName string) (io.ReadCloser, string, string, error) {
 			// See executeTranslatedWithFailover: no idempotency key on failover.
-			stream, err := call(core.WithIdempotencyKey(ctx, ""), cloneForSelector(req, selector), providerName)
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(providerName, providerType, targetProviderName, targetProviderType))
+			stream, err := call(failoverCtx, cloneForSelector(req, selector), targetProviderName)
 			if err != nil {
 				return nil, "", "", err
 			}
 			if stream == nil {
-				return nil, "", "", emptyProviderStreamError(providerName)
+				return nil, "", "", emptyProviderStreamError(targetProviderName)
 			}
-			return stream, providerType, selector.Model, nil
+			return stream, targetProviderType, selector.Model, nil
 		},
 	)
 }
@@ -579,4 +623,140 @@ func (o *InferenceOrchestrator) embeddingsProviderCall(ctx context.Context, req 
 		return nil, emptyProviderResponseError(providerName)
 	}
 	return resp, nil
+}
+
+func (o *InferenceOrchestrator) executeResponseInputTokens(
+	ctx context.Context,
+	workflow *core.Workflow,
+	req *core.ResponsesRequest,
+) (*core.ResponseInputTokensResponse, ExecutionMeta, error) {
+	return executeResponsesUtility(o, ctx, workflow, req, "response input token counting", false,
+		core.NativeResponseUtilityRoutableProvider.CountResponseInputTokens,
+		func(resp *core.ResponseInputTokensResponse) {
+			if resp.Object == "" {
+				resp.Object = "response.input_tokens"
+			}
+		},
+	)
+}
+
+func (o *InferenceOrchestrator) executeCompactResponse(
+	ctx context.Context,
+	workflow *core.Workflow,
+	req *core.ResponsesRequest,
+) (*core.ResponseCompactResponse, ExecutionMeta, error) {
+	return executeResponsesUtility(o, ctx, workflow, req, "response compaction", true,
+		core.NativeResponseUtilityRoutableProvider.CompactResponse,
+		func(resp *core.ResponseCompactResponse) {
+			if resp.Object == "" {
+				resp.Object = "response.compaction"
+			}
+		},
+	)
+}
+
+func executeResponsesUtility[Resp any](
+	o *InferenceOrchestrator,
+	ctx context.Context,
+	workflow *core.Workflow,
+	req *core.ResponsesRequest,
+	opName string,
+	checkBudget bool,
+	invoke func(core.NativeResponseUtilityRoutableProvider, context.Context, string, *core.ResponsesRequest) (*Resp, error),
+	normalize func(*Resp),
+) (*Resp, ExecutionMeta, error) {
+	primaryType := ProviderTypeFromWorkflow(workflow)
+	if primaryType == "" {
+		return nil, ExecutionMeta{}, core.NewProviderError("response_router", http.StatusBadGateway, "unable to resolve provider for response utility operation", nil)
+	}
+	router, ok := o.provider.(core.NativeResponseUtilityRoutableProvider)
+	if !ok {
+		return nil, ExecutionMeta{}, unsupportedResponseUtilityOperation(opName + " is not supported by the current provider router")
+	}
+
+	type utilityReply struct {
+		resp         *Resp
+		providerType string
+	}
+	call := withRequestOverrides(o, workflow, responsesRequestSelectorOf, ResponsesRequestWithOverrides, rebuildResponsesAttempt,
+		patchedResponsesCall(o, workflow, func(ctx context.Context, req *core.ResponsesRequest, providerName string) (utilityReply, error) {
+			providerType := o.ProviderTypeForSelector(core.ModelSelector{Model: req.Model, Provider: req.Provider}, primaryType)
+			route := FirstNonEmpty(providerName, providerType)
+			if strings.TrimSpace(providerName) == "" {
+				ctx = core.WithProviderTypeSelector(ctx)
+			}
+			resp, err := invoke(router, ctx, route, req)
+			if err != nil {
+				if isUnsupportedNativeResponseUtilityError(err) {
+					return utilityReply{}, unsupportedResponseUtilityOperation(opName + " is not supported by this provider")
+				}
+				return utilityReply{}, err
+			}
+			if resp == nil {
+				return utilityReply{}, emptyProviderResponseError(route)
+			}
+			normalize(resp)
+			return utilityReply{resp: resp, providerType: providerType}, nil
+		}),
+	)
+
+	primaryName := ProviderNameFromWorkflow(workflow)
+	eligible := o.nativeResponseUtilityEligible()
+	reply, meta, err := executeWithFailover(ctx, o, workflow, req.Model, req.Provider, checkBudget,
+		func() (utilityReply, string, string, error) {
+			started := time.Now()
+			qualified := currentSelectorForWorkflow(workflow, req.Model, req.Provider)
+			if saturated := core.PrimaryRouteSaturated(ctx); saturated != nil {
+				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, primaryType, primaryName, qualified, started, saturated))
+				return utilityReply{}, "", "", saturated
+			}
+			reply, err := call(ctx, req, primaryName)
+			attemptType := FirstNonEmpty(reply.providerType, primaryType)
+			recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, attemptType, primaryName, qualified, started, err))
+			if err != nil {
+				return utilityReply{}, "", "", err
+			}
+			return reply, attemptType, primaryName, nil
+		},
+		eligible,
+		func(selector core.ModelSelector, providerType, providerName string) (utilityReply, string, error) {
+			failoverCtx := core.WithIdempotencyKey(ctx, "")
+			failoverCtx = core.WithCrossProviderFailover(failoverCtx, isCrossProviderFailover(primaryName, primaryType, providerName, providerType))
+			reply, err := call(failoverCtx, CloneResponsesRequestForSelector(req, selector), providerName)
+			if err != nil {
+				return utilityReply{}, "", err
+			}
+			return reply, FirstNonEmpty(reply.providerType, providerType), nil
+		},
+	)
+	if err != nil {
+		return nil, meta, err
+	}
+	return nameProviderInstance(reply.resp, FirstNonEmpty(meta.ProviderName, meta.ProviderType)), meta, nil
+}
+
+func (o *InferenceOrchestrator) nativeResponseUtilityEligible() func(core.ModelSelector, string) bool {
+	lister, ok := o.provider.(core.NativeResponseUtilityProviderTypeLister)
+	if !ok {
+		return nil
+	}
+	supported := lister.NativeResponseUtilityProviderTypes()
+	return func(_ core.ModelSelector, providerType string) bool {
+		return slices.Contains(supported, strings.TrimSpace(providerType))
+	}
+}
+
+func unsupportedResponseUtilityOperation(message string) *core.GatewayError {
+	return core.NewInvalidRequestErrorWithStatus(http.StatusNotImplemented, message, nil).WithCode("unsupported_response_operation")
+}
+
+func isUnsupportedNativeResponseUtilityError(err error) bool {
+	gatewayErr, ok := errors.AsType[*core.GatewayError](err)
+	if !ok {
+		return false
+	}
+	if gatewayErr.HTTPStatusCode() != http.StatusBadRequest && gatewayErr.HTTPStatusCode() != http.StatusNotImplemented {
+		return false
+	}
+	return gatewayErr.Code != nil && strings.TrimSpace(*gatewayErr.Code) == "unsupported_response_operation"
 }
