@@ -58,13 +58,47 @@ auth) and a few models only on the Anthropic-native `/messages` endpoint
   one consistent surface regardless of which model they pick — whether they call
   `/v1/chat/completions` or `/v1/messages`.
 
-The set of `/messages`-only models is currently maintained manually (default:
-`qwen3.7-max`) because OpenCode Zen does not yet expose per-model endpoint
-metadata. Override it when needed:
+By default this covers every Claude generation (`claude-*`) plus `qwen3.7-max`;
+upstream serves the latter only on `/messages`, while Claude takes the native
+Messages dialect as the documented route for the family.
+
+The set of `/messages` models is currently maintained manually (default:
+`claude-*` plus `qwen3.7-max`) because OpenCode Zen does not yet expose
+per-model endpoint metadata. Override it when needed:
 
 ```bash
 OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
 ```
+
+Note that this example replaces the default set, so `claude-*` returns to the
+chat shape unless it is listed too. An empty override keeps the default.
+
+Entries are exact model ids (namespaced ids such as `vendor/model-x` match
+in full), or globs when they contain a `path.Match` metacharacter (`*`, `?`,
+or `[`); patterns are tried against the full id first, then the bare id.
+An entry that is not a valid pattern is dropped with a warning, and an
+override whose every entry is dropped falls back to the default set.
+Internally the list is split once at load: exact entries go into a
+dictionary, simple trailing-`*` patterns become prefix checks, and only
+complex patterns use `path.Match`. Run the routing microbenchmark with:
+
+```bash
+go test ./internal/providers/opencodego \
+  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
+```
+
+A representative Linux/amd64 run on an AMD Ryzen 5 5600X measured:
+
+| Match path | Time per decision |
+| --- | ---: |
+| Exact | 16–17 ns |
+| Simple prefix | 30–31 ns |
+| Complex glob | 72–74 ns |
+| No match | 71–73 ns |
+
+All paths reported zero allocations. Hardware and Go-version changes affect the
+absolute numbers; the benchmark is mainly useful for spotting regressions in
+the relative cost of the three routing strategies.
 
 <Note>
   This manual split is temporary and will be replaced by metadata-driven routing
@@ -92,6 +126,10 @@ when present, `gomodel` otherwise) and a `gomodel/<version>` User-Agent, as
 the upstream [usage guidelines](https://opencode.ai/docs/go/#where-can-i-use-it)
 require.
 
+Explicit `x-opencode-session` and `x-opencode-client` headers marked
+do-not-pass are removed at the provider boundary, including on passthrough
+requests.
+
 Disable session forwarding only if upstream asks you to:
 
 ```bash
@@ -118,21 +156,30 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 Set it to `none` (or `off`) to inject nothing and forward requests untouched.
 
 Clients keep control when they ask for reasoning themselves: nothing is injected
-over an explicit `reasoning.effort` or a top-level `reasoning_effort`. GoModel's
-recognized effort levels are mapped to their nearest equivalent in the low /
-high / max set OpenCode Zen accepts:
+over an explicit `reasoning.effort` or a top-level `reasoning_effort`. Both
+shapes go through the same mapping. OpenCode Zen's `/chat/completions` shape
+accepts every level GoModel knows as-is — measured live on DeepSeek, GLM and
+Kimi — so nothing is downgraded; the one exception is `minimal`, which has no
+upstream word for "almost off" and stays at `low`. An explicit `none` is the
+client's thinking-off and is forwarded as `none`, so a per-model pin actually
+disables reasoning on models that accept it instead of thinking at `low`.
+Models that always think answer their own error, which virtual-model failover
+sweeps to the next leg:
 
 | Requested effort         | Sent upstream |
 | ------------------------ | ------------- |
-| `none`, `minimal`, `low` | `low`         |
-| `medium`                 | `low`         |
-| `high`                   | `high`        |
-| `xhigh`, `max`           | `max`         |
+| `none`                   | `none`        |
+| `minimal`                | `low`         |
+| `low`, `medium`, `high`, `xhigh`, `max` | unchanged |
 
-Any other value (`turbo`, say) is forwarded unchanged for the upstream to judge.
+Any other value (`turbo`, say) is forwarded unchanged for the upstream to judge;
+only a policy ceiling rewrites it, to the highest accepted level at or below
+that ceiling.
 `reasoning.effort` is GoModel's canonical field, so a request that sets both it
 and a top-level `reasoning_effort` is sent with the mapped `reasoning.effort` —
-the same precedence every other GoModel provider applies.
+the same precedence every other GoModel provider applies. A policy ceiling of
+`none` is the one exception: it floors both an explicit `none` and the injected
+default to the adapter floor (`low`), never upstream `none`.
 
 Models routed to `/messages` use the Anthropic thinking dialect instead and are
 not affected by this mapping.

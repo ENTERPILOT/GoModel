@@ -57,13 +57,48 @@ OpenCode Zen obsługuje większość modeli na `/chat/completions` w stylu OpenA
   klienty widzą jedną spójną powierzchnię niezależnie od wybranego modelu – czy
   wywołują `/v1/chat/completions`, czy `/v1/messages`.
 
-Zestaw modeli dostępnych tylko przez `/messages` jest obecnie utrzymywany ręcznie
-(domyślnie: `qwen3.7-max`), ponieważ OpenCode Zen nie udostępnia jeszcze metadanych
-endpointów dla poszczególnych modeli. W razie potrzeby nadpisz go:
+Domyślnie obejmuje to każdą generację Claude (`claude-*`) plus `qwen3.7-max`;
+upstream obsługuje ten drugi tylko przez `/messages`, natomiast Claude korzysta z
+natywnego dialektu Messages jako udokumentowanej trasy dla rodziny.
+
+Zestaw modeli `/messages` jest obecnie utrzymywany ręcznie
+(domyślnie: `claude-*` plus `qwen3.7-max`), ponieważ OpenCode Zen nie udostępnia
+jeszcze metadanych endpointów dla poszczególnych modeli. W razie potrzeby nadpisz go:
 
 ```bash
 OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
 ```
+
+Uwaga: ten przykład zastępuje domyślny zestaw, więc `claude-*` wraca do formy
+chat, jeśli nie zostanie również wymieniony. Pusty override zachowuje domyślny.
+
+Wpisy to dokładne ID modeli (ID z przestrzenią nazw, np. `vendor/model-x`,
+dopasowują się w całości) albo globy, gdy zawierają metaznak `path.Match`
+(`*`, `?` lub `[`); wzorce są najpierw sprawdzane względem pełnego ID, a potem
+ID bez kwalifikatora. Wpis, który nie jest prawidłowym wzorcem, jest odrzucany
+z ostrzeżeniem, a nadpisanie, którego wszystkie wpisy zostaną odrzucone, wraca
+do domyślnego zestawu. Przy ładowaniu dokładne wpisy trafiają do słownika,
+proste wzorce kończące się na `*` stają się sprawdzeniem prefixu, a tylko
+złożone wzorce używają `path.Match`. Mikrobenchmark routingu można uruchomić
+poleceniem:
+
+```bash
+go test ./internal/providers/opencodego \
+  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
+```
+
+Reprezentatywny przebieg Linux/amd64 na AMD Ryzen 5 5600X dał wyniki:
+
+| Ścieżka dopasowania | Czas na decyzję |
+| --- | ---: |
+| Dokładna | 16–17 ns |
+| Prosty prefix | 30–31 ns |
+| Złożony glob | 72–74 ns |
+| Brak dopasowania | 71–73 ns |
+
+Wszystkie ścieżki wykazały zero alokacji. Zmiany sprzętu i wersji Go wpływają na
+wartości bezwzględne; benchmark służy głównie do wykrywania regresji
+względnego kosztu trzech strategii routingu.
 
 <Note>
   Ten ręczny podział jest tymczasowy i zostanie zastąpiony routingiem opartym na
@@ -90,6 +125,10 @@ też nagłówkiem `x-opencode-client` (przekazując własną wartość klienta, 
 obecna, a w przeciwnym razie `gomodel`) oraz User-Agentem `gomodel/<version>`, czego
 wymagają upstreamowe
 [zasady użycia](https://opencode.ai/docs/go/#where-can-i-use-it).
+
+Jawne nagłówki `x-opencode-session` i `x-opencode-client` oznaczone przez
+gateway jako do-not-pass są usuwane na granicy providera, również dla requestów
+passthrough.
 
 Wyłącz przekazywanie sesji tylko wtedy, gdy upstream o to poprosi:
 
@@ -118,21 +157,31 @@ Ustaw `none` (lub `off`), aby niczego nie wstrzykiwać i przekazywać requesty b
 
 Klienty zachowują kontrolę, gdy same proszą o reasoning: nic nie jest wstrzykiwane
 w miejsce jawnego `reasoning.effort` ani `reasoning_effort` najwyższego poziomu.
-Rozpoznawane przez GoModel poziomy effort są mapowane na najbliższy odpowiednik
-w zestawie low / high / max akceptowanym przez OpenCode Zen:
+Obie formy przechodzą przez to samo mapowanie. Forma `/chat/completions`
+OpenCode Zen akceptuje każdy poziom znany GoModelowi bez zmian — zmierzono
+na żywo na DeepSeek, GLM i Kimi — więc nic nie jest obniżane; jedyny wyjątek
+to `minimal`, które nie ma upstreamowego słowa na „prawie wyłączone" i pozostaje
+przy `low`. Jawne `none` to wyłączenie thinking po stronie klienta i jest
+przekazywane jako `none`, dzięki czemu pin per-model faktycznie wyłącza
+reasoning na modelach, które je akceptują, zamiast myśleć przy `low`. Modele,
+które zawsze myślą, odpowiadają własnym błędem, który failover modelu
+wirtualnego kieruje do następnej nogi:
 
 | Żądany effort            | Wysyłane do upstreamu |
 | ------------------------ | --------------------- |
-| `none`, `minimal`, `low` | `low`                 |
-| `medium`                 | `low`                 |
-| `high`                   | `high`                |
-| `xhigh`, `max`           | `max`                 |
+| `none`                   | `none`                |
+| `minimal`                | `low`                 |
+| `low`, `medium`, `high`, `xhigh`, `max` | bez zmian |
 
-Każda inna wartość (np. `turbo`) jest przekazywana bez zmian do oceny przez upstream.
+Każda inna wartość (np. `turbo`) jest przekazywana bez zmian do oceny przez upstream;
+tylko ceiling polityki przepisuje ją na najwyższy akceptowany poziom nie wyższy
+niż ten ceiling.
 `reasoning.effort` to kanoniczne pole GoModel, więc request, który ustawia zarówno je,
 jak i `reasoning_effort` najwyższego poziomu, jest wysyłany ze zmapowanym
 `reasoning.effort` – to ta sama kolejność pierwszeństwa, którą stosuje każdy inny
-provider GoModel.
+provider GoModel. Ceiling polityki na poziomie `none` jest jedynym wyjątkiem:
+przymusza zarówno jawne `none`, jak i wstrzyknięty domyślny do podłogi adaptera
+(`low`), nigdy do upstreamowego `none`.
 
 Modele kierowane do `/messages` używają zamiast tego dialektu thinking Anthropic
 i nie podlegają temu mapowaniu.

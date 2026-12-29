@@ -322,8 +322,8 @@ support, not every individual model capability exposed by an upstream provider.
   completions; for 1M context append `[1m]` to the model ID, list it in
   `XIAOMI_MODELS`, and set `XIAOMI_MODELS_MODE=merge`.
 - **OpenCode Go (OpenCode Zen)** — routes per model: most models use
-  OpenAI-style `/chat/completions`, while `/messages`-only models (default
-  `qwen3.7-max`, override with `OPENCODE_GO_MESSAGES_MODELS`) are sent to the
+  OpenAI-style `/chat/completions`, while models routed to `/messages` (default
+  `claude-*` plus `qwen3.7-max`, override with `OPENCODE_GO_MESSAGES_MODELS`) are sent to the
   Anthropic-native endpoint. Chat requests without a reasoning parameter get
   `reasoning_effort: "low"` injected, because some models always think and
   reject requests that omit it (override with
@@ -487,7 +487,7 @@ These are the providers most users hit friction on:
   TTS/ASR that run through chat completions rather than native audio endpoints.
 - **OpenCode Go** — OpenCode Zen splits models across OpenAI-style
   `/chat/completions` and Anthropic-native `/messages`; GoModel routes per model
-  (the `/messages`-only set is maintained manually, default `qwen3.7-max`).
+  (the `/messages` set is maintained manually, default `claude-*` plus `qwen3.7-max`).
 - **ChatGPT subscription** — a Responses-only upstream with a strict parameter
   allowlist, used to put GoModel between Codex and a ChatGPT plan.
 - **GitHub Copilot** — getting a token, Business and Enterprise endpoints,
