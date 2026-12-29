@@ -243,11 +243,11 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 // prepareMessagesRequest applies the ceiling without injecting the chat-route default.
 func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
 	sent := strings.ToLower(strings.TrimSpace(providers.SentEffort(req)))
-	if sent == "" || sent == "none" {
+	if sent == "" {
 		return req
 	}
 	if sent == "off" {
-		return chatRequestWithEffort(req, "none")
+		req = chatRequestWithEffort(req, "none")
 	}
 	return withinEffortCeiling(ctx, req, "")
 }

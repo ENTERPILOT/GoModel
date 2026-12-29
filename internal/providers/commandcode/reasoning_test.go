@@ -49,9 +49,8 @@ func TestChatCompletion_InjectsDefaultReasoningEffortWhenAbsent(t *testing.T) {
 // cannot tell a gateway-rewritten "none" from a client's own, so both
 // keep the documented floor (the cheapest level every model accepts,
 // "low"), never "off", which glm/ember/kimi refuse. Without a ceiling
-// the client's "none" goes through as "off". An explicit client "off"
-// is the caller's own word and is never floored, with or without a
-// ceiling.
+// the client's "none" goes through as "off". Under a "none" ceiling
+// every sent effort floors to "low", explicit client "off" included.
 func TestChatCompletion_NonesUnderCeilings(t *testing.T) {
 	for _, tt := range []struct {
 		name    string

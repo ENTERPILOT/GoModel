@@ -211,23 +211,43 @@ func TestChatCompletion_MessagesRouteDoesNotInjectDefaultEffort(t *testing.T) {
 
 // A "none" ceiling floors an explicit messages-route effort to "low".
 func TestChatCompletion_MessagesRouteNoneCeilingFloorsExplicitEffort(t *testing.T) {
-	server, capture := providertest.JSONServer(t, http.StatusOK, `{
-		"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
-		"content":[{"type":"text","text":"hello"}],
-		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
-	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+	for _, tt := range []struct {
+		name      string
+		reasoning *core.Reasoning
+		flat      string
+	}{
+		{name: "nested max", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "nested none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "nested off", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "flat none", flat: `"none"`},
+		{name: "flat off", flat: `"off"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{
+				"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				"content":[{"type":"text","text":"hello"}],
+				"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+			req := &core.ChatRequest{
+				Model:     "claude-sonnet-5-5",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			}
+			if tt.flat != "" {
+				req.ExtraFields = core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"reasoning_effort": json.RawMessage(tt.flat),
+				})
+			}
 
-	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
-		Model:     "claude-sonnet-5-5",
-		Messages:  []core.Message{{Role: "user", Content: "hi"}},
-		Reasoning: &core.Reasoning{Effort: "max"},
-	})
-	require.NoError(t, err)
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+			require.NoError(t, err)
 
-	body := capture.Last(t).JSON(t)
-	outputConfig, ok := body["output_config"].(map[string]any)
-	require.True(t, ok, "expected output_config, body: %v", body)
-	assert.Equal(t, "low", outputConfig["effort"])
+			body := capture.Last(t).JSON(t)
+			outputConfig, ok := body["output_config"].(map[string]any)
+			require.True(t, ok, "expected output_config, body: %v", body)
+			assert.Equal(t, "low", outputConfig["effort"])
+		})
+	}
 }
 
 // Explicit "none" and "off" stay thinking-off on the messages route.
