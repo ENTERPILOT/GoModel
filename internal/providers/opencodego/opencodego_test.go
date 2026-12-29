@@ -2,6 +2,7 @@ package opencodego
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -59,6 +60,22 @@ func TestChatCompletion_AnthropicStyleModel_UsesMessages(t *testing.T) {
 	assert.Equal(t, "hello", resp.Choices[0].Message.Content)
 }
 
+func TestSetBaseURL_UpdatesBothDialectClients(t *testing.T) {
+	server, capture := headerServer(t)
+	p := newTestProvider("http://initial.invalid/v1", server.Client())
+	p.SetBaseURL(server.URL)
+
+	for _, model := range []string{"glm-5.1", "qwen3.7-max"} {
+		_, err := p.ChatCompletion(context.Background(), chatRequest(model))
+		require.NoError(t, err)
+	}
+
+	requests := capture.All()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "/chat/completions", requests[0].Path)
+	assert.Equal(t, "/messages", requests[1].Path)
+}
+
 func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -86,6 +103,66 @@ func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletion_MessagesUsesOpenCodeProviderName(t *testing.T) {
+	server, _ := providertest.SSEServer(t,
+		"event: message_start\n"+
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"qwen3.7-max\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
+			"event: message_stop\n"+
+			"data: {\"type\":\"message_stop\"}\n\n",
+	)
+
+	stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(context.Background(), &core.ChatRequest{
+		Model:    "qwen3.7-max",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+	})
+	require.NoError(t, err)
+	out, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Contains(t, string(out), `"provider":"opencode_go"`)
+}
+
+func TestMessagesModels_ClaudePrefixRoutesToMessages(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "")
+	p := newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("claude-sonnet-5-5"))
+	assert.True(t, p.usesMessages("claude-opus-4-8"))
+	assert.True(t, p.usesMessages("claude-haiku-5-5"))
+	assert.True(t, p.usesMessages("opencode_go/claude-sonnet-5-5"))
+	assert.True(t, p.usesMessages("qwen3.7-max"))
+	assert.False(t, p.usesMessages("glm-5.1"))
+	assert.False(t, p.usesMessages("deepseek-v4.1-flash-fast"))
+}
+
+func TestMessagesModels_NonEmptyOverrideDisablesClaudePrefix(t *testing.T) {
+	for _, override := range []string{"foo-model", "qwen3.7-max"} {
+		t.Run(override, func(t *testing.T) {
+			t.Setenv(messagesModelsEnvVar, override)
+			p := newTestProvider("", nil)
+
+			assert.True(t, p.usesMessages(override))
+			assert.Equal(t, override == "foo-model", p.usesMessages("foo-model"))
+			assert.False(t, p.usesMessages("claude-sonnet-5-5"),
+				"override %q must disable the claude prefix rule", override)
+			assert.Equal(t, override == "qwen3.7-max", p.usesMessages("qwen3.7-max"))
+		})
+	}
+}
+
+func TestMessagesModels_EmptyOverrideKeepsClaudePrefix(t *testing.T) {
+	for _, value := range []string{"", ",", "  "} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			t.Setenv(messagesModelsEnvVar, value)
+			p := newTestProvider("", nil)
+
+			assert.True(t, p.usesMessages("claude-sonnet-5-5"),
+				"empty override %q must not disable the prefix rule", value)
+			assert.True(t, p.usesMessages("qwen3.7-max"))
+		})
+	}
+}
+
 func TestMessagesModels_EnvOverride(t *testing.T) {
 	t.Setenv(messagesModelsEnvVar, "foo-model, bar-model ")
 	p := newTestProvider("", nil)
@@ -94,4 +171,140 @@ func TestMessagesModels_EnvOverride(t *testing.T) {
 	assert.True(t, p.usesMessages("bar-model"))
 	assert.False(t, p.usesMessages("qwen3.7-max"))
 	assert.True(t, p.usesMessages("opencode_go/foo-model"))
+}
+
+func TestMessagesModels_MixedExactAndGlobOverride(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "foo-model, claude-*")
+	p := newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("foo-model"))
+	assert.True(t, p.usesMessages("claude-sonnet-5-5"))
+	assert.False(t, p.usesMessages("qwen3.7-max"))
+	assert.False(t, p.usesMessages("glm-5.1"))
+}
+
+func TestMessagesModels_SimpleTrailingStarUsesPrefixRule(t *testing.T) {
+	routing := splitMessagesPatterns([]string{"vendor/*", "claude-*"})
+
+	assert.Empty(t, routing.globs)
+	assert.ElementsMatch(t, []string{"vendor/", "claude-"}, routing.prefixes)
+}
+
+func TestMessagesModels_PrefixWildcardDoesNotCrossSlash(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "claude-*")
+	p := newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("claude-sonnet"))
+	assert.False(t, p.usesMessages("claude-sonnet/variant"))
+}
+
+func TestMessagesModels_InvalidGlobDropped(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "[, claude-*")
+	p := newTestProvider("", nil)
+
+	// The broken glob is dropped (with a warning), never matches, and
+	// does not disturb the valid entries after it.
+	assert.False(t, p.usesMessages("["))
+	assert.False(t, p.usesMessages(""))
+	assert.True(t, p.usesMessages("claude-sonnet-5-5"))
+	assert.False(t, p.usesMessages("qwen3.7-max"))
+}
+
+func TestMessagesModels_AllInvalidOverrideKeepsDefaults(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "[")
+	p := newTestProvider("", nil)
+
+	// Every override entry was dropped, so routing falls back to the
+	// default list instead of silently disabling /messages entirely.
+	assert.True(t, p.usesMessages("qwen3.7-max"))
+	assert.True(t, p.usesMessages("claude-sonnet-5-5"))
+}
+
+func TestMessagesModels_GlobMetacharacters(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		model   string
+		want    bool
+	}{
+		{pattern: "claude-?", model: "claude-5", want: true},
+		{pattern: "claude-?", model: "claude-sonnet", want: false},
+		{pattern: "claude-[a-z]", model: "claude-a", want: true},
+		{pattern: "claude-[a-z]", model: "claude-5", want: false},
+		{pattern: "vendor/*", model: "vendor/model-x", want: true},
+	} {
+		t.Run(tc.pattern+" vs "+tc.model, func(t *testing.T) {
+			t.Setenv(messagesModelsEnvVar, tc.pattern)
+			p := newTestProvider("", nil)
+			assert.Equal(t, tc.want, p.usesMessages(tc.model))
+		})
+	}
+}
+
+func TestMessagesModels_NamespacedExactEntry(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "vendor/model-x")
+	p := newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("vendor/model-x"))
+	assert.True(t, p.usesMessages("opencode_go/vendor/model-x"))
+	assert.False(t, p.usesMessages("model-x"))
+}
+
+func TestMessagesModels_DedupeBareCandidate(t *testing.T) {
+	// Single-slash prefixed id: the stripped candidate equals the bare
+	// id. The dedupe guard keeps the fixed-size array from holding the
+	// same candidate twice; routing itself is unaffected either way
+	// (bounded at 3 slots), so this pins behavior, not the guard.
+	t.Setenv(messagesModelsEnvVar, "claude-*")
+	p := newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("opencode_go/claude-sonnet-5-5"))
+	assert.True(t, p.usesMessages("claude-sonnet-5-5"))
+}
+
+func TestUsesMessagesEndpoint(t *testing.T) {
+	for endpoint, want := range map[string]bool{
+		"messages":              true,
+		"/messages?beta=true":   true,
+		"messages/count_tokens": true,
+		"chat/completions":      false,
+		"responses":             false,
+		"other/messages":        false,
+		"messages-other":        false,
+		// Deliberate contract: a leading v1/ segment is not the
+		// Anthropic-native path; gateway routes normalize or reject
+		// it before Passthrough, direct callers must not send it.
+		"v1/messages": false,
+		"":            false,
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			assert.Equal(t, want, usesMessagesEndpoint(endpoint))
+		})
+	}
+}
+
+var benchmarkUsesMessagesResult bool
+
+func BenchmarkUsesMessages(b *testing.B) {
+	p := &Provider{messagesRoutes: splitMessagesPatterns([]string{
+		"qwen3.7-max",
+		"claude-*",
+		"preview-[ab]",
+	})}
+	tests := []struct {
+		name  string
+		model string
+	}{
+		{name: "exact", model: "qwen3.7-max"},
+		{name: "prefix", model: "claude-sonnet-5-5"},
+		{name: "complex_glob", model: "preview-a"},
+		{name: "no_match", model: "glm-5.1"},
+	}
+	for _, tt := range tests {
+		b.Run(tt.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				benchmarkUsesMessagesResult = p.usesMessages(tt.model)
+			}
+		})
+	}
 }

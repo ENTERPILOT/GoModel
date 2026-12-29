@@ -173,6 +173,74 @@ func TestChatCompletion_DefaultReasoningEffortDisabled(t *testing.T) {
 	}
 }
 
+func TestChatCompletion_NoneCeilingUsesAdapterFloor(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+	}{
+		{name: "injected default"},
+		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(defaultReasoningEffortEnvVar, "max")
+			server, capture := chatServer(t)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+				Model:     "ox-alpha-free",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "low", capture.Last(t).JSON(t)["reasoning_effort"])
+		})
+	}
+}
+
+func TestChatCompletion_MinimalCeilingSendsNone(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+	}{
+		{name: "injected default"},
+		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "explicit minimal", reasoning: &core.Reasoning{Effort: "minimal"}},
+		{name: "explicit low", reasoning: &core.Reasoning{Effort: "low"}},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := chatServer(t)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: " MINIMAL "})
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+				Model:     "ox-alpha-free",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
+		})
+	}
+}
+
+func TestStreamChatCompletion_MinimalCeilingSendsNone(t *testing.T) {
+	server, capture := providertest.SSEServer(t, "data: [DONE]\n\n")
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "minimal"})
+
+	stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(ctx, &core.ChatRequest{
+		Model:    "ox-alpha-free",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+	})
+	require.NoError(t, err)
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
+}
+
 func TestStreamChatCompletion_InjectsDefaultReasoningEffort(t *testing.T) {
 	server, capture := providertest.SSEServer(t, "data: [DONE]\n\n")
 
