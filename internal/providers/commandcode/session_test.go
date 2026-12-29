@@ -673,3 +673,23 @@ func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
 	assert.NotEmpty(t, req.Header.Get("anthropic-version"))
 	assert.Equal(t, "session-messages", req.Header.Get(sessionHeader))
 }
+
+func TestPassthrough_MessagesWithoutHeaderHookUsesAnthropicAuthentication(t *testing.T) {
+	server, capture := headerServer(t)
+	p := newTestProvider(server.URL, server.Client())
+	p.headers = nil
+
+	resp, err := p.Passthrough(context.Background(), &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "messages",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	req := capture.Last(t)
+	assert.Equal(t, "/messages", req.Path)
+	assert.Equal(t, "sk-commandcode", req.Header.Get("x-api-key"))
+	assert.Empty(t, req.Header.Get("Authorization"))
+}

@@ -59,6 +59,22 @@ func TestChatCompletion_AnthropicStyleModel_UsesMessages(t *testing.T) {
 	assert.Equal(t, "hello", resp.Choices[0].Message.Content)
 }
 
+func TestSetBaseURLUpdatesBothDialectClients(t *testing.T) {
+	server, capture := headerServer(t)
+	p := newTestProvider("http://initial.invalid/v1", server.Client())
+	p.SetBaseURL(server.URL)
+
+	for _, model := range []string{"z-ai/glm-5.3-flash", "claude-sonnet-5-5"} {
+		_, err := p.ChatCompletion(context.Background(), chatRequest(model))
+		require.NoError(t, err)
+	}
+
+	requests := capture.All()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "/chat/completions", requests[0].Path)
+	assert.Equal(t, "/messages", requests[1].Path)
+}
+
 func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -87,6 +103,22 @@ func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletion_MessagesUsesCommandCodeProviderName(t *testing.T) {
+	server, _ := providertest.SSEServer(t,
+		"event: message_start\n"+
+			"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-5-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
+			"event: message_stop\n"+
+			"data: {\"type\":\"message_stop\"}\n\n",
+	)
+
+	stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(context.Background(), chatRequest("claude-sonnet-5-5"))
+	require.NoError(t, err)
+	out, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Contains(t, string(out), `"provider":"commandcode"`)
+}
+
 // TestMessagesModels_EmptyOverrideKeepsPrefixRule proves a malformed
 // override (only empty entries) cannot silently disable Claude routing:
 // the parsed set is empty, so the prefix rule stays in force.
@@ -107,11 +139,10 @@ func TestMessagesModels_EnvOverride(t *testing.T) {
 
 	assert.True(t, p.usesMessages("foo-model"))
 	assert.True(t, p.usesMessages("bar-model"))
-	// The explicit list replaces the prefix rule entirely.
 	assert.False(t, p.usesMessages("claude-sonnet-5-5"))
 	assert.True(t, p.usesMessages("commandcode/foo-model"))
-	// A namespaced override entry matches the full requested ID.
 	assert.True(t, p.usesMessages("z-ai/glm-5.3-flash"))
+	assert.True(t, p.usesMessages("commandcode/z-ai/glm-5.3-flash"))
 }
 
 // TestUsesMessages_DefaultPrefixRule proves the general rule: every

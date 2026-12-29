@@ -39,6 +39,7 @@ func TestWithinEffortCeiling(t *testing.T) {
 		want string
 	}{
 		{name: "no ceiling keeps the default", defaultEffort: "max"},
+		{name: "unknown ceiling keeps the request", reasoning: &core.Reasoning{Effort: "max"}, ceiling: "future-level"},
 		{name: "a default above the ceiling is lowered", defaultEffort: "max", ceiling: "high", want: "high"},
 		{name: "a default within the ceiling is kept", defaultEffort: "low", ceiling: "medium"},
 		{name: "a ceiling below every level sends the lowest", defaultEffort: "high", ceiling: "none", want: "low"},

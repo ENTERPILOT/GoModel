@@ -89,6 +89,8 @@ type Provider struct {
 	zdrEnabled bool
 	// defaultEffort is the effort injected into requests that set none.
 	defaultEffort string
+	// adaptChatRequest applies provider-specific request translation once.
+	adaptChatRequest func(*core.ChatRequest) (*core.ChatRequest, error)
 }
 
 var (
@@ -103,19 +105,21 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	headers := requestHeaders(loadSessionHeaderEnabled(), zdrEnabled)
 	defaultEffort := loadDefaultReasoningEffort()
 	messagesModels := loadMessagesModels()
-	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers, defaultEffort))
+	adaptChatRequest := chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode())
+	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers))
 	// opts carries the shared keyring, so the /messages client rotates in
 	// step with the chat client above rather than pinning the primary key.
 	messages := anthropic.New(providers.ProviderConfig{APIKey: cfg.APIKey, APIKeys: cfg.APIKeys, BaseURL: baseURL}, nativeOpts(opts)).(messagesProvider)
 	messages.SetRequestHeaders(headers)
 	return &Provider{
-		ChatCompatible: chat,
-		messages:       messages,
-		messagesModels: messagesModels,
-		messagesPrefix: messagesPrefixes(messagesModels),
-		headers:        headers,
-		zdrEnabled:     zdrEnabled,
-		defaultEffort:  defaultEffort,
+		ChatCompatible:   chat,
+		messages:         messages,
+		messagesModels:   messagesModels,
+		messagesPrefix:   messagesPrefixes(messagesModels),
+		headers:          headers,
+		zdrEnabled:       zdrEnabled,
+		defaultEffort:    defaultEffort,
+		adaptChatRequest: adaptChatRequest,
 	}
 }
 
@@ -129,17 +133,11 @@ func nativeOpts(opts providers.ProviderOptions) providers.ProviderOptions {
 	return opts
 }
 
-// compatibleConfig describes the OpenAI-compatible /chat/completions half
-// of the provider. The AdaptChatRequest hook carries Command Code's
-// reasoning quirk (see reasoning.go) plus DeepSeek's rules for DeepSeek
-// models (see deepseek.go), and ChatRequestHeaders its session/ZDR headers
-// (see session.go), so /v1/responses picks them up through ResponsesViaChat
-// as well.
-func compatibleConfig(baseURL string, headers func(context.Context) http.Header, defaultEffort string) openai.CompatibleProviderConfig {
+// compatibleConfig configures the OpenAI-compatible transport.
+func compatibleConfig(baseURL string, headers func(context.Context) http.Header) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
 		ProviderName:       "commandcode",
 		BaseURL:            baseURL,
-		AdaptChatRequest:   chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode()),
 		ChatRequestHeaders: chatRequestHeaders(headers),
 	}
 }
@@ -175,14 +173,15 @@ func messagesPrefixes(override map[string]struct{}) []string {
 	return append([]string(nil), defaultMessagesPrefixes...)
 }
 
-// usesMessages reports whether a model must be served through the
-// Anthropic /messages endpoint. An explicit override entry wins first —
-// matched on the full model ID, then on the bare ID, so an operator can
-// list either spelling — then the default prefix rule (every "claude-*"
-// model) decides on the bare ID.
+// usesMessages reports whether a model must use the Anthropic endpoint.
 func (p *Provider) usesMessages(model string) bool {
 	if _, ok := p.messagesModels[model]; ok {
 		return true
+	}
+	if stripped, ok := strings.CutPrefix(model, "commandcode/"); ok {
+		if _, ok := p.messagesModels[stripped]; ok {
+			return true
+		}
 	}
 	bare := model
 	if i := strings.LastIndex(bare, "/"); i >= 0 {
@@ -213,7 +212,11 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 	if req != nil && p.usesMessages(req.Model) {
 		return p.messages.ChatCompletion(ctx, req)
 	}
-	return p.ChatCompatible.ChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))
+	adapted, err := p.prepareChatRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.ChatCompatible.ChatCompletion(ctx, adapted)
 }
 
 // StreamChatCompletion mirrors ChatCompletion's per-model endpoint routing.
@@ -221,7 +224,20 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	if req != nil && p.usesMessages(req.Model) {
 		return p.messages.StreamChatCompletion(ctx, req)
 	}
-	return p.ChatCompatible.StreamChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))
+	adapted, err := p.prepareChatRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.ChatCompatible.StreamChatCompletion(ctx, adapted)
+}
+
+// prepareChatRequest clamps and translates a chat request once.
+func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+	prepared := withinEffortCeiling(ctx, req, p.defaultEffort)
+	if p.adaptChatRequest == nil {
+		return prepared, nil
+	}
+	return p.adaptChatRequest(prepared)
 }
 
 // Responses dispatches through this provider's ChatCompletion so
@@ -248,11 +264,14 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 // the per-request default set happens to carry the header (with an
 // inbound opt-out that set omits it by design).
 func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest) (*core.PassthroughResponse, error) {
-	if req == nil || p.headers == nil {
+	if req == nil {
 		return p.ChatCompatible.Passthrough(ctx, req)
 	}
 	merged := *req
-	merged.Headers = withDefaultHeaders(sanitizedPassthroughHeaders(ctx, req.Headers), p.headers(ctx), p.zdrEnabled)
+	merged.Headers = sanitizedPassthroughHeaders(ctx, req.Headers)
+	if p.headers != nil {
+		merged.Headers = withDefaultHeaders(merged.Headers, p.headers(ctx), p.zdrEnabled)
+	}
 	if usesMessagesEndpoint(req.Endpoint) {
 		return p.messages.Passthrough(ctx, &merged)
 	}

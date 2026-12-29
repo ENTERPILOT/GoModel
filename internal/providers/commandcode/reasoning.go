@@ -178,6 +178,9 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	sent := upstreamEffort(req, defaultEffort)
 	limit := requestparams.EffortRank(ceiling)
+	if limit < 0 {
+		return req
+	}
 	if sent == "" {
 		return req
 	}
