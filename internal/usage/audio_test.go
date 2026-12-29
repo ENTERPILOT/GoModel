@@ -183,6 +183,23 @@ func TestTranscriptionBillableDuration(t *testing.T) {
 			wantCost:    new(0.0003),
 		},
 		{
+			// Cortecs reports transcript usage as audio_duration_seconds.
+			name:        "usage audio_duration_seconds is authoritative",
+			body:        []byte(`{"text":"hi","usage":{"audio_duration_seconds":18,"cost":1200}}`),
+			audio:       []byte("OggS not really measurable"),
+			pricing:     pricing,
+			wantSeconds: 18,
+			wantCost:    new(0.0018),
+		},
+		{
+			name:        "usage seconds win over audio_duration_seconds",
+			body:        []byte(`{"text":"hi","usage":{"seconds":3,"audio_duration_seconds":18}}`),
+			audio:       nil,
+			pricing:     pricing,
+			wantSeconds: 3,
+			wantCost:    new(0.0003),
+		},
+		{
 			name:        "verbose_json duration is used when usage is absent",
 			body:        []byte(`{"text":"hi","duration":2.5,"segments":[]}`),
 			audio:       nil,
