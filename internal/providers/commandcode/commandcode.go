@@ -58,6 +58,9 @@ var Registration = providers.Registration{
 type messagesProvider interface {
 	ChatCompletion(context.Context, *core.ChatRequest) (*core.ChatResponse, error)
 	StreamChatCompletion(context.Context, *core.ChatRequest) (io.ReadCloser, error)
+	Passthrough(context.Context, *core.PassthroughRequest) (*core.PassthroughResponse, error)
+	SetBaseURL(string)
+	SetRequestHeaders(func(context.Context) http.Header)
 }
 
 // Provider implements the core.Provider interface for Command Code.
@@ -103,10 +106,8 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	chat := openai.NewChatCompatible(cfg.APIKey, opts, compatibleConfig(baseURL, headers, defaultEffort))
 	// opts carries the shared keyring, so the /messages client rotates in
 	// step with the chat client above rather than pinning the primary key.
-	messages := anthropic.New(providers.ProviderConfig{APIKey: cfg.APIKey, APIKeys: cfg.APIKeys, BaseURL: baseURL}, nativeOpts(opts))
-	if native, ok := messages.(*anthropic.Provider); ok {
-		native.SetRequestHeaders(headers)
-	}
+	messages := anthropic.New(providers.ProviderConfig{APIKey: cfg.APIKey, APIKeys: cfg.APIKeys, BaseURL: baseURL}, nativeOpts(opts)).(messagesProvider)
+	messages.SetRequestHeaders(headers)
 	return &Provider{
 		ChatCompatible: chat,
 		messages:       messages,
@@ -252,7 +253,24 @@ func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest
 	}
 	merged := *req
 	merged.Headers = withDefaultHeaders(sanitizedPassthroughHeaders(ctx, req.Headers), p.headers(ctx), p.zdrEnabled)
+	if usesMessagesEndpoint(req.Endpoint) {
+		return p.messages.Passthrough(ctx, &merged)
+	}
 	return p.ChatCompatible.Passthrough(ctx, &merged)
+}
+
+// usesMessagesEndpoint reports whether an opaque passthrough endpoint
+// targets the Anthropic-native /messages route.
+func usesMessagesEndpoint(endpoint string) bool {
+	endpoint, _, _ = strings.Cut(strings.TrimLeft(strings.TrimSpace(endpoint), "/"), "?")
+	segment, _, _ := strings.Cut(endpoint, "/")
+	return segment == "messages"
+}
+
+// SetBaseURL keeps both upstream dialect clients pointed at the same endpoint.
+func (p *Provider) SetBaseURL(url string) {
+	p.ChatCompatible.SetBaseURL(url)
+	p.messages.SetBaseURL(url)
 }
 
 // sanitizedPassthroughHeaders re-checks the opaque caller headers at
