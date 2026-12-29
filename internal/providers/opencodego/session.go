@@ -13,24 +13,31 @@ import (
 )
 
 const (
-	// sessionHeader is the header OpenCode Zen uses to route every request of
-	// one conversation to the same upstream so its prompt cache stays warm.
-	// Upstream documents it as required for third-party clients.
+	// sessionHeader keeps one conversation on one upstream (warm cache).
 	sessionHeader = "x-opencode-session"
-	// clientHeader identifies the calling tool to OpenCode Zen. Upstream asks
-	// clients to identify themselves instead of using generic user agents.
+	// clientHeader identifies the calling tool to OpenCode Zen.
 	clientHeader = "x-opencode-client"
 	// defaultClient is sent when the inbound request carries no client name.
 	defaultClient = "gomodel"
 )
 
-// sessionHeaderEnvVar toggles forwarding of x-opencode-session. It defaults to
-// enabled; set it to false to leave the header out.
+// detectorSessionHeaders mirrors builtin detector rules; custom rules can
+// still leak via the context fallback. TODO: carry provenance in context.
+var detectorSessionHeaders = []string{
+	"X-Session-Id",
+	"X-Opencode-Session",
+	"X-Claude-Code-Session-Id",
+	"Session-Id",
+	"Session_id",
+	"X-Litellm-Session-Id",
+	"Helicone-Session-Id",
+	"Agent-Session-Id",
+}
+
+// sessionHeaderEnvVar toggles x-opencode-session (default enabled).
 const sessionHeaderEnvVar = "OPENCODE_GO_SESSION_HEADER"
 
-// loadSessionHeaderEnabled reports whether x-opencode-session should be sent,
-// honoring OPENCODE_GO_SESSION_HEADER. Unset, empty, or unparsable values keep
-// the default of true.
+// loadSessionHeaderEnabled honors OPENCODE_GO_SESSION_HEADER (default true).
 func loadSessionHeaderEnabled() bool {
 	raw, configured := os.LookupEnv(sessionHeaderEnvVar)
 	if !configured || strings.TrimSpace(raw) == "" {
@@ -47,10 +54,7 @@ func loadSessionHeaderEnabled() bool {
 	return enabled
 }
 
-// requestHeaders returns the per-request identification headers OpenCode Zen
-// expects from a gateway: x-opencode-session (when enabled and a session is
-// known), x-opencode-client, and a non-generic User-Agent. The same set is
-// applied on both the /chat/completions and /messages paths.
+// requestHeaders builds the ID headers used on both upstream paths.
 func requestHeaders(sessionEnabled bool) func(context.Context) http.Header {
 	userAgent := "gomodel/" + version.Version
 	return func(ctx context.Context) http.Header {
@@ -70,30 +74,41 @@ func requestHeaders(sessionEnabled bool) func(context.Context) http.Header {
 	}
 }
 
-// chatRequestHeaders adapts requestHeaders to the ChatRequestHeaders hook
-// signature of the OpenAI-compatible provider.
+// chatRequestHeaders adapts requestHeaders to the chat hook signature.
 func chatRequestHeaders(fn func(context.Context) http.Header) func(context.Context, *core.ChatRequest) http.Header {
 	return func(ctx context.Context, _ *core.ChatRequest) http.Header {
 		return fn(ctx)
 	}
 }
 
-// sessionID resolves the value for x-opencode-session. A client that already
-// speaks OpenCode Zen's dialect (OpenCode itself, pi, …) sends the header and
-// its value is forwarded verbatim; otherwise the session id GoModel detected
-// (X-Session-Id, Claude Code's session, a body field, or the content-derived
-// auto id) stands in, so any coding agent gets cache affinity for free.
+// sessionID forwards a client-sent session header, else the detected id.
 func sessionID(ctx context.Context) string {
 	if id := inboundHeader(ctx, sessionHeader); id != "" {
 		return id
 	}
-	return core.SessionIDFromContext(ctx)
+	// Detector ids keep no provenance, so a stripped detector header
+	// with a value blocks forwarding.
+	detected := core.SessionIDFromContext(ctx)
+	if detected == "" {
+		return ""
+	}
+	for _, name := range detectorSessionHeaders {
+		if blockedUpstreamHeader(ctx, name) && rawInboundHeader(ctx, name) != "" {
+			return ""
+		}
+	}
+	return detected
 }
 
-// inboundHeader returns the first usable value of name on the captured
-// inbound request, or "" when absent. Values carrying line breaks are
-// ignored so a client cannot inject headers upstream.
+// inboundHeader returns the first usable inbound value, never stripped.
 func inboundHeader(ctx context.Context, name string) string {
+	if blockedUpstreamHeader(ctx, name) {
+		return ""
+	}
+	return rawInboundHeader(ctx, name)
+}
+
+func rawInboundHeader(ctx context.Context, name string) string {
 	snapshot := core.GetRequestSnapshot(ctx)
 	if snapshot == nil {
 		return ""
@@ -110,4 +125,9 @@ func inboundHeader(ctx context.Context, name string) string {
 		}
 	}
 	return ""
+}
+
+func blockedUpstreamHeader(ctx context.Context, name string) bool {
+	_, blocked := core.TaggingStripHeadersFromContext(ctx)[http.CanonicalHeaderKey(name)]
+	return blocked
 }

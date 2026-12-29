@@ -93,6 +93,73 @@ func TestRequestHeaders_InboundOpenCodeHeadersWin(t *testing.T) {
 	assert.Equal(t, "pi", got.Get(clientHeader))
 }
 
+func TestRequestHeaders_DoNotPassOpenCodeHeaders(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := snapshotContext(context.Background(), map[string][]string{
+		sessionHeader: {"blocked-session"},
+		clientHeader:  {"blocked-client"},
+	})
+	strip := map[string]struct{}{
+		http.CanonicalHeaderKey(sessionHeader): {},
+		http.CanonicalHeaderKey(clientHeader):  {},
+	}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("glm-5.1"))
+	require.NoError(t, err)
+
+	got := capture.Last(t).Header
+	assert.Empty(t, got.Get(sessionHeader))
+	assert.Equal(t, defaultClient, got.Get(clientHeader))
+}
+
+// TestRequestHeaders_StrippedSessionNotResurrected proves a session header
+// an operator marked do-not-pass cannot reappear upstream via the
+// detector's context fallback.
+func TestRequestHeaders_StrippedSessionNotResurrected(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "raw-stripped-value")
+	ctx = snapshotContext(ctx, map[string][]string{"X-Opencode-Session": {"raw-stripped-value"}})
+	strip := map[string]struct{}{http.CanonicalHeaderKey("X-Opencode-Session"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("glm-5.1"))
+	require.NoError(t, err)
+	assert.NotContains(t, capture.Last(t).Header, http.CanonicalHeaderKey(sessionHeader),
+		"a stripped session header must not be resurrected from context")
+}
+
+// TestRequestHeaders_StrippedDetectorHeaderNotResurrected proves a
+// do-not-pass mark on another detector header source also stops the
+// derived id upstream.
+func TestRequestHeaders_StrippedDetectorHeaderNotResurrected(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "oc-raw-value")
+	ctx = snapshotContext(ctx, map[string][]string{"X-Session-Id": {"oc-raw-value"}})
+	strip := map[string]struct{}{http.CanonicalHeaderKey("X-Session-Id"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("glm-5.1"))
+	require.NoError(t, err)
+	assert.NotContains(t, capture.Last(t).Header, http.CanonicalHeaderKey(sessionHeader),
+		"a stripped detector header must not resurrect via context")
+}
+
+// TestRequestHeaders_UnrelatedStripKeepsDetectedSession proves a
+// do-not-pass mark on a header carrying no usable value does not
+// suppress a body/auto-derived session id.
+func TestRequestHeaders_UnrelatedStripKeepsDetectedSession(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "auto-derived")
+	ctx = snapshotContext(ctx, map[string][]string{})
+	strip := map[string]struct{}{http.CanonicalHeaderKey("X-Session-Id"): {}}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("glm-5.1"))
+	require.NoError(t, err)
+	assert.Equal(t, "auto-derived", capture.Last(t).Header.Get(sessionHeader))
+}
+
 func TestRequestHeaders_NoSessionSendsNoSessionHeader(t *testing.T) {
 	server, capture := headerServer(t)
 	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), chatRequest("glm-5.1"))
@@ -166,6 +233,88 @@ func TestPassthrough_FillsMissingIdentificationHeaders(t *testing.T) {
 	assert.Equal(t, "session-pass", got.Get(sessionHeader))
 	assert.Equal(t, "curl-script", got.Get(clientHeader))
 	assert.Equal(t, "gomodel/"+version.Version, got.Get("User-Agent"))
+}
+
+func TestPassthrough_DropsDoNotPassHeaders(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "raw-stripped-value")
+	ctx = snapshotContext(ctx, map[string][]string{
+		sessionHeader: {"raw-stripped-value"},
+		clientHeader:  {"blocked-client"},
+	})
+	strip := map[string]struct{}{
+		http.CanonicalHeaderKey(sessionHeader): {},
+		http.CanonicalHeaderKey(clientHeader):  {},
+	}
+	ctx = core.WithTaggingStripHeaders(ctx, strip)
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "chat/completions",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"glm-5.1","messages":[{"role":"user","content":"hi"}]}`)),
+		Headers: http.Header{
+			"Content-Type": {"application/json"},
+			sessionHeader:  {"blocked-session"},
+			clientHeader:   {"blocked-client"},
+		},
+	})
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	got := capture.Last(t).Header
+	assert.Empty(t, got.Get(sessionHeader))
+	assert.Equal(t, defaultClient, got.Get(clientHeader))
+}
+
+func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "session-messages")
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "messages?beta=true",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
+		Headers: http.Header{
+			"Content-Type":      {"application/json"},
+			"X-Opencode-Client": {"curl-script"},
+		},
+	})
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	req := capture.Last(t)
+	assert.Equal(t, "/messages", req.Path)
+	assert.Equal(t, "true", req.Query.Get("beta"))
+	assert.Equal(t, "sk-opencode", req.Header.Get("x-api-key"))
+	assert.Empty(t, req.Header.Get("Authorization"))
+	assert.NotEmpty(t, req.Header.Get("anthropic-version"))
+	assert.Equal(t, "session-messages", req.Header.Get(sessionHeader))
+	assert.Equal(t, "curl-script", req.Header.Get(clientHeader))
+}
+
+// A nil passthrough request is forwarded untouched (the underlying client
+// owns the error); a provider without a headers hook still routes
+// messages endpoints to the Anthropic client.
+func TestPassthrough_NilRequestAndNoHeadersHook(t *testing.T) {
+	server, capture := headerServer(t)
+	p := newTestProvider(server.URL, server.Client())
+
+	_, err := p.Passthrough(context.Background(), nil)
+	require.Error(t, err)
+
+	p.headers = nil
+	resp, err := p.Passthrough(context.Background(), &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "messages",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}},
+	})
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	req := capture.Last(t)
+	assert.Equal(t, "/messages", req.Path)
+	assert.Equal(t, "sk-opencode", req.Header.Get("x-api-key"))
 }
 
 func TestWithDefaultHeaders(t *testing.T) {
