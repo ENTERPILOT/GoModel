@@ -79,6 +79,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "kunavo",
     "meta",
     "trustedrouter",
+    "worldrouter",
     "zai",
   ];
   for (const type of fallback) {
