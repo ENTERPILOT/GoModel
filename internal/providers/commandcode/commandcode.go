@@ -210,7 +210,7 @@ func (p *Provider) ExtraContentVendor(model string) string {
 // else to /chat/completions.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
 	if req != nil && p.usesMessages(req.Model) {
-		return p.messages.ChatCompletion(ctx, req)
+		return p.messages.ChatCompletion(ctx, p.prepareMessagesRequest(ctx, req))
 	}
 	adapted, err := p.prepareChatRequest(ctx, req)
 	if err != nil {
@@ -222,7 +222,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 // StreamChatCompletion mirrors ChatCompletion's per-model endpoint routing.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
 	if req != nil && p.usesMessages(req.Model) {
-		return p.messages.StreamChatCompletion(ctx, req)
+		return p.messages.StreamChatCompletion(ctx, p.prepareMessagesRequest(ctx, req))
 	}
 	adapted, err := p.prepareChatRequest(ctx, req)
 	if err != nil {
@@ -238,6 +238,18 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 		return prepared, nil
 	}
 	return p.adaptChatRequest(prepared)
+}
+
+// prepareMessagesRequest applies the ceiling without injecting the chat-route default.
+func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
+	sent := strings.ToLower(strings.TrimSpace(providers.SentEffort(req)))
+	if sent == "" || sent == "none" {
+		return req
+	}
+	if sent == "off" {
+		return chatRequestWithEffort(req, "none")
+	}
+	return withinEffortCeiling(ctx, req, "")
 }
 
 // Responses dispatches through this provider's ChatCompletion so
@@ -292,12 +304,7 @@ func (p *Provider) SetBaseURL(url string) {
 	p.messages.SetBaseURL(url)
 }
 
-// sanitizedPassthroughHeaders re-checks the opaque caller headers at
-// the provider boundary: headers an operator marked do-not-pass are
-// dropped even if an upstream caller forgot to filter them, and the
-// session header is validated like the typed path (a value with line
-// breaks or outside the accepted shape falls back to the gateway
-// default instead of reaching the wire raw).
+// sanitizedPassthroughHeaders drops do-not-pass and caller credential headers at the provider boundary.
 func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.Header {
 	out := headers.Clone()
 	if out == nil {
@@ -306,6 +313,10 @@ func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.
 	strip := core.TaggingStripHeadersFromContext(ctx)
 	for key := range out {
 		if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
+			delete(out, key)
+			continue
+		}
+		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "X-Api-Key") {
 			delete(out, key)
 			continue
 		}

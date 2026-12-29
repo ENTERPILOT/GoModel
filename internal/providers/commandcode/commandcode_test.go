@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/goccy/go-json"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -165,5 +167,108 @@ func TestUsesMessages_DefaultPrefixRule(t *testing.T) {
 		"moonshotai/Kimi-K3", "meta/muse-ember-1.1", "gpt-5.5",
 	} {
 		assert.False(t, p.usesMessages(model), model)
+	}
+}
+
+// The messages route keeps an explicit effort within the policy ceiling.
+func TestChatCompletion_MessagesRouteAppliesEffortCeiling(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{
+		"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+		"content":[{"type":"text","text":"hello"}],
+		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "low"})
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+		Model:     "claude-sonnet-5-5",
+		Messages:  []core.Message{{Role: "user", Content: "hi"}},
+		Reasoning: &core.Reasoning{Effort: "max"},
+	})
+	require.NoError(t, err)
+
+	body := capture.Last(t).JSON(t)
+	thinking, ok := body["thinking"].(map[string]any)
+	require.True(t, ok, "expected a thinking block, body: %v", body)
+	assert.Equal(t, "adaptive", thinking["type"])
+	outputConfig, ok := body["output_config"].(map[string]any)
+	require.True(t, ok, "expected output_config, body: %v", body)
+	assert.Equal(t, "low", outputConfig["effort"])
+}
+
+func TestChatCompletion_MessagesRouteDoesNotInjectDefaultEffort(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{
+		"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+		"content":[{"type":"text","text":"hello"}],
+		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "low"})
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, chatRequest("claude-sonnet-5-5"))
+	require.NoError(t, err)
+
+	body := capture.Last(t).JSON(t)
+	assert.NotContains(t, body, "thinking")
+	assert.NotContains(t, body, "output_config")
+}
+
+// A "none" ceiling floors an explicit messages-route effort to "low".
+func TestChatCompletion_MessagesRouteNoneCeilingFloorsExplicitEffort(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{
+		"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+		"content":[{"type":"text","text":"hello"}],
+		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+		Model:     "claude-sonnet-5-5",
+		Messages:  []core.Message{{Role: "user", Content: "hi"}},
+		Reasoning: &core.Reasoning{Effort: "max"},
+	})
+	require.NoError(t, err)
+
+	body := capture.Last(t).JSON(t)
+	outputConfig, ok := body["output_config"].(map[string]any)
+	require.True(t, ok, "expected output_config, body: %v", body)
+	assert.Equal(t, "low", outputConfig["effort"])
+}
+
+// Explicit "none" and "off" stay thinking-off on the messages route.
+func TestChatCompletion_MessagesRouteOffStaysOff(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+		flat      string
+	}{
+		{name: "nested none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "flat none", flat: `"none"`},
+		{name: "nested off", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "flat off", flat: `"off"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{
+				"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				"content":[{"type":"text","text":"hello"}],
+				"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "low"})
+			req := &core.ChatRequest{
+				Model:     "claude-sonnet-5-5",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			}
+			if tt.flat != "" {
+				req.ExtraFields = core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"reasoning_effort": json.RawMessage(tt.flat),
+				})
+			}
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+			require.NoError(t, err)
+
+			body := capture.Last(t).JSON(t)
+			if thinking, ok := body["thinking"].(map[string]any); ok {
+				assert.Equal(t, "disabled", thinking["type"], "explicit off effort must stay thinking-off, body: %v", body)
+			}
+			_, hasOutputConfig := body["output_config"]
+			assert.False(t, hasOutputConfig, "no effort may be materialized for explicit off effort, body: %v", body)
+		})
 	}
 }

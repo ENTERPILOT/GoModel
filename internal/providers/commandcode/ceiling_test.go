@@ -44,6 +44,7 @@ func TestWithinEffortCeiling(t *testing.T) {
 		{name: "a default within the ceiling is kept", defaultEffort: "low", ceiling: "medium"},
 		{name: "a ceiling below every level sends the lowest", defaultEffort: "high", ceiling: "none", want: "low"},
 		{name: "no injection, nothing to bound", ceiling: "low"},
+		{name: "no injection under a none ceiling stays unsent", ceiling: "none"},
 		{name: "a flat effort above the ceiling is replaced", flat: `"max"`, defaultEffort: "low", ceiling: "high", want: "high"},
 		{name: "a flat none under a low ceiling stays off (client choice)", flat: `"none"`, defaultEffort: "max", ceiling: "low"},
 		{name: "a floored none (ceiling none) keeps the floor, never off", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
@@ -63,6 +64,9 @@ func TestWithinEffortCeiling(t *testing.T) {
 
 			if tt.want == "" {
 				assert.Same(t, req, got)
+				if req.Reasoning != nil {
+					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
+				}
 				return
 			}
 			// A clamped (over-ceiling) or floored request is rewritten:
@@ -83,9 +87,7 @@ func TestWithinEffortCeiling(t *testing.T) {
 	}
 }
 
-// Under a "none" ceiling the adapter always floors to "low" (never
-// upstream "off", which half the fleet refuses); an explicit client
-// "off" is the one exception and keeps its meaning.
+// Under "none" every sent effort floors to "low"; with injection disabled nothing is sent.
 func TestWithinEffortCeiling_NoneCeilingAlwaysFloors(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -96,7 +98,7 @@ func TestWithinEffortCeiling_NoneCeilingAlwaysFloors(t *testing.T) {
 		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}, want: "low"},
 		{name: "explicit minimal", reasoning: &core.Reasoning{Effort: "minimal"}, want: "low"},
 		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}, want: "low"},
-		{name: "explicit off keeps its meaning", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "explicit off floors like every sent effort", reasoning: &core.Reasoning{Effort: "off"}, want: "low"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,6 +109,9 @@ func TestWithinEffortCeiling_NoneCeilingAlwaysFloors(t *testing.T) {
 
 			if tt.want == "" {
 				assert.Same(t, req, got)
+				if req.Reasoning != nil {
+					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
+				}
 				return
 			}
 			require.NotNil(t, got.Reasoning)
@@ -140,6 +145,9 @@ func TestWithinEffortCeiling_MinimalCeilingFloorsToLow(t *testing.T) {
 
 			if tt.want == "" {
 				assert.Same(t, req, got)
+				if req.Reasoning != nil {
+					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
+				}
 				return
 			}
 			require.NotNil(t, got.Reasoning)

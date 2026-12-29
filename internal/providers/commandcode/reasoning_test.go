@@ -64,7 +64,7 @@ func TestChatCompletion_NonesUnderCeilings(t *testing.T) {
 		{name: "none, ceiling minimal", effort: "none", ceiling: "minimal", want: "off"},
 		{name: "none, ceiling low", effort: "none", ceiling: "low", want: "off"},
 		{name: "off, no ceiling", effort: "off", want: "off"},
-		{name: "off, ceiling none", effort: "off", ceiling: "none", want: "off"},
+		{name: "off, ceiling none", effort: "off", ceiling: "none", want: "low"},
 		{name: "off, ceiling low", effort: "off", ceiling: "low", want: "off"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

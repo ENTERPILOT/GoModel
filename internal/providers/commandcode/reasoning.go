@@ -170,7 +170,7 @@ const adapterEffortFloor = "low"
 // ceiling, the request gets the highest accepted level at or below it;
 // "low" when the ceiling is below every level, and always under a
 // "none" ceiling (adapterEffortFloor), since the clamp may not invent
-// "off" (see effortLevels). Explicit client "off" passes through.
+// "off" (see effortLevels); every sent effort floors under "none", other ceilings pass "off" through.
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
 	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
 	if req == nil || ceiling == "" {
@@ -182,17 +182,11 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 		return req
 	}
 	if sent == "" {
+		// An empty sent effort stays unsent: a ceiling never turns reasoning on.
 		return req
 	}
-	// A "none" ceiling always floors to "low": a gateway-set "none" is
-	// indistinguishable from a client's own within-ceiling "none", and
-	// "off" may not go upstream here because half the fleet refuses it
-	// (400 unsupported_value). An explicit client "off" keeps its own
-	// meaning and is not floored.
+	// Under "none" every sent effort floors to "low" because gateway-set and client "none" are indistinguishable and "off" is refused upstream.
 	if strings.EqualFold(strings.TrimSpace(ceiling), "none") {
-		if sent == "off" && rawIsExplicitOff(req) {
-			return req
-		}
 		return chatRequestWithEffort(req, adapterEffortFloor)
 	}
 	// upstreamEffort already normalizes the nested and flat shapes
@@ -229,21 +223,6 @@ func chatRequestWithEffort(req *core.ChatRequest, effort string) *core.ChatReque
 	}
 	adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
 	return &adapted
-}
-
-// rawIsExplicitOff reports whether the caller sent "off" verbatim
-// (nested wins, then flat), before normalization.
-func rawIsExplicitOff(req *core.ChatRequest) bool {
-	if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
-		return strings.EqualFold(strings.TrimSpace(req.Reasoning.Effort), "off")
-	}
-	if raw := req.ExtraFields.Lookup("reasoning_effort"); raw != nil {
-		var flat string
-		if json.Unmarshal(raw, &flat) == nil {
-			return strings.EqualFold(strings.TrimSpace(flat), "off")
-		}
-	}
-	return false
 }
 
 // upstreamEffort is the effort adaptChatRequest sends for req, or "" when

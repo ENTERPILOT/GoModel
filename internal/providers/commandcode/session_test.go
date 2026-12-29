@@ -660,7 +660,11 @@ func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
 		Method:   http.MethodPost,
 		Endpoint: "messages?beta=true",
 		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
-		Headers:  http.Header{"Content-Type": {"application/json"}},
+		Headers: http.Header{
+			"Content-Type":  {"application/json"},
+			"Authorization": {"Bearer caller-supplied"},
+			"X-Api-Key":     {"caller-supplied"},
+		},
 	})
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
