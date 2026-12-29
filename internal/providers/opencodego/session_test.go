@@ -263,7 +263,8 @@ func TestPassthrough_DropsDoNotPassHeaders(t *testing.T) {
 
 	got := capture.Last(t).Header
 	assert.Empty(t, got.Get(sessionHeader))
-	assert.Equal(t, defaultClient, got.Get(clientHeader))
+	assert.Empty(t, got.Get(clientHeader))
+	assert.Equal(t, "gomodel/"+version.Version, got.Get("User-Agent"))
 }
 
 func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {

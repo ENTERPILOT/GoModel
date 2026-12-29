@@ -252,14 +252,14 @@ przez providera upstream.
   audio chat-completions MiMo), a także bezpośrednio przez chat completions; aby
   uzyskać kontekst 1M, dopisz `[1m]` do ID modelu, dodaj je do `XIAOMI_MODELS`
   i ustaw `XIAOMI_MODELS_MODE=merge`.
-- **OpenCode Go (OpenCode Zen)** – routing per model: większość modeli używa
+- **OpenCode Go (OpenCode Zen)** – routing per model dla requestów Chat i Responses: większość modeli używa
   `/chat/completions` w stylu OpenAI, a modele kierowane do `/messages`
   (domyślnie `claude-*` plus `qwen3.7-max`, nadpisz przez `OPENCODE_GO_MESSAGES_MODELS`) są
   wysyłane do natywnego endpointu Anthropic. Do requestów chat bez parametru
   reasoning wstrzykiwane jest `reasoning_effort: "low"`, bo niektóre modele
   zawsze myślą i odrzucają requesty, które go pomijają (nadpisz przez
   `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Ustaw `OPENCODE_GO_API_KEY`; base URL
-  domyślnie to `https://opencode.ai/zen/go/v1`.
+  domyślnie to `https://opencode.ai/zen/go/v1`. Passthrough wybiera klienta po ścieżce endpointu (`/messages` vs `/chat/completions`), nie według modelu.
 - **Subskrypcja ChatGPT** – rozliczana z limitu planu ChatGPT, a nie z kredytów
   API. Upstream obsługuje wyłącznie `/v1/responses`; chat completions są
   tłumaczone na wywołania Responses. Upstream akceptuje ścisłą listę

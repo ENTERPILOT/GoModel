@@ -278,7 +278,22 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 	if p.adaptChatRequest == nil {
 		return prepared, nil
 	}
-	return p.adaptChatRequest(prepared)
+	adapted, err := p.adaptChatRequest(prepared)
+	if err != nil {
+		return nil, err
+	}
+	// Re-clamp the adapted form: normalization can resurrect a level
+	// the pre-adapt clamp already lowered (e.g. minimal under minimal).
+	// The re-clamp reads the flat form the adapter produced.
+	if second := withinEffortCeiling(ctx, adapted, ""); second != adapted {
+		// Keep the wire form flat: re-adapt the lowered nested form.
+		lowered, err := p.adaptChatRequest(second)
+		if err == nil {
+			return lowered, nil
+		}
+		return second, nil
+	}
+	return adapted, nil
 }
 
 // prepareMessagesRequest applies the ceiling without injecting the chat-route default.
@@ -311,7 +326,7 @@ func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest
 	merged := *req
 	merged.Headers = sanitizedPassthroughHeaders(ctx, req.Headers)
 	if p.headers != nil {
-		merged.Headers = withDefaultHeaders(merged.Headers, p.headers(ctx))
+		merged.Headers = sanitizedPassthroughHeaders(ctx, withDefaultHeaders(merged.Headers, p.headers(ctx)))
 	}
 	if usesMessagesEndpoint(req.Endpoint) {
 		return p.messages.Passthrough(ctx, &merged)

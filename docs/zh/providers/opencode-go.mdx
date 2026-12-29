@@ -49,28 +49,12 @@ OpenCode Zen 在 OpenAI 风格的 `/chat/completions`（Bearer 认证）上提�
 `/messages` 模型集合目前需要手动维护（默认值：`claude-*` 以及 `qwen3.7-max`），因为 OpenCode Zen 尚未提供按模型区分的端点元数据。需要时可以覆盖它：
 
 ```bash
-OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
+OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max,claude-*
 ```
 
 注意：此示例会替换默认集合，因此除非同时列出 `claude-*`，否则它将回到 chat 形式。空覆盖值会保留默认值。
 
-条目可以是精确的模型 ID（带命名空间的 ID，如 `vendor/model-x`，会完整匹配），也可以是包含 `path.Match` 元字符（`*`、`?` 或 `[`）的 glob；会先尝试完整 ID，再尝试裸 ID。不符合有效模式的条目会被丢弃并发出警告；若覆盖值中的所有条目都被丢弃，则回退到默认集合。加载时，精确条目会进入字典，简单的末尾 `*` 模式会变成前缀检查，只有复杂模式才会使用 `path.Match`。可运行以下路由微基准测试：
-
-```bash
-go test ./internal/providers/opencodego \
-  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
-```
-
-在 AMD Ryzen 5 5600X 上进行的典型 Linux/amd64 运行结果为：
-
-| 匹配路径 | 每次决策耗时 |
-| --- | ---: |
-| 精确匹配 | 16–17 ns |
-| 简单前缀 | 30–31 ns |
-| 复杂 glob | 72–74 ns |
-| 无匹配 | 71–73 ns |
-
-所有路径均报告零分配。硬件和 Go 版本会影响绝对数值；此基准主要用于发现三种路由策略相对成本的回退。
+条目可以是精确的模型 ID（带命名空间的 ID，如 `vendor/model-x`，会完整匹配），也可以是包含 `path.Match` 元字符（`*`、`?` 或 `[`）的 glob；会先尝试完整 ID，再尝试裸 ID。不符合有效模式的条目会被丢弃并发出警告；若覆盖值中的所有条目都被丢弃，则回退到默认集合。
 
 <Note>
   这种手动划分是临时措施；一旦上游模型列表能够区分端点，就会被基于元数据的路由所取代。
@@ -118,7 +102,7 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 | `minimal` | `low` |
 | `low`、`medium`、`high`、`xhigh`、`max` | 不变 |
 
-任何其他值（例如 `turbo`）会原样转发，由上游自行判断；只有策略上限会将其改写为不高于该上限的最高可接受级别。`reasoning.effort` 是 GoModel 的规范字段，因此同时设置了它和顶层 `reasoning_effort` 的请求，会以映射后的 `reasoning.effort` 发送，这与 GoModel 其他所有提供商采用的优先级相同。策略上限为 `none` 是唯一的例外：它会将显式的 `none` 和注入的默认值都压到适配器下限（`low`），绝不会发送上游 `none`。
+任何其他值（例如 `turbo`）不做能力映射（仅去空白和转小写后）转发，由上游自行判断；只有策略上限会将其改写为不高于该上限的最高可接受级别。`reasoning.effort` 是 GoModel 的规范字段，因此同时设置了它和顶层 `reasoning_effort` 的请求，会以映射后的 `reasoning.effort` 发送，这与 GoModel 其他所有提供商采用的优先级相同。策略上限为 `none` 是唯一的例外：它会将显式的 `none` 和注入的默认值都压到适配器下限（`low`），绝不会发送上游 `none`。
 
 路由到 `/messages` 的模型改用 Anthropic 的 thinking 格式，不受此映射影响。
 

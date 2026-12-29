@@ -70,7 +70,7 @@ Die Menge der `/messages`-Modelle wird derzeit manuell gepflegt (Standard:
 pro Modell bereitstellt. Überschreibe sie bei Bedarf:
 
 ```bash
-OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
+OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max,claude-*
 ```
 
 Hinweis: Dieses Beispiel ersetzt die Standardmenge, sodass `claude-*` zur
@@ -82,28 +82,7 @@ matchen vollständig) oder Globs, wenn sie ein `path.Match`-Metazeichen (`*`, `?
 oder `[`) enthalten; Muster werden zuerst gegen die vollständige ID und dann
 gegen die unqualifizierte ID geprüft. Ein Eintrag, der kein gültiges Muster ist,
 wird mit einer Warnung verworfen, und ein Override, dessen Einträge alle
-verworfen werden, fällt auf die Standardmenge zurück. Beim Laden gehen exakte
-Einträge in ein Dictionary, einfache Muster mit abschließendem `*` werden zu
-Prefix-Prüfungen, und nur komplexe Muster verwenden `path.Match`. Der
-Routing-Microbenchmark kann so ausgeführt werden:
-
-```bash
-go test ./internal/providers/opencodego \
-  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
-```
-
-Ein repräsentativer Linux/amd64-Lauf auf einem AMD Ryzen 5 5600X ergab:
-
-| Match-Pfad | Zeit pro Entscheidung |
-| --- | ---: |
-| Exakt | 16–17 ns |
-| Einfaches Prefix | 30–31 ns |
-| Komplexer Glob | 72–74 ns |
-| Kein Match | 71–73 ns |
-
-Alle Pfade meldeten null Allokationen. Hardware- und Go-Versionsänderungen
-beeinflussen die absoluten Zahlen; der Benchmark ist vor allem dazu da,
-Regressionen bei den relativen Kosten der drei Routingstrategien zu erkennen.
+verworfen werden, fällt auf die Standardmenge zurück. 
 
 <Note>
   Diese manuelle Aufteilung ist vorübergehend und wird durch metadatengesteuertes

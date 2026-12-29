@@ -199,6 +199,22 @@ func TestChatCompletion_NoneCeilingUsesAdapterFloor(t *testing.T) {
 	}
 }
 
+func TestChatCompletion_FlatUnknownAboveCeilingIsLowered(t *testing.T) {
+	server, capture := chatServer(t)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "high"})
+	req := &core.ChatRequest{
+		Model:    "ox-alpha-free",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			"reasoning_effort": json.RawMessage(`"turbo"`),
+		}),
+	}
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "high", capture.Last(t).JSON(t)["reasoning_effort"])
+}
+
 func TestChatCompletion_MinimalCeilingSendsNone(t *testing.T) {
 	tests := []struct {
 		name      string

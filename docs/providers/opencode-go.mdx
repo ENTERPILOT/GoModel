@@ -67,7 +67,7 @@ The set of `/messages` models is currently maintained manually (default:
 per-model endpoint metadata. Override it when needed:
 
 ```bash
-OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
+OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max,claude-*
 ```
 
 Note that this example replaces the default set, so `claude-*` returns to the
@@ -78,27 +78,6 @@ in full), or globs when they contain a `path.Match` metacharacter (`*`, `?`,
 or `[`); patterns are tried against the full id first, then the bare id.
 An entry that is not a valid pattern is dropped with a warning, and an
 override whose every entry is dropped falls back to the default set.
-Internally the list is split once at load: exact entries go into a
-dictionary, simple trailing-`*` patterns become prefix checks, and only
-complex patterns use `path.Match`. Run the routing microbenchmark with:
-
-```bash
-go test ./internal/providers/opencodego \
-  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
-```
-
-A representative Linux/amd64 run on an AMD Ryzen 5 5600X measured:
-
-| Match path | Time per decision |
-| --- | ---: |
-| Exact | 16–17 ns |
-| Simple prefix | 30–31 ns |
-| Complex glob | 72–74 ns |
-| No match | 71–73 ns |
-
-All paths reported zero allocations. Hardware and Go-version changes affect the
-absolute numbers; the benchmark is mainly useful for spotting regressions in
-the relative cost of the three routing strategies.
 
 <Note>
   This manual split is temporary and will be replaced by metadata-driven routing
@@ -172,7 +151,7 @@ sweeps to the next leg:
 | `minimal`                | `low`         |
 | `low`, `medium`, `high`, `xhigh`, `max` | unchanged |
 
-Any other value (`turbo`, say) is forwarded unchanged for the upstream to judge;
+Any other value (`turbo`, say) is forwarded without capability mapping (trimmed and lowercased) for the upstream to judge;
 only a policy ceiling rewrites it, to the highest accepted level at or below
 that ceiling.
 `reasoning.effort` is GoModel's canonical field, so a request that sets both it

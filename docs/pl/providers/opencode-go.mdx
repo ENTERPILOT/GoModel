@@ -66,7 +66,7 @@ Zestaw modeli `/messages` jest obecnie utrzymywany ręcznie
 jeszcze metadanych endpointów dla poszczególnych modeli. W razie potrzeby nadpisz go:
 
 ```bash
-OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
+OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max,claude-*
 ```
 
 Uwaga: ten przykład zastępuje domyślny zestaw, więc `claude-*` wraca do formy
@@ -77,28 +77,7 @@ dopasowują się w całości) albo globy, gdy zawierają metaznak `path.Match`
 (`*`, `?` lub `[`); wzorce są najpierw sprawdzane względem pełnego ID, a potem
 ID bez kwalifikatora. Wpis, który nie jest prawidłowym wzorcem, jest odrzucany
 z ostrzeżeniem, a nadpisanie, którego wszystkie wpisy zostaną odrzucone, wraca
-do domyślnego zestawu. Przy ładowaniu dokładne wpisy trafiają do słownika,
-proste wzorce kończące się na `*` stają się sprawdzeniem prefixu, a tylko
-złożone wzorce używają `path.Match`. Mikrobenchmark routingu można uruchomić
-poleceniem:
-
-```bash
-go test ./internal/providers/opencodego \
-  -run '^$' -bench '^BenchmarkUsesMessages$' -benchmem -count=3
-```
-
-Reprezentatywny przebieg Linux/amd64 na AMD Ryzen 5 5600X dał wyniki:
-
-| Ścieżka dopasowania | Czas na decyzję |
-| --- | ---: |
-| Dokładna | 16–17 ns |
-| Prosty prefix | 30–31 ns |
-| Złożony glob | 72–74 ns |
-| Brak dopasowania | 71–73 ns |
-
-Wszystkie ścieżki wykazały zero alokacji. Zmiany sprzętu i wersji Go wpływają na
-wartości bezwzględne; benchmark służy głównie do wykrywania regresji
-względnego kosztu trzech strategii routingu.
+do domyślnego zestawu.
 
 <Note>
   Ten ręczny podział jest tymczasowy i zostanie zastąpiony routingiem opartym na
