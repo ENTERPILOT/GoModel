@@ -91,15 +91,30 @@ func speechUsageEntry(input string, seconds float64, measured bool, format, requ
 	return entry
 }
 
-// transcriptionUsage mirrors the optional usage object the gpt-4o transcription
-// models return. Type names the provider's own billable unit ("tokens" or
-// "duration"); whisper omits the object entirely.
+// transcriptionUsage mirrors the optional usage object transcription providers
+// return. Type names the provider's own billable unit ("tokens" or "duration");
+// whisper omits the object entirely. Seconds carries the duration for OpenAI's
+// gpt-4o transcription models, AudioDurationSeconds for providers such as
+// Cortecs that report the audio length under that name.
 type transcriptionUsage struct {
-	Type         string  `json:"type"`
-	InputTokens  int     `json:"input_tokens"`
-	OutputTokens int     `json:"output_tokens"`
-	TotalTokens  int     `json:"total_tokens"`
-	Seconds      float64 `json:"seconds"`
+	Type                 string  `json:"type"`
+	InputTokens          int     `json:"input_tokens"`
+	OutputTokens         int     `json:"output_tokens"`
+	TotalTokens          int     `json:"total_tokens"`
+	Seconds              float64 `json:"seconds"`
+	AudioDurationSeconds float64 `json:"audio_duration_seconds"`
+}
+
+// reportedSeconds returns the audio duration the usage object carries, under
+// whichever member name the provider uses.
+func (u *transcriptionUsage) reportedSeconds() float64 {
+	if u == nil {
+		return 0
+	}
+	if u.Seconds > 0 {
+		return u.Seconds
+	}
+	return u.AudioDurationSeconds
 }
 
 // tokenBilled reports that the provider named tokens as the billable unit, so
@@ -203,8 +218,8 @@ func extractFromAudioTextResponse(body, audio []byte, requestID, model, provider
 	var seconds float64
 	tokenBilled := parsed.Usage.tokenBilled()
 	if !tokenBilled {
-		if parsed.Usage != nil && parsed.Usage.Seconds > 0 {
-			seconds = parsed.Usage.Seconds
+		if reported := parsed.Usage.reportedSeconds(); reported > 0 {
+			seconds = reported
 		} else if duration, ok := numericFloat(parsed.Duration); ok && duration > 0 {
 			seconds = duration
 		} else if measured, ok := measureUploadDurationSeconds(audio); ok {
