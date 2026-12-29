@@ -81,3 +81,68 @@ func TestWithinEffortCeiling(t *testing.T) {
 		})
 	}
 }
+
+// Under a "none" ceiling the adapter always floors to "low" (never
+// upstream "off", which half the fleet refuses); an explicit client
+// "off" is the one exception and keeps its meaning.
+func TestWithinEffortCeiling_NoneCeilingAlwaysFloors(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+		want      string
+	}{
+		{name: "injected default", want: "low"},
+		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}, want: "low"},
+		{name: "explicit minimal", reasoning: &core.Reasoning{Effort: "minimal"}, want: "low"},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}, want: "low"},
+		{name: "explicit off keeps its meaning", reasoning: &core.Reasoning{Effort: "off"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &core.ChatRequest{Model: "deepseek/deepseek-v4.1-flash", Reasoning: tt.reasoning}
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+
+			got := withinEffortCeiling(ctx, req, "low")
+
+			if tt.want == "" {
+				assert.Same(t, req, got)
+				return
+			}
+			require.NotNil(t, got.Reasoning)
+			assert.Equal(t, tt.want, got.Reasoning.Effort)
+			assert.Nil(t, got.ExtraFields.Lookup("reasoning_effort"))
+		})
+	}
+}
+
+// A "minimal" ceiling never sends "off" upstream: "low" is the floor
+// the whole fleet accepts, and an explicit client "none" under any
+// non-none ceiling still maps to "off" (kept, client choice).
+func TestWithinEffortCeiling_MinimalCeilingFloorsToLow(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+		want      string
+	}{
+		{name: "injected default", want: "low"},
+		{name: "explicit minimal", reasoning: &core.Reasoning{Effort: "minimal"}, want: "low"},
+		{name: "explicit low", reasoning: &core.Reasoning{Effort: "low"}, want: "low"},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}, want: "low"},
+		{name: "explicit none maps to off, kept", reasoning: &core.Reasoning{Effort: "none"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &core.ChatRequest{Model: "deepseek/deepseek-v4.1-flash", Reasoning: tt.reasoning}
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: " MINIMAL "})
+
+			got := withinEffortCeiling(ctx, req, "low")
+
+			if tt.want == "" {
+				assert.Same(t, req, got)
+				return
+			}
+			require.NotNil(t, got.Reasoning)
+			assert.Equal(t, tt.want, got.Reasoning.Effort)
+		})
+	}
+}
