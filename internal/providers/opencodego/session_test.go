@@ -277,6 +277,8 @@ func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
 		Headers: http.Header{
 			"Content-Type":      {"application/json"},
 			"X-Opencode-Client": {"curl-script"},
+			"Authorization":     {"Bearer caller-supplied"},
+			"X-Api-Key":         {"caller-supplied"},
 		},
 	})
 	require.NoError(t, err)

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/goccy/go-json"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -34,6 +36,66 @@ func TestChatCompatibleContract(t *testing.T) {
 		Embeddings: false,
 	})
 	providertest.AssertNoNativeSurfaces(t, newTestProvider("", nil))
+}
+
+// A "none" ceiling floors an explicit messages-route effort to "low".
+func TestChatCompletion_MessagesRouteNoneCeilingFloorsExplicitEffort(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		reasoning *core.Reasoning
+		flat      string
+	}{
+		{name: "nested max", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "nested none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "nested off", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "flat none", flat: `"none"`},
+		{name: "flat off", flat: `"off"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{
+				"id":"msg_opencode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				"content":[{"type":"text","text":"hello"}],
+				"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+			req := &core.ChatRequest{
+				Model:     "claude-sonnet-5-5",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			}
+			if tt.flat != "" {
+				req.ExtraFields = core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"reasoning_effort": json.RawMessage(tt.flat),
+				})
+			}
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+			require.NoError(t, err)
+
+			body := capture.Last(t).JSON(t)
+			outputConfig, ok := body["output_config"].(map[string]any)
+			require.True(t, ok, "expected output_config, body: %v", body)
+			assert.Equal(t, "low", outputConfig["effort"])
+		})
+	}
+}
+
+// The messages route does not inject the chat-route default effort.
+func TestChatCompletion_MessagesRouteDoesNotInjectDefaultEffort(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, `{
+		"id":"msg_opencode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+		"content":[{"type":"text","text":"hello"}],
+		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "low"})
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+		Model:    "claude-sonnet-5-5",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+	})
+	require.NoError(t, err)
+
+	body := capture.Last(t).JSON(t)
+	assert.NotContains(t, body, "thinking")
+	assert.NotContains(t, body, "output_config")
 }
 
 func TestChatCompletion_AnthropicStyleModel_UsesMessages(t *testing.T) {

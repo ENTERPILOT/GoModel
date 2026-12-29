@@ -252,7 +252,7 @@ func isGlobPattern(pattern string) bool {
 // to /chat/completions.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
 	if req != nil && p.usesMessages(req.Model) {
-		return p.messages.ChatCompletion(ctx, req)
+		return p.messages.ChatCompletion(ctx, p.prepareMessagesRequest(ctx, req))
 	}
 	adapted, err := p.prepareChatRequest(ctx, req)
 	if err != nil {
@@ -264,7 +264,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 // StreamChatCompletion mirrors ChatCompletion's per-model endpoint routing.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
 	if req != nil && p.usesMessages(req.Model) {
-		return p.messages.StreamChatCompletion(ctx, req)
+		return p.messages.StreamChatCompletion(ctx, p.prepareMessagesRequest(ctx, req))
 	}
 	adapted, err := p.prepareChatRequest(ctx, req)
 	if err != nil {
@@ -279,6 +279,18 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 		return prepared, nil
 	}
 	return p.adaptChatRequest(prepared)
+}
+
+// prepareMessagesRequest applies the ceiling without injecting the chat-route default.
+func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
+	sent := strings.ToLower(strings.TrimSpace(providers.SentEffort(req)))
+	if sent == "" {
+		return req
+	}
+	if sent == "off" {
+		req = chatRequestWithEffort(req, "none")
+	}
+	return withinEffortCeiling(ctx, req, "")
 }
 
 // Responses goes via ChatCompletion so /v1/responses honors routing.
@@ -313,7 +325,7 @@ func usesMessagesEndpoint(endpoint string) bool {
 	return segment == "messages"
 }
 
-// sanitizedPassthroughHeaders strips do-not-pass headers at the boundary.
+// sanitizedPassthroughHeaders strips do-not-pass and caller credential headers at the provider boundary.
 func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.Header {
 	out := headers.Clone()
 	if out == nil {
@@ -322,6 +334,10 @@ func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.
 	strip := core.TaggingStripHeadersFromContext(ctx)
 	for key := range out {
 		if _, blocked := strip[http.CanonicalHeaderKey(key)]; blocked {
+			delete(out, key)
+			continue
+		}
+		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "X-Api-Key") {
 			delete(out, key)
 		}
 	}
