@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -79,28 +80,90 @@ func TestSetBaseURLUpdatesBothDialectClients(t *testing.T) {
 
 func TestStreamChatCompletion_RoutesByModel(t *testing.T) {
 	tests := []struct {
-		name     string
-		model    string
-		wantPath string
+		name      string
+		model     string
+		wantPath  string
+		wantModel string
 	}{
-		{"openai-style", "z-ai/glm-5.3-flash", "/chat/completions"},
-		{"anthropic-style", "claude-sonnet-5-5", "/messages"},
-		{"anthropic-style other generation", "claude-opus-4-8", "/messages"},
-		{"anthropic-style fable", "claude-fable-5", "/messages"},
-		{"prefixed anthropic-style", "commandcode/claude-sonnet-5-5", "/messages"},
+		{"openai-style", "z-ai/glm-5.3-flash", "/chat/completions", "z-ai/glm-5.3-flash"},
+		{"anthropic-style", "claude-sonnet-5-5", "/messages", "claude-sonnet-5-5"},
+		{"anthropic-style other generation", "claude-opus-4-8", "/messages", "claude-opus-4-8"},
+		{"anthropic-style fable", "claude-fable-5", "/messages", "claude-fable-5"},
+		{"prefixed anthropic-style", "commandcode/claude-sonnet-5-5", "/messages", "claude-sonnet-5-5"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server, capture := providertest.SSEServer(t, "data: [DONE]\n\n")
-			stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(context.Background(), &core.ChatRequest{
+			req := &core.ChatRequest{
 				Model:    tt.model,
 				Messages: []core.Message{{Role: "user", Content: "hi"}},
-			})
+			}
+			stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(context.Background(), req)
 			require.NoError(t, err)
 
 			_, _ = io.Copy(io.Discard, stream)
 			_ = stream.Close()
-			assert.Equal(t, tt.wantPath, capture.Last(t).Path)
+			sent := capture.Last(t)
+			assert.Equal(t, tt.wantPath, sent.Path)
+			assert.Equal(t, tt.wantModel, sent.JSON(t)["model"])
+			assert.Equal(t, tt.model, req.Model)
+		})
+	}
+}
+
+func TestMessagesRoutePreservesVendorModelID(t *testing.T) {
+	t.Setenv(messagesModelsEnvVar, "z-ai/glm-5.3-flash")
+	for _, tt := range []struct {
+		name   string
+		model  string
+		stream bool
+	}{
+		{name: "chat", model: "z-ai/glm-5.3-flash"},
+		{name: "prefixed chat", model: "commandcode/z-ai/glm-5.3-flash"},
+		{name: "stream", model: "z-ai/glm-5.3-flash", stream: true},
+		{name: "prefixed stream", model: "commandcode/z-ai/glm-5.3-flash", stream: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var serverURL string
+			var client *http.Client
+			var capture *providertest.Capture
+			if tt.stream {
+				server, captured := providertest.SSEServer(t,
+					"event: message_start\n"+
+						"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"z-ai/glm-5.3-flash\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n"+
+						"event: message_stop\n"+
+						"data: {\"type\":\"message_stop\"}\n\n",
+				)
+				serverURL, client, capture = server.URL, server.Client(), captured
+			} else {
+				server, captured := providertest.JSONServer(t, http.StatusOK, `{"id":"msg_1","model":"z-ai/glm-5.3-flash","content":[],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+				serverURL, client, capture = server.URL, server.Client(), captured
+			}
+			req := &core.ChatRequest{
+				Model:     tt.model,
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: &core.Reasoning{Effort: "off"},
+			}
+			original, err := json.Marshal(req)
+			require.NoError(t, err)
+			p := newTestProvider(serverURL, client)
+			if tt.stream {
+				stream, err := p.StreamChatCompletion(context.Background(), req)
+				require.NoError(t, err)
+				_, err = io.Copy(io.Discard, stream)
+				require.NoError(t, err)
+				require.NoError(t, stream.Close())
+			} else {
+				_, err := p.ChatCompletion(context.Background(), req)
+				require.NoError(t, err)
+			}
+
+			sent := capture.Last(t)
+			assert.Equal(t, "/messages", sent.Path)
+			assert.Equal(t, "z-ai/glm-5.3-flash", sent.JSON(t)["model"])
+			after, err := json.Marshal(req)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(original), string(after))
 		})
 	}
 }
@@ -228,6 +291,10 @@ func TestChatCompletion_MessagesRouteNoneCeilingKeepsNone(t *testing.T) {
 		{name: "fable nested off", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "off"}},
 		{name: "fable flat none", model: "claude-fable-5", flat: `"none"`},
 		{name: "fable flat off", model: "claude-fable-5", flat: `"off"`},
+		// Prefixed ids route the same way and must floor the same way:
+		// capability checks match bare prefixes only.
+		{name: "prefixed fable nested max", model: "commandcode/claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "prefixed fable nested none", model: "commandcode/claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server, capture := providertest.JSONServer(t, http.StatusOK, `{
@@ -245,12 +312,18 @@ func TestChatCompletion_MessagesRouteNoneCeilingKeepsNone(t *testing.T) {
 					"reasoning_effort": json.RawMessage(tt.flat),
 				})
 			}
+			original, err := json.Marshal(req)
+			require.NoError(t, err)
 
-			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+			_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
 			require.NoError(t, err)
 
 			body := capture.Last(t).JSON(t)
-			if tt.model == "claude-fable-5" {
+			assert.Equal(t, strings.TrimPrefix(tt.model, "commandcode/"), body["model"])
+			after, err := json.Marshal(req)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(original), string(after))
+			if strings.HasSuffix(tt.model, "claude-fable-5") {
 				outputConfig, ok := body["output_config"].(map[string]any)
 				require.True(t, ok, "expected output_config, body: %v", body)
 				assert.Equal(t, "low", outputConfig["effort"])

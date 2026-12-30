@@ -676,6 +676,7 @@ func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
 	assert.Equal(t, "true", req.Query.Get("beta"))
 	assert.Equal(t, "sk-commandcode", req.Header.Get("x-api-key"))
 	assert.Empty(t, req.Header.Get("Authorization"))
+	assert.Empty(t, req.Header.Get("X_Api_Key"))
 	assert.Empty(t, req.Header.Get("Cookie"))
 	assert.NotEmpty(t, req.Header.Get("anthropic-version"))
 	assert.Equal(t, "session-messages", req.Header.Get(sessionHeader))

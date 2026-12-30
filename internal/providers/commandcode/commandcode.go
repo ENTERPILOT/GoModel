@@ -240,8 +240,37 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 	return p.adaptChatRequest(prepared)
 }
 
+// gatewayModelID strips only this gateway's own commandcode/ prefix
+// from a model id, for the model field sent upstream on /messages.
+// A vendor segment inside the id (z-ai/glm-5.3-flash) is part of the
+// canonical upstream id and stays.
+func gatewayModelID(model string) string {
+	if stripped, ok := strings.CutPrefix(model, "commandcode/"); ok {
+		return stripped
+	}
+	return model
+}
+
+// bareModelID returns the model id without any provider or vendor
+// prefix, for capability checks that match bare prefixes
+// (anthropic.AlwaysThinks).
+func bareModelID(model string) string {
+	model = gatewayModelID(model)
+	if i := strings.LastIndex(model, "/"); i >= 0 {
+		return model[i+1:]
+	}
+	return model
+}
+
 // prepareMessagesRequest applies the ceiling without injecting the chat-route default.
 func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
+	// Send the gateway-stripped id upstream; vendor segments stay.
+	bare := gatewayModelID(req.Model)
+	if bare != req.Model {
+		adapted := *req
+		adapted.Model = bare
+		req = &adapted
+	}
 	sent := strings.ToLower(strings.TrimSpace(providers.SentEffort(req)))
 	if sent == "" {
 		return req
@@ -252,7 +281,10 @@ func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatReq
 	// Under a none ceiling, models that can stop thinking keep none;
 	// withinEffortCeiling would floor them to low. AlwaysThinks models
 	// fall through and floor there, as the translator upgrades them anyway.
-	if strings.EqualFold(strings.TrimSpace(core.RequestCeilingsFromContext(ctx).ReasoningEffort), "none") && !anthropic.AlwaysThinks(req.Model) {
+	// Capability checks match bare model ids, so a provider-prefixed id
+	// (commandcode/claude-fable-5) must be stripped first, exactly like
+	// the routing match in usesMessages.
+	if strings.EqualFold(strings.TrimSpace(core.RequestCeilingsFromContext(ctx).ReasoningEffort), "none") && !anthropic.AlwaysThinks(bareModelID(req.Model)) {
 		return chatRequestWithEffort(req, "none")
 	}
 	return withinEffortCeiling(ctx, req, "")
