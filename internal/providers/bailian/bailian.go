@@ -129,6 +129,8 @@ func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (
 	if len(texts) <= maxEmbedBatchSize {
 		return p.compatible.Embeddings(ctx, req)
 	}
+	// Each batch has a different body and must not reuse the caller's Idempotency-Key.
+	ctx = core.WithIdempotencyKey(ctx, "")
 	var merged *core.EmbeddingResponse
 	for start := 0; start < len(texts); start += maxEmbedBatchSize {
 		end := min(start+maxEmbedBatchSize, len(texts))
