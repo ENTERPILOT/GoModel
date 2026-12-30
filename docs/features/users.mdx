@@ -244,8 +244,8 @@ off" and sends the lowest level the upstream accepts. On Command Code's
 `/messages` route the Anthropic shape can express reasoning off, so models
 that can stop thinking keep `none` under a `none` ceiling (reasoning off,
 as sent) while always-thinking models (Fable 5.x, Mythos 5.x, Opus 5.5)
-floor to `low`. A request without an effort
-therefore runs at the model's default, and a model that cannot think less than
+floor to `low`. By default, the OpenAI-shaped routes send `low` when effort is omitted;
+on `/messages`, an omitted effort runs at the model's default, and a model that cannot think less than
 some level (Gemini 3 and 4, OpenAI o-series, OpenCode Zen, Claude Fable 5.x,
 Mythos 5.x, and Opus 5.5) still gets that level under a lower ceiling. A model
 that takes only some of the levels gets the highest one it takes within the
