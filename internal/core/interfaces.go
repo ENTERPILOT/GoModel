@@ -281,6 +281,14 @@ type ProviderNameTypeResolver interface {
 	GetProviderTypeForName(providerName string) string
 }
 
+// ModelExtraContentVendorResolver is implemented by providers whose extra_content
+// replay vendor depends on the model. The router asks the selected instance
+// and keeps only that vendor; a provider without the interface keeps the
+// provider-type default. It is optional.
+type ModelExtraContentVendorResolver interface {
+	ExtraContentVendor(model string) string
+}
+
 // AvailabilityChecker is an optional interface for providers that can report
 // backend reachability during startup diagnostics.
 type AvailabilityChecker interface {

@@ -26,16 +26,29 @@ func extraContentVendorFor(providerType string) string {
 	return ""
 }
 
+// routeExtraContentVendor returns the extra_content vendor a resolved route owns:
+// the selected provider when it implements ModelExtraContentVendorResolver, else the provider-type default.
+func routeExtraContentVendor(route resolvedRoute) string {
+	if resolver, ok := route.provider.(core.ModelExtraContentVendorResolver); ok {
+		return resolver.ExtraContentVendor(route.selector.Model)
+	}
+	return extraContentVendorFor(route.providerType)
+}
+
 // adaptExtraContent removes the extra_content vendors the selected provider
 // does not own from every message and tool call, after the route is known.
 // Providers reject or misread another vendor's replay state: OpenAI refuses
 // unknown members and Gemini 3 validates its signatures. The caller's request
 // remains unchanged and is returned as-is when nothing has to be removed.
 func adaptExtraContent(req *core.ChatRequest, providerType string) *core.ChatRequest {
+	return keepChatExtraContent(req, extraContentVendorFor(providerType))
+}
+
+// keepChatExtraContent drops every extra_content vendor except vendor.
+func keepChatExtraContent(req *core.ChatRequest, vendor string) *core.ChatRequest {
 	if req == nil {
 		return req
 	}
-	vendor := extraContentVendorFor(providerType)
 	if !slices.ContainsFunc(req.Messages, func(message core.Message) bool {
 		return messageHasForeignExtraContent(message, vendor)
 	}) {
@@ -69,10 +82,14 @@ func AdaptResponsesExtraContent(req *core.ResponsesRequest, providerType string)
 }
 
 func adaptResponsesExtraContent(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
+	return keepResponsesExtraContent(req, extraContentVendorFor(providerType))
+}
+
+// keepResponsesExtraContent drops every extra_content vendor except vendor.
+func keepResponsesExtraContent(req *core.ResponsesRequest, vendor string) *core.ResponsesRequest {
 	if req == nil {
 		return req
 	}
-	vendor := extraContentVendorFor(providerType)
 	var (
 		adaptedInput any
 		changed      bool
