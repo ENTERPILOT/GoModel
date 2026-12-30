@@ -21,9 +21,25 @@ func drainConverter(t *testing.T, chatStream string) []map[string]any {
 
 	out, err := io.ReadAll(conv)
 	require.NoError(t, err)
+	return converterEvents(t, string(out))
+}
+
+func drainConverterWithError(t *testing.T, chatStream string) []map[string]any {
+	t.Helper()
+	conv := NewStreamConverter(io.NopCloser(strings.NewReader(chatStream)), "fallback-model", 0)
+	defer conv.Close() //nolint:errcheck
+
+	out, err := io.ReadAll(conv)
+	require.Error(t, err)
+	require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
+	return converterEvents(t, string(out))
+}
+
+func converterEvents(t *testing.T, out string) []map[string]any {
+	t.Helper()
 
 	var events []map[string]any
-	for block := range strings.SplitSeq(string(out), "\n\n") {
+	for block := range strings.SplitSeq(out, "\n\n") {
 		for line := range strings.SplitSeq(block, "\n") {
 			data, ok := strings.CutPrefix(line, "data: ")
 			if !ok {
@@ -452,6 +468,344 @@ func TestStreamConverterThinkingBlocksAroundText(t *testing.T) {
 	require.Equal(t, strings.Join(want, "\n"), strings.Join(got, "\n"))
 }
 
+// Reasoning that arrives while a tool_use block is still streaming its
+// arguments must not open a block of its own: Anthropic streams one content
+// block at a time, and closing the tool_use block early would leave the
+// remaining argument deltas on a stopped block index.
+func TestStreamConverterReasoningDuringToolArguments(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Wait."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\":\"Paris\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	// No delta may land on a block that is not open: the argument deltas
+	// that follow the reasoning must still find the tool_use block open.
+	open := make(map[int]bool)
+	toolSeen := false
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			index := int(event["index"].(float64))
+			open[index] = true
+			block := event["content_block"].(map[string]any)
+			if block["type"] == "tool_use" {
+				toolSeen = true
+			}
+		case "content_block_stop":
+			open[int(event["index"].(float64))] = false
+		case "content_block_delta":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "delta on block %d that is not open: %+v", index, event)
+		}
+	}
+	assert.True(t, toolSeen, "the tool_use block must be rendered")
+}
+
+// The reasoning held back while a tool call streamed its arguments is
+// rendered once the turn ends, so it is not lost.
+func TestStreamConverterHeldReasoningIsRendered(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Held thought."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	var thinking string
+	for _, event := range events {
+		if event["type"] != "content_block_delta" {
+			continue
+		}
+		delta := event["delta"].(map[string]any)
+		if delta["type"] == "thinking_delta" {
+			thinking += delta["thinking"].(string)
+		}
+	}
+	assert.Equal(t, "Held thought.", thinking, "the held reasoning must reach the client")
+}
+
+// TestStreamConverterEveryBlockIsClosed pins that every content block the
+// converter opens is also closed.
+//
+// A block that is opened and never closed leaves the client with a dangling
+// index: the Anthropic stream requires exactly one open block at a time, and
+// a block that is never closed is never released. The reasoning held back
+// while a tool call streamed its arguments opens a block of its own when it
+// is flushed, so that block needs its own close before the next block opens
+// and before the message ends.
+func TestStreamConverterEveryBlockIsClosed(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Held thought."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","function":{"name":"get_weather","arguments":"{}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Second thought."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	open := map[int]bool{}
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			index := int(event["index"].(float64))
+			assert.False(t, open[index], "block %d opened while still open", index)
+			open[index] = true
+		case "content_block_stop":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "block %d stopped while not open", index)
+			open[index] = false
+		}
+	}
+	for index, isOpen := range open {
+		assert.False(t, isOpen, "block %d is never closed", index)
+	}
+}
+
+// Parallel tool calls can interleave their argument deltas. Anthropic streams
+// one block at a time, so a later delta for the first call must not arrive
+// after its block has been closed for the second call.
+func TestStreamConverterInterleavedParallelToolCalls(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Wait."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","function":{"name":"get_time","arguments":"{\"city\":\"Rome\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\":\"Paris\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Done."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	var order []string
+	arguments := map[int]string{}
+	thinking := ""
+	open := map[int]bool{}
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			index := int(event["index"].(float64))
+			block := event["content_block"].(map[string]any)
+			order = append(order, "start:"+block["type"].(string))
+			open[index] = true
+		case "content_block_delta":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "delta on block %d that is not open: %+v", index, event)
+			delta := event["delta"].(map[string]any)
+			switch delta["type"] {
+			case "input_json_delta":
+				arguments[index] += delta["partial_json"].(string)
+			case "thinking_delta":
+				thinking += delta["thinking"].(string)
+			}
+		case "content_block_stop":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "stop on block %d that is not open", index)
+			open[index] = false
+		}
+	}
+	for index, isOpen := range open {
+		assert.False(t, isOpen, "block %d is never closed", index)
+	}
+
+	assert.Equal(t, []string{
+		"start:tool_use", "start:thinking", "start:tool_use", "start:thinking",
+	}, order, "block order = %v", order)
+	assert.Equal(t, map[int]string{0: `{"city":"Paris"}`, 2: `{"city":"Rome"}`}, arguments)
+	assert.Equal(t, "Wait.Done.", thinking)
+}
+
+// Reasoning queued between two fragments of a later (second) tool call must
+// not split that call's block: gathering the call's fragments contiguously
+// keeps every fragment on the open block, and the reasoning follows it.
+func TestStreamConverterReasoningSplitsSecondToolArguments(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","function":{"name":"get_time","arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Between."},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"ty\":\"Rome\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	var order []string
+	arguments := map[int]string{}
+	thinking := ""
+	open := map[int]bool{}
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			index := int(event["index"].(float64))
+			block := event["content_block"].(map[string]any)
+			order = append(order, "start:"+block["type"].(string))
+			open[index] = true
+		case "content_block_delta":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "delta on block %d that is not open: %+v", index, event)
+			delta := event["delta"].(map[string]any)
+			switch delta["type"] {
+			case "input_json_delta":
+				arguments[index] += delta["partial_json"].(string)
+			case "thinking_delta":
+				thinking += delta["thinking"].(string)
+			}
+		case "content_block_stop":
+			index := int(event["index"].(float64))
+			assert.True(t, open[index], "stop on block %d that is not open", index)
+			open[index] = false
+		}
+	}
+	for index, isOpen := range open {
+		assert.False(t, isOpen, "block %d is never closed", index)
+	}
+	// The second call renders contiguously (both fragments together) before
+	// the queued reasoning; no fragment lands on its stopped block.
+	assert.Equal(t, []string{
+		"start:tool_use", "start:tool_use", "start:thinking",
+	}, order, "block order = %v", order)
+	assert.Equal(t, map[int]string{0: `{"city":"Paris"}`, 1: `{"city":"Rome"}`}, arguments)
+	assert.Equal(t, "Between.", thinking)
+}
+
+// Some providers repeat the current tool-call delta before sending more
+// argument text. While that tool_use block is still open, an empty argument
+// fragment is a no-op: it must not close the block or emit an empty delta.
+func TestStreamConverterEmptyArgumentDeltaKeepsToolBlockOpen(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":""}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\":\"Paris\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+	toolBlocks, argumentDeltas := 0, 0
+	arguments := ""
+	open := map[int]bool{}
+	toolIndex := -1
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			index := int(event["index"].(float64))
+			open[index] = true
+			if block := event["content_block"].(map[string]any); block["type"] == "tool_use" {
+				toolBlocks++
+				toolIndex = index
+			}
+		case "content_block_stop":
+			open[int(event["index"].(float64))] = false
+		case "content_block_delta":
+			index := int(event["index"].(float64))
+			delta := event["delta"].(map[string]any)
+			if delta["type"] == "input_json_delta" {
+				argumentDeltas++
+				assert.True(t, open[index], "input_json_delta on block %d that is not open proves the empty fragment closed it", index)
+				assert.Equal(t, toolIndex, index, "every argument delta must target the still-open tool block")
+				arguments += delta["partial_json"].(string)
+			}
+		}
+	}
+	assert.Equal(t, 1, toolBlocks, "the repeated delta must not open another tool_use block")
+	assert.Equal(t, 2, argumentDeltas, "an empty argument fragment must not emit an input_json_delta")
+	assert.Equal(t, `{"city":"Paris"}`, arguments)
+}
+
+// An empty fragment for a different call is a no-op while the current tool
+// block streams: it must neither queue a second tool block nor emit anything.
+func TestStreamConverterEmptyForeignArgumentDeltaIsIgnored(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":""}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\":\"Paris\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+
+	toolBlocks, argumentDeltas := 0, 0
+	arguments := ""
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			if block := event["content_block"].(map[string]any); block["type"] == "tool_use" {
+				toolBlocks++
+			}
+		case "content_block_delta":
+			if delta := event["delta"].(map[string]any); delta["type"] == "input_json_delta" {
+				argumentDeltas++
+				arguments += delta["partial_json"].(string)
+			}
+		}
+	}
+	assert.Equal(t, 1, toolBlocks, "the empty foreign fragment must not queue a tool_use block")
+	assert.Equal(t, 2, argumentDeltas, "the empty foreign fragment must not emit an input_json_delta")
+	assert.Equal(t, `{"city":"Paris"}`, arguments)
+}
+
+// An upstream failure still reports the stream as failed, but content that
+// was held while a tool call streamed must reach the client first.
+func TestStreamConverterUpstreamErrorFlushesHeldContent(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-1","model":"gpt","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"ci"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Held thought."},"finish_reason":null}]}`,
+		`data: {"error":{"message":"upstream failed","type":"server_error"}}`,
+		"",
+	}, "\n\n")
+
+	events := drainConverterWithError(t, chatStream)
+
+	var thinking string
+	var failure map[string]any
+	thinkingAt, errorAt := -1, -1
+	for pos, event := range events {
+		switch event["type"] {
+		case "content_block_delta":
+			delta := event["delta"].(map[string]any)
+			if delta["type"] == "thinking_delta" {
+				thinking += delta["thinking"].(string)
+				thinkingAt = pos
+			}
+		case "error":
+			failure = event["error"].(map[string]any)
+			errorAt = pos
+		}
+	}
+	assert.Equal(t, "Held thought.", thinking)
+	require.NotNil(t, failure, "events = %+v", events)
+	assert.Equal(t, "upstream failed", failure["message"])
+	require.GreaterOrEqual(t, thinkingAt, 0, "held thinking must be emitted before the error event")
+	assert.Less(t, thinkingAt, errorAt, "held content must precede the error event")
+}
+
 // Providers that name the member "reasoning" instead of "reasoning_content"
 // (Groq, OpenRouter) must still produce thinking deltas.
 func TestStreamConverterVendorReasoningMember(t *testing.T) {
@@ -551,4 +905,45 @@ func TestStreamConverterUpstreamErrorAfterFinish(t *testing.T) {
 	require.ErrorIs(t, err, streaming.ErrStreamIncomplete)
 	assert.NotContains(t, string(out), "message_stop")
 	assert.Contains(t, string(out), "The server had an error processing your request.")
+}
+
+func TestStreamConverterIgnoresNonDataAndMalformedChunks(t *testing.T) {
+	conv := NewStreamConverter(io.NopCloser(strings.NewReader("")), "fallback-model", 0)
+	defer conv.Close() //nolint:errcheck
+	converter := conv.(*streamConverter)
+
+	require.False(t, converter.consumeLine([]byte("event: message_start")))
+	require.False(t, converter.consumeLine([]byte(`data: not-json`)))
+	assert.Equal(t, 0, converter.buffer.Len())
+}
+
+func TestStreamConverterCloseIsIdempotent(t *testing.T) {
+	body := &closeTracker{Reader: strings.NewReader("")}
+	conv := NewStreamConverter(body, "fallback-model", 0)
+
+	require.NoError(t, conv.Close())
+	require.NoError(t, conv.Close())
+	assert.True(t, body.closed)
+}
+
+func TestStreamConverterFinishAndFinalizeAreOnceOnly(t *testing.T) {
+	conv := NewStreamConverter(io.NopCloser(strings.NewReader("")), "fallback-model", 0)
+	defer conv.Close() //nolint:errcheck
+	converter := conv.(*streamConverter)
+
+	converter.finalize()
+	before := converter.buffer.Unread()
+	converter.finish(nil)
+	converter.finalize()
+	assert.Equal(t, before, converter.buffer.Unread())
+}
+
+func TestStreamConverterSkipsBadReplayAndUnencodableEvents(t *testing.T) {
+	converter := &streamConverter{buffer: streaming.NewStreamBuffer(1024)}
+	defer converter.buffer.Release()
+
+	converter.handleThinkingReplay(json.RawMessage(`{"anthropic":"invalid"}`))
+	converter.handleThinkingReplay(json.RawMessage(`{"anthropic":{"thinking_blocks":[]}}`))
+	converter.emit("bad", map[string]any{"value": make(chan int)})
+	assert.Equal(t, 0, converter.buffer.Len())
 }
