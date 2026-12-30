@@ -84,6 +84,11 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	rank := requestparams.EffortRank(sent)
 	if rank >= 0 && rank <= limit {
+		// An explicit none within a none ceiling still floors for
+		// always-think models; every other within-ceiling request is kept.
+		if sent == "none" && limit == 0 && anthropic.AlwaysThinks(req.Model) {
+			return chatRequestWithEffort(req, adapterEffortFloor)
+		}
 		return req
 	}
 	within := effortLevels[0]

@@ -182,8 +182,9 @@ W requestach, które podają effort przy ceilingu clampującym do `none`, modele
 które mogą zatrzymać thinking, zachowują `none`. Wyjątkiem są modele zawsze
 myślące: zamiast nieobsługiwanego wyłączenia GoModel wysyła im najniższy
 akceptowany effort `low`. Requesty bez effortu na `/messages` pozostają bez
-effortu (nie wysyłany jest blok thinking); jawny `max` przy ceilingu `none`
-staje się dla tych modeli thinking adaptacyjnym z `low`.
+effortu (nie wysyłany jest blok thinking, chyba że `reasoning.summary` jest
+również żądany w modelu, który myśli domyślnie albo zawsze); jawny `max` przy
+ceilingu `none` staje się dla tych modeli thinking adaptacyjnym z `low`.
 
 ## Modele DeepSeek
 

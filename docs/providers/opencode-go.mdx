@@ -180,8 +180,9 @@ For requests that supply effort under a ceiling that clamps to `none`, models
 that can stop thinking keep `none`. Models that always think are the exception:
 GoModel sends their lowest accepted effort, `low`, rather than an unsupported
 disabled state. Requests that omit effort stay effort-free on `/messages`
-(no thinking block is sent); an explicit `max` under a `none` ceiling becomes
-adaptive thinking at `low` for those models.
+(no thinking block is sent, unless `reasoning.summary` is also requested on a
+model that thinks by default or always thinks); an explicit `max` under a
+`none` ceiling becomes adaptive thinking at `low` for those models.
 
 ## DeepSeek models
 

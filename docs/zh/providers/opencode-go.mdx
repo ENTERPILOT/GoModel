@@ -122,8 +122,8 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 在提供 effort 且上限将其 clamp 到 `none` 的请求中，能够停止思考的模型会保留
 `none`。始终思考的模型是例外：GoModel 会发送其可接受的最低强度 `low`，而
 不是不受支持的禁用状态。`/messages` 上未提供 effort 的请求保持无 effort
-（不发送 thinking 块）；在 `none` 上限下显式 `max` 会对这些模型变为 `low`
-的 adaptive thinking。
+（不发送 thinking 块，除非对默认或始终思考的模型同时请求了 `reasoning.summary`）；
+在 `none` 上限下显式 `max` 会对这些模型变为 `low` 的 adaptive thinking。
 
 ## DeepSeek 模型
 

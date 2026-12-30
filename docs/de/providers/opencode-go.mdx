@@ -195,8 +195,10 @@ clampt, behalten Modelle, die Thinking stoppen können, `none`. Modelle, die
 immer denken, bilden die Ausnahme: GoModel sendet ihnen den niedrigsten
 akzeptierten Effort `low`, statt eines nicht unterstützten deaktivierten
 Zustands. Requests ohne Effort bleiben auf `/messages` ohne Effort (es wird
-kein Thinking-Block gesendet); ein explizites `max` unter einer `none`-Ceiling
-wird bei diesen Modellen zu adaptivem Thinking mit `low`.
+kein Thinking-Block gesendet, es sei denn, `reasoning.summary` wird auf
+einem Modell angefordert, das standardmäßig oder immer denkt); ein
+explizites `max` unter einer `none`-Ceiling wird bei diesen Modellen zu
+adaptivem Thinking mit `low`.
 
 ## DeepSeek-Modelle
 
