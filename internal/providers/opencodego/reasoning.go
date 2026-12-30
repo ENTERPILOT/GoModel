@@ -9,6 +9,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/anthropic"
 	"github.com/enterpilot/gomodel/internal/requestparams"
 )
 
@@ -81,9 +82,9 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	if sent == "" {
 		return req
 	}
-	// A none ceiling is the adapter floor for models that cannot stop
-	// reasoning, rather than permission to send upstream none.
-	if strings.EqualFold(strings.TrimSpace(ceiling), "none") {
+	// A none ceiling floors only models that cannot stop reasoning;
+	// every other model keeps none and clamps down to it below.
+	if strings.EqualFold(strings.TrimSpace(ceiling), "none") && anthropic.AlwaysThinks(req.Model) {
 		return chatRequestWithEffort(req, adapterEffortFloor)
 	}
 	// Above-ceiling and unknown (rank -1) efforts clamp below.

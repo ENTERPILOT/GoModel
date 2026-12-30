@@ -352,7 +352,7 @@ func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.
 			delete(out, key)
 			continue
 		}
-		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "X-Api-Key") {
+		if core.IsCredentialHeader(key) {
 			delete(out, key)
 		}
 	}

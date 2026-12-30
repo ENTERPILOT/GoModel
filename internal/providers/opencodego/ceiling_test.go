@@ -27,15 +27,19 @@ func TestWithinEffortCeiling(t *testing.T) {
 		{name: "unknown ceiling keeps the request", reasoning: &core.Reasoning{Effort: "max"}, ceiling: "future-level"},
 		{name: "a default above the ceiling is lowered", defaultEffort: "max", ceiling: "high", want: "high"},
 		{name: "a default within the ceiling is kept", defaultEffort: "low", ceiling: "medium"},
-		{name: "a ceiling below every level sends the lowest", defaultEffort: "high", ceiling: "none", want: "low"},
+		{name: "a ceiling below every level sends the lowest", defaultEffort: "high", ceiling: "none", want: "none"},
 		{name: "no injection, nothing to bound", ceiling: "low"},
 		{name: "an explicit none under a high ceiling stays none", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "high"},
 		{name: "an explicit none under a max ceiling stays none", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "max"},
-		{name: "an explicit none under a none ceiling is floored to low", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
-		{name: "an absent none under a none ceiling floors the default to low", defaultEffort: "high", ceiling: "none", want: "low"},
+		// An explicit none under a none ceiling falls through the rank
+		// clamp below and returns the request untouched.
+		{name: "an explicit none under a none ceiling stays none", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none"},
+		{name: "an absent none under a none ceiling clamps the default to none", defaultEffort: "high", ceiling: "none", want: "none"},
 		{name: "a flat none under a high ceiling stays none", flat: `"none"`, defaultEffort: "low", ceiling: "high"},
-		{name: "a flat uppercase none under a none ceiling is floored to low", flat: `"NONE"`, defaultEffort: "low", ceiling: "none", want: "low"},
-		{name: "a flat none under a none ceiling is floored to low", flat: `"none"`, defaultEffort: "low", ceiling: "none", want: "low"},
+		// A flat none under a none ceiling also falls through the rank
+		// clamp untouched, like the nested case above.
+		{name: "a flat uppercase none under a none ceiling stays none", flat: `"NONE"`, defaultEffort: "low", ceiling: "none"},
+		{name: "a flat none under a none ceiling stays none", flat: `"none"`, defaultEffort: "low", ceiling: "none"},
 		{name: "an xhigh within its own ceiling is kept", reasoning: &core.Reasoning{Effort: "xhigh"}, defaultEffort: "low", ceiling: "xhigh"},
 		{name: "an xhigh above a high ceiling is lowered to high", reasoning: &core.Reasoning{Effort: "xhigh"}, defaultEffort: "low", ceiling: "high", want: "high"},
 		{name: "a medium within its own ceiling is kept", reasoning: &core.Reasoning{Effort: "medium"}, defaultEffort: "low", ceiling: "medium"},

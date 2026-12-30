@@ -173,7 +173,7 @@ func TestChatCompletion_DefaultReasoningEffortDisabled(t *testing.T) {
 	}
 }
 
-func TestChatCompletion_NoneCeilingUsesAdapterFloor(t *testing.T) {
+func TestChatCompletion_NoneCeilingSendsNone(t *testing.T) {
 	tests := []struct {
 		name      string
 		reasoning *core.Reasoning
@@ -194,7 +194,7 @@ func TestChatCompletion_NoneCeilingUsesAdapterFloor(t *testing.T) {
 				Reasoning: tt.reasoning,
 			})
 			require.NoError(t, err)
-			assert.Equal(t, "low", capture.Last(t).JSON(t)["reasoning_effort"])
+			assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
 		})
 	}
 }
