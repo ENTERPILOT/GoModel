@@ -613,13 +613,17 @@ func New(provider core.RoutableProvider, cfg *Config) *Server {
 	openai.POST("/v1/images/generations", handler.ImageGenerations)
 	openai.POST("/v1/images/edits", handler.ImageEdits)
 	openai.POST("/v1/moderations", handler.Moderations)
-	// System One decisions (Jev / Kev, Microsoft-Decision-1). The handler
-	// answers 404 until a jev, openrouter, or azure provider is configured.
+	// Gemini Decisions. The handler answers 404 until a gemini, jev,
+	// openrouter, or azure provider is configured.
+	gemini.POST(core.GeminiDecisionsPath, handler.GeminiDecisions)
+	// System One decisions (Jev / Kev, Microsoft-Decision-1, and Gemini's
+	// decision models). The handler answers 404 until a jev, openrouter,
+	// azure, or gemini provider is configured.
 	openai.POST("/v1/systemone", handler.SystemOne)
 	openai.POST("/v1/systemone/permute", handler.SystemOnePermute)
 	openai.POST("/v1/systemone/separate", handler.SystemOneSeparate)
 	// OpenAI Decisions. The handler answers 404 until an openai, jev,
-	// openrouter, or azure provider is configured.
+	// openrouter, azure, or gemini provider is configured.
 	openai.POST("/v1/decisions", handler.Decisions)
 	if cfg == nil || cfg.RealtimeEnabled {
 		openai.GET("/v1/realtime", handler.Realtime)

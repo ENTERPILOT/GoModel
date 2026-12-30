@@ -1,15 +1,16 @@
 ---
 title: "Decisions API"
-description: "通过 GoModel 使用 OpenAI 的 Decisions API 提出类型化的判断、选择和评分问题，由 OpenAI、Jev / Kev、OpenRouter 的决策模型或 Azure 的 gpt-6-luna 和 Microsoft-Decision-1 作答。"
+description: "通过 GoModel 使用 OpenAI 的 Decisions API 提出类型化的判断、选择和评分问题，由 OpenAI、Jev / Kev、OpenRouter 的决策模型、Azure 的 gpt-6-luna 和 Microsoft-Decision-1，或 Gemini 的 gemini-decision-1 作答。"
 icon: "list-check"
-keywords: ["Decisions", "decisions API", "决策 API", "gpt-6-luna", "predicate", "判断", "choice", "选择", "score", "评分", "classification", "分类", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1"]
+keywords: ["Decisions", "decisions API", "决策 API", "gpt-6-luna", "predicate", "判断", "choice", "选择", "score", "评分", "classification", "分类", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
 ---
 
 `POST /v1/decisions` 提供 [OpenAI 的 Decisions API](https://developers.openai.com/api/docs/guides/decisions)：
 请求包含一个 `input`（文本，或由文本和图像组成的用户消息）以及一组类型化的问题，每个回答都是一个概率、一个选项或一个分数，而不是自由文本。
 
 只要配置了 `openai`、[`jev`](/zh/providers/jev)、
-`openrouter` 或 [`azure`](/zh/providers/azure#决策模型) 提供商，该端点即可使用。否则，它会返回 `404`。
+`openrouter`、[`azure`](/zh/providers/azure#决策模型) 或
+[`gemini`](/zh/providers/gemini#决策模型) 提供商，该端点即可使用。否则，它会返回 `404`。
 
 | 提供商 | 作答方式 |
 | --- | --- |
@@ -17,6 +18,7 @@ keywords: ["Decisions", "decisions API", "决策 API", "gpt-6-luna", "predicate"
 | `jev`（托管版 Jev、自托管 Kev） | 通过 [System One](/zh/advanced/systemone-api)，双向转换；仅托管版 Jev 支持图像 |
 | `openrouter` | 其 System One 决策模型（`openrouter/typesafe/jev-1.13`、`openrouter/~typesafe/jev-latest`、Kev），以相同方式转换；仅支持文本。OpenRouter 的聊天模型不会响应该 API |
 | `azure` | `gpt-6-luna` 部署以原生方式发送到 Foundry 的 `/openai/v1/decisions`；Microsoft-Decision-1 部署通过 Foundry 的 System One 端点，按与 `jev` 相同的方式转换，仅支持文本和 JSON |
+| `gemini` | 其决策模型（`gemini/gemini-decision-1`）通过 [Gemini 的 Decisions API](/zh/advanced/gemini-api#decisions)，双向转换；支持文本和图像，内联或链接均可。Gemini 的聊天模型不会响应该 API |
 
 无论哪种方式，回答都采用 OpenAI 的格式，因此 OpenAI SDK 无需修改即可使用。
 
@@ -101,6 +103,15 @@ print(decision.answers[0].probability)
 - System One 未回答的问题会以 `refusal` 形式返回，Decisions API 允许任何问题出现这种情况。
 - 上游错误会保留 TypeSafe 的状态码和消息；格式错误的问题会注明其 System One 键名。
 
+## Gemini
+
+Gemini 决策模型提出的是 System One 的那三类问题，因此请求会按 [Jev 和 Kev](#jev-和-kev) 的方式转换，然后发送到 Gemini 的 Decisions API。不同之处在于：
+
+- **图像**可以是 Gemini 能读取的任意图像类型，以 base64 data URL 或链接形式发送，链接由 Gemini 自行获取。`detail` 会被忽略。
+- Gemini 不接受的**问题名称**（包含字母、数字、`_` 和 `-` 以外的字符，或长度超过 64 个字符）会在请求中被替换，并在回答中还原。
+- 只有 Gemini API 提供决策功能。使用 [Vertex AI 后端](/zh/providers/vertex)的 `gemini`
+  提供商不会列出决策模型，对决策模型的请求会返回 `400`。
+
 ## 网关的处理
 
 与 [System One](/zh/advanced/systemone-api#网关的处理过程) 一样，该端点会解析
@@ -130,8 +141,8 @@ virtual_models:
 
 | 情况 | 结果 |
 | --- | --- |
-| 未配置 `openai`、`jev`、`openrouter` 或 `azure` 提供商 | `404` |
-| OpenRouter 上的聊天模型 | `400 invalid_request_error`：只有其决策模型才能回答 Decisions 请求 |
+| 未配置 `openai`、`jev`、`openrouter`、`azure` 或 `gemini` 提供商 | `404` |
+| OpenRouter 或 Gemini 上的聊天模型 | `400 invalid_request_error`：只有它们的决策模型才能回答 Decisions 请求 |
 | 缺少 `model` | `400` |
 | 模型所在的提供商没有 Decisions API（包括通过虚拟模型的情况） | `400 invalid_request_error`；网关会记录一条警告 |
 | 向纯文本模型（Kev）发送图像、向 `jev` 模型发送图像链接或非 PNG/JPEG 图像，或其他 System One 无法表达的请求 | `400 invalid_request_error`，并指明相应字段 |
