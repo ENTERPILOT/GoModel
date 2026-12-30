@@ -62,11 +62,10 @@ type Provider struct {
 	adaptChatRequest func(*core.ChatRequest) (*core.ChatRequest, error)
 }
 
-// messagesRouting resolves /messages routes: exact dict, prefixes, then globs.
+// messagesRouting resolves /messages routes: exact ids, then globs.
 type messagesRouting struct {
-	exact    map[string]struct{}
-	prefixes []string
-	globs    []string
+	exact map[string]struct{}
+	globs []string
 }
 
 var (
@@ -137,7 +136,7 @@ func loadMessagesModels() messagesRouting {
 		}
 	}
 	routing := splitMessagesPatterns(ids)
-	if usingOverride && len(routing.exact) == 0 && len(routing.prefixes) == 0 && len(routing.globs) == 0 {
+	if usingOverride && len(routing.exact) == 0 && len(routing.globs) == 0 {
 		slog.Warn("messages model override left no valid patterns; keeping defaults")
 		return splitMessagesPatterns(defaultMessagesModels)
 	}
@@ -152,12 +151,11 @@ func (p *Provider) ExtraContentVendor(model string) string {
 	return ""
 }
 
-// splitMessagesPatterns partitions exact ids, prefixes, and complex globs.
+// splitMessagesPatterns partitions exact ids and globs.
 func splitMessagesPatterns(patterns []string) messagesRouting {
 	routing := messagesRouting{
-		exact:    make(map[string]struct{}, len(patterns)),
-		prefixes: make([]string, 0, len(patterns)),
-		globs:    make([]string, 0, len(patterns)),
+		exact: make(map[string]struct{}, len(patterns)),
+		globs: make([]string, 0, len(patterns)),
 	}
 	for _, id := range patterns {
 		id = strings.TrimSpace(id)
@@ -168,15 +166,8 @@ func splitMessagesPatterns(patterns []string) messagesRouting {
 			slog.Warn("ignoring invalid messages model pattern", "pattern", id)
 			continue
 		}
-		// Check for simple prefix
-		if prefix, ok := simplePrefixPattern(id); ok {
-			routing.prefixes = append(routing.prefixes, prefix)
-
-			// Glob patterns stay globs.
-		} else if isGlobPattern(id) {
+		if isGlobPattern(id) {
 			routing.globs = append(routing.globs, id)
-
-			// Everything else is an exact match.
 		} else {
 			routing.exact[id] = struct{}{}
 		}
@@ -210,17 +201,7 @@ func (p *Provider) usesMessages(model string) bool {
 		}
 	}
 
-	// Prefix matches next.
-	for i := range count {
-		for _, prefix := range p.messagesRoutes.prefixes {
-			candidate := candidates[i]
-			if strings.HasPrefix(candidate, prefix) && !strings.Contains(candidate[len(prefix):], "/") {
-				return true
-			}
-		}
-	}
-
-	// Glob matches last.
+	// Glob matches last (covers trailing-* prefix patterns).
 	for i := range count {
 		for _, pattern := range p.messagesRoutes.globs {
 			if matched, _ := path.Match(pattern, candidates[i]); matched {
@@ -229,18 +210,6 @@ func (p *Provider) usesMessages(model string) bool {
 		}
 	}
 	return false
-}
-
-// simplePrefixPattern returns the prefix of a literal-plus-one-star pattern.
-func simplePrefixPattern(pattern string) (string, bool) {
-	if !strings.HasSuffix(pattern, "*") {
-		return "", false
-	}
-	prefix := strings.TrimSuffix(pattern, "*")
-	if strings.ContainsAny(prefix, `*?[\`) {
-		return "", false
-	}
-	return prefix, true
 }
 
 // isGlobPattern reports whether pattern contains a path.Match metachar.

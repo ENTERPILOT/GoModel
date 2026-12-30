@@ -271,19 +271,25 @@ func TestMessagesModels_MixedExactAndGlobOverride(t *testing.T) {
 	assert.False(t, p.usesMessages("glm-5.1"))
 }
 
-func TestMessagesModels_SimpleTrailingStarUsesPrefixRule(t *testing.T) {
+func TestMessagesModels_TrailingStarUsesGlobRule(t *testing.T) {
 	routing := splitMessagesPatterns([]string{"vendor/*", "claude-*"})
 
-	assert.Empty(t, routing.globs)
-	assert.ElementsMatch(t, []string{"vendor/", "claude-"}, routing.prefixes)
+	assert.Empty(t, routing.exact)
+	assert.ElementsMatch(t, []string{"vendor/*", "claude-*"}, routing.globs)
 }
 
-func TestMessagesModels_PrefixWildcardDoesNotCrossSlash(t *testing.T) {
+func TestMessagesModels_GlobWildcardDoesNotCrossSlash(t *testing.T) {
 	t.Setenv(messagesModelsEnvVar, "claude-*")
 	p := newTestProvider("", nil)
 
 	assert.True(t, p.usesMessages("claude-sonnet"))
 	assert.False(t, p.usesMessages("claude-sonnet/variant"))
+
+	t.Setenv(messagesModelsEnvVar, "vendor/*")
+	p = newTestProvider("", nil)
+
+	assert.True(t, p.usesMessages("vendor/model-x"))
+	assert.False(t, p.usesMessages("vendor/a/b"))
 }
 
 func TestMessagesModels_InvalidGlobDropped(t *testing.T) {
