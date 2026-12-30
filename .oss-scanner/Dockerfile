@@ -4,9 +4,9 @@
 #
 # Dependabot bumps both images with the root Dockerfile. Keep Go at the go.mod version (the golang image sets
 # GOTOOLCHAIN=local, so an older image fails the build) and Node at the version CI uses.
-FROM node:22.24.0-bookworm AS node
+FROM node:22.24.0-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS node
 
-FROM golang:1.27.5-bookworm
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
 
 # Node builds the embedded Svelte dashboard and runs its JS tests.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

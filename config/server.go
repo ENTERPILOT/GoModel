@@ -212,14 +212,11 @@ func NormalizeHeaderName(value, fallback string) (string, error) {
 // NormalizeBasePath canonicalizes the public mount path for the HTTP server.
 // Empty, whitespace-only, and "/" all resolve to root.
 func NormalizeBasePath(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" || trimmed == "/" {
+	trimmed := trimLeadingSlashes(value)
+	if trimmed == "" {
 		return "/"
 	}
-	if !strings.HasPrefix(trimmed, "/") {
-		trimmed = "/" + trimmed
-	}
-	normalized := path.Clean(trimmed)
+	normalized := path.Clean("/" + trimmed)
 	if normalized == "." || normalized == "/" {
 		return "/"
 	}
@@ -229,20 +226,22 @@ func NormalizeBasePath(value string) string {
 // JoinBasePath prefixes urlPath with the normalized public mount path.
 func JoinBasePath(basePath, urlPath string) string {
 	basePath = NormalizeBasePath(basePath)
-	trimmedPath := strings.TrimSpace(urlPath)
-	if trimmedPath == "" || trimmedPath == "/" {
-		if basePath == "/" {
-			return "/"
-		}
+	trimmedPath := trimLeadingSlashes(urlPath)
+	if trimmedPath == "" {
 		return basePath
 	}
-	if !strings.HasPrefix(trimmedPath, "/") {
-		trimmedPath = "/" + trimmedPath
-	}
 	if basePath == "/" {
-		return trimmedPath
+		return "/" + trimmedPath
 	}
-	return basePath + trimmedPath
+	return basePath + "/" + trimmedPath
+}
+
+// trimLeadingSlashes drops surrounding whitespace and every leading slash or
+// backslash, so callers add exactly one "/". A path that kept "//" or "/\"
+// at its start would be read by browsers as a protocol-relative URL to
+// another host.
+func trimLeadingSlashes(value string) string {
+	return strings.TrimLeft(strings.TrimSpace(value), "/\\")
 }
 
 // ValidateBodySizeLimit validates a body size limit string.
