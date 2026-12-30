@@ -249,6 +249,12 @@ func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatReq
 	if sent == "off" {
 		req = chatRequestWithEffort(req, "none")
 	}
+	// Under a none ceiling, models that can stop thinking keep none;
+	// withinEffortCeiling would floor them to low. AlwaysThinks models
+	// fall through and floor there, as the translator upgrades them anyway.
+	if strings.EqualFold(strings.TrimSpace(core.RequestCeilingsFromContext(ctx).ReasoningEffort), "none") && !anthropic.AlwaysThinks(req.Model) {
+		return chatRequestWithEffort(req, "none")
+	}
 	return withinEffortCeiling(ctx, req, "")
 }
 
@@ -316,7 +322,7 @@ func sanitizedPassthroughHeaders(ctx context.Context, headers http.Header) http.
 			delete(out, key)
 			continue
 		}
-		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "X-Api-Key") {
+		if core.IsCredentialHeader(key) {
 			delete(out, key)
 			continue
 		}

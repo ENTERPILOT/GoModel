@@ -209,27 +209,34 @@ func TestChatCompletion_MessagesRouteDoesNotInjectDefaultEffort(t *testing.T) {
 	assert.NotContains(t, body, "output_config")
 }
 
-// A "none" ceiling floors an explicit messages-route effort to "low".
-func TestChatCompletion_MessagesRouteNoneCeilingFloorsExplicitEffort(t *testing.T) {
+// Under a "none" ceiling, messages-route models that can stop thinking
+// keep none; AlwaysThinks models floor to "low".
+func TestChatCompletion_MessagesRouteNoneCeilingKeepsNone(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
+		model     string
 		reasoning *core.Reasoning
 		flat      string
 	}{
-		{name: "nested max", reasoning: &core.Reasoning{Effort: "max"}},
-		{name: "nested none", reasoning: &core.Reasoning{Effort: "none"}},
-		{name: "nested off", reasoning: &core.Reasoning{Effort: "off"}},
-		{name: "flat none", flat: `"none"`},
-		{name: "flat off", flat: `"off"`},
+		{name: "sonnet nested max", model: "claude-sonnet-5-5", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "sonnet nested none", model: "claude-sonnet-5-5", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "sonnet nested off", model: "claude-sonnet-5-5", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "sonnet flat none", model: "claude-sonnet-5-5", flat: `"none"`},
+		{name: "sonnet flat off", model: "claude-sonnet-5-5", flat: `"off"`},
+		{name: "fable nested max", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "fable nested none", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "fable nested off", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "off"}},
+		{name: "fable flat none", model: "claude-fable-5", flat: `"none"`},
+		{name: "fable flat off", model: "claude-fable-5", flat: `"off"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server, capture := providertest.JSONServer(t, http.StatusOK, `{
-				"id":"msg_commandcode","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				"id":"msg_commandcode","type":"message","role":"assistant","model":"`+tt.model+`",
 				"content":[{"type":"text","text":"hello"}],
 				"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
 			req := &core.ChatRequest{
-				Model:     "claude-sonnet-5-5",
+				Model:     tt.model,
 				Messages:  []core.Message{{Role: "user", Content: "hi"}},
 				Reasoning: tt.reasoning,
 			}
@@ -243,9 +250,16 @@ func TestChatCompletion_MessagesRouteNoneCeilingFloorsExplicitEffort(t *testing.
 			require.NoError(t, err)
 
 			body := capture.Last(t).JSON(t)
-			outputConfig, ok := body["output_config"].(map[string]any)
-			require.True(t, ok, "expected output_config, body: %v", body)
-			assert.Equal(t, "low", outputConfig["effort"])
+			if tt.model == "claude-fable-5" {
+				outputConfig, ok := body["output_config"].(map[string]any)
+				require.True(t, ok, "expected output_config, body: %v", body)
+				assert.Equal(t, "low", outputConfig["effort"])
+				return
+			}
+			// sonnet-5-5 rejects a disabled thinking block without also
+			// thinking by default, so none sends no block at all.
+			assert.NotContains(t, body, "thinking")
+			assert.NotContains(t, body, "output_config")
 		})
 	}
 }
