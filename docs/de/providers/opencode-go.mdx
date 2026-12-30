@@ -125,6 +125,24 @@ auffordert:
 OPENCODE_GO_SESSION_HEADER=false
 ```
 
+## Passthrough
+
+OpenCode-Go-Passthrough ist unter `/p/opencode_go/...` verfügbar, aber nicht in
+der Standard-Allowlist aktiviert. Füge `opencode_go` zu
+`ENABLED_PASSTHROUGH_PROVIDERS` hinzu, um ihn zu aktivieren:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,opencode_go
+```
+
+Diese Einstellung ersetzt die Standard-Allowlist; nimm daher jeden Provider
+auf, der weiterhin Passthrough-Zugriff haben soll. GoModel wählt den
+OpenAI- oder Anthropic-Client anhand des angeforderten Endpunkts
+(`/chat/completions` beziehungsweise `/messages`) aus, nicht anhand des Modells
+im Body. Vom Aufrufer gelieferte Credential-Header wie `Authorization`,
+`X-Api-Key` und `Cookie` werden an der Provider-Grenze entfernt. GoModel fügt
+für den gewählten Endpunkt die konfigurierte OpenCode-Go-Anmeldung hinzu.
+
 ## Reasoning
 
 Einige Modelle von OpenCode Zen denken immer und lehnen Requests ab, in denen der
@@ -167,16 +185,18 @@ Leg führt:
 Jeder andere Wert (etwa `turbo`) wird unverändert weitergeleitet, damit der Upstream
 darüber entscheidet; nur eine Policy-Ceiling schreibt ihn um, auf die höchste
 akzeptierte Stufe bei oder unter dieser Ceiling.
-`reasoning.effort` ist das kanonische Feld von GoModel; ein
-Request, der sowohl dieses Feld als auch ein `reasoning_effort` auf oberster Ebene
-setzt, wird daher mit dem abgebildeten `reasoning.effort` gesendet — dieselbe
-Rangfolge, die jeder andere GoModel-Provider anwendet. Eine Policy-Ceiling von
-`none` ist die einzige Ausnahme: Sie floort sowohl ein explizites `none` als
-auch den injizierten Standard auf die Adapter-Untergrenze (`low`), niemals
-Upstream-`none`.
+`reasoning.effort` ist das kanonische Feld von GoModel; ein Request, der sowohl
+dieses Feld als auch ein `reasoning_effort` auf oberster Ebene setzt, wird daher
+mit dem abgebildeten `reasoning.effort` gesendet — dieselbe Rangfolge, die
+jeder andere GoModel-Provider anwendet.
 
-Modelle, die zu `/messages` geroutet werden, verwenden stattdessen den
-Thinking-Dialekt von Anthropic und sind von dieser Abbildung nicht betroffen.
+Bei einer Reasoning-Ceiling von `none` behalten Modelle, die Thinking stoppen
+können, `none`. Modelle, die immer denken, bilden die Ausnahme: GoModel sendet
+ihnen den niedrigsten akzeptierten Effort `low`, statt eines nicht
+unterstützten deaktivierten Zustands. Modelle auf `/messages` verwenden den
+Anthropic-Thinking-Dialekt; `none` erzeugt dort keinen Thinking-Block (oder
+einen deaktivierten Block bei Modellen, die standardmäßig denken), während
+Modelle, die immer denken, adaptives Thinking mit `low` erhalten.
 
 ## DeepSeek-Modelle
 

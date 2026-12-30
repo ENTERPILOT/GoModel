@@ -78,6 +78,21 @@ OpenCode Zen 要求每个客户端发送 `x-opencode-session` 请求头，以便
 OPENCODE_GO_SESSION_HEADER=false
 ```
 
+## 透传
+
+OpenCode Go 透传可通过 `/p/opencode_go/...` 使用，但默认透传白名单未启用
+该提供商。将 `opencode_go` 添加到 `ENABLED_PASSTHROUGH_PROVIDERS` 即可启用：
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,opencode_go
+```
+
+此设置会替换默认白名单，因此需要保留的所有提供商都必须列出。GoModel 根据请求
+端点（`/chat/completions` 或 `/messages`）选择 OpenAI 或 Anthropic 客户端，而
+不是根据请求体中的模型选择。调用方提供的凭证请求头（包括 `Authorization`、
+`X-Api-Key` 和 `Cookie`）会在提供商边界被移除；GoModel 会为所选端点添加配置
+好的 OpenCode Go 凭证。
+
 ## 推理
 
 部分 OpenCode Zen 模型始终会进行思考，并拒绝省略推理参数的请求：
@@ -102,9 +117,13 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 | `minimal` | `low` |
 | `low`、`medium`、`high`、`xhigh`、`max` | 不变 |
 
-任何其他值（例如 `turbo`）不做能力映射（仅去空白和转小写后）转发，由上游自行判断；只有策略上限会将其改写为不高于该上限的最高可接受级别。`reasoning.effort` 是 GoModel 的规范字段，因此同时设置了它和顶层 `reasoning_effort` 的请求，会以映射后的 `reasoning.effort` 发送，这与 GoModel 其他所有提供商采用的优先级相同。策略上限为 `none` 是唯一的例外：它会将显式的 `none` 和注入的默认值都压到适配器下限（`low`），绝不会发送上游 `none`。
+任何其他值（例如 `turbo`）不做能力映射（仅去空白和转小写后）转发，由上游自行判断；只有策略上限会将其改写为不高于该上限的最高可接受级别。`reasoning.effort` 是 GoModel 的规范字段，因此同时设置了它和顶层 `reasoning_effort` 的请求，会以映射后的 `reasoning.effort` 发送，这与 GoModel 其他所有提供商采用的优先级相同。
 
-路由到 `/messages` 的模型改用 Anthropic 的 thinking 格式，不受此映射影响。
+当推理上限为 `none` 时，能够停止思考的模型会保留 `none`。始终思考的模型是例外：
+GoModel 会发送其可接受的最低强度 `low`，而不是不受支持的禁用状态。路由到
+`/messages` 的模型使用 Anthropic 的 thinking 格式，因此 `none` 表示不发送
+thinking 块（对于默认会思考的模型则发送禁用块），而始终思考的模型会以 `low`
+启用 adaptive thinking。
 
 ## DeepSeek 模型
 

@@ -304,7 +304,12 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Endpunkt gesendet werden. Chat-Requests ohne Reasoning-Parameter erhalten
   `reasoning_effort: "low"`, weil manche Modelle immer denken und Requests ablehnen, in denen er
   fehlt (überschreibbar mit `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Setze
-  `OPENCODE_GO_API_KEY`; die Base-URL ist standardmäßig `https://opencode.ai/zen/go/v1`.
+  `OPENCODE_GO_API_KEY`; die Base-URL ist standardmäßig
+  `https://opencode.ai/zen/go/v1`. Passthrough erfordert ein ausdrückliches
+  Opt-in, indem `opencode_go` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt
+  wird. Der OpenAI- oder Anthropic-Client wird anhand des Endpunktpfads
+  (`/chat/completions` oder `/messages`) gewählt; Credential-Header des
+  Aufrufers werden nie weitergeleitet.
 - **ChatGPT-Abonnement** – wird über das Kontingent des ChatGPT-Plans abgerechnet statt über
   API-Guthaben. Der Upstream bedient nur `/v1/responses`; Chat Completions werden in
   Responses-Aufrufe übersetzt. Der Upstream akzeptiert nur eine strikte

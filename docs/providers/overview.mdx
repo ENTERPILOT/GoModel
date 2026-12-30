@@ -328,7 +328,11 @@ support, not every individual model capability exposed by an upstream provider.
   `reasoning_effort: "low"` injected, because some models always think and
   reject requests that omit it (override with
   `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Set `OPENCODE_GO_API_KEY`; the base
-  URL defaults to `https://opencode.ai/zen/go/v1`.
+  URL defaults to `https://opencode.ai/zen/go/v1`. Passthrough requires
+  explicit opt-in by adding `opencode_go` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`; it selects the OpenAI or Anthropic client by
+  endpoint path (`/chat/completions` or `/messages`), and never forwards caller
+  credential headers.
 - **ChatGPT subscription** — billed against the ChatGPT plan's quota rather
   than API credit. The upstream serves `/v1/responses` only; chat completions
   are translated to Responses calls. The upstream accepts a strict

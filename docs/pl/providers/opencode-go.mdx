@@ -115,6 +115,24 @@ Wyłącz przekazywanie sesji tylko wtedy, gdy upstream o to poprosi:
 OPENCODE_GO_SESSION_HEADER=false
 ```
 
+## Passthrough
+
+Passthrough OpenCode Go jest dostępny pod `/p/opencode_go/...`, ale nie jest
+włączony w domyślnej liście dozwolonych providerów. Aby go włączyć, dodaj
+`opencode_go` do `ENABLED_PASSTHROUGH_PROVIDERS`:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,opencode_go
+```
+
+To ustawienie zastępuje domyślną listę, więc zachowaj na niej wszystkie
+providery, które mają nadal mieć dostęp do passthrough. GoModel wybiera klienta
+OpenAI albo Anthropic na podstawie ścieżki endpointu (`/chat/completions` albo
+`/messages`), a nie modelu w body. Nagłówki uwierzytelniające przekazane przez
+klienta, w tym `Authorization`, `X-Api-Key` i `Cookie`, są usuwane na granicy
+providera; GoModel dodaje skonfigurowane poświadczenie OpenCode Go odpowiednie
+dla wybranego endpointu.
+
 ## Reasoning
 
 Niektóre modele OpenCode Zen zawsze myślą i odrzucają requesty, które pomijają
@@ -155,15 +173,17 @@ wirtualnego kieruje do następnej nogi:
 Każda inna wartość (np. `turbo`) jest przekazywana bez zmian do oceny przez upstream;
 tylko ceiling polityki przepisuje ją na najwyższy akceptowany poziom nie wyższy
 niż ten ceiling.
-`reasoning.effort` to kanoniczne pole GoModel, więc request, który ustawia zarówno je,
-jak i `reasoning_effort` najwyższego poziomu, jest wysyłany ze zmapowanym
-`reasoning.effort` – to ta sama kolejność pierwszeństwa, którą stosuje każdy inny
-provider GoModel. Ceiling polityki na poziomie `none` jest jedynym wyjątkiem:
-przymusza zarówno jawne `none`, jak i wstrzyknięty domyślny do podłogi adaptera
-(`low`), nigdy do upstreamowego `none`.
+`reasoning.effort` to kanoniczne pole GoModel, więc request, który ustawia
+zarówno je, jak i `reasoning_effort` najwyższego poziomu, jest wysyłany ze
+zmapowanym `reasoning.effort` – to ta sama kolejność pierwszeństwa, którą
+stosuje każdy inny provider GoModel.
 
-Modele kierowane do `/messages` używają zamiast tego dialektu thinking Anthropic
-i nie podlegają temu mapowaniu.
+Przy ceilingu reasoningu `none` modele, które mogą zatrzymać thinking, zachowują
+`none`. Wyjątkiem są modele zawsze myślące: zamiast nieobsługiwanego wyłączenia
+GoModel wysyła im najniższy akceptowany effort `low`. Modele kierowane do
+`/messages` używają dialektu thinking Anthropic, więc `none` powoduje brak
+bloku thinking (albo blok wyłączający u modeli myślących domyślnie), a modele
+zawsze myślące dostają thinking adaptacyjny z `low`.
 
 ## Modele DeepSeek
 
