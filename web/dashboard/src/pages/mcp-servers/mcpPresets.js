@@ -69,6 +69,12 @@ export const MCP_SERVER_PRESETS = Object.freeze([
     auth: [MCP_AUTH_TOKEN, MCP_AUTH_NONE],
     tokenURL: "https://huggingface.co/settings/tokens",
   },
+  {
+    id: "claude-mem",
+    name: "Claude-Mem",
+    url: "https://cmem.ai/api/mcp",
+    auth: [MCP_AUTH_OAUTH],
+  },
 ]);
 
 export function mcpPresetById(id) {
