@@ -251,6 +251,13 @@ func unreadableGeminiDecisionMediaError(resolution *core.RequestModelResolution,
 	), nil).WithParam("input")
 }
 
+// sanitizeLogString strips CR/LF characters from user-controlled values before
+// passing them to slog attributes so single-line log parsers cannot be forged.
+func sanitizeLogString(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	return strings.ReplaceAll(s, "\n", "")
+}
+
 // geminiDecisionsUnsupportedModelError explains a request whose model cannot
 // answer Gemini Decisions. It is also logged: a virtual model that sends
 // decisions to a chat model is an operator mistake the caller cannot fix.
@@ -258,9 +265,9 @@ func geminiDecisionsUnsupportedModelError(c *echo.Context, resolution *core.Requ
 	requested := resolution.RequestedQualifiedModel()
 	resolved := resolution.ResolvedQualifiedModel()
 	slog.Warn("Gemini Decisions request routed to a model that answers no decision API",
-		"request_id", requestIDFromContextOrHeader(c.Request()),
-		"requested_model", requested,
-		"resolved_model", resolved,
+		"request_id", sanitizeLogString(requestIDFromContextOrHeader(c.Request())),
+		"requested_model", sanitizeLogString(requested),
+		"resolved_model", sanitizeLogString(resolved),
 		"provider_type", resolution.ProviderType,
 		"reason", reason,
 	)
