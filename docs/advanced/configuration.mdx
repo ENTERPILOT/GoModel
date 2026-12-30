@@ -632,6 +632,8 @@ Set these to automatically register providers. No YAML configuration required.
 | `TOGETHER_API_KEY`   | Together AI (`TOGETHER_BASE_URL` optional)         |
 | `OPENROUTER_API_KEY` | OpenRouter                                         |
 | `AIMLAPI_API_KEY`    | AI/ML API (`AIMLAPI_BASE_URL` optional)            |
+| `KUNAVO_API_KEY`     | Kunavo (`KUNAVO_BASE_URL` optional)                |
+| `SIDEHOP_API_KEY`    | Sidehop (`SIDEHOP_BASE_URL` optional)              |
 | `TRUSTEDROUTER_API_KEY` | TrustedRouter (`TRUSTEDROUTER_BASE_URL` optional) |
 | `KILO_API_KEY`       | Kilo AI Gateway                                    |
 | `EDENAI_API_KEY`     | Eden AI                                            |
@@ -641,6 +643,9 @@ Set these to automatically register providers. No YAML configuration required.
 | `CHUTES_API_KEY`     | Chutes AI (`CHUTES_BASE_URL` optional)             |
 | `COREWEAVE_API_KEY`  | CoreWeave Forge (`COREWEAVE_BASE_URL` optional)    |
 | `ATLARA_API_KEY`     | Atlara (`ATLARA_BASE_URL` optional)                |
+| `FLUENCE_API_KEY`    | Fluence (`FLUENCE_BASE_URL` optional)              |
+| `ENTRIM_API_KEY`     | Entrim (`ENTRIM_BASE_URL` optional)                |
+| `CORTECS_API_KEY`    | Cortecs (`CORTECS_BASE_URL` optional)              |
 | `NVIDIA_NIM_API_KEY` | NVIDIA NIM (`NVIDIA_NIM_BASE_URL` optional)        |
 | `AZURE_API_KEY`      | Azure OpenAI (`AZURE_BASE_URL` also required)     |
 | `ORACLE_API_KEY`     | Oracle GenAI (`ORACLE_BASE_URL` also required)    |
@@ -696,7 +701,7 @@ To narrow a provider's inventory instead of listing it model by model, use
 `<PROVIDER>_MODEL_FILTER_INCLUDE`, `<PROVIDER>_MODEL_FILTER_EXCLUDE`, and
 `<PROVIDER>_MODEL_FILTER_MAX_PRICE_PER_MTOK` (YAML:
 `providers.<name>.model_filter`). See
-[Filtering a provider's models](/advanced/config-yaml#filtering-a-providers-models).
+[Filtering a provider's models](/advanced/config-yaml#filtering-a-provider’s-models).
 
 Set `MODELS_VLLM_DISCOVERY_COMPAT=true` (YAML:
 `models.vllm_discovery_compat`) when a client discovers models only from a

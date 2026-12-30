@@ -295,6 +295,115 @@ func TestContentAttributesConvertMessages(t *testing.T) {
 			]`,
 		},
 		{
+			name: "responses multimodal function_call_output omits binary data URLs",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_img", Output: []any{
+					map[string]any{"type": "input_text", "text": "Image loaded."},
+					map[string]any{"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/4AAQ"},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_img","response":"Image loaded."}]}]`,
+		},
+		{
+			name: "responses Go-constructed map function_call_output serializes as JSON",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_obj", Output: map[string]any{"count": 2}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_obj","response":"{\"count\":2}"}]}]`,
+		},
+		{
+			name: "responses Go-constructed non-part tool output redacts embedded data URLs",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_data", Output: map[string]any{
+					"count":      1,
+					"screenshot": "data:image/png;base64,iVBORw0KGgo=",
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_data","response":"{\"count\":1,\"screenshot\":\"[redacted]\"}"}]}]`,
+		},
+		{
+			name: "chat Go-constructed media-only interface slice tool result omits binary payload",
+			outcome: core.GenerationOutcome{Request: &core.ChatRequest{Messages: []core.Message{
+				{Role: "tool", ToolCallID: "call_chat_img", Content: []any{
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_chat_img"}]}]`,
+		},
+		{
+			name: "responses structured input_text containing data URL is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_txt_data", Output: []any{
+					map[string]any{"type": "input_text", "text": "data:image/png;base64,iVBORw0KGgo="},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_txt_data","response":"[redacted]"}]}]`,
+		},
+		{
+			name: "responses multiple input_text parts redact data URL without dropping sibling text",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_multi_txt", Output: []any{
+					map[string]any{"type": "input_text", "text": "data:image/png;base64,QUJD"},
+					map[string]any{"type": "input_text", "text": "OCR says hello"},
+				}},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_multi_txt","response":"[redacted] OCR says hello"}]}]`,
+		},
+		{
+			name: "responses mixed JSON prefix and prose suffix preserves trailing text while redacting data URL",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_mixed", Output: `{"image":"data:image/png;base64,QUJD"} OCR says hello`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_mixed","response":"{\"image\":\"[redacted]\"} OCR says hello"}]}]`,
+		},
+		{
+			name: "responses inline data URL containing parentheses consumes complete URI token",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_parens", Output: `prefix data:text/plain,alpha)omega suffix`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_parens","response":"prefix [redacted] suffix"}]}]`,
+		},
+		{
+			name: "responses unicode-escaped data scheme in JSON tool string is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_uesc", Output: `{"image":"\u0064ata:image/png;base64,AAAA"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_uesc","response":"{\"image\":\"[redacted]\"}"}]}]`,
+		},
+		{
+			name: "responses escaped slash in JSON prefix with trailing prose redacts URI and preserves suffix",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_esc_mixed", Output: `{"image":"data:image\/png;base64,QUJD"} OCR says hello`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_esc_mixed","response":"{\"image\":\"[redacted]\"} OCR says hello"}]}]`,
+		},
+		{
+			name: "responses data URI object keys are redacted without collapsing duplicate entries",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_keys", Output: `{"data:image/png;base64,AAAA":"x","data:image/png;base64,BBBB":"y"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_keys","response":"{\"[redacted]\":\"x\",\"[redacted]\":\"y\"}"}]}]`,
+		},
+		{
+			name: "responses nested JSON string with unicode-escaped data scheme is redacted",
+			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []core.ResponsesInputElement{
+				{Type: "function_call_output", CallID: "call_nested", Output: `{"payload":"{\"image\":\"\\u0064ata:image/png;base64,AAAA\"}"}`},
+			}}},
+			key:  "gen_ai.input.messages",
+			want: `[{"role":"tool","parts":[{"type":"tool_call_response","id":"call_nested","response":"{\"payload\":\"{\\\"image\\\":\\\"[redacted]\\\"}\"}"}]}]`,
+		},
+		{
 			name: "responses generic input items",
 			outcome: core.GenerationOutcome{Request: &core.ResponsesRequest{Input: []any{
 				map[string]any{"role": "developer", "content": "Rules."},
@@ -386,4 +495,10 @@ func TestContentAttributesKeepNewestMessagesWithinAttributeBudget(t *testing.T) 
 		}
 	}
 	assert.LessOrEqual(t, total, maxAttributeContentBytes, "markers count toward the budget")
+}
+
+func TestScrubToolResponseString_LinearOnRepeatedFailedCandidates(t *testing.T) {
+	adversarial := strings.Repeat("data:", 16000)
+	got := scrubToolResponseString(adversarial)
+	assert.Equal(t, adversarial, got)
 }

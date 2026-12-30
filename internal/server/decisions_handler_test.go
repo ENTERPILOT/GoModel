@@ -60,6 +60,10 @@ func (p *scriptedDecisionsProvider) LookupModel(model string) (*core.Model, bool
 	return &found, ok
 }
 
+func (p *scriptedDecisionsProvider) ResolveUnlistedModel(selector core.ModelSelector) (core.ModelSelector, string, bool) {
+	return resolveMockUnlistedJevModel(p.mockProvider, selector)
+}
+
 func newScriptedDecisionsProvider(models map[string]string, types ...string) *scriptedDecisionsProvider {
 	mock := &mockProvider{providerTypes: map[string]string{}, providerNames: map[string]string{}}
 	for qualified, providerType := range models {
@@ -133,7 +137,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, azure, or gemini provider")
 	assert.Empty(t, provider.calls)
 }
 

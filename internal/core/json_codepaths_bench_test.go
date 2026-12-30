@@ -120,6 +120,50 @@ var benchmarkMultimodalChatPayload = func() []byte {
 	return []byte(`{"model":"gpt-5-mini","messages":[{"role":"user","content":[` + strings.Join(parts, ",") + `]}]}`)
 }()
 
+var benchmarkResponsesToolOutputPartsPayload = []byte(`{
+	"model":"gpt-5-mini",
+	"input":[
+		{"type":"message","role":"user","content":"inspect this screenshot"},
+		{"type":"function_call","call_id":"call_123","name":"take_screenshot","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_123","output":[
+			{"type":"input_text","text":"Captured viewport (1280x720)."},
+			{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("QUFB", 1024) + `","detail":"high"}
+		]}
+	]
+}`)
+
+var benchmarkResponsesNonPartArrayToolOutputPayload = []byte(`{
+	"model":"gpt-5-mini",
+	"input":[
+		{"type":"message","role":"user","content":"list ledger entries"},
+		{"type":"function_call","call_id":"call_123","name":"list_entries","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_123","output":[
+			{"type":"credit","amount":100,"currency":"USD"},
+			{"type":"debit","amount":45,"currency":"USD"}
+		]}
+	]
+}`)
+
+func BenchmarkResponsesRequestJSONUnmarshalToolOutputParts(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		var req ResponsesRequest
+		if err := json.Unmarshal(benchmarkResponsesToolOutputPartsPayload, &req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkResponsesRequestJSONUnmarshalNonPartArrayToolOutput(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		var req ResponsesRequest
+		if err := json.Unmarshal(benchmarkResponsesNonPartArrayToolOutputPayload, &req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkChatRequestJSONMarshalMultimodal(b *testing.B) {
 	b.ReportAllocs()
 	var req ChatRequest

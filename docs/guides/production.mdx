@@ -602,10 +602,71 @@ Two further points at volume:
   `USAGE_RETENTION_DAYS` tight when budgets are enabled, and prefer Postgres
   over SQLite, whose single connection makes this the dominant cost.
 
-Retention deletes rows but does not shrink a SQLite file. Vacuum it separately
-if the file size matters. When SQLite resets the WAL, it truncates the file
-to 16 MiB if it is larger. This is not a hard limit on an active WAL:
-a long-lived reader can delay the reset and leave the file larger.
+### Reclaiming disk space
+
+- **SQLite:** New SQLite databases are created with `auto_vacuum = INCREMENTAL`.
+  After retention sweeps delete expired rows (and during hourly maintenance),
+  GoModel runs bounded `PRAGMA incremental_vacuum` chunks (yielding the single
+  connection between chunks so normal traffic can interleave) followed by a
+  passive WAL checkpoint so freed pages are returned to the OS. When SQLite
+  resets the WAL, it truncates the file to 16 MiB if it is larger
+  (`journal_size_limit(16777216)`); a long-lived reader can delay the reset and
+  leave the WAL larger.
+
+  Existing SQLite databases created before incremental auto-vacuum was enabled
+  stay in `auto_vacuum = NONE` until rewritten once. Stop the gateway and run:
+
+  ```bash
+  gomodel storage vacuum
+  ```
+
+  In Docker, run it as a one-off container mounting the same data volume (and
+  passing `-e SQLITE_PATH=...` if you use a non-default database path):
+
+  ```bash
+  docker run --rm -v /path/to/data:/app/data enterpilot/gomodel storage vacuum
+  ```
+
+  This checks free disk space, switches the database to
+  `auto_vacuum = INCREMENTAL`, compacts the file, and truncates the WAL so
+  future retention sweeps reclaim space automatically.
+- **PostgreSQL:** Request log and usage retention sweeps delete expired rows in
+  bounded batches (coordinated across replicas via an advisory lock), configure
+  a tighter `autovacuum_vacuum_scale_factor` (`0.05`) on `request_logs`,
+  `request_log_attempts`, `usage`, and their TOAST tables when no custom value
+  is already set, and run `VACUUM (SKIP_LOCKED, TRUNCATE FALSE, ANALYZE)` after
+  deletes. That skips tables that cannot be locked immediately, avoids
+  tail-truncation `ACCESS EXCLUSIVE` locks during traffic (though index or
+  `ANALYZE` phases may still wait briefly), and returns dead heap, TOAST, and
+  index space to PostgreSQL's Free Space Map so subsequent inserts reuse it and
+  table size stabilizes.
+
+  Standard PostgreSQL `VACUUM` only returns completely empty pages at the end
+  of a table back to the OS. After lowering retention or clearing a large
+  backlog, physically shrinking the on-disk files requires rewriting the tables
+  during a maintenance window (holds an `ACCESS EXCLUSIVE` lock per table):
+
+  ```bash
+  gomodel storage vacuum --full
+  ```
+
+  To avoid a long exclusive lock during compaction, use `pg_repack` instead
+  (it still takes brief `ACCESS EXCLUSIVE` locks during setup and final table
+  replacement; pass `--no-kill-backend` if query cancellation is unacceptable).
+- **MongoDB:** When `LOGGING_RETENTION_DAYS` or `USAGE_RETENTION_DAYS` is
+  greater than `0`, request logs and usage expire via a MongoDB TTL index on
+  `timestamp`; setting either to `0` uses a non-TTL index and retains records
+  indefinitely. GoModel reconciles the index on startup whenever either setting
+  changes (updating `expireAfterSeconds` online via `collMod`, or recreating
+  the index when toggling retention on or off; operator-customized `timestamp`
+  indexes with extra options such as partial filters or custom storage engine
+  settings are left untouched and must be updated manually). WiredTiger
+  automatically reuses space freed by TTL deletes inside its data files, so
+  disk usage stabilizes under steady retention. To return unused extents back
+  to the OS after lowering retention or clearing a large backlog, run
+  `gomodel storage vacuum` (executes WiredTiger's `compact` command on
+  retention collections; pass `--force` on a replica set primary) or enable
+  `autoCompact` on MongoDB 8.0+.
 
 ## Observability
 

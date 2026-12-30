@@ -140,9 +140,10 @@ one persistent source of truth across a cluster.
 Each request must be traceable to the exact immutable workflow version
 that was selected.
 
-The first required persistence surface is `audit_logs`.
+The first required persistence surface is `request_logs` (formerly
+`audit_logs`).
 
-`audit_logs` should store:
+`request_logs` stores:
 
 - `workflow_version_id`
 

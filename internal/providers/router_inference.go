@@ -15,7 +15,7 @@ func forwardChatRequest(ctx context.Context, req *core.ChatRequest, route resolv
 	forwardReq := *req
 	forwardReq.Model = route.selector.Model
 	forwardReq.Provider = ""
-	forward := adaptExtraContent(&forwardReq, route.providerType)
+	forward := keepChatExtraContent(&forwardReq, routeExtraContentVendor(route))
 	if core.RequestDialectFromContext(ctx) != core.RequestDialectAnthropicMessages {
 		return forward
 	}
@@ -26,7 +26,7 @@ func forwardResponsesRequest(req *core.ResponsesRequest, route resolvedRoute) *c
 	forwardReq := *req
 	forwardReq.Model = route.selector.Model
 	forwardReq.Provider = ""
-	return adaptResponsesExtraContent(&forwardReq, route.providerType)
+	return keepResponsesExtraContent(&forwardReq, routeExtraContentVendor(route))
 }
 
 func (r *Router) plannedChatRequest(ctx context.Context, req *core.ChatRequest, route resolvedRoute) *core.ChatRequest {

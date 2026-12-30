@@ -16,6 +16,23 @@ const (
 	KindDone EventKind = "done"
 )
 
+// flushScope says which withheld windows an unheld event closes before it is
+// delivered. Events without text that do not close a choice or output part
+// (usage chunks, empty deltas, content-filter annotations) leave flushNone,
+// so a pattern split across two deltas around them stays in one window.
+type flushScope uint8
+
+const (
+	flushNone flushScope = iota
+	flushChoice
+	flushTextPart
+	flushReasoningPart
+	flushContentPart
+	flushTextAndReasoning
+	flushToolCall
+	flushItem
+)
+
 // Event is one decoded SSE event in a canonical (chat or Responses) stream.
 type Event struct {
 	// Seq is the zero-based position of the event in the stream, counting
@@ -41,14 +58,24 @@ type Event struct {
 	// Text[Overlap:] is the new text.
 	Overlap int
 	// Final marks the last event of a window: its text is emitted in full
-	// after the decision (the stream ended, or a delta of another kind
-	// flushed the window), so nothing of it is withheld for a next event.
+	// after the decision (its choice or output part finished, a delta of
+	// another kind flushed the window, or the stream ended), so nothing of
+	// it is withheld for a next event.
 	Final bool
 	// ClosesChoice marks a delta event whose chunk also carries the
 	// finish_reason of its choice (a chat stream may end text and finish in
 	// one chunk), so once it is emitted the choice needs no finish chunk
 	// from Terminate. Cleared on a copy stripped of that member.
 	ClosesChoice bool
+	// flush names the withheld windows an unheld event closes before it is
+	// delivered. Zero (flushNone) leaves every window intact.
+	flush flushScope
+	// item, part, and summary identify the Responses API output item and
+	// content/summary part a delta or *.done event belongs to; zero for
+	// chat streams.
+	item    int
+	part    int
+	summary bool
 	// Name is the SSE "event:" field. Empty for chat chunks.
 	Name string
 	// Data is the JSON payload, or the literal [DONE]. For events handed to a

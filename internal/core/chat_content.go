@@ -414,6 +414,8 @@ func ExtractTextContent(content any) string {
 		return joinTextParts(partsText(c))
 	case []any:
 		return joinTextParts(interfacePartsText(c))
+	case []map[string]any:
+		return joinTextParts(mapPartsText(c))
 	default:
 		return ""
 	}
@@ -425,6 +427,8 @@ func HasStructuredContent(content any) bool {
 	case []ContentPart:
 		return len(c) > 0
 	case []any:
+		return len(c) > 0
+	case []map[string]any:
 		return len(c) > 0
 	default:
 		return false
@@ -455,7 +459,7 @@ func partsText(parts []ContentPart) []string {
 	texts := make([]string, 0, len(parts))
 	for _, part := range parts {
 		switch part.Type {
-		case "text", "input_text":
+		case "text", "input_text", "output_text":
 			if part.Text != "" {
 				texts = append(texts, part.Text)
 			}
@@ -471,15 +475,32 @@ func interfacePartsText(parts []any) []string {
 		if !ok {
 			continue
 		}
-		partType, _ := partMap["type"].(string)
-		switch partType {
-		case "text", "input_text":
-			if text, ok := partMap["text"].(string); ok && text != "" {
-				texts = append(texts, text)
-			}
+		if text := mapPartText(partMap); text != "" {
+			texts = append(texts, text)
 		}
 	}
 	return texts
+}
+
+func mapPartsText(parts []map[string]any) []string {
+	texts := make([]string, 0, len(parts))
+	for _, partMap := range parts {
+		if text := mapPartText(partMap); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return texts
+}
+
+func mapPartText(partMap map[string]any) string {
+	partType, _ := partMap["type"].(string)
+	switch partType {
+	case "text", "input_text", "output_text":
+		if text, ok := partMap["text"].(string); ok {
+			return text
+		}
+	}
+	return ""
 }
 
 func unmarshalContentPart(data []byte) (ContentPart, error) {

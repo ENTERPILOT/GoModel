@@ -193,10 +193,24 @@ func resolveAndStoreRequestModelResolution(
 	authorizer RequestModelAuthorizer,
 	model, providerHint string,
 ) (*core.RequestModelResolution, error) {
+	return resolveAndStoreRequestModelResolutionWithOptions(
+		c, provider, resolver, authorizer, model, providerHint,
+		gateway.ResolveRequestModelOptions{},
+	)
+}
+
+func resolveAndStoreRequestModelResolutionWithOptions(
+	c *echo.Context,
+	provider core.RoutableProvider,
+	resolver RequestModelResolver,
+	authorizer RequestModelAuthorizer,
+	model, providerHint string,
+	opts gateway.ResolveRequestModelOptions,
+) (*core.RequestModelResolution, error) {
 	requested := core.NewRequestedModelSelector(model, providerHint)
 	enrichRequestLogEntryWithRequestedModel(c, requested)
 
-	resolution, err := resolveRequestModelWithAuthorizer(c.Request().Context(), provider, resolver, authorizer, requested)
+	resolution, err := gateway.ResolveRequestModelWithOptions(c.Request().Context(), provider, resolver, authorizer, requested, opts)
 	if err != nil {
 		return nil, err
 	}

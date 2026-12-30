@@ -3,6 +3,8 @@ package usage
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -326,4 +328,73 @@ func TestSQLStoreWriteBatchNamesEveryEntryWhenCanceled(t *testing.T) {
 
 func TestFailedEntriesErrorWithoutCauses(t *testing.T) {
 	assert.Equal(t, ErrPartialWrite.Error(), (&FailedEntriesError{}).Error())
+}
+
+func TestSQLStoreCleanupBatchesAndReclaimsSQLiteSpace(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "usage-reclaim.db")
+
+	rawStore, err := storage.NewSQLite(storage.SQLiteConfig{Path: dbPath})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rawStore.Close() })
+
+	db, err := sqlx.NewSQLite(rawStore.DB())
+	require.NoError(t, err)
+
+	store, err := NewSQLStore(ctx, db, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	store.retentionDays = 1
+
+	now := time.Now().UTC()
+	expiredAt := now.AddDate(0, 0, -5)
+	bigPayload := map[string]any{"blob": strings.Repeat("u", 8192)}
+
+	const expiredCount = 250
+	entries := make([]*UsageEntry, 0, expiredCount+2)
+	for i := 1; i <= expiredCount; i++ {
+		entry := testUsageEntry(i)
+		entry.Timestamp = expiredAt
+		entry.RawData = bigPayload
+		entries = append(entries, entry)
+	}
+	for i := expiredCount + 1; i <= expiredCount+2; i++ {
+		entry := testUsageEntry(i)
+		entry.Timestamp = now
+		entries = append(entries, entry)
+	}
+	require.NoError(t, store.WriteBatch(ctx, entries))
+
+	_, err = db.Exec(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	peakInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	require.Greater(t, peakInfo.Size(), int64(1024*1024))
+
+	// Exercise multi-batch deletion explicitly with a small batch size first on
+	// half the rows, then verify full cleanup + SQLite file shrinking.
+	deletedBatch, err := deleteExpiredUsage(ctx, db, store.dialect, store.dialect.timeArg(now.AddDate(0, 0, -1)), 60)
+	require.NoError(t, err)
+	assert.Equal(t, int64(expiredCount), deletedBatch)
+	assert.Equal(t, 2, countUsageRows(t, db))
+
+	// Re-insert expired rows and run store.cleanup() end to end to verify
+	// automatic space reclamation shrinks the SQLite file.
+	require.NoError(t, store.WriteBatch(ctx, entries[:expiredCount]))
+	_, err = db.Exec(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	peakInfo, err = os.Stat(dbPath)
+	require.NoError(t, err)
+
+	store.cleanup()
+
+	assert.Equal(t, 2, countUsageRows(t, db))
+
+	var freelist int64
+	require.NoError(t, db.QueryRow(ctx, "PRAGMA freelist_count").Scan(&freelist))
+	assert.Zero(t, freelist)
+
+	afterInfo, err := os.Stat(dbPath)
+	require.NoError(t, err)
+	assert.Less(t, afterInfo.Size(), peakInfo.Size()/2, "expected usage cleanup to shrink SQLite DB file")
 }

@@ -203,7 +203,7 @@ wurde (das eingebaute `string_replace` macht das so, sodass eine Regel wie `a =>
 angewendet wird und nicht auf ihre eigene Ausgabe). Ein Treffer, der das Ende des Fensters
 berührt, kann mit dem nächsten Delta noch wachsen, daher darf ein Plugin ihn unbearbeitet lassen:
 Der Rest zeigt ihn beim nächsten Mal erneut. `StreamEvent.Final` markiert das letzte Event eines
-Fensters (der Stream endete oder ein Delta einer anderen Art hat es geleert), nach dem nichts mehr
+Fensters (die Choice ist beendet, ein Delta einer anderen Art hat es geleert oder der Stream endete), nach dem nichts mehr
 zurückgehalten wird; eine so aufgeschobene Änderung ist dann fällig. `string_replace` macht das bei
 Treffern, die in seinen Lookbehind passen, sodass ein offenes Muster den gesamten Key abdeckt. Ein
 Chat-Chunk, der Text zusammen mit `finish_reason` oder `usage` enthält, wird ebenfalls neu
@@ -213,8 +213,9 @@ Chunk mit leerem Text, wenn das Plugin diesen Text entfernt hat.
 **Zusammenfassen** (nur `transform`): Ein Hook mit hohen Kosten pro Aufruf, etwa ein Klassifikator
 oder ein Named-Entity-Detektor, der einen Sidecar aufruft, kann sich keinen Aufruf pro Token
 leisten. Mit `MinChunkChars` sammelt GoModel die Text-Deltas einer Choice, bis mindestens so viele
-neue Zeichen ausstehen, und präsentiert sie als ein Text-Event; ein Nicht-Text-Event und das Ende
-des Streams leeren einen kürzeren Lauf. Das lässt sich mit Lookbehind kombinieren: Der
+neue Zeichen ausstehen, und präsentiert sie als ein Text-Event; das Ende der Choice, ein Delta
+einer anderen Art für diese Choice und das Ende des Streams leeren einen kürzeren Lauf, während
+Events ohne Text durchlaufen, ohne zu leeren. Das lässt sich mit Lookbehind kombinieren: Der
 zurückgehaltene Rest steht am Anfang des Fensters und wird weiterhin von `Overlap` gezählt, sodass
 derselbe Bearbeitungsvertrag gilt. Der Client wartet jeweils auf bis zu `MinChunkChars` Zeichen,
 und der größte Wert unter den `transform`-Instanzen eines Streams gilt für alle, begrenzt auf

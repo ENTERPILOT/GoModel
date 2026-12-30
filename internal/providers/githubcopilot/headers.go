@@ -13,6 +13,7 @@ import (
 )
 
 // Copilot request headers, as Copilot's own clients send them.
+// Some models, such as Gemini 4 Neon, fail with Go's default User-Agent.
 const (
 	// initiatorHeader says who started the turn: "user" for a user message,
 	// "agent" for a tool-call continuation.
@@ -22,6 +23,15 @@ const (
 	visionHeader = "Copilot-Vision-Request"
 	intentHeader = "Openai-Intent"
 	intent       = "conversation-edits"
+
+	editorVersionHeader       = "Editor-Version"
+	editorVersion             = "vscode/1.151.1"
+	editorPluginVersionHeader = "Editor-Plugin-Version"
+	editorPluginVersion       = "copilot-chat/0.52.0"
+	integrationIDHeader       = "Copilot-Integration-Id"
+	integrationID             = "vscode-chat"
+	userAgentHeader           = "User-Agent"
+	defaultUserAgent          = "GithubCopilot/1.388.0"
 )
 
 // setHeaders applies the credential and the headers every Copilot request
@@ -29,6 +39,10 @@ const (
 func setHeaders(req *http.Request, apiKey string) {
 	providers.SetAuthHeaders(req, apiKey, providers.AuthHeaderConfig{AuthScheme: "Bearer "})
 	req.Header.Set(intentHeader, intent)
+	req.Header.Set(editorVersionHeader, editorVersion)
+	req.Header.Set(editorPluginVersionHeader, editorPluginVersion)
+	req.Header.Set(integrationIDHeader, integrationID)
+	req.Header.Set(userAgentHeader, defaultUserAgent)
 }
 
 // chatHeaders derives the initiator and vision headers from a chat request.

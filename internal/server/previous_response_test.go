@@ -299,7 +299,7 @@ func TestResponsesWithPreviousResponseID_NativeProviderEnforcesOwnership(t *test
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newService(t)
-			replay, err := s.nativePreviousResponse(tt.ctx, tt.id)
+			replay, err := s.nativePreviousResponse(tt.ctx, tt.id, "openai", "")
 			if tt.wantErr {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "not found")
@@ -779,4 +779,162 @@ func TestPreviousResponseSession_OnlyOwnerInherits(t *testing.T) {
 			assert.Equal(t, tt.want, s.previousResponseSession(ctx, tt.id))
 		})
 	}
+}
+
+func TestPatchResponsesAttempt_ExpandsNativePreviousResponseAcrossProviders(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	t.Cleanup(func() { _ = store.Close() })
+	storeChainedResponse(t, store, "resp_openai_1", "openai", "")
+
+	prov := previousResponseTestProvider(t, "openai")
+	prov.native = []string{"openai", "azure"}
+	s := &translatedInferenceService{provider: prov, responseStore: store}
+	req := &core.ResponsesRequest{Model: "gpt-5-mini", Input: "what is the word?", PreviousResponseID: "resp_openai_1"}
+
+	// Same native provider without failover keeps previous_response_id.
+	same, err := s.PatchResponsesAttempt(context.Background(), req, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, "resp_openai_1", same.PreviousResponseID)
+
+	// Different native provider type (openai -> azure) expands from store.
+	differentType, err := s.PatchResponsesAttempt(context.Background(), req, "azure")
+	require.NoError(t, err)
+	assert.Empty(t, differentType.PreviousResponseID)
+	items, ok := differentType.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, items, 3)
+
+	// Cross-provider failover between two instances of the same native type
+	// (openai-a -> openai-b) also expands from store because the backup
+	// instance does not hold the primary account's response state.
+	crossCtx := core.WithCrossProviderFailover(context.Background(), true)
+	crossInstance, err := s.PatchResponsesAttempt(crossCtx, req, "openai")
+	require.NoError(t, err)
+	assert.Empty(t, crossInstance.PreviousResponseID)
+	crossItems, ok := crossInstance.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, crossItems, 3)
+
+	// Next-turn primary continuation on openai-a after openai-b served the
+	// predecessor (no failover flag on ctx, same provider type "openai",
+	// different stored ProviderName) also expands from store.
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: "resp_openai_b", Object: "response", Status: "completed",
+			Output: []core.ResponsesOutputItem{{ID: "msg_b", Type: "message", Role: "assistant", Content: []core.ResponsesContentItem{{Type: "output_text", Text: "from b"}}}},
+		},
+		InputItems:   []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"turn 1"}]}`)},
+		Provider:     "openai",
+		ProviderName: "openai-b",
+	}))
+	nextTurnPrimary, err := s.PatchResponsesAttempt(
+		context.Background(),
+		&core.ResponsesRequest{Model: "gpt-5-mini", Provider: "openai-a", Input: "turn 2", PreviousResponseID: "resp_openai_b"},
+		"openai",
+	)
+	require.NoError(t, err)
+	assert.Empty(t, nextTurnPrimary.PreviousResponseID)
+	nextItems, ok := nextTurnPrimary.Input.([]any)
+	require.True(t, ok)
+	assert.Len(t, nextItems, 3)
+}
+
+// storeReasoningResponse records a turn whose output carries encrypted
+// reasoning bound to the account of providerName.
+func storeReasoningResponse(t *testing.T, store responsestore.Store, id, providerName string) {
+	t.Helper()
+	require.NoError(t, store.Create(context.Background(), &responsestore.StoredResponse{
+		Response: &core.ResponsesResponse{
+			ID: id, Object: "response", Status: "completed",
+			Output: []core.ResponsesOutputItem{
+				{ID: "rs_1", Type: "reasoning", ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+					"summary":           json.RawMessage(`[{"type":"summary_text","text":"plan"}]`),
+					"encrypted_content": json.RawMessage(`"gAAA-issuer"`),
+				})},
+				{ID: "msg_1", Type: "message", Role: "assistant", Content: []core.ResponsesContentItem{{Type: "output_text", Text: "zebra"}}},
+			},
+		},
+		InputItems:   []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"remember"}]}`)},
+		Provider:     "openai",
+		ProviderName: providerName,
+	}))
+}
+
+// Only the issuing account can decrypt reasoning.encrypted_content, so stored
+// turns replayed to another instance lose it; the issuer keeps it.
+func TestWithPreviousResponseHistory_StripsEncryptedReasoningForOtherIssuer(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	t.Cleanup(func() { _ = store.Close() })
+	storeReasoningResponse(t, store, "resp_b", "openai-b")
+	s := &translatedInferenceService{provider: previousResponseTestProvider(t, "openai"), responseStore: store}
+	req := &core.ResponsesRequest{Model: "gpt-5-mini", Input: "again?", PreviousResponseID: "resp_b"}
+
+	foreign, err := s.withPreviousResponseHistory(context.Background(), req, replayTarget{providerType: "openai", providerName: "openai-a"})
+	require.NoError(t, err)
+	encoded, err := json.Marshal(foreign.Input)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "encrypted_content")
+	assert.Contains(t, string(encoded), "summary_text", "the readable summary survives")
+
+	issuer, err := s.withPreviousResponseHistory(context.Background(), req, replayTarget{providerType: "openai", providerName: "openai-b"})
+	require.NoError(t, err)
+	encoded, err = json.Marshal(issuer.Input)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"encrypted_content":"gAAA-issuer"`)
+
+	failover, err := s.withPreviousResponseHistory(context.Background(), req, replayTarget{providerType: "openai", providerName: "openai-b", crossFailover: true})
+	require.NoError(t, err)
+	encoded, err = json.Marshal(failover.Input)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "encrypted_content")
+}
+
+// With prompt guardrails on, ResolveResponsesHistory expands the history for
+// every route it can see. An attempt that still needs expansion reached a
+// route added after inspection, so it is refused instead of exporting
+// unscreened stored turns.
+func TestPatchResponsesAttempt_RefusesLateExpansionUnderPromptGuardrails(t *testing.T) {
+	store := responsestore.NewMemoryStore()
+	t.Cleanup(func() { _ = store.Close() })
+	storeReasoningResponse(t, store, "resp_b", "openai-b")
+	s := &translatedInferenceService{
+		provider:                 previousResponseTestProvider(t, "openai"),
+		responseStore:            store,
+		translatedRequestPatcher: &inspectingPatcher{},
+	}
+	ctx := core.WithWorkflow(context.Background(), &core.Workflow{Policy: &core.ResolvedWorkflowPolicy{
+		VersionID: "guarded",
+		Features:  core.WorkflowFeatures{Guardrails: true},
+	}})
+
+	for _, tt := range []struct {
+		name         string
+		provider     string
+		providerType string
+	}{
+		{name: "other native instance", provider: "openai-a", providerType: "openai"},
+		{name: "chat-translated target", providerType: "anthropic"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &core.ResponsesRequest{Model: "gpt-5-mini", Provider: tt.provider, Input: "again?", PreviousResponseID: "resp_b"}
+			_, err := s.PatchResponsesAttempt(ctx, req, tt.providerType)
+			var gatewayErr *core.GatewayError
+			require.ErrorAs(t, err, &gatewayErr)
+			require.NotNil(t, gatewayErr.Code)
+			assert.Equal(t, "previous_response_not_inspected", *gatewayErr.Code)
+		})
+	}
+
+	// The issuing instance resolves the id itself, so nothing is expanded.
+	same, err := s.PatchResponsesAttempt(ctx, &core.ResponsesRequest{Model: "gpt-5-mini", Provider: "openai-b", Input: "again?", PreviousResponseID: "resp_b"}, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, "resp_b", same.PreviousResponseID)
+
+	// An unstored id keeps its 404 on a translated backup instead of returning
+	// a misleading 409 previous_response_not_inspected.
+	_, err = s.PatchResponsesAttempt(ctx, &core.ResponsesRequest{Model: "claude-sonnet", Input: "again?", PreviousResponseID: "resp_unstored"}, "anthropic")
+	var notFoundErr *core.GatewayError
+	require.ErrorAs(t, err, &notFoundErr)
+	assert.Equal(t, http.StatusNotFound, notFoundErr.StatusCode)
+	assert.Equal(t, core.ErrorTypeNotFound, notFoundErr.Type)
 }

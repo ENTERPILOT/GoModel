@@ -31,6 +31,32 @@ type DecisionsProvider interface {
 // of forwarding it; every other Decisions request carries "decisions".
 const DecisionsSystemOneEndpoint = "systemone"
 
+// GeminiDecisionRequest is the part of a Gemini Decisions request the gateway
+// reads: the model it routes on and the input guardrails inspect. The
+// questions reach the provider unchanged.
+type GeminiDecisionRequest struct {
+	Model string `json:"model"`
+	// Input is the content the questions are asked about, as sent: a string,
+	// a content block, or a list of content blocks.
+	Input json.RawMessage `json:"input,omitempty"`
+}
+
+// GeminiDecisionsProvider serves Google's Gemini Decisions API (POST
+// /v1beta/decisions). A request whose Endpoint is DecisionsSystemOneEndpoint
+// carries a System One request instead: Gemini asks System One's questions
+// under the same names, so the provider translates that request and the
+// answer, and the caller sees System One's shapes. Every other request is
+// Gemini's own and is forwarded as sent.
+type GeminiDecisionsProvider interface {
+	GeminiDecisions(ctx context.Context, req *PassthroughRequest) (*PassthroughResponse, error)
+}
+
+// RoutableGeminiDecisions routes a GeminiDecisionsProvider request by
+// provider type, preferring req.ProviderName when set.
+type RoutableGeminiDecisions interface {
+	GeminiDecisions(ctx context.Context, providerType string, req *PassthroughRequest) (*PassthroughResponse, error)
+}
+
 // DecisionImageReader is an optional DecisionsProvider capability: whether
 // the provider can answer a Decisions request whose input holds images. A
 // provider that does not implement it is assumed to read them.

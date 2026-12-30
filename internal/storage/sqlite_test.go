@@ -103,6 +103,7 @@ func TestSQLiteTuningPragmas(t *testing.T) {
 		{pragma: "mmap_size", want: "0"},
 		{pragma: "journal_size_limit", want: "16777216"},
 		{pragma: "analysis_limit", want: "100000"},
+		{pragma: "auto_vacuum", want: "2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.pragma, func(t *testing.T) {

@@ -13,7 +13,11 @@
   <input type="checkbox" bind:checked />
   <span>
     {label}
-    {#if !checked && count > 0}({count}){/if}
+    {#if count > 0}
+      <span class="inactive-toggle-count" class:inactive-toggle-count-hidden={checked}>
+        ({count})
+      </span>
+    {/if}
   </span>
 </label>
 
@@ -34,5 +38,9 @@
     height: 16px;
     accent-color: var(--accent);
     cursor: pointer;
+  }
+
+  .inactive-toggle-count-hidden {
+    visibility: hidden;
   }
 </style>

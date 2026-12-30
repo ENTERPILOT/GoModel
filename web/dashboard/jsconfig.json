@@ -6,12 +6,17 @@
     "checkJs": false,
     "allowJs": true,
     "verbatimModuleSyntax": true,
-    "baseUrl": ".",
     "paths": {
-      "$lib/*": ["src/lib/*"],
-      "$pages/*": ["src/pages/*"],
-      "$ext": ["src/lib/extensions/default.js"]
+      "$lib/*": ["./src/lib/*"],
+      "$pages/*": ["./src/pages/*"],
+      "$ext": ["./src/lib/extensions/default.js"]
     }
   },
-  "include": ["src/**/*.js", "src/**/*.svelte"]
+  "contentMappers": [
+    { "package": "@sveltejs/ts-content-mapper" }
+  ],
+  "include": [
+    "src/**/*.js",
+    "src/**/*.svelte"
+  ]
 }

@@ -345,7 +345,11 @@ func (s *responsesChatStream) handle(data []byte) {
 		if event.Response != nil {
 			failure = event.Response.Error
 		}
-		s.fail(responsesErrorMessage(failure), "")
+		var code string
+		if failure != nil {
+			code = failure.Code
+		}
+		s.fail(responsesErrorMessage(failure), code)
 	case "error":
 		s.fail(event.Message, event.Code)
 	}

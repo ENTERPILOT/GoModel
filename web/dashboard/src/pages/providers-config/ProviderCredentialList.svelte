@@ -14,12 +14,43 @@
     providerRowNonBillable,
     providerRowsHaveActions,
   } from "./providersConfigLogic.js";
-  import { Pencil, X } from "lucide";
+  import { Pencil, RefreshCw, X } from "lucide";
+  import { sendJSON } from "$lib/api/client.js";
+  import { flash } from "$lib/stores/flash.svelte.js";
+  import { modelsStore } from "$lib/stores/models.svelte.js";
+
+  let refreshing = $state({});
+  async function refreshModels(name) {
+    if (Object.hasOwn(refreshing, name)) return;
+    refreshing = { ...refreshing, [name]: true };
+    try {
+      const result = await sendJSON(
+        `/admin/providers/${encodeURIComponent(name)}/refresh`, "POST", undefined,
+        { label: "provider model refresh" },
+      );
+      if (result.stale) return;
+      // A failed discovery can also change which models are advertised.
+      if (access.can("models:read")) {
+        void modelsStore.fetchModels();
+        void modelsStore.fetchCategories();
+      }
+      if (!result.ok) {
+        flash.error(m.providers_refresh_failed({ name }));
+        return;
+      }
+      flash.success(m.providers_refresh_done({ name, added: result.data.added, removed: result.data.removed }));
+    } catch {
+      flash.error(m.providers_refresh_failed({ name }));
+    } finally {
+      const { [name]: _removed, ...rest } = refreshing;
+      refreshing = rest;
+    }
+  }
 
   // Editing and deleting need providers:write; without it there is no
   // actions column at all.
   const showActions = $derived(
-    access.canGlobally("providers:write") && providerRowsHaveActions(providersConfig.filteredRows),
+    access.canGlobally("providers:write") && (providerRowsHaveActions(providersConfig.filteredRows) || providersConfig.filteredRows.some((row) => row.enabled)),
   );
 </script>
 
@@ -72,6 +103,16 @@
           {#if showActions}
             <td class="col-actions">
               <div class="alias-actions-cell model-list-actions">
+                {#if row.enabled}
+                  <TableActionButton
+                    label={m.providers_refresh_action({ name: row.name })}
+                    class="table-icon-btn"
+                    onclick={() => refreshModels(row.name)}
+                    disabled={Object.hasOwn(refreshing, row.name)}
+                  >
+                    <Icon icon={RefreshCw} class="table-icon-svg" />
+                  </TableActionButton>
+                {/if}
                 {#if !row.managed}
                   <TableActionButton
                     label={m.providers_edit_action({ name: row.name })}

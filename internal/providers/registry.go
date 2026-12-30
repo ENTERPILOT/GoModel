@@ -65,6 +65,9 @@ type ModelRegistry struct {
 	providers            []core.Provider
 	providerTypes        map[core.Provider]string // provider -> type string
 	providerNames        map[core.Provider]string // provider -> configured provider instance name
+	providersByName      map[string]core.Provider // configured provider instance name -> first registered provider
+	providersByType      map[string]core.Provider // provider type -> first registered provider
+	soleUnlistedAcceptor core.Provider            // set only when exactly one registered provider accepts unlisted models
 	providerRuntime      map[string]providerRuntimeState
 	cache                modelcache.Cache     // cache backend (local or redis)
 	initialized          bool                 // true when at least one successful network fetch completed
@@ -145,6 +148,8 @@ func NewModelRegistry() *ModelRegistry {
 		discoveredByProvider:         make(map[string]map[string]*ModelInfo),
 		providerTypes:                make(map[core.Provider]string),
 		providerNames:                make(map[core.Provider]string),
+		providersByName:              make(map[string]core.Provider),
+		providersByType:              make(map[string]core.Provider),
 		providerRuntime:              make(map[string]providerRuntimeState),
 		refreshCh:                    make(chan struct{}, 1),
 		configuredProviderModelsMode: config.DefaultConfiguredProviderModelsMode,
@@ -302,10 +307,43 @@ func (r *ModelRegistry) RegisterProviderWithNameAndType(provider core.Provider, 
 	r.providers = append(r.providers, provider)
 	r.providerTypes[provider] = providerType
 	r.providerNames[provider] = providerName
+	r.rebuildProviderIndexesLocked()
 
 	state := r.providerRuntime[providerName]
 	state.registered = true
 	r.providerRuntime[providerName] = state
+}
+
+// rebuildProviderIndexesLocked refreshes the O(1) name, type, and
+// sole-unlisted-acceptor lookup fields from r.providers in registration order.
+// Caller must hold r.mu for writing.
+func (r *ModelRegistry) rebuildProviderIndexesLocked() {
+	byName := make(map[string]core.Provider, len(r.providers))
+	byType := make(map[string]core.Provider, len(r.providers))
+	var soleAcceptor core.Provider
+	acceptors := 0
+	for _, p := range r.providers {
+		if name := r.providerNames[p]; name != "" {
+			if _, exists := byName[name]; !exists {
+				byName[name] = p
+			}
+		}
+		if ptype := r.providerTypes[p]; ptype != "" {
+			if _, exists := byType[ptype]; !exists {
+				byType[ptype] = p
+			}
+		}
+		if acceptsUnlisted(p) {
+			acceptors++
+			soleAcceptor = p
+		}
+	}
+	if acceptors != 1 {
+		soleAcceptor = nil
+	}
+	r.providersByName = byName
+	r.providersByType = byType
+	r.soleUnlistedAcceptor = soleAcceptor
 }
 
 // providerIdentityLocked trims a provider's configured name and type and
@@ -348,6 +386,7 @@ func (r *ModelRegistry) UnregisterProvider(providerName string) {
 		delete(r.providerNames, p)
 	}
 	r.providers = kept
+	r.rebuildProviderIndexesLocked()
 
 	delete(r.providerRuntime, providerName)
 	delete(r.configMetadataOverrides, providerName)

@@ -17,10 +17,9 @@ guardrail pipeline ran same-step rules in parallel and silently kept the last
 result. Nothing covered responses or streams.
 
 The roadmap asked for plugins ("at least for guardrails") and for
-response-side guardrails applied before output reaches the client. The
-design proposal in `docs/dev/2026-09-03_plugins-and-guardrails-spec.md`
-compared Bifrost, LiteLLM, Portkey, Kong, and Envoy and converged on one
-contract. This ADR records what was built.
+response-side guardrails applied before output reaches the client. Comparing
+Bifrost, LiteLLM, Portkey, Kong, and Envoy converged on one contract. This ADR
+records what was built.
 
 ## Decision
 
@@ -211,8 +210,9 @@ three modes in its `StreamPolicy`, and the host does the work:
   step order, and re-encodes only events a plugin changed (`replace` on text
   and reasoning deltas, `drop`, `terminate`). `LookbehindChars` withholds a
   tail of text per choice so a pattern spanning two chunks is visible in one
-  event before any of it is sent; a non-text event or the upstream end
-  flushes the tail. A pattern of up to N+1 characters is always caught at the
+  event before any of it is sent; finishing that choice (or output part),
+  switching to another delta kind on that choice, or the upstream end
+  flushes its tail, while events without text pass through without flushing. A pattern of up to N+1 characters is always caught at the
   cost of N characters of delay. The tail is re-presented after the plugin's
   earlier edit, with `StreamEvent.Overlap` marking it; the contract requires
   plugins to edit only matches extending past the overlap, which keeps
@@ -434,6 +434,5 @@ This ADR records the runtime and contract. It does not define:
 - audio, realtime, or MCP hooks
 - a general workflow DSL (ADR-0003's fixed phase order stays)
 
-The design rationale and vendor comparison are in
-`docs/dev/2026-09-03_plugins-and-guardrails-spec.md`. User documentation is
-`docs/advanced/plugins.mdx` and `docs/advanced/guardrails.mdx`.
+User documentation lives in `docs/advanced/plugins.mdx` and
+`docs/advanced/guardrails.mdx`.

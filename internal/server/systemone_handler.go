@@ -35,26 +35,31 @@ const (
 	jevProviderType        = "jev"
 	openRouterProviderType = "openrouter"
 	azureProviderType      = "azure"
+	geminiProviderType     = "gemini"
 )
 
-// systemOneProviderTypes are the provider types that serve the System One API
-// natively: jev (TypeSafe's hosted Jev and self-hosted Kev servers),
-// OpenRouter, which serves Jev and Kev at the same path with the same request
-// and answer shapes, and Azure, whose Foundry resources serve
-// Microsoft-Decision-1 with them too. Configuring any makes /v1/systemone
+// systemOneProviderTypes are the provider types that answer System One
+// requests. Three serve the API natively: jev (TypeSafe's hosted Jev and
+// self-hosted Kev servers), OpenRouter, which serves Jev and Kev at the same
+// path with the same request and answer shapes, and Azure, whose Foundry
+// resources serve Microsoft-Decision-1 with them too. Gemini's Decisions API
+// asks the same questions under the same names, so a gemini provider answers
+// by renaming the members that differ. Configuring any makes /v1/systemone
 // available.
-var systemOneProviderTypes = []string{jevProviderType, openRouterProviderType, azureProviderType}
+var systemOneProviderTypes = []string{jevProviderType, openRouterProviderType, azureProviderType, geminiProviderType}
 
 // SystemOne handles POST /v1/systemone.
 //
 // It accepts TypeSafe's System One decision request (a state plus a map of
 // typed questions) and forwards it natively: the body reaches the provider
 // unchanged apart from the routed model name and guardrail edits to the
-// state. Requests are never translated to another API, so a model whose
-// provider has no System One API is rejected.
+// state. Gemini's decision models ask the same questions, so a request for
+// one is sent as a Gemini Decisions request and answered in System One's
+// shape. Requests are never translated to chat, so a model that answers
+// neither API is rejected.
 //
 // @Summary      Evaluate a System One decision request (Jev / Kev)
-// @Description  Available when a jev, openrouter, or azure provider is configured. The request and answer follow TypeSafe's System One API; models on providers without that API are rejected rather than translated.
+// @Description  Available when a jev, openrouter, azure, or gemini provider is configured. The request and answer follow TypeSafe's System One API. Gemini's decision models (gemini-decision-1) answer through Gemini's Decisions API, translated both ways; chat models are rejected rather than translated.
 // @Tags         systemone
 // @Accept       json,mpfd
 // @Produce      json
@@ -114,7 +119,7 @@ func (h *Handler) SystemOneSeparate(c *echo.Context) error {
 // serveSystemOne resolves, guards, and forwards one System One request.
 func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route systemOneRoute) error {
 	if !systemOneAvailable(s.provider) {
-		return handleError(c, core.NewNotFoundError("POST "+route.path+" is available only when a jev, openrouter, or azure provider is configured"))
+		return handleError(c, core.NewNotFoundError("POST "+route.path+" is available only when a jev, openrouter, azure, or gemini provider is configured"))
 	}
 	body, err := requestBodyBytes(c)
 	if err != nil {
@@ -173,24 +178,18 @@ func systemOneAvailable(provider core.RoutableProvider) bool {
 }
 
 // decisionWorkflow resolves the model of a System One or Decisions request
-// (virtual models first, then the catalog) and builds its workflow. A model
-// the catalog does not list may still be a pinned version a jev provider
-// accepts; see unlistedJevResolution.
+// (virtual models first, then the catalog, then any unlisted-model policy) and
+// builds its workflow in a single pass.
 func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model string) (*core.Workflow, error) {
 	if workflow := core.GetWorkflow(c.Request().Context()); workflow != nil && workflow.Resolution != nil {
 		return workflow, nil
 	}
-	requested := core.NewRequestedModelSelector(model, "")
-	resolution, ok := s.directOrUnlistedJevResolution(c.Request().Context(), requested)
-	if ok {
-		enrichRequestLogEntryWithRequestedModel(c, requested)
-		storeRequestModelResolution(c, resolution)
-	} else {
-		var err error
-		resolution, err = resolveAndStoreRequestModelResolution(c, s.provider, s.modelResolver, nil, model, "")
-		if err != nil {
-			return nil, err
-		}
+	resolution, err := resolveAndStoreRequestModelResolutionWithOptions(
+		c, s.provider, s.modelResolver, nil, model, "",
+		gateway.ResolveRequestModelOptions{AllowUnlisted: true},
+	)
+	if err != nil {
+		return nil, err
 	}
 	workflow, err := translatedWorkflowForRequest(c, resolution, s.workflowPolicyResolver)
 	if err != nil {
@@ -198,51 +197,6 @@ func (s *translatedInferenceService) decisionWorkflow(c *echo.Context, model str
 	}
 	storeWorkflow(c, workflow)
 	return workflow, nil
-}
-
-// providerNamesByType lists configured provider instances of one type; the
-// provider router implements it.
-type providerNamesByType interface {
-	ProviderNamesForType(providerType string) []string
-}
-
-// directOrUnlistedJevResolution resolves requested once and either returns the
-// ready catalog-backed resolution directly (so route engines never execute
-// twice per request) or maps an unlisted pinned model version to a jev provider
-// without triggering a catalog refresh. It returns false only when resolution
-// fails or targets an unsupported non-jev model that requires normal refresh
-// handling.
-func (s *translatedInferenceService) directOrUnlistedJevResolution(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, bool) {
-	selector, route, plan, aliasApplied, err := gateway.ResolveExecutionSelection(ctx, s.provider, s.modelResolver, requested)
-	if err != nil || selector.Model == "" {
-		return nil, false
-	}
-	if s.provider != nil && s.provider.Supports(selector.QualifiedModel()) {
-		return gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, selector, route, plan, aliasApplied), true
-	}
-	providerName := ""
-	switch named, _ := s.provider.(core.ProviderNameTypeResolver); {
-	case selector.Provider == "":
-		if lister, ok := s.provider.(providerNamesByType); ok {
-			if names := lister.ProviderNamesForType(jevProviderType); len(names) == 1 {
-				providerName = names[0]
-			}
-		}
-	case named != nil && named.GetProviderTypeForName(selector.Provider) == jevProviderType:
-		providerName = selector.Provider
-	case selector.Provider == jevProviderType:
-		if byType, ok := s.provider.(core.ProviderTypeNameResolver); ok {
-			providerName = byType.GetProviderNameForType(jevProviderType)
-		}
-	}
-	if strings.TrimSpace(providerName) == "" {
-		return nil, false
-	}
-	resolvedSelector := core.ModelSelector{Provider: providerName, Model: selector.Model}
-	resolution := gateway.NewRequestModelResolution(ctx, s.provider, s.modelResolver, requested, resolvedSelector, route, plan, aliasApplied)
-	resolution.ProviderType = jevProviderType
-	resolution.ProviderName = providerName
-	return resolution, true
 }
 
 // modelCatalog describes single catalog models; the provider router
@@ -303,8 +257,8 @@ func systemOneOnlyModel(provider core.RoutableProvider, resolution *core.Request
 func systemOneOnlyModelError(operation core.Operation, resolution *core.RequestModelResolution) error {
 	surface := strings.ReplaceAll(string(operation), "_", " ")
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %q is a System One decision model and does not support %s; it answers decision requests: send them to POST %s in OpenAI's format, or to POST %s in System One's",
-		resolution.RequestedQualifiedModel(), surface, decisionsRoute.path, systemOneEvaluate.path,
+		"model %q is a decision model and does not support %s; it answers decision requests: send them to POST %s in OpenAI's format, to POST %s in System One's, or to POST %s in Gemini's",
+		resolution.RequestedQualifiedModel(), surface, decisionsRoute.path, systemOneEvaluate.path, geminiDecisionsRoute.path,
 	), nil).WithParam("model")
 }
 
@@ -326,9 +280,13 @@ func systemOneUnsupportedModelError(c *echo.Context, route systemOneRoute, resol
 	if resolved != requested {
 		target += fmt.Sprintf(" (resolved to %q)", resolved)
 	}
+	advice := "a jev model, OpenRouter's typesafe/jev-1.13, an Azure Microsoft-Decision-1 deployment, or Gemini's gemini-decision-1"
+	if route.kevOnly {
+		advice = "a model of a jev provider that points at a Kev server"
+	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %s %s; %s forwards requests natively and does not translate them to other APIs, so use a System One model such as a jev model, OpenRouter's typesafe/jev-1.13, or an Azure Microsoft-Decision-1 deployment",
-		target, reason, route.path,
+		"model %s %s; %s answers with decision models only and does not translate requests to chat, so use %s",
+		target, reason, route.path, advice,
 	), nil).WithParam("model")
 }
 

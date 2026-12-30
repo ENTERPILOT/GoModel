@@ -806,3 +806,279 @@ func TestTransformedSSEStream_MinChunkIsCapped(t *testing.T) {
 	want := []int{24000}
 	assert.Equal(t, want, lengths)
 }
+
+// Events without text that do not close a choice (Azure content-filter
+// annotations, empty deltas, usage chunks, or another choice finishing) must
+// not flush withheld text or tool-call arguments in the middle of a split
+// placeholder or value.
+func TestTransformedSSEStream_NonTextEventsPreserveWithheldWindows(t *testing.T) {
+	azureFilter := `data: {"id":"","object":"","created":0,"model":"","choices":[{"index":0,"finish_reason":null,"content_filter_results":{"hate":{"filtered":false,"severity":"safe"}},"content_filter_offsets":{"check_offset":44,"start_offset":44,"end_offset":198}}],"usage":null}` + "\n\n"
+	interleaved := []struct {
+		name  string
+		chunk string
+	}{
+		{name: "azure content filter annotation", chunk: azureFilter},
+		{name: "empty content delta", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":""},"finish_reason":null}]}` + "\n\n"},
+		{name: "empty delta object", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":null}]}` + "\n\n"},
+		{name: "usage only chunk", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}` + "\n\n"},
+		{name: "mistral inline citation chunk", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"mistral-large","choices":[{"index":0,"delta":{"content":"","mistral_content_chunks":[{"type":"reference","reference_ids":[0]}]},"finish_reason":null}]}` + "\n\n"},
+		{name: "empty vendor extra_content", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gemini-2.5-pro","choices":[{"index":0,"delta":{"content":"","extra_content":{"google":{}}},"finish_reason":null}]}` + "\n\n"},
+		{name: "google thought_signature extra_content", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gemini-2.5-pro","choices":[{"index":0,"delta":{"content":"","extra_content":{"google":{"thought_signature":"sig-1"}}},"finish_reason":null}]}` + "\n\n"},
+		{name: "other choice finish", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":1,"delta":{"content":"alt"},"finish_reason":null}]}` + "\n\n" +
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}` + "\n\n"},
+		{name: "multi-choice chunk finishing other choice", chunk: `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":""},"finish_reason":null},{"index":1,"delta":{},"finish_reason":"stop"}]}` + "\n\n"},
+	}
+
+	optsList := []struct {
+		name string
+		opts TransformOptions
+	}{
+		{name: "lookbehind only", opts: TransformOptions{LookbehindChars: 64}},
+		{name: "lookbehind and coalescing", opts: TransformOptions{LookbehindChars: 64, MinChunkChars: 256}},
+	}
+
+	for _, opt := range optsList {
+		for _, mid := range interleaved {
+			t.Run(opt.name+"/text/"+mid.name, func(t *testing.T) {
+				input := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Dear <PERS"},"finish_reason":null}]}` + "\n\n" +
+					mid.chunk +
+					`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"ON_1>, ask peter.king@exam"},"finish_reason":null}]}` + "\n\n" +
+					mid.chunk +
+					`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"ple.org."},"finish_reason":null}]}` + "\n\n" +
+					`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+					"data: [DONE]\n\n"
+
+				tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+					if ev.Kind != KindTextDelta {
+						return Decision{Action: ActionPass}, nil
+					}
+					out := strings.ReplaceAll(ev.Text, "<PERSON_1>", "John Smith")
+					out = strings.ReplaceAll(out, "peter.king@example.org", "<EMAIL_ADDRESS_1>")
+					if out != ev.Text {
+						return Decision{Action: ActionReplace, Text: out}, nil
+					}
+					return Decision{Action: ActionPass}, nil
+				}}
+				stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ChatCodec(), tr, opt.opts)
+				got, err := io.ReadAll(stream)
+				require.NoError(t, err)
+
+				out := string(got)
+				assert.NotContains(t, out, "<PERS")
+				assert.NotContains(t, out, "<PERSON_1>")
+				assert.NotContains(t, out, "peter.king@example.org")
+
+				resp, err := AssembleChatResponse(decodeChatEvents(t, got))
+				require.NoError(t, err)
+				assert.Equal(t, "Dear John Smith, ask <EMAIL_ADDRESS_1>.", resp.Choices[0].Message.Content)
+				assert.Equal(t, "stop", resp.Choices[0].FinishReason)
+			})
+
+			t.Run(opt.name+"/tool_calls/"+mid.name, func(t *testing.T) {
+				emptySameCall := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":""}}]},"finish_reason":null}]}` + "\n\n"
+				emptyParallelCall := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"noop","arguments":""}}]},"finish_reason":null}]}` + "\n\n"
+				input := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"send","arguments":"{\"to\":\"<PER"}}]},"finish_reason":null}]}` + "\n\n" +
+					mid.chunk +
+					emptySameCall +
+					emptyParallelCall +
+					`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"SON_1>\"}"}}]},"finish_reason":null}]}` + "\n\n" +
+					`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n" +
+					"data: [DONE]\n\n"
+
+				tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+					if ev.Kind == KindToolCallDelta && strings.Contains(ev.Text, "<PERSON_1>") {
+						return Decision{Action: ActionReplace, Text: strings.ReplaceAll(ev.Text, "<PERSON_1>", "John Smith")}, nil
+					}
+					return Decision{Action: ActionPass}, nil
+				}}
+				stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ChatCodec(), tr, opt.opts)
+				got, err := io.ReadAll(stream)
+				require.NoError(t, err)
+
+				events := decodeChatEvents(t, got)
+				// Call 0's first emitted delta must carry id and name rather
+				// than being preceded by the empty mid-stream arguments chunk
+				// or by Call 1's empty announcement.
+				var seenCalls []int
+				var firstCall0Data, firstCall1Data string
+				for _, ev := range events {
+					if ev.Kind != KindToolCallDelta {
+						continue
+					}
+					seenCalls = append(seenCalls, ev.Call)
+					if ev.Call == 0 && firstCall0Data == "" {
+						firstCall0Data = string(ev.Data)
+					}
+					if ev.Call == 1 && firstCall1Data == "" {
+						firstCall1Data = string(ev.Data)
+					}
+				}
+				require.NotEmpty(t, firstCall0Data)
+				require.NotEmpty(t, firstCall1Data)
+				assert.Contains(t, firstCall0Data, `"id":"call_1"`)
+				assert.Contains(t, firstCall0Data, `"name":"send"`)
+				assert.Contains(t, firstCall1Data, `"id":"call_2"`)
+				assert.Contains(t, firstCall1Data, `"name":"noop"`)
+				assert.Equal(t, 0, seenCalls[0], "call 0 must be announced before call 1: %v", seenCalls)
+
+				resp, err := AssembleChatResponse(events)
+				require.NoError(t, err)
+				require.Len(t, resp.Choices[0].Message.ToolCalls, 2)
+				assert.Equal(t, `{"to":"John Smith"}`, resp.Choices[0].Message.ToolCalls[0].Function.Arguments)
+				assert.Equal(t, "call_2", resp.Choices[0].Message.ToolCalls[1].ID)
+			})
+		}
+	}
+}
+
+func TestTransformedSSEStream_ResponsesNonTextEventsPreserveWithheldWindows(t *testing.T) {
+	input := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r1\",\"model\":\"m\",\"created_at\":1}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+		"event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":3,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"delta\":\"Dear <PERS\"}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":4,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"delta\":\"\"}\n\n" +
+		"event: response.output_text.annotation.added\ndata: {\"type\":\"response.output_text.annotation.added\",\"sequence_number\":5,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"annotation_index\":0,\"annotation\":{\"type\":\"url_citation\"}}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":6,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"delta\":\"ON_1>.\"}\n\n" +
+		"event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":7,\"item_id\":\"msg\",\"output_index\":0,\"content_index\":0,\"text\":\"Dear <PERSON_1>.\"}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":0,\"item\":{\"id\":\"msg\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Dear <PERSON_1>.\",\"annotations\":[]}]}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"send\",\"arguments\":\"\"}}\n\n" +
+		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":10,\"item_id\":\"fc_1\",\"output_index\":1,\"delta\":\"{\\\"to\\\":\\\"<PER\"}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":11,\"output_index\":2,\"item\":{\"id\":\"fc_2\",\"type\":\"function_call\",\"call_id\":\"c2\",\"name\":\"ping\",\"arguments\":\"\"}}\n\n" +
+		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":12,\"item_id\":\"fc_2\",\"output_index\":2,\"delta\":\"{}\"}\n\n" +
+		"event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":13,\"item_id\":\"fc_2\",\"output_index\":2,\"arguments\":\"{}\"}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":14,\"output_index\":2,\"item\":{\"id\":\"fc_2\",\"type\":\"function_call\",\"call_id\":\"c2\",\"name\":\"ping\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n\n" +
+		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":15,\"item_id\":\"fc_1\",\"output_index\":1,\"delta\":\"SON_1>\\\"}\"}\n\n" +
+		"event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":16,\"item_id\":\"fc_1\",\"output_index\":1,\"arguments\":\"{\\\"to\\\":\\\"<PERSON_1>\\\"}\"}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":17,\"output_index\":1,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"send\",\"arguments\":\"{\\\"to\\\":\\\"<PERSON_1>\\\"}\",\"status\":\"completed\"}}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":18,\"response\":{\"id\":\"r1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"m\",\"output\":[{\"id\":\"msg\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Dear <PERSON_1>.\",\"annotations\":[]}]},{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"send\",\"arguments\":\"{\\\"to\\\":\\\"<PERSON_1>\\\"}\",\"status\":\"completed\"},{\"id\":\"fc_2\",\"type\":\"function_call\",\"call_id\":\"c2\",\"name\":\"ping\",\"arguments\":\"{}\",\"status\":\"completed\"}]}}\n\n" +
+		"data: [DONE]\n\n"
+
+	tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+		if isDelta(ev.Kind) && strings.Contains(ev.Text, "<PERSON_1>") {
+			return Decision{Action: ActionReplace, Text: strings.ReplaceAll(ev.Text, "<PERSON_1>", "John Smith")}, nil
+		}
+		return Decision{Action: ActionPass}, nil
+	}}
+	stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ResponsesCodec(), tr, TransformOptions{LookbehindChars: 64, MinChunkChars: 256})
+	got, err := io.ReadAll(stream)
+	require.NoError(t, err)
+
+	out := string(got)
+	assert.NotContains(t, out, "<PERS")
+	assert.NotContains(t, out, "<PERSON_1>")
+	assertContiguous(t, got)
+
+	resp, err := AssembleResponsesResponse(decodeResponsesEvents(t, got))
+	require.NoError(t, err)
+	require.Len(t, resp.Output, 3)
+	assert.Equal(t, "Dear John Smith.", resp.Output[0].Content[0].Text)
+	assert.Equal(t, `{"to":"John Smith"}`, resp.Output[1].Arguments)
+	assert.Equal(t, `{}`, resp.Output[2].Arguments)
+}
+
+func TestTransformedSSEStream_ResponsesPartSwitchingAndInterleavedItems(t *testing.T) {
+	// Reasoning summary parts, raw reasoning text, assistant output text, and
+	// interleaved server-side tool items (web_search_call) without intermediate
+	// *.done events must each keep their own window and restated output.
+	input := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r1\",\"model\":\"m\",\"created_at\":1}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[],\"content\":[]}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+		"event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"sequence_number\":3,\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Summary <PER\"}\n\n" +
+		"event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"sequence_number\":4,\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"SON_1>\"}\n\n" +
+		"event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"sequence_number\":5,\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Raw <PERSON_1>\"}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":6,\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"Hello <PERSON_1>\"}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":7,\"output_index\":2,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"send\",\"arguments\":\"\"}}\n\n" +
+		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":8,\"item_id\":\"fc_1\",\"output_index\":2,\"delta\":\"{\\\"to\\\":\\\"<PER\"}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":9,\"output_index\":3,\"item\":{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"in_progress\"}}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":10,\"output_index\":3,\"item\":{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"completed\"}}\n\n" +
+		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":11,\"item_id\":\"fc_1\",\"output_index\":2,\"delta\":\"SON_1>\\\"}\"}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":12,\"response\":{\"id\":\"r1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"m\",\"output\":[{\"id\":\"rs_1\",\"type\":\"reasoning\",\"status\":\"completed\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Summary <PERSON_1>\"}],\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Raw <PERSON_1>\"}]},{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello <PERSON_1>\",\"annotations\":[]}]},{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"send\",\"arguments\":\"{\\\"to\\\":\\\"<PERSON_1>\\\"}\",\"status\":\"completed\"},{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"completed\"}]}}\n\n" +
+		"data: [DONE]\n\n"
+
+	tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+		if isDelta(ev.Kind) && strings.Contains(ev.Text, "<PERSON_1>") {
+			return Decision{Action: ActionReplace, Text: strings.ReplaceAll(ev.Text, "<PERSON_1>", "John Smith")}, nil
+		}
+		return Decision{Action: ActionPass}, nil
+	}}
+	stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ResponsesCodec(), tr, TransformOptions{LookbehindChars: 64, MinChunkChars: 256})
+	got, err := io.ReadAll(stream)
+	require.NoError(t, err)
+
+	out := string(got)
+	assert.NotContains(t, out, "<PER")
+	assert.NotContains(t, out, "<PERSON_1>")
+	assert.Contains(t, out, `"text":"Summary John Smith"`)
+	assert.Contains(t, out, `"text":"Raw John Smith"`)
+	assertContiguous(t, got)
+
+	resp, err := AssembleResponsesResponse(decodeResponsesEvents(t, got))
+	require.NoError(t, err)
+	require.Len(t, resp.Output, 4)
+	require.Len(t, resp.Output[0].Content, 1)
+	assert.Equal(t, "Raw John Smith", resp.Output[0].Content[0].Text)
+	require.Len(t, resp.Output[1].Content, 1)
+	assert.Equal(t, "Hello John Smith", resp.Output[1].Content[0].Text)
+	assert.Equal(t, `{"to":"John Smith"}`, resp.Output[2].Arguments)
+}
+
+func TestTransformedSSEStream_ClosesChoiceDeltaFlushesImmediately(t *testing.T) {
+	t.Run("emits content and finish_reason before trailing usage chunk", func(t *testing.T) {
+		input := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Dear <PERS"},"finish_reason":null}]}` + "\n\n" +
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"ON_1>."},"finish_reason":"stop"}]}` + "\n\n" +
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}` + "\n\n" +
+			"data: [DONE]\n\n"
+
+		tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+			if ev.Kind == KindTextDelta && strings.Contains(ev.Text, "<PERSON_1>") {
+				return Decision{Action: ActionReplace, Text: strings.ReplaceAll(ev.Text, "<PERSON_1>", "John Smith")}, nil
+			}
+			return Decision{Action: ActionPass}, nil
+		}}
+		stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ChatCodec(), tr, TransformOptions{LookbehindChars: 64, MinChunkChars: 256})
+		got, err := io.ReadAll(stream)
+		require.NoError(t, err)
+
+		events := decodeChatEvents(t, got)
+		assert.Equal(t, []EventKind{KindTextDelta, KindFinish, KindUsage, KindDone}, kinds(events))
+		resp, err := AssembleChatResponse(events)
+		require.NoError(t, err)
+		assert.Equal(t, "Dear John Smith.", resp.Choices[0].Message.Content)
+		assert.Equal(t, "stop", resp.Choices[0].FinishReason)
+		assert.Equal(t, 7, resp.Usage.TotalTokens)
+	})
+
+	t.Run("preserves finished choice when another choice terminates", func(t *testing.T) {
+		input := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Safe answer"},"finish_reason":"stop"}]}` + "\n\n" +
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":1,"delta":{"role":"assistant","content":"FORBIDDEN"},"finish_reason":null}]}` + "\n\n" +
+			"data: [DONE]\n\n"
+
+		tr := &funcTransformer{onEvent: func(ev *Event) (Decision, error) {
+			if ev.Kind == KindTextDelta && strings.Contains(ev.Text, "FORBIDDEN") {
+				return Decision{Action: ActionTerminate}, nil
+			}
+			return Decision{Action: ActionPass}, nil
+		}}
+		stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ChatCodec(), tr, TransformOptions{LookbehindChars: 64, MinChunkChars: 256})
+		got, err := io.ReadAll(stream)
+		require.NoError(t, err)
+
+		resp, err := AssembleChatResponse(decodeChatEvents(t, got))
+		require.NoError(t, err)
+		require.Len(t, resp.Choices, 2)
+		assert.Equal(t, "Safe answer", resp.Choices[0].Message.Content)
+		assert.Equal(t, "stop", resp.Choices[0].FinishReason)
+		assert.Equal(t, "content_filter", resp.Choices[1].FinishReason)
+	})
+
+	t.Run("coalescing without lookbehind marks closing run Final", func(t *testing.T) {
+		input := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello world"},"finish_reason":"stop"}]}` + "\n\n" +
+			"data: [DONE]\n\n"
+		tr := &funcTransformer{}
+		stream := NewTransformedSSEStream(io.NopCloser(strings.NewReader(input)), ChatCodec(), tr, TransformOptions{MinChunkChars: 4})
+		_, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		require.Len(t, tr.seen, 1)
+		assert.True(t, tr.seen[0].Final)
+	})
+}

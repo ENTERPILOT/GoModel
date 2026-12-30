@@ -119,11 +119,13 @@ func (h *Handler) DeleteResponse(c *echo.Context) error {
 // @Success      200      {object}  core.ResponseInputTokensResponse
 // @Failure      400      {object}  core.OpenAIErrorEnvelope
 // @Failure      401      {object}  core.OpenAIErrorEnvelope
+// @Failure      404      {object}  core.OpenAIErrorEnvelope
+// @Failure      429      {object}  core.OpenAIErrorEnvelope
 // @Failure      501      {object}  core.OpenAIErrorEnvelope
 // @Failure      502      {object}  core.OpenAIErrorEnvelope
 // @Router       /v1/responses/input_tokens [post]
 func (h *Handler) ResponseInputTokens(c *echo.Context) error {
-	return h.nativeResponses().CountResponseInputTokens(c)
+	return h.translatedInference().CountResponseInputTokens(c)
 }
 
 // CompactResponse handles POST /v1/responses/compact.
@@ -137,9 +139,11 @@ func (h *Handler) ResponseInputTokens(c *echo.Context) error {
 // @Success      200      {object}  core.ResponseCompactResponse
 // @Failure      400      {object}  core.OpenAIErrorEnvelope
 // @Failure      401      {object}  core.OpenAIErrorEnvelope
+// @Failure      404      {object}  core.OpenAIErrorEnvelope
+// @Failure      429      {object}  core.OpenAIErrorEnvelope
 // @Failure      501      {object}  core.OpenAIErrorEnvelope
 // @Failure      502      {object}  core.OpenAIErrorEnvelope
 // @Router       /v1/responses/compact [post]
 func (h *Handler) CompactResponse(c *echo.Context) error {
-	return h.nativeResponses().CompactResponse(c)
+	return h.translatedInference().CompactResponse(c)
 }

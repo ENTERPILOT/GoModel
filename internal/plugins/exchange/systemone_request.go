@@ -92,13 +92,20 @@ func ApplyToSystemOneRequest(original *core.SystemOneRequest, p *pluginapi.Promp
 // carried. Message IDs are left out: they differ per request and name
 // nothing an operator can act on.
 func SystemOneUncarriedEdits(p *pluginapi.Prompt) []string {
+	return uncarriedEditsBeside(p, SystemOneStateMessageID)
+}
+
+// uncarriedEditsBeside describes the prompt edits a decision request guarded
+// as the single message carried cannot hold: changes to any other message,
+// and parameter changes.
+func uncarriedEditsBeside(p *pluginapi.Prompt, carried string) []string {
 	if p == nil {
 		return nil
 	}
 	changes := p.Changes()
 	seen := map[string]struct{}{}
 	for id, kind := range changes.Messages {
-		if id != SystemOneStateMessageID {
+		if id != carried {
 			seen[string(kind)+" message"] = struct{}{}
 		}
 	}
