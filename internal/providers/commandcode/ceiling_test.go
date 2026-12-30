@@ -63,8 +63,9 @@ func TestWithinEffortCeiling(t *testing.T) {
 			got := withinEffortCeiling(ctx, req, tt.defaultEffort)
 
 			if tt.want == "" {
-				assert.Same(t, req, got)
+				require.Same(t, req, got)
 				if req.Reasoning != nil {
+					require.NotNil(t, got.Reasoning)
 					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
 				}
 				return
@@ -108,8 +109,9 @@ func TestWithinEffortCeiling_NoneCeilingAlwaysFloors(t *testing.T) {
 			got := withinEffortCeiling(ctx, req, "low")
 
 			if tt.want == "" {
-				assert.Same(t, req, got)
+				require.Same(t, req, got)
 				if req.Reasoning != nil {
+					require.NotNil(t, got.Reasoning)
 					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
 				}
 				return
@@ -144,8 +146,9 @@ func TestWithinEffortCeiling_MinimalCeilingFloorsToLow(t *testing.T) {
 			got := withinEffortCeiling(ctx, req, "low")
 
 			if tt.want == "" {
-				assert.Same(t, req, got)
+				require.Same(t, req, got)
 				if req.Reasoning != nil {
+					require.NotNil(t, got.Reasoning)
 					assert.Equal(t, req.Reasoning.Effort, got.Reasoning.Effort)
 				}
 				return

@@ -233,7 +233,18 @@ is in another letter case (`MAX_TOKENS`) is not sent upstream; when it is within
 the ceiling it lowers the request's limit first, so a ceiling never raises a
 limit the client sent. The effort ceiling only lowers an effort
 the request sends and never adds one, because adding an effort would switch
-reasoning on for requests that did not ask for it. A request without an effort
+reasoning on for requests that did not ask for it. One provider exception:
+under a `none` ceiling, Command Code's OpenAI-shaped endpoints
+(`/chat/completions`, `/responses`) map every sent effort (including an
+explicit client `none` or `off`) to its floor `low`, because that upstream
+refuses `none` and, on several models measured here, `off` as well — a
+gateway-set `none` ceiling and a client-set `none` are indistinguishable, so
+the adapter cannot tell "switch reasoning on" from "the client asked for it
+off" and sends the lowest level the upstream accepts. On Command Code's
+`/messages` route the Anthropic shape can express reasoning off, so models
+that can stop thinking keep `none` under a `none` ceiling (reasoning off,
+as sent) while always-thinking models (Fable 5.x, Mythos 5.x, Opus 5.5)
+floor to `low`. A request without an effort
 therefore runs at the model's default, and a model that cannot think less than
 some level (Gemini 3 and 4, OpenAI o-series, OpenCode Zen, Claude Fable 5.x,
 Mythos 5.x, and Opus 5.5) still gets that level under a lower ceiling. A model
