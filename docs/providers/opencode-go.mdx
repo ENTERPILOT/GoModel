@@ -176,12 +176,12 @@ that ceiling.
 and a top-level `reasoning_effort` is sent with the mapped `reasoning.effort` —
 the same precedence every other GoModel provider applies.
 
-For requests with a `none` reasoning ceiling, models that can stop thinking keep
-`none`. Models that always think are the exception: GoModel sends their lowest
-accepted effort, `low`, rather than an unsupported disabled state. Models
-routed to `/messages` use the Anthropic thinking dialect, so `none` becomes no
-thinking block (or a disabled block on models that think by default), while
-models that always think receive adaptive thinking at `low`.
+For requests that supply effort under a ceiling that clamps to `none`, models
+that can stop thinking keep `none`. Models that always think are the exception:
+GoModel sends their lowest accepted effort, `low`, rather than an unsupported
+disabled state. Requests that omit effort stay effort-free on `/messages`
+(no thinking block is sent); an explicit `max` under a `none` ceiling becomes
+adaptive thinking at `low` for those models.
 
 ## DeepSeek models
 

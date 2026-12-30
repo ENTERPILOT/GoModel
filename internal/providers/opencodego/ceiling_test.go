@@ -16,6 +16,7 @@ import (
 func TestWithinEffortCeiling(t *testing.T) {
 	tests := []struct {
 		name          string
+		model         string
 		reasoning     *core.Reasoning
 		flat          string
 		defaultEffort string
@@ -50,10 +51,21 @@ func TestWithinEffortCeiling(t *testing.T) {
 		{name: "a flat minimal under a low ceiling stays minimal at this layer (kept)", flat: `"minimal"`, defaultEffort: "low", ceiling: "low"},
 		{name: "an unknown effort above a high ceiling is lowered to high", reasoning: &core.Reasoning{Effort: "turbo"}, defaultEffort: "low", ceiling: "high", want: "high"},
 		{name: "a flat effort above the ceiling is replaced", flat: `"max"`, defaultEffort: "low", ceiling: "high", want: "high"},
+		// A clamped none cannot stop an always-think model; the floor
+		// (low) also applies under a minimal ceiling, not only under
+		// a none ceiling.
+		{name: "an always-thinking model above a minimal ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "minimal", want: "low"},
+		{name: "an always-thinking model above a none ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "none", want: "low"},
+		{name: "an always-thinking model with explicit none under a none ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
+		{name: "a regular model above a minimal ceiling clamps to none", model: "kimi-k2-thinking", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "minimal", want: "none"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := &core.ChatRequest{Model: "kimi-k2-thinking", Reasoning: tt.reasoning}
+			model := tt.model
+			if model == "" {
+				model = "kimi-k2-thinking"
+			}
+			req := &core.ChatRequest{Model: model, Reasoning: tt.reasoning}
 			if tt.flat != "" {
 				req.ExtraFields = core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"reasoning_effort": json.RawMessage(tt.flat)})
 			}

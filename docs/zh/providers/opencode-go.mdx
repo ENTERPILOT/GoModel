@@ -119,11 +119,11 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 
 任何其他值（例如 `turbo`）不做能力映射（仅去空白和转小写后）转发，由上游自行判断；只有策略上限会将其改写为不高于该上限的最高可接受级别。`reasoning.effort` 是 GoModel 的规范字段，因此同时设置了它和顶层 `reasoning_effort` 的请求，会以映射后的 `reasoning.effort` 发送，这与 GoModel 其他所有提供商采用的优先级相同。
 
-当推理上限为 `none` 时，能够停止思考的模型会保留 `none`。始终思考的模型是例外：
-GoModel 会发送其可接受的最低强度 `low`，而不是不受支持的禁用状态。路由到
-`/messages` 的模型使用 Anthropic 的 thinking 格式，因此 `none` 表示不发送
-thinking 块（对于默认会思考的模型则发送禁用块），而始终思考的模型会以 `low`
-启用 adaptive thinking。
+在提供 effort 且上限将其 clamp 到 `none` 的请求中，能够停止思考的模型会保留
+`none`。始终思考的模型是例外：GoModel 会发送其可接受的最低强度 `low`，而
+不是不受支持的禁用状态。`/messages` 上未提供 effort 的请求保持无 effort
+（不发送 thinking 块）；在 `none` 上限下显式 `max` 会对这些模型变为 `low`
+的 adaptive thinking。
 
 ## DeepSeek 模型
 

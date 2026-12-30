@@ -178,12 +178,12 @@ zarówno je, jak i `reasoning_effort` najwyższego poziomu, jest wysyłany ze
 zmapowanym `reasoning.effort` – to ta sama kolejność pierwszeństwa, którą
 stosuje każdy inny provider GoModel.
 
-Przy ceilingu reasoningu `none` modele, które mogą zatrzymać thinking, zachowują
-`none`. Wyjątkiem są modele zawsze myślące: zamiast nieobsługiwanego wyłączenia
-GoModel wysyła im najniższy akceptowany effort `low`. Modele kierowane do
-`/messages` używają dialektu thinking Anthropic, więc `none` powoduje brak
-bloku thinking (albo blok wyłączający u modeli myślących domyślnie), a modele
-zawsze myślące dostają thinking adaptacyjny z `low`.
+W requestach, które podają effort przy ceilingu clampującym do `none`, modele,
+które mogą zatrzymać thinking, zachowują `none`. Wyjątkiem są modele zawsze
+myślące: zamiast nieobsługiwanego wyłączenia GoModel wysyła im najniższy
+akceptowany effort `low`. Requesty bez effortu na `/messages` pozostają bez
+effortu (nie wysyłany jest blok thinking); jawny `max` przy ceilingu `none`
+staje się dla tych modeli thinking adaptacyjnym z `low`.
 
 ## Modele DeepSeek
 

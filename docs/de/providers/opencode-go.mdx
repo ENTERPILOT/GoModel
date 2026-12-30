@@ -190,13 +190,13 @@ dieses Feld als auch ein `reasoning_effort` auf oberster Ebene setzt, wird daher
 mit dem abgebildeten `reasoning.effort` gesendet — dieselbe Rangfolge, die
 jeder andere GoModel-Provider anwendet.
 
-Bei einer Reasoning-Ceiling von `none` behalten Modelle, die Thinking stoppen
-können, `none`. Modelle, die immer denken, bilden die Ausnahme: GoModel sendet
-ihnen den niedrigsten akzeptierten Effort `low`, statt eines nicht
-unterstützten deaktivierten Zustands. Modelle auf `/messages` verwenden den
-Anthropic-Thinking-Dialekt; `none` erzeugt dort keinen Thinking-Block (oder
-einen deaktivierten Block bei Modellen, die standardmäßig denken), während
-Modelle, die immer denken, adaptives Thinking mit `low` erhalten.
+Bei Requests, die einen Effort unter einer Ceiling mitgeben, die auf `none`
+clampt, behalten Modelle, die Thinking stoppen können, `none`. Modelle, die
+immer denken, bilden die Ausnahme: GoModel sendet ihnen den niedrigsten
+akzeptierten Effort `low`, statt eines nicht unterstützten deaktivierten
+Zustands. Requests ohne Effort bleiben auf `/messages` ohne Effort (es wird
+kein Thinking-Block gesendet); ein explizites `max` unter einer `none`-Ceiling
+wird bei diesen Modellen zu adaptivem Thinking mit `low`.
 
 ## DeepSeek-Modelle
 
