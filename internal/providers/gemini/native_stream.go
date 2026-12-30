@@ -243,19 +243,25 @@ func (s *geminiStreamState) writeChoiceChunk(out io.Writer, choice map[string]an
 // such as text followed by a malformed tool call, ends with its usage and a
 // 502 error instead of finish reasons, so the client retries rather than
 // taking the turn as finished, and the tokens Gemini billed are still
-// recorded. A candidate that never reported a finish reason means the upstream
-// closed early: the stream ends with its usage and an incomplete-stream error.
+// recorded. No candidates, or a candidate that never reported a finish
+// reason, means the upstream closed early: the stream ends with its usage and
+// an incomplete-stream error.
 func (s *geminiStreamState) writeStreamEnd(out io.Writer) error {
 	if s.stopped {
 		return nil
 	}
+	incomplete := len(s.choices) == 0
 	for _, choice := range s.choices {
 		if choice.finishReason == "" {
-			if err := s.writeFinalUsage(out); err != nil {
-				return err
-			}
-			return streaming.IncompleteStreamError(io.EOF)
+			incomplete = true
+			break
 		}
+	}
+	if incomplete {
+		if err := s.writeFinalUsage(out); err != nil {
+			return err
+		}
+		return streaming.IncompleteStreamError(io.EOF)
 	}
 	if turnErr := unusableTurnError(s.turnEndings(), s.outputTokens, s.providerName); turnErr != nil {
 		if err := s.writeFinalUsage(out); err != nil {

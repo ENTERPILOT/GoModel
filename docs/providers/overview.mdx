@@ -81,6 +81,7 @@ support, not every individual model capability exposed by an upstream provider.
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo chat parameters](https://kunavo.com/docs/chat#parameters) |
+| Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` optional) | `glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Sidehop docs](https://sidehop.com/docs/) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
@@ -273,15 +274,28 @@ support, not every individual model capability exposed by an upstream provider.
   GoModel rejects other values and different capitalization of the field name
   before dispatch. This adapter cannot retrieve or cancel background jobs.
   This provider does not support passthrough.
+- **Sidehop** — defaults to `https://api.sidehop.com/v1` and discovers model
+  IDs, context limits, tool support and prices from the live `/v1/models`
+  catalog. IDs have no prefix (for example `glm-5.3` or
+  `deepseek-v4.1-flash-1214-uncensored`). Discovery skips models that use
+  another endpoint, such as `/v1/decisions`. GoModel translates
+  `/v1/responses` requests to chat completions. Sidehop has no embeddings
+  endpoint. Passthrough requires operator opt-in by adding `sidehop` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token
   pricing from the live `/v1/models` catalog, including routing presets such as
   `trustedrouter/auto`, `trustedrouter/zdr`, `trustedrouter/e2e`,
   `trustedrouter/fast`, `trustedrouter/cheap`, and `trustedrouter/free`. Chat
   completions, native stateless `/v1/responses`, and `/v1/embeddings` are
-  supported. When a response reports `usage.cost_microdollars`, GoModel records
-  that charge instead of the catalog price, which for a routing preset is only
-  the lowest price it can route to. Passthrough is not supported.
+  supported. For chat completions and Responses, GoModel prefers a valid
+  charge reported in `usage.cost_microdollars` over model pricing. When no
+  usable provider charge is available, GoModel falls back to model rates,
+  if available. For a routing preset, the catalog price is only the lowest
+  price it can route to. In streaming, usage events that report a charge but
+  no token usage are skipped for usage accounting. The embeddings decoder
+  does not retain that cost field, so embeddings are priced from the model
+  rates when available. Passthrough is not supported.
 - **Meta (Muse Spark)** — the Meta Model API is OpenAI-compatible; set
   `META_API_KEY` and route to `muse-spark-1.1`. Muse Spark models are not in
   the upstream model catalog yet, so declare `context_window` and `pricing`

@@ -78,6 +78,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "kilo",
     "kunavo",
     "meta",
+    "sidehop",
     "trustedrouter",
     "zai",
   ];

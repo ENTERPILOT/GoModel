@@ -319,15 +319,19 @@ virtual_models:
   auch die Wartezeit auf Header: Ein nicht gestreamter Aufruf sendet seine
   Header erst, wenn die Antwort bereitsteht. `response_header_timeout` hält
   ein kürzeres Limit.
-- Ein Versuch, der in ein Timeout läuft, wird beim selben Provider nicht
-  wiederholt; er gilt als fehlgeschlagen und geht zum nächsten
-  [Failover](/de/features/failover)-Ziel über, soweit die Failover-Richtlinie
-  das zulässt.
-- Ein in ein Timeout gelaufener Versuch zählt als Fehler für den
+- Läuft das konfigurierte Timeout vor dem Aufbau eines Streams (oder bei
+  einem nicht gestreamten Versuch) ab, wird der Versuch beim selben Provider
+  nicht wiederholt. Er schlägt fehl, und das nächste [Failover](/de/features/failover)-Ziel
+  wird versucht, soweit die Failover-Richtlinie das zulässt. Ist ein Stream
+  bereits aufgebaut, beendet ein Timeout beim Lesen seines Bodys diesen
+  Stream ohne Failover.
+- Ein Timeout, durch das ein Versuch fehlschlägt, zählt als Fehler für den
   [Circuit Breaker](/de/advanced/resilience#was-als-fehler-zählt).
-  Requests mit einem modellweiten Timeout nutzen immer den Breaker ihres
-  Modells, sodass ein knappes Budget bei einem Modell nie den Circuit für die
-  anderen Modelle des Providers öffnet.
+  Ein Lese-Timeout bei einem bereits aufgebauten Stream ändert das beim
+  Streamaufbau erfasste Breaker-Ergebnis nicht. Requests mit einem
+  modellbezogenen Timeout nutzen immer den Breaker ihres Modells, sodass ein
+  knappes Budget bei einem Modell nie den Circuit für die anderen Modelle
+  des Providers öffnet.
 - Jedes Feld wird für sich aufgelöst: zuerst die Redirects, die den Request
   routen (äußerste zuerst), dann die exakte Richtlinie des aufgelösten Modells
   (`openai/gpt-4o`), dann seine modellweite Richtlinie (`gpt-4o`), dann die

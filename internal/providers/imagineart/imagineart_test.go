@@ -151,15 +151,15 @@ func TestUnsupportedCapabilities_ReturnInvalidRequestErrors(t *testing.T) {
 }
 
 func TestAspectRatioForSize(t *testing.T) {
-	assert.Equal(t, "", aspectRatioForSize(""))
-	assert.Equal(t, "", aspectRatioForSize("auto"))
+	assert.Empty(t, aspectRatioForSize(""))
+	assert.Empty(t, aspectRatioForSize("auto"))
 	assert.Equal(t, "3:4", aspectRatioForSize("4:5"), "4:5 is rejected by some models, so size translation stays in the shared set")
 	assert.Equal(t, "16:9", aspectRatioForSize("2560x1080"), "21:9 is rejected by some models")
 	assert.Equal(t, "3:4", aspectRatioForSize("1024x1280"))
 	assert.Equal(t, "1:1", aspectRatioForSize("1024x1024"))
 	assert.Equal(t, "16:9", aspectRatioForSize("1792x1024"))
 	assert.Equal(t, "9:16", aspectRatioForSize("1024x1792"))
-	assert.Equal(t, "", aspectRatioForSize("wide"))
+	assert.Empty(t, aspectRatioForSize("wide"))
 }
 
 // A job's submission and polls must stay on one account's key even when

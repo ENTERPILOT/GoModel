@@ -402,12 +402,15 @@ func TestResponsesChatStream_EndsWithUpstreamErrorOrTruncation(t *testing.T) {
 		name      string
 		upstream  string
 		wantError string // message of the final error chunk
+		wantCode  string
 		wantTrunc bool
 	}{
 		{name: "error event", upstream: sse(created, `{"type":"error","code":"server_error","message":"The server had an error"}`),
-			wantError: "The server had an error"},
+			wantError: "The server had an error", wantCode: "server_error"},
 		{name: "failed response", upstream: sse(created, `{"type":"response.failed","response":{"id":"resp_1","status":"failed","output":[],"error":{"code":"server_error","message":"boom"}}}`),
-			wantError: "boom"},
+			wantError: "boom", wantCode: "server_error"},
+		{name: "failed response rate limit", upstream: sse(created, `{"type":"response.failed","response":{"id":"resp_1","status":"failed","output":[],"error":{"code":"rate_limit_exceeded","message":"too many requests"}}}`),
+			wantError: "too many requests", wantCode: "rate_limit_exceeded"},
 		{name: "interrupted response", upstream: sse(created, `{"type":"response.incomplete","response":{"id":"resp_1","status":"incomplete","output":[],"incomplete_details":{"reason":"interrupted"}}}`),
 			wantError: "the response is incomplete: interrupted"},
 		{name: "truncated", upstream: sse(created, `{"type":"response.output_text.delta","delta":"Hel"}`), wantTrunc: true},
@@ -423,7 +426,13 @@ func TestResponsesChatStream_EndsWithUpstreamErrorOrTruncation(t *testing.T) {
 			}
 			require.NoError(t, err)
 			last := chunks[len(chunks)-1]
-			assert.Equal(t, tt.wantError, last["error"].(map[string]any)["message"])
+			errObj := last["error"].(map[string]any)
+			assert.Equal(t, tt.wantError, errObj["message"])
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, errObj["code"])
+			} else {
+				assert.NotContains(t, errObj, "code")
+			}
 		})
 	}
 }

@@ -96,7 +96,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # v2.14+ reads Go 1.27.4 export data and bundles a compatible staticcheck.
           version: v2.14.0
@@ -210,7 +210,7 @@ jobs:
           MONGO_TEST_DSN: mongodb://localhost:27017/?replicaSet=rs&directConnection=true
 
       - name: Upload coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           files: ./coverage.out
           fail_ci_if_error: false
