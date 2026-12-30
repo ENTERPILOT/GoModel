@@ -489,6 +489,36 @@ func TestListModels_ModalityMapping(t *testing.T) {
 	}
 }
 
+func TestListModels_DecisionMode(t *testing.T) {
+	t.Run("chat without output modalities", func(t *testing.T) {
+		model := firstModel(t, `{"data":[{"id":"chat-model","mode":"chat"}]}`)
+		require.NotNil(t, model.Metadata)
+		assert.Equal(t, []string{"chat"}, model.Metadata.Modes)
+	})
+	for _, tt := range []struct {
+		id, mode string
+		decision bool
+	}{
+		{"new-model", "evaluation", true},
+		{"jev-latest", "chat", false},
+		{"typesafe/jev-latest", "", true},
+		{"azure/microsoft-decision-1@eu", "", true},
+		{"unrelated/jev-latest", "", false},
+		{"vertex/gemini-decision-2-chat", "", false},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			model := firstModel(t, `{"data":[{"id":"`+tt.id+`","mode":"`+tt.mode+`","capabilities":{"output_modalities":["text"]}}]}`)
+			require.NotNil(t, model.Metadata)
+			if tt.decision {
+				assert.Empty(t, model.Metadata.Modes)
+				assert.Equal(t, []core.ModelCategory{core.CategoryUtility}, model.Metadata.Categories)
+			} else {
+				assert.Equal(t, []string{"chat", "responses"}, model.Metadata.Modes)
+			}
+		})
+	}
+}
+
 // TestListModels_SkipsInvalidEntriesAndKeepsBareOnes asserts a blank ID is
 // dropped and an entry with nothing to enrich keeps Metadata nil rather than
 // an empty struct that enrichment would read as a real provider report.
