@@ -86,7 +86,7 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	if rank >= 0 && rank <= limit {
 		// An explicit none within a none ceiling still floors for
 		// always-think models; every other within-ceiling request is kept.
-		if sent == "none" && limit == 0 && anthropic.AlwaysThinks(req.Model) {
+		if sent == "none" && limit == 0 && anthropic.AlwaysThinks(bareModelID(req.Model)) {
 			return chatRequestWithEffort(req, adapterEffortFloor)
 		}
 		return req
@@ -99,7 +99,7 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	// A clamped none cannot stop an always-think model; the floor is
 	// then the lowest accepted level.
-	if anthropic.AlwaysThinks(req.Model) && within == "none" {
+	if anthropic.AlwaysThinks(bareModelID(req.Model)) && within == "none" {
 		within = adapterEffortFloor
 	}
 	return chatRequestWithEffort(req, within)

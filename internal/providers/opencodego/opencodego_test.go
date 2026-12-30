@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -57,6 +58,10 @@ func TestChatCompletion_MessagesRouteNoneCeilingKeepsNone(t *testing.T) {
 		{name: "fable nested off", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "off"}},
 		{name: "fable flat none", model: "claude-fable-5", flat: `"none"`},
 		{name: "fable flat off", model: "claude-fable-5", flat: `"off"`},
+		// Prefixed ids route the same way and must floor the same way:
+		// capability checks match bare prefixes only.
+		{name: "prefixed fable nested max", model: "opencode_go/claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}},
+		{name: "prefixed fable nested none", model: "opencode_go/claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server, capture := providertest.JSONServer(t, http.StatusOK, `{
@@ -75,11 +80,18 @@ func TestChatCompletion_MessagesRouteNoneCeilingKeepsNone(t *testing.T) {
 				})
 			}
 
-			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+			original, err := json.Marshal(req)
+			require.NoError(t, err)
+
+			_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
 			require.NoError(t, err)
 
 			body := capture.Last(t).JSON(t)
-			if tt.model == "claude-fable-5" {
+			assert.Equal(t, strings.TrimPrefix(tt.model, "opencode_go/"), body["model"])
+			after, err := json.Marshal(req)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(original), string(after))
+			if strings.HasSuffix(tt.model, "claude-fable-5") {
 				outputConfig, ok := body["output_config"].(map[string]any)
 				require.True(t, ok, "expected output_config, body: %v", body)
 				assert.Equal(t, "low", outputConfig["effort"])

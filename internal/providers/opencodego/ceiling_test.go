@@ -57,6 +57,8 @@ func TestWithinEffortCeiling(t *testing.T) {
 		{name: "an always-thinking model above a minimal ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "minimal", want: "low"},
 		{name: "an always-thinking model above a none ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "none", want: "low"},
 		{name: "an always-thinking model with explicit none under a none ceiling floors to low", model: "claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
+		{name: "a prefixed always-thinking model above a minimal ceiling floors to low", model: "opencode_go/claude-fable-5", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "minimal", want: "low"},
+		{name: "a prefixed always-thinking model with explicit none under a none ceiling floors to low", model: "opencode_go/claude-fable-5", reasoning: &core.Reasoning{Effort: "none"}, defaultEffort: "low", ceiling: "none", want: "low"},
 		{name: "a regular model above a minimal ceiling clamps to none", model: "kimi-k2-thinking", reasoning: &core.Reasoning{Effort: "max"}, defaultEffort: "low", ceiling: "minimal", want: "none"},
 	}
 	for _, tt := range tests {

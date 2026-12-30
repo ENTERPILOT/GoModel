@@ -296,8 +296,37 @@ func (p *Provider) prepareChatRequest(ctx context.Context, req *core.ChatRequest
 	return adapted, nil
 }
 
+// gatewayModelID strips only this gateway's own opencode_go/ prefix
+// from a model id, for the model field sent upstream on /messages.
+// A vendor segment inside the id (vendor/model-x) is part of the
+// canonical upstream id and stays.
+func gatewayModelID(model string) string {
+	if stripped, ok := strings.CutPrefix(model, "opencode_go/"); ok {
+		return stripped
+	}
+	return model
+}
+
+// bareModelID returns the model id without any provider or vendor
+// prefix, for capability checks that match bare prefixes
+// (anthropic.AlwaysThinks).
+func bareModelID(model string) string {
+	model = gatewayModelID(model)
+	if i := strings.LastIndex(model, "/"); i >= 0 {
+		return model[i+1:]
+	}
+	return model
+}
+
 // prepareMessagesRequest applies the ceiling without injecting the chat-route default.
 func (p *Provider) prepareMessagesRequest(ctx context.Context, req *core.ChatRequest) *core.ChatRequest {
+	// Send the gateway-stripped id upstream; vendor segments stay.
+	bare := gatewayModelID(req.Model)
+	if bare != req.Model {
+		adapted := *req
+		adapted.Model = bare
+		req = &adapted
+	}
 	sent := strings.ToLower(strings.TrimSpace(providers.SentEffort(req)))
 	if sent == "" {
 		return req
