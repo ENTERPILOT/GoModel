@@ -654,3 +654,48 @@ func TestStreamConverterRefusal(t *testing.T) {
 		assert.Equal(t, "refusal", events[5]["delta"].(map[string]any)["stop_reason"])
 	})
 }
+
+func TestStreamConverterInterleavedToolCallsNeverEmitDeltaAfterStop(t *testing.T) {
+	chatStream := strings.Join([]string{
+		`data: {"id":"chatcmpl-tc","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"first","arguments":"{\"a\":"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"second","arguments":"{\"b\":"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n")
+
+	events := drainConverter(t, chatStream)
+	stopped := map[int]bool{}
+	openIndex := -1
+	var blocks []string
+	parts := map[int]string{}
+	for _, ev := range events {
+		typ, _ := ev["type"].(string)
+		switch typ {
+		case "content_block_start":
+			idx := int(ev["index"].(float64))
+			require.Equal(t, -1, openIndex, "opened block %d while block %d was still open", idx, openIndex)
+			require.False(t, stopped[idx], "reused stopped block index %d", idx)
+			openIndex = idx
+			cb := ev["content_block"].(map[string]any)
+			blocks = append(blocks, cb["name"].(string))
+		case "content_block_delta":
+			idx := int(ev["index"].(float64))
+			require.Equal(t, openIndex, idx, "delta for index %d while open block is %d", idx, openIndex)
+			require.False(t, stopped[idx], "delta emitted after content_block_stop for index %d", idx)
+			delta := ev["delta"].(map[string]any)
+			parts[idx] += delta["partial_json"].(string)
+		case "content_block_stop":
+			idx := int(ev["index"].(float64))
+			require.Equal(t, openIndex, idx, "stopped index %d while open block is %d", idx, openIndex)
+			stopped[idx] = true
+			openIndex = -1
+		}
+	}
+	assert.Equal(t, -1, openIndex)
+	assert.Equal(t, []string{"first", "second"}, blocks)
+	assert.Equal(t, `{"a":1}`, parts[0])
+	assert.Equal(t, `{"b":2}`, parts[1])
+}

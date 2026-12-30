@@ -35,6 +35,39 @@ type chatDeltaView struct {
 	ReasoningContent json.RawMessage    `json:"reasoning_content"`
 	Reasoning        json.RawMessage    `json:"reasoning"`
 	ToolCalls        []chatToolCallView `json:"tool_calls"`
+	Refusal          string             `json:"refusal"`
+	ExtraContent     json.RawMessage    `json:"extra_content"`
+	Images           json.RawMessage    `json:"images"`
+	Audio            json.RawMessage    `json:"audio"`
+}
+
+func (d *chatDeltaView) nonTextFlushScope() flushScope {
+	if d.Refusal != "" || jsonNonEmptyContainer(d.Images) || jsonNonEmptyContainer(d.Audio) {
+		return flushChoice
+	}
+	if hasAnthropicThinkingBlocks(d.ExtraContent) {
+		return flushTextAndReasoning
+	}
+	return flushNone
+}
+
+// hasAnthropicThinkingBlocks reports whether extra_content carries signed or
+// redacted Anthropic thinking blocks, which close the preceding thinking
+// content block on /v1/messages. Other vendor metadata (such as empty vendor
+// objects or Google thought signatures) closes no block.
+func hasAnthropicThinkingBlocks(raw json.RawMessage) bool {
+	if !jsonObject(raw) {
+		return false
+	}
+	var extra struct {
+		Anthropic struct {
+			ThinkingBlocks json.RawMessage `json:"thinking_blocks"`
+		} `json:"anthropic"`
+	}
+	if err := json.Unmarshal(raw, &extra); err != nil {
+		return false
+	}
+	return jsonNonEmptyContainer(extra.Anthropic.ThinkingBlocks)
 }
 
 type chatToolCallView struct {
@@ -140,6 +173,13 @@ func (c *chatCodec) Decode(raw RawEvent, seq int) Event {
 				}
 				ev.Tool = c.tools[key]
 				return ev
+			}
+			if choice.FinishReason == nil {
+				if scope := delta.nonTextFlushScope(); scope != flushNone {
+					ev.ClosesChoice = false
+					ev.flush = scope
+					return ev
+				}
 			}
 		}
 		ev.ClosesChoice = false
@@ -317,6 +357,20 @@ func (c *chatCodec) StripTerminal(ev Event) (Event, bool) {
 func jsonNonNull(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && string(trimmed) != "null"
+}
+
+// jsonNonEmptyContainer reports whether raw is a non-null JSON value other
+// than an empty object or array.
+func jsonNonEmptyContainer(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 {
+		return false
+	}
+	first, last := trimmed[0], trimmed[len(trimmed)-1]
+	if (first == '{' && last == '}') || (first == '[' && last == ']') {
+		return len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) > 0
+	}
+	return string(trimmed) != "null"
 }
 
 // Split turns a chunk with several choices into one chunk per choice, and

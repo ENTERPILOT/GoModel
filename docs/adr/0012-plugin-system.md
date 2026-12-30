@@ -210,8 +210,9 @@ three modes in its `StreamPolicy`, and the host does the work:
   step order, and re-encodes only events a plugin changed (`replace` on text
   and reasoning deltas, `drop`, `terminate`). `LookbehindChars` withholds a
   tail of text per choice so a pattern spanning two chunks is visible in one
-  event before any of it is sent; a non-text event or the upstream end
-  flushes the tail. A pattern of up to N+1 characters is always caught at the
+  event before any of it is sent; finishing that choice (or output part),
+  switching to another delta kind on that choice, or the upstream end
+  flushes its tail, while events without text pass through without flushing. A pattern of up to N+1 characters is always caught at the
   cost of N characters of delay. The tail is re-presented after the plugin's
   earlier edit, with `StreamEvent.Overlap` marking it; the contract requires
   plugins to edit only matches extending past the overlap, which keeps

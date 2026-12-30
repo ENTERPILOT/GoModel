@@ -89,14 +89,6 @@ type responsesCodec struct {
 	renumbering bool
 	items       map[int]*responsesItem
 	order       []int
-	// textIndex is the output_index of the most recently decoded text
-	// delta; emitted text deltas (which may be re-segmented copies) are
-	// attributed to it by Track. textPart is the content or summary index
-	// of that delta and textSummary says which of the two it is. Tool-call
-	// deltas carry their item in Event.Call instead.
-	textIndex   int
-	textPart    int
-	textSummary bool
 }
 
 // ResponsesCodec returns a codec for Responses API event streams.
@@ -118,15 +110,37 @@ func (c *responsesCodec) Decode(raw RawEvent, seq int) Event {
 	switch view.Type {
 	case "response.output_text.delta":
 		ev.Kind, ev.Text = KindTextDelta, view.Delta
-	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		ev.item, ev.part = view.OutputIndex, view.ContentIndex
+	case "response.reasoning_text.delta":
 		ev.Kind, ev.Text = KindReasoningDelta, view.Delta
+		ev.item, ev.part = view.OutputIndex, view.ContentIndex
+	case "response.reasoning_summary_text.delta":
+		ev.Kind, ev.Text = KindReasoningDelta, view.Delta
+		ev.item, ev.part, ev.summary = view.OutputIndex, view.SummaryIndex, true
 	case "response.function_call_arguments.delta":
-		ev.Kind, ev.Text, ev.Call = KindToolCallDelta, view.Delta, view.OutputIndex
+		ev.Kind, ev.Text, ev.Call, ev.item = KindToolCallDelta, view.Delta, view.OutputIndex, view.OutputIndex
 		if item := c.items[view.OutputIndex]; item != nil {
 			ev.Tool = item.name
 		}
 	case "response.completed", "response.incomplete", "response.failed":
 		ev.Kind = KindFinish
+	case "response.done":
+		ev.flush = flushChoice
+	case "response.output_text.done":
+		ev.item, ev.part, ev.flush = view.OutputIndex, view.ContentIndex, flushTextPart
+	case "response.reasoning_text.done":
+		ev.item, ev.part, ev.flush = view.OutputIndex, view.ContentIndex, flushReasoningPart
+	case "response.reasoning_summary_text.done", "response.reasoning_summary_part.done":
+		ev.item, ev.part, ev.summary, ev.flush = view.OutputIndex, view.SummaryIndex, true, flushReasoningPart
+	case "response.function_call_arguments.done":
+		ev.Call, ev.item, ev.flush = view.OutputIndex, view.OutputIndex, flushToolCall
+	case "response.content_part.done":
+		ev.item, ev.part, ev.flush = view.OutputIndex, view.ContentIndex, flushContentPart
+	case "response.content_part.added", "response.reasoning_summary_part.added",
+		"response.refusal.delta", "response.refusal.done", "response.output_item.added":
+		ev.flush = flushTextAndReasoning
+	case "response.output_item.done":
+		ev.Call, ev.item, ev.flush = view.OutputIndex, view.OutputIndex, flushItem
 	}
 	return ev
 }
@@ -198,11 +212,9 @@ func (c *responsesCodec) remember(view *responsesEventView) {
 	}
 	switch view.Type {
 	case "response.output_text.delta", "response.reasoning_text.delta":
-		c.textIndex, c.textPart, c.textSummary = view.OutputIndex, view.ContentIndex, false
-		c.openPart()
+		c.openPart(view.OutputIndex, view.ContentIndex, false)
 	case "response.reasoning_summary_text.delta":
-		c.textIndex, c.textPart, c.textSummary = view.OutputIndex, view.SummaryIndex, true
-		c.openPart()
+		c.openPart(view.OutputIndex, view.SummaryIndex, true)
 	case "response.function_call_arguments.delta":
 		if item := c.items[view.OutputIndex]; item != nil {
 			item.argsOpen = true
@@ -214,16 +226,16 @@ func (c *responsesCodec) remember(view *responsesEventView) {
 // any of its text is emitted. A part whose every delta is dropped or
 // replaced with nothing then still has an (empty) emitted text, so the
 // events that restate it are rewritten instead of relaying the original.
-func (c *responsesCodec) openPart() {
-	item := c.items[c.textIndex]
+func (c *responsesCodec) openPart(outputIndex, partIndex int, summary bool) {
+	item := c.items[outputIndex]
 	if item == nil {
 		return
 	}
-	if c.textSummary {
-		item.summary(c.textPart)
+	if summary {
+		item.summary(partIndex)
 		return
 	}
-	item.part(c.textPart)
+	item.part(partIndex)
 }
 
 // Track follows the output items the client has seen and the text emitted
@@ -231,17 +243,17 @@ func (c *responsesCodec) openPart() {
 func (c *responsesCodec) Track(ev Event) {
 	switch ev.Kind {
 	case KindTextDelta:
-		if item := c.items[c.textIndex]; item != nil {
+		if item := c.items[ev.item]; item != nil {
 			item.text.WriteString(ev.Text)
-			item.part(c.textPart).WriteString(ev.Text)
+			item.part(ev.part).WriteString(ev.Text)
 		}
 		return
 	case KindReasoningDelta:
-		if item := c.items[c.textIndex]; item != nil {
-			if c.textSummary {
-				item.summary(c.textPart).WriteString(ev.Text)
+		if item := c.items[ev.item]; item != nil {
+			if ev.summary {
+				item.summary(ev.part).WriteString(ev.Text)
 			} else {
-				item.part(c.textPart).WriteString(ev.Text)
+				item.part(ev.part).WriteString(ev.Text)
 			}
 		}
 		return

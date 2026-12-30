@@ -36,9 +36,11 @@ type StreamPolicy struct {
 	// are pending and present them to the hook as one text event, so a
 	// hook whose per-call cost is high (a classifier, a named-entity
 	// detector) runs on windows of useful size instead of on every token.
-	// A non-text event and the end of the stream flush what is pending
-	// early. Text reaches the client only after the hook saw it, so the
-	// client waits for up to MinChunkChars characters of text at a time.
+	// Finishing the choice, switching to another delta kind, and the end of
+	// the stream flush what is pending early; events without text pass
+	// through without flushing. Text reaches the client only after the hook
+	// saw it, so the client waits for up to MinChunkChars characters of text
+	// at a time.
 	// The largest value among the in-flight instances of a stream applies
 	// to all of them, capped by the host at 16384 characters. Zero presents
 	// deltas as they arrive.
@@ -91,9 +93,10 @@ type StreamEvent struct {
 	// characters was applied then and must not be applied again; edits that
 	// extend past Overlap are new. 0 when nothing was withheld.
 	Overlap int
-	// Final marks the last event of a window (the stream ended, or a delta
-	// of another kind closed it): nothing is withheld after it, so an edit
-	// a plugin put off because the text could still grow is due now.
+	// Final marks the last event of a window (its choice or output part
+	// finished, a delta of another kind closed it, or the stream ended):
+	// nothing is withheld after it, so an edit a plugin put off because the
+	// text could still grow is due now.
 	Final bool
 	// Signed marks a reasoning delta the client replays verbatim together
 	// with the provider's signature (Anthropic thinking on /v1/messages):
