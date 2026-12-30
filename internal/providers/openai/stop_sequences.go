@@ -100,6 +100,7 @@ func applyStopSequences(resp *core.ChatResponse, stops []string) {
 			continue
 		}
 		choice.Message.Content = text[:at]
+		choice.Logprobs = nil
 		if len(choice.Message.ToolCalls) == 0 {
 			choice.FinishReason = "stop"
 			choice.StopSequence = stop
@@ -255,10 +256,13 @@ func (s *stopSequenceStream) rewriteChoice(choice map[string]any) {
 	switch {
 	case state.stop != "":
 		delete(delta, "content") // the text ended at the stop sequence
+		delete(choice, "logprobs")
 	case hasContent || state.pending != "":
+		hadPending := state.pending != ""
 		text := state.pending + content
 		if at, stop := firstStop(text, s.stops); at >= 0 {
 			delta["content"], state.pending, state.stop = text[:at], "", stop
+			delete(choice, "logprobs")
 			break
 		}
 		emit := len(text) - s.holdBack
@@ -270,6 +274,9 @@ func (s *stopSequenceStream) rewriteChoice(choice map[string]any) {
 			emit--
 		}
 		delta["content"], state.pending = text[:emit], text[emit:]
+		if hadPending || state.pending != "" {
+			delete(choice, "logprobs")
+		}
 	}
 	if choice["finish_reason"] != nil && state.stop != "" && !state.sawToolCalls {
 		choice["finish_reason"] = "stop"
