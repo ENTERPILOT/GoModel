@@ -828,6 +828,36 @@ func TestResponsesWithArrayInput(t *testing.T) {
 	assert.Len(t, input, 2)
 }
 
+func TestResponses_PreservesDecodedToolOutputContentParts(t *testing.T) {
+	server, capture := providertest.JSONServer(t, http.StatusOK, responsesReplyJSON)
+	provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+	var req core.ResponsesRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model": "gpt-5",
+		"input": [
+			{"type":"function_call","call_id":"call_1","name":"screenshot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"Image loaded."},
+				{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}
+			]}
+		]
+	}`), &req))
+
+	_, err := provider.Responses(context.Background(), &req)
+	require.NoError(t, err)
+
+	input, ok := capture.Last(t).JSON(t)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 2)
+	toolOut, ok := input[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []any{
+		map[string]any{"type": "input_text", "text": "Image loaded."},
+		map[string]any{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
+	}, toolOut["output"])
+}
+
 func TestResponses_PreservesUnknownNestedFields(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, responsesReplyJSON)
 	provider := newHTTPTestProvider(testAPIKey, server.Client(), llmclient.Hooks{})

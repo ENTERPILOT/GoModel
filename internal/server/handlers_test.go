@@ -508,6 +508,7 @@ type mockProvider struct {
 	responseCancelCalls         []responseCall
 	responseDeleteCalls         []responseCall
 	capturedResponseUtilityReqs []*core.ResponsesRequest
+	capturedResponsesReq        *core.ResponsesRequest
 	capturedUtilityHeaders      []http.Header
 	capturedResponseUtility     []responseUtilityCall
 }
@@ -830,7 +831,8 @@ func (m *mockProvider) ListModels(_ context.Context) (*core.ModelsResponse, erro
 	return m.modelsResponse, nil
 }
 
-func (m *mockProvider) Responses(_ context.Context, _ *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+func (m *mockProvider) Responses(_ context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+	m.capturedResponsesReq = req
 	if m.err != nil {
 		return nil, m.err
 	}

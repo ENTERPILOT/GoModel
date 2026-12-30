@@ -22,24 +22,33 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 	switch in := input.(type) {
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil
-	case []map[string]any:
-		items := make([]any, 0, len(in))
-		for _, item := range in {
-			items = append(items, item)
-		}
-		return convertResponsesInputItems(items, toolNames)
-	case []any:
-		return convertResponsesInputItems(in, toolNames)
-	case []core.ResponsesInputElement:
-		items := make([]any, 0, len(in))
-		for _, item := range in {
-			items = append(items, item)
-		}
-		return convertResponsesInputItems(items, toolNames)
+	case []map[string]any, []any, []core.ResponsesInputElement:
+		return convertResponsesInputItems(responsesInputItemsSlice(in), toolNames)
 	case nil:
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
 	default:
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
+	}
+}
+
+func responsesInputItemsSlice(input any) []any {
+	switch in := input.(type) {
+	case []any:
+		return in
+	case []map[string]any:
+		items := make([]any, len(in))
+		for i, item := range in {
+			items[i] = item
+		}
+		return items
+	case []core.ResponsesInputElement:
+		items := make([]any, len(in))
+		for i, item := range in {
+			items[i] = item
+		}
+		return items
+	default:
+		return nil
 	}
 }
 
@@ -48,15 +57,20 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 // receive a collision suffix instead of shadowing genuine flat functions.
 func reserveResponsesFlatFunctionNames(input any, toolNames *ResponsesToolNameMap) {
 	switch in := input.(type) {
+	case []core.ResponsesInputElement:
+		for i := range in {
+			if in[i].Type == "function_call" && strings.TrimSpace(in[i].Namespace) == "" {
+				toolNames.reserveFlat(in[i].Name)
+			}
+		}
 	case []map[string]any:
 		for _, item := range in {
-			reserveResponsesFlatFunctionName(item, toolNames)
+			if itemType, _ := item["type"].(string); itemType == "function_call" && trimmedString(item, "namespace") == "" {
+				name, _ := item["name"].(string)
+				toolNames.reserveFlat(name)
+			}
 		}
 	case []any:
-		for _, item := range in {
-			reserveResponsesFlatFunctionName(item, toolNames)
-		}
-	case []core.ResponsesInputElement:
 		for _, item := range in {
 			reserveResponsesFlatFunctionName(item, toolNames)
 		}
@@ -380,62 +394,31 @@ func convertResponsesInputItem(item any, index int, toolNames *ResponsesToolName
 func convertResponsesInputElement(item core.ResponsesInputElement, index int, toolNames *ResponsesToolNameMap) (core.Message, string, error) {
 	switch item.Type {
 	case "function_call":
-		if strings.TrimSpace(item.Name) == "" {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
-		}
-		name := toolNames.encode(item.Namespace, item.Name)
-		callID := ResponsesFunctionCallCallID(item.CallID)
-		return core.Message{
-			Role:        "assistant",
-			Content:     "",
-			ContentNull: true,
-			ToolCalls: []core.ToolCall{
-				{
-					ID:          callID,
-					Type:        "function",
-					ExtraFields: chatExtraFieldsFromResponsesItem(item.ExtraFields),
-					Function: core.FunctionCall{
-						Name:      name,
-						Arguments: item.Arguments,
-					},
-				},
-			},
-		}, "function_call", nil
+		return buildResponsesFunctionCallMessage(
+			item.Name,
+			item.Namespace,
+			item.CallID,
+			item.Arguments,
+			chatExtraFieldsFromResponsesItem(item.ExtraFields),
+			index,
+			toolNames,
+		)
 	case "function_call_output":
-		callID := strings.TrimSpace(item.CallID)
-		if callID == "" {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
-		}
-		content, err := stringifyResponsesInputValueWithError(item.Output)
-		if err != nil {
-			return core.Message{}, "", core.NewInvalidRequestError(
-				fmt.Sprintf("invalid responses input item at index %d: function_call_output.output must be JSON-serializable", index),
-				err,
-			)
-		}
-		return core.Message{
-			Role:        "tool",
-			ToolCallID:  callID,
-			Content:     content,
-			ExtraFields: chatExtraFieldsFromResponsesItem(item.ExtraFields),
-		}, "function_call_output", nil
+		return buildResponsesToolOutputMessage(
+			item.CallID,
+			item.Output,
+			chatExtraFieldsFromResponsesItem(item.ExtraFields),
+			index,
+		)
 	case "", "message":
-		role := strings.TrimSpace(item.Role)
-		if role == "" {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: role is required", index), nil)
-		}
-		role = normalizeChatTranslationRole(role)
-		content, ok := ConvertResponsesContentToChatContent(item.Content)
-		if !ok {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: unsupported content", index), nil)
-		}
-		return core.Message{
-			Role:        role,
-			Content:     content,
-			ExtraFields: chatExtraFieldsFromResponsesItem(item.ExtraFields),
-		}, "message", nil
+		return buildResponsesRoleMessage(
+			item.Role,
+			item.Content,
+			chatExtraFieldsFromResponsesItem(item.ExtraFields),
+			index,
+		)
 	case "reasoning":
-		// Recognized by responsesInputReasoningText before item conversion.
+		// Recognized by responsesInputReasoning before item conversion.
 		return core.Message{}, "reasoning", nil
 	default:
 		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: unsupported input item type %q for chat-translated providers", index, item.Type), nil)
@@ -447,70 +430,254 @@ func convertResponsesInputMap(item map[string]any, index int, toolNames *Respons
 	switch itemType {
 	case "function_call":
 		name, _ := item["name"].(string)
-		callID := firstNonEmptyString(item, "call_id", "id")
-		if strings.TrimSpace(name) == "" {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
-		}
-		name = toolNames.encode(trimmedString(item, "namespace"), name)
-		callID = ResponsesFunctionCallCallID(callID)
-		return core.Message{
-			Role:        "assistant",
-			Content:     "",
-			ContentNull: true,
-			ToolCalls: []core.ToolCall{
-				{
-					ID:          callID,
-					Type:        "function",
-					ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "name", "namespace", "arguments", "status")),
-					Function: core.FunctionCall{
-						Name:      name,
-						Arguments: stringifyResponsesInputValue(item["arguments"]),
-					},
-				},
-			},
-		}, "function_call", nil
+		return buildResponsesFunctionCallMessage(
+			name,
+			trimmedString(item, "namespace"),
+			firstNonEmptyString(item, "call_id", "id"),
+			stringifyResponsesInputValue(item["arguments"]),
+			core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "name", "namespace", "arguments", "status")),
+			index,
+			toolNames,
+		)
 	case "function_call_output":
-		callID := firstNonEmptyString(item, "call_id")
-		if callID == "" {
-			return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
-		}
-		content, err := stringifyResponsesInputValueWithError(item["output"])
-		if err != nil {
-			return core.Message{}, "", core.NewInvalidRequestError(
-				fmt.Sprintf("invalid responses input item at index %d: function_call_output.output must be JSON-serializable", index),
-				err,
-			)
-		}
-		return core.Message{
-			Role:        "tool",
-			ToolCallID:  callID,
-			Content:     content,
-			ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "namespace", "status", "output")),
-		}, "function_call_output", nil
+		return buildResponsesToolOutputMessage(
+			firstNonEmptyString(item, "call_id"),
+			item["output"],
+			core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "call_id", "id", "namespace", "status", "output")),
+			index,
+		)
 	case "", "message":
+		role, _ := item["role"].(string)
+		return buildResponsesRoleMessage(
+			role,
+			item["content"],
+			core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "role", "id", "status", "content")),
+			index,
+		)
 	case "reasoning":
-		// Recognized by responsesInputReasoningText before item conversion.
+		// Recognized by responsesInputReasoning before item conversion.
 		return core.Message{}, "reasoning", nil
 	default:
 		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: unsupported input item type %q for chat-translated providers", index, itemType), nil)
 	}
+}
 
-	role, _ := item["role"].(string)
+func buildResponsesFunctionCallMessage(
+	name, namespace, callID, arguments string,
+	extras core.UnknownJSONFields,
+	index int,
+	toolNames *ResponsesToolNameMap,
+) (core.Message, string, error) {
+	if strings.TrimSpace(name) == "" {
+		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call name is required", index), nil)
+	}
+	encodedName := toolNames.encode(namespace, name)
+	callID = ResponsesFunctionCallCallID(callID)
+	return core.Message{
+		Role:        "assistant",
+		Content:     "",
+		ContentNull: true,
+		ToolCalls: []core.ToolCall{
+			{
+				ID:          callID,
+				Type:        "function",
+				ExtraFields: extras,
+				Function: core.FunctionCall{
+					Name:      encodedName,
+					Arguments: arguments,
+				},
+			},
+		},
+	}, "function_call", nil
+}
+
+func buildResponsesToolOutputMessage(
+	callID string,
+	output any,
+	extras core.UnknownJSONFields,
+	index int,
+) (core.Message, string, error) {
+	callID = strings.TrimSpace(callID)
+	if callID == "" {
+		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: function_call_output call_id is required", index), nil)
+	}
+	content, err := responsesToolOutputContent(output)
+	if err != nil {
+		return core.Message{}, "", core.NewInvalidRequestError(
+			fmt.Sprintf("invalid responses input item at index %d: function_call_output.output must be JSON-serializable", index),
+			err,
+		)
+	}
+	return core.Message{
+		Role:        "tool",
+		ToolCallID:  callID,
+		Content:     content,
+		ExtraFields: extras,
+	}, "function_call_output", nil
+}
+
+func buildResponsesRoleMessage(
+	role string,
+	rawContent any,
+	extras core.UnknownJSONFields,
+	index int,
+) (core.Message, string, error) {
 	role = strings.TrimSpace(role)
 	if role == "" {
 		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: role is required", index), nil)
 	}
 	role = normalizeChatTranslationRole(role)
-
-	content, ok := ConvertResponsesContentToChatContent(item["content"])
+	content, ok := ConvertResponsesContentToChatContent(rawContent)
 	if !ok {
 		return core.Message{}, "", core.NewInvalidRequestError(fmt.Sprintf("invalid responses input item at index %d: unsupported content", index), nil)
 	}
 	return core.Message{
 		Role:        role,
 		Content:     content,
-		ExtraFields: core.UnknownJSONFieldsFromMap(rawJSONMapFromUnknownKeys(item, "type", "role", "id", "status", "content")),
+		ExtraFields: extras,
 	}, "message", nil
+}
+
+// responsesToolOutputContent converts a Responses function_call_output array of
+// input_text, input_image, and input_file parts into Chat message content so
+// multimodal tool results reach chat-translated providers intact. Empty tool
+// text parts are omitted so sibling media parts survive Chat normalization. Any
+// other output (plain strings, JSON objects/arrays of domain data, or parts
+// Chat cannot carry such as file_id images) falls back to its serialized string.
+func responsesToolOutputContent(output any) (core.MessageContent, error) {
+	switch typed := output.(type) {
+	case []core.ContentPart:
+		if isTypedResponsesToolOutputParts(typed) {
+			filtered := withoutEmptyTypedToolTextParts(typed)
+			if len(filtered) == 0 {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
+				return content, nil
+			}
+		}
+	case []map[string]any:
+		if isResponsesToolOutputPartMaps(typed) {
+			filtered, hadValidEmpty := withoutEmptyMapToolTextParts(typed)
+			if len(filtered) == 0 && hadValidEmpty {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
+				return content, nil
+			}
+		}
+	case []any:
+		if core.IsResponsesToolOutputParts(typed) {
+			filtered, hadValidEmpty := withoutEmptyInterfaceToolTextParts(typed)
+			if len(filtered) == 0 && hadValidEmpty {
+				return "", nil
+			}
+			if content, ok := ConvertResponsesContentToChatContent(filtered); ok {
+				return content, nil
+			}
+		}
+	}
+	return stringifyResponsesInputValueWithError(output)
+}
+
+func withoutEmptyTypedToolTextParts(parts []core.ContentPart) []core.ContentPart {
+	hasEmpty := false
+	for _, part := range parts {
+		if (part.Type == "text" || part.Type == "input_text") && part.Text == "" {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts
+	}
+	filtered := make([]core.ContentPart, 0, len(parts))
+	for _, part := range parts {
+		if (part.Type == "text" || part.Type == "input_text") && part.Text == "" {
+			continue
+		}
+		filtered = append(filtered, part)
+	}
+	return filtered
+}
+
+func withoutEmptyMapToolTextParts(parts []map[string]any) ([]map[string]any, bool) {
+	hasEmpty := false
+	for _, partMap := range parts {
+		if isEmptyResponsesToolTextMap(partMap) {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts, false
+	}
+	filtered := make([]map[string]any, 0, len(parts))
+	for _, partMap := range parts {
+		if isEmptyResponsesToolTextMap(partMap) {
+			continue
+		}
+		filtered = append(filtered, partMap)
+	}
+	return filtered, true
+}
+
+func withoutEmptyInterfaceToolTextParts(parts []any) ([]any, bool) {
+	hasEmpty := false
+	for _, part := range parts {
+		if partMap, ok := part.(map[string]any); ok && isEmptyResponsesToolTextMap(partMap) {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return parts, false
+	}
+	filtered := make([]any, 0, len(parts))
+	for _, part := range parts {
+		if partMap, ok := part.(map[string]any); ok && isEmptyResponsesToolTextMap(partMap) {
+			continue
+		}
+		filtered = append(filtered, part)
+	}
+	return filtered, true
+}
+
+func isEmptyResponsesToolTextMap(partMap map[string]any) bool {
+	if partType, _ := partMap["type"].(string); partType != "input_text" {
+		return false
+	}
+	text, ok := partMap["text"].(string)
+	return ok && text == ""
+}
+
+func isResponsesToolOutputPartMaps(parts []map[string]any) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, partMap := range parts {
+		partType, _ := partMap["type"].(string)
+		switch partType {
+		case "input_text", "input_image", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isTypedResponsesToolOutputParts(parts []core.ContentPart) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		switch part.Type {
+		case "text", "input_text", "image_url", "input_image", "file", "input_file":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func cloneResponsesMessage(msg core.Message) core.Message {

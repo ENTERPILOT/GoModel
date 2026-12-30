@@ -534,7 +534,7 @@ func (r *Router) resolveProviderType(providerType string) (core.Provider, error)
 	return provider, nil
 }
 
-func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider, string, error) {
+func (r *Router) resolveProviderSelector(ctx context.Context, providerSelector string) (core.Provider, string, error) {
 	if err := r.ensureProviderInventoryReady(); err != nil {
 		return nil, "", err
 	}
@@ -542,8 +542,11 @@ func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider
 	if providerSelector == "" {
 		return nil, "", core.NewInvalidRequestError("provider is required", nil)
 	}
-	if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
-		return provider, providerSelector, nil
+	if core.IsProviderTypeSelector(ctx) {
+		if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
+			return provider, providerSelector, nil
+		}
+		return nil, "", core.NewInvalidRequestError(fmt.Sprintf("no provider found for provider: %s", providerSelector), nil)
 	}
 	if provider := r.providerByNameRegistry(providerSelector); provider != nil {
 		providerType := r.GetProviderTypeForName(providerSelector)
@@ -551,6 +554,9 @@ func (r *Router) resolveProviderSelector(providerSelector string) (core.Provider
 			providerType = providerSelector
 		}
 		return provider, providerType, nil
+	}
+	if provider := r.providerByTypeRegistry(providerSelector); provider != nil {
+		return provider, providerSelector, nil
 	}
 	return nil, "", core.NewInvalidRequestError(fmt.Sprintf("no provider found for provider: %s", providerSelector), nil)
 }

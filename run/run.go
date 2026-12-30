@@ -200,6 +200,18 @@ func Run(ctx context.Context, opts Options) error {
 		}
 	}
 
+	var storageVacuum *storageVacuumOptions
+	if cliOpts.StorageArgs != nil {
+		storageVacuum, err = parseStorageArgs(opts.ProductName, cliOpts.StorageArgs, opts.Stdout, opts.Stderr)
+		if err != nil {
+			fmt.Fprintln(opts.Stderr, err)
+			return &usageError{err: err}
+		}
+		if storageVacuum == nil {
+			return nil // help
+		}
+	}
+
 	if cliOpts.Version {
 		fmt.Fprintln(opts.Stdout, versionLine(opts.ProductName))
 		return nil
@@ -254,6 +266,13 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	if configExport != nil {
 		if err := runConfigExport(ctx, opts, *configExport); err != nil {
+			fmt.Fprintln(opts.Stderr, err)
+			return err
+		}
+		return nil
+	}
+	if storageVacuum != nil {
+		if err := runStorageVacuum(ctx, opts, *storageVacuum); err != nil {
 			fmt.Fprintln(opts.Stderr, err)
 			return err
 		}

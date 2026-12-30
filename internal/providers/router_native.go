@@ -211,25 +211,25 @@ func (r *Router) DeleteResponse(ctx context.Context, providerType, id string) (*
 
 // CountResponseInputTokens routes native response input token counting to a provider type.
 func (r *Router) CountResponseInputTokens(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
-	resp, _, err := routeNativeResponseUtilityCall(r, ctx, providerType, func(ctx context.Context, rp core.NativeResponseUtilityProvider) (*core.ResponseInputTokensResponse, error) {
-		return rp.CountResponseInputTokens(ctx, forwardNativeResponseUtilityRequest(req))
+	resp, _, err := routeNativeResponseUtilityCall(r, ctx, providerType, func(ctx context.Context, rp core.NativeResponseUtilityProvider, resolvedType string) (*core.ResponseInputTokensResponse, error) {
+		return rp.CountResponseInputTokens(ctx, forwardNativeResponseUtilityRequest(req, resolvedType))
 	})
 	return resp, err
 }
 
 // CompactResponse routes native response compaction to a provider type.
 func (r *Router) CompactResponse(ctx context.Context, providerType string, req *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
-	resp, resolvedProviderType, err := routeNativeResponseUtilityCall(r, ctx, providerType, func(ctx context.Context, rp core.NativeResponseUtilityProvider) (*core.ResponseCompactResponse, error) {
-		return rp.CompactResponse(ctx, forwardNativeResponseUtilityRequest(req))
+	resp, resolvedProviderType, err := routeNativeResponseUtilityCall(r, ctx, providerType, func(ctx context.Context, rp core.NativeResponseUtilityProvider, resolvedType string) (*core.ResponseCompactResponse, error) {
+		return rp.CompactResponse(ctx, forwardNativeResponseUtilityRequest(req, resolvedType))
 	})
 	return stampProvider(resp, resolvedProviderType), err
 }
 
-func forwardNativeResponseUtilityRequest(req *core.ResponsesRequest) *core.ResponsesRequest {
+func forwardNativeResponseUtilityRequest(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
 	if req == nil {
 		return nil
 	}
 	forwardReq := *req
 	forwardReq.Provider = ""
-	return &forwardReq
+	return adaptResponsesExtraContent(&forwardReq, providerType)
 }

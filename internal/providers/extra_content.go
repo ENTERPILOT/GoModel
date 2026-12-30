@@ -26,16 +26,29 @@ func extraContentVendorFor(providerType string) string {
 	return ""
 }
 
+// routeExtraContentVendor returns the extra_content vendor a resolved route owns:
+// the selected provider when it implements ModelExtraContentVendorResolver, else the provider-type default.
+func routeExtraContentVendor(route resolvedRoute) string {
+	if resolver, ok := route.provider.(core.ModelExtraContentVendorResolver); ok {
+		return resolver.ExtraContentVendor(route.selector.Model)
+	}
+	return extraContentVendorFor(route.providerType)
+}
+
 // adaptExtraContent removes the extra_content vendors the selected provider
 // does not own from every message and tool call, after the route is known.
 // Providers reject or misread another vendor's replay state: OpenAI refuses
 // unknown members and Gemini 3 validates its signatures. The caller's request
 // remains unchanged and is returned as-is when nothing has to be removed.
 func adaptExtraContent(req *core.ChatRequest, providerType string) *core.ChatRequest {
+	return keepChatExtraContent(req, extraContentVendorFor(providerType))
+}
+
+// keepChatExtraContent drops every extra_content vendor except vendor.
+func keepChatExtraContent(req *core.ChatRequest, vendor string) *core.ChatRequest {
 	if req == nil {
 		return req
 	}
-	vendor := extraContentVendorFor(providerType)
 	if !slices.ContainsFunc(req.Messages, func(message core.Message) bool {
 		return messageHasForeignExtraContent(message, vendor)
 	}) {
@@ -58,17 +71,25 @@ func adaptExtraContent(req *core.ChatRequest, providerType string) *core.ChatReq
 	return &adapted
 }
 
-// adaptResponsesExtraContent is adaptExtraContent for a Responses request:
+// AdaptResponsesExtraContent is adaptExtraContent for a Responses request:
 // the foreign vendors are removed from every input item's extra_content
 // before the provider (native or chat-backed) sees the items, covering both
 // typed message/tool items (ExtraFields) and raw-backed items such as
 // reasoning and image_generation_call (Raw). The caller's request and its
 // items remain unchanged, with zero allocations when nothing is removed.
+func AdaptResponsesExtraContent(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
+	return adaptResponsesExtraContent(req, providerType)
+}
+
 func adaptResponsesExtraContent(req *core.ResponsesRequest, providerType string) *core.ResponsesRequest {
+	return keepResponsesExtraContent(req, extraContentVendorFor(providerType))
+}
+
+// keepResponsesExtraContent drops every extra_content vendor except vendor.
+func keepResponsesExtraContent(req *core.ResponsesRequest, vendor string) *core.ResponsesRequest {
 	if req == nil {
 		return req
 	}
-	vendor := extraContentVendorFor(providerType)
 	var (
 		adaptedInput any
 		changed      bool

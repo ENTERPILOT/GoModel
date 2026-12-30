@@ -90,7 +90,10 @@ type Provider struct {
 	defaultEffort string
 }
 
-var _ core.Provider = (*Provider)(nil)
+var (
+	_ core.Provider                        = (*Provider)(nil)
+	_ core.ModelExtraContentVendorResolver = (*Provider)(nil)
+)
 
 // New creates a new OpenCode Go provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
@@ -156,6 +159,14 @@ func loadMessagesModels() map[string]struct{} {
 func (p *Provider) usesMessages(model string) bool {
 	_, ok := p.messagesModels[bareModel(model)]
 	return ok
+}
+
+// ExtraContentVendor keeps Anthropic replay state only for /messages models.
+func (p *Provider) ExtraContentVendor(model string) string {
+	if p.usesMessages(model) {
+		return core.ExtraContentVendorAnthropic
+	}
+	return ""
 }
 
 // ChatCompletion routes each model to the one API OpenCode Zen serves it on:

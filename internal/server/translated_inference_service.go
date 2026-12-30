@@ -19,6 +19,7 @@ import (
 	"github.com/enterpilot/gomodel/ext"
 	"github.com/enterpilot/gomodel/internal/conversationstore"
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/filestore"
 	"github.com/enterpilot/gomodel/internal/gateway"
 	"github.com/enterpilot/gomodel/internal/observability"
 	"github.com/enterpilot/gomodel/internal/plugins"
@@ -47,6 +48,8 @@ type translatedInferenceService struct {
 	budgetChecker            BudgetChecker
 	rateLimiter              RateLimiter
 	pricingResolver          usage.PricingResolver
+	fileStore                filestore.Store
+	fileStoreMu              sync.RWMutex
 	responseCache            *responsecache.ResponseCacheMiddleware
 	guardrailsHash           string
 	responseStore            responsestore.Store
@@ -492,6 +495,18 @@ func (s *translatedInferenceService) setConversationStore(store conversationstor
 	s.conversationStoreMu.Lock()
 	defer s.conversationStoreMu.Unlock()
 	s.conversationStore = store
+}
+
+func (s *translatedInferenceService) currentFileStore() filestore.Store {
+	s.fileStoreMu.RLock()
+	defer s.fileStoreMu.RUnlock()
+	return s.fileStore
+}
+
+func (s *translatedInferenceService) setFileStore(store filestore.Store) {
+	s.fileStoreMu.Lock()
+	defer s.fileStoreMu.Unlock()
+	s.fileStore = store
 }
 
 // snapshotFailureRecord carries the identifiers a snapshot-write failure is

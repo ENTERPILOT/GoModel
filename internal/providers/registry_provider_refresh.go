@@ -26,7 +26,20 @@ func (r *ModelRegistry) RefreshProviderModels(ctx context.Context, providerSelec
 	// Callers bound a targeted refresh themselves (the on-demand refresh and
 	// the failed-provider recheck), and it skips a provider whose availability
 	// probe fails, so a request does not wait on a provider known to be down.
-	return r.refreshProviderModels(ctx, providerSelector, 0, true)
+	return r.refreshProviderModels(ctx, providerSelector, 0, true, nil)
+}
+
+// ProviderModelRefreshDelta counts changes in the provider's published model catalog.
+type ProviderModelRefreshDelta struct {
+	Added   int `json:"added"`
+	Removed int `json:"removed"`
+}
+
+// RefreshNamedProviderModels refreshes only the configured provider with this name.
+func (r *ModelRegistry) RefreshNamedProviderModels(ctx context.Context, providerName string) (ProviderModelRefreshDelta, error) {
+	var delta ProviderModelRefreshDelta
+	_, err := r.refreshProviderModels(ctx, providerName, providerListingTimeout, false, &delta)
+	return delta, err
 }
 
 // refreshSavedProviderModels refreshes the one provider a credential save
@@ -35,13 +48,13 @@ func (r *ModelRegistry) RefreshProviderModels(ctx context.Context, providerSelec
 // that cannot be probed (a Bedrock key without permission to list models, an
 // Ollama server that is down) still serves its configured models.
 func (r *ModelRegistry) refreshSavedProviderModels(ctx context.Context, providerName string) (int, error) {
-	return r.refreshProviderModels(ctx, providerName, providerListingTimeout, false)
+	return r.refreshProviderModels(ctx, providerName, providerListingTimeout, false, nil)
 }
 
 // refreshProviderModels is RefreshProviderModels with each provider's listing
 // bounded by listingTimeout when it is positive, and the availability gate
 // optional.
-func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelector string, listingTimeout time.Duration, requireAvailable bool) (int, error) {
+func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelector string, listingTimeout time.Duration, requireAvailable bool, delta *ProviderModelRefreshDelta) (int, error) {
 	providerSelector = strings.TrimSpace(providerSelector)
 	if providerSelector == "" {
 		return 0, core.NewInvalidRequestError("provider selector is required", nil)
@@ -56,8 +69,11 @@ func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelec
 	}
 	defer release()
 
-	targets := r.providerRefreshTargets(providerSelector)
+	targets := r.providerRefreshTargets(providerSelector, delta != nil)
 	if len(targets) == 0 {
+		if delta != nil {
+			return 0, core.NewNotFoundError("provider not found: " + providerSelector)
+		}
 		return 0, core.NewInvalidRequestError(fmt.Sprintf("no provider found for provider: %s", providerSelector), nil)
 	}
 
@@ -93,17 +109,30 @@ func (r *ModelRegistry) refreshProviderModels(ctx context.Context, providerSelec
 	dropEmptyFetchedInventories(&fetched)
 
 	if fetched.totalModels == 0 {
+		if delta != nil {
+			if err := r.applyFailedNamedProviderRefresh(providerSelector, &fetched); err != nil {
+				return 0, err
+			}
+		}
 		if fetched.failedProviders == len(providers) {
-			r.applyFetchedProviderRuntimeUpdates(&fetched)
-			r.markFailedRefreshProvidersStale(fetched)
+			if delta == nil {
+				r.applyFetchedProviderRuntimeUpdates(&fetched)
+				r.markFailedRefreshProvidersStale(fetched)
+			}
 			return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "failed to refresh provider models", fetchedProviderRefreshError(fetched))
 		}
-		r.applyFetchedProviderInventory(providerTypes, fetched)
-		r.markFailedRefreshProvidersStale(fetched)
+		if delta == nil {
+			if err := r.applyFetchedProviderInventory(providerTypes, fetched, "", nil); err != nil {
+				return 0, err
+			}
+			r.markFailedRefreshProvidersStale(fetched)
+		}
 		return 0, core.NewProviderError(providerSelector, http.StatusServiceUnavailable, "provider returned no models", nil)
 	}
 
-	r.applyFetchedProviderInventory(providerTypes, fetched)
+	if err := r.applyFetchedProviderInventory(providerTypes, fetched, providerSelector, delta); err != nil {
+		return 0, err
+	}
 	r.markFailedRefreshProvidersStale(fetched)
 	return fetched.totalModels, nil
 }
@@ -138,7 +167,7 @@ func (r *ModelRegistry) markFailedRefreshProvidersStale(fetched fetchedInventory
 	}
 }
 
-func (r *ModelRegistry) providerRefreshTargets(providerSelector string) []providerRefreshTarget {
+func (r *ModelRegistry) providerRefreshTargets(providerSelector string, exactOnly bool) []providerRefreshTarget {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -159,6 +188,9 @@ func (r *ModelRegistry) providerRefreshTargets(providerSelector string) []provid
 		}}
 	}
 
+	if exactOnly {
+		return nil
+	}
 	targets := make([]providerRefreshTarget, 0)
 	for _, provider := range r.providers {
 		providerType := strings.TrimSpace(r.providerTypes[provider])
@@ -220,10 +252,45 @@ func fetchedProviderRefreshError(fetched fetchedInventory) error {
 	return errors.Join(errs...)
 }
 
-func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Provider]string, fetched fetchedInventory) {
+// namedProviderRefreshErrorLocked checks that discovery still belongs to the
+// current configuration. Check and publish under the same registry lock.
+func (r *ModelRegistry) namedProviderRefreshErrorLocked(providerName string, fetched *fetchedInventory) error {
+	if !r.providerRuntime[providerName].registered {
+		return core.NewNotFoundError("provider not found: " + providerName)
+	}
+	if !r.fetchedProviderStillRegisteredLocked(fetched, providerName) {
+		return core.NewInvalidRequestErrorWithStatus(http.StatusConflict, "provider changed during model refresh; retry the refresh", nil).
+			WithCode("provider_changed")
+	}
+	return nil
+}
+
+func (r *ModelRegistry) applyFailedNamedProviderRefresh(providerName string, fetched *fetchedInventory) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if err := r.namedProviderRefreshErrorLocked(providerName, fetched); err != nil {
+		return err
+	}
+	r.applyProviderRuntimeUpdatesLocked(fetched.runtimeUpdates)
+	if strings.TrimSpace(fetched.runtimeUpdates[providerName].lastModelFetchError) != "" {
+		r.markProviderInventoryStaleLocked(providerName)
+	}
+	return nil
+}
+
+func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Provider]string, fetched fetchedInventory, providerName string, delta *ProviderModelRefreshDelta) error {
 	metadataStats := r.enrichFetchedProviderModelMaps(providerTypes, fetched.modelsByProvider)
 
 	r.mu.Lock()
+	var before map[string]*ModelInfo
+	if delta != nil {
+		if err := r.namedProviderRefreshErrorLocked(providerName, &fetched); err != nil {
+			r.mu.Unlock()
+			return err
+		}
+		before = r.modelsByProvider[providerName]
+	}
 	r.dropUnregisteredFetchedProvidersLocked(&fetched)
 	for providerName, providerModels := range fetched.modelsByProvider {
 		r.discoveredByProvider[providerName] = providerModels
@@ -234,6 +301,19 @@ func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Pro
 	}
 	r.applyProviderRuntimeUpdatesLocked(fetched.runtimeUpdates)
 	r.publishFilteredInventoryLocked()
+	if delta != nil {
+		after := r.modelsByProvider[providerName]
+		for id := range after {
+			if _, existed := before[id]; !existed {
+				delta.Added++
+			}
+		}
+		for id := range before {
+			if _, remains := after[id]; !remains {
+				delta.Removed++
+			}
+		}
+	}
 	// Report what these providers actually serve after filtering, keeping the
 	// count scoped to the refreshed providers rather than the whole catalog.
 	fetched.totalModels = r.publishedModelCountLocked(fetched.modelsByProvider)
@@ -251,6 +331,7 @@ func (r *ModelRegistry) applyFetchedProviderInventory(providerTypes map[core.Pro
 	}
 	attrs = append(attrs, metadataStats.slogAttrs()...)
 	slog.Info("provider models refreshed", attrs...)
+	return nil
 }
 
 func (r *ModelRegistry) providerOrderNamesLocked() []string {

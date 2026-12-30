@@ -28,13 +28,28 @@ const (
 	maxAttemptsPerBatch = maxSQLParams / columnsPerAttempt
 )
 
-const requestLogTable = "request_logs"
+const (
+	requestLogTable = "request_logs"
+
+	// requestLogCleanupBatchSize bounds each retention delete transaction so
+	// large backlogs do not hold SQLite's single connection or a PostgreSQL
+	// transaction snapshot for minutes. Kept well under SQLite's 999 bind
+	// parameter limit.
+	requestLogCleanupBatchSize = 500
+	requestLogCleanupTimeout   = 5 * time.Minute
+
+	// requestLogCleanupLockKey coordinates PostgreSQL retention sweeps across
+	// replicas so only one instance deletes and vacuums at a time.
+	requestLogCleanupLockKey int64 = 0x676d2d726c2d636c
+)
 
 // SQLStore implements LogStore for SQL databases.
 type SQLStore struct {
 	db            sqlx.DB
 	retentionDays int
 	stopCleanup   chan struct{}
+	cleanupCtx    context.Context
+	cancelCleanup context.CancelFunc
 	closeOnce     sync.Once
 
 	// indexBuild tracks the background written_at and trigram search index
@@ -177,10 +192,13 @@ func NewSQLStore(ctx context.Context, db sqlx.DB, retentionDays int) (*SQLStore,
 		return nil, err
 	}
 
+	cleanupCtx, cancelCleanup := context.WithCancel(context.Background())
 	store := &SQLStore{
 		db:            db,
 		retentionDays: retentionDays,
 		stopCleanup:   make(chan struct{}),
+		cleanupCtx:    cleanupCtx,
+		cancelCleanup: cancelCleanup,
 	}
 	// The written_at, model and trigram search indexes can take minutes to
 	// build on a large existing PostgreSQL table, so they are built off the
@@ -257,6 +275,7 @@ func ensureSQLSchema(ctx context.Context, db sqlx.DB) error {
 			slog.Warn("failed to create index", "error", err)
 		}
 	}
+	storage.ConfigurePostgresAutovacuum(ctx, db, "request_logs", "request_log_attempts")
 	return nil
 }
 
@@ -549,6 +568,9 @@ func (s *SQLStore) Close() error {
 		if s.cancelIndexBuild != nil {
 			s.cancelIndexBuild()
 		}
+		if s.cancelCleanup != nil {
+			s.cancelCleanup()
+		}
 		if s.retentionDays > 0 && s.stopCleanup != nil {
 			close(s.stopCleanup)
 		}
@@ -556,28 +578,97 @@ func (s *SQLStore) Close() error {
 	return nil
 }
 
-// cleanup deletes log entries older than the retention period.
+// cleanup deletes log entries older than the retention period in bounded
+// batches and reclaims freed space (incremental vacuum on SQLite, non-blocking
+// VACUUM ANALYZE on PostgreSQL).
 func (s *SQLStore) cleanup() {
 	if s.retentionDays <= 0 {
 		return
 	}
-	ctx := context.Background()
-	cutoff := s.db.Dialect().TimestampArg(time.Now().AddDate(0, 0, -s.retentionDays))
+	parentCtx := s.cleanupCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, requestLogCleanupTimeout)
+	defer cancel()
 
-	if _, err := s.db.Exec(ctx,
-		"DELETE FROM request_log_attempts WHERE request_log_id IN (SELECT id FROM request_logs WHERE timestamp < ?)",
-		cutoff); err != nil {
-		slog.Error("failed to cleanup old request log attempts", "error", err)
-		return
-	}
-	deleted, err := s.db.Exec(ctx, "DELETE FROM request_logs WHERE timestamp < ?", cutoff)
-	if err != nil {
+	cutoff := s.db.Dialect().TimestampArg(time.Now().AddDate(0, 0, -s.retentionDays))
+	err := storage.WithPostgresCleanupLock(ctx, s.db, requestLogCleanupLockKey, func(ctx context.Context, db sqlx.DB) error {
+		totalDeleted, err := deleteExpiredRequestLogs(ctx, db, cutoff, requestLogCleanupBatchSize)
+		if err != nil && totalDeleted == 0 {
+			return err
+		}
+		if err != nil {
+			slog.Error("request log retention cleanup stopped early", "deleted", totalDeleted, "error", err)
+		}
+		if totalDeleted > 0 {
+			slog.Info("cleaned up old request logs", "deleted", totalDeleted)
+			storage.ReclaimAfterDelete(ctx, db, "request_log_attempts", "request_logs")
+		}
+		return nil
+	})
+	if err != nil && parentCtx.Err() == nil {
 		slog.Error("failed to cleanup old request logs", "error", err)
-		return
 	}
-	if deleted > 0 {
-		slog.Info("cleaned up old request logs", "deleted", deleted)
+}
+
+func deleteExpiredRequestLogs(ctx context.Context, db sqlx.DB, cutoff any, batchSize int) (int64, error) {
+	var totalDeleted int64
+	for ctx.Err() == nil {
+		ids, err := selectExpiredRequestLogIDs(ctx, db, cutoff, batchSize)
+		if err != nil {
+			return totalDeleted, err
+		}
+		if len(ids) == 0 {
+			return totalDeleted, nil
+		}
+
+		var batchDeleted int64
+		if err := db.InTx(ctx, func(q sqlx.Querier) error {
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+			args := make([]any, len(ids))
+			for i, id := range ids {
+				args[i] = id
+			}
+			if _, err := q.Exec(ctx, "DELETE FROM request_log_attempts WHERE request_log_id IN ("+placeholders+")", args...); err != nil {
+				return fmt.Errorf("delete expired request log attempts: %w", err)
+			}
+			deleted, err := q.Exec(ctx, "DELETE FROM request_logs WHERE id IN ("+placeholders+")", args...)
+			if err != nil {
+				return fmt.Errorf("delete expired request logs: %w", err)
+			}
+			batchDeleted = deleted
+			return nil
+		}); err != nil {
+			return totalDeleted, err
+		}
+		totalDeleted += batchDeleted
+		if len(ids) < batchSize {
+			return totalDeleted, nil
+		}
 	}
+	return totalDeleted, ctx.Err()
+}
+
+func selectExpiredRequestLogIDs(ctx context.Context, db sqlx.DB, cutoff any, limit int) ([]string, error) {
+	rows, err := db.Query(ctx, "SELECT id FROM request_logs WHERE timestamp < ? LIMIT ?", cutoff, limit)
+	if err != nil {
+		return nil, fmt.Errorf("select expired request logs: %w", err)
+	}
+	defer rows.Close()
+
+	ids := make([]string, 0, min(limit, 64))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan expired request log id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate expired request logs: %w", err)
+	}
+	return ids, nil
 }
 
 // renameRequestLogColumn renames a column when the old name is still present and

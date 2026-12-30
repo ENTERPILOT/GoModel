@@ -56,12 +56,13 @@ func messageFromInputElement(id string, el core.ResponsesInputElement) (pluginap
 			ToolCall: &pluginapi.ToolCall{ID: el.CallID, Name: el.Name, Arguments: argumentsFromString(el.Arguments)},
 		}}}, nil
 	case "function_call_output":
-		result := &pluginapi.ToolResult{CallID: el.CallID}
-		if el.Output != "" {
-			result.Parts = []pluginapi.Part{{Kind: pluginapi.PartText, Text: el.Output}}
+		parts, err := partsFromResponsesContent(el.Output)
+		if err != nil {
+			return pluginapi.Message{}, err
 		}
 		return pluginapi.Message{ID: id, Role: pluginapi.RoleTool, ToolCallID: el.CallID, Parts: []pluginapi.Part{{
-			Kind: pluginapi.PartToolResult, ToolResult: result,
+			Kind:       pluginapi.PartToolResult,
+			ToolResult: &pluginapi.ToolResult{CallID: el.CallID, Parts: parts},
 		}}}, nil
 	case "", "message":
 		parts, err := partsFromResponsesContent(el.Content)
@@ -137,25 +138,43 @@ func partFromBlock(m map[string]any) pluginapi.Part {
 	case "input_image":
 		part := opaquePart(m)
 		part.Kind = pluginapi.PartImage
-		switch img := m["image_url"].(type) {
-		case string:
-			part.URL = img
-		case map[string]any:
-			part.URL, _ = img["url"].(string)
-		}
+		part.URL = blockImageURL(m)
 		part.MediaType = dataURIMediaType(part.URL)
 		return part
 	case "input_file":
 		part := opaquePart(m)
 		part.Kind = pluginapi.PartFile
-		part.URL, _ = m["file_url"].(string)
-		if data, ok := m["file_data"].(string); ok {
-			part.Data = []byte(data)
+		rawURL, rawData := blockFileFields(m)
+		part.URL = rawURL
+		if rawData != "" {
+			part.Data = []byte(rawData)
 		}
 		return part
 	default:
 		return opaquePart(m)
 	}
+}
+
+func blockImageURL(m map[string]any) string {
+	switch img := m["image_url"].(type) {
+	case string:
+		return img
+	case map[string]any:
+		url, _ := img["url"].(string)
+		return url
+	default:
+		return ""
+	}
+}
+
+func blockFileFields(m map[string]any) (fileURL, fileData string) {
+	fileMap := m
+	if nested, ok := m["file"].(map[string]any); ok {
+		fileMap = nested
+	}
+	fileURL, _ = fileMap["file_url"].(string)
+	fileData, _ = fileMap["file_data"].(string)
+	return fileURL, fileData
 }
 
 // inputItem is one entry of the applied input list: the element to emit and,
@@ -313,14 +332,6 @@ func patchInputMap(origMap map[string]any, item inputItem) (map[string]any, erro
 		delete(out, key)
 	}
 	maps.Copy(out, updated)
-	if item.elem.Type == "function_call_output" {
-		if _, wasString := origMap["output"].(string); !wasString {
-			var decoded any
-			if err := json.Unmarshal([]byte(item.elem.Output), &decoded); err == nil {
-				out["output"] = decoded
-			}
-		}
-	}
 	return out, nil
 }
 

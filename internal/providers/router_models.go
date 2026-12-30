@@ -205,6 +205,15 @@ func (r *Router) NativeResponseProviderTypes() []string {
 	})
 }
 
+// NativeResponseUtilityProviderTypes returns the registered provider types
+// that support native Responses utility operations (/input_tokens, /compact).
+func (r *Router) NativeResponseUtilityProviderTypes() []string {
+	return r.providerTypesSupporting(func(p core.Provider) bool {
+		_, ok := p.(core.NativeResponseUtilityProvider)
+		return ok
+	})
+}
+
 // LookupModel returns a copy of the catalog entry for a model selector, or
 // false when the model is unknown or the lookup cannot describe one model.
 func (r *Router) LookupModel(model string) (*core.Model, bool) {

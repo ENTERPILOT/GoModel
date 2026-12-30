@@ -118,10 +118,12 @@ VERTEX_LABELS=team=search,environment=prod
   Requests abgelehnt, statt ohne Labels gesendet zu werden. Mit gesetzten
   Labels schlägt ein Provider im Modus `anthropic` jeden Request mit einem
   Konfigurationsfehler fehl. Im Modus `openai_compatible` schlagen Chat-,
-  Responses-, Bild- und Modelllisten-Requests fehl; Embeddings funktionieren
-  weiterhin. Die zugehörigen Modell-IDs müssen über `VERTEX_MODELS` oder die
-  YAML-Einstellung `models` konfiguriert sein; ohne eine konfigurierte Liste kann eine fehlgeschlagene
-  Entdeckung keine routbaren Embedding-Modelle übrig lassen.
+  Responses-, Bild- und Modelllisten-Requests fehl. Der Embedding-Adapter
+  funktioniert weiterhin, aber auf einem frisch gestarteten Gateway kann
+  nach einem fehlgeschlagenen Modelllisten-Request kein Embedding-Modell
+  routbar sein. Konfiguriere die Embedding-Modell-IDs explizit über
+  `VERTEX_MODELS` (bzw. `VERTEX_US_MODELS`, `VERTEX_EU_MODELS` für die
+  obigen Provider-Instanzen mit Suffix) oder die YAML-Liste `models` des Providers.
 - Embeddings und Imagen-Aufrufe tragen in keinem Modus Labels.
 - Vertex AI prüft jedes Label gegen die [Label-Anforderungen](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) und lehnt Requests mit ungültigen Labels ab. Labels werden nur für Pay-as-you-go-Requests an Cloud Billing weitergegeben, nicht für Provisioned Throughput.
 

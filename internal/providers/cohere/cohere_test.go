@@ -2,11 +2,13 @@ package cohere
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -254,6 +256,220 @@ func TestStreamChatCompletionConvertsCohereEvents(t *testing.T) {
 		"data: [DONE]",
 	} {
 		assert.Contains(t, output, want)
+	}
+}
+
+func TestStreamMessageEndDoesNotWaitForUpstreamEOF(t *testing.T) {
+	for _, responses := range []bool{false, true} {
+		for _, failure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("responses=%t/failure=%t", responses, failure), func(t *testing.T) {
+				terminal := `data: {"type":"message-end","delta":{"finish_reason":"COMPLETE","usage":{"tokens":{"input_tokens":8,"output_tokens":3}}}}`
+				if failure {
+					terminal = `data: {"type":"message-end","delta":{"finish_reason":"ERROR","error":"capacity exhausted"}}`
+				}
+				closed := make(chan struct{})
+				server, _ := providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+					defer close(closed)
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, sseBody(
+						`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`, "",
+						`data: {"type":"content-delta","delta":{"message":{"content":{"text":"Hello"}}}}`, "",
+						terminal, "", "",
+					))
+					assert.NoError(t, http.NewResponseController(w).Flush())
+					// The terminal event is completely dispatched, but this upstream
+					// intentionally keeps the connection open until its client closes.
+					<-r.Context().Done()
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+				var stream io.ReadCloser
+				var err error
+				if responses {
+					stream, err = provider.StreamResponses(core.WithEnforceReturningUsageData(ctx, true), &core.ResponsesRequest{Model: "command-a", Input: "hello"})
+				} else {
+					stream, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{
+						Model: "command-a", Messages: []core.Message{{Role: "user", Content: "hello"}},
+						StreamOptions: &core.StreamOptions{IncludeUsage: true},
+					})
+				}
+				require.NoError(t, err)
+				defer stream.Close()
+				body, err := io.ReadAll(stream)
+				require.NoError(t, err)
+				assert.NoError(t, ctx.Err(), "message-end should finish before the upstream read deadline")
+				output := string(body)
+				assert.Contains(t, output, "Hello")
+				assert.NotContains(t, output, "failed to read Cohere stream")
+				assert.Equal(t, 1, strings.Count(output, "data: [DONE]"))
+				if failure {
+					assert.Contains(t, output, "capacity exhausted")
+					if responses {
+						assert.Contains(t, output, "event: response.failed")
+						assert.NotContains(t, output, "event: response.completed")
+					}
+				} else if responses {
+					assert.Contains(t, output, "event: response.completed")
+					assert.NotContains(t, output, "event: response.failed")
+					assert.Contains(t, output, `"input_tokens":8`)
+				} else {
+					assert.Contains(t, output, `"finish_reason":"stop"`)
+					assert.Contains(t, output, `"prompt_tokens":8`)
+				}
+				select {
+				case <-closed:
+				case <-time.After(time.Second):
+					t.Error("adapter did not close terminal upstream")
+				}
+			})
+		}
+	}
+}
+
+func TestStreamMessageEndAtTransportBoundary(t *testing.T) {
+	const complete = `data: {"type":"message-end","delta":{"finish_reason":"COMPLETE","usage":{"tokens":{"input_tokens":8,"output_tokens":3}}}}`
+	const failed = `data: {"type":"message-end","delta":{"finish_reason":"ERROR","error":"capacity exhausted"}}`
+	for _, tt := range []struct {
+		name, terminal string
+		truncated      bool
+		wantError      string
+	}{
+		{"undelimited_success_read_error", complete + "\n", true, "failed to read Cohere stream"},
+		{"undelimited_failure_read_error", failed + "\n", true, "failed to read Cohere stream"},
+		{"partial_json_read_error", complete[:len(complete)-1], true, "failed to read Cohere stream"},
+		{"undelimited_clean_eof", complete + "\n", false, ""},
+		{"undelimited_failure_clean_eof", failed, false, "capacity exhausted"},
+		{"framed_success_read_error", complete + "\n\n", true, ""},
+		{"framed_failure_read_error", failed + "\n\n", true, "capacity exhausted"},
+	} {
+		for _, responses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/responses=%t", tt.name, responses), func(t *testing.T) {
+				payload := sseBody(
+					`data: {"type":"message-start","id":"stream-id","delta":{"message":{"role":"assistant"}}}`, "",
+					`data: {"type":"content-delta","delta":{"message":{"content":{"text":"Hello"}}}}`, "",
+					tt.terminal,
+				)
+				server, _ := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if tt.truncated {
+						// A short HTTP body produces io.ErrUnexpectedEOF rather
+						// than a successful EOF even when the JSON is complete.
+						w.Header().Set("Content-Length", strconv.Itoa(len(payload)+1))
+					}
+					_, _ = io.WriteString(w, payload)
+					assert.NoError(t, http.NewResponseController(w).Flush())
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+				var stream io.ReadCloser
+				var err error
+				if responses {
+					stream, err = provider.StreamResponses(core.WithEnforceReturningUsageData(ctx, true), &core.ResponsesRequest{Model: "command-a", Input: "hello"})
+				} else {
+					stream, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{
+						Model: "command-a", Messages: []core.Message{{Role: "user", Content: "hello"}},
+						StreamOptions: &core.StreamOptions{IncludeUsage: true},
+					})
+				}
+				require.NoError(t, err)
+				defer stream.Close()
+				body, err := io.ReadAll(stream)
+				require.NoError(t, err)
+				output := string(body)
+				assert.Contains(t, output, "Hello")
+				assert.Equal(t, 1, strings.Count(output, "data: [DONE]"))
+				if tt.wantError != "" {
+					assert.Contains(t, output, tt.wantError)
+					if tt.wantError != "capacity exhausted" {
+						assert.NotContains(t, output, "capacity exhausted")
+					}
+					if responses {
+						assert.Equal(t, 1, strings.Count(output, "event: response.failed"))
+						assert.NotContains(t, output, "event: response.completed")
+						assert.NotContains(t, output, `"input_tokens":8`)
+					} else {
+						assert.Equal(t, 1, strings.Count(output, `"type":"provider_error"`))
+						assert.NotContains(t, output, `"finish_reason":"stop"`)
+						assert.NotContains(t, output, `"prompt_tokens":8`)
+					}
+				} else {
+					assert.NotContains(t, output, "failed to read Cohere stream")
+					if responses {
+						assert.Equal(t, 1, strings.Count(output, "event: response.completed"))
+						assert.NotContains(t, output, "event: response.failed")
+						assert.Contains(t, output, `"input_tokens":8`)
+					} else {
+						assert.Equal(t, 1, strings.Count(output, `"finish_reason":"stop"`))
+						assert.Contains(t, output, `"prompt_tokens":8`)
+						assert.NotContains(t, output, `"type":"provider_error"`)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStreamPreTerminalDataAtReadError(t *testing.T) {
+	const previous = `data: {"type":"content-delta","delta":{"message":{"content":{"text":"Previous"}}}}`
+	const pending = `data: {"type":"content-delta","delta":{"message":{"content":{"text":"Pending"}}}}`
+	for _, tt := range []struct {
+		name, suffix           string
+		shortBody, wantPending bool
+		wantError              string
+	}{
+		{"framed_read_error", "\n\n", true, true, "failed to read Cohere stream"},
+		{"unframed_read_error", "\n", true, false, "failed to read Cohere stream"},
+		{"unframed_clean_eof", "", false, true, "Cohere stream ended before message-end"},
+	} {
+		for _, responses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/responses=%t", tt.name, responses), func(t *testing.T) {
+				payload := sseBody(previous, "", pending+tt.suffix)
+				server, _ := providertest.Server(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if tt.shortBody {
+						w.Header().Set("Content-Length", strconv.Itoa(len(payload)+1))
+					}
+					_, _ = io.WriteString(w, payload)
+					assert.NoError(t, http.NewResponseController(w).Flush())
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				provider := newTestProvider("key", server.URL, server.Client(), llmclient.Hooks{})
+				var stream io.ReadCloser
+				var err error
+				if responses {
+					stream, err = provider.StreamResponses(core.WithEnforceReturningUsageData(ctx, true), &core.ResponsesRequest{Model: "command-a", Input: "hello"})
+				} else {
+					stream, err = provider.StreamChatCompletion(ctx, &core.ChatRequest{Model: "command-a", Messages: []core.Message{{Role: "user", Content: "hello"}}, StreamOptions: &core.StreamOptions{IncludeUsage: true}})
+				}
+				require.NoError(t, err)
+				defer stream.Close()
+				body, err := io.ReadAll(stream)
+				require.NoError(t, err)
+				output := string(body)
+				previousAt := strings.Index(output, "Previous")
+				errorAt := strings.Index(output, tt.wantError)
+				require.GreaterOrEqual(t, previousAt, 0)
+				require.Greater(t, errorAt, previousAt, "fully dispatched text must precede failure")
+				if tt.wantPending {
+					pendingAt := strings.Index(output, "Pending")
+					require.Greater(t, pendingAt, previousAt)
+					assert.Greater(t, errorAt, pendingAt)
+				} else {
+					assert.NotContains(t, output, "Pending")
+				}
+				assert.Equal(t, 1, strings.Count(output, "data: [DONE]"))
+				if responses {
+					assert.Equal(t, 1, strings.Count(output, "event: response.failed"))
+					assert.NotContains(t, output, "event: response.completed")
+				} else {
+					assert.Equal(t, 1, strings.Count(output, `"type":"provider_error"`))
+					assert.NotContains(t, output, `"finish_reason":"stop"`)
+				}
+			})
+		}
 	}
 }
 

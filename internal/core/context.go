@@ -88,6 +88,12 @@ const (
 	// to Exchange.Headers.Upstream. The provider client merges them into every
 	// outgoing call, minus credential headers the provider itself sets.
 	pluginUpstreamHeadersKey contextKey = "plugin-upstream-headers"
+
+	// providerTypeSelectorKey marks a native provider selector as a canonical
+	// provider type rather than a configured provider instance name, so legacy
+	// type-only records never resolve to an unrelated instance whose name
+	// shadows a provider type.
+	providerTypeSelectorKey contextKey = "provider-type-selector"
 )
 
 // RequestOrigin identifies whether a request came from an external caller or an
@@ -476,4 +482,23 @@ func PluginUpstreamHeaders(ctx context.Context) http.Header {
 	}
 	headers, _ := ctx.Value(pluginUpstreamHeadersKey).(http.Header)
 	return headers
+}
+
+// WithProviderTypeSelector marks the outgoing native provider call as carrying
+// a provider type selector rather than a configured provider instance name.
+func WithProviderTypeSelector(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, providerTypeSelectorKey, true)
+}
+
+// IsProviderTypeSelector reports whether ctx marks the provider selector as a
+// canonical provider type rather than a configured instance name.
+func IsProviderTypeSelector(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(providerTypeSelectorKey).(bool)
+	return v
 }

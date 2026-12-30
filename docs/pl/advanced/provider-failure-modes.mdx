@@ -65,6 +65,29 @@ pojawiają się wiersze bez błędu.
   ani output, ani usage i nigdy nie jest raportowane jako puste.
 </Note>
 
+### Tury Gemini bez użytecznego wyniku
+
+Natywne API Gemini (domyślne dla Gemini i Vertex AI) może zakończyć turę
+z powodem `MALFORMED_FUNCTION_CALL` lub `MALFORMED_RESPONSE`, gdy Gemini nie
+zdołało zakodować wyniku (zwykle wadliwego wywołania narzędzia), albo z powodem
+`STOP`, gdy nie ma użytecznego wyniku, a `candidatesTokenCount` wynosi zero
+lub nie zostało podane. Bez tej obsługi taka odpowiedź wygląda na ukończoną
+turę i agent, np. Claude Code, może przerwać zadanie. Zamiast tego GoModel
+zgłasza `502 Gemini returned no usable output: <reason>` i dołącza maksymalnie
+240 bajtów komunikatu końcowego Gemini, aby klient mógł ponowić żądanie.
+
+- **Bez streamingu:** odpowiedź zastępuje błąd `502`, który uruchamia failover
+  zgodnie z domyślną regułą `5xx`. Zużycie nie jest rejestrowane.
+- **Ze streamingiem:** wynik jest oceniany pod koniec strumienia, więc błąd
+  może wystąpić nawet po wysłaniu tekstu. Jeśli klient zażądał danych o zużyciu,
+  a Gemini je podało, strumień wysyła najpierw fragment z tymi danymi. Następnie
+  wysyła zdarzenie błędu providera (`"type": "provider_error"` z tym samym
+  komunikatem) zamiast powodu zakończenia i bez `[DONE]`. Odpowiedź ma już
+  status `200`, więc zdarzenie nie zawiera kodu statusu i nie uruchamia failover.
+
+Tura z kilkoma kandydatami kończy się błędem tylko wtedy, gdy żaden nie jest
+użyteczny.
+
 ## Awarie streamingu
 
 Streamu, który już wysłał bajty, nie da się ponowić – klient ma część
