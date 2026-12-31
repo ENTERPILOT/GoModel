@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/goccy/go-json"
+
+	"github.com/enterpilot/gomodel/internal/pemfile"
 )
 
 // OAuth URNs (RFC 8693, RFC 7523); identifiers, not credentials.
@@ -23,6 +26,8 @@ const (
 
 	// maxResponseBytes bounds what is read from the token endpoint.
 	maxResponseBytes = 1 << 20
+	// maxIdentityTokenFileBytes bounds an identity_token_file read.
+	maxIdentityTokenFileBytes = 1 << 20
 	// maxErrorDetail bounds the upstream error text kept in an error.
 	maxErrorDetail = 300
 )
@@ -102,7 +107,10 @@ func (r tokenResponse) expiry(now time.Time) time.Time {
 // every call because projected tokens rotate in place.
 func (s *Source) identityToken() (string, error) {
 	if path := strings.TrimSpace(s.cfg.IdentityTokenFile); path != "" {
-		data, err := os.ReadFile(path) //nolint:gosec // G304: the operator configures this path.
+		if err := pemfile.CheckPath("identity_token_file", path); err != nil {
+			return "", err
+		}
+		data, err := readIdentityTokenFile(path)
 		if err != nil {
 			return "", fmt.Errorf("read identity_token_file: %w", err)
 		}
@@ -113,6 +121,35 @@ func (s *Source) identityToken() (string, error) {
 		return token, nil
 	}
 	return strings.TrimSpace(s.cfg.IdentityToken), nil
+}
+
+// readIdentityTokenFile opens path non-blocking and verifies the descriptor
+// refers to a bounded regular file before reading, so a FIFO or device cannot
+// hang open or exhaust memory.
+func readIdentityTokenFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the operator configures this path.
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxIdentityTokenFileBytes {
+		return nil, fmt.Errorf("%s is larger than 1 MiB", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxIdentityTokenFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxIdentityTokenFileBytes {
+		return nil, fmt.Errorf("%s is larger than 1 MiB", path)
+	}
+	return data, nil
 }
 
 // requestBody builds the JSON body each provider documents for its grant.

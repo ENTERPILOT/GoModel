@@ -17,6 +17,50 @@ import (
 // "provider_credentials.openai.api_keys[0]" (ADR-0014 §4).
 const CredentialSecretEntity = "provider_credentials"
 
+// ErrServiceAccountFileRestricted reports a save, in a context from
+// config.RestrictSecretReferences, that sets or changes service_account_file.
+var ErrServiceAccountFileRestricted = errors.New("only the master key can set or change service_account_file")
+
+// checkRestrictedServiceAccountFile rejects setting or changing
+// service_account_file when secret references are restricted. Like a
+// ${file:...} reference, service_account_file reads a path on the gateway
+// host; a non-master caller may only keep the exact path already stored on the
+// row.
+func checkRestrictedServiceAccountFile(ctx context.Context, previous, cred *ManagedProviderCredential) error {
+	if !config.SecretReferencesRestricted(ctx) {
+		return nil
+	}
+	saved := strings.TrimSpace(cred.ServiceAccountFile)
+	if saved == "" {
+		return nil
+	}
+	if previous != nil && saved == strings.TrimSpace(previous.ServiceAccountFile) {
+		return nil
+	}
+	return &CredentialFieldError{
+		Field:   CredentialFieldServiceAccountFile,
+		Message: ErrServiceAccountFileRestricted.Error(),
+		Err:     ErrServiceAccountFileRestricted,
+	}
+}
+
+// credentialDestinationCheck returns the context and secret values to pass to
+// config.CheckSecretDestinations for cred replacing previous. A kept
+// service_account_file is a host credential the restricted caller could not
+// supply itself, so keeping it pins the provider's destinations (including
+// proxy_url) just like a stored secret reference or masked secret does.
+func credentialDestinationCheck(ctx context.Context, previous, cred *ManagedProviderCredential) (context.Context, []string) {
+	values := credentialSecretValues(cred)
+	if previous == nil {
+		return ctx, values
+	}
+	if saFile := strings.TrimSpace(cred.ServiceAccountFile); saFile != "" && saFile == strings.TrimSpace(previous.ServiceAccountFile) {
+		ctx = config.WithKeptSecrets(ctx, saFile)
+		values = append(values, saFile)
+	}
+	return ctx, values
+}
+
 // credentialReferenceField is one field of a credential row that accepts a
 // secret reference: API keys, the service-account JSON forms, and the proxy
 // URLs.
@@ -82,7 +126,8 @@ func credentialDestinations(previous, cred *ManagedProviderCredential) []config.
 // one proxy as a list, or a list of one proxy as one, does.
 func providerProxyDestination(previous, cred *ManagedProviderCredential) config.SecretDestination {
 	stored, saved := strings.TrimSpace(previous.ProxyURL), strings.TrimSpace(cred.ProxyURL)
-	if cred.ServiceAccountJSON == "" && cred.ServiceAccountJSONBase64 == "" &&
+	if strings.TrimSpace(cred.ServiceAccountFile) == "" &&
+		cred.ServiceAccountJSON == "" && cred.ServiceAccountJSONBase64 == "" &&
 		(saved == "" || slices.Contains(previous.KeyProxies(), saved)) {
 		stored = saved
 	}

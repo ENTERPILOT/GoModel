@@ -1207,3 +1207,22 @@ func TestUpsertProviderCredential_RefusesTheRemovedKeyProxyField(t *testing.T) {
 		})
 	}
 }
+
+func TestUpsertProviderCredential_RestrictedServiceAccountFileIs400(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.types = append(fake.types, "vertex")
+	fake.upsertErr = &providers.CredentialFieldError{
+		Field:   providers.CredentialFieldServiceAccountFile,
+		Message: providers.ErrServiceAccountFileRestricted.Error(),
+		Err:     providers.ErrServiceAccountFileRestricted,
+	}
+	h := newProviderCredentialsHandler(fake)
+
+	body := `{"name":"v","type":"vertex","vertex_project":"p","vertex_location":"us-central1","auth_type":"gcp_service_account","service_account_file":"/etc/gcp/sa.json"}`
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", body)
+	c.SetRequest(c.Request().WithContext(config.RestrictSecretReferences(c.Request().Context())))
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Equal(t, providers.CredentialFieldServiceAccountFile, errorParam(t, rec))
+	assert.NotContains(t, rec.Body.String(), "/etc/gcp/sa.json")
+}

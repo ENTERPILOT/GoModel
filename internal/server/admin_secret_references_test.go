@@ -2,8 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +29,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/plugins"
 	"github.com/enterpilot/gomodel/internal/plugins/builtin"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/vertex"
 	"github.com/enterpilot/gomodel/internal/storage/sqlx/sqlxtest"
 	"github.com/enterpilot/gomodel/pluginapi"
 )
@@ -74,6 +82,7 @@ func newSecretRefServer(t *testing.T, masterKey string) (*Server, []secretRefCar
 			},
 		})
 	}
+	factory.Add(vertex.Registration)
 	credentialStore, err := providers.NewSQLCredentialStore(ctx, db)
 	require.NoError(t, err)
 	credentials, err := providers.NewCredentialsService(ctx, factory, providers.NewModelRegistry(), credentialStore, nil, config.ResilienceConfig{}, nil)
@@ -408,4 +417,69 @@ func TestAuthMiddleware_RestrictsSecretReferencesBelowTheMasterKey(t *testing.T)
 			}
 		})
 	}
+}
+
+func writeTestServiceAccountFile(t *testing.T, name string) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
+	raw, err := json.Marshal(map[string]string{
+		"type":           "service_account",
+		"project_id":     "test-project",
+		"private_key_id": "key-1",
+		"private_key":    string(keyPEM),
+		"client_email":   "sa@test-project.iam.gserviceaccount.com",
+		"token_uri":      "http://127.0.0.1:1/token",
+	})
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+	return path
+}
+
+func TestAdminSecretReferences_DashboardKeyCannotSetOrRepointServiceAccountFile(t *testing.T) {
+	saFile := writeTestServiceAccountFile(t, "sa.json")
+	otherFile := writeTestServiceAccountFile(t, "other-sa.json")
+
+	srv, _ := newSecretRefServer(t, secretRefMasterKey)
+
+	vertexBody := func(file, extra string) string {
+		body := `{"name":"vtx","type":"vertex","vertex_project":"test-project","vertex_location":"us-central1","auth_type":"gcp_service_account","models":["gemini-2.5-flash"],"models_mode":"allowlist","service_account_file":` + strconv.Quote(file)
+		if extra != "" {
+			body += "," + extra
+		}
+		return body + `}`
+	}
+
+	// Managed admin key is rejected with 400 when creating a provider with service_account_file.
+	rec := putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard, vertexBody(saFile, `"enabled":false`))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"param":"service_account_file"`)
+	assert.NotContains(t, rec.Body.String(), saFile)
+
+	// Master key can configure a valid regular-file service_account_file.
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefMasterKey, vertexBody(saFile, `"enabled":false`))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), strconv.Quote(saFile))
+
+	// Managed admin key can edit non-destination fields while keeping the exact stored service_account_file.
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard,
+		`{"name":"vtx","type":"vertex","vertex_project":"test-project","vertex_location":"us-central1","auth_type":"gcp_service_account","models":["gemini-2.5-pro"],"models_mode":"fallback","enabled":false,"service_account_file":`+strconv.Quote(saFile)+`}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"models_mode":"fallback"`)
+
+	// Managed admin key is rejected with 400 when changing service_account_file to another path.
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard, vertexBody(otherFile, `"enabled":false`))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"param":"service_account_file"`)
+	assert.NotContains(t, rec.Body.String(), otherFile)
+
+	// Managed admin key cannot add or change proxy_url while keeping service_account_file.
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard, vertexBody(saFile, `"enabled":false,"proxy_url":"http://127.0.0.1:3128"`))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "secret_reference_requires_master_key")
+	assert.Contains(t, rec.Body.String(), "proxy_url")
 }
