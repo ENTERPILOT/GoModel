@@ -197,6 +197,74 @@ func TestPrivileged(t *testing.T) {
 	assert.False(t, ReachesPassthrough("admin"))
 	assert.True(t, ReachesPassthrough("passthrough"))
 	assert.True(t, ReachesPassthrough("GET /p/openai/models"))
+	assert.True(t, ReachesPassthrough("GET /%70/openai/models"))
+}
+
+func TestCovers(t *testing.T) {
+	tests := []struct {
+		name   string
+		caller []string
+		target []string
+		want   bool
+	}{
+		{name: "empty target is covered by empty caller", want: true},
+		{name: "empty caller covers nothing", target: []string{"info"}, want: false},
+		{name: "standard covers standard", caller: []string{"standard"}, target: []string{"standard"}, want: true},
+		{name: "standard covers model and info groups", caller: []string{"standard"}, target: []string{"openai", "anthropic", "gemini", "mcp", "info"}, want: true},
+		{name: "standard covers extension and model patterns", caller: []string{"standard"}, target: []string{"POST /v1/embeddings", "/v1/*", "GET /ext/ping"}, want: true},
+		{name: "standard does not cover passthrough", caller: []string{"standard"}, target: []string{"passthrough"}, want: false},
+		{name: "standard does not cover passthrough pattern", caller: []string{"standard"}, target: []string{"POST /p/openrouter/v1/chat/completions"}, want: false},
+		{name: "standard does not cover escaped passthrough pattern", caller: []string{"standard"}, target: []string{"POST /%70/openrouter/v1/chat/completions"}, want: false},
+		{name: "standard does not cover admin", caller: []string{"standard"}, target: []string{"admin"}, want: false},
+		{name: "individual groups do not synthesize standard", caller: []string{"openai", "anthropic", "gemini", "mcp", "info"}, target: []string{"standard"}, want: false},
+		{name: "individual groups do not cover extension route", caller: []string{"openai", "anthropic", "gemini", "mcp", "info"}, target: []string{"GET /ext/ping"}, want: false},
+
+		{name: "admin only covers admin", caller: []string{"admin"}, target: []string{"admin"}, want: true},
+		{name: "admin does not cover standard", caller: []string{"admin"}, target: []string{"standard"}, want: false},
+		{name: "admin does not cover info", caller: []string{"admin"}, target: []string{"info"}, want: false},
+		{name: "admin does not cover passthrough", caller: []string{"admin"}, target: []string{"passthrough"}, want: false},
+
+		{name: "openai covers openai and info", caller: []string{"openai", "admin"}, target: []string{"openai", "info"}, want: true},
+		{name: "openai covers openai patterns", caller: []string{"openai"}, target: []string{"POST /v1/chat/completions", "/v1/files/*", "GET /v1/models", "/v1/usage", "GET /v1/auth/verify"}, want: true},
+		{name: "openai does not cover anthropic group", caller: []string{"openai"}, target: []string{"anthropic"}, want: false},
+		{name: "openai does not cover anthropic messages pattern", caller: []string{"openai"}, target: []string{"POST /v1/messages"}, want: false},
+		{name: "openai does not cover escaped anthropic messages pattern", caller: []string{"openai"}, target: []string{"POST /v1/%6dessages"}, want: false},
+		{name: "openai alone does not cover /v1/* wildcard", caller: []string{"openai"}, target: []string{"/v1/*"}, want: false},
+		{name: "openai and anthropic together cover /v1/* wildcard", caller: []string{"openai", "anthropic"}, target: []string{"/v1/*"}, want: true},
+		{name: "openai does not cover gemini pattern", caller: []string{"openai"}, target: []string{"/v1beta/*"}, want: false},
+		{name: "openai does not cover mcp pattern", caller: []string{"openai"}, target: []string{"/mcp"}, want: false},
+
+		{name: "anthropic covers messages patterns and info", caller: []string{"anthropic"}, target: []string{"info", "POST /v1/messages", "/v1/messages/*"}, want: true},
+		{name: "gemini covers v1beta patterns and info", caller: []string{"gemini"}, target: []string{"info", "/v1beta/models", "/v1beta/*"}, want: true},
+		{name: "mcp covers mcp patterns and info", caller: []string{"mcp"}, target: []string{"info", "/mcp", "/mcp/*"}, want: true},
+		{name: "info covers info routes only", caller: []string{"info"}, target: []string{"/v1/models", "/v1/models/*", "/v1/usage", "/v1/auth/verify"}, want: true},
+		{name: "info does not cover /v1/auth/*", caller: []string{"info"}, target: []string{"/v1/auth/*"}, want: false},
+		{name: "info does not cover /v1/usage/*", caller: []string{"info"}, target: []string{"/v1/usage/*"}, want: false},
+		{name: "info does not cover embeddings", caller: []string{"info"}, target: []string{"POST /v1/embeddings"}, want: false},
+
+		{name: "passthrough covers passthrough group and /p patterns", caller: []string{"passthrough"}, target: []string{"passthrough", "/p/openai/*", "POST /p/openrouter/v1/chat/completions"}, want: true},
+		{name: "passthrough pattern does not cover passthrough group", caller: []string{"/p/*"}, target: []string{"passthrough"}, want: false},
+		{name: "pattern does not cover named group", caller: []string{"/v1/*", "/mcp", "/mcp/*"}, target: []string{"mcp"}, want: false},
+
+		{name: "any-method pattern covers specific method", caller: []string{"/v1/embeddings"}, target: []string{"POST /v1/embeddings"}, want: true},
+		{name: "specific method does not cover any-method pattern", caller: []string{"POST /v1/embeddings"}, target: []string{"/v1/embeddings"}, want: false},
+		{name: "specific method does not cover another method", caller: []string{"POST /v1/embeddings"}, target: []string{"GET /v1/embeddings"}, want: false},
+		{name: "trailing wildcard covers deeper path", caller: []string{"/p/openrouter/*"}, target: []string{"POST /p/openrouter/v1/chat/completions"}, want: true},
+		{name: "trailing wildcard covers itself", caller: []string{"/p/openrouter/*"}, target: []string{"/p/openrouter/*"}, want: true},
+		{name: "trailing wildcard does not cover parent without segment below", caller: []string{"/p/openrouter/*"}, target: []string{"/p/openrouter"}, want: false},
+		{name: "single wildcard covers literal segment", caller: []string{"POST /p/*/v1/chat/completions"}, target: []string{"POST /p/openrouter/v1/chat/completions"}, want: true},
+		{name: "literal segment does not cover single wildcard", caller: []string{"POST /p/openrouter/v1/chat/completions"}, target: []string{"POST /p/*/v1/chat/completions"}, want: false},
+		{name: "fixed-depth wildcard does not cover trailing wildcard", caller: []string{"/v1/files/*/content"}, target: []string{"/v1/files/*"}, want: false},
+		{name: "trailing wildcard covers fixed-depth wildcard below it", caller: []string{"/v1/files/*"}, target: []string{"/v1/files/*/content"}, want: true},
+
+		{name: "invalid target entry is not covered by standard", caller: []string{"standard"}, target: []string{"bogus"}, want: false},
+		{name: "preserved unknown entry covers itself", caller: []string{"realtime"}, target: []string{"realtime"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Covers(tt.caller, tt.target))
+		})
+	}
 }
 
 func TestPrivilegedChange(t *testing.T) {

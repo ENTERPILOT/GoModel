@@ -157,6 +157,9 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				setAuthenticationUserHeader(c, "")
 				ctx := ext.WithoutAuthentication(c.Request().Context())
 				ctx = core.WithEffectiveUserPath(ctx, transportOwnedUserPath(c.Request(), userPathHeaderName))
+				ctx = core.WithAuthKeyID(ctx, "")
+				ctx = core.WithoutAuthKeyAPIAccess(ctx)
+				ctx = core.WithAuthKeyExpiresAt(ctx, nil)
 				ctx = core.WithCredentialAllowedModels(ctx, nil)
 				ctx = core.WithAccessScope(ctx, core.AccessScope{})
 				c.SetRequest(c.Request().WithContext(ctx))
@@ -451,6 +454,8 @@ func interactionContinuationAllowed(ctx context.Context) bool {
 // authenticated managed key's identity, labels, and bound user path.
 func applyAuthKeyResult(c *echo.Context, authResult authkeys.AuthenticationResult, userPathHeaderName string) {
 	ctx := core.WithAuthKeyID(c.Request().Context(), authResult.ID)
+	ctx = core.WithAuthKeyAPIAccess(ctx, authResult.APIAccess)
+	ctx = core.WithAuthKeyExpiresAt(ctx, authResult.ExpiresAt)
 	// The key's bound user path is the subtree it may administer and the
 	// objects it may address; a key without one stays global.
 	ctx = core.WithAccessScope(ctx, core.AccessScope{UserPath: strings.TrimSpace(authResult.UserPath)})

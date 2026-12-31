@@ -23,9 +23,12 @@ const (
 	codeAdminScopeDenied   = "admin_scope_denied"
 	codeUserPathOutOfScope = "user_path_out_of_scope"
 	// Auth-key writes: a key may not edit itself, and a key limited to a
-	// model allowlist may not issue keys outside it.
-	codeAuthKeySelfUpdate       = "auth_key_self_update"
-	codeAllowedModelsOutOfScope = "allowed_models_out_of_scope"
+	// model allowlist, expiration deadline, or API access list may not issue
+	// keys outside its own bounds.
+	codeAuthKeySelfUpdate           = "auth_key_self_update"
+	codeAllowedModelsOutOfScope     = "allowed_models_out_of_scope"
+	codeAuthKeyExpirationOutOfScope = "auth_key_expiration_out_of_scope"
+	codeAPIAccessOutOfScope         = "api_access_out_of_scope"
 	adminScopeDeniedMessage     = "this endpoint requires a global admin credential"
 	userPathOutOfScopeFormat    = " is outside the credential's user path scope"
 )

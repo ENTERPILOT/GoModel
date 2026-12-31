@@ -593,3 +593,105 @@ func TestDeactivateAuthKeyAppliesTheDeletionPolicy(t *testing.T) {
 		assert.True(t, views[0].Active)
 	})
 }
+
+func TestAuthKeyExpirationMustStayWithinCaller(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
+	earlier := base.Add(-1 * time.Hour)
+	later := base.Add(1 * time.Hour)
+	oneSecondLater := base.Add(1 * time.Second)
+	farFuture := base.Add(365 * 24 * time.Hour)
+
+	expiryJSON := func(ts *time.Time) string {
+		if ts == nil {
+			return ""
+		}
+		return `,"expires_at":"` + ts.Format(time.RFC3339Nano) + `"`
+	}
+
+	tests := []struct {
+		name          string
+		callerBounded bool
+		childExpiry   *time.Time
+		explicitNull  bool
+		wantCreate    int
+		wantCode      string
+	}{
+		{name: "expiring caller rejects omitted expires_at", callerBounded: true, wantCreate: http.StatusForbidden, wantCode: codeAuthKeyExpirationOutOfScope},
+		{name: "expiring caller rejects null expires_at", callerBounded: true, explicitNull: true, wantCreate: http.StatusForbidden, wantCode: codeAuthKeyExpirationOutOfScope},
+		{name: "expiring caller rejects expires_at 1h past caller", callerBounded: true, childExpiry: &later, wantCreate: http.StatusForbidden, wantCode: codeAuthKeyExpirationOutOfScope},
+		{name: "expiring caller rejects expires_at 1s past caller", callerBounded: true, childExpiry: &oneSecondLater, wantCreate: http.StatusForbidden, wantCode: codeAuthKeyExpirationOutOfScope},
+		{name: "expiring caller allows equal expires_at", callerBounded: true, childExpiry: &base, wantCreate: http.StatusCreated},
+		{name: "expiring caller allows sub-second timestamp truncating to caller second", callerBounded: true, childExpiry: new(base.Add(750 * time.Millisecond)), wantCreate: http.StatusCreated},
+		{name: "expiring caller allows earlier expires_at", callerBounded: true, childExpiry: &earlier, wantCreate: http.StatusCreated},
+		{name: "non-expiring managed caller allows omitted expires_at", callerBounded: false, wantCreate: http.StatusCreated},
+		{name: "non-expiring managed caller allows far-future expires_at", callerBounded: false, childExpiry: &farFuture, wantCreate: http.StatusCreated},
+	}
+
+	for _, tt := range tests {
+		bodyExtra := expiryJSON(tt.childExpiry)
+		if tt.explicitNull {
+			bodyExtra = `,"expires_at":null`
+		}
+
+		t.Run(tt.name+"/create", func(t *testing.T) {
+			h := newAuthKeyHandler(t, newAuthKeyTestStore())
+			callerBody := `{"name":"caller","user_path":"/team/a","dashboard_access":true`
+			if tt.callerBounded {
+				callerBody += expiryJSON(&base)
+			}
+			callerBody += `}`
+			caller := createAuthKey(t, h, callerBody)
+
+			c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"child"`+bodyExtra+`}`)
+			asManagedKey(c, caller.ID, "/team/a")
+			require.NoError(t, h.CreateAuthKey(c))
+			require.Equal(t, tt.wantCreate, rec.Code, rec.Body.String())
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, errorCode(t, rec))
+			}
+		})
+
+		t.Run(tt.name+"/import", func(t *testing.T) {
+			h := newAuthKeyHandler(t, newAuthKeyTestStore())
+			callerBody := `{"name":"caller","dashboard_access":true`
+			if tt.callerBounded {
+				callerBody += expiryJSON(&base)
+			}
+			callerBody += `}`
+			caller := createAuthKey(t, h, callerBody)
+
+			importBody := `{"name":"imported","imported_from":"litellm","secret_hash":"` + hexOf("sk-exp-"+tt.name) + `"` + bodyExtra + `}`
+			c, rec := echotest.Post(t, "/admin/auth-keys/import", importBody)
+			asManagedKey(c, caller.ID, "")
+			require.NoError(t, h.ImportAuthKey(c))
+			require.Equal(t, tt.wantCreate, rec.Code, rec.Body.String())
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, errorCode(t, rec))
+			}
+		})
+	}
+
+	t.Run("master key allows omitted and far-future expires_at", func(t *testing.T) {
+		h := newAuthKeyHandler(t, newAuthKeyTestStore())
+		noExp := createAuthKey(t, h, `{"name":"no-exp"}`)
+		assert.Nil(t, noExp.ExpiresAt)
+		futureKey := createAuthKey(t, h, `{"name":"future"`+expiryJSON(&farFuture)+`}`)
+		require.NotNil(t, futureKey.ExpiresAt)
+		assert.Equal(t, farFuture, *futureKey.ExpiresAt)
+	})
+
+	t.Run("disabled import deactivates existing key even for expiring caller", func(t *testing.T) {
+		h := newAuthKeyHandler(t, newAuthKeyTestStore())
+		caller := createAuthKey(t, h, `{"name":"caller","dashboard_access":true`+expiryJSON(&base)+`}`)
+		hash := hexOf("sk-deactivate-me")
+
+		c, rec := echotest.Post(t, "/admin/auth-keys/import", `{"name":"imported","imported_from":"litellm","secret_hash":"`+hash+`"}`)
+		require.NoError(t, h.ImportAuthKey(c))
+		require.Equal(t, http.StatusCreated, rec.Code)
+
+		c, rec = echotest.Post(t, "/admin/auth-keys/import", `{"name":"imported","imported_from":"litellm","enabled":false,"secret_hash":"`+hash+`"}`)
+		asManagedKey(c, caller.ID, "")
+		require.NoError(t, h.ImportAuthKey(c))
+		assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+}

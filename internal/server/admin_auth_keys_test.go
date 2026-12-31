@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,4 +77,123 @@ func TestManagedDashboardKeyCannotWidenItsOwnAccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"openai/gpt-4o-mini"}, view.AllowedModels)
 	assert.Equal(t, []string{"team-a"}, view.Labels)
+}
+
+func TestManagedDashboardKeyCannotEscalateExpiryOrAPIAccess(t *testing.T) {
+	store, err := authkeys.NewSQLStore(t.Context(), sqlxtest.NewSQLite(t))
+	require.NoError(t, err)
+	service, err := authkeys.NewService(store)
+	require.NoError(t, err)
+
+	callerExpiry := time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
+	expiringAdmin, err := service.Create(t.Context(), authkeys.CreateInput{
+		Name:      "temp-admin",
+		UserPath:  "/team/a",
+		APIAccess: []string{"admin"},
+		ExpiresAt: &callerExpiry,
+	})
+	require.NoError(t, err)
+
+	globalStandardAdmin, err := service.Create(t.Context(), authkeys.CreateInput{
+		Name:      "global-standard-admin",
+		APIAccess: []string{"standard", "admin"},
+	})
+	require.NoError(t, err)
+
+	targetKey, err := service.Create(t.Context(), authkeys.CreateInput{
+		Name:     "target",
+		UserPath: "/team/a/svc",
+	})
+	require.NoError(t, err)
+
+	srv := New(&mockProvider{}, &Config{
+		MasterKey:             "master",
+		AdminEndpointsEnabled: true,
+		AdminHandler:          admin.NewHandler(nil, nil, admin.WithAuthKeys(service)),
+		Authenticator:         service,
+	})
+	sendAs := func(bearer, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	later := callerExpiry.Add(time.Hour).Format(time.RFC3339)
+	within := callerExpiry.Format(time.RFC3339)
+
+	tests := []struct {
+		name   string
+		bearer string
+		method string
+		path   string
+		body   string
+		want   int
+		code   string
+	}{
+		{
+			name:   "expiring admin cannot create non-expiring key",
+			bearer: expiringAdmin.Value,
+			method: http.MethodPost,
+			path:   "/admin/auth-keys",
+			body:   `{"name":"child","api_access":["admin"]}`,
+			want:   http.StatusForbidden,
+			code:   "auth_key_expiration_out_of_scope",
+		},
+		{
+			name:   "expiring admin cannot create key expiring after itself",
+			bearer: expiringAdmin.Value,
+			method: http.MethodPost,
+			path:   "/admin/auth-keys",
+			body:   `{"name":"child","api_access":["admin"],"expires_at":"` + later + `"}`,
+			want:   http.StatusForbidden,
+			code:   "auth_key_expiration_out_of_scope",
+		},
+		{
+			name:   "admin-only key cannot create standard inference key",
+			bearer: expiringAdmin.Value,
+			method: http.MethodPost,
+			path:   "/admin/auth-keys",
+			body:   `{"name":"child","expires_at":"` + within + `"}`,
+			want:   http.StatusForbidden,
+			code:   "api_access_out_of_scope",
+		},
+		{
+			name:   "expiring admin-only key can create bounded admin-only key",
+			bearer: expiringAdmin.Value,
+			method: http.MethodPost,
+			path:   "/admin/auth-keys",
+			body:   `{"name":"child","api_access":["admin"],"expires_at":"` + within + `"}`,
+			want:   http.StatusCreated,
+		},
+		{
+			name:   "global standard+admin key cannot grant passthrough flag",
+			bearer: globalStandardAdmin.Value,
+			method: http.MethodPut,
+			path:   "/admin/auth-keys/" + targetKey.ID + "/passthrough-access",
+			body:   `{"passthrough_access":true}`,
+			want:   http.StatusForbidden,
+			code:   "api_access_out_of_scope",
+		},
+		{
+			name:   "master key can grant passthrough flag",
+			bearer: "master",
+			method: http.MethodPut,
+			path:   "/admin/auth-keys/" + targetKey.ID + "/passthrough-access",
+			body:   `{"passthrough_access":true}`,
+			want:   http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := sendAs(tt.bearer, tt.method, tt.path, tt.body)
+			assert.Equal(t, tt.want, rec.Code, rec.Body.String())
+			if tt.code != "" {
+				assert.Contains(t, rec.Body.String(), tt.code)
+			}
+		})
+	}
 }

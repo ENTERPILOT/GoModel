@@ -142,3 +142,123 @@ func plainSegment(segment string) bool {
 	decoded, err := url.PathUnescape(segment)
 	return err == nil && decoded != "." && decoded != ".." && !strings.Contains(decoded, "/")
 }
+
+func parseValidPattern(entry string) (method string, segments []string, ok bool) {
+	if slices.Contains(entryNames, entry) {
+		return "", nil, false
+	}
+	method, path := splitPattern(entry)
+	if method != "" && !slices.Contains(patternMethods, method) {
+		return "", nil, false
+	}
+	if !strings.HasPrefix(path, "/") {
+		return "", nil, false
+	}
+	segments = strings.Split(path[1:], "/")
+	for _, segment := range segments {
+		if segment == wildcard {
+			continue
+		}
+		if !plainSegment(segment) || strings.Contains(segment, wildcard) || strings.ContainsFunc(segment, notPathChar) {
+			return "", nil, false
+		}
+	}
+	first, err := url.PathUnescape(segments[0])
+	if err != nil || first == wildcard || strings.EqualFold(first, string(Admin)) {
+		return "", nil, false
+	}
+	return method, segments, true
+}
+
+// patternCovers reports whether callerPattern matches every method and path
+// that targetPattern matches.
+func patternCovers(callerPattern, targetPattern string) bool {
+	callerMethod, callerSegs, ok := parseValidPattern(callerPattern)
+	if !ok {
+		return false
+	}
+	targetMethod, targetSegs, ok := parseValidPattern(targetPattern)
+	if !ok {
+		return false
+	}
+	if callerMethod != "" && callerMethod != targetMethod {
+		return false
+	}
+	for i := range callerSegs {
+		if callerSegs[i] == wildcard && i == len(callerSegs)-1 {
+			return len(targetSegs) > i
+		}
+		if i >= len(targetSegs) {
+			return false
+		}
+		if targetSegs[i] == wildcard && i == len(targetSegs)-1 {
+			return false
+		}
+		if callerSegs[i] != wildcard && callerSegs[i] != targetSegs[i] {
+			return false
+		}
+	}
+	return len(callerSegs) == len(targetSegs)
+}
+
+// patternGroups returns the route groups that requests matching a valid
+// pattern's segments can reach.
+func patternGroups(rawSegments []string) ([]Group, bool) {
+	if len(rawSegments) == 0 {
+		return nil, false
+	}
+	decoded := make([]string, len(rawSegments))
+	wild := make([]bool, len(rawSegments))
+	for i, seg := range rawSegments {
+		if seg == wildcard {
+			if i == 0 {
+				return nil, false
+			}
+			wild[i] = true
+			continue
+		}
+		unescaped, err := url.PathUnescape(seg)
+		if err != nil {
+			return nil, false
+		}
+		decoded[i] = unescaped
+	}
+	if strings.EqualFold(decoded[0], string(Admin)) {
+		return nil, false
+	}
+	switch decoded[0] {
+	case "p":
+		return []Group{Passthrough}, true
+	case "mcp":
+		return []Group{MCP}, true
+	case "v1beta":
+		return []Group{Gemini}, true
+	case "v1":
+		if len(decoded) < 2 {
+			return []Group{OpenAI}, true
+		}
+		if wild[1] {
+			return []Group{OpenAI, Anthropic, Info}, true
+		}
+		switch decoded[1] {
+		case "messages":
+			return []Group{Anthropic}, true
+		case "models":
+			return []Group{Info}, true
+		case "usage":
+			if len(decoded) == 2 {
+				return []Group{Info}, true
+			}
+			return []Group{OpenAI}, true
+		case "auth":
+			if len(decoded) == 3 && !wild[2] && decoded[2] == "verify" {
+				return []Group{Info}, true
+			}
+			return []Group{OpenAI}, true
+		default:
+			return []Group{OpenAI}, true
+		}
+	default:
+		return []Group{Extension}, true
+	}
+}
