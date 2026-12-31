@@ -76,7 +76,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | OpenRouter | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Chat-Parameter von Kunavo](https://kunavo.com/docs/chat#parameters) |
-| Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` optional) | `glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Sidehop-Dokumentation](https://sidehop.com/docs/) |
+| Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` optional) | `glm-5.3` | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | [Sidehop-Dokumentation](https://sidehop.com/docs/) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/de/providers/edenai) |
@@ -257,7 +257,11 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   Kontextlimits, Tool-Unterstützung und Preise aus dem Live-Katalog `/v1/models`. Die IDs haben
   kein Präfix (zum Beispiel `glm-5.3` oder `deepseek-v4.1-flash-1214-uncensored`). Die
   Modellerkennung überspringt Modelle, die einen anderen Endpunkt wie `/v1/decisions` verwenden.
-  GoModel übersetzt `/v1/responses`-Requests in Chat Completions. Sidehop stellt keinen
+  GoModel übersetzt `/v1/responses`-Requests in Chat Completions. Dateien und
+  [Batches](/de/advanced/batches-and-files) nutzen die nativen Endpunkte von Sidehop. Batches
+  nehmen Chat-Completions-Requests für die
+  [unterstützten Modelle](https://sidehop.com/docs/api/batch/) an, und GoModel erfasst ihre Kosten
+  zu den Batch-Preisen von Sidehop. Sidehop stellt keinen
   Embeddings-Endpunkt bereit. Passthrough erfordert eine Freischaltung durch den Betreiber, indem
   `sidehop` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird.
 - **TrustedRouter** – verwendet standardmäßig `https://api.trustedrouter.com/v1` und ermittelt

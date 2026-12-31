@@ -19,8 +19,11 @@ type modelInfo struct {
 	OwnedBy       string        `json:"owned_by"`
 	ContextLength int           `json:"context_length"`
 	Pricing       *modelPricing `json:"pricing"`
-	Endpoint      string        `json:"endpoint"`
-	Capabilities  struct {
+	Batch         struct {
+		Pricing *modelPricing `json:"pricing"`
+	} `json:"batch"`
+	Endpoint     string `json:"endpoint"`
+	Capabilities struct {
 		ToolCalls *bool `json:"tool_calls"`
 		Streaming *bool `json:"streaming"`
 	} `json:"capabilities"`
@@ -55,7 +58,7 @@ func (m modelInfo) toCore() core.Model {
 	meta := &core.ModelMetadata{
 		Modes:      modes,
 		Categories: core.CategoriesForModes(modes),
-		Pricing:    m.Pricing.toCore(),
+		Pricing:    m.Pricing.toCore(m.Batch.Pricing),
 	}
 	if m.ContextLength > 0 {
 		meta.ContextWindow = new(m.ContextLength)
@@ -75,13 +78,19 @@ func (m modelInfo) toCore() core.Model {
 	}
 }
 
-func (p *modelPricing) toCore() *core.ModelPricing {
+// toCore adds the batch prices when the model can run in a batch.
+func (p *modelPricing) toCore(batch *modelPricing) *core.ModelPricing {
 	if p == nil || (p.Input == nil && p.Output == nil) {
 		return nil
 	}
-	return &core.ModelPricing{
+	pricing := &core.ModelPricing{
 		Currency:      "USD",
 		InputPerMtok:  p.Input,
 		OutputPerMtok: p.Output,
 	}
+	if batch != nil {
+		pricing.BatchInputPerMtok = batch.Input
+		pricing.BatchOutputPerMtok = batch.Output
+	}
+	return pricing
 }
