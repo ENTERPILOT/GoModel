@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/ratelimit"
@@ -21,10 +23,12 @@ import (
 type fakeUsageSummarizer struct {
 	summary   *usage.UsageSummary
 	err       error
+	called    bool
 	gotParams usage.UsageQueryParams
 }
 
 func (f *fakeUsageSummarizer) GetSummary(_ context.Context, params usage.UsageQueryParams) (*usage.UsageSummary, error) {
+	f.called = true
 	f.gotParams = params
 	return f.summary, f.err
 }
@@ -413,5 +417,254 @@ func TestUsageStatusScopedKeyIgnoresHeaderPath(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, "header %q: %s", header, rec.Body.String())
 		require.Equal(t, "/team/alice", body.UserPath)
 		require.Equal(t, "/team/alice", summarizer.gotParams.UserPath, "header %q: reported %q, queried %q, want /team/alice for both", header, body.UserPath, summarizer.gotParams.UserPath)
+	}
+}
+
+func usageStatusErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var envelope core.OpenAIErrorEnvelope
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope), "decode error envelope: %s", rec.Body.String())
+	require.NotNil(t, envelope.Error.Code, "missing error code: %s", rec.Body.String())
+	return *envelope.Error.Code
+}
+
+func TestUsageStatusCredentialScope(t *testing.T) {
+	authenticator := mockAuthenticator{
+		enabled: true,
+		tokenToID: map[string]string{
+			"sk_gom_bound":         "key-bound",
+			"sk_gom_bound_admin":   "key-bound-admin",
+			"sk_gom_unbound":       "key-unbound",
+			"sk_gom_root":          "key-root",
+			"sk_gom_unbound_admin": "key-unbound-admin",
+		},
+		tokenPath: map[string]string{
+			"sk_gom_bound":       "/team/alice",
+			"sk_gom_bound_admin": "/team/alice",
+			"sk_gom_root":        "/",
+		},
+		tokenAccess: map[string][]string{
+			"sk_gom_bound":         {apiaccess.Standard},
+			"sk_gom_bound_admin":   {apiaccess.Standard, string(apiaccess.Admin)},
+			"sk_gom_unbound":       {apiaccess.Standard},
+			"sk_gom_root":          {apiaccess.Standard},
+			"sk_gom_unbound_admin": {apiaccess.Standard, string(apiaccess.Admin)},
+		},
+	}
+
+	tests := []struct {
+		name       string
+		unsafeMode bool
+		bearer     string
+		headerPath string
+		wantStatus int
+		wantPath   string
+		wantCode   string
+	}{
+		{
+			name:       "bound non-admin key reports bound path",
+			bearer:     "sk_gom_bound",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "bound non-admin key ignores header path",
+			bearer:     "sk_gom_bound",
+			headerPath: "/other",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "bound admin key stays confined to bound path",
+			bearer:     "sk_gom_bound_admin",
+			headerPath: "/other",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "unbound non-admin key rejected without header",
+			bearer:     "sk_gom_unbound",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "unbound non-admin key rejected with header",
+			bearer:     "sk_gom_unbound",
+			headerPath: "/team/alice",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "root non-admin key rejected without header",
+			bearer:     "sk_gom_root",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "root non-admin key rejected with header",
+			bearer:     "sk_gom_root",
+			headerPath: "/team/alice",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "unbound admin key defaults to root",
+			bearer:     "sk_gom_unbound_admin",
+			wantStatus: http.StatusOK,
+			wantPath:   "/",
+		},
+		{
+			name:       "unbound admin key honors header path",
+			bearer:     "sk_gom_unbound_admin",
+			headerPath: "/team/alice",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "master key defaults to root",
+			bearer:     "master-secret",
+			wantStatus: http.StatusOK,
+			wantPath:   "/",
+		},
+		{
+			name:       "master key honors header path",
+			bearer:     "master-secret",
+			headerPath: "/team/alice",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "unsafe no-auth mode defaults to root",
+			unsafeMode: true,
+			wantStatus: http.StatusOK,
+			wantPath:   "/",
+		},
+		{
+			name:       "unsafe no-auth mode honors header path",
+			unsafeMode: true,
+			headerPath: "/team/alice",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summarizer := &fakeUsageSummarizer{summary: &usage.UsageSummary{}}
+			cfg := &Config{UsageSummarizer: summarizer}
+			if !tt.unsafeMode {
+				cfg.MasterKey = "master-secret"
+				cfg.Authenticator = authenticator
+			}
+
+			headers := map[string]string{}
+			if tt.bearer != "" {
+				headers["Authorization"] = "Bearer " + tt.bearer
+			}
+			if tt.headerPath != "" {
+				headers[core.UserPathHeader] = tt.headerPath
+			}
+
+			rec, body := getUsageStatus(t, cfg, "/v1/usage", headers)
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			if tt.wantStatus == http.StatusOK {
+				assert.True(t, summarizer.called)
+				assert.Equal(t, tt.wantPath, body.UserPath)
+				assert.Equal(t, tt.wantPath, summarizer.gotParams.UserPath)
+			} else {
+				assert.False(t, summarizer.called)
+				assert.Equal(t, tt.wantCode, usageStatusErrorCode(t, rec))
+			}
+		})
+	}
+}
+
+func TestUsageStatusExtensionIdentityScope(t *testing.T) {
+	teamReadGrants := map[ext.AdminPermission]string{
+		ext.AdminUsageRead:      "/team",
+		ext.AdminBudgetsRead:    "/team",
+		ext.AdminRateLimitsRead: "/team",
+	}
+
+	tests := []struct {
+		name       string
+		identity   *ext.Authentication
+		headerPath string
+		wantStatus int
+		wantPath   string
+		wantCode   string
+	}{
+		{
+			name:       "bound non-admin identity sees own path and ignores header",
+			identity:   &ext.Authentication{PrincipalID: "alice", UserPath: "/team/alice", Method: "oidc"},
+			headerPath: "/other",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "unbound non-admin identity rejected without header",
+			identity:   &ext.Authentication{PrincipalID: "alice", Method: "oidc"},
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "unbound non-admin identity rejected with header",
+			identity:   &ext.Authentication{PrincipalID: "alice", Method: "oidc"},
+			headerPath: "/team/alice",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "root non-admin identity rejected",
+			identity:   &ext.Authentication{PrincipalID: "alice", UserPath: "/", Method: "oidc"},
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+		{
+			name:       "unbound dashboard identity honors header",
+			identity:   &ext.Authentication{PrincipalID: "admin", DashboardAccess: true, Method: "oidc"},
+			headerPath: "/team/alice",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "unbound restricted admin identity allowed within granted subtree",
+			identity:   &ext.Authentication{PrincipalID: "auditor", DashboardAccess: true, Method: "oidc", AdminAccess: &ext.AdminAccess{Role: "auditor", Grants: teamReadGrants}},
+			headerPath: "/team/alice",
+			wantStatus: http.StatusOK,
+			wantPath:   "/team/alice",
+		},
+		{
+			name:       "unbound restricted admin identity rejected outside granted subtree",
+			identity:   &ext.Authentication{PrincipalID: "auditor", DashboardAccess: true, Method: "oidc", AdminAccess: &ext.AdminAccess{Role: "auditor", Grants: teamReadGrants}},
+			headerPath: "/other",
+			wantStatus: http.StatusForbidden,
+			wantCode:   "usage_scope_required",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summarizer := &fakeUsageSummarizer{summary: &usage.UsageSummary{}}
+			cfg := &Config{
+				RequestAuthenticators: []ext.RequestAuthenticator{&mockRequestAuthenticator{result: tt.identity}},
+				UsageSummarizer:       summarizer,
+			}
+			headers := map[string]string{}
+			if tt.headerPath != "" {
+				headers[core.UserPathHeader] = tt.headerPath
+			}
+
+			rec, body := getUsageStatus(t, cfg, "/v1/usage", headers)
+			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+			if tt.wantStatus == http.StatusOK {
+				assert.True(t, summarizer.called)
+				assert.Equal(t, tt.wantPath, body.UserPath)
+				assert.Equal(t, tt.wantPath, summarizer.gotParams.UserPath)
+			} else {
+				assert.False(t, summarizer.called)
+				assert.Equal(t, tt.wantCode, usageStatusErrorCode(t, rec))
+			}
+		})
 	}
 }

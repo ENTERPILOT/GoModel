@@ -11,6 +11,8 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/apiaccess"
 	"github.com/enterpilot/gomodel/internal/budget"
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/ratelimit"
@@ -168,15 +170,38 @@ func (h *Handler) UsageStatus(c *echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
-// usageStatusUserPath resolves the caller's effective user path. Managed keys
-// bind it via context; master-key and unsafe-mode callers may scope the
-// request with the configured user-path header. /v1/usage is not an
+// usageStatusUserPath resolves the caller's effective user path. Credentials
+// bound to a non-root subtree always report that subtree; unbound credentials
+// need admin access (or master-key / unsafe mode) and may scope the query with
+// the configured user-path header, defaulting to "/". /v1/usage is not an
 // ingress-managed route, so the header is read here instead of from a request
 // snapshot.
 func (h *Handler) usageStatusUserPath(c *echo.Context) (string, error) {
-	if userPath := core.UserPathFromContext(c.Request().Context()); userPath != "" {
+	ctx := c.Request().Context()
+	if scope := core.AccessScopeFromContext(ctx); !scope.Global() {
+		userPath, err := core.NormalizeUserPath(scope.UserPath)
+		if err != nil {
+			return "", core.NewInvalidRequestError("invalid user_path", err)
+		}
 		return userPath, nil
 	}
+	if userPath := core.UserPathFromContext(ctx); userPath != "" && userPath != "/" {
+		return userPath, nil
+	}
+
+	if core.GetAuthKeyID(ctx) != "" && !credentialHasAdminAccess(ctx) {
+		return "", core.NewPermissionError(
+			"this API key is not bound to a user_path; bind a user_path to the key or use an admin credential to read /v1/usage",
+		).WithCode("usage_scope_required")
+	}
+
+	identity, isExtensionIdentity := ext.AuthenticationFromContext(ctx)
+	if isExtensionIdentity && !identity.DashboardAccess {
+		return "", core.NewPermissionError(
+			"this identity is not bound to a user_path; bind a user_path or use an admin credential to read /v1/usage",
+		).WithCode("usage_scope_required")
+	}
+
 	headerName := h.userPathHeaderName
 	if headerName == "" {
 		headerName = core.UserPathHeader
@@ -186,9 +211,43 @@ func (h *Handler) usageStatusUserPath(c *echo.Context) (string, error) {
 		return "", core.NewInvalidRequestError("invalid "+headerName+" header", err)
 	}
 	if userPath == "" {
-		return "/", nil
+		userPath = "/"
+	}
+
+	if isExtensionIdentity && !extensionAdminGrantsCoverUsageStatus(identity.AdminAccess, userPath) {
+		return "", core.NewPermissionError(
+			"this identity does not have admin permission to read /v1/usage for " + userPath,
+		).WithCode("usage_scope_required")
 	}
 	return userPath, nil
+}
+
+func credentialHasAdminAccess(ctx context.Context) bool {
+	if unlimitedAPIAccess(ctx) {
+		return true
+	}
+	access, _ := credentialAPIAccess(ctx)
+	return apiaccess.Allows(access, apiaccess.Admin, "", "")
+}
+
+func extensionAdminGrantsCoverUsageStatus(access *ext.AdminAccess, targetPath string) bool {
+	if access == nil {
+		return true
+	}
+	for _, perm := range []ext.AdminPermission{
+		ext.AdminUsageRead,
+		ext.AdminBudgetsRead,
+		ext.AdminRateLimitsRead,
+	} {
+		grant, err := core.NormalizeUserPath(access.Grants[perm])
+		if err != nil || grant == "" {
+			return false
+		}
+		if !core.UserPathContains(grant, targetPath) {
+			return false
+		}
+	}
+	return true
 }
 
 // usageStatusWindow resolves the summary date window from the same query

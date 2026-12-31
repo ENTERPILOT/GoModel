@@ -111,7 +111,9 @@ console.log(usage);
 ## Whose usage you see
 
 - **Managed API key** — the key's bound `user_path` is used. No parameters
-  needed, and the key holder cannot read outside their own subtree.
+  needed, and the key holder cannot read outside their own subtree. A key
+  without a bound `user_path` needs `admin` access to query `/v1/usage` (and
+  may then pass `X-GoModel-User-Path`, defaulting to `/`).
 - **Master key (or unsafe mode)** — pass `X-GoModel-User-Path` to pick a path,
   or omit it to see `/` (everything):
 
@@ -282,4 +284,5 @@ hits, because a hit spends nothing and consumes no quota.
 | ------ | ---------------------------------------------------------------------- |
 | 400    | Malformed `start_date`/`end_date`/`days`, inverted range, a range beyond 365 days, or invalid user path |
 | 401    | Missing or invalid API key (when authentication is configured)          |
+| 403    | Unbound managed key without `admin` access (`usage_scope_required`), or API access denies `/v1/usage` |
 | 503    | The usage or budget store could not be read (`usage_status_failed`)     |

@@ -22,9 +22,11 @@ func newAdminGateServer(masterKey string) *Server {
 		Authenticator: mockAuthenticator{
 			enabled: true,
 			tokenToID: map[string]string{
-				"sk_gom_plain": "key-plain",
-				"sk_gom_admin": "key-admin",
+				"sk_gom_plain":  "key-plain",
+				"sk_gom_scoped": "key-scoped",
+				"sk_gom_admin":  "key-admin",
 			},
+			tokenPath:      map[string]string{"sk_gom_scoped": "/users/one"},
 			tokenDashboard: map[string]bool{"sk_gom_admin": true},
 		},
 	})
@@ -83,11 +85,16 @@ func TestAdminGate_AllowedCredentialsPass(t *testing.T) {
 func TestAdminGate_DoesNotCoverModelAndUsageRoutes(t *testing.T) {
 	srv := newAdminGateServer("master-key")
 
-	// /v1/usage stays open to every managed key regardless of dashboard
-	// access; only 401/403 would indicate the gate leaked onto the route.
-	status, _ := adminGateStatus(t, srv, "/v1/usage", "sk_gom_plain")
-	assert.NotEqual(t, http.StatusForbidden, status)
-	assert.NotEqual(t, http.StatusUnauthorized, status)
+	// /v1/usage stays open to scoped managed keys without dashboard access;
+	// unbound non-admin keys get usage_scope_required, never dashboard_access_denied.
+	status, _ := adminGateStatus(t, srv, "/v1/usage", "sk_gom_scoped")
+	assert.Equal(t, http.StatusOK, status)
+
+	status, body := adminGateStatus(t, srv, "/v1/usage", "sk_gom_plain")
+	assert.Equal(t, http.StatusForbidden, status)
+	errObj, ok := body["error"].(map[string]any)
+	require.True(t, ok, "error payload missing: %v", body)
+	assert.Equal(t, "usage_scope_required", errObj["code"])
 
 	status, _ = adminGateStatus(t, srv, "/v1/models", "sk_gom_plain")
 	assert.Equal(t, http.StatusOK, status)

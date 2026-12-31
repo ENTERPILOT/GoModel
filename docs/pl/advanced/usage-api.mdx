@@ -113,7 +113,9 @@ console.log(usage);
 
 - **Zarządzany klucz API** – używana jest `user_path` przypisana do klucza. Nie
   trzeba podawać żadnych parametrów, a posiadacz klucza nie może odczytać danych
-  spoza własnego poddrzewa.
+  spoza własnego poddrzewa. Klucz bez przypisanej `user_path` wymaga dostępu
+  `admin`, aby odpytać `/v1/usage` (może wtedy przekazać `X-GoModel-User-Path`,
+  domyślnie `/`).
 - **Master key (lub tryb unsafe)** – przekaż `X-GoModel-User-Path`, aby wybrać
   ścieżkę, albo go pomiń, aby zobaczyć `/` (wszystko):
 
@@ -287,4 +289,5 @@ cache hitów, bo hit nic nie kosztuje i nie zużywa limitu.
 | ------ | ---------------------------------------------------------------------- |
 | 400    | Niepoprawne `start_date`/`end_date`/`days`, odwrócony zakres, zakres dłuższy niż 365 dni lub nieprawidłowa ścieżka użytkownika |
 | 401    | Brak klucza API lub nieprawidłowy klucz (gdy skonfigurowano uwierzytelnianie) |
+| 403    | Nieprzypisany zarządzany klucz bez dostępu `admin` (`usage_scope_required`) albo dostęp API nie zezwala na `/v1/usage` |
 | 503    | Nie udało się odczytać magazynu użycia lub budżetów (`usage_status_failed`) |
