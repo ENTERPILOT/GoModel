@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/mcpgateway"
 )
@@ -662,4 +663,43 @@ func TestDeleteMCPVirtualServer(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+func TestUpsertMCPServer_RejectsIMDSAndNonPublicForRestrictedAdmin(t *testing.T) {
+	fake := newMCPAdminFake()
+	h := newMCPHandler(fake)
+
+	// Link-local / IMDS is always rejected with 400 and param="url".
+	for _, target := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[fe80::1]/mcp",
+		"http://0.0.0.0:8080/mcp",
+	} {
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/mcp-servers", `{"name":"imds","url":"`+target+`"}`)
+		require.NoError(t, h.UpsertMCPServer(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Equal(t, "url", errorParam(t, rec))
+	}
+
+	// Non-master admin (RestrictSecretReferences) cannot save loopback, RFC1918, or CGNAT URLs.
+	for _, target := range []string{
+		"http://127.0.0.1:8080/mcp",
+		"http://localhost:8080/mcp",
+		"http://[::1]:8080/mcp",
+		"http://10.0.0.5:8080/mcp",
+		"http://172.16.0.5:8080/mcp",
+		"http://192.168.1.5:8080/mcp",
+		"http://100.100.100.200/mcp",
+	} {
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/mcp-servers", `{"name":"priv","url":"`+target+`"}`)
+		c.SetRequest(c.Request().WithContext(config.RestrictSecretReferences(c.Request().Context())))
+		require.NoError(t, h.UpsertMCPServer(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code, "target %s: %s", target, rec.Body.String())
+		assert.Equal(t, "url", errorParam(t, rec))
+	}
+
+	// Master key (unrestricted context) can save internal / loopback MCP URLs.
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/mcp-servers", `{"name":"priv","url":"http://127.0.0.1:8080/mcp"}`)
+	require.NoError(t, h.UpsertMCPServer(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }

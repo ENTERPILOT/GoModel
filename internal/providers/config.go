@@ -26,6 +26,10 @@ type ProviderConfig struct {
 	// from the host (rather than from this configuration) to an endpoint a
 	// managed provider names.
 	Managed bool
+	// PublicOnly restricts this provider's outbound HTTP and proxy dials to
+	// globally routable public addresses, set when a non-master admin creates
+	// the credential or edits where it connects.
+	PublicOnly bool
 	// APIKey is the provider's primary credential: the first entry of APIKeys,
 	// or "" for keyless providers. Prefer APIKeys for anything that
 	// authenticates a request, so rotation is honoured.

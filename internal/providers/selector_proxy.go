@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/enterpilot/gomodel/ext"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
 // maxSelectedProxies bounds the transports a selectorTransport keeps, one per
@@ -39,6 +40,7 @@ type selectorTransport struct {
 	providerType string
 	keys         *Keyring
 	fallback     http.RoundTripper
+	guard        *httpclient.DialGuardPolicy
 
 	mu      sync.Mutex
 	clock   uint64
@@ -51,12 +53,17 @@ type selectedRoute struct {
 }
 
 func newSelectorTransport(selector ext.ProxySelector, provider, providerType string, keys *Keyring, fallback http.RoundTripper) *selectorTransport {
+	return newSelectorTransportWithGuard(selector, provider, providerType, keys, fallback, nil)
+}
+
+func newSelectorTransportWithGuard(selector ext.ProxySelector, provider, providerType string, keys *Keyring, fallback http.RoundTripper, guard *httpclient.DialGuardPolicy) *selectorTransport {
 	return &selectorTransport{
 		selector:     selector,
 		provider:     provider,
 		providerType: providerType,
 		keys:         keys,
 		fallback:     fallback,
+		guard:        guard,
 		byProxy:      make(map[string]*selectedRoute),
 	}
 }
@@ -80,7 +87,7 @@ func (t *selectorTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	return t.transportFor(proxy.String(), func() http.RoundTripper {
 		own := *proxy
-		return proxiedTransport(&own)
+		return proxiedTransport(&own, t.guard)
 	}).RoundTrip(req)
 }
 

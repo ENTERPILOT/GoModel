@@ -552,6 +552,10 @@ func (s *Service) persist(ctx context.Context, server *ManagedServer) error {
 	if err != nil {
 		return err
 	}
+	if err := ValidateServerDestination(ctx, previous, server); err != nil {
+		s.releaseSecrets(ctx, server.Name, written, kept)
+		return err
+	}
 	if _, _, err := s.resolveServer(ctx, *server); err != nil {
 		// Nothing was stored, so whatever the stored row holds stays.
 		s.releaseSecrets(ctx, server.Name, written, kept)

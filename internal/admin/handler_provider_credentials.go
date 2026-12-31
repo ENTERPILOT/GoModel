@@ -275,11 +275,15 @@ func (h *Handler) UpsertProviderCredential(c *echo.Context) error {
 	h.mutationMu.Lock()
 	defer h.mutationMu.Unlock()
 
-	cred, kept, err := h.buildProviderCredentialUpsert(c.Request().Context(), name, req)
+	cred, current, kept, err := h.buildProviderCredentialUpsert(c.Request().Context(), name, req)
 	if err != nil {
 		return handleError(c, err)
 	}
-	if err := h.providerCredentials.Upsert(config.WithKeptSecrets(c.Request().Context(), kept...), cred); err != nil {
+	upsertCtx := config.WithKeptSecrets(c.Request().Context(), kept...)
+	if err := providers.ValidateCredentialUpsert(upsertCtx, current, &cred, h.providerCredentialSchema(cred.Type)); err != nil {
+		return handleError(c, providerCredentialWriteError(err))
+	}
+	if err := h.providerCredentials.Upsert(upsertCtx, cred); err != nil {
 		return handleError(c, providerCredentialWriteError(err))
 	}
 
@@ -319,37 +323,46 @@ func (h *Handler) DeleteProviderCredential(c *echo.Context) error {
 // edit. It also returns the secret values that were resolved that way: the
 // caller did not supply them, so the save may not repoint the credential
 // (config.WithKeptSecrets).
-func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string, req upsertProviderCredentialRequest) (providers.ManagedProviderCredential, []string, error) {
+func (h *Handler) providerCredentialSchema(providerType string) providers.CredentialSchema {
+	for _, schema := range h.providerCredentials.CredentialSchemas() {
+		if strings.EqualFold(schema.Type, providerType) {
+			return schema
+		}
+	}
+	return providers.CredentialSchema{Type: providerType}
+}
+
+func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string, req upsertProviderCredentialRequest) (providers.ManagedProviderCredential, *providers.ManagedProviderCredential, []string, error) {
 	if len(req.RemovedAPIKeyProxyURLs) > 0 {
-		return providers.ManagedProviderCredential{}, nil, core.NewInvalidRequestError("api_key_proxy_urls was replaced by proxy_url; send the proxy of each API key as an array there", nil).
+		return providers.ManagedProviderCredential{}, nil, nil, core.NewInvalidRequestError("api_key_proxy_urls was replaced by proxy_url; send the proxy of each API key as an array there", nil).
 			WithParam("api_key_proxy_urls")
 	}
 	current, err := h.providerCredentials.Get(ctx, name)
 	if err != nil && !errors.Is(err, providers.ErrCredentialNotFound) {
-		return providers.ManagedProviderCredential{}, nil, providerCredentialWriteError(err)
+		return providers.ManagedProviderCredential{}, nil, nil, providerCredentialWriteError(err)
 	}
 
 	apiKeys, kept, err := mergeRedactedAPIKeys(req.APIKeys, currentAPIKeys(current))
 	if err != nil {
-		return providers.ManagedProviderCredential{}, nil, err
+		return providers.ManagedProviderCredential{}, nil, nil, err
 	}
 	serviceAccountJSON, err := mergeRedactedValue(providers.CredentialFieldServiceAccountJSON, req.ServiceAccountJSON, currentField(current, func(c providers.ManagedProviderCredential) string { return c.ServiceAccountJSON }))
 	if err != nil {
-		return providers.ManagedProviderCredential{}, nil, err
+		return providers.ManagedProviderCredential{}, nil, nil, err
 	}
 	if isRedactedCredentialValue(req.ServiceAccountJSON) {
 		kept = append(kept, serviceAccountJSON)
 	}
 	serviceAccountJSONBase64, err := mergeRedactedValue(providers.CredentialFieldServiceAccountJSONBase64, req.ServiceAccountJSONBase64, currentField(current, func(c providers.ManagedProviderCredential) string { return c.ServiceAccountJSONBase64 }))
 	if err != nil {
-		return providers.ManagedProviderCredential{}, nil, err
+		return providers.ManagedProviderCredential{}, nil, nil, err
 	}
 	if isRedactedCredentialValue(req.ServiceAccountJSONBase64) {
 		kept = append(kept, serviceAccountJSONBase64)
 	}
 	proxy, keptProxies, err := mergeRedactedProxy(req.ProxyURL, req.APIKeys, current)
 	if err != nil {
-		return providers.ManagedProviderCredential{}, nil, err
+		return providers.ManagedProviderCredential{}, nil, nil, err
 	}
 	kept = append(kept, keptProxies...)
 
@@ -392,7 +405,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 			cred.Billable = current.Billable
 		}
 	}
-	return cred, kept, nil
+	return cred, current, kept, nil
 }
 
 func currentAPIKeys(current *providers.ManagedProviderCredential) []string {

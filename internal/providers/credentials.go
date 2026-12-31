@@ -74,6 +74,11 @@ type ManagedProviderCredential struct {
 	// the configuration.
 	Enabled bool
 
+	// PublicOnly restricts this provider's outbound HTTP and proxy dials to
+	// public addresses, set when a non-master admin creates the row or edits
+	// its connection endpoints.
+	PublicOnly bool
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -567,6 +572,7 @@ func (s *CredentialsService) apply(ctx context.Context, cred ManagedProviderCred
 	if err := config.CheckSecretDestinations(ctx, CredentialSecretEntity, cred.Name, credentialDestinations(previous, &cred), credentialSecretValues(&cred)); err != nil {
 		return err
 	}
+	cred.PublicOnly = credentialPublicOnly(ctx, previous, &cred)
 	kept := credentialSecretValues(previous)
 	written, err := s.storeCredentialSecrets(ctx, &cred, kept)
 	if err != nil {
@@ -710,6 +716,9 @@ func (s *CredentialsService) buildCredential(ctx context.Context, cred ManagedPr
 	if err := validateCredential(resolved, schema); err != nil {
 		return builtCredential{}, err
 	}
+	if err := validateCredentialDestinations(ctx, resolved, schema, cred.PublicOnly); err != nil {
+		return builtCredential{}, err
+	}
 	if !cred.Enabled {
 		return builtCredential{}, nil
 	}
@@ -808,6 +817,7 @@ func (s *CredentialsService) providerConfig(stored, resolved ManagedProviderCred
 	cfg := buildProviderConfig(rawCfg, s.resilience)
 	cfg.Name = name
 	cfg.Managed = true
+	cfg.PublicOnly = stored.PublicOnly
 	return cfg, nil
 }
 

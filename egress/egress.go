@@ -1,12 +1,12 @@
 // Package egress carries the dial hook a distribution installs to police the
 // connections GoModel opens directly.
 //
-// HTTP clients are steered by the standard proxy variables, so a
-// distribution that wants to see every outbound HTTP request only has to set
-// HTTP_PROXY. The database, cache, and vector store clients speak their own
-// protocols over raw TCP and read no such variable: without a hook they
-// connect wherever their URL points, whatever policy the distribution
-// believes it is enforcing. This package is that hook.
+// HTTP clients route direct connections through this hook when one is
+// installed and otherwise keep their own dialer timeouts and proxy settings.
+// The database, cache, and vector store clients speak their own protocols over
+// raw TCP and read no proxy variable: without a hook they connect wherever
+// their URL points, whatever policy the distribution believes it is enforcing.
+// This package is that hook.
 //
 // It is process-wide on purpose, matching the proxy variables it
 // complements: the clients live behind several layers of construction, and a
@@ -76,6 +76,21 @@ func DialContext(ctx context.Context, network, address string) (net.Conn, error)
 		return (*dial)(ctx, network, address)
 	}
 	return defaultDial(ctx, network, address)
+}
+
+// DialWith returns a DialFunc that routes through the installed hook when one
+// is present, and calls fallback otherwise so callers keep their own dialer
+// timeouts and keep-alive settings when no hook is installed.
+func DialWith(fallback DialFunc) DialFunc {
+	if fallback == nil {
+		return DialContext
+	}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dial := installed.Load(); dial != nil {
+			return (*dial)(ctx, network, address)
+		}
+		return fallback(ctx, network, address)
+	}
 }
 
 // Lookup resolves host for a client that resolves names itself before it

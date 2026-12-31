@@ -92,3 +92,35 @@ func TestLookupFollowsTheHookAtCallTime(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"db.internal"}, got, "a hook installed later must still see the hostname")
 }
+
+func TestDialWithUsesHookWhenInstalledAndFallbackOtherwise(t *testing.T) {
+	var fallbackCalls, hookCalls int
+	errFallback := errors.New("fallback dialer used")
+	errHook := errors.New("egress hook used")
+
+	dial := DialWith(func(_ context.Context, _, _ string) (net.Conn, error) {
+		fallbackCalls++
+		return nil, errFallback
+	})
+
+	_, err := dial(context.Background(), "tcp", "api.example.com:443")
+	require.ErrorIs(t, err, errFallback)
+	assert.Equal(t, 1, fallbackCalls)
+
+	hook, err := Install(func(_ context.Context, _, _ string) (net.Conn, error) {
+		hookCalls++
+		return nil, errHook
+	})
+	require.NoError(t, err)
+	t.Cleanup(hook.Uninstall)
+
+	_, err = dial(context.Background(), "tcp", "api.example.com:443")
+	require.ErrorIs(t, err, errHook)
+	assert.Equal(t, 1, fallbackCalls)
+	assert.Equal(t, 1, hookCalls)
+
+	hook.Uninstall()
+	_, err = dial(context.Background(), "tcp", "api.example.com:443")
+	require.ErrorIs(t, err, errFallback)
+	assert.Equal(t, 2, fallbackCalls)
+}

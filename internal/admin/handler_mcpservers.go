@@ -152,11 +152,15 @@ func (h *Handler) UpsertMCPServer(c *echo.Context) error {
 		}
 	}
 
-	server, kept, err := h.buildMCPServerUpsert(c.Request().Context(), slug, displayName, req)
+	server, current, kept, err := h.buildMCPServerUpsert(c.Request().Context(), slug, displayName, req)
 	if err != nil {
 		return handleError(c, err)
 	}
-	if err := h.mcpServers.Upsert(config.WithKeptSecrets(c.Request().Context(), kept...), server); err != nil {
+	upsertCtx := config.WithKeptSecrets(c.Request().Context(), kept...)
+	if err := mcpgateway.ValidateServerUpsert(upsertCtx, current, &server); err != nil {
+		return handleError(c, mcpServerWriteError(err))
+	}
+	if err := h.mcpServers.Upsert(upsertCtx, server); err != nil {
 		if errors.Is(err, mcpgateway.ErrVirtualNameTaken) {
 			// The server was deleted while this edit was in flight.
 			return handleError(c, core.NewInvalidRequestError(err.Error(), err))
@@ -257,15 +261,15 @@ func (h *Handler) MCPServerCatalog(c *echo.Context) error {
 // resolving "***" header placeholders against the stored row. It also returns
 // the header values resolved that way: the caller did not supply them, so the
 // save may not repoint the server (config.WithKeptSecrets).
-func (h *Handler) buildMCPServerUpsert(ctx context.Context, slug, displayName string, req upsertMCPServerRequest) (mcpgateway.ManagedServer, []string, error) {
+func (h *Handler) buildMCPServerUpsert(ctx context.Context, slug, displayName string, req upsertMCPServerRequest) (mcpgateway.ManagedServer, *mcpgateway.ManagedServer, []string, error) {
 	current, err := h.mcpServers.GetManaged(ctx, slug)
 	if err != nil && !errors.Is(err, mcpgateway.ErrNotFound) {
-		return mcpgateway.ManagedServer{}, nil, mcpServerWriteError(err)
+		return mcpgateway.ManagedServer{}, nil, nil, mcpServerWriteError(err)
 	}
 
 	headers, err := mergeRedactedMCPHeaders(req.Headers, current)
 	if err != nil {
-		return mcpgateway.ManagedServer{}, nil, err
+		return mcpgateway.ManagedServer{}, nil, nil, err
 	}
 	var kept []string
 	for name, value := range req.Headers {
@@ -299,9 +303,13 @@ func (h *Handler) buildMCPServerUpsert(ctx context.Context, slug, displayName st
 		server.CreatedAt = current.CreatedAt
 	}
 	if err := server.Validate(); err != nil {
-		return mcpgateway.ManagedServer{}, nil, core.NewInvalidRequestError(err.Error(), err)
+		invalid := core.NewInvalidRequestError(err.Error(), err)
+		if mcpgateway.IsValidationError(err) {
+			invalid = invalid.WithParam("url")
+		}
+		return mcpgateway.ManagedServer{}, nil, nil, invalid
 	}
-	return server, kept, nil
+	return server, current, kept, nil
 }
 
 // mergeRedactedMCPHeaders resolves "***" placeholders to the stored header
@@ -407,6 +415,9 @@ func mcpServerWriteError(err error) error {
 	}
 	if _, ok := errors.AsType[*config.SecretError](err); ok {
 		return core.NewInvalidRequestError(err.Error(), err).WithParam("headers")
+	}
+	if mcpgateway.IsValidationError(err) {
+		return core.NewInvalidRequestError(err.Error(), err).WithParam("url")
 	}
 	return core.NewProviderError("mcp_servers", http.StatusBadGateway, err.Error(), err)
 }

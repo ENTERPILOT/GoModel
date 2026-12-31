@@ -34,6 +34,33 @@ func serverDestinations(previous, server *ManagedServer) []config.SecretDestinat
 	return []config.SecretDestination{{Field: "url", Stored: previous.URL, Saved: server.URL}}
 }
 
+// ValidateServerUpsert checks destination restrictions and URL reachability
+// policy for an admin upsert before persistence.
+func ValidateServerUpsert(ctx context.Context, previous *ManagedServer, server *ManagedServer) error {
+	if err := config.CheckSecretDestinations(ctx, ServerSecretEntity, server.Name, serverDestinations(previous, server), headerValues(server)); err != nil {
+		return err
+	}
+	if config.SecretReferencesRestricted(ctx) && hasAddedSecretReference(headerValues(previous), headerValues(server)) {
+		return nil
+	}
+	return ValidateServerDestination(ctx, previous, server)
+}
+
+func hasAddedSecretReference(previous, saved []string) bool {
+	probe := config.NewSecrets()
+	key := config.SecretKey{Entity: ServerSecretEntity, ID: "probe", Field: "value"}
+	restrictedCtx := config.RestrictSecretReferences(context.Background())
+	for _, value := range saved {
+		if !config.HasSecretReference(value) {
+			continue
+		}
+		if _, err := probe.StoreSecret(restrictedCtx, key, value, previous); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveServer converts a stored row into the spec the upstream runs with,
 // header references resolved, and returns the resolution to record once the
 // spec is applied. Errors are *config.SecretError values naming the header.

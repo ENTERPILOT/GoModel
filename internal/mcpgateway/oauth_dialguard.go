@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/enterpilot/gomodel/egress"
 	"github.com/enterpilot/gomodel/internal/httpclient"
 )
 
@@ -76,17 +77,25 @@ const (
 // such as the gateway's and never covers token requests, so the check lives
 // here.
 func oauthHTTPClient(base *http.Client, serverURL string) *http.Client {
+	return oauthHTTPClientWithPolicy(base, serverURL, false)
+}
+
+func oauthHTTPClientWithPolicy(base *http.Client, serverURL string, publicOnly bool) *http.Client {
 	if base == nil {
 		base = http.DefaultClient
 	}
 	var host string
-	if parsed, err := url.Parse(serverURL); err == nil {
-		host = parsed.Hostname()
+	zone := func() serverZone { return zonePublic }
+	if !publicOnly {
+		if parsed, err := url.Parse(serverURL); err == nil {
+			host = parsed.Hostname()
+		}
+		zone = serverZoneOnce(host)
 	}
 	clone := *base
 	clone.Transport = &oauthGuardTransport{
 		base:  base,
-		guard: &oauthDialGuard{serverHost: host, zone: serverZoneOnce(host)},
+		guard: &oauthDialGuard{serverHost: host, zone: zone},
 	}
 	return &clone
 }
@@ -217,10 +226,10 @@ type oauthDialGuard struct {
 // link-local addresses, cloud metadata endpoints among them, are refused for
 // every host.
 func (g *oauthDialGuard) allowed(ip netip.Addr, trusted bool) bool {
-	ip = ip.Unmap()
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+	if httpclient.IsAlwaysBlockedIP(ip) {
 		return false
 	}
+	ip = ip.WithZone("").Unmap()
 	if trusted {
 		return true
 	}
@@ -260,6 +269,20 @@ func (g *oauthDialGuard) dial(ctx context.Context, network, address string) (net
 	}
 	_, viaProxy := g.proxies.Load(strings.ToLower(address))
 	trusted := viaProxy || g.ownHost(host)
+	if egress.Installed() {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if !g.allowed(ip, trusted) {
+				return nil, refusedAddress(host, ip)
+			}
+		} else if ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host); err == nil {
+			for _, ip := range ips {
+				if !g.allowed(ip, trusted) {
+					return nil, refusedAddress(host, ip)
+				}
+			}
+		}
+		return egress.DialContext(ctx, network, address)
+	}
 	dialer := &net.Dialer{Timeout: oauthDialDefaults.DialTimeout, KeepAlive: oauthDialDefaults.KeepAlive}
 	dialer.Control = func(_, resolved string, _ syscall.RawConn) error {
 		addr, err := netip.ParseAddrPort(resolved)

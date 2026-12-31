@@ -43,15 +43,42 @@ func providerHTTPClient(cfg ProviderConfig, selector ext.ProxySelector, keys *Ke
 			return nil, fmt.Errorf("invalid proxy_url: %w", err)
 		}
 		clientCfg.Proxy = http.ProxyURL(proxy)
-	case selector == nil && keyProxies == nil:
+		if cfg.Managed {
+			clientCfg.DialGuard = &httpclient.DialGuardPolicy{
+				PublicOnly: cfg.PublicOnly,
+				TrustProxy: !cfg.PublicOnly,
+			}
+		}
+	case selector == nil && keyProxies == nil && !cfg.Managed:
 		return nil, nil
+	default:
+		if cfg.Managed {
+			clientCfg.DialGuard = &httpclient.DialGuardPolicy{
+				PublicOnly: cfg.PublicOnly,
+				TrustProxy: true,
+			}
+		}
 	}
 	client := httpclient.NewHTTPClient(&clientCfg)
 	if cfg.ProxyURL == "" && selector != nil {
-		client.Transport = newSelectorTransport(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, client.Transport)
+		var selectorGuard *httpclient.DialGuardPolicy
+		if cfg.Managed {
+			selectorGuard = &httpclient.DialGuardPolicy{
+				PublicOnly: cfg.PublicOnly,
+				TrustProxy: true,
+			}
+		}
+		client.Transport = newSelectorTransportWithGuard(selector, strings.TrimSpace(cfg.Name), cfg.Type, keys, client.Transport, selectorGuard)
 	}
 	if keyProxies != nil {
-		client.Transport = newKeyProxyTransport(keys, keyProxies, client.Transport)
+		var keyGuard *httpclient.DialGuardPolicy
+		if cfg.Managed {
+			keyGuard = &httpclient.DialGuardPolicy{
+				PublicOnly: cfg.PublicOnly,
+				TrustProxy: !cfg.PublicOnly,
+			}
+		}
+		client.Transport = newKeyProxyTransportWithGuard(keys, keyProxies, client.Transport, keyGuard)
 	}
 	return client, nil
 }
@@ -82,9 +109,10 @@ var errUnplacedKey = errors.New("the request's credential is not one of the prov
 
 // proxiedTransport builds a transport, with a connection pool of its own,
 // that sends every request through proxy.
-func proxiedTransport(proxy *url.URL) http.RoundTripper {
+func proxiedTransport(proxy *url.URL, guard *httpclient.DialGuardPolicy) http.RoundTripper {
 	cfg := httpclient.DefaultConfig()
 	cfg.Proxy = http.ProxyURL(proxy)
+	cfg.DialGuard = guard
 	return httpclient.NewHTTPClient(&cfg).Transport
 }
 
@@ -112,6 +140,10 @@ type keyProxyTransport struct {
 }
 
 func newKeyProxyTransport(keys *Keyring, proxies []*url.URL, route http.RoundTripper) *keyProxyTransport {
+	return newKeyProxyTransportWithGuard(keys, proxies, route, nil)
+}
+
+func newKeyProxyTransportWithGuard(keys *Keyring, proxies []*url.URL, route http.RoundTripper, guard *httpclient.DialGuardPolicy) *keyProxyTransport {
 	t := &keyProxyTransport{keys: keys, route: route, proxied: make([]http.RoundTripper, len(proxies))}
 	byProxy := make(map[string]http.RoundTripper, len(proxies))
 	for i, proxy := range proxies {
@@ -120,7 +152,7 @@ func newKeyProxyTransport(keys *Keyring, proxies []*url.URL, route http.RoundTri
 		}
 		id := proxy.String()
 		if byProxy[id] == nil {
-			byProxy[id] = proxiedTransport(proxy)
+			byProxy[id] = proxiedTransport(proxy, guard)
 		}
 		t.proxied[i] = byProxy[id]
 	}

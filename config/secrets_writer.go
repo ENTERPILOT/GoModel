@@ -86,7 +86,10 @@ func RestrictSecretReferences(ctx context.Context) context.Context {
 	return context.WithValue(ctx, secretReferencesRestrictedKey{}, true)
 }
 
-func secretReferencesRestricted(ctx context.Context) bool {
+// SecretReferencesRestricted reports whether ctx restricts secret references
+// to those an entity already holds (any admin credential below the master key
+// when a master key is configured).
+func SecretReferencesRestricted(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
@@ -117,7 +120,7 @@ func (s *Secrets) StoreSecret(ctx context.Context, key SecretKey, value string, 
 	w := s.secretWriter()
 	if references := secretReferences(value); len(references) > 0 {
 		heldReferences := secretReferenceSet(held)
-		restricted := secretReferencesRestricted(ctx)
+		restricted := SecretReferencesRestricted(ctx)
 		for _, reference := range references {
 			if _, ok := heldReferences[reference]; ok {
 				continue

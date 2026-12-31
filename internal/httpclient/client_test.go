@@ -1,16 +1,22 @@
 package httpclient
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/enterpilot/gomodel/egress"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -354,4 +360,70 @@ func TestNewHTTPClientStopsAfterTenRedirects(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 	}
 	require.ErrorContains(t, err, "stopped after 10 redirects")
+}
+
+func TestNewHTTPClientHonorsEgressHookAndRestoresConfiguredDialer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	cfg := DefaultConfig()
+	cfg.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	cfg.DialTimeout = 25 * time.Millisecond
+	cfg.KeepAlive = 15 * time.Second
+	// Built before egress.Install so we also verify existing clients pick up a
+	// hook installed later and drop back to their own dialer once uninstalled.
+	client := NewHTTPClient(&cfg)
+
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+	errAirGap := errors.New("blocked by egress policy")
+	var mu sync.Mutex
+	var dialed []string
+	hook, err := egress.Install(func(_ context.Context, _, addr string) (net.Conn, error) {
+		mu.Lock()
+		dialed = append(dialed, addr)
+		mu.Unlock()
+		return nil, errAirGap
+	})
+	require.NoError(t, err)
+	t.Cleanup(hook.Uninstall)
+
+	// Close pooled connections so the next request must dial again.
+	client.CloseIdleConnections()
+
+	_, err = client.Get("http://api.example.invalid/v1/models")
+	require.ErrorIs(t, err, errAirGap)
+	mu.Lock()
+	assert.Equal(t, []string{"api.example.invalid:80"}, dialed)
+	mu.Unlock()
+
+	// Uninstalling restores the client's configured fallback dialer (including
+	// its custom DialTimeout).
+	hook.Uninstall()
+	resp, err = client.Get(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	// Verify the fallback dialer honors cfg.DialTimeout (25ms) against an
+	// unaccepted blackhole listener/context rather than waiting 30s.
+	transport := underlyingTransport(t, client)
+	start := time.Now()
+	// 192.0.2.1 (TEST-NET-1) or a cancelled/unroutable dial bounded by DialTimeout:
+	// use a short parent context exceeding 25ms so only DialTimeout fires first
+	// when packets are dropped; if the network rejects immediately with ECONNREFUSED/ENETUNREACH,
+	// elapsed is still well below the 30s default.
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	conn, dialErr := transport.DialContext(ctx, "tcp", "192.0.2.1:81")
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if dialErr != nil {
+		assert.Less(t, time.Since(start), 400*time.Millisecond, "fallback dialer should respect configured 25ms DialTimeout")
+	}
 }
