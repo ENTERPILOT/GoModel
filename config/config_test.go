@@ -184,6 +184,7 @@ func TestBuildDefaultConfig(t *testing.T) {
 	assert.False(t, cfg.Guardrails.EnableForBatchProcessing)
 	assert.Equal(t, FailoverModeManual, cfg.Failover.DefaultMode)
 	assert.True(t, cfg.Failover.Enabled)
+	assert.True(t, cfg.Cache.Response.PartitionByUserPath)
 	assert.Nil(t, cfg.Cache.Response.Simple)
 	assert.Nil(t, cfg.Cache.Response.Semantic)
 
@@ -1743,19 +1744,28 @@ func TestLoad_ResponseSimpleOptInViaEnvWithoutYAML(t *testing.T) {
 func TestLoad_ResponseCachePartitionByUserPath(t *testing.T) {
 	const yamlOn = "cache:\n  response:\n    partition_by_user_path: true\n"
 	const yamlOff = "cache:\n  response:\n    partition_by_user_path: false\n"
+	const yamlSimpleWithoutPartition = "cache:\n  response:\n    simple:\n      redis:\n        url: redis://localhost:6379\n"
+	const yamlSemanticWithoutPartition = "cache:\n  response:\n    semantic:\n      embedder:\n        provider: openai\n      vector_store:\n        type: qdrant\n        qdrant:\n          url: http://localhost:6333\n          collection: gomodel_semantic\n"
 	tests := []struct {
-		name string
-		yaml string
-		env  string
-		want bool
+		name         string
+		yaml         string
+		env          string
+		setEnv       bool
+		want         bool
+		wantSimple   bool
+		wantSemantic bool
 	}{
-		{name: "default is off"},
+		{name: "default is on", want: true},
+		{name: "default stays on when simple block omits partition_by_user_path", yaml: yamlSimpleWithoutPartition, want: true, wantSimple: true},
+		{name: "default stays on when semantic block omits partition_by_user_path", yaml: yamlSemanticWithoutPartition, want: true, wantSemantic: true},
 		{name: "yaml enables", yaml: yamlOn, want: true},
-		{name: "yaml disables", yaml: yamlOff},
-		{name: "env enables", env: "true", want: true},
-		{name: "env overrides yaml off", yaml: yamlOff, env: "true", want: true},
-		{name: "env overrides yaml on", yaml: yamlOn, env: "false"},
-		{name: "empty env keeps yaml", yaml: yamlOn, env: "", want: true},
+		{name: "yaml disables", yaml: yamlOff, want: false},
+		{name: "env disables default", env: "false", setEnv: true, want: false},
+		{name: "env enables", env: "true", setEnv: true, want: true},
+		{name: "env overrides yaml off", yaml: yamlOff, env: "true", setEnv: true, want: true},
+		{name: "env overrides yaml on", yaml: yamlOn, env: "false", setEnv: true, want: false},
+		{name: "empty env keeps yaml on", yaml: yamlOn, env: "", setEnv: true, want: true},
+		{name: "empty env keeps yaml off", yaml: yamlOff, env: "", setEnv: true, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1764,34 +1774,62 @@ func TestLoad_ResponseCachePartitionByUserPath(t *testing.T) {
 				if tt.yaml != "" {
 					writeConfigYAML(t, dir, tt.yaml)
 				}
-				t.Setenv("RESPONSE_CACHE_PARTITION_BY_USER_PATH", tt.env)
+				if tt.setEnv {
+					t.Setenv("RESPONSE_CACHE_PARTITION_BY_USER_PATH", tt.env)
+				}
 
 				result, err := Load()
 				require.NoError(t, err)
 
 				response := result.Config.Cache.Response
 				assert.Equal(t, tt.want, response.PartitionByUserPath)
-				assert.Nil(t, response.Simple, "the setting must not enable the exact cache")
-				assert.Nil(t, response.Semantic, "the setting must not enable the semantic cache")
+				if tt.wantSimple {
+					assert.NotNil(t, response.Simple)
+				} else {
+					assert.Nil(t, response.Simple, "the setting must not enable the exact cache")
+				}
+				if tt.wantSemantic {
+					assert.NotNil(t, response.Semantic)
+				} else {
+					assert.Nil(t, response.Semantic, "the setting must not enable the semantic cache")
+				}
 			})
 		})
 	}
 }
 
 func TestLoad_ResponseCachePartitionSurvivesDisabledLayers(t *testing.T) {
-	clearAllConfigEnvVars(t)
-	withTempDir(t, func(_ string) {
-		t.Setenv("RESPONSE_CACHE_PARTITION_BY_USER_PATH", "true")
-		t.Setenv("RESPONSE_CACHE_SIMPLE_ENABLED", "true")
-		t.Setenv("SEMANTIC_CACHE_ENABLED", "false")
+	t.Run("default true survives env layer toggles", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(_ string) {
+			t.Setenv("RESPONSE_CACHE_SIMPLE_ENABLED", "true")
+			t.Setenv("SEMANTIC_CACHE_ENABLED", "false")
 
-		result, err := Load()
-		require.NoError(t, err)
+			result, err := Load()
+			require.NoError(t, err)
 
-		response := result.Config.Cache.Response
-		assert.True(t, response.PartitionByUserPath)
-		assert.NotNil(t, response.Simple)
-		assert.Nil(t, response.Semantic)
+			response := result.Config.Cache.Response
+			assert.True(t, response.PartitionByUserPath)
+			assert.NotNil(t, response.Simple)
+			assert.Nil(t, response.Semantic)
+		})
+	})
+
+	t.Run("explicit false survives env layer toggles", func(t *testing.T) {
+		clearAllConfigEnvVars(t)
+		withTempDir(t, func(_ string) {
+			t.Setenv("RESPONSE_CACHE_PARTITION_BY_USER_PATH", "false")
+			t.Setenv("RESPONSE_CACHE_SIMPLE_ENABLED", "true")
+			t.Setenv("SEMANTIC_CACHE_ENABLED", "false")
+
+			result, err := Load()
+			require.NoError(t, err)
+
+			response := result.Config.Cache.Response
+			assert.False(t, response.PartitionByUserPath)
+			assert.NotNil(t, response.Simple)
+			assert.Nil(t, response.Semantic)
+		})
 	})
 }
 

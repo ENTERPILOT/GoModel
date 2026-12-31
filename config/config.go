@@ -182,7 +182,9 @@ func buildDefaultConfig() *Config {
 				Local: nil,
 				Redis: nil,
 			},
-			Response: ResponseCacheConfig{},
+			Response: ResponseCacheConfig{
+				PartitionByUserPath: true,
+			},
 		},
 		Storage: StorageConfig{
 			Type: "sqlite",
