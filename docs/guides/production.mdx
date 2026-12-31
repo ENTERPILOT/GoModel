@@ -752,11 +752,11 @@ volumes:
 
 ### Linux systemd service
 
-Install the `gomodel` binary to `/usr/local/bin/gomodel` (for example with `curl -fsSL https://gomodel.enterpilot.io/install.sh | sh`), create the system user and directories, then install the unit file:
+Install the `gomodel` binary to `/usr/local/bin/gomodel` (for example with `curl -fsSL https://gomodel.enterpilot.io/install.sh | sudo env GOMODEL_INSTALL_DIR=/usr/local/bin sh`), create the system user and directories, then install the unit file:
 
 ```bash
-sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gomodel
-sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /etc/gomodel
+sudo useradd --system --user-group --home-dir /var/lib/gomodel --no-create-home --shell /usr/sbin/nologin gomodel
+sudo install -d -o gomodel -g gomodel -m 750 /var/lib/gomodel /var/cache/gomodel /etc/gomodel
 ```
 
 ```ini /etc/systemd/system/gomodel.service
@@ -779,7 +779,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Create `/etc/gomodel/gomodel.env` (`chmod 600`, owned by `gomodel`) with `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, and your provider keys, then enable and start the service:
+Create `/etc/gomodel/gomodel.env` (`chmod 600`, owned by `gomodel`) with `GOMODEL_MASTER_KEY`, `SQLITE_PATH=/var/lib/gomodel/gomodel.db`, `PID_FILE=/var/lib/gomodel/gomodel.pid`, `MEDIA_STORAGE_PATH=/var/lib/gomodel/media`, `GOMODEL_CACHE_DIR=/var/cache/gomodel`, and your provider keys, then enable and start the service:
 
 ```bash
 sudo systemctl daemon-reload
