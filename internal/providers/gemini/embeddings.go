@@ -68,6 +68,11 @@ func (p *Provider) nativeEmbeddings(ctx context.Context, req *core.EmbeddingRequ
 		body.Requests = append(body.Requests, request)
 	}
 
+	if len(body.Requests) > maxNativeEmbedBatchSize {
+		// Each batch has a different body and must not reuse the caller's Idempotency-Key.
+		ctx = core.WithIdempotencyKey(ctx, "")
+	}
+
 	var embeddings []geminiEmbeddingValues
 	var usage geminiUsageMetadata
 	for start := 0; start < len(body.Requests); start += maxNativeEmbedBatchSize {

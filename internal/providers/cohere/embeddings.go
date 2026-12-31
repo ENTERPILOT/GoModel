@@ -25,6 +25,10 @@ func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (
 	base64Format := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
 	var merged embedResponse
 	texts := upstreamReq.Texts
+	if len(texts) > maxEmbedBatchSize {
+		// Each batch has a different body and must not reuse the caller's Idempotency-Key.
+		ctx = core.WithIdempotencyKey(ctx, "")
+	}
 	for start := 0; ; start += maxEmbedBatchSize {
 		end := min(start+maxEmbedBatchSize, len(texts))
 		batch := *upstreamReq
