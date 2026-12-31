@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/goccy/go-json"
 
@@ -52,6 +53,12 @@ type CompatibleProviderConfig struct {
 	// (core.NarrowToAllowedTools), so an upstream that ignores or rejects the
 	// unknown choice type cannot call a tool outside it.
 	ForwardAllowedTools bool
+	// SanitizeMoonshotTools adapts tool parameter schemas to Moonshot Flavored
+	// JSON Schema before forwarding Chat Completions and Responses requests.
+	// When false, adaptation still activates automatically whenever BaseURL
+	// targets a Moonshot or Kimi host (moonshot.ai, moonshot.cn, kimi.ai,
+	// kimi.com).
+	SanitizeMoonshotTools bool
 }
 
 // CompatibleProvider is the single transport engine for every
@@ -88,24 +95,28 @@ type CompatibleProvider struct {
 	// configured instance name when the factory supplied one (so two
 	// instances of one type stay distinguishable), the provider type
 	// otherwise.
-	providerName          string
-	requestMutator        RequestMutator
-	adaptChatRequest      func(*core.ChatRequest) (*core.ChatRequest, error)
-	chatRequestHeaders    func(context.Context, *core.ChatRequest) http.Header
-	normalizeChatResponse func([]byte) []byte
-	forwardAllowedTools   bool
+	providerName                string
+	requestMutator              RequestMutator
+	adaptChatRequest            func(*core.ChatRequest) (*core.ChatRequest, error)
+	chatRequestHeaders          func(context.Context, *core.ChatRequest) http.Header
+	normalizeChatResponse       func([]byte) []byte
+	forwardAllowedTools         bool
+	alwaysSanitizeMoonshotTools bool
+	moonshotHostTools           atomic.Bool
 }
 
 func NewCompatibleProvider(apiKey string, opts providers.ProviderOptions, cfg CompatibleProviderConfig) *CompatibleProvider {
 	p := &CompatibleProvider{
-		keys:                  opts.Keyring(apiKey),
-		providerName:          opts.ClientName(cfg.ProviderName),
-		requestMutator:        cfg.RequestMutator,
-		adaptChatRequest:      cfg.AdaptChatRequest,
-		chatRequestHeaders:    cfg.ChatRequestHeaders,
-		normalizeChatResponse: cfg.NormalizeChatResponse,
-		forwardAllowedTools:   cfg.ForwardAllowedTools,
+		keys:                        opts.Keyring(apiKey),
+		providerName:                opts.ClientName(cfg.ProviderName),
+		requestMutator:              cfg.RequestMutator,
+		adaptChatRequest:            cfg.AdaptChatRequest,
+		chatRequestHeaders:          cfg.ChatRequestHeaders,
+		normalizeChatResponse:       cfg.NormalizeChatResponse,
+		forwardAllowedTools:         cfg.ForwardAllowedTools,
+		alwaysSanitizeMoonshotTools: cfg.SanitizeMoonshotTools,
 	}
+	p.moonshotHostTools.Store(isMoonshotBaseURL(cfg.BaseURL))
 	clientCfg := llmclient.Config{
 		ProviderName:   opts.ClientName(cfg.ProviderName),
 		BaseURL:        cfg.BaseURL,
@@ -145,7 +156,12 @@ func (p *CompatibleProvider) withPinnedKey(ctx context.Context) context.Context 
 }
 
 func (p *CompatibleProvider) SetBaseURL(url string) {
+	p.moonshotHostTools.Store(isMoonshotBaseURL(url))
 	p.client.SetBaseURL(url)
+}
+
+func (p *CompatibleProvider) shouldSanitizeMoonshotTools() bool {
+	return p.alwaysSanitizeMoonshotTools || p.moonshotHostTools.Load()
 }
 
 // ProviderName returns the name this provider reports to clients: the
@@ -277,10 +293,21 @@ func (p *CompatibleProvider) adaptedChatRequest(ctx context.Context, req *core.C
 		}
 		req = adapted
 	}
-	if p.forwardAllowedTools {
-		return req, nil
+	if !p.forwardAllowedTools {
+		narrowed, err := narrowAllowedTools(req)
+		if err != nil {
+			return nil, err
+		}
+		req = narrowed
 	}
-	return narrowAllowedTools(req)
+	if p.shouldSanitizeMoonshotTools() && len(req.Tools) > 0 {
+		if tools, changed := SanitizeMoonshotTools(req.Tools); changed {
+			copied := *req
+			copied.Tools = tools
+			req = &copied
+		}
+	}
+	return req, nil
 }
 
 // adaptWithinEffortCeiling runs the provider's AdaptChatRequest hook, and
@@ -409,15 +436,25 @@ func normalizeModelsResponse(resp *core.ModelsResponse) {
 }
 
 func (p *CompatibleProvider) adaptedResponsesRequest(req *core.ResponsesRequest, stripEncrypted bool) (*core.ResponsesRequest, error) {
-	input, changed, err := providers.SanitizeResponsesReasoningInput(req.Input, stripEncrypted, p.providerName)
+	input, inputChanged, err := providers.SanitizeResponsesReasoningInput(req.Input, stripEncrypted, p.providerName)
 	if err != nil {
 		return nil, err
 	}
-	if !changed {
+	tools := req.Tools
+	var toolsChanged bool
+	if p.shouldSanitizeMoonshotTools() && len(tools) > 0 {
+		tools, toolsChanged = SanitizeMoonshotTools(tools)
+	}
+	if !inputChanged && !toolsChanged {
 		return req, nil
 	}
 	adapted := *req
-	adapted.Input = input
+	if inputChanged {
+		adapted.Input = input
+	}
+	if toolsChanged {
+		adapted.Tools = tools
+	}
 	return &adapted, nil
 }
 

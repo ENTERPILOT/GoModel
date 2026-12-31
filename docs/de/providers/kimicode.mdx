@@ -68,6 +68,28 @@ virtual_models:
     target: kimicode/kimi-for-coding
 ```
 
+## Tool-Schemas
+
+Moonshot- und Kimi-Endpunkte validieren die `parameters` jedes Tools gegen Moonshot Flavored JSON
+Schema und lehnen den gesamten Request mit `400 ... is not a valid moonshot flavored json schema`
+ab, sobald ein Tool ein nicht unterstütztes Konstrukt nutzt. GoModel schreibt die vom Upstream
+abgelehnten Konstrukte vor dem Weiterleiten bei `/v1/chat/completions`, `/v1/responses` und
+`/v1/messages` um — sowohl beim Provider `kimicode` als auch bei `openai`-Providern, deren
+`base_url` auf `api.moonshot.ai`, `api.moonshot.cn`, `api.kimi.ai` oder `api.kimi.com` zeigt:
+
+| Vom Client gesendet | An Upstream weitergeleitet |
+| --- | --- |
+| `enum` ohne gültigen MFJS-`type` | `type` wird aus den Werten abgeleitet; gemischte Typen werden zu typisierten `anyOf`-Zweigen; ein leeres `enum: []` wird entfernt |
+| Tupel-`items` (ein Array von Schemas) | Ein Schema, das jedes der Elemente akzeptiert |
+| Boolesches Schema (`true`, `false`) an einer Schema-Position oder `parameters: null` | `{}`, `{"not": {}}` (boolesches `additionalProperties` bleibt unverändert) |
+| `"description": null` | Entfernt |
+
+Konstrukte, die Moonshot bereits akzeptiert oder serverseitig kanonisiert (etwa `oneOf`, `const`,
+`format`, Geschwister von `$ref` und Geschwister von `anyOf`), werden unverändert weitergeleitet,
+damit ihre Einschränkungen erhalten bleiben. Nicht reparierbare Schemas (etwa ein nicht
+auflösbares `$ref`) werden wie gesendet weitergeleitet; `response_format`-Schemas und
+Passthrough-Requests werden nicht umgeschrieben.
+
 ## Embeddings
 
 Kimi Code stellt `bge_m3_embed` für Embeddings bereit, dieses Modell ist Upstream jedoch
