@@ -31,8 +31,9 @@ type modelInfo struct {
 
 // modelPricing holds USD prices per million tokens.
 type modelPricing struct {
-	Input  *float64 `json:"input"`
-	Output *float64 `json:"output"`
+	Input       *float64 `json:"input"`
+	CachedInput *float64 `json:"cached_input"`
+	Output      *float64 `json:"output"`
 }
 
 // ListModels keeps the context length, prices and capabilities Sidehop
@@ -84,9 +85,10 @@ func (p *modelPricing) toCore(batch *modelPricing) *core.ModelPricing {
 		return nil
 	}
 	pricing := &core.ModelPricing{
-		Currency:      "USD",
-		InputPerMtok:  p.Input,
-		OutputPerMtok: p.Output,
+		Currency:           "USD",
+		InputPerMtok:       p.Input,
+		CachedInputPerMtok: p.CachedInput,
+		OutputPerMtok:      p.Output,
 	}
 	if batch != nil {
 		pricing.BatchInputPerMtok = batch.Input

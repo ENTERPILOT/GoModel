@@ -115,7 +115,7 @@ func newTestProvider(baseURL string) *Provider {
 func TestListModelsKeepsCatalogDetails(t *testing.T) {
 	server, capture := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[
 		{"id":"deepseek-v4.1-flash-1214-uncensored","object":"model","created":1797206400,"owned_by":"DeepSeek",
-		 "context_length":1000000,"pricing":{"input":0.12,"output":0.51,"unit":"USD per 1M tokens"},
+		 "context_length":1000000,"pricing":{"input":0.12,"cached_input":0.009,"output":0.51,"unit":"USD per 1M tokens"},
 		 "batch":{"pricing":{"input":0.06,"output":0.255,"unit":"USD per 1M tokens"}},
 		 "endpoint":"/v1/chat/completions","capabilities":{"tool_calls":true,"streaming":true}},
 		{"id":"venice-uncensored-1.2","object":"model","owned_by":"Venice",
@@ -144,6 +144,7 @@ func TestListModelsKeepsCatalogDetails(t *testing.T) {
 	assert.Equal(t, &core.ModelPricing{
 		Currency:           "USD",
 		InputPerMtok:       new(0.12),
+		CachedInputPerMtok: new(0.009),
 		OutputPerMtok:      new(0.51),
 		BatchInputPerMtok:  new(0.06),
 		BatchOutputPerMtok: new(0.255),
