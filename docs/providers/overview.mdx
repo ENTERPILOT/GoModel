@@ -82,6 +82,7 @@ support, not every individual model capability exposed by an upstream provider.
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Kunavo chat parameters](https://kunavo.com/docs/chat#parameters) |
 | Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` optional) | `glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Sidehop docs](https://sidehop.com/docs/) |
+| GreenPT | `GREENPT_API_KEY` (`GREENPT_BASE_URL` optional) | `deepseek-v4.1-flash-1214` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [GreenPT docs](https://docs.greenpt.ai/models) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/providers/edenai) |
@@ -280,6 +281,16 @@ support, not every individual model capability exposed by an upstream provider.
   another endpoint, such as `/v1/decisions`. GoModel translates
   `/v1/responses` requests to chat completions. Sidehop has no embeddings
   endpoint. Passthrough requires operator opt-in by adding `sidehop` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`.
+- **GreenPT** — defaults to the EU endpoint `https://api.greenpt.ai/v1`
+  (override with `GREENPT_BASE_URL`, for example `https://api.us.greenpt.ai/v1`
+  for US inference) and discovers the models exposed to the active API key from
+  `/v1/models`. Chat completions and embeddings (`green-embedding`,
+  `qwen3-embedding-8b`) are forwarded directly, and `/v1/responses` requests
+  are translated to chat completions. Set `GREENPT_MODELS` (or `models` in
+  `config.yaml`) to restrict the catalog to explicit chat and embedding IDs and
+  keep non-chat models such as rerankers out of chat routing. Passthrough
+  requires operator opt-in by adding `greenpt` to
   `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and
   discovers model IDs, modes, context limits, capabilities, and per-token
