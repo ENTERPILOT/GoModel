@@ -80,6 +80,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"openrouter": {
 		DefaultBaseURL: "https://openrouter.ai/api/v1",
 	},
+	"primeintellect": {
+		DefaultBaseURL: "https://api.pinference.ai/api/v1",
+	},
 	"kilo": {
 		DefaultBaseURL: "https://api.kilo.ai/api/gateway",
 	},

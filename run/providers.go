@@ -45,6 +45,7 @@ import (
 	"github.com/enterpilot/gomodel/internal/providers/opencodego"
 	"github.com/enterpilot/gomodel/internal/providers/openrouter"
 	"github.com/enterpilot/gomodel/internal/providers/oracle"
+	"github.com/enterpilot/gomodel/internal/providers/primeintellect"
 	"github.com/enterpilot/gomodel/internal/providers/sglang"
 	"github.com/enterpilot/gomodel/internal/providers/sidehop"
 	"github.com/enterpilot/gomodel/internal/providers/together"
@@ -107,6 +108,7 @@ func defaultProviderFactory(cfg *config.Config) *providers.ProviderFactory {
 	factory.Add(nvidianim.Registration)
 	factory.Add(ollama.Registration)
 	factory.Add(opencodego.Registration)
+	factory.Add(primeintellect.Registration)
 	factory.Add(sglang.Registration)
 	factory.Add(sidehop.Registration)
 	factory.Add(together.Registration)

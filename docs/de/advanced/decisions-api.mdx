@@ -1,8 +1,8 @@
 ---
 title: "Decisions API"
-description: "Typisierte Fragen (Prädikat, Auswahl, Bewertung) über GoModel mit der Decisions API von OpenAI stellen, beantwortet von OpenAI, Jev / Kev, den Decision-Modellen von OpenRouter, gpt-6-luna und Microsoft-Decision-1 von Azure oder gemini-decision-1 von Gemini."
+description: "Typisierte Fragen (Prädikat, Auswahl, Bewertung) über GoModel mit der Decisions API von OpenAI stellen, beantwortet von OpenAI, Jev / Kev, den Decision-Modellen von OpenRouter, gpt-6-luna und Microsoft-Decision-1 von Azure, gemini-decision-1 von Gemini oder den Decision-Modellen von Prime Intellect."
 icon: "list-check"
-keywords: ["Decisions", "Decisions API", "gpt-6-luna", "Prädikat", "predicate", "choice", "score", "Klassifizierung", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1"]
+keywords: ["Decisions", "Decisions API", "gpt-6-luna", "Prädikat", "predicate", "choice", "score", "Klassifizierung", "classification", "Jev", "Kev", "System One", "OpenRouter", "Azure", "Microsoft-Decision-1", "Gemini", "gemini-decision-1", "Prime Intellect", "evaluations"]
 ---
 
 `POST /v1/decisions` bedient die [Decisions API von OpenAI](https://developers.openai.com/api/docs/guides/decisions):
@@ -11,8 +11,8 @@ Liste typisierter Fragen, und jede Antwort ist eine Wahrscheinlichkeit, eine Aus
 Bewertung statt Freitext.
 
 Der Endpunkt ist verfügbar, sobald ein `openai`-, [`jev`](/de/providers/jev)-,
-`openrouter`-, [`azure`](/de/providers/azure#decision-modelle)- oder
-[`gemini`](/de/providers/gemini#decision-modelle)-Provider konfiguriert ist.
+`openrouter`-, [`azure`](/de/providers/azure#decision-modelle)-,
+[`gemini`](/de/providers/gemini#decision-modelle)- oder `primeintellect`-Provider konfiguriert ist.
 Ohne einen solchen antwortet er mit `404`.
 
 | Provider | Wie er antwortet |
@@ -22,6 +22,7 @@ Ohne einen solchen antwortet er mit `404`.
 | `openrouter` | Seine System-One-Decision-Modelle (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), auf dieselbe Weise übersetzt; nur Text. Die Chat-Modelle von OpenRouter beantworten ihn nicht |
 | `azure` | `gpt-6-luna`-Deployments nativ, über `/openai/v1/decisions` von Foundry; Microsoft-Decision-1-Deployments über den System-One-Endpunkt von Foundry, übersetzt wie bei `jev`, nur Text und JSON |
 | `gemini` | Seine Decision-Modelle (`gemini/gemini-decision-1`) über die [Decisions API von Gemini](/de/advanced/gemini-api#decisions), in beide Richtungen übersetzt; Text und Bilder, inline oder verlinkt. Die Chat-Modelle von Gemini beantworten ihn nicht |
+| `primeintellect` | Seine Decision-Modelle über den `/api/v1/evaluations`-Endpunkt von Prime Intellect, in beide Richtungen übersetzt (`predicate` zu `boolean`, `choice` und `score` bleiben erhalten); Inline-Bilder bei Vision-Decision-Modellen. Die Chat-Modelle von Prime Intellect beantworten ihn nicht |
 
 In jedem Fall hat die Antwort das Format von OpenAI, sodass die OpenAI-SDKs unverändert funktionieren.
 
