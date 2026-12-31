@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -406,9 +407,31 @@ func imageExtraFields(req *core.ImageGenerationRequest) (map[string]any, error) 
 	return fields, nil
 }
 
+// geminiAspectRatios are the aspect ratios Gemini documents across its image
+// models. Some models accept fewer: the 1:4 to 8:1 ones need Gemini 3.1 Flash.
+var geminiAspectRatios = []struct {
+	name  string
+	value float64
+}{
+	{"1:1", 1},
+	{"2:3", 2.0 / 3},
+	{"3:2", 3.0 / 2},
+	{"3:4", 3.0 / 4},
+	{"4:3", 4.0 / 3},
+	{"4:5", 4.0 / 5},
+	{"5:4", 5.0 / 4},
+	{"9:16", 9.0 / 16},
+	{"16:9", 16.0 / 9},
+	{"21:9", 21.0 / 9},
+	{"1:4", 1.0 / 4},
+	{"4:1", 4},
+	{"1:8", 1.0 / 8},
+	{"8:1", 8},
+}
+
 // imageAspectRatio translates an OpenAI size to a Gemini aspect ratio. Ratio
 // strings ("16:9") pass through for clients speaking native Gemini already;
-// "WxH" pixel sizes reduce to the closest ratio Gemini documents. Anything
+// "WxH" pixel sizes map to the closest ratio Gemini documents. Anything
 // else (including "auto") is omitted so the model default applies.
 func imageAspectRatio(size string) string {
 	size = strings.ToLower(strings.TrimSpace(size))
@@ -424,23 +447,15 @@ func imageAspectRatio(size string) string {
 	if !ok || errW != nil || errH != nil || w <= 0 || h <= 0 {
 		return ""
 	}
-	// The DALL·E landscape/portrait sizes have no exact Gemini ratio; 16:9 and
-	// 9:16 are the closest supported shapes.
-	switch {
-	case w == 1792 && h == 1024:
-		return "16:9"
-	case w == 1024 && h == 1792:
-		return "9:16"
+	// Compare logarithms so a ratio and its inverse are treated alike.
+	target := math.Log(float64(w) / float64(h))
+	closest, closestDistance := "", math.Inf(1)
+	for _, ratio := range geminiAspectRatios {
+		if distance := math.Abs(target - math.Log(ratio.value)); distance < closestDistance {
+			closest, closestDistance = ratio.name, distance
+		}
 	}
-	divisor := gcd(w, h)
-	return strconv.Itoa(w/divisor) + ":" + strconv.Itoa(h/divisor)
-}
-
-func gcd(a, b int) int {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	return a
+	return closest
 }
 
 // isImagenModel reports whether the model belongs to the Imagen family, which
