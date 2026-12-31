@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  GoModel is the fastest and the most resource-efficient AI Gateway (<a href="https://gomodel.enterpilot.io/docs/about/benchmarks?utm_source=readme">the self-reproducible benchmarks</a>). It's an alternative to LiteLLM (which was hacked recently) and Portkey.
+  GoModel is the fastest and the most resource-efficient AI Gateway (<a href="https://gomodel.enterpilot.io/docs/about/benchmarks?utm_source=readme">the self-reproducible benchmarks</a>). It's an alternative to LiteLLM (which was hacked recently) and Portkey (whose open-source gateway has had no commits since May 2026).
 </p>
 
 <a href="https://demo.enterpilot.io/admin/dashboard?utm_source=readme">
