@@ -13,6 +13,7 @@ import {
   budgetCostBasis,
   budgetCostBasisOptions,
   budgetDeleteBody,
+  budgetInputSubject,
   budgetInputUserPath,
   budgetKey,
   budgetOverrideDialogMessage,
@@ -222,6 +223,25 @@ test("budgetInputUserPath keeps the form input controlled with a leading slash",
   assert.equal(budgetInputUserPath("team/alpha"), "/team/alpha");
   assert.equal(budgetInputUserPath("/platform/service"), "/platform/service");
   assert.equal(budgetInputUserPath(""), "/");
+});
+
+test("budgetInputSubject prepends a slash only for user_path and leaves label and provider verbatim", () => {
+  assert.equal(budgetInputSubject("user_path", "team/alpha"), "/team/alpha");
+  assert.equal(budgetInputSubject("", "team/alpha"), "/team/alpha");
+  assert.equal(budgetInputSubject("label", "Mobile-App-iOS"), "Mobile-App-iOS");
+  assert.equal(budgetInputSubject("label", null), "");
+  assert.equal(budgetInputSubject("provider", "openai"), "openai");
+  assert.equal(budgetInputSubject("provider", ""), "");
+  assert.equal(budgetInputSubject("provider", null), "");
+
+  const form = { ...defaultBudgetForm(), scope: "provider", amount: "100" };
+  syncBudgetScope(form);
+  form.subject = budgetInputSubject(form.scope, "OpenAI");
+  assert.equal(form.subject, "OpenAI");
+  const { payload, error } = buildBudgetFormPayload(form);
+  assert.equal(error, "");
+  assert.equal(payload.scope, "provider");
+  assert.equal(payload.subject, "openai");
 });
 
 test("budgetAmountLabel uses the data placeholder for invalid amounts", () => {
