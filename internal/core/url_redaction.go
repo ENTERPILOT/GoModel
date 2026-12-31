@@ -64,6 +64,37 @@ func RedactSensitiveURLQuery(raw string) string {
 	return parsed.String()
 }
 
+// RealtimeAPIKeySubprotocolPrefix prefixes a bearer credential carried inside
+// Sec-WebSocket-Protocol by browser OpenAI Realtime WebSocket clients.
+const RealtimeAPIKeySubprotocolPrefix = "openai-insecure-api-key."
+
+// RedactWebSocketProtocol replaces any openai-insecure-api-key.<token>
+// subprotocol token in a Sec-WebSocket-Protocol header value while leaving
+// non-credential subprotocol names (such as "realtime") intact.
+func RedactWebSocketProtocol(raw string) string {
+	if len(raw) < len(RealtimeAPIKeySubprotocolPrefix) {
+		return raw
+	}
+	var out []string
+	changed := false
+	for token := range strings.SplitSeq(raw, ",") {
+		trimmed := strings.TrimSpace(token)
+		if len(trimmed) >= len(RealtimeAPIKeySubprotocolPrefix) &&
+			strings.EqualFold(trimmed[:len(RealtimeAPIKeySubprotocolPrefix)], RealtimeAPIKeySubprotocolPrefix) {
+			out = append(out, RealtimeAPIKeySubprotocolPrefix+"[REDACTED]")
+			changed = true
+			continue
+		}
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return strings.Join(out, ", ")
+}
+
 func redactMalformedSensitiveQuery(raw string) string {
 	queryAt := strings.IndexByte(raw, '?')
 	if queryAt < 0 || !containsSensitiveURLQueryKey(raw[queryAt+1:]) {

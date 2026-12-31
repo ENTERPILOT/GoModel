@@ -572,6 +572,9 @@ func redactHeaderValue(key, value string) string {
 	if isSensitiveHeader(key) {
 		return "[REDACTED]"
 	}
+	if strings.EqualFold(strings.TrimSpace(key), "Sec-WebSocket-Protocol") {
+		return core.RedactWebSocketProtocol(value)
+	}
 	// Any header can carry a URL: proxies copy the original path and query into
 	// X-Original-URL, X-Forwarded-Uri and similar. Values without "?" return as is.
 	return core.RedactSensitiveURLQuery(value)

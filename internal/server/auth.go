@@ -103,8 +103,10 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodNoKey)
 				setInteractionContinuationAllowed(c, true)
 				// A Gemini client sends its key whether or not the gateway
-				// checks one, and it still must not travel on in the URL.
+				// checks one, and it still must not travel on in the URL; the
+				// same applies to a browser realtime subprotocol credential.
 				stripGeminiQueryKey(c.Request())
+				stripRealtimeSubprotocolKey(c.Request())
 				return next(c)
 			}
 
@@ -141,12 +143,14 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				}
 			}
 
-			token, tokenErr := requestAuthToken(c.Request())
+			wsSubprotocolToken, hasWSSubprotocolCredential, wsSubprotocolErr := realtimeWebSocketCredential(c.Request())
+			token, tokenErr := requestAuthTokenWithRealtimeSubprotocol(c.Request(), wsSubprotocolToken, hasWSSubprotocolCredential, wsSubprotocolErr)
 			hasExplicitCredential := c.Request().Header.Get("Authorization") != "" || c.Request().Header.Get("x-api-key") != "" ||
-				geminiCredential(c.Request()) != ""
+				geminiCredential(c.Request()) != "" || hasWSSubprotocolCredential
 			// The key is consumed here; nothing later in the chain may read
-			// it back out of the URL.
+			// it back out of the URL or WebSocket subprotocol header.
 			stripGeminiQueryKey(c.Request())
+			stripRealtimeSubprotocolKey(c.Request())
 			if hasExplicitCredential {
 				// Explicit credentials take precedence over ambient extension
 				// sessions. Hide every identity value installed by outer extension
@@ -166,6 +170,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 				}
 				if masterKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(masterKey)) == 1 {
 					requestlog.EnrichEntryWithAuthMethod(c, requestlog.AuthMethodMasterKey)
+					setExplicitCredentialAuthenticated(c)
 					setInteractionContinuationAllowed(c, true)
 					setUnlimitedAPIAccess(c)
 					return next(c)
@@ -176,6 +181,7 @@ func NewAuthMiddleware(cfg AuthMiddlewareConfig) echo.MiddlewareFunc {
 					authResult, err := authenticator.Authenticate(c.Request().Context(), token)
 					if err == nil {
 						applyAuthKeyResult(c, authResult, userPathHeaderName)
+						setExplicitCredentialAuthenticated(c)
 						restrictSecretReferences(c, masterKey)
 						return next(c)
 					}
@@ -372,9 +378,15 @@ func extensionAuthenticationError(c *echo.Context) *core.GatewayError {
 // primary scheme is "Authorization: Bearer <token>"; the Anthropic-native
 // "x-api-key: <token>" header is accepted as a fallback so Anthropic SDK
 // clients work without switching their auth configuration, and so are the
-// Gemini credentials on the Gemini API routes (see geminiCredential). A
+// Gemini credentials on the Gemini API routes (see geminiCredential) and the
+// OpenAI browser realtime subprotocol on realtime WebSocket upgrades. A
 // non-empty errMessage describes why no token could be extracted.
 func requestAuthToken(r *http.Request) (token, errMessage string) {
+	wsToken, hasWS, wsErr := realtimeWebSocketCredential(r)
+	return requestAuthTokenWithRealtimeSubprotocol(r, wsToken, hasWS, wsErr)
+}
+
+func requestAuthTokenWithRealtimeSubprotocol(r *http.Request, wsToken string, hasWS bool, wsErr string) (token, errMessage string) {
 	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 		const prefix = "Bearer "
 		if !strings.HasPrefix(authHeader, prefix) {
@@ -388,10 +400,145 @@ func requestAuthToken(r *http.Request) (token, errMessage string) {
 	if key := geminiCredential(r); key != "" {
 		return key, ""
 	}
+	if hasWS {
+		if wsErr != "" {
+			return "", wsErr
+		}
+		return wsToken, ""
+	}
 	if core.IsGeminiAPIPath(r.URL.Path) {
 		return "", "missing credentials: send 'x-goog-api-key: <token>' or 'Authorization: Bearer <token>'"
 	}
 	return "", "missing credentials: send 'Authorization: Bearer <token>' or 'x-api-key: <token>'"
+}
+
+// isRealtimeWebSocketUpgrade reports whether r is a GET WebSocket upgrade
+// targeting a realtime endpoint (/v1/realtime, /v1/realtime/translations, or
+// their /p/{provider}/... passthrough equivalents).
+func isRealtimeWebSocketUpgrade(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodGet && isWebSocketUpgrade(r) && isRealtimeWebSocketPath(r.URL.Path)
+}
+
+func isRealtimeWebSocketPath(rawPath string) bool {
+	path := strings.TrimRight(strings.TrimSpace(rawPath), "/")
+	if path == "/v1/realtime" || path == "/v1/realtime/translations" {
+		return true
+	}
+	_, endpoint, ok := core.ParseProviderPassthroughPath(path)
+	if !ok {
+		return false
+	}
+	endpoint = strings.Trim(endpoint, "/")
+	endpoint = strings.TrimPrefix(endpoint, "v1/")
+	return endpoint == "realtime" || endpoint == "realtime/translations"
+}
+
+// realtimeWebSocketCredential extracts an "openai-insecure-api-key.<token>"
+// subprotocol credential from Sec-WebSocket-Protocol on realtime WebSocket
+// upgrade requests. Browser WebSocket clients cannot send custom Authorization
+// headers, so OpenAI's Realtime WebSocket protocol carries the bearer token as
+// a subprotocol alongside "realtime".
+func realtimeWebSocketCredential(r *http.Request) (token string, present bool, errMessage string) {
+	if !isRealtimeWebSocketUpgrade(r) {
+		return "", false, ""
+	}
+	const prefix = core.RealtimeAPIKeySubprotocolPrefix
+	for _, raw := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for item := range strings.SplitSeq(raw, ",") {
+			proto := strings.TrimSpace(item)
+			if len(proto) >= len(prefix) && strings.EqualFold(proto[:len(prefix)], prefix) {
+				if present {
+					return "", true, "multiple API key subprotocols in Sec-WebSocket-Protocol"
+				}
+				token = proto[len(prefix):]
+				present = true
+			}
+		}
+	}
+	return token, present, ""
+}
+
+// stripRealtimeSubprotocolKey removes any "openai-insecure-api-key.<token>"
+// entry from Sec-WebSocket-Protocol on a realtime WebSocket upgrade, leaving
+// non-credential subprotocols (such as "realtime") in place for handshake
+// negotiation while keeping the secret away from downstream handlers.
+func stripRealtimeSubprotocolKey(r *http.Request) {
+	if !isRealtimeWebSocketUpgrade(r) {
+		return
+	}
+	cleaned, changed := withoutRealtimeSubprotocolKey(r.Header.Values("Sec-WebSocket-Protocol"))
+	if !changed {
+		return
+	}
+	if len(cleaned) == 0 {
+		r.Header.Del("Sec-WebSocket-Protocol")
+		return
+	}
+	r.Header.Set("Sec-WebSocket-Protocol", strings.Join(cleaned, ", "))
+}
+
+// headerWithoutRealtimeSubprotocolKey returns r.Header, or a shallow copy with
+// any realtime subprotocol credential stripped so pre-auth request snapshots
+// do not retain the secret while leaving r.Header intact for authentication.
+func headerWithoutRealtimeSubprotocolKey(r *http.Request) http.Header {
+	if !isRealtimeWebSocketUpgrade(r) {
+		return r.Header
+	}
+	cleaned, changed := withoutRealtimeSubprotocolKey(r.Header.Values("Sec-WebSocket-Protocol"))
+	if !changed {
+		return r.Header
+	}
+	cloned := r.Header.Clone()
+	if len(cleaned) == 0 {
+		cloned.Del("Sec-WebSocket-Protocol")
+	} else {
+		cloned.Set("Sec-WebSocket-Protocol", strings.Join(cleaned, ", "))
+	}
+	return cloned
+}
+
+func withoutRealtimeSubprotocolKey(values []string) (remaining []string, changed bool) {
+	if len(values) == 0 {
+		return nil, false
+	}
+	const prefix = core.RealtimeAPIKeySubprotocolPrefix
+	for _, raw := range values {
+		for item := range strings.SplitSeq(raw, ",") {
+			proto := strings.TrimSpace(item)
+			if proto == "" {
+				continue
+			}
+			if len(proto) >= len(prefix) && strings.EqualFold(proto[:len(prefix)], prefix) {
+				changed = true
+				continue
+			}
+			remaining = append(remaining, proto)
+		}
+	}
+	return remaining, changed
+}
+
+type explicitCredentialAuthenticatedKey struct{}
+
+// setExplicitCredentialAuthenticated marks a request whose caller presented
+// and passed verification of an explicit non-ambient credential (master key or
+// managed API key via Authorization, x-api-key, Gemini key, or realtime
+// WebSocket subprotocol), as opposed to ambient cookie/extension auth or
+// unauthenticated access.
+func setExplicitCredentialAuthenticated(c *echo.Context) {
+	if c == nil {
+		return
+	}
+	req := c.Request()
+	c.SetRequest(req.WithContext(context.WithValue(req.Context(), explicitCredentialAuthenticatedKey{}, true)))
+}
+
+func explicitCredentialAuthenticated(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	authenticated, _ := ctx.Value(explicitCredentialAuthenticatedKey{}).(bool)
+	return authenticated
 }
 
 // geminiQueryKeyParam is the query parameter Gemini REST clients put the API

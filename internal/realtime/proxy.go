@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -34,6 +35,15 @@ type Target struct {
 	// dial. Nil uses the shared default client, which still applies the
 	// gateway's TLS trust and the process proxy environment.
 	HTTPClient *http.Client
+	// AllowedOrigins lists additional browser origins ("scheme://host[:port]")
+	// permitted when AllowCrossOrigin is false. Wildcard entries ("*") are
+	// ignored so cookie-authenticated and unauthenticated upgrades cannot be
+	// hijacked cross-origin.
+	AllowedOrigins []string
+	// AllowCrossOrigin permits any browser Origin header when the caller has
+	// already authenticated the request with an explicit non-ambient credential
+	// (such as a bearer token or API-key subprotocol).
+	AllowCrossOrigin bool
 }
 
 // dialOptions builds the websocket dial options for target.
@@ -113,15 +123,44 @@ func (h Hooks) clientFrames() func([]byte) []byte {
 	}
 }
 
-// Proxy upgrades the client request to a websocket, dials the upstream target,
-// and relays frames bidirectionally until either side closes, running hooks on
-// the frames as they pass.
+const realtimeSubprotocol = "realtime"
+
+// acceptSubprotocols returns the subprotocols Accept may negotiate with the
+// client. Browser clients passing credentials in Sec-WebSocket-Protocol pair
+// them with "realtime" because browsers require an agreed subprotocol on the
+// 101 response whenever the client offered a non-empty subprotocol list.
+func acceptSubprotocols(upstream []string) []string {
+	for _, proto := range upstream {
+		if strings.EqualFold(proto, realtimeSubprotocol) {
+			return upstream
+		}
+	}
+	out := make([]string, len(upstream)+1)
+	copy(out, upstream)
+	out[len(upstream)] = realtimeSubprotocol
+	return out
+}
+
+// Proxy verifies the client's browser Origin (unless AllowCrossOrigin is set),
+// dials the upstream target, upgrades the client request to a websocket, and
+// relays frames bidirectionally until either side closes, running hooks on the
+// frames as they pass.
 //
-// The upstream is dialed first: if it fails, the client is not yet upgraded, so a
-// *DialError is returned and the caller may write an HTTP error. Once the client
-// is upgraded the connection is hijacked; Proxy then returns nil on a clean close
-// or the terminal transport error (never a *DialError) for the caller to log.
+// Origin verification runs before dialing upstream so an unauthorized browser
+// request is rejected with 403 without opening an upstream session. The
+// upstream is then dialed before upgrading the client: if the dial fails, a
+// *DialError is returned and the caller may write an HTTP error. Once the
+// client is upgraded the connection is hijacked; Proxy then returns nil on a
+// clean close or the terminal transport error (never a *DialError) for the
+// caller to log.
 func Proxy(w http.ResponseWriter, r *http.Request, target Target, hooks Hooks) error {
+	if !target.AllowCrossOrigin {
+		if err := ValidateOrigin(r, target.AllowedOrigins); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return nil
+		}
+	}
+
 	upstream, _, err := websocket.Dial(r.Context(), target.URL, target.dialOptions())
 	if err != nil {
 		return &DialError{Err: err}
@@ -129,10 +168,10 @@ func Proxy(w http.ResponseWriter, r *http.Request, target Target, hooks Hooks) e
 	upstream.SetReadLimit(MaxFrameBytes)
 
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols: target.Subprotocols,
-		// The gateway authenticates clients by bearer token, not cookies, so the
-		// browser same-origin CSRF check does not apply. Auth is enforced upstream
-		// of Proxy.
+		Subprotocols: acceptSubprotocols(target.Subprotocols),
+		// Origin was verified above before dialing upstream (honoring
+		// Target.AllowCrossOrigin, Target.AllowedOrigins, and default-port
+		// canonicalization).
 		InsecureSkipVerify: true,
 	})
 	if err != nil {

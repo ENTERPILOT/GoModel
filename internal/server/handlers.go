@@ -55,6 +55,7 @@ type Handler struct {
 	normalizePassthroughV1Prefix bool
 	enabledPassthroughProviders  map[string]struct{}
 	realtimeEnabled              bool
+	realtimeAllowedOrigins       []string
 	mcpEnabled                   bool
 	mcpGateway                   *mcpgateway.Service
 	realtimeCalls                *realtime.CallRegistry
@@ -335,6 +336,7 @@ func (h *Handler) realtime() *realtimeService {
 		calls:           h.realtimeCalls,
 		httpClient:      h.realtimeHTTPClient,
 		enabled:         h.realtimeEnabled,
+		allowedOrigins:  h.realtimeAllowedOrigins,
 	}
 }
 
