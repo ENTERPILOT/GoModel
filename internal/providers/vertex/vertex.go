@@ -330,6 +330,11 @@ func (p *Provider) Embeddings(ctx context.Context, req *core.EmbeddingRequest) (
 		parameters["outputDimensionality"] = *req.Dimensions
 	}
 
+	if len(inputs) > maxEmbeddingInstances {
+		// Each batch has a different body and must not reuse the caller's Idempotency-Key.
+		ctx = core.WithIdempotencyKey(ctx, "")
+	}
+
 	var merged vertexEmbeddingPredictResponse
 	for start := 0; ; start += maxEmbeddingInstances {
 		end := min(start+maxEmbeddingInstances, len(inputs))
