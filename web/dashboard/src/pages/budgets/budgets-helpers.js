@@ -224,6 +224,14 @@ export function budgetInputUserPath(value) {
   return "/" + body;
 }
 
+// budgetInputSubject keeps user-path inputs controlled with a leading slash;
+// label and provider subjects are kept verbatim.
+export function budgetInputSubject(scope, value) {
+  return budgetScope({ scope }) === "user_path"
+    ? budgetInputUserPath(value)
+    : String(value ?? "");
+}
+
 export function normalizeBudgetListPayload(payload) {
   if (Array.isArray(payload)) {
     return payload;
