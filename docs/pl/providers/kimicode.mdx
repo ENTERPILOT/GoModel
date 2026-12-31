@@ -77,16 +77,17 @@ upstream konstrukcje przed przekazaniem requestu na `/v1/chat/completions`, `/v1
 
 | Wysłane przez klienta | Przekazane do upstreamu |
 | --- | --- |
-| `enum` bez prawidłowego `type` w MFJS | `type` wywnioskowany z wartości; wartości różnych typów zamieniane na typowane gałęzie `anyOf`; puste `enum: []` jest usuwane |
+| `enum` bez `type` lub z tablicą wielu typów odrzucaną przez MFJS | `type` wywnioskowany z wartości; wartości różnych typów zamieniane na typowane gałęzie `anyOf`; puste `enum: []` jest usuwane (niepoprawne wartości `type` pozostają bez zmian) |
 | Krotkowe `items` (tablica schematów) | Jeden schemat akceptujący dowolny element |
-| Schemat logiczny (`true`, `false`) w pozycji schematu lub `parameters: null` | `{}`, `{"not": {}}` (wartości logiczne w `additionalProperties` pozostają bez zmian) |
+| Schemat logiczny (`true`, `false`) dla `parameters`, właściwości, `items`, gałęzi `anyOf` lub wpisu w `$defs` / `definitions`; albo `parameters: null` | `{}`, `{"not": {}}` (wartości logiczne w `additionalProperties` pozostają bez zmian) |
 | `"description": null` | Usunięte |
 
-Konstrukcje, które Moonshot już akceptuje lub kanonizuje po stronie serwera (takie jak `oneOf`,
-`const`, `format`, pola sąsiadujące z `$ref` oraz pola sąsiadujące z `anyOf`), są przekazywane bez
-zmian, dzięki czemu ich ograniczenia zostają zachowane. Schematy nienadające się do naprawy (na
-przykład z nierozwiązywalnym `$ref`) są przekazywane w wysłanej postaci, a schematy
-`response_format` i requesty passthrough nie są przepisywane.
+Konstrukcje zależne od kontekstu lub ignorowane, które Moonshot już akceptuje bądź kanonizuje po
+stronie serwera (takie jak `oneOf`, `const`, `format` oraz ograniczenia obok `$ref` lub `anyOf`),
+nie są przekształcane, natomiast lokalne naprawy z powyższej tabeli (takie jak usuwanie
+`"description": null`) nadal są stosowane. Konstrukcje nienadające się do naprawy (na przykład
+nierozwiązywalny `$ref` lub niepoprawne wartości słów kluczowych) pozostają w wysłanej postaci, a
+schematy `response_format` i requesty passthrough nie są przepisywane.
 
 ## Embeddingi
 

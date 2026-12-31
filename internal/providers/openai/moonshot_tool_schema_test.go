@@ -3,10 +3,9 @@ package openai
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -162,7 +161,7 @@ func TestSanitizeMoonshotSchema(t *testing.T) {
 					"enum":{"type":"array","items":{"type":"string"}},
 					"required":{"type":"boolean"},
 					"type":{"enum":["x"]}},
-				"$defs":{"Status":{"enum":["on","off"]}},
+				"$defs":{"Status":{"enum":["on","off"]},"Mixed":{"enum":["a",1]}},
 				"definitions":{"Pair":{"type":"array","items":[{"type":"string"},{"type":"integer"}]}}}`,
 			want: `{"type":"object",
 				"properties":{
@@ -170,8 +169,17 @@ func TestSanitizeMoonshotSchema(t *testing.T) {
 					"enum":{"type":"array","items":{"type":"string"}},
 					"required":{"type":"boolean"},
 					"type":{"type":"string","enum":["x"]}},
-				"$defs":{"Status":{"type":"string","enum":["on","off"]}},
+				"$defs":{"Status":{"type":"string","enum":["on","off"]},"Mixed":{"anyOf":[{"type":"string","enum":["a"]},{"type":"integer","enum":[1]}]}},
 				"definitions":{"Pair":{"type":"array","items":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}}`,
+		},
+		{
+			name: "ref to definition gaining anyOf in the same pass skips adding parent type",
+			in: `{"type":"object",
+				"properties":{"v":{"$ref":"#/$defs/U","enum":["a"]}},
+				"$defs":{"U":{"enum":["a",1]}}}`,
+			want: `{"type":"object",
+				"properties":{"v":{"$ref":"#/$defs/U","enum":["a"]}},
+				"$defs":{"U":{"anyOf":[{"type":"string","enum":["a"]},{"type":"integer","enum":[1]}]}}}`,
 		},
 	}
 
@@ -203,6 +211,12 @@ func TestSanitizeMoonshotSchema_PreservesValidConstructs(t *testing.T) {
 			`"$defs":{"Color":{"type":"string","enum":["red","blue"]}}}`,
 		"untyped enum beside ref to anyOf def": `{"type":"object","properties":{"v":{"$ref":"#/$defs/U","enum":["a"]},"w":{"$ref":"#/definitions/U","enum":["a"]}},` +
 			`"$defs":{"U":{"anyOf":[{"type":"string"},{"type":"integer"}]}},"definitions":{"U":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}`,
+		"untyped enum beside chained ref to anyOf def": `{"type":"object","properties":{"v":{"$ref":"#/$defs/A","enum":["a"]}},` +
+			`"$defs":{"A":{"$ref":"#/$defs/B"},"B":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}`,
+		"untyped enum beside cyclic ref": `{"type":"object","properties":{"v":{"$ref":"#/$defs/A","enum":["a"]}},` +
+			`"$defs":{"A":{"$ref":"#/$defs/B"},"B":{"$ref":"#/$defs/A"}}}`,
+		"mixed enum beside ref to typed def": `{"type":"object","properties":{"v":{"$ref":"#/$defs/S","enum":["a",1]}},` +
+			`"$defs":{"S":{"type":"string"}}}`,
 		"mixed enum beside existing anyOf": `{"type":"object","properties":{"v":{"enum":["a",1],"anyOf":[{"type":"string"}]}}}`,
 		"unsupported keywords ignored upstream": `{"type":"object","properties":{"a":{"oneOf":[{"type":"string"},{"const":1}]},` +
 			`"b":{"type":"string","format":"uri","pattern":"^a"},"c":{"const":"x"}}}`,
@@ -320,30 +334,23 @@ func TestCompatibleProvider_SanitizesToolsOnlyForMoonshotTargets(t *testing.T) {
 	})
 
 	t.Run("Moonshot host sanitizes Chat and Responses tools", func(t *testing.T) {
-		var capturedBodies []map[string]any
-		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			assert.Equal(t, "api.moonshot.ai", req.URL.Host)
-			var body map[string]any
-			require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
-			capturedBodies = append(capturedBodies, body)
-			if req.URL.Path == "/v1/responses" {
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(`{"id":"resp_1","object":"response","status":"completed","model":"kimi-k3.1-pro","output":[]}`)),
-				}, nil
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(providertest.ChatCompletionJSON)),
-			}, nil
+		server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
+			"/v1/chat/completions": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(providertest.ChatCompletionJSON))
+			},
+			"/v1/responses": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","status":"completed","model":"kimi-k3.1-pro","output":[]}`))
+			},
 		})
+		target, err := url.Parse(server.URL)
+		require.NoError(t, err)
 		opts := providertest.Options(llmclient.Hooks{})
-		opts.HTTPClient = &http.Client{Transport: transport}
+		opts.HTTPClient = &http.Client{Transport: redirectTransport{target: target}}
 		p := New(providers.ProviderConfig{APIKey: "sk-moonshot", BaseURL: "https://api.moonshot.ai/v1"}, opts)
 
-		_, err := p.ChatCompletion(context.Background(), &core.ChatRequest{
+		_, err = p.ChatCompletion(context.Background(), &core.ChatRequest{
 			Model:    "kimi-k3.1-pro",
 			Messages: []core.Message{{Role: "user", Content: "hi"}},
 			Tools: []map[string]any{{
@@ -360,18 +367,15 @@ func TestCompatibleProvider_SanitizesToolsOnlyForMoonshotTargets(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		require.Len(t, capturedBodies, 2)
-		chatFn := capturedBodies[0]["tools"].([]any)[0].(map[string]any)["function"].(map[string]any)
+		recorded := capture.All()
+		require.Len(t, recorded, 2)
+		assert.Equal(t, "/v1/chat/completions", recorded[0].Path)
+		chatFn := recorded[0].JSON(t)["tools"].([]any)[0].(map[string]any)["function"].(map[string]any)
 		assert.JSONEq(t, rawFixed, encodeSchemaJSON(t, chatFn["parameters"]))
-		respTool := capturedBodies[1]["tools"].([]any)[0].(map[string]any)
+		assert.Equal(t, "/v1/responses", recorded[1].Path)
+		respTool := recorded[1].JSON(t)["tools"].([]any)[0].(map[string]any)
 		assert.JSONEq(t, rawFixed, encodeSchemaJSON(t, respTool["parameters"]))
 	})
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
 }
 
 func buildBenchMCPTools(t testing.TB, count int, untypedEnum bool) []map[string]any {

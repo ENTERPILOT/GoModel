@@ -302,6 +302,7 @@ func (p *CompatibleProvider) adaptedChatRequest(ctx context.Context, req *core.C
 	}
 	if p.shouldSanitizeMoonshotTools() && len(req.Tools) > 0 {
 		if tools, changed := SanitizeMoonshotTools(req.Tools); changed {
+			slog.Debug("sanitized tool schemas for Moonshot JSON Schema compatibility", "provider", p.providerName, "model", req.Model)
 			copied := *req
 			copied.Tools = tools
 			req = &copied
@@ -443,7 +444,9 @@ func (p *CompatibleProvider) adaptedResponsesRequest(req *core.ResponsesRequest,
 	tools := req.Tools
 	var toolsChanged bool
 	if p.shouldSanitizeMoonshotTools() && len(tools) > 0 {
-		tools, toolsChanged = SanitizeMoonshotTools(tools)
+		if tools, toolsChanged = SanitizeMoonshotTools(tools); toolsChanged {
+			slog.Debug("sanitized tool schemas for Moonshot JSON Schema compatibility", "provider", p.providerName, "model", req.Model)
+		}
 	}
 	if !inputChanged && !toolsChanged {
 		return req, nil

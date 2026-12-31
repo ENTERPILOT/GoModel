@@ -58,12 +58,12 @@ Moonshot 与 Kimi 端点会按照 Moonshot Flavored JSON Schema 校验每个工�
 
 | 客户端发送 | 转发至上游 |
 | --- | --- |
-| 缺少合法 MFJS `type` 的 `enum` | 根据取值推断 `type`；混合类型拆分为带类型的 `anyOf` 分支；空的 `enum: []` 会被移除 |
+| 缺少 `type` 或带有 MFJS 拒绝的多类型数组的 `enum` | 根据取值推断 `type`；混合类型拆分为带类型的 `anyOf` 分支；空的 `enum: []` 会被移除（格式错误的 `type` 值保持原样） |
 | 元组形式的 `items`（Schema 数组） | 一个可接受任意成员的 Schema |
-| Schema 位置上的布尔 Schema（`true`、`false`）或 `parameters: null` | `{}`、`{"not": {}}`（`additionalProperties` 的布尔值保持不变） |
+| 用于 `parameters`、属性、`items`、`anyOf` 分支或 `$defs` / `definitions` 条目的布尔 Schema（`true`、`false`），或 `parameters: null` | `{}`、`{"not": {}}`（`additionalProperties` 的布尔值保持不变） |
 | `"description": null` | 移除 |
 
-Moonshot 已支持或会在服务端规范化的写法（如 `oneOf`、`const`、`format`、与 `$ref` 并列的关键字以及与 `anyOf` 并列的关键字）会原样转发以保留原有约束。无法修复的 Schema（如包含无法解析的 `$ref`）按原样转发；`response_format` 中的 Schema 与透传请求不会被改写。
+Moonshot 已支持或会在服务端结合完整上下文规范化的写法（如 `oneOf`、`const`、`format`，以及与 `$ref` 或 `anyOf` 并列的约束）不会被改写结构，但上表中的局部修复（如移除 `"description": null`）仍会执行。无法由本地修复的片段（如无法解析的 `$ref` 或格式错误的关键字值）会保留原值；`response_format` 中的 Schema 与透传请求不会被改写。
 
 ## 嵌入
 

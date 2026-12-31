@@ -77,15 +77,16 @@ before forwarding on `/v1/chat/completions`, `/v1/responses`, and `/v1/messages`
 
 | Sent by the client | Forwarded upstream |
 | --- | --- |
-| `enum` without a valid MFJS `type` | `type` inferred from the values; mixed types become typed `anyOf` branches; empty `enum: []` is dropped |
+| `enum` without `type`, or with a multi-type array MFJS rejects | `type` inferred from the values; mixed types become typed `anyOf` branches; empty `enum: []` is dropped (malformed `type` values are left as sent) |
 | Tuple `items` (an array of schemas) | One schema accepting any member |
-| Boolean schema (`true`, `false`) in a schema position, or `parameters: null` | `{}`, `{"not": {}}` (`additionalProperties` booleans stay as sent) |
+| Boolean schema (`true`, `false`) for `parameters`, a property, `items`, an `anyOf` branch, or a `$defs` / `definitions` entry; or `parameters: null` | `{}`, `{"not": {}}` (`additionalProperties` booleans stay as sent) |
 | `"description": null` | Dropped |
 
-Constructs Moonshot already accepts or canonicalizes server-side (such as `oneOf`, `const`,
-`format`, `$ref` siblings, and `anyOf` siblings) are forwarded unchanged so their constraints stay
-intact. Schemas that cannot be repaired (such as an unresolvable `$ref`) are forwarded as sent,
-and `response_format` schemas and passthrough requests are not rewritten.
+Context-dependent or ignored constructs that Moonshot already accepts or canonicalizes server-side
+(such as `oneOf`, `const`, `format`, and constraints beside `$ref` or `anyOf`) are not reshaped,
+while local repairs above (such as dropping `"description": null`) still apply. Unrepairable
+constructs (such as an unresolvable `$ref` or malformed keyword values) are left as sent, and
+`response_format` schemas and passthrough requests are not rewritten.
 
 ## Embeddings
 

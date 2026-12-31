@@ -79,16 +79,17 @@ abgelehnten Konstrukte vor dem Weiterleiten bei `/v1/chat/completions`, `/v1/res
 
 | Vom Client gesendet | An Upstream weitergeleitet |
 | --- | --- |
-| `enum` ohne gültigen MFJS-`type` | `type` wird aus den Werten abgeleitet; gemischte Typen werden zu typisierten `anyOf`-Zweigen; ein leeres `enum: []` wird entfernt |
+| `enum` ohne `type` oder mit einem von MFJS abgelehnten Mehrfachtyp-Array | `type` wird aus den Werten abgeleitet; gemischte Typen werden zu typisierten `anyOf`-Zweigen; ein leeres `enum: []` wird entfernt (fehlerhafte `type`-Werte bleiben unverändert) |
 | Tupel-`items` (ein Array von Schemas) | Ein Schema, das jedes der Elemente akzeptiert |
-| Boolesches Schema (`true`, `false`) an einer Schema-Position oder `parameters: null` | `{}`, `{"not": {}}` (boolesches `additionalProperties` bleibt unverändert) |
+| Boolesches Schema (`true`, `false`) für `parameters`, eine Property, `items`, einen `anyOf`-Zweig oder einen Eintrag in `$defs` / `definitions`; oder `parameters: null` | `{}`, `{"not": {}}` (boolesches `additionalProperties` bleibt unverändert) |
 | `"description": null` | Entfernt |
 
-Konstrukte, die Moonshot bereits akzeptiert oder serverseitig kanonisiert (etwa `oneOf`, `const`,
-`format`, Geschwister von `$ref` und Geschwister von `anyOf`), werden unverändert weitergeleitet,
-damit ihre Einschränkungen erhalten bleiben. Nicht reparierbare Schemas (etwa ein nicht
-auflösbares `$ref`) werden wie gesendet weitergeleitet; `response_format`-Schemas und
-Passthrough-Requests werden nicht umgeschrieben.
+Kontextabhängige oder ignorierte Konstrukte, die Moonshot bereits akzeptiert oder serverseitig
+kanonisiert (etwa `oneOf`, `const`, `format` sowie Einschränkungen neben `$ref` oder `anyOf`),
+werden strukturell nicht umgeformt, während lokale Korrekturen aus der Tabelle oben (etwa das
+Entfernen von `"description": null`) weiterhin greifen. Nicht reparierbare Konstrukte (etwa ein
+nicht auflösbares `$ref` oder fehlerhafte Schlüsselwortwerte) bleiben wie gesendet;
+`response_format`-Schemas und Passthrough-Requests werden nicht umgeschrieben.
 
 ## Embeddings
 

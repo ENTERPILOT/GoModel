@@ -178,9 +178,49 @@ func extractRootDefs(params any) moonshotRootDefs {
 	return moonshotRootDefs{defs: defs, definitions: definitions}
 }
 
-// targetHasAnyOf reports whether ref resolves to a root definition carrying
-// anyOf; walle rejects adding an explicit parent "type" next to such a $ref.
-func (r moonshotRootDefs) targetHasAnyOf(ref string) bool {
+// refTargetTraits follows local $ref chains (bounded so cycles terminate
+// without allocating) and reports whether any definition along the chain
+// declares — or will be repaired to declare — "type" or "anyOf". walle rejects
+// combining parent "type" with referenced "anyOf", or parent "anyOf" with
+// referenced "type".
+func (r moonshotRootDefs) refTargetTraits(ref string) (hasType, hasAnyOf bool) {
+	const maxHops = 16
+	cur := ref
+	for range maxHops {
+		def := r.lookup(cur)
+		if def == nil {
+			return hasType, hasAnyOf
+		}
+		if def["anyOf"] != nil {
+			hasAnyOf = true
+		}
+		if def["type"] != nil {
+			hasType = true
+		}
+		if rawEnum, ok := def["enum"].([]any); ok && len(rawEnum) > 0 {
+			rawType, defHasType := def["type"]
+			if !defHasType || !isValidMFJSEnumType(rawType) {
+				res := classifyMoonshotEnum(rawEnum, rawType, defHasType)
+				switch res.outcome {
+				case enumOutcomeSingleType:
+					hasType = true
+				case enumOutcomeSplitAnyOf:
+					if def["anyOf"] == nil {
+						hasAnyOf = true
+					}
+				}
+			}
+		}
+		next, ok := def["$ref"].(string)
+		if !ok || next == cur {
+			return hasType, hasAnyOf
+		}
+		cur = next
+	}
+	return true, true
+}
+
+func (r moonshotRootDefs) lookup(ref string) map[string]any {
 	var target any
 	switch {
 	case strings.HasPrefix(ref, "#/$defs/"):
@@ -188,8 +228,8 @@ func (r moonshotRootDefs) targetHasAnyOf(ref string) bool {
 	case strings.HasPrefix(ref, "#/definitions/"):
 		target = r.definitions[ref[len("#/definitions/"):]]
 	}
-	def, ok := target.(map[string]any)
-	return ok && def["anyOf"] != nil
+	def, _ := target.(map[string]any)
+	return def
 }
 
 func boolSchemaObject(v bool) map[string]any {
@@ -380,6 +420,71 @@ func sanitizeMoonshotSchemaList(members []any, roots moonshotRootDefs, depth int
 	return out, true
 }
 
+type enumOutcome uint8
+
+const (
+	enumOutcomeLeaveAlone enumOutcome = iota
+	enumOutcomeContradiction
+	enumOutcomeSingleType
+	enumOutcomeSplitAnyOf
+)
+
+type enumClassification struct {
+	outcome      enumOutcome
+	declaredMask uint8
+	seenMask     uint8
+	nonNullMask  uint8
+	nonNullCount int
+	nullable     bool
+	kept         int
+}
+
+func classifyMoonshotEnum(values []any, rawType any, hasType bool) enumClassification {
+	var declaredMask uint8
+	if hasType {
+		var valid bool
+		declaredMask, valid = parseDeclaredTypeMask(rawType)
+		if !valid {
+			return enumClassification{outcome: enumOutcomeLeaveAlone}
+		}
+	}
+	var seenMask uint8
+	kept := 0
+	for _, v := range values {
+		bit := enumValueBit(v)
+		if bit == 0 {
+			return enumClassification{outcome: enumOutcomeLeaveAlone}
+		}
+		if hasType && !bitAllowedByDeclared(bit, declaredMask) {
+			continue
+		}
+		seenMask |= bit
+		kept++
+	}
+	if kept == 0 {
+		return enumClassification{outcome: enumOutcomeContradiction}
+	}
+	if seenMask&(typeBitInteger|typeBitNumber) == (typeBitInteger | typeBitNumber) {
+		seenMask &^= typeBitInteger
+	}
+	nullable := seenMask&typeBitNull != 0
+	nonNullMask := seenMask &^ typeBitNull
+	nonNullCount := bits.OnesCount8(nonNullMask)
+	outcome := enumOutcomeSplitAnyOf
+	if nonNullCount == 0 || (nonNullCount == 1 && (!nullable || nonNullMask&scalarTypeMask != 0)) {
+		outcome = enumOutcomeSingleType
+	}
+	return enumClassification{
+		outcome:      outcome,
+		declaredMask: declaredMask,
+		seenMask:     seenMask,
+		nonNullMask:  nonNullMask,
+		nonNullCount: nonNullCount,
+		nullable:     nullable,
+		kept:         kept,
+	}
+}
+
 func repairMoonshotEnum(e *moonshotSchemaEdit, roots moonshotRootDefs, rawEnum, rawType any, hasType bool) {
 	values, ok := rawEnum.([]any)
 	if !ok {
@@ -394,60 +499,35 @@ func repairMoonshotEnum(e *moonshotSchemaEdit, roots moonshotRootDefs, rawEnum, 
 		return
 	}
 
-	var declaredMask uint8
-	if hasType {
-		var valid bool
-		declaredMask, valid = parseDeclaredTypeMask(rawType)
-		if !valid {
-			return // malformed type value; leave for upstream to report
-		}
-	} else if ref, ok := e.node["$ref"].(string); ok && roots.targetHasAnyOf(ref) {
-		return
-	}
-
-	var seenMask uint8
-	kept := 0
-	for _, v := range values {
-		bit := enumValueBit(v)
-		if bit == 0 {
+	var refHasType, refHasAnyOf bool
+	if ref, ok := e.node["$ref"].(string); ok {
+		refHasType, refHasAnyOf = roots.refTargetTraits(ref)
+		if !hasType && refHasAnyOf {
 			return
 		}
-		if hasType && !bitAllowedByDeclared(bit, declaredMask) {
-			continue
-		}
-		seenMask |= bit
-		kept++
 	}
-	if kept == 0 {
+
+	c := classifyMoonshotEnum(values, rawType, hasType)
+	switch c.outcome {
+	case enumOutcomeLeaveAlone:
+		return
+	case enumOutcomeContradiction:
 		// Every enum literal contradicts the declared type list; preserve the
 		// empty intersection rather than widening to the declared types.
 		e.drop("enum")
 		e.drop("type")
 		e.set("not", map[string]any{})
 		return
-	}
-	if seenMask&(typeBitInteger|typeBitNumber) == (typeBitInteger | typeBitNumber) {
-		seenMask &^= typeBitInteger
-	}
-
-	nullable := seenMask&typeBitNull != 0
-	nonNullMask := seenMask &^ typeBitNull
-	nonNullCount := bits.OnesCount8(nonNullMask)
-
-	// Single type (or single scalar type + null) needs no anyOf split.
-	if nonNullCount == 0 {
-		if kept != len(values) {
-			e.set("enum", filterEnumValues(values, declaredMask))
+	case enumOutcomeSingleType:
+		if c.kept != len(values) {
+			e.set("enum", filterEnumValues(values, c.declaredMask))
 		}
-		e.set("type", "null")
-		return
-	}
-	if nonNullCount == 1 && (!nullable || nonNullMask&scalarTypeMask != 0) {
-		if kept != len(values) {
-			e.set("enum", filterEnumValues(values, declaredMask))
+		if c.nonNullCount == 0 {
+			e.set("type", "null")
+			return
 		}
-		name := singleTypeName(nonNullMask)
-		if !nullable {
+		name := singleTypeName(c.nonNullMask)
+		if !c.nullable {
 			e.set("type", name)
 		} else {
 			e.set("type", []any{name, "null"})
@@ -456,20 +536,22 @@ func repairMoonshotEnum(e *moonshotSchemaEdit, roots moonshotRootDefs, rawEnum, 
 	}
 
 	// Values span several types (or object/array + null), which MFJS only
-	// accepts as separate typed anyOf branches. Do not clobber an existing anyOf.
-	if e.node["anyOf"] != nil {
+	// accepts as separate typed anyOf branches. Do not clobber an existing
+	// anyOf, or introduce sibling anyOf beside a $ref whose target carries
+	// type or anyOf.
+	if e.node["anyOf"] != nil || refHasType || refHasAnyOf {
 		return
 	}
-	hasFractional := seenMask&typeBitNumber != 0
-	branches := make([]any, 0, nonNullCount+1)
+	hasFractional := c.seenMask&typeBitNumber != 0
+	branches := make([]any, 0, c.nonNullCount+1)
 	for _, entry := range moonshotTypeOrder {
-		if nonNullMask&entry.bit == 0 {
+		if c.nonNullMask&entry.bit == 0 {
 			continue
 		}
 		var group []any
 		for _, v := range values {
 			bit := enumValueBit(v)
-			if hasType && !bitAllowedByDeclared(bit, declaredMask) {
+			if hasType && !bitAllowedByDeclared(bit, c.declaredMask) {
 				continue
 			}
 			if hasFractional && bit == typeBitInteger {
@@ -481,7 +563,7 @@ func repairMoonshotEnum(e *moonshotSchemaEdit, roots moonshotRootDefs, rawEnum, 
 		}
 		branches = append(branches, map[string]any{"type": entry.name, "enum": group})
 	}
-	if nullable {
+	if c.nullable {
 		branches = append(branches, map[string]any{"type": "null"})
 	}
 	e.set("anyOf", branches)
