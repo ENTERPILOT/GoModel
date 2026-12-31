@@ -11,7 +11,6 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
-	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/gateway"
@@ -348,34 +347,24 @@ func guardNativeMember[Req any](
 
 // validateNativeDecisionBody refuses a native decision or System One request
 // body that is not a JSON object, repeats a top-level member, or spells one
-// of the gateway-read canonicalMembers in another letter case. Decoders,
-// translators, and upstreams otherwise disagree on which member counts.
+// of the gateway-read canonicalMembers in another case (including Unicode
+// SimpleFold aliases such as U+017F). Decoders, translators, and upstreams
+// otherwise disagree on which member counts.
 func validateNativeDecisionBody(body []byte, canonicalMembers ...string) error {
-	trimmed := bytes.TrimSpace(body)
-	if !gjson.ValidBytes(trimmed) {
-		return core.NewInvalidRequestError("invalid request body: not valid JSON", nil)
+	repeated, hasRepeat, canonical, recased, isObject, err := geminiapi.ScanObjectMembers(body, canonicalMembers...)
+	if err != nil {
+		return core.NewInvalidRequestError("invalid request body: not valid JSON", err)
 	}
-	root := gjson.ParseBytes(trimmed)
-	if !root.IsObject() {
+	if !isObject {
 		return core.NewInvalidRequestError("invalid request body: a JSON object is required", nil)
 	}
-	if name, repeated := geminiapi.RepeatedObjectMember(trimmed); repeated {
-		err := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", name), nil)
-		if name != "" {
-			err = err.WithParam(name)
+	if hasRepeat {
+		dupErr := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", repeated), nil)
+		if repeated != "" {
+			dupErr = dupErr.WithParam(repeated)
 		}
-		return err
+		return dupErr
 	}
-	var recased, canonical string
-	root.ForEach(func(key, _ gjson.Result) bool {
-		member := key.String()
-		folded := strings.ToLower(member)
-		if member != folded && slices.Contains(canonicalMembers, folded) {
-			recased, canonical = member, folded
-			return false
-		}
-		return true
-	})
 	if canonical != "" {
 		return core.NewInvalidRequestError(fmt.Sprintf("request body spells %q as %q; use %q", canonical, recased, canonical), nil).WithParam(canonical)
 	}
@@ -383,31 +372,16 @@ func validateNativeDecisionBody(body []byte, canonicalMembers ...string) error {
 }
 
 // validateDecisionInputMembers refuses a Decisions input whose objects repeat
-// a member or spell one of canonicalMembers in another letter case.
+// a member or spell one of canonicalMembers in another case, scanning the
+// input in one linear pass.
 func validateDecisionInputMembers(input []byte, kind string, canonicalMembers ...string) error {
-	if name, repeated := geminiapi.RepeatedInputMember(input); repeated {
-		return core.NewInvalidRequestError(fmt.Sprintf("input: %s repeats the member %q; send each member once", kind, name), nil).WithParam("input")
+	repeated, hasRepeat, canonical, recased, err := geminiapi.ScanInputMembers(input, canonicalMembers...)
+	if err != nil {
+		return core.NewInvalidRequestError("input: not valid JSON: "+err.Error(), err).WithParam("input")
 	}
-	var recased, canonical string
-	var walk func(gjson.Result) bool
-	walk = func(value gjson.Result) bool {
-		switch {
-		case value.IsObject():
-			value.ForEach(func(key, child gjson.Result) bool {
-				member := key.String()
-				folded := strings.ToLower(member)
-				if member != folded && slices.Contains(canonicalMembers, folded) {
-					recased, canonical = member, folded
-					return false
-				}
-				return walk(child)
-			})
-		case value.IsArray():
-			value.ForEach(func(_, item gjson.Result) bool { return walk(item) })
-		}
-		return canonical == ""
+	if hasRepeat {
+		return core.NewInvalidRequestError(fmt.Sprintf("input: %s repeats the member %q; send each member once", kind, repeated), nil).WithParam("input")
 	}
-	walk(gjson.ParseBytes(input))
 	if canonical != "" {
 		return core.NewInvalidRequestError(fmt.Sprintf("input: %s spells %q as %q; use %q", kind, canonical, recased, canonical), nil).WithParam("input")
 	}

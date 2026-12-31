@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
@@ -313,5 +314,31 @@ func TestBatchRequestJSON_NamesTheInlineItemThatDoesNotDecode(t *testing.T) {
 			}
 			assert.Contains(t, err.Error(), tt.wantItem)
 		})
+	}
+}
+
+func TestFoldJSONKey(t *testing.T) {
+	assert.Equal(t, "state", FoldJSONKey("state"))
+	assert.Equal(t, "state", FoldJSONKey("STATE"))
+	assert.Equal(t, "state", FoldJSONKey("ſtate"))
+	assert.Equal(t, "questions", FoldJSONKey("queſtions"))
+	assert.Equal(t, "kkelvin", FoldJSONKey("\u212akelvin"))
+
+	// Every Unicode SimpleFold orbit maps to one canonical key, and distinct
+	// orbits stay distinct.
+	seenOrbits := map[string]rune{}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		folded := FoldJSONKey(string(r))
+		if prior, ok := seenOrbits[folded]; ok {
+			require.True(t, strings.EqualFold(string(prior), string(r)), "FoldJSONKey merged unrelated runes %U and %U", prior, r)
+			continue
+		}
+		seenOrbits[folded] = r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			require.Equal(t, folded, FoldJSONKey(string(next)), "SimpleFold orbit mismatch for %U and %U", r, next)
+		}
 	}
 }

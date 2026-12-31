@@ -74,7 +74,7 @@ func (s *translatedInferenceService) serveGeminiDecisions(c *echo.Context) error
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
 	// Guardrails, the translation, and the provider must read one input.
-	if err := validateDecisionInputMembers(req.Input, "a block", "type", "text", "data", "uri"); err != nil {
+	if err := validateDecisionInputMembers(req.Input, "a block", "type", "text", "data", "uri", "mime_type"); err != nil {
 		return handleError(c, err)
 	}
 

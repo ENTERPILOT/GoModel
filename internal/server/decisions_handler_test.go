@@ -212,6 +212,18 @@ func TestDecisions_RequiresModel(t *testing.T) {
 }
 
 func TestDecisions_RefusesAmbiguousMembersBeforeGuardrails(t *testing.T) {
+	controlProvider := newDecisionsTestProvider()
+	controlPatcher := &forbiddenPromptBlockingPatcher{}
+	controlHandler := newHandlerWithAuthorizer(controlProvider, nil, nil, nil, nil, nil, nil, nil, controlPatcher)
+
+	c, rec := echotest.Post(t, "/v1/decisions",
+		`{"model":"openai/gpt-6-luna","input":"FORBIDDEN payload","questions":`+decisionQuestions+`}`)
+	require.NoError(t, controlHandler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "Request blocked by policy")
+	assert.Equal(t, 1, controlPatcher.calls)
+	assert.Empty(t, controlProvider.calls)
+
 	tests := []struct {
 		name string
 		body string
@@ -233,6 +245,11 @@ func TestDecisions_RefusesAmbiguousMembersBeforeGuardrails(t *testing.T) {
 			want: `spells \"input\" as \"INPUT\"`,
 		},
 		{
+			name: "unicode SimpleFold top-level questions",
+			body: `{"model":"openai/gpt-6-luna","input":"hello","que\u017ftions":` + decisionQuestions + `}`,
+			want: `spells \"questions\" as \"queſtions\"`,
+		},
+		{
 			name: "duplicate top-level model",
 			body: `{"model":"openrouter/typesafe/jev-1.13","model":"openai/gpt-6-luna","input":"hello","questions":` + decisionQuestions + `}`,
 			want: `repeats the member \"model\"`,
@@ -251,13 +268,15 @@ func TestDecisions_RefusesAmbiguousMembersBeforeGuardrails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider := newDecisionsTestProvider()
-			handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, forbiddenPromptBlockingPatcher{})
+			patcher := &forbiddenPromptBlockingPatcher{}
+			handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, patcher)
 
 			c, rec := echotest.Post(t, "/v1/decisions", tt.body)
 			require.NoError(t, handler.Decisions(c))
 
 			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), tt.want)
+			assert.Zero(t, patcher.calls)
 			assert.Empty(t, provider.calls)
 		})
 	}

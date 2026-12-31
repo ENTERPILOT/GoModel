@@ -3,6 +3,7 @@ package geminiapi
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,6 +135,8 @@ func TestRepeatedObjectMember(t *testing.T) {
 		{name: "exact duplicate input", object: `{"model": "jev-latest", "input": "blocked", "input": "safe", "questions": {}}`, want: "input", repeated: true},
 		{name: "re-cased duplicate input", object: `{"model": "jev-latest", "input": "blocked", "INPUT": "safe", "questions": {}}`, want: "input", repeated: true},
 		{name: "escaped duplicate input", object: `{"model": "jev-latest", "input": "blocked", "in\u0070ut": "safe", "questions": {}}`, want: "input", repeated: true},
+		{name: "unicode SimpleFold duplicate state", object: `{"state": "blocked", "ſtate": "safe", "questions": {}}`, want: "state", repeated: true},
+		{name: "escaped unicode SimpleFold duplicate state", object: `{"state": "blocked", "\u017ftate": "safe", "questions": {}}`, want: "state", repeated: true},
 		{name: "duplicate model", object: `{"model": "a", "model": "b"}`, want: "model", repeated: true},
 		{name: "unnamed duplicate", object: `{"": 1, "": 2}`, repeated: true},
 	}
@@ -173,6 +176,20 @@ func TestRepeatedInputMember(t *testing.T) {
 	}
 }
 
+func TestRepeatedInputMember_DeepNestingIsLinear(t *testing.T) {
+	const depth = 4000
+	nested := strings.Repeat("[", depth) + `{"type":"text","text":"blocked","TEXT":"safe"}` + strings.Repeat("]", depth)
+
+	start := time.Now()
+	name, repeated, _, _, err := ScanInputMembers([]byte(nested), "type", "text")
+	elapsed := time.Since(start)
+
+	require.NoError(t, err)
+	assert.True(t, repeated)
+	assert.Equal(t, "text", name)
+	assert.Less(t, elapsed, 200*time.Millisecond, "linear token scan should not rescan subtrees per nesting level")
+}
+
 // Gemini's input repeats an image at every reference to it, so a state that
 // refers to one large image many times is refused before it is expanded.
 func TestDecisionFromSystemOne_BoundsRepeatedImages(t *testing.T) {
@@ -204,6 +221,7 @@ func TestDecisionFromSystemOne_RefusesWhatGeminiCannotRead(t *testing.T) {
 		{name: "not an object", request: `[]`, want: "JSON object is required"},
 		{name: "repeated state", request: `{"state": "blocked", "state": "safe", "questions": {}}`, want: `repeats the member "state"`, param: "state"},
 		{name: "re-cased repeated state", request: `{"state": "blocked", "STATE": "safe", "questions": {}}`, want: `repeats the member "state"`, param: "state"},
+		{name: "unicode SimpleFold repeated state", request: `{"state": "blocked", "\u017ftate": "safe", "questions": {}}`, want: `repeats the member "state"`, param: "state"},
 		{name: "no state", request: `{"questions": {}}`, want: "state is required", param: "state"},
 		{name: "null state", request: `{"state": null, "questions": {}}`, want: "state is required", param: "state"},
 		{name: "questions as a list", request: `{"state": "x", "questions": []}`, want: "questions must map", param: "questions"},
