@@ -15,8 +15,10 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/echotest"
 	"github.com/enterpilot/gomodel/internal/plugins"
+	"github.com/enterpilot/gomodel/internal/plugins/exchange"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 	"github.com/enterpilot/gomodel/internal/usage"
+	"github.com/enterpilot/gomodel/pluginapi"
 )
 
 const (
@@ -271,6 +273,104 @@ func TestSystemOne_RequiresModel(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "model is required")
+}
+
+// forbiddenPromptBlockingPatcher simulates an enabled prompt guardrail that
+// blocks any prompt containing "FORBIDDEN", converting each native decision
+// request through the same exchange mapper the plugin pipeline uses.
+type forbiddenPromptBlockingPatcher struct{ stateRedactingPatcher }
+
+func blockIfPromptContainsForbidden(prompt *pluginapi.Prompt, err error) error {
+	if err != nil {
+		return err
+	}
+	for _, msg := range prompt.Messages {
+		for _, part := range msg.Parts {
+			if strings.Contains(part.Text, "FORBIDDEN") {
+				return &plugins.ShortCircuit{
+					Instance: "block-forbidden",
+					Decision: pluginapi.Block(http.StatusBadRequest, "policy_violation", "Request blocked by policy"),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (forbiddenPromptBlockingPatcher) PatchGeminiDecisionRequest(_ context.Context, req *core.GeminiDecisionRequest) (*core.GeminiDecisionRequest, error) {
+	if err := blockIfPromptContainsForbidden(exchange.FromGeminiDecisionRequest(req)); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+func (forbiddenPromptBlockingPatcher) PatchSystemOneRequest(_ context.Context, req *core.SystemOneRequest) (*core.SystemOneRequest, error) {
+	if err := blockIfPromptContainsForbidden(exchange.FromSystemOneRequest(req)); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+func (forbiddenPromptBlockingPatcher) PatchDecisionRequest(_ context.Context, req *core.DecisionRequest) (*core.DecisionRequest, error) {
+	if err := blockIfPromptContainsForbidden(exchange.FromDecisionRequest(req)); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+func TestSystemOne_RefusesAmbiguousTopLevelMembersBeforeGuardrails(t *testing.T) {
+	for _, model := range []string{"kev/kev-latest", "gemini/gemini-decision-1"} {
+		t.Run(model, func(t *testing.T) {
+			tests := []struct {
+				name string
+				body string
+				want string
+			}{
+				{
+					name: "duplicate state",
+					body: `{"model":"` + model + `","state":"FORBIDDEN payload","state":"hello","questions":` + systemOneQuestions + `}`,
+					want: `repeats the member \"state\"`,
+				},
+				{
+					name: "re-cased duplicate state",
+					body: `{"model":"` + model + `","state":"FORBIDDEN payload","STATE":"hello","questions":` + systemOneQuestions + `}`,
+					want: `repeats the member \"state\"`,
+				},
+				{
+					name: "single re-cased state",
+					body: `{"model":"` + model + `","STATE":"card 4111","questions":` + systemOneQuestions + `}`,
+					want: `spells \"state\" as \"STATE\"`,
+				},
+				{
+					name: "duplicate model",
+					body: `{"model":"openai/gpt-5-mini","model":"` + model + `","state":"hello","questions":` + systemOneQuestions + `}`,
+					want: `repeats the member \"model\"`,
+				},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					provider := newGeminiDecisionsProvider()
+					handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, forbiddenPromptBlockingPatcher{})
+
+					c, rec := echotest.Post(t, "/v1/systemone", tt.body)
+					require.NoError(t, handler.SystemOne(c))
+
+					assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+					assert.Contains(t, rec.Body.String(), tt.want)
+					assert.Nil(t, provider.lastPassthroughReq)
+					assert.Empty(t, provider.endpoints)
+				})
+			}
+
+			// Structured application state keeps arbitrary user-chosen casing inside state.
+			provider := newGeminiDecisionsProvider()
+			handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, forbiddenPromptBlockingPatcher{})
+			c, rec := echotest.Post(t, "/v1/systemone",
+				`{"model":"`+model+`","state":{"Type":"VIP","Text":"hello"},"questions":`+systemOneQuestions+`}`)
+			require.NoError(t, handler.SystemOne(c))
+			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		})
+	}
 }
 
 // stateRedactingPatcher stands in for an anonymizing guardrail.

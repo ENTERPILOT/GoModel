@@ -113,6 +113,8 @@ func TestSystemOneMultipartToJSON_RejectsMalformedForms(t *testing.T) {
 		{name: "request part not JSON", request: `not json`, want: "not a JSON request"},
 		{name: "stated gif format", request: `{"model":"m","state":"a","assets":{"a":{"part":"door-photo","format":"gif"}},"questions":{}}`, parts: []formPart{{name: "door-photo", contentType: "image/gif", data: []byte("GIF89a")}}, want: "png, jpg, or jpeg"},
 		{name: "format not a string", request: `{"model":"m","state":"a","assets":{"a":{"part":"door-photo","format":1}},"questions":{}}`, parts: []formPart{png}, want: "format must be a string"},
+		{name: "duplicate state in request part", request: `{"model":"m","state":"blocked","state":"safe","questions":{}}`, want: `repeats the member "state"`},
+		{name: "duplicate assets in request part", request: `{"model":"m","state":"a","assets":{},"assets":{"a":{"part":"door-photo"}},"questions":{}}`, parts: []formPart{png}, want: `repeats the member "assets"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

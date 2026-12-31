@@ -67,12 +67,15 @@ func (s *translatedInferenceService) serveGeminiDecisions(c *echo.Context) error
 	if err := json.Unmarshal(body, &req); err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
+	if err := validateNativeDecisionBody(body, "model", "input", "questions"); err != nil {
+		return handleError(c, err)
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
 	}
 	// Guardrails, the translation, and the provider must read one input.
-	if name, repeated := geminiapi.RepeatedInputMember(req.Input); repeated {
-		return handleError(c, core.NewInvalidRequestError(fmt.Sprintf("input: a block repeats the member %q; send each member once", name), nil).WithParam("input"))
+	if err := validateDecisionInputMembers(req.Input, "a block", "type", "text", "data", "uri"); err != nil {
+		return handleError(c, err)
 	}
 
 	workflow, err := s.decisionWorkflow(c, req.Model)

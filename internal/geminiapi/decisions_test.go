@@ -122,6 +122,30 @@ func TestDecisionFromSystemOne_State(t *testing.T) {
 	}
 }
 
+func TestRepeatedObjectMember(t *testing.T) {
+	tests := []struct {
+		name     string
+		object   string
+		want     string
+		repeated bool
+	}{
+		{name: "unique members", object: `{"model": "jev-latest", "input": "late", "questions": {}}`},
+		{name: "not an object", object: `["late"]`},
+		{name: "exact duplicate input", object: `{"model": "jev-latest", "input": "blocked", "input": "safe", "questions": {}}`, want: "input", repeated: true},
+		{name: "re-cased duplicate input", object: `{"model": "jev-latest", "input": "blocked", "INPUT": "safe", "questions": {}}`, want: "input", repeated: true},
+		{name: "escaped duplicate input", object: `{"model": "jev-latest", "input": "blocked", "in\u0070ut": "safe", "questions": {}}`, want: "input", repeated: true},
+		{name: "duplicate model", object: `{"model": "a", "model": "b"}`, want: "model", repeated: true},
+		{name: "unnamed duplicate", object: `{"": 1, "": 2}`, repeated: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, repeated := RepeatedObjectMember([]byte(tt.object))
+			assert.Equal(t, tt.want, name)
+			assert.Equal(t, tt.repeated, repeated)
+		})
+	}
+}
+
 func TestRepeatedInputMember(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -134,7 +158,10 @@ func TestRepeatedInputMember(t *testing.T) {
 		{name: "one block", input: `{"type": "text", "text": "late"}`},
 		{name: "blocks", input: `[{"type": "text", "text": "late"}, {"type": "image", "data": "AAAA", "mime_type": "image/png"}]`},
 		{name: "one block repeating a member", input: `{"type": "text", "text": "blocked", "text": "safe"}`, want: "text", repeated: true},
+		{name: "one block repeating a member in another case", input: `{"type": "text", "text": "blocked", "TEXT": "safe"}`, want: "text", repeated: true},
+		{name: "one block repeating an escaped member", input: `{"type": "text", "text": "blocked", "te\u0078t": "safe"}`, want: "text", repeated: true},
 		{name: "a later block repeating a member", input: `[{"type": "text", "text": "late"}, {"type": "image", "uri": "https://a", "uri": "https://b"}]`, want: "uri", repeated: true},
+		{name: "a nested message part repeating a member", input: `[{"role": "user", "content": [{"type": "input_text", "text": "blocked", "text": "safe"}]}]`, want: "text", repeated: true},
 		{name: "a block repeating an unnamed member", input: `{"type": "text", "": "blocked", "": "safe"}`, repeated: true},
 	}
 	for _, tt := range tests {
@@ -175,6 +202,8 @@ func TestDecisionFromSystemOne_RefusesWhatGeminiCannotRead(t *testing.T) {
 	}{
 		{name: "not JSON", request: `{"state":`, want: "not valid JSON"},
 		{name: "not an object", request: `[]`, want: "JSON object is required"},
+		{name: "repeated state", request: `{"state": "blocked", "state": "safe", "questions": {}}`, want: `repeats the member "state"`, param: "state"},
+		{name: "re-cased repeated state", request: `{"state": "blocked", "STATE": "safe", "questions": {}}`, want: `repeats the member "state"`, param: "state"},
 		{name: "no state", request: `{"questions": {}}`, want: "state is required", param: "state"},
 		{name: "null state", request: `{"state": null, "questions": {}}`, want: "state is required", param: "state"},
 		{name: "questions as a list", request: `{"state": "x", "questions": []}`, want: "questions must map", param: "questions"},
@@ -394,6 +423,26 @@ func TestDecisionToSystemOne_RefusesWhatSystemOneCannotRead(t *testing.T) {
 			assert.Equal(t, "input", *gatewayErr.Param)
 		})
 	}
+
+	t.Run("repeated top-level input", func(t *testing.T) {
+		_, err := DecisionToSystemOne([]byte(`{"model": "jev-latest", "input": "blocked", "input": "safe", "questions": {}}`))
+		var gatewayErr *core.GatewayError
+		require.ErrorAs(t, err, &gatewayErr)
+		assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+		assert.Contains(t, gatewayErr.Message, `repeats the member "input"`)
+		require.NotNil(t, gatewayErr.Param)
+		assert.Equal(t, "input", *gatewayErr.Param)
+	})
+
+	t.Run("repeated input block member", func(t *testing.T) {
+		_, err := DecisionToSystemOne([]byte(`{"model": "jev-latest", "input": [{"type": "text", "text": "blocked", "text": "safe"}], "questions": {}}`))
+		var gatewayErr *core.GatewayError
+		require.ErrorAs(t, err, &gatewayErr)
+		assert.Equal(t, core.ErrorTypeInvalidRequest, gatewayErr.Type)
+		assert.Contains(t, gatewayErr.Message, `repeats the member "text"`)
+		require.NotNil(t, gatewayErr.Param)
+		assert.Equal(t, "input", *gatewayErr.Param)
+	})
 }
 
 // A System One answer comes back in Gemini's shape: the same answers, with

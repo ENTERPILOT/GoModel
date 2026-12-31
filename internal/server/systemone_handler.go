@@ -11,9 +11,11 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/labstack/echo/v5"
+	"github.com/tidwall/gjson"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/gateway"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 	"github.com/enterpilot/gomodel/internal/plugins"
 )
 
@@ -133,6 +135,9 @@ func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route syste
 	var req core.SystemOneRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
+	}
+	if err := validateNativeDecisionBody(body, "model", "state", "assets", "questions"); err != nil {
+		return handleError(c, err)
 	}
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
@@ -334,9 +339,77 @@ func guardNativeMember[Req any](
 	if patched == nil || bytes.Equal(valueOf(patched), original) {
 		return body, nil
 	}
-	rewritten, err := replaceTopLevelMember(body, member, valueOf(patched))
+	rewritten, err := spliceTopLevelMember(body, member, valueOf(patched), true)
 	if err != nil {
 		return nil, core.NewInvalidRequestError("invalid request body: "+err.Error(), err)
 	}
 	return rewritten, nil
+}
+
+// validateNativeDecisionBody refuses a native decision or System One request
+// body that is not a JSON object, repeats a top-level member, or spells one
+// of the gateway-read canonicalMembers in another letter case. Decoders,
+// translators, and upstreams otherwise disagree on which member counts.
+func validateNativeDecisionBody(body []byte, canonicalMembers ...string) error {
+	trimmed := bytes.TrimSpace(body)
+	if !gjson.ValidBytes(trimmed) {
+		return core.NewInvalidRequestError("invalid request body: not valid JSON", nil)
+	}
+	root := gjson.ParseBytes(trimmed)
+	if !root.IsObject() {
+		return core.NewInvalidRequestError("invalid request body: a JSON object is required", nil)
+	}
+	if name, repeated := geminiapi.RepeatedObjectMember(trimmed); repeated {
+		err := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", name), nil)
+		if name != "" {
+			err = err.WithParam(name)
+		}
+		return err
+	}
+	var recased, canonical string
+	root.ForEach(func(key, _ gjson.Result) bool {
+		member := key.String()
+		folded := strings.ToLower(member)
+		if member != folded && slices.Contains(canonicalMembers, folded) {
+			recased, canonical = member, folded
+			return false
+		}
+		return true
+	})
+	if canonical != "" {
+		return core.NewInvalidRequestError(fmt.Sprintf("request body spells %q as %q; use %q", canonical, recased, canonical), nil).WithParam(canonical)
+	}
+	return nil
+}
+
+// validateDecisionInputMembers refuses a Decisions input whose objects repeat
+// a member or spell one of canonicalMembers in another letter case.
+func validateDecisionInputMembers(input []byte, kind string, canonicalMembers ...string) error {
+	if name, repeated := geminiapi.RepeatedInputMember(input); repeated {
+		return core.NewInvalidRequestError(fmt.Sprintf("input: %s repeats the member %q; send each member once", kind, name), nil).WithParam("input")
+	}
+	var recased, canonical string
+	var walk func(gjson.Result) bool
+	walk = func(value gjson.Result) bool {
+		switch {
+		case value.IsObject():
+			value.ForEach(func(key, child gjson.Result) bool {
+				member := key.String()
+				folded := strings.ToLower(member)
+				if member != folded && slices.Contains(canonicalMembers, folded) {
+					recased, canonical = member, folded
+					return false
+				}
+				return walk(child)
+			})
+		case value.IsArray():
+			value.ForEach(func(_, item gjson.Result) bool { return walk(item) })
+		}
+		return canonical == ""
+	}
+	walk(gjson.ParseBytes(input))
+	if canonical != "" {
+		return core.NewInvalidRequestError(fmt.Sprintf("input: %s spells %q as %q; use %q", kind, canonical, recased, canonical), nil).WithParam("input")
+	}
+	return nil
 }

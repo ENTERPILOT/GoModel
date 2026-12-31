@@ -417,7 +417,11 @@ func DecisionToSystemOne(body []byte) (*DecisionAsSystemOne, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, assets, err := stateFromInput(root.Get("input"))
+	input := root.Get("input")
+	if name, repeated := RepeatedInputMember([]byte(input.Raw)); repeated {
+		return nil, core.NewInvalidRequestError(fmt.Sprintf("input: a block repeats the member %q; send each member once", name), nil).WithParam("input")
+	}
+	state, assets, err := stateFromInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -630,33 +634,54 @@ func stateFromInput(input gjson.Result) (state, assets []byte, err error) {
 	return state, assetsOut.bytes(), err
 }
 
-// RepeatedInputMember returns the first member name a block of a Gemini
-// Decisions input repeats, and whether one does. JSON readers disagree on
-// which of two members of one name counts, so a guardrail could judge one
-// text and the model read another; such an input is refused instead.
-func RepeatedInputMember(input []byte) (name string, repeated bool) {
-	check := func(block gjson.Result) bool {
-		if !block.IsObject() {
-			return true
+// RepeatedObjectMember returns the first member name a JSON object repeats,
+// in any letter case, and whether one does.
+func RepeatedObjectMember(object []byte) (name string, repeated bool) {
+	return repeatedObjectMember(gjson.ParseBytes(object))
+}
+
+func repeatedObjectMember(object gjson.Result) (name string, repeated bool) {
+	if !object.IsObject() {
+		return "", false
+	}
+	seen := map[string]string{}
+	object.ForEach(func(key, _ gjson.Result) bool {
+		member := key.String()
+		folded := strings.ToLower(member)
+		if first, dup := seen[folded]; dup {
+			if first == folded || member == folded {
+				name = folded
+			} else {
+				name = first
+			}
+			repeated = true
+			return false
 		}
-		seen := map[string]struct{}{}
-		block.ForEach(func(key, _ gjson.Result) bool {
-			member := key.String()
-			if _, dup := seen[member]; dup {
-				name, repeated = member, true
+		seen[folded] = member
+		return true
+	})
+	return name, repeated
+}
+
+// RepeatedInputMember returns the first member name an object in a Decisions
+// input repeats, in any letter case, and whether one does. JSON readers
+// disagree on which of two members of one name counts, so a guardrail could
+// judge one text and the model read another; such an input is refused instead.
+func RepeatedInputMember(input []byte) (name string, repeated bool) {
+	var check func(gjson.Result) bool
+	check = func(value gjson.Result) bool {
+		switch {
+		case value.IsObject():
+			if name, repeated = repeatedObjectMember(value); repeated {
 				return false
 			}
-			seen[member] = struct{}{}
-			return true
-		})
+			value.ForEach(func(_, child gjson.Result) bool { return check(child) })
+		case value.IsArray():
+			value.ForEach(func(_, item gjson.Result) bool { return check(item) })
+		}
 		return !repeated
 	}
-	switch value := gjson.ParseBytes(input); {
-	case value.IsArray():
-		value.ForEach(func(_, block gjson.Result) bool { return check(block) })
-	default:
-		check(value)
-	}
+	check(gjson.ParseBytes(input))
 	return name, repeated
 }
 
@@ -720,6 +745,13 @@ func decisionObject(body []byte) (gjson.Result, error) {
 	root := gjson.ParseBytes(trimmed)
 	if !root.IsObject() {
 		return gjson.Result{}, core.NewInvalidRequestError("invalid request body: a JSON object is required", nil)
+	}
+	if name, repeated := repeatedObjectMember(root); repeated {
+		err := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", name), nil)
+		if name != "" {
+			err = err.WithParam(name)
+		}
+		return gjson.Result{}, err
 	}
 	return root, nil
 }
