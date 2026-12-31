@@ -194,7 +194,7 @@ func imagePredictParameters(req *core.ImageGenerationRequest) (map[string]any, e
 	if _, ok := parameters["sampleCount"]; !ok {
 		parameters["sampleCount"] = req.ImageCount()
 	}
-	if aspectRatio := imageAspectRatio(req.Size); aspectRatio != "" {
+	if aspectRatio := imageAspectRatio(req.Size, imagenAspectRatios); aspectRatio != "" {
 		if _, ok := parameters["aspectRatio"]; !ok {
 			parameters["aspectRatio"] = aspectRatio
 		}
@@ -303,7 +303,7 @@ func imageGenerationConfig(size string, extra map[string]any) map[string]any {
 		// Gemini image models reject image-only output; TEXT must be allowed.
 		config["responseModalities"] = []string{"TEXT", "IMAGE"}
 	}
-	aspectRatio := imageAspectRatio(size)
+	aspectRatio := imageAspectRatio(size, geminiAspectRatios)
 	if aspectRatio == "" {
 		return config
 	}
@@ -407,12 +407,14 @@ func imageExtraFields(req *core.ImageGenerationRequest) (map[string]any, error) 
 	return fields, nil
 }
 
-// geminiAspectRatios are the aspect ratios Gemini documents across its image
-// models. Some models accept fewer: the 1:4 to 8:1 ones need Gemini 3.1 Flash.
-var geminiAspectRatios = []struct {
+type aspectRatio struct {
 	name  string
 	value float64
-}{
+}
+
+// geminiAspectRatios are the aspect ratios Gemini documents across its image
+// models. Some models accept fewer: the 1:4 to 8:1 ones need Gemini 3.1 Flash.
+var geminiAspectRatios = []aspectRatio{
 	{"1:1", 1},
 	{"2:3", 2.0 / 3},
 	{"3:2", 3.0 / 2},
@@ -429,11 +431,20 @@ var geminiAspectRatios = []struct {
 	{"8:1", 8},
 }
 
+// imagenAspectRatios are the aspect ratios Imagen accepts.
+var imagenAspectRatios = []aspectRatio{
+	{"1:1", 1},
+	{"3:4", 3.0 / 4},
+	{"4:3", 4.0 / 3},
+	{"9:16", 9.0 / 16},
+	{"16:9", 16.0 / 9},
+}
+
 // imageAspectRatio translates an OpenAI size to a Gemini aspect ratio. Ratio
 // strings ("16:9") pass through for clients speaking native Gemini already;
-// "WxH" pixel sizes map to the closest ratio Gemini documents. Anything
+// "WxH" pixel sizes map to the closest of the supported ratios. Anything
 // else (including "auto") is omitted so the model default applies.
-func imageAspectRatio(size string) string {
+func imageAspectRatio(size string, supported []aspectRatio) string {
 	size = strings.ToLower(strings.TrimSpace(size))
 	if size == "" || size == "auto" {
 		return ""
@@ -450,7 +461,7 @@ func imageAspectRatio(size string) string {
 	// Compare logarithms so a ratio and its inverse are treated alike.
 	target := math.Log(float64(w) / float64(h))
 	closest, closestDistance := "", math.Inf(1)
-	for _, ratio := range geminiAspectRatios {
+	for _, ratio := range supported {
 		if distance := math.Abs(target - math.Log(ratio.value)); distance < closestDistance {
 			closest, closestDistance = ratio.name, distance
 		}

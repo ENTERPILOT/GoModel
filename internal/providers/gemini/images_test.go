@@ -243,7 +243,28 @@ func TestImageAspectRatio(t *testing.T) {
 		{"0x100", ""},
 	}
 	for _, tt := range tests {
-		assert.Equal(t, tt.want, imageAspectRatio(tt.size), "size %q", tt.size)
+		assert.Equal(t, tt.want, imageAspectRatio(tt.size, geminiAspectRatios), "size %q", tt.size)
+	}
+}
+
+func TestImagePredictParameters_AspectRatio(t *testing.T) {
+	tests := []struct {
+		size string
+		want string
+	}{
+		{"1024x1024", "1:1"},
+		{"1536x1024", "4:3"},
+		{"1024x1536", "3:4"},
+		{"1792x1024", "16:9"},
+		{"1024x1792", "9:16"},
+		{"2560x1080", "16:9"},
+		{"512x2048", "9:16"},
+		{"16:9", "16:9"},
+	}
+	for _, tt := range tests {
+		parameters, err := imagePredictParameters(&core.ImageGenerationRequest{Size: tt.size})
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, parameters["aspectRatio"], "size %q", tt.size)
 	}
 }
 
